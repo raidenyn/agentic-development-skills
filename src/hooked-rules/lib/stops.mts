@@ -36,7 +36,9 @@ const absent = (error: unknown) => {
 
 // A git metadata file's text: the repository config, a `commondir` or a worktree's `gitdir` link.
 // Opened non-blocking and checked with fstat, so a FIFO at the path neither holds the event loop nor
-// reads as empty; that is unreadable state. An absent file is absent, so each caller can fall back.
+// reads as empty; that is unreadable state. One byte past the limit is read, so a file over it is
+// unreadable state rather than a truncated layout that could drop a `bare` assignment or a link. An
+// absent file is absent, so each caller can fall back.
 function readLayout(path: string): { kind: 'text'; text: string } | { kind: 'absent' } {
   let fd: number;
   try {
@@ -45,14 +47,15 @@ function readLayout(path: string): { kind: 'text'; text: string } | { kind: 'abs
     if (absent(error)) return { kind: 'absent' };
     throw failure(path, error);
   }
+  const buffer = Buffer.allocUnsafe(LAYOUT_LIMIT + 1);
+  let size = 0;
   try {
     if (!fstatSync(fd).isFile()) throw new StopError(`cannot read ${path}: not a regular file`);
-    const buffer = Buffer.allocUnsafe(LAYOUT_LIMIT);
-    let size = 0;
-    while (size < LAYOUT_LIMIT) {
-      const read = readSync(fd, buffer, size, LAYOUT_LIMIT - size, null);
+    for (;;) {
+      const read = readSync(fd, buffer, size, LAYOUT_LIMIT + 1 - size, null);
       if (read === 0) break;
       size += read;
+      if (size > LAYOUT_LIMIT) throw new StopError(`cannot read ${path}: larger than ${LAYOUT_LIMIT} bytes`);
     }
     return { kind: 'text', text: buffer.toString('utf8', 0, size) };
   } catch (error) {

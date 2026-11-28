@@ -179,6 +179,16 @@ test('the worktree cap counts only entries that have a gitdir link', async () =>
   );
 });
 
+test('a config over the metadata limit fails open instead of parsing a truncated value', async () => {
+  const config = `${'#'.repeat(73020)}\n[core]\n\tbare = true\n`;
+  const fixture = await bareConfig(config);
+  assert.throws(
+    () => changeRoots(fixture.checkout),
+    isStopError,
+    'the bare assignment is past the boundary and must not be dropped',
+  );
+});
+
 test('a FIFO in git metadata throws StopError instead of hanging', async (t) => {
   const r = await repo();
   const wt = await linkedWorktree(r);
