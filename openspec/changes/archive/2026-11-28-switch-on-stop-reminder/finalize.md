@@ -11,7 +11,7 @@
 - **Branch**: `feat/openspec-ff-change`
 - **Base branch**: `main`
 - **Final state**: `pr-open`
-- **PR URL**: `pending — the owner asked to archive before the PR; created immediately after archive`
+- **PR URL**: `https://github.com/raidenyn/agentic-development-skills/pull/80`
 
 ---
 
@@ -24,7 +24,7 @@
 
 ## PR comment
 
-- **Comment status**: `skipped (no PR yet; the PR body will carry the code-review orientation summary)`
+- **Comment status**: `skipped (the PR body carries the code-review orientation summary)`
 
 ---
 
@@ -36,4 +36,4 @@
 
 ## Next step
 
-The owner asked to sync and archive before the PR. This receipt records the git-side closeout as `pr-created` with the PR pending; after archive, create the PR, update this receipt with the PR URL, and merge the PR once its checks and reviews pass.
+PR #80 is open. Await checks and reviews, then merge. The PR body carries the orientation summary; the two delta specs were synced before the change was archived.
