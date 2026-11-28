@@ -13,6 +13,7 @@ const { createOpencodePlugin, eventDeadlines, toToolEvent } = await lib('opencod
 const { createRuntime } = await lib('runtime.mjs');
 const { installTool } = await lib('install.mjs');
 const { sessionStateDir } = await lib('state.mjs');
+const { default: hookedRules } = await import(pathToFileURL(join(ASSETS.hookedRules, 'handler.mjs')).href);
 
 const FIXTURES = join(import.meta.dirname, 'fixtures', 'opencode');
 const fx = (name, root) => JSON.parse(readFileSync(join(FIXTURES, `${name}.json`), 'utf8').replaceAll('/REPO', root));
@@ -3420,4 +3421,24 @@ test('a correction after the walk settles does not let a stale hook consume the 
     await p.dispose();
   }
   assert.ok(corrected.length > 0, `the window delivers the compaction as the corrected (G, C) (gaps ${corrected})`);
+});
+
+// The requires push rule of the delivery skill's gate, as a rule file (design D2).
+const PUSH_RULE_FILE = `---\npointer: "see AGENTS.md"\ngates: ["^\\\\s*git\\\\s+push\\\\b"]\nrequires: ["verify-pass"]\n---\nPush rule.\n`;
+
+test('push gate on OpenCode: a failing verify-pass proof denies execute.before', async () => {
+  const r = await repo();
+  await r.write('.agents/hooked-rules/push.md', PUSH_RULE_FILE);
+  const handler = {
+    ...hookedRules,
+    proofs: { 'verify-pass': () => 'verify-pass: the content changed since the last pass' },
+  };
+  const p = await plugin({ dir: r.dir, handlers: [handler] });
+  await assert.rejects(
+    p.hooks['execute.before'](shellInput(ROOT, 'git push')),
+    (err) =>
+      err instanceof Error &&
+      err.message.includes('Push rule.') &&
+      err.message.includes('verify-pass: the content changed since the last pass'),
+  );
 });

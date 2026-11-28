@@ -44,6 +44,8 @@ export interface LedgerOptions {
    * record something. The handler uses it to keep events that match no rule off the lock.
    */
   skip?: (ledger: Ledger, corrupt: boolean) => boolean;
+  /** Test seams inside a locked operation; nothing in the shipped handler passes them. */
+  hooks?: { afterRead?(): void };
 }
 
 /** What `holdLock` needs: the same lock choice and liveness as a ledger operation. */

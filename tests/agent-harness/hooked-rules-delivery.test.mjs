@@ -24,8 +24,9 @@ import { ASSETS, tempRepo, until } from './helpers.mjs';
 const lib = (file) => import(pathToFileURL(join(ASSETS.hookedRules, 'lib', file)).href);
 const { decide, capped, promptSkill, CONTEXT_CAP, requiredRules, requiresDenial, PROOF_RESERVE_MS } =
   await lib('deliver.mjs');
-const { acquireLedgerLock, withLedger, readLedger, bump, COMPACTIONS_FILE } = await lib('ledger.mjs');
+const { acquireLedgerLock, withLedger, readLedger, bump, COMPACTIONS_FILE, LOCK_FILE } = await lib('ledger.mjs');
 const { loadRules, parseRule, RULES_DIR } = await lib('rules.mjs');
+const { sessionDir, SESSION_FILE } = await lib('session.mjs');
 const { createRuntime } = await import(pathToFileURL(join(ASSETS.hookRuntime, 'lib', 'runtime.mjs')).href);
 const { sessionStateDir } = await import(pathToFileURL(join(ASSETS.hookRuntime, 'lib', 'state.mjs')).href);
 const { startWorker, terminateWorker } = await import(
@@ -85,15 +86,32 @@ function holdLock(r, agent = 'main') {
   return path;
 }
 
+// The session file's folder, as the handler computes it: the Git-common session directory shared by
+// the session's agent contexts.
+const sessionDirOf = (r) => sessionDir({ repoRoot: r.dir, host: 'claude-code', sessionId: 's1' });
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 // Seed a lock file with a complete owner record, as acquisition publishes it.
 function lockFile(token, pid = process.pid, at = Date.now()) {
   return JSON.stringify({ token, pid, at });
 }
 
-/** @typedef {{ agentId?: string, stateDir?: string, deadline?: number, signal?: AbortSignal, config?: Record<string, any> }} ContextOptions */
+/** @typedef {{ agentId?: string, stateDir?: string, deadline?: number, signal?: AbortSignal, config?: Record<string, any>, proof?: (name: string) => Promise<string | null>, failClosed?: (text: string) => void }} ContextOptions */
 
 /** @param {any} r @param {ContextOptions} [opts] */
-function context(r, { agentId = 'main', stateDir, deadline = Date.now() + 20000, signal, config = {} } = {}) {
+function context(
+  r,
+  {
+    agentId = 'main',
+    stateDir,
+    deadline = Date.now() + 20000,
+    signal,
+    config = {},
+    proof = async () => null,
+    failClosed = () => {},
+  } = {},
+) {
   return {
     repoRoot: r.dir,
     host: 'claude-code',
@@ -103,7 +121,8 @@ function context(r, { agentId = 'main', stateDir, deadline = Date.now() + 20000,
     signal: signal ?? new AbortController().signal,
     stateDir: stateDir ?? stateDirOf(r, agentId),
     config,
-    proof: async () => null,
+    proof,
+    failClosed,
     trace: () => {},
   };
 }
@@ -462,11 +481,288 @@ test('requires rule wins the cap over a deny-once rule', () => {
   assert.deepEqual(Object.keys(out.ledger.entries), ['p.md'], 'the deny-once rule is left out and not recorded');
 });
 
+// ---- a requires gate in the handler -------------------------------------------------------------
+
+// The requires gate's rules: the push rule plus a deny-once rule matching the same command. Every
+// failure case runs a control with the deny-once rule and no injected fault, so the control proves the
+// setup reaches the ledger and writes it (design D3).
+const denyOncePush = () => ruleOf('a-push.md', `gates: ["${REQUIRES_PUSH_FILE}"]`, 'Deny once.\n');
+const gatedHandler = (rules, options = {}) =>
+  createHookedRulesHandler({ loadRules: () => ({ rules, errors: [] }), ...options });
+
+async function control(r, opts = {}) {
+  const out = await call(gatedHandler([pushRule(), denyOncePush()]), r, shellBefore('git push'), opts);
+  assert.deepEqual(out, { deny: 'Deny once.' });
+  assert.equal(storedLedger(r).entries['a-push.md'].state, 'pending');
+}
+
+test('a requires gate arms fail-closed before resolving a proof', async () => {
+  const r = await repo();
+  const calls = [];
+  const out = await call(gatedHandler([pushRule()]), r, shellBefore('git push'), {
+    failClosed: (text) => calls.push(['arm', text]),
+    proof: async (name) => {
+      calls.push(['proof', name]);
+      return proofFailed;
+    },
+  });
+  assert.deepEqual(out, { deny: `Push rule.\n\n${proofFailed}` });
+  assert.deepEqual(
+    calls.map(([kind]) => kind),
+    ['arm', 'proof'],
+    'the arm happens before the first proof call',
+  );
+  assert.equal(
+    calls[0][1],
+    'Push rule.\n\nhooked-rules could not check verify-pass; retry the command',
+    'the armed text names the rules and the proofs it could not check',
+  );
+  await control(r);
+});
+
+test('a slow proof denies at the cutoff and leaves no unhandled rejection', async () => {
+  const r = await repo();
+  const unhandled = [];
+  const onUnhandled = (reason) => unhandled.push(reason);
+  process.on('unhandledRejection', onUnhandled);
+  let lateDone;
+  const lateSettled = new Promise((resolve) => (lateDone = resolve));
+  try {
+    const started = Date.now();
+    const out = await call(gatedHandler([pushRule()]), r, shellBefore('git push'), {
+      deadline: Date.now() + 2500,
+      proof: () =>
+        sleep(4000).then(() => {
+          lateDone();
+          return proofFailed;
+        }),
+    });
+    const elapsed = Date.now() - started;
+    assert.ok(out.deny.includes('verify-pass: proof timed out'), out.deny);
+    assert.ok(elapsed >= 800 && elapsed < 2500, `denied at the cutoff (${elapsed} ms)`);
+    const snapshot = readFileSync(ledgerPath(r));
+    await lateSettled;
+    await sleep(50); // a turn for any handler attached to the late result
+    assert.deepEqual(readFileSync(ledgerPath(r)), snapshot, 'the late proof wrote nothing');
+    assert.deepEqual(unhandled, [], 'the late settle rejected nothing');
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+  }
+  await control(r);
+});
+
+test('a rejected proof denies with its error', async () => {
+  const r = await repo();
+  const out = await call(gatedHandler([pushRule()]), r, shellBefore('git push'), {
+    proof: async () => {
+      throw new Error('x');
+    },
+  });
+  assert.deepEqual(out, { deny: `Push rule.\n\nverify-pass: x` });
+  await control(r);
+});
+
+test('two applying rules resolve a shared proof once', async () => {
+  const r = await repo();
+  const other = ruleOf('q.md', `gates: ["${REQUIRES_PUSH_FILE}"]\nrequires: ["verify-pass"]`, 'Also push.\n');
+  const names = [];
+  let armed;
+  const out = await call(gatedHandler([pushRule(), other]), r, shellBefore('git push'), {
+    failClosed: (text) => (armed = text),
+    proof: async (name) => {
+      names.push(name);
+      return proofFailed;
+    },
+  });
+  assert.deepEqual(names, ['verify-pass'], 'one resolution per distinct name');
+  assert.deepEqual(out, { deny: `Push rule.\n\n${proofFailed}\n\nAlso push.\n\n${proofFailed}` });
+  assert.equal(
+    armed,
+    'Push rule.\n\nAlso push.\n\nhooked-rules could not check verify-pass; retry the command',
+    'the arm names each proof once, in requires order',
+  );
+  await control(r);
+});
+
+test('a lost ledger lock still denies a failing proof', async () => {
+  const r = await repo();
+  mkdirSync(stateDirOf(r), { recursive: true });
+  const seeded = JSON.stringify(empty());
+  writeFileSync(ledgerPath(r), seeded);
+  const lock = await acquireLedgerLock(stateDirOf(r));
+  assert.ok(lock);
+  try {
+    const out = await call(gatedHandler([pushRule()]), r, shellBefore('git push'), {
+      proof: async () => proofFailed,
+    });
+    assert.deepEqual(out, { deny: `Push rule.\n\n${proofFailed}` });
+    assert.equal(readFileSync(ledgerPath(r), 'utf8'), seeded, 'nothing is written under a lost lock');
+  } finally {
+    lock.release();
+  }
+  await control(r);
+});
+
+test('a lock taken over before the write still denies', async () => {
+  const r = await repo();
+  let takenOver = false;
+  const handler = gatedHandler([pushRule()], {
+    ledgerHooks: {
+      afterRead() {
+        takenOver = true;
+        renameSync(lockPath(r), `${lockPath(r)}.taken`);
+        writeFileSync(lockPath(r), lockFile('held'));
+      },
+    },
+  });
+  try {
+    const out = await call(handler, r, shellBefore('git push'), { proof: async () => proofFailed });
+    assert.equal(takenOver, true, 'the hook ran between the read and the write');
+    assert.deepEqual(out, { deny: `Push rule.\n\n${proofFailed}` });
+    assert.equal(existsSync(ledgerPath(r)), false, 'the taken-over dispatch wrote nothing');
+  } finally {
+    rmSync(`${lockPath(r)}.taken`, { force: true });
+    rmSync(lockPath(r), { force: true });
+  }
+  await control(r);
+});
+
+test('an expired call still returns the denial', async () => {
+  const r = await repo();
+  const controller = new AbortController();
+  controller.abort();
+  const out = await call(gatedHandler([pushRule()]), r, shellBefore('git push'), {
+    signal: controller.signal,
+    proof: async () => proofFailed,
+  });
+  assert.deepEqual(out, { deny: `Push rule.\n\n${proofFailed}` });
+  assert.equal(existsSync(ledgerPath(r)), false, 'an expired call writes nothing');
+  await control(r);
+});
+
+test('a state write error still denies', async (t) => {
+  if (typeof process.getuid === 'function' && process.getuid() === 0) {
+    t.skip('root keeps a 0o500 folder writable');
+    return;
+  }
+  const r = await repo();
+  mkdirSync(stateDirOf(r), { recursive: true });
+  chmodSync(stateDirOf(r), 0o500);
+  try {
+    const out = await call(gatedHandler([pushRule()]), r, shellBefore('git push'), {
+      proof: async () => proofFailed,
+    });
+    assert.deepEqual(out, { deny: `Push rule.\n\n${proofFailed}` });
+    assert.equal(existsSync(ledgerPath(r)), false, 'nothing is written');
+  } finally {
+    chmodSync(stateDirOf(r), 0o755);
+  }
+  await control(r);
+});
+
+test('a lost session lock still denies a failing proof', async () => {
+  const r = await repo();
+  const dir = sessionDirOf(r);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, SESSION_FILE), '{ not json');
+  writeFileSync(join(dir, LOCK_FILE), lockFile('held'));
+  try {
+    const out = await call(gatedHandler([pushRule()]), r, shellBefore('git push'), {
+      proof: async () => proofFailed,
+    });
+    assert.deepEqual(out, { deny: `Push rule.\n\n${proofFailed}` });
+    assert.equal(readFileSync(join(dir, SESSION_FILE), 'utf8'), '{ not json', 'the session file is unchanged');
+    assert.equal(existsSync(ledgerPath(r)), false, 'no ledger is written');
+  } finally {
+    rmSync(join(dir, LOCK_FILE), { force: true });
+  }
+  await control(r);
+});
+
+test('a held proof passes without a lock write', async () => {
+  const r = await repo();
+  assert.equal(await call(gatedHandler([pushRule()]), r, shellBefore('git push')), null);
+  assert.equal(existsSync(ledgerPath(r)), false, 'nothing is written when every proof holds');
+  await control(r);
+  assert.equal(storedLedger(r).entries['p.md'], undefined, 'a rule whose proof held stays unrecorded');
+});
+
+test('a ledger failure after the proofs held passes', async () => {
+  const r = await repo();
+  const stateFile = join(r.dir, '.state-file');
+  writeFileSync(stateFile, 'x');
+  const out = await call(gatedHandler([pushRule()]), r, shellBefore('git push'), {
+    stateDir: stateFile,
+    proof: async () => null,
+  });
+  assert.equal(out, null, 'a ledger failure does not deny when every proof held');
+  await control(r);
+});
+
+test('a proof the runtime did not register denies', async () => {
+  const r = await repo();
+  const out = await call(gatedHandler([pushRule()]), r, shellBefore('git push'), {
+    proof: async () => 'proof verify-pass is not registered',
+  });
+  assert.deepEqual(out, { deny: `Push rule.\n\nproof verify-pass is not registered` });
+  await control(r);
+});
+
+test('a throw while recording still denies', async () => {
+  const r = await repo();
+  const stateFile = join(r.dir, '.state-file');
+  writeFileSync(stateFile, 'x');
+  const out = await call(gatedHandler([pushRule()]), r, shellBefore('git push'), {
+    stateDir: stateFile,
+    proof: async () => proofFailed,
+  });
+  assert.deepEqual(out, { deny: `Push rule.\n\n${proofFailed}` });
+  await control(r);
+});
+
+// A worker probe that wraps the built handler and exits from its proof stub, after the handler armed.
+const EXIT_PROOF = `
+import handler from ${JSON.stringify(pathToFileURL(join(ASSETS.hookedRules, 'handler.mjs')).href)};
+export default {
+  name: 'hooked-rules',
+  events: [...handler.events],
+  timeouts: handler.timeouts,
+  manual: handler.manual,
+  handle(event, ctx) {
+    return handler.handle(event, { ...ctx, proof: () => process.exit(1) });
+  },
+};
+`;
+
+test('a worker exit after arming denies through the runtime', async () => {
+  const r = await repo({
+    '.agents/hooked-rules/push.md': RULE(
+      `gates: ["${REQUIRES_PUSH_FILE}"]\nrequires: ["verify-pass"]\nexempt: ["--dry-run"]`,
+      'Push rule.',
+    ),
+  });
+  const toolDir = join(r.dir, '.agents', 'harness', 'exit-probe');
+  mkdirSync(toolDir, { recursive: true });
+  writeFileSync(join(toolDir, 'handler.mjs'), EXIT_PROOF);
+  const probe = await startWorker(toolDir, { tool: 'exit-probe' });
+  try {
+    const out = await createRuntime({ repoRoot: r.dir, host: 'claude-code', handlers: [probe] }).dispatch(
+      structuredClone(shellBefore('git push')),
+      { sessionId: 's1', agentId: 'main', hostDeadline: Date.now() + 10000 },
+    );
+    assert.ok(out.deny?.startsWith('Push rule.\n\nhooked-rules could not check verify-pass'), out.deny);
+  } finally {
+    await probe.close();
+  }
+  await control(r);
+});
+
 // ---- the handler --------------------------------------------------------------------------------
 
 test('the handler declares its events and manual text', () => {
   assert.equal(h.name, 'hooked-rules');
   assert.deepEqual([...h.events], ['tool.before', 'tool.after', 'prompt', 'turn.end', 'compact', 'session.start']);
+  assert.deepEqual(h.timeouts, { 'tool.before': 20000 }, 'a requires gate resolves proofs inside this budget');
   assert.equal(
     h.manual,
     'Read the hooked rules listed in AGENTS.md (.agents/hooked-rules/) by hand at the moments they name.',
