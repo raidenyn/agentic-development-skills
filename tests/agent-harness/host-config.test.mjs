@@ -10,7 +10,7 @@ const { mergeClaudeSettings, mergeOpencodeConfig, requireNode22 } = await import
 );
 const COMMAND = 'node "$CLAUDE_PROJECT_DIR/.agents/harness/hook-runtime/claude.mjs"';
 const PLUGIN = './.agents/harness/hook-runtime/opencode';
-const EVENTS = { PreToolUse: 10, Stop: 1800 };
+const EVENTS = { PreToolUse: 30, Stop: 1800 };
 
 test('mergeClaudeSettings keeps foreign entries and is idempotent', async () => {
   const foreign = { matcher: 'Bash', hooks: [{ type: 'command', command: 'other' }] };
@@ -26,11 +26,25 @@ test('mergeClaudeSettings keeps foreign entries and is idempotent', async () => 
   assert.deepEqual(s.enabledPlugins, { x: true });
   assert.equal(s.hooks.PreToolUse.length, 2);
   assert.equal(s.hooks.PreToolUse[1].hooks[0].command, COMMAND);
-  assert.equal(s.hooks.PreToolUse[1].hooks[0].timeout, 10);
+  assert.equal(s.hooks.PreToolUse[1].hooks[0].timeout, 30);
   assert.equal(s.hooks.Stop[0].hooks[0].timeout, 1800);
   const bytes = readFileSync(file);
   assert.equal(mergeClaudeSettings(r.dir, COMMAND, EVENTS).code, 0);
   assert.deepEqual(readFileSync(file), bytes);
+  await r.cleanup();
+});
+
+test('fresh install writes 30 for PreToolUse', async () => {
+  const mapped = { PreToolUse: 30, UserPromptSubmit: 10, PreCompact: 10, SessionStart: 10 };
+  const r = await tempRepo();
+  assert.equal(mergeClaudeSettings(r.dir, COMMAND, mapped).code, 0);
+  const s = JSON.parse(readFileSync(join(r.dir, '.claude/settings.json'), 'utf8'));
+  for (const [event, timeout] of Object.entries(mapped)) {
+    assert.equal(s.hooks[event].length, 1, `${event}: one entry`);
+    assert.equal(s.hooks[event][0].matcher, undefined, `${event}: no matcher`);
+    assert.equal(s.hooks[event][0].hooks[0].command, COMMAND, `${event}: the runtime command`);
+    assert.equal(s.hooks[event][0].hooks[0].timeout, timeout, `${event}: the mapped timeout`);
+  }
   await r.cleanup();
 });
 
