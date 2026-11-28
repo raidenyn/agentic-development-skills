@@ -396,13 +396,18 @@ class WorkerRecord {
         if (result && typeof result === 'object') {
           if (msg.hasAck) result.ack = () => this.blockCallback('ack', requestId);
           if (msg.hasRelease) result.release = () => this.blockCallback('release', requestId);
+          // A release-only block has no handler-visible ack, so confirmed delivery settles its worker
+          // callback instead: the callback is discarded without invoking release.
+          if (msg.hasRelease && !msg.hasAck) result.settle = () => this.blockCallback('settle', requestId);
         }
         return p.resolve(result);
       }
       case 'proof.result':
       case 'acked':
-      case 'released': {
-        const kind = type === 'proof.result' ? 'proof' : type === 'acked' ? 'ack' : 'release';
+      case 'released':
+      case 'settled': {
+        const kind =
+          type === 'proof.result' ? 'proof' : type === 'acked' ? 'ack' : type === 'settled' ? 'settle' : 'release';
         const p = this.finish(kind, requestId);
         this.refresh();
         if (!p) return;

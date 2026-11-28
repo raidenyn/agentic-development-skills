@@ -914,8 +914,11 @@ async function setup(ctx, { runtimeFactory, setTimer, clearTimer, capabilities, 
     if (foreignNow(sid)) return;
     const { r, sent } = await sendSynthetic(sid, text, resume);
     if (!sent) return; // the session turned foreign at the host call: no ack and no release
-    if ('value' in r && resume) await callBounded(merged.ack);
-    else if ('error' in r || !resume) await callBounded(merged.release); // a timeout leaves the charge
+    if ('value' in r && resume) {
+      await callBounded(merged.ack);
+      // A release-only block has no ack: settle discards its worker callback without releasing it.
+      await callBounded(merged.settle);
+    } else if ('error' in r || !resume) await callBounded(merged.release); // a timeout leaves the charge
   }
 
   async function compact(sid) {

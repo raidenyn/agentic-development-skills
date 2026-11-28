@@ -46,36 +46,22 @@ const clean = (id) => {
   return s === '' || /^\.+$/.test(s) ? `_${s}` : s;
 };
 
-export function rootSessionStatePath({ repoRoot, tool, host, sessionId }) {
-  return join(toolStateDir(repoRoot, tool), 'sessions', `${clean(host)}-${clean(sessionId)}`);
-}
-
-export function rootSessionStateDir(key) {
-  const dir = rootSessionStatePath(key);
+export function rootSessionStateDir({ repoRoot, tool, host, sessionId }) {
+  const dir = join(toolStateDir(repoRoot, tool), 'sessions', `${clean(host)}-${clean(sessionId)}`);
   mkdirSync(dir, { recursive: true });
   return dir;
 }
 
 // <git common dir>/agent-harness/<tool>/sessions/<host>-<session>: session state that follows the
-// session across the repository's worktrees. In a main checkout it is rootSessionStatePath.
-export function commonSessionPath({ repoRoot, tool, host, sessionId }) {
-  return join(gitCommonDir(repoRoot), 'agent-harness', tool, 'sessions', `${clean(host)}-${clean(sessionId)}`);
-}
-
-export function commonSessionDir(key) {
-  const dir = commonSessionPath(key);
+// session across the repository's worktrees. In a main checkout it is rootSessionStateDir.
+export function commonSessionDir({ repoRoot, tool, host, sessionId }) {
+  const dir = join(gitCommonDir(repoRoot), 'agent-harness', tool, 'sessions', `${clean(host)}-${clean(sessionId)}`);
   mkdirSync(dir, { recursive: true });
   return dir;
 }
 
-// The `*Path` helpers never create the directory: use them for existence and removal checks, so a
-// session that never had state leaves no directory behind. The `*Dir` helpers create it for a write.
-export function sessionStatePath({ repoRoot, tool, host, sessionId, agentId }) {
-  return join(rootSessionStatePath({ repoRoot, tool, host, sessionId }), clean(agentId ?? 'main'));
-}
-
-export function sessionStateDir(key) {
-  const dir = sessionStatePath(key);
+export function sessionStateDir({ repoRoot, tool, host, sessionId, agentId }) {
+  const dir = join(rootSessionStateDir({ repoRoot, tool, host, sessionId }), clean(agentId ?? 'main'));
   mkdirSync(dir, { recursive: true });
   return dir;
 }

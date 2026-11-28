@@ -1,7 +1,7 @@
 // Generated from src/hook-runtime/lib/worker-entry.mts by scripts/build.mts. Do not edit.
-// The worker side (design D3): import one handler, answer `event`, `proof`, `ack` and `release`
-// messages from the supervisor. Spawning, the gate lock, proofs of other handlers and traces are
-// message calls to the supervisor; this thread never starts a process or touches a lock itself.
+// The worker side (design D3): import one handler, answer `event`, `proof`, `ack`, `release` and
+// `settle` messages from the supervisor. Spawning, the gate lock, proofs of other handlers and traces
+// are message calls to the supervisor; this thread never starts a process or touches a lock itself.
 import { pathToFileURL } from 'node:url';
 import { parentPort, workerData } from 'node:worker_threads';
 
@@ -150,11 +150,13 @@ async function runProof({ requestId, name, context }) {
 }
 
 async function runBlockCallback({ type, requestId }) {
-  const reply = type === 'ack' ? 'acked' : 'released';
+  const reply = type === 'ack' ? 'acked' : type === 'settle' ? 'settled' : 'released';
   const entry = blocks.get(requestId);
   blocks.delete(requestId);
   try {
-    const fn = entry?.[type];
+    // Settle discards a release-only callback on confirmed delivery; it never invokes the handler's
+    // release. Ack and release keep their meaning.
+    const fn = type === 'settle' ? undefined : entry?.[type];
     if (typeof fn === 'function') await fn();
     post({ type: reply, requestId, ok: true });
   } catch (err) {
@@ -171,6 +173,7 @@ parentPort.on('message', (msg) => {
       return void runProof(msg);
     case 'ack':
     case 'release':
+    case 'settle':
       return void runBlockCallback(msg);
     case 'spawn.data':
       return void calls.get(msg.callId)?.onData?.(msg.stream, msg.chunk);

@@ -1,37 +1,59 @@
 // Generated from src/hooked-rules/handler.mts by scripts/build.mts. Do not edit.
 // The hooked-rules handler (design D4, D5): delivers rule texts at a skill, a `/<skill>` prompt or
-// a successful command, denies a gated command once, and keeps one ledger per agent context. Any
-// failure passes the host's call with the manual text (design D6); the event budget stays the
-// runtime default because the handler does no process work.
-import { decide } from './lib/deliver.mjs';
-import { bump, withLedger } from './lib/ledger.mjs';
+// a successful command, denies a gated command once, and keeps one ledger per agent context. It also
+// keeps the session file, shared by the session's agent contexts, that records the apply flag and the
+// change names the turn end reads. Any failure passes the host's call with the manual text (design
+// D6); the event budget stays the runtime default because the handler does no process work.
+import { decide, stopText } from './lib/deliver.mjs';
+import { bump, holdLock, readLedgerState, withLedger } from './lib/ledger.mjs';
 import { loadRules } from './lib/rules.mjs';
+import { readSession, recordSession, SESSION_LOST, sessionDir, withSession, writeSession } from './lib/session.mjs';
+import { changeRoots, finalizePending } from './lib/stops.mjs';
+import { stopsConfig } from './lib/stops-config.mjs';
 
-const EVENTS = ['tool.before', 'tool.after', 'prompt', 'compact', 'session.start'];
+const EVENTS = ['tool.before', 'tool.after', 'prompt', 'turn.end', 'compact', 'session.start'];
 const MANUAL = 'Read the hooked rules listed in AGENTS.md (.agents/hooked-rules/) by hand at the moments they name.';
 const LOST = 'the ledger lock could not be won in time';
+const CONFIG = '.agents/harness.json';
+// The stop predicate this path implements, the newest stop records kept, and the release's own
+// window from the moment it is called.
+const FINALIZE_PENDING = 'superspec-finalize-pending';
+const STOP_CAP = 40;
+const RELEASE_MS = 1000;
 
 const issueKey = (issue) => `${issue.path}: ${issue.message}`;
 const expired = (ctx) => ctx.signal.aborted || Date.now() >= ctx.deadline;
 const isRoot = (ctx) => (ctx.agentId ?? 'main') === 'main';
+// The Git-common session directory, shared by every agent context of the session in this repository's
+// worktrees; it is read from the filesystem, so the handler never runs git.
+const sessionOf = (ctx) => sessionDir({ repoRoot: ctx.repoRoot, host: ctx.host, sessionId: ctx.sessionId });
+
+// A stop record's phase: the change name, the newest apply iteration and the verify state. The NUL
+// separates the fields, so no name and number pair can spell another pair.
+const phaseKey = (change, iteration, verify) => `${change}\0${iteration}\0${verify}`;
+
+// A stop record id that is unique within and across dispatches; the release removes by exactly this.
+let stopCounter = 0;
+const newStopId = () =>
+  `${process.pid}-${Date.now().toString(36)}-${stopCounter++}-${Math.random().toString(36).slice(2)}`;
 
 // A folder that cannot be read at all is not an invalid rule among valid siblings: it rejects, so the
 // runtime emits its fail-open notice with this handler's manual. Individual file errors stay in the
 // load result, so valid siblings keep delivering and the startup report names each bad file.
-function loadChecked(load, ctx) {
-  const result = load(ctx.repoRoot);
+function loadChecked(load, ctx, options) {
+  const result = load(ctx.repoRoot, options);
   const failed = result.errors.find((issue) => issue.directory);
   if (failed) throw new Error(`${failed.path} ${failed.message}`);
   return result;
 }
 
-// The session-start report of the load errors this context has not been told about yet.
+// The session-start report of the issues this context has not been told about yet: invalid rule
+// files and an invalid config section, each keyed by its path so it is reported once.
 function reportText(errors) {
-  const what = errors.length === 1 ? 'a rule file' : `${errors.length} rule files`;
-  const verb = errors.length === 1 ? 'was' : 'were';
+  const what = errors.length === 1 ? '1 issue' : `${errors.length} issues`;
   const fix = errors.length === 1 ? 'it' : 'them';
   const lines = errors.map((issue) => `- ${issueKey(issue)}`).join('\n');
-  return `hooked-rules: ${what} could not be read and ${verb} skipped; fix ${fix} so the rules deliver again:\n\n${lines}\n\n${MANUAL}`;
+  return `hooked-rules: ${what} found; fix ${fix} so the rules deliver again:\n\n${lines}\n\n${MANUAL}`;
 }
 
 const resultOf = (value) => {
@@ -39,52 +61,152 @@ const resultOf = (value) => {
   return 'deny' in value ? { deny: value.deny } : { context: value.context };
 };
 
-/** The hooked-rules handler; `loadRules` lets a test supply the rules it matches. */
-export function createHookedRulesHandler({ loadRules: load = loadRules } = {}) {
-  // A moment or a gate: decide on the ledger under its lock, then record what the call decided. The
+/**
+ * The hooked-rules handler; `loadRules` lets a test supply the rules it matches, and `withSession`
+ * lets it drive the session lock's late-takeover path without a real race.
+ */
+export function createHookedRulesHandler({ loadRules: load = loadRules, withSession: useSession = withSession } = {}) {
+  // A moment or a gate: decide on the ledger under its lock, then record what the call decided, and
+  // keep the session-wide facts (the apply flag and the change names) that the turn end reads. The
   // deadline and abort check sits right before the write, so a result the runtime drops is not
   // recorded as delivered. A match or persistence failure rejects, so the runtime shows the manual
-  // notice and the host's call still passes. Most shell events match no rule: an unlocked read proves
-  // that and skips the lock, so a sibling shell call cannot contend for it.
-  const deliver = (stateDir, event, ctx) => {
-    const check = (ledger) => decide(loadChecked(load, ctx).rules, ledger, event);
-    return withLedger(
-      stateDir,
-      (ledger, locked) => {
-        const decision = check(ledger);
-        if (!locked) {
-          // A lost lock must not swallow a gate: the runtime's failure notice names the manual. A
-          // moment still returns its context, which costs at most a second delivery in that event.
-          if (decision.result !== null && 'deny' in decision.result) throw new Error(LOST);
-          if (expired(ctx)) return null;
-          return { ledger, value: decision.result };
-        }
+  // notice and the host's call still passes. Most shell events match no rule: an unlocked read of both
+  // files proves that and skips both locks, so a sibling shell call cannot contend for either.
+  const deliver = async (stateDir, event, ctx, options) => {
+    const check = (ledger) => decide(loadChecked(load, ctx, options).rules, ledger, event);
+    const operation = (ledger, locked) => {
+      const decision = check(ledger);
+      if (!locked) {
+        // A lost lock must not swallow a gate: the runtime's failure notice names the manual. A
+        // moment still returns its context, which costs at most a second delivery in that event.
+        if (decision.result !== null && 'deny' in decision.result) throw new Error(LOST);
         if (expired(ctx)) return null;
-        return { ledger: decision.ledger, value: decision.result };
+        return { ledger, value: decision.result };
+      }
+      if (expired(ctx)) return null;
+      return { ledger: decision.ledger, value: decision.result };
+    };
+    const ledgerOptions = {
+      live: () => !expired(ctx),
+      lock: ctx.lock,
+      skip: (ledger, corrupt) => {
+        if (expired(ctx)) return true;
+        if (corrupt) return false;
+        const decision = check(ledger);
+        return decision.result === null && decision.ledger === ledger;
       },
-      {
-        live: () => !expired(ctx),
-        lock: ctx.lock,
-        skip: (ledger, corrupt) => {
-          if (expired(ctx)) return true;
-          if (corrupt) return false;
-          const decision = check(ledger);
-          return decision.result === null && decision.ledger === ledger;
-        },
+    };
+
+    // Only an intact file can prove that nothing changes: a broken one is repaired under its lock.
+    const session = sessionOf(ctx);
+    const ledgerPeek = readLedgerState(stateDir);
+    const sessionPeek = readSession(session);
+    const decision = check(ledgerPeek.ledger);
+    const recorded = recordSession(sessionPeek.state, event);
+    const ledgerChanges = ledgerPeek.corrupt || decision.ledger !== ledgerPeek.ledger;
+    const sessionChanges = sessionPeek.corrupt || recorded !== sessionPeek.state;
+    if (!sessionChanges && !ledgerChanges) return resultOf(decision.result);
+    if (expired(ctx)) return null;
+    // The session holds the facts that cannot be recovered, and a ledger write lost after it only
+    // delivers again, so the session is written first. The lock order is therefore session, then
+    // ledger, the only order any path takes, so it cannot deadlock with a turn end that takes only the
+    // session lock. An event that changes only the ledger keeps the ledger's own lost-lock behaviour.
+    if (!sessionChanges) return resultOf(await withLedger(stateDir, operation, ledgerOptions));
+    const held = await holdLock(session, { live: () => !expired(ctx), lock: ctx.lock });
+    try {
+      // Nothing is written under a lost session lock, so the runtime shows the manual notice and both
+      // files are left as they were: the rule stays undelivered and delivers at the next matching event.
+      if (!held.locked) throw new Error(SESSION_LOST);
+      // Recomputed under the lock: the unlocked result only decided that a lock was needed, so two
+      // parallel `openspec --change` calls never lose a name and a parallel arming is not lost.
+      const current = readSession(session);
+      const next = recordSession(current.state, event);
+      // Ownership and then liveness are the last reads before the write: a lock another dispatch took
+      // over rejects here, and an event that expired during the lock or the recomputation writes
+      // nothing. Liveness is last so a slow ownership read cannot let an expired event write.
+      if (!held.owned()) throw new Error(SESSION_LOST);
+      if (expired(ctx)) return null;
+      if (current.corrupt || next !== current.state) writeSession(session, next);
+      return resultOf(await withLedger(stateDir, operation, ledgerOptions));
+    } finally {
+      await held.release();
+    }
+  };
+
+  // The turn-end stop reminder: one block per pending finalize phase, then the phase's record. The
+  // cheap checks run unlocked and write nothing, so a turn end that cannot block costs no lock. The
+  // decision and the write are made under the session lock alone; the ledger is never touched, so the
+  // stop rules stay undelivered and the next matching moment still delivers them. A lost lock throws,
+  // so the runtime shows the manual notice and neither a block nor a record is made; an unreadable
+  // receipt propagates for the same reason.
+  const stop = async (event, ctx, options) => {
+    if (!isRoot(ctx)) return null;
+    if (event.background !== 0) return null;
+    const stops = options.stops ?? [];
+    if (stops.length === 0) return null;
+    const gated = loadChecked(load, ctx, options).rules.filter((rule) => rule.stops.includes(FINALIZE_PENDING));
+    if (gated.length === 0) return null;
+    const session = sessionOf(ctx);
+    // The unlocked peek only decides whether the session was armed; it is read again under the lock.
+    if (!readSession(session).state.applied) return null;
+    return useSession(
+      session,
+      (state, locked) => {
+        // An event that expired while its queue turn was pending passes without a block.
+        if (expired(ctx)) return null;
+        if (!locked) throw new Error(SESSION_LOST);
+        if (!state.applied) return null;
+        const recorded = new Set(state.stops.map((record) => phaseKey(record.change, record.iteration, record.verify)));
+        const target = finalizePending(changeRoots(ctx.repoRoot), state.changes).find(
+          (change) => !recorded.has(phaseKey(change.name, change.iteration, change.verify)),
+        );
+        if (target === undefined) return null;
+        // As for a moment, a result the runtime drops is not recorded as delivered.
+        if (expired(ctx)) return null;
+        const id = newStopId();
+        const records = [
+          ...state.stops,
+          { change: target.name, iteration: target.iteration, verify: target.verify, id },
+        ];
+        const kept = records.length > STOP_CAP ? records.slice(records.length - STOP_CAP) : records;
+        // OpenCode releases a superseded block after the event has ended, so the release takes its own
+        // window from the moment it is called, never the event's deadline or signal. It removes exactly
+        // its own record; a lost lock, whether at acquisition or at the write, keeps the record and
+        // resolves, which errs toward one missed reminder over a repeated one.
+        const release = async () => {
+          const until = Date.now() + RELEASE_MS;
+          try {
+            await useSession(
+              session,
+              (current, owned) => {
+                if (!owned) return null;
+                const remaining = current.stops.filter((record) => record.id !== id);
+                if (remaining.length === current.stops.length) return null;
+                return { state: { ...current, stops: remaining }, value: undefined };
+              },
+              { live: () => Date.now() < until, lock: ctx.lock },
+            );
+          } catch (error) {
+            if (!(error instanceof Error && error.message === SESSION_LOST)) throw error;
+          }
+        };
+        return { state: { ...state, stops: kept }, value: { block: stopText(gated, target.name), release } };
       },
-    ).then(resultOf);
+      { live: () => !expired(ctx), lock: ctx.lock },
+    );
   };
 
   // The startup diagnostic is not a moment: it waits until its keys can be recorded, so a lock
   // timeout cannot show the same report at the next session start.
-  const report = (stateDir, ctx) =>
+  const report = (stateDir, ctx, config) =>
     withLedger(
       stateDir,
       (ledger, locked) => {
         if (!locked) return null;
         if (expired(ctx)) return null;
-        const { errors } = loadChecked(load, ctx);
-        const fresh = errors.filter((issue) => !ledger.reported.includes(issueKey(issue)));
+        const { errors } = loadChecked(load, ctx, { stops: config.stops });
+        const issues = [...errors, ...config.errors.map((message) => ({ path: CONFIG, message }))];
+        const fresh = issues.filter((issue) => !ledger.reported.includes(issueKey(issue)));
         if (fresh.length === 0) return { ledger, value: null };
         const value = { context: reportText(fresh) };
         return { ledger: { ...ledger, reported: [...ledger.reported, ...fresh.map(issueKey)] }, value };
@@ -99,6 +221,10 @@ export function createHookedRulesHandler({ loadRules: load = loadRules } = {}) {
     async handle(event, ctx) {
       const stateDir = ctx?.stateDir;
       if (typeof stateDir !== 'string' || stateDir === '') return null;
+      // The config section is read once per event: an invalid one switches nothing on, and the
+      // session-start report names its errors.
+      const config = stopsConfig(ctx.config);
+      const options = { stops: config.stops };
       switch (event?.type) {
         case 'compact':
           await bump(stateDir, { signal: ctx.signal, deadline: ctx.deadline });
@@ -110,16 +236,18 @@ export function createHookedRulesHandler({ loadRules: load = loadRules } = {}) {
             return null;
           }
           if (!isRoot(ctx)) return null;
-          return report(stateDir, ctx);
+          return report(stateDir, ctx, config);
         case 'tool.before':
           // A gate is checked on a shell command only; an edit or read call never denies.
           if (event.tool?.kind !== 'shell') return null;
-          return deliver(stateDir, event, ctx);
+          return deliver(stateDir, event, ctx, options);
         case 'tool.after':
           if (event.ok !== true) return null;
-          return deliver(stateDir, event, ctx);
+          return deliver(stateDir, event, ctx, options);
         case 'prompt':
-          return deliver(stateDir, event, ctx);
+          return deliver(stateDir, event, ctx, options);
+        case 'turn.end':
+          return stop(event, ctx, options);
         default:
           return null;
       }

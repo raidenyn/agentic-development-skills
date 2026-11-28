@@ -19,22 +19,47 @@ export function promptSkill(prompt: string): string | null {
   return word.slice(1);
 }
 
-/** The included rules and their joined text: each whole, in rule-name order, at most CONTEXT_CAP bytes. */
-export function capped(items: [Rule, string][]): { included: Rule[]; text: string } {
+/**
+ * The included rules and their joined text: a prefix, then each whole rule text in rule-name order,
+ * at most CONTEXT_CAP UTF-8 bytes. The prefix and the blank line after it count against the cap, so
+ * a stop line leaves less room for rules; when no rule fits, the text is the prefix alone, with no
+ * trailing blank line.
+ */
+export function capped(items: [Rule, string][], prefix = ''): { included: Rule[]; text: string } {
   const included: Rule[] = [];
   const parts: string[] = [];
-  let size = 0;
+  let size = Buffer.byteLength(prefix, 'utf8');
   const sorted = [...items].sort(([a], [b]) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   for (const [rule, part] of sorted) {
     if (!part) continue; // unreachable for a parsed rule; a rule with no text is never credited
-    const separator = parts.length > 0 ? RULE_SEPARATOR : '';
-    const added = Buffer.byteLength(separator, 'utf8') + Buffer.byteLength(part, 'utf8');
+    // Existing callers pass no prefix, so their first rule keeps no separator; a prefix always has one
+    // blank line after it once a rule follows.
+    const lead = parts.length > 0 || prefix !== '' ? RULE_SEPARATOR : '';
+    const added = Buffer.byteLength(lead, 'utf8') + Buffer.byteLength(part, 'utf8');
     if (size + added > CONTEXT_CAP) continue;
     included.push(rule);
     parts.push(part);
     size += added;
   }
-  return { included, text: parts.join(RULE_SEPARATOR) };
+  const text =
+    parts.length === 0
+      ? prefix
+      : prefix === ''
+        ? parts.join(RULE_SEPARATOR)
+        : `${prefix}${RULE_SEPARATOR}${parts.join(RULE_SEPARATOR)}`;
+  return { included, text };
+}
+
+/** The stop line naming the change: the reminder's first line, counted against CONTEXT_CAP. */
+export const STOP_LINE = (change: string): string =>
+  `Change \`${change}\` has an apply receipt and no finalize receipt. Run verify if it has not run, then finalize now. If a rule requires you to ask the user, or the user told you to stop, say which and end your turn; the next stop is not blocked.`;
+
+/** The stop block for a change: the stop line, one blank line, then the rule texts that fit. */
+export function stopText(rules: Rule[], change: string): string {
+  return capped(
+    rules.map((rule) => [rule, ruleText(rule.body)] as [Rule, string]),
+    STOP_LINE(change),
+  ).text;
 }
 
 /** The entry for rule when it was recorded at the current generation, or null. */
