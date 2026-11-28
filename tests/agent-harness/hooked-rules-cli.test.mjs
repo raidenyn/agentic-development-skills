@@ -180,6 +180,91 @@ test('install, update and check: a key in the config section is refused and name
   assert.match(check.stderr, /unknown key "x" in "hooked-rules"/);
 });
 
+test('check: an unknown stop predicate in the config section fails naming it and the known one', async () => {
+  const r = await withRuntime();
+  assert.equal((await hr(r, 'install')).code, 0);
+  const config = json(r, CONFIG);
+  config['hooked-rules'] = { stops: ['nope'] };
+  write(r, CONFIG, `${JSON.stringify(config, null, 2)}\n`);
+
+  const check = await installedHr(r, 'check');
+  assert.equal(check.code, 1);
+  assert.match(check.stderr, /\.agents\/harness\.json: .*nope/);
+  assert.match(check.stderr, /superspec-finalize-pending/);
+});
+
+test('install and update: the stops switch is accepted and update keeps the section byte-for-byte', async () => {
+  const r = await withRuntime();
+  const section = '{\n  "hooked-rules": {"stops": ["superspec-finalize-pending"]}\n}\n';
+  write(r, CONFIG, section);
+
+  const installed = await hr(r, 'install');
+  assert.equal(installed.code, 0, installed.stderr);
+  assert.equal(read(r, CONFIG), section);
+
+  const updated = await hr(r, 'update');
+  assert.equal(updated.code, 0, updated.stderr);
+  assert.equal(read(r, CONFIG), section);
+});
+
+test('check: a rule with stops fails while the config switches no predicate on', async () => {
+  const r = await withRuntime();
+  assert.equal((await hr(r, 'install')).code, 0);
+  write(r, `${RULES}/stop.md`, rule('p', 'stops: ["superspec-finalize-pending"]'));
+
+  const check = await installedHr(r, 'check');
+  assert.equal(check.code, 1);
+  assert.match(check.stderr, /\.agents\/hooked-rules\/stop\.md/);
+  assert.ok(check.stderr.includes('"hooked-rules": {"stops": ["superspec-finalize-pending"]}'), check.stderr);
+});
+
+test('check: a rule with stops passes once the config switches the predicate on', async () => {
+  const r = await withRuntime();
+  assert.equal((await hr(r, 'install')).code, 0);
+  const config = json(r, CONFIG);
+  config['hooked-rules'] = { stops: ['superspec-finalize-pending'] };
+  write(r, CONFIG, `${JSON.stringify(config, null, 2)}\n`);
+  write(r, `${RULES}/stop.md`, rule('p', 'stops: ["superspec-finalize-pending"]'));
+
+  const check = await installedHr(r, 'check');
+  assert.equal(check.code, 0, check.stderr);
+});
+
+test('check: every invalid stops value in the config section fails', async () => {
+  const r = await withRuntime();
+  assert.equal((await hr(r, 'install')).code, 0);
+  const base = json(r, CONFIG);
+  /** @type {[string, unknown, RegExp][]} */
+  const cases = [
+    ['a string instead of a list', 'superspec-finalize-pending', /must be an array of strings/],
+    ['a non-string entry', [1], /must hold only strings/],
+    [
+      'a duplicate predicate',
+      ['superspec-finalize-pending', 'superspec-finalize-pending'],
+      /duplicate stop predicate "superspec-finalize-pending"/,
+    ],
+  ];
+  for (const [label, stops, expected] of cases) {
+    write(r, CONFIG, `${JSON.stringify({ ...base, 'hooked-rules': { stops } }, null, 2)}\n`);
+    const check = await installedHr(r, 'check');
+    assert.equal(check.code, 1, label);
+    assert.match(check.stderr, /\.agents\/harness\.json: /, label);
+    assert.match(check.stderr, expected, label);
+  }
+});
+
+test('pointers: a stops rule loads when the config section switches it on', async () => {
+  const r = await repo({ files: { 'AGENTS.md': 'keep\n' } });
+  write(r, CONFIG, `${JSON.stringify({ 'hooked-rules': { stops: ['superspec-finalize-pending'] } }, null, 2)}\n`);
+  write(r, `${RULES}/stop.md`, rule('stop', 'stops: ["superspec-finalize-pending"]'));
+
+  const out = await hr(r, 'pointers');
+  assert.equal(out.code, 0, out.stderr);
+  assert.match(read(r, 'AGENTS.md'), /- stop \u2014 \.agents\/hooked-rules\/stop\.md/);
+  const check = await hr(r, 'pointers', '--check');
+  assert.equal(check.code, 0, check.stderr);
+});
+
 test('check: an invalid rule file fails naming the file', async () => {
   const r = await withRuntime();
   assert.equal((await hr(r, 'install')).code, 0);

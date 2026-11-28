@@ -12,6 +12,7 @@ import { readHarnessConfig } from './lib/config.mjs';
 import { checkTool, ensureSection, installTool, readLock, requireNode22 } from './lib/install.mjs';
 import { applyBlock, locateBlock, normalizeLineEndings, POINTER_HEADING, renderBlock } from './lib/pointers.mjs';
 import { loadRules, RULES_DIR } from './lib/rules.mjs';
+import { stopsConfig } from './lib/stops-config.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const TOOL = 'hooked-rules';
@@ -27,7 +28,6 @@ const FIX = 'run: node .agents/harness/hooked-rules/cli.mjs pointers';
 // ignoreBOM keeps a leading BOM so the untouched bytes round-trip.
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const errText = (err) => (err instanceof Error ? err.message : String(err));
-const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 function git(args, cwd) {
   try {
@@ -70,11 +70,15 @@ function versionAtLeast(version, minimum) {
   return true;
 }
 
-// The section takes no keys in this version; any key is an error.
+// The section accepts only `stops`; its value is validated by the stop reminder's config.
 function configErrors(section) {
-  if (section === undefined) return [];
-  if (!isObject(section)) return [`"${TOOL}" must be an object`];
-  return Object.keys(section).map((key) => `unknown key "${key}" in "${TOOL}"`);
+  return stopsConfig(section).errors;
+}
+
+// The config section's switched-on predicates, for the rule parser; a broken or absent section
+// switches nothing on, as at runtime.
+function configStops(repoRoot) {
+  return stopsConfig(readHarnessConfig(repoRoot)[TOOL]).stops;
 }
 
 // The rules folder must be a folder or absent; a regular file at its path is a repo error, not an
@@ -121,6 +125,7 @@ function install(repoRoot, mode, io) {
 
 function check(repoRoot, io) {
   const issues = [];
+  let options = {};
   try {
     issues.push(...checkTool({ toolDir: HERE, repoRoot }));
   } catch (err) {
@@ -134,12 +139,14 @@ function check(repoRoot, io) {
     issues.push(errText(err));
   }
   try {
-    issues.push(...configErrors(readHarnessConfig(repoRoot)[TOOL]).map((e) => `.agents/harness.json: ${e}`));
+    const config = stopsConfig(readHarnessConfig(repoRoot)[TOOL]);
+    issues.push(...config.errors.map((e) => `.agents/harness.json: ${e}`));
+    options = { stops: config.stops };
   } catch (err) {
     issues.push(errText(err));
   }
   try {
-    for (const issue of loadRules(repoRoot).errors) issues.push(`${issue.path}: ${issue.message}`);
+    for (const issue of loadRules(repoRoot, options).errors) issues.push(`${issue.path}: ${issue.message}`);
   } catch (err) {
     issues.push(errText(err));
   }
@@ -148,7 +155,13 @@ function check(repoRoot, io) {
 }
 
 function pointers(repoRoot, checkOnly, io) {
-  const { rules, errors } = loadRules(repoRoot);
+  let options;
+  try {
+    options = { stops: configStops(repoRoot) };
+  } catch (err) {
+    return io.fail([errText(err)]);
+  }
+  const { rules, errors } = loadRules(repoRoot, options);
   if (errors.length) {
     const lines = errors.map((issue) => `${issue.path}: ${issue.message}`);
     // A check must still name the fix, even when the rules themselves are invalid.

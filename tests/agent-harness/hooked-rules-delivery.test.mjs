@@ -79,10 +79,10 @@ function lockFile(token, pid = process.pid, at = Date.now()) {
   return JSON.stringify({ token, pid, at });
 }
 
-/** @typedef {{ agentId?: string, stateDir?: string, deadline?: number, signal?: AbortSignal }} ContextOptions */
+/** @typedef {{ agentId?: string, stateDir?: string, deadline?: number, signal?: AbortSignal, config?: Record<string, any> }} ContextOptions */
 
 /** @param {any} r @param {ContextOptions} [opts] */
-function context(r, { agentId = 'main', stateDir, deadline = Date.now() + 20000, signal } = {}) {
+function context(r, { agentId = 'main', stateDir, deadline = Date.now() + 20000, signal, config = {} } = {}) {
   return {
     repoRoot: r.dir,
     host: 'claude-code',
@@ -91,7 +91,7 @@ function context(r, { agentId = 'main', stateDir, deadline = Date.now() + 20000,
     deadline,
     signal: signal ?? new AbortController().signal,
     stateDir: stateDir ?? stateDirOf(r, agentId),
-    config: {},
+    config,
     proof: async () => null,
     trace: () => {},
   };
@@ -403,6 +403,36 @@ test('session.start reports an invalid rule file once, in the main context only'
   assert.equal(await call(h, r, sessionStart(), { agentId: 'child' }), null, 'a child session is not told');
   // The valid rule still delivers.
   assert.deepEqual(await call(h, r, skill('s')), { context: 'Apply.' });
+});
+
+test('invalid config reported at session start', async () => {
+  const r = await repo();
+  const config = { stops: 'superspec-finalize-pending' };
+  const first = await call(h, r, sessionStart(), { config });
+  assert.ok(first?.context, 'the session start reports the invalid config');
+  assert.match(first.context, /\.agents\/harness\.json: /);
+  assert.match(first.context, /stops/);
+  assert.equal(storedLedger(r).reported.length, 1);
+  assert.match(storedLedger(r).reported[0], /^\.agents\/harness\.json: /);
+  assert.equal(await call(h, r, sessionStart(), { config }), null, 'reported once per context');
+  assert.equal(await call(h, r, sessionStart()), null, 'a valid config adds nothing');
+});
+
+test('the handler passes the config stops to the rule loader', async () => {
+  const files = {
+    '.agents/hooked-rules/stop.md': RULE(
+      ['skills: ["s"]', 'stops: ["superspec-finalize-pending"]'].join('\n'),
+      'Stop.\n',
+    ),
+  };
+  const switched = await repo(files);
+  assert.deepEqual(await call(h, switched, skill('s'), { config: { stops: ['superspec-finalize-pending'] } }), {
+    context: 'Stop.',
+  });
+
+  const off = await repo(files);
+  assert.equal(await call(h, off, skill('s')), null, 'the rule is an error while the predicate is off');
+  assert.equal(existsSync(ledgerPath(off)), false, 'nothing is recorded');
 });
 
 test('a SKILL.md read delivers in the handler, a Skill call does not', async () => {

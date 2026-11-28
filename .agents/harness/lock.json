@@ -23,15 +23,16 @@
     "hooked-rules": {
       "version": "0.1.0",
       "files": {
-        "cli.mjs": "7649ee03928097c0a6028a13a5b12e21aa91c95089e556dceb4d26eeb367a6c6",
-        "handler.mjs": "c1152ba7eea6f6a21443d0832fc13be63b2dbbd14d5d0bf1f197abdb4a0b9eb5",
+        "cli.mjs": "2c00d496f7b56aad8d2bdcfcad751c06dfcde0aae59df1a690654fd6c472682d",
+        "handler.mjs": "ee20f5a2a0af50ac55e4bcf0ca376927d867d13ff465cbab6c25a73fd3cac4bc",
         "lib/config.mjs": "afcabd0f71591de520665f08798e5456e5abdb6ed95bb4ff6a79f24739270d40",
         "lib/deliver.mjs": "b845e31965ab53fb615f12865125a83f9cb8965eb0df45dde6feab8717c91d42",
         "lib/install.mjs": "d1abb61c1b9bd95317c4efb0b8205ed0bd24e16a29a0de4304b0a29634b0dffa",
         "lib/ledger.mjs": "5900debc5f88ecd45b923cf277ea388e3b1f33aa273c202a993620ff99585a85",
         "lib/pointers.mjs": "eb1597d0df998bab5f77eacd77734507204ef8b32f4b957cb1f080940c055718",
-        "lib/rules.mjs": "51482d989b6c9e41826309217d94231eb74d07e139416ef30b441787128cd4e6",
+        "lib/rules.mjs": "e711d872b8d1d2f43968368ca978be3d7b9e189af8293635110b90e37cd7485e",
         "lib/state.mjs": "0eb56ddc5457799a3348cbd701cd4f714727d2da3ea3ee3d6c07ef33c6c75ccc",
+        "lib/stops-config.mjs": "00990224d49a44106e03108282b4cfa4d7cdb0f2f7c1b23eb2f0667357a7f058",
         "tool.json": "c48a70772e2315cd1fff303b7c6d464e498f2db57b11aed6e0d75e61f37a39a7"
       }
     },

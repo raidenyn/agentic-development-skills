@@ -5,6 +5,7 @@
 import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { STOP_PREDICATES } from './stops-config.mjs';
 
 export const RULES_DIR = '.agents/hooked-rules';
 export const BODY_LIMIT = 4096;
@@ -23,7 +24,24 @@ const SCALAR_KEYS = ['pointer'];
 const LIST_KEYS = ['skills', 'commands', 'gates', 'stops', 'requires', 'exempt'];
 const RULE_KEYS = new Set([...SCALAR_KEYS, ...LIST_KEYS]);
 // The scope rejections for this version; #17 and #18 replace them with veles's checks.
-const UNSUPPORTED_KEYS = ['requires', 'exempt', 'stops'];
+const UNSUPPORTED_KEYS = ['requires', 'exempt'];
+// The OpenSpec 1.x `opsx:` names OpenSpec 2 replaced, from its "Upgrade to 2.0" table. A name outside
+// this map is still rejected; its error just cannot name a replacement.
+const OPSX = {
+  sync: 'openspec-sync-specs',
+  propose: 'openspec-propose',
+  explore: 'openspec-explore',
+  onboard: 'openspec-onboard',
+  apply: 'openspec-apply-change',
+  update: 'openspec-update-change',
+  archive: 'openspec-archive-change',
+  new: 'openspec-new-change',
+  continue: 'openspec-continue-change',
+  ff: 'openspec-ff-change',
+  verify: 'openspec-verify-change',
+  'bulk-archive': 'openspec-bulk-archive-change',
+};
+const OPSX_PREFIX = 'opsx:';
 
 const FRONTMATTER_KEY_RE = /^([A-Za-z][A-Za-z0-9_-]*):(?: ([\s\S]*))?$/;
 const FRONTMATTER_ITEM = '"(?:[^"\\\\]|\\\\.)*"';
@@ -164,19 +182,46 @@ const listValue = (values, key) => {
   return Array.isArray(value) ? value : [];
 };
 
+// The config that switches one predicate on, written exactly as `.agents/harness.json` shows it.
+const switchHint = (names) => `"hooked-rules": {"stops": [${names.map((name) => JSON.stringify(name)).join(', ')}]}`;
+
+// An `opsx:` entry is an OpenSpec 1.x name; OpenSpec 2 removed those commands, so the rule must list
+// the 2.x skill instead. The replacement is named whenever the table knows the old one.
+function opsxError(name) {
+  const replacement = OPSX[name.slice(OPSX_PREFIX.length)];
+  const instead =
+    replacement === undefined ? 'list the OpenSpec 2 skill that replaced it' : `list \`${replacement}\` instead`;
+  return new RuleError(`\`${name}\` cannot be a skill: OpenSpec 2 removed the /opsx:* commands; ${instead}`);
+}
+
 /** Parse one hooked rule file's text into a Rule, or throw RuleError. */
-export function parseRule(name, text) {
+export function parseRule(name, text, options = {}) {
   const { values, body, originalBody } = split(text);
   const pointer = values.get('pointer');
   if (pointer === undefined) throw new RuleError('`pointer` is required');
   if (!pointer.trim()) throw new RuleError('`pointer` must not be empty');
   for (const key of UNSUPPORTED_KEYS) {
-    if (values.has(key)) throw new RuleError(`\`${key}\` is not supported by hooked-rules 0.1.0`);
+    if (values.has(key)) throw new RuleError(`\`${key}\` is not supported by this hooked-rules version`);
   }
   const skills = listValue(values, 'skills');
+  for (const skill of skills) {
+    if (skill.startsWith(OPSX_PREFIX)) throw opsxError(skill);
+  }
   const commands = patterns('commands', listValue(values, 'commands'));
   const gates = patterns('gates', listValue(values, 'gates'));
-  if (skills.length === 0 && commands.length === 0 && gates.length === 0) {
+  const stops = listValue(values, 'stops');
+  const switchedOn = options.stops ?? [];
+  for (const predicate of stops) {
+    if (!STOP_PREDICATES.includes(predicate))
+      throw new RuleError(
+        `unknown stop predicate ${JSON.stringify(predicate)}; known predicates: ${STOP_PREDICATES.join(', ')}`,
+      );
+    if (!switchedOn.includes(predicate))
+      throw new RuleError(
+        `stop predicate ${JSON.stringify(predicate)} is not switched on; switch it on in .agents/harness.json with ${switchHint([predicate])}`,
+      );
+  }
+  if (skills.length === 0 && commands.length === 0 && gates.length === 0 && stops.length === 0) {
     throw new RuleError('a rule needs at least one entry in `skills`, `commands`, `gates` or `stops`');
   }
   const size = Buffer.byteLength(originalBody, 'utf8');
@@ -189,6 +234,7 @@ export function parseRule(name, text) {
     skills,
     commands,
     gates,
+    stops,
     body,
   };
 }
@@ -237,7 +283,7 @@ function readRuleFile(path) {
 }
 
 /** The rules of repoRoot's hooked-rules folder, sorted by name, with one error per invalid file. */
-export function loadRules(repoRoot) {
+export function loadRules(repoRoot, options = {}) {
   const directory = join(repoRoot, RULES_DIR);
   const rules = [];
   const errors = [];
@@ -277,7 +323,7 @@ export function loadRules(repoRoot) {
         errors.push({ path: relative, message: `is not valid UTF-8: ${messageOf(error)}` });
         continue;
       }
-      rules.push(parseRule(name, text));
+      rules.push(parseRule(name, text, options));
     } catch (error) {
       if (error instanceof RuleError) errors.push({ path: relative, message: error.message });
       else errors.push({ path: relative, message: `cannot be read: ${messageOf(error)}` });

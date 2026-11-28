@@ -1,9 +1,9 @@
 ## 1. Config and rule parsing
 
-- [ ] 1.1 Add `lib/config.mts` with the known-predicate list `STOP_PREDICATES` (`superspec-finalize-pending`) and a `stopsConfig(section)` that returns the switched-on predicates or errors: unknown key, value that is not a list of strings, unknown predicate, duplicate. Use it in `cli.mts` `configErrors` for `install`, `update` and `check`. Make sure `update` keeps an existing `stops` list (spec: Stop predicates switched on by config; Config section and rules folder).
-- [ ] 1.2 Change `loadRules(repoRoot)` to `loadRules(repoRoot, { stops })`. Drop `stops` from `UNSUPPORTED_KEYS` and add `stops: string[]` to `Rule`. A rule entry is an error when the predicate is unknown, or not switched on (the message shows the config that switches it on). Keep `requires` and `exempt` unsupported. Pass the config's predicates from the handler (`ctx.config`) and from the CLI's `check` and `pointers` (spec: Stop entries; Keys not supported yet).
-- [ ] 1.3 Reject `opsx:` skill entries with the OpenSpec 2 name from the "Upgrade to 2.0" table, or the generic message for an unknown `opsx:` name (spec: OpenSpec 2 skill names).
-- [ ] 1.4 Grammar tests in `tests/agent-harness/hooked-rules-grammar.test.mjs` for 1.2 and 1.3. CLI tests in `hooked-rules-cli.test.mjs` for the config errors and for `update` keeping the switch.
+- [x] 1.1 Add `lib/config.mts` with the known-predicate list `STOP_PREDICATES` (`superspec-finalize-pending`) and a `stopsConfig(section)` that returns the switched-on predicates or errors: unknown key, value that is not a list of strings, unknown predicate, duplicate. Use it in `cli.mts` `configErrors` for `install`, `update` and `check`. Make sure `update` keeps an existing `stops` list (spec: Stop predicates switched on by config; Config section and rules folder).
+- [x] 1.2 Change `loadRules(repoRoot)` to `loadRules(repoRoot, { stops })`. Drop `stops` from `UNSUPPORTED_KEYS` and add `stops: string[]` to `Rule`. A rule entry is an error when the predicate is unknown, or not switched on (the message shows the config that switches it on). Keep `requires` and `exempt` unsupported. Pass the config's predicates from the handler (`ctx.config`) and from the CLI's `check` and `pointers` (spec: Stop entries; Keys not supported yet).
+- [x] 1.3 Reject `opsx:` skill entries with the OpenSpec 2 name from the "Upgrade to 2.0" table, or the generic message for an unknown `opsx:` name (spec: OpenSpec 2 skill names).
+- [x] 1.4 Grammar tests in `tests/agent-harness/hooked-rules-grammar.test.mjs` for 1.2 and 1.3. CLI tests in `hooked-rules-cli.test.mjs` for the config errors and for `update` keeping the switch.
 
 ## 2. Session state
 

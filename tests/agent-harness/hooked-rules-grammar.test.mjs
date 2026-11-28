@@ -15,9 +15,9 @@ const { parseRule, loadRules, ruleText, RuleError, RULES_DIR, BODY_LIMIT, RULE_F
 
 const rule = (frontmatter, body = 'Rule body.\n') => `---\n${frontmatter}\n---\n${body}`;
 
-const errorOf = (text) => {
+const errorOf = (text, options) => {
   try {
-    parseRule('a.md', text);
+    parseRule('a.md', text, options);
   } catch (err) {
     assert.ok(err instanceof RuleError, `expected a RuleError, got ${err}`);
     return err.message;
@@ -25,7 +25,7 @@ const errorOf = (text) => {
   assert.fail('expected the rule to be rejected');
 };
 
-const errorFor = (frontmatter, body) => errorOf(rule(frontmatter, body));
+const errorFor = (frontmatter, body, options) => errorOf(rule(frontmatter, body), options);
 
 test("the exported limits and folder are veles's", () => {
   assert.equal(RULES_DIR, '.agents/hooked-rules');
@@ -150,20 +150,63 @@ test('frontmatter and body errors', () => {
   }
 });
 
-test('requires, exempt and stops are not supported in hooked-rules 0.1.0', () => {
+test('requires and exempt are not supported by this hooked-rules version', () => {
   const frontmatter = (key, value) => `pointer: "p"\ngates: ["\\\\bgit\\\\s+push\\\\b"]\n${key}: ${value}`;
   for (const [key, value] of [
     ['requires', '["verify-pass"]'],
     ['exempt', '["x"]'],
-    ['stops', '["superspec-finalize-pending"]'],
   ]) {
-    assert.equal(errorFor(frontmatter(key, value)), `\`${key}\` is not supported by hooked-rules 0.1.0`);
+    assert.equal(errorFor(frontmatter(key, value)), `\`${key}\` is not supported by this hooked-rules version`);
   }
-  assert.equal(
-    errorFor('pointer: "p"\nstops: ["superspec-finalize-pending"]'),
-    '`stops` is not supported by hooked-rules 0.1.0',
-    'the unsupported key comes before the missing-entry check',
-  );
+});
+
+test('stops switched on: a known predicate the config switches on loads into the rule', () => {
+  const parsed = parseRule('a.md', rule('pointer: "p"\nstops: ["superspec-finalize-pending"]'), {
+    stops: ['superspec-finalize-pending'],
+  });
+  assert.deepEqual(parsed.stops, ['superspec-finalize-pending']);
+});
+
+test('a stop-only rule loads and is valid without skills, commands or gates', () => {
+  const parsed = parseRule('a.md', rule('pointer: "p"\nstops: ["superspec-finalize-pending"]'), {
+    stops: ['superspec-finalize-pending'],
+  });
+  assert.deepEqual(parsed.stops, ['superspec-finalize-pending']);
+  assert.deepEqual(parsed.skills, []);
+  assert.deepEqual(parsed.commands, []);
+  assert.deepEqual(parsed.gates, []);
+});
+
+test('stops not switched on: the error names the predicate and shows the config that switches it on', () => {
+  const message = errorFor('pointer: "p"\nstops: ["superspec-finalize-pending"]');
+  assert.match(message, /superspec-finalize-pending/);
+  assert.ok(message.includes('"hooked-rules": {"stops": ["superspec-finalize-pending"]}'), message);
+});
+
+test('an unknown stop predicate names the predicate and the known one', () => {
+  const message = errorFor('pointer: "p"\nstops: ["x"]');
+  assert.match(message, /"x"/);
+  assert.match(message, /superspec-finalize-pending/);
+});
+
+test('an opsx: apply entry is rejected with its OpenSpec 2 replacement', () => {
+  const message = errorFor('pointer: "p"\nskills: ["openspec-apply-change", "opsx:apply"]');
+  assert.match(message, /opsx:apply/);
+  assert.match(message, /OpenSpec 2 removed the \/opsx:\* commands/);
+  assert.match(message, /openspec-apply-change/);
+});
+
+test('an opsx: sync entry is rejected with openspec-sync-specs', () => {
+  const message = errorFor('pointer: "p"\nskills: ["opsx:sync"]');
+  assert.match(message, /openspec-sync-specs/);
+  assert.match(message, /\/opsx:\*/);
+});
+
+test('an unknown opsx: name is rejected without a replacement name', () => {
+  const message = errorFor('pointer: "p"\nskills: ["opsx:zzz"]');
+  assert.match(message, /opsx:zzz/);
+  assert.match(message, /OpenSpec 2 removed the \/opsx:\* commands/);
+  assert.ok(!/openspec-[a-z]/.test(message), message);
 });
 
 test('an invalid regex names its key', () => {
