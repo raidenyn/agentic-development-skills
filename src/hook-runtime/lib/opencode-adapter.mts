@@ -25,6 +25,9 @@ type Rec = { parentID: string | null; directory: string | null };
 type Miss = { error: unknown } | { timedOut: true };
 type Entry = { promise: Promise<Rec | Miss>; result?: Rec | Miss; settle(r: Rec | Miss): void };
 type Own = 'own' | 'foreign' | 'undecided';
+// `real` is false only for a caller-local fallback identity: such a caller may dispatch its own
+// handler, but it must not start a session or read/write a compaction mark.
+type Gate = { who: Who; real: boolean };
 export interface PluginOptions {
   runtimeFactory?: (opts: { repoRoot: string; host: string }) => Promise<PluginRuntime>;
   setTimer?: (fn: () => void, ms: number) => unknown;
@@ -223,6 +226,7 @@ async function setup(
 
   let disposed = false;
   const identities = new Map<string, Promise<Who>>(); // OpenCode session id -> Promise<{sessionId, agentId}>
+  const identityValues = new Map<string, Who>(); // settled real identity; never a caller fallback
   const parents = new Map<string, string | null>(); // session id -> direct parent id, or null for a known root
   const lifecycle = new Map<string, 'running' | 'idle'>(); // session id -> 'running' | 'idle'
   const generations = new Map<string, number>(); // session id -> count of session.execution.started
@@ -338,14 +342,37 @@ async function setup(
   };
   // A hook's total wait is one LOOKUP_MS allowance: race the shared read against its remaining time
   // without settling, replacing or shortening the shared entry. `{ timedOut: true }` here means
-  // "this caller's wait ended", not "the record settled".
+  // "this caller's wait ended", not "the record settled". At zero remaining budget an already
+  // settled promise still wins (its reaction is queued first), because the allowance bounds lookups,
+  // not an identity that is already known.
   const waitFor = <T,>(
     p: Promise<T>,
     deadline?: number,
   ): Promise<{ value: T } | { error: unknown } | { timedOut: true }> => {
     if (deadline === undefined) return p.then((value) => ({ value }));
     const budget = Math.max(0, Math.min(LOOKUP_MS, deadline - now()));
-    if (budget <= 0) return Promise.resolve({ timedOut: true });
+    if (budget <= 0) {
+      return new Promise((done) => {
+        let settled = false;
+        p.then(
+          (value) => {
+            if (settled) return;
+            settled = true;
+            done({ value });
+          },
+          (error) => {
+            if (settled) return;
+            settled = true;
+            done({ error });
+          },
+        );
+        Promise.resolve().then(() => {
+          if (settled) return;
+          settled = true;
+          done({ timedOut: true });
+        });
+      });
+    }
     return new Promise((done) => {
       let settled = false;
       const t = setTimer(() => {
@@ -525,11 +552,13 @@ async function setup(
   // `identityWithin` and gets a local fallback on timeout, while the walk keeps running and fills
   // the cache with its real result for every later caller.
   const identity = (sid: string): Promise<Who> => {
-    if (!identities.has(sid))
-      identities.set(
-        sid,
-        walk(sid).catch(() => ({ sessionId: sid, agentId: 'main' })),
-      );
+    if (!identities.has(sid)) {
+      const p = walk(sid).catch(() => ({ sessionId: sid, agentId: 'main' }));
+      identities.set(sid, p);
+      // Track settlement synchronously enough for `begin` to reuse a known identity after an
+      // exhausted allowance; this map never holds a caller-local fallback.
+      p.then((who) => identityValues.set(sid, who));
+    }
     return identities.get(sid) as Promise<Who>;
   };
   const identityWithin = async (sid: string, deadline?: number): Promise<Who> => {
@@ -676,31 +705,31 @@ async function setup(
     return p;
   }
 
-  // The single ownership gate (design D3): decide, then resolve the identity, then start, then
-  // return it. A hook is rejected only as `foreign`; an event must be `own`. `null` means nothing is
+  // The single ownership gate (design D3): decide, resolve the real identity, then start, then return
+  // it. A hook is rejected only as `foreign`; an event must be `own`. `null` means nothing is
   // dispatched, including when any wait outlasted a dispose: disposal is final. A hook's allowance
-  // bounds its ownership and identity lookups only, never a startup dispatch, so a slow session.start
-  // handler still queues its context before the first context hook flushes.
-  async function begin(sid: string, from: 'hook' | 'event'): Promise<Who | null> {
+  // bounds its ownership and identity lookups only, never a startup dispatch or an identity that is
+  // already settled. When the identity is still in flight at the deadline the caller gets a local
+  // `{sessionId, agentId: 'main'}` fallback to dispatch its own handler only: no session start and no
+  // compaction mark read/write happens with it.
+  async function begin(sid: string, from: 'hook' | 'event'): Promise<Gate | null> {
     const deadline = from === 'hook' ? now() + LOOKUP_MS : undefined;
     const o = from === 'hook' ? await owns(sid, { deadline }) : await owns(sid, { retry: true });
     if (disposed) return null;
     if (from === 'hook' ? o === 'foreign' : o !== 'own') return null;
+    // A settled real identity is used even when the caller's remaining budget is zero.
+    const settled = identityValues.get(sid);
+    const known = settled ? { value: settled } : await waitFor(identity(sid), deadline);
+    if (disposed) return null;
+    if (!('value' in known)) return { who: { sessionId: sid, agentId: 'main' }, real: false };
+    const who = known.value;
     await persistDeferredMark(sid, deadline);
     if (disposed) return null;
-    // Bound only the identity lookup: an exhausted allowance falls back for this caller, and the
-    // shared identity cache still gets the real walk's result later.
-    const known = await waitFor(identity(sid), deadline);
+    // A real identity lets this caller start the session. Await it so the first context hook carries
+    // the startup text; only the lookups above are bounded by the allowance.
+    await ensureStarted(sid, who);
     if (disposed) return null;
-    const who = 'value' in known ? known.value : { sessionId: sid, agentId: 'main' };
-    const starting = started.get(sid);
-    const startedPromise = ensureStarted(sid, who);
-    // Await the startup when this caller created it (its identity is chosen) or when the identity is
-    // already known. An event-started startup still waiting on that same lookup must not hold this
-    // hook past its allowance; its context is delivered by the next call.
-    if (!starting || 'value' in known) await startedPromise;
-    if (disposed) return null;
-    return who;
+    return { who, real: true };
   }
 
   // Detached turn ends: one in flight per session, a FIFO behind it, every entry runs.
@@ -729,8 +758,9 @@ async function setup(
   }
 
   async function turnEnd(sid: string, entry: SlotEntry, slot: Slot): Promise<void> {
-    const who = await begin(sid, 'event');
-    if (!who || disposed) return;
+    const gate = await begin(sid, 'event');
+    if (!gate || disposed) return;
+    const who = gate.who;
     const event: EventPayload = { type: 'turn.end', host: HOST, background: background(sid) };
     const merged = await run(event, who, now(), entry.received); // the budget starts at dequeue
     // A newer session.execution.started supersedes this result: not delivered as a block, its
@@ -755,9 +785,9 @@ async function setup(
   }
 
   async function compact(sid: string): Promise<void> {
-    const who = await begin(sid, 'event');
-    if (!who || disposed) return;
-    const merged = await run({ type: 'compact', host: HOST }, who);
+    const gate = await begin(sid, 'event');
+    if (!gate || disposed) return;
+    const merged = await run({ type: 'compact', host: HOST }, gate.who);
     if (disposed) return;
     queueSystem(sid, merged.notices);
   }
@@ -861,9 +891,9 @@ async function setup(
       if (!isObject(input) || !isId(input.sessionID)) return;
       hooked.add(input.sessionID);
       if (disposed) return;
-      const who = await begin(input.sessionID, 'hook');
-      if (!who) return;
-      const merged = await run(toolEvent('tool.before', input, input.sessionID), who);
+      const gate = await begin(input.sessionID, 'hook');
+      if (!gate) return;
+      const merged = await run(toolEvent('tool.before', input, input.sessionID), gate.who);
       queueSystem(input.sessionID, merged.notices);
       if (typeof merged.deny === 'string' && !disposed) deny = merged.deny;
     } catch {}
@@ -876,9 +906,9 @@ async function setup(
       hooked.add(input.sessionID);
       noteLaunch(input);
       if (disposed) return;
-      const who = await begin(input.sessionID, 'hook');
-      if (!who) return;
-      const merged = await run(toolEvent('tool.after', input, input.sessionID), who);
+      const gate = await begin(input.sessionID, 'hook');
+      if (!gate) return;
+      const merged = await run(toolEvent('tool.after', input, input.sessionID), gate.who);
       if (disposed) return;
       if (input.status === 'completed' && isObject(input.result)) {
         if (!Array.isArray(input.result.content)) input.result.content = [];
@@ -900,10 +930,10 @@ async function setup(
       if (!isId(input?.sessionID)) return;
       hooked.add(input.sessionID);
       if (disposed) return;
-      const who = await begin(input.sessionID, 'hook');
-      if (!who) return;
+      const gate = await begin(input.sessionID, 'hook');
+      if (!gate) return;
       const text = input.prompt?.text ?? input.prompt;
-      const merged = await run({ type: 'prompt', host: HOST, prompt: typeof text === 'string' ? text : '' }, who);
+      const merged = await run({ type: 'prompt', host: HOST, prompt: typeof text === 'string' ? text : '' }, gate.who);
       queueSystem(input.sessionID, merged.context, merged.notices);
     } catch {}
   });
@@ -914,9 +944,11 @@ async function setup(
       const sid = input.sessionID;
       hooked.add(sid);
       if (disposed) return;
-      const who = await begin(sid, 'hook');
-      if (!who) return;
-      if (takeMark(sid, who)) await sessionStart(sid, who, true);
+      const gate = await begin(sid, 'hook');
+      if (!gate) return;
+      // A caller-local fallback identity never touches the mark: the next call with a real identity
+      // delivers the compaction exactly once.
+      if (gate.real && takeMark(sid, gate.who)) await sessionStart(sid, gate.who, true);
       flush(sid, input);
     } catch {}
   });

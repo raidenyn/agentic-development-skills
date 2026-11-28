@@ -2172,3 +2172,89 @@ test('an execution start during a hook-held deferred mark writes it exactly once
     'not delivered twice',
   );
 });
+
+test('an exhausted allowance still uses a settled identity for the first startup context', async () => {
+  const r = await repo();
+  const S = 'ses_knownstart000000000000000001';
+  const BASE = Date.now();
+  let offset = 0;
+  let release;
+  const gate = new Promise((res) => {
+    release = res;
+  });
+  const { handler, seen } = recorder(['session.start'], (e) =>
+    e.type === 'session.start' ? gate.then(() => ({ context: 'startup' })) : null,
+  );
+  const p = await plugin({
+    dir: r.dir,
+    handlers: [handler],
+    now: () => BASE + offset,
+    sessions: { [S]: { id: S, location: { directory: r.dir } } },
+  });
+  // An event starts the session and its real identity walk (no hook deadline), so the shared
+  // identity is settled while the startup handler is still gated.
+  p.emit('session.execution.started', S);
+  await until(() => seen.some((s) => s.e.type === 'session.start' && s.sessionId === S), 4000, 'the startup dispatch');
+  const ctxIn = contextInput(S);
+  const call = p.hooks['session.context'](ctxIn);
+  offset = 2500; // the hook's 2000 ms lookup allowance is spent before its identity lookup
+  const early = await Promise.race([call.then(() => 'settled'), sleep(300).then(() => 'waiting')]);
+  release();
+  await call;
+  assert.equal(early, 'waiting', 'a settled identity makes the hook await the startup, not the deadline');
+  assert.deepEqual(systemTexts(ctxIn), ['startup'], 'the first context call carries the startup text');
+});
+
+test('a fallback identity leaves a pending compaction mark for one real delivery', async () => {
+  const r = await repo();
+  const S = 'ses_fallbackmark00000000000000001';
+  const P = 'ses_fallbackparent00000000000001';
+  const BASE = Date.now();
+  let offset = 0;
+  let markWrites = 0;
+  // Only the compaction mark turns `now()` into a string, so this counts mark writes exactly.
+  const now = () => ({ valueOf: () => BASE + offset, toString: () => `w${++markWrites}` });
+  let releaseParent;
+  let releaseStart;
+  const parentRead = new Promise((res) => {
+    releaseParent = res;
+  });
+  const startup = new Promise((res) => {
+    releaseStart = res;
+  });
+  const get = (id) => {
+    if (id === S) throw new Error('nope'); // the compaction mark stays undecided
+    if (id === P) return parentRead.then(() => ({ id: P }));
+    throw new Error(`session ${id} not found`);
+  };
+  const { handler, seen } = recorder(['session.start'], (e) =>
+    e.type === 'session.start' ? startup.then(() => ({ context: 'ctx' })) : null,
+  );
+  const p = await plugin({ dir: r.dir, handlers: [handler], now, sessions: {}, get });
+  p.emit('session.compaction.ended', S);
+  await until(() => p.calls.settled.includes(S), 4000, 'the undecided mark lookup');
+  await sleep(20);
+  // The seed decides the session own and gives it a parent whose held read keeps the real identity
+  // in flight while the mark write waits for it.
+  p.emit('session.created', S, { parentID: P, location: { directory: r.dir } });
+  await sleep(20);
+  const first = contextInput(S);
+  const call = p.hooks['session.context'](first);
+  offset = 2500; // the hook's allowance ends while the identity walk waits on the parent
+  await sleep(20); // a fallback identity may now be awaiting its startup
+  releaseParent();
+  await sleep(50); // the real identity (P, S) settles; a background write persists the real mark
+  releaseStart();
+  await call;
+  offset = 0;
+  const second = contextInput(S);
+  await p.hooks['session.context'](second);
+  const delivered = seen.filter(
+    (s) => s.e.type === 'session.start' && s.e.afterCompact === true && (s.sessionId === S || s.agentId === S),
+  ).length;
+  assert.equal(delivered, 1, 'one compaction is delivered exactly once across both context calls');
+  assert.equal(markWrites, 1, 'the mark is written exactly once');
+  assert.equal(existsSync(compactionMark(r.dir, P, S)), false, 'the real mark is consumed');
+  assert.equal(existsSync(compactionMark(r.dir, S)), false, 'no fallback-identity mark is left');
+  assert.deepEqual(systemTexts(first), [], 'a fallback identity does not consume the pending mark');
+});
