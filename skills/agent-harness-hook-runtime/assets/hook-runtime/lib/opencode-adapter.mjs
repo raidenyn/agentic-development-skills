@@ -9,11 +9,13 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { capabilityNotice, HOST_CAPABILITIES } from './capabilities.mjs';
 import { readHarnessConfig } from './config.mjs';
 import { CLEANUP_MS, createRuntime, DEFAULT_DEADLINE_MS, failureNotice, loadHandlers, writeTrace } from './runtime.mjs';
-import { sessionStateDir } from './state.mjs';
+import { sessionStateDir, sessionStatePath } from './state.mjs';
 import { skillFromPath } from './skill-path.mjs';
 
 // `real` is false only for a caller-local fallback identity: such a caller may dispatch its own
-// handler, but it must not start a session or read/write a compaction mark.
+// handler, but it must not start a session or read/write a compaction mark. `gen` is the identity
+// generation the real identity was resolved at: a mark must not be consumed under it once the
+// identity has been corrected (a provisional identity resolved from a miss).
 
 export const HOST = 'opencode';
 export const PLUGIN_ID = 'agent-harness-hook-runtime';
@@ -191,7 +193,10 @@ async function setup(ctx, { runtimeFactory, setTimer, clearTimer, capabilities, 
   } catch {}
 
   // The compaction mark lives in the session's state folder, so it survives a new plugin instance.
-  // A provisional identity is always (sid, 'main'), so the mark path it used is known exactly.
+  // A provisional identity is always (sid, 'main'), so the mark path it used is known exactly. Only
+  // a write creates the folder: every existence or removal check uses the non-creating path, so a
+  // session that never had state leaves no directory behind.
+  const markPath = (who) => join(sessionStatePath({ repoRoot, tool: 'hook-runtime', host: HOST, ...who }), 'compacted');
   const markFile = (who) => join(sessionStateDir({ repoRoot, tool: 'hook-runtime', host: HOST, ...who }), 'compacted');
 
   let disposed = false;
@@ -225,9 +230,9 @@ async function setup(ctx, { runtimeFactory, setTimer, clearTimer, capabilities, 
     identityGen.set(sid, (identityGen.get(sid) ?? 0) + 1);
     // A provisional identity is always (sid, 'main'), so a mark written under it is known exactly.
     // Keep the file for now: a reload before the rewrite still delivers the compaction once, and the
-    // next accepted path rewrites it under the new identity.
+    // next accepted path rewrites it under the new identity. The check never creates the folder.
     try {
-      const stale = markFile({ sessionId: sid, agentId: 'main' });
+      const stale = markPath({ sessionId: sid, agentId: 'main' });
       if (existsSync(stale)) {
         staleMarks.set(sid, stale);
         compacted.add(sid);
@@ -640,6 +645,19 @@ async function setup(ctx, { runtimeFactory, setTimer, clearTimer, capabilities, 
     else input.system = items;
   }
 
+  // A synthetic message is a visible effect: `within` defers the host call by one microtask, so the
+  // ownership check lives inside the callback, immediately before the call, and reports whether
+  // anything was sent. Nothing is sent for a session another instance owns.
+  async function sendSynthetic(sid, text, resume) {
+    let sent = false;
+    const r = await within(() => {
+      if (foreignNow(sid)) return undefined;
+      sent = true;
+      return ctx.session.synthetic({ sessionID: sid, text, resume });
+    }, CALLBACK_MS);
+    return { r, sent };
+  }
+
   // `received` is {receivedAt, hostCreatedAt?} for the trace line; receipt defaults to the start.
   // The trace is a visible effect like any other: a session that turned foreign while the handler
   // ran drops the dispatch silently (`null`), so every caller must return early on it. A dispose is
@@ -675,17 +693,14 @@ async function setup(ctx, { runtimeFactory, setTimer, clearTimer, capabilities, 
   // A mark write never throws into a hook: a deny must still reach the host even if the state
   // folder is unwritable. A successful write under the real identity removes the mark an earlier
   // provisional identity left behind, unless it is that same path: a correction that resolves to
-  // (sid, 'main') again must keep the mark it just wrote.
+  // (sid, 'main') again must keep the mark it just wrote. Every path and file operation stays inside
+  // the guard.
   function writeMark(sid, who) {
     if (!compacted.has(sid)) return;
     try {
       writeFileSync(markFile(who), String(now()));
-    } catch {
-      return;
-    }
-    const stale = staleMarks.get(sid);
-    if (stale === undefined || stale === markFile(who)) return;
-    try {
+      const stale = staleMarks.get(sid);
+      if (stale === undefined || stale === markPath(who)) return;
       rmSync(stale, { force: true });
       staleMarks.delete(sid);
     } catch {}
@@ -739,31 +754,42 @@ async function setup(ctx, { runtimeFactory, setTimer, clearTimer, capabilities, 
     await persistDeferredMark(sid);
   }
   // `persistedOnly`: a mark set in this instance waits for the context hook. A mark left under an
-  // earlier provisional identity is consumed and removed too, unless it is this same path.
-  function takeMark(sid, who, { persistedOnly = false } = {}) {
+  // earlier provisional identity is consumed and removed too, unless it is this same path. `gen` is
+  // the identity generation the caller resolved: when the identity was corrected since, the mark is
+  // left for the corrected identity's next accepted path instead of being consumed under the stale
+  // one. A blocked mark store never throws and never skips a startup or a context flush: on any
+  // error the in-memory answer stands.
+  function takeMark(sid, who, { persistedOnly = false, gen } = {}) {
+    if (gen !== undefined && (identityGen.get(sid) ?? 0) !== gen) return false;
     if (persistedOnly && compacted.has(sid)) return false;
-    let marked = compacted.delete(sid);
-    const own = markFile(who);
-    const stale = staleMarks.get(sid);
+    const marked = compacted.delete(sid);
     try {
+      const own = markPath(who);
+      const stale = staleMarks.get(sid);
+      let found = marked;
       if (existsSync(own)) {
-        marked = true;
+        found = true;
         rmSync(own, { force: true });
       }
       if (stale !== undefined && stale !== own) {
         if (existsSync(stale)) {
-          marked = true;
+          found = true;
           rmSync(stale, { force: true });
         }
         staleMarks.delete(sid);
       }
-    } catch {}
-    return marked;
+      return found;
+    } catch {
+      return marked;
+    }
   }
 
   async function sessionStart(sid, who, afterCompact) {
     const merged = await run(sid, { type: 'session.start', host: HOST, afterCompact }, who);
     if (!merged) return; // the session turned foreign during the dispatch: nothing is queued
+    // A seed can land after `run`'s check and before this caller resumes: queue nothing for a
+    // session another instance owns.
+    if (foreignNow(sid)) return;
     const problems = Array.isArray(runtime.problems) ? runtime.problems : [];
     queueSystem(sid, merged.context, merged.notices, problems, capabilityNotice(HOST, handlers, capabilities));
   }
@@ -774,13 +800,16 @@ async function setup(ctx, { runtimeFactory, setTimer, clearTimer, capabilities, 
   // context hook; when it does not, the full walk decides. A caller-local fallback identity never
   // reaches here: it may dispatch its own handler but must not start a session or touch the
   // compaction mark. A dispose during the identity wait suppresses the dispatch.
-  function ensureStarted(sid, who) {
+  function ensureStarted(sid, who, gen) {
     let p = started.get(sid);
     if (!p) {
       p = (async () => {
         const resolved = who ?? (await identityWithin(sid));
         if (disposed || foreignNow(sid)) return;
-        await sessionStart(sid, resolved, takeMark(sid, resolved, { persistedOnly: true }));
+        // A caller's identity generation is passed through so a corrected identity does not consume
+        // the mark here; a caller without one uses the generation it just resolved at.
+        const at = gen ?? identityGen.get(sid) ?? 0;
+        await sessionStart(sid, resolved, takeMark(sid, resolved, { persistedOnly: true, gen: at }));
       })().catch(() => {});
       started.set(sid, p);
     }
@@ -806,13 +835,16 @@ async function setup(ctx, { runtimeFactory, setTimer, clearTimer, capabilities, 
     if (disposed || foreignNow(sid)) return null;
     if (!('value' in known)) return { who: { sessionId: sid, agentId: 'main' }, real: false };
     const who = known.value;
+    // The generation this identity was resolved at: a later correction bumps it, so a mark is not
+    // consumed under an identity that has since been replaced.
+    const gen = identityGen.get(sid) ?? 0;
     await persistDeferredMark(sid, deadline);
     if (disposed || foreignNow(sid)) return null;
     // A real identity lets this caller start the session. Await it so the first context hook carries
     // the startup text; only the lookups above are bounded by the allowance.
-    await ensureStarted(sid, who);
+    await ensureStarted(sid, who, gen);
     if (disposed || foreignNow(sid)) return null;
-    return { who, real: true };
+    return { who, real: true, gen };
   }
 
   // Detached turn ends: one in flight per session, a FIFO behind it, every entry runs.
@@ -856,10 +888,12 @@ async function setup(ctx, { runtimeFactory, setTimer, clearTimer, capabilities, 
     // release is called, and its stale text may still be shown as a notice.
     const superseded = disposed || (generations.get(sid) ?? 0) !== entry.generation;
     if (superseded) {
+      // A session that turned foreign after `run`'s check sends its stale notice to nobody: drop it
+      // without release (accepted).
+      if (foreignNow(sid)) return;
       // The newest superseded result is shown as a notice: only with no later turn end queued.
       const stale = typeof merged.stale === 'string' ? merged.stale : '';
-      if (!disposed && slot.queue.length === 0 && stale)
-        await within(() => ctx.session.synthetic({ sessionID: sid, text: stale, resume: false }), CALLBACK_MS);
+      if (!disposed && slot.queue.length === 0 && stale) await sendSynthetic(sid, stale, false);
       await callBounded(merged.release);
       return;
     }
@@ -868,7 +902,11 @@ async function setup(ctx, { runtimeFactory, setTimer, clearTimer, capabilities, 
     let resume = typeof merged.block === 'string';
     // The root's background is checked again just before delivery.
     if (resume && event.background === 0 && background(sid) > 0) resume = false;
-    const r = await within(() => ctx.session.synthetic({ sessionID: sid, text, resume }), CALLBACK_MS);
+    // Ownership is checked again immediately before the delivery, and once more inside the deferred
+    // host call itself: a seed can land after `run`'s check and before the caller resumes.
+    if (foreignNow(sid)) return;
+    const { r, sent } = await sendSynthetic(sid, text, resume);
+    if (!sent) return; // the session turned foreign at the host call: no ack and no release
     if ('value' in r && resume) await callBounded(merged.ack);
     else if ('error' in r || !resume) await callBounded(merged.release); // a timeout leaves the charge
   }
@@ -879,6 +917,8 @@ async function setup(ctx, { runtimeFactory, setTimer, clearTimer, capabilities, 
     if (foreignNow(sid)) return;
     const merged = await run(sid, { type: 'compact', host: HOST }, gate.who);
     if (!merged || disposed) return;
+    // A seed can land after `run`'s check and before this caller resumes: queue nothing then.
+    if (foreignNow(sid)) return;
     queueSystem(sid, merged.notices);
   }
 
@@ -981,6 +1021,7 @@ async function setup(ctx, { runtimeFactory, setTimer, clearTimer, capabilities, 
 
   await register(ctx.tool, 'execute.before', async (input) => {
     let deny;
+    const sid = input?.sessionID;
     try {
       if (!isObject(input) || !isId(input.sessionID)) return;
       hooked.add(input.sessionID);
@@ -989,10 +1030,13 @@ async function setup(ctx, { runtimeFactory, setTimer, clearTimer, capabilities, 
       if (!gate) return;
       const merged = await run(input.sessionID, toolEvent('tool.before', input, input.sessionID), gate.who);
       if (!merged) return; // foreign since the handler ran: no deny, no notice
+      // A seed can land after `run`'s check and before this caller resumes.
+      if (foreignNow(input.sessionID)) return;
       queueSystem(input.sessionID, merged.notices);
       if (typeof merged.deny === 'string' && !disposed) deny = merged.deny;
     } catch {}
-    if (deny !== undefined) throw new Error(deny);
+    // The deny itself is a visible effect: check ownership once more immediately before throwing.
+    if (deny !== undefined && !foreignNow(sid)) throw new Error(deny);
   });
 
   await register(ctx.tool, 'execute.after', async (input) => {
@@ -1005,6 +1049,8 @@ async function setup(ctx, { runtimeFactory, setTimer, clearTimer, capabilities, 
       if (!gate) return;
       const merged = await run(input.sessionID, toolEvent('tool.after', input, input.sessionID), gate.who);
       if (!merged || disposed) return; // foreign since the handler ran: nothing is appended or queued
+      // A seed can land after `run`'s check and before this caller resumes: nothing is appended.
+      if (foreignNow(input.sessionID)) return;
       if (input.status === 'completed' && isObject(input.result)) {
         if (!Array.isArray(input.result.content)) input.result.content = [];
         for (const text of unique([merged.context, merged.notices])) input.result.content.push({ type: 'text', text });
@@ -1034,6 +1080,8 @@ async function setup(ctx, { runtimeFactory, setTimer, clearTimer, capabilities, 
         gate.who,
       );
       if (!merged) return; // foreign since the handler ran: no text is queued
+      // A seed can land after `run`'s check and before this caller resumes.
+      if (foreignNow(input.sessionID)) return;
       queueSystem(input.sessionID, merged.context, merged.notices);
     } catch {}
   });
@@ -1047,8 +1095,9 @@ async function setup(ctx, { runtimeFactory, setTimer, clearTimer, capabilities, 
       const gate = await begin(sid, 'hook');
       if (!gate) return;
       // A caller-local fallback identity never touches the mark: the next call with a real identity
-      // delivers the compaction exactly once.
-      if (gate.real && takeMark(sid, gate.who)) await sessionStart(sid, gate.who, true);
+      // delivers the compaction exactly once. The identity generation stops this call from consuming
+      // the mark under an identity that was corrected after the gate resolved it.
+      if (gate.real && takeMark(sid, gate.who, { gen: gate.gen })) await sessionStart(sid, gate.who, true);
       // Pending text belongs to the session's owner: a seed that made it foreign drops it instead.
       if (foreignNow(sid)) return;
       flush(sid, input);

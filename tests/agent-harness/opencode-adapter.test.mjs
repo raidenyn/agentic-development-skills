@@ -2849,3 +2849,424 @@ test('a correction that keeps the same identity does not delete its mark', async
   );
   assert.equal(existsSync(compactionMark(r.dir, C)), false, 'the mark is consumed');
 });
+
+// ---- round 8 regressions: late foreign seeds, overlapping marks, state paths ----------------------
+
+// A plugin over the fake server's ctx whose event stream hands a pushed event to `onEvent` one
+// microtask later (the shared fake server's generator takes two). That makes the window between a
+// dispatch's ownership check and the caller's visible effect reachable and deterministic: a seed
+// pushed from `now()` (the trace timestamp, i.e. after the check) is applied before the caller
+// resumes.
+async function immediatePlugin({ dir, handlers, sessions = {}, get = undefined, now = undefined }) {
+  const server = fakeOpencodeServer({ sessions });
+  const f = server.ctx(dir, { get });
+  const queue = [];
+  let wake = null;
+  const iterable = {
+    [Symbol.asyncIterator]() {
+      return this;
+    },
+    next() {
+      if (queue.length) return Promise.resolve({ value: queue.shift(), done: false });
+      return new Promise((resolve) => {
+        wake = () => resolve({ value: queue.shift(), done: false });
+      });
+    },
+    return() {
+      return Promise.resolve({ value: undefined, done: true });
+    },
+    throw(error) {
+      return Promise.reject(error);
+    },
+  };
+  f.ctx.event.subscribe = () => iterable;
+  const p = createOpencodePlugin({
+    runtimeFactory: handlers ? async ({ repoRoot, host }) => createRuntime({ repoRoot, host, handlers }) : undefined,
+    now,
+  });
+  const dispose = await p.setup(f.ctx);
+  let disposed = false;
+  const once = async () => {
+    if (!disposed) {
+      disposed = true;
+      await dispose();
+    }
+  };
+  cleanups.push(once);
+  let evt = 0;
+  return {
+    ...f,
+    dir,
+    dispose: once,
+    emit(type, sessionID, data = {}) {
+      queue.push({ id: `evt_i${++evt}`, created: Date.now(), type, data: { sessionID, ...data } });
+      const w = wake;
+      wake = null;
+      w?.();
+    },
+  };
+}
+
+test('a foreign seed after the ownership check drops the turn end block', async () => {
+  const r = await repo();
+  const other = await repo();
+  const ROOT = 'ses_latecheckroot00000000000001';
+  const CHILD = 'ses_latecheckchild000000000001';
+  let armed = false;
+  let seeded = false;
+  let seedForeign;
+  const now = () => {
+    // The trace timestamp is the first `now()` after the handler ran: after run's ownership check.
+    if (armed && !seeded) {
+      seeded = true;
+      seedForeign();
+    }
+    return Date.now();
+  };
+  const { handler, seen } = recorder(['session.start', 'turn.end'], (e) => {
+    if (e.type !== 'turn.end') return null;
+    armed = true;
+    return { block: 'resume' };
+  });
+  const p = await immediatePlugin({
+    dir: r.dir,
+    handlers: [handler],
+    now,
+    sessions: {
+      [ROOT]: { id: ROOT, location: { directory: r.dir } },
+      [CHILD]: { id: CHILD, parentID: ROOT },
+    },
+  });
+  seedForeign = () => p.emit('session.created', CHILD, { parentID: ROOT, location: { directory: other.dir } });
+  p.emit('session.created', ROOT, { location: { directory: r.dir } });
+  p.emit('session.created', CHILD, { parentID: ROOT });
+  await sleep(20);
+  p.emit('session.execution.succeeded', CHILD);
+  await until(() => seen.some((s) => s.e.type === 'turn.end' && s.agentId === CHILD), 4000, 'the turn end dispatch');
+  await sleep(100);
+  assert.ok(seeded, 'the seed was sent after the ownership check');
+  assert.deepEqual(
+    p.calls.synthetic.filter((m) => m.sessionID === CHILD),
+    [],
+    'no block for a session that turned foreign after the check',
+  );
+});
+
+test('a foreign seed after the ownership check drops the superseded turn end notice', async () => {
+  const r = await repo();
+  const other = await repo();
+  const ROOT = 'ses_latecheckstaleroot000000001';
+  const CHILD = 'ses_latecheckstalechild00000001';
+  let armed = false;
+  let seeded = false;
+  let seedForeign;
+  const now = () => {
+    if (armed && !seeded) {
+      seeded = true;
+      seedForeign();
+    }
+    return Date.now();
+  };
+  const { handler } = recorder(['session.start', 'turn.end'], (e) => {
+    if (e.type !== 'turn.end') return null;
+    armed = true;
+    // Supersede the queued turn end from inside its own handler: the new generation is processed
+    // before the dispatch settles.
+    p.emit('session.execution.started', CHILD);
+    return { block: 'resume', stale: 'old text' };
+  });
+  const p = await immediatePlugin({
+    dir: r.dir,
+    handlers: [handler],
+    now,
+    sessions: {
+      [ROOT]: { id: ROOT, location: { directory: r.dir } },
+      [CHILD]: { id: CHILD, parentID: ROOT },
+    },
+  });
+  seedForeign = () => p.emit('session.created', CHILD, { parentID: ROOT, location: { directory: other.dir } });
+  p.emit('session.created', ROOT, { location: { directory: r.dir } });
+  p.emit('session.created', CHILD, { parentID: ROOT });
+  await sleep(20);
+  p.emit('session.execution.succeeded', CHILD);
+  await until(() => seeded, 4000, 'the seed after the check');
+  await sleep(100);
+  assert.deepEqual(
+    p.calls.synthetic.filter((m) => m.sessionID === CHILD),
+    [],
+    'no stale notice for a session that turned foreign after the check',
+  );
+});
+
+test('a foreign seed after the ownership check drops the deny', async () => {
+  const r = await repo();
+  const other = await repo();
+  const ROOT = 'ses_latecheckdenyroot0000000001';
+  const CHILD = 'ses_latecheckdenychild000000001';
+  let armed = false;
+  let seeded = false;
+  let seedForeign;
+  const now = () => {
+    if (armed && !seeded) {
+      seeded = true;
+      seedForeign();
+    }
+    return Date.now();
+  };
+  const { handler } = recorder(['tool.before'], (e) => {
+    if (e.type !== 'tool.before') return null;
+    armed = true;
+    return { deny: 'blocked' };
+  });
+  const p = await immediatePlugin({
+    dir: r.dir,
+    handlers: [handler],
+    now,
+    sessions: {
+      [ROOT]: { id: ROOT, location: { directory: r.dir } },
+      [CHILD]: { id: CHILD, parentID: ROOT },
+    },
+  });
+  seedForeign = () => p.emit('session.created', CHILD, { parentID: ROOT, location: { directory: other.dir } });
+  p.emit('session.created', ROOT, { location: { directory: r.dir } });
+  p.emit('session.created', CHILD, { parentID: ROOT });
+  await sleep(20);
+  await p.hooks['execute.before'](shellInput(CHILD, 'echo HARNESS_DENY'));
+  assert.ok(seeded, 'the seed was sent after the ownership check');
+  assert.deepEqual(
+    p.calls.synthetic.filter((m) => m.sessionID === CHILD),
+    [],
+    'nothing is delivered',
+  );
+  const ctxIn = contextInput(CHILD);
+  await p.hooks['session.context'](ctxIn);
+  assert.deepEqual(systemTexts(ctxIn), [], 'the deny notice is not queued for a foreign session');
+});
+
+test('a foreign seed after the ownership check drops the appended tool context', async () => {
+  const r = await repo();
+  const other = await repo();
+  const ROOT = 'ses_latecheckafterroot00000001';
+  const CHILD = 'ses_latecheckafterchild0000001';
+  let armed = false;
+  let seeded = false;
+  let seedForeign;
+  const now = () => {
+    if (armed && !seeded) {
+      seeded = true;
+      seedForeign();
+    }
+    return Date.now();
+  };
+  const { handler } = recorder(['tool.after'], (e) => {
+    if (e.type !== 'tool.after') return null;
+    armed = true;
+    return { context: 'ctx' };
+  });
+  const p = await immediatePlugin({
+    dir: r.dir,
+    handlers: [handler],
+    now,
+    sessions: {
+      [ROOT]: { id: ROOT, location: { directory: r.dir } },
+      [CHILD]: { id: CHILD, parentID: ROOT },
+    },
+  });
+  seedForeign = () => p.emit('session.created', CHILD, { parentID: ROOT, location: { directory: other.dir } });
+  p.emit('session.created', ROOT, { location: { directory: r.dir } });
+  p.emit('session.created', CHILD, { parentID: ROOT });
+  await sleep(20);
+  const input = completedShell(CHILD);
+  const original = structuredClone(input);
+  await p.hooks['execute.after'](input);
+  assert.ok(seeded, 'the seed was sent after the ownership check');
+  assert.deepEqual(input.result.content, original.result.content, 'no content is appended for a foreign session');
+  const ctxIn = contextInput(CHILD);
+  await p.hooks['session.context'](ctxIn);
+  assert.deepEqual(systemTexts(ctxIn), [], 'no context is queued for a foreign session');
+});
+
+test('a foreign seed after the ownership check drops the prompt context', async () => {
+  const r = await repo();
+  const other = await repo();
+  const ROOT = 'ses_latecheckpromptroot0000001';
+  const CHILD = 'ses_latecheckpromptchild000001';
+  let armed = false;
+  let seeded = false;
+  let seedForeign;
+  const now = () => {
+    if (armed && !seeded) {
+      seeded = true;
+      seedForeign();
+    }
+    return Date.now();
+  };
+  const { handler } = recorder(['prompt'], (e) => {
+    if (e.type !== 'prompt') return null;
+    armed = true;
+    return { context: 'ctx' };
+  });
+  const p = await immediatePlugin({
+    dir: r.dir,
+    handlers: [handler],
+    now,
+    sessions: {
+      [ROOT]: { id: ROOT, location: { directory: r.dir } },
+      [CHILD]: { id: CHILD, parentID: ROOT },
+    },
+  });
+  seedForeign = () => p.emit('session.created', CHILD, { parentID: ROOT, location: { directory: other.dir } });
+  p.emit('session.created', ROOT, { location: { directory: r.dir } });
+  p.emit('session.created', CHILD, { parentID: ROOT });
+  await sleep(20);
+  await p.hooks['session.prompt']({ sessionID: CHILD, prompt: { text: 'x' } });
+  assert.ok(seeded, 'the seed was sent after the ownership check');
+  const ctxIn = contextInput(CHILD);
+  await p.hooks['session.context'](ctxIn);
+  assert.deepEqual(systemTexts(ctxIn), [], 'the prompt context is not queued for a foreign session');
+});
+
+test('a foreign seed after the ownership check queues no startup context', async () => {
+  const r = await repo();
+  const other = await repo();
+  const ROOT = 'ses_latecheckstartuproot00001';
+  const CHILD = 'ses_latecheckstartupchild0001';
+  let armed = false;
+  let seeded = false;
+  let seedForeign;
+  const now = () => {
+    if (armed && !seeded) {
+      seeded = true;
+      seedForeign();
+    }
+    return Date.now();
+  };
+  const { handler } = recorder(['session.start'], (e) => {
+    if (e.type !== 'session.start') return null;
+    armed = true;
+    return { context: 'startup' };
+  });
+  const p = await immediatePlugin({
+    dir: r.dir,
+    handlers: [handler],
+    now,
+    sessions: {
+      [ROOT]: { id: ROOT, location: { directory: r.dir } },
+      [CHILD]: { id: CHILD, parentID: ROOT },
+    },
+  });
+  seedForeign = () => p.emit('session.created', CHILD, { parentID: ROOT, location: { directory: other.dir } });
+  p.emit('session.created', ROOT, { location: { directory: r.dir } });
+  p.emit('session.created', CHILD, { parentID: ROOT });
+  await sleep(20);
+  await p.hooks['execute.before'](shellInput(CHILD, 'echo hi')); // the first accepted path starts the session
+  assert.ok(seeded, 'the seed was sent after the ownership check');
+  // The startup context must not be queued. Once the session is foreign its pending text can only be
+  // observed through a flush, which the context hook already skips: this guards the queue itself.
+  const ctxIn = contextInput(CHILD);
+  await p.hooks['session.context'](ctxIn);
+  assert.deepEqual(systemTexts(ctxIn), [], 'the startup context is not queued for a foreign session');
+  assert.deepEqual(p.calls.synthetic, [], 'nothing is delivered for a foreign session');
+});
+
+test('an overlapping context hook does not consume a mark another path migrated', async () => {
+  const r = await repo();
+  const C = 'ses_overlapmarkchild00000000001';
+  const P = 'ses_overlapmarkparent0000000001';
+  let releaseStart;
+  const startGate = new Promise((res) => {
+    releaseStart = res;
+  });
+  const { handler, seen } = ownershipRecorder();
+  // Every startup is held, so the session's first start (from the prompt) stays pending: a later
+  // hook that resolves the same identity blocks inside `begin` on that one startup. The held handler
+  // records the dispatch itself, because a held handler delays the next one in the same dispatch.
+  const starts = [];
+  const heldStart = {
+    name: 'held-start',
+    events: ['session.start'],
+    handle: (e, c) => {
+      starts.push({ sessionId: c.sessionId, agentId: c.agentId, afterCompact: e.afterCompact });
+      return startGate.then(() => ({ context: 'startup' }));
+    },
+  };
+  const p = await plugin({
+    dir: r.dir,
+    handlers: [handler, heldStart],
+    sessions: {},
+    get: (id) => {
+      if (id === P) return { id: P };
+      throw new Error('nope');
+    },
+  });
+  // The prompt walks the miss: the provisional (C, main), where the compaction mark is written.
+  const prompt = p.hooks['session.prompt']({ sessionID: C, prompt: { text: 'x' } });
+  await until(() => starts.length === 1, 4000, 'the held startup');
+  p.emit('session.compaction.ended', C);
+  await until(() => existsSync(compactionMark(r.dir, C)), 4000, 'the provisional mark');
+  // The first context hook resolves that provisional identity and blocks on the same held startup.
+  const first = p.hooks['session.context'](contextInput(C));
+  await sleep(20);
+  // While it is held: the seed corrects the identity and an execution start migrates the mark.
+  p.emit('session.created', C, { parentID: P });
+  await sleep(20);
+  p.emit('session.execution.started', C);
+  await until(() => existsSync(compactionMark(r.dir, P, C)), 4000, 'the migrated mark');
+  assert.equal(existsSync(compactionMark(r.dir, C)), false, 'the provisional mark was migrated');
+  releaseStart();
+  await first;
+  await prompt;
+  // The stale hook must not have consumed the compaction: the next context call delivers it once.
+  await p.hooks['session.context'](contextInput(C));
+  const delivered = seen.filter((s) => s.e.type === 'session.start' && s.e.afterCompact === true);
+  assert.equal(delivered.length, 1, 'the compaction is delivered exactly once');
+  assert.equal(delivered[0].sessionId, P, 'under the corrected parent');
+  assert.equal(delivered[0].agentId, C, 'as the child');
+  assert.equal(existsSync(compactionMark(r.dir, P, C)), false, 'the migrated mark is consumed');
+  assert.equal(existsSync(compactionMark(r.dir, C)), false, 'no provisional mark is left');
+});
+
+test('a foreign seed for a session that never had state creates no session directory', async () => {
+  const r = await repo();
+  const S = 'ses_nostate00000000000000000001';
+  const P = 'ses_nostateparent000000000000001';
+  const { handler } = ownershipRecorder();
+  const p = await plugin({
+    dir: r.dir,
+    handlers: [handler],
+    sessions: {},
+    get: (id) => {
+      if (id === P) return { id: P };
+      throw new Error('nope');
+    },
+  });
+  const sessions = join(r.dir, '.git', 'agent-harness', 'hook-runtime', 'sessions');
+  // A hook walks the miss (the provisional (S, main)) and touches no mark.
+  await p.hooks['session.prompt']({ sessionID: S, prompt: { text: 'x' } });
+  assert.equal(existsSync(sessions), false, 'a hook that touches no mark creates no state directory');
+  // The seed supplies the parent of the provisional session: the stale-mark check must not create one.
+  p.emit('session.created', S, { parentID: P });
+  await sleep(20);
+  assert.equal(existsSync(sessions), false, 'invalidating an unmarked session creates no directory');
+});
+
+test('a blocked mark store still starts the session and flushes its context', async () => {
+  const r = await repo();
+  const S = 'ses_blockedmark0000000000000001';
+  // A file where the mark directory would be created: every mkdir below it fails, every read does not.
+  mkdirSync(join(r.dir, '.git', 'agent-harness'), { recursive: true });
+  writeFileSync(join(r.dir, '.git', 'agent-harness', 'hook-runtime'), 'blocked');
+  const { handler, seen } = ownershipRecorder();
+  const p = await plugin({
+    dir: r.dir,
+    handlers: [handler],
+    sessions: { [S]: { id: S, location: { directory: r.dir } } },
+  });
+  const ctxIn = contextInput(S);
+  await p.hooks['session.context'](ctxIn);
+  assert.ok(
+    seen.some((s) => s.e.type === 'session.start' && s.sessionId === S),
+    'the startup still runs',
+  );
+  assert.deepEqual(systemTexts(ctxIn), ['ctx'], 'the startup context is flushed on the first call');
+});
