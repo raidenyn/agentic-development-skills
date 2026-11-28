@@ -29,4 +29,4 @@
 
 ## 6. Archive
 
-- [ ] 6.1 Run `openspec archive opencode-session-ownership -y` (tick this task first) in this PR, before merge; `openspec validate --specs` passes.
+- [x] 6.1 Run `openspec archive opencode-session-ownership -y` (tick this task first) in this PR, before merge; `openspec validate --specs` passes.
