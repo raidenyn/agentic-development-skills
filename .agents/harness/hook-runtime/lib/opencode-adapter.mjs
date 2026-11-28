@@ -195,6 +195,7 @@ async function setup(ctx, { runtimeFactory, setTimer, clearTimer, capabilities, 
   const owned = new Map(); // rule 3 decisions (design D2), cached
   const pendingOwns = new Map(); // one in-flight owns per (sid, retry)
   const unwritten = new Set(); // undecided compaction marks waiting for an accepted begin
+  const markWrites = new Map(); // session id -> the one in-flight mark write
   const records = new Map(); // session id -> the first read or last settled result
   const rereads = new Map(); // session id -> the retry read, never awaited by a hook
 
@@ -553,17 +554,28 @@ async function setup(ctx, { runtimeFactory, setTimer, clearTimer, capabilities, 
     } catch {}
   }
   // An undecided mark stays in memory (`unwritten`) and is persisted by the first accepted path
-  // (a hook, an event, an execution start or a turn end). The waiting entry is removed synchronously
-  // so two accepting callers write once.
-  async function persistDeferredMark(sid, deadline) {
-    if (!unwritten.has(sid)) return;
-    unwritten.delete(sid);
-    const r = await waitFor(identity(sid), deadline);
-    if ('timedOut' in r || 'error' in r) {
-      unwritten.add(sid); // keep it for a later accepted path; nothing is written from a guess
-      return;
+  // (a hook, an event, an execution start, a turn end or `setMark`). Every caller shares one write
+  // per session, so the mark is written exactly once no matter how many accepted paths arrive. The
+  // identity lookup here is not bounded by a caller's allowance: a caller only races its own wait,
+  // so a hook that runs out of its budget cannot lose the mark, and a later accepted path never
+  // repeats the write. Nothing is written after a dispose, and a failed write never rejects.
+  function persistDeferredMark(sid, deadline) {
+    let write = markWrites.get(sid);
+    if (!write) {
+      if (!unwritten.has(sid)) return Promise.resolve();
+      write = (async () => {
+        try {
+          const who = await identity(sid);
+          if (disposed) return;
+          writeMark(sid, who);
+          unwritten.delete(sid);
+        } finally {
+          markWrites.delete(sid);
+        }
+      })().catch(() => {});
+      markWrites.set(sid, write);
     }
-    if (!disposed) writeMark(sid, r.value);
+    return waitFor(write, deadline).then(() => undefined);
   }
   async function setMark(sid) {
     compacted.add(sid);
@@ -571,14 +583,16 @@ async function setup(ctx, { runtimeFactory, setTimer, clearTimer, capabilities, 
     if (disposed) return;
     if (o === 'foreign') {
       compacted.delete(sid);
+      unwritten.delete(sid);
       return;
     }
     if (o === 'undecided') {
       unwritten.add(sid);
       return;
     }
-    const who = await identity(sid);
-    if (!disposed) writeMark(sid, who);
+    // Own: persist through the one path, joining a deferred write that is already in flight.
+    unwritten.add(sid);
+    await persistDeferredMark(sid);
   }
   // `persistedOnly`: a mark set in this instance waits for the context hook.
   function takeMark(sid, who, { persistedOnly = false } = {}) {
@@ -600,24 +614,29 @@ async function setup(ctx, { runtimeFactory, setTimer, clearTimer, capabilities, 
     queueSystem(sid, merged.context, merged.notices, problems, capabilityNotice(HOST, handlers, capabilities));
   }
 
-  // session.start for the first event seen for a session id (session.created arrives only for children).
-  function ensureStarted(sid, deadline) {
-    if (!started.has(sid)) {
-      started.set(
-        sid,
-        (async () => {
-          const who = await identityWithin(sid, deadline);
-          await sessionStart(sid, who, takeMark(sid, who, { persistedOnly: true }));
-        })().catch(() => {}),
-      );
+  // session.start for the first event seen for a session id (session.created arrives only for
+  // children). A caller with a lookup allowance passes the identity it resolved; events let the full
+  // walk decide. Once the identity is known (or a caller's fallback is chosen) the handler runs to
+  // completion, so its context reaches the first context hook; a dispose during the identity wait
+  // suppresses the dispatch.
+  function ensureStarted(sid, who) {
+    let p = started.get(sid);
+    if (!p) {
+      p = (async () => {
+        const resolved = who ?? (await identityWithin(sid));
+        if (disposed) return;
+        await sessionStart(sid, resolved, takeMark(sid, resolved, { persistedOnly: true }));
+      })().catch(() => {});
+      started.set(sid, p);
     }
-    return started.get(sid);
+    return p;
   }
 
-  // The single ownership gate (design D3): decide, then start, then return the identity. A hook is
-  // rejected only as `foreign`; an event must be `own`. `null` means nothing is dispatched (also
-  // when a retry read outlasted a dispose). A hook shares one lookup allowance between ownership
-  // and identity, so it waits on at most one lookup budget.
+  // The single ownership gate (design D3): decide, then resolve the identity, then start, then
+  // return it. A hook is rejected only as `foreign`; an event must be `own`. `null` means nothing is
+  // dispatched, including when any wait outlasted a dispose: disposal is final. A hook's allowance
+  // bounds its ownership and identity lookups only, never a startup dispatch, so a slow session.start
+  // handler still queues its context before the first context hook flushes.
   async function begin(sid, from) {
     const deadline = from === 'hook' ? now() + LOOKUP_MS : undefined;
     const o = from === 'hook' ? await owns(sid, { deadline }) : await owns(sid, { retry: true });
@@ -625,12 +644,19 @@ async function setup(ctx, { runtimeFactory, setTimer, clearTimer, capabilities, 
     if (from === 'hook' ? o === 'foreign' : o !== 'own') return null;
     await persistDeferredMark(sid, deadline);
     if (disposed) return null;
-    // An `ensureStarted` started by an event has no hook deadline; race it so the hook's total wait
-    // stays within its allowance, then dispatch on the hook evidence if it ran out. Session.start
-    // still runs for the session; only its ordering against this hook is traded on timeout.
-    await waitFor(ensureStarted(sid, deadline) ?? Promise.resolve(), deadline);
+    // Bound only the identity lookup: an exhausted allowance falls back for this caller, and the
+    // shared identity cache still gets the real walk's result later.
+    const known = await waitFor(identity(sid), deadline);
     if (disposed) return null;
-    return identityWithin(sid, deadline);
+    const who = 'value' in known ? known.value : { sessionId: sid, agentId: 'main' };
+    const starting = started.get(sid);
+    const startedPromise = ensureStarted(sid, who);
+    // Await the startup when this caller created it (its identity is chosen) or when the identity is
+    // already known. An event-started startup still waiting on that same lookup must not hold this
+    // hook past its allowance; its context is delivered by the next call.
+    if (!starting || 'value' in known) await startedPromise;
+    if (disposed) return null;
+    return who;
   }
 
   // Detached turn ends: one in flight per session, a FIFO behind it, every entry runs.
@@ -660,7 +686,7 @@ async function setup(ctx, { runtimeFactory, setTimer, clearTimer, capabilities, 
 
   async function turnEnd(sid, entry, slot) {
     const who = await begin(sid, 'event');
-    if (!who) return;
+    if (!who || disposed) return;
     const event = { type: 'turn.end', host: HOST, background: background(sid) };
     const merged = await run(event, who, now(), entry.received); // the budget starts at dequeue
     // A newer session.execution.started supersedes this result: not delivered as a block, its
@@ -686,8 +712,9 @@ async function setup(ctx, { runtimeFactory, setTimer, clearTimer, capabilities, 
 
   async function compact(sid) {
     const who = await begin(sid, 'event');
-    if (!who) return;
+    if (!who || disposed) return;
     const merged = await run({ type: 'compact', host: HOST }, who);
+    if (disposed) return;
     queueSystem(sid, merged.notices);
   }
 

@@ -2047,3 +2047,128 @@ test('a caller-local identity timeout does not poison the cached identity', asyn
   assert.equal(last.sessionId, P, 'the cached identity is the real parent, not a caller fallback');
   assert.equal(last.agentId, S);
 });
+
+test('a dispose during the final identity wait drops the queued compaction', async () => {
+  const r = await repo();
+  const S = 'ses_dispcompact000000000000000001';
+  const P = 'ses_dispcompactparent00000000001';
+  const clock = lookupClock();
+  let offset = 0;
+  let release;
+  const gate = new Promise((res) => {
+    release = res;
+  });
+  const get = (id) => (id === S ? { id: S, parentID: P } : gate.then(() => ({ id: P })));
+  const { handler, seen } = ownershipRecorder();
+  const p = await plugin({
+    dir: r.dir,
+    handlers: [handler],
+    clock,
+    now: () => Date.now() + offset,
+    sessions: {},
+    get,
+  });
+  p.emit('session.created', S, { parentID: P, location: { directory: r.dir } });
+  await sleep(20);
+  // The hook's allowance is spent before its identity lookup, so its startup runs with a fallback
+  // identity while the shared identity walk is still waiting on the parent.
+  const hook = p.hooks['execute.before'](shellInput(S, 'echo hi'));
+  offset = 2500;
+  await hook;
+  await until(() => p.calls.get.includes(P), 4000, 'the identity parent read');
+  // The compaction finds that startup already done and waits only for the shared identity.
+  p.emit('session.compaction.started', S);
+  await sleep(20);
+  await p.dispose();
+  // The lookup clock holds the identity's 2000 ms budget until now, so the walk is still pending.
+  release(); // the identity resolves after the dispose
+  clock.fire();
+  await sleep(100);
+  assert.deepEqual(
+    seen.filter((s) => s.e.type === 'compact'),
+    [],
+    'no compact after dispose',
+  );
+});
+
+test('a slow startup handler still delivers its context on the first context call', async () => {
+  const r = await repo();
+  const S = 'ses_slowstart0000000000000000001';
+  const clock = lookupClock();
+  const BASE = Date.now();
+  // A fixed `now()` makes every lookup budget exactly LOOKUP_MS, so the lookup clock holds it.
+  const now = () => ({ valueOf: () => BASE, toString: () => '0' });
+  let release;
+  const gate = new Promise((res) => {
+    release = res;
+  });
+  const { handler, seen } = recorder(['session.start'], (e) =>
+    e.type === 'session.start' ? gate.then(() => ({ context: 'startup' })) : null,
+  );
+  const p = await plugin({
+    dir: r.dir,
+    handlers: [handler],
+    clock,
+    now,
+    sessions: { [S]: { id: S, location: { directory: r.dir } } },
+  });
+  const ctxIn = contextInput(S);
+  const call = p.hooks['session.context'](ctxIn);
+  await until(() => seen.some((s) => s.e.type === 'session.start' && s.sessionId === S), 4000, 'the startup dispatch');
+  // The lookup allowance ends while only the startup handler is still running.
+  clock.fire();
+  const early = await Promise.race([call.then(() => 'settled'), sleep(300).then(() => 'waiting')]);
+  release();
+  await call;
+  assert.equal(early, 'waiting', 'the hook waits for the startup handler, not for the deadline');
+  assert.deepEqual(systemTexts(ctxIn), ['startup'], 'the first context call carries the startup text');
+});
+
+test('an execution start during a hook-held deferred mark writes it exactly once', async () => {
+  const r = await repo();
+  const S = 'ses_heldmark00000000000000000001';
+  const P = 'ses_heldmarkparent000000000000001';
+  const clock = lookupClock();
+  const BASE = Date.now();
+  let markWrites = 0;
+  // Only the compaction mark turns `now()` into a string, so this counts mark writes exactly while
+  // every deadline still behaves like a timestamp.
+  const now = () => ({ valueOf: () => BASE, toString: () => `w${++markWrites}` });
+  const get = (id) => {
+    if (id === S) throw new Error('nope');
+    return new Promise(() => {}); // the parent read is held until the clock fires
+  };
+  const { handler, seen } = ownershipRecorder();
+  const p = await plugin({ dir: r.dir, handlers: [handler], clock, now, sessions: {}, get });
+  p.emit('session.compaction.ended', S);
+  await until(() => p.calls.settled.includes(S), 4000, 'the undecided mark lookup');
+  await sleep(20);
+  // The seed decides the session own and gives it a parent whose read the hook's identity needs.
+  p.emit('session.created', S, { parentID: P, location: { directory: r.dir } });
+  await sleep(20);
+  const hook = p.hooks['execute.before'](shellInput(S, 'echo hi'));
+  await until(() => p.calls.get.includes(P), 4000, 'the identity parent read');
+  p.emit('session.execution.started', S);
+  await sleep(20); // the accepted execution start joins the write while the hook still holds it
+  clock.fire(); // the hook's allowance ends; the held parent read resolves too
+  const mark = compactionMark(r.dir, S);
+  await until(() => existsSync(mark), 2000, 'the deferred mark once the session is served');
+  assert.equal(markWrites, 1, 'one write: never lost and never doubled');
+  await hook;
+  // The mark is delivered once by the next context call and cleared.
+  const first = contextInput(S);
+  await p.hooks['session.context'](first);
+  assert.equal(
+    seen.filter((s) => s.e.type === 'session.start' && s.sessionId === S && s.e.afterCompact === true).length,
+    1,
+    'the compaction context is delivered once',
+  );
+  assert.equal(existsSync(mark), false, 'the mark is cleared');
+  const second = contextInput(S);
+  await p.hooks['session.context'](second);
+  assert.equal(
+    seen.filter((s) => s.e.type === 'session.start' && s.sessionId === S && s.e.afterCompact === true).length,
+    1,
+    'not delivered twice',
+  );
+});
