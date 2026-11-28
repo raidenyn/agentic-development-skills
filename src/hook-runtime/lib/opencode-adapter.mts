@@ -3,7 +3,7 @@
 // `execute.before`/`execute.after`, session hooks `prompt`/`context`, and the event stream. Handlers
 // are loaded once at setup and run in workers under the supervisor (runtime.mjs, supervisor.mjs).
 import { execFileSync } from 'node:child_process';
-import { existsSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { capabilityNotice, HOST_CAPABILITIES } from './capabilities.mts';
 import { readHarnessConfig } from './config.mts';
@@ -21,6 +21,10 @@ type PluginRuntime = Pick<Runtime, 'dispatch'> & { handlers?: (Handler & Record<
 type Out = Partial<DispatchResult> & { notices: string[] };
 type SlotEntry = { generation: number; received: Received };
 type Slot = { busy: boolean; queue: SlotEntry[] };
+type Rec = { parentID: string | null; directory: string | null };
+type Miss = { error: unknown } | { timedOut: true };
+type Entry = { promise: Promise<Rec | Miss>; result?: Rec | Miss; settle(r: Rec | Miss): void };
+type Own = 'own' | 'foreign' | 'undecided';
 export interface PluginOptions {
   runtimeFactory?: (opts: { repoRoot: string; host: string }) => Promise<PluginRuntime>;
   setTimer?: (fn: () => void, ms: number) => unknown;
@@ -87,7 +91,15 @@ function repoRelative(path: unknown, repoRoot: string): string | null {
 // `edit` and `write` files from input.path (OpenCode 2.4.1's native tools, relative to the session
 // directory) or input.filePath. A skill's name is the arguments' id, then name, never the call id;
 // a `read` of a SKILL.md carries the skill, while grep and glob (the same kind) never do.
-export function toToolEvent(type: HarnessEvent, input: HostObject, repoRoot: string): EventPayload {
+// `subPrefix` is the session folder below `repoRoot`: a relative native path joins it. `base` is the
+// folder a relative `read` path resolves against for the skill check.
+export function toToolEvent(
+  type: HarnessEvent,
+  input: HostObject,
+  repoRoot: string,
+  subPrefix = '',
+  base = repoRoot,
+): EventPayload {
   const name = String(input?.tool ?? '');
   const toolInput = isObject(input?.input) ? input.input : {};
   const kind: ToolKind = Object.hasOwn(KINDS, name) ? (KINDS[name] as ToolKind) : 'other';
@@ -95,13 +107,19 @@ export function toToolEvent(type: HarnessEvent, input: HostObject, repoRoot: str
   if (kind === 'shell' && typeof toolInput.command === 'string') event.command = toolInput.command;
   if (kind === 'edit') {
     const meta = input?.result?.metadata;
+    // A native edit's relative path is relative to the session folder; patch metadata and absolute
+    // paths keep resolving against the repo root.
+    const inFolder = (p: unknown) =>
+      name !== 'patch' && typeof p === 'string' && subPrefix && !isAbsolute(p) ? join(subPrefix, p) : p;
     const paths: unknown[] =
       name === 'patch'
         ? Array.isArray(meta?.files)
           ? meta.files.map((f: HostObject) => f?.file)
           : []
         : [toolInput.path ?? toolInput.filePath];
-    event.files = [...new Set(paths.map((p) => repoRelative(p, repoRoot)).filter((p) => p !== null))] as string[];
+    event.files = [
+      ...new Set(paths.map((p) => repoRelative(inFolder(p), repoRoot)).filter((p) => p !== null)),
+    ] as string[];
   }
   if (kind === 'skill') {
     event.skillVia = 'call';
@@ -109,7 +127,7 @@ export function toToolEvent(type: HarnessEvent, input: HostObject, repoRoot: str
     if (skill) event.skill = skill;
   }
   if (name === 'read') {
-    const skill = skillFromPath(toolInput.path ?? toolInput.filePath, repoRoot);
+    const skill = skillFromPath(toolInput.path ?? toolInput.filePath, base);
     if (skill) {
       event.skill = skill;
       event.skillVia = 'read';
@@ -159,6 +177,24 @@ async function setup(
   { runtimeFactory, setTimer, clearTimer, capabilities, now }: Required<PluginOptions>,
 ): Promise<() => Promise<void>> {
   const repoRoot = findRepoRoot(ctx);
+  // The folder OpenCode set this instance up for (design D2), never `ctx.worktree`, which is the
+  // checkout root. Without one this instance serves every session, as before.
+  const hostDir = [ctx?.location?.directory, ctx?.directory].find(isId) ?? null;
+  // A native edit's relative path is relative to the session folder: the folder below the repo root.
+  // Real paths, so a symlinked prefix cannot break the comparison; empty when it is the root or not
+  // below it.
+  let subPrefix = '';
+  if (hostDir) {
+    const real = (path: string) => {
+      try {
+        return realpathSync(path);
+      } catch {
+        return resolve(path);
+      }
+    };
+    const rel = relative(real(repoRoot), real(hostDir));
+    if (rel && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)) subPrefix = rel;
+  }
   let runtime: PluginRuntime;
   try {
     runtime = await runtimeFactory({ repoRoot, host: HOST });
@@ -186,6 +222,12 @@ async function setup(
   const started = new Map<string, Promise<void>>(); // session id -> Promise of its first session.start
   const pending = new Map<string, string[]>(); // session id -> texts for `system` at the next context hook
   const compacted = new Set<string>(); // sessions marked by session.compaction.ended, not yet re-delivered
+  const hooked = new Set<string>(); // session ids one of whose hooks reached this instance
+  const owned = new Map<string, 'own' | 'foreign'>(); // rule 3 decisions (design D2), cached
+  const pendingOwns = new Map<string, Promise<Own>>(); // one in-flight owns per (sid, retry)
+  const unwritten = new Set<string>(); // undecided compaction marks waiting for an accepted begin
+  const records = new Map<string, Entry>(); // session id -> the first read or last settled result
+  const rereads = new Map<string, Entry>(); // session id -> the retry read, never awaited by a hook
 
   // Resolves to {value} | {error} | {timedOut}, never rejects.
   const within = <T,>(fn: () => T | Promise<T>, ms: number): Promise<Bounded<T>> =>
@@ -210,18 +252,188 @@ async function setup(
     Promise.resolve(p).catch(() => {});
   };
 
+  // D1: one cached session record for the parentID walk and ownership. `result` is unset while the
+  // host read is in flight; the first `settle` (host read, retry read or a `session.created` seed)
+  // wins, so a later host result is ignored.
+  const isRec = (r: Rec | Miss): r is Rec => !('error' in r) && !('timedOut' in r);
+  const folderOf = (v: HostObject): string | null =>
+    isId(v?.location?.directory) ? v.location.directory : isId(v?.directory) ? v.directory : null;
+  const toResult = (r: Bounded<HostObject>): Rec | Miss => {
+    if ('value' in r) {
+      // A non-object result counts as a folderless record (own), as the walk always treated a root.
+      if (!isObject(r.value)) return { parentID: null, directory: null };
+      return {
+        parentID: isId(r.value.parentID) ? r.value.parentID : null,
+        directory: folderOf(r.value),
+      };
+    }
+    return 'timedOut' in r ? { timedOut: true } : { error: r.error };
+  };
+  const entry = (): Entry => {
+    const e = {} as Entry;
+    let done = false;
+    let resolveEntry!: (r: Rec | Miss) => void;
+    e.promise = new Promise<Rec | Miss>((r) => {
+      resolveEntry = r;
+    });
+    e.settle = (r: Rec | Miss) => {
+      if (done) return;
+      done = true;
+      e.result = r;
+      resolveEntry(r);
+    };
+    return e;
+  };
+  const settledEntry = (r: Rec | Miss): Entry => {
+    const e = entry();
+    e.settle(r);
+    return e;
+  };
+  const read = (sid: string): Entry => {
+    const e = entry();
+    within(() => ctx.session.get({ sessionID: sid }), LOOKUP_MS).then((r) => e.settle(toResult(r)));
+    return e;
+  };
+  const record = (sid: string): Promise<Rec | Miss> => {
+    let e = records.get(sid);
+    if (!e) {
+      e = read(sid);
+      records.set(sid, e);
+    }
+    return e.promise;
+  };
+  // A retry read at the four dispatching events only: it settles into `records`, and never delays a
+  // hook (`record` keeps returning the settled miss meanwhile).
+  const reread = (sid: string): Promise<Rec | Miss> => {
+    const cur = records.get(sid);
+    if (!cur) return record(sid);
+    if (!cur.result || isRec(cur.result)) return cur.promise;
+    let e = rereads.get(sid);
+    if (!e) {
+      const created = read(sid);
+      e = created;
+      rereads.set(sid, created);
+      created.promise.then((r) => {
+        if (records.get(sid) === cur) records.set(sid, settledEntry(r));
+        if (rereads.get(sid) === created) rereads.delete(sid);
+      });
+    }
+    return e.promise;
+  };
+  const same = (folder: string): boolean => resolve(folder) === resolve(hostDir as string);
+  // The session then its known ancestors, bounded by a visited set and MAX_DEPTH (design D2).
+  const chain = (sid: string): string[] => {
+    const out = [sid];
+    const visited = new Set([sid]);
+    let cur = sid;
+    for (let depth = 0; depth < MAX_DEPTH; depth++) {
+      const parent = parents.get(cur);
+      if (typeof parent !== 'string' || visited.has(parent)) break;
+      visited.add(parent);
+      out.push(parent);
+      cur = parent;
+    }
+    return out;
+  };
+  // The last known ancestor, or null on a cycle or the depth cap.
+  const knownRoot = (sid: string): string | null => {
+    const c = chain(sid);
+    const last = c[c.length - 1];
+    return typeof parents.get(last) === 'string' ? null : last;
+  };
+  // Rule 4: hook evidence, for the session and every session on its known parent chain.
+  const rule4 = (sid: string): Own => (chain(sid).some((id) => hooked.has(id)) ? 'own' : 'undecided');
+  // Rule 3: the folder decides; a record without a folder is own. Cached.
+  const decide = (sid: string, r: Rec | Miss): Own => {
+    if (!isRec(r)) return rule4(sid);
+    const decision: 'own' | 'foreign' = r.directory === null || !hostDir || same(r.directory) ? 'own' : 'foreign';
+    owned.set(sid, decision);
+    if (decision === 'foreign') {
+      compacted.delete(sid);
+      pending.delete(sid);
+      unwritten.delete(sid);
+    }
+    return decision;
+  };
+  // Rules 0-4 in order (design D2). `retry` uses `reread` at the dispatching events, unless rule 4
+  // already answers `own` from hook evidence.
+  function owns(sid: string, { retry = false }: { retry?: boolean } = {}): Promise<Own> {
+    if (!hostDir) return Promise.resolve('own'); // rule 0
+    const cached = owned.get(sid); // rule 1
+    if (cached) return Promise.resolve(cached);
+    const key = `${sid}:${retry ? 1 : 0}`;
+    const joined = pendingOwns.get(key);
+    if (joined) {
+      // While the first read is in flight, join it (it may still return a foreign Rec). A pending
+      // retry read exists only on a settled miss, where a session hooked since answers at once.
+      const settled = records.get(sid)?.result;
+      if (settled && !isRec(settled) && rule4(sid) === 'own') return Promise.resolve('own');
+      return joined;
+    }
+    let resolveOwn!: (o: Own) => void;
+    const promise = new Promise<Own>((r) => {
+      resolveOwn = r;
+    });
+    pendingOwns.set(key, promise);
+    detached(
+      (async () => {
+        let answer: Own;
+        try {
+          answer = await decideOwn();
+        } catch {
+          answer = 'undecided';
+        }
+        pendingOwns.delete(key);
+        resolveOwn(answer);
+      })(),
+    );
+    return promise;
+
+    async function decideOwn(): Promise<Own> {
+      // Rule 2: a child whose parent is known takes its root's decision.
+      if (typeof parents.get(sid) === 'string') {
+        const own = records.get(sid)?.result;
+        if (own && isRec(own) && own.directory !== null) return decide(sid, own); // rule 3
+        const root = knownRoot(sid);
+        if (root !== null && root !== sid) {
+          if (retry) {
+            const rootRec = records.get(root)?.result;
+            if (rootRec && !isRec(rootRec) && rule4(sid) === 'own') return 'own';
+            const answer = await owns(root, { retry: true });
+            return answer === 'undecided' && rule4(sid) === 'own' ? 'own' : answer;
+          }
+          const answer = await owns(root);
+          return answer === 'undecided' && rule4(sid) === 'own' ? 'own' : answer;
+        }
+        // A cycle or the cap: decide on this session's own record.
+      }
+      const cur = records.get(sid)?.result;
+      if (retry && cur && !isRec(cur) && rule4(sid) === 'own') return 'own';
+      return decide(sid, await (retry ? reread(sid) : record(sid)));
+    }
+  }
+  // Synchronous: rule 0, a cached `own` of the session, or (for a child without its own decision)
+  // its root's. `hooked` alone does not count, so an event never starts a session before a hook.
+  const knownOwn = (sid: string): boolean => {
+    if (!hostDir) return true;
+    if (owned.get(sid) === 'own') return true;
+    if (owned.has(sid) || typeof parents.get(sid) !== 'string') return false;
+    const root = knownRoot(sid);
+    return root !== null && root !== sid && owned.get(root) === 'own';
+  };
+
   // The parentID walk. A lookup error or timeout, a cycle or the depth cap makes the session a root.
   async function walk(sid: string): Promise<Who> {
     const root = { sessionId: sid, agentId: 'main' };
     const visited = new Set([sid]);
     let cur = sid;
     for (let depth = 0; depth < MAX_DEPTH; depth++) {
-      let parent: string | null | undefined = parents.get(cur);
+      let parent = parents.get(cur);
       if (parent === undefined) {
-        const r = await within(() => ctx.session.get({ sessionID: cur }), LOOKUP_MS);
-        if (!('value' in r)) return root;
-        parent = isId((r.value as HostObject)?.parentID) ? (r.value as HostObject).parentID : null;
-        parents.set(cur, parent as string | null);
+        const r = await record(cur);
+        if (!isRec(r)) return root;
+        parent = r.parentID;
+        parents.set(cur, parent);
       }
       if (!parent) return cur === sid ? root : { sessionId: cur, agentId: sid };
       if (visited.has(parent)) return root;
@@ -291,8 +503,18 @@ async function setup(
   // The compaction mark lives in the session's state folder, so it survives a new plugin instance.
   const markFile = (who: Who) =>
     join(sessionStateDir({ repoRoot, tool: 'hook-runtime', host: HOST, ...who }), 'compacted');
+  // An undecided mark stays in memory (`unwritten`) and is written by the next accepted begin.
   async function setMark(sid: string): Promise<void> {
     compacted.add(sid);
+    const o = await owns(sid, { retry: true });
+    if (o === 'foreign') {
+      compacted.delete(sid);
+      return;
+    }
+    if (o === 'undecided') {
+      unwritten.add(sid);
+      return;
+    }
     const who = await identity(sid);
     if (compacted.has(sid)) writeFileSync(markFile(who), String(now()));
   }
@@ -330,8 +552,20 @@ async function setup(
     return started.get(sid);
   }
 
-  async function begin(sid: string): Promise<Who> {
+  // The single ownership gate (design D3): decide, then start, then return the identity. A hook is
+  // rejected only as `foreign`; an event must be `own`. `null` means nothing is dispatched (also
+  // when a retry read outlasted a dispose).
+  async function begin(sid: string, from: 'hook' | 'event'): Promise<Who | null> {
+    const o = from === 'hook' ? await owns(sid) : await owns(sid, { retry: true });
+    if (disposed) return null;
+    if (from === 'hook' ? o === 'foreign' : o !== 'own') return null;
+    if (unwritten.has(sid)) {
+      unwritten.delete(sid);
+      const who = await identity(sid);
+      if (!disposed && compacted.has(sid)) writeFileSync(markFile(who), String(now()));
+    }
     await ensureStarted(sid);
+    if (disposed) return null;
     return identity(sid);
   }
 
@@ -361,7 +595,8 @@ async function setup(
   }
 
   async function turnEnd(sid: string, entry: SlotEntry, slot: Slot): Promise<void> {
-    const who = await begin(sid);
+    const who = await begin(sid, 'event');
+    if (!who) return;
     const event: EventPayload = { type: 'turn.end', host: HOST, background: background(sid) };
     const merged = await run(event, who, now(), entry.received); // the budget starts at dequeue
     // A newer session.execution.started supersedes this result: not delivered as a block, its
@@ -386,7 +621,8 @@ async function setup(
   }
 
   async function compact(sid: string): Promise<void> {
-    const who = await begin(sid);
+    const who = await begin(sid, 'event');
+    if (!who) return;
     const merged = await run({ type: 'compact', host: HOST }, who);
     queueSystem(sid, merged.notices);
   }
@@ -397,8 +633,21 @@ async function setup(
     const data = ev?.data;
     const sid = data?.sessionID;
     if (!isId(sid)) return;
-    if (type === 'session.created' && isId(data.parentID) && !parents.has(sid)) parents.set(sid, data.parentID);
-    detached(ensureStarted(sid));
+    if (type === 'session.created') {
+      if (isId(data.parentID) && !parents.has(sid)) parents.set(sid, data.parentID);
+      // D1 seed: the host publishes a session's folder at creation, before it sets up the folder's
+      // instance. It replaces anything but a successful read and settles reads in flight, so waiters
+      // wake with the folder and the host's later result is ignored.
+      const folder = folderOf(data);
+      const cur = records.get(sid);
+      if (folder !== null && !(cur?.result && isRec(cur.result))) {
+        const seed: Rec = { parentID: isId(data.parentID) ? data.parentID : null, directory: folder };
+        cur?.settle(seed);
+        rereads.get(sid)?.settle(seed);
+        records.set(sid, settledEntry(seed));
+        rereads.delete(sid);
+      }
+    }
     switch (type) {
       case 'session.execution.started':
         generations.set(sid, (generations.get(sid) ?? 0) + 1);
@@ -423,6 +672,17 @@ async function setup(
         break;
       default:
     }
+    // Only the dispatching events own the session: `session.execution.started` retries a miss, every
+    // other event starts a session only when rule 0 or a cached decision already answers `own`.
+    if (type === 'session.execution.started') {
+      detached(
+        owns(sid, { retry: true }).then((o) => {
+          if (o === 'own' && !disposed) return ensureStarted(sid);
+        }),
+      );
+    } else if (knownOwn(sid)) {
+      detached(ensureStarted(sid));
+    }
   }
 
   // A subagent launch result marks the child running only if none of its own events was seen.
@@ -434,6 +694,10 @@ async function setup(
     if (!lifecycle.has(meta.sessionID)) lifecycle.set(meta.sessionID, 'running');
   }
 
+  // Native paths are relative to the session folder; a skill read resolves against it too.
+  const toolEvent = (type: HarnessEvent, input: HostObject): EventPayload =>
+    toToolEvent(type, input, repoRoot, subPrefix, hostDir ?? repoRoot);
+
   const register = async (target: HostObject, name: string, fn: (input: HostObject) => Promise<void>) => {
     try {
       await target.hook(name, fn);
@@ -443,9 +707,12 @@ async function setup(
   await register(ctx.tool, 'execute.before', async (input) => {
     let deny: string | undefined;
     try {
-      if (disposed || !isObject(input) || !isId(input.sessionID)) return;
-      const who = await begin(input.sessionID);
-      const merged = await run(toToolEvent('tool.before', input, repoRoot), who);
+      if (!isObject(input) || !isId(input.sessionID)) return;
+      hooked.add(input.sessionID);
+      if (disposed) return;
+      const who = await begin(input.sessionID, 'hook');
+      if (!who) return;
+      const merged = await run(toolEvent('tool.before', input), who);
       queueSystem(input.sessionID, merged.notices);
       if (typeof merged.deny === 'string' && !disposed) deny = merged.deny;
     } catch {}
@@ -455,10 +722,12 @@ async function setup(
   await register(ctx.tool, 'execute.after', async (input) => {
     try {
       if (!isObject(input) || !isId(input.sessionID)) return;
+      hooked.add(input.sessionID);
       noteLaunch(input);
       if (disposed) return;
-      const who = await begin(input.sessionID);
-      const merged = await run(toToolEvent('tool.after', input, repoRoot), who);
+      const who = await begin(input.sessionID, 'hook');
+      if (!who) return;
+      const merged = await run(toolEvent('tool.after', input), who);
       if (disposed) return;
       if (input.status === 'completed' && isObject(input.result)) {
         if (!Array.isArray(input.result.content)) input.result.content = [];
@@ -477,8 +746,11 @@ async function setup(
 
   await register(ctx.session, 'prompt', async (input) => {
     try {
-      if (disposed || !isId(input?.sessionID)) return;
-      const who = await begin(input.sessionID);
+      if (!isId(input?.sessionID)) return;
+      hooked.add(input.sessionID);
+      if (disposed) return;
+      const who = await begin(input.sessionID, 'hook');
+      if (!who) return;
       const text = input.prompt?.text ?? input.prompt;
       const merged = await run({ type: 'prompt', host: HOST, prompt: typeof text === 'string' ? text : '' }, who);
       queueSystem(input.sessionID, merged.context, merged.notices);
@@ -487,9 +759,12 @@ async function setup(
 
   await register(ctx.session, 'context', async (input) => {
     try {
-      if (disposed || !isObject(input) || !isId(input.sessionID)) return;
+      if (!isObject(input) || !isId(input.sessionID)) return;
       const sid = input.sessionID;
-      const who = await begin(sid);
+      hooked.add(sid);
+      if (disposed) return;
+      const who = await begin(sid, 'hook');
+      if (!who) return;
       if (takeMark(sid, who)) await sessionStart(sid, who, true);
       flush(sid, input);
     } catch {}

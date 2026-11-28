@@ -243,9 +243,7 @@ test('two simultaneous failures at count two (two OpenCode sessions sharing a ro
   await p.close();
 });
 
-test("OpenCode: one server, two checkouts: a failing B never blocks A's session", {
-  todo: 'issue #74, fixed in the next commit',
-}, async () => {
+test("OpenCode: one server, two checkouts: a failing B never blocks A's session", async () => {
   const SA = 'ses_checkoutA0000000000000001';
   const SB = 'ses_checkoutB0000000000000001';
   const a = await installed();
@@ -317,9 +315,7 @@ test("OpenCode: one server, two checkouts: a failing B never blocks A's session"
   }
 });
 
-test('OpenCode: a checkout used from two folders runs verify once per turn end', {
-  todo: 'issue #74, fixed in the next commit',
-}, async () => {
+test('OpenCode: a checkout used from two folders runs verify once per turn end', async () => {
   const SS = 'ses_subfolder0000000000000001';
   // A root-owned session whose start proves the root's stream advanced past SS's turn end (finding 2).
   const CANARY = 'ses_rootstart0000000000000001';
