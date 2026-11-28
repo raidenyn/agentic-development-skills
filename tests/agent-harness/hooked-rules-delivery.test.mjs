@@ -809,6 +809,34 @@ test('a compaction advances the generation while a ledger operation still waits 
   }
 });
 
+test('a skip peek sees the writes of earlier queued ledger operations', async () => {
+  const r = await repo();
+  const dir = stateDirOf(r);
+  mkdirSync(dir, { recursive: true });
+  let grant;
+  const handover = new Promise((resolve) => {
+    grant = resolve;
+  });
+  // The first operation holds the queue turn and waits for its runtime lock, so nothing is written yet.
+  const first = withLedger(dir, (ledger) => ({ ledger: { ...ledger, reported: ['first'] }, value: 'first' }), {
+    lock: { acquire: () => handover },
+  });
+  let seen;
+  const second = withLedger(dir, (ledger) => ({ ledger, value: 'second' }), {
+    skip: (ledger) => {
+      seen = [...ledger.reported];
+      return true;
+    },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(seen, undefined, 'the peek waits for the earlier queued operation');
+  grant({ release: async () => {} });
+  assert.equal(await first, 'first');
+  assert.equal(await second, null, 'the peek skips on the written ledger');
+  assert.deepEqual(seen, ['first'], 'the peek saw the earlier queued write');
+  assert.deepEqual(readLedger(dir).reported, ['first']);
+});
+
 // A minimal worker tool that runs the shipped ledger through the supervisor-owned context lock: one
 // event blocks inside the ledger operation, the next records a value.
 const LOCKER_URL = pathToFileURL(join(ASSETS.hookedRules, 'lib', 'ledger.mjs')).href;

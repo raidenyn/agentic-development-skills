@@ -3,7 +3,7 @@
 // change set and the apply flag that the turn end reads. The recording is pure; the handler records at
 // a successful `openspec` call and at an apply skill invocation, under the session lock.
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
@@ -11,6 +11,7 @@ import { ASSETS, tempRepo } from './helpers.mjs';
 
 const lib = (file) => import(pathToFileURL(join(ASSETS.hookedRules, 'lib', file)).href);
 const { recordSession, readSession, withSession, SESSION_FILE } = await lib('session.mjs');
+const { holdLock } = await lib('ledger.mjs');
 const { default: h } = await import(pathToFileURL(join(ASSETS.hookedRules, 'handler.mjs')).href);
 
 const cleanups = [];
@@ -131,7 +132,30 @@ test('only the 20 newest changes are kept and a recorded name moves to the newes
   assert.equal(recordSession(moved, shellAfter('openspec status --change n5')), moved, 'already newest');
 });
 
+test('an event that restores the original order writes nothing', () => {
+  const state = { ...empty(), changes: ['a', 'b'] };
+  assert.equal(recordSession(state, shellAfter('openspec status --change a --change b')), state);
+  assert.deepEqual(recordSession(state, shellAfter('openspec status --change b --change a')).changes, ['b', 'a']);
+});
+
 // ---- withSession --------------------------------------------------------------------------------
+
+test('a second holdLock in one process waits its turn past the lock retry window', async () => {
+  const r = await repo();
+  const first = await holdLock(stateDirOf(r));
+  assert.equal(first.locked, true);
+  let settled = false;
+  const second = holdLock(stateDirOf(r)).then((handle) => {
+    settled = true;
+    return handle;
+  });
+  await new Promise((resolve) => setTimeout(resolve, 1200)); // longer than the 1 s file-lock wait
+  assert.equal(settled, false, 'the second waits for the queue turn, not the file-lock retry');
+  await first.release();
+  const held = await second;
+  assert.equal(held.locked, true, 'it acquires as soon as its turn comes');
+  await held.release();
+});
 
 test('withSession writes the state fn returns and hands back its value', async () => {
   const r = await repo();
@@ -175,6 +199,27 @@ test('withSession on a lost lock calls fn unlocked and writes nothing', async ()
     assert.equal(readFileSync(sessionPath(r), 'utf8'), seeded, 'nothing is written');
   } finally {
     rmSync(held, { force: true });
+  }
+});
+
+test('withSession writes nothing when its lock is taken over after it is won', async () => {
+  const r = await repo();
+  mkdirSync(sessionDirOf(r), { recursive: true });
+  const seeded = JSON.stringify(empty());
+  writeFileSync(sessionPath(r), seeded);
+  const path = sessionLock(r);
+  const value = await withSession(stateDirOf(r), (state) => {
+    // Another dispatch takes the lock over between this call's read and its write.
+    renameSync(path, `${path}.taken`);
+    writeFileSync(path, JSON.stringify({ token: 'other', pid: process.pid, at: Date.now() }));
+    return { state: { ...state, applied: true }, value: 'lost' };
+  });
+  try {
+    assert.equal(value, 'lost', 'the callback still gets its value');
+    assert.equal(readFileSync(sessionPath(r), 'utf8'), seeded, 'nothing is written');
+  } finally {
+    rmSync(path, { force: true });
+    rmSync(`${path}.taken`, { force: true });
   }
 });
 
@@ -238,6 +283,23 @@ test('a broken session file is repaired by an event that records nothing', async
   assert.deepEqual(stored(r), empty());
 });
 
+test('a session file with a malformed change set is corrupt and is repaired', async () => {
+  const r = await repo();
+  mkdirSync(sessionDirOf(r), { recursive: true });
+  const malformed = [
+    { ...empty(), changes: ['add-x', 'add-x'] },
+    { ...empty(), changes: ['Add-X'] },
+    { ...empty(), changes: ['a'.repeat(65)] },
+    { ...empty(), changes: Array.from({ length: 21 }, (_, i) => `n${i}`) },
+  ];
+  for (const state of malformed) {
+    writeFileSync(sessionPath(r), JSON.stringify(state));
+    assert.equal(readSession(stateDirOf(r)).corrupt, true, `${JSON.stringify(state.changes)} is corrupt`);
+    assert.equal(await call(h, r, shellAfter('ls')), null);
+    assert.deepEqual(stored(r), empty(), 'the next event replaces it with valid state');
+  }
+});
+
 test('a compaction leaves the session file byte-identical', async () => {
   const r = await repo();
   await call(h, r, skill('openspec-apply-change'));
@@ -276,4 +338,7 @@ test('a lost session lock writes neither file and rejects, and the next call rec
   }
   assert.deepEqual(await call(h, r, skill('openspec-apply-change')), { context: 'Apply.' });
   assert.equal(stored(r).applied, true);
+  const recorded = JSON.parse(readFileSync(ledgerPath(r), 'utf8'));
+  assert.equal(recorded.entries['apply.md'].state, 'delivered', 'the retry recorded the delivery');
+  assert.equal(await call(h, r, skill('openspec-apply-change')), null, 'the rule is not delivered again');
 });

@@ -96,12 +96,16 @@ export function createHookedRulesHandler({ loadRules: load = loadRules } = {}) {
       // Nothing is written under a lost session lock, so the runtime shows the manual notice and both
       // files are left as they were: the rule stays undelivered and delivers at the next matching event.
       if (!held.locked) throw new Error(SESSION_LOST);
-      if (expired(ctx)) return null;
-      // Computed again under the lock: the unlocked result only decided that a lock was needed, so
-      // two parallel `openspec --change` calls never lose a name and a parallel arming is not lost.
+      // Recomputed under the lock: the unlocked result only decided that a lock was needed, so two
+      // parallel `openspec --change` calls never lose a name and a parallel arming is not lost.
       const current = readSession(stateDir);
       const next = recordSession(current.state, event);
-      if (held.owned() && (current.corrupt || next !== current.state)) writeSession(stateDir, next);
+      if (expired(ctx)) return null;
+      // Ownership is read again at the write, after the read and the recomputation. A lock another
+      // dispatch took over rejects here, before any ledger work, so the ledger never gets ahead of the
+      // session and neither file is written.
+      if (!held.owned()) throw new Error(SESSION_LOST);
+      if (current.corrupt || next !== current.state) writeSession(stateDir, next);
       return resultOf(await withLedger(stateDir, operation, ledgerOptions));
     } finally {
       await held.release();

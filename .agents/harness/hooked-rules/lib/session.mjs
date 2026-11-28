@@ -14,9 +14,12 @@ import { writeJsonAtomic } from './state.mjs';
 export const SESSION_FILE = 'session.json';
 const CHANGE_CAP = 20; // the newest change names kept
 const APPLY = 'openspec-apply-change';
-// The `--change` argument of an `openspec` call, in either spelling and with or without a quote. A
-// name ends before any further name character, so a longer name never matches a prefix of itself.
-const CHANGE_ARG = /--change(?:=|\s+)["']?([a-z0-9][a-z0-9-]{0,63})(?![a-z0-9-])/g;
+// A change name: `[a-z0-9][a-z0-9-]{0,63}`. The `--change` argument carries one in either spelling
+// and with or without a quote, and a name ends before any further name character, so a longer name
+// never matches a prefix of itself.
+const NAME = '[a-z0-9][a-z0-9-]{0,63}';
+const NAME_FULL = new RegExp(`^${NAME}$`);
+const CHANGE_ARG = new RegExp(`--change(?:=|\\s+)["']?(${NAME})(?![a-z0-9-])`, 'g');
 const OPENSPEC = /\bopenspec\b/;
 
 const empty = () => ({ version: 1, changes: [], applied: false, stops: [] });
@@ -46,18 +49,16 @@ function arms(event) {
   return isApply(event.skill ?? null);
 }
 
-// The 20 newest names, with a recorded name moved to the newest end. The same array is kept when the
-// order did not change, so a repeat of the newest name writes nothing.
+// The 20 newest names, with a recorded name moved to the newest end. The rebuilt list is compared to
+// the original as a whole, so an event that restores the same order (for example `--change a
+// --change b` on `['a', 'b']`) writes nothing.
 function withChanges(state, names) {
   if (names.length === 0) return state;
-  let changes = state.changes;
-  for (const name of names) {
-    const moved = [...changes.filter((change) => change !== name), name];
-    const same = moved.length === changes.length && moved.every((change, i) => change === changes[i]);
-    if (!same) changes = moved;
-  }
+  let changes = [...state.changes];
+  for (const name of names) changes = [...changes.filter((change) => change !== name), name];
   const kept = changes.length > CHANGE_CAP ? changes.slice(changes.length - CHANGE_CAP) : changes;
-  return kept === state.changes ? state : { ...state, changes: kept };
+  const same = kept.length === state.changes.length && kept.every((change, i) => change === state.changes[i]);
+  return same ? state : { ...state, changes: kept };
 }
 
 /**
@@ -82,7 +83,10 @@ function readStop(value) {
   return { change: value.change, iteration: value.iteration, verify: value.verify, id: value.id };
 }
 
-// The session text, or null when it is not this version's JSON with this version's shape.
+// The session text, or null when it is not this version's JSON with this version's shape. The change
+// set is held to the invariants a write produces — valid names, no duplicates, at most 20 — so a file
+// hand-edited or written by another version takes the corrupt-file repair path rather than being
+// trusted with a set the turn end would then reason wrongly about.
 function parseSession(text) {
   let value;
   try {
@@ -92,7 +96,12 @@ function parseSession(text) {
   }
   if (!isObject(value) || value.version !== 1) return null;
   const changes = value.changes;
-  if (!Array.isArray(changes) || !changes.every((change) => typeof change === 'string')) return null;
+  if (!Array.isArray(changes) || changes.length > CHANGE_CAP) return null;
+  const seen = new Set();
+  for (const change of changes) {
+    if (typeof change !== 'string' || !NAME_FULL.test(change) || seen.has(change)) return null;
+    seen.add(change);
+  }
   if (typeof value.applied !== 'boolean' || !Array.isArray(value.stops)) return null;
   const stops = [];
   for (const item of value.stops) {
@@ -129,18 +138,20 @@ export function writeSession(stateDir, state) {
  *
  * Callers in one process are serialized per session directory before the lock is tried, and the lock
  * orders separate processes. When the lock is lost fn still runs, with `locked: false`, and nothing is
- * written. A broken file is replaced by the next locked write, even when fn returns the state it was
- * given. A caller must not take the ledger lock before this one: the lock order is session, then
- * ledger, so a turn end that takes only the session lock cannot deadlock with a moment.
+ * written. Ownership is read again at the write, after the read and the callback, so a lock another
+ * dispatch took over writes nothing. A broken file is replaced by the next locked write, even when fn
+ * returns the state it was given. A caller must not take the ledger lock before this one: the lock
+ * order is session, then ledger, so a turn end that takes only the session lock cannot deadlock with
+ * a moment.
  */
 export async function withSession(stateDir, fn, options = {}) {
   const held = await holdLock(sessionDir(stateDir), options);
   try {
-    const owned = held.owned();
     const { state, corrupt } = readSession(stateDir);
-    const result = fn(state, owned);
+    const result = fn(state, held.owned());
     if (result === null) return null;
-    if (!owned) return result.value;
+    // The last ownership check, at the write: a lock lost after acquisition writes nothing.
+    if (!held.owned()) return result.value;
     if (result.state === state && !corrupt) return result.value;
     writeSession(stateDir, result.state);
     return result.value;
