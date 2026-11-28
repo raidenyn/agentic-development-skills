@@ -4,13 +4,16 @@
 // search are read from the git layout on disk, never by running git, because the handler may not spawn
 // a process. Every failure to read a receipt is a `StopError`, which the turn end treats as a handler
 // failure and fails open: a reminder is never worth blocking on a damaged checkout. A receipt over
-// 65,536 bytes is not a failure but makes only its own change not pending.
-import { closeSync, constants, openSync, readFileSync, readSync, readdirSync, realpathSync, statSync } from 'node:fs';
+// 65,536 bytes is not a failure but makes only its own change not pending. Every file is opened
+// non-blocking and checked to be a regular file, so a FIFO at a receipt or git metadata path can
+// neither hold the hook nor read as empty.
+import { closeSync, constants, fstatSync, openSync, readSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import type { PendingChange } from './stops.types.mts';
 
 const CHANGES = ['openspec', 'changes'];
 const RECEIPT_LIMIT = 65536; // bytes read from one receipt
+const LAYOUT_LIMIT = 65536; // bytes read from one git metadata file; git writes far less
 const WORKTREE_LIMIT = 32; // linked worktrees visited, in `gitdir` file-name order
 const NAME_FULL = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const ARCHIVE_PREFIX = /^\d{4}-\d{2}-\d{2}-/;
@@ -31,44 +34,76 @@ const absent = (error: unknown) => {
   return code === 'ENOENT' || code === 'ENOTDIR';
 };
 
-// Whether `bare` is true in the `[core]` section of a repository config. Only the one value is
-// skimmed: true, yes, on or 1, or the key with no value at all. An unreadable config counts as not
-// bare, which can only add a main tree that the root list then skips if it is not a directory.
-function coreBare(path: string): boolean {
-  let text: string;
+// A git metadata file's text: the repository config, a `commondir` or a worktree's `gitdir` link.
+// Opened non-blocking and checked with fstat, so a FIFO at the path neither holds the event loop nor
+// reads as empty; that is unreadable state. An absent file is absent, so each caller can fall back.
+function readLayout(path: string): { kind: 'text'; text: string } | { kind: 'absent' } {
+  let fd: number;
   try {
-    text = readFileSync(path, 'utf8');
-  } catch {
-    return false;
+    fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
+  } catch (error) {
+    if (absent(error)) return { kind: 'absent' };
+    throw failure(path, error);
   }
-  let section: string | null = null;
-  for (const line of text.split('\n')) {
+  try {
+    if (!fstatSync(fd).isFile()) throw new StopError(`cannot read ${path}: not a regular file`);
+    const buffer = Buffer.allocUnsafe(LAYOUT_LIMIT);
+    let size = 0;
+    while (size < LAYOUT_LIMIT) {
+      const read = readSync(fd, buffer, size, LAYOUT_LIMIT - size, null);
+      if (read === 0) break;
+      size += read;
+    }
+    return { kind: 'text', text: buffer.toString('utf8', 0, size) };
+  } catch (error) {
+    throw error instanceof StopError ? error : failure(path, error);
+  } finally {
+    try {
+      closeSync(fd);
+    } catch {}
+  }
+}
+
+// Whether `bare` is true in the repository config's exact `[core]` section. Only the one value is
+// skimmed: true, yes, on or 1, or the key with no value at all. `[core "subsection"]` is a different
+// key, and git keeps the last assignment of a scalar setting, so the last `bare` in `[core]` wins. An
+// absent config counts as not bare, which can only add a main tree that the root list then skips if
+// it is not a directory.
+function coreBare(path: string): boolean {
+  const file = readLayout(path);
+  if (file.kind === 'absent') return false;
+  let core = false;
+  let bare: boolean | null = null;
+  for (const line of file.text.split('\n')) {
     const stripped = line.trim();
     if (stripped.startsWith('[') && stripped.includes(']')) {
-      const header = stripped.slice(1, stripped.indexOf(']')).split(/\s+/)[0] ?? '';
-      section = header.replace(/"/g, '').toLowerCase();
+      core = /^"?core"?$/.test(stripped.slice(1, stripped.indexOf(']')).trim().toLowerCase());
       continue;
     }
-    if (section !== 'core') continue;
+    if (!core) continue;
     const equals = stripped.indexOf('=');
     const key = (equals === -1 ? stripped : stripped.slice(0, equals)).trim().toLowerCase();
     if (key !== 'bare') continue;
-    if (equals === -1) return true;
+    if (equals === -1) {
+      bare = true;
+      continue;
+    }
     const value = stripped
       .slice(equals + 1)
       .split(/[#;]/)[0]
       .trim()
       .replace(/^"|"$/g, '')
       .toLowerCase();
-    return value === 'true' || value === 'yes' || value === 'on' || value === '1';
+    bare = value === 'true' || value === 'yes' || value === 'on' || value === '1';
   }
-  return false;
+  return bare ?? false;
 }
 
 // The common directory a checkout's `.git` points at: the directory itself for a main checkout, the
-// `gitdir` target for a linked worktree or a submodule. `commondir` is resolved relative to the gitdir
-// when it holds a relative path. A layout that cannot be read gives null, so the checkout is searched
-// alone: a missing root can only leave a reminder unblocked, never block on a wrong tree.
+// `gitdir` target for a linked worktree or a submodule. Both links are resolved against the checkout
+// that holds them, which the caller has already canonicalised, because `worktree.useRelativePaths`
+// writes them relative to that directory. A layout that cannot be read gives null, so the checkout is
+// searched alone: a missing root can only leave a reminder unblocked, never block on a wrong tree.
 function commonDir(repoRoot: string): string | null {
   const dotGit = join(repoRoot, '.git');
   let info: ReturnType<typeof statSync>;
@@ -78,24 +113,15 @@ function commonDir(repoRoot: string): string | null {
     return null;
   }
   if (info.isDirectory()) return dotGit;
-  // Only a regular file is read: a FIFO or a socket at `.git` would block or fail the event loop.
-  if (!info.isFile()) return null;
-  let text: string;
-  try {
-    text = readFileSync(dotGit, 'utf8');
-  } catch {
-    return null;
-  }
-  const match = /^gitdir:\s*(.+?)\s*$/m.exec(text);
+  const file = readLayout(dotGit);
+  if (file.kind === 'absent') return null;
+  const match = /^gitdir:\s*(.+?)\s*$/m.exec(file.text);
   if (match === null || match[1] === '') return null;
-  // `worktree.useRelativePaths` writes the target relative to the worktree root.
   const gitdir = resolve(repoRoot, match[1]);
-  try {
-    const common = readFileSync(join(gitdir, 'commondir'), 'utf8').trim();
-    return common === '' ? gitdir : resolve(gitdir, common);
-  } catch {
-    return gitdir; // a submodule has no commondir: its gitdir is the common directory
-  }
+  const common = readLayout(join(gitdir, 'commondir'));
+  if (common.kind === 'absent') return gitdir; // a submodule has no commondir: its gitdir is the common directory
+  const target = common.text.trim();
+  return target === '' ? gitdir : resolve(gitdir, target);
 }
 
 // The main working tree that shares `common`: the parent of a non-bare repository's `.git` directory.
@@ -111,7 +137,8 @@ function mainWorkingTree(common: string): string | null {
 // The linked worktrees of `common`, in `gitdir` file-name order, at most 32. Git writes the path of a
 // worktree's `.git` file to `<common>/worktrees/<name>/gitdir`, relative to that directory when the
 // repository uses relative worktrees; the checkout is the directory that holds it. An entry that is
-// not a directory, or has no readable link, is skipped.
+// not a directory, or has no readable non-empty link, is not a worktree and does not count against the
+// limit, so thirty-two stray entries cannot hide the only linked checkout.
 function linkedWorktrees(common: string): string[] {
   const directory = join(common, 'worktrees');
   let names: string[];
@@ -123,22 +150,19 @@ function linkedWorktrees(common: string): string[] {
   }
   names.sort();
   const roots: string[] = [];
-  for (const name of names.slice(0, WORKTREE_LIMIT)) {
+  for (const name of names) {
     const entry = join(directory, name);
     try {
       if (!statSync(entry).isDirectory()) continue;
     } catch {
       continue;
     }
-    let target: string;
-    try {
-      target = readFileSync(join(entry, 'gitdir'), 'utf8').trim();
-    } catch (error) {
-      if (absent(error)) continue;
-      throw failure(join(entry, 'gitdir'), error);
-    }
+    const link = readLayout(join(entry, 'gitdir'));
+    if (link.kind === 'absent') continue;
+    const target = link.text.trim();
     if (target === '') continue;
     roots.push(dirname(resolve(entry, target)));
+    if (roots.length === WORKTREE_LIMIT) break;
   }
   return roots;
 }
@@ -146,12 +170,20 @@ function linkedWorktrees(common: string): string[] {
 /**
  * The checkouts to search for a change's receipts, in visit order: the repository root, then its
  * repository's main working tree when it has one, then the linked worktrees in `gitdir` file-name
- * order. Candidates are returned as real paths, skipping one that is not an existing directory, with
- * one real path visited once however many names reach it.
+ * order. The root is canonicalised before its git layout is read, so a checkout reached through a
+ * symlink resolves relative links from the real directory that holds them. Candidates are returned as
+ * real paths, skipping one that is not an existing directory, with one real path visited once however
+ * many names reach it.
  */
 export function changeRoots(repoRoot: string): string[] {
-  const candidates = [repoRoot];
-  const common = commonDir(repoRoot);
+  let root: string;
+  try {
+    root = realpathSync(repoRoot);
+  } catch {
+    return [];
+  }
+  const candidates = [root];
+  const common = commonDir(root);
   if (common !== null) {
     const main = mainWorkingTree(common);
     if (main !== null) candidates.push(main);
@@ -176,8 +208,9 @@ export function changeRoots(repoRoot: string): string[] {
 }
 
 // A receipt's text, absent when there is no file, and oversized past the limit. One non-blocking read
-// at most, so a FIFO in a change directory cannot hold the hook. Any other open, read or decode
-// failure is unreadable state.
+// at most; a descriptor that is not a regular file is unreadable state, so a directory or a FIFO in a
+// change directory is never mistaken for an empty receipt. Any other open, read or decode failure is
+// unreadable state too.
 type Receipt = { kind: 'text'; text: string } | { kind: 'absent' } | { kind: 'oversized' };
 
 function readReceipt(path: string): Receipt {
@@ -191,6 +224,7 @@ function readReceipt(path: string): Receipt {
   const buffer = Buffer.allocUnsafe(RECEIPT_LIMIT + 1);
   let size = 0;
   try {
+    if (!fstatSync(fd).isFile()) throw new StopError(`cannot read the receipt ${path}: not a regular file`);
     for (;;) {
       const read = readSync(fd, buffer, size, RECEIPT_LIMIT + 1 - size, null);
       if (read === 0) break;
@@ -198,7 +232,7 @@ function readReceipt(path: string): Receipt {
       if (size > RECEIPT_LIMIT) return { kind: 'oversized' };
     }
   } catch (error) {
-    throw failure(path, error);
+    throw error instanceof StopError ? error : failure(path, error);
   } finally {
     try {
       closeSync(fd);

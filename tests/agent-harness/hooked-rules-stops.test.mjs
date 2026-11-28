@@ -5,9 +5,9 @@
 // may not spawn a process. Receipts are read with one non-blocking, capped read.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { isAbsolute, join, relative } from 'node:path';
+import { dirname, isAbsolute, join, relative } from 'node:path';
 import { after, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { ASSETS, linkedWorktree, tempRepo } from './helpers.mjs';
@@ -32,6 +32,12 @@ const RECEIPT = (iteration) => `# Apply\n\n**Iteration**: ${iteration}\n`;
 const VERIFY = (iteration, tick) => `# Verify\n\n**Iteration**: ${iteration}\n\n- [x] ${tick}\n`;
 const changePath = (...parts) => join('openspec', 'changes', ...parts);
 const pending = (name, iteration, verify = 'none') => ({ name, iteration, verify });
+const isStopError = (error) => {
+  assert.ok(error instanceof StopError);
+  assert.ok(error instanceof Error);
+  assert.equal(error.name, 'StopError');
+  return true;
+};
 
 /** @param {any} r @param {string} branch */
 async function relativeWorktree(r, branch = 'wt') {
@@ -53,6 +59,23 @@ async function relativeWorktree(r, branch = 'wt') {
     await writeFile(link, `${relative(join(common, 'worktrees', branch), dotGit)}\n`);
   }
   return { dir, link, dotGit };
+}
+
+// A hand-made linked checkout whose common directory is `.git`, so only the config's `bare` value
+// decides whether the parent counts as the main tree.
+/** @param {string} config */
+async function bareConfig(config) {
+  const parent = await realpath(await mkdtemp(join(tmpdir(), 'agent-harness-bare-config-')));
+  cleanups.push(() => rm(parent, { recursive: true, force: true }));
+  const gitdir = join(parent, '.git', 'worktrees', 'wt');
+  const checkout = join(parent, 'checkout');
+  await mkdir(gitdir, { recursive: true });
+  await mkdir(checkout, { recursive: true });
+  await writeFile(join(gitdir, 'gitdir'), `${join(checkout, '.git')}\n`);
+  await writeFile(join(gitdir, 'commondir'), '../..\n');
+  await writeFile(join(checkout, '.git'), `gitdir: ${gitdir}\n`);
+  await writeFile(join(parent, '.git', 'config'), config);
+  return { parent, checkout };
 }
 
 // ---- changeRoots --------------------------------------------------------------------------------
@@ -102,6 +125,83 @@ test('a relative gitdir still finds the main tree', async () => {
   const linked = (await readFile(wt.link, 'utf8')).trim();
   assert.equal(isAbsolute(linked), false, 'the worktrees gitdir link is relative');
   assert.deepEqual(changeRoots(wt.dir), [await realpath(wt.dir), await realpath(r.dir)]);
+  assert.deepEqual(
+    changeRoots(r.dir),
+    [await realpath(r.dir), await realpath(wt.dir)],
+    'the main checkout discovers the relative linked checkout',
+  );
+});
+
+test('a relative worktree reached through a symlink resolves from the real checkout', async () => {
+  const r = await repo();
+  const wt = await relativeWorktree(r);
+  const parent = await mkdtemp(join(tmpdir(), 'agent-harness-alias-'));
+  cleanups.push(() => rm(parent, { recursive: true, force: true }));
+  const alias = join(parent, 'deep', 'a', 'b', 'checkout');
+  await mkdir(dirname(alias), { recursive: true });
+  await symlink(wt.dir, alias, 'dir');
+  assert.notEqual(await realpath(alias), alias, 'the checkout is reached through a symlink');
+  assert.deepEqual(
+    changeRoots(alias),
+    [await realpath(wt.dir), await realpath(r.dir)],
+    'the relative links are resolved from the real checkout, not the alias parent',
+  );
+});
+
+test('only the exact [core] section sets bare, and the last assignment wins', async () => {
+  const subsection = await bareConfig('[core "worktree"]\n\tbare = true\n');
+  assert.deepEqual(
+    changeRoots(subsection.checkout),
+    [await realpath(subsection.checkout), await realpath(subsection.parent)],
+    'a subsection is not [core]',
+  );
+  const last = await bareConfig('[core]\n\tbare = true\n[core]\n\tbare = false\n');
+  assert.deepEqual(
+    changeRoots(last.checkout),
+    [await realpath(last.checkout), await realpath(last.parent)],
+    'the last bare assignment wins',
+  );
+  const bare = await bareConfig('[core]\n\tbare = true\n');
+  assert.deepEqual(changeRoots(bare.checkout), [await realpath(bare.checkout)], 'a bare main tree is skipped');
+});
+
+test('the worktree cap counts only entries that have a gitdir link', async () => {
+  const r = await repo();
+  const wt = await linkedWorktree(r, { branch: 'zz' });
+  cleanups.push(wt.cleanup);
+  for (let i = 0; i < 40; i += 1) {
+    await mkdir(join(r.dir, '.git', 'worktrees', `a${String(i).padStart(2, '0')}`), { recursive: true });
+  }
+  assert.deepEqual(
+    changeRoots(r.dir),
+    [await realpath(r.dir), await realpath(wt.dir)],
+    'thirty-two stray entries do not hide the only linked checkout',
+  );
+});
+
+test('a FIFO in git metadata throws StopError instead of hanging', async (t) => {
+  const r = await repo();
+  const wt = await linkedWorktree(r);
+  const commondir = join(r.dir, '.git', 'worktrees', 'wt', 'commondir');
+  // Unlink the FIFO before git runs, or `git worktree remove` in the cleanup would block on it too.
+  cleanups.push(async () => {
+    await rm(commondir, { force: true });
+    await wt.cleanup();
+  });
+  await rm(commondir, { force: true });
+  try {
+    execFileSync('mkfifo', [commondir]);
+  } catch {
+    t.skip('mkfifo is not available');
+    return;
+  }
+  assert.throws(() => changeRoots(wt.dir), isStopError, 'an unreadable commondir');
+
+  const other = await repo();
+  const config = join(other.dir, '.git', 'config');
+  await rm(config, { force: true });
+  execFileSync('mkfifo', [config]);
+  assert.throws(() => changeRoots(other.dir), isStopError, 'an unreadable repository config');
 });
 
 // ---- finalizePending ----------------------------------------------------------------------------
@@ -203,15 +303,19 @@ test('an oversized verify receipt makes the change not pending', async () => {
 test('an unreadable apply receipt throws StopError', async () => {
   const r = await repo();
   await mkdir(join(r.dir, changePath('add-x', 'apply.md')), { recursive: true });
-  assert.throws(
-    () => finalizePending(changeRoots(r.dir), ['add-x']),
-    (error) => {
-      assert.ok(error instanceof StopError);
-      assert.ok(error instanceof Error);
-      assert.equal(error.name, 'StopError');
-      return true;
-    },
-  );
+  assert.throws(() => finalizePending(changeRoots(r.dir), ['add-x']), isStopError);
+});
+
+test('a FIFO apply receipt is unreadable, not an empty receipt', async (t) => {
+  const r = await repo();
+  await mkdir(join(r.dir, changePath('add-x')), { recursive: true });
+  try {
+    execFileSync('mkfifo', [join(r.dir, changePath('add-x', 'apply.md'))]);
+  } catch {
+    t.skip('mkfifo is not available');
+    return;
+  }
+  assert.throws(() => finalizePending(changeRoots(r.dir), ['add-x']), isStopError);
 });
 
 test('a change name that is not a change name is skipped', async () => {
