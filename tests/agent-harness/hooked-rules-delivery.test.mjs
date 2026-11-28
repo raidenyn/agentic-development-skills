@@ -1176,7 +1176,7 @@ test('a missing rules folder means no rules and no error', async () => {
 // This repository onboards its own rules (design D9, "This repository delivers hooked rules").
 test("this repository's rules load and its harness command matches build and update", () => {
   const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
-  const { rules, errors } = loadRules(repoRoot);
+  const { rules, errors } = loadRules(repoRoot, { stops: ['superspec-finalize-pending'] });
   assert.deepEqual(errors, []);
   const tools = rules.find((rule) => rule.name === 'repo-harness-tools.md');
   assert.ok(tools, 'repo-harness-tools.md loads');
@@ -1184,4 +1184,8 @@ test("this repository's rules load and its harness command matches build and upd
   assert.equal(pattern.regex.test('pnpm run build'), true);
   assert.equal(pattern.regex.test('pnpm harness:update'), true);
   assert.equal(pattern.regex.test('pnpm run build:check'), false);
+  const finalize = rules.find((rule) => rule.name === 'repo-superspec-finalize.md');
+  assert.ok(finalize, 'repo-superspec-finalize.md loads');
+  assert.deepEqual(finalize.stops, ['superspec-finalize-pending']);
+  assert.deepEqual(finalize.skills, ['openspec-apply-change', 'openspec-verify-change', 'openspec-archive-change']);
 });

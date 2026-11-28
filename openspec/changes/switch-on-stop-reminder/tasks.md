@@ -59,14 +59,14 @@
 
 ## 5. Release, docs and this repository
 
-- [ ] 5.1 Bump `src/hooked-rules/tool.json` to 0.2.0 and run `pnpm run harness:update`. Do not edit `skills/*/assets/` or `.agents/harness/` by hand.
-- [ ] 5.2 In `skills/agent-harness-hooked-rules/SKILL.md`:
+- [x] 5.1 Bump `src/hooked-rules/tool.json` to 0.2.0 and run `pnpm run harness:update`. Do not edit `skills/*/assets/` or `.agents/harness/` by hand.
+- [x] 5.2 In `skills/agent-harness-hooked-rules/SKILL.md`:
   - replace "Keys not supported yet" so it lists only `requires` and `exempt`;
   - add a "Stop reminder" section covering the predicate, arming, the change set, phases, coexistence with the verify gate, and store-scoped changes not being seen;
   - document `stops` under Config;
   - in Onboard and Update, add the OpenSpec 2 names and the `opsx:` errors to fix.
 
   Keep `SKILL.md` under about 500 lines; move the predicate details to `references/` if needed.
-- [ ] 5.3 In this repository, set `.agents/harness.json` to `"hooked-rules": {"stops": ["superspec-finalize-pending"]}`. Add `.agents/hooked-rules/repo-superspec-finalize.md`: it lists `openspec-apply-change`, `openspec-verify-change` and `openspec-archive-change` and `stops: ["superspec-finalize-pending"]`, and its text says to run verify, then finalize, after the last apply task. Run `node .agents/harness/hooked-rules/cli.mjs pointers` (spec: This repository delivers hooked rules).
-- [ ] 5.4 Run `python3 scripts/skills.py validate`, `claude plugin validate .`, `python3 -m unittest discover -s scripts -p 'test_*.py'` and `pnpm run check`. All must pass.
+- [x] 5.3 In this repository, set `.agents/harness.json` to `"hooked-rules": {"stops": ["superspec-finalize-pending"]}`. Add `.agents/hooked-rules/repo-superspec-finalize.md`: it lists `openspec-apply-change`, `openspec-verify-change` and `openspec-archive-change` and `stops: ["superspec-finalize-pending"]`, and its text says to run verify, then finalize, after the last apply task. Run `node .agents/harness/hooked-rules/cli.mjs pointers` (spec: This repository delivers hooked rules).
+- [x] 5.4 Run `python3 scripts/skills.py validate`, `claude plugin validate .`, `python3 -m unittest discover -s scripts -p 'test_*.py'` and `pnpm run check`. All must pass.
 - [ ] 5.5 Record the plan amendment, "`opsx:` names dropped, reported as rule errors", in a comment on #18, and in the issue bodies of #23 (the veles rules must list OpenSpec 2 names) and #10. Do this only after the owner confirms the wording.

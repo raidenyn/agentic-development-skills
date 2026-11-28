@@ -7,5 +7,5 @@
     ],
     "base": "origin/main"
   },
-  "hooked-rules": {}
+  "hooked-rules": {"stops": ["superspec-finalize-pending"]}
 }

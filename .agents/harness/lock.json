@@ -21,7 +21,7 @@
       }
     },
     "hooked-rules": {
-      "version": "0.1.0",
+      "version": "0.2.0",
       "files": {
         "cli.mjs": "2c00d496f7b56aad8d2bdcfcad751c06dfcde0aae59df1a690654fd6c472682d",
         "handler.mjs": "cbd6bd271c14cd3aea067c18e15cf76cd711b14a05c7d6a253f2cc070b0d6878",
@@ -35,7 +35,7 @@
         "lib/state.mjs": "0eb56ddc5457799a3348cbd701cd4f714727d2da3ea3ee3d6c07ef33c6c75ccc",
         "lib/stops-config.mjs": "00990224d49a44106e03108282b4cfa4d7cdb0f2f7c1b23eb2f0667357a7f058",
         "lib/stops.mjs": "8350cff22ec5d27e68fabca5c4f812ea8ec1d219cbbd1bdf4cd681361010fb59",
-        "tool.json": "c48a70772e2315cd1fff303b7c6d464e498f2db57b11aed6e0d75e61f37a39a7"
+        "tool.json": "1d3f376a874eb70b6ef400c84c1defc8e22be11cfa7c50752f8cb5c074849473"
       }
     },
     "verify-gate": {
