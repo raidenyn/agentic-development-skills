@@ -23,9 +23,9 @@
 
 ## 5. Release and docs
 
-- [ ] 5.1 Bump `src/hook-runtime/tool.json` to 0.2.2 and run `pnpm run harness:update`.
-- [ ] 5.2 `skills/agent-harness-hook-runtime/SKILL.md`: OpenCode `repoRoot` wording and a Host behaviour bullet on serving only the sessions of the copy's own folder (one copy per session folder, hooks routed to it, events to all; a checkout used from several folders runs each turn end once), the failed-lookup case (hook evidence, skipped turn ends, a deny never lost), that a nested checkout or submodule is served by its own folder's copy, and that the fix is complete only once every checkout on the server runs 0.2.2; also correct the Update step 4 line ("OpenCode loads the plugin … once per process, so restart it"): OpenCode reloads the hook-runtime plugin, with its handler workers, when files in its plugin folder change (`apply.md`; restart if a session still runs the old copy); an update of a handler tool alone still needs a restart; and change the event table's `session.start` row to "the first event seen for a session the copy serves".
-- [ ] 5.3 Run `python3 scripts/skills.py validate`, `claude plugin validate .`, `python3 -m unittest discover -s scripts -p 'test_*.py'`, `pnpm run check` and `node scripts/verify.mts`; all pass.
+- [x] 5.1 Bump `src/hook-runtime/tool.json` to 0.2.2 and run `pnpm run harness:update`.
+- [x] 5.2 `skills/agent-harness-hook-runtime/SKILL.md`: OpenCode `repoRoot` wording and a Host behaviour bullet on serving only the sessions of the copy's own folder (one copy per session folder, hooks routed to it, events to all; a checkout used from several folders runs each turn end once), the failed-lookup case (hook evidence, skipped turn ends, a deny never lost), that a nested checkout or submodule is served by its own folder's copy, and that the fix is complete only once every checkout on the server runs 0.2.2; also correct the Update step 4 line ("OpenCode loads the plugin … once per process, so restart it"): OpenCode reloads the hook-runtime plugin, with its handler workers, when files in its plugin folder change (`apply.md`; restart if a session still runs the old copy); an update of a handler tool alone still needs a restart; and change the event table's `session.start` row to "the first event seen for a session the copy serves".
+- [x] 5.3 Run `python3 scripts/skills.py validate`, `claude plugin validate .`, `python3 -m unittest discover -s scripts -p 'test_*.py'`, `pnpm run check` and `node scripts/verify.mts`; all pass.
 
 ## 6. Archive
 
