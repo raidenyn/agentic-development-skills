@@ -7,7 +7,7 @@
 
 ## 2. Session state
 
-- [x] 2.1 Add `lib/session.mts`: one `session.json` in the session directory (the parent of the agent `stateDir`). It holds `version`, `changes` (newest last, at most 20), `applied`, and `stops` (records `{change, iteration, verify, id}`, at most 40).
+- [x] 2.1 Add `lib/session.mts`: one `session.json` in the Git-common session directory, `<common git dir>/agent-harness/hooked-rules/sessions/<host>-<session>/`, found from the filesystem (never by running git) and shared by every worktree; the per-agent ledgers stay in each checkout's `stateDir`. It holds `version`, `changes` (newest last, at most 20), `applied`, and `stops` (records `{change, iteration, verify, id}`, at most 40).
   - Extract the async `holdLock(dir, {live, lock})` primitive from `withLedgerLocked`, and rebuild `withLedger` on it with unchanged behaviour.
   - Add `readSession`, `writeSession` and `withSession` on top of `holdLock`.
   - A broken file reads as empty and is replaced (spec: Session state; Session lock).
@@ -18,11 +18,11 @@
   A namespaced call (`x:openspec-apply-change`) arms too. A namespaced `/x:openspec-apply-change` prompt arms too. An event that changes the session takes the session lock first and recomputes the session under it. It writes the session file before the ledger, so the session is never behind the ledger. If the session lock is lost, it writes neither file and rejects, so the runtime shows the manual notice and the rule is still delivered later.
 
   Keep the unlocked skip path for events that change neither the ledger nor the session (spec: Session change set; Arming by the apply skill).
-- [x] 2.3 Tests for 2.1 and 2.2: a broken session file; a subagent's apply arming the main context; a SKILL.md read not arming; the 64-character bound and the newest-20 trim; compaction leaving the session file alone.
+- [x] 2.3 Tests for 2.1 and 2.2: a broken session file; a subagent's apply arming the main context; an apply in a linked worktree arming the main checkout with a `turn.end` there; a SKILL.md read not arming; the 64-character bound and the newest-20 trim; compaction leaving the session file alone.
 
 ## 3. Finalize-pending predicate
 
-- [x] 3.1 In `lib/stops.mts`, port veles's `change_roots`: the repository root, the main working tree unless `core.bare`, and up to 32 linked worktrees from `<common-dir>/worktrees/*/gitdir`, deduplicated by real path. Read the common directory from the filesystem (`.git` file or directory), not by spawning git (spec: Searched checkouts).
+- [x] 3.1 In `lib/stops.mts`, export the filesystem-only `commonGitDir(repoRoot)` used by the session path, and port veles's `change_roots`: the repository root, the main working tree unless `core.bare`, and up to 32 linked worktrees from `<common-dir>/worktrees/*/gitdir`, deduplicated by real path. Read the common directory from the filesystem (`.git` file or directory), not by spawning git (spec: Searched checkouts).
 - [x] 3.2 Port `finalize_pending`. It reads receipts non-blocking, with the 65,536-byte limit, using the `**Iteration**:` parse and the ticked FAIL and PASS patterns. An archive match is exact (`<YYYY-MM-DD>-<name>`). An unreadable file throws, so the turn end fails open (spec: Finalize-pending predicate).
 - [x] 3.3 Predicate tests on throwaway git repos with a linked worktree cover:
   - applied and not finalized;
@@ -44,7 +44,7 @@
   - no rule that lists it.
 
   Otherwise, take the first pending change by name whose phase has no record. Return `{block}` with the stop line plus the capped rule texts (the stop line counts against `CONTEXT_CAP`). Write the record under the session lock before returning (spec: Once-per-phase block at turn end; Stop block text and record).
-- [x] 4.2 Give the block a `release` that removes its record by id under the session lock, and no `ack`. The release is bounded by its own 1 s window from the moment it is called, not by the event's deadline or signal, because OpenCode releases a superseded block after the event has ended (spec: Undelivered block is not recorded).
+- [x] 4.2 Give the block a `release` that removes its record by id under the session lock, and no `ack`. The release is bounded by its own 1 s window from the moment it is called, not by the event's deadline or signal, because OpenCode releases a superseded block after the event has ended. The live window bounds the queue turn, the local lock acquisition and the write, so a release that cannot write in its window keeps the record and resolves. On confirmed delivery OpenCode settles (discards) a release-only worker callback without invoking `release` (spec: Undelivered block is not recorded; Release window).
 - [x] 4.3 Make the handler fail open: a predicate or lock failure rejects, so the runtime shows the manual notice and does not block.
 - [x] 4.4 Handler tests in the new `hooked-rules-stop-gate.test.mjs` cover:
   - the first stop blocks;
@@ -52,10 +52,12 @@
   - a verify pass blocks again;
   - a subagent, background work and an unarmed session pass;
   - `release` re-arms the phase;
+  - a release held past its own window keeps the record, and an expired turn end passes without a block;
   - a held session lock at turn end rejects with no block and no record;
   - a stop-only rule is never delivered at moments;
   - the rules are not marked delivered by a block.
 - [x] 4.5 A runtime test where the verify gate and hooked-rules both block one `turn.end`: the merged block holds both texts, hooked-rules first (spec: Coexists with other turn-end blocks).
+- [x] 4.6 A supervisor test: `settle` discards a delivered release-only worker callback without invoking `release`, and a superseded block still calls `release`.
 
 ## 5. Release, docs and this repository
 

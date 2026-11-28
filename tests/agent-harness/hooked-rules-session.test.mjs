@@ -4,13 +4,13 @@
 // a successful `openspec` call and at an apply skill invocation, under the session lock.
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { ASSETS, tempRepo } from './helpers.mjs';
 
 const lib = (file) => import(pathToFileURL(join(ASSETS.hookedRules, 'lib', file)).href);
-const { recordSession, readSession, withSession, SESSION_FILE } = await lib('session.mjs');
+const { recordSession, readSession, sessionDir, withSession, SESSION_FILE } = await lib('session.mjs');
 const { holdLock } = await lib('ledger.mjs');
 const { default: h } = await import(pathToFileURL(join(ASSETS.hookedRules, 'handler.mjs')).href);
 
@@ -30,11 +30,12 @@ async function repo(files = {}) {
 }
 
 const stateDirOf = (r, agent = 'main') => join(r.dir, '.state', agent);
-const sessionDirOf = (r) => dirname(stateDirOf(r));
+// The session file and its lock live in the Git-common session directory, not a checkout's state dir.
+const sessionDirOf = (r) => sessionDir({ repoRoot: r.dir, host: 'claude-code', sessionId: 's1' });
 const sessionPath = (r) => join(sessionDirOf(r), SESSION_FILE);
 const ledgerPath = (r, agent = 'main') => join(stateDirOf(r, agent), 'ledger.json');
 const stored = (r) => JSON.parse(readFileSync(sessionPath(r), 'utf8'));
-const sessionOf = (r, agent = 'main') => readSession(stateDirOf(r, agent));
+const sessionOf = (r) => readSession(sessionDirOf(r));
 // The session lock is the ledger's lock primitive, taken in the session directory.
 const sessionLock = (r) => join(sessionDirOf(r), 'ledger.lock');
 
@@ -159,7 +160,7 @@ test('a second holdLock in one process waits its turn past the lock retry window
 
 test('withSession writes the state fn returns and hands back its value', async () => {
   const r = await repo();
-  const value = await withSession(stateDirOf(r), (state, locked) => {
+  const value = await withSession(sessionDirOf(r), (state, locked) => {
     assert.equal(locked, true);
     return { state: { ...state, changes: ['add-x'] }, value: 'recorded' };
   });
@@ -170,7 +171,7 @@ test('withSession writes the state fn returns and hands back its value', async (
 test('two concurrent withSession calls do not lose an update', async () => {
   const r = await repo();
   const add = (name) =>
-    withSession(stateDirOf(r), (state) => ({ state: { ...state, changes: [...state.changes, name] }, value: name }));
+    withSession(sessionDirOf(r), (state) => ({ state: { ...state, changes: [...state.changes, name] }, value: name }));
   assert.deepEqual(await Promise.all([add('a'), add('b')]), ['a', 'b']);
   assert.deepEqual(stored(r).changes, ['a', 'b']);
 });
@@ -179,7 +180,7 @@ test('withSession repairs a broken file even when fn returns the same state', as
   const r = await repo();
   mkdirSync(sessionDirOf(r), { recursive: true });
   writeFileSync(sessionPath(r), '{');
-  assert.equal(await withSession(stateDirOf(r), (state) => ({ state, value: 'same' })), 'same');
+  assert.equal(await withSession(sessionDirOf(r), (state) => ({ state, value: 'same' })), 'same');
   assert.deepEqual(stored(r), empty());
 });
 
@@ -193,7 +194,7 @@ test('withSession on a lost lock calls fn unlocked and rejects without writing',
   try {
     let seen = null;
     await assert.rejects(
-      withSession(stateDirOf(r), (state, locked) => {
+      withSession(sessionDirOf(r), (state, locked) => {
         seen = locked;
         return { state: { ...state, applied: true }, value: 'unlocked' };
       }),
@@ -219,7 +220,7 @@ test('withSession rejects when its lock is taken over after it is won', async ()
   const path = sessionLock(r);
   try {
     await assert.rejects(
-      withSession(stateDirOf(r), (state) => {
+      withSession(sessionDirOf(r), (state) => {
         // Another dispatch takes the lock over between this call's read and its write.
         renameSync(path, `${path}.taken`);
         writeFileSync(path, JSON.stringify({ token: 'other', pid: process.pid, at: Date.now() }));
@@ -245,7 +246,7 @@ test('a subagent apply call arms the whole session', async () => {
   const r = await repo();
   assert.equal(await call(h, r, skill('openspec-apply-change'), { agentId: 'sub' }), null);
   assert.equal(stored(r).applied, true);
-  assert.equal(sessionOf(r, 'main').state.applied, true, 'the main context reads the same file');
+  assert.equal(sessionOf(r).state.applied, true, 'the main context reads the same file');
   assert.equal(existsSync(ledgerPath(r, 'sub')), false, 'the unread event writes no ledger');
 });
 
@@ -310,7 +311,7 @@ test('a session file with a malformed change set is corrupt and is repaired', as
   ];
   for (const state of malformed) {
     writeFileSync(sessionPath(r), JSON.stringify(state));
-    assert.equal(readSession(stateDirOf(r)).corrupt, true, `${JSON.stringify(state.changes)} is corrupt`);
+    assert.equal(readSession(sessionDirOf(r)).corrupt, true, `${JSON.stringify(state.changes)} is corrupt`);
     assert.equal(await call(h, r, shellAfter('ls')), null);
     assert.deepEqual(stored(r), empty(), 'the next event replaces it with valid state');
   }

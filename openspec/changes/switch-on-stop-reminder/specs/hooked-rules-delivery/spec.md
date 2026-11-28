@@ -22,6 +22,13 @@ A `skills` entry that starts with `opsx:` SHALL make the rule an error saying Op
 - **WHEN** a rule lists `skills: ["opsx:sync"]`
 - **THEN** the error names `openspec-sync-specs`
 
+### Requirement: State locations
+The session file and its lock SHALL live in the Git-common session directory, `<git common dir>/agent-harness/hooked-rules/sessions/<host>-<session>/`, so every agent context in every worktree shares them. The per-agent delivery ledgers SHALL stay under each checkout's Git directory.
+
+#### Scenario: Session shared across worktrees
+- **WHEN** a subagent applies in a linked worktree and the main context ends its turn in the main checkout
+- **THEN** the session file is the one in the Git-common directory, and the turn end is blocked
+
 ## MODIFIED Requirements
 
 ### Requirement: Rules handler fails open
@@ -38,7 +45,6 @@ A failure of the rules handler (an unreadable rules folder, a broken state file,
 #### Scenario: Session lock held at an apply moment
 - **WHEN** a rule lists `openspec-apply-change`, the session lock is held past the wait, and the skill is invoked
 - **THEN** the handler rejects, the ledger and the session file are unchanged, and the rule is delivered at the next apply event
-
 
 ### Requirement: Keys not supported yet
 In this version, a rule that uses `requires` or `exempt` SHALL be an error naming the key as not supported by this hooked-rules version.

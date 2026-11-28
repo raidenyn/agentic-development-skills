@@ -1,15 +1,17 @@
 // Generated from src/hooked-rules/lib/session.mts by scripts/build.mts. Do not edit.
 // The session-wide state (spec "Session state", "Session change set", "Arming by the apply skill"):
-// one `session.json` in the session directory, the parent of the agent contexts' state directories, so
-// every agent context of a session, and the main context's turn end, share it. It holds the change
+// one `session.json` in the Git-common session directory, so every agent context of a session, in
+// every worktree of the repository, and the main context's turn end share it. It holds the change
 // names of successful `openspec` calls and the apply flag, recorded at moments, and the stop records
-// the turn end writes. It takes the ledger's lock primitive in the session directory, so a write is
+// the turn end writes. It takes the ledger's lock primitive in the same directory, so a write is
 // guarded and serialized the same way a ledger write is; a broken file reads as empty and is replaced.
+// The delivery ledgers stay checkout-local, in the runtime's per-checkout state directory.
 import { readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { promptSkill } from './deliver.mjs';
 import { holdLock } from './ledger.mjs';
 import { writeJsonAtomic } from './state.mjs';
+import { commonGitDir } from './stops.mjs';
 
 export const SESSION_FILE = 'session.json';
 const CHANGE_CAP = 20; // the newest change names kept
@@ -25,9 +27,23 @@ const OPENSPEC = /\bopenspec\b/;
 const empty = () => ({ version: 1, changes: [], applied: false, stops: [] });
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
-/** The session directory that holds every agent context's state directory. */
-export function sessionDir(stateDir) {
-  return dirname(stateDir);
+// How the shared state names a session, identical to the runtime's `sessions/<host>-<session>`:
+// every character outside the safe set becomes `_`, and an empty or all-dot name gains a leading `_`.
+const clean = (id) => {
+  const s = String(id ?? '').replace(/[^A-Za-z0-9._-]/g, '_');
+  return s === '' || /^\.+$/.test(s) ? `_${s}` : s;
+};
+
+/**
+ * The Git-common session directory, `<common git dir>/agent-harness/hooked-rules/sessions/
+ * <host>-<session>`, which holds `session.json` and its lock. It is read from the filesystem, never
+ * by running git, and follows the session across the repository's worktrees; the per-agent delivery
+ * ledgers stay in the runtime's checkout-local state directory.
+ */
+export function sessionDir({ repoRoot, host, sessionId }) {
+  const common = commonGitDir(repoRoot);
+  if (common === null) throw new Error(`cannot find the git common directory of ${repoRoot}`);
+  return join(common, 'agent-harness', 'hooked-rules', 'sessions', `${clean(host)}-${clean(sessionId)}`);
 }
 
 // The change names of a successful shell `openspec` call in the command line, in order. Only a call
@@ -113,13 +129,13 @@ function parseSession(text) {
 }
 
 /**
- * The session at stateDir's session directory. A missing file is empty and not corrupt; a broken file
- * is empty and corrupt, so the caller repairs it under the lock even when the event records nothing.
+ * The session at its directory. A missing file is empty and not corrupt; a broken file is empty and
+ * corrupt, so the caller repairs it under the lock even when the event records nothing.
  */
-export function readSession(stateDir) {
+export function readSession(dir) {
   let text;
   try {
-    text = readFileSync(join(sessionDir(stateDir), SESSION_FILE), 'utf8');
+    text = readFileSync(join(dir, SESSION_FILE), 'utf8');
   } catch (error) {
     if (error.code === 'ENOENT') return { state: empty(), corrupt: false };
     throw error;
@@ -129,8 +145,8 @@ export function readSession(stateDir) {
 }
 
 /** Write the session atomically. Only a caller that owns the session lock may call it. */
-export function writeSession(stateDir, state) {
-  writeJsonAtomic(join(sessionDir(stateDir), SESSION_FILE), state);
+export function writeSession(dir, state) {
+  writeJsonAtomic(join(dir, SESSION_FILE), state);
 }
 
 /** The session lock's failure text, shared by the handler so every path reports it identically. */
@@ -144,22 +160,29 @@ export const SESSION_LOST = 'the session lock could not be won in time';
  * that returns null writes nothing and resolves null, while one that returns a state writes nothing
  * and rejects with `SESSION_LOST`, so a caller never reports a value whose state was not written.
  * Ownership is also read again at the write, after the read and the callback: a lock another
- * dispatch took over writes nothing and rejects with `SESSION_LOST`. A broken file is replaced by the
- * next locked write, even when fn returns the state it was given. A caller must not take the ledger
- * lock before this one: the lock order is session, then ledger, so a turn end that takes only the
- * session lock cannot deadlock with a moment.
+ * dispatch took over writes nothing and rejects with `SESSION_LOST`. `live()` is read once more
+ * immediately before the write; when it is false nothing is written and the call resolves null, so a
+ * release that missed its own window keeps the record. A broken file is replaced by the next locked
+ * write, even when fn returns the state it was given. A caller must not take the ledger lock before
+ * this one: the lock order is session, then ledger, so a turn end that takes only the session lock
+ * cannot deadlock with a moment.
  */
-export async function withSession(stateDir, fn, options = {}) {
-  const held = await holdLock(sessionDir(stateDir), options);
+export async function withSession(dir, fn, options = {}) {
+  const live = options.live ?? (() => true);
+  const held = await holdLock(dir, options);
   try {
-    const { state, corrupt } = readSession(stateDir);
+    const { state, corrupt } = readSession(dir);
     const result = fn(state, held.owned());
     if (result === null) return null;
-    // The last ownership check, at the write: a lock lost after acquisition writes nothing and rejects,
-    // so the caller does not return a value the session never recorded.
+    // The last ownership and liveness checks, at the write: a lock lost after acquisition, or a
+    // caller whose own window has passed, writes nothing. A lost lock rejects, so the caller does not
+    // report a value the session never recorded; an expired window resolves null, which a release
+    // treats as "keep the record".
     if (!held.owned()) throw new Error(SESSION_LOST);
     if (result.state === state && !corrupt) return result.value;
-    writeSession(stateDir, result.state);
+    if (!live()) return null;
+    if (!held.owned()) throw new Error(SESSION_LOST);
+    writeSession(dir, result.state);
     return result.value;
   } finally {
     await held.release();

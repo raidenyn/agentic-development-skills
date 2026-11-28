@@ -2,7 +2,7 @@
   "version": 1,
   "tools": {
     "hook-runtime": {
-      "version": "0.2.1",
+      "version": "0.2.2",
       "files": {
         "claude.mjs": "e0c5afe0429d142a01e33c3ea30b23f954ef58513a21171c787abffd4df93118",
         "cli.mjs": "3331ac704c0354eae128cd51a3e07b0a0b0b6b7bd7de518bdd439a86bc315491",
@@ -10,31 +10,31 @@
         "lib/claude-adapter.mjs": "487a17a120478d0a83db2f8f53535e49ff40037184e64e9a868a742e2288a5b7",
         "lib/config.mjs": "afcabd0f71591de520665f08798e5456e5abdb6ed95bb4ff6a79f24739270d40",
         "lib/install.mjs": "d1abb61c1b9bd95317c4efb0b8205ed0bd24e16a29a0de4304b0a29634b0dffa",
-        "lib/opencode-adapter.mjs": "2a7ea77595f4998037561ff60eb0efc110d23be97dfcbc2757909a2a46acce21",
-        "lib/runtime.mjs": "55a778d9a22befdc873f52be33e941f5da9d9f546beecc7e1abd42311ca70820",
+        "lib/opencode-adapter.mjs": "29694128fb57a60698844e60724f5ef69b0d42fa33f726fce7987bd447ac793c",
+        "lib/runtime.mjs": "8d1faad9837a8f4b213545ca71c7114a84421c5f24afcd55a8a28b027be09a9c",
         "lib/skill-path.mjs": "f12e70fabbae07e40e2bb8e044e1e068918eb5880b9ec7361ed7a60c4543445e",
         "lib/state.mjs": "0eb56ddc5457799a3348cbd701cd4f714727d2da3ea3ee3d6c07ef33c6c75ccc",
-        "lib/supervisor.mjs": "179f8c7835207daae908201b386083bcb59010c0d121ef2a16a2f29a516853c2",
-        "lib/worker-entry.mjs": "c9564de05717b3bfd00ab60aa8a884f773334d6d96650e688671e2874704cce3",
+        "lib/supervisor.mjs": "668fbe1ef430bcc9ab4f092243e7439259544934baba38429ff87a5a69f40241",
+        "lib/worker-entry.mjs": "c9e16da6ca7130b01dccc5e21411f6fdbbc121049051aef808e58193bcffa491",
         "opencode/index.mjs": "ea7c4c9b355fede5f2544f28e0e380a8b77b2ccea938858e984382a302faab16",
-        "tool.json": "adb1226e85d6961bd82e179e1af1094fb7a7268260ba0256099f3554a8a59df5"
+        "tool.json": "e7a01409755ffb09a5e9388fe8127de45189c3aae9066435b9d1acfb3b8b6656"
       }
     },
     "hooked-rules": {
       "version": "0.2.0",
       "files": {
         "cli.mjs": "2c00d496f7b56aad8d2bdcfcad751c06dfcde0aae59df1a690654fd6c472682d",
-        "handler.mjs": "cbd6bd271c14cd3aea067c18e15cf76cd711b14a05c7d6a253f2cc070b0d6878",
+        "handler.mjs": "7814a7b8867ff18ec65642f17f6559081ca2e7c8a1598046d1cd57d0df3fcf4b",
         "lib/config.mjs": "afcabd0f71591de520665f08798e5456e5abdb6ed95bb4ff6a79f24739270d40",
         "lib/deliver.mjs": "5745459df7b09d560fc815c242aa4da9591e78678629d5fdfc0cbb7cd30522e4",
         "lib/install.mjs": "d1abb61c1b9bd95317c4efb0b8205ed0bd24e16a29a0de4304b0a29634b0dffa",
-        "lib/ledger.mjs": "ee5f6295c400c738d7679afb696f358e990015f19e85b0baa27fdb7bb866a51b",
+        "lib/ledger.mjs": "c24c8e17eb4af47ce0a038cd7d4981b5c228603181a81df506d599f9e86afd80",
         "lib/pointers.mjs": "eb1597d0df998bab5f77eacd77734507204ef8b32f4b957cb1f080940c055718",
         "lib/rules.mjs": "c1ba7f782414a6e979244b71dcd40f027827d5bab10a98c91bc10c02ee0bac4d",
-        "lib/session.mjs": "7d49addb846479bce426f89159110ea72e5248d8dbb45d6e7f3ccae262f1f3a0",
+        "lib/session.mjs": "c698dd000f3851e54bb8c4fdd6ee4e01f2f594ad39abc18af6083795f5681579",
         "lib/state.mjs": "0eb56ddc5457799a3348cbd701cd4f714727d2da3ea3ee3d6c07ef33c6c75ccc",
         "lib/stops-config.mjs": "00990224d49a44106e03108282b4cfa4d7cdb0f2f7c1b23eb2f0667357a7f058",
-        "lib/stops.mjs": "8350cff22ec5d27e68fabca5c4f812ea8ec1d219cbbd1bdf4cd681361010fb59",
+        "lib/stops.mjs": "973b26d44f99e24fd34326a470bd729ba868c4fb2eb601382324446e5d25934f",
         "tool.json": "1d3f376a874eb70b6ef400c84c1defc8e22be11cfa7c50752f8cb5c074849473"
       }
     },

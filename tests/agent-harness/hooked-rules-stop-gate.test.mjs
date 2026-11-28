@@ -6,15 +6,17 @@
 // stop rules delivered and never takes the ledger lock in this path.
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { ASSETS, tempRepo } from './helpers.mjs';
+import { ASSETS, linkedWorktree, tempRepo } from './helpers.mjs';
 
 const lib = (file) => import(pathToFileURL(join(ASSETS.hookedRules, 'lib', file)).href);
 const { STOP_LINE, stopText, CONTEXT_CAP } = await lib('deliver.mjs');
-const { SESSION_FILE, withSession } = await lib('session.mjs');
+const { sessionDir, SESSION_FILE, withSession } = await lib('session.mjs');
+const { holdLock } = await lib('ledger.mjs');
 const { StopError } = await lib('stops.mjs');
+const { createRuntime } = await import(pathToFileURL(join(ASSETS.hookRuntime, 'lib', 'runtime.mjs')).href);
 const handlerMod = await import(pathToFileURL(join(ASSETS.hookedRules, 'handler.mjs')).href);
 const { createHookedRulesHandler } = handlerMod;
 const h = handlerMod.default;
@@ -52,7 +54,7 @@ async function repo(files = {}) {
 }
 
 const stateDirOf = (r, agent = 'main') => join(r.dir, '.state', agent);
-const sessionDirOf = (r) => dirname(stateDirOf(r));
+const sessionDirOf = (r) => sessionDir({ repoRoot: r.dir, host: 'claude-code', sessionId: 's1' });
 const sessionPath = (r) => join(sessionDirOf(r), SESSION_FILE);
 const ledgerPath = (r, agent = 'main') => join(stateDirOf(r, agent), 'ledger.json');
 const lockPath = (r) => join(sessionDirOf(r), 'ledger.lock');
@@ -112,6 +114,13 @@ const skill = (name) => ({
   ok: true,
 });
 const prompt = (text) => ({ type: 'prompt', host: 'opencode', prompt: text });
+const shellAfter = (command) => ({
+  type: 'tool.after',
+  host: 'claude-code',
+  tool: { name: 'Bash', kind: 'shell', input: { command } },
+  command,
+  ok: true,
+});
 
 // ---- the stop path ------------------------------------------------------------------------------
 
@@ -210,6 +219,38 @@ test('release after the deadline', async () => {
   await new Promise((resolve) => setTimeout(resolve, 100));
   await first.release();
   assert.deepEqual(stored(r).stops, [], 'the release is not bounded by the event deadline');
+});
+
+test('a release held past its own window keeps the record', async () => {
+  const r = await stopRepo();
+  const first = await call(r, turnEnd());
+  assert.ok(first?.block);
+  assert.equal(stored(r).stops.length, 1);
+  // The release's queue turn starts behind a session lock held for longer than its 1 s window.
+  const held = await holdLock(sessionDirOf(r));
+  try {
+    const released = first.release();
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    await held.release();
+    await released;
+  } finally {
+    await held.release();
+  }
+  assert.equal(stored(r).stops.length, 1, 'a release that missed its window keeps the record');
+});
+
+test('an expired turn end passes without a block', async () => {
+  const r = await stopRepo();
+  const held = await holdLock(sessionDirOf(r));
+  try {
+    const late = call(r, turnEnd(), { deadline: Date.now() + 50 });
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    await held.release();
+    assert.equal(await late, null, 'the expired event returns nothing instead of a block');
+  } finally {
+    await held.release();
+  }
+  assert.deepEqual(stored(r).stops, [], 'an expired turn end records nothing');
 });
 
 test('the exported stop line and text cap are the spec values', () => {
@@ -333,9 +374,9 @@ test('a session lock taken over before the write rejects at turn end', async () 
   // The seam still runs the real withSession; the takeover lands exactly between its read and its
   // write, so the handler sees the primitive's late-ownership rejection rather than a real race.
   const lost = createHookedRulesHandler({
-    withSession: (stateDir, fn, options) =>
+    withSession: (dir, fn, options) =>
       withSession(
-        stateDir,
+        dir,
         (state, locked) => {
           const result = fn(state, locked);
           renameSync(path, `${path}.taken`);
@@ -361,4 +402,38 @@ test('a session lock taken over before the write rejects at turn end', async () 
     rmSync(`${path}.taken`, { force: true });
   }
   assert.ok((await call(r, turnEnd()))?.block, 'the phase still blocks once the lock is free');
+});
+
+// ---- the session follows the repository across worktrees ----------------------------------------
+
+test("an apply in a linked worktree arms the main checkout's turn end", async () => {
+  const main = await repo({
+    '.agents/harness.json': JSON.stringify({ 'hooked-rules': CONFIG }),
+    '.agents/hooked-rules/z-stop.md': STOP_RULE,
+    [changePath('add-x', 'apply.md')]: APPLY,
+  });
+  const wt = await linkedWorktree(main);
+  cleanups.push(wt.cleanup);
+  const at = (root) => createRuntime({ repoRoot: root, host: 'claude-code', handlers: [h] });
+
+  const child = at(wt.dir);
+  await child.dispatch(structuredClone(skill('openspec-apply-change')), { sessionId: 's1', agentId: 'sub' });
+  await child.dispatch(structuredClone(shellAfter('openspec status --change add-x')), {
+    sessionId: 's1',
+    agentId: 'sub',
+  });
+
+  // The session is the repository's, not the worktree checkout's.
+  const sessions = join('agent-harness', 'hooked-rules', 'sessions', 'claude-code-s1');
+  assert.ok(existsSync(join(main.dir, '.git', sessions, SESSION_FILE)), 'the session sits in the common Git directory');
+  assert.equal(
+    existsSync(join(wt.git('rev-parse', '--absolute-git-dir').trim(), sessions, SESSION_FILE)),
+    false,
+    'the linked checkout keeps no session of its own',
+  );
+
+  const out = await at(main.dir).dispatch(turnEnd(), { sessionId: 's1', agentId: 'main' });
+  assert.ok(typeof out.block === 'string', 'the main checkout blocks on the armed session');
+  assert.ok(out.block.startsWith(stopLine('add-x')), out.block);
+  assert.ok(out.block.includes(STOP_TEXT));
 });

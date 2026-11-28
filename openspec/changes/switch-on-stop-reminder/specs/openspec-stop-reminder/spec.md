@@ -122,7 +122,7 @@ The block text SHALL be the stop line naming the change, one blank line, then th
 - **THEN** the rule is delivered at the skill
 
 ### Requirement: Undelivered block is not recorded
-The block result SHALL carry a `release` that removes the stop record it wrote, so that a block the runtime does not deliver blocks again at the next turn end. The release SHALL be bounded by its own window from the moment it is called, not by the event's deadline. A record whose removal fails SHALL stay. The block SHALL carry no `ack`.
+The block result SHALL carry a `release` that removes the stop record it wrote, so that a block the runtime does not deliver blocks again at the next turn end. The release SHALL be bounded by its own window from the moment it is called, not by the event's deadline. A record whose removal fails SHALL stay.
 
 #### Scenario: Release after the event deadline
 - **WHEN** `release` is called after the turn-end event's deadline has passed
@@ -132,6 +132,13 @@ The block result SHALL carry a `release` that removes the stop record it wrote, 
 - **WHEN** the runtime calls the block's `release` because a newer run overtook it
 - **THEN** the stop record for that phase is gone, and the next turn end blocks for the same change
 
+### Requirement: Release window
+A release that cannot write within its own window SHALL keep the record and resolve. The block SHALL carry no `ack`, and a runtime that delivers it SHALL discard its release callback without invoking it.
+
+#### Scenario: Release held past its window
+- **WHEN** another dispatch holds the session lock for longer than the release's own window before the release runs
+- **THEN** the release resolves without writing and the stop record stays
+
 ### Requirement: Coexists with other turn-end blocks
 The stop reminder SHALL return its own `block`, independent of any other handler's turn-end result, so the runtime joins it with, for example, the verify gate's block in handler-name order. The stop line SHALL tell the agent to run verify if it has not run, then finalize, and to say which rule or instruction stops it otherwise.
 
@@ -140,7 +147,7 @@ The stop reminder SHALL return its own `block`, independent of any other handler
 - **THEN** the host receives both texts, hooked-rules first
 
 ### Requirement: Session state
-The change set, the apply flag and the stop records SHALL be kept in one file per session, in the session directory that holds the agent contexts' state directories. Writes to that file SHALL use the same locking as the ledger, and a broken file SHALL be replaced by an empty state. A compaction SHALL leave the file unchanged.
+The change set, the apply flag and the stop records SHALL be kept in one file per session, so every agent context of the session uses it whichever worktree of the repository it runs in. Writes to that file SHALL use the same locking as the ledger, and a broken file SHALL be replaced by an empty state. A compaction SHALL leave the file unchanged.
 
 #### Scenario: Broken session file
 - **WHEN** the session file is not valid JSON and a successful `openspec status --change add-x` arrives
@@ -149,6 +156,13 @@ The change set, the apply flag and the stop records SHALL be kept in one file pe
 #### Scenario: Compaction keeps the arming
 - **WHEN** an armed session is compacted and then ends its turn with a pending change
 - **THEN** the turn end is blocked
+
+### Requirement: Session directory
+The session file and its lock SHALL live in the Git-common session directory, `<git common dir>/agent-harness/hooked-rules/sessions/<host>-<session>/`, found from the filesystem without running git. The per-context delivery ledgers SHALL stay in each checkout's Git directory.
+
+#### Scenario: Apply in a linked worktree
+- **WHEN** a subagent invokes the apply skill in a linked worktree and the main context ends its turn in the main checkout
+- **THEN** the main checkout is armed and its turn end is blocked, and the session file is under the Git-common session directory, not the linked checkout's
 
 ### Requirement: Session lock
 When an event would change the change set or the apply flag and the session lock cannot be won, the handler SHALL write neither the session file nor the ledger and SHALL reject, so the runtime shows its manual notice in place of any context.

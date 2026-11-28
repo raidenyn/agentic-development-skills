@@ -47,9 +47,9 @@ function readLayout(path: string): { kind: 'text'; text: string } | { kind: 'abs
     if (absent(error)) return { kind: 'absent' };
     throw failure(path, error);
   }
-  const buffer = Buffer.allocUnsafe(LAYOUT_LIMIT + 1);
   let size = 0;
   try {
+    const buffer = Buffer.allocUnsafe(LAYOUT_LIMIT + 1);
     if (!fstatSync(fd).isFile()) throw new StopError(`cannot read ${path}: not a regular file`);
     for (;;) {
       const read = readSync(fd, buffer, size, LAYOUT_LIMIT + 1 - size, null);
@@ -125,6 +125,23 @@ function commonDir(repoRoot: string): string | null {
   if (common.kind === 'absent') return gitdir; // a submodule has no commondir: its gitdir is the common directory
   const target = common.text.trim();
   return target === '' ? gitdir : resolve(gitdir, target);
+}
+
+/**
+ * The Git-common directory of a checkout, read from the filesystem alone: the directory every
+ * worktree of its repository shares. A main checkout answers its `.git`; a linked worktree resolves
+ * `gitdir:` and then the `commondir` link; a submodule answers its own gitdir. Null when the
+ * checkout has no readable git link, so a caller can fall back. Exported for the session path,
+ * which must not run a process either.
+ */
+export function commonGitDir(repoRoot: string): string | null {
+  let root: string;
+  try {
+    root = realpathSync(repoRoot);
+  } catch {
+    return null;
+  }
+  return commonDir(root);
 }
 
 // The main working tree that shares `common`: the parent of a non-bare repository's `.git` directory.
@@ -224,9 +241,9 @@ function readReceipt(path: string): Receipt {
     if (absent(error)) return { kind: 'absent' };
     throw failure(path, error);
   }
-  const buffer = Buffer.allocUnsafe(RECEIPT_LIMIT + 1);
   let size = 0;
   try {
+    const buffer = Buffer.allocUnsafe(RECEIPT_LIMIT + 1);
     if (!fstatSync(fd).isFile()) throw new StopError(`cannot read the receipt ${path}: not a regular file`);
     for (;;) {
       const read = readSync(fd, buffer, size, RECEIPT_LIMIT + 1 - size, null);
@@ -234,18 +251,14 @@ function readReceipt(path: string): Receipt {
       size += read;
       if (size > RECEIPT_LIMIT) return { kind: 'oversized' };
     }
+    // A fatal decoder: invalid UTF-8 is a damaged receipt, not replacement characters to parse.
+    return { kind: 'text', text: new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(0, size)) };
   } catch (error) {
     throw error instanceof StopError ? error : failure(path, error);
   } finally {
     try {
       closeSync(fd);
     } catch {}
-  }
-  try {
-    // A fatal decoder: invalid UTF-8 is a damaged receipt, not replacement characters to parse.
-    return { kind: 'text', text: new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(0, size)) };
-  } catch (error) {
-    throw failure(path, error);
   }
 }
 

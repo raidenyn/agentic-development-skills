@@ -11,14 +11,11 @@ import { changeRoots, finalizePending } from './lib/stops.mts';
 import { stopsConfig } from './lib/stops-config.mts';
 import type { DecisionResult, Ledger } from './lib/deliver.types.mts';
 import type { EventPayload, Handler, HandlerContext, HandlerResult, WorkerContext } from './lib/handler.types.mts';
-import type { HoldLockOptions } from './lib/ledger.types.mts';
 import type { RuleIssue, RuleLoad, RuleOptions } from './lib/rules.types.mts';
-import type { SessionOperation, StopRecord } from './lib/session.types.mts';
+import type { StopRecord, UseSession } from './lib/session.types.mts';
 
 type Ctx = HandlerContext & Partial<Pick<WorkerContext, 'lock'>> & { stateDir: string };
 type LoadRules = (repoRoot: string, options?: RuleOptions) => RuleLoad;
-// The session lock primitive, injectable so a test can drive the late-takeover path exactly.
-type UseSession = <T>(stateDir: string, fn: SessionOperation<T>, options?: HoldLockOptions) => Promise<T | null>;
 
 const EVENTS: Handler['events'] = ['tool.before', 'tool.after', 'prompt', 'turn.end', 'compact', 'session.start'];
 const MANUAL = 'Read the hooked rules listed in AGENTS.md (.agents/hooked-rules/) by hand at the moments they name.';
@@ -33,6 +30,9 @@ const RELEASE_MS = 1000;
 const issueKey = (issue: RuleIssue) => `${issue.path}: ${issue.message}`;
 const expired = (ctx: Ctx) => ctx.signal.aborted || Date.now() >= ctx.deadline;
 const isRoot = (ctx: Ctx) => (ctx.agentId ?? 'main') === 'main';
+// The Git-common session directory, shared by every agent context of the session in this repository's
+// worktrees; it is read from the filesystem, so the handler never runs git.
+const sessionOf = (ctx: Ctx) => sessionDir({ repoRoot: ctx.repoRoot, host: ctx.host, sessionId: ctx.sessionId });
 
 // A stop record's phase: the change name, the newest apply iteration and the verify state. The NUL
 // separates the fields, so no name and number pair can spell another pair.
@@ -111,8 +111,9 @@ export function createHookedRulesHandler({
     };
 
     // Only an intact file can prove that nothing changes: a broken one is repaired under its lock.
+    const session = sessionOf(ctx);
     const ledgerPeek = readLedgerState(stateDir);
-    const sessionPeek = readSession(stateDir);
+    const sessionPeek = readSession(session);
     const decision = check(ledgerPeek.ledger);
     const recorded = recordSession(sessionPeek.state, event);
     const ledgerChanges = ledgerPeek.corrupt || decision.ledger !== ledgerPeek.ledger;
@@ -124,21 +125,21 @@ export function createHookedRulesHandler({
     // ledger, the only order any path takes, so it cannot deadlock with a turn end that takes only the
     // session lock. An event that changes only the ledger keeps the ledger's own lost-lock behaviour.
     if (!sessionChanges) return resultOf(await withLedger<DecisionResult>(stateDir, operation, ledgerOptions));
-    const held = await holdLock(sessionDir(stateDir), { live: () => !expired(ctx), lock: ctx.lock });
+    const held = await holdLock(session, { live: () => !expired(ctx), lock: ctx.lock });
     try {
       // Nothing is written under a lost session lock, so the runtime shows the manual notice and both
       // files are left as they were: the rule stays undelivered and delivers at the next matching event.
       if (!held.locked) throw new Error(SESSION_LOST);
       // Recomputed under the lock: the unlocked result only decided that a lock was needed, so two
       // parallel `openspec --change` calls never lose a name and a parallel arming is not lost.
-      const current = readSession(stateDir);
+      const current = readSession(session);
       const next = recordSession(current.state, event);
       if (expired(ctx)) return null;
       // Ownership is read again at the write, after the read and the recomputation. A lock another
       // dispatch took over rejects here, before any ledger work, so the ledger never gets ahead of the
       // session and neither file is written.
       if (!held.owned()) throw new Error(SESSION_LOST);
-      if (current.corrupt || next !== current.state) writeSession(stateDir, next);
+      if (current.corrupt || next !== current.state) writeSession(session, next);
       return resultOf(await withLedger<DecisionResult>(stateDir, operation, ledgerOptions));
     } finally {
       await held.release();
@@ -151,18 +152,21 @@ export function createHookedRulesHandler({
   // stop rules stay undelivered and the next matching moment still delivers them. A lost lock throws,
   // so the runtime shows the manual notice and neither a block nor a record is made; an unreadable
   // receipt propagates for the same reason.
-  const stop = async (stateDir: string, event: EventPayload, ctx: Ctx, options: RuleOptions) => {
+  const stop = async (event: EventPayload, ctx: Ctx, options: RuleOptions) => {
     if (!isRoot(ctx)) return null;
     if (event.background !== 0) return null;
     const stops = options.stops ?? [];
     if (stops.length === 0) return null;
     const gated = loadChecked(load, ctx, options).rules.filter((rule) => rule.stops.includes(FINALIZE_PENDING));
     if (gated.length === 0) return null;
+    const session = sessionOf(ctx);
     // The unlocked peek only decides whether the session was armed; it is read again under the lock.
-    if (!readSession(stateDir).state.applied) return null;
+    if (!readSession(session).state.applied) return null;
     return useSession<{ block: string; release: () => Promise<void> }>(
-      stateDir,
+      session,
       (state, locked) => {
+        // An event that expired while its queue turn was pending passes without a block.
+        if (expired(ctx)) return null;
         if (!locked) throw new Error(SESSION_LOST);
         if (!state.applied) return null;
         const recorded = new Set(state.stops.map((record) => phaseKey(record.change, record.iteration, record.verify)));
@@ -186,7 +190,7 @@ export function createHookedRulesHandler({
           const until = Date.now() + RELEASE_MS;
           try {
             await useSession(
-              stateDir,
+              session,
               (current, owned) => {
                 if (!owned) return null;
                 const remaining = current.stops.filter((record) => record.id !== id);
@@ -256,7 +260,7 @@ export function createHookedRulesHandler({
         case 'prompt':
           return deliver(stateDir, event, ctx, options);
         case 'turn.end':
-          return stop(stateDir, event, ctx, options);
+          return stop(event, ctx, options);
         default:
           return null;
       }

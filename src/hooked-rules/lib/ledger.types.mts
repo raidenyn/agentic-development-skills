@@ -12,8 +12,10 @@ export interface LedgerLock {
   release(): void;
 }
 
-/** Test seams at the three points where a takeover or an acquisition can race. */
+/** Test seams at the three points where a takeover or an acquisition can race, plus liveness. */
 export interface LedgerLockHooks {
+  /** Checked before each acquisition attempt; false stops waiting and gives up the lock. */
+  live?(): boolean;
   /** Awaited after the owner token is written and before it is linked to the canonical path. */
   beforeLink?(): void | Promise<void>;
   /** Awaited after a dead owner was seen and before the dead-owner re-check. */
@@ -52,13 +54,13 @@ export interface HoldLockOptions {
   lock?: LedgerRuntimeLock | null;
 }
 
-/** The lock `holdLock` hands out. A lost lock writes nothing, and `release` still lets the next call go. */
+/** The lock `holdLock` hands out. A lost lock writes nothing and has already given up its queue turn. */
 export interface HeldLock {
   /** Whether the lock was won. */
   locked: boolean;
   /** Whether this call still holds it: the file lock re-reads its owner; the runtime lock is the supervisor's. */
   owned(): boolean;
-  /** Release the lock and its in-process queue turn. Safe to call twice. */
+  /** Release the lock and its in-process queue turn; a no-op after a lost acquisition. Safe to call twice. */
   release(): Promise<void>;
 }
 

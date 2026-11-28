@@ -4,7 +4,7 @@
 
 **Goal:** hooked-rules 0.2.0 gains the `superspec-finalize-pending` stop reminder. It is switched on in `.agents/harness.json`, and `opsx:` skill names are reported as errors that name their OpenSpec 2 replacement. This repository switches the reminder on.
 
-**Architecture:** The rule parser learns `stops`, validated against the predicates the config switches on. A new session-wide state file holds the change set, the apply flag and the stop records, next to the per-agent ledgers and under the same lock scheme. A new `lib/stops.mts` ports veles's receipt predicate. The handler subscribes to `turn.end` and returns one `{block, release}` per pending phase.
+**Architecture:** The rule parser learns `stops`, validated against the predicates the config switches on. A new session-wide state file in the repository's Git-common session directory holds the change set, the apply flag and the stop records, while the per-agent delivery ledgers stay checkout-local; both use the same lock scheme. A new `lib/stops.mts` ports veles's receipt predicate and exports the filesystem-only common-directory helper. The handler subscribes to `turn.end` and returns one `{block, release}` per pending phase.
 
 **Tech Stack:** strict TypeScript in `src/hooked-rules/` (erasable syntax only, type-only declarations in `*.types.mts`), built to `.mjs` by `pnpm run build`; tests are `.mjs` under `tests/agent-harness/` on `node:test`, importing the built assets.
 
@@ -57,6 +57,7 @@
 
 - **A worktree checkout (`.git` is a file).** The common directory comes from `<gitdir>/commondir`, and the main tree is found. Pinned in Task 3 (`roots from a linked worktree`).
 - **A session whose apply ran in a subagent and whose main context then stops.** It must block. Pinned in Task 2 (`subagent apply arms the session`) and Task 4.
+- **An apply in a linked worktree and a stop in the main checkout.** The session file and its lock are in the Git-common session directory, so they must be shared; the ledgers stay checkout-local. Pinned in Task 2 (`apply in a linked worktree arms the main checkout`).
 - **The verify gate and hooked-rules both blocking one turn end, then the user continuing.** On the next turn end the same phase must not block again. Pinned in Task 4 (`same phase passes after a block`).
 - **A rule file with `stops` checked by `check` while the config is `{}`.** It must fail with the switch-on hint, not crash. Pinned in Task 1 (`stops not switched on`).
 - **A non-shell event with no rule match.** It must not take the session lock (the skip path). Pinned in Task 2 (`unrelated event writes no session file`).
@@ -113,25 +114,28 @@
 
 **Files:**
 - Create: `src/hooked-rules/lib/session.mts`, `src/hooked-rules/lib/session.types.mts`
+- Modify: `src/hooked-rules/lib/stops.mts` (export the filesystem-only `commonGitDir` layout helper; Task 3 adds the predicate on top of it)
 - Modify: `src/hooked-rules/lib/ledger.mts`. Extract the async `holdLock` primitive from `withLedgerLocked`; `withLedger` is rebuilt on it, and the ledger's behaviour and its tests are unchanged.
-- Modify: `src/hooked-rules/handler.mts` (`deliver` also updates the session)
+- Modify: `src/hooked-rules/handler.mts` (`deliver` also updates the session; `turn.end` reads it)
 - Test: `tests/agent-harness/hooked-rules-session.test.mjs` (new)
 
 **Interfaces:**
-- Consumes: `Rule`, the `skillVia` field on `EventPayload`, and `promptSkill` from `deliver.mts`
+- Consumes: `Rule`, the `skillVia` field on `EventPayload`, `promptSkill` from `deliver.mts`, and the `commonGitDir` helper from `stops.mts`
 - Produces:
+  - `interface SessionKey { repoRoot: string; host: string; sessionId?: unknown }`, in `session.types.mts`
   - `interface SessionState { version: 1; changes: string[]; applied: boolean; stops: StopRecord[] }`
   - `interface StopRecord { change: string; iteration: number; verify: 'none' | 'pass'; id: string }`
   - `export const SESSION_FILE = 'session.json'`
-  - `export function sessionDir(stateDir: string): string`, which returns `dirname(stateDir)`
+  - `export function sessionDir({ repoRoot, host, sessionId }: SessionKey): string`, which returns the Git-common session directory `<common git dir>/agent-harness/hooked-rules/sessions/<host>-<session>/`, with `host` and `sessionId` cleaned exactly as the runtime's private `clean` does. `commonGitDir(repoRoot)` (Task 3) supplies the directory from the filesystem; the handler never runs git. The delivery ledgers stay in the runtime's checkout-local `stateDir`.
   - `export function recordSession(state: SessionState, event: EventPayload): SessionState`. It is pure, and returns the same object when nothing changes.
   - Async lock primitive in `ledger.mts`, extracted from `withLedgerLocked`:
     `holdLock(dir: string, options: { live?: () => boolean; lock?: LedgerRuntimeLock | null }): Promise<{ locked: boolean; owned(): boolean; release(): Promise<void> }>`.
-    It takes the runtime lock, or the in-process file lock, with the existing 1 s wait. `locked: false` means the lock was not won. In process it first enqueues on `processLocks` for `resolve(dir)`, as `withProcessLock` does, and dequeues on `release()`. Calls in one process are therefore serialized, never raced through the file lock's retry.
+    It takes the runtime lock, or the in-process file lock, with the existing 1 s wait. `live()` is checked after the in-process queue turn, before each acquisition attempt, and on each local-lock retry; a call that turns not-live gives its queue turn back and returns `locked: false`, whose `release()` is a no-op. `locked: false` means the lock was not won. In process it first enqueues on `processLocks` for `resolve(dir)`, as `withProcessLock` does, and dequeues on `release()` when it never acquired. Calls in one process are therefore serialized, never raced through the file lock's retry.
   - `withLedger` is rebuilt on `holdLock`, with unchanged behaviour and signature.
-  - `export function readSession(stateDir: string): { state: SessionState; corrupt: boolean }`
-  - `export function writeSession(stateDir: string, state: SessionState): void`. It writes atomically to `join(sessionDir(stateDir), SESSION_FILE)`. Call it only while holding the lock from `holdLock(sessionDir(stateDir), …)`, and only after `owned()` is true.
-  - `export function withSession<T>(stateDir: string, fn: (s: SessionState, locked: boolean) => { state: SessionState; value: T } | null, options?: { live?: () => boolean; lock?: LedgerRuntimeLock | null }): Promise<T | null>`. It is a convenience wrapper over `holdLock`, `readSession`, `fn` and `writeSession`, used by the `turn.end` path and `release`. When the lock is lost it calls `fn(state, false)` and writes nothing.
+  - `export function readSession(dir: string): { state: SessionState; corrupt: boolean }`, where `dir` is a `sessionDir` result.
+  - `export function writeSession(dir: string, state: SessionState): void`. It writes atomically to `join(dir, SESSION_FILE)`. Call it only while holding the lock from `holdLock(dir, …)`, and only after `owned()` is true.
+  - `export function withSession<T>(dir: string, fn: (s: SessionState, locked: boolean) => { state: SessionState; value: T } | null, options?: { live?: () => boolean; lock?: LedgerRuntimeLock | null }): Promise<T | null>`. It is a convenience wrapper over `holdLock`, `readSession`, `fn` and `writeSession`, used by the `turn.end` path and `release`. When the lock is lost it calls `fn(state, false)` and writes nothing; when `live()` is false immediately before the write it writes nothing and resolves null; a lost ownership throws.
+  - The `UseSession` type (in `session.types.mts`) is the injectable seam over `withSession`.
 
 - [ ] **Step 1: Write the failing tests:**
   - `status call records the change`: `openspec status --change "add-x" --json` with `ok: true` gives `changes: ['add-x']`.
@@ -139,7 +143,7 @@
   - `failed call`: `ok: false` returns the same object.
   - `name too long`: a 65-character name is not recorded.
   - `newest 20`: after 21 names the first is dropped, and re-recording a name moves it last.
-  - `subagent apply arms the session`: run the handler with agent `sub` on a skill event (`skill: 'openspec-apply-change'`, `skillVia: 'call'`, `ok: true`). Then `session.json` in `dirname(stateDir)` has `applied: true`.
+  - `subagent apply arms the session`: run the handler with agent `sub` on a skill event (`skill: 'openspec-apply-change'`, `skillVia: 'call'`, `ok: true`). Then the session under the Git-common directory has `applied: true`.
   - `prompt arms the session`: the prompt `/openspec-apply-change add-x` gives `applied: true` and `changes: []`. A prompt is never a `--change` source.
   - `namespaced prompt arms`: `/superspec:openspec-apply-change` gives `applied: true`.
   - `SKILL.md read does not arm`: `skillVia: 'read'` gives `applied: false`.
@@ -147,12 +151,13 @@
   - `compaction keeps session`: a `compact` event leaves `session.json` byte-identical.
   - `unrelated event writes no session file`: an `ls` shell `tool.after`, with no rules, creates no `session.json`.
   - `namespaced apply call arms`: `skill: 'superspec:openspec-apply-change'` with `skillVia: 'call'` gives `applied: true`.
+  - `apply in a linked worktree arms the main checkout`: with two real `repoRoot`s (a `tempRepo` and its `linkedWorktree`, same sessionId), dispatch the apply skill and `openspec status --change add-x` through a runtime in the linked worktree, then a `turn.end` through a runtime in the main checkout. The main turn end blocks, the session file is in `<main>/.git/agent-harness/hooked-rules/sessions/<host>-<session>/`, and the linked checkout's Git directory has none. This must fail while the session path is `dirname(stateDir)`.
   - `lost session lock rejects arming`: with a rule that lists `openspec-apply-change`, hold the session directory's lock and send an apply skill event. The handler rejects, and both `session.json` and that context's `ledger.json` are unchanged. The next apply event, with the lock free, delivers the rule and arms the session.
-- [ ] **Step 2: Run the tests and confirm they fail.** Run `pnpm run build && node --test tests/agent-harness/hooked-rules-session.test.mjs`. Expected: FAIL (the module is missing).
+- [ ] **Step 2: Run the tests and confirm they fail.** Run `pnpm run build && node --test tests/agent-harness/hooked-rules-session.test.mjs tests/agent-harness/hooked-rules-stop-gate.test.mjs`. Expected: FAIL (the module is missing, then the cross-worktree block).
 - [ ] **Step 3: Implement** `session.mts` and the `holdLock` extraction. In the handler's `deliver`:
   1. Compute the ledger decision and `recordSession` on the unlocked read.
   2. Skip both locks when neither changes.
-  3. When the session changes, `await holdLock(sessionDir(stateDir), …)` and keep holding it.
+  3. When the session changes, `await holdLock(sessionDir(key), …)` and keep holding it.
   4. If it reports `locked: false`, write nothing (neither file) and reject with `the session lock could not be won in time`. The runtime shows the manual notice, the ledger keeps the rules undelivered, and they deliver at the next matching event.
   5. Under the session lock, re-read the session with `readSession` and recompute `recordSession` on it. The unlocked result only decides whether to lock, so parallel `--change` calls never lose a name.
   6. Check `expired(ctx)`. If it has expired, release the lock and return null.
@@ -178,6 +183,7 @@
 **Interfaces:**
 - Produces:
   - `export class StopError extends Error {}`, for unreadable state; the caller fails open.
+  - `export function commonGitDir(repoRoot: string): string | null`, the filesystem-only Git-common directory reader for the session path (it is already wired in Task 2).
   - `export function changeRoots(repoRoot: string): string[]`
   - `interface PendingChange { name: string; iteration: number; verify: 'none' | 'pass' }`, in `stops.types.mts`
   - `export function finalizePending(roots: string[], changes: string[]): PendingChange[]`, sorted by name
@@ -230,6 +236,7 @@
   - `not switched on passes`: config `{}` with no stops rule gives `null`.
   - `release re-arms`: after `await result.release()`, the next turn end blocks again.
   - `release after the deadline`: give the context `deadline: Date.now() + 50` and an aborted signal, then call `release()` 100 ms later. The record is still removed.
+  - `release held past its window`: get a block, hold the session lock for 1.2 s, call `release()`, then release the lock and await it. The record is still in `session.json`, because the release writes nothing after its own 1 s window.
   - `nothing fits under the cap`: a 9000-byte rule text gives a block equal to the stop line alone.
   - `block does not mark delivered`: after a block, invoking `openspec-verify-change` delivers `z-stop.md` as context.
   - `unreadable receipt fails open`: the handler rejects, which the runtime turns into its notice; nothing is recorded.
@@ -237,6 +244,8 @@
   - `lost session lock at turn end`: holding the session lock gives a rejection, no block, and no record.
 
   In runtime: `verify gate and hooked-rules both block`. Two stub handlers named `verify-gate` (registered first) and `hooked-rules` return blocks `B` and `A`. The merged `block` is `'A\n\nB'`. The runtime's private `JOIN = '\n\n'` (`runtime.mts:78`) and its `byName` sort put `hooked-rules` first; the test hard-codes the separator.
+
+  In the supervisor: `settling a delivered release-only block discards its worker callback`. An installed worker returns a block with a `release` but no `ack`; `dispatch` exposes `settle`; `settle` then `release` writes no marker, showing the worker dropped the callback without invoking release. A second, superseded block's `release` still writes its marker. In OpenCode, confirmed delivery calls `settle` after the synthetic message, so a long-lived worker retains no release-only closure per delivered reminder.
 
 - [ ] **Step 2: Run the tests and confirm they fail.** Run `pnpm run build && node --test tests/agent-harness/hooked-rules-stop-gate.test.mjs`. Expected: FAIL.
 - [ ] **Step 3: Implement the stop path.** Run these checks in order, and pass early whenever one gives nothing:
@@ -252,8 +261,10 @@
   - Return `{block: stopText(gated, name), release}`. `release` removes the record by `id` under the session lock, and a failure leaves it in place.
   - Accepted leak: a result that reaches the runtime after the deadline is aborted without `release`, so its record stays. That phase then gets no reminder, the same trade-off as below.
   - When `release` cannot win the lock, it keeps the record and resolves. The phase then stays recorded, which errs toward one missed reminder over a repeated one.
-  - `release` runs after the event's deadline, on OpenCode when a newer run overtakes the turn end. So it never uses `ctx.deadline` or `ctx.signal`. It takes its own bound, `Date.now() + 1000`, captured when `release` is called, as `live` for `withSession`, and still uses `ctx.lock`, which the supervisor grants during a pending release. The worker passes no `extra.cleanupDeadline`, so do not rely on it.
+  - `release` runs after the event's deadline, on OpenCode when a newer run overtakes the turn end. So it never uses `ctx.deadline` or `ctx.signal`. It takes its own bound, `until = Date.now() + 1000`, captured when `release` is called, and passes `live: () => Date.now() < until` to `withSession`, and still uses `ctx.lock`, which the supervisor grants during a pending release. The worker passes no `extra.cleanupDeadline`, so do not rely on it.
+  - `live` bounds the release end to end: `holdLock` checks it after its in-process queue turn and before each acquisition attempt, the local file lock retries only while it holds, and `withSession` reads it once more immediately before the write. So a release whose queue turn begins after its window keeps the record and resolves, rather than deleting it late.
   - Check `expired(ctx)` before the write, as `deliver` does.
+  - The block carries no `ack`. On a confirmed delivery OpenCode settles a release-only worker callback (discards it without invoking `release`); on a superseded or failed delivery it still calls `release`. The handler does not see that mechanism.
 - [ ] **Step 4: Run the tests and confirm they pass.** Same command, plus `node --test tests/agent-harness/runtime.test.mjs`. Expected: PASS.
 - [ ] **Step 5: Commit.** `git commit -m "feat(hooked-rules): block once per pending finalize phase at turn end"`
 

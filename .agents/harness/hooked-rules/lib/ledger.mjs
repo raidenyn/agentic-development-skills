@@ -3,11 +3,12 @@
 // whose line count is the effective generation. In a hook worker the write is guarded by the lock the
 // supervisor owns through `context.lock`; the supervisor tracks it per worker generation and releases
 // it when that generation retires, so a terminated worker cannot leave the ledger locked. A busy
-// supervisor lock is retried every 20 ms for up to 1 s or the caller's deadline. In process
-// (tests) one lock file, `ledger.lock`, guards the write instead. Its acquisition publishes the lock
-// atomically: the owner token is written to a temp file and hard-linked to `ledger.lock`, so a lock
-// never exists without its full owner record and a missing or unreadable owner can only be a crash
-// artifact. A dead holder (its pid is gone) is taken over by renaming the lock to a unique name and
+// supervisor lock is retried every 20 ms for up to 1 s, the caller's deadline or its live window. In
+// process (tests) one lock file, `ledger.lock`, guards the write instead, and also stops retrying once
+// the caller is no longer live. Its acquisition publishes the lock atomically: the owner token is
+// written to a temp file and hard-linked to `ledger.lock`, so a lock never exists without its full
+// owner record and a missing or unreadable owner can only be a crash artifact. A dead holder (its pid
+// is gone) is taken over by renaming the lock to a unique name and
 // verifying the moved token is the dead one we checked; a displaced artifact is discarded, never put
 // back, so a restored spent lock can never block later calls. Ownership is re-read from the canonical
 // path immediately before every write and on release, so a dispatch whose lock a takeover replaced
@@ -155,10 +156,12 @@ function takeOver(path, deadToken) {
  * displaced a lock it did not check discards it and gives up rather than restore it.
  */
 export async function acquireLedgerLock(dir, hooks = {}) {
+  const { live = () => true } = hooks;
   mkdirSync(dir, { recursive: true });
   const path = join(dir, LOCK_FILE);
   const end = Date.now() + WAIT_MS;
   for (;;) {
+    if (!live()) return null;
     const token = newToken();
     const tmp = uniqueName(join(dir, '.ledger-lock'));
     let created = false;
@@ -177,7 +180,7 @@ export async function acquireLedgerLock(dir, hooks = {}) {
       } catch {}
     }
     if (created) return makeLock(path, token);
-    if (Date.now() >= end) return null;
+    if (Date.now() >= end || !live()) return null;
     const state = lockState(path);
     if (state.kind === 'dead') {
       await hooks.beforeTakeOver?.();
@@ -306,6 +309,7 @@ function enqueue(dir) {
 async function acquireRuntimeLock(runtimeLock, dir, live) {
   const end = Date.now() + WAIT_MS;
   for (;;) {
+    if (!live()) return null;
     const acquired = await runtimeLock.acquire(dir);
     if (acquired !== null) return acquired;
     if (Date.now() >= end || !live()) return null;
@@ -319,18 +323,18 @@ async function acquireRuntimeLock(runtimeLock, dir, live) {
 // the supervisor's: it survives this call only while the generation does, and `retire()` releases it.
 // A busy supervisor lock is retried like the local file lock, for the same wait or until the caller is
 // no longer live, so a sibling call cannot silently drop a gate. In process the local file lock
-// records the host pid and retries on its own.
+// records the host pid and retries on its own, and also stops waiting once `live()` is false.
 async function acquireLock(dir, { live = () => true, lock: runtimeLock = null } = {}) {
   if (runtimeLock) {
     const runtime = await acquireRuntimeLock(runtimeLock, dir, live);
     return runtime === null ? null : { runtime, lock: null };
   }
-  const lock = await acquireLedgerLock(dir);
+  const lock = await acquireLedgerLock(dir, { live });
   return lock === null ? null : { runtime: null, lock };
 }
 
 // The handle for an acquisition, on a queue turn the caller already holds. A lost lock gives the turn
-// straight back and a release that only lets the next caller go.
+// straight back and returns a no-op release: the queue is already free for the next caller.
 function heldLock(acquired, leave) {
   if (acquired === null) {
     leave();
@@ -363,23 +367,23 @@ function heldLock(acquired, leave) {
  * Take the lock for dir: the runtime lock in a worker, the local file lock in process, with the same
  * wait as the ledger. The call first joins the per-directory queue and waits for its turn, so calls in
  * one process are serialized before the cross-process lock is even tried, and leaves the queue on
- * release.
+ * release. A `live` that turns false while the call waits for its turn gives the turn straight back
+ * without trying to acquire, so a release cannot outlive its own window.
  *
  * The returned `locked` is false when the lock was not won; then nothing may be written and `release`
- * only lets the next call go. A caller must release whichever handle it gets, and a caller that gets a
- * lost lock still has to let the queue go, which `release` does.
+ * is a no-op, because a failed acquisition has already given up the queue turn.
  */
 export async function holdLock(dir, options = {}) {
+  const { live } = options;
   const { turn, leave } = enqueue(dir);
   await turn;
-  let acquired;
   try {
-    acquired = await acquireLock(dir, options);
+    if (live !== undefined && !live()) return heldLock(null, leave);
+    return heldLock(await acquireLock(dir, options), leave);
   } catch (error) {
     leave();
     throw error;
   }
-  return heldLock(acquired, leave);
 }
 
 // Run fn on the ledger under a lock the caller has already won, and write the ledger fn returns.

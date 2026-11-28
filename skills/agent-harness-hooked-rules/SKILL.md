@@ -10,7 +10,8 @@ files in `.agents/hooked-rules/*.md` and brings each rule's text to the model at
 names: when a skill runs, after a matching command succeeds, as a one-time denial before a gated
 command, and, in the main context, as a block before a turn ends with a change that was applied but not
 finalized. It keeps a per-agent-context ledger, so a rule arrives once per moment and again after an edit
-or a compaction.
+or a compaction; the stop reminder's phases are kept separately, and neither an edit nor a compaction
+resets them.
 
 Before starting an agent in a clone you do not trust, read its `.claude/settings.json`, `opencode.json`,
 `.agents/harness.json` and `.agents/harness/`, its `.agents/hooked-rules/`, and the scripts the
@@ -73,7 +74,9 @@ skipped; the valid rules still deliver.
 ## The moments
 
 A rule is delivered once it matches a moment, with one trigger per match. The stop moment is the
-turn-end block described under "Stop reminder" below.
+turn-end block described under "Stop reminder" below. An edit or a compaction resets the ordinary
+moments and delivers a rule again; neither resets a stop phase, which is recorded by change, apply
+iteration and verify state.
 
 | Moment | Event that matches | Trigger |
 |---|---|---|
@@ -125,12 +128,17 @@ per phase until the agent runs verify and finalize.
   newest is the highest `**Iteration**:` line, 0 when missing, the first checkout on a tie. The searched
   checkouts are the repository root, the main working tree of its git common directory when that is
   named `.git` and the repository is not bare, and at most 32 linked worktrees in `worktrees/` name
-  order. A receipt over 65,536 bytes makes only its own change not pending; an unreadable one fails the
-  turn end open with the manual notice.
+  order. The receipts whose bytes are read and size-checked are `apply.md` and the selected `verify.md`;
+  `finalize.md` and the archive entries are checked only for existence, and an archive entry also for
+  its date prefix. An `apply.md` or `verify.md` over 65,536 bytes makes only its own change not pending;
+  an unreadable one fails the turn end open with the manual notice.
 - **Arming.** Only the `openspec-apply-change` skill arms the session: a `skillVia: "call"` event, or a
   `/<skill>` prompt, whose part after the last `:` is that name. A read of its `SKILL.md` does not arm,
   and neither does a failed call. The flag is session-wide and survives a compaction, so an apply in a
-  subagent still arms the main context's turn end.
+  subagent still arms the main context's turn end. The session file and its lock live in the repository's
+  Git-common session directory, `<git common dir>/agent-harness/hooked-rules/sessions/<host>-<session>/`,
+  so an apply in a linked worktree arms the main checkout's turn end; the delivery ledgers stay under
+  each checkout's `<git dir>`.
 - **Change set.** A successful shell call whose command contains the word `openspec` adds every
   `--change <name>` or `--change=<name>` name, quoted with `"` or `'` or not, keeping the 20 newest. A
   failed call records nothing, and a prompt never adds a name.
@@ -272,7 +280,8 @@ In the skill's own source repo, `assets/hooked-rules/` is generated from TypeScr
    `harness:update`-style script. Left behind, the first calls a deleted CLI and the second reinstalls
    the tool.
 5. Restart OpenCode after the removal, since it loads the plugin and its handlers once per process.
-6. Optionally, delete `<git dir>/agent-harness/hooked-rules/`.
+6. Optionally, delete the `agent-harness/hooked-rules/` folders: the session folder in the repository's
+   git common directory and the ledger folders in each checkout's git directory.
 
 The host configs belong to the hook runtime. Remove them with that skill if no handler is left.
 
