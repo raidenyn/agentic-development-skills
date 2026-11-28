@@ -6,7 +6,7 @@ import { after, test } from 'node:test';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { ASSETS, fakeOpencodeCtx, runNode, until } from './helpers.mjs';
+import { ASSETS, fakeOpencodeCtx, fakeOpencodeServer, runNode, until } from './helpers.mjs';
 import { installBoth, toolStateDir, verifyRepo } from './verify-helpers.mjs';
 
 const { createOpencodePlugin } = await import(
@@ -141,6 +141,30 @@ const turn = (emit, sid) => {
   emit('session.execution.succeeded', sid);
 };
 
+// One plugin instance on one folder of a shared fake server, as OpenCode sets up one copy per
+// session folder. Each test disposes what it set up in its `finally`.
+/** @param {any} server @param {string} dir */
+async function onServer(server, dir) {
+  const f = server.ctx(dir);
+  return { ...f, dispose: await createOpencodePlugin().setup(f.ctx) };
+}
+
+/** Waits until `read()` has returned the same value for `ms`, so a detached run that starts late is counted. */
+async function unchanged(read, ms = 500) {
+  let last = read();
+  let since = Date.now();
+  while (Date.now() - since < ms) {
+    await new Promise((r) => setTimeout(r, 25));
+    const now = read();
+    if (now !== last) {
+      last = now;
+      since = Date.now();
+    }
+  }
+}
+
+const opencodeSession = (r, tool, sid) => join(toolStateDir(r.dir, tool), 'sessions', `opencode-${sid}`);
+
 test('two simultaneous failures at count two (two OpenCode sessions sharing a root): exactly one block, one notice', async () => {
   const r = await installed();
   r.fail();
@@ -166,6 +190,100 @@ test('two simultaneous failures at count two (two OpenCode sessions sharing a ro
   );
   await until(() => r.blocks('opencode', ROOT)?.charges.length === 3, 5000, 'three charges');
   await p.close();
+});
+
+test("OpenCode: one server, two checkouts: a failing B never blocks A's session", {
+  todo: 'issue #74, fixed in the next commit',
+}, async () => {
+  const SA = 'ses_checkoutA0000000000000001';
+  const SB = 'ses_checkoutB0000000000000001';
+  const a = await installed();
+  const b = await installed();
+  b.fail();
+  const server = fakeOpencodeServer({
+    sessions: {
+      [SA]: { id: SA, location: { directory: a.dir } },
+      [SB]: { id: SB, location: { directory: b.dir } },
+    },
+  });
+  const aCtx = await onServer(server, a.dir);
+  let bCtx;
+  try {
+    bCtx = await onServer(server, b.dir);
+    // The host routes each session's hooks to the instance of its folder; every instance gets every event.
+    await aCtx.hooks['session.prompt']({ sessionID: SA, prompt: { text: 'a' } });
+    await bCtx.hooks['session.prompt']({ sessionID: SB, prompt: { text: 'b' } });
+    turn(server.emit, SA);
+    turn(server.emit, SB);
+    await until(() => bCtx.calls.synthetic.some((s) => s.sessionID === SB && s.resume === true), 15000, "B's block");
+    await until(() => a.passRecord() !== null, 15000, "A's pass");
+    await unchanged(() => b.log().length);
+    assert.equal(
+      b.log().length,
+      1,
+      `B ran 1 check, not one per turn end; it answered ${JSON.stringify(bCtx.calls.synthetic.map((s) => s.sessionID))}`,
+    );
+    assert.deepEqual(
+      bCtx.calls.synthetic.filter((s) => s.sessionID === SA),
+      [],
+      "B never answered A's session",
+    );
+    assert.deepEqual(
+      aCtx.calls.synthetic.filter((s) => s.sessionID === SA && s.resume),
+      [],
+      'A never blocked its own passing session',
+    );
+    for (const tool of ['verify-gate', 'hook-runtime']) {
+      assert.equal(existsSync(opencodeSession(b, tool, SA)), false, `B has no ${tool} state for A's session`);
+      assert.equal(existsSync(opencodeSession(a, tool, SB)), false, `A has no ${tool} state for B's session`);
+    }
+  } finally {
+    if (bCtx) await bCtx.dispose();
+    await aCtx.dispose();
+  }
+});
+
+test('OpenCode: a checkout used from two folders runs verify once per turn end', {
+  todo: 'issue #74, fixed in the next commit',
+}, async () => {
+  const SS = 'ses_subfolder0000000000000001';
+  const a = await installed();
+  a.fail();
+  const subDir = join(a.dir, 'sub');
+  mkdirSync(subDir);
+  const server = fakeOpencodeServer({ sessions: { [SS]: { id: SS, location: { directory: subDir } } } });
+  const root = await onServer(server, a.dir);
+  let sub;
+  try {
+    // The host publishes session.created before it sets up the subfolder's instance (apply.md).
+    server.emit('session.created', SS, { location: { directory: subDir }, subpath: 'sub' });
+    sub = await onServer(server, subDir);
+    await sub.hooks['session.prompt']({ sessionID: SS, prompt: { text: 'x' } });
+    turn(server.emit, SS);
+    await until(
+      () => [...root.calls.synthetic, ...sub.calls.synthetic].some((s) => s.sessionID === SS && s.resume),
+      15000,
+      'the block',
+    );
+    await unchanged(() => a.log().length);
+    assert.equal(
+      a.log().length,
+      1,
+      `one check per turn end; root answered ${JSON.stringify(root.calls.synthetic.map((s) => s.sessionID))}, ` +
+        `sub answered ${JSON.stringify(sub.calls.synthetic.map((s) => s.sessionID))}`,
+    );
+    const resumes = [...root.calls.synthetic, ...sub.calls.synthetic].filter((s) => s.sessionID === SS && s.resume);
+    assert.equal(resumes.length, 1, JSON.stringify(resumes));
+    assert.equal(sub.calls.synthetic.filter((s) => s.sessionID === SS && s.resume).length, 1);
+    assert.deepEqual(
+      root.calls.synthetic.filter((s) => s.sessionID === SS),
+      [],
+      'the root instance never answers the subfolder session, not even with a contended notice',
+    );
+  } finally {
+    if (sub) await sub.dispose();
+    await root.dispose();
+  }
 });
 
 test('OpenCode: a no-change turn end writes a trace line with hostCreatedAt', async () => {
