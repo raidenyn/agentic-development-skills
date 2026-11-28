@@ -281,7 +281,7 @@ test('a nested CLAUDE_PROJECT_DIR still delivers an ordinary rule', async () => 
   assert.doesNotMatch(text, /failed/);
 });
 
-test('a child apply in a linked worktree arms the main checkout Stop', async () => {
+test('a delegated child apply in a linked worktree arms the main checkout Stop', async () => {
   const r = await tempRepo();
   cleanups.push(r.cleanup);
   await installHookedRules(r.dir);
@@ -299,19 +299,24 @@ test('a child apply in a linked worktree arms the main checkout Stop', async () 
     ...fixture('PostToolUse-Bash', wt.dir),
     tool_name: 'Skill',
     tool_input: { skill: 'openspec-apply-change' },
+    agent_id: 'acce120c0d6e8559b',
   };
   const armed = await runNode(CLAUDE_MJS, [], {
     cwd: '/',
     input: JSON.stringify(apply),
-    env: { CLAUDE_PROJECT_DIR: wt.dir },
+    env: { CLAUDE_PROJECT_DIR: r.dir },
   });
   assert.equal(armed.code, 0, armed.stderr);
 
-  const status = { ...fixture('PostToolUse-Bash', wt.dir), tool_input: { command: 'openspec status --change add-x' } };
+  const status = {
+    ...fixture('PostToolUse-Bash', wt.dir),
+    tool_input: { command: 'openspec status --change add-x' },
+    agent_id: 'acce120c0d6e8559b',
+  };
   const recorded = await runNode(CLAUDE_MJS, [], {
     cwd: '/',
     input: JSON.stringify(status),
-    env: { CLAUDE_PROJECT_DIR: wt.dir },
+    env: { CLAUDE_PROJECT_DIR: r.dir },
   });
   assert.equal(recorded.code, 0, recorded.stderr);
 

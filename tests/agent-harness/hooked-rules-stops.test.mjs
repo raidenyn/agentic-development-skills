@@ -91,6 +91,19 @@ test('a nested repository root resolves to its checkout', async () => {
   assert.deepEqual(changeRoots(join(r.dir, 'app')), [await realpath(r.dir)]);
 });
 
+test('a non-file .git under a nested root does not shadow the checkout', async (t) => {
+  const r = await repo();
+  const nested = join(r.dir, 'app');
+  await mkdir(nested, { recursive: true });
+  try {
+    execFileSync('mkfifo', [join(nested, '.git')], { stdio: 'ignore' });
+  } catch {
+    t.skip('mkfifo is unavailable');
+    return;
+  }
+  assert.deepEqual(changeRoots(nested), [await realpath(r.dir)]);
+});
+
 test('roots from a linked worktree put the worktree before the main tree', async () => {
   const r = await repo();
   const wt = await linkedWorktree(r);

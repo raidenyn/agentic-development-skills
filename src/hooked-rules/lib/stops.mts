@@ -127,10 +127,11 @@ function commonDir(repoRoot: string): string | null {
   return target === '' ? gitdir : resolve(gitdir, target);
 }
 
-// The checkout that holds `repoRoot`: the directory itself when it has a `.git` directory or file,
-// otherwise its nearest ancestor that does. Claude Code keeps a nested `CLAUDE_PROJECT_DIR` as given,
-// so an agent's project can be a subdirectory of the repository; the session and the predicate still
-// need the actual checkout. The walk uses stat only, so the handler never runs git.
+// The checkout that holds `repoRoot`: the directory itself when it has a `.git` directory or regular
+// file, otherwise its nearest ancestor that does. Anything else at `.git` (a FIFO, socket or device)
+// is skipped and the walk continues, so a stray path cannot shadow the enclosing checkout. Claude
+// Code keeps a nested `CLAUDE_PROJECT_DIR` as given, so an agent's project can be a subdirectory of
+// the repository; the session and the predicate still need the actual checkout.
 function checkoutRoot(repoRoot: string): string | null {
   let dir: string;
   try {
@@ -139,10 +140,11 @@ function checkoutRoot(repoRoot: string): string | null {
     return null;
   }
   for (;;) {
+    let info: ReturnType<typeof statSync> | null = null;
     try {
-      statSync(join(dir, '.git'));
-      return dir;
+      info = statSync(join(dir, '.git'));
     } catch {}
+    if (info !== null && (info.isDirectory() || info.isFile())) return dir;
     const parent = dirname(dir);
     if (parent === dir) return null;
     dir = parent;

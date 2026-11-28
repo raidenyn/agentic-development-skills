@@ -157,6 +157,22 @@ test('a second holdLock in one process waits its turn no longer than the lock wa
   await third.release();
 });
 
+test('a throwing live releases its queue slot', async () => {
+  const r = await repo();
+  const dir = stateDirOf(r);
+  await assert.rejects(
+    holdLock(dir, {
+      live: () => {
+        throw new Error('boom');
+      },
+    }),
+    /boom/,
+  );
+  const held = await holdLock(dir);
+  assert.equal(held.locked, true, 'the queue is not stranded after the throw');
+  await held.release();
+});
+
 test('withSession writes the state fn returns and hands back its value', async () => {
   const r = await repo();
   const value = await withSession(sessionDirOf(r), (state, locked) => {

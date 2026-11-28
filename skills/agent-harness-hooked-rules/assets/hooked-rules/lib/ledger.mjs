@@ -390,8 +390,8 @@ function heldLock(acquired, leave) {
 export async function holdLock(dir, options = {}) {
   const { live = () => true } = options;
   const { turn, leave } = enqueue(dir);
-  if (!(await waitForTurn(turn, live))) return heldLock(null, leave);
   try {
+    if (!(await waitForTurn(turn, live))) return heldLock(null, leave);
     if (!live()) return heldLock(null, leave);
     return heldLock(await acquireLock(dir, options), leave);
   } catch (error) {
