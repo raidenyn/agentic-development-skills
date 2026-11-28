@@ -1,3 +1,7 @@
+## Purpose
+
+Block a turn end once per OpenSpec change that has an apply receipt and no finalize receipt, and point the agent at verify and finalize.
+
 ## ADDED Requirements
 
 ### Requirement: Stop predicates switched on by config
