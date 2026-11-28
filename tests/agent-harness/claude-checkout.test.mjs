@@ -295,6 +295,23 @@ test('a delegated child apply in a linked worktree arms the main checkout Stop',
   r.git('commit', '-q', '-m', 'hooked rules');
   const wt = await worktreeOf(r);
 
+  // Prove the child events are served by the linked worktree's copy, not the main one: replace that
+  // copy with a wrapper that records its import and then delegates to the real entry.
+  const marker = join(wt.dir, 'delegated.log');
+  const installed = join(wt.dir, '.agents', 'harness', 'hook-runtime');
+  writeFileSync(join(installed, 'claude-real.mjs'), readFileSync(join(installed, 'claude.mjs'), 'utf8'));
+  writeFileSync(
+    join(installed, 'claude.mjs'),
+    [
+      "import { appendFileSync } from 'node:fs';",
+      "import * as real from './claude-real.mjs';",
+      `appendFileSync(${JSON.stringify(marker)}, 'served\\n');`,
+      'export const main = real.main;',
+      'export const closeAll = real.closeAll;',
+      '',
+    ].join('\n'),
+  );
+
   const apply = {
     ...fixture('PostToolUse-Bash', wt.dir),
     tool_name: 'Skill',
@@ -319,6 +336,11 @@ test('a delegated child apply in a linked worktree arms the main checkout Stop',
     env: { CLAUDE_PROJECT_DIR: r.dir },
   });
   assert.equal(recorded.code, 0, recorded.stderr);
+  assert.deepEqual(
+    readFileSync(marker, 'utf8').trim().split('\n'),
+    ['served', 'served'],
+    'both child events were served by the linked worktree copy',
+  );
 
   const stop = { ...fixture('Stop', r.dir), background_tasks: [] };
   const out = await runNode(CLAUDE_MJS, [], {

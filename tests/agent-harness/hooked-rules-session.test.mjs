@@ -173,6 +173,30 @@ test('a throwing live releases its queue slot', async () => {
   await held.release();
 });
 
+test('a runtime lock that resolves late is released and the wait gives up', async () => {
+  const r = await repo();
+  const dir = stateDirOf(r);
+  const released = [];
+  const deadline = Date.now() + 100;
+  const lock = {
+    async acquire() {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      return {
+        async release() {
+          released.push('released');
+        },
+      };
+    },
+  };
+  const start = Date.now();
+  const held = await holdLock(dir, { live: () => Date.now() < deadline, lock });
+  const elapsed = Date.now() - start;
+  assert.equal(held.locked, false, 'the wait gives up at its window');
+  assert.ok(elapsed < 200, `holdLock returned within the window (${elapsed} ms)`);
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.deepEqual(released, ['released'], 'the late handle is released');
+});
+
 test('withSession writes the state fn returns and hands back its value', async () => {
   const r = await repo();
   const value = await withSession(sessionDirOf(r), (state, locked) => {

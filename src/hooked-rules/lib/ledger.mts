@@ -335,16 +335,39 @@ async function waitForTurn(turn: Promise<void>, live: () => boolean): Promise<bo
   }
 }
 
+type RuntimeHandle = { release(): Promise<void> };
+type RacedRuntime = { kind: 'value'; value: RuntimeHandle | null } | { kind: 'late' };
+
+// Race one supervisor acquire against the caller's 1 s/liveness bound. When the acquire lands after
+// the bound, release the late handle as soon as it arrives, so a delayed reply never leaves a lock
+// held, and report `late` so the caller gives up without waiting for it.
+async function raceRuntimeAcquire(
+  pending: Promise<RuntimeHandle | null>,
+  end: number,
+  live: () => boolean,
+): Promise<RacedRuntime> {
+  const ready = pending.then((value) => ({ kind: 'value' as const, value }));
+  for (;;) {
+    if (!live() || Date.now() >= end) {
+      void pending.then((handle) => handle?.release()).catch(() => {});
+      return { kind: 'late' };
+    }
+    const raced = await Promise.race([ready, sleep(Math.min(RETRY_MS, end - Date.now())).then(() => null)]);
+    if (raced !== null) return raced;
+  }
+}
+
 async function acquireRuntimeLock(
   runtimeLock: NonNullable<LedgerOptions['lock']>,
   dir: string,
   live: () => boolean,
-): Promise<{ release(): Promise<void> } | null> {
+): Promise<RuntimeHandle | null> {
   const end = Date.now() + WAIT_MS;
   for (;;) {
     if (!live()) return null;
-    const acquired = await runtimeLock.acquire(dir);
-    if (acquired !== null) return acquired;
+    const raced = await raceRuntimeAcquire(runtimeLock.acquire(dir), end, live);
+    if (raced.kind === 'late') return null;
+    if (raced.value !== null) return raced.value;
     if (Date.now() >= end || !live()) return null;
     await sleep(RETRY_MS);
   }
