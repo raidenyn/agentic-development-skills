@@ -7,14 +7,15 @@
 import { decide, stopText } from './lib/deliver.mjs';
 import { bump, holdLock, readLedgerState, withLedger } from './lib/ledger.mjs';
 import { loadRules } from './lib/rules.mjs';
-import { readSession, recordSession, sessionDir, withSession, writeSession } from './lib/session.mjs';
+import { readSession, recordSession, SESSION_LOST, sessionDir, withSession, writeSession } from './lib/session.mjs';
 import { changeRoots, finalizePending } from './lib/stops.mjs';
 import { stopsConfig } from './lib/stops-config.mjs';
+
+// The session lock primitive, injectable so a test can drive the late-takeover path exactly.
 
 const EVENTS = ['tool.before', 'tool.after', 'prompt', 'turn.end', 'compact', 'session.start'];
 const MANUAL = 'Read the hooked rules listed in AGENTS.md (.agents/hooked-rules/) by hand at the moments they name.';
 const LOST = 'the ledger lock could not be won in time';
-const SESSION_LOST = 'the session lock could not be won in time';
 const CONFIG = '.agents/harness.json';
 // The stop predicate this path implements, the newest stop records kept, and the release's own
 // window from the moment it is called.
@@ -59,8 +60,11 @@ const resultOf = (value) => {
   return 'deny' in value ? { deny: value.deny } : { context: value.context };
 };
 
-/** The hooked-rules handler; `loadRules` lets a test supply the rules it matches. */
-export function createHookedRulesHandler({ loadRules: load = loadRules } = {}) {
+/**
+ * The hooked-rules handler; `loadRules` lets a test supply the rules it matches, and `withSession`
+ * lets it drive the session lock's late-takeover path without a real race.
+ */
+export function createHookedRulesHandler({ loadRules: load = loadRules, withSession: useSession = withSession } = {}) {
   // A moment or a gate: decide on the ledger under its lock, then record what the call decided, and
   // keep the session-wide facts (the apply flag and the change names) that the turn end reads. The
   // deadline and abort check sits right before the write, so a result the runtime drops is not
@@ -142,7 +146,7 @@ export function createHookedRulesHandler({ loadRules: load = loadRules } = {}) {
     if (gated.length === 0) return null;
     // The unlocked peek only decides whether the session was armed; it is read again under the lock.
     if (!readSession(stateDir).state.applied) return null;
-    return withSession(
+    return useSession(
       stateDir,
       (state, locked) => {
         if (!locked) throw new Error(SESSION_LOST);
@@ -162,19 +166,24 @@ export function createHookedRulesHandler({ loadRules: load = loadRules } = {}) {
         const kept = records.length > STOP_CAP ? records.slice(records.length - STOP_CAP) : records;
         // OpenCode releases a superseded block after the event has ended, so the release takes its own
         // window from the moment it is called, never the event's deadline or signal. It removes exactly
-        // its own record; when it cannot win the lock the record stays and the release resolves.
+        // its own record; a lost lock, whether at acquisition or at the write, keeps the record and
+        // resolves, which errs toward one missed reminder over a repeated one.
         const release = async () => {
           const until = Date.now() + RELEASE_MS;
-          await withSession(
-            stateDir,
-            (current, owned) => {
-              if (!owned) return null;
-              const remaining = current.stops.filter((record) => record.id !== id);
-              if (remaining.length === current.stops.length) return null;
-              return { state: { ...current, stops: remaining }, value: undefined };
-            },
-            { live: () => Date.now() < until, lock: ctx.lock },
-          );
+          try {
+            await useSession(
+              stateDir,
+              (current, owned) => {
+                if (!owned) return null;
+                const remaining = current.stops.filter((record) => record.id !== id);
+                if (remaining.length === current.stops.length) return null;
+                return { state: { ...current, stops: remaining }, value: undefined };
+              },
+              { live: () => Date.now() < until, lock: ctx.lock },
+            );
+          } catch (error) {
+            if (!(error instanceof Error && error.message === SESSION_LOST)) throw error;
+          }
         };
         return { state: { ...state, stops: kept }, value: { block: stopText(gated, target.name), release } };
       },

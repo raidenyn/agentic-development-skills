@@ -183,7 +183,7 @@ test('withSession repairs a broken file even when fn returns the same state', as
   assert.deepEqual(stored(r), empty());
 });
 
-test('withSession on a lost lock calls fn unlocked and writes nothing', async () => {
+test('withSession on a lost lock calls fn unlocked and rejects without writing', async () => {
   const r = await repo();
   mkdirSync(sessionDirOf(r), { recursive: true });
   const seeded = JSON.stringify(empty());
@@ -191,31 +191,47 @@ test('withSession on a lost lock calls fn unlocked and writes nothing', async ()
   const held = sessionLock(r);
   writeFileSync(held, JSON.stringify({ token: 'held', pid: process.pid, at: Date.now() }));
   try {
-    const value = await withSession(stateDirOf(r), (state, locked) => {
-      assert.equal(locked, false);
-      return { state: { ...state, applied: true }, value: 'unlocked' };
-    });
-    assert.equal(value, 'unlocked');
+    let seen = null;
+    await assert.rejects(
+      withSession(stateDirOf(r), (state, locked) => {
+        seen = locked;
+        return { state: { ...state, applied: true }, value: 'unlocked' };
+      }),
+      (error) => {
+        assert.ok(error instanceof Error);
+        assert.equal(error.message, 'the session lock could not be won in time');
+        return true;
+      },
+      'a value whose state was not written is never returned',
+    );
+    assert.equal(seen, false, 'fn still runs, unlocked, so it can tell why nothing was written');
     assert.equal(readFileSync(sessionPath(r), 'utf8'), seeded, 'nothing is written');
   } finally {
     rmSync(held, { force: true });
   }
 });
 
-test('withSession writes nothing when its lock is taken over after it is won', async () => {
+test('withSession rejects when its lock is taken over after it is won', async () => {
   const r = await repo();
   mkdirSync(sessionDirOf(r), { recursive: true });
   const seeded = JSON.stringify(empty());
   writeFileSync(sessionPath(r), seeded);
   const path = sessionLock(r);
-  const value = await withSession(stateDirOf(r), (state) => {
-    // Another dispatch takes the lock over between this call's read and its write.
-    renameSync(path, `${path}.taken`);
-    writeFileSync(path, JSON.stringify({ token: 'other', pid: process.pid, at: Date.now() }));
-    return { state: { ...state, applied: true }, value: 'lost' };
-  });
   try {
-    assert.equal(value, 'lost', 'the callback still gets its value');
+    await assert.rejects(
+      withSession(stateDirOf(r), (state) => {
+        // Another dispatch takes the lock over between this call's read and its write.
+        renameSync(path, `${path}.taken`);
+        writeFileSync(path, JSON.stringify({ token: 'other', pid: process.pid, at: Date.now() }));
+        return { state: { ...state, applied: true }, value: 'lost' };
+      }),
+      (error) => {
+        assert.ok(error instanceof Error);
+        assert.equal(error.message, 'the session lock could not be won in time');
+        return true;
+      },
+      'a value whose state was not written is never returned',
+    );
     assert.equal(readFileSync(sessionPath(r), 'utf8'), seeded, 'nothing is written');
   } finally {
     rmSync(path, { force: true });

@@ -135,16 +135,21 @@ export function writeSession(stateDir: string, state: SessionState): void {
   writeJsonAtomic(join(sessionDir(stateDir), SESSION_FILE), state);
 }
 
+/** The session lock's failure text, shared by the handler so every path reports it identically. */
+export const SESSION_LOST = 'the session lock could not be won in time';
+
 /**
  * Run fn on the session under its lock, and write the session fn returns.
  *
  * Callers in one process are serialized per session directory before the lock is tried, and the lock
- * orders separate processes. When the lock is lost fn still runs, with `locked: false`, and nothing is
- * written. Ownership is read again at the write, after the read and the callback, so a lock another
- * dispatch took over writes nothing. A broken file is replaced by the next locked write, even when fn
- * returns the state it was given. A caller must not take the ledger lock before this one: the lock
- * order is session, then ledger, so a turn end that takes only the session lock cannot deadlock with
- * a moment.
+ * orders separate processes. When the lock is lost fn still runs, with `locked: false`: a callback
+ * that returns null writes nothing and resolves null, while one that returns a state writes nothing
+ * and rejects with `SESSION_LOST`, so a caller never reports a value whose state was not written.
+ * Ownership is also read again at the write, after the read and the callback: a lock another
+ * dispatch took over writes nothing and rejects with `SESSION_LOST`. A broken file is replaced by the
+ * next locked write, even when fn returns the state it was given. A caller must not take the ledger
+ * lock before this one: the lock order is session, then ledger, so a turn end that takes only the
+ * session lock cannot deadlock with a moment.
  */
 export async function withSession<T>(
   stateDir: string,
@@ -156,8 +161,9 @@ export async function withSession<T>(
     const { state, corrupt } = readSession(stateDir);
     const result = fn(state, held.owned());
     if (result === null) return null;
-    // The last ownership check, at the write: a lock lost after acquisition writes nothing.
-    if (!held.owned()) return result.value;
+    // The last ownership check, at the write: a lock lost after acquisition writes nothing and rejects,
+    // so the caller does not return a value the session never recorded.
+    if (!held.owned()) throw new Error(SESSION_LOST);
     if (result.state === state && !corrupt) return result.value;
     writeSession(stateDir, result.state);
     return result.value;

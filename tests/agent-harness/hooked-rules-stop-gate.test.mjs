@@ -5,7 +5,7 @@
 // `release` removes that record so an undelivered block blocks again. The handler never marks the
 // stop rules delivered and never takes the ledger lock in this path.
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
@@ -13,13 +13,21 @@ import { ASSETS, tempRepo } from './helpers.mjs';
 
 const lib = (file) => import(pathToFileURL(join(ASSETS.hookedRules, 'lib', file)).href);
 const { STOP_LINE, stopText, CONTEXT_CAP } = await lib('deliver.mjs');
-const { SESSION_FILE } = await lib('session.mjs');
+const { SESSION_FILE, withSession } = await lib('session.mjs');
 const { StopError } = await lib('stops.mjs');
-const { default: h } = await import(pathToFileURL(join(ASSETS.hookedRules, 'handler.mjs')).href);
+const handlerMod = await import(pathToFileURL(join(ASSETS.hookedRules, 'handler.mjs')).href);
+const { createHookedRulesHandler } = handlerMod;
+const h = handlerMod.default;
 
 const STOPPED = 'superspec-finalize-pending';
 const CONFIG = { stops: [STOPPED] };
 const STOP_TEXT = 'Finalize before you stop.';
+
+// The stop line and text cap the spec requires, pinned as literals so a change to the production
+// exports fails the tests rather than moving the expectations with it.
+const LIMIT = 9000;
+const stopLine = (name) =>
+  `Change \`${name}\` has an apply receipt and no finalize receipt. Run verify if it has not run, then finalize now. If a rule requires you to ask the user, or the user told you to stop, say which and end your turn; the next stop is not blocked.`;
 
 const cleanups = [];
 after(async () => {
@@ -111,9 +119,9 @@ test('first stop blocks', async () => {
   const r = await stopRepo();
   const out = await call(r, turnEnd());
   assert.ok(out !== null && typeof out.block === 'string', 'the turn end is blocked');
-  assert.ok(out.block.startsWith(STOP_LINE('add-x')), 'the block starts with the stop line naming the change');
+  assert.ok(out.block.startsWith(stopLine('add-x')), 'the block starts with the stop line naming the change');
   assert.ok(out.block.includes(STOP_TEXT), 'and holds the stop rule text');
-  assert.equal(out.block, `${STOP_LINE('add-x')}\n\n${STOP_TEXT}`, 'the stop line, one blank line, then the rule');
+  assert.equal(out.block, `${stopLine('add-x')}\n\n${STOP_TEXT}`, 'the stop line, one blank line, then the rule');
   assert.equal(out.ack, undefined, 'the block carries no ack');
   assert.equal(typeof out.release, 'function');
   const { stops } = stored(r);
@@ -138,7 +146,7 @@ test('verify pass blocks again', async () => {
   await r.write(changePath('add-x', 'verify.md'), PASS);
   const out = await call(r, turnEnd());
   assert.ok(out !== null, 'a new phase blocks again');
-  assert.ok(out.block.startsWith(STOP_LINE('add-x')));
+  assert.ok(out.block.startsWith(stopLine('add-x')));
   const { stops } = stored(r);
   assert.equal(stops.length, 2, 'the pass phase is its own record');
   assert.deepEqual(
@@ -188,7 +196,7 @@ test('release re-arms', async () => {
   assert.deepEqual(stored(r).stops, [], 'the release removes the record');
   const second = await call(r, turnEnd());
   assert.ok(second?.block, 'the same phase blocks again');
-  assert.ok(second.block.startsWith(STOP_LINE('add-x')));
+  assert.ok(second.block.startsWith(stopLine('add-x')));
 });
 
 test('release after the deadline', async () => {
@@ -204,6 +212,11 @@ test('release after the deadline', async () => {
   assert.deepEqual(stored(r).stops, [], 'the release is not bounded by the event deadline');
 });
 
+test('the exported stop line and text cap are the spec values', () => {
+  assert.equal(CONTEXT_CAP, LIMIT);
+  assert.equal(STOP_LINE('add-x'), stopLine('add-x'));
+});
+
 test('nothing fits under the cap', async () => {
   const rule = {
     name: 'big.md',
@@ -213,11 +226,11 @@ test('nothing fits under the cap', async () => {
     commands: [],
     gates: [],
     stops: [STOPPED],
-    body: 'x'.repeat(CONTEXT_CAP),
+    body: 'x'.repeat(LIMIT),
   };
-  assert.equal(stopText([rule], 'add-x'), STOP_LINE('add-x'), 'the block is the stop line alone');
-  const line = STOP_LINE('add-x');
-  const room = CONTEXT_CAP - Buffer.byteLength(line, 'utf8') - 2;
+  assert.equal(stopText([rule], 'add-x'), stopLine('add-x'), 'the block is the stop line alone');
+  const line = stopLine('add-x');
+  const room = LIMIT - Buffer.byteLength(line, 'utf8') - 2;
   const fits = { ...rule, name: 'fits.md', body: 'y'.repeat(room) };
   assert.equal(stopText([fits], 'add-x'), `${line}\n\n${'y'.repeat(room)}`, 'a rule that just fits is included');
   const over = { ...rule, name: 'over.md', body: 'y'.repeat(room + 1) };
@@ -233,10 +246,10 @@ test('two pending changes block one per turn end, in name order', async () => {
   seed(r, { ...empty(), changes: ['b-change', 'a-change'], applied: true });
   const first = await call(r, turnEnd());
   assert.ok(first?.block);
-  assert.ok(first.block.startsWith(STOP_LINE('a-change')), 'the first pending change by name blocks');
+  assert.ok(first.block.startsWith(stopLine('a-change')), 'the first pending change by name blocks');
   const second = await call(r, turnEnd());
   assert.ok(second?.block, 'the next turn end blocks for the other change');
-  assert.ok(second.block.startsWith(STOP_LINE('b-change')));
+  assert.ok(second.block.startsWith(stopLine('b-change')));
   assert.equal(await call(r, turnEnd()), null, 'both phases are recorded');
 });
 
@@ -311,4 +324,41 @@ test('lost session lock at turn end', async () => {
     rmSync(held, { force: true });
   }
   assert.ok((await call(r, turnEnd()))?.block, 'the retry blocks once the lock is free');
+});
+
+test('a session lock taken over before the write rejects at turn end', async () => {
+  const r = await stopRepo();
+  const before = readFileSync(sessionPath(r), 'utf8');
+  const path = lockPath(r);
+  // The seam still runs the real withSession; the takeover lands exactly between its read and its
+  // write, so the handler sees the primitive's late-ownership rejection rather than a real race.
+  const lost = createHookedRulesHandler({
+    withSession: (stateDir, fn, options) =>
+      withSession(
+        stateDir,
+        (state, locked) => {
+          const result = fn(state, locked);
+          renameSync(path, `${path}.taken`);
+          writeFileSync(path, JSON.stringify({ token: 'other', pid: process.pid, at: Date.now() }));
+          return result;
+        },
+        options,
+      ),
+  });
+  try {
+    await assert.rejects(
+      lost.handle(structuredClone(turnEnd()), context(r)),
+      (error) => {
+        assert.ok(error instanceof Error);
+        assert.equal(error.message, 'the session lock could not be won in time');
+        return true;
+      },
+      'a block whose record was not written is not returned',
+    );
+    assert.equal(readFileSync(sessionPath(r), 'utf8'), before, 'no record is written');
+  } finally {
+    rmSync(path, { force: true });
+    rmSync(`${path}.taken`, { force: true });
+  }
+  assert.ok((await call(r, turnEnd()))?.block, 'the phase still blocks once the lock is free');
 });
