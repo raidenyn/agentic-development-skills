@@ -36,7 +36,7 @@
 
 ## 4. Turn-end block
 
-- [ ] 4.1 Add `turn.end` to the handler's events. Pass, with no write, on:
+- [x] 4.1 Add `turn.end` to the handler's events. Pass, with no write, on:
   - a non-main agent;
   - `background > 0`;
   - an unarmed session;
@@ -44,9 +44,9 @@
   - no rule that lists it.
 
   Otherwise, take the first pending change by name whose phase has no record. Return `{block}` with the stop line plus the capped rule texts (the stop line counts against `CONTEXT_CAP`). Write the record under the session lock before returning (spec: Once-per-phase block at turn end; Stop block text and record).
-- [ ] 4.2 Give the block a `release` that removes its record by id under the session lock, and no `ack`. The release is bounded by its own 1 s window from the moment it is called, not by the event's deadline or signal, because OpenCode releases a superseded block after the event has ended (spec: Undelivered block is not recorded).
-- [ ] 4.3 Make the handler fail open: a predicate or lock failure rejects, so the runtime shows the manual notice and does not block.
-- [ ] 4.4 Handler tests in the new `hooked-rules-stop-gate.test.mjs` cover:
+- [x] 4.2 Give the block a `release` that removes its record by id under the session lock, and no `ack`. The release is bounded by its own 1 s window from the moment it is called, not by the event's deadline or signal, because OpenCode releases a superseded block after the event has ended (spec: Undelivered block is not recorded).
+- [x] 4.3 Make the handler fail open: a predicate or lock failure rejects, so the runtime shows the manual notice and does not block.
+- [x] 4.4 Handler tests in the new `hooked-rules-stop-gate.test.mjs` cover:
   - the first stop blocks;
   - the same phase passes;
   - a verify pass blocks again;
@@ -55,7 +55,7 @@
   - a held session lock at turn end rejects with no block and no record;
   - a stop-only rule is never delivered at moments;
   - the rules are not marked delivered by a block.
-- [ ] 4.5 A runtime test where the verify gate and hooked-rules both block one `turn.end`: the merged block holds both texts, hooked-rules first (spec: Coexists with other turn-end blocks).
+- [x] 4.5 A runtime test where the verify gate and hooked-rules both block one `turn.end`: the merged block holds both texts, hooked-rules first (spec: Coexists with other turn-end blocks).
 
 ## 5. Release, docs and this repository
 

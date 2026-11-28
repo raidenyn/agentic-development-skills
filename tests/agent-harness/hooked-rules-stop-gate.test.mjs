@@ -1,0 +1,314 @@
+// The turn-end stop reminder (spec "Once-per-phase block at turn end", "Stop block text and
+// record", "Undelivered block is not recorded", "Coexists with other turn-end blocks"): the main
+// context of an armed session blocks once per pending finalize phase, the block is the stop line
+// plus the capped rule texts, the phase is recorded under the session lock, and the block's
+// `release` removes that record so an undelivered block blocks again. The handler never marks the
+// stop rules delivered and never takes the ledger lock in this path.
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { after, test } from 'node:test';
+import { pathToFileURL } from 'node:url';
+import { ASSETS, tempRepo } from './helpers.mjs';
+
+const lib = (file) => import(pathToFileURL(join(ASSETS.hookedRules, 'lib', file)).href);
+const { STOP_LINE, stopText, CONTEXT_CAP } = await lib('deliver.mjs');
+const { SESSION_FILE } = await lib('session.mjs');
+const { StopError } = await lib('stops.mjs');
+const { default: h } = await import(pathToFileURL(join(ASSETS.hookedRules, 'handler.mjs')).href);
+
+const STOPPED = 'superspec-finalize-pending';
+const CONFIG = { stops: [STOPPED] };
+const STOP_TEXT = 'Finalize before you stop.';
+
+const cleanups = [];
+after(async () => {
+  for (const cleanup of cleanups.reverse()) await cleanup();
+});
+
+// A rule file: `---` frontmatter with a pointer, then a body.
+const RULE = (frontmatter, body = 'Rule body.\n') => `---\npointer: "see AGENTS.md"\n${frontmatter}\n---\n${body}`;
+const STOP_RULE = RULE(
+  ['stops: ["superspec-finalize-pending"]', 'skills: ["openspec-verify-change"]'].join('\n'),
+  `${STOP_TEXT}\n`,
+);
+const STOP_ONLY = RULE('stops: ["superspec-finalize-pending"]', `${STOP_TEXT}\n`);
+const APPLY = '# Apply\n\n**Iteration**: 1\n';
+const PASS = '# Verify\n\n**Iteration**: 1\n\n- [x] ✅ PASS\n';
+const changePath = (...parts) => join('openspec', 'changes', ...parts);
+
+async function repo(files = {}) {
+  const r = await tempRepo({ files });
+  cleanups.push(r.cleanup);
+  return r;
+}
+
+const stateDirOf = (r, agent = 'main') => join(r.dir, '.state', agent);
+const sessionDirOf = (r) => dirname(stateDirOf(r));
+const sessionPath = (r) => join(sessionDirOf(r), SESSION_FILE);
+const ledgerPath = (r, agent = 'main') => join(stateDirOf(r, agent), 'ledger.json');
+const lockPath = (r) => join(sessionDirOf(r), 'ledger.lock');
+const stored = (r) => JSON.parse(readFileSync(sessionPath(r), 'utf8'));
+const storedLedger = (r, agent = 'main') => JSON.parse(readFileSync(ledgerPath(r, agent), 'utf8'));
+const empty = () => ({ version: 1, changes: [], applied: false, stops: [] });
+
+// An armed session, as arming and the `openspec --change` calls would have left it.
+function seed(r, state) {
+  mkdirSync(sessionDirOf(r), { recursive: true });
+  writeFileSync(sessionPath(r), JSON.stringify(state));
+}
+
+/**
+ * A repo with the predicate switched on in the context, a stop rule, `add-x` pending, and an armed
+ * session that holds `add-x`.
+ * @param {{ changes?: string[], files?: Record<string, string>, state?: any }} [opts]
+ */
+async function stopRepo({ changes = ['add-x'], files = {}, state } = {}) {
+  const r = await repo({
+    '.agents/hooked-rules/z-stop.md': STOP_RULE,
+    [changePath('add-x', 'apply.md')]: APPLY,
+    ...files,
+  });
+  seed(r, state ?? { ...empty(), changes, applied: true });
+  return r;
+}
+
+/** @typedef {{ agentId?: string, deadline?: number, signal?: AbortSignal, config?: Record<string, any> }} ContextOptions */
+
+/** @param {any} r @param {ContextOptions} [opts] */
+function context(r, { agentId = 'main', deadline = Date.now() + 20000, signal, config = CONFIG } = {}) {
+  return {
+    repoRoot: r.dir,
+    host: 'claude-code',
+    sessionId: 's1',
+    agentId,
+    deadline,
+    signal: signal ?? new AbortController().signal,
+    stateDir: stateDirOf(r, agentId),
+    config,
+    proof: async () => null,
+    trace: () => {},
+  };
+}
+
+/** @param {any} r @param {any} event @param {ContextOptions} [opts] */
+const call = (r, event, opts) => h.handle(structuredClone(event), context(r, opts));
+
+const turnEnd = (background = 0) => ({ type: 'turn.end', host: 'claude-code', background });
+const skill = (name) => ({
+  type: 'tool.after',
+  host: 'claude-code',
+  tool: { name: 'Skill', kind: 'skill', input: {} },
+  skill: name,
+  skillVia: 'call',
+  ok: true,
+});
+const prompt = (text) => ({ type: 'prompt', host: 'opencode', prompt: text });
+
+// ---- the stop path ------------------------------------------------------------------------------
+
+test('first stop blocks', async () => {
+  const r = await stopRepo();
+  const out = await call(r, turnEnd());
+  assert.ok(out !== null && typeof out.block === 'string', 'the turn end is blocked');
+  assert.ok(out.block.startsWith(STOP_LINE('add-x')), 'the block starts with the stop line naming the change');
+  assert.ok(out.block.includes(STOP_TEXT), 'and holds the stop rule text');
+  assert.equal(out.block, `${STOP_LINE('add-x')}\n\n${STOP_TEXT}`, 'the stop line, one blank line, then the rule');
+  assert.equal(out.ack, undefined, 'the block carries no ack');
+  assert.equal(typeof out.release, 'function');
+  const { stops } = stored(r);
+  assert.equal(stops.length, 1);
+  assert.equal(stops[0].change, 'add-x');
+  assert.equal(stops[0].iteration, 1);
+  assert.equal(stops[0].verify, 'none');
+  assert.equal(typeof stops[0].id, 'string');
+  assert.notEqual(stops[0].id, '');
+});
+
+test('same phase passes after a block', async () => {
+  const r = await stopRepo();
+  assert.ok((await call(r, turnEnd()))?.block, 'the phase blocks once');
+  assert.equal(await call(r, turnEnd()), null, 'the same phase does not block again');
+  assert.equal(stored(r).stops.length, 1, 'no second record');
+});
+
+test('verify pass blocks again', async () => {
+  const r = await stopRepo();
+  assert.ok((await call(r, turnEnd()))?.block);
+  await r.write(changePath('add-x', 'verify.md'), PASS);
+  const out = await call(r, turnEnd());
+  assert.ok(out !== null, 'a new phase blocks again');
+  assert.ok(out.block.startsWith(STOP_LINE('add-x')));
+  const { stops } = stored(r);
+  assert.equal(stops.length, 2, 'the pass phase is its own record');
+  assert.deepEqual(
+    stops.map(({ iteration, verify }) => ({ iteration, verify })),
+    [
+      { iteration: 1, verify: 'none' },
+      { iteration: 1, verify: 'pass' },
+    ],
+  );
+});
+
+test('subagent passes', async () => {
+  const r = await stopRepo();
+  const before = readFileSync(sessionPath(r), 'utf8');
+  assert.equal(await call(r, turnEnd(), { agentId: 'sub' }), null, 'only the main agent blocks');
+  assert.deepEqual(stored(r).stops, [], 'a subagent writes no record');
+  assert.equal(readFileSync(sessionPath(r), 'utf8'), before, 'the session is unchanged');
+});
+
+test('background passes', async () => {
+  const r = await stopRepo();
+  assert.equal(await call(r, turnEnd(1)), null, 'running subagents pass');
+  assert.deepEqual(stored(r).stops, []);
+});
+
+test('unarmed passes', async () => {
+  const r = await stopRepo({ state: { ...empty(), changes: ['add-x'], applied: false } });
+  const before = readFileSync(sessionPath(r), 'utf8');
+  assert.equal(await call(r, turnEnd()), null, 'a session that never applied does not block');
+  assert.deepEqual(stored(r).stops, []);
+  assert.equal(readFileSync(sessionPath(r), 'utf8'), before, 'nothing is written');
+});
+
+test('not switched on passes', async () => {
+  const r = await repo({ [changePath('add-x', 'apply.md')]: APPLY });
+  seed(r, { ...empty(), changes: ['add-x'], applied: true });
+  assert.equal(await call(r, turnEnd(), { config: {} }), null);
+  assert.deepEqual(stored(r).stops, []);
+});
+
+test('release re-arms', async () => {
+  const r = await stopRepo();
+  const first = await call(r, turnEnd());
+  assert.ok(first?.block);
+  assert.equal(stored(r).stops.length, 1);
+  await first.release();
+  assert.deepEqual(stored(r).stops, [], 'the release removes the record');
+  const second = await call(r, turnEnd());
+  assert.ok(second?.block, 'the same phase blocks again');
+  assert.ok(second.block.startsWith(STOP_LINE('add-x')));
+});
+
+test('release after the deadline', async () => {
+  const r = await stopRepo();
+  const controller = new AbortController();
+  const ctx = context(r, { deadline: Date.now() + 20000, signal: controller.signal });
+  const first = await h.handle(structuredClone(turnEnd()), ctx);
+  assert.ok(first?.block, 'the block is obtained while the event is live');
+  ctx.deadline = Date.now() - 1;
+  controller.abort(new Error('deadline'));
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  await first.release();
+  assert.deepEqual(stored(r).stops, [], 'the release is not bounded by the event deadline');
+});
+
+test('nothing fits under the cap', async () => {
+  const rule = {
+    name: 'big.md',
+    sha256: '0'.repeat(64),
+    pointer: 'see AGENTS.md',
+    skills: [],
+    commands: [],
+    gates: [],
+    stops: [STOPPED],
+    body: 'x'.repeat(CONTEXT_CAP),
+  };
+  assert.equal(stopText([rule], 'add-x'), STOP_LINE('add-x'), 'the block is the stop line alone');
+  const line = STOP_LINE('add-x');
+  const room = CONTEXT_CAP - Buffer.byteLength(line, 'utf8') - 2;
+  const fits = { ...rule, name: 'fits.md', body: 'y'.repeat(room) };
+  assert.equal(stopText([fits], 'add-x'), `${line}\n\n${'y'.repeat(room)}`, 'a rule that just fits is included');
+  const over = { ...rule, name: 'over.md', body: 'y'.repeat(room + 1) };
+  assert.equal(stopText([over], 'add-x'), line, 'the stop line and the blank line count against the cap');
+});
+
+test('two pending changes block one per turn end, in name order', async () => {
+  const r = await repo({
+    '.agents/hooked-rules/z-stop.md': STOP_RULE,
+    [changePath('b-change', 'apply.md')]: APPLY,
+    [changePath('a-change', 'apply.md')]: APPLY,
+  });
+  seed(r, { ...empty(), changes: ['b-change', 'a-change'], applied: true });
+  const first = await call(r, turnEnd());
+  assert.ok(first?.block);
+  assert.ok(first.block.startsWith(STOP_LINE('a-change')), 'the first pending change by name blocks');
+  const second = await call(r, turnEnd());
+  assert.ok(second?.block, 'the next turn end blocks for the other change');
+  assert.ok(second.block.startsWith(STOP_LINE('b-change')));
+  assert.equal(await call(r, turnEnd()), null, 'both phases are recorded');
+});
+
+test('the 40 newest stop records are kept', async () => {
+  const records = Array.from({ length: 40 }, (_, i) => ({
+    change: `c${String(i).padStart(2, '0')}`,
+    iteration: 1,
+    verify: 'none',
+    id: `id-${i}`,
+  }));
+  const r = await stopRepo({ state: { ...empty(), changes: ['add-x'], applied: true, stops: records } });
+  const out = await call(r, turnEnd());
+  assert.ok(out?.block);
+  const { stops } = stored(r);
+  assert.equal(stops.length, 40, 'the write keeps 40 records');
+  assert.equal(
+    stops.some((record) => record.id === 'id-0'),
+    false,
+    'the oldest record is dropped',
+  );
+  assert.equal(stops[0].id, 'id-1', 'the rest keep their order');
+  assert.equal(stops.at(-1).change, 'add-x', 'the new record is the newest');
+});
+
+test('block does not mark delivered', async () => {
+  const r = await stopRepo();
+  assert.ok((await call(r, turnEnd()))?.block);
+  assert.equal(existsSync(ledgerPath(r)), false, 'the stop path takes no ledger lock and writes no ledger');
+  assert.deepEqual(await call(r, skill('openspec-verify-change')), { context: STOP_TEXT });
+  assert.equal(storedLedger(r).entries['z-stop.md'].state, 'delivered', 'the skill delivery records it');
+});
+
+test('unreadable receipt fails open', async () => {
+  const r = await repo({ '.agents/hooked-rules/z-stop.md': STOP_RULE });
+  seed(r, { ...empty(), changes: ['add-x'], applied: true });
+  mkdirSync(join(r.dir, changePath('add-x', 'apply.md')), { recursive: true });
+  await assert.rejects(call(r, turnEnd()), (error) => {
+    assert.ok(error instanceof StopError);
+    assert.equal(/** @type {Error} */ (error).name, 'StopError');
+    return true;
+  });
+  assert.deepEqual(stored(r).stops, [], 'nothing is recorded');
+});
+
+test('stop-only rule never delivered at moments', async () => {
+  const r = await repo({
+    '.agents/hooked-rules/z-stop.md': STOP_ONLY,
+    [changePath('add-x', 'apply.md')]: APPLY,
+  });
+  seed(r, { ...empty(), changes: ['add-x'], applied: true });
+  assert.equal(await call(r, prompt('/anything')), null, 'a prompt does not deliver it');
+  assert.equal(await call(r, skill('openspec-verify-change')), null, 'a skill does not deliver it');
+  assert.equal(existsSync(ledgerPath(r)), false, 'no moment writes the ledger');
+  const out = await call(r, turnEnd());
+  assert.ok(out?.block, 'the stop reminder does deliver it');
+  assert.ok(out.block.includes(STOP_TEXT));
+});
+
+test('lost session lock at turn end', async () => {
+  const r = await stopRepo();
+  const before = readFileSync(sessionPath(r), 'utf8');
+  const held = lockPath(r);
+  writeFileSync(held, JSON.stringify({ token: 'held', pid: process.pid, at: Date.now() }));
+  try {
+    await assert.rejects(call(r, turnEnd()), (error) => {
+      assert.ok(error instanceof Error);
+      assert.equal(error.message, 'the session lock could not be won in time');
+      return true;
+    });
+    assert.equal(readFileSync(sessionPath(r), 'utf8'), before, 'no record is written');
+  } finally {
+    rmSync(held, { force: true });
+  }
+  assert.ok((await call(r, turnEnd()))?.block, 'the retry blocks once the lock is free');
+});

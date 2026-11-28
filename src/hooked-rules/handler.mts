@@ -3,27 +3,44 @@
 // keeps the session file, shared by the session's agent contexts, that records the apply flag and the
 // change names the turn end reads. Any failure passes the host's call with the manual text (design
 // D6); the event budget stays the runtime default because the handler does no process work.
-import { decide } from './lib/deliver.mts';
+import { decide, stopText } from './lib/deliver.mts';
 import { bump, holdLock, readLedgerState, withLedger } from './lib/ledger.mts';
 import { loadRules } from './lib/rules.mts';
-import { readSession, recordSession, sessionDir, writeSession } from './lib/session.mts';
+import { readSession, recordSession, sessionDir, withSession, writeSession } from './lib/session.mts';
+import { changeRoots, finalizePending } from './lib/stops.mts';
 import { stopsConfig } from './lib/stops-config.mts';
 import type { DecisionResult, Ledger } from './lib/deliver.types.mts';
 import type { EventPayload, Handler, HandlerContext, HandlerResult, WorkerContext } from './lib/handler.types.mts';
 import type { RuleIssue, RuleLoad, RuleOptions } from './lib/rules.types.mts';
+import type { StopRecord } from './lib/session.types.mts';
 
 type Ctx = HandlerContext & Partial<Pick<WorkerContext, 'lock'>> & { stateDir: string };
 type LoadRules = (repoRoot: string, options?: RuleOptions) => RuleLoad;
 
-const EVENTS: Handler['events'] = ['tool.before', 'tool.after', 'prompt', 'compact', 'session.start'];
+const EVENTS: Handler['events'] = ['tool.before', 'tool.after', 'prompt', 'turn.end', 'compact', 'session.start'];
 const MANUAL = 'Read the hooked rules listed in AGENTS.md (.agents/hooked-rules/) by hand at the moments they name.';
 const LOST = 'the ledger lock could not be won in time';
 const SESSION_LOST = 'the session lock could not be won in time';
 const CONFIG = '.agents/harness.json';
+// The stop predicate this path implements, the newest stop records kept, and the release's own
+// window from the moment it is called.
+const FINALIZE_PENDING = 'superspec-finalize-pending';
+const STOP_CAP = 40;
+const RELEASE_MS = 1000;
 
 const issueKey = (issue: RuleIssue) => `${issue.path}: ${issue.message}`;
 const expired = (ctx: Ctx) => ctx.signal.aborted || Date.now() >= ctx.deadline;
 const isRoot = (ctx: Ctx) => (ctx.agentId ?? 'main') === 'main';
+
+// A stop record's phase: the change name, the newest apply iteration and the verify state. The NUL
+// separates the fields, so no name and number pair can spell another pair.
+const phaseKey = (change: string, iteration: number, verify: StopRecord['verify']): string =>
+  `${change}\0${iteration}\0${verify}`;
+
+// A stop record id that is unique within and across dispatches; the release removes by exactly this.
+let stopCounter = 0;
+const newStopId = (): string =>
+  `${process.pid}-${Date.now().toString(36)}-${stopCounter++}-${Math.random().toString(36).slice(2)}`;
 
 // A folder that cannot be read at all is not an invalid rule among valid siblings: it rejects, so the
 // runtime emits its fail-open notice with this handler's manual. Individual file errors stay in the
@@ -117,6 +134,61 @@ export function createHookedRulesHandler({ loadRules: load = loadRules }: { load
     }
   };
 
+  // The turn-end stop reminder: one block per pending finalize phase, then the phase's record. The
+  // cheap checks run unlocked and write nothing, so a turn end that cannot block costs no lock. The
+  // decision and the write are made under the session lock alone; the ledger is never touched, so the
+  // stop rules stay undelivered and the next matching moment still delivers them. A lost lock throws,
+  // so the runtime shows the manual notice and neither a block nor a record is made; an unreadable
+  // receipt propagates for the same reason.
+  const stop = async (stateDir: string, event: EventPayload, ctx: Ctx, options: RuleOptions) => {
+    if (!isRoot(ctx)) return null;
+    if (event.background !== 0) return null;
+    const stops = options.stops ?? [];
+    if (stops.length === 0) return null;
+    const gated = loadChecked(load, ctx, options).rules.filter((rule) => rule.stops.includes(FINALIZE_PENDING));
+    if (gated.length === 0) return null;
+    // The unlocked peek only decides whether the session was armed; it is read again under the lock.
+    if (!readSession(stateDir).state.applied) return null;
+    return withSession<{ block: string; release: () => Promise<void> }>(
+      stateDir,
+      (state, locked) => {
+        if (!locked) throw new Error(SESSION_LOST);
+        if (!state.applied) return null;
+        const recorded = new Set(state.stops.map((record) => phaseKey(record.change, record.iteration, record.verify)));
+        const target = finalizePending(changeRoots(ctx.repoRoot), state.changes).find(
+          (change) => !recorded.has(phaseKey(change.name, change.iteration, change.verify)),
+        );
+        if (target === undefined) return null;
+        // As for a moment, a result the runtime drops is not recorded as delivered.
+        if (expired(ctx)) return null;
+        const id = newStopId();
+        const records = [
+          ...state.stops,
+          { change: target.name, iteration: target.iteration, verify: target.verify, id },
+        ];
+        const kept = records.length > STOP_CAP ? records.slice(records.length - STOP_CAP) : records;
+        // OpenCode releases a superseded block after the event has ended, so the release takes its own
+        // window from the moment it is called, never the event's deadline or signal. It removes exactly
+        // its own record; when it cannot win the lock the record stays and the release resolves.
+        const release = async () => {
+          const until = Date.now() + RELEASE_MS;
+          await withSession(
+            stateDir,
+            (current, owned) => {
+              if (!owned) return null;
+              const remaining = current.stops.filter((record) => record.id !== id);
+              if (remaining.length === current.stops.length) return null;
+              return { state: { ...current, stops: remaining }, value: undefined };
+            },
+            { live: () => Date.now() < until, lock: ctx.lock },
+          );
+        };
+        return { state: { ...state, stops: kept }, value: { block: stopText(gated, target.name), release } };
+      },
+      { live: () => !expired(ctx), lock: ctx.lock },
+    );
+  };
+
   // The startup diagnostic is not a moment: it waits until its keys can be recorded, so a lock
   // timeout cannot show the same report at the next session start.
   const report = (stateDir: string, ctx: Ctx, config: ReturnType<typeof stopsConfig>) =>
@@ -167,6 +239,8 @@ export function createHookedRulesHandler({ loadRules: load = loadRules }: { load
           return deliver(stateDir, event, ctx, options);
         case 'prompt':
           return deliver(stateDir, event, ctx, options);
+        case 'turn.end':
+          return stop(stateDir, event, ctx, options);
         default:
           return null;
       }

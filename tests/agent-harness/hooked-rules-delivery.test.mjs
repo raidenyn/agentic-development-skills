@@ -351,7 +351,7 @@ test('the deny text uses the same 9000-byte cap', () => {
 
 test('the handler declares its events and manual text', () => {
   assert.equal(h.name, 'hooked-rules');
-  assert.deepEqual([...h.events], ['tool.before', 'tool.after', 'prompt', 'compact', 'session.start']);
+  assert.deepEqual([...h.events], ['tool.before', 'tool.after', 'prompt', 'turn.end', 'compact', 'session.start']);
   assert.equal(
     h.manual,
     'Read the hooked rules listed in AGENTS.md (.agents/hooked-rules/) by hand at the moments they name.',
