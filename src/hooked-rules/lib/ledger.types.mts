@@ -44,6 +44,31 @@ export interface LedgerOptions {
   skip?: (ledger: Ledger, corrupt: boolean) => boolean;
 }
 
+/** What `holdLock` needs: the same lock choice and liveness as a ledger operation. */
+export interface HoldLockOptions {
+  /** Retried while the runtime lock is busy; false stops waiting. */
+  live?: () => boolean;
+  /** The worker's supervisor-owned lock; absent in process, where the local file lock is used. */
+  lock?: LedgerRuntimeLock | null;
+}
+
+/** The lock `holdLock` hands out. A lost lock writes nothing, and `release` still lets the next call go. */
+export interface HeldLock {
+  /** Whether the lock was won. */
+  locked: boolean;
+  /** Whether this call still holds it: the file lock re-reads its owner; the runtime lock is the supervisor's. */
+  owned(): boolean;
+  /** Release the lock and its in-process queue turn. Safe to call twice. */
+  release(): Promise<void>;
+}
+
+/** A ledger and whether its file could be read as this version's JSON. */
+export interface LedgerState {
+  ledger: Ledger;
+  /** True when the file exists but is not this version's JSON: the next locked, live write replaces it. */
+  corrupt: boolean;
+}
+
 // fn returns the next ledger and the value to hand back. It returns null to write nothing; returning
 // the ledger it was given also writes nothing.
 export type LedgerOperation<T> = (ledger: Ledger, locked: boolean) => { ledger: Ledger; value: T } | null;

@@ -14,6 +14,10 @@
 // event loop. Calls in one process are serialized per state directory before the lock is even tried;
 // the lock orders separate processes and worker threads.
 //
+// `holdLock` is that primitive for any state file in a directory: the session file takes it in the
+// session directory, and the ledger's `withLedger` is built on it, so both files are guarded and
+// serialized the same way.
+//
 // `compactions.log` is append-only: a compaction appends one small line and never rewrites the
 // ledger, so no writer, however late, can lower the effective generation or revive an entry a
 // compaction voided. `ledger.json`'s `generation` is kept for readability and ignored on read.
@@ -32,10 +36,13 @@ import { join, resolve } from 'node:path';
 import { writeJsonAtomic } from './state.mts';
 import type { Entry, Ledger } from './deliver.types.mts';
 import type {
+  HeldLock,
+  HoldLockOptions,
   LedgerLock,
   LedgerLockHooks,
   LedgerOperation,
   LedgerOptions,
+  LedgerState,
   LockState,
   Owner,
   TakeOver,
@@ -261,7 +268,7 @@ function effectiveGeneration(dir: string): number {
 // A missing file is a fresh ledger; a broken one is a fresh ledger that the next locked, live write
 // replaces. The stored generation is ignored: the effective generation comes from the log. Any other
 // read failure is an operational failure and is surfaced, not hidden.
-function readLedgerState(dir: string): { ledger: Ledger; corrupt: boolean } {
+export function readLedgerState(dir: string): LedgerState {
   const generation = effectiveGeneration(dir);
   let text: string;
   try {
@@ -281,25 +288,33 @@ export function readLedger(dir: string): Ledger {
   return readLedgerState(dir).ledger;
 }
 
-// In-process serialization per state directory. Concurrent calls in one process run one at a time,
-// so an exactly-once guarantee never depends on the timing of the cross-process file lock. Every
-// ledger operation goes through this queue; acquireLedgerLock itself stays open because a paused
+// In-process serialization per directory. Concurrent calls in one process run one at a time, so an
+// exactly-once guarantee never depends on the timing of the cross-process file lock. Every lock holder
+// joins this queue before it tries its file or runtime lock, and leaves it on release, so the queue
+// turn spans the whole operation. acquireLedgerLock itself stays outside the queue because a paused
 // acquisition is how a takeover race is observed.
 const processLocks = new Map<string, Promise<void>>();
 
-function withProcessLock<T>(dir: string, fn: () => Promise<T>): Promise<T> {
+// Join the queue for dir and get the function that leaves it. The turn is held until that function is
+// called, however the lock acquisition ends: a lost lock must not block the queue.
+function enqueue(dir: string): () => void {
   const key = resolve(dir);
   const previous = processLocks.get(key) ?? Promise.resolve();
-  const run = previous.then(() => fn());
-  const tail = run.then(
-    () => undefined,
-    () => undefined,
-  );
+  let done = () => {};
+  const gate = new Promise<void>((resolveGate) => {
+    done = resolveGate;
+  });
+  const tail = previous
+    .then(() => gate)
+    .then(
+      () => undefined,
+      () => undefined,
+    );
   processLocks.set(key, tail);
   void tail.then(() => {
     if (processLocks.get(key) === tail) processLocks.delete(key);
   });
-  return run;
+  return () => done();
 }
 
 async function acquireRuntimeLock(
@@ -316,25 +331,66 @@ async function acquireRuntimeLock(
   }
 }
 
+/**
+ * Take the lock for dir: the runtime lock in a worker, the local file lock in process, with the same
+ * wait as the ledger. In process the call first joins the per-directory queue, so calls in one process
+ * are serialized before the cross-process lock is even tried, and leaves the queue on release.
+ *
+ * The returned `locked` is false when the lock was not won; then nothing may be written and `release`
+ * only lets the next call go. A caller must release whichever handle it gets, and a caller that gets a
+ * lost lock still has to let the queue go, which `release` does.
+ */
+export async function holdLock(
+  dir: string,
+  { live = () => true, lock: runtimeLock = null }: HoldLockOptions = {},
+): Promise<HeldLock> {
+  const dequeue = enqueue(dir);
+  let runtime: { release(): Promise<void> } | null = null;
+  let lock: LedgerLock | null = null;
+  try {
+    if (runtimeLock) runtime = await acquireRuntimeLock(runtimeLock, dir, live);
+    else lock = await acquireLedgerLock(dir);
+  } catch (error) {
+    dequeue();
+    throw error;
+  }
+  if (runtime === null && lock === null) {
+    // A lost lock gives the queue turn back at once: the caller only sees `locked: false`, and a
+    // held lock must not make every later call wait behind it.
+    dequeue();
+    return { locked: false, owned: () => false, release: async () => {} };
+  }
+  let released = false;
+  const owned = () => {
+    if (released) return false;
+    return runtime !== null ? true : (lock?.owned() ?? false);
+  };
+  return {
+    locked: true,
+    owned,
+    async release() {
+      if (released) return;
+      released = true;
+      try {
+        if (runtime !== null) await runtime.release();
+        else lock?.release();
+      } catch {
+        // A runtime lock the supervisor already retired needs no release here.
+      } finally {
+        dequeue();
+      }
+    },
+  };
+}
+
 async function withLedgerLocked<T>(
   dir: string,
   fn: LedgerOperation<T>,
-  { live = () => true, lock: runtimeLock, skip }: LedgerOptions,
+  { live = () => true, lock: runtimeLock }: LedgerOptions,
 ): Promise<T | null> {
-  // A read before the lock lets the handler skip events that match no rule, which is most shell
-  // events. Only an intact ledger can prove that: a corrupt one is repaired under the lock.
-  if (skip !== undefined) {
-    const peek = readLedgerState(dir);
-    if (!peek.corrupt && skip(peek.ledger, peek.corrupt)) return null;
-  }
-  // In a worker the lock is the supervisor's: it survives this call only while the generation does,
-  // and `retire()` releases it. A busy supervisor lock is retried like the local file lock, for the
-  // same wait or until the caller is no longer live, so a sibling call cannot silently drop a gate.
-  // In process the local file lock records the host pid and retries on its own.
-  const runtime = runtimeLock ? await acquireRuntimeLock(runtimeLock, dir, live) : null;
-  const lock = runtimeLock ? null : await acquireLedgerLock(dir);
+  const held = await holdLock(dir, { live, lock: runtimeLock });
   try {
-    const owned = runtimeLock ? runtime !== null : (lock?.owned() ?? false);
+    const owned = held.owned();
     const { ledger, corrupt } = readLedgerState(dir);
     const result = fn(ledger, owned);
     if (result === null) return null;
@@ -345,33 +401,38 @@ async function withLedgerLocked<T>(
     const generation = Math.max(result.ledger.generation, effectiveGeneration(dir));
     const next = { version: 1, generation, entries: result.ledger.entries, reported: result.ledger.reported };
     if (!live()) return null;
-    if (runtimeLock ? runtime === null : lock === null || !lock.owned()) return null;
+    if (!held.owned()) return null;
     writeJsonAtomic(join(dir, LEDGER_FILE), next);
     return result.value;
   } finally {
-    if (runtime) {
-      try {
-        await runtime.release();
-      } catch {}
-    } else {
-      lock?.release();
-    }
+    await held.release();
   }
 }
 
 /**
  * Run fn on the context's ledger under its lock, and write the ledger fn returns.
  *
- * Callers in one process are serialized per state directory before the lock is tried. A worker
- * passes its supervisor-owned `lock`; in process the local file lock is used. Without either lock fn
- * still runs, with `locked: false`, and nothing is written. A broken ledger file is replaced by the
- * next locked, live write, even when the event records nothing. The payload is built before the final
- * read; the write then happens only while this dispatch still owns the lock and `live()` holds.
- * Otherwise nothing is written and the call fails open. Read, match and write failures reject, so the
- * runtime shows its manual notice and the host's call still passes.
+ * Callers in one process are serialized per directory before the lock is tried. A worker passes its
+ * supervisor-owned `lock`; in process the local file lock is used. Without either lock fn still runs,
+ * with `locked: false`, and nothing is written. A broken ledger file is replaced by the next locked,
+ * live write, even when the event records nothing. The payload is built before the final read; the
+ * write then happens only while this dispatch still owns the lock and `live()` holds. Otherwise
+ * nothing is written and the call fails open. Read, match and write failures reject, so the runtime
+ * shows its manual notice and the host's call still passes.
  */
-export function withLedger<T>(dir: string, fn: LedgerOperation<T>, options: LedgerOptions = {}): Promise<T | null> {
-  return withProcessLock(dir, () => withLedgerLocked(dir, fn, options));
+export async function withLedger<T>(
+  dir: string,
+  fn: LedgerOperation<T>,
+  options: LedgerOptions = {},
+): Promise<T | null> {
+  // A read before the lock lets the handler skip events that match no rule, which is most shell
+  // events. Only an intact ledger can prove that: a corrupt one is repaired under the lock.
+  const { skip } = options;
+  if (skip !== undefined) {
+    const peek = readLedgerState(dir);
+    if (!peek.corrupt && skip(peek.ledger, peek.corrupt)) return null;
+  }
+  return withLedgerLocked(dir, fn, options);
 }
 
 /**

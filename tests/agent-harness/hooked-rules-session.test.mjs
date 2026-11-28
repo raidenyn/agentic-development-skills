@@ -1,0 +1,279 @@
+// The session-wide state (spec "Session state", "Session change set", "Arming by the apply skill"):
+// one `session.json` in the session directory, the parent of the agent state directories, holding the
+// change set and the apply flag that the turn end reads. The recording is pure; the handler records at
+// a successful `openspec` call and at an apply skill invocation, under the session lock.
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { after, test } from 'node:test';
+import { pathToFileURL } from 'node:url';
+import { ASSETS, tempRepo } from './helpers.mjs';
+
+const lib = (file) => import(pathToFileURL(join(ASSETS.hookedRules, 'lib', file)).href);
+const { recordSession, readSession, withSession, SESSION_FILE } = await lib('session.mjs');
+const { default: h } = await import(pathToFileURL(join(ASSETS.hookedRules, 'handler.mjs')).href);
+
+const cleanups = [];
+after(async () => {
+  for (const c of cleanups.reverse()) await c();
+});
+
+// A rule file: `---` frontmatter with a pointer, then a body.
+const RULE = (frontmatter, body = 'Rule body.\n') => `---\npointer: "see AGENTS.md"\n${frontmatter}\n---\n${body}`;
+const empty = () => ({ version: 1, changes: [], applied: false, stops: [] });
+
+async function repo(files = {}) {
+  const r = await tempRepo({ files });
+  cleanups.push(r.cleanup);
+  return r;
+}
+
+const stateDirOf = (r, agent = 'main') => join(r.dir, '.state', agent);
+const sessionDirOf = (r) => dirname(stateDirOf(r));
+const sessionPath = (r) => join(sessionDirOf(r), SESSION_FILE);
+const ledgerPath = (r, agent = 'main') => join(stateDirOf(r, agent), 'ledger.json');
+const stored = (r) => JSON.parse(readFileSync(sessionPath(r), 'utf8'));
+const sessionOf = (r, agent = 'main') => readSession(stateDirOf(r, agent));
+// The session lock is the ledger's lock primitive, taken in the session directory.
+const sessionLock = (r) => join(sessionDirOf(r), 'ledger.lock');
+
+/** @typedef {{ agentId?: string, deadline?: number, signal?: AbortSignal, config?: Record<string, any> }} ContextOptions */
+
+/** @param {any} r @param {ContextOptions} [opts] */
+function context(r, { agentId = 'main', deadline = Date.now() + 20000, signal, config = {} } = {}) {
+  return {
+    repoRoot: r.dir,
+    host: 'claude-code',
+    sessionId: 's1',
+    agentId,
+    deadline,
+    signal: signal ?? new AbortController().signal,
+    stateDir: stateDirOf(r, agentId),
+    config,
+    proof: async () => null,
+    trace: () => {},
+  };
+}
+
+/** @param {any} handler @param {any} r @param {any} event @param {ContextOptions} [opts] */
+const call = (handler, r, event, opts) => handler.handle(structuredClone(event), context(r, opts));
+
+const shellAfter = (command, ok = true) => ({
+  type: 'tool.after',
+  host: 'claude-code',
+  tool: { name: 'Bash', kind: 'shell', input: { command } },
+  command,
+  ok,
+});
+const skill = (name) => ({
+  type: 'tool.after',
+  host: 'claude-code',
+  tool: { name: 'Skill', kind: 'skill', input: {} },
+  skill: name,
+  skillVia: 'call',
+  ok: true,
+});
+const read = (name) => ({
+  type: 'tool.after',
+  host: 'opencode',
+  tool: { name: 'read', kind: 'read', input: {} },
+  skill: name,
+  skillVia: 'read',
+  ok: true,
+});
+const prompt = (text) => ({ type: 'prompt', host: 'opencode', prompt: text });
+const compact = () => ({ type: 'compact', host: 'claude-code' });
+
+// ---- recordSession ------------------------------------------------------------------------------
+
+test('a successful openspec command records each --change name, quoted or not', () => {
+  const state = empty();
+  const first = recordSession(state, shellAfter('openspec status --change "add-x" --json'));
+  assert.deepEqual(first.changes, ['add-x']);
+  assert.equal(first.applied, false);
+  assert.deepEqual(state, empty(), 'recordSession does not mutate its argument');
+
+  const both = recordSession(
+    recordSession(first, shellAfter("openspec status --change=add-y --change 'add-z'")),
+    shellAfter('openspec list --change add-w'),
+  );
+  assert.deepEqual(both.changes, ['add-x', 'add-y', 'add-z', 'add-w']);
+  assert.equal(recordSession(state, shellAfter('echo --change add-q')), state, 'no word openspec, no record');
+});
+
+test('a failed call or a prompt records no change', () => {
+  const state = empty();
+  assert.equal(recordSession(state, shellAfter('openspec status --change add-x', false)), state);
+  assert.equal(recordSession(state, prompt('run openspec status --change add-x')), state);
+});
+
+test('a name is at most 64 characters and ends before any further name character', () => {
+  const state = empty();
+  const name = 'a'.repeat(64);
+  assert.deepEqual(recordSession(state, shellAfter(`openspec status --change ${name}`)).changes, [name]);
+  assert.equal(recordSession(state, shellAfter(`openspec status --change ${'a'.repeat(65)}`)), state);
+  assert.equal(recordSession(state, shellAfter(`openspec status --change ${name}-more`)), state);
+});
+
+test('only the 20 newest changes are kept and a recorded name moves to the newest end', () => {
+  let state = empty();
+  for (let i = 0; i < 21; i += 1) state = recordSession(state, shellAfter(`openspec status --change n${i}`));
+  assert.deepEqual(
+    state.changes,
+    Array.from({ length: 20 }, (_, i) => `n${i + 1}`),
+    'the oldest name is dropped',
+  );
+  const moved = recordSession(state, shellAfter('openspec status --change n5'));
+  assert.deepEqual(moved.changes.slice(0, 4), ['n1', 'n2', 'n3', 'n4']);
+  assert.equal(moved.changes.length, 20);
+  assert.equal(moved.changes.at(-1), 'n5', 'the repeat is the newest');
+  assert.equal(moved.changes.includes('n0'), false);
+  assert.equal(recordSession(moved, shellAfter('openspec status --change n5')), moved, 'already newest');
+});
+
+// ---- withSession --------------------------------------------------------------------------------
+
+test('withSession writes the state fn returns and hands back its value', async () => {
+  const r = await repo();
+  const value = await withSession(stateDirOf(r), (state, locked) => {
+    assert.equal(locked, true);
+    return { state: { ...state, changes: ['add-x'] }, value: 'recorded' };
+  });
+  assert.equal(value, 'recorded');
+  assert.deepEqual(stored(r).changes, ['add-x']);
+});
+
+test('two concurrent withSession calls do not lose an update', async () => {
+  const r = await repo();
+  const add = (name) =>
+    withSession(stateDirOf(r), (state) => ({ state: { ...state, changes: [...state.changes, name] }, value: name }));
+  assert.deepEqual(await Promise.all([add('a'), add('b')]), ['a', 'b']);
+  assert.deepEqual(stored(r).changes, ['a', 'b']);
+});
+
+test('withSession repairs a broken file even when fn returns the same state', async () => {
+  const r = await repo();
+  mkdirSync(sessionDirOf(r), { recursive: true });
+  writeFileSync(sessionPath(r), '{');
+  assert.equal(await withSession(stateDirOf(r), (state) => ({ state, value: 'same' })), 'same');
+  assert.deepEqual(stored(r), empty());
+});
+
+test('withSession on a lost lock calls fn unlocked and writes nothing', async () => {
+  const r = await repo();
+  mkdirSync(sessionDirOf(r), { recursive: true });
+  const seeded = JSON.stringify(empty());
+  writeFileSync(sessionPath(r), seeded);
+  const held = sessionLock(r);
+  writeFileSync(held, JSON.stringify({ token: 'held', pid: process.pid, at: Date.now() }));
+  try {
+    const value = await withSession(stateDirOf(r), (state, locked) => {
+      assert.equal(locked, false);
+      return { state: { ...state, applied: true }, value: 'unlocked' };
+    });
+    assert.equal(value, 'unlocked');
+    assert.equal(readFileSync(sessionPath(r), 'utf8'), seeded, 'nothing is written');
+  } finally {
+    rmSync(held, { force: true });
+  }
+});
+
+// ---- arming through the handler -----------------------------------------------------------------
+
+test('a subagent apply call arms the whole session', async () => {
+  const r = await repo();
+  assert.equal(await call(h, r, skill('openspec-apply-change'), { agentId: 'sub' }), null);
+  assert.equal(stored(r).applied, true);
+  assert.equal(sessionOf(r, 'main').state.applied, true, 'the main context reads the same file');
+  assert.equal(existsSync(ledgerPath(r, 'sub')), false, 'the unread event writes no ledger');
+});
+
+test('a namespaced apply call arms the session', async () => {
+  const r = await repo();
+  assert.equal(await call(h, r, skill('superspec:openspec-apply-change')), null);
+  assert.equal(stored(r).applied, true);
+});
+
+test('a prompt arms the session and records no change', async () => {
+  const r = await repo();
+  assert.equal(await call(h, r, prompt('/openspec-apply-change add-x')), null);
+  assert.deepEqual(stored(r), { ...empty(), applied: true });
+
+  const namespaced = await repo();
+  assert.equal(await call(h, namespaced, prompt('/superspec:openspec-apply-change')), null);
+  assert.equal(stored(namespaced).applied, true);
+});
+
+test('a SKILL.md read does not arm the session', async () => {
+  const r = await repo();
+  mkdirSync(sessionDirOf(r), { recursive: true });
+  const seeded = JSON.stringify(empty());
+  writeFileSync(sessionPath(r), seeded);
+  assert.equal(await call(h, r, read('openspec-apply-change')), null);
+  assert.equal(readFileSync(sessionPath(r), 'utf8'), seeded, 'nothing is written');
+  assert.equal(stored(r).applied, false);
+});
+
+// ---- recording through the handler --------------------------------------------------------------
+
+test('a successful status call records the change through the handler', async () => {
+  const r = await repo();
+  assert.equal(await call(h, r, shellAfter('openspec status --change "add-x" --json')), null);
+  assert.deepEqual(stored(r), { ...empty(), changes: ['add-x'] });
+});
+
+test('a broken session file is rewritten as valid JSON holding the change', async () => {
+  const r = await repo();
+  mkdirSync(sessionDirOf(r), { recursive: true });
+  writeFileSync(sessionPath(r), '{');
+  assert.equal(await call(h, r, shellAfter('openspec status --change add-x')), null);
+  assert.deepEqual(stored(r), { ...empty(), changes: ['add-x'] });
+});
+
+test('a broken session file is repaired by an event that records nothing', async () => {
+  const r = await repo();
+  mkdirSync(sessionDirOf(r), { recursive: true });
+  writeFileSync(sessionPath(r), '{');
+  assert.equal(await call(h, r, shellAfter('ls')), null);
+  assert.deepEqual(stored(r), empty());
+});
+
+test('a compaction leaves the session file byte-identical', async () => {
+  const r = await repo();
+  await call(h, r, skill('openspec-apply-change'));
+  const before = readFileSync(sessionPath(r), 'utf8');
+  await call(h, r, compact());
+  assert.equal(readFileSync(sessionPath(r), 'utf8'), before);
+  assert.equal(stored(r).applied, true, 'the arming survives the compaction');
+});
+
+test('an event that changes nothing writes no session file', async () => {
+  const r = await repo();
+  assert.equal(await call(h, r, shellAfter('ls')), null);
+  assert.equal(existsSync(sessionPath(r)), false);
+});
+
+test('a lost session lock writes neither file and rejects, and the next call records both', async () => {
+  const r = await repo({ '.agents/hooked-rules/apply.md': RULE('skills: ["openspec-apply-change"]', 'Apply.\n') });
+  mkdirSync(sessionDirOf(r), { recursive: true });
+  const session = JSON.stringify({ ...empty(), changes: ['keep-me'] });
+  writeFileSync(sessionPath(r), session);
+  mkdirSync(stateDirOf(r), { recursive: true });
+  const ledger = JSON.stringify({ version: 1, generation: 0, entries: {}, reported: [] });
+  writeFileSync(ledgerPath(r), ledger);
+  const held = sessionLock(r);
+  writeFileSync(held, JSON.stringify({ token: 'held', pid: process.pid, at: Date.now() }));
+  try {
+    await assert.rejects(call(h, r, skill('openspec-apply-change')), (error) => {
+      assert.ok(error instanceof Error);
+      assert.equal(error.message, 'the session lock could not be won in time');
+      return true;
+    });
+    assert.equal(readFileSync(sessionPath(r), 'utf8'), session, 'the session is unchanged');
+    assert.equal(readFileSync(ledgerPath(r), 'utf8'), ledger, 'the ledger is unchanged');
+  } finally {
+    rmSync(held, { force: true });
+  }
+  assert.deepEqual(await call(h, r, skill('openspec-apply-change')), { context: 'Apply.' });
+  assert.equal(stored(r).applied, true);
+});

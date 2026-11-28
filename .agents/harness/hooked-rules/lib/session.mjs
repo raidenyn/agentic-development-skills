@@ -1,0 +1,150 @@
+// Generated from src/hooked-rules/lib/session.mts by scripts/build.mts. Do not edit.
+// The session-wide state (spec "Session state", "Session change set", "Arming by the apply skill"):
+// one `session.json` in the session directory, the parent of the agent contexts' state directories, so
+// every agent context of a session, and the main context's turn end, share it. It holds the change
+// names of successful `openspec` calls and the apply flag, recorded at moments, and the stop records
+// the turn end writes. It takes the ledger's lock primitive in the session directory, so a write is
+// guarded and serialized the same way a ledger write is; a broken file reads as empty and is replaced.
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { promptSkill } from './deliver.mjs';
+import { holdLock } from './ledger.mjs';
+import { writeJsonAtomic } from './state.mjs';
+
+export const SESSION_FILE = 'session.json';
+const CHANGE_CAP = 20; // the newest change names kept
+const APPLY = 'openspec-apply-change';
+// The `--change` argument of an `openspec` call, in either spelling and with or without a quote. A
+// name ends before any further name character, so a longer name never matches a prefix of itself.
+const CHANGE_ARG = /--change(?:=|\s+)["']?([a-z0-9][a-z0-9-]{0,63})(?![a-z0-9-])/g;
+const OPENSPEC = /\bopenspec\b/;
+
+const empty = () => ({ version: 1, changes: [], applied: false, stops: [] });
+const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+/** The session directory that holds every agent context's state directory. */
+export function sessionDir(stateDir) {
+  return dirname(stateDir);
+}
+
+// The change names of a successful shell `openspec` call in the command line, in order. Only a call
+// that succeeded records: a failed one tells nothing about the change it named.
+function changeNames(event) {
+  if (event.type !== 'tool.after' || event.ok !== true) return [];
+  if (event.tool?.kind !== 'shell' || typeof event.command !== 'string') return [];
+  if (!OPENSPEC.test(event.command)) return [];
+  return [...event.command.matchAll(CHANGE_ARG)].map((match) => match[1]);
+}
+
+// `superspec:openspec-apply-change` arms too, so only the part after the last `:` is compared.
+const isApply = (skill) => skill !== null && skill.slice(skill.lastIndexOf(':') + 1) === APPLY;
+
+// The apply flag is set by a Skill call, never by a read of the SKILL.md, nor by a failed call.
+function arms(event) {
+  if (event.type === 'prompt') return isApply(promptSkill(event.prompt ?? ''));
+  if (event.type !== 'tool.after' || event.ok !== true || event.skillVia !== 'call') return false;
+  return isApply(event.skill ?? null);
+}
+
+// The 20 newest names, with a recorded name moved to the newest end. The same array is kept when the
+// order did not change, so a repeat of the newest name writes nothing.
+function withChanges(state, names) {
+  if (names.length === 0) return state;
+  let changes = state.changes;
+  for (const name of names) {
+    const moved = [...changes.filter((change) => change !== name), name];
+    const same = moved.length === changes.length && moved.every((change, i) => change === changes[i]);
+    if (!same) changes = moved;
+  }
+  const kept = changes.length > CHANGE_CAP ? changes.slice(changes.length - CHANGE_CAP) : changes;
+  return kept === state.changes ? state : { ...state, changes: kept };
+}
+
+/**
+ * The session after one event: the change names of a successful shell `openspec` call, and the apply
+ * flag of an apply skill call or a `/openspec-apply-change` prompt (a namespaced name arms too). It is
+ * pure, and returns the same object when the event records nothing. Stop records are left alone.
+ */
+export function recordSession(state, event) {
+  const next = withChanges(state, changeNames(event));
+  if (!next.applied && arms(event)) return { ...next, applied: true };
+  return next;
+}
+
+// A stop record, or null when the stored value is not one. A file holding an unreadable record is
+// corrupt rather than partly trusted, since the turn end writes the records as one list.
+function readStop(value) {
+  if (!isObject(value)) return null;
+  if (typeof value.change !== 'string' || value.change === '') return null;
+  if (typeof value.iteration !== 'number' || !Number.isInteger(value.iteration) || value.iteration < 0) return null;
+  if (value.verify !== 'none' && value.verify !== 'pass') return null;
+  if (typeof value.id !== 'string' || value.id === '') return null;
+  return { change: value.change, iteration: value.iteration, verify: value.verify, id: value.id };
+}
+
+// The session text, or null when it is not this version's JSON with this version's shape.
+function parseSession(text) {
+  let value;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!isObject(value) || value.version !== 1) return null;
+  const changes = value.changes;
+  if (!Array.isArray(changes) || !changes.every((change) => typeof change === 'string')) return null;
+  if (typeof value.applied !== 'boolean' || !Array.isArray(value.stops)) return null;
+  const stops = [];
+  for (const item of value.stops) {
+    const record = readStop(item);
+    if (record === null) return null;
+    stops.push(record);
+  }
+  return { version: 1, changes, applied: value.applied, stops };
+}
+
+/**
+ * The session at stateDir's session directory. A missing file is empty and not corrupt; a broken file
+ * is empty and corrupt, so the caller repairs it under the lock even when the event records nothing.
+ */
+export function readSession(stateDir) {
+  let text;
+  try {
+    text = readFileSync(join(sessionDir(stateDir), SESSION_FILE), 'utf8');
+  } catch (error) {
+    if (error.code === 'ENOENT') return { state: empty(), corrupt: false };
+    throw error;
+  }
+  const state = parseSession(text);
+  return state === null ? { state: empty(), corrupt: true } : { state, corrupt: false };
+}
+
+/** Write the session atomically. Only a caller that owns the session lock may call it. */
+export function writeSession(stateDir, state) {
+  writeJsonAtomic(join(sessionDir(stateDir), SESSION_FILE), state);
+}
+
+/**
+ * Run fn on the session under its lock, and write the session fn returns.
+ *
+ * Callers in one process are serialized per session directory before the lock is tried, and the lock
+ * orders separate processes. When the lock is lost fn still runs, with `locked: false`, and nothing is
+ * written. A broken file is replaced by the next locked write, even when fn returns the state it was
+ * given. A caller must not take the ledger lock before this one: the lock order is session, then
+ * ledger, so a turn end that takes only the session lock cannot deadlock with a moment.
+ */
+export async function withSession(stateDir, fn, options = {}) {
+  const held = await holdLock(sessionDir(stateDir), options);
+  try {
+    const owned = held.owned();
+    const { state, corrupt } = readSession(stateDir);
+    const result = fn(state, owned);
+    if (result === null) return null;
+    if (!owned) return result.value;
+    if (result.state === state && !corrupt) return result.value;
+    writeSession(stateDir, result.state);
+    return result.value;
+  } finally {
+    await held.release();
+  }
+}

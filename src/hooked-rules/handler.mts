@@ -1,10 +1,12 @@
 // The hooked-rules handler (design D4, D5): delivers rule texts at a skill, a `/<skill>` prompt or
-// a successful command, denies a gated command once, and keeps one ledger per agent context. Any
-// failure passes the host's call with the manual text (design D6); the event budget stays the
-// runtime default because the handler does no process work.
+// a successful command, denies a gated command once, and keeps one ledger per agent context. It also
+// keeps the session file, shared by the session's agent contexts, that records the apply flag and the
+// change names the turn end reads. Any failure passes the host's call with the manual text (design
+// D6); the event budget stays the runtime default because the handler does no process work.
 import { decide } from './lib/deliver.mts';
-import { bump, withLedger } from './lib/ledger.mts';
+import { bump, holdLock, readLedgerState, withLedger } from './lib/ledger.mts';
 import { loadRules } from './lib/rules.mts';
+import { readSession, recordSession, sessionDir, writeSession } from './lib/session.mts';
 import { stopsConfig } from './lib/stops-config.mts';
 import type { DecisionResult, Ledger } from './lib/deliver.types.mts';
 import type { EventPayload, Handler, HandlerContext, HandlerResult, WorkerContext } from './lib/handler.types.mts';
@@ -16,6 +18,7 @@ type LoadRules = (repoRoot: string, options?: RuleOptions) => RuleLoad;
 const EVENTS: Handler['events'] = ['tool.before', 'tool.after', 'prompt', 'compact', 'session.start'];
 const MANUAL = 'Read the hooked rules listed in AGENTS.md (.agents/hooked-rules/) by hand at the moments they name.';
 const LOST = 'the ledger lock could not be won in time';
+const SESSION_LOST = 'the session lock could not be won in time';
 const CONFIG = '.agents/harness.json';
 
 const issueKey = (issue: RuleIssue) => `${issue.path}: ${issue.message}`;
@@ -48,38 +51,66 @@ const resultOf = (value: DecisionResult): HandlerResult | null => {
 
 /** The hooked-rules handler; `loadRules` lets a test supply the rules it matches. */
 export function createHookedRulesHandler({ loadRules: load = loadRules }: { loadRules?: LoadRules } = {}): Handler {
-  // A moment or a gate: decide on the ledger under its lock, then record what the call decided. The
+  // A moment or a gate: decide on the ledger under its lock, then record what the call decided, and
+  // keep the session-wide facts (the apply flag and the change names) that the turn end reads. The
   // deadline and abort check sits right before the write, so a result the runtime drops is not
   // recorded as delivered. A match or persistence failure rejects, so the runtime shows the manual
-  // notice and the host's call still passes. Most shell events match no rule: an unlocked read proves
-  // that and skips the lock, so a sibling shell call cannot contend for it.
-  const deliver = (stateDir: string, event: EventPayload, ctx: Ctx, options: RuleOptions) => {
+  // notice and the host's call still passes. Most shell events match no rule: an unlocked read of both
+  // files proves that and skips both locks, so a sibling shell call cannot contend for either.
+  const deliver = async (stateDir: string, event: EventPayload, ctx: Ctx, options: RuleOptions) => {
     const check = (ledger: Ledger) => decide(loadChecked(load, ctx, options).rules, ledger, event);
-    return withLedger<DecisionResult>(
-      stateDir,
-      (ledger, locked) => {
-        const decision = check(ledger);
-        if (!locked) {
-          // A lost lock must not swallow a gate: the runtime's failure notice names the manual. A
-          // moment still returns its context, which costs at most a second delivery in that event.
-          if (decision.result !== null && 'deny' in decision.result) throw new Error(LOST);
-          if (expired(ctx)) return null;
-          return { ledger, value: decision.result };
-        }
+    const operation = (ledger: Ledger, locked: boolean): { ledger: Ledger; value: DecisionResult } | null => {
+      const decision = check(ledger);
+      if (!locked) {
+        // A lost lock must not swallow a gate: the runtime's failure notice names the manual. A
+        // moment still returns its context, which costs at most a second delivery in that event.
+        if (decision.result !== null && 'deny' in decision.result) throw new Error(LOST);
         if (expired(ctx)) return null;
-        return { ledger: decision.ledger, value: decision.result };
+        return { ledger, value: decision.result };
+      }
+      if (expired(ctx)) return null;
+      return { ledger: decision.ledger, value: decision.result };
+    };
+    const ledgerOptions = {
+      live: () => !expired(ctx),
+      lock: ctx.lock,
+      skip: (ledger: Ledger, corrupt: boolean) => {
+        if (expired(ctx)) return true;
+        if (corrupt) return false;
+        const decision = check(ledger);
+        return decision.result === null && decision.ledger === ledger;
       },
-      {
-        live: () => !expired(ctx),
-        lock: ctx.lock,
-        skip: (ledger, corrupt) => {
-          if (expired(ctx)) return true;
-          if (corrupt) return false;
-          const decision = check(ledger);
-          return decision.result === null && decision.ledger === ledger;
-        },
-      },
-    ).then(resultOf);
+    };
+
+    // Only an intact file can prove that nothing changes: a broken one is repaired under its lock.
+    const ledgerPeek = readLedgerState(stateDir);
+    const sessionPeek = readSession(stateDir);
+    const decision = check(ledgerPeek.ledger);
+    const recorded = recordSession(sessionPeek.state, event);
+    const ledgerChanges = ledgerPeek.corrupt || decision.ledger !== ledgerPeek.ledger;
+    const sessionChanges = sessionPeek.corrupt || recorded !== sessionPeek.state;
+    if (!sessionChanges && !ledgerChanges) return resultOf(decision.result);
+    if (expired(ctx)) return null;
+    // The session holds the facts that cannot be recovered, and a ledger write lost after it only
+    // delivers again, so the session is written first. The lock order is therefore session, then
+    // ledger, the only order any path takes, so it cannot deadlock with a turn end that takes only the
+    // session lock. An event that changes only the ledger keeps the ledger's own lost-lock behaviour.
+    if (!sessionChanges) return resultOf(await withLedger<DecisionResult>(stateDir, operation, ledgerOptions));
+    const held = await holdLock(sessionDir(stateDir), { live: () => !expired(ctx), lock: ctx.lock });
+    try {
+      // Nothing is written under a lost session lock, so the runtime shows the manual notice and both
+      // files are left as they were: the rule stays undelivered and delivers at the next matching event.
+      if (!held.locked) throw new Error(SESSION_LOST);
+      if (expired(ctx)) return null;
+      // Computed again under the lock: the unlocked result only decided that a lock was needed, so
+      // two parallel `openspec --change` calls never lose a name and a parallel arming is not lost.
+      const current = readSession(stateDir);
+      const next = recordSession(current.state, event);
+      if (held.owned() && (current.corrupt || next !== current.state)) writeSession(stateDir, next);
+      return resultOf(await withLedger<DecisionResult>(stateDir, operation, ledgerOptions));
+    } finally {
+      await held.release();
+    }
   };
 
   // The startup diagnostic is not a moment: it waits until its keys can be recorded, so a lock

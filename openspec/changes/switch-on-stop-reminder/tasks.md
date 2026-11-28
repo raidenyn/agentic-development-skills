@@ -7,18 +7,18 @@
 
 ## 2. Session state
 
-- [ ] 2.1 Add `lib/session.mts`: one `session.json` in the session directory (the parent of the agent `stateDir`). It holds `version`, `changes` (newest last, at most 20), `applied`, and `stops` (records `{change, iteration, verify, id}`, at most 40).
+- [x] 2.1 Add `lib/session.mts`: one `session.json` in the session directory (the parent of the agent `stateDir`). It holds `version`, `changes` (newest last, at most 20), `applied`, and `stops` (records `{change, iteration, verify, id}`, at most 40).
   - Extract the async `holdLock(dir, {live, lock})` primitive from `withLedgerLocked`, and rebuild `withLedger` on it with unchanged behaviour.
   - Add `readSession`, `writeSession` and `withSession` on top of `holdLock`.
   - A broken file reads as empty and is replaced (spec: Session state; Session lock).
-- [ ] 2.2 Record the session facts at `tool.after` and `prompt`:
+- [x] 2.2 Record the session facts at `tool.after` and `prompt`:
   - the `--change` names of a successful `openspec` shell call;
   - the apply flag, set by a `skillVia: "call"` skill event or a `/openspec-apply-change` prompt, and not by a read.
 
   A namespaced call (`x:openspec-apply-change`) arms too. A namespaced `/x:openspec-apply-change` prompt arms too. An event that changes the session takes the session lock first and recomputes the session under it. It writes the session file before the ledger, so the session is never behind the ledger. If the session lock is lost, it writes neither file and rejects, so the runtime shows the manual notice and the rule is still delivered later.
 
   Keep the unlocked skip path for events that change neither the ledger nor the session (spec: Session change set; Arming by the apply skill).
-- [ ] 2.3 Tests for 2.1 and 2.2: a broken session file; a subagent's apply arming the main context; a SKILL.md read not arming; the 64-character bound and the newest-20 trim; compaction leaving the session file alone.
+- [x] 2.3 Tests for 2.1 and 2.2: a broken session file; a subagent's apply arming the main context; a SKILL.md read not arming; the 64-character bound and the newest-20 trim; compaction leaving the session file alone.
 
 ## 3. Finalize-pending predicate
 
