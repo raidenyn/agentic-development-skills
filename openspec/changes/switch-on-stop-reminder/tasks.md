@@ -22,9 +22,9 @@
 
 ## 3. Finalize-pending predicate
 
-- [ ] 3.1 In `lib/stops.mts`, port veles's `change_roots`: the repository root, the main working tree unless `core.bare`, and up to 32 linked worktrees from `<common-dir>/worktrees/*/gitdir`, deduplicated by real path. Read the common directory from the filesystem (`.git` file or directory), not by spawning git (spec: Searched checkouts).
-- [ ] 3.2 Port `finalize_pending`. It reads receipts non-blocking, with the 65,536-byte limit, using the `**Iteration**:` parse and the ticked FAIL and PASS patterns. An archive match is exact (`<YYYY-MM-DD>-<name>`). An unreadable file throws, so the turn end fails open (spec: Finalize-pending predicate).
-- [ ] 3.3 Predicate tests on throwaway git repos with a linked worktree cover:
+- [x] 3.1 In `lib/stops.mts`, port veles's `change_roots`: the repository root, the main working tree unless `core.bare`, and up to 32 linked worktrees from `<common-dir>/worktrees/*/gitdir`, deduplicated by real path. Read the common directory from the filesystem (`.git` file or directory), not by spawning git (spec: Searched checkouts).
+- [x] 3.2 Port `finalize_pending`. It reads receipts non-blocking, with the 65,536-byte limit, using the `**Iteration**:` parse and the ticked FAIL and PASS patterns. An archive match is exact (`<YYYY-MM-DD>-<name>`). An unreadable file throws, so the turn end fails open (spec: Finalize-pending predicate).
+- [x] 3.3 Predicate tests on throwaway git repos with a linked worktree cover:
   - applied and not finalized;
   - finalized elsewhere;
   - an archived exact name versus a longer name;

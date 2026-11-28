@@ -34,6 +34,7 @@
         "lib/session.mjs": "0334b7f71c08dd694b71b6b077f279e96fe9765a93ebc8034bcbddafe6c53f97",
         "lib/state.mjs": "0eb56ddc5457799a3348cbd701cd4f714727d2da3ea3ee3d6c07ef33c6c75ccc",
         "lib/stops-config.mjs": "00990224d49a44106e03108282b4cfa4d7cdb0f2f7c1b23eb2f0667357a7f058",
+        "lib/stops.mjs": "e6b2db9b2791a09d9a5c316a1354252c5c85b860cccf41174b2c4b4cbfba0b8d",
         "tool.json": "c48a70772e2315cd1fff303b7c6d464e498f2db57b11aed6e0d75e61f37a39a7"
       }
     },
