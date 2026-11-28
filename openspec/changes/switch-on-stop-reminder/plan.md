@@ -56,6 +56,7 @@
 ## Review Focus
 
 - **A worktree checkout (`.git` is a file).** The common directory comes from `<gitdir>/commondir`, and the main tree is found. Pinned in Task 3 (`roots from a linked worktree`).
+- **A nested `CLAUDE_PROJECT_DIR` under a checkout.** Claude keeps it as given, so the session and the predicate resolve the nearest ancestor that has a `.git` link; ordinary delivery must still work. Pinned in Task 3 (`nested project dir`).
 - **A session whose apply ran in a subagent and whose main context then stops.** It must block. Pinned in Task 2 (`subagent apply arms the session`) and Task 4.
 - **An apply in a linked worktree and a stop in the main checkout.** The session file and its lock are in the Git-common session directory, so they must be shared; the ledgers stay checkout-local. Pinned in Task 2 (`apply in a linked worktree arms the main checkout`).
 - **The verify gate and hooked-rules both blocking one turn end, then the user continuing.** On the next turn end the same phase must not block again. Pinned in Task 4 (`same phase passes after a block`).
@@ -126,7 +127,7 @@
   - `interface SessionState { version: 1; changes: string[]; applied: boolean; stops: StopRecord[] }`
   - `interface StopRecord { change: string; iteration: number; verify: 'none' | 'pass'; id: string }`
   - `export const SESSION_FILE = 'session.json'`
-  - `export function sessionDir({ repoRoot, host, sessionId }: SessionKey): string`, which returns the Git-common session directory `<common git dir>/agent-harness/hooked-rules/sessions/<host>-<session>/`, with `host` and `sessionId` cleaned exactly as the runtime's private `clean` does. `commonGitDir(repoRoot)` (Task 3) supplies the directory from the filesystem; the handler never runs git. The delivery ledgers stay in the runtime's checkout-local `stateDir`.
+  - `export function sessionDir({ repoRoot, host, sessionId }: SessionKey): string`, which returns the Git-common session directory `<common git dir>/agent-harness/hooked-rules/sessions/<host>-<session>/`, with `host` and `sessionId` cleaned exactly as the runtime's private `clean` does. `commonGitDir(repoRoot)` (Task 3) supplies the directory from the filesystem, walking up to the nearest ancestor with a `.git` link when `repoRoot` is a subdirectory (Claude's nested `CLAUDE_PROJECT_DIR`); the handler never runs git. The delivery ledgers stay in the runtime's checkout-local `stateDir`.
   - `export function recordSession(state: SessionState, event: EventPayload): SessionState`. It is pure, and returns the same object when nothing changes.
   - Async lock primitive in `ledger.mts`, extracted from `withLedgerLocked`:
     `holdLock(dir: string, options: { live?: () => boolean; lock?: LedgerRuntimeLock | null }): Promise<{ locked: boolean; owned(): boolean; release(): Promise<void> }>`.
@@ -190,6 +191,7 @@
 
 - [ ] **Step 1: Write the failing tests.** Use throwaway repos made with `git init`, plus `git worktree add`:
   - `roots of a plain checkout` deep-equals `[realpath(repo)]`.
+  - `nested project dir`: from a subdirectory of a checkout, the roots start at the checkout, not the subdirectory.
   - `roots from a linked worktree`: from the worktree, `[worktree, main]`.
   - `bare main repository`: from a worktree of a `git init --bare` repo, `[worktree]`.
   - `common dir not named .git`: a checkout whose `.git` file points to a common directory named `modules/x` gives `[checkout]`.
@@ -204,6 +206,7 @@
   - `invalid change name ignored`: `'Bad_Name'` is skipped.
 - [ ] **Step 2: Run the tests and confirm they fail.** Run `pnpm run build && node --test tests/agent-harness/hooked-rules-stops.test.mjs`. Expected: FAIL.
 - [ ] **Step 3: Implement** `changeRoots` and `finalizePending`, porting veles's `change_roots`, `_change_pending` and `finalize_pending`. Rules for `changeRoots`:
+  - Resolve `repoRoot` to its checkout first: the directory itself, or its nearest ancestor with a `.git` directory or file, because Claude keeps a nested `CLAUDE_PROJECT_DIR` as given.
   - If `.git` is a file, read `gitdir:`, then `<gitdir>/commondir`, resolved relative to the gitdir.
   - Resolve a relative `gitdir:` path against the worktree root, which is where `worktree.useRelativePaths` writes it from.
   - The main tree is the parent of the common directory only when the common directory's basename is `.git` and `<common>/config` does not set `core.bare` (veles's skim rules). A submodule's `.git/modules/x` has no main tree.
@@ -236,7 +239,7 @@
   - `not switched on passes`: config `{}` with no stops rule gives `null`.
   - `release re-arms`: after `await result.release()`, the next turn end blocks again.
   - `release after the deadline`: give the context `deadline: Date.now() + 50` and an aborted signal, then call `release()` 100 ms later. The record is still removed.
-  - `release held past its window`: get a block, hold the session lock for 1.2 s, call `release()`, then release the lock and await it. The record is still in `session.json`, because the release writes nothing after its own 1 s window.
+  - `release held past its window`: get a block, hold the session lock/queue, call `release()`, and assert it resolves within its own 1 s window while the holder is still held and the record is still in `session.json`.
   - `nothing fits under the cap`: a 9000-byte rule text gives a block equal to the stop line alone.
   - `block does not mark delivered`: after a block, invoking `openspec-verify-change` delivers `z-stop.md` as context.
   - `unreadable receipt fails open`: the handler rejects, which the runtime turns into its notice; nothing is recorded.
@@ -262,7 +265,8 @@
   - Accepted leak: a result that reaches the runtime after the deadline is aborted without `release`, so its record stays. That phase then gets no reminder, the same trade-off as below.
   - When `release` cannot win the lock, it keeps the record and resolves. The phase then stays recorded, which errs toward one missed reminder over a repeated one.
   - `release` runs after the event's deadline, on OpenCode when a newer run overtakes the turn end. So it never uses `ctx.deadline` or `ctx.signal`. It takes its own bound, `until = Date.now() + 1000`, captured when `release` is called, and passes `live: () => Date.now() < until` to `withSession`, and still uses `ctx.lock`, which the supervisor grants during a pending release. The worker passes no `extra.cleanupDeadline`, so do not rely on it.
-  - `live` bounds the release end to end: `holdLock` checks it after its in-process queue turn and before each acquisition attempt, the local file lock retries only while it holds, and `withSession` reads it once more immediately before the write. So a release whose queue turn begins after its window keeps the record and resolves, rather than deleting it late.
+  - `live` bounds the release end to end: `holdLock` waits for its in-process queue turn for at most the same 1 s and only while live, gives the turn back without acquiring when it cannot start, the local file lock retries only while live, and `withSession` reads ownership and then liveness once more immediately before the write. So a release whose queue turn begins after its window keeps the record and resolves without waiting for the holder to leave.
+  - Test the ordering: hold the session lock/queue, call `release()`, and assert it resolves within its own window while the holder is still held, and the record stays.
   - Check `expired(ctx)` before the write, as `deliver` does.
   - The block carries no `ack`. On a confirmed delivery OpenCode settles a release-only worker callback (discards it without invoking `release`); on a superseded or failed delivery it still calls `release`. The handler does not see that mechanism.
 - [ ] **Step 4: Run the tests and confirm they pass.** Same command, plus `node --test tests/agent-harness/runtime.test.mjs`. Expected: PASS.

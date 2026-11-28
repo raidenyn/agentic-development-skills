@@ -322,6 +322,19 @@ function enqueue(dir: string): { turn: Promise<void>; leave(): void } {
   return { turn: previous, leave: () => done() };
 }
 
+// Wait for this call's queue turn, bounded by the same 1 s as a lock acquisition and by `live()`.
+// False means the turn could not start in time; the caller gives its queue slot back rather than
+// waiting behind a holder that outlasts its own window.
+async function waitForTurn(turn: Promise<void>, live: () => boolean): Promise<boolean> {
+  const end = Date.now() + WAIT_MS;
+  const ready = turn.then(() => true);
+  for (;;) {
+    if (!live() || Date.now() >= end) return false;
+    const started = await Promise.race([ready, sleep(Math.min(RETRY_MS, end - Date.now())).then(() => false)]);
+    if (started) return true;
+  }
+}
+
 async function acquireRuntimeLock(
   runtimeLock: NonNullable<LedgerOptions['lock']>,
   dir: string,
@@ -392,20 +405,21 @@ function heldLock(acquired: Acquired | null, leave: () => void): HeldLock {
 
 /**
  * Take the lock for dir: the runtime lock in a worker, the local file lock in process, with the same
- * wait as the ledger. The call first joins the per-directory queue and waits for its turn, so calls in
- * one process are serialized before the cross-process lock is even tried, and leaves the queue on
- * release. A `live` that turns false while the call waits for its turn gives the turn straight back
- * without trying to acquire, so a release cannot outlive its own window.
+ * wait as the ledger. The call first joins the per-directory queue and waits for its turn, bounded by
+ * the same 1 s and by `live()`, so calls in one process are serialized before the cross-process lock
+ * is even tried, and leaves the queue on release. A queue turn that cannot start in time, or a
+ * `live` that turns false while waiting, gives the turn straight back without trying to acquire, so a
+ * release cannot outlive its own window.
  *
  * The returned `locked` is false when the lock was not won; then nothing may be written and `release`
  * is a no-op, because a failed acquisition has already given up the queue turn.
  */
 export async function holdLock(dir: string, options: HoldLockOptions = {}): Promise<HeldLock> {
-  const { live } = options;
+  const { live = () => true } = options;
   const { turn, leave } = enqueue(dir);
-  await turn;
+  if (!(await waitForTurn(turn, live))) return heldLock(null, leave);
   try {
-    if (live !== undefined && !live()) return heldLock(null, leave);
+    if (!live()) return heldLock(null, leave);
     return heldLock(await acquireLock(dir, options), leave);
   } catch (error) {
     leave();
@@ -452,7 +466,8 @@ async function runLedger<T>(
  * shows its manual notice and the host's call still passes.
  *
  * The `skip` peek runs on this call's queue turn, so it sees every earlier queued write, and a
- * skipping event gives the turn back without ever trying the file lock.
+ * skipping event gives the turn back without ever trying the file lock. A queue turn that cannot
+ * start within the wait or before `live()` turns false runs fn unlocked, as a lost lock does.
  */
 export async function withLedger<T>(
   dir: string,
@@ -463,7 +478,10 @@ export async function withLedger<T>(
   const { turn, leave } = enqueue(dir);
   let held: HeldLock | null = null;
   try {
-    await turn;
+    if (!(await waitForTurn(turn, live))) {
+      held = heldLock(null, leave);
+      return await runLedger(dir, fn, live, held);
+    }
     if (skip !== undefined) {
       // Only an intact ledger can prove that nothing changes: a corrupt one is repaired under the lock.
       const peek = readLedgerState(dir);

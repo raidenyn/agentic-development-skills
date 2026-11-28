@@ -23,7 +23,7 @@ A `skills` entry that starts with `opsx:` SHALL make the rule an error saying Op
 - **THEN** the error names `openspec-sync-specs`
 
 ### Requirement: State locations
-The session file and its lock SHALL live in the Git-common session directory, `<git common dir>/agent-harness/hooked-rules/sessions/<host>-<session>/`, so every agent context in every worktree shares them. The per-agent delivery ledgers SHALL stay under each checkout's Git directory.
+The session file and its lock SHALL live in the Git-common session directory, `<git common dir>/agent-harness/hooked-rules/sessions/<host>-<session>/`, found from the event root's checkout (the root itself, or its nearest ancestor with a `.git` link when the root is a subdirectory), so every agent context in every worktree shares them. The per-agent delivery ledgers SHALL stay under each checkout's Git directory.
 
 #### Scenario: Session shared across worktrees
 - **WHEN** a subagent applies in a linked worktree and the main context ends its turn in the main checkout

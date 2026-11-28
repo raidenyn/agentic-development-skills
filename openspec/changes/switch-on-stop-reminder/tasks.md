@@ -7,7 +7,7 @@
 
 ## 2. Session state
 
-- [x] 2.1 Add `lib/session.mts`: one `session.json` in the Git-common session directory, `<common git dir>/agent-harness/hooked-rules/sessions/<host>-<session>/`, found from the filesystem (never by running git) and shared by every worktree; the per-agent ledgers stay in each checkout's `stateDir`. It holds `version`, `changes` (newest last, at most 20), `applied`, and `stops` (records `{change, iteration, verify, id}`, at most 40).
+- [x] 2.1 Add `lib/session.mts`: one `session.json` in the Git-common session directory, `<common git dir>/agent-harness/hooked-rules/sessions/<host>-<session>/`, found from the filesystem (never by running git; the checkout is the event root or its nearest ancestor with a `.git` link) and shared by every worktree; the per-agent ledgers stay in each checkout's `stateDir`. It holds `version`, `changes` (newest last, at most 20), `applied`, and `stops` (records `{change, iteration, verify, id}`, at most 40).
   - Extract the async `holdLock(dir, {live, lock})` primitive from `withLedgerLocked`, and rebuild `withLedger` on it with unchanged behaviour.
   - Add `readSession`, `writeSession` and `withSession` on top of `holdLock`.
   - A broken file reads as empty and is replaced (spec: Session state; Session lock).
@@ -22,7 +22,7 @@
 
 ## 3. Finalize-pending predicate
 
-- [x] 3.1 In `lib/stops.mts`, export the filesystem-only `commonGitDir(repoRoot)` used by the session path, and port veles's `change_roots`: the repository root, the main working tree unless `core.bare`, and up to 32 linked worktrees from `<common-dir>/worktrees/*/gitdir`, deduplicated by real path. Read the common directory from the filesystem (`.git` file or directory), not by spawning git (spec: Searched checkouts).
+- [x] 3.1 In `lib/stops.mts`, export the filesystem-only `commonGitDir(repoRoot)` used by the session path, and port veles's `change_roots`: the repository root, the main working tree unless `core.bare`, and up to 32 linked worktrees from `<common-dir>/worktrees/*/gitdir`, deduplicated by real path. Read the common directory from the filesystem (`.git` file or directory), not by spawning git; resolve a nested event root to its nearest ancestor checkout first (spec: Searched checkouts).
 - [x] 3.2 Port `finalize_pending`. It reads receipts non-blocking, with the 65,536-byte limit, using the `**Iteration**:` parse and the ticked FAIL and PASS patterns. An archive match is exact (`<YYYY-MM-DD>-<name>`). An unreadable file throws, so the turn end fails open (spec: Finalize-pending predicate).
 - [x] 3.3 Predicate tests on throwaway git repos with a linked worktree cover:
   - applied and not finalized;
@@ -44,7 +44,7 @@
   - no rule that lists it.
 
   Otherwise, take the first pending change by name whose phase has no record. Return `{block}` with the stop line plus the capped rule texts (the stop line counts against `CONTEXT_CAP`). Write the record under the session lock before returning (spec: Once-per-phase block at turn end; Stop block text and record).
-- [x] 4.2 Give the block a `release` that removes its record by id under the session lock, and no `ack`. The release is bounded by its own 1 s window from the moment it is called, not by the event's deadline or signal, because OpenCode releases a superseded block after the event has ended. The live window bounds the queue turn, the local lock acquisition and the write, so a release that cannot write in its window keeps the record and resolves. On confirmed delivery OpenCode settles (discards) a release-only worker callback without invoking `release` (spec: Undelivered block is not recorded; Release window).
+- [x] 4.2 Give the block a `release` that removes its record by id under the session lock, and no `ack`. The release is bounded by its own 1 s window from the moment it is called, not by the event's deadline or signal, because OpenCode releases a superseded block after the event has ended. The live window bounds the in-process queue turn (1 s), the local lock acquisition and the write; liveness is the last check after the final ownership read, so a release that cannot write in its window keeps the record and resolves. On confirmed delivery OpenCode settles (discards) a release-only worker callback without invoking `release` (spec: Undelivered block is not recorded; Release window).
 - [x] 4.3 Make the handler fail open: a predicate or lock failure rejects, so the runtime shows the manual notice and does not block.
 - [x] 4.4 Handler tests in the new `hooked-rules-stop-gate.test.mjs` cover:
   - the first stop blocks;
@@ -52,7 +52,7 @@
   - a verify pass blocks again;
   - a subagent, background work and an unarmed session pass;
   - `release` re-arms the phase;
-  - a release held past its own window keeps the record, and an expired turn end passes without a block;
+  - a release held past its own window resolves within that window while the holder is still held and keeps the record, and an expired turn end passes without a block;
   - a held session lock at turn end rejects with no block and no record;
   - a stop-only rule is never delivered at moments;
   - the rules are not marked delivered by a block.

@@ -129,9 +129,10 @@ per phase until the agent runs verify and finalize.
   checkouts are the repository root, the main working tree of its git common directory when that is
   named `.git` and the repository is not bare, and at most 32 linked worktrees in `worktrees/` name
   order. The receipts whose bytes are read and size-checked are `apply.md` and the selected `verify.md`;
-  `finalize.md` and the archive entries are checked only for existence, and an archive entry also for
-  its date prefix. An `apply.md` or `verify.md` over 65,536 bytes makes only its own change not pending;
-  an unreadable one fails the turn end open with the manual notice.
+  both must decode as valid UTF-8. `finalize.md` and the archive entries are checked only for existence,
+  and an archive entry also for its date prefix. An `apply.md` or `verify.md` over 65,536 bytes makes
+  only its own change not pending; an unreadable or invalid UTF-8 one fails the turn end open with the
+  manual notice.
 - **Arming.** Only the `openspec-apply-change` skill arms the session: a `skillVia: "call"` event, or a
   `/<skill>` prompt, whose part after the last `:` is that name. A read of its `SKILL.md` does not arm,
   and neither does a failed call. The flag is session-wide and survives a compaction, so an apply in a

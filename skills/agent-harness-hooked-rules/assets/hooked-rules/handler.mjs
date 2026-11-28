@@ -121,11 +121,11 @@ export function createHookedRulesHandler({ loadRules: load = loadRules, withSess
       // parallel `openspec --change` calls never lose a name and a parallel arming is not lost.
       const current = readSession(session);
       const next = recordSession(current.state, event);
-      if (expired(ctx)) return null;
-      // Ownership is read again at the write, after the read and the recomputation. A lock another
-      // dispatch took over rejects here, before any ledger work, so the ledger never gets ahead of the
-      // session and neither file is written.
+      // Ownership and then liveness are the last reads before the write: a lock another dispatch took
+      // over rejects here, and an event that expired during the lock or the recomputation writes
+      // nothing. Liveness is last so a slow ownership read cannot let an expired event write.
       if (!held.owned()) throw new Error(SESSION_LOST);
+      if (expired(ctx)) return null;
       if (current.corrupt || next !== current.state) writeSession(session, next);
       return resultOf(await withLedger(stateDir, operation, ledgerOptions));
     } finally {

@@ -85,6 +85,12 @@ test('roots of a plain checkout are its real path', async () => {
   assert.deepEqual(changeRoots(r.dir), [await realpath(r.dir)]);
 });
 
+test('a nested repository root resolves to its checkout', async () => {
+  const r = await repo();
+  await mkdir(join(r.dir, 'app'), { recursive: true });
+  assert.deepEqual(changeRoots(join(r.dir, 'app')), [await realpath(r.dir)]);
+});
+
 test('roots from a linked worktree put the worktree before the main tree', async () => {
   const r = await repo();
   const wt = await linkedWorktree(r);

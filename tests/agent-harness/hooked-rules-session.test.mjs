@@ -141,21 +141,20 @@ test('an event that restores the original order writes nothing', () => {
 
 // ---- withSession --------------------------------------------------------------------------------
 
-test('a second holdLock in one process waits its turn past the lock retry window', async () => {
+test('a second holdLock in one process waits its turn no longer than the lock wait', async () => {
   const r = await repo();
   const first = await holdLock(stateDirOf(r));
   assert.equal(first.locked, true);
-  let settled = false;
-  const second = holdLock(stateDirOf(r)).then((handle) => {
-    settled = true;
-    return handle;
-  });
-  await new Promise((resolve) => setTimeout(resolve, 1200)); // longer than the 1 s file-lock wait
-  assert.equal(settled, false, 'the second waits for the queue turn, not the file-lock retry');
+  const start = Date.now();
+  const second = await holdLock(stateDirOf(r));
+  const elapsed = Date.now() - start;
+  assert.ok(elapsed >= 900 && elapsed < 1400, `its queue wait is bounded at about 1 s (${elapsed} ms)`);
+  assert.equal(second.locked, false, 'the queue turn could not start in time');
+  await second.release();
   await first.release();
-  const held = await second;
-  assert.equal(held.locked, true, 'it acquires as soon as its turn comes');
-  await held.release();
+  const third = await holdLock(stateDirOf(r));
+  assert.equal(third.locked, true, 'the next call acquires once the holder leaves');
+  await third.release();
 });
 
 test('withSession writes the state fn returns and hands back its value', async () => {

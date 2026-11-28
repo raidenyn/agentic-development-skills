@@ -127,21 +127,39 @@ function commonDir(repoRoot: string): string | null {
   return target === '' ? gitdir : resolve(gitdir, target);
 }
 
-/**
- * The Git-common directory of a checkout, read from the filesystem alone: the directory every
- * worktree of its repository shares. A main checkout answers its `.git`; a linked worktree resolves
- * `gitdir:` and then the `commondir` link; a submodule answers its own gitdir. Null when the
- * checkout has no readable git link, so a caller can fall back. Exported for the session path,
- * which must not run a process either.
- */
-export function commonGitDir(repoRoot: string): string | null {
-  let root: string;
+// The checkout that holds `repoRoot`: the directory itself when it has a `.git` directory or file,
+// otherwise its nearest ancestor that does. Claude Code keeps a nested `CLAUDE_PROJECT_DIR` as given,
+// so an agent's project can be a subdirectory of the repository; the session and the predicate still
+// need the actual checkout. The walk uses stat only, so the handler never runs git.
+function checkoutRoot(repoRoot: string): string | null {
+  let dir: string;
   try {
-    root = realpathSync(repoRoot);
+    dir = realpathSync(repoRoot);
   } catch {
     return null;
   }
-  return commonDir(root);
+  for (;;) {
+    try {
+      statSync(join(dir, '.git'));
+      return dir;
+    } catch {}
+    const parent = dirname(dir);
+    if (parent === dir) return null;
+    dir = parent;
+  }
+}
+
+/**
+ * The Git-common directory of a checkout, read from the filesystem alone: the directory every
+ * worktree of its repository shares. A main checkout answers its `.git`; a linked worktree resolves
+ * `gitdir:` and then the `commondir` link; a submodule answers its own gitdir. `repoRoot` may be a
+ * subdirectory of the checkout: the nearest ancestor with a `.git` link names it. Null when no
+ * checkout is found, so a caller can fall back. Exported for the session path, which must not run a
+ * process either.
+ */
+export function commonGitDir(repoRoot: string): string | null {
+  const root = checkoutRoot(repoRoot);
+  return root === null ? null : commonDir(root);
 }
 
 // The main working tree that shares `common`: the parent of a non-bare repository's `.git` directory.
@@ -188,17 +206,18 @@ function linkedWorktrees(common: string): string[] {
 }
 
 /**
- * The checkouts to search for a change's receipts, in visit order: the repository root, then its
+ * The checkouts to search for a change's receipts, in visit order: the event's checkout, then its
  * repository's main working tree when it has one, then the linked worktrees in `gitdir` file-name
- * order. The root is canonicalised before its git layout is read, so a checkout reached through a
- * symlink resolves relative links from the real directory that holds them. Candidates are returned as
- * real paths, skipping one that is not an existing directory, with one real path visited once however
- * many names reach it.
+ * order. The event's root may be a subdirectory of the checkout, so the nearest ancestor with a `.git`
+ * link is searched instead. It is canonicalised before its git layout is read, so a checkout reached
+ * through a symlink resolves relative links from the real directory that holds them. Candidates are
+ * returned as real paths, skipping one that is not an existing directory, with one real path visited
+ * once however many names reach it.
  */
 export function changeRoots(repoRoot: string): string[] {
   let root: string;
   try {
-    root = realpathSync(repoRoot);
+    root = checkoutRoot(repoRoot) ?? realpathSync(repoRoot);
   } catch {
     return [];
   }

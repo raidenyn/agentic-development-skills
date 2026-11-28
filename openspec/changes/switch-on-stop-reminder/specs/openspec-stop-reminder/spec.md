@@ -81,11 +81,15 @@ A recorded change SHALL be pending when a searched checkout has `openspec/change
 - **THEN** the turn end is not blocked and the runtime gives the handler's failure notice
 
 ### Requirement: Searched checkouts
-The predicate SHALL search the event's repository root, then the main working tree of its git common directory (only when that directory is named `.git` and the repository is not bare), then at most 32 linked worktrees in `worktrees/` name order. Each checkout SHALL be visited once by real path, and a candidate that is not an existing directory SHALL be skipped.
+The predicate SHALL search the checkout that holds the event's repository root (the nearest ancestor with a `.git` directory or file when the root is a subdirectory), then the main working tree of its git common directory (only when that directory is named `.git` and the repository is not bare), then at most 32 linked worktrees in `worktrees/` name order. Each checkout SHALL be visited once by real path, and a candidate that is not an existing directory SHALL be skipped.
 
 #### Scenario: Plain checkout
 - **WHEN** the repository has no linked worktrees
 - **THEN** only the repository root is searched
+
+#### Scenario: Nested repository root
+- **WHEN** the event's repository root is a subdirectory of the checkout
+- **THEN** the checkout itself is searched, not the subdirectory
 
 ### Requirement: Once-per-phase block at turn end
 At a `turn.end` in the main agent context with `background` 0, in an armed session, while some rule names a switched-on predicate in `stops`, the handler SHALL return a `block` for the first pending change by name whose phase has no stop record, and at most one change SHALL block per turn end. A phase SHALL be the change name, the newest apply iteration, and the verify state: `pass` when that iteration's `verify.md` has a ticked `✅ PASS` or `⚠️ PASS WITH WARNINGS` box, otherwise `none`.
@@ -133,11 +137,11 @@ The block result SHALL carry a `release` that removes the stop record it wrote, 
 - **THEN** the stop record for that phase is gone, and the next turn end blocks for the same change
 
 ### Requirement: Release window
-A release that cannot write within its own window SHALL keep the record and resolve. The block SHALL carry no `ack`, and a runtime that delivers it SHALL discard its release callback without invoking it.
+A release that cannot write within its own window SHALL keep the record and resolve. The in-process queue wait and every lock wait SHALL be bounded by the same window, and liveness SHALL be checked after the final ownership read, immediately before the write. The block SHALL carry no `ack`, and a runtime that delivers it SHALL discard its release callback without invoking it.
 
 #### Scenario: Release held past its window
-- **WHEN** another dispatch holds the session lock for longer than the release's own window before the release runs
-- **THEN** the release resolves without writing and the stop record stays
+- **WHEN** another dispatch holds the session lock past the release's own window before the release runs
+- **THEN** the release resolves within its window without waiting for the holder to leave, and the stop record stays
 
 ### Requirement: Coexists with other turn-end blocks
 The stop reminder SHALL return its own `block`, independent of any other handler's turn-end result, so the runtime joins it with, for example, the verify gate's block in handler-name order. The stop line SHALL tell the agent to run verify if it has not run, then finalize, and to say which rule or instruction stops it otherwise.
@@ -158,11 +162,15 @@ The change set, the apply flag and the stop records SHALL be kept in one file pe
 - **THEN** the turn end is blocked
 
 ### Requirement: Session directory
-The session file and its lock SHALL live in the Git-common session directory, `<git common dir>/agent-harness/hooked-rules/sessions/<host>-<session>/`, found from the filesystem without running git. The per-context delivery ledgers SHALL stay in each checkout's Git directory.
+The session file and its lock SHALL live in the Git-common session directory, `<git common dir>/agent-harness/hooked-rules/sessions/<host>-<session>/`, found from the filesystem without running git. The checkout is the event root itself, or its nearest ancestor that has a `.git` directory or file when the root is a subdirectory. The per-context delivery ledgers SHALL stay in each checkout's Git directory.
 
 #### Scenario: Apply in a linked worktree
 - **WHEN** a subagent invokes the apply skill in a linked worktree and the main context ends its turn in the main checkout
 - **THEN** the main checkout is armed and its turn end is blocked, and the session file is under the Git-common session directory, not the linked checkout's
+
+#### Scenario: Nested project directory
+- **WHEN** the event's repository root is a subdirectory of the checkout and the apply skill is invoked there
+- **THEN** the session file is under the checkout's Git-common session directory, and ordinary rule delivery in that subdirectory still works
 
 ### Requirement: Session lock
 When an event would change the change set or the apply flag and the session lock cannot be won, the handler SHALL write neither the session file nor the ledger and SHALL reject, so the runtime shows its manual notice in place of any context.

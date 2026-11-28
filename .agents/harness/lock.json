@@ -24,17 +24,17 @@
       "version": "0.2.0",
       "files": {
         "cli.mjs": "2c00d496f7b56aad8d2bdcfcad751c06dfcde0aae59df1a690654fd6c472682d",
-        "handler.mjs": "7814a7b8867ff18ec65642f17f6559081ca2e7c8a1598046d1cd57d0df3fcf4b",
+        "handler.mjs": "0ad465702cbf43acbf41dc46a5f26e32bd9745b5f8123fa7ec051e0d78baf731",
         "lib/config.mjs": "afcabd0f71591de520665f08798e5456e5abdb6ed95bb4ff6a79f24739270d40",
         "lib/deliver.mjs": "5745459df7b09d560fc815c242aa4da9591e78678629d5fdfc0cbb7cd30522e4",
         "lib/install.mjs": "d1abb61c1b9bd95317c4efb0b8205ed0bd24e16a29a0de4304b0a29634b0dffa",
-        "lib/ledger.mjs": "c24c8e17eb4af47ce0a038cd7d4981b5c228603181a81df506d599f9e86afd80",
+        "lib/ledger.mjs": "3401cbbd2cb664bda6ac19848b228f2eabc2213f1b3d4637d94cedbe7b74620a",
         "lib/pointers.mjs": "eb1597d0df998bab5f77eacd77734507204ef8b32f4b957cb1f080940c055718",
         "lib/rules.mjs": "c1ba7f782414a6e979244b71dcd40f027827d5bab10a98c91bc10c02ee0bac4d",
-        "lib/session.mjs": "c698dd000f3851e54bb8c4fdd6ee4e01f2f594ad39abc18af6083795f5681579",
+        "lib/session.mjs": "eda39f4509f74f2d572a47e5102545359cc623701c017429db5974723a3102dc",
         "lib/state.mjs": "0eb56ddc5457799a3348cbd701cd4f714727d2da3ea3ee3d6c07ef33c6c75ccc",
         "lib/stops-config.mjs": "00990224d49a44106e03108282b4cfa4d7cdb0f2f7c1b23eb2f0667357a7f058",
-        "lib/stops.mjs": "973b26d44f99e24fd34326a470bd729ba868c4fb2eb601382324446e5d25934f",
+        "lib/stops.mjs": "cdedb4d3997c47d5d7753f0ef7825def5a0bb33be35906f4e6142057085e8256",
         "tool.json": "1d3f376a874eb70b6ef400c84c1defc8e22be11cfa7c50752f8cb5c074849473"
       }
     },

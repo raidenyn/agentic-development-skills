@@ -226,17 +226,30 @@ test('a release held past its own window keeps the record', async () => {
   const first = await call(r, turnEnd());
   assert.ok(first?.block);
   assert.equal(stored(r).stops.length, 1);
-  // The release's queue turn starts behind a session lock held for longer than its 1 s window.
+  // The release's queue turn starts behind a session lock held past its 1 s window. It must give up
+  // and resolve without waiting for the holder to leave.
   const held = await holdLock(sessionDirOf(r));
   try {
-    const released = first.release();
-    await new Promise((resolve) => setTimeout(resolve, 1200));
-    await held.release();
+    const start = Date.now();
+    let settled = false;
+    const released = first.release().then(() => {
+      settled = true;
+    });
+    let timer;
+    const timeout = new Promise((resolve) => {
+      timer = setTimeout(resolve, 1400);
+    });
+    await Promise.race([released, timeout]);
+    clearTimeout(timer);
+    const elapsed = Date.now() - start;
+    assert.equal(settled, true, 'release resolves without waiting for the holder to leave');
+    assert.ok(elapsed < 1400, `release resolved in its own window (${elapsed} ms)`);
+    assert.equal(stored(r).stops.length, 1, 'a release that missed its window keeps the record');
     await released;
   } finally {
     await held.release();
   }
-  assert.equal(stored(r).stops.length, 1, 'a release that missed its window keeps the record');
+  assert.equal(stored(r).stops.length, 1, 'the record stays after the holder leaves too');
 });
 
 test('an expired turn end passes without a block', async () => {

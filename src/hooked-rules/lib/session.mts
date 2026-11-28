@@ -180,14 +180,13 @@ export async function withSession<T>(
     const { state, corrupt } = readSession(dir);
     const result = fn(state, held.owned());
     if (result === null) return null;
-    // The last ownership and liveness checks, at the write: a lock lost after acquisition, or a
-    // caller whose own window has passed, writes nothing. A lost lock rejects, so the caller does not
-    // report a value the session never recorded; an expired window resolves null, which a release
-    // treats as "keep the record".
+    // The last ownership read, then liveness immediately before the write: a lock lost after
+    // acquisition rejects, while a caller whose own window has passed writes nothing and resolves
+    // null. Liveness is the final check so a slow ownership read cannot let a late release through.
     if (!held.owned()) throw new Error(SESSION_LOST);
     if (result.state === state && !corrupt) return result.value;
-    if (!live()) return null;
     if (!held.owned()) throw new Error(SESSION_LOST);
+    if (!live()) return null;
     writeSession(dir, result.state);
     return result.value;
   } finally {
