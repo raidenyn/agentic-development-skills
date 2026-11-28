@@ -197,6 +197,65 @@ test('a runtime lock that resolves late is released and the wait gives up', asyn
   assert.deepEqual(released, ['released'], 'the late handle is released');
 });
 
+test('a closed window sends no acquire after the retry sleep', async () => {
+  const r = await repo();
+  const dir = stateDirOf(r);
+  const realNow = Date.now;
+  let now = 0;
+  Date.now = () => now;
+  try {
+    const calls = [];
+    let closeWindow;
+    const windowClosed = new Promise((resolve) => {
+      closeWindow = resolve;
+    });
+    const lock = {
+      async acquire() {
+        calls.push(now);
+        if (calls.length === 1) {
+          setTimeout(() => {
+            now = 1100; // the 1 s window is now closed, while `live` stays true
+            closeWindow();
+          }, 5);
+        }
+        return null;
+      },
+    };
+    const held = await holdLock(dir, { live: () => true, lock });
+    await windowClosed;
+    assert.equal(held.locked, false);
+    assert.equal(calls.length, 1, 'no acquire is sent after the window closes');
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test('a late rejecting runtime acquire does not leak an unhandled rejection', async () => {
+  const r = await repo();
+  const dir = stateDirOf(r);
+  const realNow = Date.now;
+  let now = 0;
+  Date.now = () => now;
+  const unhandled = [];
+  const onUnhandled = (reason) => unhandled.push(reason);
+  process.on('unhandledRejection', onUnhandled);
+  try {
+    const lock = {
+      acquire() {
+        now = 2000; // the 1 s window closes before this acquire settles
+        return new Promise((_resolve, reject) => setTimeout(() => reject(new Error('the event has ended')), 50));
+      },
+    };
+    const held = await holdLock(dir, { live: () => true, lock });
+    assert.equal(held.locked, false);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    assert.deepEqual(unhandled, [], 'no unhandled rejection escapes');
+  } finally {
+    process.removeListener('unhandledRejection', onUnhandled);
+    Date.now = realNow;
+  }
+});
+
 test('withSession writes the state fn returns and hands back its value', async () => {
   const r = await repo();
   const value = await withSession(sessionDirOf(r), (state, locked) => {

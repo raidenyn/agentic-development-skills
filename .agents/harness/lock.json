@@ -28,7 +28,7 @@
         "lib/config.mjs": "afcabd0f71591de520665f08798e5456e5abdb6ed95bb4ff6a79f24739270d40",
         "lib/deliver.mjs": "5745459df7b09d560fc815c242aa4da9591e78678629d5fdfc0cbb7cd30522e4",
         "lib/install.mjs": "d1abb61c1b9bd95317c4efb0b8205ed0bd24e16a29a0de4304b0a29634b0dffa",
-        "lib/ledger.mjs": "7e0c959712f4603339d8a5d67ebc6d323d4c72249b444b550dfd1fee0ddb3e3c",
+        "lib/ledger.mjs": "ba763690488b41c44dbe6c483294bf16e75f117918f48678042192e4e91ee1bb",
         "lib/pointers.mjs": "eb1597d0df998bab5f77eacd77734507204ef8b32f4b957cb1f080940c055718",
         "lib/rules.mjs": "c1ba7f782414a6e979244b71dcd40f027827d5bab10a98c91bc10c02ee0bac4d",
         "lib/session.mjs": "eda39f4509f74f2d572a47e5102545359cc623701c017429db5974723a3102dc",

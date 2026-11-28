@@ -324,6 +324,9 @@ async function waitForTurn(turn, live) {
 // held, and report `late` so the caller gives up without waiting for it.
 async function raceRuntimeAcquire(pending, end, live) {
   const ready = pending.then((value) => ({ kind: 'value', value }));
+  // `ready` is a separate promise from the release chain below; when the window is already closed it
+  // is never raced, so its rejection must still be observed.
+  void ready.catch(() => {});
   for (;;) {
     if (!live() || Date.now() >= end) {
       void pending.then((handle) => handle?.release()).catch(() => {});
@@ -337,7 +340,9 @@ async function raceRuntimeAcquire(pending, end, live) {
 async function acquireRuntimeLock(runtimeLock, dir, live) {
   const end = Date.now() + WAIT_MS;
   for (;;) {
-    if (!live()) return null;
+    // A window that closed during the retry sleep must not send one more acquire it would only
+    // release: check the absolute end here, not only `live()`.
+    if (!live() || Date.now() >= end) return null;
     const raced = await raceRuntimeAcquire(runtimeLock.acquire(dir), end, live);
     if (raced.kind === 'late') return null;
     if (raced.value !== null) return raced.value;
