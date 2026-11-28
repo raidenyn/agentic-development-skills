@@ -229,6 +229,11 @@ async function setup(
     if (isObject(d)) deadlines = d;
   } catch {}
 
+  // The compaction mark lives in the session's state folder, so it survives a new plugin instance.
+  // A provisional identity is always (sid, 'main'), so the mark path it used is known exactly.
+  const markFile = (who: Who) =>
+    join(sessionStateDir({ repoRoot, tool: 'hook-runtime', host: HOST, ...who }), 'compacted');
+
   let disposed = false;
   const identities = new Map<string, Promise<Who>>(); // OpenCode session id -> Promise<{sessionId, agentId}>
   const identityValues = new Map<string, Who>(); // settled real identity; never a caller fallback
@@ -244,32 +249,41 @@ async function setup(
   const pendingOwns = new Map<string, Promise<Own>>(); // one in-flight owns per (sid, retry)
   const unwritten = new Set<string>(); // undecided compaction marks waiting for an accepted begin
   const markWrites = new Map<string, Promise<void>>(); // session id -> the one in-flight mark write
+  const staleMarks = new Map<string, string>(); // session id -> the mark path of a dropped (sid, 'main') identity
   const records = new Map<string, Entry>(); // session id -> the first read or last settled result
   const rereads = new Map<string, Entry>(); // session id -> the retry read, never awaited by a hook
-  const provisional = new Set<string>(); // session ids whose cached identity came from a miss
+  const provisional = new Map<string, string>(); // provisional session -> the session whose miss decided it
   const identityGen = new Map<string, number>(); // drops a stale walk's identity write after a reset
 
-  // A miss-derived identity is provisional: when a retry read or a `session.created` seed later
-  // supplies a parent, the identity is dropped so the next walk follows that parent. This starts no
-  // lookup, so a hook never waits for a retry (design D2).
+  // A miss-derived identity is provisional: when the missed record or its parent is later known, the
+  // identity is dropped so the next walk follows it. This starts no lookup, so a hook never waits for
+  // a retry (design D2).
   const forgetIdentity = (sid: string): void => {
     identities.delete(sid);
     identityValues.delete(sid);
     provisional.delete(sid);
     identityGen.set(sid, (identityGen.get(sid) ?? 0) + 1);
+    // A provisional identity is always (sid, 'main'), so a mark written under it is known exactly.
+    // Keep the file for now: a reload before the rewrite still delivers the compaction once, and the
+    // next accepted path rewrites it under the new identity.
+    try {
+      const stale = markFile({ sessionId: sid, agentId: 'main' });
+      if (existsSync(stale)) {
+        staleMarks.set(sid, stale);
+        compacted.add(sid);
+        unwritten.add(sid);
+      }
+    } catch {}
+  };
+  // Drops every identity whose provisional walk was decided by a miss at `id`: that record (or its
+  // parent) is known now, so the next walk follows it. No lookup starts here.
+  const resolveMiss = (id: string): void => {
+    for (const [sid, missed] of [...provisional]) if (missed === id) forgetIdentity(sid);
   };
   const supplyParent = (sid: string, parentID: unknown): void => {
     if (!isId(parentID)) return;
-    if (!provisional.has(sid)) {
-      if (!parents.has(sid)) parents.set(sid, parentID);
-      return;
-    }
     if (!parents.has(sid)) parents.set(sid, parentID);
-    forgetIdentity(sid);
-    // A provisional identity rooted at this session depends on the same miss.
-    for (const other of [...provisional]) {
-      if (identityValues.get(other)?.sessionId === sid) forgetIdentity(other);
-    }
+    resolveMiss(sid);
   };
 
   // Resolves to {value} | {error} | {timedOut}, never rejects.
@@ -366,7 +380,12 @@ async function setup(
       created.promise.then((r) => {
         if (records.get(sid) === cur) records.set(sid, settledEntry(r));
         if (rereads.get(sid) === created) rereads.delete(sid);
-        if (isRec(r)) supplyParent(sid, r.parentID);
+        // Whatever the retry found is now known, even a record with no parent of its own: a miss at
+        // this session no longer decides any identity.
+        if (isRec(r)) {
+          supplyParent(sid, r.parentID);
+          resolveMiss(sid);
+        }
       });
     }
     return e.promise;
@@ -579,17 +598,20 @@ async function setup(
       let parent = parents.get(cur);
       if (parent === undefined) {
         const r = await record(cur);
+        // The settled record wins over the read this walk joined: a `session.created` seed that
+        // landed while the read was pending is authoritative.
+        const settled = records.get(cur)?.result ?? r;
         // A parent supplied by `session.created` while the read was pending wins over the record.
         const known = parents.get(cur);
         if (known !== undefined) parent = known;
         else {
-          if (!isRec(r)) {
-            // A miss makes the session a root; a parent supplied later by a retry read or a seed
-            // invalidates this provisional identity.
-            provisional.add(sid);
+          if (!isRec(settled)) {
+            // A miss makes the session a root; a parent or record supplied later by a retry read or
+            // a seed invalidates this provisional identity.
+            provisional.set(sid, cur);
             return root;
           }
-          parent = r.parentID;
+          parent = settled.parentID;
           parents.set(cur, parent);
         }
       }
@@ -609,7 +631,7 @@ async function setup(
     const r = records.get(sid)?.result;
     if (!r) return undefined;
     if (!isRec(r)) {
-      provisional.add(sid);
+      provisional.set(sid, sid);
       return { sessionId: sid, agentId: 'main' };
     }
     return r.parentID === null ? { sessionId: sid, agentId: 'main' } : undefined;
@@ -663,7 +685,16 @@ async function setup(
   }
 
   // `received` is {receivedAt, hostCreatedAt?} for the trace line; receipt defaults to the start.
-  async function run(event: EventPayload, who: Who, startedAt: number = now(), received: Received = {}): Promise<Out> {
+  // The trace is a visible effect like any other: a session that turned foreign while the handler
+  // ran drops the dispatch silently (`null`), so every caller must return early on it. A dispose is
+  // not a drop: a superseded turn end still has to release its result.
+  async function run(
+    sid: string,
+    event: EventPayload,
+    who: Who,
+    startedAt: number = now(),
+    received: Received = {},
+  ): Promise<Out | null> {
     const { workDeadline, hostDeadline } = eventDeadlines(handlers, event, startedAt, deadlines);
     let out: Out;
     try {
@@ -677,6 +708,7 @@ async function setup(
     } catch (err) {
       out = { notices: [failureNotice('hook-runtime', event.type, errText(err))] };
     }
+    if (foreignNow(sid)) return null;
     const trace: Record<string, unknown> = {
       event: event.type,
       processStart: performance.timeOrigin,
@@ -690,15 +722,22 @@ async function setup(
     return out;
   }
 
-  // The compaction mark lives in the session's state folder, so it survives a new plugin instance.
-  const markFile = (who: Who) =>
-    join(sessionStateDir({ repoRoot, tool: 'hook-runtime', host: HOST, ...who }), 'compacted');
   // A mark write never throws into a hook: a deny must still reach the host even if the state
-  // folder is unwritable.
+  // folder is unwritable. A successful write under the real identity removes the mark an earlier
+  // provisional identity left behind, unless it is that same path: a correction that resolves to
+  // (sid, 'main') again must keep the mark it just wrote.
   function writeMark(sid: string, who: Who): void {
     if (!compacted.has(sid)) return;
     try {
       writeFileSync(markFile(who), String(now()));
+    } catch {
+      return;
+    }
+    const stale = staleMarks.get(sid);
+    if (stale === undefined || stale === markFile(who)) return;
+    try {
+      rmSync(stale, { force: true });
+      staleMarks.delete(sid);
     } catch {}
   }
   // An undecided mark stays in memory (`unwritten`) and is persisted by the first accepted path
@@ -715,6 +754,13 @@ async function setup(
         try {
           const who = await identity(sid);
           if (disposed) return;
+          // Another instance owns the session now: write nothing, and drop every mark it held.
+          if (foreignNow(sid)) {
+            unwritten.delete(sid);
+            compacted.delete(sid);
+            staleMarks.delete(sid);
+            return;
+          }
           writeMark(sid, who);
           unwritten.delete(sid);
         } finally {
@@ -742,22 +788,32 @@ async function setup(
     unwritten.add(sid);
     await persistDeferredMark(sid);
   }
-  // `persistedOnly`: a mark set in this instance waits for the context hook.
+  // `persistedOnly`: a mark set in this instance waits for the context hook. A mark left under an
+  // earlier provisional identity is consumed and removed too, unless it is this same path.
   function takeMark(sid: string, who: Who, { persistedOnly = false }: { persistedOnly?: boolean } = {}): boolean {
     if (persistedOnly && compacted.has(sid)) return false;
     let marked = compacted.delete(sid);
+    const own = markFile(who);
+    const stale = staleMarks.get(sid);
     try {
-      const file = markFile(who);
-      if (existsSync(file)) {
+      if (existsSync(own)) {
         marked = true;
-        rmSync(file, { force: true });
+        rmSync(own, { force: true });
+      }
+      if (stale !== undefined && stale !== own) {
+        if (existsSync(stale)) {
+          marked = true;
+          rmSync(stale, { force: true });
+        }
+        staleMarks.delete(sid);
       }
     } catch {}
     return marked;
   }
 
   async function sessionStart(sid: string, who: Who, afterCompact: boolean): Promise<void> {
-    const merged = await run({ type: 'session.start', host: HOST, afterCompact }, who);
+    const merged = await run(sid, { type: 'session.start', host: HOST, afterCompact }, who);
+    if (!merged) return; // the session turned foreign during the dispatch: nothing is queued
     const problems = Array.isArray(runtime.problems) ? runtime.problems : [];
     queueSystem(sid, merged.context, merged.notices, problems, capabilityNotice(HOST, handlers, capabilities));
   }
@@ -773,7 +829,7 @@ async function setup(
     if (!p) {
       p = (async () => {
         const resolved = who ?? (await identityWithin(sid));
-        if (disposed) return;
+        if (disposed || foreignNow(sid)) return;
         await sessionStart(sid, resolved, takeMark(sid, resolved, { persistedOnly: true }));
       })().catch(() => {});
       started.set(sid, p);
@@ -842,10 +898,10 @@ async function setup(
     if (foreignNow(sid)) return;
     const who = gate.who;
     const event: EventPayload = { type: 'turn.end', host: HOST, background: background(sid) };
-    const merged = await run(event, who, now(), entry.received); // the budget starts at dequeue
-    // It can also turn foreign during the run: drop the result silently instead of delivering a
-    // block or notice from this instance.
-    if (foreignNow(sid)) return;
+    // The run owns the post-dispatch ownership check: the session can also turn foreign while the
+    // handler runs, and then its result is dropped with no trace line and no delivery at all.
+    const merged = await run(sid, event, who, now(), entry.received); // the budget starts at dequeue
+    if (!merged) return;
     // A newer session.execution.started supersedes this result: not delivered as a block, its
     // release is called, and its stale text may still be shown as a notice.
     const superseded = disposed || (generations.get(sid) ?? 0) !== entry.generation;
@@ -871,8 +927,8 @@ async function setup(
     const gate = await begin(sid, 'event');
     if (!gate || disposed) return;
     if (foreignNow(sid)) return;
-    const merged = await run({ type: 'compact', host: HOST }, gate.who);
-    if (disposed) return;
+    const merged = await run(sid, { type: 'compact', host: HOST }, gate.who);
+    if (!merged || disposed) return;
     queueSystem(sid, merged.notices);
   }
 
@@ -897,6 +953,8 @@ async function setup(
         rereads.get(sid)?.settle(seed);
         records.set(sid, settledEntry(seed));
         rereads.delete(sid);
+        // The record is known now, so a miss at this session no longer decides any identity.
+        resolveMiss(sid);
       }
     }
     switch (type) {
@@ -945,7 +1003,7 @@ async function setup(
     if (input.tool !== 'subagent' || input.status !== 'completed') return;
     const meta = input.result?.metadata;
     if (!isId(meta?.sessionID) || meta.status !== 'running') return;
-    if (!parents.has(meta.sessionID) && isId(input.sessionID)) parents.set(meta.sessionID, input.sessionID);
+    if (isId(input.sessionID)) supplyParent(meta.sessionID, input.sessionID);
     if (!lifecycle.has(meta.sessionID)) lifecycle.set(meta.sessionID, 'running');
   }
 
@@ -979,7 +1037,8 @@ async function setup(
       if (disposed) return;
       const gate = await begin(input.sessionID, 'hook');
       if (!gate) return;
-      const merged = await run(toolEvent('tool.before', input, input.sessionID), gate.who);
+      const merged = await run(input.sessionID, toolEvent('tool.before', input, input.sessionID), gate.who);
+      if (!merged) return; // foreign since the handler ran: no deny, no notice
       queueSystem(input.sessionID, merged.notices);
       if (typeof merged.deny === 'string' && !disposed) deny = merged.deny;
     } catch {}
@@ -994,8 +1053,8 @@ async function setup(
       if (disposed) return;
       const gate = await begin(input.sessionID, 'hook');
       if (!gate) return;
-      const merged = await run(toolEvent('tool.after', input, input.sessionID), gate.who);
-      if (disposed) return;
+      const merged = await run(input.sessionID, toolEvent('tool.after', input, input.sessionID), gate.who);
+      if (!merged || disposed) return; // foreign since the handler ran: nothing is appended or queued
       if (input.status === 'completed' && isObject(input.result)) {
         if (!Array.isArray(input.result.content)) input.result.content = [];
         for (const text of unique([merged.context, merged.notices])) input.result.content.push({ type: 'text', text });
@@ -1019,7 +1078,12 @@ async function setup(
       const gate = await begin(input.sessionID, 'hook');
       if (!gate) return;
       const text = input.prompt?.text ?? input.prompt;
-      const merged = await run({ type: 'prompt', host: HOST, prompt: typeof text === 'string' ? text : '' }, gate.who);
+      const merged = await run(
+        input.sessionID,
+        { type: 'prompt', host: HOST, prompt: typeof text === 'string' ? text : '' },
+        gate.who,
+      );
+      if (!merged) return; // foreign since the handler ran: no text is queued
       queueSystem(input.sessionID, merged.context, merged.notices);
     } catch {}
   });
@@ -1035,6 +1099,8 @@ async function setup(
       // A caller-local fallback identity never touches the mark: the next call with a real identity
       // delivers the compaction exactly once.
       if (gate.real && takeMark(sid, gate.who)) await sessionStart(sid, gate.who, true);
+      // Pending text belongs to the session's owner: a seed that made it foreign drops it instead.
+      if (foreignNow(sid)) return;
       flush(sid, input);
     } catch {}
   });

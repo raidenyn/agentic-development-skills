@@ -2497,3 +2497,355 @@ test('a worktree-only relative edit from a folder outside the checkout is droppe
   const absolute = seen.filter((s) => s.e.type === 'tool.after').at(-1);
   assert.deepEqual(absolute.e.files, ['x.ts'], 'an absolute path inside the checkout still resolves');
 });
+
+// ---- branch review round 7 regressions ----------------------------------------------------------
+
+// The trace file a plugin instance appends to when AGENT_HARNESS_TRACE=1.
+const traceLines = (dir) => {
+  const file = join(dir, '.git', 'agent-harness', 'hook-runtime', 'trace.jsonl');
+  if (!existsSync(file)) return [];
+  return readFileSync(file, 'utf8')
+    .trim()
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+};
+// Runs `fn` with trace writing on, restoring the previous setting.
+async function tracing(fn) {
+  const saved = process.env.AGENT_HARNESS_TRACE;
+  process.env.AGENT_HARNESS_TRACE = '1';
+  try {
+    await fn();
+  } finally {
+    if (saved === undefined) delete process.env.AGENT_HARNESS_TRACE;
+    else process.env.AGENT_HARNESS_TRACE = saved;
+  }
+}
+
+test('a turn end that turns foreign mid-dispatch writes no trace and sends nothing', async () => {
+  const r = await repo();
+  const other = await repo();
+  const ROOT = 'ses_midturnroot00000000000001';
+  const CHILDID = 'ses_midturnchild000000000001';
+  await tracing(async () => {
+    let releaseEnd;
+    const endGate = new Promise((res) => {
+      releaseEnd = res;
+    });
+    const { handler, seen } = recorder(['turn.end'], (e) =>
+      e.type === 'turn.end' ? endGate.then(() => ({ block: 'resume' })) : null,
+    );
+    const p = await plugin({
+      dir: r.dir,
+      handlers: [handler],
+      sessions: {
+        [ROOT]: { id: ROOT, location: { directory: r.dir } },
+        [CHILDID]: { id: CHILDID, parentID: ROOT },
+      },
+    });
+    // The child inherits ownership from its known, owned parent.
+    p.emit('session.created', ROOT, { location: { directory: r.dir } });
+    p.emit('session.created', CHILDID, { parentID: ROOT });
+    await sleep(20);
+    p.emit('session.execution.succeeded', CHILDID);
+    await until(() => seen.some((s) => s.e.type === 'turn.end' && s.agentId === CHILDID), 4000, 'the held turn end');
+    // The handler already ran; the seed makes the session foreign before the dispatch settles.
+    p.emit('session.created', CHILDID, { parentID: ROOT, location: { directory: other.dir } });
+    await sleep(50);
+    releaseEnd();
+    await sleep(200);
+    assert.deepEqual(
+      p.calls.synthetic.filter((m) => m.sessionID === CHILDID),
+      [],
+      'no block or notice for a foreign session',
+    );
+    const lines = traceLines(r.dir);
+    assert.ok(
+      lines.some((line) => line.event === 'session.start'),
+      'the control startup is traced',
+    );
+    assert.deepEqual(
+      lines.filter((line) => line.event === 'turn.end'),
+      [],
+      'no turn.end trace line after the session turned foreign',
+    );
+  });
+});
+
+test('a tool hook that turns foreign mid-dispatch neither denies nor appends', async () => {
+  const r = await repo();
+  const other = await repo();
+  const ROOT = 'ses_midtoolroot000000000000001';
+  const BEFORE = 'ses_midtoolbefore00000000001';
+  const AFTER = 'ses_midtoolafter000000000001';
+  await tracing(async () => {
+    let releaseBefore;
+    let releaseAfter;
+    const beforeGate = new Promise((res) => {
+      releaseBefore = res;
+    });
+    const afterGate = new Promise((res) => {
+      releaseAfter = res;
+    });
+    const { handler, seen } = recorder(['tool.before', 'tool.after'], (e) =>
+      e.type === 'tool.before'
+        ? beforeGate.then(() => ({ deny: 'blocked' }))
+        : afterGate.then(() => ({ context: 'ctx' })),
+    );
+    const p = await plugin({
+      dir: r.dir,
+      handlers: [handler],
+      sessions: {
+        [ROOT]: { id: ROOT, location: { directory: r.dir } },
+        [BEFORE]: { id: BEFORE, parentID: ROOT },
+        [AFTER]: { id: AFTER, parentID: ROOT },
+      },
+    });
+    p.emit('session.created', ROOT, { location: { directory: r.dir } });
+    p.emit('session.created', BEFORE, { parentID: ROOT });
+    p.emit('session.created', AFTER, { parentID: ROOT });
+    await sleep(20);
+    // execute.before: the handler denies, but the session turns foreign before the dispatch settles.
+    const beforeCall = p.hooks['execute.before'](shellInput(BEFORE, 'echo HARNESS_DENY'));
+    await until(
+      () => seen.some((s) => s.e.type === 'tool.before' && s.agentId === BEFORE),
+      4000,
+      'the held tool.before',
+    );
+    p.emit('session.created', BEFORE, { parentID: ROOT, location: { directory: other.dir } });
+    await sleep(50);
+    releaseBefore();
+    await beforeCall; // resolves: no deny from an instance that learned the session is foreign
+    // execute.after: the handler adds context, which must not be appended either.
+    const after = completedShell(AFTER);
+    const original = structuredClone(after);
+    const afterCall = p.hooks['execute.after'](after);
+    await until(() => seen.some((s) => s.e.type === 'tool.after' && s.agentId === AFTER), 4000, 'the held tool.after');
+    p.emit('session.created', AFTER, { parentID: ROOT, location: { directory: other.dir } });
+    await sleep(50);
+    releaseAfter();
+    await afterCall;
+    assert.deepEqual(after.result.content, original.result.content, 'no content appended');
+    const lines = traceLines(r.dir);
+    assert.ok(
+      lines.some((line) => line.event === 'session.start'),
+      'the control startup is traced',
+    );
+    assert.deepEqual(
+      lines.filter((line) => line.event === 'tool.before' || line.event === 'tool.after'),
+      [],
+      'no tool hook trace line after the sessions turned foreign',
+    );
+  });
+});
+
+test('a session.created parent resolves a miss at an ancestor', async () => {
+  const r = await repo();
+  const C = 'ses_ancestorseedchild000000001';
+  const P = 'ses_ancestorseedparent00000001';
+  const G = 'ses_ancestorseedroot0000000001';
+  const { handler, seen } = ownershipRecorder();
+  const p = await plugin({
+    dir: r.dir,
+    handlers: [handler],
+    sessions: {},
+    get: (id) => {
+      if (id === C) return { id: C, parentID: P };
+      if (id === G) return { id: G };
+      throw new Error('parent miss');
+    },
+  });
+  // C's walk reaches P, whose read misses: the identity is the provisional (C, main).
+  await p.hooks['session.prompt']({ sessionID: C, prompt: { text: 'x' } });
+  const early = seen.filter((s) => s.e.type === 'prompt' && s.sessionId === C).at(-1);
+  assert.equal(early.agentId, 'main', 'the ancestor miss is a provisional root');
+  // A seed now supplies P's parent, which replaces the provisional identity.
+  p.emit('session.created', P, { parentID: G });
+  await sleep(20);
+  p.emit('session.execution.succeeded', C);
+  await until(() => turnEnded(seen, C), 4000, 'the following turn end');
+  const end = seen.filter((s) => s.e.type === 'turn.end').at(-1);
+  assert.equal(end.sessionId, G, 'the walk now follows the seeded grandparent');
+  assert.equal(end.agentId, C, 'as the child');
+});
+
+test('a successful retry read resolves a miss at an ancestor', async () => {
+  const r = await repo();
+  const C = 'ses_ancestorretrychild00000001';
+  const P = 'ses_ancestorretryparent0000001';
+  let pKnown = false;
+  const { handler, seen } = ownershipRecorder();
+  const p = await plugin({
+    dir: r.dir,
+    handlers: [handler],
+    sessions: {},
+    get: (id) => {
+      if (id === C) return { id: C, parentID: P };
+      if (id === P) {
+        if (!pKnown) throw new Error('parent miss');
+        return { id: P }; // a successful retry with no parent of its own
+      }
+      throw new Error('nope');
+    },
+  });
+  await p.hooks['session.prompt']({ sessionID: C, prompt: { text: 'x' } });
+  const early = seen.filter((s) => s.e.type === 'prompt' && s.sessionId === C).at(-1);
+  assert.equal(early.agentId, 'main', 'the ancestor miss is a provisional root');
+  // The ancestor's retry read succeeds: the child is (P, C), not a root.
+  pKnown = true;
+  p.emit('session.execution.started', P);
+  await until(() => p.calls.settled.filter((id) => id === P).length === 2, 4000, 'the retry read');
+  await sleep(20);
+  p.emit('session.execution.succeeded', C);
+  await until(() => turnEnded(seen, C), 4000, 'the following turn end');
+  const end = seen.filter((s) => s.e.type === 'turn.end').at(-1);
+  assert.equal(end.sessionId, P, 'the walk now follows the retried parent');
+  assert.equal(end.agentId, C, 'as the child');
+});
+
+test('a mark written under a provisional identity is moved by the correction', async () => {
+  const r = await repo();
+  const C = 'ses_markmigrationchild00000001';
+  const P = 'ses_markmigrationparent0000001';
+  const failing = () => {
+    throw new Error('nope');
+  };
+  const { handler, seen } = ownershipRecorder();
+  const p = await plugin({
+    dir: r.dir,
+    handlers: [handler],
+    sessions: {},
+    get: (id) => {
+      if (id === P) return { id: P };
+      throw new Error('nope');
+    },
+  });
+  // The prompt's walk misses at the child: the identity is the provisional (C, main).
+  await p.hooks['session.prompt']({ sessionID: C, prompt: { text: 'x' } });
+  assert.equal(
+    seen.filter((s) => s.e.type === 'prompt' && s.sessionId === C).at(-1).agentId,
+    'main',
+    'the prompt dispatches as the provisional (C, main)',
+  );
+  p.emit('session.compaction.ended', C);
+  await until(() => existsSync(compactionMark(r.dir, C)), 4000, 'the provisional mark');
+  // The correction makes the real identity (P, C).
+  p.emit('session.created', C, { parentID: P });
+  await sleep(20);
+  const ctxIn = contextInput(C);
+  await p.hooks['session.context'](ctxIn);
+  const delivered = seen.filter((s) => s.e.type === 'session.start' && s.e.afterCompact === true);
+  assert.equal(delivered.length, 1, 'the compaction is delivered once');
+  assert.equal(delivered[0].sessionId, P, 'as the corrected parent');
+  assert.equal(delivered[0].agentId, C, 'as the corrected child');
+  assert.equal(existsSync(compactionMark(r.dir, C)), false, 'no mark left under the provisional (C, main)');
+  assert.equal(existsSync(compactionMark(r.dir, P, C)), false, 'no mark left under the corrected (P, C)');
+  // A reload with a failing lookup resolves (C, main) again: the stale mark must be gone.
+  await p.dispose();
+  const after = ownershipRecorder();
+  const p2 = await plugin({ dir: r.dir, handlers: [after.handler], sessions: {}, get: failing });
+  await p2.hooks['session.context'](contextInput(C));
+  assert.deepEqual(
+    after.seen.filter((s) => s.e.type === 'session.start' && s.e.afterCompact === true),
+    [],
+    'the reloaded instance does not deliver the compaction again',
+  );
+});
+
+test('a mark left under a provisional identity is delivered at most once across a reload', async () => {
+  const r = await repo();
+  const C = 'ses_reloadmigrationchild0000001';
+  const P = 'ses_reloadmigrationparent00001';
+  const failing = () => {
+    throw new Error('nope');
+  };
+  const first = ownershipRecorder();
+  const p1 = await plugin({
+    dir: r.dir,
+    handlers: [first.handler],
+    sessions: {},
+    get: (id) => {
+      if (id === P) return { id: P };
+      throw new Error('nope');
+    },
+  });
+  await p1.hooks['session.prompt']({ sessionID: C, prompt: { text: 'x' } });
+  assert.equal(
+    first.seen.filter((s) => s.e.type === 'prompt' && s.sessionId === C).at(-1).agentId,
+    'main',
+    'the prompt dispatches as the provisional (C, main)',
+  );
+  p1.emit('session.compaction.ended', C);
+  await until(() => existsSync(compactionMark(r.dir, C)), 4000, 'the provisional mark');
+  // The correction arrives, but the instance reloads before any accepted path rewrites the mark.
+  p1.emit('session.created', C, { parentID: P });
+  await sleep(20);
+  await p1.dispose();
+  assert.equal(existsSync(compactionMark(r.dir, C)), true, 'the stale mark is kept for the reload');
+  const second = ownershipRecorder();
+  const p2 = await plugin({ dir: r.dir, handlers: [second.handler], sessions: {}, get: failing });
+  await p2.hooks['session.context'](contextInput(C));
+  const delivered = [...first.seen, ...second.seen].filter(
+    (s) => s.e.type === 'session.start' && s.e.afterCompact === true,
+  );
+  assert.equal(delivered.length, 1, 'the compaction is delivered exactly once across both instances');
+  // Nor a second time within the reloaded instance.
+  await p2.hooks['session.context'](contextInput(C));
+  assert.equal(
+    [...first.seen, ...second.seen].filter((s) => s.e.type === 'session.start' && s.e.afterCompact === true).length,
+    1,
+    'and not again',
+  );
+});
+
+test('a correction that keeps the same identity does not delete its mark', async () => {
+  const r = await repo();
+  const C = 'ses_samepathmarkchild0000000001';
+  let known = false;
+  let releaseRetry;
+  const retryGate = new Promise((res) => {
+    releaseRetry = res;
+  });
+  const { handler, seen } = ownershipRecorder();
+  const p = await plugin({
+    dir: r.dir,
+    handlers: [handler],
+    sessions: {},
+    get: (id) => {
+      if (id !== C) throw new Error('nope');
+      if (!known) throw new Error('first miss');
+      return retryGate.then(() => ({ id: C })); // a successful retry with no parent of its own
+    },
+  });
+  // The first turn end misses and is skipped.
+  p.emit('session.execution.succeeded', C);
+  await until(() => p.calls.settled.includes(C), 4000, 'the first miss');
+  await sleep(20);
+  // An execution start holds a retry read; the prompt walks the settled miss and gets (C, main).
+  known = true;
+  p.emit('session.execution.started', C);
+  await until(() => p.calls.get.filter((id) => id === C).length === 2, 2000, 'the held retry read');
+  await p.hooks['session.prompt']({ sessionID: C, prompt: { text: 'x' } });
+  assert.equal(
+    seen.filter((s) => s.e.type === 'prompt' && s.sessionId === C).at(-1).agentId,
+    'main',
+    'the prompt dispatches as the provisional (C, main)',
+  );
+  p.emit('session.compaction.ended', C);
+  await until(() => existsSync(compactionMark(r.dir, C)), 4000, 'the provisional mark');
+  // The retry succeeds without a parent: the identity is (C, main) again, and an accepted path
+  // rewrites the mark under that same path.
+  releaseRetry();
+  await until(() => p.calls.settled.filter((id) => id === C).length === 2, 2000, 'the retry settling');
+  await sleep(20);
+  await p.hooks['session.prompt']({ sessionID: C, prompt: { text: 'y' } });
+  assert.equal(existsSync(compactionMark(r.dir, C)), true, 'the same-path rewrite keeps the mark');
+  // The next context hook delivers the compaction exactly once and removes the mark.
+  await p.hooks['session.context'](contextInput(C));
+  assert.equal(
+    seen.filter((s) => s.e.type === 'session.start' && s.e.afterCompact === true).length,
+    1,
+    'the compaction is delivered exactly once',
+  );
+  assert.equal(existsSync(compactionMark(r.dir, C)), false, 'the mark is consumed');
+});
