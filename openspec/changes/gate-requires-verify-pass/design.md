@@ -300,10 +300,11 @@ Alternatives:
   `git --git-dir=a … status` with 26 repetitions, which would hang the worker before it arms; the new one
   takes 1 ms there and on random option mixes (measured with node). Task 3 adds a timing test.
 - **Known misses:** wrapper options (`sudo -E git push`), command substitution (`$(git push)`), git
-  aliases, `xargs`/`sh -c` wrappers, a newline inside the git options, scripts that push, and pushes by
-  other tools (`gh`, MCP pull-request tools). A push of another checkout (`git -C ../wt push`, or
-  `cd ../wt && git push`) is gated, but the proof checks the hook's checkout, not the pushed one. CI is
-  the backstop.
+  aliases, `xargs`/`sh -c` wrappers, a newline inside the git options, scripts that push, `if git push;
+  then …; fi`, `while ! git push; do …; done`, `elif`/`until` forms, a quoted assignment such as
+  `GIT_SSH_COMMAND="ssh -i k" git push`, and pushes by other tools (`gh`, MCP pull-request tools). A
+  push of another checkout (`git -C ../wt push`, or `cd ../wt && git push`) is gated, but the proof
+  checks the hook's checkout, not the pushed one. CI is the backstop.
 - Its body says to run `node .agents/harness/verify-gate/cli.mjs run`, fix any failure, then push again.
 
 Then `pointers` regenerates the AGENTS.md block, and the SKILL.md docs describe `requires`, `exempt`,

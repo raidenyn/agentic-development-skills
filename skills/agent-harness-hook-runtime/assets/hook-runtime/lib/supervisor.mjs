@@ -11,8 +11,6 @@ import { inspect } from 'node:util';
 import { Worker } from 'node:worker_threads';
 import { acquireGateLock, staleGroups, writeJsonAtomic } from './state.mjs';
 
-// Builds one worker of a generation. Tests replace it to make the Worker constructor fail.
-
 const ENTRY = fileURLToPath(new URL('./worker-entry.mjs', import.meta.url));
 export const POOL_SIZE = 4;
 export const KILL_AFTER_MS = 5000;
@@ -606,6 +604,7 @@ class HandlerPool {
     this.toolDir = toolDir;
     this.tool = tool;
     this.loadBudgetMs = loadBudgetMs;
+    // Builds one worker of a generation. Tests replace it to make the Worker constructor fail.
     this.createWorker =
       createWorker ??
       ((gen) =>

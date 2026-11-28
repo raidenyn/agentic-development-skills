@@ -95,7 +95,7 @@ When several handlers answer, any `deny` wins, and the `block` and `context` tex
 On a block, the runtime calls `ack` once the host accepted it and `release` when it is known not to have been delivered. Charge any limit before returning the block, confirm it in `ack` and refund it in `release`.
 
 **Deadlines.** A handler's deadline is `timeouts[event]`, else `hook-runtime.deadlines[event]`, else 5000 ms. Each event also has a work deadline that the handler deadline cannot pass:
-- On Claude Code, the host timeout is the smallest `timeout` the project's settings files give this runtime's hook entry, falling back to the mapped value when no entry names one. The work deadline is the host timeout minus 7 s, which leaves about 23 s for the 30 s `PreToolUse`, about 3 s for the 10 s events and 1793 s for the 1800 s ones.
+- On Claude Code, the host timeout is the smallest `timeout` the project's settings files give this runtime's hook entry, falling back to the mapped value when no settings file has a runtime entry (an entry without a valid timeout counts as 10 s at `PreToolUse`). The work deadline is the host timeout minus 7 s, which leaves about 23 s for the 30 s `PreToolUse`, about 3 s for the 10 s events and 1793 s for the 1800 s ones.
 - On OpenCode, the clock of a turn end starts when its queued entry starts running.
 
 A settings timeout lower than the mapped value shrinks the work deadline with it, which is a path that can pass a gated command: it usually denies at its proof cutoff, but at 10 s the handler can be skipped before it arms. `check` fails on a runtime entry whose timeout differs from the mapped value, naming the found and expected values.

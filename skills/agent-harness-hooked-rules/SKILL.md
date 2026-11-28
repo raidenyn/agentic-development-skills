@@ -148,7 +148,9 @@ its config has not changed since. An unknown name fails as `proof <name> is not 
   - a runtime hook in user or managed settings with a lower timeout, which `claude.mjs` does not read;
   - a state folder the runtime cannot create, which throws before `handle` runs;
   - command forms the gate pattern misses: `sudo -E git push`, `$(git push)`, git aliases, `sh -c`,
-    scripts that push, and `gh` or MCP pull-request tools;
+    scripts that push, `if git push; then …; fi`, `while ! git push; do …; done`, `elif`/`until`
+    forms, a quoted assignment such as `GIT_SSH_COMMAND="ssh -i k" git push`, and `gh` or MCP
+    pull-request tools;
   - a push of another checkout, whose tree the proof does not check;
   - an OpenCode session owned by another folder, where only that folder's instance gates the call.
 - **A lower settings timeout denies.** A `.claude/settings.json` timeout below the mapped 30 s shrinks

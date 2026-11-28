@@ -43,9 +43,9 @@ function emit(text) {
   while (offset < bytes.length) offset += writeSync(1, bytes, offset, bytes.length - offset);
 }
 
-// The smallest timeout a user or managed settings file gives this runtime's own hook, or undefined
-// when no such entry exists. A missing or invalid timeout counts as 10 s at PreToolUse (the older
-// mapped value) and as the mapped timeout elsewhere.
+// The smallest timeout the session project's `.claude/settings.json` or `.claude/settings.local.json`
+// gives this runtime's own hook, or undefined when no such entry exists. A missing or invalid timeout
+// counts as 10 s at PreToolUse (the older mapped value) and as the mapped timeout elsewhere.
 function configuredTimeout(name, env) {
   const project = env.CLAUDE_PROJECT_DIR;
   if (!project) return undefined;

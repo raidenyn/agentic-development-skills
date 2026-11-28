@@ -39,7 +39,6 @@ export interface WorkerHandler extends Handler {
   close(opts?: { cleanupDeadline?: number }): Promise<void>;
   workerGens(): number[];
 }
-// Builds one worker of a generation. Tests replace it to make the Worker constructor fail.
 type CreateWorker = (gen: number) => Worker;
 
 const ENTRY = fileURLToPath(new URL('./worker-entry.mjs', import.meta.url));
@@ -665,6 +664,7 @@ class HandlerPool {
     this.toolDir = toolDir;
     this.tool = tool;
     this.loadBudgetMs = loadBudgetMs;
+    // Builds one worker of a generation. Tests replace it to make the Worker constructor fail.
     this.createWorker =
       createWorker ??
       ((gen) =>

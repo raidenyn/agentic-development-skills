@@ -4,7 +4,7 @@
     "hook-runtime": {
       "version": "0.3.0",
       "files": {
-        "claude.mjs": "d42f690fb3b1082bdcc37c6f40319268f379f4e0d7e3bfc1456ae05b8f2279eb",
+        "claude.mjs": "24e662cf46e604188fa3fac095d68ccb693f21e0c0c6e637ce98e83a97200a1c",
         "cli.mjs": "1233445cf9dad2f1c17fa60b593d8f7925ce92b7731ac948ecd14d34691db6f4",
         "lib/capabilities.mjs": "554bb968549ed7292ff4c5501f655fe218627b23db11d2539ce919259b0b9e93",
         "lib/claude-adapter.mjs": "373131a0ec80a7d39d78a8ccfcf6060003a294fa8a7c1667d5904d2e8205948a",
@@ -14,7 +14,7 @@
         "lib/runtime.mjs": "4959030de7ca9ab2f66b122083ab43ed940352a2653d281e6d9b19465c376aab",
         "lib/skill-path.mjs": "f12e70fabbae07e40e2bb8e044e1e068918eb5880b9ec7361ed7a60c4543445e",
         "lib/state.mjs": "4bfab80912aa22024ee455a4780fe726fff0c6de33a0ef5ade51278af9db339e",
-        "lib/supervisor.mjs": "d769421f4de512835d0b083cc5c2e3c58bae732d0c24f65e8c9ea8a90c512d1f",
+        "lib/supervisor.mjs": "d8adadbf5a05fc08495e172cfd4380df33bfe798c693eca25274809fc5067434",
         "lib/worker-entry.mjs": "e6d5566525b9e94414bf134095015a54307e389b1c26693ac23fe9822c4c1e3f",
         "opencode/index.mjs": "ea7c4c9b355fede5f2544f28e0e380a8b77b2ccea938858e984382a302faab16",
         "tool.json": "47d26eefbc65fc2346d7b17acf79e991e36dc038b6cb36ae0cb2c625f6cb9372"
