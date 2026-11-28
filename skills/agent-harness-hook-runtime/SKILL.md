@@ -64,7 +64,7 @@ The names marked as additions are optional and extend the RFC's handler shape wi
 - **`skill`, `skillVia` and `ok`** are additions on tool events. `skill` names the invoked skill: on a `skill`-kind call it is Claude Code's `Skill` tool input `skill`, or on OpenCode the tool argument `id`, falling back to `name` (never the hook input's call id). On a plain `Read` or `read` whose real path ends in `/skills/<name>/SKILL.md` it is `<name>`, and the call keeps kind `read`. `skillVia` says which, `"call"` or `"read"`. A path that cannot be resolved has no `skill`. `ok` is set on `tool.after` and is `true` when the call completed: Claude Code `PostToolUse`, or OpenCode status `completed` and, for a shell call, exit `0`. It is `false` otherwise, for example on `PostToolUseFailure` or an OpenCode call that did not complete.
 - **`afterCompact: true`** on `session.start` means the context was compacted. Re-deliver whatever the model must not forget.
 - **`background`** is set at `turn.end`: the number of this agent's subagents still running. It is always 0 at a Claude Code subagent's turn end. A subagent's own turn end is a `turn.end` too, with `agentId` set to the subagent.
-- **`repoRoot`** is the checkout the agent is in. On Claude Code, when the event's `cwd` is in another worktree of the session's repository (same git common directory), that is the worktree's top level, and the event runs from the worktree's own copy of the runtime, so its tools and `.agents/harness.json` apply. A worktree reached through a symlink keeps that spelling. Otherwise it is `$CLAUDE_PROJECT_DIR`, as given, or the git top level of `cwd` when `CLAUDE_PROJECT_DIR` is unset.
+- **`repoRoot`** is the checkout the agent is in. On Claude Code, when the event's `cwd` is in another worktree of the session's repository (same git common directory), that is the worktree's top level, and the event runs from the worktree's own copy of the runtime, so its tools and `.agents/harness.json` apply. A worktree reached through a symlink keeps that spelling. Otherwise it is `$CLAUDE_PROJECT_DIR`, as given, or the git top level of `cwd` when `CLAUDE_PROJECT_DIR` is unset. On OpenCode, it is the git top level of the folder OpenCode set the plugin up for.
 - **`sessionId`** is the root session. **`agentId`** is `"main"` for the root agent and the subagent's id otherwise. An identity that cannot be resolved is treated as a root.
 - **`stateDir`** is `<git dir>/agent-harness/<tool>/sessions/<host>-<session>/<agent>`.
 - **`config`** is the handler's own section of `.agents/harness.json`, read fresh for every event.
@@ -127,7 +127,7 @@ Event mapping:
 | `prompt` | `UserPromptSubmit` | session hook `prompt` |
 | `turn.end` | `Stop`, `SubagentStop` (except compaction's own `agent_type: ""` agent) | `session.execution.succeeded`, detached and queued per session |
 | `compact` | `PreCompact` | `session.compaction.started` |
-| `session.start` | `SessionStart` | the first event seen for a session, and the next `context` hook after a compaction |
+| `session.start` | `SessionStart` | the first event seen for a session the copy serves, and the next `context` hook after a compaction |
 
 Tool kinds:
 
@@ -143,6 +143,7 @@ A `Read` or `read` of a skill's `SKILL.md` stays kind `read` and carries `skill`
 
 Host behaviour to know when you write a handler:
 - **Subagents run in the background on both hosts.** A root turn end can come while a subagent still edits, which is what `background` is for. Both hosts start a new root turn when the subagent finishes.
+- **On OpenCode, a plugin copy serves only the sessions of its own folder.** One OpenCode server can host several projects, worktrees and folders of one checkout. It sets up one copy of the plugin per session folder and sends a session's hooks to that copy only, but every copy receives every session's events. A copy serves a session's turn ends and compactions only when the session's folder is the copy's folder, so each turn end runs once, in the copy OpenCode set up for that folder; a session started in a subfolder is served by the subfolder's copy, which loads the same checkout's handlers. When OpenCode reports no folder, the session is served. When the lookup fails, a copy serves a session that has hook evidence: any of its hooks reached it (its prompt, a tool call or a `context` hook), or one of a known ancestor's, since a subagent's hooks reach its parent's copy. It skips the other sessions' turn ends and compactions, and reads the record again at the session's next execution start, turn end or compaction only while ownership remains undecided; hook evidence, or a later `session.created` folder, can decide it first, and then no further read is made. A slow lookup never skips a tool hook or its deny. A nested checkout or submodule is served by its own folder's copy, not the outer one. The fix is complete on a server only once every checkout it hosts runs 0.2.2: a copy of 0.2.1 still serves every session.
 - **On OpenCode, the parent is handed every round of a blocked subagent's work.** That includes the failing round before the fix, and the round after it.
 - **On OpenCode, a superseded turn-end result is not delivered as a block.** A result is superseded when a later turn has started before the result is ready. Its `release` is called. If no later turn end is queued and the result has `stale`, that text is sent as a message that does not resume the agent.
 - **One-shot `opencode run --standalone` gets no turn-end checks or blocks.** The process exits when the session goes idle, which kills the detached turn-end check, and the turn ends unverified. Use the long-lived server (`opencode serve` or the TUI), or run `node .agents/harness/verify-gate/cli.mjs run` afterwards.
@@ -173,7 +174,7 @@ Host behaviour to know when you write a handler:
    - `install` refuses when a different version is installed, so use `update` for that.
 2. **Review** the diff of `.agents/` and the host configs.
 3. **Check.** Run `node .agents/harness/hook-runtime/cli.mjs check`.
-4. **Restart host sessions.** OpenCode loads the plugin and the handler workers once per process, so restart it. Claude Code loads the runtime for each hook call.
+4. **Restart host sessions.** OpenCode reloads the hook-runtime plugin when files in its plugin folder change, at its next request (handler workers load again with it); if a session still runs the old copy, restart OpenCode. An update that changes only a handler tool (for example the verify gate alone) does not touch the plugin's files, so restart OpenCode for it. Claude Code loads the runtime for each hook call.
 
 In the skill's own source repo, `assets/hook-runtime/` is generated from TypeScript under `src/hook-runtime/`; edit the source, never the assets. When you change it, bump `version` in `src/hook-runtime/tool.json` by hand and rebuild. Nothing enforces the bump yet. The lock's per-file hashes still show an outdated copy in a target repo.
 

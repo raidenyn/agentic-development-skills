@@ -75,59 +75,137 @@ export function runNode(script, args = [], { cwd, input, env } = {}) {
   });
 }
 
-// A fake OpenCode 2.4.1 plugin ctx (see fixtures/spike/opencode-plugin.mjs) that records hook
-// registrations, session lookups and synthetic messages. `emit` feeds the event stream.
-/** @param {string} dir @param {{ sessions?: Record<string, unknown>, synthetic?: Function }} [opts] */
-export function fakeOpencodeCtx(dir, { sessions = {}, synthetic } = {}) {
-  const hooks = {};
-  const calls = { synthetic: [], get: [] };
-  const queue = [];
-  let wake = null;
+// A fake OpenCode 2.4.1 server (see fixtures/spike/opencode-plugin.mjs): one session table and one
+// event stream fanned out to every registered subscriber, and a ctx per plugin instance. Hooks and
+// recorded calls stay per ctx, because the host routes hooks to the instance of the session's folder,
+// while one server can serve several instances (one per session folder) as on the real host.
+/** @param {{ sessions?: Record<string, unknown>, synthetic?: Function }} [opts] */
+export function fakeOpencodeServer({ sessions = {}, synthetic } = {}) {
+  const log = { get: [], settled: [] };
+  const subscribers = new Set();
   let evtCounter = 0;
-  const ctx = {
-    location: { directory: dir },
-    tool: {
-      hook: async (name, fn) => {
-        hooks[name] = fn;
-      },
-    },
-    session: {
-      hook: async (name, fn) => {
-        hooks[`session.${name}`] = fn;
-      },
-      get: async ({ sessionID }) => {
-        calls.get.push(sessionID);
-        if (!Object.hasOwn(sessions, sessionID)) throw new Error(`session ${sessionID} not found`);
-        return sessions[sessionID];
-      },
-      synthetic: async (args) => {
-        if (synthetic) await synthetic(args);
-        calls.synthetic.push(args);
-        return {};
-      },
-    },
-    event: {
-      subscribe: ({ signal }) =>
-        (async function* stream() {
-          while (!signal?.aborted) {
-            if (queue.length) {
-              yield queue.shift();
-              continue;
-            }
-            await new Promise((r) => {
-              wake = r;
-              signal?.addEventListener('abort', r, { once: true });
-            });
-            wake = null;
-          }
-        })(),
-    },
-  };
+
+  // Events go only to subscribers registered now: no buffering and no replay for a later one.
   const emit = (type, sessionID, data = {}) => {
-    queue.push({ id: `evt_${++evtCounter}`, created: Date.now(), type, data: { sessionID, ...data } });
-    wake?.();
+    const evt = { id: `evt_${++evtCounter}`, created: Date.now(), type, data: { sessionID, ...data } };
+    for (const subscriber of subscribers) subscriber.push(evt);
   };
-  return { ctx, hooks, calls, emit };
+
+  /** @param {string | null} dir @param {{ get?: Function, worktree?: string }} [opts] */
+  const ctx = (dir, { get, worktree } = {}) => {
+    const hooks = {};
+    const calls = { synthetic: [], get: [], settled: [] };
+    // A get override replaces the table lookup for this ctx, but its calls are still recorded and
+    // settle whether it resolves or rejects.
+    const lookup = async ({ sessionID }) => {
+      calls.get.push(sessionID);
+      log.get.push(sessionID);
+      try {
+        if (get) return await get(sessionID, dir);
+        if (!Object.hasOwn(sessions, sessionID)) {
+          const err = new Error(`session ${sessionID} not found`);
+          err.name = 'Session.NotFoundError';
+          throw err;
+        }
+        return sessions[sessionID];
+      } finally {
+        calls.settled.push(sessionID);
+        log.settled.push(sessionID);
+      }
+    };
+    const host = {
+      tool: {
+        hook: async (name, fn) => {
+          hooks[name] = fn;
+        },
+      },
+      session: {
+        hook: async (name, fn) => {
+          hooks[`session.${name}`] = fn;
+        },
+        get: lookup,
+        synthetic: async (args) => {
+          if (synthetic) await synthetic(args);
+          calls.synthetic.push(args);
+          return {};
+        },
+      },
+      event: {
+        /** @param {{ signal?: AbortSignal }} [opts] */
+        subscribe: ({ signal } = {}) => {
+          const queue = [];
+          let wake = null;
+          const wakeUp = () => {
+            const r = wake;
+            wake = null;
+            r?.();
+          };
+          const subscriber = {
+            push: (evt) => {
+              queue.push(evt);
+              wakeUp();
+            },
+          };
+          const remove = () => {
+            subscribers.delete(subscriber);
+            wakeUp();
+          };
+          // Registered synchronously, before the generator body runs, so an emit right after setup
+          // reaches this instance.
+          subscribers.add(subscriber);
+          signal?.addEventListener('abort', remove, { once: true });
+          return (async function* stream() {
+            try {
+              while (!signal?.aborted) {
+                if (queue.length) {
+                  yield queue.shift();
+                  continue;
+                }
+                await new Promise((r) => {
+                  wake = r;
+                });
+                wake = null;
+              }
+            } finally {
+              signal?.removeEventListener('abort', remove);
+              subscribers.delete(subscriber);
+            }
+          })();
+        },
+      },
+    };
+    if (typeof dir === 'string') host.location = { directory: dir };
+    if (typeof worktree === 'string') host.worktree = worktree;
+    return { ctx: host, hooks, calls };
+  };
+
+  return { ctx, emit, sessions, calls: log };
+}
+
+// A fake OpenCode 2.4.1 plugin ctx (see fixtures/spike/opencode-plugin.mjs) that records hook
+// registrations, session lookups and synthetic messages. `emit` feeds the event stream. Unlike the
+// shared server, this legacy one-ctx wrapper buffers emits until its first subscriber registers, then
+// flushes them in order, as it always has.
+/** @param {string | null} dir @param {{ sessions?: Record<string, unknown>, synthetic?: Function }} [opts] */
+export function fakeOpencodeCtx(dir, { sessions = {}, synthetic } = {}) {
+  const server = fakeOpencodeServer({ sessions, synthetic });
+  const f = server.ctx(dir);
+  const buffered = [];
+  let subscribed = false;
+  const emit = (type, sessionID, data) => {
+    if (subscribed) return server.emit(type, sessionID, data);
+    buffered.push([type, sessionID, data]);
+  };
+  const subscribe = f.ctx.event.subscribe;
+  f.ctx.event.subscribe = (opts) => {
+    const stream = subscribe(opts);
+    if (!subscribed) {
+      subscribed = true;
+      for (const args of buffered.splice(0)) server.emit(...args);
+    }
+    return stream;
+  };
+  return { ...f, emit };
 }
 
 export async function until(fn, ms = 4000, what = 'condition') {
