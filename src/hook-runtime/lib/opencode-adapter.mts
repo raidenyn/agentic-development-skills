@@ -494,14 +494,16 @@ async function setup(
   };
 
   // The parentID walk. A lookup error or timeout, a cycle or the depth cap makes the session a root.
-  async function walk(sid: string, deadline?: number): Promise<Who> {
+  // The walk always waits on the shared reads at their full budget: a caller's shorter allowance is
+  // raced in `identityWithin`, never applied here, so a caller-local timeout cannot be cached.
+  async function walk(sid: string): Promise<Who> {
     const root = { sessionId: sid, agentId: 'main' };
     const visited = new Set([sid]);
     let cur = sid;
     for (let depth = 0; depth < MAX_DEPTH; depth++) {
       let parent = parents.get(cur);
       if (parent === undefined) {
-        const r = await recordWithin(cur, deadline);
+        const r = await record(cur);
         // A parent supplied by `session.created` while the read was pending wins over the record.
         const known = parents.get(cur);
         if (known !== undefined) parent = known;
@@ -518,13 +520,20 @@ async function setup(
     }
     return root;
   }
-  const identity = (sid: string, deadline?: number): Promise<Who> => {
+  // Only a real walk result is cached. A caller with a deadline races this promise in
+  // `identityWithin` and gets a local fallback on timeout, while the walk keeps running and fills
+  // the cache with its real result for every later caller.
+  const identity = (sid: string): Promise<Who> => {
     if (!identities.has(sid))
       identities.set(
         sid,
-        walk(sid, deadline).catch(() => ({ sessionId: sid, agentId: 'main' })),
+        walk(sid).catch(() => ({ sessionId: sid, agentId: 'main' })),
       );
     return identities.get(sid) as Promise<Who>;
+  };
+  const identityWithin = async (sid: string, deadline?: number): Promise<Who> => {
+    const r = await waitFor(identity(sid), deadline);
+    return 'timedOut' in r || 'error' in r ? { sessionId: sid, agentId: 'main' } : r.value;
   };
 
   const background = (sid: string): number => {
@@ -593,8 +602,12 @@ async function setup(
   async function persistDeferredMark(sid: string, deadline?: number): Promise<void> {
     if (!unwritten.has(sid)) return;
     unwritten.delete(sid);
-    const who = await identity(sid, deadline);
-    if (!disposed) writeMark(sid, who);
+    const r = await waitFor(identity(sid), deadline);
+    if ('timedOut' in r || 'error' in r) {
+      unwritten.add(sid); // keep it for a later accepted path; nothing is written from a guess
+      return;
+    }
+    if (!disposed) writeMark(sid, r.value);
   }
   async function setMark(sid: string): Promise<void> {
     compacted.add(sid);
@@ -637,7 +650,7 @@ async function setup(
       started.set(
         sid,
         (async () => {
-          const who = await identity(sid, deadline);
+          const who = await identityWithin(sid, deadline);
           await sessionStart(sid, who, takeMark(sid, who, { persistedOnly: true }));
         })().catch(() => {}),
       );
@@ -656,9 +669,12 @@ async function setup(
     if (from === 'hook' ? o === 'foreign' : o !== 'own') return null;
     await persistDeferredMark(sid, deadline);
     if (disposed) return null;
-    await ensureStarted(sid, deadline);
+    // An `ensureStarted` started by an event has no hook deadline; race it so the hook's total wait
+    // stays within its allowance, then dispatch on the hook evidence if it ran out. Session.start
+    // still runs for the session; only its ordering against this hook is traded on timeout.
+    await waitFor(ensureStarted(sid, deadline) ?? Promise.resolve(), deadline);
     if (disposed) return null;
-    return identity(sid, deadline);
+    return identityWithin(sid, deadline);
   }
 
   // Detached turn ends: one in flight per session, a FIFO behind it, every entry runs.

@@ -1698,8 +1698,7 @@ test('a hook shares one lookup allowance between the session and its parent', as
   const r = await repo();
   const S = 'ses_budgetchild00000000000000001';
   const P = 'ses_budgetparent0000000000000001';
-  const base = Date.now();
-  let t = 0;
+  let offset = 0;
   const delays = [];
   const clock = {
     setTimer: (fn, ms) => {
@@ -1717,17 +1716,21 @@ test('a hook shares one lookup allowance between the session and its parent', as
     dir: r.dir,
     handlers: [handler],
     clock,
-    now: () => base + t,
+    now: () => Date.now() + offset,
     sessions: {},
     get: (id) => (id === S ? gate.then(() => ({ id: S, parentID: P })) : new Promise(() => {})),
   });
   const call = p.hooks['execute.before'](shellInput(S, 'echo hi'));
   await until(() => p.calls.get.includes(S), 4000, 'the session read');
-  t = 1500;
+  offset = 1500;
   releaseS();
   await until(() => p.calls.get.includes(P), 4000, 'the parent read');
-  assert.equal(delays.at(-1), 500, "the parent read gets the session read's remaining allowance");
-  await call;
+  const outcome = await Promise.race([call.then(() => 'done'), sleep(1000).then(() => 'hung')]);
+  assert.equal(outcome, 'done', "the hook's wait is bounded by the remaining allowance");
+  assert.ok(
+    delays.some((ms) => ms > 0 && ms <= 600),
+    'the bounded wait uses the remaining allowance, not the full read',
+  );
   assert.equal(p.calls.get.filter((id) => id === P).length, 1);
   assert.ok(seen.some((s) => s.e.type === 'tool.before' && s.sessionId === S));
 });
@@ -1926,8 +1929,7 @@ test('a shortened hook wait does not poison the shared parent record', async () 
   const other = await repo();
   const S = 'ses_poison00000000000000000001';
   const P = 'ses_poisonparent000000000000001';
-  const base = Date.now();
-  let t = 0;
+  let offset = 0;
   let releaseS;
   const gate = new Promise((res) => {
     releaseS = res;
@@ -1944,10 +1946,10 @@ test('a shortened hook wait does not poison the shared parent record', async () 
     throw new Error(`session ${id} not found`);
   };
   const { handler, seen } = ownershipRecorder();
-  const p = await plugin({ dir: r.dir, handlers: [handler], now: () => base + t, sessions: {}, get });
+  const p = await plugin({ dir: r.dir, handlers: [handler], now: () => Date.now() + offset, sessions: {}, get });
   const call = p.hooks['execute.before'](shellInput(S, 'echo hi'));
   await until(() => p.calls.get.includes(S), 4000, 'the session read');
-  t = 1700;
+  offset = 1700;
   releaseS();
   const outcome = await Promise.race([call.then(() => 'done'), sleep(1000).then(() => 'hung')]);
   assert.equal(outcome, 'done', 'the hook stops waiting after its allowance');
@@ -1975,4 +1977,73 @@ test('a terminal event still starts a session on a hostless instance', async () 
     'the terminal session start',
   );
   assert.equal(p.calls.get.filter((id) => id === S).length, 1);
+});
+
+test('a hook joining an event-started identity walk stays within its allowance', async () => {
+  const r = await repo();
+  const S = 'ses_eventidentity0000000000000001';
+  const P = 'ses_eventparent00000000000000001';
+  const clock = lookupClock();
+  let offset = 0;
+  const get = (id) => {
+    if (id === S) return Promise.resolve({ id: S, parentID: P });
+    return new Promise(() => {}); // the parent read never resolves; only its held budget ends it
+  };
+  const { handler, seen } = ownershipRecorder();
+  const p = await plugin({
+    dir: r.dir,
+    handlers: [handler],
+    clock,
+    now: () => Date.now() + offset,
+    sessions: {},
+    get,
+  });
+  // The event starts the session and its identity walk with no hook deadline.
+  p.emit('session.execution.started', S);
+  await until(() => p.calls.get.includes(P), 4000, 'the event identity walk');
+  // The hook computes its deadline synchronously; the allowance then burns down by 1700 ms.
+  const call = p.hooks['execute.before'](shellInput(S, 'echo hi'));
+  offset = 1700;
+  const outcome = await Promise.race([call.then(() => 'done'), sleep(1200).then(() => 'hung')]);
+  clock.fire();
+  await call;
+  assert.equal(outcome, 'done', 'the hook does not wait for the event-started identity');
+  assert.ok(seen.some((s) => s.e.type === 'tool.before' && s.sessionId === S));
+});
+
+test('a caller-local identity timeout does not poison the cached identity', async () => {
+  const r = await repo();
+  const S = 'ses_identitycache00000000000001';
+  const P = 'ses_identityparent00000000000001';
+  let offset = 0;
+  let releaseS;
+  const gate = new Promise((res) => {
+    releaseS = res;
+  });
+  const get = async (id) => {
+    if (id === S) {
+      await gate;
+      return { id: S, parentID: P };
+    }
+    if (id === P) {
+      await sleep(600);
+      return { id: P };
+    }
+    throw new Error(`session ${id} not found`);
+  };
+  const { handler, seen } = ownershipRecorder();
+  const p = await plugin({ dir: r.dir, handlers: [handler], now: () => Date.now() + offset, sessions: {}, get });
+  const first = p.hooks['execute.before'](shellInput(S, 'echo one'));
+  await until(() => p.calls.get.includes(S), 4000, 'the session read');
+  offset = 1700;
+  releaseS();
+  const outcome = await Promise.race([first.then(() => 'done'), sleep(1000).then(() => 'hung')]);
+  assert.equal(outcome, 'done', 'the first hook stops waiting after its allowance');
+  await until(() => p.calls.settled.includes(P), 4000, 'the real parent record');
+  await sleep(50);
+  assert.equal(p.calls.get.filter((id) => id === P).length, 1, 'the walk read the parent once');
+  await p.hooks['execute.before'](shellInput(S, 'echo two'));
+  const last = seen.filter((s) => s.e.type === 'tool.before').at(-1);
+  assert.equal(last.sessionId, P, 'the cached identity is the real parent, not a caller fallback');
+  assert.equal(last.agentId, S);
 });
