@@ -216,13 +216,20 @@ test("OpenCode: one server, two checkouts: a failing B never blocks A's session"
     turn(server.emit, SA);
     turn(server.emit, SB);
     await until(() => bCtx.calls.synthetic.some((s) => s.sessionID === SB && s.resume === true), 15000, "B's block");
+    // The synthetic is recorded before the adapter confirms the charge, so wait for B's own committed
+    // charge: its own turn end ran for real, not merely delivered a block.
+    await until(() => b.blocks('opencode', SB)?.charges.filter((c) => c.confirmed).length === 1, 15000, "B's charge");
+    // Each instance's ownership lookup for the other's session settled before its absence is asserted.
+    await until(() => bCtx.calls.settled.includes(SA), 15000, "B's lookup for A's session");
+    await until(() => aCtx.calls.settled.includes(SB), 15000, "A's lookup for B's session");
     await until(() => a.passRecord() !== null, 15000, "A's pass");
-    await unchanged(() => b.log().length);
+    await unchanged(() => `${a.log().length}:${b.log().length}`);
     assert.equal(
       b.log().length,
       1,
       `B ran 1 check, not one per turn end; it answered ${JSON.stringify(bCtx.calls.synthetic.map((s) => s.sessionID))}`,
     );
+    assert.equal(b.blocks('opencode', SB)?.charges.length, 1, "B's own turn end committed one charge");
     assert.deepEqual(
       bCtx.calls.synthetic.filter((s) => s.sessionID === SA),
       [],
@@ -247,11 +254,18 @@ test('OpenCode: a checkout used from two folders runs verify once per turn end',
   todo: 'issue #74, fixed in the next commit',
 }, async () => {
   const SS = 'ses_subfolder0000000000000001';
+  // A root-owned session whose start proves the root's stream advanced past SS's turn end (finding 2).
+  const CANARY = 'ses_rootstart0000000000000001';
   const a = await installed();
   a.fail();
   const subDir = join(a.dir, 'sub');
   mkdirSync(subDir);
-  const server = fakeOpencodeServer({ sessions: { [SS]: { id: SS, location: { directory: subDir } } } });
+  const server = fakeOpencodeServer({
+    sessions: {
+      [SS]: { id: SS, location: { directory: subDir } },
+      [CANARY]: { id: CANARY, location: { directory: a.dir } },
+    },
+  });
   const root = await onServer(server, a.dir);
   let sub;
   try {
@@ -260,11 +274,21 @@ test('OpenCode: a checkout used from two folders runs verify once per turn end',
     sub = await onServer(server, subDir);
     await sub.hooks['session.prompt']({ sessionID: SS, prompt: { text: 'x' } });
     turn(server.emit, SS);
+    // Same event stream, so once the root reads CANARY it has processed SS's turn end. The root is
+    // seeded for SS and makes no lookup for it (design D1), so its own decision is not observable.
+    server.emit('session.execution.started', CANARY);
     await until(
       () => [...root.calls.synthetic, ...sub.calls.synthetic].some((s) => s.sessionID === SS && s.resume),
       15000,
       'the block',
     );
+    // The synthetic precedes the acknowledgement; wait for the committed charge of the one serve.
+    await until(
+      () => (a.blocks('opencode', SS)?.charges.filter((c) => c.confirmed).length ?? 0) >= 1,
+      15000,
+      'the committed charge',
+    );
+    await until(() => root.calls.settled.includes(CANARY), 15000, "the root stream's later event");
     await unchanged(() => a.log().length);
     assert.equal(
       a.log().length,
@@ -272,6 +296,7 @@ test('OpenCode: a checkout used from two folders runs verify once per turn end',
       `one check per turn end; root answered ${JSON.stringify(root.calls.synthetic.map((s) => s.sessionID))}, ` +
         `sub answered ${JSON.stringify(sub.calls.synthetic.map((s) => s.sessionID))}`,
     );
+    assert.equal(a.blocks('opencode', SS)?.charges.length, 1, 'one turn end, one charge');
     const resumes = [...root.calls.synthetic, ...sub.calls.synthetic].filter((s) => s.sessionID === SS && s.resume);
     assert.equal(resumes.length, 1, JSON.stringify(resumes));
     assert.equal(sub.calls.synthetic.filter((s) => s.sessionID === SS && s.resume).length, 1);
