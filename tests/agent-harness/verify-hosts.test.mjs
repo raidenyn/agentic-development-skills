@@ -143,11 +143,38 @@ const turn = (emit, sid) => {
 
 // One plugin instance on one folder of a shared fake server, as OpenCode sets up one copy per
 // session folder. Each test disposes what it set up in its `finally`.
-/** @param {any} server @param {string} dir */
-async function onServer(server, dir) {
-  const f = server.ctx(dir);
+/** @param {any} server @param {string} dir @param {{ get?: Function, worktree?: string }} [opts] */
+async function onServer(server, dir, opts) {
+  const f = server.ctx(dir, opts);
   return { ...f, dispose: await createOpencodePlugin().setup(f.ctx) };
 }
+
+// A per-ctx `get` that holds one session id until the test releases it. A foreign turn end's only
+// wait before its ownership branch is this lookup, so releasing it and awaiting the settlement makes
+// the decision observable: after that branch a wrong-instance run starts at once, and a correct one
+// has nothing left to start.
+/** @param {any} server @param {string} sid */
+function heldGet(server, sid) {
+  let release;
+  const gate = new Promise((r) => {
+    release = r;
+  });
+  return {
+    release,
+    async get(sessionID) {
+      if (sessionID === sid) await gate;
+      if (!Object.hasOwn(server.sessions, sessionID)) {
+        const err = new Error(`session ${sessionID} not found`);
+        err.name = 'Session.NotFoundError';
+        throw err;
+      }
+      return server.sessions[sessionID];
+    },
+  };
+}
+
+/** A short drain after a controlled release, so a run starting right after the ownership branch can log. */
+const drainTick = (ms = 200) => new Promise((r) => setTimeout(r, ms));
 
 /** Waits until `read()` has returned the same value for `ms`, so a detached run that starts late is counted. */
 async function unchanged(read, ms = 500) {
@@ -206,10 +233,14 @@ test("OpenCode: one server, two checkouts: a failing B never blocks A's session"
       [SB]: { id: SB, location: { directory: b.dir } },
     },
   });
-  const aCtx = await onServer(server, a.dir);
+  // Each instance's lookup of the other's session is held until both own turns are observed, so the
+  // foreign turn end waits on the ownership branch instead of racing ahead of the barrier.
+  const aGet = heldGet(server, SB);
+  const bGet = heldGet(server, SA);
+  const aCtx = await onServer(server, a.dir, { get: aGet.get });
   let bCtx;
   try {
-    bCtx = await onServer(server, b.dir);
+    bCtx = await onServer(server, b.dir, { get: bGet.get });
     // The host routes each session's hooks to the instance of its folder; every instance gets every event.
     await aCtx.hooks['session.prompt']({ sessionID: SA, prompt: { text: 'a' } });
     await bCtx.hooks['session.prompt']({ sessionID: SB, prompt: { text: 'b' } });
@@ -219,10 +250,16 @@ test("OpenCode: one server, two checkouts: a failing B never blocks A's session"
     // The synthetic is recorded before the adapter confirms the charge, so wait for B's own committed
     // charge: its own turn end ran for real, not merely delivered a block.
     await until(() => b.blocks('opencode', SB)?.charges.filter((c) => c.confirmed).length === 1, 15000, "B's charge");
-    // Each instance's ownership lookup for the other's session settled before its absence is asserted.
-    await until(() => bCtx.calls.settled.includes(SA), 15000, "B's lookup for A's session");
-    await until(() => aCtx.calls.settled.includes(SB), 15000, "A's lookup for B's session");
     await until(() => a.passRecord() !== null, 15000, "A's pass");
+    // Both own turns are done and both foreign lookups are in flight; release them. Their settlement is
+    // each foreign turn end's only await before its ownership branch, so the drain tick below lets a
+    // wrong-instance run start, and the quiet window stays as the final backstop.
+    await until(() => bCtx.calls.get.includes(SA) && aCtx.calls.get.includes(SB), 15000, 'both foreign lookups');
+    aGet.release();
+    bGet.release();
+    await until(() => bCtx.calls.settled.includes(SA), 15000, "B's ownership decision for A's session");
+    await until(() => aCtx.calls.settled.includes(SB), 15000, "A's ownership decision for B's session");
+    await drainTick();
     await unchanged(() => `${a.log().length}:${b.log().length}`);
     assert.equal(
       b.log().length,
@@ -266,7 +303,11 @@ test('OpenCode: a checkout used from two folders runs verify once per turn end',
       [CANARY]: { id: CANARY, location: { directory: a.dir } },
     },
   });
-  const root = await onServer(server, a.dir);
+  // The root is seeded for SS and makes no lookup for it (design D1), so hold the canary's lookup to
+  // observe the root's SS decision: the same stream handles SS's turn end first, and its decision
+  // microtasks precede the canary lookup this test releases by hand.
+  const canaryGet = heldGet(server, CANARY);
+  const root = await onServer(server, a.dir, { get: canaryGet.get });
   let sub;
   try {
     // The host publishes session.created before it sets up the subfolder's instance (apply.md).
@@ -274,8 +315,7 @@ test('OpenCode: a checkout used from two folders runs verify once per turn end',
     sub = await onServer(server, subDir);
     await sub.hooks['session.prompt']({ sessionID: SS, prompt: { text: 'x' } });
     turn(server.emit, SS);
-    // Same event stream, so once the root reads CANARY it has processed SS's turn end. The root is
-    // seeded for SS and makes no lookup for it (design D1), so its own decision is not observable.
+    // Same event stream: the root's SS turn end is decided before it issues this later lookup.
     server.emit('session.execution.started', CANARY);
     await until(
       () => [...root.calls.synthetic, ...sub.calls.synthetic].some((s) => s.sessionID === SS && s.resume),
@@ -288,7 +328,12 @@ test('OpenCode: a checkout used from two folders runs verify once per turn end',
       15000,
       'the committed charge',
     );
-    await until(() => root.calls.settled.includes(CANARY), 15000, "the root stream's later event");
+    // Release after the lookup is issued; its settlement proves the root passed SS's ownership branch,
+    // after which a wrong-instance run starts at once and a correct one has nothing left to start.
+    await until(() => root.calls.get.includes(CANARY), 15000, 'the root canary lookup');
+    canaryGet.release();
+    await until(() => root.calls.settled.includes(CANARY), 15000, "the root's SS decision");
+    await drainTick();
     await unchanged(() => a.log().length);
     assert.equal(
       a.log().length,
