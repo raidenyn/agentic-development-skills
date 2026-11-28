@@ -8,7 +8,7 @@ export const HOST = 'claude-code';
 
 // Event -> host timeout in seconds, written by install into .claude/settings.json.
 export const CLAUDE_EVENTS: Readonly<Record<string, number>> = Object.freeze({
-  PreToolUse: 10,
+  PreToolUse: 30,
   PostToolUse: 1800,
   PostToolUseFailure: 1800,
   UserPromptSubmit: 10,
@@ -144,4 +144,26 @@ export function toOutput(hookEventName: string, merged: Partial<DispatchResult> 
     default:
       return null; // PreCompact has no channel; its notices are dropped.
   }
+}
+
+// The deny JSON a crash writes when a handler armed a tool.before call but the entry never wrote the
+// merged result. `armed` maps handler name to its armed text; order follows the name.
+export function crashOutput({
+  armed,
+  written,
+  reason = 'unknown error',
+}: {
+  armed: Record<string, string>;
+  written: boolean;
+  reason?: unknown;
+}): string | null {
+  if (written) return null;
+  const texts = Object.keys(armed)
+    .sort()
+    .map((name) => armed[name])
+    .filter((text) => typeof text === 'string' && text !== '');
+  if (!texts.length) return null;
+  const denial = `${texts.join(JOIN)}${JOIN}hook-runtime failed on tool.before: ${String(reason)}`;
+  const out = toOutput('PreToolUse', { deny: denial });
+  return out ? JSON.stringify(out) : null;
 }

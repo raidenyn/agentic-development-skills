@@ -177,6 +177,8 @@ export function createRuntime({ repoRoot, host, handlers = [], problems = [], no
       config,
       signal: controller.signal,
       trace() {},
+      // A proof runs on behalf of the requesting event: it can never arm that event's deny.
+      failClosed() {},
     };
     ownerCtx.proof = (n) => proof(n, ownerCtx);
     try {
@@ -197,7 +199,7 @@ export function createRuntime({ repoRoot, host, handlers = [], problems = [], no
   }
 
   async function runHandler(handler, event, opts) {
-    const { workDeadline, deadlines, config, hostDeadline } = opts;
+    const { workDeadline, deadlines, config, hostDeadline, onArm } = opts;
     const type = event.type;
     const budget = positive(handler.timeouts?.[type]) ?? positive(deadlines?.[type]) ?? DEFAULT_DEADLINE_MS;
     const t0 = now();
@@ -206,6 +208,7 @@ export function createRuntime({ repoRoot, host, handlers = [], problems = [], no
     const controller = new AbortController();
     let open = true;
     let traced;
+    let armed = null;
     const ctx = {
       repoRoot,
       host,
@@ -219,11 +222,23 @@ export function createRuntime({ repoRoot, host, handlers = [], problems = [], no
       trace: (outcome) => {
         if (open) traced = String(outcome);
       },
+      failClosed: (text) => {
+        if (open && type === 'tool.before' && typeof text === 'string' && text !== '') {
+          armed = text;
+          onArm?.(handler.name, text, 'arm');
+        }
+      },
     };
-    const fail = (reason) => ({
-      failure: failureNotice(handler.name, type, reason, handler.manual),
-      outcome: 'failed',
-    });
+    // An armed call that fails keeps its text and becomes a deny carrying the ordinary failure line.
+    const fail = (reason) => {
+      const line = failureNotice(handler.name, type, reason, handler.manual);
+      if (armed !== null) {
+        const text = `${armed}${JOIN}${line}`;
+        onArm?.(handler.name, text, 'result');
+        return { result: { kind: 'deny', text }, outcome: 'failed-closed' };
+      }
+      return { failure: line, outcome: 'failed' };
+    };
 
     let pending;
     try {
@@ -263,10 +278,12 @@ export function createRuntime({ repoRoot, host, handlers = [], problems = [], no
       if (isObject(first.value) && typeof first.value.release === 'function') callQuietly(first.value.release);
       return fail(v.error);
     }
+    // An armed call that ends cleanly keeps only the deny it produced, if any.
+    if (armed !== null) onArm?.(handler.name, v.kind === 'deny' ? v.text : null, 'result');
     return { result: v.kind ? v : null, outcome: traced ?? (v.kind ? 'result' : 'null') };
   }
 
-  async function dispatch(event, { sessionId, agentId, hostDeadline, workDeadline: wd } = {}) {
+  async function dispatch(event, { sessionId, agentId, hostDeadline, workDeadline: wd, onArm } = {}) {
     const type = event?.type;
     const notices = [...problems];
     const outcomes = {};
@@ -313,6 +330,7 @@ export function createRuntime({ repoRoot, host, handlers = [], problems = [], no
         hostDeadline,
         sessionId,
         agentId,
+        onArm,
       });
       outcomes[handler.name] = r.outcome;
       if (r.failure) notices.push(r.failure);

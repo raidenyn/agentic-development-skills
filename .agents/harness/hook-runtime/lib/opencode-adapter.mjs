@@ -664,6 +664,8 @@ async function setup(ctx, { runtimeFactory, setTimer, clearTimer, capabilities, 
   // not a drop: a superseded turn end still has to release its result.
   async function run(sid, event, who, startedAt = now(), received = {}) {
     const { workDeadline, hostDeadline } = eventDeadlines(handlers, event, startedAt, deadlines);
+    // The arms of this event: a dispatch-level crash after an arm still denies instead of failing open.
+    const armed = new Map();
     let out;
     try {
       const merged = await runtime.dispatch(event, {
@@ -671,10 +673,18 @@ async function setup(ctx, { runtimeFactory, setTimer, clearTimer, capabilities, 
         agentId: who.agentId,
         workDeadline,
         hostDeadline,
+        onArm: (handler, text) => {
+          if (text === null) armed.delete(handler);
+          else armed.set(handler, text);
+        },
       });
       out = { ...merged, notices: Array.isArray(merged?.notices) ? merged.notices : [] };
     } catch (err) {
-      out = { notices: [failureNotice('hook-runtime', event.type, errText(err))] };
+      const names = [...armed.keys()].sort();
+      const text = names.map((name) => armed.get(name)).join(JOIN);
+      out = text
+        ? { notices: [], deny: `${text}${JOIN}hook-runtime failed on ${event.type}: ${errText(err)}` }
+        : { notices: [failureNotice('hook-runtime', event.type, errText(err))] };
     }
     if (foreignNow(sid)) return null;
     const trace = {
@@ -1043,7 +1053,8 @@ async function setup(ctx, { runtimeFactory, setTimer, clearTimer, capabilities, 
       // A seed can land after `run`'s check and before this caller resumes.
       if (foreignNow(input.sessionID)) return;
       queueSystem(input.sessionID, merged.notices);
-      if (typeof merged.deny === 'string' && !disposed) deny = merged.deny;
+      // A dispose during the call does not open an armed tool.before: the deny still reaches the host.
+      if (typeof merged.deny === 'string') deny = merged.deny;
     } catch {}
     // The deny itself is a visible effect: check ownership once more immediately before throwing.
     if (deny !== undefined && !foreignNow(sid)) throw new Error(deny);

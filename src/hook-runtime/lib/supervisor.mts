@@ -39,6 +39,8 @@ export interface WorkerHandler extends Handler {
   close(opts?: { cleanupDeadline?: number }): Promise<void>;
   workerGens(): number[];
 }
+// Builds one worker of a generation. Tests replace it to make the Worker constructor fail.
+type CreateWorker = (gen: number) => Worker;
 
 const ENTRY = fileURLToPath(new URL('./worker-entry.mjs', import.meta.url));
 export const POOL_SIZE = 4;
@@ -290,11 +292,7 @@ class WorkerRecord {
     this.locks = new Map(); // lockId -> {handle, requestId, pgids}
     this.children = new Map(); // callId -> pgid
     generations.set(this.gen, this);
-    this.worker = new Worker(ENTRY, {
-      workerData: { handlerPath: join(pool.toolDir, 'handler.mjs'), workerGen: this.gen },
-      stdout: true,
-      stderr: true,
-    });
+    this.worker = pool.createWorker(this.gen);
     // Handler output must never reach the host's stdout (Claude Code reads hook JSON there).
     const toStderr = (d: Buffer) => {
       try {
@@ -416,6 +414,11 @@ class WorkerRecord {
       case 'trace': {
         const p = this.pending.get(`event:${requestId}`);
         if (p && this.busy === requestId) p.ctx!.trace?.(msg.outcome);
+        return;
+      }
+      case 'fail-closed': {
+        const p = this.pending.get(`event:${requestId}`);
+        if (p && this.busy === requestId) p.ctx!.failClosed?.(msg.text);
         return;
       }
       case 'proof.request':
@@ -653,23 +656,38 @@ class HandlerPool {
   declare toolDir: string;
   declare tool: string;
   declare loadBudgetMs: number;
+  declare createWorker: CreateWorker;
   declare workers: WorkerRecord[];
   declare waiters: (() => void)[];
   declare closed: boolean;
 
-  constructor(toolDir: string, tool: string, loadBudgetMs: number) {
+  constructor(toolDir: string, tool: string, loadBudgetMs: number, createWorker?: CreateWorker) {
     this.toolDir = toolDir;
     this.tool = tool;
     this.loadBudgetMs = loadBudgetMs;
+    this.createWorker =
+      createWorker ??
+      ((gen) =>
+        new Worker(ENTRY, {
+          workerData: { handlerPath: join(toolDir, 'handler.mjs'), workerGen: gen },
+          stdout: true,
+          stderr: true,
+        }));
     this.workers = [];
     this.waiters = [];
     this.closed = false;
   }
 
   spawnWorker(budgetMs: number = this.loadBudgetMs): WorkerRecord {
-    const rec = new WorkerRecord(this, budgetMs);
-    this.workers.push(rec);
-    return rec;
+    try {
+      const rec = new WorkerRecord(this, budgetMs);
+      this.workers.push(rec);
+      return rec;
+    } catch (err) {
+      // The constructor registered its generation before building the worker, so drop that record.
+      generations.delete(genCounter);
+      throw err;
+    }
   }
 
   remove(rec: WorkerRecord): void {
@@ -684,7 +702,13 @@ class HandlerPool {
 
   replenish(): void {
     if (this.closed || this.workers.length) return;
-    const rec = this.spawnWorker();
+    let rec: WorkerRecord;
+    try {
+      rec = this.spawnWorker();
+    } catch {
+      // A pool that cannot build a worker stays short; the next acquire reports the failure.
+      return;
+    }
     rec.ready.then(
       () => rec.refresh(),
       () => {},
@@ -782,9 +806,13 @@ class HandlerPool {
 // `loaded`. Rejects when the handler is still loading after loadBudgetMs, or fails to load.
 export async function startWorker(
   toolDir: string,
-  { loadBudgetMs = 2000, tool = basename(toolDir) }: { loadBudgetMs?: number; tool?: string } = {},
+  {
+    loadBudgetMs = 2000,
+    tool = basename(toolDir),
+    createWorker,
+  }: { loadBudgetMs?: number; tool?: string; createWorker?: CreateWorker } = {},
 ): Promise<WorkerHandler> {
-  const pool = new HandlerPool(toolDir, tool, loadBudgetMs);
+  const pool = new HandlerPool(toolDir, tool, loadBudgetMs, createWorker);
   const rec = pool.spawnWorker();
   rec.busy = 'reserved';
   let meta: WorkerMeta;

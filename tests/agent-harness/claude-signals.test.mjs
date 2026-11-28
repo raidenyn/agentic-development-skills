@@ -6,7 +6,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileS
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { ASSETS, tempRepo, until } from './helpers.mjs';
+import { ASSETS, linkedWorktree, tempRepo, until } from './helpers.mjs';
 import { installBoth, verifyRepo } from './verify-helpers.mjs';
 
 const { main, closeAll, onSignal } = await import(pathToFileURL(join(ASSETS.hookRuntime, 'claude.mjs')).href);
@@ -271,4 +271,70 @@ test('SIGTERM before the payload: the listeners are already installed and the ex
   assert.notEqual(res, 'timeout');
   assert.equal(res.code, 0, entry.out.stderr);
   assert.equal(entry.out.stdout, '');
+});
+
+// ---- fail-closed arming and the crash output ----------------------------------------------------
+
+function installHandler(dir, source, name = 'test-handler') {
+  const src = join(dir, '.src', `${name}-${Date.now()}-${Math.random()}`);
+  mkdirSync(src, { recursive: true });
+  writeFileSync(join(src, 'tool.json'), JSON.stringify({ name, version: '0.1.0', handler: true }));
+  writeFileSync(join(src, 'handler.mjs'), source);
+  assert.equal(installTool({ sourceDir: src, repoRoot: dir }).code, 0);
+}
+
+async function handlerRepo(source) {
+  const r = await tempRepo();
+  cleanups.push(r.cleanup);
+  installHandler(r.dir, source);
+  return r;
+}
+
+const ARMED_STUCK = `
+  import { writeFileSync } from 'node:fs';
+  import { join } from 'node:path';
+  export default {
+    name: 'test-handler', events: ['tool.before'], timeouts: { 'tool.before': 20000 },
+    handle(e, c) {
+      writeFileSync(join(c.repoRoot, 'armed.txt'), '1');
+      c.failClosed('R');
+      return new Promise(() => {});
+    },
+  };
+`;
+const armedPayload = (root) =>
+  JSON.parse(readFileSync(join(FIXTURES, 'PreToolUse-Bash.json'), 'utf8').replaceAll('/REPO', root));
+
+test('signal after arming prints the deny', async () => {
+  const r = await handlerRepo(ARMED_STUCK);
+  const entry = spawnEntry(r.dir, { payload: armedPayload(r.dir) });
+  await until(() => existsSync(join(r.dir, 'armed.txt')), 5000, 'the handler to arm');
+  // Let the fail-closed message reach the main thread before the signal.
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  entry.child.kill('SIGTERM');
+  const res = await Promise.race([entry.exited, timeout(6000)]);
+  assert.notEqual(res, 'timeout', 'the entry exited within 6 s');
+  assert.equal(res.code, 0, entry.out.stderr);
+  const json = JSON.parse(entry.out.stdout);
+  assert.equal(json.hookSpecificOutput.permissionDecision, 'deny');
+  assert.match(json.hookSpecificOutput.permissionDecisionReason, /^R\n\nhook-runtime failed on tool\.before: /);
+});
+
+test('delegated crash after arming prints the deny', async () => {
+  const r = await tempRepo();
+  cleanups.push(r.cleanup);
+  const wt = await linkedWorktree(r);
+  cleanups.push(wt.cleanup);
+  assert.equal(installTool({ sourceDir: ASSETS.hookRuntime, repoRoot: wt.dir }).code, 0);
+  installHandler(wt.dir, ARMED_STUCK);
+  const entry = spawnEntry(r.dir, {
+    env: { HOOK_RUNTIME_TEST_REJECT_AFTER_ARM: 'arm' },
+    payload: armedPayload(wt.dir),
+  });
+  const res = await Promise.race([entry.exited, timeout(6000)]);
+  assert.notEqual(res, 'timeout', 'the entry exited within 6 s');
+  assert.equal(res.code, 0, entry.out.stderr);
+  const json = JSON.parse(entry.out.stdout);
+  assert.equal(json.hookSpecificOutput.permissionDecision, 'deny');
+  assert.match(json.hookSpecificOutput.permissionDecisionReason, /^R\n\nhook-runtime failed on tool\.before: test/);
 });

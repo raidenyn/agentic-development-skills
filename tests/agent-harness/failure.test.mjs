@@ -1,12 +1,75 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { ASSETS, runNode, tempRepo } from './helpers.mjs';
+import { ASSETS, linkedWorktree, runNode, tempRepo } from './helpers.mjs';
 
 const runtimeUrl = pathToFileURL(join(ASSETS.hookRuntime, 'lib', 'runtime.mjs')).href;
 const { createRuntime } = await import(runtimeUrl);
+const { installTool } = await import(pathToFileURL(join(ASSETS.hookRuntime, 'lib', 'install.mjs')).href);
+const { main, closeAll } = await import(pathToFileURL(join(ASSETS.hookRuntime, 'claude.mjs')).href);
+
+const CLAUDE_MJS = join(ASSETS.hookRuntime, 'claude.mjs');
+const FIXTURES = join(import.meta.dirname, 'fixtures', 'claude');
+const CMD = 'node "$CLAUDE_PROJECT_DIR/.agents/harness/hook-runtime/claude.mjs"';
+const fixture = (name, root) =>
+  JSON.parse(readFileSync(join(FIXTURES, `${name}.json`), 'utf8').replaceAll('/REPO', root));
+const SLOT = Symbol.for('agent-harness.hook-output');
+
+const created = [];
+after(async () => {
+  for (const cleanup of created.reverse()) await cleanup();
+});
+
+function installHandler(dir, source, name = 'test-handler') {
+  const src = join(dir, '.src', `${name}-${Date.now()}-${Math.random()}`);
+  mkdirSync(src, { recursive: true });
+  writeFileSync(join(src, 'tool.json'), JSON.stringify({ name, version: '0.1.0', handler: true }));
+  writeFileSync(join(src, 'handler.mjs'), source);
+  assert.equal(installTool({ sourceDir: src, repoRoot: dir }).code, 0);
+}
+
+async function handlerRepo(source, name = 'test-handler') {
+  const r = await tempRepo();
+  created.push(r.cleanup);
+  installHandler(r.dir, source, name);
+  return r;
+}
+
+const run = (r, payload, env = {}) =>
+  runNode(CLAUDE_MJS, [], {
+    cwd: r.dir,
+    input: JSON.stringify(payload),
+    env: { CLAUDE_PROJECT_DIR: r.dir, ...env },
+  });
+
+const hookEntry = (extra = {}) => ({ hooks: [{ type: 'command', command: CMD, ...extra }] });
+const gapReason = (text) => {
+  const match = /gap (\d+)/.exec(text);
+  assert.ok(match, `a gap was reported: ${text}`);
+  return Number(match[1]);
+};
+
+// Arms R and returns a valid result whose deny text reports the handler deadline gap.
+const GAP_HANDLER = `
+  export default {
+    name: 'test-handler', events: ['tool.before', 'turn.end'],
+    timeouts: { 'tool.before': 20000, 'turn.end': 1800000 },
+    handle: (e, c) =>
+      e.type === 'tool.before'
+        ? { deny: 'gap ' + (c.deadline - Date.now()) }
+        : { context: 'gap ' + (c.deadline - Date.now()) },
+  };
+`;
+
+// Arms R and never settles: only the deadline can end the call.
+const STUCK_HANDLER = `
+  export default {
+    name: 'test-handler', events: ['tool.before'], timeouts: { 'tool.before': 20000 },
+    handle(e, c) { c.failClosed('R'); return new Promise(() => {}); },
+  };
+`;
 
 const repo = await tempRepo();
 after(() => repo.cleanup());
@@ -209,4 +272,220 @@ test('a broken harness.json fails open', async () => {
   } finally {
     await repo.write('.agents/harness.json', '{}');
   }
+});
+
+// ---- fail-closed arming through the Claude Code entry -------------------------------------------
+
+test('an armed throwing handler at PreToolUse denies in the spawned entry', async () => {
+  const r = await handlerRepo(`
+    export default {
+      name: 'test-handler', events: ['tool.before'],
+      handle(e, c) { c.failClosed('R'); throw new Error('boom'); },
+    };
+  `);
+  const out = await run(r, fixture('PreToolUse-Bash', r.dir));
+  assert.equal(out.code, 0, out.stderr);
+  const json = JSON.parse(out.stdout);
+  assert.equal(json.hookSpecificOutput.permissionDecision, 'deny');
+  assert.match(
+    json.hookSpecificOutput.permissionDecisionReason,
+    /^R\n\nhook test-handler failed on tool\.before: boom/,
+  );
+});
+
+test('stale settings timeout still denies', async () => {
+  const r = await handlerRepo(STUCK_HANDLER);
+  await r.write('.claude/settings.json', JSON.stringify({ hooks: { PreToolUse: [hookEntry({ timeout: 10 })] } }));
+  const start = Date.now();
+  const out = await run(r, fixture('PreToolUse-Bash', r.dir));
+  const elapsed = Date.now() - start;
+  assert.equal(out.code, 0, out.stderr);
+  const reason = JSON.parse(out.stdout).hookSpecificOutput.permissionDecisionReason;
+  assert.match(reason, /^R\n\n/);
+  assert.match(reason, /timed out/);
+  assert.ok(elapsed >= 2800 && elapsed < 4500, `the deny was printed after ${elapsed} ms`);
+});
+
+test('unparsable settings use the mapped timeout', async () => {
+  const r = await handlerRepo(GAP_HANDLER);
+  await r.write('.claude/settings.json', '{');
+  const out = await run(r, fixture('PreToolUse-Bash', r.dir));
+  assert.equal(out.code, 0, out.stderr);
+  const reason = JSON.parse(out.stdout).hookSpecificOutput.permissionDecisionReason;
+  assert.ok(gapReason(reason) > 15000, reason);
+});
+
+test('delegated checkout uses the session timeout', async () => {
+  const r = await handlerRepo(STUCK_HANDLER);
+  const wt = await linkedWorktree(r);
+  created.push(wt.cleanup);
+  assert.equal(installTool({ sourceDir: ASSETS.hookRuntime, repoRoot: wt.dir }).code, 0);
+  installHandler(wt.dir, STUCK_HANDLER);
+  await r.write('.claude/settings.json', JSON.stringify({ hooks: { PreToolUse: [hookEntry({ timeout: 10 })] } }));
+  await wt.write('.claude/settings.json', JSON.stringify({ hooks: { PreToolUse: [hookEntry({ timeout: 30 })] } }));
+  const start = Date.now();
+  const out = await run(r, fixture('PreToolUse-Bash', wt.dir));
+  const elapsed = Date.now() - start;
+  assert.equal(out.code, 0, out.stderr);
+  const reason = JSON.parse(out.stdout).hookSpecificOutput.permissionDecisionReason;
+  assert.match(reason, /^R\n\n/);
+  assert.ok(elapsed < 4500, `the delegated deny was printed after ${elapsed} ms`);
+});
+
+test('missing PreToolUse timeout counts as 10', async () => {
+  const r = await handlerRepo(GAP_HANDLER);
+  await r.write('.claude/settings.json', JSON.stringify({ hooks: { PreToolUse: [hookEntry()], Stop: [hookEntry()] } }));
+  const pre = await run(r, fixture('PreToolUse-Bash', r.dir));
+  assert.equal(pre.code, 0, pre.stderr);
+  const preGap = gapReason(JSON.parse(pre.stdout).hookSpecificOutput.permissionDecisionReason);
+  assert.ok(preGap < 3500, `the PreToolUse gap is ${preGap} ms`);
+  const stop = await run(r, fixture('Stop', r.dir));
+  assert.equal(stop.code, 0, stop.stderr);
+  const stopGap = gapReason(JSON.parse(stop.stdout).systemMessage);
+  assert.ok(stopGap > 1000000, `the Stop gap is ${stopGap} ms`);
+});
+
+test('older delegator at turn end uses the mapped fallback', async () => {
+  const r = await handlerRepo(GAP_HANDLER);
+  const env = { CLAUDE_PROJECT_DIR: r.dir };
+  const pre = await main({
+    stdin: JSON.stringify(fixture('PreToolUse-Bash', r.dir)),
+    cwd: r.dir,
+    env,
+    resolved: true,
+  });
+  const preGap = gapReason(JSON.parse(pre.text).hookSpecificOutput.permissionDecisionReason);
+  assert.ok(preGap < 3500, `the PreToolUse gap is ${preGap} ms`);
+  await closeAll({ cleanupDeadline: Date.now() + 1000 });
+  const stop = await main({ stdin: JSON.stringify(fixture('Stop', r.dir)), cwd: r.dir, env, resolved: true });
+  const stopGap = gapReason(JSON.parse(stop.text).systemMessage);
+  assert.ok(stopGap > 1000000, `the Stop gap is ${stopGap} ms`);
+  await closeAll({ cleanupDeadline: Date.now() + 1000 });
+});
+
+test('local settings with permissions only use the mapped timeout', async () => {
+  const r = await handlerRepo(GAP_HANDLER);
+  await r.write('.claude/settings.local.json', JSON.stringify({ permissions: {} }));
+  const result = await main({
+    stdin: JSON.stringify(fixture('PreToolUse-Bash', r.dir)),
+    cwd: r.dir,
+    env: { CLAUDE_PROJECT_DIR: r.dir },
+  });
+  const reason = JSON.parse(result.text).hookSpecificOutput.permissionDecisionReason;
+  assert.ok(gapReason(reason) > 15000, reason);
+  await closeAll({ cleanupDeadline: Date.now() + 1000 });
+});
+
+test('two handlers armed keep only the later armed text', async () => {
+  const r = await handlerRepo(
+    `
+    export default {
+      name: 'a', events: ['tool.before'],
+      handle(e, c) { c.failClosed('A'); return null; },
+    };
+  `,
+    'a',
+  );
+  installHandler(
+    r.dir,
+    `
+    export default {
+      name: 'b', events: ['tool.before'], timeouts: { 'tool.before': 300 },
+      handle(e, c) { c.failClosed('B'); return new Promise(() => {}); },
+    };
+  `,
+    'b',
+  );
+  const now = () => {
+    const slot = globalThis[SLOT];
+    if (slot?.armed?.b && !slot?.armed?.a) throw new Error('late');
+    return Date.now();
+  };
+  const result = await main({
+    stdin: JSON.stringify(fixture('PreToolUse-Bash', r.dir)),
+    cwd: r.dir,
+    env: { CLAUDE_PROJECT_DIR: r.dir },
+    now,
+  });
+  const reason = JSON.parse(result.text).hookSpecificOutput.permissionDecisionReason;
+  assert.ok(reason.startsWith('B\n\n'), reason);
+  await closeAll({ cleanupDeadline: Date.now() + 1000 });
+});
+
+test('main catch returns the armed deny', async () => {
+  const r = await handlerRepo(`
+    export default {
+      name: 'a', events: ['tool.before'],
+      handle(e, c) { c.failClosed('R'); return { deny: 'D' }; },
+    };
+  `);
+  const now = () => {
+    if (globalThis[SLOT]?.armed?.a === 'D') throw new Error('late');
+    return Date.now();
+  };
+  const result = await main({
+    stdin: JSON.stringify(fixture('PreToolUse-Bash', r.dir)),
+    cwd: r.dir,
+    env: { CLAUDE_PROJECT_DIR: r.dir },
+    now,
+  });
+  assert.equal(JSON.parse(result.text).hookSpecificOutput.permissionDecisionReason, 'D');
+  await closeAll({ cleanupDeadline: Date.now() + 1000 });
+});
+
+test('crash after a valid deny before output writes the armed deny once', async () => {
+  const r = await handlerRepo(
+    `
+    export default {
+      name: 'a', events: ['tool.before'],
+      handle(e, c) { c.failClosed('R'); return { deny: 'D' }; },
+    };
+  `,
+    'a',
+  );
+  installHandler(
+    r.dir,
+    `
+    export default {
+      name: 'b', events: ['tool.before'],
+      async handle() { await new Promise((resolve) => setTimeout(resolve, 50)); return null; },
+    };
+  `,
+    'b',
+  );
+  const out = await run(r, fixture('PreToolUse-Bash', r.dir), { HOOK_RUNTIME_TEST_REJECT_AFTER_ARM: 'result' });
+  assert.equal(out.code, 0, out.stderr);
+  const reason = JSON.parse(out.stdout).hookSpecificOutput.permissionDecisionReason;
+  assert.match(reason, /^D\n\nhook-runtime failed on tool\.before: test/);
+});
+
+test('slot resets between in-process runs', async () => {
+  const r = await handlerRepo(`
+    export default {
+      name: 'a', events: ['tool.before'], timeouts: { 'tool.before': 100 },
+      handle(e, c) {
+        if (e.command === 'ARM') { c.failClosed('R'); return new Promise(() => {}); }
+        throw new Error('boom');
+      },
+    };
+  `);
+  const env = { CLAUDE_PROJECT_DIR: r.dir };
+  const firstPayload = fixture('PreToolUse-Bash', r.dir);
+  firstPayload.tool_input.command = 'ARM';
+  const first = await main({ stdin: JSON.stringify(firstPayload), cwd: r.dir, env });
+  assert.match(JSON.parse(first.text).hookSpecificOutput.permissionDecisionReason, /^R\n\n/);
+  await closeAll({ cleanupDeadline: Date.now() + 1000 });
+  const secondPayload = fixture('PreToolUse-Bash', r.dir);
+  secondPayload.tool_input.command = 'BOOM';
+  let calls = 0;
+  const now = () => {
+    calls += 1;
+    if (calls >= 2) throw new Error('now');
+    return Date.now();
+  };
+  const second = await main({ stdin: JSON.stringify(secondPayload), cwd: r.dir, env, now });
+  const json = JSON.parse(second.text);
+  assert.equal(json.hookSpecificOutput.permissionDecision, undefined, 'no armed deny survives the first run');
+  assert.match(json.hookSpecificOutput.additionalContext, /hook-runtime failed on tool\.before: now/);
+  await closeAll({ cleanupDeadline: Date.now() + 1000 });
 });

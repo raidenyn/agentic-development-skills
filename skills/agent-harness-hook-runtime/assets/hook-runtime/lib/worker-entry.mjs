@@ -13,6 +13,20 @@ let callCounter = 0;
 const calls = new Map(); // callId -> {resolve, onData?}
 const blocks = new Map(); // event requestId -> {ack, release}
 
+// The event this worker is currently running, so a crash can fail it closed instead of leaving the
+// supervisor to fail open. A concurrent proof crash is charged to the running event too.
+let current = null;
+const crash = (err) => {
+  if (current !== null) {
+    try {
+      post({ type: 'result', requestId: current, ok: false, error: errText(err) });
+    } catch {}
+  }
+  process.exit(1);
+};
+process.on('uncaughtException', crash);
+process.on('unhandledRejection', crash);
+
 function call(requestId, type, payload, extra = {}) {
   const callId = ++callCounter;
   return new Promise((resolve) => {
@@ -85,6 +99,9 @@ function buildContext(requestId, data) {
     signal: controller.signal,
     proof: (name) => call(requestId, 'proof.request', { name }).then((m) => m.value ?? null),
     trace: (outcome) => post({ type: 'trace', requestId, outcome: String(outcome) }),
+    failClosed: (text) => {
+      if (typeof text === 'string' && text !== '') post({ type: 'fail-closed', requestId, text });
+    },
     spawn: (argv, opts) => spawnVia(requestId, argv, opts),
     lock: {
       async acquire(dir) {
@@ -115,6 +132,7 @@ function sendResult(type, requestId, fields) {
 }
 
 async function runEvent({ requestId, event, context }) {
+  current = requestId;
   const { ctx, done } = buildContext(requestId, context);
   try {
     let result = await handler.handle(event, ctx);
@@ -132,12 +150,15 @@ async function runEvent({ requestId, event, context }) {
     post({ type: 'result', requestId, ok: false, error: errText(err) });
   } finally {
     done();
+    current = null;
   }
 }
 
 async function runProof({ requestId, name, context }) {
   const { ctx, done } = buildContext(requestId, context);
   ctx.trace = () => {};
+  // A proof cannot arm the requesting event's fail-closed deny.
+  ctx.failClosed = () => {};
   try {
     const check = handler.proofs?.[name];
     if (typeof check !== 'function') throw new Error(`proof ${name} is not registered`);
