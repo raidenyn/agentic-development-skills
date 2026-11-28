@@ -150,14 +150,60 @@ test('frontmatter and body errors', () => {
   }
 });
 
-test('requires and exempt are not supported by this hooked-rules version', () => {
-  const frontmatter = (key, value) => `pointer: "p"\ngates: ["\\\\bgit\\\\s+push\\\\b"]\n${key}: ${value}`;
-  for (const [key, value] of [
-    ['requires', '["verify-pass"]'],
-    ['exempt', '["x"]'],
-  ]) {
-    assert.equal(errorFor(frontmatter(key, value)), `\`${key}\` is not supported by this hooked-rules version`);
-  }
+test('requires parses, and exempt without requires is an error', () => {
+  const frontmatter = `pointer: "p"\ngates: ["\\\\bgit\\\\s+push\\\\b"]`;
+  const parsed = parseRule('a.md', rule(`${frontmatter}\nrequires: ["verify-pass"]`));
+  assert.deepEqual(parsed.requires, ['verify-pass']);
+  assert.deepEqual(parsed.exempt, []);
+  assert.equal(errorFor(`${frontmatter}\nexempt: ["x"]`), '`exempt` needs a non-empty `requires` list');
+});
+
+test('requires needs gates', () => {
+  const message = errorFor('pointer: "p"\nskills: ["a"]\nrequires: ["verify-pass"]');
+  assert.ok(message.includes('`requires` needs a non-empty `gates` list'), message);
+});
+
+test('exempt needs requires', () => {
+  const message = errorFor('pointer: "p"\ngates: ["x"]\nexempt: ["y"]');
+  assert.ok(message.includes('`exempt` needs a non-empty `requires` list'), message);
+});
+
+test('duplicate proof name', () => {
+  const message = errorFor('pointer: "p"\ngates: ["x"]\nrequires: ["verify-pass", "verify-pass"]');
+  assert.match(message, /requires/);
+  assert.match(message, /duplicate/);
+});
+
+test('requires names are trimmed and must not be empty', () => {
+  const parsed = parseRule('a.md', rule('pointer: "p"\ngates: ["x"]\nrequires: ["  verify-pass  "]'));
+  assert.deepEqual(parsed.requires, ['verify-pass']);
+  assert.match(errorFor('pointer: "p"\ngates: ["x"]\nrequires: ["  "]'), /requires/);
+});
+
+test('unknown proof name parses', () => {
+  const parsed = parseRule('a.md', rule('pointer: "p"\ngates: ["x"]\nrequires: ["nope"]'));
+  assert.deepEqual(parsed.requires, ['nope']);
+});
+
+test('invalid exempt regex', () => {
+  const message = errorFor('pointer: "p"\ngates: ["x"]\nrequires: ["verify-pass"]\nexempt: ["("]');
+  assert.match(message, /exempt/);
+  assert.match(message, /invalid regex/);
+});
+
+test('no key unsupported', () => {
+  const parsed = parseRule(
+    'a.md',
+    rule('pointer: "p"\nstops: ["superspec-finalize-pending"]\ngates: ["x"]\nrequires: ["verify-pass"]\nexempt: ["y"]'),
+    { stops: ['superspec-finalize-pending'] },
+  );
+  assert.deepEqual(parsed.requires, ['verify-pass']);
+  assert.deepEqual(
+    parsed.exempt.map((pattern) => pattern.source),
+    ['y'],
+  );
+  assert.equal(parsed.exempt[0].regex.flags, 'u');
+  assert.deepEqual(parsed.stops, ['superspec-finalize-pending']);
 });
 
 test('stops switched on: a known predicate the config switches on loads into the rule', () => {

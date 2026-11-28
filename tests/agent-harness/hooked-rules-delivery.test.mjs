@@ -22,7 +22,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ASSETS, tempRepo, until } from './helpers.mjs';
 
 const lib = (file) => import(pathToFileURL(join(ASSETS.hookedRules, 'lib', file)).href);
-const { decide, capped, promptSkill, CONTEXT_CAP } = await lib('deliver.mjs');
+const { decide, capped, promptSkill, CONTEXT_CAP, requiredRules, requiresDenial, PROOF_RESERVE_MS } =
+  await lib('deliver.mjs');
 const { acquireLedgerLock, withLedger, readLedger, bump, COMPACTIONS_FILE } = await lib('ledger.mjs');
 const { loadRules, parseRule, RULES_DIR } = await lib('rules.mjs');
 const { createRuntime } = await import(pathToFileURL(join(ASSETS.hookRuntime, 'lib', 'runtime.mjs')).href);
@@ -54,6 +55,16 @@ const PR = String.raw`\bgh\s+pr\s+create\b`;
 const BUILD_FILE = String.raw`\\bpnpm\\s+run\\s+build\\b`;
 const BUILD = String.raw`\bpnpm\s+run\s+build\b`;
 const PUSH_FILE = String.raw`\\bgit\\s+push\\b`;
+// The proof-gated push rule of the requires cases (design D2): an anchored gate, one proof and a
+// simple exemption.
+const REQUIRES_PUSH_FILE = String.raw`^\\s*git(?:\\s+(?:-[Cc]\\s+[^-\\s]\\S*|--?\\w[\\w-]*(?:=\\S+)?))*\\s+push\\b`;
+// The repository push rule's patterns (design D7), as sources; the timing test embeds them safely.
+const REPO_PUSH_GATE = String.raw`^\s*(?:\(\s*)?(?:(?:[A-Za-z_]\w*=\S*|env|command|sudo|time|nohup|exec|nice(?:\s+-n\s*[^-\s]\S*|\s+-\d+)?|then|do|else|\{|!|timeout\s+\S+)\s+)*(?:\S*/)?git(?:\s+(?:-[Cc]\s+(?:"[^"]*"|'[^']*'|[^-\s"']\S*)|--(?:git-dir|work-tree|namespace)\s+[^-\s]\S*|--?\w[\w-]*(?:=\S+)?))*\s+push\b`;
+const REPO_PUSH_EXEMPT = String.raw`^(?:(?!\bpush\b).)*\bpush\b.*\s(?:--dry-run|-n)(?:\s|=|$)`;
+const pushRule = (body = 'Push rule.') =>
+  ruleOf('p.md', `gates: ["${REQUIRES_PUSH_FILE}"]\nrequires: ["verify-pass"]\nexempt: ["--dry-run"]`, body);
+const proofFailed = 'verify-pass: the content changed since the last pass';
+const failingProofs = (text = proofFailed) => new Map([['verify-pass', text]]);
 
 async function repo(files = {}) {
   const r = await tempRepo({ files });
@@ -345,6 +356,110 @@ test('the deny text uses the same 9000-byte cap', () => {
   const out = decide(rules, empty(), shellBefore('git commit -m "x"'));
   assert.equal(out.result.deny, `${body('a')}\n\n${body('b')}`);
   assert.deepEqual(Object.keys(out.ledger.entries).sort(), ['a.md', 'b.md']);
+});
+
+// ---- requires and exempt ------------------------------------------------------------------------
+
+test('the proof reserve is 1500 ms of the handler deadline', () => {
+  assert.equal(PROOF_RESERVE_MS, 1500);
+});
+
+test('requires rule passes when the proof holds', () => {
+  const ledger = empty();
+  const out = decide([pushRule()], ledger, shellBefore('git push'), new Map([['verify-pass', null]]));
+  assert.equal(out.result, null);
+  assert.equal(out.ledger, ledger, 'nothing is recorded for a rule whose proofs hold');
+});
+
+test('requires rule denies with failures and repeats', () => {
+  const rule = pushRule();
+  const proofs = failingProofs();
+  const first = decide([rule], empty(), shellBefore('git push'), proofs);
+  assert.deepEqual(first.result, { deny: `Push rule.\n\n${proofFailed}` });
+  assert.equal(first.ledger.entries['p.md'].state, 'delivered');
+  const second = decide([rule], first.ledger, shellBefore('git push'), proofs);
+  assert.deepEqual(second.result, { deny: `Push rule.\n\n${proofFailed}` });
+  assert.equal(second.ledger.entries['p.md'].state, 'delivered');
+});
+
+test('exempt applies per segment', () => {
+  const rule = pushRule();
+  assert.deepEqual(requiredRules([rule], 'git push --dry-run'), []);
+  assert.deepEqual(
+    requiredRules([rule], 'git push --dry-run && git push').map((item) => item.name),
+    ['p.md'],
+  );
+});
+
+test('mixed deny-once and requires rules', () => {
+  const commit = ruleOf('a-commit.md', `gates: ["${COMMIT_FILE}"]`, 'Commit types.\n');
+  const out = decide([pushRule(), commit], empty(), shellBefore('git commit -m x && git push'), failingProofs());
+  assert.deepEqual(out.result, { deny: `Commit types.\n\nPush rule.\n\n${proofFailed}` });
+  assert.equal(out.ledger.entries['a-commit.md'].state, 'pending');
+  assert.equal(out.ledger.entries['p.md'].state, 'delivered');
+});
+
+test('empty proof text fails', () => {
+  const out = decide([pushRule()], empty(), shellBefore('git push'), failingProofs(''));
+  assert.deepEqual(out.result, { deny: 'Push rule.\n\nverify-pass: proof failed' });
+});
+
+test('missing proof entry fails', () => {
+  const out = decide([pushRule()], empty(), shellBefore('git push'));
+  assert.deepEqual(out.result, { deny: 'Push rule.\n\nverify-pass: proof was not resolved' });
+});
+
+test('requires denial is truncated, never dropped', () => {
+  const body = 'x'.repeat(4096);
+  const failure = 'é'.repeat(3000); // 6000 bytes, so the fixed cut falls inside the failure text
+  const rule = ruleOf('p.md', `gates: ["${REQUIRES_PUSH_FILE}"]\nrequires: ["verify-pass"]`, body);
+  const proofs = failingProofs(failure);
+  const out = decide([rule], empty(), shellBefore('git push'), proofs);
+  const deny = out.result.deny;
+  assert.ok(Buffer.byteLength(deny, 'utf8') <= CONTEXT_CAP, `${Buffer.byteLength(deny, 'utf8')} bytes`);
+  assert.ok(deny.endsWith('…'));
+  assert.ok(!deny.includes('\uFFFD'), 'the cut lands on a UTF-8 boundary');
+  assert.equal(requiresDenial(requiredRules([rule], 'git push'), proofs), deny);
+});
+
+test('gate pattern has no backtracking blow-up', () => {
+  const rule = ruleOf(
+    'repo-push.md',
+    `gates: [${JSON.stringify(REPO_PUSH_GATE)}]\nrequires: ["verify-pass"]\nexempt: [${JSON.stringify(REPO_PUSH_EXEMPT)}]`,
+    'Push only what verify passed.\n',
+  );
+  const commands = [
+    `git ${Array(26).fill('--git-dir=a').join(' ')} status`,
+    `git ${Array(26).fill('--git-dir --git-dir').join(' ')} status`,
+    `git ${Array(26).fill('-C -C').join(' ')} status`,
+    `${' '.repeat(60000)}x`,
+  ];
+  for (const command of commands) {
+    const start = performance.now();
+    assert.deepEqual(requiredRules([rule], command), [], `a non-push command must not apply: ${command.slice(0, 40)}`);
+    const elapsed = performance.now() - start;
+    assert.ok(elapsed < 100, `${JSON.stringify(command.slice(0, 40))} took ${elapsed} ms`);
+  }
+  const manyPushes = `git push${' push'.repeat(80000)}`;
+  const start = performance.now();
+  const applied = requiredRules([rule], manyPushes);
+  const elapsed = performance.now() - start;
+  assert.ok(elapsed < 100, `the exempt pattern took ${elapsed} ms`);
+  assert.deepEqual(
+    applied.map((item) => item.name),
+    ['repo-push.md'],
+    'no dry-run option is present',
+  );
+});
+
+test('requires rule wins the cap over a deny-once rule', () => {
+  const body = 'x'.repeat(4096);
+  const failure = 'f'.repeat(4000);
+  const push = ruleOf('p.md', `gates: ["${REQUIRES_PUSH_FILE}"]\nrequires: ["verify-pass"]`, body);
+  const commit = ruleOf('a-commit.md', `gates: ["${COMMIT_FILE}"]`, 'c'.repeat(4000));
+  const out = decide([push, commit], empty(), shellBefore('git commit -m x && git push'), failingProofs(failure));
+  assert.deepEqual(out.result, { deny: `${body}\n\n${failure}` });
+  assert.deepEqual(Object.keys(out.ledger.entries), ['p.md'], 'the deny-once rule is left out and not recorded');
 });
 
 // ---- the handler --------------------------------------------------------------------------------
@@ -1154,15 +1269,24 @@ test('a rules path that is not a directory rejects so every event fails open wit
   assert.ok(out.notices[0].includes(h.manual), 'the fail-open notice names the hand-read manual');
 });
 
-test('a rule with requires is a load error and its gate does not deny', async () => {
+test('a rule with requires and exempt loads instead of being a load error', async () => {
   const r = await repo({
     '.agents/hooked-rules/push.md': RULE(
-      [`gates: ["${PUSH_FILE}"]`, 'requires: ["verify-pass"]'].join('\n'),
+      [`gates: ["${PUSH_FILE}"]`, 'requires: ["verify-pass"]', 'exempt: ["--dry-run"]'].join('\n'),
       'Push rules.\n',
     ),
   });
-  assert.equal(await call(h, r, shellBefore('git push origin main')), null);
-  assert.equal(existsSync(ledgerPath(r)), false);
+  const { rules, errors } = loadRules(r.dir);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(
+    rules.map((rule) => rule.name),
+    ['push.md'],
+  );
+  assert.deepEqual(rules[0].requires, ['verify-pass']);
+  assert.deepEqual(
+    rules[0].exempt.map((pattern) => pattern.source),
+    ['--dry-run'],
+  );
 });
 
 test('a missing rules folder means no rules and no error', async () => {
