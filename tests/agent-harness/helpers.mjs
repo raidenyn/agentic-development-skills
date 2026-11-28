@@ -183,11 +183,29 @@ export function fakeOpencodeServer({ sessions = {}, synthetic } = {}) {
 }
 
 // A fake OpenCode 2.4.1 plugin ctx (see fixtures/spike/opencode-plugin.mjs) that records hook
-// registrations, session lookups and synthetic messages. `emit` feeds the event stream.
+// registrations, session lookups and synthetic messages. `emit` feeds the event stream. Unlike the
+// shared server, this legacy one-ctx wrapper buffers emits until its first subscriber registers, then
+// flushes them in order, as it always has.
 /** @param {string | null} dir @param {{ sessions?: Record<string, unknown>, synthetic?: Function }} [opts] */
 export function fakeOpencodeCtx(dir, { sessions = {}, synthetic } = {}) {
   const server = fakeOpencodeServer({ sessions, synthetic });
-  return { ...server.ctx(dir), emit: server.emit };
+  const f = server.ctx(dir);
+  const buffered = [];
+  let subscribed = false;
+  const emit = (type, sessionID, data) => {
+    if (subscribed) return server.emit(type, sessionID, data);
+    buffered.push([type, sessionID, data]);
+  };
+  const subscribe = f.ctx.event.subscribe;
+  f.ctx.event.subscribe = (opts) => {
+    const stream = subscribe(opts);
+    if (!subscribed) {
+      subscribed = true;
+      for (const args of buffered.splice(0)) server.emit(...args);
+    }
+    return stream;
+  };
+  return { ...f, emit };
 }
 
 export async function until(fn, ms = 4000, what = 'condition') {
