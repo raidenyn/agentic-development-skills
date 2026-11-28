@@ -34,5 +34,6 @@ Agent hooks run `node scripts/verify.mts` on edits, ticked tasks and turn end (`
 <!-- hooked-rules:begin -->
 - Conventional Commits for commits and PR titles — .agents/hooked-rules/repo-commit-types.md
 - Harness tools: bump tool.json, never edit assets, run harness:update — .agents/hooked-rules/repo-harness-tools.md
+- Push only after verify passed for the current tree — .agents/hooked-rules/repo-push-verified.md
 - After apply, run verify then finalize; delivered at apply, verify and archive and at a stop before finalize; read this file then if it was not. — .agents/hooked-rules/repo-superspec-finalize.md
 <!-- hooked-rules:end -->

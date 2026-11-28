@@ -1609,3 +1609,31 @@ test("this repository's rules load and its harness command matches build and upd
   assert.deepEqual(finalize.stops, ['superspec-finalize-pending']);
   assert.deepEqual(finalize.skills, ['openspec-apply-change', 'openspec-verify-change', 'openspec-archive-change']);
 });
+
+// The repository push rule (design D7): its gate and its exempt pattern decide which commands need
+// the verify-pass proof, before any proof is resolved.
+test('the repository push rule applies only to a real git push', () => {
+  const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+  const { rules, errors } = loadRules(repoRoot, { stops: ['superspec-finalize-pending'] });
+  assert.deepEqual(errors, []);
+  const push = rules.find((rule) => rule.name === 'repo-push-verified.md');
+  assert.ok(push, 'repo-push-verified.md loads');
+  assert.deepEqual(push.requires, ['verify-pass']);
+  const applies = [
+    'git push',
+    'sudo git push',
+    'git -C "my dir" push',
+    'nice -n 10 git push',
+    'timeout 60 git push',
+    'x && git push',
+  ];
+  for (const command of applies) {
+    assert.deepEqual(requiredRules([push], command), [push], command);
+  }
+  // A commit message that only mentions a push, and a stash push, are not the push subcommand.
+  const message = ['git', 'commit', '-m', '"gate', 'push"'].join(' ');
+  const doesNotApply = [message, 'git stash push -m x', 'git log --grep push', 'git push --dry-run', 'git push -n'];
+  for (const command of doesNotApply) {
+    assert.deepEqual(requiredRules([push], command), [], command);
+  }
+});
