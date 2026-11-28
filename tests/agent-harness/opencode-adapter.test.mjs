@@ -1892,3 +1892,87 @@ test('an empty folder does not fall through to a top-level directory', async () 
   turn(p.emit, OWN);
   await until(() => turnEnded(seen, OWN), 4000, 'the own control turn end');
 });
+
+test('a hook joining an in-flight parent read is bounded by its allowance', async () => {
+  const r = await repo();
+  const S = 'ses_joinread000000000000000001';
+  const P = 'ses_joinreadparent000000000001';
+  const clock = lookupClock();
+  const base = Date.now();
+  let t = 0;
+  let releaseS;
+  const gate = new Promise((res) => {
+    releaseS = res;
+  });
+  const get = (id) => (id === S ? gate.then(() => ({ id: S, parentID: P })) : new Promise(() => {}));
+  const { handler, seen } = ownershipRecorder();
+  const p = await plugin({ dir: r.dir, handlers: [handler], clock, now: () => base + t, sessions: {}, get });
+  const call = p.hooks['execute.before'](shellInput(S, 'echo hi'));
+  await until(() => p.calls.get.includes(S), 4000, 'the session read');
+  // Another session's turn end starts the shared parent read; the clock holds its 2000 ms budget.
+  p.emit('session.execution.succeeded', P);
+  await until(() => p.calls.get.includes(P), 4000, 'the shared parent read');
+  t = 1700;
+  releaseS();
+  const outcome = await Promise.race([call.then(() => 'done'), sleep(1200).then(() => 'hung')]);
+  clock.fire();
+  await call;
+  assert.equal(outcome, 'done', 'the hook is bounded by its own allowance, not the shared read');
+  assert.ok(seen.some((s) => s.e.type === 'tool.before' && s.sessionId === S));
+});
+
+test('a shortened hook wait does not poison the shared parent record', async () => {
+  const r = await repo();
+  const other = await repo();
+  const S = 'ses_poison00000000000000000001';
+  const P = 'ses_poisonparent000000000000001';
+  const base = Date.now();
+  let t = 0;
+  let releaseS;
+  const gate = new Promise((res) => {
+    releaseS = res;
+  });
+  const get = async (id) => {
+    if (id === S) {
+      await gate;
+      return { id: S, parentID: P };
+    }
+    if (id === P) {
+      await sleep(600);
+      return { id: P, location: { directory: other.dir } };
+    }
+    throw new Error(`session ${id} not found`);
+  };
+  const { handler, seen } = ownershipRecorder();
+  const p = await plugin({ dir: r.dir, handlers: [handler], now: () => base + t, sessions: {}, get });
+  const call = p.hooks['execute.before'](shellInput(S, 'echo hi'));
+  await until(() => p.calls.get.includes(S), 4000, 'the session read');
+  t = 1700;
+  releaseS();
+  const outcome = await Promise.race([call.then(() => 'done'), sleep(1000).then(() => 'hung')]);
+  assert.equal(outcome, 'done', 'the hook stops waiting after its allowance');
+  assert.ok(seen.some((s) => s.e.type === 'tool.before' && s.sessionId === S));
+  await until(() => p.calls.settled.includes(P), 4000, 'the real parent record');
+  assert.equal(p.calls.get.filter((id) => id === P).length, 1, 'the shared read was not restarted');
+  // The real foreign record is authoritative: the parent's hook is dropped, not served from a miss.
+  await assert.doesNotReject(p.hooks['execute.before'](shellInput(P, 'echo HARNESS_DENY')));
+  assert.ok(
+    !seen.some((s) => s.e.type === 'tool.before' && s.sessionId === P),
+    'the foreign parent is dropped from its real record',
+  );
+});
+
+test('a terminal event still starts a session on a hostless instance', async () => {
+  const r = await repo();
+  const S = 'ses_terminal000000000000000001';
+  const { handler, seen } = ownershipRecorder();
+  const server = fakeOpencodeServer({ sessions: {} });
+  const p = await plugin({ server, dir: null, worktree: r.dir, handlers: [handler] });
+  p.emit('session.execution.failed', S);
+  await until(
+    () => seen.some((s) => s.e.type === 'session.start' && s.sessionId === S),
+    4000,
+    'the terminal session start',
+  );
+  assert.equal(p.calls.get.filter((id) => id === S).length, 1);
+});

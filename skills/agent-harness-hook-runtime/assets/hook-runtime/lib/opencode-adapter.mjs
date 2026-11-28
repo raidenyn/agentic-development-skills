@@ -18,10 +18,9 @@ export const DISPOSE_MS = 1000;
 const LOOKUP_MS = 2000; // budget of one ctx.session.get call
 const MAX_DEPTH = 16; // parentID walk cap
 const CALLBACK_MS = CLEANUP_MS; // bound on synthetic, ack and release
-// The stream events that may start a session from `onEvent` (a turn end or a compaction). Streamed
-// `session.text.*`, `session.step.*` and `session.tool.*` events never start one, so they never start
-// a session record lookup; `session.execution.started` is the other retry point.
-const STARTING = new Set(['session.execution.succeeded', 'session.compaction.started', 'session.compaction.ended']);
+// Streamed events never start a session from `onEvent`, so they never start a session record lookup.
+// Every other event (a turn end, a compaction, the terminal failures) keeps the `knownOwn` start.
+const STREAMED = /^session\.(?:text|step|tool)\./;
 const JOIN = '\n\n';
 
 const KINDS = {
@@ -263,36 +262,30 @@ async function setup(ctx, { runtimeFactory, setTimer, clearTimer, capabilities, 
     e.settle(r);
     return e;
   };
-  // A hook's ownership and identity work share one lookup allowance: every read it starts gets the
-  // remaining time of its deadline, never more than LOOKUP_MS.
-  const remaining = (deadline) =>
-    deadline === undefined ? LOOKUP_MS : Math.max(0, Math.min(LOOKUP_MS, deadline - now()));
-  const read = (sid, budget) => {
+  // The shared read always lives for the full LOOKUP_MS: a caller's shorter allowance only bounds
+  // how long that caller waits, never the record's lifetime or its cached result.
+  const read = (sid) => {
     const e = entry();
-    within(() => ctx.session.get({ sessionID: sid }), budget).then((r) => e.settle(toResult(r)));
+    within(() => ctx.session.get({ sessionID: sid }), LOOKUP_MS).then((r) => e.settle(toResult(r)));
     return e;
   };
-  const record = (sid, deadline) => {
-    const known = records.get(sid);
-    if (known) return known.promise;
-    const budget = remaining(deadline);
-    // An exhausted allowance neither starts nor caches a synthetic miss for a later caller.
-    if (budget <= 0) return Promise.resolve({ timedOut: true });
-    const e = read(sid, budget);
-    records.set(sid, e);
+  const record = (sid) => {
+    let e = records.get(sid);
+    if (!e) {
+      e = read(sid);
+      records.set(sid, e);
+    }
     return e.promise;
   };
   // A retry read at the four dispatching events only: it settles into `records`, and never delays a
   // hook (`record` keeps returning the settled miss meanwhile).
-  const reread = (sid, deadline) => {
+  const reread = (sid) => {
     const cur = records.get(sid);
-    if (!cur) return record(sid, deadline);
+    if (!cur) return record(sid);
     if (!cur.result || isRec(cur.result)) return cur.promise;
     let e = rereads.get(sid);
     if (!e) {
-      const budget = remaining(deadline);
-      if (budget <= 0) return Promise.resolve({ timedOut: true });
-      const created = read(sid, budget);
+      const created = read(sid);
       e = created;
       rereads.set(sid, created);
       created.promise.then((r) => {
@@ -301,6 +294,45 @@ async function setup(ctx, { runtimeFactory, setTimer, clearTimer, capabilities, 
       });
     }
     return e.promise;
+  };
+  // A hook's total wait is one LOOKUP_MS allowance: race the shared read against its remaining time
+  // without settling, replacing or shortening the shared entry. `{ timedOut: true }` here means
+  // "this caller's wait ended", not "the record settled".
+  const waitFor = (p, deadline) => {
+    if (deadline === undefined) return p.then((value) => ({ value }));
+    const budget = Math.max(0, Math.min(LOOKUP_MS, deadline - now()));
+    if (budget <= 0) return Promise.resolve({ timedOut: true });
+    return new Promise((done) => {
+      let settled = false;
+      const t = setTimer(() => {
+        settled = true;
+        done({ timedOut: true });
+      }, budget);
+      p.then(
+        (value) => {
+          if (settled) return;
+          settled = true;
+          clearTimer(t);
+          done({ value });
+        },
+        (error) => {
+          if (settled) return;
+          settled = true;
+          clearTimer(t);
+          done({ error });
+        },
+      );
+    });
+  };
+  const recordWithin = async (sid, deadline) => {
+    const r = await waitFor(record(sid), deadline);
+    if ('timedOut' in r) return { timedOut: true };
+    return 'error' in r ? { error: r.error } : r.value;
+  };
+  const rereadWithin = async (sid, deadline) => {
+    const r = await waitFor(reread(sid), deadline);
+    if ('timedOut' in r) return { timedOut: true };
+    return 'error' in r ? { error: r.error } : r.value;
   };
   const same = (folder) => resolve(folder) === resolve(hostDir);
   // The session then its known ancestors, bounded by a visited set and MAX_DEPTH (design D2).
@@ -346,11 +378,14 @@ async function setup(ctx, { runtimeFactory, setTimer, clearTimer, capabilities, 
     const key = `${sid}:${retry ? 1 : 0}`;
     const joined = pendingOwns.get(key);
     if (joined) {
-      // While the first read is in flight, join it (it may still return a foreign Rec). A pending
-      // retry read exists only on a settled miss, where a session hooked since answers at once.
+      // While the first read is in flight, join it (it may still return a foreign Rec) only within
+      // this caller's allowance. A pending retry read exists only on a settled miss, where a session
+      // hooked since answers at once.
       const settled = records.get(sid)?.result;
       if (settled && !isRec(settled) && rule4(sid) === 'own') return Promise.resolve('own');
-      return joined;
+      return waitFor(joined, deadline).then((wait) =>
+        'timedOut' in wait || 'error' in wait ? rule4(sid) : wait.value,
+      );
     }
     let resolveOwn;
     const promise = new Promise((r) => {
@@ -381,15 +416,17 @@ async function setup(ctx, { runtimeFactory, setTimer, clearTimer, capabilities, 
           if (retry) {
             const rootRec = records.get(root)?.result;
             if (rootRec && !isRec(rootRec) && rule4(sid) === 'own') return 'own';
-            return settleChild(await owns(root, { retry: true, deadline }));
+            const wait = await waitFor(owns(root, { retry: true, deadline }), deadline);
+            return settleChild('timedOut' in wait || 'error' in wait ? 'undecided' : wait.value);
           }
-          return settleChild(await owns(root, { deadline }));
+          const wait = await waitFor(owns(root, { deadline }), deadline);
+          return settleChild('timedOut' in wait || 'error' in wait ? 'undecided' : wait.value);
         }
         // A cycle or the cap: decide on this session's own record.
       }
       const cur = records.get(sid)?.result;
       if (retry && cur && !isRec(cur) && rule4(sid) === 'own') return 'own';
-      return decide(sid, await (retry ? reread(sid, deadline) : record(sid, deadline)));
+      return decide(sid, await (retry ? rereadWithin(sid, deadline) : recordWithin(sid, deadline)));
     }
     // The child's own seed may have arrived while its root was read: its settled folder wins now.
     function settleChild(answer) {
@@ -421,7 +458,7 @@ async function setup(ctx, { runtimeFactory, setTimer, clearTimer, capabilities, 
     for (let depth = 0; depth < MAX_DEPTH; depth++) {
       let parent = parents.get(cur);
       if (parent === undefined) {
-        const r = await record(cur, deadline);
+        const r = await recordWithin(cur, deadline);
         // A parent supplied by `session.created` while the read was pending wins over the record.
         const known = parents.get(cur);
         if (known !== undefined) parent = known;
@@ -695,7 +732,7 @@ async function setup(ctx, { runtimeFactory, setTimer, clearTimer, capabilities, 
           if (!disposed) await ensureStarted(sid);
         }),
       );
-    } else if (typeof type === 'string' && STARTING.has(type) && knownOwn(sid)) {
+    } else if (typeof type === 'string' && type !== 'session.created' && !STREAMED.test(type) && knownOwn(sid)) {
       detached(ensureStarted(sid));
     }
   }
