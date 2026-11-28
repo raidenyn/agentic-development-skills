@@ -5,7 +5,7 @@ import { after, test } from 'node:test';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { ASSETS, fakeOpencodeCtx, tempRepo, until } from './helpers.mjs';
+import { ASSETS, fakeOpencodeServer, tempRepo, until } from './helpers.mjs';
 
 const lib = (f) => import(pathToFileURL(join(ASSETS.hookRuntime, 'lib', f)).href);
 const { createOpencodePlugin, eventDeadlines, toToolEvent } = await lib('opencode-adapter.mjs');
@@ -34,13 +34,30 @@ async function repo() {
 }
 
 // A plugin over in-process handler objects (the real createRuntime), or over installed handlers.
-/** @param {{ dir?: string, handlers?: object[], sessions?: Record<string, unknown>, synthetic?: Function, factory?: Function, capabilities?: object }} [opts] */
-async function plugin({ dir, handlers, sessions, synthetic, factory, capabilities } = {}) {
-  dir ??= (await repo()).dir;
-  const f = fakeOpencodeCtx(dir, { sessions: sessions ?? SESSIONS, synthetic });
+/** @param {{ dir?: string | null, server?: ReturnType<typeof fakeOpencodeServer>, get?: Function, worktree?: string, handlers?: object[], sessions?: Record<string, unknown>, synthetic?: Function, factory?: Function, capabilities?: object, clock?: { setTimer: Function, clearTimer: Function } }} [opts] */
+async function plugin({
+  dir,
+  server,
+  get,
+  worktree,
+  handlers,
+  sessions,
+  synthetic,
+  factory,
+  capabilities,
+  clock,
+} = {}) {
+  if (dir === undefined) dir = (await repo()).dir;
+  server ??= fakeOpencodeServer({ sessions: sessions ?? SESSIONS, synthetic });
+  const f = server.ctx(dir, { get, worktree });
   const runtimeFactory =
     factory ?? (handlers ? async ({ repoRoot, host }) => createRuntime({ repoRoot, host, handlers }) : undefined);
-  const p = createOpencodePlugin({ runtimeFactory, capabilities });
+  const p = createOpencodePlugin({
+    runtimeFactory,
+    capabilities,
+    setTimer: clock?.setTimer,
+    clearTimer: clock?.clearTimer,
+  });
   assert.equal(p.id, 'agent-harness-hook-runtime');
   const dispose = await p.setup(f.ctx);
   let disposed = false;
@@ -51,8 +68,48 @@ async function plugin({ dir, handlers, sessions, synthetic, factory, capabilitie
     }
   };
   cleanups.push(once);
-  return { ...f, dir, dispose: once };
+  return { ...f, dir, dispose: once, emit: server.emit, server };
 }
+
+// Timers for createOpencodePlugin: the 2000 ms session lookup budget is held until `fire()`; every
+// other delay is a real timer. A cleared held timer leaves the list, so a settled lookup never fires.
+function lookupClock() {
+  const held = new Set();
+  const setTimer = (fn, ms) => {
+    if (ms !== 2000) return setTimeout(fn, ms);
+    const timer = { fn };
+    held.add(timer);
+    return timer;
+  };
+  const clearTimer = (timer) => {
+    if (!held.delete(timer)) clearTimeout(timer);
+  };
+  const fire = () => {
+    const timers = [...held];
+    held.clear();
+    for (const { fn } of timers) fn();
+  };
+  return { setTimer, clearTimer, fire };
+}
+
+// ---- lookup clock -------------------------------------------------------------------------------
+
+test('lookupClock holds the 2000 ms lookup budget until fire and drops a cleared timer', async () => {
+  const clock = lookupClock();
+  const fired = [];
+  const cleared = clock.setTimer(() => fired.push('cleared'), 2000);
+  clock.setTimer(() => fired.push('held'), 2000);
+  clock.clearTimer(cleared);
+  clock.fire();
+  assert.deepEqual(fired, ['held'], 'fire runs the held timers, not the cleared one');
+
+  const p = await plugin({ clock, get: () => new Promise(() => {}) });
+  const prompt = p.hooks['session.prompt']({ sessionID: ROOT, prompt: { text: 'x' } });
+  await until(() => p.calls.get.includes(ROOT), 1000, 'the lookup');
+  assert.equal(await Promise.race([prompt.then(() => 'done'), sleep(50).then(() => 'held')]), 'held');
+  clock.fire();
+  await prompt;
+});
 
 const contextInput = (sessionID) => ({ sessionID, system: [{ type: 'text', text: 'base' }], messages: [] });
 const systemTexts = (input) => input.system.slice(1).map((s) => s.text);
