@@ -39,6 +39,10 @@ export const DISPOSE_MS = 1000;
 const LOOKUP_MS = 2000; // budget of one ctx.session.get call
 const MAX_DEPTH = 16; // parentID walk cap
 const CALLBACK_MS = CLEANUP_MS; // bound on synthetic, ack and release
+// The stream events that may start a session from `onEvent` (a turn end or a compaction). Streamed
+// `session.text.*`, `session.step.*` and `session.tool.*` events never start one, so they never start
+// a session record lookup; `session.execution.started` is the other retry point.
+const STARTING = new Set(['session.execution.succeeded', 'session.compaction.started', 'session.compaction.ended']);
 const JOIN = '\n\n';
 
 const KINDS: Record<string, ToolKind> = {
@@ -182,19 +186,24 @@ async function setup(
   const hostDir = [ctx?.location?.directory, ctx?.directory].find(isId) ?? null;
   // A native edit's relative path is relative to the session folder: the folder below the repo root.
   // Real paths, so a symlinked prefix cannot break the comparison; empty when it is the root or not
-  // below it.
-  let subPrefix = '';
-  if (hostDir) {
-    const real = (path: string) => {
-      try {
-        return realpathSync(path);
-      } catch {
-        return resolve(path);
-      }
-    };
-    const rel = relative(real(repoRoot), real(hostDir));
-    if (rel && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)) subPrefix = rel;
-  }
+  // below it. A worktree-only host uses each session's record folder instead (looked up per call).
+  const real = (path: string) => {
+    try {
+      return realpathSync(path);
+    } catch {
+      return resolve(path);
+    }
+  };
+  const prefixes = new Map<string, string>();
+  const prefixOf = (folder: string): string => {
+    let prefix = prefixes.get(folder);
+    if (prefix === undefined) {
+      const rel = relative(real(repoRoot), real(folder));
+      prefix = rel && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel) ? rel : '';
+      prefixes.set(folder, prefix);
+    }
+    return prefix;
+  };
   let runtime: PluginRuntime;
   try {
     runtime = await runtimeFactory({ repoRoot, host: HOST });
@@ -256,8 +265,13 @@ async function setup(
   // host read is in flight; the first `settle` (host read, retry read or a `session.created` seed)
   // wins, so a later host result is ignored.
   const isRec = (r: Rec | Miss): r is Rec => !('error' in r) && !('timedOut' in r);
-  const folderOf = (v: HostObject): string | null =>
-    isId(v?.location?.directory) ? v.location.directory : isId(v?.directory) ? v.directory : null;
+  // The folder precedence is by string type, so an empty `location.directory` does not fall through
+  // to a different top-level `directory` (hostDir itself stays non-empty-only above).
+  const folderOf = (v: HostObject): string | null => {
+    if (typeof v?.location?.directory === 'string') return v.location.directory;
+    if (typeof v?.directory === 'string') return v.directory;
+    return null;
+  };
   const toResult = (r: Bounded<HostObject>): Rec | Miss => {
     if ('value' in r) {
       // A non-object result counts as a folderless record (own), as the walk always treated a root.
@@ -289,28 +303,36 @@ async function setup(
     e.settle(r);
     return e;
   };
-  const read = (sid: string): Entry => {
+  // A hook's ownership and identity work share one lookup allowance: every read it starts gets the
+  // remaining time of its deadline, never more than LOOKUP_MS.
+  const remaining = (deadline?: number): number =>
+    deadline === undefined ? LOOKUP_MS : Math.max(0, Math.min(LOOKUP_MS, deadline - now()));
+  const read = (sid: string, budget: number): Entry => {
     const e = entry();
-    within(() => ctx.session.get({ sessionID: sid }), LOOKUP_MS).then((r) => e.settle(toResult(r)));
+    within(() => ctx.session.get({ sessionID: sid }), budget).then((r) => e.settle(toResult(r)));
     return e;
   };
-  const record = (sid: string): Promise<Rec | Miss> => {
-    let e = records.get(sid);
-    if (!e) {
-      e = read(sid);
-      records.set(sid, e);
-    }
+  const record = (sid: string, deadline?: number): Promise<Rec | Miss> => {
+    const known = records.get(sid);
+    if (known) return known.promise;
+    const budget = remaining(deadline);
+    // An exhausted allowance neither starts nor caches a synthetic miss for a later caller.
+    if (budget <= 0) return Promise.resolve({ timedOut: true });
+    const e = read(sid, budget);
+    records.set(sid, e);
     return e.promise;
   };
   // A retry read at the four dispatching events only: it settles into `records`, and never delays a
   // hook (`record` keeps returning the settled miss meanwhile).
-  const reread = (sid: string): Promise<Rec | Miss> => {
+  const reread = (sid: string, deadline?: number): Promise<Rec | Miss> => {
     const cur = records.get(sid);
-    if (!cur) return record(sid);
+    if (!cur) return record(sid, deadline);
     if (!cur.result || isRec(cur.result)) return cur.promise;
     let e = rereads.get(sid);
     if (!e) {
-      const created = read(sid);
+      const budget = remaining(deadline);
+      if (budget <= 0) return Promise.resolve({ timedOut: true });
+      const created = read(sid, budget);
       e = created;
       rereads.set(sid, created);
       created.promise.then((r) => {
@@ -356,8 +378,8 @@ async function setup(
     return decision;
   };
   // Rules 0-4 in order (design D2). `retry` uses `reread` at the dispatching events, unless rule 4
-  // already answers `own` from hook evidence.
-  function owns(sid: string, { retry = false }: { retry?: boolean } = {}): Promise<Own> {
+  // already answers `own` from hook evidence. `deadline` is a hook's shared lookup allowance.
+  function owns(sid: string, { retry = false, deadline }: { retry?: boolean; deadline?: number } = {}): Promise<Own> {
     if (!hostDir) return Promise.resolve('own'); // rule 0
     const cached = owned.get(sid); // rule 1
     if (cached) return Promise.resolve(cached);
@@ -399,17 +421,21 @@ async function setup(
           if (retry) {
             const rootRec = records.get(root)?.result;
             if (rootRec && !isRec(rootRec) && rule4(sid) === 'own') return 'own';
-            const answer = await owns(root, { retry: true });
-            return answer === 'undecided' && rule4(sid) === 'own' ? 'own' : answer;
+            return settleChild(await owns(root, { retry: true, deadline }));
           }
-          const answer = await owns(root);
-          return answer === 'undecided' && rule4(sid) === 'own' ? 'own' : answer;
+          return settleChild(await owns(root, { deadline }));
         }
         // A cycle or the cap: decide on this session's own record.
       }
       const cur = records.get(sid)?.result;
       if (retry && cur && !isRec(cur) && rule4(sid) === 'own') return 'own';
-      return decide(sid, await (retry ? reread(sid) : record(sid)));
+      return decide(sid, await (retry ? reread(sid, deadline) : record(sid, deadline)));
+    }
+    // The child's own seed may have arrived while its root was read: its settled folder wins now.
+    function settleChild(answer: Own): Own {
+      const own = records.get(sid)?.result;
+      if (own && isRec(own) && own.directory !== null) return decide(sid, own);
+      return answer === 'undecided' && rule4(sid) === 'own' ? 'own' : answer;
     }
   }
   // Synchronous: rule 0, a cached `own` of the session, or (for a child without its own decision)
@@ -417,23 +443,33 @@ async function setup(
   const knownOwn = (sid: string): boolean => {
     if (!hostDir) return true;
     if (owned.get(sid) === 'own') return true;
-    if (owned.has(sid) || typeof parents.get(sid) !== 'string') return false;
+    if (owned.has(sid)) return false;
+    // A settled folder of the session itself (a seed) decides it; the root's answer is inherited
+    // only while the child's own folder is unknown.
+    const own = records.get(sid)?.result;
+    if (own && isRec(own) && own.directory !== null) return same(own.directory);
+    if (typeof parents.get(sid) !== 'string') return false;
     const root = knownRoot(sid);
     return root !== null && root !== sid && owned.get(root) === 'own';
   };
 
   // The parentID walk. A lookup error or timeout, a cycle or the depth cap makes the session a root.
-  async function walk(sid: string): Promise<Who> {
+  async function walk(sid: string, deadline?: number): Promise<Who> {
     const root = { sessionId: sid, agentId: 'main' };
     const visited = new Set([sid]);
     let cur = sid;
     for (let depth = 0; depth < MAX_DEPTH; depth++) {
       let parent = parents.get(cur);
       if (parent === undefined) {
-        const r = await record(cur);
-        if (!isRec(r)) return root;
-        parent = r.parentID;
-        parents.set(cur, parent);
+        const r = await record(cur, deadline);
+        // A parent supplied by `session.created` while the read was pending wins over the record.
+        const known = parents.get(cur);
+        if (known !== undefined) parent = known;
+        else {
+          if (!isRec(r)) return root;
+          parent = r.parentID;
+          parents.set(cur, parent);
+        }
       }
       if (!parent) return cur === sid ? root : { sessionId: cur, agentId: sid };
       if (visited.has(parent)) return root;
@@ -442,11 +478,11 @@ async function setup(
     }
     return root;
   }
-  const identity = (sid: string): Promise<Who> => {
+  const identity = (sid: string, deadline?: number): Promise<Who> => {
     if (!identities.has(sid))
       identities.set(
         sid,
-        walk(sid).catch(() => ({ sessionId: sid, agentId: 'main' })),
+        walk(sid, deadline).catch(() => ({ sessionId: sid, agentId: 'main' })),
       );
     return identities.get(sid) as Promise<Who>;
   };
@@ -503,10 +539,27 @@ async function setup(
   // The compaction mark lives in the session's state folder, so it survives a new plugin instance.
   const markFile = (who: Who) =>
     join(sessionStateDir({ repoRoot, tool: 'hook-runtime', host: HOST, ...who }), 'compacted');
-  // An undecided mark stays in memory (`unwritten`) and is written by the next accepted begin.
+  // A mark write never throws into a hook: a deny must still reach the host even if the state
+  // folder is unwritable.
+  function writeMark(sid: string, who: Who): void {
+    if (!compacted.has(sid)) return;
+    try {
+      writeFileSync(markFile(who), String(now()));
+    } catch {}
+  }
+  // An undecided mark stays in memory (`unwritten`) and is persisted by the first accepted path
+  // (a hook, an event, an execution start or a turn end). The waiting entry is removed synchronously
+  // so two accepting callers write once.
+  async function persistDeferredMark(sid: string, deadline?: number): Promise<void> {
+    if (!unwritten.has(sid)) return;
+    unwritten.delete(sid);
+    const who = await identity(sid, deadline);
+    if (!disposed) writeMark(sid, who);
+  }
   async function setMark(sid: string): Promise<void> {
     compacted.add(sid);
     const o = await owns(sid, { retry: true });
+    if (disposed) return;
     if (o === 'foreign') {
       compacted.delete(sid);
       return;
@@ -516,7 +569,7 @@ async function setup(
       return;
     }
     const who = await identity(sid);
-    if (compacted.has(sid)) writeFileSync(markFile(who), String(now()));
+    if (!disposed) writeMark(sid, who);
   }
   // `persistedOnly`: a mark set in this instance waits for the context hook.
   function takeMark(sid: string, who: Who, { persistedOnly = false }: { persistedOnly?: boolean } = {}): boolean {
@@ -539,12 +592,12 @@ async function setup(
   }
 
   // session.start for the first event seen for a session id (session.created arrives only for children).
-  function ensureStarted(sid: string): Promise<void> | undefined {
+  function ensureStarted(sid: string, deadline?: number): Promise<void> | undefined {
     if (!started.has(sid)) {
       started.set(
         sid,
         (async () => {
-          const who = await identity(sid);
+          const who = await identity(sid, deadline);
           await sessionStart(sid, who, takeMark(sid, who, { persistedOnly: true }));
         })().catch(() => {}),
       );
@@ -554,19 +607,18 @@ async function setup(
 
   // The single ownership gate (design D3): decide, then start, then return the identity. A hook is
   // rejected only as `foreign`; an event must be `own`. `null` means nothing is dispatched (also
-  // when a retry read outlasted a dispose).
+  // when a retry read outlasted a dispose). A hook shares one lookup allowance between ownership
+  // and identity, so it waits on at most one lookup budget.
   async function begin(sid: string, from: 'hook' | 'event'): Promise<Who | null> {
-    const o = from === 'hook' ? await owns(sid) : await owns(sid, { retry: true });
+    const deadline = from === 'hook' ? now() + LOOKUP_MS : undefined;
+    const o = from === 'hook' ? await owns(sid, { deadline }) : await owns(sid, { retry: true });
     if (disposed) return null;
     if (from === 'hook' ? o === 'foreign' : o !== 'own') return null;
-    if (unwritten.has(sid)) {
-      unwritten.delete(sid);
-      const who = await identity(sid);
-      if (!disposed && compacted.has(sid)) writeFileSync(markFile(who), String(now()));
-    }
-    await ensureStarted(sid);
+    await persistDeferredMark(sid, deadline);
     if (disposed) return null;
-    return identity(sid);
+    await ensureStarted(sid, deadline);
+    if (disposed) return null;
+    return identity(sid, deadline);
   }
 
   // Detached turn ends: one in flight per session, a FIFO behind it, every entry runs.
@@ -672,15 +724,19 @@ async function setup(
         break;
       default:
     }
-    // Only the dispatching events own the session: `session.execution.started` retries a miss, every
-    // other event starts a session only when rule 0 or a cached decision already answers `own`.
+    // Only the dispatching events own the session. `session.execution.started` retries a miss and is
+    // the only retry point here; a turn end or compaction starts a session only when rule 0 or a
+    // cached decision already answers `own`. Streamed events and `session.created` never start one,
+    // so they never start a session record lookup.
     if (type === 'session.execution.started') {
       detached(
-        owns(sid, { retry: true }).then((o) => {
-          if (o === 'own' && !disposed) return ensureStarted(sid);
+        owns(sid, { retry: true }).then(async (o) => {
+          if (o !== 'own' || disposed) return;
+          await persistDeferredMark(sid);
+          if (!disposed) await ensureStarted(sid);
         }),
       );
-    } else if (knownOwn(sid)) {
+    } else if (typeof type === 'string' && STARTING.has(type) && knownOwn(sid)) {
       detached(ensureStarted(sid));
     }
   }
@@ -694,9 +750,21 @@ async function setup(
     if (!lifecycle.has(meta.sessionID)) lifecycle.set(meta.sessionID, 'running');
   }
 
-  // Native paths are relative to the session folder; a skill read resolves against it too.
-  const toolEvent = (type: HarnessEvent, input: HostObject): EventPayload =>
-    toToolEvent(type, input, repoRoot, subPrefix, hostDir ?? repoRoot);
+  // Native paths are relative to the session's folder: the instance's own folder, or (on a
+  // worktree-only host) the folder from the session's record, also via a known parent. `patch`
+  // metadata keeps resolving against the repo root inside `toToolEvent`.
+  const sessionFolder = (sid: string): string | null => {
+    if (hostDir) return hostDir;
+    for (const id of chain(sid)) {
+      const rec = records.get(id)?.result;
+      if (rec && isRec(rec) && rec.directory !== null) return rec.directory;
+    }
+    return null;
+  };
+  const toolEvent = (type: HarnessEvent, input: HostObject, sid: string): EventPayload => {
+    const folder = sessionFolder(sid);
+    return toToolEvent(type, input, repoRoot, folder ? prefixOf(folder) : '', folder ?? repoRoot);
+  };
 
   const register = async (target: HostObject, name: string, fn: (input: HostObject) => Promise<void>) => {
     try {
@@ -712,7 +780,7 @@ async function setup(
       if (disposed) return;
       const who = await begin(input.sessionID, 'hook');
       if (!who) return;
-      const merged = await run(toolEvent('tool.before', input), who);
+      const merged = await run(toolEvent('tool.before', input, input.sessionID), who);
       queueSystem(input.sessionID, merged.notices);
       if (typeof merged.deny === 'string' && !disposed) deny = merged.deny;
     } catch {}
@@ -727,7 +795,7 @@ async function setup(
       if (disposed) return;
       const who = await begin(input.sessionID, 'hook');
       if (!who) return;
-      const merged = await run(toolEvent('tool.after', input), who);
+      const merged = await run(toolEvent('tool.after', input, input.sessionID), who);
       if (disposed) return;
       if (input.status === 'completed' && isObject(input.result)) {
         if (!Array.isArray(input.result.content)) input.result.content = [];

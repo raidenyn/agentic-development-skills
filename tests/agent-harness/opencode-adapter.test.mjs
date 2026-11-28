@@ -35,7 +35,7 @@ async function repo() {
 }
 
 // A plugin over in-process handler objects (the real createRuntime), or over installed handlers.
-/** @param {{ dir?: string | null, server?: ReturnType<typeof fakeOpencodeServer>, get?: Function, worktree?: string, handlers?: object[], sessions?: Record<string, unknown>, synthetic?: Function, factory?: Function, capabilities?: object, clock?: { setTimer: Function, clearTimer: Function } }} [opts] */
+/** @param {{ dir?: string | null, server?: ReturnType<typeof fakeOpencodeServer>, get?: Function, worktree?: string, handlers?: object[], sessions?: Record<string, unknown>, synthetic?: Function, factory?: Function, capabilities?: object, clock?: { setTimer: Function, clearTimer: Function }, now?: Function }} [opts] */
 async function plugin({
   dir,
   server,
@@ -47,6 +47,7 @@ async function plugin({
   factory,
   capabilities,
   clock,
+  now,
 } = {}) {
   if (dir === undefined) dir = (await repo()).dir;
   server ??= fakeOpencodeServer({ sessions: sessions ?? SESSIONS, synthetic });
@@ -58,6 +59,7 @@ async function plugin({
     capabilities,
     setTimer: clock?.setTimer,
     clearTimer: clock?.clearTimer,
+    now,
   });
   assert.equal(p.id, 'agent-harness-hook-runtime');
   const dispose = await p.setup(f.ctx);
@@ -1025,6 +1027,7 @@ test('a ctx with only worktree serves a subfolder session', async () => {
   const r = await repo();
   const sub = join(r.dir, 'sub');
   mkdirSync(sub);
+  await r.write('skills/x/SKILL.md', '# x\n');
   const S = 'ses_worktreesub0000000000000001';
   const { handler, seen } = ownershipRecorder();
   const server = fakeOpencodeServer({ sessions: { [S]: { id: S, location: { directory: sub } } } });
@@ -1032,6 +1035,24 @@ test('a ctx with only worktree serves a subfolder session', async () => {
   await assert.rejects(p.hooks['execute.before'](shellInput(S, 'echo HARNESS_DENY')), /blocked/);
   turn(server.emit, S);
   await until(() => turnEnded(seen, S), 4000, 'the subfolder turn end');
+  // A worktree-only host has no host folder, so the session's own record folder is the base.
+  await p.hooks['execute.after']({
+    ...completedShell(S),
+    tool: 'write',
+    id: 'w1',
+    input: { path: 'x.ts', content: 'x' },
+  });
+  const write = seen.filter((s) => s.e.type === 'tool.after').at(-1);
+  assert.deepEqual(write.e.files, ['sub/x.ts'], "a native edit resolves against the session's folder");
+  await p.hooks['execute.after']({
+    ...completedShell(S),
+    tool: 'read',
+    id: 'r1',
+    input: { filePath: '../skills/x/SKILL.md' },
+  });
+  const read = seen.filter((s) => s.e.type === 'tool.after').at(-1);
+  assert.equal(read.e.skill, 'x');
+  assert.equal(read.e.skillVia, 'read');
 });
 
 test('a child of an owned root is served and counted', async () => {
@@ -1049,10 +1070,18 @@ test('a child of an owned root is served and counted', async () => {
   p.emit('session.created', CHILDID, { parentID: OWN, location: { directory: r.dir } });
   await sleep(20);
   p.emit('session.execution.started', CHILDID);
+  // The child itself dispatches, not only its parent's background count.
+  await p.hooks['execute.before'](shellInput(CHILDID, 'echo child'));
+  assert.ok(
+    seen.some((s) => s.e.type === 'tool.before' && s.agentId === CHILDID),
+    'the child dispatches its own hook',
+  );
   turn(p.emit, OWN);
   await until(() => turnEnded(seen, OWN), 4000, "the root's turn end");
   const entry = seen.find((s) => s.e.type === 'turn.end' && s.sessionId === OWN);
   assert.equal(entry.e.background, 1, 'the running child is counted');
+  p.emit('session.execution.succeeded', CHILDID);
+  await until(() => turnEnded(seen, CHILDID), 4000, "the child's own turn end");
 });
 
 test('tool paths resolve against the session folder', async () => {
@@ -1513,7 +1542,7 @@ test("a child's retry re-reads its root, unless the child is hooked", async () =
   await until(() => p.calls.settled.includes(R), 4000, "the root's first lookup");
   await sleep(100);
   assert.deepEqual(
-    seen.filter((s) => s.e.type === 'turn.end' && s.sessionId === C),
+    seen.filter((s) => s.e.type === 'turn.end' && (s.sessionId === C || s.agentId === C)),
     [],
     'the undecided child is skipped',
   );
@@ -1593,4 +1622,273 @@ test('a parent cycle does not hang ownership', async () => {
   await run(() => {
     throw new Error('nope');
   });
+});
+
+// ---- session ownership follow-ups ----------------------------------------------------------------
+
+test('a seeded foreign child of an owned root is not served', async () => {
+  const r = await repo();
+  const other = await repo();
+  const ROOT = 'ses_foreignchildroot0000000000001';
+  const CHILDID = 'ses_foreignchild00000000000001';
+  const { handler, seen } = ownershipRecorder();
+  const p = await plugin({
+    dir: r.dir,
+    handlers: [handler],
+    sessions: { [ROOT]: { id: ROOT, location: { directory: r.dir } } },
+  });
+  turn(p.emit, ROOT);
+  await until(() => turnEnded(seen, ROOT), 4000, "the root's turn end");
+  p.emit('session.created', CHILDID, { parentID: ROOT, location: { directory: other.dir } });
+  await sleep(20);
+  p.emit('session.text.delta', CHILDID);
+  p.emit('session.execution.succeeded', CHILDID);
+  await sleep(100);
+  assert.deepEqual(
+    seen.filter((s) => s.sessionId === CHILDID || s.agentId === CHILDID),
+    [],
+    'the seeded foreign child gets nothing through its owned root',
+  );
+  assert.equal(p.calls.get.filter((id) => id === CHILDID).length, 0, 'its seed decides it');
+  turn(p.emit, ROOT);
+  await until(
+    () => seen.filter((s) => s.e.type === 'turn.end' && s.sessionId === ROOT).length === 2,
+    4000,
+    'the root control turn end',
+  );
+});
+
+test("a child's seed arriving during its root lookup is not overwritten", async () => {
+  const r = await repo();
+  const other = await repo();
+  const ROOT = 'ses_lookupseedroot000000000000001';
+  const CHILDID = 'ses_lookupseedchild00000000000001';
+  let release;
+  const gate = new Promise((res) => {
+    release = res;
+  });
+  const table = { [ROOT]: { id: ROOT, location: { directory: r.dir } } };
+  const get = async (id) => {
+    if (id === ROOT) await gate;
+    if (!(id in table)) throw new Error(`session ${id} not found`);
+    return table[id];
+  };
+  const { handler, seen } = ownershipRecorder();
+  const p = await plugin({ dir: r.dir, handlers: [handler], sessions: {}, get });
+  p.emit('session.created', CHILDID, { parentID: ROOT });
+  await sleep(20);
+  p.emit('session.execution.succeeded', CHILDID);
+  await until(() => p.calls.get.includes(ROOT), 4000, 'the root lookup');
+  p.emit('session.created', CHILDID, { parentID: ROOT, location: { directory: other.dir } });
+  await sleep(20);
+  release();
+  await until(() => p.calls.settled.includes(ROOT), 4000, 'the root lookup settling');
+  await sleep(100);
+  assert.deepEqual(
+    seen.filter((s) => s.sessionId === CHILDID || s.agentId === CHILDID),
+    [],
+    'the child seed that arrived during the root read decides it',
+  );
+  assert.equal(p.calls.get.filter((id) => id === CHILDID).length, 0);
+  turn(p.emit, ROOT);
+  await until(() => turnEnded(seen, ROOT), 4000, 'the root control turn end');
+});
+
+test('a hook shares one lookup allowance between the session and its parent', async () => {
+  const r = await repo();
+  const S = 'ses_budgetchild00000000000000001';
+  const P = 'ses_budgetparent0000000000000001';
+  const base = Date.now();
+  let t = 0;
+  const delays = [];
+  const clock = {
+    setTimer: (fn, ms) => {
+      delays.push(ms);
+      return setTimeout(fn, ms);
+    },
+    clearTimer: (timer) => clearTimeout(timer),
+  };
+  let releaseS;
+  const gate = new Promise((res) => {
+    releaseS = res;
+  });
+  const { handler, seen } = ownershipRecorder();
+  const p = await plugin({
+    dir: r.dir,
+    handlers: [handler],
+    clock,
+    now: () => base + t,
+    sessions: {},
+    get: (id) => (id === S ? gate.then(() => ({ id: S, parentID: P })) : new Promise(() => {})),
+  });
+  const call = p.hooks['execute.before'](shellInput(S, 'echo hi'));
+  await until(() => p.calls.get.includes(S), 4000, 'the session read');
+  t = 1500;
+  releaseS();
+  await until(() => p.calls.get.includes(P), 4000, 'the parent read');
+  assert.equal(delays.at(-1), 500, "the parent read gets the session read's remaining allowance");
+  await call;
+  assert.equal(p.calls.get.filter((id) => id === P).length, 1);
+  assert.ok(seen.some((s) => s.e.type === 'tool.before' && s.sessionId === S));
+});
+
+test('a parent from session.created wins over the record read during the walk', async () => {
+  const r = await repo();
+  const S = 'ses_walkparent000000000000000001';
+  const P = 'ses_walkparentp00000000000000001';
+  const Q = 'ses_walkparentq00000000000000001';
+  let release;
+  const gate = new Promise((res) => {
+    release = res;
+  });
+  const table = { [P]: { id: P }, [Q]: { id: Q } };
+  const get = async (id) => {
+    if (id === S) {
+      await gate;
+      return { id: S, parentID: Q };
+    }
+    if (!(id in table)) throw new Error(`session ${id} not found`);
+    return table[id];
+  };
+  const { handler, seen } = ownershipRecorder();
+  const p = await plugin({ dir: null, worktree: r.dir, handlers: [handler], sessions: table, get });
+  const call = p.hooks['execute.before'](shellInput(S, 'echo hi'));
+  await until(() => p.calls.get.includes(S), 4000, 'the walk read');
+  p.emit('session.created', S, { parentID: P });
+  await sleep(20);
+  release();
+  await call;
+  const ev = seen.find((s) => s.e.type === 'tool.before');
+  assert.equal(ev.sessionId, P, 'the session.created parent wins over the record read');
+  assert.equal(ev.agentId, S);
+});
+
+test('streamed events do not start a session lookup on a hostless instance', async () => {
+  const r = await repo();
+  const S = 'ses_streamed000000000000000001';
+  const { handler, seen } = ownershipRecorder();
+  const server = fakeOpencodeServer({ sessions: { [S]: { id: S } } });
+  const p = await plugin({ server, dir: null, worktree: r.dir, handlers: [handler] });
+  p.emit('session.text.delta', S);
+  p.emit('session.step.started', S);
+  p.emit('session.tool.started', S);
+  await sleep(100);
+  assert.equal(p.calls.get.filter((id) => id === S).length, 0, 'streamed events start no read');
+  assert.deepEqual(seen, []);
+  p.emit('session.execution.started', S);
+  await until(() => p.calls.get.includes(S), 4000, 'the deciding event read');
+  await until(() => seen.some((s) => s.e.type === 'session.start' && s.sessionId === S), 4000, 'the session start');
+});
+
+test('an execution start retry persists a deferred compaction mark', async () => {
+  const r = await repo();
+  const LATE = 'ses_deferredmark0000000000000001';
+  let ok = false;
+  const record = { id: LATE, location: { directory: r.dir } };
+  const { handler, seen } = ownershipRecorder();
+  const p = await plugin({
+    dir: r.dir,
+    handlers: [handler],
+    sessions: {},
+    get: () => {
+      if (!ok) throw new Error('nope');
+      return record;
+    },
+  });
+  p.emit('session.compaction.ended', LATE);
+  await until(() => p.calls.settled.includes(LATE), 4000, 'the mark lookup');
+  await sleep(100);
+  const mark = compactionMark(r.dir, LATE);
+  assert.equal(existsSync(mark), false, 'no mark written while undecided');
+  ok = true;
+  p.emit('session.execution.started', LATE);
+  await until(() => existsSync(mark), 4000, 'the execution start persists the deferred mark');
+  const ctxIn = contextInput(LATE);
+  await p.hooks['session.context'](ctxIn);
+  assert.ok(
+    seen.some((s) => s.e.type === 'session.start' && s.sessionId === LATE && s.e.afterCompact === true),
+    'the context hook re-delivers after the compaction',
+  );
+  assert.equal(existsSync(mark), false);
+});
+
+test('a failing mark write does not suppress a deny', async () => {
+  const r = await repo();
+  const LATE = 'ses_markfail0000000000000000001';
+  const { handler, seen } = ownershipRecorder();
+  const p = await plugin({
+    dir: r.dir,
+    handlers: [handler],
+    sessions: {},
+    get: () => {
+      throw new Error('nope');
+    },
+  });
+  p.emit('session.compaction.ended', LATE);
+  await until(() => p.calls.settled.includes(LATE), 4000, 'the mark lookup');
+  await sleep(100);
+  // A directory at the mark file path makes writeFileSync throw.
+  mkdirSync(compactionMark(r.dir, LATE), { recursive: true });
+  await assert.rejects(p.hooks['execute.before'](shellInput(LATE, 'echo HARNESS_DENY')), /blocked/);
+  assert.ok(seen.some((s) => s.e.type === 'tool.before' && s.sessionId === LATE));
+});
+
+test('a compaction mark is not written after dispose', async () => {
+  const r = await repo();
+  const LATE = 'ses_markdispose00000000000000001';
+  const record = { id: LATE, location: { directory: r.dir } };
+  let release;
+  const gate = new Promise((res) => {
+    release = res;
+  });
+  const { handler } = ownershipRecorder();
+  const p = await plugin({
+    dir: r.dir,
+    handlers: [handler],
+    sessions: {},
+    get: async () => {
+      await gate;
+      return record;
+    },
+  });
+  const mark = compactionMark(r.dir, LATE);
+  p.emit('session.compaction.ended', LATE);
+  await until(() => p.calls.get.includes(LATE), 4000, 'the mark read');
+  await p.dispose();
+  release();
+  await sleep(100);
+  assert.equal(existsSync(mark), false, 'no mark is written after dispose');
+});
+
+test('an empty folder does not fall through to a top-level directory', async () => {
+  const r = await repo();
+  const EMPTY = 'ses_emptyfolder00000000000000001';
+  const SEEDED = 'ses_emptyseed000000000000000001';
+  const { handler, seen } = ownershipRecorder();
+  const p = await plugin({
+    dir: r.dir,
+    handlers: [handler],
+    sessions: {
+      [OWN]: { id: OWN, location: { directory: r.dir } },
+      [EMPTY]: { id: EMPTY, location: { directory: '' }, directory: r.dir },
+    },
+  });
+  p.emit('session.created', SEEDED, { location: { directory: '' }, directory: r.dir });
+  await sleep(20);
+  p.emit('session.execution.succeeded', EMPTY);
+  p.emit('session.execution.succeeded', SEEDED);
+  await until(() => p.calls.settled.includes(EMPTY), 4000, 'the empty record read');
+  await sleep(100);
+  assert.deepEqual(
+    seen.filter((s) => s.e.type === 'turn.end' && s.sessionId === EMPTY),
+    [],
+    'the empty location.directory decides, not the top-level directory',
+  );
+  assert.deepEqual(
+    seen.filter((s) => s.e.type === 'turn.end' && s.sessionId === SEEDED),
+    [],
+    'the empty seeded folder decides, not the top-level directory',
+  );
+  turn(p.emit, OWN);
+  await until(() => turnEnded(seen, OWN), 4000, 'the own control turn end');
 });
