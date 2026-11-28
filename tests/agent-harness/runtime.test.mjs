@@ -182,6 +182,15 @@ test('block texts are joined at turn.end, with combined ack and release', async 
   assert.deepEqual(seen, ['ack a', 'ack b', 'rel a', 'rel b']);
 });
 
+test('verify gate and hooked-rules both block', async () => {
+  const out = await rt([
+    { name: 'verify-gate', events: ['turn.end'], handle: () => ({ block: 'B' }) },
+    { name: 'hooked-rules', events: ['turn.end'], handle: () => ({ block: 'A' }) },
+  ]).dispatch({ type: 'turn.end', host: 'claude-code', background: 0 }, ids);
+  assert.equal(out.block, `A${JOIN}B`, 'hooked-rules is first by name, joined with a blank line');
+  assert.deepEqual(out.outcomes, { 'hooked-rules': 'result', 'verify-gate': 'result' });
+});
+
 test('keeps stale texts and joins them in name order', async () => {
   const out = await rt([
     { name: 'b', events: ['turn.end'], handle: () => ({ context: 'B', stale: 'sb' }) },

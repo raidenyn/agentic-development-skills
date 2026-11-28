@@ -86,6 +86,8 @@ function validate(result, type) {
   if (kind === 'block') {
     if (typeof result.ack === 'function') out.ack = result.ack;
     if (typeof result.release === 'function') out.release = result.release;
+    // The supervisor's discard handle for a release-only worker callback, used on confirmed delivery.
+    if (typeof result.settle === 'function') out.settle = result.settle;
   }
   return out;
 }
@@ -286,6 +288,7 @@ export function createRuntime({ repoRoot, host, handlers = [], problems = [], no
     const staleTexts = [];
     const acks = [];
     const releases = [];
+    const settles = [];
     const cleanups = [];
     let cleanupUntil = -Infinity;
     let spent = false; // a timer can fire a little before Date.now() reaches its moment
@@ -323,6 +326,7 @@ export function createRuntime({ repoRoot, host, handlers = [], problems = [], no
         if (r.result.stale !== undefined) staleTexts.push(r.result.stale);
         if (r.result.ack) acks.push(r.result.ack);
         if (r.result.release) releases.push(r.result.release);
+        if (r.result.settle) settles.push(r.result.settle);
       }
     }
 
@@ -340,6 +344,10 @@ export function createRuntime({ repoRoot, host, handlers = [], problems = [], no
     if (releases.length)
       out.release = async () => {
         for (const fn of releases) await callQuietly(fn);
+      };
+    if (settles.length)
+      out.settle = async () => {
+        for (const fn of settles) await callQuietly(fn);
       };
     return out;
   }

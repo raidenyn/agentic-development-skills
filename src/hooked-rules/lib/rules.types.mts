@@ -13,8 +13,15 @@ export interface Rule {
   skills: string[];
   commands: Pattern[];
   gates: Pattern[];
+  /** The stop predicates the rule names, each switched on in the config section. */
+  stops: string[];
   /** The body with LF line endings, leading and trailing blank lines kept. */
   body: string;
+}
+
+/** What the parser reads from `.agents/harness.json`: the stop predicates the config switches on. */
+export interface RuleOptions {
+  stops?: readonly string[];
 }
 
 export interface RuleIssue {

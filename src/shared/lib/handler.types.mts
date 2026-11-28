@@ -89,6 +89,8 @@ export interface DispatchResult {
   stale?: string;
   ack?: () => Promise<void>;
   release?: () => Promise<void>;
+  // Discard a release-only block's delivery callback on confirmed delivery, without invoking release.
+  settle?: () => Promise<void>;
 }
 
 export interface SpawnOptions {

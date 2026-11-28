@@ -2,17 +2,22 @@
 // whose line count is the effective generation. In a hook worker the write is guarded by the lock the
 // supervisor owns through `context.lock`; the supervisor tracks it per worker generation and releases
 // it when that generation retires, so a terminated worker cannot leave the ledger locked. A busy
-// supervisor lock is retried every 20 ms for up to 1 s or the caller's deadline. In process
-// (tests) one lock file, `ledger.lock`, guards the write instead. Its acquisition publishes the lock
-// atomically: the owner token is written to a temp file and hard-linked to `ledger.lock`, so a lock
-// never exists without its full owner record and a missing or unreadable owner can only be a crash
-// artifact. A dead holder (its pid is gone) is taken over by renaming the lock to a unique name and
+// supervisor lock is retried every 20 ms for up to 1 s, the caller's deadline or its live window. In
+// process (tests) one lock file, `ledger.lock`, guards the write instead, and also stops retrying once
+// the caller is no longer live. Its acquisition publishes the lock atomically: the owner token is
+// written to a temp file and hard-linked to `ledger.lock`, so a lock never exists without its full
+// owner record and a missing or unreadable owner can only be a crash artifact. A dead holder (its pid
+// is gone) is taken over by renaming the lock to a unique name and
 // verifying the moved token is the dead one we checked; a displaced artifact is discarded, never put
 // back, so a restored spent lock can never block later calls. Ownership is re-read from the canonical
 // path immediately before every write and on release, so a dispatch whose lock a takeover replaced
 // writes nothing. Only regular files are ever read as owner records, so a stray FIFO cannot block the
 // event loop. Calls in one process are serialized per state directory before the lock is even tried;
 // the lock orders separate processes and worker threads.
+//
+// `holdLock` is that primitive for any state file in a directory: the session file takes it in the
+// session directory, and the ledger's `withLedger` is built on it, so both files are guarded and
+// serialized the same way.
 //
 // `compactions.log` is append-only: a compaction appends one small line and never rewrites the
 // ledger, so no writer, however late, can lower the effective generation or revive an entry a
@@ -32,10 +37,13 @@ import { join, resolve } from 'node:path';
 import { writeJsonAtomic } from './state.mts';
 import type { Entry, Ledger } from './deliver.types.mts';
 import type {
+  HeldLock,
+  HoldLockOptions,
   LedgerLock,
   LedgerLockHooks,
   LedgerOperation,
   LedgerOptions,
+  LedgerState,
   LockState,
   Owner,
   TakeOver,
@@ -161,10 +169,12 @@ function takeOver(path: string, deadToken: string | null): TakeOver {
  * displaced a lock it did not check discards it and gives up rather than restore it.
  */
 export async function acquireLedgerLock(dir: string, hooks: LedgerLockHooks = {}): Promise<LedgerLock | null> {
+  const { live = () => true } = hooks;
   mkdirSync(dir, { recursive: true });
   const path = join(dir, LOCK_FILE);
   const end = Date.now() + WAIT_MS;
   for (;;) {
+    if (!live()) return null;
     const token = newToken();
     const tmp = uniqueName(join(dir, '.ledger-lock'));
     let created = false;
@@ -183,7 +193,7 @@ export async function acquireLedgerLock(dir: string, hooks: LedgerLockHooks = {}
       } catch {}
     }
     if (created) return makeLock(path, token);
-    if (Date.now() >= end) return null;
+    if (Date.now() >= end || !live()) return null;
     const state = lockState(path);
     if (state.kind === 'dead') {
       await hooks.beforeTakeOver?.();
@@ -261,7 +271,7 @@ function effectiveGeneration(dir: string): number {
 // A missing file is a fresh ledger; a broken one is a fresh ledger that the next locked, live write
 // replaces. The stored generation is ignored: the effective generation comes from the log. Any other
 // read failure is an operational failure and is surfaced, not hidden.
-function readLedgerState(dir: string): { ledger: Ledger; corrupt: boolean } {
+export function readLedgerState(dir: string): LedgerState {
   const generation = effectiveGeneration(dir);
   let text: string;
   try {
@@ -281,60 +291,179 @@ export function readLedger(dir: string): Ledger {
   return readLedgerState(dir).ledger;
 }
 
-// In-process serialization per state directory. Concurrent calls in one process run one at a time,
-// so an exactly-once guarantee never depends on the timing of the cross-process file lock. Every
-// ledger operation goes through this queue; acquireLedgerLock itself stays open because a paused
-// acquisition is how a takeover race is observed.
+// In-process serialization per directory. Concurrent calls in one process run one at a time, so an
+// exactly-once guarantee never depends on the timing of the cross-process file lock. Every lock holder
+// joins this queue before it tries its file or runtime lock, and leaves it on release, so the queue
+// turn spans the whole operation: a second caller waits its turn instead of meeting the file lock's
+// retry. acquireLedgerLock itself stays outside the queue because a paused acquisition is how a
+// takeover race is observed.
 const processLocks = new Map<string, Promise<void>>();
 
-function withProcessLock<T>(dir: string, fn: () => Promise<T>): Promise<T> {
+// Join the queue for dir: `turn` settles when every earlier holder has left, and `leave` hands the
+// turn on. The turn is left however this call's acquisition ended, so a lost lock never blocks the
+// queue, and it is left only after the caller's write, so earlier queued writes are visible to it.
+function enqueue(dir: string): { turn: Promise<void>; leave(): void } {
   const key = resolve(dir);
   const previous = processLocks.get(key) ?? Promise.resolve();
-  const run = previous.then(() => fn());
-  const tail = run.then(
-    () => undefined,
-    () => undefined,
-  );
+  let done = () => {};
+  const gate = new Promise<void>((resolveGate) => {
+    done = resolveGate;
+  });
+  const tail = previous
+    .then(() => gate)
+    .then(
+      () => undefined,
+      () => undefined,
+    );
   processLocks.set(key, tail);
   void tail.then(() => {
     if (processLocks.get(key) === tail) processLocks.delete(key);
   });
-  return run;
+  return { turn: previous, leave: () => done() };
+}
+
+// Wait for this call's queue turn, bounded by the same 1 s as a lock acquisition and by `live()`.
+// False means the turn could not start in time; the caller gives its queue slot back rather than
+// waiting behind a holder that outlasts its own window.
+async function waitForTurn(turn: Promise<void>, live: () => boolean): Promise<boolean> {
+  const end = Date.now() + WAIT_MS;
+  const ready = turn.then(() => true);
+  for (;;) {
+    if (!live() || Date.now() >= end) return false;
+    const started = await Promise.race([ready, sleep(Math.min(RETRY_MS, end - Date.now())).then(() => false)]);
+    if (started) return true;
+  }
+}
+
+type RuntimeHandle = { release(): Promise<void> };
+type RacedRuntime = { kind: 'value'; value: RuntimeHandle | null } | { kind: 'late' };
+
+// Race one supervisor acquire against the caller's 1 s/liveness bound. When the acquire lands after
+// the bound, release the late handle as soon as it arrives, so a delayed reply never leaves a lock
+// held, and report `late` so the caller gives up without waiting for it.
+async function raceRuntimeAcquire(
+  pending: Promise<RuntimeHandle | null>,
+  end: number,
+  live: () => boolean,
+): Promise<RacedRuntime> {
+  const ready = pending.then((value) => ({ kind: 'value' as const, value }));
+  // `ready` is a separate promise from the release chain below; when the window is already closed it
+  // is never raced, so its rejection must still be observed.
+  void ready.catch(() => {});
+  for (;;) {
+    if (!live() || Date.now() >= end) {
+      void pending.then((handle) => handle?.release()).catch(() => {});
+      return { kind: 'late' };
+    }
+    const raced = await Promise.race([ready, sleep(Math.min(RETRY_MS, end - Date.now())).then(() => null)]);
+    if (raced !== null) return raced;
+  }
 }
 
 async function acquireRuntimeLock(
   runtimeLock: NonNullable<LedgerOptions['lock']>,
   dir: string,
   live: () => boolean,
-): Promise<{ release(): Promise<void> } | null> {
+): Promise<RuntimeHandle | null> {
   const end = Date.now() + WAIT_MS;
   for (;;) {
-    const acquired = await runtimeLock.acquire(dir);
-    if (acquired !== null) return acquired;
+    // A window that closed during the retry sleep must not send one more acquire it would only
+    // release: check the absolute end here, not only `live()`.
+    if (!live() || Date.now() >= end) return null;
+    const raced = await raceRuntimeAcquire(runtimeLock.acquire(dir), end, live);
+    if (raced.kind === 'late') return null;
+    if (raced.value !== null) return raced.value;
     if (Date.now() >= end || !live()) return null;
     await sleep(RETRY_MS);
   }
 }
 
-async function withLedgerLocked<T>(
+// The lock a holder owns: the worker's supervisor-owned handle, or the local file lock.
+interface Acquired {
+  runtime: { release(): Promise<void> } | null;
+  lock: LedgerLock | null;
+}
+
+// Take the lock without joining the queue: the caller already holds its turn. In a worker the lock is
+// the supervisor's: it survives this call only while the generation does, and `retire()` releases it.
+// A busy supervisor lock is retried like the local file lock, for the same wait or until the caller is
+// no longer live, so a sibling call cannot silently drop a gate. In process the local file lock
+// records the host pid and retries on its own, and also stops waiting once `live()` is false.
+async function acquireLock(
+  dir: string,
+  { live = () => true, lock: runtimeLock = null }: HoldLockOptions = {},
+): Promise<Acquired | null> {
+  if (runtimeLock) {
+    const runtime = await acquireRuntimeLock(runtimeLock, dir, live);
+    return runtime === null ? null : { runtime, lock: null };
+  }
+  const lock = await acquireLedgerLock(dir, { live });
+  return lock === null ? null : { runtime: null, lock };
+}
+
+// The handle for an acquisition, on a queue turn the caller already holds. A lost lock gives the turn
+// straight back and returns a no-op release: the queue is already free for the next caller.
+function heldLock(acquired: Acquired | null, leave: () => void): HeldLock {
+  if (acquired === null) {
+    leave();
+    return { locked: false, owned: () => false, release: async () => {} };
+  }
+  const { runtime, lock } = acquired;
+  let released = false;
+  return {
+    locked: true,
+    owned() {
+      if (released) return false;
+      return runtime !== null ? true : (lock?.owned() ?? false);
+    },
+    async release() {
+      if (released) return;
+      released = true;
+      try {
+        if (runtime !== null) await runtime.release();
+        else lock?.release();
+      } catch {
+        // A runtime lock the supervisor already retired needs no release here.
+      } finally {
+        leave();
+      }
+    },
+  };
+}
+
+/**
+ * Take the lock for dir: the runtime lock in a worker, the local file lock in process, with the same
+ * wait as the ledger. The call first joins the per-directory queue and waits for its turn, bounded by
+ * the same 1 s and by `live()`, so calls in one process are serialized before the cross-process lock
+ * is even tried, and leaves the queue on release. A queue turn that cannot start in time, or a
+ * `live` that turns false while waiting, gives the turn straight back without trying to acquire, so a
+ * release cannot outlive its own window.
+ *
+ * The returned `locked` is false when the lock was not won; then nothing may be written and `release`
+ * is a no-op, because a failed acquisition has already given up the queue turn.
+ */
+export async function holdLock(dir: string, options: HoldLockOptions = {}): Promise<HeldLock> {
+  const { live = () => true } = options;
+  const { turn, leave } = enqueue(dir);
+  try {
+    if (!(await waitForTurn(turn, live))) return heldLock(null, leave);
+    if (!live()) return heldLock(null, leave);
+    return heldLock(await acquireLock(dir, options), leave);
+  } catch (error) {
+    leave();
+    throw error;
+  }
+}
+
+// Run fn on the ledger under a lock the caller has already won, and write the ledger fn returns.
+async function runLedger<T>(
   dir: string,
   fn: LedgerOperation<T>,
-  { live = () => true, lock: runtimeLock, skip }: LedgerOptions,
+  live: () => boolean,
+  held: HeldLock,
 ): Promise<T | null> {
-  // A read before the lock lets the handler skip events that match no rule, which is most shell
-  // events. Only an intact ledger can prove that: a corrupt one is repaired under the lock.
-  if (skip !== undefined) {
-    const peek = readLedgerState(dir);
-    if (!peek.corrupt && skip(peek.ledger, peek.corrupt)) return null;
-  }
-  // In a worker the lock is the supervisor's: it survives this call only while the generation does,
-  // and `retire()` releases it. A busy supervisor lock is retried like the local file lock, for the
-  // same wait or until the caller is no longer live, so a sibling call cannot silently drop a gate.
-  // In process the local file lock records the host pid and retries on its own.
-  const runtime = runtimeLock ? await acquireRuntimeLock(runtimeLock, dir, live) : null;
-  const lock = runtimeLock ? null : await acquireLedgerLock(dir);
   try {
-    const owned = runtimeLock ? runtime !== null : (lock?.owned() ?? false);
+    const owned = held.owned();
     const { ledger, corrupt } = readLedgerState(dir);
     const result = fn(ledger, owned);
     if (result === null) return null;
@@ -345,33 +474,53 @@ async function withLedgerLocked<T>(
     const generation = Math.max(result.ledger.generation, effectiveGeneration(dir));
     const next = { version: 1, generation, entries: result.ledger.entries, reported: result.ledger.reported };
     if (!live()) return null;
-    if (runtimeLock ? runtime === null : lock === null || !lock.owned()) return null;
+    if (!held.owned()) return null;
     writeJsonAtomic(join(dir, LEDGER_FILE), next);
     return result.value;
   } finally {
-    if (runtime) {
-      try {
-        await runtime.release();
-      } catch {}
-    } else {
-      lock?.release();
-    }
+    await held.release();
   }
 }
 
 /**
  * Run fn on the context's ledger under its lock, and write the ledger fn returns.
  *
- * Callers in one process are serialized per state directory before the lock is tried. A worker
- * passes its supervisor-owned `lock`; in process the local file lock is used. Without either lock fn
- * still runs, with `locked: false`, and nothing is written. A broken ledger file is replaced by the
- * next locked, live write, even when the event records nothing. The payload is built before the final
- * read; the write then happens only while this dispatch still owns the lock and `live()` holds.
- * Otherwise nothing is written and the call fails open. Read, match and write failures reject, so the
- * runtime shows its manual notice and the host's call still passes.
+ * Callers in one process are serialized per directory before the lock is tried. A worker passes its
+ * supervisor-owned `lock`; in process the local file lock is used. Without either lock fn still runs,
+ * with `locked: false`, and nothing is written. A broken ledger file is replaced by the next locked,
+ * live write, even when the event records nothing. The payload is built before the final read; the
+ * write then happens only while this dispatch still owns the lock and `live()` holds. Otherwise
+ * nothing is written and the call fails open. Read, match and write failures reject, so the runtime
+ * shows its manual notice and the host's call still passes.
+ *
+ * The `skip` peek runs on this call's queue turn, so it sees every earlier queued write, and a
+ * skipping event gives the turn back without ever trying the file lock. A queue turn that cannot
+ * start within the wait or before `live()` turns false runs fn unlocked, as a lost lock does.
  */
-export function withLedger<T>(dir: string, fn: LedgerOperation<T>, options: LedgerOptions = {}): Promise<T | null> {
-  return withProcessLock(dir, () => withLedgerLocked(dir, fn, options));
+export async function withLedger<T>(
+  dir: string,
+  fn: LedgerOperation<T>,
+  options: LedgerOptions = {},
+): Promise<T | null> {
+  const { live = () => true, lock: runtimeLock, skip } = options;
+  const { turn, leave } = enqueue(dir);
+  let held: HeldLock | null = null;
+  try {
+    if (!(await waitForTurn(turn, live))) {
+      held = heldLock(null, leave);
+      return await runLedger(dir, fn, live, held);
+    }
+    if (skip !== undefined) {
+      // Only an intact ledger can prove that nothing changes: a corrupt one is repaired under the lock.
+      const peek = readLedgerState(dir);
+      if (!peek.corrupt && skip(peek.ledger, peek.corrupt)) return null;
+    }
+    held = heldLock(await acquireLock(dir, { live, lock: runtimeLock }), leave);
+    return await runLedger(dir, fn, live, held);
+  } finally {
+    // The handle leaves the turn on release; a skip, a failed acquisition or a throw leaves it here.
+    if (held === null) leave();
+  }
 }
 
 /**

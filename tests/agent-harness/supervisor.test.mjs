@@ -271,6 +271,43 @@ test('ack and release reach the worker that produced the block', async () => {
   assert.equal(existsSync(join(dir, `release-${a.block}`)), false);
 });
 
+test('settling a delivered release-only block discards its worker callback, and release still works', async () => {
+  const dir = scratch('settle');
+  const p = await proxy(
+    'settler',
+    `
+    import { writeFileSync } from 'node:fs';
+    import { join } from 'node:path';
+    let n = 0;
+    export default {
+      name: 'settler', events: ['turn.end'],
+      handle(ev) {
+        const id = String(++n);
+        return { block: id, release: () => writeFileSync(join(ev.dir, 'release-' + id), id) };
+      },
+    };
+  `,
+  );
+  const r = rt([p]);
+  const delivered = await r.dispatch({ type: 'turn.end', dir }, ids);
+  assert.equal(typeof delivered.settle, 'function', 'a release-only block exposes settle');
+  assert.equal(delivered.ack, undefined, 'the handler still sees no ack');
+  await delivered.settle();
+  await delivered.release();
+  assert.equal(
+    existsSync(join(dir, `release-${delivered.block}`)),
+    false,
+    'settle discarded the callback without calling release',
+  );
+  const superseded = await r.dispatch({ type: 'turn.end', dir }, ids);
+  await superseded.release();
+  assert.equal(
+    readFileSync(join(dir, `release-${superseded.block}`), 'utf8'),
+    superseded.block,
+    'a superseded block still releases',
+  );
+});
+
 test('config changes between events reach the worker', async () => {
   const p = await proxy(
     'cfg',

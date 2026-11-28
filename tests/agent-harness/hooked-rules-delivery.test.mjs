@@ -79,10 +79,10 @@ function lockFile(token, pid = process.pid, at = Date.now()) {
   return JSON.stringify({ token, pid, at });
 }
 
-/** @typedef {{ agentId?: string, stateDir?: string, deadline?: number, signal?: AbortSignal }} ContextOptions */
+/** @typedef {{ agentId?: string, stateDir?: string, deadline?: number, signal?: AbortSignal, config?: Record<string, any> }} ContextOptions */
 
 /** @param {any} r @param {ContextOptions} [opts] */
-function context(r, { agentId = 'main', stateDir, deadline = Date.now() + 20000, signal } = {}) {
+function context(r, { agentId = 'main', stateDir, deadline = Date.now() + 20000, signal, config = {} } = {}) {
   return {
     repoRoot: r.dir,
     host: 'claude-code',
@@ -91,7 +91,7 @@ function context(r, { agentId = 'main', stateDir, deadline = Date.now() + 20000,
     deadline,
     signal: signal ?? new AbortController().signal,
     stateDir: stateDir ?? stateDirOf(r, agentId),
-    config: {},
+    config,
     proof: async () => null,
     trace: () => {},
   };
@@ -351,7 +351,7 @@ test('the deny text uses the same 9000-byte cap', () => {
 
 test('the handler declares its events and manual text', () => {
   assert.equal(h.name, 'hooked-rules');
-  assert.deepEqual([...h.events], ['tool.before', 'tool.after', 'prompt', 'compact', 'session.start']);
+  assert.deepEqual([...h.events], ['tool.before', 'tool.after', 'prompt', 'turn.end', 'compact', 'session.start']);
   assert.equal(
     h.manual,
     'Read the hooked rules listed in AGENTS.md (.agents/hooked-rules/) by hand at the moments they name.',
@@ -403,6 +403,36 @@ test('session.start reports an invalid rule file once, in the main context only'
   assert.equal(await call(h, r, sessionStart(), { agentId: 'child' }), null, 'a child session is not told');
   // The valid rule still delivers.
   assert.deepEqual(await call(h, r, skill('s')), { context: 'Apply.' });
+});
+
+test('invalid config reported at session start', async () => {
+  const r = await repo();
+  const config = { stops: 'superspec-finalize-pending' };
+  const first = await call(h, r, sessionStart(), { config });
+  assert.ok(first?.context, 'the session start reports the invalid config');
+  assert.match(first.context, /\.agents\/harness\.json: /);
+  assert.match(first.context, /stops/);
+  assert.equal(storedLedger(r).reported.length, 1);
+  assert.match(storedLedger(r).reported[0], /^\.agents\/harness\.json: /);
+  assert.equal(await call(h, r, sessionStart(), { config }), null, 'reported once per context');
+  assert.equal(await call(h, r, sessionStart()), null, 'a valid config adds nothing');
+});
+
+test('the handler passes the config stops to the rule loader', async () => {
+  const files = {
+    '.agents/hooked-rules/stop.md': RULE(
+      ['skills: ["s"]', 'stops: ["superspec-finalize-pending"]'].join('\n'),
+      'Stop.\n',
+    ),
+  };
+  const switched = await repo(files);
+  assert.deepEqual(await call(h, switched, skill('s'), { config: { stops: ['superspec-finalize-pending'] } }), {
+    context: 'Stop.',
+  });
+
+  const off = await repo(files);
+  assert.equal(await call(h, off, skill('s')), null, 'the rule is an error while the predicate is off');
+  assert.equal(existsSync(ledgerPath(off)), false, 'nothing is recorded');
 });
 
 test('a SKILL.md read delivers in the handler, a Skill call does not', async () => {
@@ -779,6 +809,34 @@ test('a compaction advances the generation while a ledger operation still waits 
   }
 });
 
+test('a skip peek sees the writes of earlier queued ledger operations', async () => {
+  const r = await repo();
+  const dir = stateDirOf(r);
+  mkdirSync(dir, { recursive: true });
+  let grant;
+  const handover = new Promise((resolve) => {
+    grant = resolve;
+  });
+  // The first operation holds the queue turn and waits for its runtime lock, so nothing is written yet.
+  const first = withLedger(dir, (ledger) => ({ ledger: { ...ledger, reported: ['first'] }, value: 'first' }), {
+    lock: { acquire: () => handover },
+  });
+  let seen;
+  const second = withLedger(dir, (ledger) => ({ ledger, value: 'second' }), {
+    skip: (ledger) => {
+      seen = [...ledger.reported];
+      return true;
+    },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(seen, undefined, 'the peek waits for the earlier queued operation');
+  grant({ release: async () => {} });
+  assert.equal(await first, 'first');
+  assert.equal(await second, null, 'the peek skips on the written ledger');
+  assert.deepEqual(seen, ['first'], 'the peek saw the earlier queued write');
+  assert.deepEqual(readLedger(dir).reported, ['first']);
+});
+
 // A minimal worker tool that runs the shipped ledger through the supervisor-owned context lock: one
 // event blocks inside the ledger operation, the next records a value.
 const LOCKER_URL = pathToFileURL(join(ASSETS.hookedRules, 'lib', 'ledger.mjs')).href;
@@ -1118,7 +1176,7 @@ test('a missing rules folder means no rules and no error', async () => {
 // This repository onboards its own rules (design D9, "This repository delivers hooked rules").
 test("this repository's rules load and its harness command matches build and update", () => {
   const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
-  const { rules, errors } = loadRules(repoRoot);
+  const { rules, errors } = loadRules(repoRoot, { stops: ['superspec-finalize-pending'] });
   assert.deepEqual(errors, []);
   const tools = rules.find((rule) => rule.name === 'repo-harness-tools.md');
   assert.ok(tools, 'repo-harness-tools.md loads');
@@ -1126,4 +1184,8 @@ test("this repository's rules load and its harness command matches build and upd
   assert.equal(pattern.regex.test('pnpm run build'), true);
   assert.equal(pattern.regex.test('pnpm harness:update'), true);
   assert.equal(pattern.regex.test('pnpm run build:check'), false);
+  const finalize = rules.find((rule) => rule.name === 'repo-superspec-finalize.md');
+  assert.ok(finalize, 'repo-superspec-finalize.md loads');
+  assert.deepEqual(finalize.stops, ['superspec-finalize-pending']);
+  assert.deepEqual(finalize.skills, ['openspec-apply-change', 'openspec-verify-change', 'openspec-archive-change']);
 });

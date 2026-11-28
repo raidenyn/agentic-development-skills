@@ -381,8 +381,11 @@ async function setup(
     // The root's background is checked again just before delivery.
     if (resume && event.background === 0 && background(sid) > 0) resume = false;
     const r = await within(() => ctx.session.synthetic({ sessionID: sid, text, resume }), CALLBACK_MS);
-    if ('value' in r && resume) await callBounded(merged.ack);
-    else if ('error' in r || !resume) await callBounded(merged.release); // a timeout leaves the charge
+    if ('value' in r && resume) {
+      await callBounded(merged.ack);
+      // A release-only block has no ack: settle discards its worker callback without releasing it.
+      await callBounded(merged.settle);
+    } else if ('error' in r || !resume) await callBounded(merged.release); // a timeout leaves the charge
   }
 
   async function compact(sid: string): Promise<void> {

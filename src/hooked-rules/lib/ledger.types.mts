@@ -12,8 +12,10 @@ export interface LedgerLock {
   release(): void;
 }
 
-/** Test seams at the three points where a takeover or an acquisition can race. */
+/** Test seams at the three points where a takeover or an acquisition can race, plus liveness. */
 export interface LedgerLockHooks {
+  /** Checked before each acquisition attempt; false stops waiting and gives up the lock. */
+  live?(): boolean;
   /** Awaited after the owner token is written and before it is linked to the canonical path. */
   beforeLink?(): void | Promise<void>;
   /** Awaited after a dead owner was seen and before the dead-owner re-check. */
@@ -42,6 +44,31 @@ export interface LedgerOptions {
    * record something. The handler uses it to keep events that match no rule off the lock.
    */
   skip?: (ledger: Ledger, corrupt: boolean) => boolean;
+}
+
+/** What `holdLock` needs: the same lock choice and liveness as a ledger operation. */
+export interface HoldLockOptions {
+  /** Retried while the runtime lock is busy; false stops waiting. */
+  live?: () => boolean;
+  /** The worker's supervisor-owned lock; absent in process, where the local file lock is used. */
+  lock?: LedgerRuntimeLock | null;
+}
+
+/** The lock `holdLock` hands out. A lost lock writes nothing and has already given up its queue turn. */
+export interface HeldLock {
+  /** Whether the lock was won. */
+  locked: boolean;
+  /** Whether this call still holds it: the file lock re-reads its owner; the runtime lock is the supervisor's. */
+  owned(): boolean;
+  /** Release the lock and its in-process queue turn; a no-op after a lost acquisition. Safe to call twice. */
+  release(): Promise<void>;
+}
+
+/** A ledger and whether its file could be read as this version's JSON. */
+export interface LedgerState {
+  ledger: Ledger;
+  /** True when the file exists but is not this version's JSON: the next locked, live write replaces it. */
+  corrupt: boolean;
 }
 
 // fn returns the next ledger and the value to hand back. It returns null to write nothing; returning

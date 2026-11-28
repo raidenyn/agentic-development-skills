@@ -1,15 +1,17 @@
 ---
 name: agent-harness-hooked-rules
-description: "Use when a repo wants rules delivered to an agent at a skill, after a successful command or before a gated command; when writing, reviewing or onboarding rule files in .agents/hooked-rules/; when a rule file is invalid, a gate denies a command or the AGENTS.md pointer block is stale; or when updating or removing the hooked-rules handler."
+description: "Use when a repo wants rules delivered to an agent at a skill, after a successful command, before a gated command or as a block at a turn end; when writing, reviewing or onboarding rule files in .agents/hooked-rules/; when a rule file is invalid, a gate denies a command or the AGENTS.md pointer block is stale; or when updating or removing the hooked-rules handler."
 ---
 
 # Agent harness hooked rules
 
 A handler for the agent harness hook runtime (skill `agent-harness-hook-runtime`). It reads the rule
 files in `.agents/hooked-rules/*.md` and brings each rule's text to the model at the moments the rule
-names: when a skill runs, after a matching command succeeds, and as a one-time denial before a gated
-command. It keeps a per-agent-context ledger, so a rule arrives once per moment and again after an edit
-or a compaction.
+names: when a skill runs, after a matching command succeeds, as a one-time denial before a gated
+command, and, in the main context, as a block before a turn ends with a change that was applied but not
+finalized. It keeps a per-agent-context ledger, so a rule arrives once per moment and again after an edit
+or a compaction; the stop reminder's phases are kept separately, and neither an edit nor a compaction
+resets them.
 
 Before starting an agent in a clone you do not trust, read its `.claude/settings.json`, `opencode.json`,
 `.agents/harness.json` and `.agents/harness/`, its `.agents/hooked-rules/`, and the scripts the
@@ -19,7 +21,8 @@ text is injected into the model's context.
 ## When to use
 
 - A repo has conventions that matter at a particular moment, not every turn: before a commit, before a
-  pull request, after a build, or when a skill starts.
+  pull request, after a build, when a skill starts, or at a turn end that would otherwise leave an
+  applied change unfinalized.
 - You are writing, reviewing or validating a rule file, or a rule failed to load.
 - `pointers --check` fails, or the `## Hook-delivered rules` block in `AGENTS.md` is missing or stale.
 - The handler should be installed, updated or removed.
@@ -56,26 +59,31 @@ Frontmatter keys:
 | `skills` | list of strings | skill names that deliver the rule |
 | `commands` | list of regexes | shell commands whose success delivers the rule |
 | `gates` | list of regexes | shell commands that are denied once before they run |
+| `stops` | list of stop predicates | turn ends that block with the rule while a change needs finalize |
 
 - A list is flow (`["a", "b"]`) or block, one `  - "a"` per line, of double-quoted strings.
 - The only escapes are `\"` and `\\`; write a regex backslash as `\\`.
 - Tabs, indentation, unknown keys, duplicate keys and empty lists are errors.
-- A rule needs at least one entry in `skills`, `commands` or `gates` (and `stops`, once it is supported).
+- A rule needs at least one entry in `skills`, `commands`, `gates` or `stops`.
 
 The body is the text the model sees. It is at most 4096 bytes, counted on the raw bytes before line
 endings are normalized, and must contain text. Leading and trailing blank lines are trimmed; internal
 blank lines stay. An invalid rule file is reported at `session.start` in the main agent context and
 skipped; the valid rules still deliver.
 
-## The three moments
+## The moments
 
-A rule is delivered once it matches a moment, with one trigger per match.
+A rule is delivered once it matches a moment, with one trigger per match. The stop moment is the
+turn-end block described under "Stop reminder" below. An edit or a compaction resets the ordinary
+moments and delivers a rule again; neither resets a stop phase, which is recorded by change, apply
+iteration and verify state.
 
 | Moment | Event that matches | Trigger |
 |---|---|---|
 | Skill | `tool.after` with `ok: true` and a `skill` field, or a `prompt` whose first word is `/<name>` | `skill:<name>` |
 | Command | `tool.after` of kind `shell` with `ok: true` whose command matches a `commands` regex | `command:<pattern source>` |
 | Gate | `tool.before` of kind `shell` whose command matches a `gates` regex; denies once | none |
+| Stop | `turn.end` in the main context while a pending change's phase has no record | none |
 
 - **Skill.** A skill call delivers every rule whose `skills` lists the call's name exactly. A skill file
   read also answers to each listed name's part after the last `:`, so a read of
@@ -108,6 +116,51 @@ subagent keep their own.
   are recorded. A deny text uses the same cap, so a rule left out of a denial is not recorded as pending
   and its gate does not deny that event; it applies again at the next matching command.
 
+## Stop reminder
+
+With the `superspec-finalize-pending` predicate switched on in the config, the handler also acts at a
+turn end: a change with an apply receipt and no finalize receipt is not done, so the turn is blocked once
+per phase until the agent runs verify and finalize.
+
+- **Predicate.** A change is pending when a searched checkout holds `openspec/changes/<name>/apply.md`,
+  no checkout holds its `finalize.md` or an archive directory `openspec/changes/archive/<YYYY-MM-DD>-<name>`,
+  and the `verify.md` beside the newest `apply.md` has no ticked `❌ FAIL` box for that iteration. The
+  newest is the highest `**Iteration**:` line, 0 when missing, the first checkout on a tie. The searched
+  checkouts are the repository root, the main working tree of its git common directory when that is
+  named `.git` and the repository is not bare, and at most 32 linked worktrees in `worktrees/` name
+  order. The receipts whose bytes are read and size-checked are `apply.md` and the selected `verify.md`;
+  both must decode as valid UTF-8. `finalize.md` and the archive entries are checked only for existence,
+  and an archive entry also for its date prefix. An `apply.md` or `verify.md` over 65,536 bytes makes
+  only its own change not pending; an unreadable or invalid UTF-8 one fails the turn end open with the
+  manual notice.
+- **Arming.** Only the `openspec-apply-change` skill arms the session: a `skillVia: "call"` event, or a
+  `/<skill>` prompt, whose part after the last `:` is that name. A read of its `SKILL.md` does not arm,
+  and neither does a failed call. The flag is session-wide and survives a compaction, so an apply in a
+  subagent still arms the main context's turn end. The session file and its lock live in the repository's
+  Git-common session directory, `<git common dir>/agent-harness/hooked-rules/sessions/<host>-<session>/`,
+  so an apply in a linked worktree arms the main checkout's turn end; the delivery ledgers stay under
+  each checkout's `<git dir>`.
+- **Change set.** A successful shell call whose command contains the word `openspec` adds every
+  `--change <name>` or `--change=<name>` name, quoted with `"` or `'` or not, keeping the 20 newest. A
+  failed call records nothing, and a prompt never adds a name.
+- **Phases.** A phase is the change name, the newest apply iteration and the verify state: `pass` when
+  that iteration's `verify.md` has a ticked `✅ PASS` or `⚠️ PASS WITH WARNINGS` box, otherwise `none`.
+  The first pending change by name whose phase has no record blocks, so at most one change blocks per
+  turn end.
+- **Who blocks.** Only the main agent context, and only when `background` is 0: a subagent's turn end and
+  a turn end with running background work pass and record nothing.
+- **Verify gate.** The block is this handler's own, so the runtime joins it with another handler's
+  turn-end block, such as the verify gate's, in handler-name order, `hooked-rules` first. The stop line
+  tells the agent to run verify if it has not run, then finalize, and otherwise to say which rule or
+  instruction stops it.
+- **Record and release.** The block records its phase in the session file, keeping the 40 newest. It does
+  not mark the rules delivered, so they still arrive at a listed skill. The result's `release` removes
+  the record, bounded by its own 1 s window rather than the event's deadline, so a block the runtime
+  drops or supersedes blocks again at the next turn end. If the removal cannot win the session lock, the
+  record stays, which misses one reminder rather than repeating it.
+- **Store-scoped changes.** An OpenSpec store keeps its changes outside the checkout's
+  `openspec/changes/`, so the predicate does not see them and never blocks for them.
+
 ## Regex dialect
 
 Patterns are JavaScript regular expressions compiled with the `u` flag. Lookbehind is available.
@@ -121,8 +174,8 @@ Patterns are JavaScript regular expressions compiled with the `u` flag. Lookbehi
 
 ## Keys not supported yet
 
-`requires`, `exempt` and `stops` parse but are rejected by hooked-rules 0.1.0 as not supported. A rule
-that uses one is an invalid rule, and its gates do not deny.
+`requires` and `exempt` parse but are rejected by hooked-rules 0.2.0 as not supported. A rule that uses
+one is an invalid rule, and its gates do not deny.
 
 ## Pointer block
 
@@ -146,8 +199,17 @@ generated heading in the root `AGENTS.md`:
 
 ## Config
 
-The section is `hooked-rules` in `.agents/harness.json`. It takes no keys in this version; any key is an
-error for `install`, `update` and `check`.
+The section is `hooked-rules` in `.agents/harness.json`. Its only key is `stops`, the list of stop
+predicates it switches on; any other key, a duplicate entry, and a value that is not a list of known
+predicates are errors for `install`, `update` and `check`:
+
+```json
+"hooked-rules": {"stops": ["superspec-finalize-pending"]}
+```
+
+A missing `stops` key or an empty list switches no predicate on, and no turn end blocks. Switch it on
+only in a Superspec repository, whose apply and finalize flow the reminder names; elsewhere it would
+block turns with no finalize artifact to run.
 
 ## Onboard
 
@@ -159,6 +221,12 @@ error for `install`, `update` and `check`.
    `.agents/hooked-rules/`. It does not touch the host configs: the runtime already routes every event.
 3. **Write the rules.** One file per moment or topic, with a `pointer` you want to see in `AGENTS.md`.
    Keep each body short, because every delivered rule costs context.
+   - Replace an `opsx:` skills entry with its OpenSpec 2 name from the
+     [Upgrade to 2.0](https://openspec.dev/docs/upgrade-to-2) table; the parser reports an `opsx:` entry
+     as a rule error naming that skill.
+   - Only in a Superspec repository, switch the stop reminder on with
+     `"hooked-rules": {"stops": ["superspec-finalize-pending"]}`, and list that predicate under `stops`
+     in the rule that says when to verify and finalize.
 4. **Write the pointer block.** Run
    `node .agents/harness/hooked-rules/cli.mjs pointers`, then check it with `pointers --check`. Commit
    the generated block in `AGENTS.md`.
@@ -187,6 +255,11 @@ error for `install`, `update` and `check`.
      and install again. There is no override flag.
    - `install` refuses when a different version is installed, so use `update` for that.
 2. **Review** the diff of `.agents/`, the rule files and the `AGENTS.md` block.
+   - Replace every `opsx:` skills entry with its OpenSpec 2 name from the
+     [Upgrade to 2.0](https://openspec.dev/docs/upgrade-to-2) table; `check` reports it with the name to
+     list.
+   - Keep `stops` switched on only in a Superspec repository. A `stops` entry on a predicate the config
+     does not switch on fails `check` with the config that switches it on.
 3. **Check.** Run `node .agents/harness/hooked-rules/cli.mjs check` and
    `node .agents/harness/hooked-rules/cli.mjs pointers --check`.
 4. **Restart the host**, not just start a new conversation: OpenCode loads the plugin and its handlers
@@ -208,7 +281,8 @@ In the skill's own source repo, `assets/hooked-rules/` is generated from TypeScr
    `harness:update`-style script. Left behind, the first calls a deleted CLI and the second reinstalls
    the tool.
 5. Restart OpenCode after the removal, since it loads the plugin and its handlers once per process.
-6. Optionally, delete `<git dir>/agent-harness/hooked-rules/`.
+6. Optionally, delete the `agent-harness/hooked-rules/` folders: the session folder in the repository's
+   git common directory and the ledger folders in each checkout's git directory.
 
 The host configs belong to the hook runtime. Remove them with that skill if no handler is left.
 
