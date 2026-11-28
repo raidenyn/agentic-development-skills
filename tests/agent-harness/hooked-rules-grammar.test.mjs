@@ -209,6 +209,16 @@ test('an unknown opsx: name is rejected without a replacement name', () => {
   assert.ok(!/openspec-[a-z]/.test(message), message);
 });
 
+test('an opsx: name that only exists on Object.prototype gets the generic message', () => {
+  for (const name of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
+    const message = errorFor(`pointer: "p"\nskills: ["opsx:${name}"]`);
+    assert.match(message, /OpenSpec 2 removed the \/opsx:\* commands/, name);
+    assert.match(message, /list the OpenSpec 2 skill that replaced it/, name);
+    assert.ok(!/openspec-[a-z]/.test(message), `${name}: ${message}`);
+    assert.ok(!/native code|function Object/.test(message), `${name}: ${message}`);
+  }
+});
+
 test('an invalid regex names its key', () => {
   const message = errorFor('pointer: "p"\ncommands: ["("]');
   assert.match(message, /commands/);

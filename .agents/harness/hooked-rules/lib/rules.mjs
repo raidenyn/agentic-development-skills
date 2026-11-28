@@ -186,11 +186,13 @@ const listValue = (values, key) => {
 const switchHint = (names) => `"hooked-rules": {"stops": [${names.map((name) => JSON.stringify(name)).join(', ')}]}`;
 
 // An `opsx:` entry is an OpenSpec 1.x name; OpenSpec 2 removed those commands, so the rule must list
-// the 2.x skill instead. The replacement is named whenever the table knows the old one.
+// the 2.x skill instead. The replacement is named whenever the table has the old one as an own key,
+// so a name such as `opsx:constructor` cannot pick up an `Object.prototype` member.
 function opsxError(name) {
-  const replacement = OPSX[name.slice(OPSX_PREFIX.length)];
-  const instead =
-    replacement === undefined ? 'list the OpenSpec 2 skill that replaced it' : `list \`${replacement}\` instead`;
+  const old = name.slice(OPSX_PREFIX.length);
+  const instead = Object.hasOwn(OPSX, old)
+    ? `list \`${OPSX[old]}\` instead`
+    : 'list the OpenSpec 2 skill that replaced it';
   return new RuleError(`\`${name}\` cannot be a skill: OpenSpec 2 removed the /opsx:* commands; ${instead}`);
 }
 
