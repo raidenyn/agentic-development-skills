@@ -3270,3 +3270,55 @@ test('a blocked mark store still starts the session and flushes its context', as
   );
   assert.deepEqual(systemTexts(ctxIn), ['ctx'], 'the startup context is flushed on the first call');
 });
+
+// ---- round 9 regression: the identity generation must be read when the wait starts -----------------
+
+test('a correction after the walk settles does not let a stale hook consume the migrated mark', async () => {
+  // `begin` must read the identity generation when it starts waiting, not when it resumes: a
+  // correction that lands after the walk returned the provisional (C, main) and before `begin`
+  // resumes bumps the counter, and a late read would pair the stale identity with the fresh
+  // generation. The sweep covers the bounded microtask gap between the walk settling and `begin`
+  // resuming; every gap delivers at most once, and the window delivers as the corrected (G, C).
+  const corrected = [];
+  for (let k = 0; k <= 12; k++) {
+    const r = await repo();
+    const tag = String(k).padStart(2, '0');
+    const C = `ses_gapchild${tag}0000000000001`;
+    const P = `ses_gapparent${tag}000000000001`;
+    const G = `ses_gaproot${tag}0000000000001`;
+    // A mark a previous instance wrote under the provisional (C, main) identity.
+    mkdirSync(join(sessionFolder(r.dir, C), 'main'), { recursive: true });
+    writeFileSync(compactionMark(r.dir, C), '1');
+    let releaseParent;
+    const parentRead = new Promise((res) => {
+      releaseParent = res;
+    });
+    const { handler, seen } = ownershipRecorder();
+    const p = await immediatePlugin({
+      dir: r.dir,
+      handlers: [handler],
+      get: (id) => {
+        if (id === C) return { id: C, parentID: P };
+        if (id === G) return { id: G };
+        if (id === P)
+          return parentRead.then(() => {
+            throw new Error('parent miss');
+          });
+        throw new Error(`session ${id} not found`);
+      },
+    });
+    // The first context hook walks C -> P; the parent read is held so the gap is controllable.
+    const first = p.hooks['session.context'](contextInput(C));
+    await until(() => p.calls.get.includes(P), 4000, 'the parent read');
+    releaseParent();
+    for (let i = 0; i < k; i++) await Promise.resolve();
+    p.emit('session.created', P, { parentID: G });
+    await first;
+    await p.hooks['session.context'](contextInput(C));
+    const delivered = seen.filter((s) => s.e.type === 'session.start' && s.e.afterCompact === true);
+    assert.ok(delivered.length <= 1, `gap ${k}: the compaction is delivered at most once (got ${delivered.length})`);
+    if (delivered.length === 1 && delivered[0].sessionId === G && delivered[0].agentId === C) corrected.push(k);
+    await p.dispose();
+  }
+  assert.ok(corrected.length > 0, `the window delivers the compaction as the corrected (G, C) (gaps ${corrected})`);
+});

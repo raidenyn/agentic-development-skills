@@ -804,11 +804,13 @@ async function setup(ctx, { runtimeFactory, setTimer, clearTimer, capabilities, 
     let p = started.get(sid);
     if (!p) {
       p = (async () => {
+        // Read the generation before the identity wait for the same reason as `begin`: a correction
+        // during the wait makes the awaited identity stale, and a late read would hide it.
+        const at = gen ?? identityGen.get(sid) ?? 0;
         const resolved = who ?? (await identityWithin(sid));
         if (disposed || foreignNow(sid)) return;
         // A caller's identity generation is passed through so a corrected identity does not consume
-        // the mark here; a caller without one uses the generation it just resolved at.
-        const at = gen ?? identityGen.get(sid) ?? 0;
+        // the mark here.
         await sessionStart(sid, resolved, takeMark(sid, resolved, { persistedOnly: true, gen: at }));
       })().catch(() => {});
       started.set(sid, p);
@@ -829,15 +831,17 @@ async function setup(ctx, { runtimeFactory, setTimer, clearTimer, capabilities, 
     const o = from === 'hook' ? await owns(sid, { deadline }) : await owns(sid, { retry: true });
     if (disposed || foreignNow(sid)) return null;
     if (from === 'hook' ? o === 'foreign' : o !== 'own') return null;
+    // The generation is read when the wait starts, not when it ends: a correction that lands after
+    // the walk returned a provisional identity but before this caller resumes bumps the counter, and
+    // a later read would pair that stale identity with the fresh generation. A correction always
+    // drops the cached identity, so an identity resolved after it is covered by the fresh generation.
+    const gen = identityGen.get(sid) ?? 0;
     // A settled real identity is used even when the caller's remaining budget is zero.
     const settled = identityValues.get(sid);
     const known = settled ? { value: settled } : await waitFor(identity(sid), deadline);
     if (disposed || foreignNow(sid)) return null;
     if (!('value' in known)) return { who: { sessionId: sid, agentId: 'main' }, real: false };
     const who = known.value;
-    // The generation this identity was resolved at: a later correction bumps it, so a mark is not
-    // consumed under an identity that has since been replaced.
-    const gen = identityGen.get(sid) ?? 0;
     await persistDeferredMark(sid, deadline);
     if (disposed || foreignNow(sid)) return null;
     // A real identity lets this caller start the session. Await it so the first context hook carries
@@ -893,7 +897,10 @@ async function setup(ctx, { runtimeFactory, setTimer, clearTimer, capabilities, 
       if (foreignNow(sid)) return;
       // The newest superseded result is shown as a notice: only with no later turn end queued.
       const stale = typeof merged.stale === 'string' ? merged.stale : '';
-      if (!disposed && slot.queue.length === 0 && stale) await sendSynthetic(sid, stale, false);
+      if (!disposed && slot.queue.length === 0 && stale) {
+        const { sent } = await sendSynthetic(sid, stale, false);
+        if (!sent) return; // foreign at the host call: drop without release, as for a block
+      }
       await callBounded(merged.release);
       return;
     }
