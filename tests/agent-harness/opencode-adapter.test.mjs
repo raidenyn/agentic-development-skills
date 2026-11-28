@@ -2257,4 +2257,243 @@ test('a fallback identity leaves a pending compaction mark for one real delivery
   assert.equal(existsSync(compactionMark(r.dir, P, S)), false, 'the real mark is consumed');
   assert.equal(existsSync(compactionMark(r.dir, S)), false, 'no fallback-identity mark is left');
   assert.deepEqual(systemTexts(first), [], 'a fallback identity does not consume the pending mark');
+  assert.equal(
+    seen.filter((s) => s.e.type === 'session.start' && s.sessionId === S && s.agentId === 'main').length,
+    0,
+    'no ordinary (S, main) startup is dispatched with a fallback identity',
+  );
+});
+
+// ---- final review regressions -------------------------------------------------------------------
+
+test('a session that turns foreign during its startup drops the queued turn end silently', async () => {
+  const r = await repo();
+  const other = await repo();
+  const ROOT = 'ses_lateforeignroot00000000000001';
+  const CHILDID = 'ses_lateforeignchild000000000001';
+  const saved = process.env.AGENT_HARNESS_TRACE;
+  process.env.AGENT_HARNESS_TRACE = '1';
+  try {
+    let releaseStart;
+    const startGate = new Promise((res) => {
+      releaseStart = res;
+    });
+    const { handler, seen } = recorder(['session.start', 'turn.end'], (e, c) => {
+      if (e.type === 'session.start' && c.agentId === CHILDID) return startGate.then(() => null);
+      if (e.type === 'turn.end') return { block: 'resume' };
+      return null;
+    });
+    const p = await plugin({
+      dir: r.dir,
+      handlers: [handler],
+      sessions: {
+        [ROOT]: { id: ROOT, location: { directory: r.dir } },
+        [CHILDID]: { id: CHILDID, parentID: ROOT, location: { directory: r.dir } },
+      },
+    });
+    // The child inherits ownership from its known, owned parent.
+    p.emit('session.created', ROOT, { location: { directory: r.dir } });
+    p.emit('session.created', CHILDID, { parentID: ROOT });
+    await sleep(20);
+    p.emit('session.execution.succeeded', CHILDID);
+    await until(
+      () => seen.some((s) => s.e.type === 'session.start' && s.agentId === CHILDID),
+      4000,
+      'the held child startup',
+    );
+    // While the startup is held, a seed establishes a foreign folder and a second event decides it.
+    p.emit('session.created', CHILDID, { parentID: ROOT, location: { directory: other.dir } });
+    p.emit('session.compaction.started', CHILDID);
+    await sleep(50);
+    releaseStart();
+    await sleep(200);
+    assert.deepEqual(
+      seen.filter((s) => s.e.type === 'turn.end'),
+      [],
+      'the queued turn end is not dispatched',
+    );
+    assert.deepEqual(
+      p.calls.synthetic.filter((m) => m.sessionID === CHILDID),
+      [],
+      'no block or notice from the instance that learned it is foreign',
+    );
+    const trace = join(r.dir, '.git', 'agent-harness', 'hook-runtime', 'trace.jsonl');
+    const lines = existsSync(trace)
+      ? readFileSync(trace, 'utf8')
+          .trim()
+          .split('\n')
+          .filter(Boolean)
+          .map((line) => JSON.parse(line))
+      : [];
+    assert.deepEqual(
+      lines.filter((line) => line.event === 'turn.end'),
+      [],
+      'no turn.end trace line',
+    );
+  } finally {
+    if (saved === undefined) delete process.env.AGENT_HARNESS_TRACE;
+    else process.env.AGENT_HARNESS_TRACE = saved;
+  }
+});
+
+test('a timed-out first lookup still delivers the post-compaction startup on the first context call', async () => {
+  const r = await repo();
+  const S = 'ses_reloadmark00000000000000001';
+  // A real mark written by one instance survives a reload.
+  const before = ownershipRecorder();
+  const p1 = await plugin({
+    dir: r.dir,
+    handlers: [before.handler],
+    sessions: { [S]: { id: S, location: { directory: r.dir } } },
+  });
+  p1.emit('session.compaction.ended', S);
+  const mark = compactionMark(r.dir, S);
+  await until(() => existsSync(mark), 4000, 'the compaction mark');
+  await p1.dispose();
+
+  // The reloaded instance's first lookup for the root session times out while its allowance is spent.
+  const clock = lookupClock();
+  const BASE = Date.now();
+  let offset = 0;
+  const { handler, seen } = ownershipRecorder();
+  const p2 = await plugin({
+    dir: r.dir,
+    handlers: [handler],
+    clock,
+    now: () => BASE + offset,
+    sessions: { [S]: { id: S, location: { directory: r.dir } } },
+    get: () => new Promise(() => {}),
+  });
+  const ctxIn = contextInput(S);
+  const call = p2.hooks['session.context'](ctxIn);
+  await until(() => p2.calls.get.includes(S), 2000, 'the first lookup');
+  offset = 2500; // the hook's 2000 ms allowance is spent when the read times out
+  clock.fire();
+  await call;
+  assert.ok(
+    seen.some((s) => s.e.type === 'session.start' && s.sessionId === S && s.e.afterCompact === true),
+    'the startup runs after the compaction on the first context call',
+  );
+  assert.deepEqual(systemTexts(ctxIn), ['ctx'], 'the first context call carries the startup context');
+  assert.equal(existsSync(mark), false, 'the mark is consumed');
+  assert.equal(p2.calls.get.filter((id) => id === S).length, 1, 'the settled miss is not a new lookup');
+});
+
+test('a retry that supplies a parent replaces a miss-derived identity', async () => {
+  const r = await repo();
+  const C = 'ses_provisionalchild00000000001';
+  const P = 'ses_provisionalparent0000000001';
+  let releaseRetry;
+  const retryGate = new Promise((res) => {
+    releaseRetry = res;
+  });
+  let lookups = 0;
+  const get = (id) => {
+    if (id === P) return { id: P };
+    if (id !== C) throw new Error(`session ${id} not found`);
+    lookups++;
+    if (lookups === 1) throw new Error('nope');
+    return retryGate.then(() => ({ id: C, parentID: P }));
+  };
+  const { handler, seen } = ownershipRecorder();
+  const p = await plugin({ dir: r.dir, handlers: [handler], sessions: {}, get });
+  // The first turn end misses.
+  p.emit('session.execution.succeeded', C);
+  await until(() => p.calls.settled.includes(C), 4000, 'the first miss');
+  await sleep(20);
+  assert.deepEqual(
+    seen.filter((s) => s.e.type === 'turn.end'),
+    [],
+    'the miss is skipped',
+  );
+  // An execution start holds the retry read.
+  p.emit('session.execution.started', C);
+  await until(() => p.calls.get.filter((id) => id === C).length === 2, 2000, 'the held retry read');
+  // A routed hook does not wait for the retry and walks the settled miss: the provisional (C, main).
+  await p.hooks['session.prompt']({ sessionID: C, prompt: { text: 'x' } });
+  const early = seen.filter((s) => s.e.type === 'prompt' && s.sessionId === C).at(-1);
+  assert.equal(early.agentId, 'main', 'the hook dispatches with the miss-derived root');
+  // The released retry supplies the parent, invalidating the provisional identity before the next
+  // turn end is queued.
+  releaseRetry();
+  await until(() => p.calls.settled.filter((id) => id === C).length === 2, 2000, 'the retry settling');
+  await sleep(20);
+  p.emit('session.execution.succeeded', C);
+  await until(() => turnEnded(seen, C), 4000, 'the following turn end');
+  const end = seen.filter((s) => s.e.type === 'turn.end' && s.agentId === C).at(-1);
+  assert.equal(end.sessionId, P, 'the next turn end uses the supplied parent');
+  // The child's state folder is the (P, C) one, not a (C, main) fallback.
+  p.emit('session.compaction.ended', C);
+  await until(() => existsSync(compactionMark(r.dir, P, C)), 4000, "the child's state folder");
+  assert.equal(existsSync(compactionMark(r.dir, C)), false, 'no (C, main) state folder');
+});
+
+test('a session.created parent replaces a miss-derived identity', async () => {
+  const r = await repo();
+  const C = 'ses_seedprovisional000000000001';
+  const P = 'ses_seedprovisionalparent000001';
+  const { handler, seen } = ownershipRecorder();
+  const p = await plugin({
+    dir: r.dir,
+    handlers: [handler],
+    sessions: { [P]: { id: P } },
+    get: (id) => {
+      if (id === P) return { id: P };
+      throw new Error('nope');
+    },
+  });
+  await p.hooks['session.prompt']({ sessionID: C, prompt: { text: 'x' } });
+  const early = seen.filter((s) => s.e.type === 'prompt' && s.sessionId === C).at(-1);
+  assert.equal(early.agentId, 'main', 'the miss-derived identity is a root');
+  p.emit('session.created', C, { parentID: P });
+  await sleep(20);
+  p.emit('session.execution.succeeded', C);
+  await until(() => turnEnded(seen, C), 4000, 'the turn end');
+  const end = seen.filter((s) => s.e.type === 'turn.end' && s.agentId === C).at(-1);
+  assert.equal(end.sessionId, P, 'the seed parent replaces the provisional root');
+});
+
+test('an empty native edit path is not the session folder', async () => {
+  const r = await repo();
+  const sub = join(r.dir, 'sub');
+  mkdirSync(sub);
+  const S = 'ses_emptypath0000000000000000001';
+  const { handler, seen } = ownershipRecorder();
+  const server = fakeOpencodeServer({ sessions: { [S]: { id: S, location: { directory: sub } } } });
+  const p = await plugin({ server, dir: sub, handlers: [handler] });
+  await p.hooks['execute.after']({ ...completedShell(S), tool: 'write', id: 'w1', input: { path: '', content: 'x' } });
+  await p.hooks['execute.after']({
+    ...completedShell(S),
+    tool: 'edit',
+    id: 'e1',
+    input: { filePath: '', oldString: 'a', newString: 'b' },
+  });
+  const writes = seen.filter((s) => s.e.type === 'tool.after');
+  assert.deepEqual(writes[0].e.files, [], 'an empty input.path is not the folder');
+  assert.deepEqual(writes[1].e.files, [], 'an empty input.filePath is not the folder');
+});
+
+test('a worktree-only relative edit from a folder outside the checkout is dropped', async () => {
+  const r = await repo();
+  const other = await repo();
+  const S = 'ses_outsidepath00000000000000001';
+  const { handler, seen } = ownershipRecorder();
+  const server = fakeOpencodeServer({ sessions: { [S]: { id: S, location: { directory: other.dir } } } });
+  const p = await plugin({ server, dir: null, worktree: r.dir, handlers: [handler] });
+  await p.hooks['execute.after']({
+    ...completedShell(S),
+    tool: 'write',
+    id: 'w1',
+    input: { path: 'x.ts', content: 'x' },
+  });
+  const relative = seen.filter((s) => s.e.type === 'tool.after').at(-1);
+  assert.deepEqual(relative.e.files, [], 'a path relative to another folder is not repo-local');
+  await p.hooks['execute.after']({
+    ...completedShell(S),
+    tool: 'write',
+    id: 'w2',
+    input: { path: join(r.dir, 'x.ts'), content: 'x' },
+  });
+  const absolute = seen.filter((s) => s.e.type === 'tool.after').at(-1);
+  assert.deepEqual(absolute.e.files, ['x.ts'], 'an absolute path inside the checkout still resolves');
 });

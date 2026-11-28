@@ -80,9 +80,14 @@ export function toToolEvent(type, input, repoRoot, subPrefix = '', base = repoRo
   if (kind === 'edit') {
     const meta = input?.result?.metadata;
     // A native edit's relative path is relative to the session folder; patch metadata and absolute
-    // paths keep resolving against the repo root.
-    const inFolder = (p) =>
-      name !== 'patch' && typeof p === 'string' && subPrefix && !isAbsolute(p) ? join(subPrefix, p) : p;
+    // paths keep resolving against the repo root. An empty path is not a path, and a known folder
+    // outside the checkout (a worktree-only instance) makes the resolved path outside it, never
+    // repo-local.
+    const inFolder = (p) => {
+      if (name === 'patch' || !isId(p) || isAbsolute(p)) return p;
+      if (subPrefix) return join(subPrefix, p);
+      return base === repoRoot ? p : resolve(base, p);
+    };
     const paths =
       name === 'patch'
         ? Array.isArray(meta?.files)
@@ -202,6 +207,31 @@ async function setup(ctx, { runtimeFactory, setTimer, clearTimer, capabilities, 
   const markWrites = new Map(); // session id -> the one in-flight mark write
   const records = new Map(); // session id -> the first read or last settled result
   const rereads = new Map(); // session id -> the retry read, never awaited by a hook
+  const provisional = new Set(); // session ids whose cached identity came from a miss
+  const identityGen = new Map(); // drops a stale walk's identity write after a reset
+
+  // A miss-derived identity is provisional: when a retry read or a `session.created` seed later
+  // supplies a parent, the identity is dropped so the next walk follows that parent. This starts no
+  // lookup, so a hook never waits for a retry (design D2).
+  const forgetIdentity = (sid) => {
+    identities.delete(sid);
+    identityValues.delete(sid);
+    provisional.delete(sid);
+    identityGen.set(sid, (identityGen.get(sid) ?? 0) + 1);
+  };
+  const supplyParent = (sid, parentID) => {
+    if (!isId(parentID)) return;
+    if (!provisional.has(sid)) {
+      if (!parents.has(sid)) parents.set(sid, parentID);
+      return;
+    }
+    if (!parents.has(sid)) parents.set(sid, parentID);
+    forgetIdentity(sid);
+    // A provisional identity rooted at this session depends on the same miss.
+    for (const other of [...provisional]) {
+      if (identityValues.get(other)?.sessionId === sid) forgetIdentity(other);
+    }
+  };
 
   // Resolves to {value} | {error} | {timedOut}, never rejects.
   const within = (fn, ms) =>
@@ -296,6 +326,7 @@ async function setup(ctx, { runtimeFactory, setTimer, clearTimer, capabilities, 
       created.promise.then((r) => {
         if (records.get(sid) === cur) records.set(sid, settledEntry(r));
         if (rereads.get(sid) === created) rereads.delete(sid);
+        if (isRec(r)) supplyParent(sid, r.parentID);
       });
     }
     return e.promise;
@@ -477,6 +508,22 @@ async function setup(ctx, { runtimeFactory, setTimer, clearTimer, capabilities, 
     const root = knownRoot(sid);
     return root !== null && root !== sid && owned.get(root) === 'own';
   };
+  // Synchronous cached-only ownership recheck (no lookup): a session that turned foreign while an
+  // earlier await ran (a `session.created` seed or another event decided it) must drop silently, with
+  // no block, notice, trace or state write. Hook evidence is uncached and stays own.
+  const foreignNow = (sid) => {
+    if (!hostDir) return false; // rule 0
+    const decision = owned.get(sid);
+    if (decision) return decision === 'foreign'; // rule 1
+    const rec = records.get(sid)?.result;
+    if (rec && isRec(rec) && rec.directory !== null) return !same(rec.directory); // rule 3
+    if (typeof parents.get(sid) !== 'string') return false;
+    const root = knownRoot(sid);
+    if (root === null || root === sid) return false;
+    if (owned.get(root) === 'foreign') return true;
+    const rootRec = records.get(root)?.result;
+    return !!(rootRec && isRec(rootRec) && rootRec.directory !== null && !same(rootRec.directory));
+  };
 
   // The parentID walk. A lookup error or timeout, a cycle or the depth cap makes the session a root.
   // The walk always waits on the shared reads at their full budget: a caller's shorter allowance is
@@ -493,7 +540,12 @@ async function setup(ctx, { runtimeFactory, setTimer, clearTimer, capabilities, 
         const known = parents.get(cur);
         if (known !== undefined) parent = known;
         else {
-          if (!isRec(r)) return root;
+          if (!isRec(r)) {
+            // A miss makes the session a root; a parent supplied later by a retry read or a seed
+            // invalidates this provisional identity.
+            provisional.add(sid);
+            return root;
+          }
           parent = r.parentID;
           parents.set(cur, parent);
         }
@@ -505,16 +557,39 @@ async function setup(ctx, { runtimeFactory, setTimer, clearTimer, capabilities, 
     }
     return root;
   }
-  // Only a real walk result is cached. A caller with a deadline races this promise in
-  // `identityWithin` and gets a local fallback on timeout, while the walk keeps running and fills
-  // the cache with its real result for every later caller.
+  // A record that already settled as a miss (or as a root with no parent) needs no lookup: the walk's
+  // result is a real identity, not a pending lookup. Deriving it synchronously lets a caller whose
+  // allowance is spent use it (the allowance bounds lookups, not an identity that is already known),
+  // so the first `context` call after a reload still starts the session and consumes the mark.
+  const derivableIdentity = (sid) => {
+    if (parents.has(sid)) return undefined;
+    const r = records.get(sid)?.result;
+    if (!r) return undefined;
+    if (!isRec(r)) {
+      provisional.add(sid);
+      return { sessionId: sid, agentId: 'main' };
+    }
+    return r.parentID === null ? { sessionId: sid, agentId: 'main' } : undefined;
+  };
+  // Only a real walk result (or one derivable from a settled record) is cached; a caller's local
+  // timeout is expressed in `begin`, never stored.
   const identity = (sid) => {
     if (!identities.has(sid)) {
-      const p = walk(sid).catch(() => ({ sessionId: sid, agentId: 'main' }));
-      identities.set(sid, p);
-      // Track settlement synchronously enough for `begin` to reuse a known identity after an
-      // exhausted allowance; this map never holds a caller-local fallback.
-      p.then((who) => identityValues.set(sid, who));
+      const gen = identityGen.get(sid) ?? 0;
+      const settled = derivableIdentity(sid);
+      if (settled) {
+        identities.set(sid, Promise.resolve(settled));
+        identityValues.set(sid, settled);
+      } else {
+        const p = walk(sid).catch(() => ({ sessionId: sid, agentId: 'main' }));
+        identities.set(sid, p);
+        // Track settlement synchronously enough for `begin` to reuse a known identity after an
+        // exhausted allowance; this map never holds a caller-local fallback, and a reset identity
+        // (a supplied parent) is never overwritten by the stale walk.
+        p.then((who) => {
+          if ((identityGen.get(sid) ?? 0) === gen) identityValues.set(sid, who);
+        });
+      }
     }
     return identities.get(sid);
   };
@@ -643,11 +718,12 @@ async function setup(ctx, { runtimeFactory, setTimer, clearTimer, capabilities, 
     queueSystem(sid, merged.context, merged.notices, problems, capabilityNotice(HOST, handlers, capabilities));
   }
 
-  // session.start for the first event seen for a session id (session.created arrives only for
-  // children). A caller with a lookup allowance passes the identity it resolved; events let the full
-  // walk decide. Once the identity is known (or a caller's fallback is chosen) the handler runs to
-  // completion, so its context reaches the first context hook; a dispose during the identity wait
-  // suppresses the dispatch.
+  // session.start runs once per session id, from the first accepted path: a hook that passed the
+  // gate, an event whose ownership answer was already `own`, or a retry read that answered `own`. A
+  // caller passes the real identity it resolved so the startup context reaches that caller's first
+  // context hook; when it does not, the full walk decides. A caller-local fallback identity never
+  // reaches here: it may dispatch its own handler but must not start a session or touch the
+  // compaction mark. A dispose during the identity wait suppresses the dispatch.
   function ensureStarted(sid, who) {
     let p = started.get(sid);
     if (!p) {
@@ -663,28 +739,29 @@ async function setup(ctx, { runtimeFactory, setTimer, clearTimer, capabilities, 
 
   // The single ownership gate (design D3): decide, resolve the real identity, then start, then return
   // it. A hook is rejected only as `foreign`; an event must be `own`. `null` means nothing is
-  // dispatched, including when any wait outlasted a dispose: disposal is final. A hook's allowance
-  // bounds its ownership and identity lookups only, never a startup dispatch or an identity that is
-  // already settled. When the identity is still in flight at the deadline the caller gets a local
+  // dispatched, including when any wait outlasted a dispose (disposal is final) or when the session
+  // turned foreign while an await ran (a seed or another event decided it). A hook's allowance bounds
+  // its ownership and identity lookups only, never a startup dispatch or an identity that is already
+  // settled. When the identity is still in flight at the deadline the caller gets a local
   // `{sessionId, agentId: 'main'}` fallback to dispatch its own handler only: no session start and no
   // compaction mark read/write happens with it.
   async function begin(sid, from) {
     const deadline = from === 'hook' ? now() + LOOKUP_MS : undefined;
     const o = from === 'hook' ? await owns(sid, { deadline }) : await owns(sid, { retry: true });
-    if (disposed) return null;
+    if (disposed || foreignNow(sid)) return null;
     if (from === 'hook' ? o === 'foreign' : o !== 'own') return null;
     // A settled real identity is used even when the caller's remaining budget is zero.
     const settled = identityValues.get(sid);
     const known = settled ? { value: settled } : await waitFor(identity(sid), deadline);
-    if (disposed) return null;
+    if (disposed || foreignNow(sid)) return null;
     if (!('value' in known)) return { who: { sessionId: sid, agentId: 'main' }, real: false };
     const who = known.value;
     await persistDeferredMark(sid, deadline);
-    if (disposed) return null;
+    if (disposed || foreignNow(sid)) return null;
     // A real identity lets this caller start the session. Await it so the first context hook carries
     // the startup text; only the lookups above are bounded by the allowance.
     await ensureStarted(sid, who);
-    if (disposed) return null;
+    if (disposed || foreignNow(sid)) return null;
     return { who, real: true };
   }
 
@@ -716,9 +793,15 @@ async function setup(ctx, { runtimeFactory, setTimer, clearTimer, capabilities, 
   async function turnEnd(sid, entry, slot) {
     const gate = await begin(sid, 'event');
     if (!gate || disposed) return;
+    // A session that turned foreign while `begin` awaited must not dispatch its turn end: no trace
+    // line, no state write, no synthetic message.
+    if (foreignNow(sid)) return;
     const who = gate.who;
     const event = { type: 'turn.end', host: HOST, background: background(sid) };
     const merged = await run(event, who, now(), entry.received); // the budget starts at dequeue
+    // It can also turn foreign during the run: drop the result silently instead of delivering a
+    // block or notice from this instance.
+    if (foreignNow(sid)) return;
     // A newer session.execution.started supersedes this result: not delivered as a block, its
     // release is called, and its stale text may still be shown as a notice.
     const superseded = disposed || (generations.get(sid) ?? 0) !== entry.generation;
@@ -743,6 +826,7 @@ async function setup(ctx, { runtimeFactory, setTimer, clearTimer, capabilities, 
   async function compact(sid) {
     const gate = await begin(sid, 'event');
     if (!gate || disposed) return;
+    if (foreignNow(sid)) return;
     const merged = await run({ type: 'compact', host: HOST }, gate.who);
     if (disposed) return;
     queueSystem(sid, merged.notices);
@@ -755,7 +839,9 @@ async function setup(ctx, { runtimeFactory, setTimer, clearTimer, capabilities, 
     const sid = data?.sessionID;
     if (!isId(sid)) return;
     if (type === 'session.created') {
-      if (isId(data.parentID) && !parents.has(sid)) parents.set(sid, data.parentID);
+      // A parent supplied by the stream wins over a miss-derived provisional identity, so the next
+      // walk uses it; an already known parent is kept as before.
+      supplyParent(sid, data.parentID);
       // D1 seed: the host publishes a session's folder at creation, before it sets up the folder's
       // instance. It replaces anything but a successful read and settles reads in flight, so waiters
       // wake with the folder and the host's later result is ignored.
