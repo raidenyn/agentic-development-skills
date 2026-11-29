@@ -405,6 +405,111 @@ export const refundCharge = ({ lock, sessionDir, id }: { lock: Lock; sessionDir:
 
 const keysEqual = (a: any, b: any) => a && b && a.tree === b.tree && a.stat === b.stat;
 
+interface GateRun {
+  repoRoot: string;
+  trigger: string;
+  file?: string;
+  cfg: GateConfig;
+  stateDir: string;
+  signal?: AbortSignal;
+  deadline?: number;
+  spawn: Spawn;
+  cleanupDeadline?: number;
+  onFailure?: (failure: Failure) => Record<string, unknown> | Promise<Record<string, unknown>>;
+  contentKey: typeof defaultContentKey;
+  changedFiles: typeof defaultChangedFiles;
+  runCommand: typeof defaultRunCommand;
+}
+
+const passMatches = (pass: any, key: ContentKey, hash: string): boolean =>
+  Boolean(pass && keysEqual(pass, key) && pass.config === hash);
+
+const gateEnv = (d: GateRun, changed: { base: string }, changedPath: string) => ({
+  VERIFY_TRIGGER: d.trigger,
+  VERIFY_BASE: changed.base,
+  VERIFY_CHANGED_FILES: changedPath,
+  VERIFY_FILE: d.trigger === 'edit' ? d.file : undefined, // undefined unsets an inherited value
+});
+
+async function passResult(
+  d: GateRun,
+  key: ContentKey,
+  hash: string,
+  passFile: string,
+  tail: string,
+): Promise<GateResult> {
+  if (d.trigger !== 'edit') {
+    const afterKey = await d.contentKey({
+      repoRoot: d.repoRoot,
+      stateDir: d.stateDir,
+      spawn: d.spawn,
+      signal: d.signal,
+    });
+    if (!d.signal?.aborted && keysEqual(afterKey, key)) {
+      writeJsonAtomic(join(d.stateDir, 'pass-stat.json'), { version: 1, stats: Object.fromEntries(key.statMap) });
+      writeJsonAtomic(passFile, { version: 1, tree: key.tree, stat: key.stat, config: hash, trigger: d.trigger });
+    }
+  }
+  return { status: 'passed', text: '', tail };
+}
+
+async function failedResult(d: GateRun, cmd: string, run: RunResult): Promise<GateResult> {
+  const tail = run.tail || run.spawnError || '';
+  const failure: Failure = { argv: d.cfg.command, exitKind: run.exitKind, code: run.code, signal: run.signal, tail };
+  const detail = how(run, d.cfg);
+  const extra = d.onFailure ? await d.onFailure(failure) : {};
+  return {
+    status: 'failed',
+    text: `verify: ${cmd} failed (${detail}).${tail ? `\n\n${tail}` : ''}`,
+    detail,
+    tail,
+    failure,
+    ...extra,
+  };
+}
+
+async function attempt(d: GateRun): Promise<GateResult> {
+  const cmd = d.cfg.command.join(' ');
+  const key: ContentKey = await d.contentKey({
+    repoRoot: d.repoRoot,
+    stateDir: d.stateDir,
+    spawn: d.spawn,
+    signal: d.signal,
+  });
+  const hash = configHash(d.cfg);
+  const passFile = join(d.stateDir, 'pass.json');
+  if (passMatches(readJson(passFile), key, hash)) return { status: 'skipped', text: '' };
+
+  const lastStat = readJson(join(d.stateDir, 'pass-stat.json'));
+  const changed = await d.changedFiles({
+    repoRoot: d.repoRoot,
+    baseRef: d.cfg.base,
+    stateDir: d.stateDir,
+    statMap: key.statMap,
+    lastStatMap: lastStat?.stats ?? null,
+    spawn: d.spawn,
+    signal: d.signal,
+  });
+  const changedPath = join(d.stateDir, 'changed.txt');
+  writeTextAtomic(changedPath, changed.files.map((f) => `${f}\n`).join(''));
+  const run = await d.runCommand({
+    spawn: d.spawn,
+    argv: d.cfg.command,
+    cwd: d.repoRoot,
+    env: gateEnv(d, changed, changedPath),
+    timeoutMs: d.cfg.timeoutSeconds * 1000,
+    signal: d.signal,
+    deadline: d.deadline,
+    cleanupDeadline: d.cleanupDeadline,
+  });
+  // An aborted run (the handler's deadline) touches no record; its result is discarded anyway.
+  if (d.signal?.aborted || run.exitKind === 'aborted')
+    return { status: 'failed', aborted: true, text: `verify: ${cmd} was aborted.` };
+  if (run.exitKind === 'exit' && run.code === 0) return passResult(d, key, hash, passFile, run.tail);
+  if (d.trigger !== 'edit') rmSync(passFile, { force: true });
+  return failedResult(d, cmd, run);
+}
+
 // -> {status: 'skipped'|'passed'|'failed'|'contended', text, detail?, tail?, failure?, ...onFailure()}
 // `tail` is set on a pass too: the captured output of the run, which may be ''.
 // `stateDir` is the tool's state folder (lock, private index, records). `onFailure(failure)` runs
@@ -444,69 +549,22 @@ export async function runGate({
   const until = Number.isFinite(deadline) ? deadline! : Infinity;
   const held = await waitLock(lock, stateDir, until, { signal });
   if (!held) return { status: 'contended', text: CONTENDED };
-  const cmd = cfg.command.join(' ');
   try {
-    const key: ContentKey = await contentKey({ repoRoot, stateDir, spawn, signal });
-    const hash = configHash(cfg);
-    const passFile = join(stateDir, 'pass.json');
-    const pass = readJson(passFile);
-    if (pass && keysEqual(pass, key) && pass.config === hash) return { status: 'skipped', text: '' };
-
-    const lastStat = readJson(join(stateDir, 'pass-stat.json'));
-    const changed = await changedFiles({
+    return await attempt({
       repoRoot,
-      baseRef: cfg.base,
+      trigger,
+      file,
+      cfg,
       stateDir,
-      statMap: key.statMap,
-      lastStatMap: lastStat?.stats ?? null,
-      spawn,
-      signal,
-    });
-    const changedPath = join(stateDir, 'changed.txt');
-    writeTextAtomic(changedPath, changed.files.map((f) => `${f}\n`).join(''));
-    const env = {
-      VERIFY_TRIGGER: trigger,
-      VERIFY_BASE: changed.base,
-      VERIFY_CHANGED_FILES: changedPath,
-      VERIFY_FILE: trigger === 'edit' ? file : undefined, // undefined unsets an inherited value
-    };
-    const run = await runCommand({
-      spawn,
-      argv: cfg.command,
-      cwd: repoRoot,
-      env,
-      timeoutMs: cfg.timeoutSeconds * 1000,
       signal,
       deadline,
+      spawn,
       cleanupDeadline,
+      onFailure,
+      contentKey,
+      changedFiles,
+      runCommand,
     });
-    // An aborted run (the handler's deadline) touches no record; its result is discarded anyway.
-    if (signal?.aborted || run.exitKind === 'aborted')
-      return { status: 'failed', aborted: true, text: `verify: ${cmd} was aborted.` };
-    const full = trigger !== 'edit';
-    if (run.exitKind === 'exit' && run.code === 0) {
-      if (full) {
-        const afterKey = await contentKey({ repoRoot, stateDir, spawn, signal });
-        if (!signal?.aborted && keysEqual(afterKey, key)) {
-          writeJsonAtomic(join(stateDir, 'pass-stat.json'), { version: 1, stats: Object.fromEntries(key.statMap) });
-          writeJsonAtomic(passFile, { version: 1, tree: key.tree, stat: key.stat, config: hash, trigger });
-        }
-      }
-      return { status: 'passed', text: '', tail: run.tail };
-    }
-    if (full) rmSync(passFile, { force: true });
-    const tail = run.tail || run.spawnError || '';
-    const failure: Failure = { argv: cfg.command, exitKind: run.exitKind, code: run.code, signal: run.signal, tail };
-    const detail = how(run, cfg);
-    const extra = onFailure ? await onFailure(failure) : {};
-    return {
-      status: 'failed',
-      text: `verify: ${cmd} failed (${detail}).${tail ? `\n\n${tail}` : ''}`,
-      detail,
-      tail,
-      failure,
-      ...extra,
-    };
   } finally {
     await held.release();
   }

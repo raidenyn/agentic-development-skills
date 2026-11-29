@@ -274,6 +274,22 @@ function planClaude(repoRoot: string, command: string, events: HookEvents): Writ
 
 const CLAUDE_TIMEOUT_FIX = 'run node .agents/harness/hook-runtime/cli.mjs update';
 
+function ownHooks(list: unknown, command: string): Record<string, any>[] {
+  const own: Record<string, any>[] = [];
+  if (!Array.isArray(list)) return own;
+  for (const entry of list)
+    if (isObject(entry) && Array.isArray(entry.hooks))
+      for (const h of entry.hooks) if (isObject(h) && h.command === command) own.push(h);
+  return own;
+}
+
+function timeoutIssue(event: string, expected: number, own: Record<string, any>[]): string | null {
+  const wrong = own.find((h) => h.timeout !== expected);
+  if (own.length && !wrong) return null;
+  const found = wrong && wrong.timeout !== undefined ? String(wrong.timeout) : 'missing';
+  return `.claude/settings.json: hooks.${event} timeout is ${found}, expected ${expected}; ${CLAUDE_TIMEOUT_FIX}`;
+}
+
 export function claudeTimeoutIssues(repoRoot: string, command: string, events: HookEvents): string[] {
   const read = readJsonFile(join(repoRoot, '.claude', 'settings.json'));
   if (!read.exists) return [];
@@ -281,17 +297,8 @@ export function claudeTimeoutIssues(repoRoot: string, command: string, events: H
   const hooks = isObject(read.value) && isObject(read.value.hooks) ? read.value.hooks : {};
   const issues: string[] = [];
   for (const [event, expected] of Object.entries(events)) {
-    const list = Array.isArray(hooks[event]) ? hooks[event] : [];
-    const own: Record<string, any>[] = [];
-    for (const entry of list)
-      if (isObject(entry) && Array.isArray(entry.hooks))
-        for (const h of entry.hooks) if (isObject(h) && h.command === command) own.push(h);
-    const wrong = own.find((h) => h.timeout !== expected);
-    if (own.length && !wrong) continue;
-    const found = wrong && wrong.timeout !== undefined ? String(wrong.timeout) : 'missing';
-    issues.push(
-      `.claude/settings.json: hooks.${event} timeout is ${found}, expected ${expected}; ${CLAUDE_TIMEOUT_FIX}`,
-    );
+    const issue = timeoutIssue(event, expected, ownHooks(hooks[event], command));
+    if (issue) issues.push(issue);
   }
   return issues;
 }
