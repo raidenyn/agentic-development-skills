@@ -14,40 +14,34 @@ Reading order: [Summary](#summary) and [What changes](#what-changes) (2 min) · 
 ## Summary
 
 The `superspec` OpenSpec schema becomes ours, maintained in the fork `raidenyn/superspec`, and a new
-`superspec-setup` skill in this repository installs it. The skill onboards a repository with no OpenSpec
-yet, and migrates or updates one that runs an older or hand-edited Superspec without losing its edits.
-The fork works with current OpenSpec (2.2.0, no `/opsx:*` commands) and Superpowers (7.0.2). It keeps
-the owner's questions in brainstorm: after that, the agent decides by the repository's decision policy,
-a file the skill creates from a generic template, and carries the change through verify, archive and a
-pull request (PR) that it keeps moving until it merges. Every rule lives in exactly one file in the
-repository; nothing overrides anything. Migrating the owner's repositories is out of scope. No point is left
-open for the decider's call.
+`superspec-setup` skill in this repository onboards a repository or migrates and updates an older or
+hand-edited Superspec without losing its edits. The fork fits current OpenSpec (2.2.0, no `/opsx:*`) and
+Superpowers (7.0.2). The owner's questions stay in brainstorm; after it, the agent decides by the
+repository's decision policy file and carries the change through verify, archive and a pull request (PR)
+until it merges. Every rule lives in one file; nothing overrides anything. Migrating the owner's
+repositories is out of scope. One point needs the decider's call: the schema version number.
 
 ## Problem and context
 
-Three repositories run `superspec`: this one, `line-mcp` and `veles-android` (measured, `schema:` in each
-`openspec/config.yaml`, 2026-11-29). Three problems:
+Three repositories run `superspec`: this one, `line-mcp` and `veles-android` (measured, 2026-11-29).
 
 - **It does not fit current OpenSpec.** OpenSpec 2 replaced `/opsx:*` with skills such as
-  `openspec-apply-change`; upstream `e1c8f41` still names `/opsx:*` 22 times in `schema.yaml` and its
+  `openspec-apply-change`; upstream `e1c8f41` still uses `/opsx:*` 26 times: 15 in `schema.yaml`, 11 in
   templates (measured).
 - **Repository rules are scattered and duplicated.** `veles-android` rewrote its copy into a private "v5"
   (918 lines, `597ee2c6`) mixing general fixes with veles-only rules, and states its closeout three times:
   in the schema, in `.agents/hooked-rules/repo-superspec-closeout.md` and in `openspec/config.yaml`
-  `operations`. `superspec-init --force` would erase the schema part. This repository patches finalize
-  with a hooked rule that argues against the schema's text.
+  `operations`. `superspec-init --force` would erase the schema part. This repository restates its verify
+  then finalize step in a hooked rule.
 - **It hands procedural steps back to the owner.** Finalize "offers to open a code-review PR
   (interactive prompt)"; the OpenSpec skills add "ask me to apply it" and "sync first?". Each stop costs
   an owner action and breaks unattended runs.
 
 ## How it works today
 
-Setup lives in the owner's container config: `superspec-init` (`~/.config/superspec/superspec-init`,
-bash) and the `superspec-setup` skill that tells agents to run it
-(`~/.config/opencode/skills/superspec-setup/SKILL.md`); the [Proposal](#the-superspec-setup-skill) lists
-what they do. Each `openspec-*` skill calls `openspec instructions`, which returns the artifact's
-`instruction` from `schema.yaml` plus the repository's `openspec/config.yaml` `rules` and `operations`.
-There is no schema-wide instruction field.
+Setup lives in `~/.config`: `superspec-init` (bash) and the `superspec-setup` skill that runs it. Each
+step skill calls `openspec instructions`, which returns the artifact's `instruction` from `schema.yaml`
+plus `openspec/config.yaml` `rules`; there is no schema-wide instruction field.
 
 ```mermaid
 ---
@@ -68,8 +62,8 @@ Upstream: one author, 71 commits from 2026-05-03 to 2026-05-26, MIT (measured, 2
 even with it.
 
 **Prior art.** The [decision policy ADR](../archive/2026-11-unattended-task-runs/adr-decide-by-policy-and-ask-in-the-thread.md)
-says when an agent decides or asks, but only for conductor runs. The [schema override ADR](../archive/2026-11-unattended-task-runs/adr-override-schema-stops-with-a-hooked-rule.md)
-avoided schema edits because updates would undo them; a three-way update removes that reason.
+covers only conductor runs. The [schema override ADR](../archive/2026-11-unattended-task-runs/adr-override-schema-stops-with-a-hooked-rule.md)
+avoided schema edits that updates would undo; a three-way update removes that reason.
 
 ## Goals and non-goals
 
@@ -77,11 +71,12 @@ avoided schema edits because updates would undo them; a three-way update removes
 
 - **Current versions.** The fork's schema names only OpenSpec 2 skills (no `/opsx`, checked by `grep`)
   and only Superpowers skills that exist in 7.0.2; `openspec schema validate superspec` passes on 2.2.0.
-- **Per-repository customization.** Each rule a repository has lives in exactly one file; an update of
-  the schema keeps every repository edit or asks the owner about a contradiction.
-- **More automation.** Questions happen in brainstorm. After it, a change reaches a reviewed-ready PR with
-  green checks and no owner action, and the agent handles checks, conflicts and comments until merge.
-  Baseline: at least two prompts per change (PR offer, archive), derived from `schema.yaml`.
+- **Per-repository customization.** Each repository rule lives in one file; an update keeps every edit
+  or asks about a contradiction.
+- **More automation.** Questions happen in brainstorm. After it, a change reaches a ready PR with green
+  checks and no owner action, and the agent handles checks, conflicts and comments until merge.
+  Baseline: at least two prompts per change (PR offer, archive confirmation), plus the feature-branch
+  fallback question (`schema.yaml` line 321).
 - **Setup from this repository.** `superspec-setup` onboards, migrates and updates, with no feature of
   today's `superspec-init` or setup skill lost.
 - Counter-metric: a question the decision policy marks "ask" still reaches the owner.
@@ -93,15 +88,16 @@ CI in the fork; changing the OpenSpec CLI, its skills or Superpowers; prescribin
 
 | Component | Today | Proposed | Change | Decision / milestone |
 |---|---|---|---|---|
-| Schema source | upstream | `raidenyn/superspec`, `superspec` v5 | CHANGED | [Schema source](#schema-source), M1 |
-| `/opsx` references | 22 in schema and templates | OpenSpec 2 skill names | REMOVED | M1 |
+| Schema source | upstream | `raidenyn/superspec`, `superspec` v6 | CHANGED | [Schema source](#schema-source), M1 |
+| `/opsx` references | 26 in schema and templates | OpenSpec 2 skill names | REMOVED | M1 |
 | Finalize | merge back, push, offer PR | merge back, archive, draft PR, green, ready, monitor to merge | CHANGED | [Ship flow](#ship-flow), M1 |
 | Questions | asked at any step | brainstorm; later only where the policy says ask | CHANGED | M1 |
 | Decision policy file | ADR, conductor runs only | one file per repository, from a template | NEW | [Policy home](#policy-home), M1 |
 | `superspec-setup` skill | in `~/.config`, runs `superspec-init` | in this repo: onboard, migrate, update | NEW | M1, M2 |
-| Repository rules | schema edits, hooked rules and config overriding each other | each rule in one file, no overrides | CHANGED | [Single source](#single-source), M2 |
-| Superspec hooked rules | restate schema stops | reminders that re-read the sources | CHANGED | [Single source](#single-source), M1 |
-| `superspec-init`, old setup skill | in `~/.config` | retired by the owner after M1, so the old skill no longer shadows the new | REMOVED | M1 |
+| Repository rules | restated and overriding each other | each rule in one file | CHANGED | [Single source](#single-source), M2 |
+| Superspec reminder | none | template the skill installs | NEW | [Single source](#single-source), M1 |
+| `superspec-finalize-pending` stop | releases once `finalize.md` exists | unchanged | UNCHANGED | [Post-archive gap](#drawbacks-and-risks) |
+| `superspec-init`, old setup skill | in `~/.config` | retired before M1's test so it cannot shadow the new skill | REMOVED | M1 |
 | Owner's repositories | upstream or edited copies | unchanged until migrated later | UNCHANGED | — |
 | `openspec-*` skills, Superpowers | external | unchanged | UNCHANGED | — |
 
@@ -126,32 +122,30 @@ Legend: green is new, yellow is changed; arrows say how the source feeds the tar
 ## Proposal
 
 **Remove `/opsx`.** Every `/opsx:<cmd>` in the schema, templates, README and `INTEGRATION.md` becomes
-the OpenSpec 2 skill (`apply` → `openspec-apply-change`, `continue` → `openspec-continue-change`,
-`verify` → `openspec-verify-change`, `archive` → `openspec-archive-change`, `sync` →
-`openspec-sync-specs`). Routine: follows from the skill names.
+the OpenSpec 2 skill `openspec-<cmd>-change`; the six in use are `apply`, `continue`, `verify`,
+`archive`, `new` and `ff` (measured). Routine: follows from the skill names.
 
-**Ship the change** ([Ship flow](#ship-flow)). After the last apply task, in the same run, the agent
-goes through the steps of that contract. The draft PR gets a Conventional Commits title inferred from the
-proposal (an existing PR is updated, never duplicated); review is requested only once checks are green and
-there is no conflict. The PR body orients the reviewer (what changed, capabilities, reading order) and
-lists every call the agent made under "Decided without you". All of this is agreed in review.
+**Ship the change** ([Ship flow](#ship-flow)), agreed in review. The draft PR's title is Conventional
+Commits, from the proposal; an existing PR is updated, never duplicated. Its body orients the reviewer
+and lists the agent's calls under "Decided without you".
 
-**Monitor by outcome.** The schema says what monitoring achieves: fix failed checks; resolve merge
-conflicts; analyze and address comments. How to watch is the host's business. The agent acts only on
-comments from accounts with write access and never merges directly. Routine: agreed in chat.
+**Monitor by outcome** (agreed): fix failed checks; resolve merge conflicts; analyze and address
+comments. How to watch is the host's business. Only write-access comments count; the agent never merges.
 
 **Question boundary: agreed.** Brainstorm is where the owner and the agent talk. After it, the agent
 decides by the repository's [decision policy](#policy-home), asks only where it says "ask", and lists
 other calls in the PR. Each step's instruction after brainstorm, and `apply.instruction`, gets one
 paragraph: follow the policy file; when the step is done, go on, never offer it; answer a framework
-skill's procedural question by the policy. The `openspec-*` skills fetch these instructions, so the
-paragraph reaches them unedited.
+skill's procedural question by the policy. The step skills fetch these instructions, so the paragraph
+reaches them unedited. The archive skill fetches only `config.yaml` `operations`, so finalize's
+instruction, which runs archive, carries the answer to its "sync first?".
 
 <a id="the-superspec-setup-skill"></a>**The `superspec-setup` skill.** A new skill in
 `skills/superspec-setup/` (routine, `AGENTS.md`): concise instructions run with `git`, `openspec` and
-`diff`, no tool (agreed). **Onboard** keeps everything `superspec-init` does: git root check; `openspec
-init --tools` (default `claude,opencode`), custom profile; schema install; `schema: superspec` keeping
-other config keys; `openspec schemas` and `openspec validate --all`. It installs from the fork, creates
+`diff`, no tool (agreed). **Onboard** keeps everything `superspec-init` does: `openspec` installed and git root
+checks; `openspec init --tools` (default `claude,opencode`), custom profile; schema install, keeping an
+existing one; `schema: superspec` keeping other config keys; `openspec schemas` and `openspec validate
+--all`; "commit `openspec/` and the skill folders". It installs from the fork, creates
 the policy file from the skill's template and the [reminder](#single-source), and checks that the schema
 validates and every Superpowers skill it names is installed. It keeps the old guidance: review the diff,
 never run upstream's global setup script (it deletes `~/.config/openspec`), the cheat sheet.
@@ -160,13 +154,17 @@ never run upstream's global setup script (it deletes `~/.config/openspec`), the 
 update. It finds the base the copy came from (the install stamp, otherwise the closest of upstream's 71
 commits) and compares the repository's edits with the fork's changes since that base. A change on one
 side is taken. Where both sides changed the same behavior, or an edit contradicts the new schema, the
-agent asks the owner which to keep. It also finds rules stated in more than one place, including hooked rules
-that restate schema or policy text, and asks which file keeps each or turns the copy into a reminder. It ends with a report of every difference and
-where it went. Veles's v5 is the test case.
+agent asks the owner which to keep. It also finds rules stated twice, including hooked rules that restate schema
+or policy text, and asks which file keeps each. It ends with a report of every difference and where it
+went. Veles's v5 is the test case.
 
-The generic decision policy template is the ADR's table without its conductor-only rows (slots, parked
-tasks, the issue's `blocked` label), plus the "Decided without you" PR heading and "ask in the session"
-as the way to ask. A repository edits its own copy.
+The generic decision policy template keeps the ADR's rows that fit any change: choices the design left
+open, names and wording (decide); a contradicted assumption with an obvious in-scope fix, a named or
+non-overlapping maintained dependency, an additive contract extension (decide, list in the PR); any
+other dependency (ask); an unrelated failing check (retry twice, then fix or report); a breaking contract
+change (stop, propose a brainstorm); a PR comment that reads two ways (ask in the PR). It drops the
+conductor-shaped rows (task size, real devices, parking) and adds the "Decided without you" heading and
+"ask in the session". A repository edits its own copy.
 
 <a id="policy-home"></a>
 
@@ -180,8 +178,9 @@ which would leave repositories without the harness with a lone `.agents/` folder
 ### Schema source
 
 - **What it is:** naming and configuration.
-- **Shape:** `name: superspec`, `version: 5`, from the default branch of `raidenyn/superspec`, path
-  `openspec/schemas/superspec/`, installed and updated only by `superspec-setup`. The schema README has a
+- **Shape:** folder `openspec/schemas/superspec/` (what `schema: superspec` names), `name: SuperSpec`
+  unchanged, `version: 6` (veles's private copy already says 5), from the default branch of
+  `raidenyn/superspec`, installed and updated only by `superspec-setup`. The schema README has a
   "Fork" section: upstream URL, base commit `e1c8f41`, differences. Each installed copy carries an
   install stamp with the fork commit it came from.
 - **Produced by:** M1. **Consumed by:** M2.
@@ -193,7 +192,9 @@ which would leave repositories without the harness with a lone `.agents/` folder
 - **What it is:** workflow.
 - **Shape:** verify (fix loop, iteration limit kept) → merge back, `finalize.md` → sync and archive →
   draft PR → green checks, no conflict → ready, review requested, auto-merge armed → monitor to merge.
-  Stops only at the iteration limit, merge or close, or a policy "ask". Receipt outcomes `pr-created` /
+  "Green" means no failing check, so a repository without checks goes straight to ready. If auto-merge
+  cannot be armed, the PR stays ready and the report says so. Stops only at the iteration limit, merge
+  or close, or a policy "ask". Receipt outcomes `pr-created` /
   `pr-updated` and the escape hatch `superpowers:finishing-a-development-branch` stay.
 - **Produced by:** M1. **Consumed by:** M2.
 - **Compatibility:** a repository changes a step by editing it in its schema copy; updates keep the edit.
@@ -205,21 +206,22 @@ which would leave repositories without the harness with a lone `.agents/` folder
 - **Shape:** every rule lives in exactly one file of the repository, and other files point to it without
   restating it. Workflow steps, generic or edited for the repository: the schema copy. When to decide and
   when to ask: the decision policy file. Project context and per-artifact additions that are not
-  workflow steps: `openspec/config.yaml`. No file overrides another. The only rules outside the
+  workflow steps: `openspec/config.yaml`. Any other file that holds a Superspec rule (veles's
+  `docs/superspec-workflow.md`, its review-gate rule) keeps it only as that rule's single copy. No file
+  overrides another. The only rules outside the
   repository are OpenSpec's skills and Superpowers, which the schema instructs around.
 - **Reminders:** a hooked rule about Superspec says when to look again and where, never what: its body
-  tells the agent to run `openspec instructions <step> --change <name>` and decide by the policy file.
+  tells the agent to run `openspec instructions <step> --change <name>`, or after archive, when the change
+  no longer resolves, to reread `finalize` in the schema copy, and to decide by the policy file.
   A `stops` predicate enforces and restates nothing. A hooked rule unrelated to Superspec (for example
   commit types) may hold its own rule, as that rule's single home. A repository without the harness gets
   the same reminder as one line in `AGENTS.md`.
 - **Produced by:** M1 (documented by the skill). **Consumed by:** M2.
 - **Compatibility:** additive.
 - **Stability:** provisional until M2 places veles's rules this way.
-- **Agreed in review:** a repository changes a step by editing its schema copy; updates keep the edit
-  through the three-way merge. Rejected: a schema identical to the fork with fixed extension points,
-  where every new need would wait for a fork change. Reminders re-read the sources instead of copying
-  them, because the purpose of a hooked rule is to bring the right action back after a long session or
-  a compaction, and a copy could contradict the schema after an edit.
+- **Agreed in review:** a step changes by editing the schema copy, kept by the three-way merge.
+  Rejected: fixed extension points, where every new need waits for the fork. Reminders re-read rather
+  than copy, so they cannot contradict an edited schema.
 
 ### Left to implementation
 
@@ -246,9 +248,13 @@ Deciding trade-off: the setup skill is needed anyway, and a fork keeps upstream 
 ## Drawbacks and risks
 
 - **Instruction reach.** A model may still follow a skill's own question, or forget the schema late in
-  a session. Mitigation: reminders at skills, PR commands and turn ends; M1 checks it.
-- **Lost customization** (hardest to reverse). An update misreads an edit, and schema edits make every
-  update a merge. Mitigation: the report, owner answers on contradictions, M2 on veles's v5.
+  a session. Mitigation: reminders at skills, PR commands and the finalize stop; M1 checks it.
+- **Lost customization** (hardest to reverse). An update misreads an edit. Mitigation: the report,
+  owner answers on contradictions, M2 on veles's v5.
+- **Post-archive gap.** `superspec-finalize-pending` releases once `finalize.md` exists, so draft PR,
+  ready and monitoring have no turn-end block. Mitigation: reminders at PR commands; changing the
+  predicate is a hooked-rules change outside this RFC.
+- **Other restating rules.** `task-run` and the planned unattended-run rule restate stops; migrate flags them.
 - **Unreviewed merge** (accepted). Where no approval is required, auto-merge merges on green checks.
   This repository requires 0 approvals, `line-mcp` 1 (measured, rules API, 2026-11-29).
 - **Late correction.** A wrong call after brainstorm shows only in the PR's "Decided without you"; a
@@ -258,15 +264,14 @@ Deciding trade-off: the setup skill is needed anyway, and a fork keeps upstream 
 
 - **Security:** every install shows its diff before commit; write-access-only comments limit prompt
   injection.
-- **Failure, observability, rollback:** a failed step stops with a report; an update is one commit with
-  its report, reverted to roll back.
+- **Failure, rollback:** a failed step stops with a report; an update is one revertible commit.
 - **Cost:** about 4 PRs (estimated); no running cost.
 
 ## Milestones
 
 | Milestone | Outcome (what works when done) | Produces | Consumes | Depends on | Size |
 |---|---|---|---|---|---|
-| M1 Onboard and ship | `superspec-setup` onboards a fresh scratch repository with the fork's v5 and a decision policy file, and a change there goes from brainstorm's end to a ready, monitored PR with no question | Schema source, Ship flow, Single source | — | — | ~2 PRs (fork, skill) |
+| M1 Onboard and ship | `superspec-setup` onboards a fresh scratch repository with the fork's v6 and a decision policy file, and a change there goes from brainstorm's end to a ready, monitored PR with no question, except one planted "ask" case (an unnamed dependency) that does reach the owner | Schema source, Ship flow, Single source | — | — | ~2 PRs (fork, skill) |
 | M2 Migrate without loss | `superspec-setup` migrates a copy of `veles-android`'s setup; its report places every v5 difference and duplicate, each rule ends in one file, and veles's behaviors still work | — | Schema source, Ship flow, Single source | M1 | ~2 PRs |
 
 M1 is the thinnest end-to-end path and tests the riskiest assumption, Instruction reach. M2 runs on a
@@ -276,15 +281,14 @@ scratch copy; the owner's repositories are migrated later, outside this RFC.
 
 | Decision | In one sentence | Needs your call? | Status | Reason (once agreed) | Argued in |
 |---|---|---|---|---|---|
-| Single source | each rule in one file; repositories edit their schema copy; hooked rules only remind | yes | agreed | edit the step in the repository's copy; reminders keep long sessions on the schema without contradicting it (review, 2026-11-29) | [Single source](#single-source) |
-| Policy home | `openspec/decision-policy.md`, from the skill's template | yes | agreed | "fine" (review, 2026-11-29); works without the harness | [Policy home](#policy-home) |
-| Schema source | fork, name `superspec`, v5, install stamp | yes (frozen) | agreed | keep the name (review, 2026-11-29) | [Schema source](#schema-source) |
-| Ship flow | archive, draft PR, green and no conflict, ready with review and auto-merge (also unprotected), monitor | yes | agreed | review only once CI is green and conflict-free; merging unprotected repositories automatically is fine (review, 2026-11-29) | [Ship flow](#ship-flow) |
-| Question boundary | questions in brainstorm; later steps follow the decision policy | yes | agreed | brainstorm is the owner's main interaction (review, 2026-11-29) | [Proposal](#proposal) |
-| Migrate and update | three-way, asks on contradictions and duplicates, report | yes | agreed | finds contradictions for the owner (review, 2026-11-29) | [Proposal](#proposal) |
-| Scope | fork, setup skill here, instructions only, no CI, no repo migrations | routine (review, 2026-11-29) | agreed | no rationale given | [Goals and non-goals](#goals-and-non-goals) |
-| Remove `/opsx` | OpenSpec 2 skill names | routine (skill names) | agreed | | [Proposal](#proposal) |
-| Monitor by outcome | outcome in schema, mechanism to the host | routine (chat, 2026-11-29) | agreed | watching is environment-specific | [Proposal](#proposal) |
+| Single source | each rule in one file; repositories edit their schema copy; hooked rules only remind | yes | agreed | reminders keep long sessions on the schema without contradicting it (review) | [Single source](#single-source) |
+| Policy home | `openspec/decision-policy.md`, from the skill's template | yes | agreed | works without the harness (review) | [Policy home](#policy-home) |
+| Schema source | fork, folder `superspec`, version 6, install stamp | yes (frozen) | name agreed; version 6 proposed | keep the name (review) | [Schema source](#schema-source) |
+| Ship flow | archive, draft PR, green and no conflict, ready with review and auto-merge (also unprotected), monitor | yes | agreed | review only once green and conflict-free; auto-merge unprotected is fine (review) | [Ship flow](#ship-flow) |
+| Question boundary | questions in brainstorm; later steps follow the decision policy | yes | agreed | brainstorm is the owner's main interaction (review) | [Proposal](#proposal) |
+| Migrate and update | three-way, asks on contradictions and duplicates, report | yes | agreed | finds contradictions for the owner (review) | [Proposal](#proposal) |
+| Scope | fork, setup skill here, instructions only, no CI, no repo migrations | routine (review) | agreed | no rationale given | [Goals and non-goals](#goals-and-non-goals) |
+| Remove `/opsx`; monitor by outcome | skill names; outcome in schema, mechanism to the host | routine (skill names, chat) | agreed | watching is environment-specific | [Proposal](#proposal) |
 
 ## Open questions
 
@@ -326,6 +330,12 @@ Pending review.
 - **2026-11-29, review round 6.** Agreed: the policy file lives at `openspec/decision-policy.md` (Policy
   home). Every decision is now agreed; no spike is pending; the open question Instruction reach does not
   block and is checked in M1.
+- **2026-11-29, review round 7 (Fable review 1).** Fixed: reminders after archive reread `finalize` in
+  the schema copy; finalize carries the archive skill's "sync first?" answer; the finalize stop's
+  post-archive gap listed; version 6 proposed, since veles's copy already says 5, with `name: SuperSpec`
+  kept; template rows listed; "green" with no checks and an unarmable auto-merge defined; M1 plants one
+  "ask" case; `/opsx` mapping covers `new` and `ff`; other files holding Superspec rules placed; counts
+  corrected to 26; onboard list completed; reminder row made NEW.
 
 ## Appendix
 
