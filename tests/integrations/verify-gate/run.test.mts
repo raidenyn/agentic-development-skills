@@ -6,22 +6,23 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { ASSETS, directSpawn, until } from './helpers.mjs';
+import { ASSETS } from '../../support/assets.mts';
+import { directSpawn, until } from '../../support/process.mts';
 
 const { runCommand } = await import(pathToFileURL(join(ASSETS.verifyGate, 'lib', 'run.mjs')).href);
 
-const alive = (pid) => {
+const alive = (pid: any) => {
   try {
     process.kill(pid, 0);
     return true;
   } catch (err) {
-    return err.code === 'EPERM';
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
   }
 };
 
 const scratch = () => mkdtempSync(join(tmpdir(), 'agent-harness-run-'));
 const far = () => Date.now() + 60_000;
-const base = (extra) => ({
+const base = (extra: any) => ({
   spawn: directSpawn,
   cwd: tmpdir(),
   env: {},
@@ -32,7 +33,7 @@ const base = (extra) => ({
 });
 
 // A shell that starts `sleep 30` in the background, records its pid, then waits on it.
-const sleeper = (pidFile) => ['/bin/sh', '-c', `sleep 30 & echo $! > "${pidFile}"; wait`];
+const sleeper = (pidFile: any) => ['/bin/sh', '-c', `sleep 30 & echo $! > "${pidFile}"; wait`];
 
 test('abort kills the group and resolves after exit', async () => {
   const dir = scratch();
@@ -40,7 +41,7 @@ test('abort kills the group and resolves after exit', async () => {
     const pidFile = join(dir, 'pid');
     const ctl = new AbortController();
     const p = runCommand(base({ argv: sleeper(pidFile), signal: ctl.signal }));
-    let pid;
+    let pid = 0;
     await until(() => {
       try {
         pid = Number(readFileSync(pidFile, 'utf8'));

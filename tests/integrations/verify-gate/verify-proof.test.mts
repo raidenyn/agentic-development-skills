@@ -4,13 +4,13 @@ import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { ASSETS } from './helpers.mjs';
-import { edit, fire, proofCtx, turnEnd, verifyRepo } from './verify-helpers.mjs';
+import { ASSETS } from '../../support/assets.mts';
+import { edit, fire, proofCtx, turnEnd, verifyRepo } from '../../support/verify.mts';
 
 const { createVerifyHandler } = await import(pathToFileURL(join(ASSETS.verifyGate, 'handler.mjs')).href);
 const h = createVerifyHandler();
-const proof = (r) => h.proofs['verify-pass'](proofCtx(r));
-const cleanups = [];
+const proof = (r: any) => h.proofs['verify-pass'](proofCtx(r));
+const cleanups: any[] = [];
 after(async () => {
   for (const c of cleanups.reverse()) await c();
 });

@@ -1,18 +1,14 @@
 // Trigger helpers (design D5 "Ticked task"): globs, checkbox items, the one tick detector over a
 // before-image and the file afterwards, and deduplication against the tasks.json snapshot.
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { ASSETS } from './helpers.mjs';
+import { test } from 'node:test';
+import { detectTicks, itemCounts, matchesGlob, matchesPathGlob, parseItem, suppressSeen } from './triggers.mts';
 
-const { matchesGlob, matchesPathGlob, parseItem, itemCounts, detectTicks, suppressSeen } = await import(
-  pathToFileURL(join(ASSETS.verifyGate, 'lib', 'triggers.mjs')).href
-);
-
-const fixture = (p) => JSON.parse(readFileSync(new URL(`./fixtures/${p}`, import.meta.url), 'utf8'));
-const ticks = (before, after) => detectTicks(itemCounts(before), itemCounts(after));
+const FIXTURES = join(import.meta.dirname, '..', '..', '..', 'tests', 'support', 'fixtures');
+const fixture = (p: string): any => JSON.parse(readFileSync(join(FIXTURES, p), 'utf8'));
+const ticks = (before: unknown, after: unknown): string[] => detectTicks(itemCounts(before), itemCounts(after));
 
 test('matchesGlob: * stays within a segment, ** crosses segments', () => {
   assert.equal(matchesGlob('openspec/changes/*/tasks.md', 'openspec/changes/x/tasks.md'), true);
@@ -25,7 +21,7 @@ test('matchesGlob: * stays within a segment, ** crosses segments', () => {
 });
 
 test('matchesPathGlob: segment by segment, like the task-file walker', () => {
-  const rows = [
+  const rows: [string, string, boolean][] = [
     ['**/*.ts', 'root.ts', true],
     ['**/*.ts', 'src/a/b.ts', true],
     ['**/*.ts', 'README.md', false],
@@ -81,14 +77,14 @@ test('detectTicks finds the tick in the Claude Code Edit fixture', () => {
 
 test('detectTicks finds the tick in the OpenCode patch fixture', () => {
   const patch = fixture('opencode/execute.after-patch-tick.json').result.metadata.files[0].patch;
-  const body = patch.split('\n').filter((l) => /^[ +-]/.test(l) && !/^(\+\+\+|---) /.test(l));
+  const body = patch.split('\n').filter((l: string) => /^[ +-]/.test(l) && !/^(\+\+\+|---) /.test(l));
   const before = body
-    .filter((l) => !l.startsWith('+'))
-    .map((l) => l.slice(1))
+    .filter((l: string) => !l.startsWith('+'))
+    .map((l: string) => l.slice(1))
     .join('\n');
   const after = body
-    .filter((l) => !l.startsWith('-'))
-    .map((l) => l.slice(1))
+    .filter((l: string) => !l.startsWith('-'))
+    .map((l: string) => l.slice(1))
     .join('\n');
   assert.match(before, /- \[x\] 1\.1 Done already/);
   assert.match(after, /- \[x\] 1\.4 Also done/);
@@ -136,7 +132,7 @@ test('an untick is not a tick', () => {
 
 test('suppressSeen subtracts ticks recorded after the call began', () => {
   const callAt = 1_000_000;
-  const snap = (at) => ({
+  const snap = (at: unknown): any => ({
     version: 1,
     files: { 'openspec/changes/x/tasks.md': { A: { ticked: 2, unticked: 0, ticks: at } } },
   });

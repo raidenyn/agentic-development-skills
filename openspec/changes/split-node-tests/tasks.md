@@ -36,8 +36,8 @@
 ## 7. Move the tests (unit next to source, integration under tests/integrations/)
 
 - [x] 7.1 Scripts tests (`test-build`, `test-verify`, `test-release-rules`, `test-project-ready`, `test-release-lifecycle`); delete the old `scripts/test-*.mts`
-- [ ] 7.2 verify-gate unit (`triggers`, `run`, in-process parts of `verify-hosts`, `cli-verify`)
-- [ ] 7.3 verify-gate integration (`tree`, `verify-handler`, `verify-proof`, install/CLI parts of `cli-verify`, `verify-hosts` installs)
+- [x] 7.2 verify-gate unit (`triggers`, `run`, in-process parts of `verify-hosts`, `cli-verify`)
+- [x] 7.3 verify-gate integration (`tree`, `verify-handler`, `verify-proof`, install/CLI parts of `cli-verify`, `verify-hosts` installs)
 - [ ] 7.4 hooked-rules unit (`grammar`, `delivery`, `session`, `stops` in process, `stop-gate`, `cli` without install)
 - [ ] 7.5 hooked-rules integration (`ledger-worktree`, real-git `stops`, `delivery` worker-from-assets tests, `cli` install)
 - [ ] 7.6 shared unit (`state`, `config`, `host-config`, `install` with a source fixture)

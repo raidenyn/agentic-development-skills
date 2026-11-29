@@ -6,22 +6,24 @@ import { after, test } from 'node:test';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { ASSETS, fakeOpencodeCtx, fakeOpencodeServer, runNode, until } from './helpers.mjs';
-import { installBoth, toolStateDir, verifyRepo } from './verify-helpers.mjs';
+import { ASSETS } from '../../support/assets.mts';
+import { fakeOpencodeCtx, fakeOpencodeServer } from '../../support/opencode.mts';
+import { runNode, until } from '../../support/process.mts';
+import { installBoth, toolStateDir, verifyRepo } from '../../support/verify.mts';
 
 const { createOpencodePlugin } = await import(
   pathToFileURL(join(ASSETS.hookRuntime, 'lib', 'opencode-adapter.mjs')).href
 );
 const { installTool } = await import(pathToFileURL(join(ASSETS.hookRuntime, 'lib', 'install.mjs')).href);
 const CLAUDE_MJS = join(ASSETS.hookRuntime, 'claude.mjs');
-const STOP = JSON.parse(readFileSync(new URL('./fixtures/claude/Stop.json', import.meta.url), 'utf8'));
+const STOP = JSON.parse(readFileSync(new URL('../../support/fixtures/claude/Stop.json', import.meta.url), 'utf8'));
 const SID = STOP.session_id;
 const ROOT = 'ses_root0000000000000000000001';
 const CH1 = 'ses_child000000000000000000001';
 const CH2 = 'ses_child000000000000000000002';
 const SESSIONS = { [ROOT]: { id: ROOT }, [CH1]: { id: CH1, parentID: ROOT }, [CH2]: { id: CH2, parentID: ROOT } };
 
-const cleanups = [];
+const cleanups: any[] = [];
 after(async () => {
   for (const c of cleanups.reverse()) await c();
 });
@@ -33,13 +35,12 @@ async function installed() {
   return r;
 }
 
-/** @param {any} r @param {{ agent?: string, env?: Record<string, string> }} [opts] */
-function stop(r, { agent, env = {} } = {}) {
+function stop(r: any, { agent, env = {} }: { agent?: string; env?: Record<string, string> } = {}) {
   const p = { ...STOP, cwd: r.dir, background_tasks: [] };
   if (agent) Object.assign(p, { hook_event_name: 'SubagentStop', agent_id: agent, agent_type: 'general-purpose' });
   return runNode(CLAUDE_MJS, [], { cwd: r.dir, input: JSON.stringify(p), env: { CLAUDE_PROJECT_DIR: r.dir, ...env } });
 }
-const out = (res) => (res.stdout ? JSON.parse(res.stdout) : null);
+const out = (res: any) => (res.stdout ? JSON.parse(res.stdout) : null);
 
 test('through spawned claude.mjs, three identical Stop failures leave three committed blocks; the fourth passes with the notice', async () => {
   const r = await installed();
@@ -54,10 +55,10 @@ test('through spawned claude.mjs, three identical Stop failures leave three comm
   assert.equal(ledger.version, 1);
   assert.equal(ledger.charges.length, 3);
   assert.ok(
-    ledger.charges.every((c) => c.confirmed === true),
+    ledger.charges.every((c: any) => c.confirmed === true),
     'ack was awaited before exit',
   );
-  assert.equal(new Set(ledger.charges.map((c) => c.key)).size, 1);
+  assert.equal(new Set(ledger.charges.map((c: any) => c.key)).size, 1);
   const fourth = await stop(r);
   assert.equal(out(fourth).decision, undefined);
   assert.match(out(fourth).systemMessage, /^verify: still failing after 3 blocks; continuing\./);
@@ -84,7 +85,7 @@ test('an Edit outside editFiles prints nothing and traces edit-skipped', async (
   const r = await installed();
   await r.setConfig({ editFiles: ['**/*.ts'] });
   await r.write('README.md', 'hello world\n');
-  const raw = readFileSync(new URL('./fixtures/claude/PostToolUse-Edit.json', import.meta.url), 'utf8');
+  const raw = readFileSync(new URL('../../support/fixtures/claude/PostToolUse-Edit.json', import.meta.url), 'utf8');
   const input = raw.replaceAll('/REPO', r.dir);
   const res = await runNode(CLAUDE_MJS, [], {
     cwd: r.dir,
@@ -122,8 +123,7 @@ test('a no-change Stop prints nothing and its trace line says no-change', async 
   assert.ok(t.processStart <= t.receivedAt && t.receivedAt <= t.handlersLoadedAt && t.handlersLoadedAt <= t.settledAt);
 });
 
-/** @param {any} r @param {{ synthetic?: Function }} [opts] */
-async function opencode(r, { synthetic } = {}) {
+async function opencode(r: any, { synthetic }: { synthetic?: (args: any) => unknown } = {}) {
   const f = fakeOpencodeCtx(r.dir, { sessions: SESSIONS, synthetic });
   const dispose = await createOpencodePlugin().setup(f.ctx);
   let done = false;
@@ -136,7 +136,7 @@ async function opencode(r, { synthetic } = {}) {
   cleanups.push(close);
   return { ...f, close };
 }
-const turn = (emit, sid) => {
+const turn = (emit: any, sid: any) => {
   emit('session.execution.started', sid);
   emit('session.execution.succeeded', sid);
 };
@@ -149,7 +149,7 @@ const turn = (emit, sid) => {
  * @param {{ get?: Function, worktree?: string }} [opts]
  * @param {{ setTimer?: Function, clearTimer?: Function, fire?: Function }} [pluginOpts]
  */
-async function onServer(server, dir, opts, pluginOpts) {
+async function onServer(server: any, dir: any, opts: any = {}, pluginOpts: any = {}) {
   const f = server.ctx(dir, opts);
   return { ...f, dispose: await createOpencodePlugin(pluginOpts).setup(f.ctx) };
 }
@@ -158,14 +158,14 @@ async function onServer(server, dir, opts, pluginOpts) {
 // the ownership decision; every other delay goes to the real timer. `fire()` releases leftover
 // budgets at teardown so the process exits cleanly.
 function lookupClock() {
-  const held = new Set();
-  const setTimer = (fn, ms) => {
+  const held = new Set<{ fn: () => void }>();
+  const setTimer = (fn: any, ms: any) => {
     if (ms !== 2000) return setTimeout(fn, ms);
     const timer = { fn };
     held.add(timer);
     return timer;
   };
-  const clearTimer = (timer) => {
+  const clearTimer = (timer: any) => {
     if (!held.delete(timer)) clearTimeout(timer);
   };
   const fire = () => {
@@ -181,14 +181,14 @@ function lookupClock() {
 // the decision observable: after that branch a wrong-instance run starts at once, and a correct one
 // has nothing left to start.
 /** @param {any} server @param {string} sid */
-function heldGet(server, sid) {
-  let release;
-  const gate = new Promise((r) => {
+function heldGet(server: any, sid: any) {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => {
     release = r;
   });
   return {
     release,
-    async get(sessionID) {
+    async get(sessionID: any) {
       if (sessionID === sid) await gate;
       if (!Object.hasOwn(server.sessions, sessionID)) {
         const err = new Error(`session ${sessionID} not found`);
@@ -201,7 +201,7 @@ function heldGet(server, sid) {
 }
 
 /** Waits until `read()` has returned the same value for `ms`, so a detached run that starts late is counted. */
-async function unchanged(read, ms = 500) {
+async function unchanged(read: any, ms = 500) {
   let last = read();
   let since = Date.now();
   while (Date.now() - since < ms) {
@@ -214,7 +214,7 @@ async function unchanged(read, ms = 500) {
   }
 }
 
-const opencodeSession = (r, tool, sid) => join(toolStateDir(r.dir, tool), 'sessions', `opencode-${sid}`);
+const opencodeSession = (r: any, tool: any, sid: any) => join(toolStateDir(r.dir, tool), 'sessions', `opencode-${sid}`);
 
 test('two simultaneous failures at count two (two OpenCode sessions sharing a root): exactly one block, one notice', async () => {
   const r = await installed();
@@ -228,7 +228,7 @@ test('two simultaneous failures at count two (two OpenCode sessions sharing a ro
     p.calls.synthetic.map((s) => s.resume),
     [true, true],
   );
-  await until(() => r.blocks('opencode', ROOT)?.charges.filter((c) => c.confirmed).length === 2, 5000, 'two acks');
+  await until(() => r.blocks('opencode', ROOT)?.charges.filter((c: any) => c.confirmed).length === 2, 5000, 'two acks');
   turn(p.emit, CH1);
   turn(p.emit, CH2);
   await until(() => p.calls.synthetic.length === 4, 20000, 'two more results');
@@ -262,7 +262,7 @@ test("OpenCode: one server, two checkouts: a failing B never blocks A's session"
   const aGet = heldGet(server, SB);
   const bGet = heldGet(server, SA);
   const aCtx = await onServer(server, a.dir, { get: aGet.get }, clock);
-  let bCtx;
+  let bCtx: any;
   try {
     bCtx = await onServer(server, b.dir, { get: bGet.get }, clock);
     // The host routes each session's hooks to the instance of its folder; every instance gets every event.
@@ -270,10 +270,18 @@ test("OpenCode: one server, two checkouts: a failing B never blocks A's session"
     await bCtx.hooks['session.prompt']({ sessionID: SB, prompt: { text: 'b' } });
     turn(server.emit, SA);
     turn(server.emit, SB);
-    await until(() => bCtx.calls.synthetic.some((s) => s.sessionID === SB && s.resume === true), 15000, "B's block");
+    await until(
+      () => bCtx.calls.synthetic.some((s: any) => s.sessionID === SB && s.resume === true),
+      15000,
+      "B's block",
+    );
     // The synthetic is recorded before the adapter confirms the charge, so wait for B's own committed
     // charge: its own turn end ran for real, not merely delivered a block.
-    await until(() => b.blocks('opencode', SB)?.charges.filter((c) => c.confirmed).length === 1, 15000, "B's charge");
+    await until(
+      () => b.blocks('opencode', SB)?.charges.filter((c: any) => c.confirmed).length === 1,
+      15000,
+      "B's charge",
+    );
     await until(() => a.passRecord() !== null, 15000, "A's pass");
     // Both own turns are done and both foreign lookups are in flight; release them. Their settlement is
     // each foreign turn end's only await before its ownership branch, so after one macrotask the
@@ -289,16 +297,16 @@ test("OpenCode: one server, two checkouts: a failing B never blocks A's session"
     assert.equal(
       b.log().length,
       1,
-      `B ran 1 check, not one per turn end; it answered ${JSON.stringify(bCtx.calls.synthetic.map((s) => s.sessionID))}`,
+      `B ran 1 check, not one per turn end; it answered ${JSON.stringify(bCtx.calls.synthetic.map((s: any) => s.sessionID))}`,
     );
     assert.equal(b.blocks('opencode', SB)?.charges.length, 1, "B's own turn end committed one charge");
     assert.deepEqual(
-      bCtx.calls.synthetic.filter((s) => s.sessionID === SA),
+      bCtx.calls.synthetic.filter((s: any) => s.sessionID === SA),
       [],
       "B never answered A's session",
     );
     assert.deepEqual(
-      aCtx.calls.synthetic.filter((s) => s.sessionID === SA && s.resume),
+      aCtx.calls.synthetic.filter((s: any) => s.sessionID === SA && s.resume),
       [],
       'A never blocked its own passing session',
     );
@@ -307,8 +315,8 @@ test("OpenCode: one server, two checkouts: a failing B never blocks A's session"
       assert.equal(existsSync(opencodeSession(a, tool, SB)), false, `A has no ${tool} state for B's session`);
     }
   } finally {
-    if (bCtx) await bCtx.dispose();
-    await aCtx.dispose();
+    if (bCtx) await bCtx.dispose!();
+    await aCtx.dispose!();
     aGet.release();
     bGet.release();
     clock.fire();
@@ -336,7 +344,7 @@ test('OpenCode: a checkout used from two folders runs verify once per turn end',
   const clock = lookupClock();
   const canaryGet = heldGet(server, CANARY);
   const root = await onServer(server, a.dir, { get: canaryGet.get }, clock);
-  let sub;
+  let sub: any;
   try {
     // The host publishes session.created before it sets up the subfolder's instance (apply.md).
     server.emit('session.created', SS, { location: { directory: subDir }, subpath: 'sub' });
@@ -352,7 +360,7 @@ test('OpenCode: a checkout used from two folders runs verify once per turn end',
     );
     // The synthetic precedes the acknowledgement; wait for the committed charge of the one serve.
     await until(
-      () => (a.blocks('opencode', SS)?.charges.filter((c) => c.confirmed).length ?? 0) >= 1,
+      () => (a.blocks('opencode', SS)?.charges.filter((c: any) => c.confirmed).length ?? 0) >= 1,
       15000,
       'the committed charge',
     );
@@ -366,15 +374,15 @@ test('OpenCode: a checkout used from two folders runs verify once per turn end',
     assert.equal(
       a.log().length,
       1,
-      `one check per turn end; root answered ${JSON.stringify(root.calls.synthetic.map((s) => s.sessionID))}, ` +
-        `sub answered ${JSON.stringify(sub.calls.synthetic.map((s) => s.sessionID))}`,
+      `one check per turn end; root answered ${JSON.stringify(root.calls.synthetic.map((s: any) => s.sessionID))}, ` +
+        `sub answered ${JSON.stringify(sub.calls.synthetic.map((s: any) => s.sessionID))}`,
     );
     assert.equal(a.blocks('opencode', SS)?.charges.length, 1, 'one turn end, one charge');
     const resumes = [...root.calls.synthetic, ...sub.calls.synthetic].filter((s) => s.sessionID === SS && s.resume);
     assert.equal(resumes.length, 1, JSON.stringify(resumes));
-    assert.equal(sub.calls.synthetic.filter((s) => s.sessionID === SS && s.resume).length, 1);
+    assert.equal(sub.calls.synthetic.filter((s: any) => s.sessionID === SS && s.resume).length, 1);
     assert.deepEqual(
-      root.calls.synthetic.filter((s) => s.sessionID === SS),
+      root.calls.synthetic.filter((s: any) => s.sessionID === SS),
       [],
       'the root instance never answers the subfolder session, not even with a contended notice',
     );
@@ -435,7 +443,7 @@ test('an OpenCode handler that spawns with default settings gets 5 s of work', a
   turn(p.emit, ROOT);
   await until(() => p.calls.synthetic.some((s) => /spawner room/.test(s.text)), 15000, 'spawner result');
   const text = p.calls.synthetic.find((s) => /spawner room/.test(s.text)).text;
-  const [, room, took, code] = /spawner room (\d+) took (\d+) code (\d+)/.exec(text);
+  const [, room, took, code] = /spawner room (\d+) took (\d+) code (\d+)/.exec(text)!;
   assert.ok(Number(room) >= 4500 && Number(room) <= 5000, text);
   assert.ok(Number(took) >= 3900, text);
   assert.equal(code, '0');
@@ -443,17 +451,23 @@ test('an OpenCode handler that spawns with default settings gets 5 s of work', a
   await p.close();
 });
 
-const fxClaude = (name, root) =>
-  readFileSync(new URL(`./fixtures/claude/${name}.json`, import.meta.url), 'utf8').replaceAll('/REPO', root);
-const fxOpencode = (name, root) =>
+const fxClaude = (name: any, root: any) =>
+  readFileSync(new URL(`../../support/fixtures/claude/${name}.json`, import.meta.url), 'utf8').replaceAll(
+    '/REPO',
+    root,
+  );
+const fxOpencode = (name: any, root: any) =>
   JSON.parse(
-    readFileSync(new URL(`./fixtures/opencode/${name}.json`, import.meta.url), 'utf8').replaceAll('/REPO', root),
+    readFileSync(new URL(`../../support/fixtures/opencode/${name}.json`, import.meta.url), 'utf8').replaceAll(
+      '/REPO',
+      root,
+    ),
   );
 
 test("Claude Code: a passing edit run's output reaches additionalContext", async () => {
   const r = await installed();
   r.setOut('note from lint\n');
-  const run = (input) => runNode(CLAUDE_MJS, [], { cwd: r.dir, input, env: { CLAUDE_PROJECT_DIR: r.dir } });
+  const run = (input: any) => runNode(CLAUDE_MJS, [], { cwd: r.dir, input, env: { CLAUDE_PROJECT_DIR: r.dir } });
   await run(fxClaude('PreToolUse-Edit', r.dir));
   writeFileSync(join(r.dir, 'README.md'), 'hello world\n');
   const res = await run(fxClaude('PostToolUse-Edit', r.dir));
@@ -474,20 +488,20 @@ test("OpenCode: a passing edit run's output is appended to result.content", asyn
   writeFileSync(join(r.dir, 'README.md'), 'hello world\n');
   await p.hooks['execute.after'](input);
   assert.equal(
-    input.result.content.find((c) => String(c.text ?? '').startsWith('verify: '))?.text,
+    input.result.content.find((c: any) => String(c.text ?? '').startsWith('verify: '))?.text,
     `verify: sh ${r.script} passed after the edit of README.md:\n\nnote from lint\n`,
   );
 });
 
 // ---- launcher skip: no installed handler wants the call's kind ---------------------------------
 
-const traceLines = (r) =>
+const traceLines = (r: any) =>
   readFileSync(join(r.gitDir, 'agent-harness', 'hook-runtime', 'trace.jsonl'), 'utf8')
     .trim()
     .split('\n')
     .map((l) => JSON.parse(l));
 
-const claudeRun = (r, input, env = {}) =>
+const claudeRun = (r: any, input: any, env = {}) =>
   runNode(CLAUDE_MJS, [], { cwd: r.dir, input, env: { CLAUDE_PROJECT_DIR: r.dir, ...env } });
 
 test('a Read with only the verify gate loads no handler and traces the skip', async () => {
@@ -519,7 +533,7 @@ test('an Edit still loads the gate', async () => {
   await r.write('README.md', 'hello world\n');
   const res = await claudeRun(r, fxClaude('PostToolUse-Edit', r.dir), { AGENT_HARNESS_TRACE: '1' });
   assert.equal(res.code, 0, res.stderr);
-  const t = traceLines(r).at(-1);
+  const t = traceLines(r).at(-1)!;
   assert.equal(typeof t.handlersLoadedAt, 'number');
   assert.ok(t.outcomes['verify-gate'], JSON.stringify(t.outcomes));
 });
@@ -554,9 +568,9 @@ test('a Bash call that ticks a task still runs the task trigger', async () => {
   await r.write('tasks.md', '- [x] 1.1 x\n');
   res = await claudeRun(r, JSON.stringify(post), { AGENT_HARNESS_TRACE: '1' });
   assert.equal(res.code, 0, res.stderr);
-  const t = traceLines(r).at(-1);
+  const t = traceLines(r).at(-1)!;
   assert.equal(t.outcomes['verify-gate'], 'ran');
-  assert.equal(r.log().at(-1).trigger, 'task');
+  assert.equal(r.log().at(-1)!.trigger, 'task');
 });
 
 test('an Edit that ticks a task still runs the task trigger', async () => {
@@ -574,9 +588,9 @@ test('an Edit that ticks a task still runs the task trigger', async () => {
   await r.write(tasks, originalFile.replace(oldString, newString));
   res = await claudeRun(r, JSON.stringify(post), { AGENT_HARNESS_TRACE: '1' });
   assert.equal(res.code, 0, res.stderr);
-  const t = traceLines(r).at(-1);
+  const t = traceLines(r).at(-1)!;
   assert.equal(t.outcomes['verify-gate'], 'ran');
-  assert.equal(r.log().at(-1).trigger, 'task');
+  assert.equal(r.log().at(-1)!.trigger, 'task');
 });
 
 test('a PreToolUse-Bash writes a before-image', async () => {
@@ -599,7 +613,7 @@ test('an unreadable tool.json falls back to the full load', async () => {
 
 // ---- skill fields: a rules-style declaration and skill-file reads (design D1) -----------------
 
-async function rulesStyleStub(r) {
+async function rulesStyleStub(r: any) {
   const src = join(r.gitDir, 'src-skill-stub');
   mkdirSync(src, { recursive: true });
   writeFileSync(
@@ -616,7 +630,7 @@ async function rulesStyleStub(r) {
   assert.equal(install.code, 0, install.messages.join('\n'));
 }
 
-const readPayload = (r, path) => ({
+const readPayload = (r: any, path: any) => ({
   ...JSON.parse(fxClaude('PostToolUse-Read', r.dir)),
   tool_input: { file_path: join(r.dir, path) },
 });
@@ -629,7 +643,7 @@ test('a plain Read and a missing SKILL.md with a rules-style handler installed a
     const res = await claudeRun(r, JSON.stringify(readPayload(r, path)), { AGENT_HARNESS_TRACE: '1' });
     assert.equal(res.code, 0, res.stderr);
     assert.equal(res.stdout, '', path);
-    const t = traceLines(r).at(-1);
+    const t = traceLines(r).at(-1)!;
     assert.equal(t.event, 'tool.after');
     assert.equal(t.skipped, 'no-subscriber', path);
     assert.deepEqual(t.outcomes, {});
@@ -648,7 +662,7 @@ test('a Read of a skill file loads the handlers and the rules-style stub sees th
     JSON.parse(res.stdout).hookSpecificOutput.additionalContext,
     'stub agent-harness-verify-gate|read|read|true',
   );
-  const t = traceLines(r).at(-1);
+  const t = traceLines(r).at(-1)!;
   assert.equal(typeof t.handlersLoadedAt, 'number');
   assert.equal(t.outcomes['skill-stub'], 'result');
 });

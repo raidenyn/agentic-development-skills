@@ -5,35 +5,38 @@ import { after, test } from 'node:test';
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { ASSETS, runNode, tempRepo } from './helpers.mjs';
-import { fire, proofCtx, turnEnd, verifyRepo } from './verify-helpers.mjs';
+import { ASSETS } from '../../support/assets.mts';
+import { runNode } from '../../support/process.mts';
+import { tempRepo } from '../../support/temp.mts';
+import { fire, proofCtx, turnEnd, verifyRepo } from '../../support/verify.mts';
 
 const { createVerifyHandler } = await import(pathToFileURL(join(ASSETS.verifyGate, 'handler.mjs')).href);
 const HR_CLI = join(ASSETS.hookRuntime, 'cli.mjs');
 const VG_CLI = join(ASSETS.verifyGate, 'cli.mjs');
-const cleanups = [];
+const cleanups: any[] = [];
 after(async () => {
   for (const c of cleanups.reverse()) await c();
 });
 
-const vg = (r, ...args) => runNode(VG_CLI, [...args, '--repo', r.dir], { cwd: r.dir });
-const installedVg = (r, ...args) => runNode(join(r.dir, '.agents/harness/verify-gate/cli.mjs'), args, { cwd: r.dir });
-const json = (r, rel) => JSON.parse(readFileSync(join(r.dir, rel), 'utf8'));
+const vg = (r: any, ...args: any[]) => runNode(VG_CLI, [...args, '--repo', r.dir], { cwd: r.dir });
+const installedVg = (r: any, ...args: any[]) =>
+  runNode(join(r.dir, '.agents/harness/verify-gate/cli.mjs'), args, { cwd: r.dir });
+const json = (r: any, rel: any) => JSON.parse(readFileSync(join(r.dir, rel), 'utf8'));
 
-async function repo(opts) {
+async function repo(opts: any = {}) {
   const r = await tempRepo(opts);
   cleanups.push(r.cleanup);
   return r;
 }
 
-async function withRuntime(files) {
+async function withRuntime(files: any = {}) {
   const r = await repo({ files });
   const out = await runNode(HR_CLI, ['install', '--repo', r.dir], { cwd: r.dir });
   assert.equal(out.code, 0, out.stderr);
   return r;
 }
 
-const setSection = (r, section) => {
+const setSection = (r: any, section: any) => {
   const cfg = json(r, '.agents/harness.json');
   cfg['verify-gate'] = section;
   writeFileSync(join(r.dir, '.agents/harness.json'), `${JSON.stringify(cfg, null, 2)}\n`);
@@ -78,7 +81,7 @@ test('check accepts editFiles', async () => {
 test('maxBlocks 5 is rejected by check; other bad values too', async () => {
   const r = await withRuntime();
   assert.equal((await vg(r, 'install')).code, 0);
-  for (const [section, re] of /** @type {[object, RegExp][]} */ ([
+  const cases: [Record<string, unknown>, RegExp][] = [
     [{ command: ['x'], maxBlocks: 5 }, /maxBlocks.*1.*3/],
     [{ command: ['x'], maxBlocks: 0 }, /maxBlocks.*1.*3/],
     [{ command: ['x'], timeoutSeconds: -1 }, /timeoutSeconds/],
@@ -87,7 +90,8 @@ test('maxBlocks 5 is rejected by check; other bad values too', async () => {
     [{ command: ['x'], editFiles: '**/*.ts' }, /verify-gate\.editFiles/],
     [{ command: ['x'], editFiles: [] }, /verify-gate\.editFiles/],
     [{ command: ['x'], editFiles: [''] }, /verify-gate\.editFiles/],
-  ])) {
+  ];
+  for (const [section, re] of cases) {
     setSection(r, section);
     const check = await installedVg(r, 'check');
     assert.equal(check.code, 1, JSON.stringify(section));

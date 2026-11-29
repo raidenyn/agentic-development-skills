@@ -7,10 +7,20 @@ import { existsSync, readFileSync, readdirSync, utimesSync, writeFileSync } from
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { ASSETS, directSpawn } from './helpers.mjs';
-import { edit, editBefore, fire, proofCtx, shellAfter, shellBefore, turnEnd, verifyRepo } from './verify-helpers.mjs';
+import { ASSETS } from '../../support/assets.mts';
+import { directSpawn } from '../../support/process.mts';
+import {
+  edit,
+  editBefore,
+  fire,
+  proofCtx,
+  shellAfter,
+  shellBefore,
+  turnEnd,
+  verifyRepo,
+} from '../../support/verify.mts';
 
-const vg = (f) => import(pathToFileURL(join(ASSETS.verifyGate, f)).href);
+const vg = (f: any) => import(pathToFileURL(join(ASSETS.verifyGate, f)).href);
 const handlerMod = await vg('handler.mjs');
 const { createVerifyHandler, failureKey, normalizeTail, runGate } = handlerMod;
 const { acquireGateLock } = await vg('lib/state.mjs');
@@ -19,16 +29,16 @@ const { toEvent } = await import(pathToFileURL(join(ASSETS.hookRuntime, 'lib', '
 const { toToolEvent } = await import(pathToFileURL(join(ASSETS.hookRuntime, 'lib', 'opencode-adapter.mjs')).href);
 
 const h = createVerifyHandler();
-const cleanups = [];
+const cleanups: any[] = [];
 after(async () => {
   for (const c of cleanups.reverse()) await c();
 });
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const sleep = (ms: any) => new Promise((r) => setTimeout(r, ms));
 
 const TASKS = 'openspec/changes/x/tasks.md';
 const TASKS_TEXT =
   '## 1. Work\n\n- [x] 1.1 Done already\n- [ ] 1.2 Write the thing\n- [ ] 1.3 Test the thing\n- [x] 1.4 Also done\n';
-const tick = (text, key) => text.replace(`- [ ] ${key}`, `- [x] ${key}`);
+const tick = (text: any, key: any) => text.replace(`- [ ] ${key}`, `- [x] ${key}`);
 
 async function repo(opts = {}) {
   const r = await verifyRepo({
@@ -40,12 +50,12 @@ async function repo(opts = {}) {
 }
 
 // A tool call: before-image, the change, then tool.after.
-async function call(r, before, change, afterEvent, opts) {
+async function call(r: any, before: any, change: any, afterEvent: any, opts: any = {}) {
   await fire(h, r, before, opts);
   await change();
   return fire(h, r, afterEvent, opts);
 }
-const tickCall = (r, key = '1.2 Write the thing', callId = 'c1', opts = {}) =>
+const tickCall = (r: any, key = '1.2 Write the thing', callId = 'c1', opts = {}) =>
   call(
     r,
     editBefore([TASKS], callId),
@@ -87,8 +97,8 @@ test('an edit pass writes no pass record', async () => {
 // ---- editFiles ----------------------------------------------------------------------------------
 
 function counting() {
-  const calls = { n: 0 };
-  const spawn = (argv, opts) => {
+  const calls: any = { n: 0 };
+  const spawn = (argv: any, opts: any) => {
     calls.n++;
     return directSpawn(argv, opts);
   };
@@ -328,13 +338,13 @@ test('an added done item is not a tick', async () => {
 });
 
 test('a shell tool.before and tool.after are matched by tool.callId (Claude tool_use_id, OpenCode id)', async () => {
-  const claudeFix = (name) =>
-    JSON.parse(readFileSync(new URL(`./fixtures/claude/${name}.json`, import.meta.url), 'utf8'));
-  const ocFix = (name) =>
-    JSON.parse(readFileSync(new URL(`./fixtures/opencode/${name}.json`, import.meta.url), 'utf8'));
+  const claudeFix = (name: any) =>
+    JSON.parse(readFileSync(new URL(`../../support/fixtures/claude/${name}.json`, import.meta.url), 'utf8'));
+  const ocFix = (name: any) =>
+    JSON.parse(readFileSync(new URL(`../../support/fixtures/opencode/${name}.json`, import.meta.url), 'utf8'));
   for (const host of ['claude', 'opencode']) {
     const r = await repo();
-    const ev = (type, callId) => {
+    const ev = (type: any, callId: any) => {
       if (host === 'claude') {
         const p = claudeFix(type === 'tool.before' ? 'PreToolUse-Bash' : 'PostToolUse-Bash');
         p.tool_use_id = callId;
@@ -497,15 +507,15 @@ test('session.start creates the worktree tasks snapshot if absent', async () => 
 test('a before-image with no tool.after is deleted after one hour', async () => {
   const r = await repo();
   const { ctx } = await fire(h, r, shellBefore('denied'));
-  const old = join(ctx.stateDir, 'calls', 'denied.json');
+  const old = join(ctx.stateDir!, 'calls', 'denied.json');
   assert.ok(existsSync(old));
   const past = new Date(Date.now() - 2 * 3600 * 1000);
   utimesSync(old, past, past);
   await fire(h, r, shellBefore('next'));
   assert.equal(existsSync(old), false);
-  assert.ok(existsSync(join(ctx.stateDir, 'calls', 'next.json')));
+  assert.ok(existsSync(join(ctx.stateDir!, 'calls', 'next.json')));
   await fire(h, r, shellAfter('next'));
-  assert.equal(existsSync(join(ctx.stateDir, 'calls', 'next.json')), false, 'a matched before-image is removed');
+  assert.equal(existsSync(join(ctx.stateDir!, 'calls', 'next.json')), false, 'a matched before-image is removed');
 });
 
 // ---- turn end and bounded blocks ---------------------------------------------------------------
@@ -563,7 +573,7 @@ test('the busy-ledger notice carries the stale text', async () => {
   const r = await repo();
   r.fail();
   const busyLedger = {
-    acquire: async (dir) => (dir.endsWith('ledger') ? null : localLock.acquire(dir)),
+    acquire: async (dir: any) => (dir.endsWith('ledger') ? null : localLock.acquire(dir)),
   };
   const { result } = await fire(h, r, turnEnd(), { lock: busyLedger });
   assert.ok(result.context && result.stale);
@@ -593,7 +603,7 @@ test('(guard) a skipped or contended turn end carries no stale', async () => {
   const skipped = await fire(h, r, turnEnd());
   assert.equal(skipped.result, null);
   assert.deepEqual(skipped.traced, ['no-change']);
-  assert.equal(skipped.result?.stale, undefined);
+  assert.equal((skipped.result as any)?.stale, undefined);
   const held = acquireGateLock(r.toolDir);
   try {
     const contended = await fire(h, r, turnEnd(), { budgetMs: 600 });
@@ -737,7 +747,7 @@ test('an unset command gives a failure naming the config key', async () => {
 test('failureKey: exact argv, exit status with signal name, normalized tail', () => {
   const root = '/work/repo';
   const base = { argv: ['npm', 'test'], exitKind: 'exit', code: 1, signal: null, tail: 'E101 at /work/repo/a.js\n' };
-  const k = (o) => failureKey({ ...base, ...o }, root);
+  const k = (o: any) => failureKey({ ...base, ...o }, root);
   assert.equal(k({}), k({ tail: 'E101 at /work/repo/a.js\n' }));
   assert.notEqual(k({}), k({ tail: 'E202 at /work/repo/a.js\n' }));
   assert.notEqual(k({}), k({ argv: ['npm', 'test', '--'] }));
@@ -751,7 +761,7 @@ test('failureKey: exact argv, exit status with signal name, normalized tail', ()
 
 test('normalizeTail replaces only volatile fields', () => {
   const root = '/work/repo';
-  const n = (s) => normalizeTail(s, root);
+  const n = (s: any) => normalizeTail(s, root);
   assert.equal(n('/work/repo/src/a.js:3:7'), '<root>/src/a.js:3:7');
   assert.equal(n('  duration_ms: 12.3'), '  <dur>');
   assert.equal(n('# duration_ms 845.2'), '# <dur>');
@@ -789,8 +799,8 @@ test('handover for each trigger: VERIFY_TRIGGER, VERIFY_FILE only for edit, VERI
   for (const l of log) {
     assert.equal(l.base, mainSha);
     assert.equal(l.changedPath, join(r.toolDir, 'changed.txt'));
-    assert.ok(l.changed.includes('src/a.js'), `changed list ${l.changed}`);
-    assert.ok(l.changed.includes('src/b.js'), 'committed since the base');
+    assert.ok(l.changed!.includes('src/a.js'), `changed list ${l.changed}`);
+    assert.ok(l.changed!.includes('src/b.js'), 'committed since the base');
   }
 });
 
@@ -799,7 +809,7 @@ test('git rm --cached of an unchanged file puts it in the changed list', async (
   r.git('rm', '-q', '--cached', 'docs/notes.md');
   await r.write('src/a.js', 'x\n');
   await fire(h, r, edit(['src/a.js']));
-  assert.ok(r.log()[0].changed.includes('docs/notes.md'));
+  assert.ok(r.log()[0].changed!.includes('docs/notes.md'));
 });
 
 test('unchanged tree after a full pass: the command is not run, for each of the three triggers', async () => {
@@ -929,9 +939,9 @@ test('configHash without editFiles matches 0.1.2', async () => {
 
 test('the edit, run and key functions are injectable', async () => {
   const r = await repo();
-  const calls = [];
+  const calls: any[] = [];
   const fake = createVerifyHandler({
-    runCommand: async (o) => {
+    runCommand: async (o: any) => {
       calls.push(o.env.VERIFY_TRIGGER);
       return { code: 0, exitKind: 'exit', signal: null, timedOut: false, spawnError: null, tail: '' };
     },
@@ -947,7 +957,7 @@ test('a busy block ledger says so instead of claiming the limit was reached', as
   const r = await repo();
   r.fail();
   const busyLedger = {
-    acquire: async (dir) => (dir.endsWith('ledger') ? null : localLock.acquire(dir)),
+    acquire: async (dir: any) => (dir.endsWith('ledger') ? null : localLock.acquire(dir)),
   };
   const { result } = await fire(h, r, turnEnd(), { lock: busyLedger });
   assert.match(result.context, /block counter was busy/);

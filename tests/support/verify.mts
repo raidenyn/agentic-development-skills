@@ -149,7 +149,7 @@ export interface FireOptions {
 }
 
 export interface FireResult {
-  result: Awaited<ReturnType<Handler['handle']>>;
+  result: any;
   traced: unknown[];
   ctx: WorkerContext;
 }
