@@ -1205,7 +1205,7 @@ test('a spawn aborted after it is recorded kills its process group', async () =>
   const out = await rt([p]).dispatch({ type: 'prompt', marker }, ids);
   const pgid = Number(out.context);
   groups.push(pgid);
-  assert.equal(groupAlive(pgid), false, 'the aborted spawn group is gone');
+  await until(() => !groupAlive(pgid), 1000, `group ${pgid} to die`);
 });
 
 test('an unknown worker message is ignored', async () => {
