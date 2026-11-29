@@ -9,9 +9,9 @@ import type { Writable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { inspect } from 'node:util';
 import { Worker } from 'node:worker_threads';
-import { acquireGateLock, staleGroups, writeJsonAtomic } from './state.mts';
-import type { GateLockHandle } from './state.mts';
-import type { EventPayload, Handler, HandlerContext } from './handler.types.mts';
+import { acquireGateLock, staleGroups, writeJsonAtomic } from '../../shared/lib/state.mts';
+import type { GateLockHandle } from '../../shared/lib/state.mts';
+import type { EventPayload, Handler, HandlerContext } from '../../shared/lib/handler.types.mts';
 
 type Msg = Record<string, any>;
 type Ctx = Partial<HandlerContext> & Record<string, any>;

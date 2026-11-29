@@ -1,12 +1,12 @@
 ## 1. Baseline
 
-- [ ] 1.1 Add `tests/support/list-tests.mts` (a reporter printing `<file>\t<suite > … > test>`) and record today's suite into `baseline-tests.txt` in this change folder
+- [x] 1.1 Add `tests/support/list-tests.mts` (a reporter printing `<file>\t<suite > … > test>`) and record today's suite into `baseline-tests.txt` in this change folder
 
 ## 2. Source loads without a build (design D1)
 
-- [ ] 2.1 `rewriteSpecifiers(js, sourcePath, shared)` in `scripts/build.mts` rewrites shared imports to the in-tool path and throws, before Biome, on an unlisted one; unit tests for both
-- [ ] 2.2 Rewrite the 38 shared imports under `src/<tool>/` to real paths; remove `rootDirs`
-- [ ] 2.3 `pnpm run build` leaves `skills/*/assets/` byte-identical and every `src/**/*.mts` imports in plain Node
+- [x] 2.1 `rewriteSpecifiers(js, sourcePath, shared)` in `scripts/build.mts` rewrites shared imports to the in-tool path and throws, before Biome, on an unlisted one; unit tests for both
+- [x] 2.2 Rewrite the 38 shared imports under `src/<tool>/` to real paths; remove `rootDirs`
+- [x] 2.3 `pnpm run build` leaves `skills/*/assets/` byte-identical and every `src/**/*.mts` imports in plain Node
 
 ## 3. Test support, unit preload and scripts (design D2, D3, D5, D7)
 

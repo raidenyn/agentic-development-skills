@@ -11,8 +11,7 @@
     "types": ["node"],
     "skipLibCheck": true,
     "allowJs": true,
-    "checkJs": false,
-    "rootDirs": ["src/hook-runtime", "src/verify-gate", "src/shared", "src/hooked-rules"]
+    "checkJs": false
   },
   "include": ["src/**/*.mts", "scripts/**/*.mts", "scripts/**/*.d.ts"]
 }

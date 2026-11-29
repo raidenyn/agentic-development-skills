@@ -3,7 +3,7 @@
 // are message calls to the supervisor; this thread never starts a process or touches a lock itself.
 import { pathToFileURL } from 'node:url';
 import { parentPort, workerData } from 'node:worker_threads';
-import type { Handler, SpawnOptions, SpawnResult, WorkerContext } from './handler.types.mts';
+import type { Handler, SpawnOptions, SpawnResult, WorkerContext } from '../../shared/lib/handler.types.mts';
 
 type Msg = Record<string, any>;
 interface Call {

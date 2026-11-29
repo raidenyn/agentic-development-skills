@@ -7,11 +7,11 @@ import { execFileSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { readHarnessConfig } from './lib/config.mts';
+import { readHarnessConfig } from '../shared/lib/config.mts';
 import { configErrors, normalizeConfig, runGate } from './lib/gate.mts';
-import { checkTool, ensureSection, installTool, readLock, requireNode22 } from './lib/install.mts';
-import { toolStateDir } from './lib/state.mts';
-import type { InstallMode } from './lib/install.mts';
+import { checkTool, ensureSection, installTool, readLock, requireNode22 } from '../shared/lib/install.mts';
+import { toolStateDir } from '../shared/lib/state.mts';
+import type { InstallMode } from '../shared/lib/install.mts';
 
 interface Io {
   out: (s: string) => unknown;

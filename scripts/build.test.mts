@@ -1,0 +1,38 @@
+// Unit tests for the build's specifier rewriting, which loads source by its real shared path and
+// emits the in-tool copy. The rest of test-build.mts moves here as `.test.mts` later.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { BuildError, rewriteSpecifiers } from './build.mts';
+
+function throwsBuild(fn: () => unknown, ...parts: string[]): void {
+  assert.throws(fn, (err: unknown) => {
+    assert.ok(err instanceof BuildError, `expected BuildError, got ${String(err)}`);
+    for (const part of parts) assert.ok(err.message.includes(part), `message lacks ${part}: ${err.message}`);
+    return true;
+  });
+}
+
+test('rewrites a nested shared import', () => {
+  const js = "import { a } from '../../shared/lib/state.mts';\n";
+  assert.ok(rewriteSpecifiers(js, 'src/t1/lib/x.mts', ['lib/state.mts']).includes("'./state.mjs'"));
+});
+
+test('rewrites a top-level shared import', () => {
+  const js = "import { c } from '../shared/lib/config.mts';\n";
+  assert.ok(rewriteSpecifiers(js, 'src/t1/cli.mts', ['lib/config.mts']).includes("'./lib/config.mjs'"));
+});
+
+test('keeps a shared-to-shared import', () => {
+  const js = "import { c } from './config.mts';\n";
+  assert.ok(rewriteSpecifiers(js, 'src/shared/lib/install.mts').includes("'./config.mjs'"));
+});
+
+test('fails on an unlisted shared import', () => {
+  const js = "import { o } from '../../shared/lib/other.mts';\n";
+  throwsBuild(
+    () => rewriteSpecifiers(js, 'src/t1/lib/x.mts'),
+    'src/t1/lib/x.mts',
+    '../../shared/lib/other.mts',
+    'lib/other.mts',
+  );
+});

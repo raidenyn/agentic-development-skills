@@ -6,11 +6,11 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { capabilityNotice, HOST_CAPABILITIES } from './capabilities.mts';
-import { readHarnessConfig } from './config.mts';
+import { readHarnessConfig } from '../../shared/lib/config.mts';
 import { CLEANUP_MS, createRuntime, DEFAULT_DEADLINE_MS, failureNotice, loadHandlers, writeTrace } from './runtime.mts';
-import { sessionStateDir, sessionStatePath } from './state.mts';
+import { sessionStateDir, sessionStatePath } from '../../shared/lib/state.mts';
 import { skillFromPath } from './skill-path.mts';
-import type { DispatchResult, EventPayload, Handler, HarnessEvent, ToolKind } from './handler.types.mts';
+import type { DispatchResult, EventPayload, Handler, HarnessEvent, ToolKind } from '../../shared/lib/handler.types.mts';
 import type { Runtime } from './runtime.mts';
 
 type HostObject = any;

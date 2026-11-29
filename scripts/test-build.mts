@@ -163,11 +163,15 @@ test('fails on a cross-tool import', () => {
   throwsBuild(() => planBuild(root), 'skills/s2/assets/t2/a.mjs');
 });
 
-test('rootDirs matches the manifest', () => {
+test('rootDirs is gone and every shared file exists', () => {
   const tsconfig = JSON.parse(readFileSync(join(repo, 'tsconfig.json'), 'utf8'));
-  const manifest = JSON.parse(readFileSync(join(repo, 'src', 'build.json'), 'utf8'));
-  const expected = [...Object.keys(manifest.tools).map((t) => `src/${t}`), 'src/shared'].sort();
-  assert.deepEqual([...tsconfig.compilerOptions.rootDirs].sort(), expected);
+  assert.equal(tsconfig.compilerOptions.rootDirs, undefined);
+  const manifest = JSON.parse(readFileSync(join(repo, 'src', 'build.json'), 'utf8')) as {
+    tools: Record<string, { shared: string[] }>;
+  };
+  for (const entry of Object.values(manifest.tools)) {
+    for (const rel of entry.shared) assert.ok(existsSync(join(repo, 'src', 'shared', rel)), rel);
+  }
 });
 
 test('fails on an unresolved specifier', () => {

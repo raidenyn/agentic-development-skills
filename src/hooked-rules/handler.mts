@@ -11,7 +11,13 @@ import { readSession, recordSession, SESSION_LOST, sessionDir, withSession, writ
 import { changeRoots, finalizePending } from './lib/stops.mts';
 import { stopsConfig } from './lib/stops-config.mts';
 import type { DecisionResult, Ledger } from './lib/deliver.types.mts';
-import type { EventPayload, Handler, HandlerContext, HandlerResult, WorkerContext } from './lib/handler.types.mts';
+import type {
+  EventPayload,
+  Handler,
+  HandlerContext,
+  HandlerResult,
+  WorkerContext,
+} from '../shared/lib/handler.types.mts';
 import type { LedgerOptions } from './lib/ledger.types.mts';
 import type { Rule, RuleIssue, RuleLoad, RuleOptions } from './lib/rules.types.mts';
 import type { StopRecord, UseSession } from './lib/session.types.mts';

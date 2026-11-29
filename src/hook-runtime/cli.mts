@@ -9,7 +9,7 @@ import { basename, dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { capabilityReport } from './lib/capabilities.mts';
 import { CLAUDE_EVENTS } from './lib/claude-adapter.mts';
-import { loadSection } from './lib/config.mts';
+import { loadSection } from '../shared/lib/config.mts';
 import {
   checkTool,
   claudeTimeoutIssues,
@@ -18,10 +18,10 @@ import {
   ensureSection,
   installHookRuntime,
   requireNode22,
-} from './lib/install.mts';
+} from '../shared/lib/install.mts';
 import { EVENTS, loadHandlers } from './lib/runtime.mts';
-import type { HarnessEvent } from './lib/handler.types.mts';
-import type { InstallMode } from './lib/install.mts';
+import type { HarnessEvent } from '../shared/lib/handler.types.mts';
+import type { InstallMode } from '../shared/lib/install.mts';
 
 interface Io {
   out: (s: string) => unknown;

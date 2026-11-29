@@ -7,13 +7,13 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { readHarnessConfig } from './lib/config.mts';
-import { checkTool, ensureSection, installTool, readLock, requireNode22 } from './lib/install.mts';
+import { readHarnessConfig } from '../shared/lib/config.mts';
+import { checkTool, ensureSection, installTool, readLock, requireNode22 } from '../shared/lib/install.mts';
 import { applyBlock, locateBlock, normalizeLineEndings, POINTER_HEADING, renderBlock } from './lib/pointers.mts';
 import { loadRules, RULES_DIR } from './lib/rules.mts';
 import { stopsConfig } from './lib/stops-config.mts';
 import type { Io } from './cli.types.mts';
-import type { InstallMode } from './lib/install.mts';
+import type { InstallMode } from '../shared/lib/install.mts';
 import type { RuleOptions } from './lib/rules.types.mts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));

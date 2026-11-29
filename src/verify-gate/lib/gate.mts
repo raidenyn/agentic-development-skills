@@ -7,9 +7,9 @@ import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, 
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { runCommand as defaultRunCommand } from './run.mts';
-import { acquireGateLock, writeJsonAtomic } from './state.mts';
+import { acquireGateLock, writeJsonAtomic } from '../../shared/lib/state.mts';
 import { changedFiles as defaultChangedFiles, contentKey as defaultContentKey } from './tree.mts';
-import type { LockHandle, SpawnOptions, SpawnResult, WorkerContext } from './handler.types.mts';
+import type { LockHandle, SpawnOptions, SpawnResult, WorkerContext } from '../../shared/lib/handler.types.mts';
 import type { ContentKey } from './tree.mts';
 import type { RunResult } from './run.mts';
 

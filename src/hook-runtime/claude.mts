@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { capabilityNotice, HOST_CAPABILITIES } from './lib/capabilities.mts';
 import { CLAUDE_EVENTS, crashOutput, HOST, toEvent, toOutput } from './lib/claude-adapter.mts';
 import { anyHandlerWants, createRuntime, failureNotice, loadHandlers, OUTPUT_MS, writeTrace } from './lib/runtime.mts';
-import type { DispatchResult } from './lib/handler.types.mts';
+import type { DispatchResult } from '../shared/lib/handler.types.mts';
 
 interface SpawnRun {
   code: number | null;

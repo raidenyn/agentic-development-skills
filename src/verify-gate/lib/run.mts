@@ -4,7 +4,7 @@
 // that: SIGKILL to the group after min(5 s, cleanupDeadline - now - 1 s), counted from the SIGTERM
 // and not cancelled when the leader exits, and it resolves only once the group is empty.
 
-import type { SpawnResult, WorkerContext } from './handler.types.mts';
+import type { SpawnResult, WorkerContext } from '../../shared/lib/handler.types.mts';
 
 export type ExitKind = 'spawn-error' | 'aborted' | 'timeout' | 'signal' | 'exit';
 export interface RunOptions {
