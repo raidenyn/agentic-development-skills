@@ -5,5 +5,7 @@
     "checkJs": true,
     "strict": false
   },
-  "include": ["tests/**/*.mjs"]
+  "include": [
+    "tests/agent-harness/**/*.mjs"
+  ]
 }

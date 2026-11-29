@@ -5,7 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { editChecks, FULL_CHECKS } from './verify.mts';
-import { runNode } from '../tests/agent-harness/helpers.mjs';
+import { runNode } from '../tests/support/process.mts';
 
 const script = resolve(dirname(fileURLToPath(import.meta.url)), 'verify.mts');
 const VALIDATE = ['python3', 'scripts/skills.py', 'validate'];

@@ -10,10 +10,10 @@
 
 ## 3. Test support, unit preload and scripts (design D2, D3, D5, D7)
 
-- [ ] 3.1 Typed `tests/support/` modules extracted from `helpers.mjs` and `verify-helpers.mjs`; fixtures copied to `tests/support/fixtures/`
-- [ ] 3.2 `tests/support/unit-preload.mts` with the no-spawn guard (incl. eval workers) and its tests; 4.1 adds the fs git lookup to it
-- [ ] 3.3 `tsconfig.json` strict over `src/`, `scripts/`, `tests/**/*.mts` with `allowJs: false`; `tsconfig.legacy.json` for the unmoved `tests/agent-harness/**/*.mjs`
-- [ ] 3.4 `package.json`: `test:unit`, `test:integration`, `test:tools`, `test:legacy` (today's globs), `test` runs all; `check` order unchanged
+- [x] 3.1 Typed `tests/support/` modules extracted from `helpers.mjs` and `verify-helpers.mjs`; fixtures copied to `tests/support/fixtures/`
+- [x] 3.2 `tests/support/unit-preload.mts` with the no-spawn guard (incl. eval workers) and its tests; 4.1 adds the fs git lookup to it
+- [x] 3.3 `tsconfig.json` strict over `src/`, `scripts/`, `tests/**/*.mts` with `allowJs: false`; `tsconfig.legacy.json` for the unmoved `tests/agent-harness/**/*.mjs`
+- [x] 3.4 `package.json`: `test:unit`, `test:integration`, `test:tools`, `test:legacy` (today's globs), `test` runs all; `check` order unchanged
 
 ## 4. Shipped-code seams (design D4, D6)
 
