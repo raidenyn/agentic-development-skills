@@ -19,9 +19,9 @@ yet, and migrates one that runs an older or hand-edited Superspec, moving that r
 customizations out of the schema into a place no update overwrites. The fork works with the current
 OpenSpec (2.2.0, no `/opsx:*` commands) and Superpowers (7.0.2), and automates the end of the workflow:
 after the last implementation task the agent verifies, merges the worktree back, archives the change,
-opens the pull request (PR) and keeps it moving until it is merged, without asking the owner to start
-those steps. Updating the owner's repositories is out of scope; each is migrated with the skill later.
-Eight points need the decider's call.
+opens the pull request (PR) with auto-merge and keeps it moving until it merges, without asking the owner
+to start those steps. Migrating the owner's repositories is out of scope.
+The three contracts and one open question still need the decider's call.
 
 ## Problem and context
 
@@ -137,22 +137,21 @@ the OpenSpec 2 skill (`apply` → `openspec-apply-change`, `continue` → `opens
 **Ship the change** ([Ship flow](#ship-flow)). After the last apply task, in the same run: verify and fix
 until it passes; merge the worktree back and write `finalize.md`; archive on the feature branch, which
 syncs the delta specs into the main specs; open the PR with a Conventional Commits title inferred from
-the proposal (an existing PR is updated, never duplicated); keep it moving to merge.
+the proposal (an existing PR is updated, never duplicated); arm auto-merge on it; keep it moving to merge.
 
-> **Needs your call: Archive order.** Archive before opening the PR, as you described: the PR shows the
-> final specs from its first push, and archive comes before any approval, so it never dismisses one.
-> Strongest alternative: archive once checks are green, as veles and the [PR flow ADR](../archive/2026-11-unattended-task-runs/adr-archive-before-review-and-watch-from-the-thread.md)
-> do; it archives only code that passed CI but needs a second push. A repository can keep that through
-> the [Override seam](#override-seam). Cost of changing later: one paragraph in the fork.
+**Archive order: agreed.** Sync and archive come before the PR, as the default: the PR shows the final
+specs from its first push, and archive comes before any approval, so it never dismisses one. A repository
+that wants to archive once checks are green, as veles and the [PR flow ADR](../archive/2026-11-unattended-task-runs/adr-archive-before-review-and-watch-from-the-thread.md)
+do, says so through the [Override seam](#override-seam).
 
-**Monitor by outcome.** The schema says what monitoring achieves, never how: react to failing checks,
-conflicts and review comments; run the repository's verify before every push; use the host's PR
-watching; never block the session or poll in a loop; if the host cannot watch, say so in the final
-report with the PR link and state. Routine: agreed in chat, because watching is environment-specific.
+**Monitor by outcome.** The schema says what monitoring achieves, in short: fix failed checks; resolve
+merge conflicts; analyze and address comments. It does not say how; the agent uses whatever PR watching
+the host provides. Routine: agreed in chat, because watching is environment-specific.
 
-> **Needs your call: Monitoring boundaries.** The agent never merges; the owner, or auto-merge the owner
-> armed, does. It acts only on comments from accounts with write access and reports the rest.
-> Alternative: merge once approved and green, saving a click but making the agent the last gate.
+**Monitoring boundaries: agreed.** Every PR the agent opens gets auto-merge armed (`--auto`), so it
+merges once the repository's required checks and approvals pass; the agent never merges directly. It
+acts only on comments from accounts with write access and reports the rest. Where a repository
+requires no approval, auto-merge merges on green checks alone; see [Unreviewed merge](#drawbacks-and-risks).
 
 **No hand-back.** The instructions of `brainstorm`, `plan`, `apply`, `verify`, `finalize` and
 `apply.instruction` each get one paragraph: when the step is done, go on; never end with an offer such as
@@ -161,9 +160,8 @@ these instructions, so the paragraph reaches them unedited. In finalize, the age
 skill's confirmations with yes. Routine: agreed direction; whether it suffices is
 [Instruction reach](#open-questions).
 
-> **Needs your call: Reviewer orientation.** The onboarding comment's content (what changed,
-> capabilities, reading order, summary) moves into the PR body; on an already existing PR it is still
-> posted as a comment. Alternative: keep upstream's separate comment.
+**Reviewer orientation: agreed.** The onboarding comment's content (what changed, capabilities, reading
+order, summary) moves into the PR body; on an already existing PR it is still posted as a comment.
 
 <a id="the-superspec-setup-skill"></a>**The `superspec-setup` skill.** A new skill in
 `skills/superspec-setup/`, listed in the marketplace and README (routine, `AGENTS.md`). **Onboard** keeps
@@ -175,24 +173,19 @@ is installed. It keeps the old skill's guidance: review the schema diff before c
 upstream's global setup script (it deletes `~/.config/openspec`), the workflow cheat sheet.
 **Migrate** is under [Migration](#migration).
 
-<a id="installer-form"></a>
+<a id="installer-form"></a>**Installer form: agreed.** No tool for now. The skill gives concise
+step-by-step instructions the agent runs with `git`, `openspec` and `diff`; the old bash `superspec-init`
+is not carried over. A tool can come later if instructions prove unreliable.
 
-> **Needs your call: Installer form.** The deterministic steps (fetch, install, stamp, diff against
-> upstream, version checks) become a shipped TypeScript tool in `src/superspec-setup/`, built into the
-> skill's assets like the harness tools; the skill tells the agent when to run it and handles the
-> judgment. Reason: the migration diff must be exact and testable, and `AGENTS.md` requires shipped tools
-> to be TypeScript. Strongest alternative: no tool, the skill lists the shell steps for the agent to run;
-> less to build, but every run re-derives the diff and nothing is tested. Cost of changing later: low.
-
-<a id="migration"></a>
-
-> **Needs your call: Migration.** Migrate finds the upstream or fork commit the installed copy is closest
-> to (from the [install stamp](#schema-source) when present, otherwise by comparing with upstream's 71
-> commits), and sorts every difference: already in the fork (dropped), specific to the repository (moved
-> to the [Override seam](#override-seam)), or unclear (asked of the owner, one question per difference).
-> It then installs the fork and writes a report listing every difference and where it went, so nothing
-> is lost silently. Veles's v5 is the test case. Strongest alternative: migrate only replaces the copy
-> and lists the differences for the owner to move by hand; simpler, but the owner does the hard part.
+<a id="migration"></a>**Migration: agreed.** Migrate is a three-way comparison. It finds the base the
+installed copy came from (the [install stamp](#schema-source) when present, otherwise the closest of
+upstream's 71 commits), then compares two sets of changes against that base: the repository's local
+edits, and the changes in the new fork version. A change on one side only is taken: a fork change is
+installed, a local change is moved to the [Override seam](#override-seam). Where both sides changed the
+same behavior, or a local edit contradicts the new schema, the agent asks the owner which to keep, one
+question per contradiction. It then installs the fork and writes a report listing every difference and
+where it went, so nothing is lost silently. Veles's v5 is the test case. The same procedure serves every
+later update, not only the first migration.
 
 ## Contracts
 
@@ -237,7 +230,7 @@ upstream's global setup script (it deletes `~/.config/openspec`), the workflow c
 ### Left to implementation
 
 Instruction wording; the install stamp's file name and format; how `finalize.md` records a PR opened
-after archive; whether `INTEGRATION.md` is rewritten or trimmed; the tool's command names.
+after archive; whether `INTEGRATION.md` is rewritten or trimmed; the exact commands in the skill.
 
 ## Alternatives
 
@@ -246,30 +239,28 @@ after archive; whether `INTEGRATION.md` is rewritten or trimmed; the tool's comm
 | Fits current OpenSpec | yes | yes | no, `/opsx` stays | no |
 | Customizations survive updates | yes | yes | yes | no |
 | Keeps upstream history | yes | no | yes | yes |
-| Migrates edited copies | yes | needs the same skill | no | no |
 
 The deciding trade-off: the setup skill is needed either way, and a fork keeps `git merge` from upstream.
 
 ### Abandoned ideas
 
 - Specifying in the schema how to watch a PR: host-specific, and the host already says how.
-- CI in the fork: not needed now (review, 2026-11-29); the setup skill's version check covers drift at
-  install time.
-- Planning the migration of the owner's repositories in this RFC (review, 2026-11-29).
+- CI in the fork, and migrating the owner's repositories here: dropped in review, 2026-11-29.
+- A TypeScript installer tool: skipped for now in review, 2026-11-29.
 
 ## Drawbacks and risks
 
 - **Instruction reach.** Trigger: a model still ends with a skill's own offer. Mitigation: M1 checks on a
   real change; a repository adds a hooked rule where it persists.
 - **Lost customization** (hardest to reverse). Trigger: migrate misfiles a repository's rule. Mitigation:
-  the report lists every difference and its destination, unclear ones go to the owner, and M2 is shown on
-  veles's v5.
-- **Two skills with one name.** Trigger: the old `superspec-setup` in `~/.config` shadows the new one.
-  Mitigation: the owner retires the old skill and `superspec-init` after M1.
-- **Drift found late.** Without CI, a breaking release shows at the next install. Mitigation: the
-  version check.
-- **Archive before CI.** Trigger: a post-archive fix changes the spec. Mitigation: edit the archived
-  change and main specs directly.
+  the report lists every difference and its destination, contradictions go to the owner, and M2 is shown
+  on veles's v5.
+- **Unreviewed merge.** Trigger: auto-merge on a repository whose default branch requires no approval
+  merges on green checks with no owner review. This repository requires 0 approvals, `line-mcp` 1
+  (measured, rules API, 2026-11-29). Mitigation: see [Auto-merge without approval](#open-questions).
+- **Two skills with one name.** The old `superspec-setup` in `~/.config` shadows the new one. Mitigation:
+  the owner retires it and `superspec-init` after M1.
+- **Archive before CI.** A post-archive spec fix edits the archived change and main specs directly.
 
 ## Cross-cutting concerns
 
@@ -283,7 +274,7 @@ The deciding trade-off: the setup skill is needed either way, and a fork keeps `
 
 | Milestone | Outcome (what works when done) | Produces | Consumes | Depends on | Size |
 |---|---|---|---|---|---|
-| M1 Onboard and ship | `superspec-setup` onboards a fresh scratch repository from the fork's v5, and a change there goes from last task to a monitored PR with no owner prompt | Schema source, Ship flow, Override seam | — | — | ~3 PRs (fork, tool, skill) |
+| M1 Onboard and ship | `superspec-setup` onboards a fresh scratch repository from the fork's v5, and a change there goes from last task to a monitored PR with no owner prompt | Schema source, Ship flow, Override seam | — | — | ~2 PRs (fork, skill) |
 | M2 Migrate without loss | `superspec-setup` migrates a copy of `veles-android`'s setup to the fork; its report places every v5 difference, and veles's behaviors work from config and hooked rules | — | Schema source, Ship flow, Override seam | M1 | ~2 PRs |
 
 M1 is the thinnest end-to-end path and tests the riskiest assumption, Instruction reach. M2 runs on a
@@ -296,11 +287,11 @@ scratch copy; the owner's repositories are migrated later, outside this RFC.
 | Schema source | fork, name `superspec`, v5, install stamp | yes (frozen) | proposed | | [Schema source](#schema-source) |
 | Ship flow | verify → merge back → archive → ready PR → monitor | yes | proposed | | [Ship flow](#ship-flow) |
 | Override seam | repositories never edit the schema; their rules win | yes | proposed | | [Override seam](#override-seam) |
-| Installer form | TypeScript tool plus skill | yes | proposed | | [Proposal](#proposal) |
-| Migration | sort differences, move, ask on unclear, report | yes | proposed | | [Proposal](#proposal) |
-| Archive order | archive before opening the PR | yes | proposed | | [Proposal](#proposal) |
-| Monitoring boundaries | never merge; act only on write-access comments | yes | proposed | | [Proposal](#proposal) |
-| Reviewer orientation | onboarding content moves to the PR body | yes | proposed | | [Proposal](#proposal) |
+| Installer form | concise instructions, no tool for now | yes | agreed | tools skipped for now (review, 2026-11-29) | [Proposal](#installer-form) |
+| Migration | three-way compare local and fork changes, ask on contradictions, report | yes | agreed | comparing both sides finds contradictions for the owner to settle (review, 2026-11-29) | [Proposal](#migration) |
+| Archive order | sync and archive before opening the PR, by default | yes | agreed | default; repositories may override (review, 2026-11-29) | [Proposal](#proposal) |
+| Monitoring boundaries | arm auto-merge on every PR; never merge directly; act only on write-access comments | yes | agreed | auto-merge requested by the owner (review, 2026-11-29); no rationale given | [Proposal](#proposal) |
+| Reviewer orientation | onboarding content moves to the PR body | yes | agreed | "PR body is a good place" (review, 2026-11-29) | [Proposal](#proposal) |
 | Fork, setup skill here, no CI, no repo migrations | the scope | routine (chat and review, 2026-11-29) | agreed | fork holds no repository data; no rationale given for the rest | [Goals and non-goals](#goals-and-non-goals) |
 | Remove `/opsx` | OpenSpec 2 skill names | routine (skill names) | proposed | | [Proposal](#proposal) |
 | No hand-back | one paragraph per step-ending instruction | routine (agreed direction) | proposed | | [Proposal](#proposal) |
@@ -310,6 +301,7 @@ scratch copy; the owner's repositories are migrated later, outside this RFC.
 
 | Question (short name) | Needs your call? | Blocks the decision? | Owner | Needed by | How it is checked |
 |---|---|---|---|---|---|
+| Auto-merge without approval: where the default branch requires no approval, arm auto-merge anyway, or skip it and report? | yes | no | owner | M1 | owner decides; onboard reads the branch rules |
 | Instruction reach: does the schema paragraph stop the skills' own offers and confirmations? | no | no | agent | M1 | a change in the scratch repository runs from last task to monitored PR with no prompt; transcript reviewed |
 
 ## Decision outcome
@@ -331,6 +323,14 @@ Pending review.
   M3, M4, and the "Veles migration" decision); replaced by a `superspec-setup` skill in this repository
   that onboards and migrates (new [Installer form](#installer-form) and [Migration](#migration)
   decisions, new M1 and M2). The open question "Installer home" is answered: this repository.
+
+- **2026-11-29, review comments (second round).** Agreed: sync and archive before the PR as the default
+  (Archive order); short monitoring wording "fix failed checks, resolve merge conflicts, analyze and
+  address comments" (Monitor by outcome); auto-merge armed on every PR (Monitoring boundaries); PR body
+  for reviewer orientation; no tool for now, concise instructions instead (Installer form; M1 drops the
+  tool PR); migration compares local edits with the fork's changes since the base and asks the owner on
+  contradictions (Migration). Raised: auto-merge merges unreviewed where no approval is required, as in
+  this repository; recorded as a risk and an open question.
 
 ## Appendix
 
