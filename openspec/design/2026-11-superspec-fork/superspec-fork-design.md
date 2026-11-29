@@ -78,7 +78,8 @@ The fix must reach all repositories, not only this one.
 
 ### The fork
 
-- `raidenyn/superspec`, a GitHub fork. Schema name stays `superspec`, so each repository's
+- [`raidenyn/superspec`](https://github.com/raidenyn/superspec), a GitHub fork that already exists and
+  is even with upstream `main` (0 ahead, 0 behind on 2026-11-29). Schema name stays `superspec`, so each repository's
   `schema: superspec` keeps working and `superspec-init --force` is the upgrade path.
 - Schema `version: 5`. The schema README gains a short "Fork" section: upstream URL, base commit
   `e1c8f41`, and the list of differences from upstream.
@@ -180,7 +181,7 @@ The weekly run is what turns OpenSpec and Superpowers drift into a visible failu
 
 ## Calls made in writing this up (owner to confirm)
 
-- Fork name `raidenyn/superspec`, schema name unchanged, `version: 5`.
+- Schema name unchanged, `version: 5`.
 - The PR opens ready for review, not as a draft; unattended runs keep their draft flow through their
   hooked rule.
 - The agent never merges; it acts only on comments from accounts with write access.
