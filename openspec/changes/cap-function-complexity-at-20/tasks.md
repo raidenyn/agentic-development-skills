@@ -5,10 +5,10 @@
 
 ## 2. Scripts and test support
 
-- [ ] 2.1 Refactor `planBuild` in `scripts/build.mts` and lower or delete its override
-- [ ] 2.2 Refactor `run` in `scripts/verify.mts` and lower or delete its override
-- [ ] 2.3 Extract and unit test the item update loop of `scripts/project-ready.mts` `main`, and lower or delete its override
-- [ ] 2.4 Split `fakeOpencodeServer` in `tests/support/opencode.mts` and delete its length override
+- [x] 2.1 Refactor `planBuild` in `scripts/build.mts` and lower or delete its override
+- [x] 2.2 Refactor `run` in `scripts/verify.mts` and lower or delete its override
+- [x] 2.3 Extract and unit test the item update loop of `scripts/project-ready.mts` `main`, and lower or delete its override
+- [x] 2.4 Split `fakeOpencodeServer` in `tests/support/opencode.mts` and delete its length override
 
 ## 3. hooked-rules
 
