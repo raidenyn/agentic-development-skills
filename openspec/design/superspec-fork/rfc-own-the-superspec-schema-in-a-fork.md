@@ -19,7 +19,7 @@ hand-edited Superspec without losing its edits. The fork fits current OpenSpec (
 Superpowers (7.0.2). The owner's questions stay in brainstorm; after it, the agent decides by the
 repository's decision policy file and carries the change through verify, archive and a pull request (PR)
 until it merges. Every rule lives in one file; nothing overrides anything. Migrating the owner's
-repositories is out of scope. One point needs the decider's call: the schema version number.
+repositories is out of scope. No point is left open for the decider's call.
 
 ## Problem and context
 
@@ -275,7 +275,7 @@ scratch copy; the owner's repositories are migrated later, outside this RFC.
 |---|---|---|---|---|---|
 | Single source | each rule in one file; repositories edit their schema copy; hooked rules only remind | yes | agreed | reminders keep long sessions on the schema without contradicting it (review) | [Single source](#single-source) |
 | Policy home | `openspec/decision-policy.md`, from the skill's template | yes | agreed | works without the harness (review) | [Policy home](#policy-home) |
-| Schema source | fork, folder `superspec`, version 6, install stamp | yes (frozen) | name agreed; version 6 proposed | keep the name (review) | [Schema source](#schema-source) |
+| Schema source | fork, folder `superspec`, version 6, install stamp | yes (frozen) | agreed | keep the name; version 6 tells the fork from veles's 5 (review) | [Schema source](#schema-source) |
 | Ship flow | archive, draft PR, green and no conflict, ready with review and auto-merge (also unprotected), monitor | yes | agreed | review only once green and conflict-free; auto-merge unprotected is fine (review) | [Ship flow](#ship-flow) |
 | Question boundary | questions in brainstorm; later steps follow the decision policy | yes | agreed | brainstorm is the owner's main interaction (review) | [Proposal](#proposal) |
 | Migrate and update | three-way, asks on contradictions and duplicates, report | yes | agreed | finds contradictions for the owner (review) | [Proposal](#proposal) |
@@ -343,6 +343,7 @@ Pending review.
   commits); a procedural framework question takes the option that continues the ship flow, so the
   default "ask" row does not stop M1; the ready gate also needs no unaddressed write-access comment, and
   monitoring starts at the draft; the template rows and onboard inventory moved to the Appendix.
+- **2026-11-29, review round 11.** Agreed: `version: 6` (Schema source).
 
 ## Appendix
 
