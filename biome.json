@@ -54,7 +54,7 @@
       "linter": {
         "rules": {
           "complexity": {
-            "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 32 } }
+            "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 16 } }
           }
         }
       }
