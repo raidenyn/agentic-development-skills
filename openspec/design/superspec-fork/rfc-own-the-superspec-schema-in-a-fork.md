@@ -154,7 +154,7 @@ and changes PR flow and its [ADR](../archive/2026-11-unattended-task-runs/adr-ar
 before the PR, and auto-merge no longer waits for onboarding's approval check. The Settings contract's
 rule file `repo-unattended-run.md` is retired, its name reserved. Its M2 also needs M1 and M2 here,
 and its M5 migrates veles instead of adding an override rule. Other decisions stand; archived records
-gain only a link.
+gain only links and "Superseded by" markers.
 
 <a id="the-superspec-setup-skill"></a>**The `superspec-setup` skill.** A new skill in
 `skills/superspec-setup/` (routine, `AGENTS.md`): concise instructions run with `git`, `openspec` and
