@@ -12,12 +12,12 @@
 
 ## 3. hooked-rules
 
-- [ ] 3.1 Bump `version` in `src/hooked-rules/tool.json` to 0.4.1 and add the characterization tests found in 1.2
-- [ ] 3.2 Refactor `split` (`rules.mts`) and `stopsConfig` (`stops-config.mts`); adjust overrides
-- [ ] 3.3 Refactor `gate` and `momentMatches` (`deliver.mts`) and `applyBlock` (`pointers.mts`); adjust overrides
-- [ ] 3.4 Refactor `acquireLedgerLock` (`ledger.mts`); adjust its override
-- [ ] 3.5 Split `createHookedRulesHandler` (`handler.mts`) to 80 lines; adjust its overrides
-- [ ] 3.6 Run the hooked-rules tests, then `pnpm run harness:update`
+- [x] 3.1 Bump `version` in `src/hooked-rules/tool.json` to 0.4.1 and add the characterization tests found in 1.2
+- [x] 3.2 Refactor `split` (`rules.mts`) and `stopsConfig` (`stops-config.mts`); adjust overrides
+- [x] 3.3 Refactor `gate` and `momentMatches` (`deliver.mts`) and `applyBlock` (`pointers.mts`); adjust overrides
+- [x] 3.4 Refactor `acquireLedgerLock` (`ledger.mts`); adjust its override
+- [x] 3.5 Split `createHookedRulesHandler` (`handler.mts`) to 80 lines; adjust its overrides
+- [x] 3.6 Run the hooked-rules tests, then `pnpm run harness:update`
 
 ## 4. verify-gate and shared
 
