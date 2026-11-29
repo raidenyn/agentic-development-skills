@@ -2,7 +2,7 @@
 // results and notice channels, D5 turn-end queue). A V2 plugin `{id, setup(ctx)}`: tool hooks
 // `execute.before`/`execute.after`, session hooks `prompt`/`context`, and the event stream. Handlers
 // are loaded once at setup and run in workers under the supervisor (runtime.mjs, supervisor.mjs).
-import { existsSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { realpathSync } from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { capabilityNotice, HOST_CAPABILITIES } from './capabilities.mts';
 import { readHarnessConfig } from '../../shared/lib/config.mts';
@@ -20,9 +20,10 @@ import {
   unique,
 } from './opencode-event.mts';
 import { createIdentity } from './opencode-identity.mts';
+import { createMarks } from './opencode-marks.mts';
 import { callBounded, createRecords, detached } from './opencode-records.mts';
 import { createRuntime, failureNotice, loadHandlers, writeTrace } from './runtime.mts';
-import { createState, markFile, markPath, supplyParent } from './opencode-state.mts';
+import { createState, supplyParent } from './opencode-state.mts';
 import { showToplevel } from '../../shared/lib/state.mts';
 import type { DispatchResult, EventPayload, HarnessEvent } from '../../shared/lib/handler.types.mts';
 import type {
@@ -114,24 +115,11 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
   const host = await createHost(ctx, options);
   const { repoRoot, runtime, handlers, handlersLoadedAt, capabilities, deadlines, now } = host;
   const state = createState();
-  const {
-    identityValues,
-    identityGen,
-    parents,
-    lifecycle,
-    generations,
-    slots,
-    started,
-    pending,
-    compacted,
-    hooked,
-    unwritten,
-    markWrites,
-    staleMarks,
-    prefixes,
-  } = state;
+  const { identityValues, identityGen, parents, lifecycle, generations, slots, started, pending, hooked, prefixes } =
+    state;
   const records = createRecords(host, state);
   const identity = createIdentity(host, state, records);
+  const marks = createMarks(host, state, records, identity);
   // A native edit's relative path is relative to the session folder: the folder below the repo root.
   // Real paths, so a symlinked prefix cannot break the comparison; empty when it is the root or not
   // below it. A worktree-only host uses each session's record folder instead (looked up per call).
@@ -238,104 +226,6 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
     return out;
   }
 
-  // A mark write never throws into a hook: a deny must still reach the host even if the state
-  // folder is unwritable. A successful write under the real identity removes the mark an earlier
-  // provisional identity left behind, unless it is that same path: a correction that resolves to
-  // (sid, 'main') again must keep the mark it just wrote. Every path and file operation stays inside
-  // the guard.
-  function writeMark(sid: string, who: Who): void {
-    if (!compacted.has(sid)) return;
-    try {
-      writeFileSync(markFile(host, who), String(now()));
-      const stale = staleMarks.get(sid);
-      if (stale === undefined || stale === markPath(host, who)) return;
-      rmSync(stale, { force: true });
-      staleMarks.delete(sid);
-    } catch {}
-  }
-  // An undecided mark stays in memory (`unwritten`) and is persisted by the first accepted path
-  // (a hook, an event, an execution start, a turn end or `setMark`). Every caller shares one write
-  // per session, so the mark is written exactly once no matter how many accepted paths arrive. The
-  // identity lookup here is not bounded by a caller's allowance: a caller only races its own wait,
-  // so a hook that runs out of its budget cannot lose the mark, and a later accepted path never
-  // repeats the write. Nothing is written after a dispose, and a failed write never rejects.
-  function persistDeferredMark(sid: string, deadline?: number): Promise<void> {
-    let write = markWrites.get(sid);
-    if (!write) {
-      if (!unwritten.has(sid)) return Promise.resolve();
-      write = (async () => {
-        try {
-          const who = await identity.identity(sid);
-          if (state.disposed) return;
-          // Another instance owns the session now: write nothing, and drop every mark it held.
-          if (identity.foreignNow(sid)) {
-            unwritten.delete(sid);
-            compacted.delete(sid);
-            staleMarks.delete(sid);
-            return;
-          }
-          writeMark(sid, who);
-          unwritten.delete(sid);
-        } finally {
-          markWrites.delete(sid);
-        }
-      })().catch(() => {});
-      markWrites.set(sid, write);
-    }
-    return records.waitFor(write, deadline).then(() => undefined);
-  }
-  async function setMark(sid: string): Promise<void> {
-    compacted.add(sid);
-    const o = await identity.owns(sid, { retry: true });
-    if (state.disposed) return;
-    if (o === 'foreign') {
-      compacted.delete(sid);
-      unwritten.delete(sid);
-      return;
-    }
-    if (o === 'undecided') {
-      unwritten.add(sid);
-      return;
-    }
-    // Own: persist through the one path, joining a deferred write that is already in flight.
-    unwritten.add(sid);
-    await persistDeferredMark(sid);
-  }
-  // `persistedOnly`: a mark set in this instance waits for the context hook. A mark left under an
-  // earlier provisional identity is consumed and removed too, unless it is this same path. `gen` is
-  // the identity generation the caller resolved: when the identity was corrected since, the mark is
-  // left for the corrected identity's next accepted path instead of being consumed under the stale
-  // one. A blocked mark store never throws and never skips a startup or a context flush: on any
-  // error the in-memory answer stands.
-  function takeMark(
-    sid: string,
-    who: Who,
-    { persistedOnly = false, gen }: { persistedOnly?: boolean; gen?: number } = {},
-  ): boolean {
-    if (gen !== undefined && (identityGen.get(sid) ?? 0) !== gen) return false;
-    if (persistedOnly && compacted.has(sid)) return false;
-    const marked = compacted.delete(sid);
-    try {
-      const own = markPath(host, who);
-      const stale = staleMarks.get(sid);
-      let found = marked;
-      if (existsSync(own)) {
-        found = true;
-        rmSync(own, { force: true });
-      }
-      if (stale !== undefined && stale !== own) {
-        if (existsSync(stale)) {
-          found = true;
-          rmSync(stale, { force: true });
-        }
-        staleMarks.delete(sid);
-      }
-      return found;
-    } catch {
-      return marked;
-    }
-  }
-
   async function sessionStart(sid: string, who: Who, afterCompact: boolean): Promise<void> {
     const merged = await run(sid, { type: 'session.start', host: HOST, afterCompact }, who);
     if (!merged) return; // the session turned foreign during the dispatch: nothing is queued
@@ -363,7 +253,7 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
         if (state.disposed || identity.foreignNow(sid)) return;
         // A caller's identity generation is passed through so a corrected identity does not consume
         // the mark here.
-        await sessionStart(sid, resolved, takeMark(sid, resolved, { persistedOnly: true, gen: at }));
+        await sessionStart(sid, resolved, marks.takeMark(sid, resolved, { persistedOnly: true, gen: at }));
       })().catch(() => {});
       started.set(sid, p);
     }
@@ -394,7 +284,7 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
     if (state.disposed || identity.foreignNow(sid)) return null;
     if (!('value' in known)) return { who: { sessionId: sid, agentId: 'main' }, real: false };
     const who = known.value;
-    await persistDeferredMark(sid, deadline);
+    await marks.persistDeferredMark(sid, deadline);
     if (state.disposed || identity.foreignNow(sid)) return null;
     // A real identity lets this caller start the session. Await it so the first context hook carries
     // the startup text; only the lookups above are bounded by the allowance.
@@ -516,7 +406,7 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
         detached(compact(sid));
         break;
       case 'session.compaction.ended':
-        detached(setMark(sid));
+        detached(marks.setMark(sid));
         break;
       default:
     }
@@ -528,7 +418,7 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
       detached(
         identity.owns(sid, { retry: true }).then(async (o) => {
           if (o !== 'own' || state.disposed) return;
-          await persistDeferredMark(sid);
+          await marks.persistDeferredMark(sid);
           if (!state.disposed) await ensureStarted(sid);
         }),
       );
@@ -644,7 +534,7 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
       // A caller-local fallback identity never touches the mark: the next call with a real identity
       // delivers the compaction exactly once. The identity generation stops this call from consuming
       // the mark under an identity that was corrected after the gate resolved it.
-      if (gate.real && takeMark(sid, gate.who, { gen: gate.gen })) await sessionStart(sid, gate.who, true);
+      if (gate.real && marks.takeMark(sid, gate.who, { gen: gate.gen })) await sessionStart(sid, gate.who, true);
       // Pending text belongs to the session's owner: a seed that made it foreign drops it instead.
       if (identity.foreignNow(sid)) return;
       flush(sid, input);
