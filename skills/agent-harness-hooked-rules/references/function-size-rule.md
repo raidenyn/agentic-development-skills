@@ -97,7 +97,7 @@ the table becomes one line.
 
 Each module's linter fails a function that is too complex or too long. The limits are set here:
 
-This module's limits are set in `<linter config file>`.
+`<linter config file>`.
 
 - Write small functions from the start: one responsibility, early returns, at most about three levels of
   nesting, a named helper for a nested branch.
@@ -107,10 +107,11 @@ This module's limits are set in `<linter config file>`.
 ```
 
 The scope is written in the frontmatter each host reads. The key and its syntax differ between hosts, so
-use the form that host documents. Every host the repository uses must deliver the rule: a host without
-path-scoped delivery needs a mechanism for it, or the repository uses the hooked-rule form instead. A
-module's instruction file should list the rule, so it stays discoverable when the agent has not opened
-one of the module's files. This form needs no hooked-rules installation and no pointer block.
+use the form that host documents. If hosts read different keys, give each host's key (or file) its own
+globs. Every host the repository uses must deliver the rule: a host without path-scoped delivery needs a
+mechanism for it, or the repository uses the hooked-rule form instead. A module's instruction file should
+list the rule, so it stays discoverable when the agent has not opened one of the module's files. This
+form needs no hooked-rules installation and no pointer block.
 
 ## Keeping it true
 
