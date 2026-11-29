@@ -26,10 +26,10 @@ Every package that a script or test in this repository imports by name SHALL be 
 
 #### Scenario: Release rule tests
 - **WHEN** `pnpm test` runs after `pnpm install --frozen-lockfile` with pnpm's default `node_modules` layout
-- **THEN** `scripts/test-release-rules` resolves `@semantic-release/commit-analyzer` and `@semantic-release/release-notes-generator` and passes
+- **THEN** `scripts/release-rules.test.mts` resolves `@semantic-release/commit-analyzer` and `@semantic-release/release-notes-generator` and passes
 
 ### Requirement: CI installs with pnpm
-Workflow jobs that install Node dependencies SHALL set up pnpm with an action pinned by commit, at the version in `packageManager`, and SHALL install with `pnpm install --frozen-lockfile`. They SHALL run installed tools with `pnpm exec` or `pnpm run` and one-off packages with `pnpm dlx`. The Node 22.0.0 job SHALL install nothing.
+Workflow jobs that install Node dependencies SHALL set up pnpm with an action pinned by commit, at the version in `packageManager`, and SHALL install with `pnpm install --frozen-lockfile`. They SHALL run installed tools with `pnpm exec` or `pnpm run` and one-off packages with `pnpm dlx`. The Node 24.0.0 job SHALL install nothing.
 
 #### Scenario: Validate job
 - **WHEN** the `validate` job runs
@@ -40,7 +40,7 @@ Workflow jobs that install Node dependencies SHALL set up pnpm with an action pi
 - **THEN** semantic-release is started with `pnpm exec semantic-release`
 
 #### Scenario: Oldest supported Node
-- **WHEN** the Node 22.0.0 job runs
+- **WHEN** the Node 24.0.0 job runs
 - **THEN** it has no pnpm setup step and no install step
 
 ### Requirement: The verify gate uses pnpm

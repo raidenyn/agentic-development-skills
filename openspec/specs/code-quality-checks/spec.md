@@ -7,7 +7,7 @@ The type check, lint and format checks for this repository's Node code, and wher
 ## Requirements
 
 ### Requirement: Strict type check of TypeScript source
-`pnpm run typecheck` SHALL type-check every `.mts` file under `src/` and `scripts/` in strict mode without emitting files, and SHALL type-check `tests/**/*.mjs` in non-strict mode. It SHALL exit non-zero on any type error. Node's own types SHALL come from `@types/node` pinned to major 22.
+`pnpm run typecheck` SHALL type-check every `.mts` file under `src/`, `scripts/` and `tests/`, tests included, in strict mode without emitting files. It SHALL exit non-zero on any type error. Node's own types SHALL come from `@types/node` pinned to major 24, the oldest Node the shipped tools support.
 
 #### Scenario: A type error in shipped source
 - **WHEN** a function in `src/hook-runtime/lib/runtime.mts` is called with a number where its parameter is typed `string`
@@ -15,6 +15,10 @@ The type check, lint and format checks for this repository's Node code, and wher
 
 #### Scenario: An untyped parameter
 - **WHEN** a function under `src/` has a parameter with no type and no default
+- **THEN** `pnpm run typecheck` exits non-zero
+
+#### Scenario: An untyped parameter in a test
+- **WHEN** a helper under `tests/integrations/` has a parameter with no type and no default
 - **THEN** `pnpm run typecheck` exits non-zero
 
 #### Scenario: Generated files are not checked
@@ -43,23 +47,8 @@ The type check, lint and format checks for this repository's Node code, and wher
 - **WHEN** the tree is freshly built and has no findings
 - **THEN** `pnpm run check` exits 0
 
-### Requirement: Repo scripts are TypeScript run without a build
-Node scripts that run only in this repository SHALL be `.mts` files under `scripts/`, run directly with the Node version in `.nvmrc`. Every reference to them (package scripts, workflows, `.agents/harness.json`, documentation) SHALL use the `.mts` path.
-
-#### Scenario: The board workflow
-- **WHEN** the `Project ready` workflow runs
-- **THEN** it runs `node scripts/project-ready.mts`
-
-#### Scenario: Tests that run on Node 22.0.0 import no TypeScript
-- **WHEN** the files under `tests/agent-harness/` are searched for `.mts`
-- **THEN** nothing is found
-
-#### Scenario: No stale references
-- **WHEN** the repository is searched for `scripts/` paths ending in `.mjs` outside `openspec/` and `pnpm-lock.yaml`
-- **THEN** nothing is found
-
 ### Requirement: The verify gate runs the checks
-`scripts/verify.mts` SHALL run `pnpm run check` as part of its full checks. On an edit trigger it SHALL run Biome on an edited `.mts` or `.mjs` file that is not generated, and SHALL run the build when the edited file is under `src/`. On an edit trigger it SHALL capture each check's output and print it only when that check fails, so a passing edit run prints nothing.
+`scripts/verify.mts` SHALL run `pnpm run check` as part of its full checks. On an edit trigger it SHALL run Biome on an edited `.mts` or `.mjs` file that is not generated, SHALL run the build when the edited file is under `src/`, and SHALL run the unit suite (Requirement: The verify gate runs the unit suite on edits). On an edit trigger it SHALL capture each check's output and print it only when that check fails, so a passing edit run prints nothing.
 
 #### Scenario: Edit of a shipped source file
 - **WHEN** the verify command runs with `VERIFY_TRIGGER=edit` and `VERIFY_FILE=src/verify-gate/lib/run.mts`
@@ -79,11 +68,45 @@ Node scripts that run only in this repository SHALL be `.mts` files under `scrip
 
 #### Scenario: Turn end
 - **WHEN** the verify command runs with `VERIFY_TRIGGER=turn-end`
-- **THEN** the checks it runs include `pnpm run check`
+- **THEN** the checks it runs include `pnpm run check`, which runs both test suites
 
 ### Requirement: CI runs the checks
-The `Validate skills` workflow SHALL run the build check, the type check and lint after `pnpm install --frozen-lockfile` and before the tests. The Node 22.0.0 job SHALL keep running the harness tests without `pnpm install --frozen-lockfile`.
+The `Validate skills` workflow SHALL run the build check, the type check and lint after `pnpm install --frozen-lockfile` and before `pnpm test`, on the Node version in `.nvmrc`. A second job SHALL run `node --run test:tools` on Node 24.0.0 without `pnpm install --frozen-lockfile`.
 
 #### Scenario: A pull request with stale build output
 - **WHEN** a pull request changes `src/` without the matching change under `skills/*/assets/`
 - **THEN** the `validate` job fails at the build check step
+
+#### Scenario: Tests on the oldest supported Node
+- **WHEN** the `Validate skills` workflow runs on a pull request
+- **THEN** a job runs `node --run test:tools` on Node 24.0.0 and fails if any test fails
+
+### Requirement: The verify gate runs the unit suite on edits
+On an edit trigger, `scripts/verify.mts` SHALL run `pnpm run test:unit` after the other edit checks when the edited file is a `.mts` or `.mjs` file under `src/`, `scripts/` or `tests/` that is neither generated nor a fixture, or any file under `tests/support/fixtures/`. It SHALL NOT run the integration suite on an edit.
+
+#### Scenario: Edit of a shipped source file runs the unit suite
+- **WHEN** the verify command runs with `VERIFY_TRIGGER=edit` and `VERIFY_FILE=src/verify-gate/lib/run.mts`
+- **THEN** it runs `pnpm run test:unit` after `node scripts/build.mts`
+
+#### Scenario: Edit of an integration test
+- **WHEN** the verify command runs with `VERIFY_TRIGGER=edit` and `VERIFY_FILE=tests/integrations/verify-gate/tree.test.mts`
+- **THEN** it runs Biome on that file and `pnpm run test:unit`, and does not run the integration suite
+
+#### Scenario: Edit of an integration fixture
+- **WHEN** the verify command runs with `VERIFY_TRIGGER=edit` and `VERIFY_FILE` under `tests/integrations/fixtures/`
+- **THEN** it does not run `pnpm run test:unit`
+
+#### Scenario: Edit of a unit fixture
+- **WHEN** the verify command runs with `VERIFY_TRIGGER=edit` and `VERIFY_FILE=tests/support/fixtures/claude/Stop.json`
+- **THEN** it runs `pnpm run test:unit` and does not run Biome on that file
+
+### Requirement: Repo scripts are TypeScript run directly
+Node scripts that run only in this repository SHALL be `.mts` files under `scripts/`, run directly with the Node version in `.nvmrc`. Every reference to them (package scripts, workflows, `.agents/harness.json`, documentation) SHALL use the `.mts` path.
+
+#### Scenario: The board workflow
+- **WHEN** the `Project ready` workflow runs
+- **THEN** it runs `node scripts/project-ready.mts`
+
+#### Scenario: No stale references
+- **WHEN** the repository is searched for `scripts/` paths ending in `.mjs` outside `openspec/` and `pnpm-lock.yaml`
+- **THEN** nothing is found
