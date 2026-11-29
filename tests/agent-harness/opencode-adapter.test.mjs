@@ -640,7 +640,13 @@ test('a superseded result without stale sends nothing', async () => {
 });
 
 test('a backlog of three turn ends behind a run that used almost all its budget: all three run', async () => {
-  const s = scripted({ budget: 400, slow: { 1: 350, 2: 350, 3: 350, 4: 350 }, make: (n) => ({ context: `run ${n}` }) });
+  // Run 1 uses 800 of its 1000 ms; the backlog runs need only 100 ms each, so a fresh budget leaves
+  // them 900 ms of slack under load, while a budget counted from receipt would leave at most 200 ms.
+  const s = scripted({
+    budget: 1000,
+    slow: { 1: 800, 2: 100, 3: 100, 4: 100 },
+    make: (n) => ({ context: `run ${n}` }),
+  });
   const p = await plugin({ handlers: [s.handler] });
   turn(p.emit, ROOT);
   await until(() => s.calls.length === 1, 2000, 'first run started');
@@ -650,9 +656,11 @@ test('a backlog of three turn ends behind a run that used almost all its budget:
   await until(() => p.calls.synthetic.length === 1, 4000, 'last result');
   assert.equal(s.calls.length, 4);
   for (const c of s.calls) {
-    // A fresh budget is 400 ms; the leftover after a 350 ms run would be about 50 ms. 300 tells them apart under load.
-    assert.ok(c.room >= 300, `run ${c.n} had its full budget (${c.room} ms)`);
-    assert.equal(c.aborted, false, `run ${c.n} finished within its budget`);
+    // A fresh budget is 1000 ms; the leftover after run 1 would be at most about 200 ms. 600 tells them
+    // apart with 400 ms to spare either way.
+    assert.ok(c.room >= 600, `run ${c.n} had its full budget (${c.room} ms)`);
+    // Run 1's own 200 ms of slack is not what this test is about, so only the backlog runs must finish.
+    if (c.n > 1) assert.equal(c.aborted, false, `run ${c.n} finished within its budget`);
   }
   assert.deepEqual(p.calls.synthetic, [{ sessionID: ROOT, text: 'run 4', resume: false }]);
 });
