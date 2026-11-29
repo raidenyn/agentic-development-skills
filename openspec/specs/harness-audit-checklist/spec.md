@@ -1,4 +1,10 @@
-## ADDED Requirements
+# harness-audit-checklist Specification
+
+## Purpose
+
+The checklist an audit walks to find gaps in a repository's agentic-coding harness, the priorities it assigns, and the rules for the tools it recommends.
+
+## Requirements
 
 ### Requirement: Tool research for the audited repository
 The `harness-audit` skill's Procedure SHALL have a step for tool recommendations. When a TODO needs a tool, the auditor SHALL search for the options that fit the audited repository's languages, build system, agent hosts and size; SHALL check that each candidate is current by its last release, its maintenance state and whether something has replaced it; SHALL drop a candidate that is abandoned or superseded; and SHALL put two or three variants in the TODO, each with its trade-off, marking the one it would pick and leaving the choice to the user. The audit SHALL stay read-only.
