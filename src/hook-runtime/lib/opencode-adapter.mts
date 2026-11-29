@@ -15,14 +15,14 @@ import {
   isObject,
   JOIN,
   LOOKUP_MS,
-  MAX_DEPTH,
   STREAMED,
   toToolEvent,
   unique,
 } from './opencode-event.mts';
-import { callBounded, createRecords, detached, isRec } from './opencode-records.mts';
+import { createIdentity } from './opencode-identity.mts';
+import { callBounded, createRecords, detached } from './opencode-records.mts';
 import { createRuntime, failureNotice, loadHandlers, writeTrace } from './runtime.mts';
-import { createState, dropForeign, markFile, markPath, supplyParent } from './opencode-state.mts';
+import { createState, markFile, markPath, supplyParent } from './opencode-state.mts';
 import { showToplevel } from '../../shared/lib/state.mts';
 import type { DispatchResult, EventPayload, HarnessEvent } from '../../shared/lib/handler.types.mts';
 import type {
@@ -30,12 +30,9 @@ import type {
   Gate,
   Host,
   HostObject,
-  Miss,
   Out,
-  Own,
   PluginOptions,
   PluginRuntime,
-  Rec,
   Received,
   Slot,
   SlotEntry,
@@ -118,10 +115,8 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
   const { repoRoot, runtime, handlers, handlersLoadedAt, capabilities, deadlines, now } = host;
   const state = createState();
   const {
-    identities,
     identityValues,
     identityGen,
-    provisional,
     parents,
     lifecycle,
     generations,
@@ -130,14 +125,13 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
     pending,
     compacted,
     hooked,
-    owned,
-    pendingOwns,
     unwritten,
     markWrites,
     staleMarks,
     prefixes,
   } = state;
   const records = createRecords(host, state);
+  const identity = createIdentity(host, state, records);
   // A native edit's relative path is relative to the session folder: the folder below the repo root.
   // Real paths, so a symlinked prefix cannot break the comparison; empty when it is the root or not
   // below it. A worktree-only host uses each session's record folder instead (looked up per call).
@@ -156,190 +150,6 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
       prefixes.set(folder, prefix);
     }
     return prefix;
-  };
-
-  // Rule 4: hook evidence, for the session and every session on its known parent chain.
-  const rule4 = (sid: string): Own => (records.chain(sid).some((id) => hooked.has(id)) ? 'own' : 'undecided');
-  // Rule 3: the folder decides; a record without a folder is own. Cached.
-  const decide = (sid: string, r: Rec | Miss): Own => {
-    if (!isRec(r)) return rule4(sid);
-    const decision: 'own' | 'foreign' =
-      r.directory === null || !host.hostDir || records.same(r.directory) ? 'own' : 'foreign';
-    owned.set(sid, decision);
-    if (decision === 'foreign') dropForeign(state, sid);
-    return decision;
-  };
-  // Rules 0-4 in order (design D2). `retry` uses `reread` at the dispatching events, unless rule 4
-  // already answers `own` from hook evidence. `deadline` is a hook's shared lookup allowance.
-  function owns(sid: string, { retry = false, deadline }: { retry?: boolean; deadline?: number } = {}): Promise<Own> {
-    if (!host.hostDir) return Promise.resolve('own'); // rule 0
-    const cached = owned.get(sid); // rule 1
-    if (cached) return Promise.resolve(cached);
-    const key = `${sid}:${retry ? 1 : 0}`;
-    const joined = pendingOwns.get(key);
-    if (joined) {
-      // While the first read is in flight, join it (it may still return a foreign Rec) only within
-      // this caller's allowance. A pending retry read exists only on a settled miss, where a session
-      // hooked since answers at once.
-      const settled = state.records.get(sid)?.result;
-      if (settled && !isRec(settled) && rule4(sid) === 'own') return Promise.resolve('own');
-      return records
-        .waitFor(joined, deadline)
-        .then((wait) => ('timedOut' in wait || 'error' in wait ? rule4(sid) : wait.value));
-    }
-    let resolveOwn!: (o: Own) => void;
-    const promise = new Promise<Own>((r) => {
-      resolveOwn = r;
-    });
-    pendingOwns.set(key, promise);
-    detached(
-      (async () => {
-        let answer: Own;
-        try {
-          answer = await decideOwn();
-        } catch {
-          answer = 'undecided';
-        }
-        pendingOwns.delete(key);
-        resolveOwn(answer);
-      })(),
-    );
-    return promise;
-
-    async function decideOwn(): Promise<Own> {
-      // Rule 2: a child whose parent is known takes its root's decision.
-      if (typeof parents.get(sid) === 'string') {
-        const own = state.records.get(sid)?.result;
-        if (own && isRec(own) && own.directory !== null) return decide(sid, own); // rule 3
-        const root = records.knownRoot(sid);
-        if (root !== null && root !== sid) {
-          if (retry) {
-            const rootRec = state.records.get(root)?.result;
-            if (rootRec && !isRec(rootRec) && rule4(sid) === 'own') return 'own';
-            const wait = await records.waitFor(owns(root, { retry: true, deadline }), deadline);
-            return settleChild('timedOut' in wait || 'error' in wait ? 'undecided' : wait.value);
-          }
-          const wait = await records.waitFor(owns(root, { deadline }), deadline);
-          return settleChild('timedOut' in wait || 'error' in wait ? 'undecided' : wait.value);
-        }
-        // A cycle or the cap: decide on this session's own record.
-      }
-      const cur = state.records.get(sid)?.result;
-      if (retry && cur && !isRec(cur) && rule4(sid) === 'own') return 'own';
-      return decide(sid, await (retry ? records.rereadWithin(sid, deadline) : records.recordWithin(sid, deadline)));
-    }
-    // The child's own seed may have arrived while its root was read: its settled folder wins now.
-    function settleChild(answer: Own): Own {
-      const own = state.records.get(sid)?.result;
-      if (own && isRec(own) && own.directory !== null) return decide(sid, own);
-      return answer === 'undecided' && rule4(sid) === 'own' ? 'own' : answer;
-    }
-  }
-  // Synchronous: rule 0, a cached `own` of the session, or (for a child without its own decision)
-  // its root's. `hooked` alone does not count, so an event never starts a session before a hook.
-  const knownOwn = (sid: string): boolean => {
-    if (!host.hostDir) return true;
-    if (owned.get(sid) === 'own') return true;
-    if (owned.has(sid)) return false;
-    // A settled folder of the session itself (a seed) decides it; the root's answer is inherited
-    // only while the child's own folder is unknown.
-    const own = state.records.get(sid)?.result;
-    if (own && isRec(own) && own.directory !== null) return records.same(own.directory);
-    if (typeof parents.get(sid) !== 'string') return false;
-    const root = records.knownRoot(sid);
-    return root !== null && root !== sid && owned.get(root) === 'own';
-  };
-  // Synchronous cached-only ownership recheck (no lookup): a session that turned foreign while an
-  // earlier await ran (a `session.created` seed or another event decided it) must drop silently, with
-  // no block, notice, trace or state write. Hook evidence is uncached and stays own.
-  const foreignNow = (sid: string): boolean => {
-    if (!host.hostDir) return false; // rule 0
-    const decision = owned.get(sid);
-    if (decision) return decision === 'foreign'; // rule 1
-    const rec = state.records.get(sid)?.result;
-    if (rec && isRec(rec) && rec.directory !== null) return !records.same(rec.directory); // rule 3
-    if (typeof parents.get(sid) !== 'string') return false;
-    const root = records.knownRoot(sid);
-    if (root === null || root === sid) return false;
-    if (owned.get(root) === 'foreign') return true;
-    const rootRec = state.records.get(root)?.result;
-    return !!(rootRec && isRec(rootRec) && rootRec.directory !== null && !records.same(rootRec.directory));
-  };
-
-  // The parentID walk. A lookup error or timeout, a cycle or the depth cap makes the session a root.
-  // The walk always waits on the shared reads at their full budget: a caller's shorter allowance is
-  // raced in `identityWithin`, never applied here, so a caller-local timeout cannot be cached.
-  async function walk(sid: string): Promise<Who> {
-    const root = { sessionId: sid, agentId: 'main' };
-    const visited = new Set([sid]);
-    let cur = sid;
-    for (let depth = 0; depth < MAX_DEPTH; depth++) {
-      let parent = parents.get(cur);
-      if (parent === undefined) {
-        const r = await records.record(cur);
-        // The settled record wins over the read this walk joined: a `session.created` seed that
-        // landed while the read was pending is authoritative.
-        const settled = state.records.get(cur)?.result ?? r;
-        // A parent supplied by `session.created` while the read was pending wins over the record.
-        const known = parents.get(cur);
-        if (known !== undefined) parent = known;
-        else {
-          if (!isRec(settled)) {
-            // A miss makes the session a root; a parent or record supplied later by a retry read or
-            // a seed invalidates this provisional identity.
-            provisional.set(sid, cur);
-            return root;
-          }
-          parent = settled.parentID;
-          parents.set(cur, parent);
-        }
-      }
-      if (!parent) return cur === sid ? root : { sessionId: cur, agentId: sid };
-      if (visited.has(parent)) return root;
-      visited.add(parent);
-      cur = parent;
-    }
-    return root;
-  }
-  // A record that already settled as a miss (or as a root with no parent) needs no lookup: the walk's
-  // result is a real identity, not a pending lookup. Deriving it synchronously lets a caller whose
-  // allowance is spent use it (the allowance bounds lookups, not an identity that is already known),
-  // so the first `context` call after a reload still starts the session and consumes the mark.
-  const derivableIdentity = (sid: string): Who | undefined => {
-    if (parents.has(sid)) return undefined;
-    const r = state.records.get(sid)?.result;
-    if (!r) return undefined;
-    if (!isRec(r)) {
-      provisional.set(sid, sid);
-      return { sessionId: sid, agentId: 'main' };
-    }
-    return r.parentID === null ? { sessionId: sid, agentId: 'main' } : undefined;
-  };
-  // Only a real walk result (or one derivable from a settled record) is cached; a caller's local
-  // timeout is expressed in `begin`, never stored.
-  const identity = (sid: string): Promise<Who> => {
-    if (!identities.has(sid)) {
-      const gen = identityGen.get(sid) ?? 0;
-      const settled = derivableIdentity(sid);
-      if (settled) {
-        identities.set(sid, Promise.resolve(settled));
-        identityValues.set(sid, settled);
-      } else {
-        const p = walk(sid).catch(() => ({ sessionId: sid, agentId: 'main' }));
-        identities.set(sid, p);
-        // Track settlement synchronously enough for `begin` to reuse a known identity after an
-        // exhausted allowance; this map never holds a caller-local fallback, and a reset identity
-        // (a supplied parent) is never overwritten by the stale walk.
-        p.then((who) => {
-          if ((identityGen.get(sid) ?? 0) === gen) identityValues.set(sid, who);
-        });
-      }
-    }
-    return identities.get(sid) as Promise<Who>;
-  };
-  const identityWithin = async (sid: string, deadline?: number): Promise<Who> => {
-    const r = await records.waitFor(identity(sid), deadline);
-    return 'timedOut' in r || 'error' in r ? { sessionId: sid, agentId: 'main' } : r.value;
   };
 
   const background = (sid: string): number => {
@@ -373,7 +183,7 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
   ): Promise<{ r: Bounded<HostObject>; sent: boolean }> {
     let sent = false;
     const r = await records.within(() => {
-      if (foreignNow(sid)) return undefined;
+      if (identity.foreignNow(sid)) return undefined;
       sent = true;
       return ctx.session.synthetic({ sessionID: sid, text, resume });
     }, CALLBACK_MS);
@@ -414,7 +224,7 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
         ? { notices: [], deny: `${text}${JOIN}hook-runtime failed on ${event.type}: ${errText(err)}` }
         : { notices: [failureNotice('hook-runtime', event.type, errText(err))] };
     }
-    if (foreignNow(sid)) return null;
+    if (identity.foreignNow(sid)) return null;
     const trace: Record<string, unknown> = {
       event: event.type,
       processStart: performance.timeOrigin,
@@ -455,10 +265,10 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
       if (!unwritten.has(sid)) return Promise.resolve();
       write = (async () => {
         try {
-          const who = await identity(sid);
+          const who = await identity.identity(sid);
           if (state.disposed) return;
           // Another instance owns the session now: write nothing, and drop every mark it held.
-          if (foreignNow(sid)) {
+          if (identity.foreignNow(sid)) {
             unwritten.delete(sid);
             compacted.delete(sid);
             staleMarks.delete(sid);
@@ -476,7 +286,7 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
   }
   async function setMark(sid: string): Promise<void> {
     compacted.add(sid);
-    const o = await owns(sid, { retry: true });
+    const o = await identity.owns(sid, { retry: true });
     if (state.disposed) return;
     if (o === 'foreign') {
       compacted.delete(sid);
@@ -531,7 +341,7 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
     if (!merged) return; // the session turned foreign during the dispatch: nothing is queued
     // A seed can land after `run`'s check and before this caller resumes: queue nothing for a
     // session another instance owns.
-    if (foreignNow(sid)) return;
+    if (identity.foreignNow(sid)) return;
     const problems = Array.isArray(runtime.problems) ? runtime.problems : [];
     queueSystem(sid, merged.context, merged.notices, problems, capabilityNotice(HOST, handlers, capabilities));
   }
@@ -549,8 +359,8 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
         // Read the generation before the identity wait for the same reason as `begin`: a correction
         // during the wait makes the awaited identity stale, and a late read would hide it.
         const at = gen ?? identityGen.get(sid) ?? 0;
-        const resolved = who ?? (await identityWithin(sid));
-        if (state.disposed || foreignNow(sid)) return;
+        const resolved = who ?? (await identity.identityWithin(sid));
+        if (state.disposed || identity.foreignNow(sid)) return;
         // A caller's identity generation is passed through so a corrected identity does not consume
         // the mark here.
         await sessionStart(sid, resolved, takeMark(sid, resolved, { persistedOnly: true, gen: at }));
@@ -570,8 +380,8 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
   // compaction mark read/write happens with it.
   async function begin(sid: string, from: 'hook' | 'event'): Promise<Gate | null> {
     const deadline = from === 'hook' ? now() + LOOKUP_MS : undefined;
-    const o = from === 'hook' ? await owns(sid, { deadline }) : await owns(sid, { retry: true });
-    if (state.disposed || foreignNow(sid)) return null;
+    const o = from === 'hook' ? await identity.owns(sid, { deadline }) : await identity.owns(sid, { retry: true });
+    if (state.disposed || identity.foreignNow(sid)) return null;
     if (from === 'hook' ? o === 'foreign' : o !== 'own') return null;
     // The generation is read when the wait starts, not when it ends: a correction that lands after
     // the walk returned a provisional identity but before this caller resumes bumps the counter, and
@@ -580,16 +390,16 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
     const gen = identityGen.get(sid) ?? 0;
     // A settled real identity is used even when the caller's remaining budget is zero.
     const settled = identityValues.get(sid);
-    const known = settled ? { value: settled } : await records.waitFor(identity(sid), deadline);
-    if (state.disposed || foreignNow(sid)) return null;
+    const known = settled ? { value: settled } : await records.waitFor(identity.identity(sid), deadline);
+    if (state.disposed || identity.foreignNow(sid)) return null;
     if (!('value' in known)) return { who: { sessionId: sid, agentId: 'main' }, real: false };
     const who = known.value;
     await persistDeferredMark(sid, deadline);
-    if (state.disposed || foreignNow(sid)) return null;
+    if (state.disposed || identity.foreignNow(sid)) return null;
     // A real identity lets this caller start the session. Await it so the first context hook carries
     // the startup text; only the lookups above are bounded by the allowance.
     await ensureStarted(sid, who, gen);
-    if (state.disposed || foreignNow(sid)) return null;
+    if (state.disposed || identity.foreignNow(sid)) return null;
     return { who, real: true, gen };
   }
 
@@ -623,7 +433,7 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
     if (!gate || state.disposed) return;
     // A session that turned foreign while `begin` awaited must not dispatch its turn end: no trace
     // line, no state write, no synthetic message.
-    if (foreignNow(sid)) return;
+    if (identity.foreignNow(sid)) return;
     const who = gate.who;
     const event: EventPayload = { type: 'turn.end', host: HOST, background: background(sid) };
     // The run owns the post-dispatch ownership check: the session can also turn foreign while the
@@ -636,7 +446,7 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
     if (superseded) {
       // A session that turned foreign after `run`'s check sends its stale notice to nobody: drop it
       // without release (accepted).
-      if (foreignNow(sid)) return;
+      if (identity.foreignNow(sid)) return;
       // The newest superseded result is shown as a notice: only with no later turn end queued.
       const stale = typeof merged.stale === 'string' ? merged.stale : '';
       if (!state.disposed && slot.queue.length === 0 && stale) {
@@ -653,7 +463,7 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
     if (resume && event.background === 0 && background(sid) > 0) resume = false;
     // Ownership is checked again immediately before the delivery, and once more inside the deferred
     // host call itself: a seed can land after `run`'s check and before the caller resumes.
-    if (foreignNow(sid)) return;
+    if (identity.foreignNow(sid)) return;
     const { r, sent } = await sendSynthetic(sid, text, resume);
     if (!sent) return; // the session turned foreign at the host call: no ack and no release
     if ('value' in r && resume) {
@@ -666,11 +476,11 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
   async function compact(sid: string): Promise<void> {
     const gate = await begin(sid, 'event');
     if (!gate || state.disposed) return;
-    if (foreignNow(sid)) return;
+    if (identity.foreignNow(sid)) return;
     const merged = await run(sid, { type: 'compact', host: HOST }, gate.who);
     if (!merged || state.disposed) return;
     // A seed can land after `run`'s check and before this caller resumes: queue nothing then.
-    if (foreignNow(sid)) return;
+    if (identity.foreignNow(sid)) return;
     queueSystem(sid, merged.notices);
   }
 
@@ -716,13 +526,18 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
     // so they never start a session record lookup.
     if (type === 'session.execution.started') {
       detached(
-        owns(sid, { retry: true }).then(async (o) => {
+        identity.owns(sid, { retry: true }).then(async (o) => {
           if (o !== 'own' || state.disposed) return;
           await persistDeferredMark(sid);
           if (!state.disposed) await ensureStarted(sid);
         }),
       );
-    } else if (typeof type === 'string' && type !== 'session.created' && !STREAMED.test(type) && knownOwn(sid)) {
+    } else if (
+      typeof type === 'string' &&
+      type !== 'session.created' &&
+      !STREAMED.test(type) &&
+      identity.knownOwn(sid)
+    ) {
       detached(ensureStarted(sid));
     }
   }
@@ -762,13 +577,13 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
       const merged = await run(input.sessionID, toolEvent('tool.before', input, input.sessionID), gate.who);
       if (!merged) return; // foreign since the handler ran: no deny, no notice
       // A seed can land after `run`'s check and before this caller resumes.
-      if (foreignNow(input.sessionID)) return;
+      if (identity.foreignNow(input.sessionID)) return;
       queueSystem(input.sessionID, merged.notices);
       // A dispose during the call does not open an armed tool.before: the deny still reaches the host.
       if (typeof merged.deny === 'string') deny = merged.deny;
     } catch {}
     // The deny itself is a visible effect: check ownership once more immediately before throwing.
-    if (deny !== undefined && !foreignNow(sid)) throw new Error(deny);
+    if (deny !== undefined && !identity.foreignNow(sid)) throw new Error(deny);
   });
 
   await register(ctx.tool, 'execute.after', async (input) => {
@@ -782,7 +597,7 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
       const merged = await run(input.sessionID, toolEvent('tool.after', input, input.sessionID), gate.who);
       if (!merged || state.disposed) return; // foreign since the handler ran: nothing is appended or queued
       // A seed can land after `run`'s check and before this caller resumes: nothing is appended.
-      if (foreignNow(input.sessionID)) return;
+      if (identity.foreignNow(input.sessionID)) return;
       if (input.status === 'completed' && isObject(input.result)) {
         if (!Array.isArray(input.result.content)) input.result.content = [];
         for (const text of unique([merged.context, merged.notices])) input.result.content.push({ type: 'text', text });
@@ -813,7 +628,7 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
       );
       if (!merged) return; // foreign since the handler ran: no text is queued
       // A seed can land after `run`'s check and before this caller resumes.
-      if (foreignNow(input.sessionID)) return;
+      if (identity.foreignNow(input.sessionID)) return;
       queueSystem(input.sessionID, merged.context, merged.notices);
     } catch {}
   });
@@ -831,7 +646,7 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
       // the mark under an identity that was corrected after the gate resolved it.
       if (gate.real && takeMark(sid, gate.who, { gen: gate.gen })) await sessionStart(sid, gate.who, true);
       // Pending text belongs to the session's owner: a seed that made it foreign drops it instead.
-      if (foreignNow(sid)) return;
+      if (identity.foreignNow(sid)) return;
       flush(sid, input);
     } catch {}
   });
