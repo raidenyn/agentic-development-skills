@@ -7,7 +7,7 @@
 | Decider | Repository owner (raidenyn) |
 | Review by | 2026-12-06 |
 | Created / Updated | 2026-11-29 / 2026-11-29 |
-| Links | Fork: [raidenyn/superspec](https://github.com/raidenyn/superspec). Upstream: [danielhanold/superspec](https://github.com/danielhanold/superspec). Supersedes in part [RFC: Run the tasks of a project board unattended](../archive/2026-11-unattended-task-runs/rfc-run-board-tasks-unattended.md) (Schema override, PR flow) and replaces [ADR: Override the schema's owner stops with a hooked rule](../archive/2026-11-unattended-task-runs/adr-override-schema-stops-with-a-hooked-rule.md). Builds on [ADR: Decide by a fixed policy](../archive/2026-11-unattended-task-runs/adr-decide-by-policy-and-ask-in-the-thread.md) and [ADR: Archive before the pull request is ready](../archive/2026-11-unattended-task-runs/adr-archive-before-review-and-watch-from-the-thread.md) |
+| Links | Fork: [raidenyn/superspec](https://github.com/raidenyn/superspec). Upstream: [danielhanold/superspec](https://github.com/danielhanold/superspec). Supersedes in part [RFC: Run the tasks of a project board unattended](../archive/2026-11-unattended-task-runs/rfc-run-board-tasks-unattended.md) (Schema override, PR flow) and replaces [ADR: Override the schema's owner stops with a hooked rule](../archive/2026-11-unattended-task-runs/adr-override-schema-stops-with-a-hooked-rule.md). Supersedes in part [ADR: Archive before the pull request is ready](../archive/2026-11-unattended-task-runs/adr-archive-before-review-and-watch-from-the-thread.md) (archive order, approval check). Builds on [ADR: Decide by a fixed policy](../archive/2026-11-unattended-task-runs/adr-decide-by-policy-and-ask-in-the-thread.md) |
 
 Reading order: [Summary](#summary) and [What changes](#what-changes) (2 min) · add [How it works today](#how-it-works-today), [Proposal](#proposal), [Contracts](#contracts), [Milestones](#milestones), [Drawbacks and risks](#drawbacks-and-risks) (10 min) · [Decisions to approve](#decisions-to-approve) last.
 
@@ -32,9 +32,8 @@ Three repositories run `superspec`: this one, `line-mcp` and `veles-android` (me
   (918 lines, `597ee2c6`) and states its closeout three times: in the schema, in a hooked rule and in
   `openspec/config.yaml`; `superspec-init --force` would erase the schema part. This repository restates
   a step in a hooked rule.
-- **It hands procedural steps back to the owner.** Finalize "offers to open a code-review PR
-  (interactive prompt)"; the OpenSpec skills add "ask me to apply it" and "sync first?". Each stop costs
-  an owner action and breaks unattended runs.
+- **It hands procedural steps back to the owner.** Finalize "offers to open a code-review PR"; the
+  OpenSpec skills add "ask me to apply it" and "sync first?", each an owner action.
 
 ## How it works today
 
@@ -153,8 +152,10 @@ decides what the task leaves open by the policy; only "ask" rows reach the owner
 
 <a id="supersedes"></a>**Supersedes in part: agreed.** Of the unattended-runs RFC, this replaces Schema
 override (a hooked rule overriding stops) with [One schema](#one-schema) and [Single source](#single-source),
-and changes PR flow: archive moves before the PR, and auto-merge no longer waits for onboarding's
-approval check. Its other decisions stand. The archived records gain only a link here.
+and changes PR flow and its [ADR](../archive/2026-11-unattended-task-runs/adr-archive-before-review-and-watch-from-the-thread.md): archive moves
+before the PR, and auto-merge no longer waits for onboarding's approval check. The Settings contract's
+rule file `repo-unattended-run.md` is retired, its name reserved. Other decisions stand; archived
+records gain only a link.
 
 <a id="the-superspec-setup-skill"></a>**The `superspec-setup` skill.** A new skill in
 `skills/superspec-setup/` (routine, `AGENTS.md`): concise instructions run with `git`, `openspec` and
@@ -368,6 +369,8 @@ Pending review.
   appendix.
 - **2026-11-29, review round 14.** Agreed: this RFC's M2 comes before the unattended-runs M2, whose
   breakdown starts by migrating `line-mcp`; this RFC's items go on the existing project 6 board.
+- **2026-11-29, review round 15 (amendments review 2).** Supersedes now names the PR flow ADR and the
+  retired `repo-unattended-run.md` entry of the Settings contract; appendix lists say "all others".
 
 ## Appendix
 
@@ -381,9 +384,9 @@ and M2 here and starts with migrating `line-mcp`; its "Override on the coding mo
 `config.yaml` fallback and its coding-model run becomes an Instruction reach check; #38 shrinks to
 the run mark, the stop check and `task-run`'s pointers; #39 adds the conductor rows to the policy
 template; #41 keeps only the review of the head before ready; #43 keeps waking the task thread and the UR bounded-fixing limits;
-#51 becomes migrating veles with `superspec-setup`; #40, #44, #45, #47, #48, #50 unchanged. Project 5,
+#51 becomes migrating veles with `superspec-setup`; all others unchanged. Project 5,
 agent harness: #23 ports veles's rules without making them reminders, and a later migration turns its Superspec rules into
-reminders; #19 to #22 and #24 unchanged; the post-archive gap needs its own harness proposal.
+reminders; all others unchanged; the post-archive gap needs its own harness proposal.
 
 <a id="policy-template"></a>**Policy template rows.** From the ADR's table: open design choices, names, wording (decide); a
 contradicted assumption with an in-scope fix, a named or non-overlapping maintained dependency, an
