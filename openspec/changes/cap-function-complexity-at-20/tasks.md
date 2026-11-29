@@ -34,10 +34,10 @@
 - [x] 5.3 Refactor `onMessage` and `resolveCommand` (`supervisor.mts`); adjust its override
 - [x] 5.4 Refactor `dispatch`, `runHandler` and `createRuntime` (`runtime.mts`); delete its length override and adjust complexity
 - [x] 5.5 Refactor `main` and `configuredTimeout` (`claude.mts`); delete its length override and adjust complexity
-- [ ] 5.6 Move `toToolEvent` and `eventDeadlines`, already split, into `opencode-event.mts`
-- [ ] 5.7 Move the shared state, session records, and ownership and identity logic out of `setup`, with `decideOwn` and `walk` at most 15
-- [ ] 5.8 Move marks, dispatch, turn end and hooks out of `setup`, with `begin`, `turnEnd`, `onEvent`, `takeMark` and both tool hooks at most 15 and no new override entry; delete the adapter's length override and adjust complexity
-- [ ] 5.9 Compare the adapter diff with the old code for the ordering rules in `design.md`, run all tool tests, then `pnpm run harness:update`
+- [x] 5.6 Move `toToolEvent` and `eventDeadlines`, already split, into `opencode-event.mts`
+- [x] 5.7 Move the shared state, session records, and ownership and identity logic out of `setup`, with `decideOwn` and `walk` at most 15
+- [x] 5.8 Move marks, dispatch, turn end and hooks out of `setup`, with `begin`, `turnEnd`, `onEvent`, `takeMark` and both tool hooks at most 15 and no new override entry; delete the adapter's length override and adjust complexity
+- [x] 5.9 Compare the adapter diff with the old code for the ordering rules in `design.md`, run all tool tests, then `pnpm run harness:update`
 
 ## 6. Close out
 
