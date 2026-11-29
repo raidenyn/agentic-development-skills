@@ -20,13 +20,13 @@ import {
   toToolEvent,
   unique,
 } from './opencode-event.mts';
+import { callBounded, createRecords, detached, isRec } from './opencode-records.mts';
 import { createRuntime, failureNotice, loadHandlers, writeTrace } from './runtime.mts';
-import { createState, dropForeign, markFile, markPath, resolveMiss, supplyParent } from './opencode-state.mts';
+import { createState, dropForeign, markFile, markPath, supplyParent } from './opencode-state.mts';
 import { showToplevel } from '../../shared/lib/state.mts';
 import type { DispatchResult, EventPayload, HarnessEvent } from '../../shared/lib/handler.types.mts';
 import type {
   Bounded,
-  Entry,
   Gate,
   Host,
   HostObject,
@@ -115,7 +115,7 @@ async function createHost(
 
 async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise<() => Promise<void>> {
   const host = await createHost(ctx, options);
-  const { repoRoot, runtime, handlers, handlersLoadedAt, capabilities, deadlines, setTimer, clearTimer, now } = host;
+  const { repoRoot, runtime, handlers, handlersLoadedAt, capabilities, deadlines, now } = host;
   const state = createState();
   const {
     identities,
@@ -135,10 +135,9 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
     unwritten,
     markWrites,
     staleMarks,
-    records,
-    rereads,
     prefixes,
   } = state;
+  const records = createRecords(host, state);
   // A native edit's relative path is relative to the session folder: the folder below the repo root.
   // Real paths, so a symlinked prefix cannot break the comparison; empty when it is the root or not
   // below it. A worktree-only host uses each session's record folder instead (looked up per call).
@@ -159,202 +158,13 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
     return prefix;
   };
 
-  // Resolves to {value} | {error} | {timedOut}, never rejects.
-  const within = <T,>(fn: () => T | Promise<T>, ms: number): Promise<Bounded<T>> =>
-    new Promise((done) => {
-      const t = setTimer(() => done({ timedOut: true }), ms);
-      Promise.resolve()
-        .then(fn)
-        .then(
-          (value) => {
-            clearTimer(t);
-            done({ value });
-          },
-          (error) => {
-            clearTimer(t);
-            done({ error });
-          },
-        );
-    });
-  const callBounded = (fn: unknown) =>
-    typeof fn === 'function' ? within(fn as () => unknown, CALLBACK_MS) : Promise.resolve();
-  const detached = (p: unknown) => {
-    Promise.resolve(p).catch(() => {});
-  };
-
-  // D1: one cached session record for the parentID walk and ownership. `result` is unset while the
-  // host read is in flight; the first `settle` (host read, retry read or a `session.created` seed)
-  // wins, so a later host result is ignored.
-  const isRec = (r: Rec | Miss): r is Rec => !('error' in r) && !('timedOut' in r);
-  // The folder precedence is by string type, so an empty `location.directory` does not fall through
-  // to a different top-level `directory` (hostDir itself stays non-empty-only above).
-  const folderOf = (v: HostObject): string | null => {
-    if (typeof v?.location?.directory === 'string') return v.location.directory;
-    if (typeof v?.directory === 'string') return v.directory;
-    return null;
-  };
-  const toResult = (r: Bounded<HostObject>): Rec | Miss => {
-    if ('value' in r) {
-      // A non-object result counts as a folderless record (own), as the walk always treated a root.
-      if (!isObject(r.value)) return { parentID: null, directory: null };
-      return {
-        parentID: isId(r.value.parentID) ? r.value.parentID : null,
-        directory: folderOf(r.value),
-      };
-    }
-    return 'timedOut' in r ? { timedOut: true } : { error: r.error };
-  };
-  const entry = (): Entry => {
-    const e = {} as Entry;
-    let done = false;
-    let resolveEntry!: (r: Rec | Miss) => void;
-    e.promise = new Promise<Rec | Miss>((r) => {
-      resolveEntry = r;
-    });
-    e.settle = (r: Rec | Miss) => {
-      if (done) return;
-      done = true;
-      e.result = r;
-      resolveEntry(r);
-    };
-    return e;
-  };
-  const settledEntry = (r: Rec | Miss): Entry => {
-    const e = entry();
-    e.settle(r);
-    return e;
-  };
-  // The shared read always lives for the full LOOKUP_MS: a caller's shorter allowance only bounds
-  // how long that caller waits, never the record's lifetime or its cached result.
-  const read = (sid: string): Entry => {
-    const e = entry();
-    within(() => ctx.session.get({ sessionID: sid }), LOOKUP_MS).then((r) => e.settle(toResult(r)));
-    return e;
-  };
-  const record = (sid: string): Promise<Rec | Miss> => {
-    let e = records.get(sid);
-    if (!e) {
-      e = read(sid);
-      records.set(sid, e);
-    }
-    return e.promise;
-  };
-  // A retry read at the four dispatching events only: it settles into `records`, and never delays a
-  // hook (`record` keeps returning the settled miss meanwhile).
-  const reread = (sid: string): Promise<Rec | Miss> => {
-    const cur = records.get(sid);
-    if (!cur) return record(sid);
-    if (!cur.result || isRec(cur.result)) return cur.promise;
-    let e = rereads.get(sid);
-    if (!e) {
-      const created = read(sid);
-      e = created;
-      rereads.set(sid, created);
-      created.promise.then((r) => {
-        if (records.get(sid) === cur) records.set(sid, settledEntry(r));
-        if (rereads.get(sid) === created) rereads.delete(sid);
-        // Whatever the retry found is now known, even a record with no parent of its own: a miss at
-        // this session no longer decides any identity.
-        if (isRec(r)) {
-          supplyParent(host, state, sid, r.parentID);
-          resolveMiss(host, state, sid);
-        }
-      });
-    }
-    return e.promise;
-  };
-  // A hook's total wait is one LOOKUP_MS allowance: race the shared read against its remaining time
-  // without settling, replacing or shortening the shared entry. `{ timedOut: true }` here means
-  // "this caller's wait ended", not "the record settled". At zero remaining budget an already
-  // settled promise still wins (its reaction is queued first), because the allowance bounds lookups,
-  // not an identity that is already known.
-  const waitFor = <T,>(
-    p: Promise<T>,
-    deadline?: number,
-  ): Promise<{ value: T } | { error: unknown } | { timedOut: true }> => {
-    if (deadline === undefined) return p.then((value) => ({ value }));
-    const budget = Math.max(0, Math.min(LOOKUP_MS, deadline - now()));
-    if (budget <= 0) {
-      return new Promise((done) => {
-        let settled = false;
-        p.then(
-          (value) => {
-            if (settled) return;
-            settled = true;
-            done({ value });
-          },
-          (error) => {
-            if (settled) return;
-            settled = true;
-            done({ error });
-          },
-        );
-        Promise.resolve().then(() => {
-          if (settled) return;
-          settled = true;
-          done({ timedOut: true });
-        });
-      });
-    }
-    return new Promise((done) => {
-      let settled = false;
-      const t = setTimer(() => {
-        settled = true;
-        done({ timedOut: true });
-      }, budget);
-      p.then(
-        (value) => {
-          if (settled) return;
-          settled = true;
-          clearTimer(t);
-          done({ value });
-        },
-        (error) => {
-          if (settled) return;
-          settled = true;
-          clearTimer(t);
-          done({ error });
-        },
-      );
-    });
-  };
-  const recordWithin = async (sid: string, deadline?: number): Promise<Rec | Miss> => {
-    const r = await waitFor(record(sid), deadline);
-    if ('timedOut' in r) return { timedOut: true };
-    return 'error' in r ? { error: r.error } : r.value;
-  };
-  const rereadWithin = async (sid: string, deadline?: number): Promise<Rec | Miss> => {
-    const r = await waitFor(reread(sid), deadline);
-    if ('timedOut' in r) return { timedOut: true };
-    return 'error' in r ? { error: r.error } : r.value;
-  };
-  const same = (folder: string): boolean => resolve(folder) === resolve(host.hostDir as string);
-  // The session then its known ancestors, bounded by a visited set and MAX_DEPTH (design D2).
-  const chain = (sid: string): string[] => {
-    const out = [sid];
-    const visited = new Set([sid]);
-    let cur = sid;
-    for (let depth = 0; depth < MAX_DEPTH; depth++) {
-      const parent = parents.get(cur);
-      if (typeof parent !== 'string' || visited.has(parent)) break;
-      visited.add(parent);
-      out.push(parent);
-      cur = parent;
-    }
-    return out;
-  };
-  // The last known ancestor, or null on a cycle or the depth cap.
-  const knownRoot = (sid: string): string | null => {
-    const c = chain(sid);
-    const last = c[c.length - 1];
-    return typeof parents.get(last) === 'string' ? null : last;
-  };
   // Rule 4: hook evidence, for the session and every session on its known parent chain.
-  const rule4 = (sid: string): Own => (chain(sid).some((id) => hooked.has(id)) ? 'own' : 'undecided');
+  const rule4 = (sid: string): Own => (records.chain(sid).some((id) => hooked.has(id)) ? 'own' : 'undecided');
   // Rule 3: the folder decides; a record without a folder is own. Cached.
   const decide = (sid: string, r: Rec | Miss): Own => {
     if (!isRec(r)) return rule4(sid);
-    const decision: 'own' | 'foreign' = r.directory === null || !host.hostDir || same(r.directory) ? 'own' : 'foreign';
+    const decision: 'own' | 'foreign' =
+      r.directory === null || !host.hostDir || records.same(r.directory) ? 'own' : 'foreign';
     owned.set(sid, decision);
     if (decision === 'foreign') dropForeign(state, sid);
     return decision;
@@ -371,11 +181,11 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
       // While the first read is in flight, join it (it may still return a foreign Rec) only within
       // this caller's allowance. A pending retry read exists only on a settled miss, where a session
       // hooked since answers at once.
-      const settled = records.get(sid)?.result;
+      const settled = state.records.get(sid)?.result;
       if (settled && !isRec(settled) && rule4(sid) === 'own') return Promise.resolve('own');
-      return waitFor(joined, deadline).then((wait) =>
-        'timedOut' in wait || 'error' in wait ? rule4(sid) : wait.value,
-      );
+      return records
+        .waitFor(joined, deadline)
+        .then((wait) => ('timedOut' in wait || 'error' in wait ? rule4(sid) : wait.value));
     }
     let resolveOwn!: (o: Own) => void;
     const promise = new Promise<Own>((r) => {
@@ -399,28 +209,28 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
     async function decideOwn(): Promise<Own> {
       // Rule 2: a child whose parent is known takes its root's decision.
       if (typeof parents.get(sid) === 'string') {
-        const own = records.get(sid)?.result;
+        const own = state.records.get(sid)?.result;
         if (own && isRec(own) && own.directory !== null) return decide(sid, own); // rule 3
-        const root = knownRoot(sid);
+        const root = records.knownRoot(sid);
         if (root !== null && root !== sid) {
           if (retry) {
-            const rootRec = records.get(root)?.result;
+            const rootRec = state.records.get(root)?.result;
             if (rootRec && !isRec(rootRec) && rule4(sid) === 'own') return 'own';
-            const wait = await waitFor(owns(root, { retry: true, deadline }), deadline);
+            const wait = await records.waitFor(owns(root, { retry: true, deadline }), deadline);
             return settleChild('timedOut' in wait || 'error' in wait ? 'undecided' : wait.value);
           }
-          const wait = await waitFor(owns(root, { deadline }), deadline);
+          const wait = await records.waitFor(owns(root, { deadline }), deadline);
           return settleChild('timedOut' in wait || 'error' in wait ? 'undecided' : wait.value);
         }
         // A cycle or the cap: decide on this session's own record.
       }
-      const cur = records.get(sid)?.result;
+      const cur = state.records.get(sid)?.result;
       if (retry && cur && !isRec(cur) && rule4(sid) === 'own') return 'own';
-      return decide(sid, await (retry ? rereadWithin(sid, deadline) : recordWithin(sid, deadline)));
+      return decide(sid, await (retry ? records.rereadWithin(sid, deadline) : records.recordWithin(sid, deadline)));
     }
     // The child's own seed may have arrived while its root was read: its settled folder wins now.
     function settleChild(answer: Own): Own {
-      const own = records.get(sid)?.result;
+      const own = state.records.get(sid)?.result;
       if (own && isRec(own) && own.directory !== null) return decide(sid, own);
       return answer === 'undecided' && rule4(sid) === 'own' ? 'own' : answer;
     }
@@ -433,10 +243,10 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
     if (owned.has(sid)) return false;
     // A settled folder of the session itself (a seed) decides it; the root's answer is inherited
     // only while the child's own folder is unknown.
-    const own = records.get(sid)?.result;
-    if (own && isRec(own) && own.directory !== null) return same(own.directory);
+    const own = state.records.get(sid)?.result;
+    if (own && isRec(own) && own.directory !== null) return records.same(own.directory);
     if (typeof parents.get(sid) !== 'string') return false;
-    const root = knownRoot(sid);
+    const root = records.knownRoot(sid);
     return root !== null && root !== sid && owned.get(root) === 'own';
   };
   // Synchronous cached-only ownership recheck (no lookup): a session that turned foreign while an
@@ -446,14 +256,14 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
     if (!host.hostDir) return false; // rule 0
     const decision = owned.get(sid);
     if (decision) return decision === 'foreign'; // rule 1
-    const rec = records.get(sid)?.result;
-    if (rec && isRec(rec) && rec.directory !== null) return !same(rec.directory); // rule 3
+    const rec = state.records.get(sid)?.result;
+    if (rec && isRec(rec) && rec.directory !== null) return !records.same(rec.directory); // rule 3
     if (typeof parents.get(sid) !== 'string') return false;
-    const root = knownRoot(sid);
+    const root = records.knownRoot(sid);
     if (root === null || root === sid) return false;
     if (owned.get(root) === 'foreign') return true;
-    const rootRec = records.get(root)?.result;
-    return !!(rootRec && isRec(rootRec) && rootRec.directory !== null && !same(rootRec.directory));
+    const rootRec = state.records.get(root)?.result;
+    return !!(rootRec && isRec(rootRec) && rootRec.directory !== null && !records.same(rootRec.directory));
   };
 
   // The parentID walk. A lookup error or timeout, a cycle or the depth cap makes the session a root.
@@ -466,10 +276,10 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
     for (let depth = 0; depth < MAX_DEPTH; depth++) {
       let parent = parents.get(cur);
       if (parent === undefined) {
-        const r = await record(cur);
+        const r = await records.record(cur);
         // The settled record wins over the read this walk joined: a `session.created` seed that
         // landed while the read was pending is authoritative.
-        const settled = records.get(cur)?.result ?? r;
+        const settled = state.records.get(cur)?.result ?? r;
         // A parent supplied by `session.created` while the read was pending wins over the record.
         const known = parents.get(cur);
         if (known !== undefined) parent = known;
@@ -497,7 +307,7 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
   // so the first `context` call after a reload still starts the session and consumes the mark.
   const derivableIdentity = (sid: string): Who | undefined => {
     if (parents.has(sid)) return undefined;
-    const r = records.get(sid)?.result;
+    const r = state.records.get(sid)?.result;
     if (!r) return undefined;
     if (!isRec(r)) {
       provisional.set(sid, sid);
@@ -528,7 +338,7 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
     return identities.get(sid) as Promise<Who>;
   };
   const identityWithin = async (sid: string, deadline?: number): Promise<Who> => {
-    const r = await waitFor(identity(sid), deadline);
+    const r = await records.waitFor(identity(sid), deadline);
     return 'timedOut' in r || 'error' in r ? { sessionId: sid, agentId: 'main' } : r.value;
   };
 
@@ -562,7 +372,7 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
     resume: boolean,
   ): Promise<{ r: Bounded<HostObject>; sent: boolean }> {
     let sent = false;
-    const r = await within(() => {
+    const r = await records.within(() => {
       if (foreignNow(sid)) return undefined;
       sent = true;
       return ctx.session.synthetic({ sessionID: sid, text, resume });
@@ -662,7 +472,7 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
       })().catch(() => {});
       markWrites.set(sid, write);
     }
-    return waitFor(write, deadline).then(() => undefined);
+    return records.waitFor(write, deadline).then(() => undefined);
   }
   async function setMark(sid: string): Promise<void> {
     compacted.add(sid);
@@ -770,7 +580,7 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
     const gen = identityGen.get(sid) ?? 0;
     // A settled real identity is used even when the caller's remaining budget is zero.
     const settled = identityValues.get(sid);
-    const known = settled ? { value: settled } : await waitFor(identity(sid), deadline);
+    const known = settled ? { value: settled } : await records.waitFor(identity(sid), deadline);
     if (state.disposed || foreignNow(sid)) return null;
     if (!('value' in known)) return { who: { sessionId: sid, agentId: 'main' }, real: false };
     const who = known.value;
@@ -833,7 +643,7 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
         const { sent } = await sendSynthetic(sid, stale, false);
         if (!sent) return; // foreign at the host call: drop without release, as for a block
       }
-      await callBounded(merged.release);
+      await callBounded(merged.release, records.within);
       return;
     }
     const text = unique([merged.block, merged.context, merged.notices]).join(JOIN);
@@ -847,10 +657,10 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
     const { r, sent } = await sendSynthetic(sid, text, resume);
     if (!sent) return; // the session turned foreign at the host call: no ack and no release
     if ('value' in r && resume) {
-      await callBounded(merged.ack);
+      await callBounded(merged.ack, records.within);
       // A release-only block has no ack: settle discards its worker callback without releasing it.
-      await callBounded(merged.settle);
-    } else if ('error' in r || !resume) await callBounded(merged.release); // a timeout leaves the charge
+      await callBounded(merged.settle, records.within);
+    } else if ('error' in r || !resume) await callBounded(merged.release, records.within); // a timeout leaves the charge
   }
 
   async function compact(sid: string): Promise<void> {
@@ -874,20 +684,7 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
       // A parent supplied by the stream wins over a miss-derived provisional identity, so the next
       // walk uses it; an already known parent is kept as before.
       supplyParent(host, state, sid, data.parentID);
-      // D1 seed: the host publishes a session's folder at creation, before it sets up the folder's
-      // instance. It replaces anything but a successful read and settles reads in flight, so waiters
-      // wake with the folder and the host's later result is ignored.
-      const folder = folderOf(data);
-      const cur = records.get(sid);
-      if (folder !== null && !(cur?.result && isRec(cur.result))) {
-        const seed: Rec = { parentID: isId(data.parentID) ? data.parentID : null, directory: folder };
-        cur?.settle(seed);
-        rereads.get(sid)?.settle(seed);
-        records.set(sid, settledEntry(seed));
-        rereads.delete(sid);
-        // The record is known now, so a miss at this session no longer decides any identity.
-        resolveMiss(host, state, sid);
-      }
+      records.seed(sid, data);
     }
     switch (type) {
       case 'session.execution.started':
@@ -942,16 +739,8 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
   // Native paths are relative to the session's folder: the instance's own folder, or (on a
   // worktree-only host) the folder from the session's record, also via a known parent. `patch`
   // metadata keeps resolving against the repo root inside `toToolEvent`.
-  const sessionFolder = (sid: string): string | null => {
-    if (host.hostDir) return host.hostDir;
-    for (const id of chain(sid)) {
-      const rec = records.get(id)?.result;
-      if (rec && isRec(rec) && rec.directory !== null) return rec.directory;
-    }
-    return null;
-  };
   const toolEvent = (type: HarnessEvent, input: HostObject, sid: string): EventPayload => {
-    const folder = sessionFolder(sid);
+    const folder = records.sessionFolder(sid);
     return toToolEvent(type, input, repoRoot, folder ? prefixOf(folder) : '', folder ?? repoRoot);
   };
 
@@ -1066,6 +855,6 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
     state.disposed = true;
     controller.abort();
     const closing = Promise.allSettled(handlers.map((h: HostObject) => Promise.resolve().then(() => h.close?.())));
-    await within(() => closing, DISPOSE_MS);
+    await records.within(() => closing, DISPOSE_MS);
   };
 }

@@ -84,6 +84,7 @@ export type Records = {
   knownRoot(sid: string): string | null;
   folderOf(v: HostObject): string | null;
   sessionFolder(sid: string): string | null;
+  same(folder: string): boolean;
 };
 
 export type Identity = {
