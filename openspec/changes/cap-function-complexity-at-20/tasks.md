@@ -21,11 +21,11 @@
 
 ## 4. verify-gate and shared
 
-- [ ] 4.1 Bump `version` in `src/verify-gate/tool.json` to 0.3.1 and in `src/hook-runtime/tool.json` to 0.4.1, and add the characterization tests found in 1.2
-- [ ] 4.2 Refactor the task file walk and `afterTool` (`verify-gate/handler.mts`); adjust its override
-- [ ] 4.3 Refactor `runGate` (`gate.mts`) and `runCommand` (`run.mts`); adjust overrides
-- [ ] 4.4 Refactor `claudeTimeoutIssues` (`src/shared/lib/install.mts`); adjust its override
-- [ ] 4.5 Run `pnpm run test:tools` (all three tools; only the vendored test may fail), then `pnpm run harness:update`
+- [x] 4.1 Bump `version` in `src/verify-gate/tool.json` to 0.3.1 and in `src/hook-runtime/tool.json` to 0.4.1, and add the characterization tests found in 1.2
+- [x] 4.2 Refactor the task file walk and `afterTool` (`verify-gate/handler.mts`); adjust its override
+- [x] 4.3 Refactor `runGate` (`gate.mts`) and `runCommand` (`run.mts`); adjust overrides
+- [x] 4.4 Refactor `claudeTimeoutIssues` (`src/shared/lib/install.mts`); adjust its override
+- [x] 4.5 Run `pnpm run test:tools` (all three tools; only the vendored test may fail), then `pnpm run harness:update`
 
 ## 5. hook-runtime
 
