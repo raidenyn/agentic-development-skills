@@ -1,0 +1,117 @@
+// Type-only declarations for the OpenCode adapter split. This file is never emitted by the build.
+import type { DispatchResult, EventPayload, Handler } from '../../shared/lib/handler.types.mts';
+import type { HOST_CAPABILITIES } from './capabilities.mts';
+import type { Runtime } from './runtime.mts';
+
+export type HostObject = any;
+export type Who = { sessionId: string; agentId: string };
+export type Bounded<T> = { value: T } | { error: unknown } | { timedOut: true };
+export type Received = { receivedAt?: number; hostCreatedAt?: number };
+export type PluginRuntime = Pick<Runtime, 'dispatch'> & {
+  handlers?: (Handler & Record<string, any>)[];
+  problems?: string[];
+};
+export type Out = Partial<DispatchResult> & { notices: string[] };
+export type SlotEntry = { generation: number; received: Received };
+export type Slot = { busy: boolean; queue: SlotEntry[] };
+export type Rec = { parentID: string | null; directory: string | null };
+export type Miss = { error: unknown } | { timedOut: true };
+export type Entry = { promise: Promise<Rec | Miss>; result?: Rec | Miss; settle(r: Rec | Miss): void };
+export type Own = 'own' | 'foreign' | 'undecided';
+// `real` is false only for a caller-local fallback identity: such a caller may dispatch its own
+// handler, but it must not start a session or read/write a compaction mark. `gen` is the identity
+// generation the real identity was resolved at: a mark must not be consumed under it once the
+// identity has been corrected (a provisional identity resolved from a miss).
+export type Gate = { who: Who; real: boolean; gen?: number };
+export type Within = <T>(fn: () => T | Promise<T>, ms: number) => Promise<Bounded<T>>;
+export type Waited<T> = { value: T } | { error: unknown } | { timedOut: true };
+export type PluginOptions = {
+  runtimeFactory?: (opts: { repoRoot: string; host: string }) => Promise<PluginRuntime>;
+  setTimer?: (fn: () => void, ms: number) => unknown;
+  clearTimer?: (t: any) => void;
+  capabilities?: typeof HOST_CAPABILITIES;
+  now?: () => number;
+};
+
+// The fixed environment every module receives: the host's ctx and the values setup resolved.
+export type Host = {
+  ctx: HostObject;
+  repoRoot: string;
+  hostDir: string | null;
+  runtime: PluginRuntime;
+  handlers: (Handler & Record<string, any>)[];
+  handlersLoadedAt: number;
+  capabilities: typeof HOST_CAPABILITIES;
+  deadlines: Record<string, unknown>;
+  setTimer: (fn: () => void, ms: number) => unknown;
+  clearTimer: (t: any) => void;
+  now: () => number;
+};
+
+// One shared mutable store; every module reads and writes it directly, synchronously.
+export type State = {
+  identities: Map<string, Promise<Who>>;
+  identityValues: Map<string, Who>;
+  identityGen: Map<string, number>;
+  provisional: Map<string, string>;
+  parents: Map<string, string | null>;
+  lifecycle: Map<string, 'running' | 'idle'>;
+  generations: Map<string, number>;
+  slots: Map<string, Slot>;
+  started: Map<string, Promise<void>>;
+  pending: Map<string, string[]>;
+  compacted: Set<string>;
+  hooked: Set<string>;
+  owned: Map<string, 'own' | 'foreign'>;
+  pendingOwns: Map<string, Promise<Own>>;
+  unwritten: Set<string>;
+  markWrites: Map<string, Promise<void>>;
+  staleMarks: Map<string, string>;
+  records: Map<string, Entry>;
+  rereads: Map<string, Entry>;
+  prefixes: Map<string, string>;
+  disposed: boolean;
+};
+
+export type Records = {
+  within: Within;
+  waitFor<T>(p: Promise<T>, deadline?: number): Promise<Waited<T>>;
+  record(sid: string): Promise<Rec | Miss>;
+  recordWithin(sid: string, deadline?: number): Promise<Rec | Miss>;
+  rereadWithin(sid: string, deadline?: number): Promise<Rec | Miss>;
+  seed(sid: string, data: HostObject): void;
+  chain(sid: string): string[];
+  knownRoot(sid: string): string | null;
+  folderOf(v: HostObject): string | null;
+  sessionFolder(sid: string): string | null;
+};
+
+export type Identity = {
+  owns(sid: string, opts?: { retry?: boolean; deadline?: number }): Promise<Own>;
+  knownOwn(sid: string): boolean;
+  foreignNow(sid: string): boolean;
+  identity(sid: string): Promise<Who>;
+  identityWithin(sid: string, deadline?: number): Promise<Who>;
+};
+
+export type Marks = {
+  persistDeferredMark(sid: string, deadline?: number): Promise<void>;
+  setMark(sid: string): Promise<void>;
+  takeMark(sid: string, who: Who, opts?: { persistedOnly?: boolean; gen?: number }): boolean;
+};
+
+export type Dispatch = {
+  begin(sid: string, from: 'hook' | 'event'): Promise<Gate | null>;
+  run(sid: string, event: EventPayload, who: Who, startedAt?: number, received?: Received): Promise<Out | null>;
+  sessionStart(sid: string, who: Who, afterCompact: boolean): Promise<void>;
+  ensureStarted(sid: string, who?: Who, gen?: number): Promise<void>;
+  enqueueTurnEnd(sid: string, received: Received): void;
+  compact(sid: string): Promise<void>;
+  queueSystem(sid: string, ...texts: unknown[]): void;
+  flush(sid: string, input: HostObject): void;
+};
+
+export type Hooks = {
+  register(): Promise<void>;
+  onEvent(ev: HostObject): void;
+};

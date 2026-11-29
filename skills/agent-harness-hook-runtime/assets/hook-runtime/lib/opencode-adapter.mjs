@@ -7,113 +7,26 @@ import { existsSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { capabilityNotice, HOST_CAPABILITIES } from './capabilities.mjs';
 import { readHarnessConfig } from './config.mjs';
-import { CLEANUP_MS, createRuntime, DEFAULT_DEADLINE_MS, failureNotice, loadHandlers, writeTrace } from './runtime.mjs';
+import {
+  CALLBACK_MS,
+  errText,
+  eventDeadlines,
+  HOST,
+  isId,
+  isObject,
+  JOIN,
+  LOOKUP_MS,
+  MAX_DEPTH,
+  STREAMED,
+  toToolEvent,
+  unique,
+} from './opencode-event.mjs';
+import { createRuntime, failureNotice, loadHandlers, writeTrace } from './runtime.mjs';
 import { sessionStateDir, sessionStatePath, showToplevel } from './state.mjs';
-import { skillFromPath } from './skill-path.mjs';
 
-// `real` is false only for a caller-local fallback identity: such a caller may dispatch its own
-// handler, but it must not start a session or read/write a compaction mark. `gen` is the identity
-// generation the real identity was resolved at: a mark must not be consumed under it once the
-// identity has been corrected (a provisional identity resolved from a miss).
-
-export const HOST = 'opencode';
+export { eventDeadlines, HOST, toToolEvent } from './opencode-event.mjs';
 export const PLUGIN_ID = 'agent-harness-hook-runtime';
 export const DISPOSE_MS = 1000;
-const LOOKUP_MS = 2000; // budget of one ctx.session.get call
-const MAX_DEPTH = 16; // parentID walk cap
-const CALLBACK_MS = CLEANUP_MS; // bound on synthetic, ack and release
-// Streamed events never start a session from `onEvent`, so they never start a session record lookup.
-// Every other event (a turn end, a compaction, the terminal failures) keeps the `knownOwn` start.
-const STREAMED = /^session\.(?:text|step|tool)\./;
-const JOIN = '\n\n';
-
-const KINDS = {
-  shell: 'shell',
-  bash: 'shell',
-  patch: 'edit',
-  edit: 'edit',
-  write: 'edit',
-  read: 'read',
-  glob: 'read',
-  grep: 'read',
-  skill: 'skill',
-};
-
-const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
-const errText = (err) => (err instanceof Error ? err.message : String(err));
-const isId = (v) => typeof v === 'string' && v !== '';
-const unique = (list) => [...new Set(list.flat().filter((t) => typeof t === 'string' && t))];
-const positive = (v) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : undefined);
-
-// One deadline rule for every OpenCode event: the work budget is the largest declared budget of the
-// subscribed handlers (timeouts[event], else hook-runtime.deadlines[event], else 5000 ms), and the
-// host deadline adds the 6 s cleanup budget. `startedAt` is receipt, or dequeue for a turn end.
-export function eventDeadlines(handlers, event, startedAt, deadlines = {}) {
-  const type = typeof event === 'string' ? event : event?.type;
-  let work = 0;
-  for (const h of handlers ?? []) {
-    if (!Array.isArray(h?.events) || !h.events.includes(type)) continue;
-    work = Math.max(work, positive(h.timeouts?.[type]) ?? positive(deadlines?.[type]) ?? DEFAULT_DEADLINE_MS);
-  }
-  if (!work) work = DEFAULT_DEADLINE_MS;
-  return { workDeadline: startedAt + work, hostDeadline: startedAt + work + CLEANUP_MS };
-}
-
-function repoRelative(path, repoRoot) {
-  if (!isId(path)) return null;
-  const rel = relative(repoRoot, resolve(repoRoot, path));
-  if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return null;
-  return rel.split(sep).join('/');
-}
-
-// Tool hook input to a normalized tool event. `patch` files come from the result's metadata,
-// `edit` and `write` files from input.path (OpenCode 2.4.1's native tools, relative to the session
-// directory) or input.filePath. A skill's name is the arguments' id, then name, never the call id;
-// a `read` of a SKILL.md carries the skill, while grep and glob (the same kind) never do.
-// `subPrefix` is the session folder below `repoRoot`: a relative native path joins it. `base` is the
-// folder a relative `read` path resolves against for the skill check.
-export function toToolEvent(type, input, repoRoot, subPrefix = '', base = repoRoot) {
-  const name = String(input?.tool ?? '');
-  const toolInput = isObject(input?.input) ? input.input : {};
-  const kind = Object.hasOwn(KINDS, name) ? KINDS[name] : 'other';
-  const event = { type, host: HOST, tool: { name, kind, input: toolInput, callId: input?.id } };
-  if (kind === 'shell' && typeof toolInput.command === 'string') event.command = toolInput.command;
-  if (kind === 'edit') {
-    const meta = input?.result?.metadata;
-    // A native edit's relative path is relative to the session folder; patch metadata and absolute
-    // paths keep resolving against the repo root. An empty path is not a path, and a known folder
-    // outside the checkout (a worktree-only instance) makes the resolved path outside it, never
-    // repo-local.
-    const inFolder = (p) => {
-      if (name === 'patch' || !isId(p) || isAbsolute(p)) return p;
-      if (subPrefix) return join(subPrefix, p);
-      return base === repoRoot ? p : resolve(base, p);
-    };
-    const paths =
-      name === 'patch'
-        ? Array.isArray(meta?.files)
-          ? meta.files.map((f) => f?.file)
-          : []
-        : [toolInput.path ?? toolInput.filePath];
-    event.files = [...new Set(paths.map((p) => repoRelative(inFolder(p), repoRoot)).filter((p) => p !== null))];
-  }
-  if (kind === 'skill') {
-    event.skillVia = 'call';
-    const skill = isId(toolInput.id) ? toolInput.id : isId(toolInput.name) ? toolInput.name : null;
-    if (skill) event.skill = skill;
-  }
-  if (name === 'read') {
-    const skill = skillFromPath(toolInput.path ?? toolInput.filePath, base);
-    if (skill) {
-      event.skill = skill;
-      event.skillVia = 'read';
-    }
-  }
-  // A shell call also needs a zero exit code; any other tool's status is the whole answer.
-  if (type === 'tool.after')
-    event.ok = input?.status === 'completed' && (kind !== 'shell' || input?.result?.metadata?.exit === 0);
-  return event;
-}
 
 function findRepoRoot(ctx) {
   const dir = [ctx?.location?.directory, ctx?.directory, ctx?.worktree].find(isId) ?? process.cwd();

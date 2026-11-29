@@ -6,150 +6,44 @@ import { existsSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { capabilityNotice, HOST_CAPABILITIES } from './capabilities.mts';
 import { readHarnessConfig } from '../../shared/lib/config.mts';
-import { CLEANUP_MS, createRuntime, DEFAULT_DEADLINE_MS, failureNotice, loadHandlers, writeTrace } from './runtime.mts';
+import {
+  CALLBACK_MS,
+  errText,
+  eventDeadlines,
+  HOST,
+  isId,
+  isObject,
+  JOIN,
+  LOOKUP_MS,
+  MAX_DEPTH,
+  STREAMED,
+  toToolEvent,
+  unique,
+} from './opencode-event.mts';
+import { createRuntime, failureNotice, loadHandlers, writeTrace } from './runtime.mts';
 import { sessionStateDir, sessionStatePath, showToplevel } from '../../shared/lib/state.mts';
-import { skillFromPath } from './skill-path.mts';
-import type { DispatchResult, EventPayload, Handler, HarnessEvent, ToolKind } from '../../shared/lib/handler.types.mts';
-import type { Runtime } from './runtime.mts';
+import type { DispatchResult, EventPayload, HarnessEvent } from '../../shared/lib/handler.types.mts';
+import type {
+  Bounded,
+  Entry,
+  Gate,
+  HostObject,
+  Miss,
+  Out,
+  Own,
+  PluginOptions,
+  PluginRuntime,
+  Rec,
+  Received,
+  Slot,
+  SlotEntry,
+  Who,
+} from './opencode.types.mts';
 
-type HostObject = any;
-type Who = { sessionId: string; agentId: string };
-type Bounded<T> = { value: T } | { error: unknown } | { timedOut: true };
-type Received = { receivedAt?: number; hostCreatedAt?: number };
-type PluginRuntime = Pick<Runtime, 'dispatch'> & { handlers?: (Handler & Record<string, any>)[]; problems?: string[] };
-type Out = Partial<DispatchResult> & { notices: string[] };
-type SlotEntry = { generation: number; received: Received };
-type Slot = { busy: boolean; queue: SlotEntry[] };
-type Rec = { parentID: string | null; directory: string | null };
-type Miss = { error: unknown } | { timedOut: true };
-type Entry = { promise: Promise<Rec | Miss>; result?: Rec | Miss; settle(r: Rec | Miss): void };
-type Own = 'own' | 'foreign' | 'undecided';
-// `real` is false only for a caller-local fallback identity: such a caller may dispatch its own
-// handler, but it must not start a session or read/write a compaction mark. `gen` is the identity
-// generation the real identity was resolved at: a mark must not be consumed under it once the
-// identity has been corrected (a provisional identity resolved from a miss).
-type Gate = { who: Who; real: boolean; gen?: number };
-export interface PluginOptions {
-  runtimeFactory?: (opts: { repoRoot: string; host: string }) => Promise<PluginRuntime>;
-  setTimer?: (fn: () => void, ms: number) => unknown;
-  clearTimer?: (t: any) => void;
-  capabilities?: typeof HOST_CAPABILITIES;
-  now?: () => number;
-}
-
-export const HOST = 'opencode';
+export { eventDeadlines, HOST, toToolEvent } from './opencode-event.mts';
+export type { PluginOptions } from './opencode.types.mts';
 export const PLUGIN_ID = 'agent-harness-hook-runtime';
 export const DISPOSE_MS = 1000;
-const LOOKUP_MS = 2000; // budget of one ctx.session.get call
-const MAX_DEPTH = 16; // parentID walk cap
-const CALLBACK_MS = CLEANUP_MS; // bound on synthetic, ack and release
-// Streamed events never start a session from `onEvent`, so they never start a session record lookup.
-// Every other event (a turn end, a compaction, the terminal failures) keeps the `knownOwn` start.
-const STREAMED = /^session\.(?:text|step|tool)\./;
-const JOIN = '\n\n';
-
-const KINDS: Record<string, ToolKind> = {
-  shell: 'shell',
-  bash: 'shell',
-  patch: 'edit',
-  edit: 'edit',
-  write: 'edit',
-  read: 'read',
-  glob: 'read',
-  grep: 'read',
-  skill: 'skill',
-};
-
-const isObject = (v: unknown): v is Record<string, any> => v !== null && typeof v === 'object' && !Array.isArray(v);
-const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
-const isId = (v: unknown): v is string => typeof v === 'string' && v !== '';
-const unique = (list: unknown[]): string[] =>
-  [...new Set(list.flat().filter((t) => typeof t === 'string' && t))] as string[];
-const positive = (v: unknown): number | undefined =>
-  typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : undefined;
-
-// One deadline rule for every OpenCode event: the work budget is the largest declared budget of the
-// subscribed handlers (timeouts[event], else hook-runtime.deadlines[event], else 5000 ms), and the
-// host deadline adds the 6 s cleanup budget. `startedAt` is receipt, or dequeue for a turn end.
-export function eventDeadlines(
-  handlers: readonly (Partial<Handler> | null | undefined)[] | null | undefined,
-  event: string | { type?: string } | null | undefined,
-  startedAt: number,
-  deadlines: Record<string, unknown> = {},
-): { workDeadline: number; hostDeadline: number } {
-  const type = (typeof event === 'string' ? event : event?.type) as HarnessEvent;
-  let work = 0;
-  for (const h of handlers ?? []) {
-    if (!Array.isArray(h?.events) || !h.events.includes(type)) continue;
-    work = Math.max(work, positive(h!.timeouts?.[type]) ?? positive(deadlines?.[type]) ?? DEFAULT_DEADLINE_MS);
-  }
-  if (!work) work = DEFAULT_DEADLINE_MS;
-  return { workDeadline: startedAt + work, hostDeadline: startedAt + work + CLEANUP_MS };
-}
-
-function repoRelative(path: unknown, repoRoot: string): string | null {
-  if (!isId(path)) return null;
-  const rel = relative(repoRoot, resolve(repoRoot, path));
-  if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return null;
-  return rel.split(sep).join('/');
-}
-
-// Tool hook input to a normalized tool event. `patch` files come from the result's metadata,
-// `edit` and `write` files from input.path (OpenCode 2.4.1's native tools, relative to the session
-// directory) or input.filePath. A skill's name is the arguments' id, then name, never the call id;
-// a `read` of a SKILL.md carries the skill, while grep and glob (the same kind) never do.
-// `subPrefix` is the session folder below `repoRoot`: a relative native path joins it. `base` is the
-// folder a relative `read` path resolves against for the skill check.
-export function toToolEvent(
-  type: HarnessEvent,
-  input: HostObject,
-  repoRoot: string,
-  subPrefix = '',
-  base = repoRoot,
-): EventPayload {
-  const name = String(input?.tool ?? '');
-  const toolInput = isObject(input?.input) ? input.input : {};
-  const kind: ToolKind = Object.hasOwn(KINDS, name) ? (KINDS[name] as ToolKind) : 'other';
-  const event: EventPayload = { type, host: HOST, tool: { name, kind, input: toolInput, callId: input?.id } };
-  if (kind === 'shell' && typeof toolInput.command === 'string') event.command = toolInput.command;
-  if (kind === 'edit') {
-    const meta = input?.result?.metadata;
-    // A native edit's relative path is relative to the session folder; patch metadata and absolute
-    // paths keep resolving against the repo root. An empty path is not a path, and a known folder
-    // outside the checkout (a worktree-only instance) makes the resolved path outside it, never
-    // repo-local.
-    const inFolder = (p: unknown) => {
-      if (name === 'patch' || !isId(p) || isAbsolute(p)) return p;
-      if (subPrefix) return join(subPrefix, p);
-      return base === repoRoot ? p : resolve(base, p);
-    };
-    const paths: unknown[] =
-      name === 'patch'
-        ? Array.isArray(meta?.files)
-          ? meta.files.map((f: HostObject) => f?.file)
-          : []
-        : [toolInput.path ?? toolInput.filePath];
-    event.files = [
-      ...new Set(paths.map((p) => repoRelative(inFolder(p), repoRoot)).filter((p) => p !== null)),
-    ] as string[];
-  }
-  if (kind === 'skill') {
-    event.skillVia = 'call';
-    const skill = isId(toolInput.id) ? toolInput.id : isId(toolInput.name) ? toolInput.name : null;
-    if (skill) event.skill = skill;
-  }
-  if (name === 'read') {
-    const skill = skillFromPath(toolInput.path ?? toolInput.filePath, base);
-    if (skill) {
-      event.skill = skill;
-      event.skillVia = 'read';
-    }
-  }
-  // A shell call also needs a zero exit code; any other tool's status is the whole answer.
-  if (type === 'tool.after')
-    event.ok = input?.status === 'completed' && (kind !== 'shell' || input?.result?.metadata?.exit === 0);
-  return event;
-}
 
 function findRepoRoot(ctx: HostObject): string {
   const dir = [ctx?.location?.directory, ctx?.directory, ctx?.worktree].find(isId) ?? process.cwd();
