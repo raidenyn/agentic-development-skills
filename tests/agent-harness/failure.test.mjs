@@ -45,25 +45,16 @@ const run = (r, payload, env = {}) =>
   });
 
 const hookEntry = (extra = {}) => ({ hooks: [{ type: 'command', command: CMD, ...extra }] });
-const gapReason = (text) => {
-  const match = /gap (\d+)/.exec(text);
-  assert.ok(match, `a gap was reported: ${text}`);
-  return Number(match[1]);
-};
-
-// Arms R and returns a valid result whose deny text reports the handler deadline gap.
-const GAP_HANDLER = `
+// Answers with the absolute work deadline it was given, so a test reads the exact budget.
+const DEADLINE_HANDLER = `
   export default {
     name: 'test-handler', events: ['tool.before', 'turn.end'],
-    timeouts: { 'tool.before': 20000, 'turn.end': 1800000 },
+    timeouts: { 'tool.before': 1800000, 'turn.end': 1800000 },
     handle: (e, c) =>
-      e.type === 'tool.before'
-        ? { deny: 'gap ' + (c.deadline - Date.now()) }
-        : { context: 'gap ' + (c.deadline - Date.now()) },
+      e.type === 'tool.before' ? { deny: 'deadline ' + c.deadline } : { context: 'deadline ' + c.deadline },
   };
 `;
 
-// Arms R and never settles: only the deadline can end the call.
 const STUCK_HANDLER = `
   export default {
     name: 'test-handler', events: ['tool.before'], timeouts: { 'tool.before': 20000 },
@@ -73,6 +64,28 @@ const STUCK_HANDLER = `
 
 const repo = await tempRepo();
 after(() => repo.cleanup());
+
+// The work deadline the Claude Code entry gives a handler, in ms after the event was received. The
+// entry runs in this process with `now` standing still, so the result is exact: the host timeout
+// in force minus the 7 s host margin. `payloadRoot` is the checkout the event happened in.
+/** @param {{ dir: string }} r @param {string} fixtureName @param {{ payloadRoot?: string, resolved?: boolean }} [opts] */
+async function workBudget(r, fixtureName, opts = {}) {
+  const { payloadRoot = r.dir, resolved = false } = opts;
+  const t = Date.now();
+  const result = await main({
+    stdin: JSON.stringify(fixture(fixtureName, payloadRoot)),
+    cwd: r.dir,
+    env: { CLAUDE_PROJECT_DIR: r.dir },
+    now: () => t,
+    resolved,
+  });
+  await closeAll({ cleanupDeadline: Date.now() + 1000 });
+  const out = JSON.parse(result.text);
+  const text = out.hookSpecificOutput?.permissionDecisionReason ?? out.systemMessage;
+  const match = /deadline (\d+)/.exec(text);
+  assert.ok(match, `the deadline was reported: ${text}`);
+  return Number(match[1]) - t;
+}
 
 const ids = { sessionId: 's1', agentId: 'main' };
 const rt = (handlers, opts = {}) => createRuntime({ repoRoot: repo.dir, host: 'claude-code', handlers, ...opts });
@@ -353,87 +366,70 @@ test('an armed throwing handler at PreToolUse denies in the spawned entry', asyn
   );
 });
 
-test('stale settings timeout still denies', async () => {
+test('a stuck armed handler under a stale settings timeout still denies in the spawned entry', async () => {
   const r = await handlerRepo(STUCK_HANDLER);
   await r.write('.claude/settings.json', JSON.stringify({ hooks: { PreToolUse: [hookEntry({ timeout: 10 })] } }));
-  const start = Date.now();
   const out = await run(r, fixture('PreToolUse-Bash', r.dir));
-  const elapsed = Date.now() - start;
   assert.equal(out.code, 0, out.stderr);
   const reason = JSON.parse(out.stdout).hookSpecificOutput.permissionDecisionReason;
   assert.match(reason, /^R\n\n/);
   assert.match(reason, /timed out/);
-  assert.ok(elapsed >= 2800 && elapsed < 4500, `the deny was printed after ${elapsed} ms`);
+});
+
+test('a stale settings timeout sets the work deadline: 10 s minus the 7 s margin', async () => {
+  const r = await handlerRepo(DEADLINE_HANDLER);
+  await r.write('.claude/settings.json', JSON.stringify({ hooks: { PreToolUse: [hookEntry({ timeout: 10 })] } }));
+  assert.equal(await workBudget(r, 'PreToolUse-Bash'), 3000);
 });
 
 test('unparsable settings use the mapped timeout', async () => {
-  const r = await handlerRepo(GAP_HANDLER);
+  const r = await handlerRepo(DEADLINE_HANDLER);
   await r.write('.claude/settings.json', '{');
-  const out = await run(r, fixture('PreToolUse-Bash', r.dir));
-  assert.equal(out.code, 0, out.stderr);
-  const reason = JSON.parse(out.stdout).hookSpecificOutput.permissionDecisionReason;
-  assert.ok(gapReason(reason) > 15000, reason);
+  assert.equal(await workBudget(r, 'PreToolUse-Bash'), 30000 - 7000);
 });
 
-test('delegated checkout uses the session timeout', async () => {
+test('a stuck armed handler in a delegated checkout denies in the spawned entry', async () => {
   const r = await handlerRepo(STUCK_HANDLER);
   const wt = await linkedWorktree(r);
   created.push(wt.cleanup);
   assert.equal(installTool({ sourceDir: ASSETS.hookRuntime, repoRoot: wt.dir }).code, 0);
   installHandler(wt.dir, STUCK_HANDLER);
   await r.write('.claude/settings.json', JSON.stringify({ hooks: { PreToolUse: [hookEntry({ timeout: 10 })] } }));
-  await wt.write('.claude/settings.json', JSON.stringify({ hooks: { PreToolUse: [hookEntry({ timeout: 30 })] } }));
-  const start = Date.now();
   const out = await run(r, fixture('PreToolUse-Bash', wt.dir));
-  const elapsed = Date.now() - start;
   assert.equal(out.code, 0, out.stderr);
   const reason = JSON.parse(out.stdout).hookSpecificOutput.permissionDecisionReason;
   assert.match(reason, /^R\n\n/);
-  assert.ok(elapsed < 4500, `the delegated deny was printed after ${elapsed} ms`);
+});
+
+test('delegated checkout uses the session timeout', async () => {
+  const r = await handlerRepo(DEADLINE_HANDLER);
+  const wt = await linkedWorktree(r);
+  created.push(wt.cleanup);
+  assert.equal(installTool({ sourceDir: ASSETS.hookRuntime, repoRoot: wt.dir }).code, 0);
+  installHandler(wt.dir, DEADLINE_HANDLER);
+  await r.write('.claude/settings.json', JSON.stringify({ hooks: { PreToolUse: [hookEntry({ timeout: 10 })] } }));
+  await wt.write('.claude/settings.json', JSON.stringify({ hooks: { PreToolUse: [hookEntry({ timeout: 30 })] } }));
+  // The session's own project (10 s) decides, not the delegated checkout's settings (30 s).
+  assert.equal(await workBudget(r, 'PreToolUse-Bash', { payloadRoot: wt.dir }), 3000);
 });
 
 test('missing PreToolUse timeout counts as 10', async () => {
-  const r = await handlerRepo(GAP_HANDLER);
+  const r = await handlerRepo(DEADLINE_HANDLER);
   await r.write('.claude/settings.json', JSON.stringify({ hooks: { PreToolUse: [hookEntry()], Stop: [hookEntry()] } }));
-  const pre = await run(r, fixture('PreToolUse-Bash', r.dir));
-  assert.equal(pre.code, 0, pre.stderr);
-  const preGap = gapReason(JSON.parse(pre.stdout).hookSpecificOutput.permissionDecisionReason);
-  assert.ok(preGap < 3500, `the PreToolUse gap is ${preGap} ms`);
-  const stop = await run(r, fixture('Stop', r.dir));
-  assert.equal(stop.code, 0, stop.stderr);
-  const stopGap = gapReason(JSON.parse(stop.stdout).systemMessage);
-  assert.ok(stopGap > 1000000, `the Stop gap is ${stopGap} ms`);
+  assert.equal(await workBudget(r, 'PreToolUse-Bash'), 3000);
+  assert.equal(await workBudget(r, 'Stop'), 1800000 - 7000);
 });
 
 test('older delegator at turn end uses the mapped fallback', async () => {
-  const r = await handlerRepo(GAP_HANDLER);
-  const env = { CLAUDE_PROJECT_DIR: r.dir };
-  const pre = await main({
-    stdin: JSON.stringify(fixture('PreToolUse-Bash', r.dir)),
-    cwd: r.dir,
-    env,
-    resolved: true,
-  });
-  const preGap = gapReason(JSON.parse(pre.text).hookSpecificOutput.permissionDecisionReason);
-  assert.ok(preGap < 3500, `the PreToolUse gap is ${preGap} ms`);
-  await closeAll({ cleanupDeadline: Date.now() + 1000 });
-  const stop = await main({ stdin: JSON.stringify(fixture('Stop', r.dir)), cwd: r.dir, env, resolved: true });
-  const stopGap = gapReason(JSON.parse(stop.text).systemMessage);
-  assert.ok(stopGap > 1000000, `the Stop gap is ${stopGap} ms`);
-  await closeAll({ cleanupDeadline: Date.now() + 1000 });
+  const r = await handlerRepo(DEADLINE_HANDLER);
+  assert.equal(await workBudget(r, 'PreToolUse-Bash', { resolved: true }), 3000);
+  assert.equal(await workBudget(r, 'Stop', { resolved: true }), 1800000 - 7000);
 });
 
 test('local settings with permissions only use the mapped timeout', async () => {
-  const r = await handlerRepo(GAP_HANDLER);
+  const r = await handlerRepo(DEADLINE_HANDLER);
   await r.write('.claude/settings.local.json', JSON.stringify({ permissions: {} }));
-  const result = await main({
-    stdin: JSON.stringify(fixture('PreToolUse-Bash', r.dir)),
-    cwd: r.dir,
-    env: { CLAUDE_PROJECT_DIR: r.dir },
-  });
-  const reason = JSON.parse(result.text).hookSpecificOutput.permissionDecisionReason;
-  assert.ok(gapReason(reason) > 15000, reason);
-  await closeAll({ cleanupDeadline: Date.now() + 1000 });
+  assert.equal(await workBudget(r, 'PreToolUse-Bash'), 30000 - 7000);
 });
 
 test('two handlers armed keep only the later armed text', async () => {
