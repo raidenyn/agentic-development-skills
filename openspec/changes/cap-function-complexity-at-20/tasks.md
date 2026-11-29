@@ -41,7 +41,7 @@
 
 ## 6. Close out
 
-- [ ] 6.1 Check `biome.json`: no length override, no complexity override above 20, each at its file's worst score; no `biome-ignore` for either rule
-- [ ] 6.2 State the ceiling of 20 in the `AGENTS.md` sentence on overrides
-- [ ] 6.3 Run `python3 scripts/skills.py validate`, `claude plugin validate .`, the Python tests, `pnpm run check` and each tool's installed `check`
-- [ ] 6.4 Run the no-change benchmark (`tests/integrations/bench/no-change.mts`) before the first refactor and after the last, and report the difference
+- [x] 6.1 Check `biome.json`: no length override, no complexity override above 20, each at its file's worst score; no `biome-ignore` for either rule
+- [x] 6.2 State the ceiling of 20 in the `AGENTS.md` sentence on overrides
+- [x] 6.3 Run `python3 scripts/skills.py validate`, `claude plugin validate .`, the Python tests, `pnpm run check` and each tool's installed `check`
+- [x] 6.4 Run the no-change benchmark (`tests/integrations/bench/no-change.mts`) before the first refactor and after the last, and report the difference
