@@ -214,6 +214,64 @@ export function fakeOpencodeCtx(dir, { sessions = {}, synthetic } = {}) {
   return { ...f, emit };
 }
 
+// A fake clock for createRuntime and createOpencodePlugin: `now`, `setTimer` and `clearTimer` share
+// one time that moves only when the test moves it, so no result depends on the wall clock.
+// `advance(ms)` runs every timer due by then, earliest first, moving `now` to each one's moment.
+// `run(promise)` fires the next timer, again and again, until the promise settles, and fails if it
+// is still pending with no timer left. Promise callbacks settle before each step: a setImmediate
+// callback runs only after the microtask queue is empty.
+export function fakeClock(start = 1_000_000) {
+  let t = start;
+  let seq = 0;
+  const timers = new Set();
+  const settle = async () => {
+    for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r));
+  };
+  const next = () => [...timers].sort((a, b) => a.at - b.at || a.seq - b.seq)[0];
+  const fire = (timer) => {
+    timers.delete(timer);
+    t = Math.max(t, timer.at);
+    timer.fn();
+  };
+  return {
+    now: () => t,
+    setTimer: (fn, ms) => {
+      const timer = { at: t + Math.max(0, ms), seq: ++seq, fn };
+      timers.add(timer);
+      return timer;
+    },
+    clearTimer: (timer) => {
+      timers.delete(timer);
+    },
+    pending: () => timers.size,
+    async advance(ms) {
+      const end = t + ms;
+      for (;;) {
+        await settle();
+        const timer = next();
+        if (!timer || timer.at > end) break;
+        fire(timer);
+      }
+      t = end;
+      await settle();
+    },
+    async run(promise) {
+      let done = false;
+      const watched = promise.finally(() => {
+        done = true;
+      });
+      watched.catch(() => {});
+      for (;;) {
+        await settle();
+        if (done) return watched;
+        const timer = next();
+        if (!timer) throw new Error('fake clock: the promise is pending and no timer is left');
+        fire(timer);
+      }
+    },
+  };
+}
+
 export async function until(fn, ms = 4000, what = 'condition') {
   const end = Date.now() + ms;
   while (Date.now() < end) {

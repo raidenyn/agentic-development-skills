@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { ASSETS, fakeOpencodeServer, linkedWorktree, tempRepo, until } from './helpers.mjs';
+import { ASSETS, fakeClock, fakeOpencodeServer, linkedWorktree, tempRepo, until } from './helpers.mjs';
 
 const lib = (f) => import(pathToFileURL(join(ASSETS.hookRuntime, 'lib', f)).href);
 const { createOpencodePlugin, eventDeadlines, toToolEvent } = await lib('opencode-adapter.mjs');
@@ -36,7 +36,7 @@ async function repo() {
 }
 
 // A plugin over in-process handler objects (the real createRuntime), or over installed handlers.
-/** @param {{ dir?: string | null, server?: ReturnType<typeof fakeOpencodeServer>, get?: Function, worktree?: string, handlers?: object[], sessions?: Record<string, unknown>, synthetic?: Function, factory?: Function, capabilities?: object, clock?: { setTimer: Function, clearTimer: Function }, now?: Function, runtimeNow?: Function }} [opts] */
+/** @param {{ dir?: string | null, server?: ReturnType<typeof fakeOpencodeServer>, get?: Function, worktree?: string, handlers?: object[], sessions?: Record<string, unknown>, synthetic?: Function, factory?: Function, capabilities?: object, clock?: { setTimer: Function, clearTimer: Function }, now?: Function, runtimeClock?: { now: Function, setTimer: Function, clearTimer: Function } }} [opts] */
 async function plugin({
   dir,
   server,
@@ -49,14 +49,14 @@ async function plugin({
   capabilities,
   clock,
   now,
-  runtimeNow,
+  runtimeClock,
 } = {}) {
   if (dir === undefined) dir = (await repo()).dir;
   server ??= fakeOpencodeServer({ sessions: sessions ?? SESSIONS, synthetic });
   const f = server.ctx(dir, { get, worktree });
   const runtimeFactory =
     factory ??
-    (handlers ? async ({ repoRoot, host }) => createRuntime({ repoRoot, host, handlers, now: runtimeNow }) : undefined);
+    (handlers ? async ({ repoRoot, host }) => createRuntime({ repoRoot, host, handlers, ...runtimeClock }) : undefined);
   const p = createOpencodePlugin({
     runtimeFactory,
     capabilities,
@@ -526,14 +526,15 @@ test('a rejected synthetic calls release, not ack', async () => {
 
 // Turn-end handler whose n-th call (1-based) answers make(n). A call whose n is in `hold` waits
 // until the test calls `release(n)`, so a run is still in flight exactly as long as a test needs.
-// `now` is a fake clock that moves only on `advance(ms)`; pass it to the plugin (`now` and
-// `runtimeNow`) so every budget and deadline these tests compare is exact, never wall-clock time.
+// `clock` is a fakeClock that drives both the adapter and the runtime (see scriptedPlugin): time
+// moves only on `clock.advance(ms)`, so every budget and deadline these tests compare is exact and
+// no timer runs on the wall clock.
 // `log` records each call's start and end in order.
 // `make` may return `stale` too: the handler returns `out` unchanged, so the adapter sees it.
 /** @param {{ hold?: number[], make?: (n: number) => any, budget?: number }} [opts] */
 function scripted({ hold = [], make = () => null, budget } = {}) {
-  let t = 1_000_000;
-  const now = () => t;
+  const clock = fakeClock();
+  const now = clock.now;
   const gates = new Map();
   const gate = (n) => {
     if (!gates.has(n)) {
@@ -571,16 +572,14 @@ function scripted({ hold = [], make = () => null, budget } = {}) {
     log,
     acks,
     releases,
-    now,
-    advance: (ms) => {
-      t += ms;
-    },
+    clock,
     release: (n) => gate(n).open(),
   };
 }
 
-// A plugin over a scripted handler, on the scripted fake clock.
-const scriptedPlugin = (s) => plugin({ handlers: [s.handler], now: s.now, runtimeNow: s.now });
+// A plugin over a scripted handler: the adapter and the runtime both run on the scripted clock.
+const scriptedPlugin = (s) =>
+  plugin({ handlers: [s.handler], now: s.clock.now, clock: s.clock, runtimeClock: s.clock });
 
 // Every event emitted so far has been applied by the plugin, so its turn ends are queued.
 const applied = (p) => until(() => p.server.applied(), 2000, 'events applied');
@@ -686,9 +685,8 @@ test('a superseded result without stale sends nothing', async () => {
 });
 
 test('a backlog of three turn ends behind a run that used almost all its budget: all three run', async () => {
-  // The fake clock stands still unless advanced, so each budget below is exact. The budget is long
-  // in fake time so the runtime's own deadline timer, which runs on the wall clock, never fires.
-  const s = scripted({ budget: 60_000, hold: [1], make: (n) => ({ context: `run ${n}` }) });
+  // No timer runs on the wall clock, so these are exact: run 1 uses 800 of its 1000 ms.
+  const s = scripted({ budget: 1000, hold: [1], make: (n) => ({ context: `run ${n}` }) });
   const p = await scriptedPlugin(s);
   turn(p.emit, ROOT);
   await until(() => s.calls.length === 1, 2000, 'first run started');
@@ -696,18 +694,18 @@ test('a backlog of three turn ends behind a run that used almost all its budget:
   turn(p.emit, ROOT);
   turn(p.emit, ROOT);
   await applied(p);
-  s.advance(59_000); // run 1 uses all but 1000 ms of its budget
+  await s.clock.advance(800);
   s.release(1);
   await until(() => p.calls.synthetic.length === 1, 4000, 'last result');
-  // Each backlog run gets a fresh 60 000 ms from dequeue; a budget counted from receipt would leave
-  // run 2 the 1000 ms run 1 left over.
+  // Each backlog run gets a fresh 1000 ms from dequeue; a budget counted from receipt would leave
+  // run 2 only the 200 ms run 1 left over.
   assert.deepEqual(
     s.calls.map((c) => [c.n, c.room, c.left]),
     [
-      [1, 60_000, 1000],
-      [2, 60_000, 60_000],
-      [3, 60_000, 60_000],
-      [4, 60_000, 60_000],
+      [1, 1000, 200],
+      [2, 1000, 1000],
+      [3, 1000, 1000],
+      [4, 1000, 1000],
     ],
   );
   // No run timed out: a timeout notice would be part of the delivered text.
