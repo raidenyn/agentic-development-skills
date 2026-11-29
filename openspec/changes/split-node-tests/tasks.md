@@ -17,10 +17,10 @@
 
 ## 4. Shipped-code seams (design D4, D6)
 
-- [ ] 4.1 `GitLookup` + `setGitLookup()` in `src/shared/lib/state.mts`; `gitDir`, `gitCommonDir`, `opencode-adapter` `findRepoRoot` and the three CLIs' `defaultRepo()`/`install()` go through it; the unit preload installs the fs lookup
-- [ ] 4.2 `supervisor.mts` resolves `worker-entry` by its own extension
-- [ ] 4.3 `buildable()` skips `*.test.mts`; build tests prove no colocated or shared test is emitted
-- [ ] 4.4 Minor-bump the three `tool.json` versions; `pnpm run harness:update`
+- [x] 4.1 `GitLookup` + `setGitLookup()` in `src/shared/lib/state.mts`; `gitDir`, `gitCommonDir`, `opencode-adapter` `findRepoRoot` and the three CLIs' `defaultRepo()`/`install()` go through it; the unit preload installs the fs lookup
+- [x] 4.2 `supervisor.mts` resolves `worker-entry` by its own extension
+- [x] 4.3 `buildable()` skips `*.test.mts`; build tests prove no colocated or shared test is emitted
+- [x] 4.4 Minor-bump the three `tool.json` versions; `pnpm run harness:update`
 
 ## 5. Node 24 minimum (design D8)
 

@@ -2,13 +2,12 @@
 // results and notice channels, D5 turn-end queue). A V2 plugin `{id, setup(ctx)}`: tool hooks
 // `execute.before`/`execute.after`, session hooks `prompt`/`context`, and the event stream. Handlers
 // are loaded once at setup and run in workers under the supervisor (runtime.mjs, supervisor.mjs).
-import { execFileSync } from 'node:child_process';
 import { existsSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { capabilityNotice, HOST_CAPABILITIES } from './capabilities.mts';
 import { readHarnessConfig } from '../../shared/lib/config.mts';
 import { CLEANUP_MS, createRuntime, DEFAULT_DEADLINE_MS, failureNotice, loadHandlers, writeTrace } from './runtime.mts';
-import { sessionStateDir, sessionStatePath } from '../../shared/lib/state.mts';
+import { sessionStateDir, sessionStatePath, showToplevel } from '../../shared/lib/state.mts';
 import { skillFromPath } from './skill-path.mts';
 import type { DispatchResult, EventPayload, Handler, HarnessEvent, ToolKind } from '../../shared/lib/handler.types.mts';
 import type { Runtime } from './runtime.mts';
@@ -154,16 +153,7 @@ export function toToolEvent(
 
 function findRepoRoot(ctx: HostObject): string {
   const dir = [ctx?.location?.directory, ctx?.directory, ctx?.worktree].find(isId) ?? process.cwd();
-  try {
-    const top = execFileSync('git', ['rev-parse', '--show-toplevel'], {
-      cwd: dir,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-      timeout: 2000,
-    }).trim();
-    if (top) return top;
-  } catch {}
-  return dir;
+  return showToplevel(dir) ?? dir;
 }
 
 async function defaultRuntime({ repoRoot, host }: { repoRoot: string; host: string }): Promise<PluginRuntime> {

@@ -8,6 +8,8 @@
 // - Git lookups answer from the file system (Task 4).
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import type { WorkerOptions } from 'node:worker_threads';
+import { setGitLookup } from '../../src/shared/lib/state.mts';
+import { fsGitLookup } from './git.mts';
 
 const require = createRequire(import.meta.url);
 const childProcess = require('node:child_process') as typeof import('node:child_process');
@@ -41,4 +43,5 @@ class GuardedWorker extends workerThreads.Worker {
 }
 
 workerThreads.Worker = GuardedWorker as typeof workerThreads.Worker;
+setGitLookup(fsGitLookup());
 syncBuiltinESMExports();

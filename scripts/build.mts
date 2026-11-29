@@ -179,8 +179,10 @@ function listFiles(dir: string): string[] {
 const assetsDir = (skill: string, tool: string) => posix.join('skills', skill, 'assets', tool);
 // Only .mts modules are emitted and only .json data is copied: any other file (a .ts, a hand-written
 // .mjs, a declaration file) would ship unchecked, so it is an error. *.types.mts is never emitted.
-function buildable(rel: string, source: string): boolean {
+export function buildable(rel: string, source: string): boolean {
+  // Tests and type-only files never ship, whatever a tool folder happens to hold.
   if (rel.endsWith('.types.mts')) return false;
+  if (rel.endsWith('.test.mts')) return false;
   if (rel.endsWith('.mts') && !rel.endsWith('.d.mts')) return true;
   if (rel.endsWith('.json')) return true;
   throw new BuildError(`${source}: only .mts modules and .json data can be built; rename it or move it out of src/`);

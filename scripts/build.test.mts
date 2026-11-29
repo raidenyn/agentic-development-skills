@@ -2,7 +2,7 @@
 // emits the in-tool copy. The rest of test-build.mts moves here as `.test.mts` later.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { BuildError, rewriteSpecifiers } from './build.mts';
+import { BuildError, buildable, rewriteSpecifiers } from './build.mts';
 
 function throwsBuild(fn: () => unknown, ...parts: string[]): void {
   assert.throws(fn, (err: unknown) => {
@@ -35,4 +35,12 @@ test('fails on an unlisted shared import', () => {
     '../../shared/lib/other.mts',
     'lib/other.mts',
   );
+});
+
+test('does not emit a colocated test', () => {
+  assert.equal(buildable('lib/a.test.mts', 'src/t1/lib/a.test.mts'), false);
+});
+
+test('does not emit a shared test', () => {
+  assert.equal(buildable('lib/a.test.mts', 'src/shared/lib/a.test.mts'), false);
 });

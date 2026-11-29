@@ -30,25 +30,66 @@ const LOCK_RE = /^gate\.lock\.(\d+)$/;
 const PRUNE_AGE_MS = 3600 * 1000;
 let tmpCounter = 0;
 
-export function gitDir(repoRoot: string): string {
-  return execFileSync('git', ['rev-parse', '--absolute-git-dir'], {
-    cwd: repoRoot,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-  }).trim();
+// The git calls that only locate the repository, as a swappable seam. Tests install a file-system
+// lookup (tests/support/git.mts) instead of running git; with nothing installed the defaults below
+// run git exactly as before.
+export interface GitLookup {
+  gitDir(dir: string): string;
+  gitCommonDir(dir: string): string;
+  showToplevel(dir: string): string | null;
+  isWorkTree(dir: string): boolean;
 }
 
-// The git directory every worktree of the repository shares. No --path-format: older git echoes
-// an unknown option and exits 0; the common dir prints relative in a main checkout.
-export function gitCommonDir(repoRoot: string): string {
-  const out = execFileSync('git', ['rev-parse', '--git-common-dir'], {
-    cwd: repoRoot,
+const run = (args: string[], dir: string): string =>
+  execFileSync('git', args, {
+    cwd: dir,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
     timeout: 2000,
   }).trim();
-  return realpathSync(resolve(repoRoot, out));
+
+const defaultLookup: GitLookup = {
+  gitDir: (repoRoot) => run(['rev-parse', '--absolute-git-dir'], repoRoot),
+  // No --path-format: older git echoes an unknown option and exits 0; the common dir prints
+  // relative in a main checkout.
+  gitCommonDir: (repoRoot) => realpathSync(resolve(repoRoot, run(['rev-parse', '--git-common-dir'], repoRoot))),
+  showToplevel: (dir) => {
+    try {
+      return run(['rev-parse', '--show-toplevel'], dir) || null;
+    } catch {
+      return null;
+    }
+  },
+  isWorkTree: (dir) => {
+    try {
+      return run(['rev-parse', '--is-inside-work-tree'], dir) === 'true';
+    } catch {
+      return false;
+    }
+  },
+};
+
+let lookup: GitLookup = defaultLookup;
+
+/** Merges a fake over the current lookup; the returned restore puts the previous lookup back. */
+export function setGitLookup(fake: Partial<GitLookup> = {}): () => void {
+  const previous = lookup;
+  lookup = { ...lookup, ...fake };
+  return () => {
+    lookup = previous;
+  };
 }
+
+export function gitDir(repoRoot: string): string {
+  return lookup.gitDir(repoRoot);
+}
+
+export function gitCommonDir(repoRoot: string): string {
+  return lookup.gitCommonDir(repoRoot);
+}
+
+export const showToplevel = (dir: string): string | null => lookup.showToplevel(dir);
+export const isWorkTree = (dir: string): boolean => lookup.isWorkTree(dir);
 
 export function toolStateDir(repoRoot: string, tool: string): string {
   return join(gitDir(repoRoot), 'agent-harness', tool);
