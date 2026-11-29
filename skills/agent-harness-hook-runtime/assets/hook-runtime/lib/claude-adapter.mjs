@@ -57,7 +57,8 @@ function editFiles(input, repoRoot, base) {
   return [...new Set(paths.map((p) => repoRelative(p, repoRoot, base)).filter((p) => p !== null))];
 }
 
-export function toEvent(payload, repoRoot) {
+// The parts every event needs, or null when the payload is not one this host maps.
+function payloadIdentity(payload) {
   if (!isObject(payload)) return null;
   const name = payload.hook_event_name;
   const type = Object.hasOwn(TYPES, name) ? TYPES[name] : undefined;
@@ -66,40 +67,63 @@ export function toEvent(payload, repoRoot) {
   // Compaction's own internal agent stops with an empty agent_type; it is not a subagent's turn end.
   if (name === 'SubagentStop' && payload.agent_type === '') return null;
   const agentId = typeof payload.agent_id === 'string' && payload.agent_id ? payload.agent_id : 'main';
-  const event = { type, host: HOST };
+  return { name, type, sessionId: payload.session_id, agentId };
+}
 
-  if (type === 'tool.before' || type === 'tool.after') {
-    const toolName = String(payload.tool_name ?? '');
-    const input = isObject(payload.tool_input) ? payload.tool_input : {};
-    const kind = Object.hasOwn(KINDS, toolName) ? KINDS[toolName] : 'other';
-    const base = typeof payload.cwd === 'string' && payload.cwd ? payload.cwd : repoRoot;
-    event.tool = { name: toolName, kind, input, callId: payload.tool_use_id };
-    if (kind === 'shell' && typeof input.command === 'string') event.command = input.command;
-    if (kind === 'edit') event.files = editFiles(input, repoRoot, base);
-    if (kind === 'skill') {
-      event.skillVia = 'call';
-      if (typeof input.skill === 'string' && input.skill) event.skill = input.skill;
-    }
-    // Only the Read tool can read a skill file: Glob and Grep share the kind but never resolve one.
-    if (toolName === 'Read') {
-      const skill = skillFromPath(input.file_path, base);
-      if (skill) {
-        event.skill = skill;
-        event.skillVia = 'read';
-      }
-    }
-    if (type === 'tool.after') event.ok = name === 'PostToolUse';
-  } else if (type === 'prompt') {
-    event.prompt = typeof payload.prompt === 'string' ? payload.prompt : '';
-  } else if (type === 'session.start') {
-    event.afterCompact = payload.source === 'compact';
-  } else if (type === 'turn.end') {
-    // Only Stop reads background_tasks; on SubagentStop the list can include the stopping agent.
-    // stop_hook_active is ignored: block counting is the handler's job.
-    const tasks = name === 'Stop' && Array.isArray(payload.background_tasks) ? payload.background_tasks : [];
-    event.background = tasks.filter((t) => isObject(t) && t.type === 'subagent' && t.status === 'running').length;
+function skillCallFields(input, event) {
+  event.skillVia = 'call';
+  if (typeof input.skill === 'string' && input.skill) event.skill = input.skill;
+}
+
+function skillReadFields(input, event, base) {
+  const skill = skillFromPath(input.file_path, base);
+  if (skill) {
+    event.skill = skill;
+    event.skillVia = 'read';
   }
-  return { event, sessionId: payload.session_id, agentId };
+}
+
+function toolFields(payload, event, repoRoot) {
+  const toolName = String(payload.tool_name ?? '');
+  const input = isObject(payload.tool_input) ? payload.tool_input : {};
+  const kind = Object.hasOwn(KINDS, toolName) ? KINDS[toolName] : 'other';
+  const base = typeof payload.cwd === 'string' && payload.cwd ? payload.cwd : repoRoot;
+  event.tool = { name: toolName, kind, input, callId: payload.tool_use_id };
+  if (kind === 'shell' && typeof input.command === 'string') event.command = input.command;
+  if (kind === 'edit') event.files = editFiles(input, repoRoot, base);
+  if (kind === 'skill') skillCallFields(input, event);
+  // Only the Read tool can read a skill file: Glob and Grep share the kind but never resolve one.
+  if (toolName === 'Read') skillReadFields(input, event, base);
+  if (event.type === 'tool.after') event.ok = payload.hook_event_name === 'PostToolUse';
+}
+
+function promptFields(payload, event) {
+  event.prompt = typeof payload.prompt === 'string' ? payload.prompt : '';
+}
+
+function sessionFields(payload, event) {
+  event.afterCompact = payload.source === 'compact';
+}
+
+function turnEndFields(payload, event, name) {
+  // Only Stop reads background_tasks; on SubagentStop the list can include the stopping agent.
+  // stop_hook_active is ignored: block counting is the handler's job.
+  const tasks = name === 'Stop' && Array.isArray(payload.background_tasks) ? payload.background_tasks : [];
+  event.background = tasks.filter((t) => isObject(t) && t.type === 'subagent' && t.status === 'running').length;
+}
+
+export function toEvent(payload, repoRoot) {
+  const identity = payloadIdentity(payload);
+  if (!identity) return null;
+  const { name, type, sessionId, agentId } = identity;
+  const event = { type, host: HOST };
+  const body = payload;
+
+  if (type === 'tool.before' || type === 'tool.after') toolFields(body, event, repoRoot);
+  else if (type === 'prompt') promptFields(body, event);
+  else if (type === 'session.start') sessionFields(body, event);
+  else if (type === 'turn.end') turnEndFields(body, event, name);
+  return { event, sessionId, agentId };
 }
 
 const unique = (list) => [...new Set(list.filter((t) => typeof t === 'string' && t))];
