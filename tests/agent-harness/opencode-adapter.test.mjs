@@ -579,7 +579,7 @@ function scripted({ hold = [], make = () => null, budget } = {}) {
 
 // A plugin over a scripted handler: the adapter and the runtime both run on the scripted clock.
 const scriptedPlugin = (s) =>
-  plugin({ handlers: [s.handler], now: s.clock.now, clock: s.clock, runtimeClock: s.clock });
+  plugin({ handlers: [s.handler], now: s.clock.now, clock: s.clock.timers, runtimeClock: s.clock.timers });
 
 // Every event emitted so far has been applied by the plugin, so its turn ends are queued.
 const applied = (p) => until(() => p.server.applied(), 2000, 'events applied');

@@ -183,7 +183,8 @@ export function fakeOpencodeServer({ sessions = {}, synthetic } = {}) {
 
   // True once every subscriber waits for its next event: a plugin that handles each event
   // synchronously in its `for await` loop, as the OpenCode adapter does, has then applied them all.
-  const applied = () => [...subscribers].every((s) => s.idle());
+  // False with no subscriber: a plugin that has not subscribed, or has stopped, applied nothing.
+  const applied = () => subscribers.size > 0 && [...subscribers].every((s) => s.idle());
 
   return { ctx, emit, applied, sessions, calls: log };
 }
@@ -233,7 +234,7 @@ export function fakeClock(start = 1_000_000) {
     t = Math.max(t, timer.at);
     timer.fn();
   };
-  return {
+  const clock = {
     now: () => t,
     setTimer: (fn, ms) => {
       const timer = { at: t + Math.max(0, ms), seq: ++seq, fn };
@@ -245,6 +246,7 @@ export function fakeClock(start = 1_000_000) {
     },
     pending: () => timers.size,
     async advance(ms) {
+      if (!(ms >= 0)) throw new Error(`fake clock: advance(${ms}) would move time backwards`);
       const end = t + ms;
       for (;;) {
         await settle();
@@ -270,6 +272,9 @@ export function fakeClock(start = 1_000_000) {
       }
     },
   };
+  // Only the time source, for createRuntime and createOpencodePlugin options.
+  clock.timers = { now: clock.now, setTimer: clock.setTimer, clearTimer: clock.clearTimer };
+  return clock;
 }
 
 export async function until(fn, ms = 4000, what = 'condition') {

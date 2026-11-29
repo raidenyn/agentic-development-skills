@@ -68,9 +68,9 @@ after(() => repo.cleanup());
 // The work deadline the Claude Code entry gives a handler, in ms after the event was received. The
 // entry runs in this process with `now` standing still, so the result is exact: the host timeout
 // in force minus the 7 s host margin. `payloadRoot` is the checkout the event happened in.
-/** @param {{ dir: string }} r @param {string} fixtureName @param {{ payloadRoot?: string, resolved?: boolean }} [opts] */
+/** @param {{ dir: string }} r @param {string} fixtureName @param {{ payloadRoot?: string, resolved?: boolean, startedBefore?: number }} [opts] */
 async function workBudget(r, fixtureName, opts = {}) {
-  const { payloadRoot = r.dir, resolved = false } = opts;
+  const { payloadRoot = r.dir, resolved = false, startedBefore } = opts;
   const t = Date.now();
   const result = await main({
     stdin: JSON.stringify(fixture(fixtureName, payloadRoot)),
@@ -78,6 +78,7 @@ async function workBudget(r, fixtureName, opts = {}) {
     env: { CLAUDE_PROJECT_DIR: r.dir },
     now: () => t,
     resolved,
+    processStart: startedBefore === undefined ? undefined : t - startedBefore,
   });
   await closeAll({ cleanupDeadline: Date.now() + 1000 });
   const out = JSON.parse(result.text);
@@ -126,10 +127,10 @@ test('timeout at tool.before gives no deny', async () => {
   const clock = fakeClock();
   const start = clock.now();
   const out = await clock.run(
-    rt([{ name: 'slow', events: ['tool.before'], timeouts: { 'tool.before': 50 }, handle: never }], clock).dispatch(
-      { type: 'tool.before' },
-      { ...ids, hostDeadline: start + 1500 },
-    ),
+    rt(
+      [{ name: 'slow', events: ['tool.before'], timeouts: { 'tool.before': 50 }, handle: never }],
+      clock.timers,
+    ).dispatch({ type: 'tool.before' }, { ...ids, hostDeadline: start + 1500 }),
   );
   assert.equal(out.deny, undefined);
   assert.equal(out.notices.length, 1);
@@ -176,7 +177,7 @@ test('the signal is aborted at the deadline', async () => {
             }),
         },
       ],
-      clock,
+      clock.timers,
     ).dispatch({ type: 'prompt' }, { ...ids, hostDeadline: start + 2000 }),
   );
   assert.deepEqual(seen, { at: start + 80, deadline: start + 80 }, 'aborted exactly at the deadline');
@@ -204,7 +205,7 @@ test('a {block} returned 500 ms after the deadline is discarded and reported', a
           },
         },
       ],
-      clock,
+      clock.timers,
     ).dispatch({ type: 'turn.end' }, { ...ids, hostDeadline: clock.now() + 3000 }),
   );
   assert.equal(out.block, undefined);
@@ -236,7 +237,7 @@ test('the whole-event budget skips later handlers', async () => {
         },
       },
     ],
-    { budgetMs: 100, ...clock },
+    { budgetMs: 100, ...clock.timers },
   ).dispatch({ type: 'prompt' }, { ...ids, hostDeadline: clock.now() + 3000 });
   const out = await clock.run(pending);
   assert.deepEqual(calls, ['a']);
@@ -251,7 +252,7 @@ test('a deadline timer that fires early still uses up the budget: later handlers
   // Timers may fire a little before now() reaches their moment. Here each fires 1 ms early, so the
   // clock reads 99 ms when the 100 ms budget's timer ends handler a.
   const clock = fakeClock();
-  const early = { ...clock, setTimer: (fn, ms) => clock.setTimer(fn, Math.max(0, ms - 1)) };
+  const early = { ...clock.timers, setTimer: (fn, ms) => clock.setTimer(fn, Math.max(0, ms - 1)) };
   const calls = [];
   const start = clock.now();
   const pending = rt(
@@ -300,7 +301,7 @@ test('config deadlines override the default', async () => {
           },
         },
       ],
-      clock,
+      clock.timers,
     ).dispatch({ type: 'prompt' }, { ...ids, hostDeadline: start + 3000 });
     const out = await clock.run(pending);
     assert.equal(out.context, undefined);
@@ -380,6 +381,13 @@ test('a stale settings timeout sets the work deadline: 10 s minus the 7 s margin
   const r = await handlerRepo(DEADLINE_HANDLER);
   await r.write('.claude/settings.json', JSON.stringify({ hooks: { PreToolUse: [hookEntry({ timeout: 10 })] } }));
   assert.equal(await workBudget(r, 'PreToolUse-Bash'), 3000);
+});
+
+test('the host timeout counts from process start when the process started before the event was read', async () => {
+  const r = await handlerRepo(DEADLINE_HANDLER);
+  await r.write('.claude/settings.json', JSON.stringify({ hooks: { PreToolUse: [hookEntry({ timeout: 10 })] } }));
+  // Node took 500 ms to start: the host's 10 s ran from then, so 500 ms less is left.
+  assert.equal(await workBudget(r, 'PreToolUse-Bash', { startedBefore: 500 }), 2500);
 });
 
 test('unparsable settings use the mapped timeout', async () => {

@@ -405,7 +405,7 @@ test('a proof called without a signal is aborted at its deadline', async () => {
   };
   const clock = fakeClock();
   const deadline = clock.now() + 80;
-  const text = await clock.run(rt([owner], clock).proof('slow', { ...ids, deadline }));
+  const text = await clock.run(rt([owner], clock.timers).proof('slow', { ...ids, deadline }));
   assert.match(text, /proof slow timed out/);
   assert.equal(aborted, true);
   assert.equal(clock.now(), deadline, 'aborted exactly at its deadline');
@@ -472,7 +472,7 @@ test('armed handler past its deadline denies', async () => {
           },
         },
       ],
-      clock,
+      clock.timers,
     ).dispatch(before(), { ...ids, hostDeadline: clock.now() + 1500 }),
   );
   assert.ok(out.deny.startsWith(`R${JOIN}`), out.deny);
