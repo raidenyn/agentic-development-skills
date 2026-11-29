@@ -145,8 +145,8 @@ that wants to archive once checks are green, as veles and the [PR flow ADR](../a
 do, says so through the [Override seam](#override-seam).
 
 **Monitor by outcome.** The schema says what monitoring achieves, in short: fix failed checks; resolve
-merge conflicts; analyze and address comments. It does not say how; the agent uses whatever PR watching
-the host provides. Routine: agreed in chat, because watching is environment-specific.
+merge conflicts; analyze and address comments. It does not say how; the host's PR watching decides. Routine:
+agreed in chat.
 
 **Monitoring boundaries: agreed.** Every PR the agent opens gets auto-merge armed (`--auto`), so it
 merges once the repository's required checks and approvals pass; the agent never merges directly. It
