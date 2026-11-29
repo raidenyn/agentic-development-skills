@@ -108,7 +108,7 @@ Audit the current repository against a validated checklist of agentic-coding har
 ## B. Specification and process (OpenSpec)
 
 ### B1. One spec system, validated in CI
-- **What:** OpenSpec (`openspec/specs/`, `openspec/changes/`) as the single source of behavioral truth. If SuperSpec/Superpowers skills are used, they run over the same `openspec/` tree, not a second spec tree.
+- **What:** OpenSpec (`openspec/specs/`, `openspec/changes/`) as the single source of behavioral truth. If a skill layer runs on top of OpenSpec, it runs over the same `openspec/` tree, not a second spec tree.
 - **Detect:** `openspec/` exists; only one spec tree; CI runs `openspec validate`.
 - **Add:** CI step `openspec validate --all --strict --json`; optional pre-commit `openspec validate --archived` (checks archived changes have all tasks ticked).
 - **Applies when:** any repo doing non-trivial behavior changes with agents. P0 for M/L or Team; P1 for S+Solo.
@@ -147,7 +147,7 @@ Audit the current repository against a validated checklist of agentic-coding har
 - **Detect:** Whether AGENTS.md says when a spec is required.
 - **Add:** A 3-row table "change type → required process".
 - **Applies when:** B1 applies. P2.
-- **Backed by:** G, D · **Confidence:** High for OpenSpec commands. Low for SuperSpec-specific features (intensity tiers, typed blockers, spec-size caps): check the actual SuperSpec package in use, since several unrelated projects share the name.
+- **Backed by:** G, D · **Confidence:** High for OpenSpec commands. Low for features of a process layer over OpenSpec (intensity tiers, typed blockers, spec-size caps): check the package in use; several unrelated projects share names.
 
 ### B7. Golden principles + scheduled cleanup
 - **What:** A short list of named invariants (`docs/golden-principles.md`) and recurring "garbage collection" / doc-gardening runs that open small PRs.
@@ -484,7 +484,7 @@ Audit the current repository against a validated checklist of agentic-coding har
 - **Backed by:** O, D · **Confidence:** Med (Anthropic's parallel-Claudes compiler experiment shows both throughput and coordination cost).
 
 ### I6. Host-neutral harness
-- **What:** Policy, specs, checks and skills live in the repo, not in T3 Code or one vendor's config. T3 Code is the orchestration UI; OpenSpec/SuperSpec are repo workflows, not T3 providers.
+- **What:** Policy, specs, checks and skills live in the repo, not in T3 Code or one vendor's config. T3 Code is the orchestration UI; OpenSpec and any skill layer over it are repo workflows, not T3 providers.
 - **Detect:** Critical rules only in host-specific files or app settings.
 - **Add:** Move essentials into AGENTS.md / scripts; host files point to them.
 - **Applies when:** >1 agent host, or likely to switch. P1.
