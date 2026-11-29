@@ -60,17 +60,6 @@
       }
     },
     {
-      "includes": ["src/hook-runtime/claude.mts"],
-      "linter": {
-        "rules": {
-          "complexity": {
-            "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 52 } },
-            "noExcessiveLinesPerFunction": { "level": "error", "options": { "maxLines": 127 } }
-          }
-        }
-      }
-    },
-    {
       "includes": ["src/hook-runtime/cli.mts"],
       "linter": {
         "rules": {

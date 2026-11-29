@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { capabilityNotice, HOST_CAPABILITIES } from './lib/capabilities.mts';
 import { CLAUDE_EVENTS, crashOutput, HOST, toEvent, toOutput } from './lib/claude-adapter.mts';
 import { anyHandlerWants, createRuntime, failureNotice, loadHandlers, OUTPUT_MS, writeTrace } from './lib/runtime.mts';
-import type { DispatchResult } from '../shared/lib/handler.types.mts';
+import type { DispatchResult, EventPayload } from '../shared/lib/handler.types.mts';
 
 interface SpawnRun {
   code: number | null;
@@ -27,6 +27,12 @@ export interface MainResult {
   release: (() => Promise<void>) | null;
   cleanupDeadline: number;
 }
+type MainState = {
+  merged: DispatchResult | undefined;
+  type: string;
+  orphaned: Awaited<ReturnType<typeof loadHandlers>>['handlers'] | undefined;
+  handlers: Awaited<ReturnType<typeof loadHandlers>>['handlers'] | undefined;
+};
 
 const HOST_MARGIN_MS = 7000; // work deadline = host deadline - 7 s (cleanup 6 s + output 1 s)
 const GIT_TIMEOUT_MS = 2000;
@@ -67,6 +73,35 @@ function emit(text: string): void {
   while (offset < bytes.length) offset += writeSync(1, bytes, offset, bytes.length - offset);
 }
 
+// The matching hook timeouts in one settings file: every command that runs `claude.mjs`, with its
+// numeric timeout or the mapped fallback.
+function hookTimeout(hook: any, fallback: number): number | undefined {
+  if (typeof hook?.command !== 'string' || !hook.command.includes('claude.mjs')) return undefined;
+  const value =
+    typeof hook.timeout === 'number' && Number.isFinite(hook.timeout) && hook.timeout > 0 ? hook.timeout : fallback;
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+function settingsTimeouts(file: string, name: string, fallback: number): number[] {
+  let parsed: any;
+  try {
+    parsed = JSON.parse(readFileSync(file, 'utf8'));
+  } catch {
+    return [];
+  }
+  const hooks = parsed?.hooks?.[name];
+  if (!Array.isArray(hooks)) return [];
+  const values: number[] = [];
+  for (const entry of hooks) {
+    if (!Array.isArray(entry?.hooks)) continue;
+    for (const hook of entry.hooks) {
+      const value = hookTimeout(hook, fallback);
+      if (value !== undefined) values.push(value);
+    }
+  }
+  return values;
+}
+
 // The smallest timeout the session project's `.claude/settings.json` or `.claude/settings.local.json`
 // gives this runtime's own hook, or undefined when no such entry exists. A missing or invalid timeout
 // counts as 10 s at PreToolUse (the older mapped value) and as the mapped timeout elsewhere.
@@ -76,26 +111,8 @@ function configuredTimeout(name: string, env: NodeJS.ProcessEnv): number | undef
   const fallback = name === 'PreToolUse' ? 10 : CLAUDE_EVENTS[name];
   let smallest: number | undefined;
   for (const file of ['settings.json', 'settings.local.json']) {
-    let parsed: any;
-    try {
-      parsed = JSON.parse(readFileSync(join(project, '.claude', file), 'utf8'));
-    } catch {
-      continue;
-    }
-    const hooks = parsed?.hooks?.[name];
-    if (!Array.isArray(hooks)) continue;
-    for (const entry of hooks) {
-      if (!Array.isArray(entry?.hooks)) continue;
-      for (const hook of entry.hooks) {
-        if (typeof hook?.command !== 'string' || !hook.command.includes('claude.mjs')) continue;
-        const value =
-          typeof hook.timeout === 'number' && Number.isFinite(hook.timeout) && hook.timeout > 0
-            ? hook.timeout
-            : fallback;
-        if (typeof value === 'number' && Number.isFinite(value)) {
-          smallest = smallest === undefined ? value : Math.min(smallest, value);
-        }
-      }
+    for (const value of settingsTimeouts(join(project, '.claude', file), name, fallback)) {
+      smallest = smallest === undefined ? value : Math.min(smallest, value);
     }
   }
   return smallest;
@@ -272,6 +289,207 @@ const parse = (text: string): any => {
   }
 };
 
+// The host and cleanup deadlines for this event: the host's own deadline when a delegating entry
+// already computed one, else the resolved or mapped timeout. `configured` is read either way.
+function hostDeadlines(
+  name: string,
+  {
+    start,
+    processStart,
+    resolved,
+    givenHostDeadline,
+    env,
+  }: {
+    start: number;
+    processStart: number | undefined;
+    resolved: boolean;
+    givenHostDeadline: number | undefined;
+    env: NodeJS.ProcessEnv;
+  },
+): { hostDeadline: number; cleanupDeadline: number } {
+  const base = processStart === undefined ? start : Math.min(start, processStart);
+  const configured = configuredTimeout(name, env);
+  const hostDeadline =
+    givenHostDeadline ??
+    (resolved
+      ? start + (name === 'PreToolUse' ? 10000 : (CLAUDE_EVENTS[name] as number) * 1000)
+      : base + Math.min(CLAUDE_EVENTS[name] as number, configured ?? Infinity) * 1000);
+  return { hostDeadline, cleanupDeadline: hostDeadline - OUTPUT_MS };
+}
+
+// Another worktree of the same repository: its own copy handles the event (design D2). The listener
+// reaches this copy's closeAll through the module-level delegate (design D4).
+async function delegateToWorktree(
+  repoRoot: string,
+  opts: {
+    stdin: unknown;
+    cwd: string;
+    env: NodeJS.ProcessEnv;
+    spawn: Spawn;
+    now: () => number;
+    start: number;
+    hostDeadline: number;
+    empty: MainResult;
+  },
+): Promise<MainResult> {
+  const entry = join(repoRoot, '.agents', 'harness', 'hook-runtime', 'claude.mjs');
+  if (!existsSync(entry)) return opts.empty;
+  const mod = await import(pathToFileURL(entry).href);
+  if (typeof mod.main !== 'function') throw new Error(`${entry} exports no main`);
+  delegate = mod;
+  let first = true;
+  const startClock = () => {
+    if (!first) return opts.now();
+    first = false;
+    return opts.start;
+  };
+  return await mod.main({
+    stdin: opts.stdin,
+    cwd: opts.cwd,
+    env: { ...opts.env, CLAUDE_PROJECT_DIR: repoRoot },
+    spawn: opts.spawn,
+    now: startClock,
+    resolved: true,
+    hostDeadline: opts.hostDeadline,
+  });
+}
+
+// No installed handler wants this event: return before loading any handler (design D2).
+function skipUnsubscribed(
+  repoRoot: string,
+  type: string,
+  event: EventPayload,
+  opts: { start: number; env: NodeJS.ProcessEnv; now: () => number; empty: MainResult },
+): MainResult | null {
+  if (type !== 'tool.before' && type !== 'tool.after') return null;
+  if (anyHandlerWants(repoRoot, event)) return null;
+  writeTrace(
+    repoRoot,
+    {
+      event: type,
+      processStart: performance.timeOrigin,
+      receivedAt: opts.start,
+      settledAt: opts.now(),
+      skipped: 'no-subscriber',
+      outcomes: {},
+    },
+    opts.env,
+  );
+  return opts.empty;
+}
+
+// Load the handlers, hand them to a runtime and dispatch. The orphaned record covers a throw between
+// the load and the runtime owning them, so their workers do not keep an in-process caller alive.
+async function dispatchEvent(
+  state: MainState,
+  opts: {
+    repoRoot: string;
+    event: EventPayload;
+    sessionId: string;
+    agentId: string;
+    hostDeadline: number;
+    env: NodeJS.ProcessEnv;
+    now: () => number;
+  },
+): Promise<number> {
+  const { handlers, problems } = await loadHandlers(opts.repoRoot);
+  state.handlers = handlers;
+  state.orphaned = handlers;
+  const handlersLoadedAt = opts.now();
+  const runtime = createRuntime({ repoRoot: opts.repoRoot, host: HOST, handlers, problems, now: opts.now });
+  runtimes.add(runtime);
+  state.orphaned = undefined;
+  state.merged = await runtime.dispatch(opts.event, {
+    sessionId: opts.sessionId,
+    agentId: opts.agentId,
+    hostDeadline: opts.hostDeadline,
+    workDeadline: opts.hostDeadline - HOST_MARGIN_MS,
+    onArm: (handler, text, phase) => {
+      if (text === null) delete slot.armed[handler];
+      else slot.armed[handler] = text;
+      // Test-only: can only turn an already-armed call into a deny, never open one.
+      if (text !== null && opts.env.HOOK_RUNTIME_TEST_REJECT_AFTER_ARM === phase) Promise.reject(new Error('test'));
+    },
+  });
+  return handlersLoadedAt;
+}
+
+// Write the trace and the merged result. The trace write and its now() read stay after `state.merged`
+// was assigned, so a throw there still reaches the catch with the deny or release it holds.
+async function toMainResult(
+  state: MainState,
+  opts: {
+    name: string;
+    start: number;
+    handlersLoadedAt: number;
+    repoRoot: string;
+    env: NodeJS.ProcessEnv;
+    now: () => number;
+    cleanupDeadline: number;
+    capabilities: typeof HOST_CAPABILITIES;
+  },
+): Promise<MainResult> {
+  const merged = state.merged as DispatchResult;
+  writeTrace(
+    opts.repoRoot,
+    {
+      event: state.type,
+      processStart: performance.timeOrigin,
+      receivedAt: opts.start,
+      handlersLoadedAt: opts.handlersLoadedAt,
+      settledAt: opts.now(),
+      outcomes: merged.outcomes ?? {},
+    },
+    opts.env,
+  );
+  // The capability check runs at session.start and adds a context line when something is missing.
+  const missing =
+    state.type === 'session.start' ? capabilityNotice(HOST, state.handlers ?? [], opts.capabilities) : null;
+  const result = missing ? { ...merged, notices: [...(merged.notices ?? []), missing] } : merged;
+  const out = toOutput(opts.name, result);
+  const text = out ? JSON.stringify(out) : '';
+  const written = out && typeof out.reason === 'string' && out.decision === 'block';
+  if (!written && result.release) await bounded(result.release, opts.cleanupDeadline)();
+  return {
+    text,
+    ack: written && result.ack ? bounded(result.ack, opts.cleanupDeadline) : null,
+    release: written && result.release ? bounded(result.release, opts.cleanupDeadline) : null,
+    cleanupDeadline: opts.cleanupDeadline,
+  };
+}
+
+// Every failure path: release a block merged before the throw, close orphaned handlers, then answer
+// with the merged deny, the armed deny, or the ordinary failure notice.
+async function failureResult(
+  state: MainState,
+  opts: { err: unknown; empty: MainResult; name: string; cleanupDeadline: number },
+): Promise<MainResult> {
+  if (state.merged?.release) await bounded(state.merged.release, opts.cleanupDeadline)();
+  if (state.orphaned) {
+    await Promise.allSettled(
+      state.orphaned.map((handler) =>
+        Promise.resolve()
+          .then(() => handler.close?.())
+          .catch(() => {}),
+      ),
+    );
+  }
+  const reason = errText(opts.err);
+  // A deny the dispatch already merged is still the answer, even when the failure came later.
+  if (typeof state.merged?.deny === 'string') {
+    const out = toOutput(opts.name, state.merged);
+    return { ...opts.empty, text: out ? JSON.stringify(out) : '', cleanupDeadline: opts.cleanupDeadline };
+  }
+  const armedNames = Object.keys(slot.armed).sort();
+  if (armedNames.length) {
+    const denial = `${armedNames.map((n) => slot.armed[n]).join('\n\n')}\n\nhook-runtime failed on tool.before: ${reason}`;
+    const out = toOutput(opts.name, { deny: denial });
+    return { ...opts.empty, text: out ? JSON.stringify(out) : '', cleanupDeadline: opts.cleanupDeadline };
+  }
+  const out = toOutput(opts.name, { notices: [failureNotice('hook-runtime', state.type, reason)] });
+  return { ...opts.empty, text: out ? JSON.stringify(out) : '', cleanupDeadline: opts.cleanupDeadline };
+}
+
 // main({stdin, cwd, env, spawn, now, capabilities}) -> {text, ack, release, cleanupDeadline}. `ack`
 // is called once `text` was written, `release` when it could not be; both are bounded by
 // cleanupDeadline.
@@ -308,19 +526,16 @@ export async function main({
   const payload = parse(String(stdin ?? ''));
   const name = payload?.hook_event_name;
   if (!Object.hasOwn(CLAUDE_EVENTS, name ?? '')) return empty;
-  const base = processStart === undefined ? start : Math.min(start, processStart);
-  const configured = configuredTimeout(name, env);
-  const hostDeadline =
-    givenHostDeadline ??
-    (resolved
-      ? start + (name === 'PreToolUse' ? 10000 : (CLAUDE_EVENTS[name] as number) * 1000)
-      : base + Math.min(CLAUDE_EVENTS[name] as number, configured ?? Infinity) * 1000);
-  const cleanupDeadline = hostDeadline - OUTPUT_MS;
-  let merged: DispatchResult | undefined;
-  let type: string = 'event';
-  // Handlers loaded but not yet owned by a runtime. A throw before the runtime exists must close
-  // them, or their workers keep an in-process caller alive.
-  let orphaned: Awaited<ReturnType<typeof loadHandlers>>['handlers'] | undefined;
+  const { hostDeadline, cleanupDeadline } = hostDeadlines(name, {
+    start,
+    processStart,
+    resolved,
+    givenHostDeadline,
+    env,
+  });
+  // One record for the values the catch reads. `type` starts as the generic event name; handlers are
+  // orphaned only between the load and the runtime that owns them.
+  const state: MainState = { merged: undefined, type: 'event', orphaned: undefined, handlers: undefined };
   try {
     const found =
       resolved && env.CLAUDE_PROJECT_DIR
@@ -330,115 +545,33 @@ export async function main({
     const repoRoot = found.root;
     const mapped = toEvent(payload, repoRoot);
     if (!mapped) return empty;
-    type = mapped.event.type;
+    state.type = mapped.event.type;
     if (env.CLAUDE_PROJECT_DIR && repoRoot !== env.CLAUDE_PROJECT_DIR) {
-      // Another worktree of the same repository: its own copy handles the event (design D2).
-      const entry = join(repoRoot, '.agents', 'harness', 'hook-runtime', 'claude.mjs');
-      if (!existsSync(entry)) return empty;
-      const mod = await import(pathToFileURL(entry).href);
-      if (typeof mod.main !== 'function') throw new Error(`${entry} exports no main`);
-      // The listener reaches this copy's closeAll through the module-level delegate (design D4).
-      delegate = mod;
-      let first = true;
-      const startClock = () => {
-        if (!first) return now();
-        first = false;
-        return start;
-      };
-      return await mod.main({
-        stdin,
-        cwd,
-        env: { ...env, CLAUDE_PROJECT_DIR: repoRoot },
-        spawn,
-        now: startClock,
-        resolved: true,
-        hostDeadline,
-      });
+      return await delegateToWorktree(repoRoot, { stdin, cwd, env, spawn, now, start, hostDeadline, empty });
     }
-    if ((type === 'tool.before' || type === 'tool.after') && !anyHandlerWants(repoRoot, mapped.event)) {
-      // No installed handler wants this event: return before loading any handler (design D2).
-      writeTrace(
-        repoRoot,
-        {
-          event: type,
-          processStart: performance.timeOrigin,
-          receivedAt: start,
-          settledAt: now(),
-          skipped: 'no-subscriber',
-          outcomes: {},
-        },
-        env,
-      );
-      return empty;
-    }
-    const { handlers, problems } = await loadHandlers(repoRoot);
-    orphaned = handlers;
-    const handlersLoadedAt = now();
-    const runtime = createRuntime({ repoRoot, host: HOST, handlers, problems, now });
-    runtimes.add(runtime);
-    orphaned = undefined;
-    merged = await runtime.dispatch(mapped.event, {
+    const skipped = skipUnsubscribed(repoRoot, state.type, mapped.event, { start, env, now, empty });
+    if (skipped) return skipped;
+    const handlersLoadedAt = await dispatchEvent(state, {
+      repoRoot,
+      event: mapped.event,
       sessionId: mapped.sessionId,
       agentId: mapped.agentId,
       hostDeadline,
-      workDeadline: hostDeadline - HOST_MARGIN_MS,
-      onArm: (handler, text, phase) => {
-        if (text === null) delete slot.armed[handler];
-        else slot.armed[handler] = text;
-        // Test-only: can only turn an already-armed call into a deny, never open one.
-        if (text !== null && env.HOOK_RUNTIME_TEST_REJECT_AFTER_ARM === phase) Promise.reject(new Error('test'));
-      },
-    });
-    writeTrace(
-      repoRoot,
-      {
-        event: type,
-        processStart: performance.timeOrigin,
-        receivedAt: start,
-        handlersLoadedAt,
-        settledAt: now(),
-        outcomes: merged.outcomes ?? {},
-      },
       env,
-    );
-    // The capability check runs at session.start and adds a context line when something is missing.
-    const missing = type === 'session.start' ? capabilityNotice(HOST, handlers, capabilities) : null;
-    if (missing) merged = { ...merged, notices: [...(merged.notices ?? []), missing] };
-    const out = toOutput(name, merged);
-    const text = out ? JSON.stringify(out) : '';
-    const written = out && typeof out.reason === 'string' && out.decision === 'block';
-    if (!written && merged.release) await bounded(merged.release, cleanupDeadline)();
-    return {
-      text,
-      ack: written && merged.ack ? bounded(merged.ack, cleanupDeadline) : null,
-      release: written && merged.release ? bounded(merged.release, cleanupDeadline) : null,
+      now,
+    });
+    return await toMainResult(state, {
+      name,
+      start,
+      handlersLoadedAt,
+      repoRoot,
+      env,
+      now,
       cleanupDeadline,
-    };
+      capabilities,
+    });
   } catch (err) {
-    if (merged?.release) await bounded(merged.release, cleanupDeadline)();
-    if (orphaned) {
-      await Promise.allSettled(
-        orphaned.map((handler) =>
-          Promise.resolve()
-            .then(() => handler.close?.())
-            .catch(() => {}),
-        ),
-      );
-    }
-    const reason = errText(err);
-    // A deny the dispatch already merged is still the answer, even when the failure came later.
-    if (typeof merged?.deny === 'string') {
-      const out = toOutput(name, merged);
-      return { ...empty, text: out ? JSON.stringify(out) : '', cleanupDeadline };
-    }
-    const armedNames = Object.keys(slot.armed).sort();
-    if (armedNames.length) {
-      const denial = `${armedNames.map((n) => slot.armed[n]).join('\n\n')}\n\nhook-runtime failed on tool.before: ${reason}`;
-      const out = toOutput(name, { deny: denial });
-      return { ...empty, text: out ? JSON.stringify(out) : '', cleanupDeadline };
-    }
-    const out = toOutput(name, { notices: [failureNotice('hook-runtime', type, reason)] });
-    return { ...empty, text: out ? JSON.stringify(out) : '', cleanupDeadline };
+    return await failureResult(state, { err, empty, name, cleanupDeadline });
   }
 }
 
