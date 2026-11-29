@@ -158,7 +158,7 @@
       "linter": {
         "rules": {
           "complexity": {
-            "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 23 } }
+            "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 17 } }
           }
         }
       }
