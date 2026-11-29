@@ -140,6 +140,8 @@ async function deliver(env, stateDir, event, ctx, options, rules, proofs) {
 // an expired event records nothing.
 function decideLocked(decision, ledger, ctx, locked) {
   if (!locked) {
+    // A lost lock must not swallow a gate: the runtime's failure notice names the manual. A
+    // moment still returns its context, which costs at most a second delivery in that event.
     if (decision.result !== null && 'deny' in decision.result) throw new Error(LOST);
     if (expired(ctx)) return null;
     return { ledger, value: decision.result };
@@ -209,9 +211,10 @@ async function gatedCommand(env, stateDir, event, ctx, options) {
 
 // The block one turn end hands back: its text and the release that removes its record.
 
-// The release takes its own window from the moment it is called, never the event's deadline or
-// signal. It removes exactly its own record; a lost lock, whether at acquisition or at the write,
-// keeps the record and resolves, which errs toward one missed reminder over a repeated one.
+// OpenCode releases a superseded block after the event has ended, so the release takes its own
+// window from the moment it is called, never the event's deadline or signal. It removes exactly
+// its own record; a lost lock, whether at acquisition or at the write, keeps the record and
+// resolves, which errs toward one missed reminder over a repeated one.
 async function releaseStop(env, session, id, lock) {
   const until = Date.now() + RELEASE_MS;
   try {

@@ -169,6 +169,8 @@ function decideLocked(
   locked: boolean,
 ): { ledger: Ledger; value: DecisionResult } | null {
   if (!locked) {
+    // A lost lock must not swallow a gate: the runtime's failure notice names the manual. A
+    // moment still returns its context, which costs at most a second delivery in that event.
     if (decision.result !== null && 'deny' in decision.result) throw new Error(LOST);
     if (expired(ctx)) return null;
     return { ledger, value: decision.result };
@@ -255,9 +257,10 @@ interface StopBlock {
   release: () => Promise<void>;
 }
 
-// The release takes its own window from the moment it is called, never the event's deadline or
-// signal. It removes exactly its own record; a lost lock, whether at acquisition or at the write,
-// keeps the record and resolves, which errs toward one missed reminder over a repeated one.
+// OpenCode releases a superseded block after the event has ended, so the release takes its own
+// window from the moment it is called, never the event's deadline or signal. It removes exactly
+// its own record; a lost lock, whether at acquisition or at the write, keeps the record and
+// resolves, which errs toward one missed reminder over a repeated one.
 async function releaseStop(env: Env, session: string, id: string, lock: Ctx['lock']): Promise<void> {
   const until = Date.now() + RELEASE_MS;
   try {

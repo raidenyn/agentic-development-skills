@@ -24,7 +24,7 @@
       "version": "0.4.1",
       "files": {
         "cli.mjs": "fccc090761314e53c6eff5850d65ef7929b1df2bce2c0880ec3f09a091324cef",
-        "handler.mjs": "09335ed77b718bb59768e4b6a84dc02f1c8b780e3bc520c426d65c1117a6b7aa",
+        "handler.mjs": "ab3964cb205d2881b3a9bb8d9514657b8a7bd94a380bfcb525f0386534433780",
         "lib/config.mjs": "afcabd0f71591de520665f08798e5456e5abdb6ed95bb4ff6a79f24739270d40",
         "lib/deliver.mjs": "6cfb8c6d0d39c5d3905608b9bd31c56605eafa5f45247c3958f3e7ea021e4760",
         "lib/install.mjs": "b03bb4f41632268ac059d9da9d7d08ae0cdcdf1aa240db6ee347ab9c8c192388",
