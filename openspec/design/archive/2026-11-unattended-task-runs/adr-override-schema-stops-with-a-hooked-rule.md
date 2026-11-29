@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted |
+| Status | Superseded by [RFC: Own the Superspec schema in a fork](../2026-11-superspec-fork/rfc-own-the-superspec-schema-in-a-fork.md) |
 | Date | 2026-11-25 |
 | Decider | Repository owner (raidenyn) |
 | Refines | [Schema override](rfc-run-board-tasks-unattended.md#schema-override) |

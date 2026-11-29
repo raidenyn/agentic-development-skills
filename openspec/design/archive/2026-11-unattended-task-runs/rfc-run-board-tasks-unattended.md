@@ -7,7 +7,7 @@
 | Decider | Repository owner (raidenyn) |
 | Review by | 2026-12-02 |
 | Created / Updated | 2026-11-25 / 2026-11-25 |
-| Links | Builds on the [agent harness RFC](../2026-11-agent-harness/rfc-split-agent-harness-into-node-skills.md). Decision records in this folder: [conductor](adr-one-conductor-thread-per-board.md), [run state](adr-keep-run-state-on-the-board.md), [model switch](adr-switch-models-once-and-start-from-files.md), [decision policy](adr-decide-by-policy-and-ask-in-the-thread.md), [schema override](adr-override-schema-stops-with-a-hooked-rule.md), [pull request flow](adr-archive-before-review-and-watch-from-the-thread.md). Evidence: [spike findings](spike-findings.md) |
+| Links | Builds on the [agent harness RFC](../2026-11-agent-harness/rfc-split-agent-harness-into-node-skills.md). Decision records in this folder: [conductor](adr-one-conductor-thread-per-board.md), [run state](adr-keep-run-state-on-the-board.md), [model switch](adr-switch-models-once-and-start-from-files.md), [decision policy](adr-decide-by-policy-and-ask-in-the-thread.md), [schema override](adr-override-schema-stops-with-a-hooked-rule.md), [pull request flow](adr-archive-before-review-and-watch-from-the-thread.md). Evidence: [spike findings](spike-findings.md). Partly superseded by [RFC: Own the Superspec schema in a fork](../2026-11-superspec-fork/rfc-own-the-superspec-schema-in-a-fork.md): Schema override, PR flow, the Settings rule-file entry, the M2 dependencies and the M5 outcome. |
 
 Reading order: [Summary](#summary) and [What changes](#what-changes) (2 min) · add [How it works today](#how-it-works-today), [Proposal](#proposal), [Contracts](#contracts), [Milestones](#milestones), [Drawbacks and risks](#drawbacks-and-risks) (10 min) · [Decisions to approve](#decisions-to-approve) last. The decision records hold the reasoning and the rejected options.
 
@@ -142,8 +142,10 @@ Legend: `waiting` and `parked` free the thread's slot; `care` is the wait for ch
 
 - <a id="model-switch"></a>**Model switch.** One thread and one worktree per task. Opus plans, GPT-6.2 Sol reviews as a child agent, DeepSeek implements and looks after the PR. The conductor switches the thread once, and the coding model starts a fresh apply session from the saved files. Reviews run at most 5 rounds, then the review model makes the fix. [Record](adr-switch-models-once-and-start-from-files.md).
 - <a id="schema-override"></a>**Schema override.** A run is unattended exactly when the conductor started it. One hooked rule per repository says what to do at each of the schema's owner stops, and a new stop predicate holds a turn open mid-phase. The schema is not edited, and a session the owner starts by hand keeps every stop. [Record](adr-override-schema-stops-with-a-hooked-rule.md).
+  Superseded by [One schema, every session](../2026-11-superspec-fork/rfc-own-the-superspec-schema-in-a-fork.md#one-schema) and [Supersedes in part](../2026-11-superspec-fork/rfc-own-the-superspec-schema-in-a-fork.md#supersedes).
 - <a id="questions"></a>**Questions.** The task thread asks in its own T3 thread and waits; no timeout counts as consent. [Record](adr-decide-by-policy-and-ask-in-the-thread.md).
 - <a id="pr-flow"></a>**PR flow.** Draft PR, green checks, archive, review of the head, ready with auto-merge, owner approval. The task thread holds T3's PR watch and fixes what it reports. [Record](adr-archive-before-review-and-watch-from-the-thread.md).
+  Superseded in part (archive order, approval check) by [Ship flow](../2026-11-superspec-fork/rfc-own-the-superspec-schema-in-a-fork.md#ship-flow).
 - <a id="publish-unasked"></a>**Publish unasked.** In a conductor-started run, `task-publishing` publishes a newly broken-down milestone's tasks without its approval and dry-run wait.
 - <a id="milestone-close"></a>**Milestone close.** Stays with the owner for now.
 
@@ -189,6 +191,7 @@ Legend: `waiting` and `parked` free the thread's slot; `care` is the wait for ch
 - **Produced by:** M1. **Consumed by:** M2, M3, M4.
 - **Compatibility:** additive. A released name is never changed.
 - **Stability:** frozen.
+- Superseded by [Supersedes in part](../2026-11-superspec-fork/rfc-own-the-superspec-schema-in-a-fork.md#supersedes) for the `repo-unattended-run.md` entry: retired, its name reserved.
 
 ### Left to implementation
 
@@ -244,6 +247,8 @@ Each decision record lists the options it rejected. Three have no record:
 | M3 PR care and recovery | The task thread fixes conflicts, failed checks and review comments; a thread killed mid-phase resumes without duplicate work; parked tasks are reported once | | Decision policy, Run record, Phase report | M2 | ~3 PRs | planned |
 | M4 Planning items | A Ready planning item runs the breakdown and publishes the tasks; a plan item prepares the milestone close and asks the owner | | Decision policy, Run record, Settings | M2 | ~3 PRs | planned |
 | M5 Veles adoption | Veles's board is onboarded with keyed tasks and its own override rule, and runs through the same loop | | all four | M3 | ~2 PRs | planned |
+
+Superseded by [Milestones](../2026-11-superspec-fork/rfc-own-the-superspec-schema-in-a-fork.md#milestones) and [Supersedes in part](../2026-11-superspec-fork/rfc-own-the-superspec-schema-in-a-fork.md#supersedes): M2 also depends on that RFC's M1 and M2 and starts by migrating `line-mcp`; M5 migrates veles with `superspec-setup` instead of adding its own override rule.
 
 <a id="milestone-order"></a>The loop comes first because it needs nothing from the harness RFC beyond its settings layout, so it can be built while that RFC is implemented. M2 needs the harness's rule delivery, gates and stop handling in `line-mcp` (harness M2) and its verify gate (harness M1); the new stop predicate is produced in M2 here. Harness M3 and M4 are not needed. M3 and M4 can run in parallel.
 

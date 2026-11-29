@@ -6,6 +6,7 @@
 | Date | 2026-11-25 |
 | Decider | Repository owner (raidenyn) |
 | Refines | [PR flow](rfc-run-board-tasks-unattended.md#pr-flow) |
+| Links | Partly superseded by [RFC: Own the Superspec schema in a fork](../2026-11-superspec-fork/rfc-own-the-superspec-schema-in-a-fork.md): archive order, approval check |
 
 ## Context
 
@@ -19,6 +20,9 @@ We will order the end of a task's run so that the owner's approval is the last s
 
 1. The task thread opens the pull request as a **draft** when implementation is done.
 2. When the checks are green, it archives the OpenSpec change, exactly once, and pushes.
+
+   Superseded by [Ship flow](../2026-11-superspec-fork/rfc-own-the-superspec-schema-in-a-fork.md#ship-flow): archive moves before the PR.
+
 3. The review model reviews the whole head.
 4. The thread marks the pull request **ready** and arms auto-merge.
 5. The owner approves, and GitHub merges. The merge closes the issue through the closing keyword.
@@ -28,6 +32,8 @@ Pull request handling is the task thread's duty from start to merge. The thread 
 A fix pushed after the owner's approval dismisses it. The thread reviews the new head and the owner approves again. An approval never stops the agent from pushing a needed fix.
 
 Onboarding checks that the repository requires at least one approval. This repository requires none today, so auto-merge here would merge without the owner until that is changed.
+
+Superseded by [Supersedes in part](../2026-11-superspec-fork/rfc-own-the-superspec-schema-in-a-fork.md#supersedes): auto-merge no longer waits for this check.
 
 ## Options considered
 
