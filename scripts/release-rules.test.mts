@@ -9,7 +9,7 @@ const PACKAGE_URL = new URL('../package.json', import.meta.url);
 const NVMRC_URL = new URL('../.nvmrc', import.meta.url);
 const REPOSITORY_URL = 'https://github.com/raidenyn/agentic-development-skills.git';
 
-const config = JSON.parse(await readFile(CONFIG_URL, 'utf8'));
+const config = JSON.parse(await readFile(CONFIG_URL, 'utf8')) as any;
 
 /** The config for one plugin from the explicit `plugins` array (never `{}` by accident). */
 function pluginConfig(name: string): Record<string, unknown> {
@@ -18,7 +18,7 @@ function pluginConfig(name: string): Record<string, unknown> {
   return Array.isArray(entry) ? (entry[1] ?? {}) : {};
 }
 
-function context(messages: string[]) {
+function context(messages: string[]): any {
   return {
     cwd: process.cwd(),
     env: {},

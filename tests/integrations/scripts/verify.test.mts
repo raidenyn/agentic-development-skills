@@ -5,9 +5,9 @@ import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { runNode } from '../tests/support/process.mts';
+import { runNode } from '../../support/process.mts';
 
-const script = resolve(dirname(fileURLToPath(import.meta.url)), 'verify.mts');
+const script = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'scripts', 'verify.mts');
 
 test('an invalid .json file fails the edit run', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'repo-verify-'));

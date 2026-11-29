@@ -18,7 +18,7 @@
     "test:unit": "node --disable-warning=ExperimentalWarning --import ./tests/support/unit-preload.mts --test \"src/**/*.test.mts\" \"scripts/**/*.test.mts\" \"tests/support/**/*.test.mts\"",
     "test:integration": "node --disable-warning=ExperimentalWarning --test \"tests/integrations/**/*.test.mts\"",
     "test:tools": "node --disable-warning=ExperimentalWarning --import ./tests/support/unit-preload.mts --test \"src/**/*.test.mts\" \"tests/support/**/*.test.mts\" && node --disable-warning=ExperimentalWarning --test \"tests/integrations/hook-runtime/**/*.test.mts\" \"tests/integrations/verify-gate/**/*.test.mts\" \"tests/integrations/hooked-rules/**/*.test.mts\" \"tests/integrations/build/**/*.test.mts\" && node --disable-warning=ExperimentalWarning --test \"tests/agent-harness/*.test.mjs\"",
-    "test:legacy": "node --test scripts/test-build.mts scripts/test-verify.mts scripts/test-release-rules.mts scripts/test-release-lifecycle.mts scripts/test-project-ready.mts \"tests/agent-harness/*.test.mjs\""
+    "test:legacy": "node --test \"tests/agent-harness/*.test.mjs\""
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.6",

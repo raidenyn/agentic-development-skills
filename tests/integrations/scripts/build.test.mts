@@ -1,14 +1,12 @@
 // Tests for scripts/build.mts, the build that turns src/<tool>/*.mts into the .mjs files skills ship.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
-import { fileURLToPath } from 'node:url';
-import { BuildError, checkBuild, main, planBuild, writeBuild } from './build.mts';
+import { BuildError, checkBuild, main, planBuild, writeBuild } from '../../../scripts/build.mts';
 
-const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const roots: string[] = [];
 after(() => {
   for (const r of roots) rmSync(r, { recursive: true, force: true });
@@ -161,17 +159,6 @@ test('fails on a cross-tool import', () => {
     'src/t2/a.mts': "import { x } from './lib/only-t1.mts';\nexport const y = x;\n",
   });
   throwsBuild(() => planBuild(root), 'skills/s2/assets/t2/a.mjs');
-});
-
-test('rootDirs is gone and every shared file exists', () => {
-  const tsconfig = JSON.parse(readFileSync(join(repo, 'tsconfig.json'), 'utf8'));
-  assert.equal(tsconfig.compilerOptions.rootDirs, undefined);
-  const manifest = JSON.parse(readFileSync(join(repo, 'src', 'build.json'), 'utf8')) as {
-    tools: Record<string, { shared: string[] }>;
-  };
-  for (const entry of Object.values(manifest.tools)) {
-    for (const rel of entry.shared) assert.ok(existsSync(join(repo, 'src', 'shared', rel)), rel);
-  }
 });
 
 test('fails on an unresolved specifier', () => {

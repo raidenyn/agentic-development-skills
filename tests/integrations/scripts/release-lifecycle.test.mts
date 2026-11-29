@@ -8,7 +8,7 @@ import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-const ROOT = fileURLToPath(new URL('..', import.meta.url));
+const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const SEMANTIC_RELEASE = path.join(ROOT, 'node_modules', '.bin', 'semantic-release');
 const CONFIG_FILE = path.join(ROOT, '.releaserc.json');
 
