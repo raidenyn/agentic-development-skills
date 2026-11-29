@@ -2,12 +2,12 @@
 
 | Field | Value |
 |---|---|
-| Status | In review |
+| Status | Accepted |
 | Author | Claude, drafted with the decider |
 | Decider | Repository owner (raidenyn) |
 | Review by | 2026-12-06 |
 | Created / Updated | 2026-11-29 / 2026-11-29 |
-| Links | Fork: [raidenyn/superspec](https://github.com/raidenyn/superspec). Upstream: [danielhanold/superspec](https://github.com/danielhanold/superspec). Supersedes in part [RFC: Run the tasks of a project board unattended](../archive/2026-11-unattended-task-runs/rfc-run-board-tasks-unattended.md) (Schema override, PR flow, Settings rule-file entry, M2 dependencies, M5 outcome) and replaces [ADR: Override the schema's owner stops with a hooked rule](../archive/2026-11-unattended-task-runs/adr-override-schema-stops-with-a-hooked-rule.md). Supersedes in part [ADR: Archive before the pull request is ready](../archive/2026-11-unattended-task-runs/adr-archive-before-review-and-watch-from-the-thread.md) (archive order, approval check). Builds on [ADR: Decide by a fixed policy](../archive/2026-11-unattended-task-runs/adr-decide-by-policy-and-ask-in-the-thread.md) |
+| Links | Fork: [raidenyn/superspec](https://github.com/raidenyn/superspec). Upstream: [danielhanold/superspec](https://github.com/danielhanold/superspec). Supersedes in part [RFC: Run the tasks of a project board unattended](../2026-11-unattended-task-runs/rfc-run-board-tasks-unattended.md) (Schema override, PR flow, Settings rule-file entry, M2 dependencies, M5 outcome) and replaces [ADR: Override the schema's owner stops with a hooked rule](../2026-11-unattended-task-runs/adr-override-schema-stops-with-a-hooked-rule.md). Supersedes in part [ADR: Archive before the pull request is ready](../2026-11-unattended-task-runs/adr-archive-before-review-and-watch-from-the-thread.md) (archive order, approval check). Builds on [ADR: Decide by a fixed policy](../2026-11-unattended-task-runs/adr-decide-by-policy-and-ask-in-the-thread.md) |
 
 Reading order: [Summary](#summary) and [What changes](#what-changes) (2 min) · add [How it works today](#how-it-works-today), [Proposal](#proposal), [Contracts](#contracts), [Milestones](#milestones), [Drawbacks and risks](#drawbacks-and-risks) (10 min) · [Decisions to approve](#decisions-to-approve) last.
 
@@ -58,8 +58,8 @@ Legend: boxes are repositories, tools or the agent; arrows say how the source fe
 
 Upstream: one author, 71 commits in May 2026, MIT (measured); the fork is even with it.
 
-**Prior art.** The [decision policy ADR](../archive/2026-11-unattended-task-runs/adr-decide-by-policy-and-ask-in-the-thread.md)
-covers only conductor runs. The [schema override ADR](../archive/2026-11-unattended-task-runs/adr-override-schema-stops-with-a-hooked-rule.md)
+**Prior art.** The [decision policy ADR](../2026-11-unattended-task-runs/adr-decide-by-policy-and-ask-in-the-thread.md)
+covers only conductor runs. The [schema override ADR](../2026-11-unattended-task-runs/adr-override-schema-stops-with-a-hooked-rule.md)
 avoided schema edits that updates would undo; a three-way update removes that reason.
 
 ## Goals and non-goals
@@ -150,7 +150,7 @@ decides what the task leaves open by the policy; only "ask" rows reach the owner
 
 <a id="supersedes"></a>**Supersedes in part: agreed.** Of the unattended-runs RFC, this replaces Schema
 override (a hooked rule overriding stops) with [One schema](#one-schema) and [Single source](#single-source),
-and changes PR flow and its [ADR](../archive/2026-11-unattended-task-runs/adr-archive-before-review-and-watch-from-the-thread.md): archive moves
+and changes PR flow and its [ADR](../2026-11-unattended-task-runs/adr-archive-before-review-and-watch-from-the-thread.md): archive moves
 before the PR, and auto-merge no longer waits for onboarding's approval check. The Settings contract's
 rule file `repo-unattended-run.md` is retired, its name reserved. Its M2 also needs M1 and M2 here,
 and its M5 migrates veles instead of adding an override rule. Other decisions stand; archived records
@@ -300,7 +300,13 @@ RFCs share project 6.
 
 ## Decision outcome
 
-Pending review.
+**Accepted** on 2026-11-29 by the repository owner (raidenyn), with no conditions, after five feature-rfc
+review rounds and five rounds on the task amendments, all with Claude Fable 5.2. Results: the fork
+`raidenyn/superspec`; milestones M1 and M2 to be broken down on project 6
+(https://github.com/users/raidenyn/projects/6); the amendments to open tasks in
+[task-amendments.md](task-amendments.md), applied after this RFC is on `main`. Marked as superseded:
+the unattended-runs RFC in part (Schema override, PR flow, Settings rule-file entry, M2 dependencies, M5
+outcome), the schema override ADR in full, the PR flow ADR in part.
 
 ## Review log
 
@@ -373,6 +379,7 @@ Pending review.
 - **2026-11-29, review round 16 (amendments reviews 3 and 4).** Supersedes and the Links row also name
   the UR M2 dependencies and the M5 outcome; the appendix names the plan items #29, #30 and #32 and
   says #51 migrates veles before running its tasks.
+- **2026-11-29, acceptance.** The owner accepted the RFC ("I accept. Do all the steps").
 
 ## Appendix
 
