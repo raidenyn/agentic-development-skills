@@ -254,8 +254,8 @@ Deciding trade-off: the setup skill is needed anyway, and a fork keeps upstream 
 - **Lost customization** (hardest to reverse). An update misreads an edit. Mitigation: the report,
   owner answers on contradictions, M2 on veles's v5.
 - **Post-archive gap.** `superspec-finalize-pending` releases once `finalize.md` exists, so the steps
-  after it have no turn-end block. Mitigation: reminders at PR commands; a predicate change is a new
-  harness task ([Appendix](#open-tasks)).
+  after it have no turn-end block. Mitigation: reminders at PR commands; a predicate change needs its own
+  harness proposal.
 - **Unreviewed merge** (accepted). Without a required approval, auto-merge merges on green checks; this
   repository requires 0, `line-mcp` 1 (measured, rules API, 2026-11-29). See [Supersedes](#supersedes).
 - **Late correction.** A wrong call shows only in "Decided without you"; a post-archive spec fix edits
@@ -380,7 +380,7 @@ the run mark, the stop check and `task-run`'s pointers; #39 adds the conductor r
 template; #41 keeps only the review of the head before ready; #43 keeps only waking the task thread;
 #51 becomes migrating veles with `superspec-setup`; #40, #44, #45, #47, #48, #50 unchanged. Project 5,
 agent harness: #23 ports veles's rules as they are, and a later migration turns its Superspec rules into
-reminders; #19 to #22 and #24 unchanged; the post-archive gap is a new Rule engine task.
+reminders; #19 to #22 and #24 unchanged; the post-archive gap needs its own harness proposal.
 
 <a id="policy-template"></a>**Policy template rows.** From the ADR's table: open design choices, names, wording (decide); a
 contradicted assumption with an in-scope fix, a named or non-overlapping maintained dependency, an
