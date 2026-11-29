@@ -61,6 +61,27 @@ function pyYamlProblem(argv: string[]): string | null {
   return probe.status === 0 ? null : 'PyYAML is missing: pip install -r requirements-dev.txt';
 }
 
+// The two Biome rules that report a function too big to pass. Neither has an automatic fix, so the hint
+// names the only acceptable change: split the function by responsibility, never silence the rule.
+const FUNCTION_LIMIT_RULES = [
+  'lint/complexity/noExcessiveCognitiveComplexity',
+  'lint/complexity/noExcessiveLinesPerFunction',
+];
+
+export const FUNCTION_LIMIT_HINT =
+  'verify: split the function by responsibility; do not raise an override in biome.json, add biome-ignore or split the file to pass';
+
+// A hint for a function-limit failure, and nothing for any other failure.
+export function functionLimitHint(output: string): string | null {
+  return FUNCTION_LIMIT_RULES.some((rule) => output.includes(rule)) ? FUNCTION_LIMIT_HINT : null;
+}
+
+// Owns the conditional so the failure path in `run` adds no branch.
+function printFunctionLimitHint(output: string): void {
+  const hint = functionLimitHint(output);
+  if (hint !== null) console.error(hint);
+}
+
 // With `quiet` the check's output is held back and shown only when it fails, so a passing edit prints nothing.
 function run(argv: string[], quiet = false): boolean {
   const missing = pyYamlProblem(argv);
@@ -78,9 +99,12 @@ function run(argv: string[], quiet = false): boolean {
   if (result.status === 0) return true;
   // The last captured chunk: the failure line must start on a new line after an unterminated one.
   let last = '';
+  // Everything the quiet check printed, so the fix hint can be read from it after the streams are shown.
+  let captured = '';
   if (quiet) {
     const stdout = typeof result.stdout === 'string' ? result.stdout : '';
     const stderr = typeof result.stderr === 'string' ? result.stderr : '';
+    captured = stdout + stderr;
     if (stdout) {
       process.stderr.write(stdout);
       last = stdout;
@@ -93,6 +117,7 @@ function run(argv: string[], quiet = false): boolean {
     }
   }
   if (last && !last.endsWith('\n')) process.stderr.write('\n');
+  printFunctionLimitHint(captured);
   const why = result.error ? result.error.message : result.signal ? `signal ${result.signal}` : `exit ${result.status}`;
   console.error(`verify: failed (${why}): ${argv.join(' ')}`);
   return false;

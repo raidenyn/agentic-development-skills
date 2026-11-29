@@ -74,6 +74,11 @@ endings are normalized, and must contain text. Leading and trailing blank lines 
 blank lines stay. An invalid rule file is reported at `session.start` in the main agent context and
 skipped; the valid rules still deliver.
 
+To give a repository a notice of its function limits before code is written, use the template in
+[references/function-size-rule.md](references/function-size-rule.md): it holds the generic part to copy
+unchanged, the hooked-rule and path-scoped forms, and how to choose between them. Read it when creating
+that rule; it assumes the limit already fails the repository's verify command.
+
 ## The moments
 
 A rule is delivered once it matches a moment, with one trigger per match. The stop moment is the

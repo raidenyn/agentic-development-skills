@@ -27,6 +27,10 @@
     "enabled": true,
     "rules": {
       "preset": "recommended",
+      "complexity": {
+        "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 15 } },
+        "noExcessiveLinesPerFunction": { "level": "error", "options": { "maxLines": 80 } }
+      },
       "style": {
         "noNonNullAssertion": "off"
       },
@@ -43,5 +47,251 @@
   },
   "assist": {
     "enabled": false
-  }
+  },
+  "overrides": [
+    {
+      "includes": ["scripts/build.mts"],
+      "linter": {
+        "rules": {
+          "complexity": {
+            "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 32 } }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["scripts/project-ready.mts"],
+      "linter": {
+        "rules": {
+          "complexity": {
+            "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 22 } }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["scripts/verify.mts"],
+      "linter": {
+        "rules": {
+          "complexity": {
+            "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 21 } }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/hook-runtime/claude.mts"],
+      "linter": {
+        "rules": {
+          "complexity": {
+            "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 52 } },
+            "noExcessiveLinesPerFunction": { "level": "error", "options": { "maxLines": 127 } }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/hook-runtime/cli.mts"],
+      "linter": {
+        "rules": {
+          "complexity": {
+            "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 16 } }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/hook-runtime/lib/claude-adapter.mts"],
+      "linter": {
+        "rules": {
+          "complexity": {
+            "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 45 } }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/hook-runtime/lib/opencode-adapter.mts"],
+      "linter": {
+        "rules": {
+          "complexity": {
+            "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 45 } },
+            "noExcessiveLinesPerFunction": { "level": "error", "options": { "maxLines": 864 } }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/hook-runtime/lib/runtime.mts"],
+      "linter": {
+        "rules": {
+          "complexity": {
+            "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 69 } },
+            "noExcessiveLinesPerFunction": { "level": "error", "options": { "maxLines": 203 } }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/hook-runtime/lib/supervisor.mts"],
+      "linter": {
+        "rules": {
+          "complexity": {
+            "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 44 } }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/hooked-rules/cli.mts"],
+      "linter": {
+        "rules": {
+          "complexity": {
+            "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 19 } }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/hooked-rules/handler.mts"],
+      "linter": {
+        "rules": {
+          "complexity": {
+            "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 19 } },
+            "noExcessiveLinesPerFunction": { "level": "error", "options": { "maxLines": 201 } }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/hooked-rules/lib/deliver.mts"],
+      "linter": {
+        "rules": {
+          "complexity": {
+            "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 28 } }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/hooked-rules/lib/ledger.mts"],
+      "linter": {
+        "rules": {
+          "complexity": {
+            "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 25 } }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/hooked-rules/lib/pointers.mts"],
+      "linter": {
+        "rules": {
+          "complexity": {
+            "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 23 } }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/hooked-rules/lib/rules.mts"],
+      "linter": {
+        "rules": {
+          "complexity": {
+            "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 46 } }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/hooked-rules/lib/stops-config.mts"],
+      "linter": {
+        "rules": {
+          "complexity": {
+            "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 26 } }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/hooked-rules/lib/stops.mts"],
+      "linter": {
+        "rules": {
+          "complexity": {
+            "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 20 } }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/shared/lib/install.mts"],
+      "linter": {
+        "rules": {
+          "complexity": {
+            "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 29 } }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/verify-gate/handler.mts"],
+      "linter": {
+        "rules": {
+          "complexity": {
+            "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 38 } }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/verify-gate/lib/gate.mts"],
+      "linter": {
+        "rules": {
+          "complexity": {
+            "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 21 } }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/verify-gate/lib/run.mts"],
+      "linter": {
+        "rules": {
+          "complexity": {
+            "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 21 } }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/verify-gate/lib/tree.mts"],
+      "linter": {
+        "rules": {
+          "complexity": {
+            "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 19 } }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/verify-gate/lib/triggers.mts"],
+      "linter": {
+        "rules": {
+          "complexity": {
+            "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 16 } }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["tests/support/opencode.mts"],
+      "linter": {
+        "rules": {
+          "complexity": {
+            "noExcessiveLinesPerFunction": { "level": "error", "options": { "maxLines": 81 } }
+          }
+        }
+      }
+    }
+  ]
 }

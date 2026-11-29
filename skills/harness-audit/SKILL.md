@@ -20,8 +20,9 @@ Audit the current repository against a validated checklist of agentic-coding har
    - Run the `Detect` checks. Mark `Present`, `Partial` or `Missing`, and cite evidence (file path, line, command output).
    - If `Partial` or `Missing`, write a TODO from `Add`, using this repo's real paths and commands.
 3. **Set priority** = the item's base priority, adjusted by its `Applies when` notes (e.g. "P2 for S, P1 for L"). Do not invent items not grounded in the repo.
-4. **Respect confidence.** `High` = confirmed in official docs or the original source. `Med` = sound practice, but a named tool is young or numbers are vendor-reported. `Low` = unconfirmed; treat as an idea to evaluate, never a requirement. Carry confidence into each TODO. Before recommending exact config for a `Med`/`Low` tool, check its current docs.
-5. **Report.** Use this format:
+4. **Respect confidence.** `High` = confirmed in official docs or the original source. `Med` = sound practice, but the tools for it are young or numbers are vendor-reported. `Low` = unconfirmed; treat as an idea to evaluate, never a requirement. Carry confidence into each TODO.
+5. **Research tools for this repository.** No item names a concrete tool. When a TODO needs one, search for the options that fit this repository's languages, build system, hosts and size. For each candidate, check that it is current: its last release, whether it is maintained, and whether something has replaced it. For a `Med`/`Low` candidate, read its current docs before recommending exact config. Drop a candidate that is abandoned or superseded. Put two or three variants in the TODO, each with one line on its trade-off, and mark the one you would pick. The user chooses. A **concrete tool** here is a product or package that a repository would install or adopt to satisfy the item: a linter, type checker, test or build tool, scanner, graph tool, MCP server, sandbox product, environment manager or dependency bot. Agent hosts and their built-in features and settings keys, OpenSpec and its commands, git and the forge's own features, file names such as `AGENTS.md`, and formats and standards stay named, because the item is about them.
+6. **Report.** Use this format:
 
    ```
    # Harness audit: <repo> (<date>)
@@ -39,7 +40,7 @@ Audit the current repository against a validated checklist of agentic-coding har
 
    Sort TODOs by priority, then effort. Show the report in chat. Write it to a file only if the user asks (suggested path `docs/harness-audit-<date>.md`).
 
-**Legend.** Priority: P0 = do first, every repo · P1 = high value soon · P2 = conditional, when scale demands · P3 = advanced, only at large scale or after foundations. "Backed by": C = Claude, G = Gemini, D = DeepSeek, O = GPT report.
+**Legend.** Priority: P0 = do first, every repo · P1 = high value soon · P2 = conditional, when scale demands · P3 = advanced, only at large scale or after foundations. "Backed by": C = Claude, G = Gemini, D = DeepSeek, O = GPT report. An item may name its own source instead ("own research"), when the practice is not from one of the four reports.
 
 ---
 
@@ -61,11 +62,11 @@ Audit the current repository against a validated checklist of agentic-coding har
 - **Backed by:** C, G, D, O · **Confidence:** High (Claude Code loads subdirectory files on demand; AGENTS.md spec supports nesting).
 
 ### A3. Path-scoped language rules
-- **What:** `.claude/rules/*.md` with `paths:` glob frontmatter (e.g. `**/*.kt`, `crates/**/*.rs`) so language rules load only when matching files are touched.
-- **Detect:** `ls .claude/rules/`; check frontmatter has `paths:`.
-- **Add:** Move language-specific guidance out of root files into rules.
-- **Applies when:** Claude Code is a host and ≥2 languages. P1.
-- **Backed by:** G · **Confidence:** High (Claude Code docs). Note: other hosts ignore these files, so keep host-neutral essentials in AGENTS.md.
+- **What:** Rules that load only when matching files are touched, selected by path globs (e.g. `**/*.kt`, `crates/**/*.rs`), so language rules stay out of always-loaded instructions and still reach the agent on every host the repository uses.
+- **Detect:** For each host in use: where it reads path-scoped rules, and whether the globs cover the repo's languages and directories. Claude Code: `.claude/rules/*.md` with `paths:` frontmatter. Other hosts: a native equivalent or a rule-delivery mechanism.
+- **Add:** Move language-specific guidance out of root files into rules per language. A host without native path-scoped rules needs a delivery mechanism, chosen by the research step.
+- **Applies when:** ≥2 languages. P1.
+- **Backed by:** G · **Confidence:** High that path-scoped rules are the right shape (Claude Code docs); Med for the delivery mechanism on a host that lacks native ones.
 
 ### A4. Repo docs as system of record
 - **What:** Architecture, decision records (ADRs), runbooks, ownership, quality bar live in versioned `docs/`. Anything only in chat/Docs/heads is invisible to agents.
@@ -75,11 +76,11 @@ Audit the current repository against a validated checklist of agentic-coding har
 - **Backed by:** G, D, O · **Confidence:** High (OpenAI harness engineering post, Feb 2026).
 
 ### A5. Instruction hygiene and periodic audit
-- **What:** No style rules in prose (delegate to formatters/linters); prefer pointers over pasted snippets; audit instruction files after each model upgrade.
+- **What:** No style rules in prose (delegate to formatters and linters); prefer pointers over pasted snippets; audit instruction files after each model upgrade.
 - **Detect:** Prose rules duplicating linter config; last audit date; broken references.
-- **Add:** Run `/doctor prompt-audit` in Claude Code (official, v2.1.283+; checks CLAUDE.md, AGENTS.md, rules, skills, commands, subagents for stale or contradictory instructions). Schedule it after model upgrades.
+- **Add:** Re-read the instruction files after each model upgrade. Where the host has a prompt-audit command, run it (Claude Code's `/doctor prompt-audit`, v2.1.283+, checks `CLAUDE.md`, `AGENTS.md`, rules, skills, commands and subagents for stale or contradictory instructions); on other hosts do the same pass by hand. Schedule it after model upgrades.
 - **Applies when:** all. P1.
-- **Backed by:** G, D · **Confidence:** High for the audit command. Do not cite instruction-count limits (e.g. "~150–200 instructions"); no source confirms them.
+- **Backed by:** G, D · **Confidence:** High for the audit pass. Do not cite instruction-count limits (e.g. "~150–200 instructions"); no source confirms them.
 
 ### A6. Skills for repeatable procedures
 - **What:** Recurring procedures (release, migration, review, verify-change, prepare-PR) as Agent Skills (`.claude/skills/<name>/SKILL.md` + scripts), loaded on demand instead of living in always-loaded instructions.
@@ -89,11 +90,11 @@ Audit the current repository against a validated checklist of agentic-coding har
 - **Backed by:** C, G, D, O · **Confidence:** High.
 
 ### A7. Vendored references for fast-moving dependencies
-- **What:** Pinned, read-only API references for key libraries (`docs/references/*-llms.txt`, or `.repos/<lib>/`), so agents don't use stale APIs.
+- **What:** Pinned, read-only snapshots of key libraries' docs (under `docs/references/`, or a vendored `.repos/<lib>/`), so agents don't use stale APIs.
 - **Detect:** Presence of such a folder; libraries with frequent breaking changes in lockfiles.
-- **Add:** Add `llms.txt`/doc snapshots for the 2–5 most churned dependencies, with a refresh script.
+- **Add:** Add doc snapshots in a plain-text form the agent can read for the 2–5 most churned dependencies, with a refresh script.
 - **Applies when:** fast-moving SDKs in use. P2.
-- **Backed by:** G · **Confidence:** Med (pattern cited from OpenAI post and T3 Code repo; not independently checked here).
+- **Backed by:** G · **Confidence:** Med (pattern cited from the OpenAI post and the T3 Code repo; not independently checked here).
 
 ### A8. Session-start context pre-hydration
 - **What:** A `SessionStart` (or `UserPromptSubmit`) hook that prints short, useful state: active OpenSpec changes, current branch/diff summary, recent CI status, linked issue.
@@ -107,7 +108,7 @@ Audit the current repository against a validated checklist of agentic-coding har
 ## B. Specification and process (OpenSpec)
 
 ### B1. One spec system, validated in CI
-- **What:** OpenSpec (`openspec/specs/`, `openspec/changes/`) as the single source of behavioral truth. If SuperSpec/Superpowers skills are used, they run over the same `openspec/` tree, not a second spec tree.
+- **What:** OpenSpec (`openspec/specs/`, `openspec/changes/`) as the single source of behavioral truth. If a skill layer runs on top of OpenSpec, it runs over the same `openspec/` tree, not a second spec tree.
 - **Detect:** `openspec/` exists; only one spec tree; CI runs `openspec validate`.
 - **Add:** CI step `openspec validate --all --strict --json`; optional pre-commit `openspec validate --archived` (checks archived changes have all tasks ticked).
 - **Applies when:** any repo doing non-trivial behavior changes with agents. P0 for M/L or Team; P1 for S+Solo.
@@ -121,7 +122,7 @@ Audit the current repository against a validated checklist of agentic-coding har
 - **Backed by:** D, G, O · **Confidence:** Med. OpenSpec itself only uses checkboxes; this is a convention you add, not a built-in rule.
 
 ### B3. TDD gate during apply
-- **What:** Tasks can't be ticked without a failing-then-passing test tied to the spec scenario (Superpowers TDD skill or equivalent).
+- **What:** Tasks can't be ticked without a failing-then-passing test tied to the spec scenario (a TDD skill, workflow or equivalent).
 - **Detect:** Instructions/skills enforcing red→green; recent changes where code landed without tests (`git log --stat` on archived changes).
 - **Add:** Require the TDD skill in `/opsx:apply`; a Stop/TaskCompleted hook that blocks finishing when changed source has no changed tests (heuristic).
 - **Applies when:** codebases with unit tests. P1.
@@ -146,7 +147,7 @@ Audit the current repository against a validated checklist of agentic-coding har
 - **Detect:** Whether AGENTS.md says when a spec is required.
 - **Add:** A 3-row table "change type → required process".
 - **Applies when:** B1 applies. P2.
-- **Backed by:** G, D · **Confidence:** High for OpenSpec commands. Low for SuperSpec-specific features (intensity tiers, typed blockers, spec-size caps): check the actual SuperSpec package in use, since several unrelated projects share the name.
+- **Backed by:** G, D · **Confidence:** High for OpenSpec commands. Low for features of a process layer over OpenSpec (intensity tiers, typed blockers, spec-size caps): check the package in use; several unrelated projects share names.
 
 ### B7. Golden principles + scheduled cleanup
 - **What:** A short list of named invariants (`docs/golden-principles.md`) and recurring "garbage collection" / doc-gardening runs that open small PRs.
@@ -160,29 +161,29 @@ Audit the current repository against a validated checklist of agentic-coding har
 ## C. Verification and feedback loops
 
 ### C1. One verify entrypoint used everywhere
-- **What:** A single repo command (e.g. `./h check`, `mise run verify`, `just verify`, `make verify`) with modes `--changed` (seconds), `--affected` (minutes), `--all` (authoritative). The **same** command is called by agent hooks, pre-commit, and CI.
-- **Detect:** Look for such a script; compare what CI runs vs what pre-commit runs vs what hooks run. Any divergence = Partial.
-- **Add:** Thin wrapper that maps intents to native tools (Gradle, pnpm, Cargo, uv). Don't reimplement build tools. Document it first in AGENTS.md.
+- **What:** A single repo command (a script or a task-runner target, e.g. `./h check`) with modes `--changed` (seconds), `--affected` (minutes), `--all` (authoritative). The **same** command is called by agent hooks, pre-commit, and CI.
+- **Detect:** Look for such a command; compare what CI runs vs what pre-commit runs vs what hooks run. Any divergence = Partial.
+- **Add:** A thin wrapper that maps intents onto the repo's native build and test tools; do not reimplement them. Document it first in AGENTS.md.
 - **Applies when:** all. P0.
-- **Backed by:** C, G, D, O · **Confidence:** High as a practice. `harness-scaffold` (PyPI, v0.4.0, beta, generates verify.sh + GitLab CI + per-agent adapters) exists but is young; optional.
+- **Backed by:** C, G, D, O · **Confidence:** High as a practice. A generator that emits the wrapper plus CI and per-agent adapters exists, but it is young; optional.
 
 ### C2. Fast, strict per-language checks
-- **What:** Deterministic checkers the agent runs in its inner loop.
-  - **Kotlin/JVM:** Gradle compile + detekt + ktlint/spotless; Gradle build cache and configuration cache (preferred mode since Gradle 9).
-  - **TypeScript:** `tsc --noEmit` with `strict: true`; consider TypeScript 7.0 native compiler (released 2026-07-08, 8–12× faster full builds per Microsoft) for CLI/CI. 7.0 ships no compiler API, and Vue/Svelte/Astro/MDX/Angular template tooling still needs TS 6.x. ESLint flat config.
-  - **Rust:** `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest`.
-  - **Python:** Ruff (lint+format) + a type checker (Pyrefly, ty, Pyright or mypy).
-- **Detect:** Config files (`detekt.yml`, `tsconfig.json` strict, `clippy.toml`/CI flags, `ruff.toml`/`pyproject.toml`), and whether they run in `--changed` mode.
+- **What:** Deterministic checkers the agent runs in its inner loop, per language:
+  - **Kotlin/JVM:** compile, plus a formatter and a linter with a config; build cache and configuration cache so reruns are fast.
+  - **TypeScript:** type-check in strict mode; a linter and a formatter. A faster native compiler may be available; check that the framework tooling the repo uses still works with it.
+  - **Rust:** format check, linter warnings as errors across the workspace and all targets, a faster test runner.
+  - **Python:** one linter that both lints and formats, plus a type checker.
+- **Detect:** Config for a formatter, linter, type checker and test runner per language; strict settings; and whether they run in `--changed` mode.
 - **Add:** Missing checkers; narrow to changed files/projects.
 - **Applies when:** per language present. P0.
-- **Backed by:** C, G, O, D · **Confidence:** High for tools. Speed figures are **vendor-reported** (Pyrefly blog: numpy 4.8 s vs Pyright 70.9 s; PkgPulse aggregate: ty faster on incremental, conformance ~58% Pyrefly vs ~15% ty). Pick by measuring on your code.
+- **Backed by:** C, G, O, D · **Confidence:** High for the practice. Pick a checker by measuring it on your own code, not by a vendor's speed claim.
 
 ### C3. Compact, machine-readable check output
 - **What:** Checks emit short summaries (failures only, `--json` where possible); full logs saved to disk.
 - **Detect:** Inspect the verify script and CI logs: are there quiet/`--json` modes? Do failing runs print hundreds of lines or ANSI noise?
-- **Add:** `--json`/quiet flags in the wrapper; or an output compressor hook such as `squeez` (Rust crate, hooks for Claude Code/Codex/OpenCode/Gemini/Copilot/Pi; its 90.7% token reduction is self-reported).
+- **Add:** `--json`/quiet flags in the wrapper; or a hook that compresses long command output before the agent reads it.
 - **Applies when:** all; most value M/L. P1.
-- **Backed by:** G, O · **Confidence:** Med (practice High; tool young).
+- **Backed by:** G, O · **Confidence:** Med (practice High; output-compression tools are young).
 
 ### C4. Error messages that tell the agent how to fix
 - **What:** Custom lint/test failures include remediation instructions ("use X instead; see docs/…").
@@ -207,49 +208,49 @@ Audit the current repository against a validated checklist of agentic-coding har
 
 ### C7. Affected/change-impact computation (merge-base)
 - **What:** Compute affected projects across languages from the diff against the **merge base with main**, not the previous commit.
-- **Detect:** Nx/moon/Bazel/Pants/Turborepo config or a custom graph script; CI uses it.
-- **Add:** S: skip. M: Nx or moon, or a custom script reading Gradle/Cargo/pnpm/uv metadata. L: graph tool is mandatory; track false negatives as bugs.
+- **Detect:** A project-graph config or a custom graph script; CI uses it.
+- **Add:** S: skip. M: a project-graph tool, or a custom script reading each language's build metadata. L: a graph tool is mandatory; track false negatives as bugs.
 - **Applies when:** M/L. P1 (P0 for L; N/A for S).
-- **Backed by:** C, G, O · **Confidence:** High for tools. Nx 24 (2026-10-29) "9.2× faster CI, 52% less compute" is a **vendor benchmark** on its 511-project test repo.
+- **Backed by:** C, G, O · **Confidence:** High for the practice. The CI-speed and compute-saving claims for such tools are **vendor benchmarks** on their own test repos.
 
 ### C8. Build caches, read-only for untrusted jobs
-- **What:** Shared caches (Gradle build/config cache, sccache or shared `CARGO_TARGET_DIR`, Nx/moon cache) so fresh worktrees aren't cold. PR/agent jobs get **read-only** remote cache credentials; only main-branch CI writes.
+- **What:** Shared caches (build, compiler and task-runner caches, or a shared target directory) so fresh worktrees aren't cold. PR/agent jobs get **read-only** remote cache credentials; only main-branch CI writes.
 - **Detect:** Cache config; CI secrets scoping for cache write.
 - **Add:** Enable caches; split cache credentials by trust level.
 - **Applies when:** M/L or parallel worktrees; read-only rule whenever a shared remote cache exists. P1.
-- **Backed by:** G, O · **Confidence:** High (Nx docs on cache poisoning / CREEP; standard practice).
+- **Backed by:** G, O · **Confidence:** High (cache poisoning by an untrusted writer is documented; read-only for untrusted jobs is standard practice).
 
 ### C9. Cross-language contracts with breaking-change gates
-- **What:** OpenAPI / Protobuf (Buf) / JSON Schema / TypeSpec at service and package boundaries; generated clients; CI fails on breaking changes (`buf breaking`, `oasdiff`).
-- **Detect:** `contracts/`, `*.proto`, `openapi.*`, `buf.yaml`; hand-duplicated DTOs across languages.
-- **Add:** Start with the busiest boundary; add breaking check; expand affected graph to consumers.
+- **What:** Contract definitions (OpenAPI, Protobuf, JSON Schema, TypeSpec) at service and package boundaries; generated clients; CI fails on breaking changes.
+- **Detect:** `contracts/`, `*.proto`, `openapi.*`; hand-duplicated DTOs across languages; a breaking-change check in CI.
+- **Add:** Start with the busiest boundary; add a breaking-change check; expand the affected graph to consumers.
 - **Applies when:** ≥2 languages talk over an API/IPC. P1 (P2 for S).
-- **Backed by:** G, O · **Confidence:** High (established tools).
+- **Backed by:** G, O · **Confidence:** High (established practice; a breaking-change checker exists for each of these formats).
 
 ### C10. Architectural boundary sensors
 - **What:** Machine-enforced layering and module boundaries.
-  - Python: `tach` (Rust-based; `tach.toml`, `tach check`) or import-linter.
-  - TS: dependency-cruiser and/or ESLint boundary rules.
-  - Kotlin/JVM: ArchUnit tests; Gradle module visibility.
-  - Rust: crate boundaries / `cargo deny` for deps.
-- **Detect:** These configs; documented layer order.
+  - Python: an import-graph check against a declared layer file, or a lint plugin for import order.
+  - TS: a module-dependency check or lint boundary rules.
+  - Kotlin/JVM: architecture tests; build module visibility.
+  - Rust: crate boundaries; a dependency policy check.
+- **Detect:** Such configs; a documented layer order.
 - **Add:** Encode the main layering rule (e.g. Types → Config → Repo → Service → Runtime → UI) for the core packages. Don't over-tighten (file-length caps can backfire).
 - **Applies when:** M/L or Team/Org. P2 (P1 for L).
-- **Backed by:** G, D · **Confidence:** High (tools exist; layering example confirmed in OpenAI post).
+- **Backed by:** G, D · **Confidence:** High (layering example confirmed in the OpenAI post).
 
 ### C11. Security sensors
-- **What:** Secret scanning (gitleaks or GitHub secret scanning) and SAST (Semgrep/CodeQL) in pre-commit and CI; dependency audit (`cargo audit`/`cargo deny`, `pnpm audit`, `pip-audit`, OWASP/Gradle).
-- **Detect:** Configs and CI jobs.
-- **Add:** gitleaks pre-commit at minimum; SAST in CI.
+- **What:** Secret scanning and static analysis (SAST) in pre-commit and CI; a dependency audit for every ecosystem in use.
+- **Detect:** Configs and CI jobs; whether the forge's own secret scanning is enabled.
+- **Add:** A secret scan in pre-commit at minimum; SAST in CI.
 - **Applies when:** all (secrets scan); SAST for Team/Org. P0 secrets, P1 SAST.
 - **Backed by:** G, O · **Confidence:** High.
 
 ### C12. Trustworthy agent-written tests
 - **What:** Property-based tests for pure logic, fuzzing for parsers/protocols, periodic/incremental mutation testing on core modules; optionally approved-fixture (snapshot) tests that humans can scan.
-- **Detect:** proptest/Hypothesis/fast-check/Kotest property, cargo-fuzz, PIT/mutmut/Stryker/cargo-mutants.
-- **Add:** One property-test lib per language; nightly mutation run on core packages.
+- **Detect:** A property-testing library per language, a fuzz harness, a mutation-testing runner.
+- **Add:** One property-testing library per language; a nightly mutation run on core packages.
 - **Applies when:** M/L with core business logic. P2.
-- **Backed by:** G, O · **Confidence:** High (established tools).
+- **Backed by:** G, O · **Confidence:** High (established techniques; a tool exists for every mainstream language).
 
 ### C13. Independent evaluator in a fresh context
 - **What:** Non-trivial diffs get a review by a separate agent/session that sees spec + diff + evidence, not the implementer's narrative. Optionally a different model.
@@ -261,9 +262,20 @@ Audit the current repository against a validated checklist of agentic-coding har
 ### C14. Edit-time diagnostics and read-before-edit guards
 - **What:** Run formatter/linter/type diagnostics on each edited file right after the edit; block edits to files the agent hasn't read.
 - **Detect:** `PostToolUse` hook on `Edit|Write`; LSP integration; host extension.
-- **Add:** Claude Code: `PostToolUse` hook calling the per-language formatter/linter on `tool_input.file_path`. Pi host: `pi-lens` (verified: diagnostics on every edit, importer cascade, read-before-edit guard, opt-in commit guard; MCP mode experimental).
+- **Add:** Claude Code: a `PostToolUse` hook calling the per-language formatter/linter on `tool_input.file_path`. On a host whose own diagnostics are weak, look for an extension that adds them, and verify before adopting that it reports diagnostics on every edit, an importer cascade and a read-before-edit guard; a commit guard should be opt-in.
 - **Applies when:** all. P1.
-- **Backed by:** D, G · **Confidence:** High for the hook pattern; Med for pi-lens outside Pi.
+- **Backed by:** D, G · **Confidence:** High for the hook pattern; Med for third-party extensions outside their own host.
+
+### C15. Function complexity and length limits
+- **What:** Each language's linter fails a function over a cognitive-complexity limit and over a length limit, in the verify command; legacy code sits on a baseline that only shrinks; a short rule tells the agent the limits before it writes code.
+- **Detect:** Per language module: the rule in the linter config and whether the verify command runs it; the baseline mechanism; the rule file or path-scoped rules that carry the notice.
+- **Add:** One implementation task, holding only the steps that are missing:
+  1. **Research and choose the check** for each module, by the research step.
+  2. **Enable it** as an error with a baseline for legacy code, and confirm the verify command fails on it.
+  3. **Create the notice** from the template `references/function-size-rule.md` of the `agent-harness-hooked-rules` skill: choose the form, copy the generic part, fill in the repo part. For the hooked-rule form, regenerate and check the pointer block. For the path-scoped form, list each rule in its module's instruction file; that form needs no hooked-rules installation.
+- **Applies when:** any repository where agents write code. P1.
+- **Backed by:** own research, Nov 2026; not in the four reports · **Confidence:** Med (longitudinal studies of repositories that adopted agents report rising cognitive complexity and a later loss of velocity; the effect of enforcing a limit is not measured).
+- **Not part of this item:** a cap on file length (C10's caution about over-tightening applies).
 
 ---
 
@@ -323,30 +335,30 @@ Audit the current repository against a validated checklist of agentic-coding har
 - **Backed by:** G, O · **Confidence:** High.
 
 ### E3. Sandbox the agent
-- **What:** Minimum: Claude Code sandbox (`/sandbox`; Seatbelt on macOS, bubblewrap+socat on Linux/WSL2) with `sandbox.failIfUnavailable: true` and `allowUnsandboxedCommands: false`, network allowlist. The built-in sandbox covers **shell commands only**; file tools, MCP servers and hooks run outside it. For unattended runs use a full-process boundary: `@anthropic-ai/sandbox-runtime` (beta), dev container with egress firewall, Docker Sandboxes (microVM) or a VM/cloud sandbox.
+- **What:** Minimum: the host's built-in sandbox (Claude Code: `/sandbox` with `sandbox.failIfUnavailable: true` and `allowUnsandboxedCommands: false`, network allowlist; OS-level enforcement on macOS and Linux/WSL2). The built-in sandbox covers **shell commands only**; file tools, MCP servers and hooks run outside it. For unattended runs use a full-process boundary: a process-level sandbox runtime, a dev container with an egress firewall, a container or microVM, or a VM/cloud sandbox.
 - **Detect:** `sandbox` block in settings; devcontainer; how unattended runs are launched.
-- **Add:** Interactive: strict sandbox. Unattended: container/VM; never `--dangerously-skip-permissions` on a host with real credentials. Native Windows has no sandbox; use WSL2.
+- **Add:** Interactive: strict sandbox. Unattended: container, microVM or VM; never `--dangerously-skip-permissions` on a host with real credentials. Native Windows has no sandbox; use WSL2.
 - **Applies when:** all (interactive P0); unattended runs P0 for that mode.
 - **Backed by:** C, G, D, O · **Confidence:** High (Claude Code sandboxing and sandbox-environments docs).
 
 ### E4. Reproducible, CI-identical environment
-- **What:** Pinned toolchains (JDK, Node, pnpm, Rust, Python, uv, linters) via dev container (+lockfile), Nix flake, or mise/asdf; same environment in CI.
-- **Detect:** `.devcontainer/`, `flake.nix`, `mise.toml`/`.tool-versions`, `rust-toolchain.toml`, `.nvmrc`; CI uses them.
+- **What:** Pinned toolchains (JDK, Node, package managers, Rust, Python, linters) from one declarative source — a container image with a lockfile, a declarative environment, or a version manager — and the same environment in CI.
+- **Detect:** A dev-environment definition or version-manager config, per-ecosystem toolchain pins; whether CI builds from the same source.
 - **Add:** Pick one primitive; don't maintain two dependency truths.
 - **Applies when:** Team/Org, or any unattended runs. P0 for Team/Org, P1 Solo.
 - **Backed by:** O, G · **Confidence:** High.
 
 ### E5. Bootable app per worktree + runtime visibility
-- **What:** One command boots the app on isolated ports; agents can drive it (Playwright MCP / Chrome DevTools) and, for services, query logs/metrics from an ephemeral per-worktree stack.
-- **Detect:** `init.sh`/`dev` script; Playwright MCP configured; local observability compose file.
-- **Add:** Start with boot script + Playwright for UI/API repos; add ephemeral LogQL/PromQL stack only for multi-service M/L.
+- **What:** One command boots the app on isolated ports; agents can drive it through a browser-automation MCP server and, for services, query logs/metrics from an ephemeral per-worktree stack.
+- **Detect:** `init.sh`/`dev` script; a browser-automation MCP server configured; a local observability compose file.
+- **Add:** Start with a boot script plus browser automation for UI/API repos; add an ephemeral log/metric stack only for multi-service M/L.
 - **Applies when:** apps with UI or services. P2 (observability stack P3).
 - **Backed by:** G, D, O · **Confidence:** High (OpenAI post; Anthropic effective-harnesses post).
 
 ### E6. Path for non-Linux builds
 - **What:** Windows, macOS, iOS/watchOS builds can't run in a Linux sandbox. Give agents a command that triggers those builds/tests on CI or a remote runner and returns compact results.
 - **Detect:** Non-Linux targets in repo; whether agents can verify them.
-- **Add:** `./h ci run <target>` + `./h ci logs --failed` (via `gh` or CI API).
+- **Add:** `./h ci run <target>` + `./h ci logs --failed` (via the forge CLI or CI API).
 - **Applies when:** repo has native desktop/mobile/watch targets. P1.
 - **Backed by:** C · **Confidence:** Med (single report; logically sound).
 
@@ -362,11 +374,11 @@ Audit the current repository against a validated checklist of agentic-coding har
 ## F. Code intelligence and tools
 
 ### F1. Layered code retrieval
-- **What:** `rg` → `ast-grep` (structural) → symbol-level navigation (LSP via an MCP server such as Serena, or SCIP indexes) for M/L polyglot repos.
-- **Detect:** `ast-grep` config/rules; MCP servers configured (`.mcp.json`); LSP plugins.
-- **Add:** S: rg + ast-grep is enough. M/L: add Serena or SCIP; document "search policy" in AGENTS.md.
+- **What:** Layered code retrieval: text search → structural (syntax-aware) search → symbol-level navigation (a language-server-backed MCP server or a code index) for M/L polyglot repos.
+- **Detect:** Structural-search config/rules; MCP servers configured (`.mcp.json`); LSP plugins.
+- **Add:** S: text plus structural search is enough. M/L: add symbol-level navigation; document a "search policy" in AGENTS.md.
 - **Applies when:** M/L. P2 (P1 for L).
-- **Backed by:** G, D, O · **Confidence:** High for Serena (v2; 40+ languages; symbol find/references/replace/rename; file and shell tools typically disabled under Claude Code). License: GPL-3.0-or-later (SolidLSP part MIT); check it fits the repo's policy.
+- **Backed by:** G, D, O · **Confidence:** High for symbol-level navigation as a capability; check a candidate's license, since the language-server bundle some ship with is copyleft.
 
 ### F2. Small, curated MCP/tool surface
 - **What:** Few, typed, bounded tools; a committed registry (`.mcp.json` + notes on owner, version, permissions, network); prefer repo-specific tools over generic shells; lazy-load via tool search/skills.
@@ -380,7 +392,7 @@ Audit the current repository against a validated checklist of agentic-coding har
 - **Detect:** Host compaction settings; long sessions hitting limits.
 - **Add:** Guidance in AGENTS.md; handoff files (G1). Re-check after model upgrades (Anthropic dropped forced resets when Opus 4.5 removed "context anxiety").
 - **Applies when:** long tasks. P2.
-- **Backed by:** D, G, O · **Confidence:** Med. CliffCompaction **exists** (CMU/Bosch arXiv paper; "up to 50%" cost cut on Terminal-Bench) but is research plus a Pi package, not a drop-in for most hosts.
+- **Backed by:** D, G, O · **Confidence:** Med. A research prototype for budget-aware compaction exists, but it is not a drop-in for most hosts.
 
 ---
 
@@ -409,7 +421,7 @@ Audit the current repository against a validated checklist of agentic-coding har
 - **Detect:** `agent-evals/` or similar.
 - **Add:** Start with 5–10 tasks from recent PRs.
 - **Applies when:** M/L, Team/Org, or choosing between models/hosts. P2 (P1 for Org).
-- **Backed by:** C, G, D, O · **Confidence:** High (OpenAI stopped reporting SWE-bench Verified on 2026-02-23 over flawed tests and contamination; LangChain moved from outside Top 30 to Top 5 on Terminal Bench 2.0, 52.8% → 66.5%, by changing only the harness).
+- **Backed by:** C, G, D, O · **Confidence:** High (a benchmark vendor stopped reporting SWE-bench Verified on 2026-02-23 over flawed tests and contamination; a team reported a large Terminal-Bench 2.0 gain from changing only its harness).
 
 ### H2. Harness change log with expected effect
 - **What:** Version harness config; for each change, write the expected effect and check it later against H1/H3.
@@ -419,11 +431,11 @@ Audit the current repository against a validated checklist of agentic-coding har
 - **Backed by:** D · **Confidence:** Med (idea from the AHE paper, arXiv 2604.25850: 69.7% → 77.0% pass@1 on Terminal-Bench 2 over 10 harness iterations).
 
 ### H3. Agent telemetry
-- **What:** Events for task start/end, tool calls, command durations, retries, permission denials, cost, outcome (OpenTelemetry or host analytics). No secrets or full prompts by default.
+- **What:** Events for task start/end, tool calls, command durations, retries, permission denials, cost, outcome (OpenTelemetry, a standard interchange format, or host analytics). No secrets or full prompts by default.
 - **Detect:** Telemetry config; cost dashboards.
-- **Add:** Host OTel export + a simple dashboard.
+- **Add:** Host telemetry export plus a simple dashboard.
 - **Applies when:** Team/Org with regular agent use. P2 (optional for Solo).
-- **Backed by:** C, D, O · **Confidence:** Med (practice sound; GitHub Next "Central Agentic Ops" prototype not checked).
+- **Backed by:** C, D, O · **Confidence:** Med (practice sound; the cited central-ops prototype was not checked).
 
 ### H4. Scaffolding pruning after model upgrades
 - **What:** After each model upgrade, remove instructions/hooks that compensated for old model weaknesses (use A5 audit + H1 evals).
@@ -437,14 +449,14 @@ Audit the current repository against a validated checklist of agentic-coding har
 ## I. Automation and team flow
 
 ### I1. Dependency automation
-- **What:** Renovate (one policy across npm, Gradle, Cargo, Python) or Dependabot with grouped updates; security updates immediately; auto-merge only for well-verified classes.
-- **Detect:** `renovate.json` / `.github/dependabot.yml`.
+- **What:** Automated dependency updates under one policy across every ecosystem in use (the forge's built-in bot, or a dependency bot), with grouped updates; security updates immediately; auto-merge only for well-verified classes.
+- **Detect:** A dependency-bot config file at the repo root; whether grouped and security updates are on.
 - **Add:** Grouped weekly updates.
 - **Applies when:** all. P1.
 - **Backed by:** O · **Confidence:** High.
 
 ### I2. Guarded autonomous agent workflows
-- **What:** Scheduled/event-driven agent jobs for low-ambiguity work (format drift, docs after schema change, CI failure triage, archiving OpenSpec changes) with read-only tokens, buffered "safe outputs", egress allowlist, and human merge. Example: GitHub Agentic Workflows (Markdown → Actions lock file; engines include Claude Code; read-only agent job; Squid egress allowlist).
+- **What:** Scheduled/event-driven agent jobs for low-ambiguity work (format drift, docs after schema change, CI failure triage, archiving OpenSpec changes) with read-only tokens, buffered "safe outputs", an egress allowlist, and human merge. Example: GitHub Agentic Workflows (Markdown → Actions lock file; engines include Claude Code; a read-only agent job).
 - **Detect:** `.github/workflows/*agent*`, `.github/aw/` or similar.
 - **Add:** Only after A–E foundations; start with one job.
 - **Applies when:** M/L, Team/Org. P3 (P2 for Org).
@@ -472,7 +484,7 @@ Audit the current repository against a validated checklist of agentic-coding har
 - **Backed by:** O, D · **Confidence:** Med (Anthropic's parallel-Claudes compiler experiment shows both throughput and coordination cost).
 
 ### I6. Host-neutral harness
-- **What:** Policy, specs, checks and skills live in the repo, not in T3 Code or one vendor's config. T3 Code is the orchestration UI; OpenSpec/SuperSpec are repo workflows, not T3 providers.
+- **What:** Policy, specs, checks and skills live in the repo, not in T3 Code or one vendor's config. T3 Code is the orchestration UI; OpenSpec and any skill layer over it are repo workflows, not T3 providers.
 - **Detect:** Critical rules only in host-specific files or app settings.
 - **Add:** Move essentials into AGENTS.md / scripts; host files point to them.
 - **Applies when:** >1 agent host, or likely to switch. P1.
@@ -483,4 +495,4 @@ Audit the current repository against a validated checklist of agentic-coding har
 - **Detect:** Host config with per-task or per-subagent model settings.
 - **Add:** Document a model per task type in AGENTS.md or host config; validate the choice with H1.
 - **Applies when:** cost matters, multi-provider hosts. P3.
-- **Backed by:** G · **Confidence:** Low for the cited numbers: Octomind's 25-PR benchmark is vendor-authored (its own agent wins). Decide with your own H1 evals.
+- **Backed by:** G · **Confidence:** Low. Model-tiering savings are vendor-reported (the benchmark behind them is written by the vendor whose agent wins). Decide with your own H1 evals.
