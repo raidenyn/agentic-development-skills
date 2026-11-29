@@ -16,23 +16,26 @@ export interface TempRepo extends TempDir {
   git(...args: string[]): string;
 }
 
-async function makeDir(opts: { git?: boolean } = {}): Promise<TempDir> {
+async function makeDir(opts: { git?: boolean; files?: Record<string, string> } = {}): Promise<TempDir> {
   const dir = await mkdtemp(join(tmpdir(), 'agent-harness-'));
   if (opts.git) mkdirSync(join(dir, '.git'), { recursive: true });
-  return {
-    dir,
-    write: async (rel, text) => {
-      const file = join(dir, rel);
-      await mkdir(dirname(file), { recursive: true });
-      await writeFile(file, text);
-    },
-    cleanup: () => rm(dir, { recursive: true, force: true }),
+  const write = async (rel: string, text: string): Promise<void> => {
+    const file = join(dir, rel);
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, text);
   };
+  for (const [rel, text] of Object.entries(opts.files ?? {})) await write(rel, text);
+  return { dir, write, cleanup: () => rm(dir, { recursive: true, force: true }) };
 }
 
 /** A plain temp folder. `git: true` adds an empty `.git/` folder; no git runs. */
-export function tempDir(opts: { git?: boolean } = {}): Promise<TempDir> {
+export function tempDir(opts: { git?: boolean; files?: Record<string, string> } = {}): Promise<TempDir> {
   return makeDir(opts);
+}
+
+/** A temp folder shaped like a repo (empty `.git/`) with optional files. Unit tests only. */
+export function fakeRepo(opts: { files?: Record<string, string> } = {}): Promise<TempDir> {
+  return makeDir({ git: true, files: opts.files });
 }
 
 /** A temp folder initialized as a git repo with one commit (unless `commit: false`). */

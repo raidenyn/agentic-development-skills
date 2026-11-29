@@ -19,9 +19,11 @@ import {
 import { dirname, join, resolve } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { ASSETS, tempRepo, until } from './helpers.mjs';
+import { ASSETS } from '../../support/assets.mts';
+import { tempRepo } from '../../support/temp.mts';
+import { until } from '../../support/process.mts';
 
-const lib = (file) => import(pathToFileURL(join(ASSETS.hookedRules, 'lib', file)).href);
+const lib = (file: any) => import(pathToFileURL(join(ASSETS.hookedRules, 'lib', file)).href);
 const { decide, capped, promptSkill, CONTEXT_CAP, requiredRules, requiresDenial, PROOF_RESERVE_MS } =
   await lib('deliver.mjs');
 const { acquireLedgerLock, withLedger, readLedger, bump, COMPACTIONS_FILE, LOCK_FILE } = await lib('ledger.mjs');
@@ -36,16 +38,16 @@ const handlerMod = await import(pathToFileURL(join(ASSETS.hookedRules, 'handler.
 const { createHookedRulesHandler } = handlerMod;
 const h = handlerMod.default;
 
-const cleanups = [];
+const cleanups: any = [];
 after(async () => {
   for (const c of cleanups.reverse()) await c();
 });
 
 // A rule file: `---` frontmatter with a pointer, then a body.
-const RULE = (frontmatter, body = 'Rule body.\n') => `---\npointer: "see AGENTS.md"\n${frontmatter}\n---\n${body}`;
-const ruleOf = (name, frontmatter, body) => parseRule(name, RULE(frontmatter, body));
+const RULE = (frontmatter: any, body = 'Rule body.\n') => `---\npointer: "see AGENTS.md"\n${frontmatter}\n---\n${body}`;
+const ruleOf = (name: any, frontmatter: any, body: any) => parseRule(name, RULE(frontmatter, body));
 const empty = () => ({ version: 1, generation: 0, entries: {}, reported: [] });
-const clone = (value) => structuredClone(value);
+const clone = (value: any) => structuredClone(value);
 
 // The two gate patterns this repository uses, in the rule file's double-backslash form and as the
 // pattern source the ledger records.
@@ -73,14 +75,14 @@ async function repo(files = {}) {
   return r;
 }
 
-const stateDirOf = (r, agent = 'main') => join(r.dir, '.state', agent);
-const ledgerPath = (r, agent = 'main') => join(stateDirOf(r, agent), 'ledger.json');
-const lockPath = (r, agent = 'main') => join(stateDirOf(r, agent), 'ledger.lock');
-const storedLedger = (r, agent = 'main') => JSON.parse(readFileSync(ledgerPath(r, agent), 'utf8'));
+const stateDirOf = (r: any, agent = 'main') => join(r.dir, '.state', agent);
+const ledgerPath = (r: any, agent = 'main') => join(stateDirOf(r, agent), 'ledger.json');
+const lockPath = (r: any, agent = 'main') => join(stateDirOf(r, agent), 'ledger.lock');
+const storedLedger = (r: any, agent = 'main') => JSON.parse(readFileSync(ledgerPath(r, agent), 'utf8'));
 
 // A lock file held by a live dispatch under another token, as the runtime leaves it while a
 // concurrent event runs.
-function holdLock(r, agent = 'main') {
+function holdLock(r: any, agent = 'main') {
   const path = lockPath(r, agent);
   writeFileSync(path, JSON.stringify({ token: 'held', pid: process.pid, at: Date.now() }));
   return path;
@@ -88,20 +90,27 @@ function holdLock(r, agent = 'main') {
 
 // The session file's folder, as the handler computes it: the Git-common session directory shared by
 // the session's agent contexts.
-const sessionDirOf = (r) => sessionDir({ repoRoot: r.dir, host: 'claude-code', sessionId: 's1' });
+const sessionDirOf = (r: any) => sessionDir({ repoRoot: r.dir, host: 'claude-code', sessionId: 's1' });
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const sleep = (ms: any) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // Seed a lock file with a complete owner record, as acquisition publishes it.
-function lockFile(token, pid = process.pid, at = Date.now()) {
+function lockFile(token: any, pid = process.pid, at = Date.now()) {
   return JSON.stringify({ token, pid, at });
 }
 
-/** @typedef {{ agentId?: string, stateDir?: string, deadline?: number, signal?: AbortSignal, config?: Record<string, any>, proof?: (name: string) => Promise<string | null>, failClosed?: (text: string) => void }} ContextOptions */
+interface ContextOptions {
+  agentId?: string;
+  stateDir?: string;
+  deadline?: number;
+  signal?: AbortSignal;
+  config?: Record<string, any>;
+  proof?: (name: string) => Promise<string | null>;
+  failClosed?: (text: string) => void;
+}
 
-/** @param {any} r @param {ContextOptions} [opts] */
 function context(
-  r,
+  r: any,
   {
     agentId = 'main',
     stateDir,
@@ -110,7 +119,7 @@ function context(
     config = {},
     proof = async () => null,
     failClosed = () => {},
-  } = {},
+  }: ContextOptions = {},
 ) {
   return {
     repoRoot: r.dir,
@@ -127,10 +136,10 @@ function context(
   };
 }
 
-/** @param {any} handler @param {any} r @param {any} event @param {ContextOptions} [opts] */
-const call = (handler, r, event, opts) => handler.handle(structuredClone(event), context(r, opts));
+const call = (handler: any, r: any, event: any, opts: any = {}) =>
+  handler.handle(structuredClone(event), context(r, opts));
 
-const skill = (name, extra = {}) => ({
+const skill = (name: any, extra = {}) => ({
   type: 'tool.after',
   host: 'claude-code',
   tool: { name: 'Skill', kind: 'skill', input: {} },
@@ -139,7 +148,7 @@ const skill = (name, extra = {}) => ({
   ok: true,
   ...extra,
 });
-const read = (name) => ({
+const read = (name: any) => ({
   type: 'tool.after',
   host: 'opencode',
   tool: { name: 'read', kind: 'read', input: {} },
@@ -147,20 +156,20 @@ const read = (name) => ({
   skillVia: 'read',
   ok: true,
 });
-const shellBefore = (command) => ({
+const shellBefore = (command: any) => ({
   type: 'tool.before',
   host: 'claude-code',
   tool: { name: 'Bash', kind: 'shell', input: { command } },
   command,
 });
-const shellAfter = (command, ok = true) => ({
+const shellAfter = (command: any, ok = true) => ({
   type: 'tool.after',
   host: 'claude-code',
   tool: { name: 'Bash', kind: 'shell', input: { command } },
   command,
   ok,
 });
-const prompt = (text) => ({ type: 'prompt', host: 'opencode', prompt: text });
+const prompt = (text: any) => ({ type: 'prompt', host: 'opencode', prompt: text });
 const compact = () => ({ type: 'compact', host: 'claude-code' });
 const sessionStart = (afterCompact = false) => ({ type: 'session.start', host: 'claude-code', afterCompact });
 
@@ -354,14 +363,14 @@ test('capped keeps each rule whole, in name order', () => {
     [a, 'A'],
   ]);
   assert.deepEqual(
-    included.map((r) => r.name),
+    included.map((r: any) => r.name),
     ['a.md', 'b.md'],
   );
   assert.equal(text, 'A\n\nB');
 });
 
 test('three matched rules of 4000 bytes deliver two in name order and record two', () => {
-  const body = (char) => char.repeat(4000);
+  const body = (char: any) => char.repeat(4000);
   const rules = ['c', 'a', 'b'].map((char) => ruleOf(`${char}.md`, 'skills: ["s"]', body(char)));
   const out = decide(rules, empty(), skill('s'));
   assert.equal(CONTEXT_CAP, 9000);
@@ -370,7 +379,7 @@ test('three matched rules of 4000 bytes deliver two in name order and record two
 });
 
 test('the deny text uses the same 9000-byte cap', () => {
-  const body = (char) => char.repeat(4000);
+  const body = (char: any) => char.repeat(4000);
   const rules = ['c', 'a', 'b'].map((char) => ruleOf(`${char}.md`, `gates: ["${COMMIT_FILE}"]`, body(char)));
   const out = decide(rules, empty(), shellBefore('git commit -m "x"'));
   assert.equal(out.result.deny, `${body('a')}\n\n${body('b')}`);
@@ -405,7 +414,7 @@ test('exempt applies per segment', () => {
   const rule = pushRule();
   assert.deepEqual(requiredRules([rule], 'git push --dry-run'), []);
   assert.deepEqual(
-    requiredRules([rule], 'git push --dry-run && git push').map((item) => item.name),
+    requiredRules([rule], 'git push --dry-run && git push').map((item: any) => item.name),
     ['p.md'],
   );
 });
@@ -465,7 +474,7 @@ test('gate pattern has no backtracking blow-up', () => {
   const elapsed = performance.now() - start;
   assert.ok(elapsed < 100, `the exempt pattern took ${elapsed} ms`);
   assert.deepEqual(
-    applied.map((item) => item.name),
+    applied.map((item: any) => item.name),
     ['repo-push.md'],
     'no dry-run option is present',
   );
@@ -487,10 +496,10 @@ test('requires rule wins the cap over a deny-once rule', () => {
 // failure case runs a control with the deny-once rule and no injected fault, so the control proves the
 // setup reaches the ledger and writes it (design D3).
 const denyOncePush = () => ruleOf('a-push.md', `gates: ["${REQUIRES_PUSH_FILE}"]`, 'Deny once.\n');
-const gatedHandler = (rules, options = {}) =>
+const gatedHandler = (rules: any, options = {}) =>
   createHookedRulesHandler({ loadRules: () => ({ rules, errors: [] }), ...options });
 
-async function control(r, opts = {}) {
+async function control(r: any, opts = {}) {
   const out = await call(gatedHandler([pushRule(), denyOncePush()]), r, shellBefore('git push'), opts);
   assert.deepEqual(out, { deny: 'Deny once.' });
   assert.equal(storedLedger(r).entries['a-push.md'].state, 'pending');
@@ -498,17 +507,17 @@ async function control(r, opts = {}) {
 
 test('a requires gate arms fail-closed before resolving a proof', async () => {
   const r = await repo();
-  const calls = [];
+  const calls: any = [];
   const out = await call(gatedHandler([pushRule()]), r, shellBefore('git push'), {
-    failClosed: (text) => calls.push(['arm', text]),
-    proof: async (name) => {
+    failClosed: (text: any) => calls.push(['arm', text]),
+    proof: async (name: any) => {
       calls.push(['proof', name]);
       return proofFailed;
     },
   });
   assert.deepEqual(out, { deny: `Push rule.\n\n${proofFailed}` });
   assert.deepEqual(
-    calls.map(([kind]) => kind),
+    calls.map(([kind]: any) => kind),
     ['arm', 'proof'],
     'the arm happens before the first proof call',
   );
@@ -522,10 +531,10 @@ test('a requires gate arms fail-closed before resolving a proof', async () => {
 
 test('a slow proof denies at the cutoff and leaves no unhandled rejection', async () => {
   const r = await repo();
-  const unhandled = [];
-  const onUnhandled = (reason) => unhandled.push(reason);
+  const unhandled: any = [];
+  const onUnhandled = (reason: any) => unhandled.push(reason);
   process.on('unhandledRejection', onUnhandled);
-  let lateDone;
+  let lateDone: any;
   const lateSettled = new Promise((resolve) => (lateDone = resolve));
   try {
     const started = Date.now();
@@ -565,11 +574,11 @@ test('a rejected proof denies with its error', async () => {
 test('two applying rules resolve a shared proof once', async () => {
   const r = await repo();
   const other = ruleOf('q.md', `gates: ["${REQUIRES_PUSH_FILE}"]\nrequires: ["verify-pass"]`, 'Also push.\n');
-  const names = [];
-  let armed;
+  const names: any = [];
+  let armed: any;
   const out = await call(gatedHandler([pushRule(), other]), r, shellBefore('git push'), {
-    failClosed: (text) => (armed = text),
-    proof: async (name) => {
+    failClosed: (text: any) => (armed = text),
+    proof: async (name: any) => {
       names.push(name);
       return proofFailed;
     },
@@ -1002,9 +1011,9 @@ test('a contender paused after the dead-owner check does not displace a takeover
   mkdirSync(dir, { recursive: true });
   const path = lockPath(r);
   writeFileSync(path, lockFile('dead', 999999999));
-  let checked;
+  let checked: any;
   const atCheck = new Promise((resolve) => (checked = resolve));
-  let resume;
+  let resume: any;
   const paused = new Promise((resolve) => (resume = resolve));
   const first = acquireLedgerLock(dir, {
     beforeTakeOver: async () => {
@@ -1029,9 +1038,9 @@ test('a delayed contender discards a displaced fresh lock instead of restoring i
   mkdirSync(dir, { recursive: true });
   const path = lockPath(r);
   writeFileSync(path, lockFile('dead', 999999999));
-  let checked;
+  let checked: any;
   const atCheck = new Promise((resolve) => (checked = resolve));
-  let resume;
+  let resume: any;
   const paused = new Promise((resolve) => (resume = resolve));
   const delayed = acquireLedgerLock(dir, {
     // Pause between the final dead-owner re-check and the rename, the window the review found.
@@ -1067,9 +1076,9 @@ test('a dispatch paused before its lock is linked never exposes an ownerless loc
   const dir = stateDirOf(r);
   mkdirSync(dir, { recursive: true });
   const path = lockPath(r);
-  let reached;
+  let reached: any;
   const atLink = new Promise((resolve) => (reached = resolve));
-  let resume;
+  let resume: any;
   const paused = new Promise((resolve) => (resume = resolve));
   const first = acquireLedgerLock(dir, {
     beforeLink: async () => {
@@ -1095,7 +1104,7 @@ test('a stray FIFO on the lock path is taken over without being read', async (t)
   try {
     execFileSync('mkfifo', [lockPath(r)], { stdio: 'ignore' });
   } catch (error) {
-    if (error?.code === 'ENOENT') {
+    if ((error as any)?.code === 'ENOENT') {
       t.skip('mkfifo is unavailable');
       return;
     }
@@ -1144,7 +1153,7 @@ test('a dispatch whose lock is taken over before its write records nothing', asy
   const dir = stateDirOf(r);
   mkdirSync(dir, { recursive: true });
   const path = lockPath(r);
-  const value = await withLedger(dir, (ledger) => {
+  const value = await withLedger(dir, (ledger: any) => {
     // Another dispatch takes the lock over between this dispatch's read and its write.
     renameSync(path, `${path}.taken`);
     writeFileSync(path, lockFile('other'));
@@ -1160,7 +1169,7 @@ test('a compaction logged between a holder read and its write stays void', async
   const r = await repo({ '.agents/hooked-rules/apply.md': RULE('skills: ["s"]', 'Apply.\n') });
   assert.deepEqual(await call(h, r, skill('s')), { context: 'Apply.' });
   const dir = stateDirOf(r);
-  const value = await withLedger(dir, (ledger) => {
+  const value = await withLedger(dir, (ledger: any) => {
     // The compaction lands after this dispatch read the ledger.
     appendFileSync(join(dir, COMPACTIONS_FILE), `${Date.now()}\n`);
     return { ledger: { ...ledger, reported: ['late'] }, value: 'decided' };
@@ -1197,12 +1206,12 @@ test('a compaction advances the generation while a ledger operation still waits 
   const r = await repo();
   const dir = stateDirOf(r);
   mkdirSync(dir, { recursive: true });
-  let release;
+  let release: any;
   const blocked = new Promise((resolve) => {
     release = resolve;
   });
   // The ledger operation is waiting on its runtime lock, so its in-process queue turn is still open.
-  const pending = withLedger(dir, (ledger) => ({ ledger, value: 'decided' }), {
+  const pending = withLedger(dir, (ledger: any) => ({ ledger, value: 'decided' }), {
     lock: { acquire: () => blocked },
   });
   try {
@@ -1224,17 +1233,17 @@ test('a skip peek sees the writes of earlier queued ledger operations', async ()
   const r = await repo();
   const dir = stateDirOf(r);
   mkdirSync(dir, { recursive: true });
-  let grant;
+  let grant: any;
   const handover = new Promise((resolve) => {
     grant = resolve;
   });
   // The first operation holds the queue turn and waits for its runtime lock, so nothing is written yet.
-  const first = withLedger(dir, (ledger) => ({ ledger: { ...ledger, reported: ['first'] }, value: 'first' }), {
+  const first = withLedger(dir, (ledger: any) => ({ ledger: { ...ledger, reported: ['first'] }, value: 'first' }), {
     lock: { acquire: () => handover },
   });
-  let seen;
-  const second = withLedger(dir, (ledger) => ({ ledger, value: 'second' }), {
-    skip: (ledger) => {
+  let seen: any;
+  const second = withLedger(dir, (ledger: any) => ({ ledger, value: 'second' }), {
+    skip: (ledger: any) => {
       seen = [...ledger.reported];
       return true;
     },
@@ -1445,8 +1454,7 @@ test('a startup report waits for the lock instead of being shown twice', async (
 test('a compaction that was aborted or is past its deadline does not bump the generation', async () => {
   const controller = new AbortController();
   controller.abort();
-  /** @type {[any, ContextOptions][]} */
-  const cases = [
+  const cases: [any, ContextOptions][] = [
     [compact(), { signal: controller.signal }],
     [compact(), { deadline: Date.now() - 1 }],
     [sessionStart(true), { signal: controller.signal }],
@@ -1511,7 +1519,7 @@ test('an expired startup stops at its final guard instead of repairing a corrupt
 
   // Now every read but the final guard is early, so the deadline passes inside the write section.
   reset();
-  let calls = 0;
+  let calls: any = 0;
   const start = real.call(Date);
   Date.now = () => {
     calls += 1;
@@ -1575,12 +1583,12 @@ test('a rule with requires and exempt loads instead of being a load error', asyn
   const { rules, errors } = loadRules(r.dir);
   assert.deepEqual(errors, []);
   assert.deepEqual(
-    rules.map((rule) => rule.name),
+    rules.map((rule: any) => rule.name),
     ['push.md'],
   );
   assert.deepEqual(rules[0].requires, ['verify-pass']);
   assert.deepEqual(
-    rules[0].exempt.map((pattern) => pattern.source),
+    rules[0].exempt.map((pattern: any) => pattern.source),
     ['--dry-run'],
   );
 });
@@ -1595,16 +1603,16 @@ test('a missing rules folder means no rules and no error', async () => {
 
 // This repository onboards its own rules (design D9, "This repository delivers hooked rules").
 test("this repository's rules load and its harness command matches build and update", () => {
-  const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+  const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
   const { rules, errors } = loadRules(repoRoot, { stops: ['superspec-finalize-pending'] });
   assert.deepEqual(errors, []);
-  const tools = rules.find((rule) => rule.name === 'repo-harness-tools.md');
+  const tools = rules.find((rule: any) => rule.name === 'repo-harness-tools.md');
   assert.ok(tools, 'repo-harness-tools.md loads');
   const [pattern] = tools.commands;
   assert.equal(pattern.regex.test('pnpm run build'), true);
   assert.equal(pattern.regex.test('pnpm harness:update'), true);
   assert.equal(pattern.regex.test('pnpm run build:check'), false);
-  const finalize = rules.find((rule) => rule.name === 'repo-superspec-finalize.md');
+  const finalize = rules.find((rule: any) => rule.name === 'repo-superspec-finalize.md');
   assert.ok(finalize, 'repo-superspec-finalize.md loads');
   assert.deepEqual(finalize.stops, ['superspec-finalize-pending']);
   assert.deepEqual(finalize.skills, ['openspec-apply-change', 'openspec-verify-change', 'openspec-archive-change']);
@@ -1613,10 +1621,10 @@ test("this repository's rules load and its harness command matches build and upd
 // The repository push rule (design D7): its gate and its exempt pattern decide which commands need
 // the verify-pass proof, before any proof is resolved.
 test('the repository push rule applies only to a real git push', () => {
-  const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+  const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
   const { rules, errors } = loadRules(repoRoot, { stops: ['superspec-finalize-pending'] });
   assert.deepEqual(errors, []);
-  const push = rules.find((rule) => rule.name === 'repo-push-verified.md');
+  const push = rules.find((rule: any) => rule.name === 'repo-push-verified.md');
   assert.ok(push, 'repo-push-verified.md loads');
   assert.deepEqual(push.requires, ['verify-pass']);
   const applies = [

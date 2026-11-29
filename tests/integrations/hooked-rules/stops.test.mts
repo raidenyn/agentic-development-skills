@@ -10,13 +10,14 @@ import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative } from 'node:path';
 import { after, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { ASSETS, linkedWorktree, tempRepo } from './helpers.mjs';
+import { ASSETS } from '../../support/assets.mts';
+import { linkedWorktree, tempRepo } from '../../support/temp.mts';
 
 const { changeRoots, finalizePending, StopError } = await import(
   pathToFileURL(join(ASSETS.hookedRules, 'lib', 'stops.mjs')).href
 );
 
-const cleanups = [];
+const cleanups: any = [];
 after(async () => {
   for (const cleanup of cleanups.reverse()) await cleanup();
 });
@@ -28,11 +29,11 @@ async function repo(files = {}) {
   return r;
 }
 
-const RECEIPT = (iteration) => `# Apply\n\n**Iteration**: ${iteration}\n`;
-const VERIFY = (iteration, tick) => `# Verify\n\n**Iteration**: ${iteration}\n\n- [x] ${tick}\n`;
-const changePath = (...parts) => join('openspec', 'changes', ...parts);
-const pending = (name, iteration, verify = 'none') => ({ name, iteration, verify });
-const isStopError = (error) => {
+const RECEIPT = (iteration: any) => `# Apply\n\n**Iteration**: ${iteration}\n`;
+const VERIFY = (iteration: any, tick: any) => `# Verify\n\n**Iteration**: ${iteration}\n\n- [x] ${tick}\n`;
+const changePath = (...parts: any[]) => join('openspec', 'changes', ...parts);
+const pending = (name: any, iteration: any, verify = 'none') => ({ name, iteration, verify });
+const isStopError = (error: any) => {
   assert.ok(error instanceof StopError);
   assert.ok(error instanceof Error);
   assert.equal(error.name, 'StopError');
@@ -40,7 +41,7 @@ const isStopError = (error) => {
 };
 
 /** @param {any} r @param {string} branch */
-async function relativeWorktree(r, branch = 'wt') {
+async function relativeWorktree(r: any, branch = 'wt') {
   const parent = await mkdtemp(join(tmpdir(), 'agent-harness-relwt-'));
   cleanups.push(() => rm(parent, { recursive: true, force: true }));
   const dir = join(await realpath(parent), 'wt');
@@ -64,7 +65,7 @@ async function relativeWorktree(r, branch = 'wt') {
 // A hand-made linked checkout whose common directory is `.git`, so only the config's `bare` value
 // decides whether the parent counts as the main tree.
 /** @param {string} config */
-async function bareConfig(config) {
+async function bareConfig(config: any) {
   const parent = await realpath(await mkdtemp(join(tmpdir(), 'agent-harness-bare-config-')));
   cleanups.push(() => rm(parent, { recursive: true, force: true }));
   const gitdir = join(parent, '.git', 'worktrees', 'wt');

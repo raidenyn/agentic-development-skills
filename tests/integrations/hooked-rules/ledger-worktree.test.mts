@@ -5,8 +5,9 @@ import { realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { after, test } from 'node:test';
-import { ASSETS, linkedWorktree, tempRepo } from './helpers.mjs';
-import { fire, turnEnd, verifyRepo } from './verify-helpers.mjs';
+import { ASSETS } from '../../support/assets.mts';
+import { linkedWorktree, tempRepo } from '../../support/temp.mts';
+import { fire, turnEnd, verifyRepo } from '../../support/verify.mts';
 
 const { createVerifyHandler } = await import(pathToFileURL(join(ASSETS.verifyGate, 'handler.mjs')).href);
 const { commonSessionDir, rootSessionStateDir } = await import(
@@ -14,7 +15,7 @@ const { commonSessionDir, rootSessionStateDir } = await import(
 );
 
 const h = createVerifyHandler();
-const cleanups = [];
+const cleanups: any = [];
 after(async () => {
   for (const c of cleanups.reverse()) await c();
 });

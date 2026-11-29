@@ -4,7 +4,9 @@ import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { ASSETS, runNode, tempRepo } from './helpers.mjs';
+import { ASSETS } from '../../support/assets.mts';
+import { runNode } from '../../support/process.mts';
+import { tempRepo } from '../../support/temp.mts';
 
 const HR_CLI = join(ASSETS.hookedRules, 'cli.mjs');
 const RT_CLI = join(ASSETS.hookRuntime, 'cli.mjs');
@@ -14,38 +16,38 @@ const CONFIG = '.agents/harness.json';
 const RULES = '.agents/hooked-rules';
 const FIX = 'run: node .agents/harness/hooked-rules/cli.mjs pointers';
 
-const cleanups = [];
+const cleanups: any = [];
 after(async () => {
   for (const c of cleanups.reverse()) await c();
 });
 
-async function repo(opts) {
+async function repo(opts: any = {}) {
   const r = await tempRepo(opts);
   cleanups.push(r.cleanup);
   return r;
 }
 
-const hr = (r, ...args) => runNode(HR_CLI, [...args, '--repo', r.dir], { cwd: r.dir });
-const installedHr = (r, ...args) => runNode(join(r.dir, HR_TOOL, 'cli.mjs'), args, { cwd: r.dir });
-const json = (r, rel) => JSON.parse(readFileSync(join(r.dir, rel), 'utf8'));
-const read = (r, rel) => readFileSync(join(r.dir, rel), 'utf8');
-const write = (r, rel, text) => {
+const hr = (r: any, ...args: any[]) => runNode(HR_CLI, [...args, '--repo', r.dir], { cwd: r.dir });
+const installedHr = (r: any, ...args: any[]) => runNode(join(r.dir, HR_TOOL, 'cli.mjs'), args, { cwd: r.dir });
+const json = (r: any, rel: any) => JSON.parse(readFileSync(join(r.dir, rel), 'utf8'));
+const read = (r: any, rel: any) => readFileSync(join(r.dir, rel), 'utf8');
+const write = (r: any, rel: any, text: any) => {
   mkdirSync(dirname(join(r.dir, rel)), { recursive: true });
   writeFileSync(join(r.dir, rel), text);
 };
 
 // A valid rule file: `---` frontmatter with a pointer and a skill, then a body.
-const rule = (pointer, frontmatter = 'skills: ["s"]', body = 'Body.\n') =>
+const rule = (pointer: any, frontmatter = 'skills: ["s"]', body = 'Body.\n') =>
   `---\npointer: "${pointer}"\n${frontmatter}\n---\n${body}`;
 
-async function withRuntime(files) {
+async function withRuntime(files: any = {}) {
   const r = await repo({ files });
   const out = await runNode(RT_CLI, ['install', '--repo', r.dir], { cwd: r.dir });
   assert.equal(out.code, 0, out.stderr);
   return r;
 }
 
-const setLockVersion = (r, tool, version) => {
+const setLockVersion = (r: any, tool: any, version: any) => {
   const lock = json(r, LOCK);
   lock.tools[tool].version = version;
   write(r, LOCK, `${JSON.stringify(lock, null, 2)}\n`);
@@ -234,8 +236,7 @@ test('check: every invalid stops value in the config section fails', async () =>
   const r = await withRuntime();
   assert.equal((await hr(r, 'install')).code, 0);
   const base = json(r, CONFIG);
-  /** @type {[string, unknown, RegExp][]} */
-  const cases = [
+  const cases: [string, unknown, RegExp][] = [
     ['a string instead of a list', 'superspec-finalize-pending', /must be an array of strings/],
     ['a non-string entry', [1], /must hold only strings/],
     [

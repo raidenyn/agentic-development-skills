@@ -18,3 +18,10 @@ with another test; a missing name must be recorded here with its reason. Counts 
 | verify-gate | `verify-proof.test.mjs` (7) | `tests/integrations/verify-gate/verify-proof.test.mts` (7) | Real git. |
 | verify-gate | `verify-hosts.test.mjs` (20) | `tests/integrations/verify-gate/verify-hosts.test.mts` (20) | Installs the built tools. |
 | verify-gate | `cli-verify.test.mjs` (16) | `tests/integrations/verify-gate/cli-verify.test.mts` (16) | Spawns the built CLIs. |
+| hooked-rules | `hooked-rules-grammar.test.mjs` (36) | `src/hooked-rules/lib/rules.test.mts` (36) | Unit: pure grammar; `fakeRepo` instead of a git repo. |
+| hooked-rules | `hooked-rules-session.test.mjs` (26) | `src/hooked-rules/lib/session.test.mts` (26) | Unit: the real handler, imported from source. |
+| hooked-rules | `hooked-rules-stop-gate.test.mjs` (21) | `src/hooked-rules/handler.test.mts` (20), `tests/integrations/hooked-rules/worktree.test.mts` (1) | The linked-worktree test needs real git, so it is integration. |
+| hooked-rules | `hooked-rules-delivery.test.mjs` (89) | `tests/integrations/hooked-rules/delivery.test.mts` (89) | Starts handler workers and the built handler; integration. |
+| hooked-rules | `hooked-rules-stops.test.mjs` (28) | `tests/integrations/hooked-rules/stops.test.mts` (28) | Real git and worktrees. |
+| hooked-rules | `hooked-rules-cli.test.mjs` (29) | `tests/integrations/hooked-rules/cli.test.mts` (29) | Installs the built tools. |
+| hooked-rules | `ledger-worktree.test.mjs` (3) | `tests/integrations/hooked-rules/ledger-worktree.test.mts` (3) | Real worktrees. |
