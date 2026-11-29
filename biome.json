@@ -60,16 +60,6 @@
       }
     },
     {
-      "includes": ["scripts/project-ready.mts"],
-      "linter": {
-        "rules": {
-          "complexity": {
-            "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 22 } }
-          }
-        }
-      }
-    },
-    {
       "includes": ["src/hook-runtime/claude.mts"],
       "linter": {
         "rules": {
