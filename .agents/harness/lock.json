@@ -42,9 +42,9 @@
       "version": "0.3.1",
       "files": {
         "cli.mjs": "e7bc00f5a7444b5a4b3c54ccaed4b6dde54fcdbc27b869f53d53af50c137b29d",
-        "handler.mjs": "b37f5ce1a8f21d4f52cec48581341c0209c74732f721fa7518b1746995032124",
+        "handler.mjs": "cbc8c93327730665b544763f18ad15215731f4cf7f610aeff9fee501fa0efc7d",
         "lib/config.mjs": "afcabd0f71591de520665f08798e5456e5abdb6ed95bb4ff6a79f24739270d40",
-        "lib/gate.mjs": "863d56769412a1285a06115631fc46c8fa0c129ea910e984dc932a9948637bb3",
+        "lib/gate.mjs": "94c4554fda9ccbc2ad84208747b9ae0bfac7371a5b6dd9771443d881b5df66ef",
         "lib/install.mjs": "f4eadce6020fe49fc8a7b4e7c669e1300597fe1c393fa1e3e93007bfb919e895",
         "lib/run.mjs": "96e7b95d966f6c2c28f4b206aa1ae99450a3e3c03ed0d7725165076a5e105c4c",
         "lib/state.mjs": "c025d951d0bfc85d7f5d39ec7bbf818553eb6171f1fd8050583d4b03fdeeea10",

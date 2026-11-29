@@ -316,9 +316,9 @@ async function afterTool(event, ctx, deps, trace) {
     trace('contended');
     return { context: CONTENDED };
   }
-  if (found.ticks.length) return taskTickResult(found.ticks, ctx, deps, trace, cmd);
+  if (found.ticks.length) return await taskTickResult(found.ticks, ctx, deps, trace, cmd);
   if (kind !== 'edit') return null;
-  return editResult(event, ctx, deps, trace, cmd, cfg);
+  return await editResult(event, ctx, deps, trace, cmd, cfg);
 }
 
 async function turnEnd(event, ctx, deps, trace) {

@@ -505,9 +505,9 @@ async function attempt(d: GateRun): Promise<GateResult> {
   // An aborted run (the handler's deadline) touches no record; its result is discarded anyway.
   if (d.signal?.aborted || run.exitKind === 'aborted')
     return { status: 'failed', aborted: true, text: `verify: ${cmd} was aborted.` };
-  if (run.exitKind === 'exit' && run.code === 0) return passResult(d, key, hash, passFile, run.tail);
+  if (run.exitKind === 'exit' && run.code === 0) return await passResult(d, key, hash, passFile, run.tail);
   if (d.trigger !== 'edit') rmSync(passFile, { force: true });
-  return failedResult(d, cmd, run);
+  return await failedResult(d, cmd, run);
 }
 
 // -> {status: 'skipped'|'passed'|'failed'|'contended', text, detail?, tail?, failure?, ...onFailure()}
