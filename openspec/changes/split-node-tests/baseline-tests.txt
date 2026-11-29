@@ -1,0 +1,836 @@
+scripts/test-build.mts	a second build changes nothing
+scripts/test-build.mts	check passes on a fresh build
+scripts/test-build.mts	check reports differs, missing and stale
+scripts/test-build.mts	copies a data file byte for byte
+scripts/test-build.mts	does not emit a type-only file
+scripts/test-build.mts	emits LF for a CRLF source
+scripts/test-build.mts	emits a module to the skill assets
+scripts/test-build.mts	emits a shared file into every tool that lists it
+scripts/test-build.mts	fails on a TypeScript file that is not .mts
+scripts/test-build.mts	fails on a cross-tool import
+scripts/test-build.mts	fails on a declaration file
+scripts/test-build.mts	fails on a hand-written JavaScript file
+scripts/test-build.mts	fails on a shared and own file collision
+scripts/test-build.mts	fails on a shared file that is not .mts or .json
+scripts/test-build.mts	fails on a template-literal dynamic import
+scripts/test-build.mts	fails on a tool missing from the manifest
+scripts/test-build.mts	fails on an npm-package specifier
+scripts/test-build.mts	fails on an unresolved specifier
+scripts/test-build.mts	keeps comments and blank lines
+scripts/test-build.mts	leaves a non-specifier string alone
+scripts/test-build.mts	main --check exits 1 and prints the kinds
+scripts/test-build.mts	names the file on a syntax error
+scripts/test-build.mts	removes type syntax
+scripts/test-build.mts	rewrites every specifier form
+scripts/test-build.mts	rewrites import specifiers
+scripts/test-build.mts	rootDirs matches the manifest
+scripts/test-build.mts	says to run pnpm install when Biome is missing
+scripts/test-build.mts	starts each module with the header
+scripts/test-build.mts	write deletes stale files
+scripts/test-project-ready.mts	'no conditions' is not a start condition
+scripts/test-project-ready.mts	a Ready item with a reopened blocker goes back to Backlog
+scripts/test-project-ready.mts	a blocker closed as not planned does not unblock
+scripts/test-project-ready.mts	a start condition keeps the item in Backlog until a person sets it Ready
+scripts/test-project-ready.mts	an item whose blockers are all completed becomes Ready
+scripts/test-project-ready.mts	an item with no blockers and no condition becomes Ready
+scripts/test-project-ready.mts	an open blocker keeps the item in Backlog
+scripts/test-project-ready.mts	items in another Status and closed issues are not managed
+scripts/test-release-lifecycle.mts	a failing prepareCmd aborts the release before tagging
+scripts/test-release-lifecycle.mts	a failing verifyReleaseCmd aborts the release before tagging
+scripts/test-release-lifecycle.mts	a feat commit publishes only the v0.1.0 tag and its release notes
+scripts/test-release-lifecycle.mts	a second run with no new commits exits 0 without adding refs
+scripts/test-release-lifecycle.mts	a stale clone exits 0 without releasing when remote main has moved on
+scripts/test-release-rules.mts	commit-analyzer maps commits to the documented release types
+scripts/test-release-rules.mts	package.json has no lifecycle scripts and .nvmrc pins Node 26.13.1
+scripts/test-release-rules.mts	release notes group the documented commit types in order and link issues
+scripts/test-release-rules.mts	release notes ignore a commit with no conventional type
+scripts/test-verify.mts	FULL_CHECKS is the full list
+scripts/test-verify.mts	a failing edit check keeps stdout and stderr apart
+scripts/test-verify.mts	a failing edit check prints its output on stderr
+scripts/test-verify.mts	a missing PyYAML fails with the install hint
+scripts/test-verify.mts	a passing edit check prints nothing
+scripts/test-verify.mts	a passing edit check with large output prints nothing
+scripts/test-verify.mts	a stdout-only unterminated failure starts the failed line on a new line
+scripts/test-verify.mts	an edit check that cannot start reports it
+scripts/test-verify.mts	an invalid .json file fails the edit run
+scripts/test-verify.mts	edit of a data file under src builds
+scripts/test-verify.mts	edit of a generated file runs the build check
+scripts/test-verify.mts	edit of a harness test lints it
+scripts/test-verify.mts	edit of a recorded fixture is not linted
+scripts/test-verify.mts	edit of a repo script lints it
+scripts/test-verify.mts	edit of a rule file or AGENTS.md runs the pointer check
+scripts/test-verify.mts	edit of a source file lints it and builds
+scripts/test-verify.mts	edit of an installed copy is not linted
+scripts/test-verify.mts	editChecks maps a file to its argv list
+tests/agent-harness/capability-handler.test.mjs	Claude Code: deny, after-text per agent, block then pass, and re-delivery
+tests/agent-harness/capability-handler.test.mjs	OpenCode: deny, after-text per agent, block then pass, and re-delivery
+tests/agent-harness/claude-adapter.test.mjs	CLAUDE_EVENTS lists every event with its host timeout in seconds
+tests/agent-harness/claude-adapter.test.mjs	Edit file_path /REPO/README.md becomes README.md
+tests/agent-harness/claude-adapter.test.mjs	NotebookEdit uses notebook_path
+tests/agent-harness/claude-adapter.test.mjs	PostToolUse context reaches additionalContext with repo-relative files
+tests/agent-harness/claude-adapter.test.mjs	PostToolUseFailure maps to tool.after
+tests/agent-harness/claude-adapter.test.mjs	SessionStart compact sets afterCompact true
+tests/agent-harness/claude-adapter.test.mjs	Stop counts only running subagents and ignores stop_hook_active
+tests/agent-harness/claude-adapter.test.mjs	Stop fixture has background 1
+tests/agent-harness/claude-adapter.test.mjs	SubagentStop does not read background_tasks
+tests/agent-harness/claude-adapter.test.mjs	SubagentStop of the compaction agent calls no handler and prints nothing
+tests/agent-harness/claude-adapter.test.mjs	SubagentStop-agent-internal gives null
+tests/agent-harness/claude-adapter.test.mjs	a Read of a SKILL.md carries the skill, through a symlink too; lookalikes and other read tools do not
+tests/agent-harness/claude-adapter.test.mjs	a Skill call is kind skill with skillVia call, also without a name, and carries no ok
+tests/agent-harness/claude-adapter.test.mjs	a handler that never settles at tool.after: the spawned claude.mjs prints the notice and exits 0
+tests/agent-harness/claude-adapter.test.mjs	a handler that throws at PreToolUse gives additionalContext and no permission decision
+tests/agent-harness/claude-adapter.test.mjs	an inline test handler whose ack writes a file: after the spawned claude.mjs exits, the file exists
+tests/agent-harness/claude-adapter.test.mjs	claude.mjs exits 0 with empty stdout on invalid stdin
+tests/agent-harness/claude-adapter.test.mjs	claude.mjs exits 0 without block when harness.json is invalid
+tests/agent-harness/claude-adapter.test.mjs	crashOutput builds the PreToolUse deny from the armed texts
+tests/agent-harness/claude-adapter.test.mjs	crashOutput is null with nothing armed or once output was written
+tests/agent-harness/claude-adapter.test.mjs	edit outside the repo is dropped from files
+tests/agent-harness/claude-adapter.test.mjs	every recorded fixture has an expectation
+tests/agent-harness/claude-adapter.test.mjs	repeated load problems are de-duplicated within one event
+tests/agent-harness/claude-adapter.test.mjs	the repo root falls back to payload.cwd through git when CLAUDE_PROJECT_DIR is unset
+tests/agent-harness/claude-adapter.test.mjs	toEvent PostToolUse-Agent
+tests/agent-harness/claude-adapter.test.mjs	toEvent PostToolUse-Bash
+tests/agent-harness/claude-adapter.test.mjs	toEvent PostToolUse-Bash-agent
+tests/agent-harness/claude-adapter.test.mjs	toEvent PostToolUse-Edit
+tests/agent-harness/claude-adapter.test.mjs	toEvent PostToolUse-Edit-tick
+tests/agent-harness/claude-adapter.test.mjs	toEvent PostToolUse-Read
+tests/agent-harness/claude-adapter.test.mjs	toEvent PostToolUse-Write-agent
+tests/agent-harness/claude-adapter.test.mjs	toEvent PreCompact
+tests/agent-harness/claude-adapter.test.mjs	toEvent PreToolUse-Agent
+tests/agent-harness/claude-adapter.test.mjs	toEvent PreToolUse-Bash
+tests/agent-harness/claude-adapter.test.mjs	toEvent PreToolUse-Bash-agent
+tests/agent-harness/claude-adapter.test.mjs	toEvent PreToolUse-Edit
+tests/agent-harness/claude-adapter.test.mjs	toEvent PreToolUse-Read
+tests/agent-harness/claude-adapter.test.mjs	toEvent PreToolUse-Write-agent
+tests/agent-harness/claude-adapter.test.mjs	toEvent SessionStart-compact
+tests/agent-harness/claude-adapter.test.mjs	toEvent SessionStart-resume
+tests/agent-harness/claude-adapter.test.mjs	toEvent SessionStart-startup
+tests/agent-harness/claude-adapter.test.mjs	toEvent Stop
+tests/agent-harness/claude-adapter.test.mjs	toEvent Stop-active
+tests/agent-harness/claude-adapter.test.mjs	toEvent SubagentStop-agent
+tests/agent-harness/claude-adapter.test.mjs	toEvent UserPromptSubmit
+tests/agent-harness/claude-adapter.test.mjs	toOutput block and notice at Stop and SubagentStop
+tests/agent-harness/claude-adapter.test.mjs	toOutput context on the model channels
+tests/agent-harness/claude-adapter.test.mjs	toOutput deny at PreToolUse
+tests/agent-harness/claude-adapter.test.mjs	toOutput failure notice at PreToolUse has no permission decision
+tests/agent-harness/claude-adapter.test.mjs	toOutput gives null when there is nothing to say, and always at PreCompact
+tests/agent-harness/claude-adapter.test.mjs	tool kinds follow the design table
+tests/agent-harness/claude-adapter.test.mjs	tool.after carries ok: true for PostToolUse and false for PostToolUseFailure
+tests/agent-harness/claude-adapter.test.mjs	unknown or malformed payloads give null
+tests/agent-harness/claude-adapter.test.mjs	with an inline test handler that denies "echo HARNESS_DENY", PreToolUse prints the deny JSON
+tests/agent-harness/claude-checkout.test.mjs	(guard) a failing CLAUDE_PROJECT_DIR call wins over a failing cwd call
+tests/agent-harness/claude-checkout.test.mjs	(guard) a missing cwd folder keeps CLAUDE_PROJECT_DIR
+tests/agent-harness/claude-checkout.test.mjs	(guard) a project dir below the git top level, with cwd elsewhere in the checkout, keeps CLAUDE_PROJECT_DIR
+tests/agent-harness/claude-checkout.test.mjs	(guard) a subfolder of the main checkout keeps CLAUDE_PROJECT_DIR as given
+tests/agent-harness/claude-checkout.test.mjs	(guard) a symlinked CLAUDE_PROJECT_DIR with cwd at its real path keeps the symlink
+tests/agent-harness/claude-checkout.test.mjs	(guard) a timed-out cwd call keeps CLAUDE_PROJECT_DIR
+tests/agent-harness/claude-checkout.test.mjs	CLAUDE_PROJECT_DIR in a linked worktree and cwd in the main checkout: served by the main copy
+tests/agent-harness/claude-checkout.test.mjs	Stop in a linked worktree with a failing verify command blocks there
+tests/agent-harness/claude-checkout.test.mjs	a delegated child apply in a linked worktree arms the main checkout Stop
+tests/agent-harness/claude-checkout.test.mjs	a delegated event resolves once: two resolution calls in total
+tests/agent-harness/claude-checkout.test.mjs	a folder outside any checkout prints nothing
+tests/agent-harness/claude-checkout.test.mjs	a git call that hangs in cwd is cut off at about 2 s and keeps CLAUDE_PROJECT_DIR
+tests/agent-harness/claude-checkout.test.mjs	a linked worktree without the runtime prints nothing
+tests/agent-harness/claude-checkout.test.mjs	a nested CLAUDE_PROJECT_DIR still delivers an ordinary rule
+tests/agent-harness/claude-checkout.test.mjs	a prompt in a linked worktree is served by the worktree's copy
+tests/agent-harness/claude-checkout.test.mjs	a separate clone prints nothing
+tests/agent-harness/claude-checkout.test.mjs	a worktree reached through a symlink keeps that spelling, so edit paths stay repo-relative
+tests/agent-harness/claude-checkout.test.mjs	a worktree whose claude.mjs throws on import gives the failure notice
+tests/agent-harness/claude-checkout.test.mjs	another repository prints nothing
+tests/agent-harness/claude-checkout.test.mjs	both git calls start before either resolves, each with timeoutMs 2000
+tests/agent-harness/claude-signals.test.mjs	SIGKILL of the entry leaves the verify group running (the C3 criterion)
+tests/agent-harness/claude-signals.test.mjs	SIGTERM before the payload: the listeners are already installed and the exit is 0 with empty stdout
+tests/agent-harness/claude-signals.test.mjs	SIGTERM exits 0 with empty stdout, kills the group and releases the lock
+tests/agent-harness/claude-signals.test.mjs	SIGTERM kills a group that traps SIGTERM, and the process exits within 5 s
+tests/agent-harness/claude-signals.test.mjs	delegated crash after arming prints the deny
+tests/agent-harness/claude-signals.test.mjs	main() in process installs no SIGTERM listener
+tests/agent-harness/claude-signals.test.mjs	onSignal bounds a release that never settles at about 1 s
+tests/agent-harness/claude-signals.test.mjs	onSignal releases a pending result before it closes, then exits 0
+tests/agent-harness/claude-signals.test.mjs	onSignal with no pending result closes and exits 0
+tests/agent-harness/claude-signals.test.mjs	signal after arming prints the deny
+tests/agent-harness/claude-signals.test.mjs	the next run reaps the dead entry's recorded group before it runs
+tests/agent-harness/cli-runtime.test.mjs	HOST_CAPABILITIES and EVENT_NEEDS are the verified table
+tests/agent-harness/cli-runtime.test.mjs	capabilities prints both hosts and five rows each
+tests/agent-harness/cli-runtime.test.mjs	check fails on an unknown own key and names it
+tests/agent-harness/cli-runtime.test.mjs	check passes, then fails after editing claude.mjs
+tests/agent-harness/cli-runtime.test.mjs	install in a temp repo writes the folder, lock, harness section and both host configs
+tests/agent-harness/cli-runtime.test.mjs	install refuses outside a git work tree
+tests/agent-harness/cli-runtime.test.mjs	install: a JSONC settings file is refused and nothing changes
+tests/agent-harness/cli-runtime.test.mjs	install: a foreign top-level key ignored
+tests/agent-harness/cli-runtime.test.mjs	install: an edited copy refused
+tests/agent-harness/cli-runtime.test.mjs	install: an unknown own key rejected
+tests/agent-harness/cli-runtime.test.mjs	install: foreign hook entries kept
+tests/agent-harness/cli-runtime.test.mjs	the capabilities check at session.start lists a capability that a handler needs and the host lacks
+tests/agent-harness/cli-runtime.test.mjs	update: a JSONC settings file is refused and nothing changes
+tests/agent-harness/cli-runtime.test.mjs	update: a foreign top-level key ignored
+tests/agent-harness/cli-runtime.test.mjs	update: an edited copy refused
+tests/agent-harness/cli-runtime.test.mjs	update: an unknown own key rejected
+tests/agent-harness/cli-runtime.test.mjs	update: foreign hook entries kept
+tests/agent-harness/cli-verify.test.mjs	check accepts editFiles
+tests/agent-harness/cli-verify.test.mjs	check fails when hook-runtime is missing from the lock
+tests/agent-harness/cli-verify.test.mjs	check passes once the command is set
+tests/agent-harness/cli-verify.test.mjs	four consecutive turn ends with a real, consistently failing node:test file (changing duration_ms) count as one failure, so the fourth gets the notice
+tests/agent-harness/cli-verify.test.mjs	install adds the command stub and check fails with "set verify-gate.command"
+tests/agent-harness/cli-verify.test.mjs	install refuses without hook-runtime
+tests/agent-harness/cli-verify.test.mjs	install: a foreign top-level key ignored
+tests/agent-harness/cli-verify.test.mjs	install: an edited copy refused
+tests/agent-harness/cli-verify.test.mjs	install: an unknown own key rejected
+tests/agent-harness/cli-verify.test.mjs	maxBlocks 5 is rejected by check; other bad values too
+tests/agent-harness/cli-verify.test.mjs	run exits 0 on a pass and 1 on a failure
+tests/agent-harness/cli-verify.test.mjs	run prints no output of a passing run
+tests/agent-harness/cli-verify.test.mjs	two real processes at once: the second waits for the lock, then takes the shortcut or runs
+tests/agent-harness/cli-verify.test.mjs	update: a foreign top-level key ignored
+tests/agent-harness/cli-verify.test.mjs	update: an edited copy refused
+tests/agent-harness/cli-verify.test.mjs	update: an unknown own key rejected
+tests/agent-harness/config.test.mjs	loadSection ignores other tools' keys
+tests/agent-harness/config.test.mjs	loadSection rejects an unknown own key
+tests/agent-harness/config.test.mjs	loadSection reports a missing required key
+tests/agent-harness/config.test.mjs	missing file gives defaults
+tests/agent-harness/config.test.mjs	readHarnessConfig throws ConfigError on invalid JSON or non-object
+tests/agent-harness/failure.test.mjs	a broken harness.json fails open
+tests/agent-harness/failure.test.mjs	a deadline timer that fires early still uses up the budget: later handlers are skipped
+tests/agent-harness/failure.test.mjs	a stale settings timeout sets the work deadline: 10 s minus the 7 s margin
+tests/agent-harness/failure.test.mjs	a stuck armed handler in a delegated checkout denies in the spawned entry
+tests/agent-harness/failure.test.mjs	a stuck armed handler under a stale settings timeout still denies in the spawned entry
+tests/agent-harness/failure.test.mjs	a {block} returned 500 ms after the deadline is discarded and reported
+tests/agent-harness/failure.test.mjs	an armed throwing handler at PreToolUse denies in the spawned entry
+tests/agent-harness/failure.test.mjs	config deadlines override the default
+tests/agent-harness/failure.test.mjs	crash after a valid deny before output writes the armed deny once
+tests/agent-harness/failure.test.mjs	delegated checkout uses the session timeout
+tests/agent-harness/failure.test.mjs	local settings with permissions only use the mapped timeout
+tests/agent-harness/failure.test.mjs	main catch returns the armed deny
+tests/agent-harness/failure.test.mjs	missing PreToolUse timeout counts as 10
+tests/agent-harness/failure.test.mjs	older delegator at turn end uses the mapped fallback
+tests/agent-harness/failure.test.mjs	rejection at prompt
+tests/agent-harness/failure.test.mjs	slot resets between in-process runs
+tests/agent-harness/failure.test.mjs	the host timeout counts from process start when the process started before the event was read
+tests/agent-harness/failure.test.mjs	the manual text appears in the notice
+tests/agent-harness/failure.test.mjs	the signal is aborted at the deadline
+tests/agent-harness/failure.test.mjs	the whole-event budget skips later handlers
+tests/agent-harness/failure.test.mjs	throw at tool.after proceeds with notice
+tests/agent-harness/failure.test.mjs	timeout at tool.after gives the notice in a process with no other live handle
+tests/agent-harness/failure.test.mjs	timeout at tool.before gives no deny
+tests/agent-harness/failure.test.mjs	two handlers armed keep only the later armed text
+tests/agent-harness/failure.test.mjs	unparsable settings use the mapped timeout
+tests/agent-harness/helpers.test.mjs	ASSETS point at the tool folders and runNode runs a script
+tests/agent-harness/helpers.test.mjs	fakeOpencodeCtx buffers emits until its first subscriber, while the shared server never replays
+tests/agent-harness/helpers.test.mjs	linkedWorktree creates a worktree that shares the common dir
+tests/agent-harness/helpers.test.mjs	tempRepo creates a committed repo
+tests/agent-harness/hooked-rules-cli.test.mjs	check and pointers reject a rule file name containing a line break
+tests/agent-harness/hooked-rules-cli.test.mjs	check and update: an edited copied file fails check with its path, and update refuses
+tests/agent-harness/hooked-rules-cli.test.mjs	check: a rule with stops fails while the config switches no predicate on
+tests/agent-harness/hooked-rules-cli.test.mjs	check: a rule with stops passes once the config switches the predicate on
+tests/agent-harness/hooked-rules-cli.test.mjs	check: an invalid rule file fails naming the file
+tests/agent-harness/hooked-rules-cli.test.mjs	check: an unknown stop predicate in the config section fails naming it and the known one
+tests/agent-harness/hooked-rules-cli.test.mjs	check: every invalid stops value in the config section fails
+tests/agent-harness/hooked-rules-cli.test.mjs	install and check: a malformed hook-runtime version is refused instead of compared partially
+tests/agent-harness/hooked-rules-cli.test.mjs	install and check: a regular file at the rules path is refused, while an absent folder is no error
+tests/agent-harness/hooked-rules-cli.test.mjs	install and update: a 0.0.9 lock entry makes install refuse with "use update" and update install 0.3.0
+tests/agent-harness/hooked-rules-cli.test.mjs	install and update: the stops switch is accepted and update keeps the section byte-for-byte
+tests/agent-harness/hooked-rules-cli.test.mjs	install, update and check: a key in the config section is refused and named
+tests/agent-harness/hooked-rules-cli.test.mjs	install, update and check: a non-string hook-runtime version is refused
+tests/agent-harness/hooked-rules-cli.test.mjs	install: a lock with hook-runtime 0.2.2 refuses and changes nothing; check also fails
+tests/agent-harness/hooked-rules-cli.test.mjs	install: a repeated install exits 0 and changes nothing
+tests/agent-harness/hooked-rules-cli.test.mjs	install: fresh install copies the tool, records the lock, adds the section and rules folder, and leaves host configs byte-identical
+tests/agent-harness/hooked-rules-cli.test.mjs	install: versions compare numerically on major.minor.patch (0.10.0 is newer than 0.3.0)
+tests/agent-harness/hooked-rules-cli.test.mjs	pointers and pointers --check without AGENTS.md exit 1 with "cannot be read"
+tests/agent-harness/hooked-rules-cli.test.mjs	pointers appends the heading and block in name order; check passes; a pointer change fails with the fix line
+tests/agent-harness/hooked-rules-cli.test.mjs	pointers: a CRLF AGENTS.md keeps CRLF and leaves the bytes outside the block unchanged
+tests/agent-harness/hooked-rules-cli.test.mjs	pointers: a current block right under its heading is left byte-identical
+tests/agent-harness/hooked-rules-cli.test.mjs	pointers: a heading separated by a blank line fails check and pointers removes the blank line
+tests/agent-harness/hooked-rules-cli.test.mjs	pointers: a heading without markers keeps a single heading and puts the block under it
+tests/agent-harness/hooked-rules-cli.test.mjs	pointers: a missing heading fails check naming the heading, and pointers writes it right before the marker
+tests/agent-harness/hooked-rules-cli.test.mjs	pointers: a stale block under a correctly placed heading keeps the prefix bytes and its line ending
+tests/agent-harness/hooked-rules-cli.test.mjs	pointers: a stops rule loads when the config section switches it on
+tests/agent-harness/hooked-rules-cli.test.mjs	pointers: an invalid rule file exits 1 and names the file in write and check mode
+tests/agent-harness/hooked-rules-cli.test.mjs	pointers: an undecodable AGENTS.md reports "cannot be read" and is left byte-identical
+tests/agent-harness/hooked-rules-cli.test.mjs	pointers: duplicate markers fail and leave AGENTS.md unchanged; check fails too
+tests/agent-harness/hooked-rules-delivery.test.mjs	a SKILL.md read delivers in the handler, a Skill call does not
+tests/agent-harness/hooked-rules-delivery.test.mjs	a SKILL.md read matches a namespaced skill by its last part; a Skill call does not
+tests/agent-harness/hooked-rules-delivery.test.mjs	a SKILL.md read matches a skill listed by its exact name
+tests/agent-harness/hooked-rules-delivery.test.mjs	a broken ledger.json denies once and is rewritten as valid JSON
+tests/agent-harness/hooked-rules-delivery.test.mjs	a broken ledger.json is left alone by a call that was aborted
+tests/agent-harness/hooked-rules-delivery.test.mjs	a broken ledger.json is left alone by an aborted startup
+tests/agent-harness/hooked-rules-delivery.test.mjs	a broken ledger.json is repaired by an event that records nothing
+tests/agent-harness/hooked-rules-delivery.test.mjs	a compaction advances the generation while a ledger operation still waits for its lock
+tests/agent-harness/hooked-rules-delivery.test.mjs	a compaction logged between a holder read and its write stays void
+tests/agent-harness/hooked-rules-delivery.test.mjs	a compaction logged by bump voids the delivered entry
+tests/agent-harness/hooked-rules-delivery.test.mjs	a compaction logs only a timestamp sampled before its final deadline check
+tests/agent-harness/hooked-rules-delivery.test.mjs	a compaction that was aborted or is past its deadline does not bump the generation
+tests/agent-harness/hooked-rules-delivery.test.mjs	a contended supervisor lock is retried so the gate still denies within the wait
+tests/agent-harness/hooked-rules-delivery.test.mjs	a contender paused after the dead-owner check does not displace a takeover lock
+tests/agent-harness/hooked-rules-delivery.test.mjs	a dead holder is taken over at once and a live one is never taken over by age
+tests/agent-harness/hooked-rules-delivery.test.mjs	a delayed contender discards a displaced fresh lock instead of restoring it
+tests/agent-harness/hooked-rules-delivery.test.mjs	a delayed older compaction cannot revive an entry a newer one voided
+tests/agent-harness/hooked-rules-delivery.test.mjs	a denial recorded after a compaction is confirmed by its retry in the same generation
+tests/agent-harness/hooked-rules-delivery.test.mjs	a dispatch paused before its lock is linked never exposes an ownerless lock
+tests/agent-harness/hooked-rules-delivery.test.mjs	a dispatch whose lock is taken over before its write records nothing
+tests/agent-harness/hooked-rules-delivery.test.mjs	a gate denial is recorded before it returns, and the retry marks it delivered
+tests/agent-harness/hooked-rules-delivery.test.mjs	a gate denial, its confirmation, then a moment keep one entry with both records
+tests/agent-harness/hooked-rules-delivery.test.mjs	a gated commit is denied once and the retry passes as delivered
+tests/agent-harness/hooked-rules-delivery.test.mjs	a held lock fails a gated command open with the manual notice and records nothing
+tests/agent-harness/hooked-rules-delivery.test.mjs	a held lock returns a moment without recording
+tests/agent-harness/hooked-rules-delivery.test.mjs	a held proof passes without a lock write
+tests/agent-harness/hooked-rules-delivery.test.mjs	a ledger entry of a removed rule is ignored
+tests/agent-harness/hooked-rules-delivery.test.mjs	a ledger failure after the proofs held passes
+tests/agent-harness/hooked-rules-delivery.test.mjs	a ledger that cannot be read rejects instead of passing silently
+tests/agent-harness/hooked-rules-delivery.test.mjs	a lock taken over before the write still denies
+tests/agent-harness/hooked-rules-delivery.test.mjs	a lost ledger lock still denies a failing proof
+tests/agent-harness/hooked-rules-delivery.test.mjs	a lost session lock still denies a failing proof
+tests/agent-harness/hooked-rules-delivery.test.mjs	a missing rules folder means no rules and no error
+tests/agent-harness/hooked-rules-delivery.test.mjs	a new generation or an edited rule delivers again
+tests/agent-harness/hooked-rules-delivery.test.mjs	a pending gate with other patterns denies again with the union
+tests/agent-harness/hooked-rules-delivery.test.mjs	a proof the runtime did not register denies
+tests/agent-harness/hooked-rules-delivery.test.mjs	a rejected proof denies with its error
+tests/agent-harness/hooked-rules-delivery.test.mjs	a requires gate arms fail-closed before resolving a proof
+tests/agent-harness/hooked-rules-delivery.test.mjs	a retired worker releases its ledger lock so a replacement worker can write
+tests/agent-harness/hooked-rules-delivery.test.mjs	a rule delivered at its skill does not deny its gate
+tests/agent-harness/hooked-rules-delivery.test.mjs	a rule delivers again for a new trigger and never for a kept one
+tests/agent-harness/hooked-rules-delivery.test.mjs	a rule with requires and exempt loads instead of being a load error
+tests/agent-harness/hooked-rules-delivery.test.mjs	a rules path that is not a directory rejects so every event fails open with the manual notice
+tests/agent-harness/hooked-rules-delivery.test.mjs	a shell event that matches no rule skips the lock instead of waiting for it
+tests/agent-harness/hooked-rules-delivery.test.mjs	a skill call delivers its rule text once and records the trigger
+tests/agent-harness/hooked-rules-delivery.test.mjs	a skip peek sees the writes of earlier queued ledger operations
+tests/agent-harness/hooked-rules-delivery.test.mjs	a slash prompt is a skill moment and a mention is not
+tests/agent-harness/hooked-rules-delivery.test.mjs	a slow proof denies at the cutoff and leaves no unhandled rejection
+tests/agent-harness/hooked-rules-delivery.test.mjs	a startup report waits for the lock instead of being shown twice
+tests/agent-harness/hooked-rules-delivery.test.mjs	a state write error still denies
+tests/agent-harness/hooked-rules-delivery.test.mjs	a stray FIFO on the lock path is taken over without being read
+tests/agent-harness/hooked-rules-delivery.test.mjs	a subagent compaction leaves the root delivered, and a root compaction re-arms
+tests/agent-harness/hooked-rules-delivery.test.mjs	a successful matching command delivers with a command trigger; a failed one does not
+tests/agent-harness/hooked-rules-delivery.test.mjs	a throw while recording still denies
+tests/agent-harness/hooked-rules-delivery.test.mjs	a tool.before that is not a shell call checks no gate
+tests/agent-harness/hooked-rules-delivery.test.mjs	a worker exit after arming denies through the runtime
+tests/agent-harness/hooked-rules-delivery.test.mjs	an aborted call or a passed deadline records nothing
+tests/agent-harness/hooked-rules-delivery.test.mjs	an edit-kind tool.before never denies
+tests/agent-harness/hooked-rules-delivery.test.mjs	an edited rule delivers again in the handler
+tests/agent-harness/hooked-rules-delivery.test.mjs	an exception from matching rejects so dispatch fails open with the manual notice
+tests/agent-harness/hooked-rules-delivery.test.mjs	an expired call still returns the denial
+tests/agent-harness/hooked-rules-delivery.test.mjs	an expired startup stops at its final guard instead of repairing a corrupt ledger
+tests/agent-harness/hooked-rules-delivery.test.mjs	an unreadable rules folder fails open with the manual notice at the next session start
+tests/agent-harness/hooked-rules-delivery.test.mjs	capped keeps each rule whole, in name order
+tests/agent-harness/hooked-rules-delivery.test.mjs	empty proof text fails
+tests/agent-harness/hooked-rules-delivery.test.mjs	exempt applies per segment
+tests/agent-harness/hooked-rules-delivery.test.mjs	gate pattern has no backtracking blow-up
+tests/agent-harness/hooked-rules-delivery.test.mjs	invalid config reported at session start
+tests/agent-harness/hooked-rules-delivery.test.mjs	missing proof entry fails
+tests/agent-harness/hooked-rules-delivery.test.mjs	mixed deny-once and requires rules
+tests/agent-harness/hooked-rules-delivery.test.mjs	promptSkill takes only a leading /<name> word
+tests/agent-harness/hooked-rules-delivery.test.mjs	re-adding a rule: the same sha256 stays delivered, a new one delivers again
+tests/agent-harness/hooked-rules-delivery.test.mjs	release removes only a lock it still owns
+tests/agent-harness/hooked-rules-delivery.test.mjs	requires denial is truncated, never dropped
+tests/agent-harness/hooked-rules-delivery.test.mjs	requires rule denies with failures and repeats
+tests/agent-harness/hooked-rules-delivery.test.mjs	requires rule passes when the proof holds
+tests/agent-harness/hooked-rules-delivery.test.mjs	requires rule wins the cap over a deny-once rule
+tests/agent-harness/hooked-rules-delivery.test.mjs	session.start reports an invalid rule file once, in the main context only
+tests/agent-harness/hooked-rules-delivery.test.mjs	session.start with afterCompact re-arms, a plain one does not
+tests/agent-harness/hooked-rules-delivery.test.mjs	the deny text uses the same 9000-byte cap
+tests/agent-harness/hooked-rules-delivery.test.mjs	the handler declares its events and manual text
+tests/agent-harness/hooked-rules-delivery.test.mjs	the handler passes the config stops to the rule loader
+tests/agent-harness/hooked-rules-delivery.test.mjs	the proof reserve is 1500 ms of the handler deadline
+tests/agent-harness/hooked-rules-delivery.test.mjs	the repository push rule applies only to a real git push
+tests/agent-harness/hooked-rules-delivery.test.mjs	the root agent and a subagent keep separate ledgers
+tests/agent-harness/hooked-rules-delivery.test.mjs	this repository's rules load and its harness command matches build and update
+tests/agent-harness/hooked-rules-delivery.test.mjs	three matched rules of 4000 bytes deliver two in name order and record two
+tests/agent-harness/hooked-rules-delivery.test.mjs	two applying rules resolve a shared proof once
+tests/agent-harness/hooked-rules-delivery.test.mjs	two concurrent handle calls for one skill give exactly one context
+tests/agent-harness/hooked-rules-grammar.test.mjs	BOM and CRLF parse, the body has LF, and loadRules hashes the raw file bytes
+tests/agent-harness/hooked-rules-grammar.test.mjs	Pattern.source is the written pattern, not RegExp.source
+tests/agent-harness/hooked-rules-grammar.test.mjs	U+2028 and U+2029 inside quoted values are text, not line endings
+tests/agent-harness/hooked-rules-grammar.test.mjs	a 4097-byte body errors naming the 4096 limit
+tests/agent-harness/hooked-rules-grammar.test.mjs	a rule with only a pointer and no entries is an error
+tests/agent-harness/hooked-rules-grammar.test.mjs	a stop-only rule loads and is valid without skills, commands or gates
+tests/agent-harness/hooked-rules-grammar.test.mjs	a symlinked or non-regular rule file is an error and is not read
+tests/agent-harness/hooked-rules-grammar.test.mjs	an invalid regex names its key
+tests/agent-harness/hooked-rules-grammar.test.mjs	an opsx: apply entry is rejected with its OpenSpec 2 replacement
+tests/agent-harness/hooked-rules-grammar.test.mjs	an opsx: name that only exists on Object.prototype gets the generic message
+tests/agent-harness/hooked-rules-grammar.test.mjs	an opsx: sync entry is rejected with openspec-sync-specs
+tests/agent-harness/hooked-rules-grammar.test.mjs	an unknown key names the key in the error
+tests/agent-harness/hooked-rules-grammar.test.mjs	an unknown opsx: name is rejected without a replacement name
+tests/agent-harness/hooked-rules-grammar.test.mjs	an unknown stop predicate names the predicate and the known one
+tests/agent-harness/hooked-rules-grammar.test.mjs	duplicate proof name
+tests/agent-harness/hooked-rules-grammar.test.mjs	exempt needs requires
+tests/agent-harness/hooked-rules-grammar.test.mjs	flow and block lists give equal skills
+tests/agent-harness/hooked-rules-grammar.test.mjs	frontmatter and body errors
+tests/agent-harness/hooked-rules-grammar.test.mjs	invalid exempt regex
+tests/agent-harness/hooked-rules-grammar.test.mjs	loadRules on a repo without the rules folder returns no rules and no errors
+tests/agent-harness/hooked-rules-grammar.test.mjs	loadRules reports a file over 65536 bytes and one that is not UTF-8
+tests/agent-harness/hooked-rules-grammar.test.mjs	loadRules returns valid rules next to the errors of invalid ones, in file-name order
+tests/agent-harness/hooked-rules-grammar.test.mjs	loadRules treats a regular file at the rules path as a folder failure, not an absent folder
+tests/agent-harness/hooked-rules-grammar.test.mjs	lone CR line endings parse too
+tests/agent-harness/hooked-rules-grammar.test.mjs	no key unsupported
+tests/agent-harness/hooked-rules-grammar.test.mjs	pointer is required and must be a non-empty double-quoted string
+tests/agent-harness/hooked-rules-grammar.test.mjs	requires names are trimmed and must not be empty
+tests/agent-harness/hooked-rules-grammar.test.mjs	requires needs gates
+tests/agent-harness/hooked-rules-grammar.test.mjs	requires parses, and exempt without requires is an error
+tests/agent-harness/hooked-rules-grammar.test.mjs	ruleText removes only leading and trailing blank lines
+tests/agent-harness/hooked-rules-grammar.test.mjs	stops not switched on: the error names the predicate and shows the config that switches it on
+tests/agent-harness/hooked-rules-grammar.test.mjs	stops switched on: a known predicate the config switches on loads into the rule
+tests/agent-harness/hooked-rules-grammar.test.mjs	the body cap counts bytes before CRLF is normalised
+tests/agent-harness/hooked-rules-grammar.test.mjs	the exported limits and folder are veles's
+tests/agent-harness/hooked-rules-grammar.test.mjs	unknown proof name parses
+tests/agent-harness/hooked-rules-grammar.test.mjs	veles's commit-types gates compile, stop at ; and newlines, and keep the grep false positive
+tests/agent-harness/hooked-rules-session.test.mjs	a SKILL.md read does not arm the session
+tests/agent-harness/hooked-rules-session.test.mjs	a broken session file is repaired by an event that records nothing
+tests/agent-harness/hooked-rules-session.test.mjs	a broken session file is rewritten as valid JSON holding the change
+tests/agent-harness/hooked-rules-session.test.mjs	a closed window sends no acquire after the retry sleep
+tests/agent-harness/hooked-rules-session.test.mjs	a compaction leaves the session file byte-identical
+tests/agent-harness/hooked-rules-session.test.mjs	a failed call or a prompt records no change
+tests/agent-harness/hooked-rules-session.test.mjs	a late rejecting runtime acquire does not leak an unhandled rejection
+tests/agent-harness/hooked-rules-session.test.mjs	a lost session lock writes neither file and rejects, and the next call records both
+tests/agent-harness/hooked-rules-session.test.mjs	a name is at most 64 characters and ends before any further name character
+tests/agent-harness/hooked-rules-session.test.mjs	a namespaced apply call arms the session
+tests/agent-harness/hooked-rules-session.test.mjs	a prompt arms the session and records no change
+tests/agent-harness/hooked-rules-session.test.mjs	a runtime lock that resolves late is released and the wait gives up
+tests/agent-harness/hooked-rules-session.test.mjs	a second holdLock in one process waits its turn no longer than the lock wait
+tests/agent-harness/hooked-rules-session.test.mjs	a session file with a malformed change set is corrupt and is repaired
+tests/agent-harness/hooked-rules-session.test.mjs	a subagent apply call arms the whole session
+tests/agent-harness/hooked-rules-session.test.mjs	a successful openspec command records each --change name, quoted or not
+tests/agent-harness/hooked-rules-session.test.mjs	a successful status call records the change through the handler
+tests/agent-harness/hooked-rules-session.test.mjs	a throwing live releases its queue slot
+tests/agent-harness/hooked-rules-session.test.mjs	an event that changes nothing writes no session file
+tests/agent-harness/hooked-rules-session.test.mjs	an event that restores the original order writes nothing
+tests/agent-harness/hooked-rules-session.test.mjs	only the 20 newest changes are kept and a recorded name moves to the newest end
+tests/agent-harness/hooked-rules-session.test.mjs	two concurrent withSession calls do not lose an update
+tests/agent-harness/hooked-rules-session.test.mjs	withSession on a lost lock calls fn unlocked and rejects without writing
+tests/agent-harness/hooked-rules-session.test.mjs	withSession rejects when its lock is taken over after it is won
+tests/agent-harness/hooked-rules-session.test.mjs	withSession repairs a broken file even when fn returns the same state
+tests/agent-harness/hooked-rules-session.test.mjs	withSession writes the state fn returns and hands back its value
+tests/agent-harness/hooked-rules-stop-gate.test.mjs	a release held past its own window keeps the record
+tests/agent-harness/hooked-rules-stop-gate.test.mjs	a session lock taken over before the write rejects at turn end
+tests/agent-harness/hooked-rules-stop-gate.test.mjs	an apply in a linked worktree arms the main checkout's turn end
+tests/agent-harness/hooked-rules-stop-gate.test.mjs	an expired turn end passes without a block
+tests/agent-harness/hooked-rules-stop-gate.test.mjs	background passes
+tests/agent-harness/hooked-rules-stop-gate.test.mjs	block does not mark delivered
+tests/agent-harness/hooked-rules-stop-gate.test.mjs	first stop blocks
+tests/agent-harness/hooked-rules-stop-gate.test.mjs	lost session lock at turn end
+tests/agent-harness/hooked-rules-stop-gate.test.mjs	not switched on passes
+tests/agent-harness/hooked-rules-stop-gate.test.mjs	nothing fits under the cap
+tests/agent-harness/hooked-rules-stop-gate.test.mjs	release after the deadline
+tests/agent-harness/hooked-rules-stop-gate.test.mjs	release re-arms
+tests/agent-harness/hooked-rules-stop-gate.test.mjs	same phase passes after a block
+tests/agent-harness/hooked-rules-stop-gate.test.mjs	stop-only rule never delivered at moments
+tests/agent-harness/hooked-rules-stop-gate.test.mjs	subagent passes
+tests/agent-harness/hooked-rules-stop-gate.test.mjs	the 40 newest stop records are kept
+tests/agent-harness/hooked-rules-stop-gate.test.mjs	the exported stop line and text cap are the spec values
+tests/agent-harness/hooked-rules-stop-gate.test.mjs	two pending changes block one per turn end, in name order
+tests/agent-harness/hooked-rules-stop-gate.test.mjs	unarmed passes
+tests/agent-harness/hooked-rules-stop-gate.test.mjs	unreadable receipt fails open
+tests/agent-harness/hooked-rules-stop-gate.test.mjs	verify pass blocks again
+tests/agent-harness/hooked-rules-stops.test.mjs	a FAIL from an older iteration leaves a newer apply pending
+tests/agent-harness/hooked-rules-stops.test.mjs	a FIFO apply receipt is unreadable, not an empty receipt
+tests/agent-harness/hooked-rules-stops.test.mjs	a FIFO in git metadata throws StopError instead of hanging
+tests/agent-harness/hooked-rules-stops.test.mjs	a PASS WITH WARNINGS makes verify pass, but not from another iteration
+tests/agent-harness/hooked-rules-stops.test.mjs	a bare main repository has no main tree root
+tests/agent-harness/hooked-rules-stops.test.mjs	a change name that is not a change name is skipped
+tests/agent-harness/hooked-rules-stops.test.mjs	a common directory not named .git has no main tree
+tests/agent-harness/hooked-rules-stops.test.mjs	a config over the metadata limit fails open instead of parsing a truncated value
+tests/agent-harness/hooked-rules-stops.test.mjs	a finalize receipt clears the change whatever it holds
+tests/agent-harness/hooked-rules-stops.test.mjs	a finalize receipt in another worktree clears the change
+tests/agent-harness/hooked-rules-stops.test.mjs	a nested repository root resolves to its checkout
+tests/agent-harness/hooked-rules-stops.test.mjs	a non-file .git under a nested root does not shadow the checkout
+tests/agent-harness/hooked-rules-stops.test.mjs	a relative gitdir still finds the main tree
+tests/agent-harness/hooked-rules-stops.test.mjs	a relative worktree reached through a symlink resolves from the real checkout
+tests/agent-harness/hooked-rules-stops.test.mjs	a ticked FAIL at the newest apply iteration clears the change
+tests/agent-harness/hooked-rules-stops.test.mjs	a ticked PASS at the newest apply iteration makes verify pass
+tests/agent-harness/hooked-rules-stops.test.mjs	an applied change with no finalize receipt is pending
+tests/agent-harness/hooked-rules-stops.test.mjs	an apply receipt with no iteration line is iteration 0
+tests/agent-harness/hooked-rules-stops.test.mjs	an archive entry clears only the exact change name
+tests/agent-harness/hooked-rules-stops.test.mjs	an oversized apply receipt makes the change not pending
+tests/agent-harness/hooked-rules-stops.test.mjs	an oversized verify receipt makes the change not pending
+tests/agent-harness/hooked-rules-stops.test.mjs	an unreadable apply receipt throws StopError
+tests/agent-harness/hooked-rules-stops.test.mjs	no apply receipt anywhere leaves the change out, and the list is sorted by name
+tests/agent-harness/hooked-rules-stops.test.mjs	only the exact [core] section sets bare, and the last assignment wins
+tests/agent-harness/hooked-rules-stops.test.mjs	roots from a linked worktree put the worktree before the main tree
+tests/agent-harness/hooked-rules-stops.test.mjs	roots of a plain checkout are its real path
+tests/agent-harness/hooked-rules-stops.test.mjs	the newest apply receipt decides, and the verify beside it
+tests/agent-harness/hooked-rules-stops.test.mjs	the worktree cap counts only entries that have a gitdir link
+tests/agent-harness/host-config.test.mjs	fresh install writes 30 for PreToolUse
+tests/agent-harness/host-config.test.mjs	mergeClaudeSettings keeps foreign entries and is idempotent
+tests/agent-harness/host-config.test.mjs	mergeClaudeSettings refuses JSONC and names the entry to add
+tests/agent-harness/host-config.test.mjs	mergeOpencodeConfig creates the file and adds the plugin once
+tests/agent-harness/host-config.test.mjs	mergeOpencodeConfig preserves $schema and other plugins in order
+tests/agent-harness/host-config.test.mjs	mergeOpencodeConfig refuses JSONC
+tests/agent-harness/host-config.test.mjs	requireNode22 passes on this runtime
+tests/agent-harness/install.test.mjs	a broken harness.json refuses the whole install
+tests/agent-harness/install.test.mjs	a host-config refusal leaves everything unchanged
+tests/agent-harness/install.test.mjs	check fails on a missing entry
+tests/agent-harness/install.test.mjs	check fails on an old PreToolUse timeout
+tests/agent-harness/install.test.mjs	check fails on unparsable settings
+tests/agent-harness/install.test.mjs	check passes after update
+tests/agent-harness/install.test.mjs	check passes without Claude Code settings
+tests/agent-harness/install.test.mjs	check reports a differing byte, a missing file and an extra file
+tests/agent-harness/install.test.mjs	check reports a missing lock entry
+tests/agent-harness/install.test.mjs	fresh install copies files and writes the lock
+tests/agent-harness/install.test.mjs	install refuses another installed version
+tests/agent-harness/install.test.mjs	installHookRuntime installs, merges both host configs, and is idempotent
+tests/agent-harness/install.test.mjs	repeated install changes nothing
+tests/agent-harness/install.test.mjs	update asks for a session restart
+tests/agent-harness/install.test.mjs	update corrects only the runtime timeout
+tests/agent-harness/install.test.mjs	update refuses an edited copy and says how to restore it
+tests/agent-harness/install.test.mjs	update replaces an older version
+tests/agent-harness/ledger-worktree.test.mjs	commonSessionDir equals rootSessionStateDir in a main checkout
+tests/agent-harness/ledger-worktree.test.mjs	commonSessionDir is shared by a linked worktree and its main checkout
+tests/agent-harness/ledger-worktree.test.mjs	the block limit follows the session into a linked worktree
+tests/agent-harness/opencode-adapter.test.mjs	C starts but has not ended when B's run settles: only B's stale notice is sent and both are released
+tests/agent-harness/opencode-adapter.test.mjs	a backlog of three turn ends behind a run that used almost all its budget: all three run
+tests/agent-harness/opencode-adapter.test.mjs	a blocked mark store still starts the session and flushes its context
+tests/agent-harness/opencode-adapter.test.mjs	a broken runtime never throws out of a hook
+tests/agent-harness/opencode-adapter.test.mjs	a caller-local identity timeout does not poison the cached identity
+tests/agent-harness/opencode-adapter.test.mjs	a child of an owned root is served and counted
+tests/agent-harness/opencode-adapter.test.mjs	a child resumed by a block counts running again (recorded child lifecycle)
+tests/agent-harness/opencode-adapter.test.mjs	a child session gets the child id as agentId
+tests/agent-harness/opencode-adapter.test.mjs	a child with a known parent makes no lookup
+tests/agent-harness/opencode-adapter.test.mjs	a child with its own folder is decided by it
+tests/agent-harness/opencode-adapter.test.mjs	a child's retry re-reads its root, unless the child is hooked
+tests/agent-harness/opencode-adapter.test.mjs	a child's seed arriving during its root lookup is not overwritten
+tests/agent-harness/opencode-adapter.test.mjs	a compaction mark is not written after dispose
+tests/agent-harness/opencode-adapter.test.mjs	a correction after the walk settles does not let a stale hook consume the migrated mark
+tests/agent-harness/opencode-adapter.test.mjs	a correction that keeps the same identity does not delete its mark
+tests/agent-harness/opencode-adapter.test.mjs	a ctx with only worktree serves a subfolder session
+tests/agent-harness/opencode-adapter.test.mjs	a dispose during the final identity wait drops the queued compaction
+tests/agent-harness/opencode-adapter.test.mjs	a failed session lookup makes the session root
+tests/agent-harness/opencode-adapter.test.mjs	a failing mark write does not suppress a deny
+tests/agent-harness/opencode-adapter.test.mjs	a fallback identity leaves a pending compaction mark for one real delivery
+tests/agent-harness/opencode-adapter.test.mjs	a fast child whose succeeded arrives before its launch result counts idle
+tests/agent-harness/opencode-adapter.test.mjs	a foreign seed after the ownership check drops the appended tool context
+tests/agent-harness/opencode-adapter.test.mjs	a foreign seed after the ownership check drops the deny
+tests/agent-harness/opencode-adapter.test.mjs	a foreign seed after the ownership check drops the prompt context
+tests/agent-harness/opencode-adapter.test.mjs	a foreign seed after the ownership check drops the superseded turn end notice
+tests/agent-harness/opencode-adapter.test.mjs	a foreign seed after the ownership check drops the turn end block
+tests/agent-harness/opencode-adapter.test.mjs	a foreign seed after the ownership check queues no startup context
+tests/agent-harness/opencode-adapter.test.mjs	a foreign seed for a session that never had state creates no session directory
+tests/agent-harness/opencode-adapter.test.mjs	a handler that throws on execute.after with status error: the notice goes to system at the next context call
+tests/agent-harness/opencode-adapter.test.mjs	a hook during a lookup started by an event still denies
+tests/agent-harness/opencode-adapter.test.mjs	a hook for a session decided foreign is dropped
+tests/agent-harness/opencode-adapter.test.mjs	a hook is not delayed by a retry read in flight
+tests/agent-harness/opencode-adapter.test.mjs	a hook joining an event-started identity walk stays within its allowance
+tests/agent-harness/opencode-adapter.test.mjs	a hook joining an in-flight parent read is bounded by its allowance
+tests/agent-harness/opencode-adapter.test.mjs	a hook shares one lookup allowance between the session and its parent
+tests/agent-harness/opencode-adapter.test.mjs	a hook waits on at most one read
+tests/agent-harness/opencode-adapter.test.mjs	a hooked session is not retried
+tests/agent-harness/opencode-adapter.test.mjs	a hooked session with a failing lookup is served
+tests/agent-harness/opencode-adapter.test.mjs	a linked worktree and a nested clone are foreign
+tests/agent-harness/opencode-adapter.test.mjs	a mark left under a provisional identity is delivered at most once across a reload
+tests/agent-harness/opencode-adapter.test.mjs	a mark written under a provisional identity is moved by the correction
+tests/agent-harness/opencode-adapter.test.mjs	a parent cycle does not hang ownership
+tests/agent-harness/opencode-adapter.test.mjs	a parent cycle makes the session root
+tests/agent-harness/opencode-adapter.test.mjs	a parent from session.created wins over the record read during the walk
+tests/agent-harness/opencode-adapter.test.mjs	a read of a SKILL.md carries the skill; grep and glob do not
+tests/agent-harness/opencode-adapter.test.mjs	a record without a folder is served and read once
+tests/agent-harness/opencode-adapter.test.mjs	a rejected synthetic calls release, not ack
+tests/agent-harness/opencode-adapter.test.mjs	a retry that supplies a parent replaces a miss-derived identity
+tests/agent-harness/opencode-adapter.test.mjs	a seed settles a read in flight
+tests/agent-harness/opencode-adapter.test.mjs	a seeded foreign child of an owned root is not served
+tests/agent-harness/opencode-adapter.test.mjs	a session that turns foreign during its startup drops the queued turn end silently
+tests/agent-harness/opencode-adapter.test.mjs	a session.created parent replaces a miss-derived identity
+tests/agent-harness/opencode-adapter.test.mjs	a session.created parent resolves a miss at an ancestor
+tests/agent-harness/opencode-adapter.test.mjs	a shortened hook wait does not poison the shared parent record
+tests/agent-harness/opencode-adapter.test.mjs	a skill call takes its name from the tool arguments, never from the call id
+tests/agent-harness/opencode-adapter.test.mjs	a slow startup handler still delivers its context on the first context call
+tests/agent-harness/opencode-adapter.test.mjs	a subagent launch result makes the child running and its execution.succeeded makes it idle
+tests/agent-harness/opencode-adapter.test.mjs	a subfolder is foreign to the root's instance and served by its own
+tests/agent-harness/opencode-adapter.test.mjs	a successful retry read resolves a miss at an ancestor
+tests/agent-harness/opencode-adapter.test.mjs	a superseded result with a queued turn end is dropped even with stale
+tests/agent-harness/opencode-adapter.test.mjs	a superseded result with no later turn end is shown as a stale notice
+tests/agent-harness/opencode-adapter.test.mjs	a superseded result without stale sends nothing
+tests/agent-harness/opencode-adapter.test.mjs	a terminal event still starts a session on a hostless instance
+tests/agent-harness/opencode-adapter.test.mjs	a throwing handler never throws out of a hook
+tests/agent-harness/opencode-adapter.test.mjs	a timed-out first lookup still delivers the post-compaction startup on the first context call
+tests/agent-harness/opencode-adapter.test.mjs	a tool hook that turns foreign mid-dispatch neither denies nor appends
+tests/agent-harness/opencode-adapter.test.mjs	a top-level directory is read too
+tests/agent-harness/opencode-adapter.test.mjs	a turn end skipped as undecided is not replayed
+tests/agent-harness/opencode-adapter.test.mjs	a turn end that turns foreign mid-dispatch writes no trace and sends nothing
+tests/agent-harness/opencode-adapter.test.mjs	a turn-end notice is a synthetic message that does not resume
+tests/agent-harness/opencode-adapter.test.mjs	a worker handler that runs while(true){} during execute.before: the command still runs
+tests/agent-harness/opencode-adapter.test.mjs	a worktree-only relative edit from a folder outside the checkout is dropped
+tests/agent-harness/opencode-adapter.test.mjs	after dispose the hooks pass through and turn ends are not run
+tests/agent-harness/opencode-adapter.test.mjs	an armed throwing handler makes execute.before throw the deny
+tests/agent-harness/opencode-adapter.test.mjs	an empty folder does not fall through to a top-level directory
+tests/agent-harness/opencode-adapter.test.mjs	an empty native edit path is not the session folder
+tests/agent-harness/opencode-adapter.test.mjs	an execution start during a hook-held deferred mark writes it exactly once
+tests/agent-harness/opencode-adapter.test.mjs	an execution start retry persists a deferred compaction mark
+tests/agent-harness/opencode-adapter.test.mjs	an exhausted allowance still uses a settled identity for the first startup context
+tests/agent-harness/opencode-adapter.test.mjs	an instance without a host folder serves every session
+tests/agent-harness/opencode-adapter.test.mjs	an overlapping context hook does not consume a mark another path migrated
+tests/agent-harness/opencode-adapter.test.mjs	an undecided compaction mark is recorded once the session is served
+tests/agent-harness/opencode-adapter.test.mjs	an unhooked session with a failing lookup is skipped and retried at dispatching events only
+tests/agent-harness/opencode-adapter.test.mjs	another project and a vanished folder are foreign
+tests/agent-harness/opencode-adapter.test.mjs	armed deny survives dispose
+tests/agent-harness/opencode-adapter.test.mjs	compaction then prompt re-delivers context
+tests/agent-harness/opencode-adapter.test.mjs	compaction.ended then context pushes onto system once
+tests/agent-harness/opencode-adapter.test.mjs	compaction.started dispatches compact
+tests/agent-harness/opencode-adapter.test.mjs	dispose during an active run returns within 1 s, and the gate lock is released only after the run's process group is gone
+tests/agent-harness/opencode-adapter.test.mjs	dispose resolves within the bound
+tests/agent-harness/opencode-adapter.test.mjs	eventDeadlines takes the largest declared budget, else 5000, plus 6000 for cleanup
+tests/agent-harness/opencode-adapter.test.mjs	execute.after appends context to result.content only
+tests/agent-harness/opencode-adapter.test.mjs	execute.after on an error status delivers nothing and reports it
+tests/agent-harness/opencode-adapter.test.mjs	execute.before denies by throwing an Error with the text
+tests/agent-harness/opencode-adapter.test.mjs	foreign session drops an armed deny
+tests/agent-harness/opencode-adapter.test.mjs	foreign session: nothing is dispatched, delivered or written
+tests/agent-harness/opencode-adapter.test.mjs	lookupClock holds the 2000 ms lookup budget until fire and drops a cleared timer
+tests/agent-harness/opencode-adapter.test.mjs	one session.get per session id
+tests/agent-harness/opencode-adapter.test.mjs	only the latest current result is delivered
+tests/agent-harness/opencode-adapter.test.mjs	patch files come from metadata, edit and write files from input.path or input.filePath
+tests/agent-harness/opencode-adapter.test.mjs	push gate on OpenCode: a failing verify-pass proof denies execute.before
+tests/agent-harness/opencode-adapter.test.mjs	run catch returns the armed deny
+tests/agent-harness/opencode-adapter.test.mjs	session.created with a folder decides without get
+tests/agent-harness/opencode-adapter.test.mjs	session.start is dispatched for the first event of a session, before the prompt
+tests/agent-harness/opencode-adapter.test.mjs	streamed events do not start a session lookup on a hostless instance
+tests/agent-harness/opencode-adapter.test.mjs	the compaction mark survives a new plugin instance
+tests/agent-harness/opencode-adapter.test.mjs	the same folder is served
+tests/agent-harness/opencode-adapter.test.mjs	tool paths resolve against the session folder
+tests/agent-harness/opencode-adapter.test.mjs	tool.after carries ok from the status and, for shell, the exit code
+tests/agent-harness/opencode-adapter.test.mjs	turn B fixes the tree while A's slow run fails: A's block is released, not delivered, and B passes
+tests/agent-harness/opencode-adapter.test.mjs	turn end sends a synthetic resume for a block, and ack follows the synthetic
+tests/agent-harness/opencode-adapter.test.mjs	turn ends B and C during A's run both run after A, in order
+tests/agent-harness/opencode-adapter.test.mjs	two events for one handler run in separate workers, and a tool.before timeout does not end the turn-end run
+tests/agent-harness/run.test.mjs	ENOENT gives spawnError naming the command
+tests/agent-harness/run.test.mjs	a group member that ignores SIGTERM gets SIGKILL before the cleanup deadline
+tests/agent-harness/run.test.mjs	a signal exit reports the real signal name
+tests/agent-harness/run.test.mjs	abort kills the group and resolves after exit
+tests/agent-harness/run.test.mjs	nonzero code and tail of the last 60 lines
+tests/agent-harness/run.test.mjs	output over maxBytes is truncated, not fatal
+tests/agent-harness/run.test.mjs	passes env through and returns code 0
+tests/agent-harness/run.test.mjs	stderr is part of the tail
+tests/agent-harness/run.test.mjs	timeout kills the process group
+tests/agent-harness/runtime.test.mjs	a handler declaring skill is called for a skill read and not for a plain read
+tests/agent-harness/runtime.test.mjs	a handler with tools is skipped for other kinds
+tests/agent-harness/runtime.test.mjs	a handler without tools gets every kind
+tests/agent-harness/runtime.test.mjs	a non-string stale is ignored
+tests/agent-harness/runtime.test.mjs	a proof called without a signal is aborted at its deadline
+tests/agent-harness/runtime.test.mjs	a proof cannot arm
+tests/agent-harness/runtime.test.mjs	a throwing tools getter is never read on non-tool events
+tests/agent-harness/runtime.test.mjs	an invalid tools on an in-process handler means every kind
+tests/agent-harness/runtime.test.mjs	armed handler past its deadline denies
+tests/agent-harness/runtime.test.mjs	armed handler that throws denies
+tests/agent-harness/runtime.test.mjs	armed invalid value denies
+tests/agent-harness/runtime.test.mjs	arming on tool.after is ignored
+tests/agent-harness/runtime.test.mjs	block texts are joined at turn.end, with combined ack and release
+tests/agent-harness/runtime.test.mjs	calls only subscribed handlers in name order
+tests/agent-harness/runtime.test.mjs	compact accepts no result kind
+tests/agent-harness/runtime.test.mjs	declaredKinds accepts skill
+tests/agent-harness/runtime.test.mjs	declaredKinds validates the tools key
+tests/agent-harness/runtime.test.mjs	deny wins over context at tool.before
+tests/agent-harness/runtime.test.mjs	empty text does not arm
+tests/agent-harness/runtime.test.mjs	exports the six events and their result kinds
+tests/agent-harness/runtime.test.mjs	failureNotice uses the manual text or the default
+tests/agent-harness/runtime.test.mjs	handler context carries ids, config, and a state folder per agent
+tests/agent-harness/runtime.test.mjs	invalid result kind is dropped and reported
+tests/agent-harness/runtime.test.mjs	keeps stale texts and joins them in name order
+tests/agent-harness/runtime.test.mjs	loadHandlers carries tools from tool.json
+tests/agent-harness/runtime.test.mjs	loadHandlers loads an installed handler into a worker
+tests/agent-harness/runtime.test.mjs	loadHandlers skips a handler whose copy differs from the lock
+tests/agent-harness/runtime.test.mjs	merges context texts in name order
+tests/agent-harness/runtime.test.mjs	null after arming passes
+tests/agent-harness/runtime.test.mjs	onArm clears after a null result
+tests/agent-harness/runtime.test.mjs	onArm keeps a valid deny
+tests/agent-harness/runtime.test.mjs	only one handler sets stale
+tests/agent-harness/runtime.test.mjs	proof resolves registered, unknown and throwing proofs
+tests/agent-harness/runtime.test.mjs	tools does not filter non-tool events
+tests/agent-harness/runtime.test.mjs	unarmed throw still fails open
+tests/agent-harness/runtime.test.mjs	verify gate and hooked-rules both block
+tests/agent-harness/state.test.mjs	a dead owner's lock is taken over
+tests/agent-harness/state.test.mjs	a live owner's lock is never taken over
+tests/agent-harness/state.test.mjs	a new lock file has its full content and update rewrites it
+tests/agent-harness/state.test.mjs	a paused stale contender cannot displace a live owner
+tests/agent-harness/state.test.mjs	a session state path exists without creating it
+tests/agent-harness/state.test.mjs	old lower files are pruned and the highest file is never deleted
+tests/agent-harness/state.test.mjs	sessionStateDir differs per agent
+tests/agent-harness/state.test.mjs	staleGroups ignores a dead lock older than maxAgeMs
+tests/agent-harness/state.test.mjs	staleGroups is empty for malformed JSON or a missing at
+tests/agent-harness/state.test.mjs	staleGroups is empty when pgids is missing or not an array
+tests/agent-harness/state.test.mjs	staleGroups is empty when the newest lock is released
+tests/agent-harness/state.test.mjs	staleGroups is empty while the lock's holder is alive
+tests/agent-harness/state.test.mjs	staleGroups is empty without a lock file or directory
+tests/agent-harness/state.test.mjs	staleGroups reads only the newest lock
+tests/agent-harness/state.test.mjs	staleGroups returns a dead holder's recorded groups
+tests/agent-harness/state.test.mjs	staleGroups returns only positive integer groups
+tests/agent-harness/state.test.mjs	state lives outside the work tree
+tests/agent-harness/state.test.mjs	the lock is exclusive
+tests/agent-harness/state.test.mjs	two contenders against a dead owner
+tests/agent-harness/state.test.mjs	two real processes: exactly one acquires the same lock dir
+tests/agent-harness/state.test.mjs	variant: pruned low number is linked, then the contender backs off
+tests/agent-harness/state.test.mjs	writeJsonAtomic leaves no partial file (reader never sees invalid JSON)
+tests/agent-harness/supervisor.test.mjs	a NUL in an environment value is rejected like a direct spawn
+tests/agent-harness/supervisor.test.mjs	a command name containing = runs instead of being read as an assignment
+tests/agent-harness/supervisor.test.mjs	a command name starting with - is rejected before it runs
+tests/agent-harness/supervisor.test.mjs	a command reached through a symlink and .. resolves like the shell
+tests/agent-harness/supervisor.test.mjs	a cwd leading through a symlink and .. resolves like a direct spawn
+tests/agent-harness/supervisor.test.mjs	a deadline that passes while the event waits for a worker to load: no post, no leak, lock free
+tests/agent-harness/supervisor.test.mjs	a handler that loops synchronously in handle before its first await: notice at the deadline, then a fresh worker
+tests/agent-harness/supervisor.test.mjs	a handler that loops synchronously in its import is skipped after 2 s
+tests/agent-harness/supervisor.test.mjs	a late trace from a terminated event is dropped
+tests/agent-harness/supervisor.test.mjs	a lock that cannot be read stops the spawn
+tests/agent-harness/supervisor.test.mjs	a lock that cannot be written stops the spawn
+tests/agent-harness/supervisor.test.mjs	a proof cannot arm
+tests/agent-harness/supervisor.test.mjs	a proof of the same handler is answered while that handler awaits it
+tests/agent-harness/supervisor.test.mjs	a requested environment variable reaches the command
+tests/agent-harness/supervisor.test.mjs	a shell-special environment name does not stop the spawn
+tests/agent-harness/supervisor.test.mjs	a spawn with no PATH uses the C library default
+tests/agent-harness/supervisor.test.mjs	a vanished group is skipped without delay
+tests/agent-harness/supervisor.test.mjs	a worker terminated during a spawned git add leaves no git process, no held gate lock, and no blocking index.lock
+tests/agent-harness/supervisor.test.mjs	a worker terminated right after requesting a spawn leaves no orphan
+tests/agent-harness/supervisor.test.mjs	ack and release reach the worker that produced the block
+tests/agent-harness/supervisor.test.mjs	an event that ended during the reap gets an error and leaves no held lock
+tests/agent-harness/supervisor.test.mjs	arguments arrive unchanged with no lock held
+tests/agent-harness/supervisor.test.mjs	config changes between events reach the worker
+tests/agent-harness/supervisor.test.mjs	fail-closed message arms the busy event
+tests/agent-harness/supervisor.test.mjs	killGroups with confirmUntil sends SIGKILL before it returns
+tests/agent-harness/supervisor.test.mjs	late fail-closed is dropped
+tests/agent-harness/supervisor.test.mjs	replenish survives a Worker constructor failure
+tests/agent-harness/supervisor.test.mjs	runtime.close with a cleanup deadline kills a TERM-trapping group while its spawn is in flight
+tests/agent-harness/supervisor.test.mjs	settling a delivered release-only block discards its worker callback, and release still works
+tests/agent-harness/supervisor.test.mjs	spawn errors through the supervisor name the command
+tests/agent-harness/supervisor.test.mjs	spawn runs through the supervisor and returns exit status and output
+tests/agent-harness/supervisor.test.mjs	the barrier exits 125 and runs nothing on EOF
+tests/agent-harness/supervisor.test.mjs	the barrier holds the command until go
+tests/agent-harness/supervisor.test.mjs	the barrier keeps the environment off its command line
+tests/agent-harness/supervisor.test.mjs	the barrier starts empty so the caller cannot hook it with shell startup files
+tests/agent-harness/supervisor.test.mjs	the next acquire reaps a dead holder's groups
+tests/agent-harness/supervisor.test.mjs	the pgid is in the held lock when the command runs
+tests/agent-harness/supervisor.test.mjs	the whole caller environment arrives unchanged
+tests/agent-harness/supervisor.test.mjs	timer throw after arming denies
+tests/agent-harness/supervisor.test.mjs	worker exit after arming denies
+tests/agent-harness/tree.test.mjs	LF to CRLF under text=auto changes stat but not tree
+tests/agent-harness/tree.test.mjs	a corrupt private index is rebuilt
+tests/agent-harness/tree.test.mjs	a file untracked with git rm --cached is listed via the real index
+tests/agent-harness/tree.test.mjs	a leftover index.lock is removed
+tests/agent-harness/tree.test.mjs	a same-size rewrite followed by touch -r to the old mtime changes the key
+tests/agent-harness/tree.test.mjs	an LF-to-CRLF edit is listed via the stat map
+tests/agent-harness/tree.test.mjs	an assume-unchanged edit is listed via the private index
+tests/agent-harness/tree.test.mjs	an assume-unchanged file's edit changes the key
+tests/agent-harness/tree.test.mjs	an edit within the same second as the last key computation changes the key
+tests/agent-harness/tree.test.mjs	changes on a new untracked file
+tests/agent-harness/tree.test.mjs	changes on a tracked edit
+tests/agent-harness/tree.test.mjs	falls back to HEAD without origin/main
+tests/agent-harness/tree.test.mjs	force-tracked ignored file counts
+tests/agent-harness/tree.test.mjs	git rm --cached of an ignored file drops it
+tests/agent-harness/tree.test.mjs	ignores a gitignored file
+tests/agent-harness/tree.test.mjs	linked worktree reads membership from its own index
+tests/agent-harness/tree.test.mjs	lists a modified tracked file and an untracked file against merge-base
+tests/agent-harness/tree.test.mjs	no HEAD gives base "" and all files
+tests/agent-harness/tree.test.mjs	private index is reused
+tests/agent-harness/tree.test.mjs	real index untouched
+tests/agent-harness/tree.test.mjs	same id after committing unchanged content
+tests/agent-harness/tree.test.mjs	two consecutive no-change calls give equal keys
+tests/agent-harness/tree.test.mjs	under a test clean filter that lowercases, editing A to a changes the key
+tests/agent-harness/tree.test.mjs	works in a repo with no commits
+tests/agent-harness/triggers.test.mjs	CRLF and other bullets work
+tests/agent-harness/triggers.test.mjs	a moved and ticked item gives one tick
+tests/agent-harness/triggers.test.mjs	a new file has no transition
+tests/agent-harness/triggers.test.mjs	an added ticked item is not a tick
+tests/agent-harness/triggers.test.mjs	an untick is not a tick
+tests/agent-harness/triggers.test.mjs	detectTicks finds the tick in the Claude Code Edit fixture
+tests/agent-harness/triggers.test.mjs	detectTicks finds the tick in the OpenCode patch fixture
+tests/agent-harness/triggers.test.mjs	duplicate labels: one more ticked and one fewer unticked is one tick
+tests/agent-harness/triggers.test.mjs	itemCounts counts ticked and unticked per key
+tests/agent-harness/triggers.test.mjs	matchesGlob: * stays within a segment, ** crosses segments
+tests/agent-harness/triggers.test.mjs	matchesPathGlob: repeated globstars stay fast
+tests/agent-harness/triggers.test.mjs	matchesPathGlob: segment by segment, like the task-file walker
+tests/agent-harness/triggers.test.mjs	parseItem: checkbox items with -, * and + bullets and CRLF
+tests/agent-harness/triggers.test.mjs	reorder and duplicate labels give no tick
+tests/agent-harness/triggers.test.mjs	suppressSeen subtracts ticks recorded after the call began
+tests/agent-harness/triggers.test.mjs	swapping which of two identically labelled items is ticked is not detected (stated limit)
+tests/agent-harness/vendored.test.mjs	.agents/harness/hook-runtime equals the skill's copy byte for byte
+tests/agent-harness/vendored.test.mjs	.agents/harness/hooked-rules equals the skill's copy byte for byte
+tests/agent-harness/vendored.test.mjs	.agents/harness/verify-gate equals the skill's copy byte for byte
+tests/agent-harness/verify-handler.test.mjs	(guard) a changed count in the tail is a new failure
+tests/agent-harness/verify-handler.test.mjs	(guard) a pass does not reset the count
+tests/agent-harness/verify-handler.test.mjs	(guard) a passing turn end carries no stale
+tests/agent-harness/verify-handler.test.mjs	(guard) a skipped or contended turn end carries no stale
+tests/agent-harness/verify-handler.test.mjs	(guard) the background notice carries no stale
+tests/agent-harness/verify-handler.test.mjs	a before-image with no tool.after is deleted after one hour
+tests/agent-harness/verify-handler.test.mjs	a busy block ledger says so instead of claiming the limit was reached
+tests/agent-harness/verify-handler.test.mjs	a changing temp path in the output is one failure
+tests/agent-harness/verify-handler.test.mjs	a child's tick followed by an overlapping root shell call that began earlier reports the tick once
+tests/agent-harness/verify-handler.test.mjs	a concurrent proof read during a run returns "verification is running" or a valid result, never a crash
+tests/agent-harness/verify-handler.test.mjs	a contended run whose deadline passes reports that nothing was checked
+tests/agent-harness/verify-handler.test.mjs	a different failure gets its own three blocks; E101 then E202 are two failures
+tests/agent-harness/verify-handler.test.mjs	a failing turn end carries the stale text
+tests/agent-harness/verify-handler.test.mjs	a full failure deletes the pass record
+tests/agent-harness/verify-handler.test.mjs	a missing command binary blocks with a text naming it
+tests/agent-harness/verify-handler.test.mjs	a new tasks file created ticked runs only the edit run
+tests/agent-harness/verify-handler.test.mjs	a root turn end with background 1 runs and returns the background notice, not a block, and does not count
+tests/agent-harness/verify-handler.test.mjs	a sed -i tick after a shell tool.after runs a task run
+tests/agent-harness/verify-handler.test.mjs	a shell call that ticks nothing runs nothing
+tests/agent-harness/verify-handler.test.mjs	a shell tool.before and tool.after are matched by tool.callId (Claude tool_use_id, OpenCode id)
+tests/agent-harness/verify-handler.test.mjs	a subagent's failing turn end is blocked
+tests/agent-harness/verify-handler.test.mjs	a subagent's two blocks and the root's one block on the same failure exhaust the session's limit
+tests/agent-harness/verify-handler.test.mjs	a tick moved from one hunk to another is detected
+tests/agent-harness/verify-handler.test.mjs	a timed-out handler (signal aborted) writes no pass record
+tests/agent-harness/verify-handler.test.mjs	a tree changed during the run writes no pass record
+tests/agent-harness/verify-handler.test.mjs	after 10 blocks in total the gate only notifies
+tests/agent-harness/verify-handler.test.mjs	an added done item is not a tick
+tests/agent-harness/verify-handler.test.mjs	an edit during another run waits for the lock and its failure reaches the model
+tests/agent-harness/verify-handler.test.mjs	an edit pass writes no pass record
+tests/agent-harness/verify-handler.test.mjs	an unset command gives a failure naming the config key
+tests/agent-harness/verify-handler.test.mjs	an untick between sessions followed by a whole-file Write tick is detected from the call's before-image
+tests/agent-harness/verify-handler.test.mjs	configHash without editFiles matches 0.1.2
+tests/agent-harness/verify-handler.test.mjs	edit failure returns context naming the file
+tests/agent-harness/verify-handler.test.mjs	edit pass then turn-end failure on the same content: the turn-end run blocks and verify-pass fails
+tests/agent-harness/verify-handler.test.mjs	edit pass with output returns a passed note naming the file
+tests/agent-harness/verify-handler.test.mjs	edit runs the command with VERIFY_TRIGGER=edit and VERIFY_FILE
+tests/agent-harness/verify-handler.test.mjs	editFiles: a backslash in a file name is not a separator
+tests/agent-harness/verify-handler.test.mjs	editFiles: a mixed call runs only matching files
+tests/agent-harness/verify-handler.test.mjs	editFiles: a shell call is unchanged
+tests/agent-harness/verify-handler.test.mjs	editFiles: a tick outside it still runs the task check
+tests/agent-harness/verify-handler.test.mjs	editFiles: a tool.after with no files traces nothing
+tests/agent-harness/verify-handler.test.mjs	editFiles: an edit outside it spawns nothing
+tests/agent-harness/verify-handler.test.mjs	editFiles: an unset command still fails the gate
+tests/agent-harness/verify-handler.test.mjs	editFiles: dot segments in a pattern are ignored
+tests/agent-harness/verify-handler.test.mjs	editFiles: edits inside it run
+tests/agent-harness/verify-handler.test.mjs	failureKey: exact argv, exit status with signal name, normalized tail
+tests/agent-harness/verify-handler.test.mjs	git rm --cached of an unchanged file puts it in the changed list
+tests/agent-harness/verify-handler.test.mjs	handover for each trigger: VERIFY_TRIGGER, VERIFY_FILE only for edit, VERIFY_BASE the merge-base, changed list
+tests/agent-harness/verify-handler.test.mjs	interleaved agents: a subagent's tick is detected once, and the root's later edit of the same file does not re-detect it
+tests/agent-harness/verify-handler.test.mjs	long pass output keeps the last 60 lines
+tests/agent-harness/verify-handler.test.mjs	maxBlocks 9 in config still blocks at most 3 times; maxBlocks 1 blocks once
+tests/agent-harness/verify-handler.test.mjs	no editFiles: a Markdown edit runs as before
+tests/agent-harness/verify-handler.test.mjs	normalizeTail replaces only volatile fields
+tests/agent-harness/verify-handler.test.mjs	passing tick and turn end with output add nothing
+tests/agent-harness/verify-handler.test.mjs	release refunds the charge
+tests/agent-harness/verify-handler.test.mjs	runGate: a run whose deadline passes while waiting reports contended
+tests/agent-harness/verify-handler.test.mjs	session.start creates the worktree tasks snapshot if absent
+tests/agent-harness/verify-handler.test.mjs	silent and whitespace-only edit passes return null
+tests/agent-harness/verify-handler.test.mjs	stderr-only pass is shown
+tests/agent-harness/verify-handler.test.mjs	the busy-ledger notice carries the stale text
+tests/agent-harness/verify-handler.test.mjs	the edit, run and key functions are injectable
+tests/agent-harness/verify-handler.test.mjs	the fourth turn end with the same failure passes with the notice, even with an unrelated edit before each
+tests/agent-harness/verify-handler.test.mjs	the gate declares exactly the kinds it acts on
+tests/agent-harness/verify-handler.test.mjs	the handler declares its interface
+tests/agent-harness/verify-handler.test.mjs	the limit notice carries the stale text
+tests/agent-harness/verify-handler.test.mjs	tick failure context starts "verify: a task was ticked"
+tests/agent-harness/verify-handler.test.mjs	tick in a matching tasks.md runs a full run with VERIFY_TRIGGER=task and skips the edit run
+tests/agent-harness/verify-handler.test.mjs	tick in docs/notes.md runs only the edit run
+tests/agent-harness/verify-handler.test.mjs	turn end failure blocks with attempt 1 of 3
+tests/agent-harness/verify-handler.test.mjs	two edited files: pass note before the failure, in file order
+tests/agent-harness/verify-handler.test.mjs	two real ticks of one label: the overlapping shell call still reports one tick
+tests/agent-harness/verify-handler.test.mjs	unchanged tree after a full pass: the command is not run, for each of the three triggers
+tests/agent-harness/verify-hosts.test.mjs	Claude Code: a passing edit run's output reaches additionalContext
+tests/agent-harness/verify-hosts.test.mjs	OpenCode: a checkout used from two folders runs verify once per turn end
+tests/agent-harness/verify-hosts.test.mjs	OpenCode: a no-change turn end writes a trace line with hostCreatedAt
+tests/agent-harness/verify-hosts.test.mjs	OpenCode: a passing edit run's output is appended to result.content
+tests/agent-harness/verify-hosts.test.mjs	OpenCode: one server, two checkouts: a failing B never blocks A's session
+tests/agent-harness/verify-hosts.test.mjs	a Bash call that ticks a task still runs the task trigger
+tests/agent-harness/verify-hosts.test.mjs	a PreToolUse-Bash writes a before-image
+tests/agent-harness/verify-hosts.test.mjs	a Read of a skill file loads the handlers and the rules-style stub sees the skill
+tests/agent-harness/verify-hosts.test.mjs	a Read with only the verify gate loads no handler and traces the skip
+tests/agent-harness/verify-hosts.test.mjs	a handler without tools still loads on Read
+tests/agent-harness/verify-hosts.test.mjs	a no-change Stop prints nothing and its trace line says no-change
+tests/agent-harness/verify-hosts.test.mjs	a plain Read and a missing SKILL.md with a rules-style handler installed are traced as skipped
+tests/agent-harness/verify-hosts.test.mjs	an Edit outside editFiles prints nothing and traces edit-skipped
+tests/agent-harness/verify-hosts.test.mjs	an Edit still loads the gate
+tests/agent-harness/verify-hosts.test.mjs	an Edit that ticks a task still runs the task trigger
+tests/agent-harness/verify-hosts.test.mjs	an OpenCode handler that spawns with default settings gets 5 s of work
+tests/agent-harness/verify-hosts.test.mjs	an unreadable tool.json falls back to the full load
+tests/agent-harness/verify-hosts.test.mjs	through spawned claude.mjs, three identical Stop failures leave three committed blocks; the fourth passes with the notice
+tests/agent-harness/verify-hosts.test.mjs	two simultaneous failures at count two (two OpenCode sessions sharing a root): exactly one block, one notice
+tests/agent-harness/verify-hosts.test.mjs	two simultaneous failures at count two (two spawned claude.mjs): exactly one block, one notice
+tests/agent-harness/verify-proof.test.mjs	adding editFiles alone invalidates the pass for the next run that reaches the gate
+tests/agent-harness/verify-proof.test.mjs	verify-pass fails after a config change
+tests/agent-harness/verify-proof.test.mjs	verify-pass fails after a full failure
+tests/agent-harness/verify-proof.test.mjs	verify-pass fails after an edit with "content changed"
+tests/agent-harness/verify-proof.test.mjs	verify-pass holds after a full pass
+tests/agent-harness/verify-proof.test.mjs	verify-pass holds after committing unchanged content
+tests/agent-harness/verify-proof.test.mjs	verify-pass never holds after only edit runs
