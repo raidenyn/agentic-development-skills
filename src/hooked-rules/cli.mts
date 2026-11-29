@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileS
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readHarnessConfig } from '../shared/lib/config.mts';
-import { checkTool, ensureSection, installTool, readLock, requireNode22 } from '../shared/lib/install.mts';
+import { checkTool, ensureSection, installTool, readLock, requireNode24 } from '../shared/lib/install.mts';
 import { applyBlock, locateBlock, normalizeLineEndings, POINTER_HEADING, renderBlock } from './lib/pointers.mts';
 import { loadRules, RULES_DIR } from './lib/rules.mts';
 import { stopsConfig } from './lib/stops-config.mts';
@@ -87,7 +87,7 @@ function rulesDirError(repoRoot: string): string | null {
 }
 
 function install(repoRoot: string, mode: InstallMode, io: Io): number {
-  const node = requireNode22();
+  const node = requireNode24();
   if (node) return io.fail([node]);
   if (!isWorkTree(repoRoot)) return io.fail([`${repoRoot} is not a git work tree`]);
   let config: Record<string, unknown> = {};

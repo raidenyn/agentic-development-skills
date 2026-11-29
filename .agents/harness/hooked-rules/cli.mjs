@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileS
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readHarnessConfig } from './lib/config.mjs';
-import { checkTool, ensureSection, installTool, readLock, requireNode22 } from './lib/install.mjs';
+import { checkTool, ensureSection, installTool, readLock, requireNode24 } from './lib/install.mjs';
 import { applyBlock, locateBlock, normalizeLineEndings, POINTER_HEADING, renderBlock } from './lib/pointers.mjs';
 import { loadRules, RULES_DIR } from './lib/rules.mjs';
 import { stopsConfig } from './lib/stops-config.mjs';
@@ -85,7 +85,7 @@ function rulesDirError(repoRoot) {
 }
 
 function install(repoRoot, mode, io) {
-  const node = requireNode22();
+  const node = requireNode24();
   if (node) return io.fail([node]);
   if (!isWorkTree(repoRoot)) return io.fail([`${repoRoot} is not a git work tree`]);
   let config = {};

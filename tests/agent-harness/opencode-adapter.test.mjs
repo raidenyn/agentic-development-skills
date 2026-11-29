@@ -2935,7 +2935,7 @@ async function immediatePlugin({ dir, handlers, sessions = {}, get = undefined, 
       return Promise.reject(error);
     },
   };
-  f.ctx.event.subscribe = () => iterable;
+  f.ctx.event.subscribe = () => /** @type {any} */ (iterable);
   const p = createOpencodePlugin({
     runtimeFactory: handlers ? async ({ repoRoot, host }) => createRuntime({ repoRoot, host, handlers }) : undefined,
     now,

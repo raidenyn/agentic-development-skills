@@ -9,7 +9,7 @@ import { basename, dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readHarnessConfig } from './lib/config.mjs';
 import { configErrors, normalizeConfig, runGate } from './lib/gate.mjs';
-import { checkTool, ensureSection, installTool, readLock, requireNode22 } from './lib/install.mjs';
+import { checkTool, ensureSection, installTool, readLock, requireNode24 } from './lib/install.mjs';
 import { isWorkTree, showToplevel, toolStateDir } from './lib/state.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -29,7 +29,7 @@ const NO_RUNTIME =
   'hook-runtime is not installed in this repo (no entry in .agents/harness/lock.json); install agent-harness-hook-runtime first.';
 
 function install(repoRoot, mode, io) {
-  const node = requireNode22();
+  const node = requireNode24();
   if (node) return io.fail([node]);
   if (!isWorkTree(repoRoot)) return io.fail([`${repoRoot} is not a git work tree`]);
   let config;

@@ -78,9 +78,9 @@ export function writeLock(repoRoot, lock) {
   writeFileAtomic(lockPath(repoRoot), lockText(lock));
 }
 
-export function requireNode22() {
-  const major = Number(process.versions.node.split('.')[0]);
-  return major >= 22 ? null : `Node 22 or newer is required (found ${process.versions.node})`;
+export function requireNode24(version = process.versions.node) {
+  const major = Number(version.split('.')[0]);
+  return major >= 24 ? null : `Node 24 or newer is required (found ${version})`;
 }
 
 function planTool({ sourceDir, repoRoot, mode }) {

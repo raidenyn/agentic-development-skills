@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ASSETS, tempRepo } from './helpers.mjs';
 
-const { mergeClaudeSettings, mergeOpencodeConfig, requireNode22 } = await import(
+const { mergeClaudeSettings, mergeOpencodeConfig } = await import(
   pathToFileURL(join(ASSETS.hookRuntime, 'lib', 'install.mjs')).href
 );
 const COMMAND = 'node "$CLAUDE_PROJECT_DIR/.agents/harness/hook-runtime/claude.mjs"';
@@ -83,8 +83,4 @@ test('mergeOpencodeConfig refuses JSONC', async () => {
   const r = await tempRepo({ files: { 'opencode.json': '// c\n{}' } });
   assert.equal(mergeOpencodeConfig(r.dir, PLUGIN).code, 1);
   await r.cleanup();
-});
-
-test('requireNode22 passes on this runtime', () => {
-  assert.equal(requireNode22(), null);
 });

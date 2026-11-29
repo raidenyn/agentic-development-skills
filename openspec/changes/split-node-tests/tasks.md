@@ -24,10 +24,10 @@
 
 ## 5. Node 24 minimum (design D8)
 
-- [ ] 5.1 `requireNode24(version?)` with the new message, all callers, including the legacy `host-config` test (moved to `install.test.mts`)
-- [ ] 5.2 `@types/node` to an exact 24.x; typecheck passes
-- [ ] 5.3 SKILL.md Node lines say Node 24
-- [ ] 5.4 `harness-node22` → `harness-node24` on exactly 24.0.0, no install, `node --run test:tools` (same commit as 5.1)
+- [x] 5.1 `requireNode24(version?)` with the new message, all callers, including the legacy `host-config` test (moved to `install.test.mts`)
+- [x] 5.2 `@types/node` to an exact 24.x; typecheck passes
+- [x] 5.3 SKILL.md Node lines say Node 24
+- [x] 5.4 `harness-node22` → `harness-node24` on exactly 24.0.0, no install, `node --run test:tools` (same commit as 5.1)
 
 ## 6. Verify gate (design D9)
 

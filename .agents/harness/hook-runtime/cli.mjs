@@ -17,7 +17,7 @@ import {
   DEFAULT_OPENCODE_PLUGIN,
   ensureSection,
   installHookRuntime,
-  requireNode22,
+  requireNode24,
 } from './lib/install.mjs';
 import { EVENTS, loadHandlers } from './lib/runtime.mjs';
 import { isWorkTree, showToplevel } from './lib/state.mjs';
@@ -60,7 +60,7 @@ export function sectionErrors(repoRoot) {
 }
 
 function install(repoRoot, mode, io) {
-  const node = requireNode22();
+  const node = requireNode24();
   if (node) return io.fail([node]);
   if (!isWorkTree(repoRoot)) return io.fail([`${repoRoot} is not a git work tree`]);
   let errors;

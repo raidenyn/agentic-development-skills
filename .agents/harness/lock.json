@@ -5,11 +5,11 @@
       "version": "0.4.0",
       "files": {
         "claude.mjs": "24e662cf46e604188fa3fac095d68ccb693f21e0c0c6e637ce98e83a97200a1c",
-        "cli.mjs": "7410bd3a80268ae377ced0b63f86bc4149ec269e8934f4e7753508d0b862cec3",
+        "cli.mjs": "785c2235e58186a74bb10d9958c524f20958f4b375ed6bf719b525b0e019baa8",
         "lib/capabilities.mjs": "554bb968549ed7292ff4c5501f655fe218627b23db11d2539ce919259b0b9e93",
         "lib/claude-adapter.mjs": "373131a0ec80a7d39d78a8ccfcf6060003a294fa8a7c1667d5904d2e8205948a",
         "lib/config.mjs": "afcabd0f71591de520665f08798e5456e5abdb6ed95bb4ff6a79f24739270d40",
-        "lib/install.mjs": "7a4dd9f94aa4a3c31ab088e6fb834deec40c7f112074a1cb409998d636f3bdea",
+        "lib/install.mjs": "b03bb4f41632268ac059d9da9d7d08ae0cdcdf1aa240db6ee347ab9c8c192388",
         "lib/opencode-adapter.mjs": "8d60333c2c38f89af1a7006664b226602b90a6ea07283dc5f431d783e9f0147b",
         "lib/runtime.mjs": "92d5c3d1d975c0dd0fbc1f6beaa908dcee82e39e256b46fa28fd9d60c0e86c13",
         "lib/skill-path.mjs": "f12e70fabbae07e40e2bb8e044e1e068918eb5880b9ec7361ed7a60c4543445e",
@@ -23,11 +23,11 @@
     "hooked-rules": {
       "version": "0.4.0",
       "files": {
-        "cli.mjs": "4a7933272b3b1c3de189e74955242a2217ca9f56a42cd0d567d09dc72465b39b",
+        "cli.mjs": "fccc090761314e53c6eff5850d65ef7929b1df2bce2c0880ec3f09a091324cef",
         "handler.mjs": "33ba0bc6857117a86df4382b22b2a03934ba8091816b56b19a7eaa59741888a7",
         "lib/config.mjs": "afcabd0f71591de520665f08798e5456e5abdb6ed95bb4ff6a79f24739270d40",
         "lib/deliver.mjs": "2eb43c4604a3a51ac86e34a939045d6ea59665a99d3fc1f0e1dbb126b58e4c69",
-        "lib/install.mjs": "7a4dd9f94aa4a3c31ab088e6fb834deec40c7f112074a1cb409998d636f3bdea",
+        "lib/install.mjs": "b03bb4f41632268ac059d9da9d7d08ae0cdcdf1aa240db6ee347ab9c8c192388",
         "lib/ledger.mjs": "9762114a52e58ff16d9f4b3c184c6952d3a60da23c8d9f3bf9d005bea17cf476",
         "lib/pointers.mjs": "eb1597d0df998bab5f77eacd77734507204ef8b32f4b957cb1f080940c055718",
         "lib/rules.mjs": "1693b4a8b858975e6e77c4e4d820b880cd147d6b2545cc10a62620f85b596c84",
@@ -41,11 +41,11 @@
     "verify-gate": {
       "version": "0.3.0",
       "files": {
-        "cli.mjs": "6d4d56d7df5d71cee8d22473bb23b90a1bc10acef5b0ce1f6c942ea46f3fa1c8",
+        "cli.mjs": "e7bc00f5a7444b5a4b3c54ccaed4b6dde54fcdbc27b869f53d53af50c137b29d",
         "handler.mjs": "72615e9a8e1e8db1be139a5c28833d5f46f0ead5e7c02be88771f7511b4d8b37",
         "lib/config.mjs": "afcabd0f71591de520665f08798e5456e5abdb6ed95bb4ff6a79f24739270d40",
         "lib/gate.mjs": "a3614425a537d4ce6841dc39f1ec267d6b58b2e5830dbfa8564d7648c2d9aa13",
-        "lib/install.mjs": "7a4dd9f94aa4a3c31ab088e6fb834deec40c7f112074a1cb409998d636f3bdea",
+        "lib/install.mjs": "b03bb4f41632268ac059d9da9d7d08ae0cdcdf1aa240db6ee347ab9c8c192388",
         "lib/run.mjs": "c59f1033816d5c82bce2a7337c5f6c8d4fb5f508dd1322b5ab0ad387ab6e0e5c",
         "lib/state.mjs": "4aae7c07b3b9fc465446aeb26664c0b269f36ee6b93fcae304cd4a9fe89910ca",
         "lib/tree.mjs": "563ad861cd89398f2423edccacae18d0706945d00ddd3de769abdf23d9b96cd7",
