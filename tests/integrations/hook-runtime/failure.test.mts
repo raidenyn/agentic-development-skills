@@ -3,7 +3,10 @@ import { after, test } from 'node:test';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { ASSETS, fakeClock, linkedWorktree, runNode, tempRepo } from './helpers.mjs';
+import { ASSETS } from '../../support/assets.mts';
+import { fakeClock } from '../../support/clock.mts';
+import { linkedWorktree, tempRepo } from '../../support/temp.mts';
+import { runNode } from '../../support/process.mts';
 
 const runtimeUrl = pathToFileURL(join(ASSETS.hookRuntime, 'lib', 'runtime.mjs')).href;
 const { createRuntime } = await import(runtimeUrl);
@@ -11,18 +14,18 @@ const { installTool } = await import(pathToFileURL(join(ASSETS.hookRuntime, 'lib
 const { main, closeAll } = await import(pathToFileURL(join(ASSETS.hookRuntime, 'claude.mjs')).href);
 
 const CLAUDE_MJS = join(ASSETS.hookRuntime, 'claude.mjs');
-const FIXTURES = join(import.meta.dirname, 'fixtures', 'claude');
+const FIXTURES = join(import.meta.dirname, '..', '..', 'support', 'fixtures', 'claude');
 const CMD = 'node "$CLAUDE_PROJECT_DIR/.agents/harness/hook-runtime/claude.mjs"';
-const fixture = (name, root) =>
+const fixture = (name: any, root: any) =>
   JSON.parse(readFileSync(join(FIXTURES, `${name}.json`), 'utf8').replaceAll('/REPO', root));
 const SLOT = Symbol.for('agent-harness.hook-output');
 
-const created = [];
+const created: any = [];
 after(async () => {
   for (const cleanup of created.reverse()) await cleanup();
 });
 
-function installHandler(dir, source, name = 'test-handler') {
+function installHandler(dir: any, source: any, name = 'test-handler') {
   const src = join(dir, '.src', `${name}-${Date.now()}-${Math.random()}`);
   mkdirSync(src, { recursive: true });
   writeFileSync(join(src, 'tool.json'), JSON.stringify({ name, version: '0.1.0', handler: true }));
@@ -30,14 +33,14 @@ function installHandler(dir, source, name = 'test-handler') {
   assert.equal(installTool({ sourceDir: src, repoRoot: dir }).code, 0);
 }
 
-async function handlerRepo(source, name = 'test-handler') {
+async function handlerRepo(source: any, name = 'test-handler') {
   const r = await tempRepo();
   created.push(r.cleanup);
   installHandler(r.dir, source, name);
   return r;
 }
 
-const run = (r, payload, env = {}) =>
+const run = (r: any, payload: any, env = {}) =>
   runNode(CLAUDE_MJS, [], {
     cwd: r.dir,
     input: JSON.stringify(payload),
@@ -68,8 +71,11 @@ after(() => repo.cleanup());
 // The work deadline the Claude Code entry gives a handler, in ms after the event was received. The
 // entry runs in this process with `now` standing still, so the result is exact: the host timeout
 // in force minus the 7 s host margin. `payloadRoot` is the checkout the event happened in.
-/** @param {{ dir: string }} r @param {string} fixtureName @param {{ payloadRoot?: string, resolved?: boolean, startedBefore?: number }} [opts] */
-async function workBudget(r, fixtureName, opts = {}) {
+async function workBudget(
+  r: any,
+  fixtureName: any,
+  opts: { payloadRoot?: string; resolved?: boolean; startedBefore?: number } = {},
+) {
   const { payloadRoot = r.dir, resolved = false, startedBefore } = opts;
   const t = Date.now();
   const result = await main({
@@ -89,10 +95,11 @@ async function workBudget(r, fixtureName, opts = {}) {
 }
 
 const ids = { sessionId: 's1', agentId: 'main' };
-const rt = (handlers, opts = {}) => createRuntime({ repoRoot: repo.dir, host: 'claude-code', handlers, ...opts });
+const rt = (handlers: any, opts: any = {}): any =>
+  createRuntime({ repoRoot: repo.dir, host: 'claude-code', handlers, ...opts });
 const never = () => new Promise(() => {});
 // A handler's wait on the fake clock: it ends only when the test moves the clock past it.
-const wait = (clock, ms) => new Promise((r) => clock.setTimer(r, ms));
+const wait = (clock: any, ms: any) => new Promise((r) => clock.setTimer(r, ms));
 
 test('throw at tool.after proceeds with notice', async () => {
   const out = await rt([
@@ -126,12 +133,12 @@ test('rejection at prompt', async () => {
 test('timeout at tool.before gives no deny', async () => {
   const clock = fakeClock();
   const start = clock.now();
-  const out = await clock.run(
+  const out = (await clock.run(
     rt(
       [{ name: 'slow', events: ['tool.before'], timeouts: { 'tool.before': 50 }, handle: never }],
       clock.timers,
     ).dispatch({ type: 'tool.before' }, { ...ids, hostDeadline: start + 1500 }),
-  );
+  )) as any;
   assert.equal(out.deny, undefined);
   assert.equal(out.notices.length, 1);
   assert.match(out.notices[0], /^hook slow failed on tool\.before: timed out after 50 ms\./);
@@ -160,15 +167,15 @@ test('timeout at tool.after gives the notice in a process with no other live han
 test('the signal is aborted at the deadline', async () => {
   const clock = fakeClock();
   const start = clock.now();
-  let seen;
-  const out = await clock.run(
+  let seen: any;
+  const out = (await clock.run(
     rt(
       [
         {
           name: 'sig',
           events: ['prompt'],
           timeouts: { prompt: 80 },
-          handle: (_ev, c) =>
+          handle: (_ev: any, c: any) =>
             new Promise((resolve) => {
               c.signal.addEventListener('abort', () => {
                 seen = { at: clock.now(), deadline: c.deadline };
@@ -179,7 +186,7 @@ test('the signal is aborted at the deadline', async () => {
       ],
       clock.timers,
     ).dispatch({ type: 'prompt' }, { ...ids, hostDeadline: start + 2000 }),
-  );
+  )) as any;
   assert.deepEqual(seen, { at: start + 80, deadline: start + 80 }, 'aborted exactly at the deadline');
   assert.match(out.notices[0], /timed out after 80 ms/);
 });
@@ -187,7 +194,7 @@ test('the signal is aborted at the deadline', async () => {
 test('a {block} returned 500 ms after the deadline is discarded and reported', async () => {
   const clock = fakeClock();
   let released = false;
-  const out = await clock.run(
+  const out = (await clock.run(
     rt(
       [
         {
@@ -207,7 +214,7 @@ test('a {block} returned 500 ms after the deadline is discarded and reported', a
       ],
       clock.timers,
     ).dispatch({ type: 'turn.end' }, { ...ids, hostDeadline: clock.now() + 3000 }),
-  );
+  )) as any;
   assert.equal(out.block, undefined);
   assert.equal(out.ack, undefined);
   assert.match(out.notices[0], /hook late failed on turn\.end: timed out after 100 ms/);
@@ -216,7 +223,7 @@ test('a {block} returned 500 ms after the deadline is discarded and reported', a
 
 test('the whole-event budget skips later handlers', async () => {
   const clock = fakeClock();
-  const calls = [];
+  const calls: any = [];
   const pending = rt(
     [
       {
@@ -239,7 +246,7 @@ test('the whole-event budget skips later handlers', async () => {
     ],
     { budgetMs: 100, ...clock.timers },
   ).dispatch({ type: 'prompt' }, { ...ids, hostDeadline: clock.now() + 3000 });
-  const out = await clock.run(pending);
+  const out = await clock.run<any>(pending);
   assert.deepEqual(calls, ['a']);
   assert.equal(out.context, undefined);
   assert.equal(out.notices.length, 2);
@@ -252,8 +259,8 @@ test('a deadline timer that fires early still uses up the budget: later handlers
   // Timers may fire a little before now() reaches their moment. Here each fires 1 ms early, so the
   // clock reads 99 ms when the 100 ms budget's timer ends handler a.
   const clock = fakeClock();
-  const early = { ...clock.timers, setTimer: (fn, ms) => clock.setTimer(fn, Math.max(0, ms - 1)) };
-  const calls = [];
+  const early = { ...clock.timers, setTimer: (fn: any, ms: any) => clock.setTimer(fn, Math.max(0, ms - 1)) };
+  const calls: any = [];
   const start = clock.now();
   const pending = rt(
     [
@@ -279,7 +286,7 @@ test('a deadline timer that fires early still uses up the budget: later handlers
   ).dispatch({ type: 'prompt' }, { ...ids, hostDeadline: start + 3000 });
   await clock.advance(99);
   assert.equal(clock.now() - start, 99, 'the budget has 1 ms left by the clock');
-  const out = await clock.run(pending);
+  const out = await clock.run<any>(pending);
   assert.deepEqual(calls, ['a']);
   assert.deepEqual(out.outcomes, { a: 'failed', b: 'skipped' });
   assert.match(out.notices[1], /hook b failed on prompt: skipped, the event's time budget was used up/);
@@ -303,7 +310,7 @@ test('config deadlines override the default', async () => {
       ],
       clock.timers,
     ).dispatch({ type: 'prompt' }, { ...ids, hostDeadline: start + 3000 });
-    const out = await clock.run(pending);
+    const out = await clock.run<any>(pending);
     assert.equal(out.context, undefined);
     assert.match(out.notices[0], /timed out after 60 ms/);
     assert.ok(clock.now() - start < 2000);
@@ -461,7 +468,7 @@ test('two handlers armed keep only the later armed text', async () => {
     'b',
   );
   const now = () => {
-    const slot = globalThis[SLOT];
+    const slot = (globalThis as any)[SLOT];
     if (slot?.armed?.b && !slot?.armed?.a) throw new Error('late');
     return Date.now();
   };
@@ -484,7 +491,7 @@ test('main catch returns the armed deny', async () => {
     };
   `);
   const now = () => {
-    if (globalThis[SLOT]?.armed?.a === 'D') throw new Error('late');
+    if ((globalThis as any)[SLOT]?.armed?.a === 'D') throw new Error('late');
     return Date.now();
   };
   const result = await main({
@@ -541,7 +548,7 @@ test('slot resets between in-process runs', async () => {
   await closeAll({ cleanupDeadline: Date.now() + 1000 });
   const secondPayload = fixture('PreToolUse-Bash', r.dir);
   secondPayload.tool_input.command = 'BOOM';
-  let calls = 0;
+  let calls: any = 0;
   const now = () => {
     calls += 1;
     if (calls >= 2) throw new Error('now');

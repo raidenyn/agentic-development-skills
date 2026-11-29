@@ -29,3 +29,12 @@ with another test; a missing name must be recorded here with its reason. Counts 
 | shared | `config.test.mjs` (5) | `src/shared/lib/config.test.mts` (5) | Unit: `fakeRepo`. |
 | shared | `host-config.test.mjs` (7) | `src/shared/lib/install.test.mts` (6), `src/shared/lib/install.test.mts` (1) | The `requireNode22` test became the two `requireNode24` tests in Task 5. |
 | shared | `install.test.mjs` (17) | `src/shared/lib/install.test.mts` (10), `tests/integrations/hook-runtime/install-cli.test.mts` (7) | The copied-CLI update/check tests spawn, so they are integration. |
+| hook-runtime | `runtime.test.mjs` (36) | `src/hook-runtime/lib/runtime.test.mts` (36) | Unit: in-process handlers and worker loading. |
+| hook-runtime | `opencode-adapter.test.mjs` (113) | `src/hook-runtime/lib/opencode-adapter.test.mts` (112), `tests/integrations/hook-runtime/opencode-process.test.mts` (1) | The dispose test spawns a real process group, so it is integration; its linked-worktree case became foreign folders behind the fs git lookup. |
+| hook-runtime | `supervisor.test.mjs` (40) | `tests/integrations/hook-runtime/supervisor.test.mts` (40) | Real workers plus real process groups and kill escalation. |
+| hook-runtime | `failure.test.mjs` (25) | `tests/integrations/hook-runtime/failure.test.mts` (25) | The failure path is exercised through the spawned entry. |
+| hook-runtime | `capability-handler.test.mjs` (2) | `tests/integrations/hook-runtime/capability-handler.test.mts` (2) | Spawns the built claude.mjs. |
+| hook-runtime | `claude-adapter.test.mjs` (54) | `tests/integrations/hook-runtime/claude-adapter.test.mts` (54) | Recorded payloads plus the spawned entry. |
+| hook-runtime | `cli-runtime.test.mjs` (17) | `tests/integrations/hook-runtime/cli-runtime.test.mts` (17) | Installs and spawns the built CLIs. |
+| hook-runtime | `claude-checkout.test.mjs` (20) | `tests/integrations/hook-runtime/claude-checkout.test.mts` (20) | Real worktrees and git. |
+| hook-runtime | `claude-signals.test.mts` (11) | `tests/integrations/hook-runtime/claude-signals.test.mts` (11) | Spawns the entry and real process groups. |

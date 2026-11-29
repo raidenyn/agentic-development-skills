@@ -2,17 +2,16 @@ import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { ASSETS, fakeClock, tempRepo } from './helpers.mjs';
+import { fakeClock } from '../../../tests/support/clock.mts';
+import { fakeRepo } from '../../../tests/support/temp.mts';
+import { installTool } from '../../shared/lib/install.mts';
+import { createRuntime, declaredKinds, EVENTS, failureNotice, loadHandlers, RESULT_KINDS } from './runtime.mts';
 
-const lib = (f) => import(pathToFileURL(join(ASSETS.hookRuntime, 'lib', f)).href);
-const { createRuntime, declaredKinds, loadHandlers, EVENTS, RESULT_KINDS, failureNotice } = await lib('runtime.mjs');
-const { installTool } = await lib('install.mjs');
-
-const repo = await tempRepo();
+const repo = await fakeRepo();
 after(() => repo.cleanup());
 
-const rt = (handlers, opts = {}) => createRuntime({ repoRoot: repo.dir, host: 'claude-code', handlers, ...opts });
+const rt = (handlers: any, opts: any = {}): any =>
+  createRuntime({ repoRoot: repo.dir, host: 'claude-code', handlers, ...opts });
 const ids = { sessionId: 's1', agentId: 'main' };
 const JOIN = '\n\n';
 
@@ -29,7 +28,7 @@ test('exports the six events and their result kinds', () => {
 });
 
 test('failureNotice uses the manual text or the default', () => {
-  assert.equal(failureNotice('a', 'prompt', 'boom', null), 'hook a failed on prompt: boom. Do this step by hand.');
+  assert.equal(failureNotice('a', 'prompt', 'boom', undefined), 'hook a failed on prompt: boom. Do this step by hand.');
   assert.equal(failureNotice('a', 'prompt', 'boom', 'Run x.'), 'hook a failed on prompt: boom. Run x.');
 });
 
@@ -43,8 +42,8 @@ test('declaredKinds validates the tools key', () => {
 });
 
 test('calls only subscribed handlers in name order', async () => {
-  const calls = [];
-  const h = (name, events) => ({
+  const calls: any = [];
+  const h = (name: any, events: any) => ({
     name,
     events,
     handle: () => {
@@ -60,7 +59,7 @@ test('calls only subscribed handlers in name order', async () => {
 });
 
 test('merges context texts in name order', async () => {
-  const h = (name) => ({ name, events: ['tool.after'], handle: async () => ({ context: `from ${name}` }) });
+  const h = (name: any) => ({ name, events: ['tool.after'], handle: async () => ({ context: `from ${name}` }) });
   const out = await rt([h('zz'), h('aa')]).dispatch({ type: 'tool.after' }, ids);
   assert.equal(out.context, 'from aa\n\nfrom zz');
   assert.deepEqual(out.outcomes, { aa: 'result', zz: 'result' });
@@ -83,12 +82,12 @@ test('a handler with tools is skipped for other kinds', async () => {
 });
 
 test('a handler without tools gets every kind', async () => {
-  const calls = [];
+  const calls: any = [];
   const out = await rt([
     {
       name: 'h',
       events: ['tool.after'],
-      handle: (ev) => {
+      handle: (ev: any) => {
         calls.push(ev.tool.kind);
         return { context: 'x' };
       },
@@ -99,8 +98,8 @@ test('a handler without tools gets every kind', async () => {
 });
 
 test('an invalid tools on an in-process handler means every kind', async () => {
-  const calls = [];
-  const h = (name, tools) => ({
+  const calls: any = [];
+  const h = (name: any, tools: any) => ({
     name,
     events: ['tool.after'],
     tools,
@@ -117,7 +116,7 @@ test('an invalid tools on an in-process handler means every kind', async () => {
 });
 
 test('tools does not filter non-tool events', async () => {
-  const calls = [];
+  const calls: any = [];
   await rt([
     {
       name: 'h',
@@ -133,7 +132,7 @@ test('tools does not filter non-tool events', async () => {
 });
 
 test('a throwing tools getter is never read on non-tool events', async () => {
-  const calls = [];
+  const calls: any = [];
   const handler = {
     name: 'h',
     events: ['prompt'],
@@ -163,8 +162,8 @@ test('deny wins over context at tool.before', async () => {
 });
 
 test('block texts are joined at turn.end, with combined ack and release', async () => {
-  const seen = [];
-  const h = (name) => ({
+  const seen: any = [];
+  const h = (name: any) => ({
     name,
     events: ['turn.end'],
     handle: () => ({
@@ -239,12 +238,12 @@ test('compact accepts no result kind', async () => {
 
 test('handler context carries ids, config, and a state folder per agent', async () => {
   await repo.write('.agents/harness.json', JSON.stringify({ ctxh: { k: 1 } }));
-  const seen = [];
+  const seen: any = [];
   const r = rt([
     {
       name: 'ctxh',
       events: ['prompt'],
-      handle: (_ev, c) => {
+      handle: (_ev: any, c: any) => {
         seen.push(c);
         return null;
       },
@@ -277,11 +276,11 @@ test('proof resolves registered, unknown and throwing proofs', async () => {
     },
     handle: () => null,
   };
-  const results = {};
+  const results: any = {};
   const asker = {
     name: 'asker',
     events: ['prompt'],
-    handle: async (_ev, c) => {
+    handle: async (_ev: any, c: any) => {
       for (const n of ['ok', 'bad', 'boom', 'nope']) results[n] = await c.proof(n);
       return null;
     },
@@ -297,7 +296,7 @@ test('proof resolves registered, unknown and throwing proofs', async () => {
 });
 
 test('loadHandlers skips a handler whose copy differs from the lock', async () => {
-  const r = await tempRepo();
+  const r = await fakeRepo();
   try {
     const src = join(r.dir, '..', `src-tamper-${Date.now()}-${Math.random()}`);
     mkdirSync(src, { recursive: true });
@@ -313,12 +312,12 @@ test('loadHandlers skips a handler whose copy differs from the lock', async () =
     );
     const { handlers, problems } = await loadHandlers(r.dir);
     assert.deepEqual(handlers, []);
-    assert.equal(globalThis.imported, undefined);
+    assert.equal((globalThis as any).imported, undefined);
     assert.equal(problems.length, 1);
     assert.match(problems[0], /tampered/);
     assert.match(problems[0], /differs from the lock/);
     const out = await createRuntime({ repoRoot: r.dir, host: 'claude-code', handlers, problems }).dispatch(
-      { type: 'prompt' },
+      { type: 'prompt', host: 'claude-code' },
       ids,
     );
     assert.ok(
@@ -331,7 +330,7 @@ test('loadHandlers skips a handler whose copy differs from the lock', async () =
 });
 
 test('loadHandlers loads an installed handler into a worker', async () => {
-  const r = await tempRepo();
+  const r = await fakeRepo();
   try {
     const src = join(r.dir, '..', `src-good-${Date.now()}-${Math.random()}`);
     mkdirSync(src, { recursive: true });
@@ -348,7 +347,7 @@ test('loadHandlers loads an installed handler into a worker', async () => {
     assert.equal(handlers.length, 1);
     try {
       const out = await createRuntime({ repoRoot: r.dir, host: 'claude-code', handlers }).dispatch(
-        { type: 'prompt' },
+        { type: 'prompt', host: 'claude-code' },
         ids,
       );
       assert.equal(out.context, 'main=false main');
@@ -361,7 +360,7 @@ test('loadHandlers loads an installed handler into a worker', async () => {
 });
 
 test('loadHandlers carries tools from tool.json', async () => {
-  const r = await tempRepo();
+  const r = await fakeRepo();
   try {
     const src = join(r.dir, '..', `src-kinds-${Date.now()}-${Math.random()}`);
     mkdirSync(src, { recursive: true });
@@ -393,7 +392,7 @@ test('a proof called without a signal is aborted at its deadline', async () => {
     name: 'hang',
     events: [],
     proofs: {
-      slow: (c) =>
+      slow: (c: any) =>
         new Promise((resolve) =>
           c.signal.addEventListener('abort', () => {
             aborted = true;
@@ -405,7 +404,7 @@ test('a proof called without a signal is aborted at its deadline', async () => {
   };
   const clock = fakeClock();
   const deadline = clock.now() + 80;
-  const text = await clock.run(rt([owner], clock.timers).proof('slow', { ...ids, deadline }));
+  const text = await clock.run<string>(rt([owner], clock.timers).proof('slow', { ...ids, deadline }));
   assert.match(text, /proof slow timed out/);
   assert.equal(aborted, true);
   assert.equal(clock.now(), deadline, 'aborted exactly at its deadline');
@@ -447,7 +446,7 @@ test('armed handler that throws denies', async () => {
     {
       name: 'a',
       events: ['tool.before'],
-      handle: (_e, c) => {
+      handle: (_e: any, c: any) => {
         c.failClosed('R');
         throw new Error('boom');
       },
@@ -459,14 +458,14 @@ test('armed handler that throws denies', async () => {
 
 test('armed handler past its deadline denies', async () => {
   const clock = fakeClock();
-  const out = await clock.run(
+  const out = (await clock.run(
     rt(
       [
         {
           name: 'a',
           events: ['tool.before'],
           timeouts: { 'tool.before': 50 },
-          handle: (_e, c) => {
+          handle: (_e: any, c: any) => {
             c.failClosed('R');
             return new Promise(() => {});
           },
@@ -474,7 +473,7 @@ test('armed handler past its deadline denies', async () => {
       ],
       clock.timers,
     ).dispatch(before(), { ...ids, hostDeadline: clock.now() + 1500 }),
-  );
+  )) as any;
   assert.ok(out.deny.startsWith(`R${JOIN}`), out.deny);
   assert.match(out.deny, /timed out after 50 ms/);
 });
@@ -484,7 +483,7 @@ test('armed invalid value denies', async () => {
     {
       name: 'a',
       events: ['tool.before'],
-      handle: (_e, c) => {
+      handle: (_e: any, c: any) => {
         c.failClosed('R');
         return { context: 'x' };
       },
@@ -498,7 +497,7 @@ test('null after arming passes', async () => {
     {
       name: 'a',
       events: ['tool.before'],
-      handle: (_e, c) => {
+      handle: (_e: any, c: any) => {
         c.failClosed('R');
         return null;
       },
@@ -512,7 +511,7 @@ test('arming on tool.after is ignored', async () => {
     {
       name: 'a',
       events: ['tool.after'],
-      handle: (_e, c) => {
+      handle: (_e: any, c: any) => {
         c.failClosed('R');
         throw new Error('boom');
       },
@@ -527,7 +526,7 @@ test('empty text does not arm', async () => {
     {
       name: 'a',
       events: ['tool.before'],
-      handle: (_e, c) => {
+      handle: (_e: any, c: any) => {
         c.failClosed('');
         throw new Error('boom');
       },
@@ -555,7 +554,7 @@ test('a proof cannot arm', async () => {
     name: 'owner',
     events: [],
     proofs: {
-      p: (c) => {
+      p: (c: any) => {
         c.failClosed('x');
         return null;
       },
@@ -567,7 +566,7 @@ test('a proof cannot arm', async () => {
     {
       name: 'asker',
       events: ['tool.before'],
-      handle: async (_e, c) => {
+      handle: async (_e: any, c: any) => {
         await c.proof('p');
         throw new Error('boom');
       },
@@ -578,17 +577,17 @@ test('a proof cannot arm', async () => {
 });
 
 test('onArm clears after a null result', async () => {
-  const calls = [];
+  const calls: any = [];
   await rt([
     {
       name: 'a',
       events: ['tool.before'],
-      handle: (_e, c) => {
+      handle: (_e: any, c: any) => {
         c.failClosed('R');
         return null;
       },
     },
-  ]).dispatch(before(), { ...ids, onArm: (...args) => calls.push(args) });
+  ]).dispatch(before(), { ...ids, onArm: (...args: any[]) => calls.push(args) });
   assert.deepEqual(calls, [
     ['a', 'R', 'arm'],
     ['a', null, 'result'],
@@ -596,20 +595,20 @@ test('onArm clears after a null result', async () => {
 });
 
 test('onArm keeps a valid deny', async () => {
-  const calls = [];
+  const calls: any = [];
   await rt([
     {
       name: 'a',
       events: ['tool.before'],
-      handle: (_e, c) => {
+      handle: (_e: any, c: any) => {
         c.failClosed('R');
         return { deny: 'D' };
       },
     },
-  ]).dispatch(before(), { ...ids, onArm: (...args) => calls.push(args) });
+  ]).dispatch(before(), { ...ids, onArm: (...args: any[]) => calls.push(args) });
   assert.deepEqual(calls.at(-1), ['a', 'D', 'result']);
   assert.equal(
-    calls.some(([, text]) => text === null),
+    calls.some(([, text]: any) => text === null),
     false,
   );
 });

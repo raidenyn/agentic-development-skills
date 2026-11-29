@@ -6,33 +6,35 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileS
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { ASSETS, linkedWorktree, tempRepo, until } from './helpers.mjs';
-import { installBoth, verifyRepo } from './verify-helpers.mjs';
+import { ASSETS } from '../../support/assets.mts';
+import { linkedWorktree, tempRepo } from '../../support/temp.mts';
+import { until } from '../../support/process.mts';
+import { installBoth, verifyRepo } from '../../support/verify.mts';
 
 const { main, closeAll, onSignal } = await import(pathToFileURL(join(ASSETS.hookRuntime, 'claude.mjs')).href);
 const { installTool } = await import(pathToFileURL(join(ASSETS.hookRuntime, 'lib', 'install.mjs')).href);
 
 const CLAUDE_MJS = join(ASSETS.hookRuntime, 'claude.mjs');
-const FIXTURES = join(import.meta.dirname, 'fixtures', 'claude');
+const FIXTURES = join(import.meta.dirname, '..', '..', 'support', 'fixtures', 'claude');
 
-function timeout(ms) {
+function timeout(ms: any) {
   return new Promise((resolve) => {
     const t = setTimeout(() => resolve('timeout'), ms);
     t.unref();
   });
 }
 
-function groupAlive(pgid) {
+function groupAlive(pgid: any) {
   try {
     process.kill(-pgid, 0);
     return true;
   } catch (err) {
-    return err.code === 'EPERM';
+    return (err as any).code === 'EPERM';
   }
 }
 
-const groups = new Set();
-const cleanups = [];
+const groups = new Set<number>();
+const cleanups: any = [];
 after(async () => {
   for (const pgid of groups) {
     try {
@@ -42,7 +44,7 @@ after(async () => {
   for (const c of cleanups) await c();
 });
 
-const stopPayload = (root) => {
+const stopPayload = (root: any) => {
   const p = JSON.parse(readFileSync(join(FIXTURES, 'Stop.json'), 'utf8').replaceAll('/REPO', root));
   // A root turn end with running subagents is a notice and is never charged; clear them so the gate
   // would charge a failure.
@@ -56,19 +58,19 @@ const TRAP_SH = 'trap "" TERM\necho $$ > "$PGID_FILE"\nsleep 30\n';
 // ---- onSignal, in process ------------------------------------------------------------------------
 
 test('onSignal releases a pending result before it closes, then exits 0', async () => {
-  const order = [];
-  let exitCode;
+  const order: any = [];
+  let exitCode: any;
   await onSignal({
     pending: {
       release: async () => {
         order.push('release');
       },
     },
-    closeAll: async (opts) => {
+    closeAll: async (opts: any) => {
       order.push('close');
       assert.ok(opts.cleanupDeadline > Date.now(), 'a cleanup deadline was passed');
     },
-    exit: (code) => {
+    exit: (code: any) => {
       exitCode = code;
     },
   });
@@ -78,13 +80,13 @@ test('onSignal releases a pending result before it closes, then exits 0', async 
 
 test('onSignal with no pending result closes and exits 0', async () => {
   let closed = false;
-  let exitCode;
+  let exitCode: any;
   await onSignal({
     pending: null,
     closeAll: async () => {
       closed = true;
     },
-    exit: (code) => {
+    exit: (code: any) => {
       exitCode = code;
     },
   });
@@ -136,25 +138,24 @@ test('main() in process installs no SIGTERM listener', async () => {
 
 // ---- the spawned entry against process groups --------------------------------------------------
 
-/** @param {string} repo @param {{ env?: Record<string, string>, payload?: unknown }} [opts] */
-function spawnEntry(repo, { env = {}, payload } = {}) {
+function spawnEntry(repo: any, { env = {}, payload }: { env?: Record<string, string>; payload?: unknown } = {}) {
   const child = spawn(process.execPath, [CLAUDE_MJS], {
     cwd: repo,
     detached: true,
     env: { ...process.env, CLAUDE_PROJECT_DIR: repo, ...env },
     stdio: ['pipe', 'pipe', 'pipe'],
   });
-  groups.add(child.pid);
-  const out = { stdout: '', stderr: '' };
+  groups.add(child.pid!);
+  const out: any = { stdout: '', stderr: '' };
   child.stdout.on('data', (d) => (out.stdout += d));
   child.stderr.on('data', (d) => (out.stderr += d));
   child.stdin.on('error', () => {});
   if (payload !== undefined) child.stdin.end(JSON.stringify(payload));
-  const exited = new Promise((resolve) => child.on('close', (code, signal) => resolve({ code, signal })));
+  const exited = new Promise<any>((resolve) => child.on('close', (code, signal) => resolve({ code, signal })));
   return { child, out, exited };
 }
 
-async function fixtureRepo({ script = GROUP_SH, name = 'verify.sh' } = {}) {
+async function fixtureRepo({ script = GROUP_SH, name = 'verify.sh' }: { script?: string; name?: string } = {}) {
   const r = await verifyRepo();
   cleanups.push(r.cleanup);
   const file = name === 'verify.sh' ? r.script : join(r.gitDir, name);
@@ -165,7 +166,7 @@ async function fixtureRepo({ script = GROUP_SH, name = 'verify.sh' } = {}) {
   return r;
 }
 
-async function startedGroup(r) {
+async function startedGroup(r: any) {
   const file = join(r.gitDir, 'verify.pgid');
   await until(() => existsSync(file) && readFileSync(file, 'utf8').trim() !== '', 10000, 'the verify group to start');
   const pgid = Number(readFileSync(file, 'utf8').trim());
@@ -173,7 +174,7 @@ async function startedGroup(r) {
   return pgid;
 }
 
-let deadRun = null;
+let deadRun: any = null;
 
 test('SIGKILL of the entry leaves the verify group running (the C3 criterion)', async () => {
   const r = await fixtureRepo();
@@ -182,7 +183,7 @@ test('SIGKILL of the entry leaves the verify group running (the C3 criterion)', 
     payload: stopPayload(r.dir),
   });
   const pgid = await startedGroup(r);
-  process.kill(entry.child.pid, 'SIGKILL');
+  process.kill(entry.child.pid!, 'SIGKILL');
   const res = await entry.exited;
   assert.equal(res.signal, 'SIGKILL');
   assert.equal(groupAlive(pgid), true, 'the detached verify group outlives its killed hook');
@@ -223,9 +224,9 @@ test('SIGTERM exits 0 with empty stdout, kills the group and releases the lock',
     .filter((f) => /^gate\.lock\.\d+$/.test(f))
     .sort();
   assert.ok(locks.length > 0, 'a gate lock was written');
-  const newest = JSON.parse(readFileSync(join(lockDir, locks.at(-1)), 'utf8'));
+  const newest = JSON.parse(readFileSync(join(lockDir, locks.at(-1)!), 'utf8'));
   assert.equal(newest.released, true, 'the newest lock is released');
-  const blocks = r.blocks('claude-code', payload.session_id);
+  const blocks = r.blocks('claude-code', payload.session_id!);
   assert.deepEqual(blocks?.charges ?? [], [], 'the interrupted turn end charged nothing');
 });
 
@@ -248,7 +249,7 @@ test('SIGTERM kills a group that traps SIGTERM, and the process exits within 5 s
 // The listeners must exist before stdin is read. Node's libuv already catches SIGTERM at startup
 // (SigCgt bit 15 is set in a plain process), so the SIGHUP bit, which only a process.on('SIGHUP')
 // raises, proves the listener loop installed every signal (SIGTERM, SIGHUP, SIGINT).
-function listenersInstalled(pid) {
+function listenersInstalled(pid: any) {
   try {
     const status = readFileSync(`/proc/${pid}/status`, 'utf8');
     const m = status.match(/^SigCgt:\s*([0-9a-f]+)$/m);
@@ -275,7 +276,7 @@ test('SIGTERM before the payload: the listeners are already installed and the ex
 
 // ---- fail-closed arming and the crash output ----------------------------------------------------
 
-function installHandler(dir, source, name = 'test-handler') {
+function installHandler(dir: any, source: any, name = 'test-handler') {
   const src = join(dir, '.src', `${name}-${Date.now()}-${Math.random()}`);
   mkdirSync(src, { recursive: true });
   writeFileSync(join(src, 'tool.json'), JSON.stringify({ name, version: '0.1.0', handler: true }));
@@ -283,7 +284,7 @@ function installHandler(dir, source, name = 'test-handler') {
   assert.equal(installTool({ sourceDir: src, repoRoot: dir }).code, 0);
 }
 
-async function handlerRepo(source) {
+async function handlerRepo(source: any) {
   const r = await tempRepo();
   cleanups.push(r.cleanup);
   installHandler(r.dir, source);
@@ -302,7 +303,7 @@ const ARMED_STUCK = `
     },
   };
 `;
-const armedPayload = (root) =>
+const armedPayload = (root: any) =>
   JSON.parse(readFileSync(join(FIXTURES, 'PreToolUse-Bash.json'), 'utf8').replaceAll('/REPO', root));
 
 test('signal after arming prints the deny', async () => {

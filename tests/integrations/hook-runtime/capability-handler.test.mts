@@ -4,23 +4,25 @@ import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { ASSETS, fakeOpencodeCtx, runNode, tempRepo, until } from './helpers.mjs';
+import { ASSETS } from '../../support/assets.mts';
+import { fakeOpencodeCtx } from '../../support/opencode.mts';
+import { runNode, until } from '../../support/process.mts';
+import { tempRepo } from '../../support/temp.mts';
+import { installTool } from '../../../src/shared/lib/install.mts';
+import { createOpencodePlugin } from '../../../src/hook-runtime/lib/opencode-adapter.mts';
+import { sessionStateDir } from '../../../src/shared/lib/state.mts';
 
-const { installTool } = await import(pathToFileURL(join(ASSETS.hookRuntime, 'lib', 'install.mjs')).href);
-const { createOpencodePlugin } = await import(
-  pathToFileURL(join(ASSETS.hookRuntime, 'lib', 'opencode-adapter.mjs')).href
-);
-const { sessionStateDir } = await import(pathToFileURL(join(ASSETS.hookRuntime, 'lib', 'state.mjs')).href);
-
-const HANDLER_SRC = join(import.meta.dirname, 'fixtures', 'capability-handler');
+const HANDLER_SRC = join(import.meta.dirname, '..', '..', 'support', 'fixtures', 'capability-handler');
 const CLAUDE_MJS = join(ASSETS.hookRuntime, 'claude.mjs');
-const fixture = (host, name, root) =>
+const fixture = (host: any, name: any, root: any) =>
   JSON.parse(
-    readFileSync(join(import.meta.dirname, 'fixtures', host, `${name}.json`), 'utf8').replaceAll('/REPO', root),
+    readFileSync(join(import.meta.dirname, '..', '..', 'support', 'fixtures', host, `${name}.json`), 'utf8').replaceAll(
+      '/REPO',
+      root,
+    ),
   );
 
-const cleanups = [];
+const cleanups: any = [];
 after(async () => {
   for (const c of cleanups.reverse()) await c();
 });
@@ -34,7 +36,7 @@ async function repoWithFixture() {
 
 test('Claude Code: deny, after-text per agent, block then pass, and re-delivery', async () => {
   const r = await repoWithFixture();
-  const run = async (name, edit = (p) => p) => {
+  const run = async (name: any, edit = (p: any) => p) => {
     const out = await runNode(CLAUDE_MJS, [], {
       cwd: r.dir,
       input: JSON.stringify(edit(fixture('claude', name, r.dir))),
@@ -46,11 +48,11 @@ test('Claude Code: deny, after-text per agent, block then pass, and re-delivery'
   const deny = await run('PreToolUse-Bash');
   assert.equal(deny.hookSpecificOutput.permissionDecision, 'deny');
   assert.match(deny.hookSpecificOutput.permissionDecisionReason, /HARNESS_DENY/);
-  const ctxOf = (o) => o.hookSpecificOutput.additionalContext;
+  const ctxOf = (o: any) => o.hookSpecificOutput.additionalContext;
   assert.equal(ctxOf(await run('PostToolUse-Bash')), 'HARNESS_AFTER main 1');
   assert.equal(ctxOf(await run('PostToolUse-Bash')), 'HARNESS_AFTER main 2');
   assert.equal(ctxOf(await run('PostToolUse-Bash-agent')), 'HARNESS_AFTER acce120c0d6e8559b 1');
-  const noBackground = (p) => ({ ...p, background_tasks: [] });
+  const noBackground = (p: any) => ({ ...p, background_tasks: [] });
   assert.deepEqual(await run('Stop', noBackground), { decision: 'block', reason: 'HARNESS_BLOCK' });
   assert.equal(await run('Stop', noBackground), null);
   assert.equal(ctxOf(await run('SessionStart-compact')), 'HARNESS_REDELIVER');
@@ -64,11 +66,14 @@ test('OpenCode: deny, after-text per agent, block then pass, and re-delivery', a
   const f = fakeOpencodeCtx(r.dir, { sessions: { [ROOT]: { id: ROOT }, [CHILD]: { id: CHILD, parentID: ROOT } } });
   const dispose = await createOpencodePlugin().setup(f.ctx);
   cleanups.push(dispose);
-  const fx = (name, sessionID) => ({ ...fixture('opencode', name, r.dir), ...(sessionID ? { sessionID } : {}) });
+  const fx = (name: any, sessionID: any = undefined) => ({
+    ...fixture('opencode', name, r.dir),
+    ...(sessionID ? { sessionID } : {}),
+  });
 
-  await assert.rejects(f.hooks['execute.before'](fx('execute.before-shell', ROOT)), /HARNESS_DENY/);
+  await assert.rejects(async () => await f.hooks['execute.before'](fx('execute.before-shell', ROOT)), /HARNESS_DENY/);
   await f.hooks['execute.before'](fx('execute.before-read', ROOT));
-  const lastText = async (input) => {
+  const lastText = async (input: any) => {
     await f.hooks['execute.after'](input);
     return input.result.content.at(-1).text;
   };

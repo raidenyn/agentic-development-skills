@@ -17,17 +17,17 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { pathToFileURL } from 'node:url';
-import { ASSETS, tempRepo, until } from './helpers.mjs';
+import { installTool } from '../../../src/shared/lib/install.mts';
+import { createRuntime, loadHandlers } from '../../../src/hook-runtime/lib/runtime.mts';
+import { killGroups, SPAWN_BARRIER, startWorker } from '../../../src/hook-runtime/lib/supervisor.mts';
+import { until } from '../../support/process.mts';
+import { tempRepo } from '../../support/temp.mts';
 
-const lib = (f) => import(pathToFileURL(join(ASSETS.hookRuntime, 'lib', f)).href);
-const { createRuntime, loadHandlers } = await lib('runtime.mjs');
-const { SPAWN_BARRIER, killGroups, startWorker } = await lib('supervisor.mjs');
-const { installTool } = await lib('install.mjs');
+const runtime = (...args: any[]): any => (createRuntime as any)(...args);
 
 const repo = await tempRepo();
-const proxies = [];
-const groups = [];
+const proxies: any = [];
+const groups: any = [];
 after(async () => {
   for (const pgid of groups) killGroup(pgid);
   for (const p of proxies) await p.close();
@@ -35,40 +35,40 @@ after(async () => {
 });
 
 const ids = { sessionId: 's1', agentId: 'main' };
-const scratch = (name) => {
+const scratch = (name: any) => {
   const d = join(repo.dir, '.git', 'test-scratch', `${name}-${Date.now()}-${Math.random()}`);
   mkdirSync(d, { recursive: true });
   return d;
 };
 
-function writeTool(dir, name, source) {
+function writeTool(dir: any, name: any, source: any) {
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'tool.json'), JSON.stringify({ name, version: '0.1.0', handler: true }));
   writeFileSync(join(dir, 'handler.mjs'), source);
   return dir;
 }
 
-async function proxy(name, source) {
+async function proxy(name: any, source: any) {
   const p = await startWorker(writeTool(join(repo.dir, '.agents', 'harness', name), name, source));
   proxies.push(p);
   return p;
 }
 
-const rt = (handlers, opts = {}) => createRuntime({ repoRoot: repo.dir, host: 'claude-code', handlers, ...opts });
+const rt = (handlers: any, opts = {}) => runtime({ repoRoot: repo.dir, host: 'claude-code', handlers, ...opts });
 
-function groupAlive(pgid) {
+function groupAlive(pgid: any) {
   try {
     process.kill(-pgid, 0);
     return true;
   } catch (err) {
-    return err.code === 'EPERM';
+    return (err as any).code === 'EPERM';
   }
 }
 
 test('a handler that loops synchronously in its import is skipped after 2 s', async () => {
   const r = await tempRepo();
   try {
-    const install = (name, source) => {
+    const install = (name: any, source: any) => {
       const src = writeTool(join(r.dir, '..', `src-${name}-${Date.now()}-${Math.random()}`), name, source);
       assert.equal(installTool({ sourceDir: src, repoRoot: r.dir }).code, 0);
     };
@@ -86,7 +86,7 @@ test('a handler that loops synchronously in its import is skipped after 2 s', as
     assert.equal(problems.length, 1);
     assert.match(problems[0], /aloop/);
     assert.match(problems[0], /loading/);
-    const out = await createRuntime({ repoRoot: r.dir, host: 'claude-code', handlers, problems }).dispatch(
+    const out = await runtime({ repoRoot: r.dir, host: 'claude-code', handlers, problems }).dispatch(
       { type: 'prompt' },
       ids,
     );
@@ -330,7 +330,7 @@ test('the barrier holds the command until go', async () => {
     stdio: ['pipe', 'pipe', 'pipe', 'pipe'],
   });
   const closed = new Promise((resolve) => child.on('close', resolve));
-  const gate = /** @type {import('node:stream').Writable} */ (child.stdio[3]);
+  const gate = child.stdio[3] as any;
   child.stdin.end();
   try {
     await sleep(200);
@@ -468,7 +468,7 @@ test('the barrier keeps the environment off its command line', async () => {
     stdio: ['ignore', 'pipe', 'pipe', 'pipe'],
   });
   const closed = new Promise((resolve) => child.on('close', resolve));
-  const gate = /** @type {import('node:stream').Writable} */ (child.stdio[3]);
+  const gate = child.stdio[3] as any;
   try {
     await sleep(200);
     // The secret is in the shell's environment, which only its owner can read, not in argv.
@@ -836,14 +836,14 @@ test('a deadline that passes while the event waits for a worker to load: no post
 
 // A dead hook's groups, recorded in its lock, are reaped before the next acquire takes the gate
 // lock (design D3). A group that traps TERM only dies by the SIGKILL that confirmUntil forces.
-function spawnGroup(script) {
+function spawnGroup(script: any) {
   const child = spawn('sh', ['-c', script], { detached: true, stdio: 'ignore' });
   child.unref();
   return child.pid;
 }
 
 // A group that ignores SIGTERM, and has installed the trap before `ready` exists.
-function spawnTrappingGroup(dir) {
+function spawnTrappingGroup(dir: any) {
   const ready = join(dir, 'ready');
   const child = spawn('sh', ['-c', 'trap "" TERM; : > "$1"; sleep 30; :', 'sh', ready], {
     detached: true,
@@ -853,7 +853,7 @@ function spawnTrappingGroup(dir) {
   return { pgid: child.pid, ready };
 }
 
-function killGroup(pgid) {
+function killGroup(pgid: any) {
   try {
     process.kill(-pgid, 'SIGKILL');
   } catch {}
@@ -863,23 +863,23 @@ function deadPid() {
   return spawnSync(process.execPath, ['-e', '0']).pid;
 }
 
-function pidAlive(pid) {
+function pidAlive(pid: any) {
   try {
     process.kill(pid, 0);
     return true;
   } catch (err) {
-    return err.code !== 'ESRCH';
+    return (err as any).code !== 'ESRCH';
   }
 }
 
 // gate.lock.1 as a hook that died with its groups still recorded.
-function seedLock(gate, pgids) {
+function seedLock(gate: any, pgids: any) {
   mkdirSync(gate, { recursive: true });
   writeFileSync(join(gate, 'gate.lock.1'), JSON.stringify({ pid: deadPid(), at: Date.now(), pgids }));
 }
 
 test('killGroups with confirmUntil sends SIGKILL before it returns', async () => {
-  const { pgid, ready } = spawnTrappingGroup(scratch('killer'));
+  const { pgid, ready } = spawnTrappingGroup(scratch('killer')) as any;
   try {
     await until(() => existsSync(ready), 2000, 'the group to trap TERM');
     assert.equal(groupAlive(pgid), true, 'the group is running');
@@ -1087,7 +1087,7 @@ test('a proof cannot arm', async () => {
 
 test('replenish survives a Worker constructor failure', async () => {
   const { Worker } = await import('node:worker_threads');
-  const ENTRY = join(ASSETS.hookRuntime, 'lib', 'worker-entry.mjs');
+  const ENTRY = join(import.meta.dirname, '..', '..', '..', 'src', 'hook-runtime', 'lib', 'worker-entry.mts');
   const dir = writeTool(
     join(repo.dir, '.agents', 'harness', 'workerfail'),
     'workerfail',
@@ -1112,8 +1112,8 @@ test('replenish survives a Worker constructor failure', async () => {
     },
   });
   proxies.push(p);
-  let unhandled;
-  const onUnhandled = (err) => {
+  let unhandled: any;
+  const onUnhandled = (err: any) => {
     unhandled = err;
   };
   process.on('unhandledRejection', onUnhandled);
@@ -1144,7 +1144,7 @@ test('runtime.close with a cleanup deadline kills a TERM-trapping group while it
   );
   // A handler without close is ignored rather than making close fail.
   const r = rt([p, { name: 'plain', events: [], handle: () => null }]);
-  const inFlight = r.dispatch({ type: 'prompt', marker }, ids).catch((err) => err);
+  const inFlight = r.dispatch({ type: 'prompt', marker }, ids).catch((err: any) => err);
   const pidText = () => (existsSync(marker) ? readFileSync(marker, 'utf8').trim() : '');
   await until(() => /^\d+$/.test(pidText()), 2000, 'the spawned group to record its pid');
   const pgid = Number(pidText());

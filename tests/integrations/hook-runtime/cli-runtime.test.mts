@@ -5,9 +5,12 @@ import { after, test } from 'node:test';
 import { appendFileSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { ASSETS, fakeOpencodeCtx, runNode, tempRepo } from './helpers.mjs';
+import { ASSETS } from '../../support/assets.mts';
+import { fakeOpencodeCtx } from '../../support/opencode.mts';
+import { runNode } from '../../support/process.mts';
+import { tempRepo } from '../../support/temp.mts';
 
-const lib = (f) => import(pathToFileURL(join(ASSETS.hookRuntime, 'lib', f)).href);
+const lib = (f: any) => import(pathToFileURL(join(ASSETS.hookRuntime, 'lib', f)).href);
 const { HOST_CAPABILITIES, EVENT_NEEDS, missingCapabilities } = await lib('capabilities.mjs');
 const { CLAUDE_EVENTS } = await lib('claude-adapter.mjs');
 const { createOpencodePlugin } = await lib('opencode-adapter.mjs');
@@ -17,26 +20,26 @@ const CLI = join(ASSETS.hookRuntime, 'cli.mjs');
 const COMMAND = 'node "$CLAUDE_PROJECT_DIR/.agents/harness/hook-runtime/claude.mjs"';
 const PLUGIN = './.agents/harness/hook-runtime/opencode';
 
-const cleanups = [];
+const cleanups: any = [];
 after(async () => {
   for (const c of cleanups.reverse()) await c();
 });
 
-async function repo(files) {
+async function repo(files: any = {}) {
   const r = await tempRepo({ files });
   cleanups.push(r.cleanup);
   return r;
 }
 
-const cli = (r, ...args) => runNode(CLI, [...args, '--repo', r.dir], { cwd: r.dir });
-const installed = (r, ...args) =>
+const cli = (r: any, ...args: any[]) => runNode(CLI, [...args, '--repo', r.dir], { cwd: r.dir });
+const installed = (r: any, ...args: any[]) =>
   runNode(join(r.dir, '.agents', 'harness', 'hook-runtime', 'cli.mjs'), args, { cwd: r.dir });
-const json = (r, rel) => JSON.parse(readFileSync(join(r.dir, rel), 'utf8'));
+const json = (r: any, rel: any) => JSON.parse(readFileSync(join(r.dir, rel), 'utf8'));
 
 // Every file outside .git, with its bytes.
-function snapshot(dir) {
-  const out = {};
-  const walk = (d) => {
+function snapshot(dir: any) {
+  const out: Record<string, string> = {};
+  const walk = (d: any) => {
     for (const name of readdirSync(d)) {
       if (d === dir && name === '.git') continue;
       const p = join(d, name);
@@ -223,11 +226,11 @@ test('the capabilities check at session.start lists a capability that a handler 
   const r = await repo();
   const f = fakeOpencodeCtx(r.dir, { sessions: { s1: { id: 's1' } } });
   const plugin = createOpencodePlugin({
-    runtimeFactory: async ({ repoRoot, host }) => createRuntime({ repoRoot, host, handlers: [handler] }),
+    runtimeFactory: async ({ repoRoot, host }: any) => createRuntime({ repoRoot, host, handlers: [handler] }),
     capabilities: stub,
   });
   cleanups.push(await plugin.setup(f.ctx));
-  const input = { sessionID: 's1', system: [], messages: [] };
+  const input: any = { sessionID: 's1', system: [], messages: [] };
   await f.hooks['session.context'](input);
   assert.equal(input.system.length, 1);
   assert.match(input.system[0].text, /needy needs blockTurnEnd for turn\.end, which opencode lacks/);
@@ -243,10 +246,10 @@ test('the capabilities check at session.start lists a capability that a handler 
   );
   assert.equal(installTool({ sourceDir: src, repoRoot: r2.dir }).code, 0);
   const payload = JSON.parse(
-    readFileSync(join(import.meta.dirname, 'fixtures', 'claude', 'SessionStart-startup.json'), 'utf8').replaceAll(
-      '/REPO',
-      r2.dir,
-    ),
+    readFileSync(
+      join(import.meta.dirname, '..', '..', 'support', 'fixtures', 'claude', 'SessionStart-startup.json'),
+      'utf8',
+    ).replaceAll('/REPO', r2.dir),
   );
   // main() leaves the handler's worker running, so it runs in a child process that exits itself.
   await r2.write(

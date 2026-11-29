@@ -17,21 +17,23 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { after, test } from 'node:test';
-import { ASSETS, linkedWorktree, runNode, tempRepo } from './helpers.mjs';
-import { installBoth, verifyRepo } from './verify-helpers.mjs';
+import { ASSETS } from '../../support/assets.mts';
+import { linkedWorktree, tempRepo } from '../../support/temp.mts';
+import { runNode } from '../../support/process.mts';
+import { installBoth, verifyRepo } from '../../support/verify.mts';
 
 const { installTool } = await import(pathToFileURL(join(ASSETS.hookRuntime, 'lib', 'install.mjs')).href);
 
 const CLAUDE_MJS = join(ASSETS.hookRuntime, 'claude.mjs');
 const CLAUDE_URL = pathToFileURL(CLAUDE_MJS).href;
-const FIXTURES = join(import.meta.dirname, 'fixtures', 'claude');
-const fixture = (name, cwd) => {
+const FIXTURES = join(import.meta.dirname, '..', '..', 'support', 'fixtures', 'claude');
+const fixture = (name: any, cwd: any) => {
   const p = JSON.parse(readFileSync(join(FIXTURES, `${name}.json`), 'utf8').replaceAll('/REPO', cwd));
   p.cwd = cwd;
   return p;
 };
 
-const cleanups = [];
+const cleanups: any = [];
 after(async () => {
   for (const c of cleanups.reverse()) await c();
 });
@@ -46,7 +48,7 @@ const ECHO =
   "export default { name: 'test-handler', events: ['prompt', 'tool.after'],\n" +
   "  handle: (e, c) => ({ context: e.type === 'prompt' ? 'root ' + c.repoRoot + '\\nstate ' + c.stateDir : 'files ' + e.files.join(',') }) };\n";
 
-function installEcho(repoRoot) {
+function installEcho(repoRoot: any) {
   const src = mkdtempSync(join(tmpdir(), 'agent-harness-src-'));
   cleanups.push(() => rmSync(src, { recursive: true, force: true }));
   writeFileSync(join(src, 'tool.json'), JSON.stringify({ name: 'test-handler', version: '0.1.0', handler: true }));
@@ -56,8 +58,7 @@ function installEcho(repoRoot) {
 }
 
 // A committed repo with the hook runtime and the echo handler; `before` runs before the commit.
-/** @param {{ before?: (r: any) => Promise<void> }} [opts] */
-async function mainRepo({ before } = {}) {
+async function mainRepo({ before }: { before?: (r: any) => Promise<void> } = {}) {
   const r = await tempRepo();
   cleanups.push(r.cleanup);
   if (before) await before(r);
@@ -66,14 +67,14 @@ async function mainRepo({ before } = {}) {
   r.git('commit', '-q', '-m', 'harness');
   return r;
 }
-async function worktreeOf(r, opts) {
+async function worktreeOf(r: any, opts: any = {}) {
   const wt = await linkedWorktree(r, opts);
   cleanups.push(wt.cleanup);
   return wt;
 }
 
 // Installs hook-runtime and hooked-rules through their CLIs, as onboarding does.
-async function installHookedRules(repoRoot) {
+async function installHookedRules(repoRoot: any) {
   for (const [tool, asset] of [
     ['hook-runtime', ASSETS.hookRuntime],
     ['hooked-rules', ASSETS.hookedRules],
@@ -83,15 +84,15 @@ async function installHookedRules(repoRoot) {
   }
 }
 
-const prompt = (projectDir, cwd, env = {}) =>
+const prompt = (projectDir: any, cwd: any, env = {}) =>
   runNode(CLAUDE_MJS, [], {
     cwd: '/',
     input: JSON.stringify(fixture('UserPromptSubmit', cwd)),
     env: { CLAUDE_PROJECT_DIR: projectDir, ...env },
   });
-const context = (out) => JSON.parse(out.stdout).hookSpecificOutput.additionalContext;
-const rootOf = (out) => /^root (.*)$/m.exec(context(out))?.[1];
-const silent = (out) => {
+const context = (out: any) => JSON.parse(out.stdout).hookSpecificOutput.additionalContext;
+const rootOf = (out: any) => /^root (.*)$/m.exec(context(out))?.[1];
+const silent = (out: any) => {
   assert.equal(out.code, 0, out.stderr);
   assert.equal(out.stdout, '');
 };
@@ -106,7 +107,7 @@ test("a prompt in a linked worktree is served by the worktree's copy", async () 
   assert.equal(rootOf(out), wt.dir);
   const wtGitDir = wt.git('rev-parse', '--absolute-git-dir').trim();
   assert.ok(
-    /^state (.*)$/m.exec(context(out))[1].startsWith(join(wtGitDir, 'agent-harness')),
+    /^state (.*)$/m.exec(context(out))![1].startsWith(join(wtGitDir, 'agent-harness')),
     `state under ${wtGitDir}: ${context(out)}`,
   );
 });
@@ -140,9 +141,9 @@ test('a delegated event resolves once: two resolution calls in total', async () 
 // ---- silent cases -------------------------------------------------------------------------------
 
 test('a linked worktree without the runtime prints nothing', async () => {
-  let wt;
+  let wt: any;
   const r = await mainRepo({
-    before: async (repo) => {
+    before: async (repo: any) => {
       wt = await worktreeOf(repo, { branch: 'bare' });
     },
   });
@@ -385,7 +386,7 @@ test('Stop in a linked worktree with a failing verify command blocks there', asy
 
 // Runs the built main() with a scripted spawn in a child that exits itself (main() leaves workers
 // running) and fails on its own after 5 s instead of hanging. `mode` picks the fake spawn.
-async function runMain(r, cwd, mode) {
+async function runMain(r: any, cwd: any, mode: any) {
   const script = join(scratch('agent-harness-main-'), 'run-main.mjs');
   writeFileSync(
     script,
@@ -420,10 +421,10 @@ test('both git calls start before either resolves, each with timeoutMs 2000', as
   assert.equal(root, wt.dir);
   assert.equal(calls.length, 2);
   assert.deepEqual(
-    calls.map((c) => c.timeoutMs),
+    calls.map((c: any) => c.timeoutMs),
     [2000, 2000],
   );
-  assert.deepEqual(calls.map((c) => c.cwd).sort(), [r.dir, wt.dir].sort());
+  assert.deepEqual(calls.map((c: any) => c.cwd).sort(), [r.dir, wt.dir].sort());
 });
 
 test('(guard) a timed-out cwd call keeps CLAUDE_PROJECT_DIR', async () => {

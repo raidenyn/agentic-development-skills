@@ -5,7 +5,9 @@ import { after, test } from 'node:test';
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { ASSETS, runNode, tempRepo } from './helpers.mjs';
+import { ASSETS } from '../../support/assets.mts';
+import { runNode } from '../../support/process.mts';
+import { tempRepo } from '../../support/temp.mts';
 
 const { CLAUDE_EVENTS, crashOutput, toEvent, toOutput } = await import(
   pathToFileURL(join(ASSETS.hookRuntime, 'lib', 'claude-adapter.mjs')).href
@@ -13,12 +15,12 @@ const { CLAUDE_EVENTS, crashOutput, toEvent, toOutput } = await import(
 const { installTool } = await import(pathToFileURL(join(ASSETS.hookRuntime, 'lib', 'install.mjs')).href);
 
 const CLAUDE_MJS = join(ASSETS.hookRuntime, 'claude.mjs');
-const FIXTURES = join(import.meta.dirname, 'fixtures', 'claude');
+const FIXTURES = join(import.meta.dirname, '..', '..', 'support', 'fixtures', 'claude');
 const REPO = '/tmp/agent-harness-fixture-repo';
-const fixture = (name, root = REPO) =>
+const fixture = (name: any, root = REPO) =>
   JSON.parse(readFileSync(join(FIXTURES, `${name}.json`), 'utf8').replaceAll('/REPO', root));
 
-const cleanups = [];
+const cleanups: any = [];
 after(async () => {
   for (const c of cleanups) await c();
 });
@@ -37,7 +39,7 @@ test('CLAUDE_EVENTS lists every event with its host timeout in seconds', () => {
 });
 
 const SUB = 'acce120c0d6e8559b';
-const expected = {
+const expected: Record<string, any> = {
   'PostToolUse-Agent': { type: 'tool.after', kind: 'other', agentId: 'main' },
   'PostToolUse-Bash-agent': { type: 'tool.after', kind: 'shell', agentId: SUB },
   'PostToolUse-Bash': { type: 'tool.after', kind: 'shell', agentId: 'main', command: 'echo hi' },
@@ -152,7 +154,7 @@ test('edit outside the repo is dropped from files', () => {
 });
 
 test('tool kinds follow the design table', () => {
-  const kind = (tool_name) => toEvent({ ...fixture('PreToolUse-Read'), tool_name }, REPO).event.tool.kind;
+  const kind = (tool_name: any) => toEvent({ ...fixture('PreToolUse-Read'), tool_name }, REPO).event.tool.kind;
   assert.equal(kind('Bash'), 'shell');
   for (const t of ['Edit', 'Write', 'MultiEdit', 'NotebookEdit']) assert.equal(kind(t), 'edit');
   for (const t of ['Read', 'Glob', 'Grep']) assert.equal(kind(t), 'read');
@@ -232,7 +234,7 @@ test('crashOutput is null with nothing armed or once output was written', () => 
 
 // ---- spawned claude.mjs -------------------------------------------------------------------------
 
-async function repoWithHandler(source, { name = 'test-handler' } = {}) {
+async function repoWithHandler(source: any, { name = 'test-handler' } = {}) {
   const r = await tempRepo();
   cleanups.push(r.cleanup);
   const src = join(r.dir, '.git', `src-${name}`);
@@ -243,7 +245,7 @@ async function repoWithHandler(source, { name = 'test-handler' } = {}) {
   return r;
 }
 
-const run = (r, payload, env = {}) =>
+const run = (r: any, payload: any, env = {}) =>
   runNode(CLAUDE_MJS, [], { cwd: r.dir, input: JSON.stringify(payload), env: { CLAUDE_PROJECT_DIR: r.dir, ...env } });
 
 test('claude.mjs exits 0 with empty stdout on invalid stdin', async () => {
@@ -411,7 +413,7 @@ test('a Skill call is kind skill with skillVia call, also without a name, and ca
 
 test('a Read of a SKILL.md carries the skill, through a symlink too; lookalikes and other read tools do not', async () => {
   const r = await repoWithSkillFiles();
-  const read = (tool_name, path) =>
+  const read = (tool_name: any, path: any) =>
     toEvent({ ...fixture('PostToolUse-Read', r.dir), tool_name, tool_input: { file_path: join(r.dir, path) } }, r.dir)
       .event;
   const direct = read('Read', 'skills/real-skill/SKILL.md');
