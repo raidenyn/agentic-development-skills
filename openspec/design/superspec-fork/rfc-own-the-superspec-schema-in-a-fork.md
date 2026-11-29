@@ -21,7 +21,7 @@ OpenSpec (2.2.0, no `/opsx:*` commands) and Superpowers (7.0.2), and automates t
 after the last implementation task the agent verifies, merges the worktree back, archives the change,
 opens the pull request (PR) with auto-merge and keeps it moving until it merges, without asking the owner
 to start those steps. Migrating the owner's repositories is out of scope.
-The three contracts and one open question still need the decider's call.
+The three contracts still need the decider's call.
 
 ## Problem and context
 
@@ -32,14 +32,12 @@ Three repositories run `superspec`: this one, `line-mcp` and `veles-android` (me
   `openspec-apply-change`; upstream `e1c8f41` still names `/opsx:*` 22 times in `schema.yaml` and its
   templates (measured).
 - **Customizing it per repository means editing the copy.** `veles-android` rewrote its copy into a
-  private "v5" (918 lines against 776, `597ee2c6`, 2026-11-20) that mixes general fixes with veles-only
-  rules (`project_flow.py`, `tracker.md`, a review-gate audit). The next `superspec-init --force` would
-  erase them, so that copy can no longer be updated.
+  private "v5" (918 lines, `597ee2c6`) mixing general fixes with veles-only rules (`project_flow.py`,
+  `tracker.md`, a review-gate audit); `superspec-init --force` would erase them.
 - **It hands procedural steps back to the owner.** Finalize step 11 "offers to open a code-review PR
   (interactive prompt)", verify says "proceed via `/opsx:continue`", archive is a later command
-  (`openspec/schemas/superspec/schema.yaml`). The OpenSpec skills add "ask me to apply it"
-  (`openspec-continue-change`) and "sync first?" / "proceed?" (`openspec-archive-change`). Each stop
-  costs an owner action per change and breaks unattended runs.
+  (`schema.yaml`). The OpenSpec skills add "ask me to apply it" (`openspec-continue-change`) and "sync
+  first?" (`openspec-archive-change`). Each stop costs an owner action and breaks unattended runs.
 
 ## How it works today
 
@@ -65,11 +63,11 @@ flowchart LR
 
 Legend: boxes are repositories, tools or the agent; arrows say how the source feeds the target.
 
-Upstream is one author, 71 commits between 2026-05-03 and 2026-05-26, no open issues or PRs, MIT
-(measured, GitHub API, 2026-11-29). The fork exists, even with upstream.
+Upstream: one author, 71 commits from 2026-05-03 to 2026-05-26, MIT (measured, 2026-11-29). The fork is
+even with it.
 
-**Prior art.** Veles's v5 already does most of the target flow but is welded to veles; it is the test
-case for migration. This repository's hooked rule cannot remove the schema's own prompts. The
+**Prior art.** Veles's v5 does most of the target flow but is welded to veles. This repository's hooked
+rule cannot remove the schema's prompts. The
 [schema override ADR](../archive/2026-11-unattended-task-runs/adr-override-schema-stops-with-a-hooked-rule.md)
 avoided editing the schema because updates would undo it; with a dormant upstream that reason is gone.
 
@@ -87,7 +85,7 @@ avoided editing the schema because updates would undo it; with a dormant upstrea
   change (PR offer, archive), derived from `schema.yaml`.
 - **Setup from this repository.** `superspec-setup` onboards a repository with no OpenSpec and migrates
   one with an upstream or hand-edited copy, with no feature of today's `superspec-init` or setup skill lost.
-- Counter-metric: questions only the owner can answer (design approval, open decisions) still reach them.
+- Counter-metric: a significant question the agent cannot decide still reaches the owner.
 
 **Non-goals:** migrating `line-mcp`, `veles-android` or this repository (done later with the skill);
 CI in the fork; changing the OpenSpec CLI, its skills or Superpowers; prescribing how a PR is watched.
@@ -99,7 +97,7 @@ CI in the fork; changing the OpenSpec CLI, its skills or Superpowers; prescribin
 | Schema source | upstream | `raidenyn/superspec`, `superspec` v5 | CHANGED | [Schema source](#schema-source), M1 |
 | `/opsx` references | 22 in schema and templates | OpenSpec 2 skill names | REMOVED | M1 |
 | Finalize | merge back, push, offer PR, onboarding comment | merge back, archive, open PR, monitor to merge | CHANGED | [Ship flow](#ship-flow), M1 |
-| Step endings | offers like "ask me to apply it" | go on to the next step | CHANGED | M1 |
+| Questions | asked at any step | only in brainstorm, unless significant | CHANGED | M1 |
 | Reviewer orientation | separate PR comment | PR body | CHANGED | M1 |
 | `superspec-setup` skill | in `~/.config`, runs `superspec-init` | in this repo, onboard mode | NEW | [Installer form](#installer-form), M1 |
 | Migration | none; `--force` erases edits | migrate mode keeps customizations | NEW | [Migration](#migration), M2 |
@@ -150,15 +148,19 @@ agreed in chat.
 
 **Monitoring boundaries: agreed.** Every PR the agent opens gets auto-merge armed (`--auto`), so it
 merges once the repository's required checks and approvals pass; the agent never merges directly. It
-acts only on comments from accounts with write access and reports the rest. Where a repository
-requires no approval, auto-merge merges on green checks alone; see [Unreviewed merge](#drawbacks-and-risks).
+acts only on comments from accounts with write access and reports the rest. Auto-merge is armed also
+where the default branch requires no approval; there it merges on green checks alone, which the owner
+accepts for unprotected repositories.
 
-**No hand-back.** The instructions of `brainstorm`, `plan`, `apply`, `verify`, `finalize` and
-`apply.instruction` each get one paragraph: when the step is done, go on; never end with an offer such as
-"ask me to apply it"; stop only for a decision only the owner can make. Every `openspec-*` skill fetches
-these instructions, so the paragraph reaches them unedited. In finalize, the agent answers the archive
-skill's confirmations with yes. Routine: agreed direction; whether it suffices is
-[Instruction reach](#open-questions).
+**Question boundary: agreed.** Brainstorm is where the owner and the agent talk: every question about
+the change is asked there. After brainstorm, the steps from proposal to merge ask nothing; the agent
+decides, and where a framework skill offers a choice (for example Superpowers' execution mode or the
+archive skill's "sync first?"), it takes the default the framework already defines. It asks only about
+something it judges significant and cannot decide itself. The instructions of `proposal`, `design`,
+`specs`, `tasks`, `plan`, `apply`, `verify`, `finalize` and `apply.instruction` each get one paragraph
+saying so, including: when the step is done, go on, never end with an offer such as "ask me to apply it".
+Every `openspec-*` skill fetches these instructions, so the paragraph reaches them unedited. Whether it
+suffices is [Instruction reach](#open-questions).
 
 **Reviewer orientation: agreed.** The onboarding comment's content (what changed, capabilities, reading
 order, summary) moves into the PR body; on an already existing PR it is still posted as a comment.
@@ -184,8 +186,7 @@ edits, and the changes in the new fork version. A change on one side only is tak
 installed, a local change is moved to the [Override seam](#override-seam). Where both sides changed the
 same behavior, or a local edit contradicts the new schema, the agent asks the owner which to keep, one
 question per contradiction. It then installs the fork and writes a report listing every difference and
-where it went, so nothing is lost silently. Veles's v5 is the test case. The same procedure serves every
-later update, not only the first migration.
+where it went. Veles's v5 is the test case. The same procedure serves every later update.
 
 ## Contracts
 
@@ -224,8 +225,8 @@ later update, not only the first migration.
 - **Produced by:** M1 (documented by the skill). **Consumed by:** M2.
 - **Compatibility:** additive.
 - **Stability:** provisional until M2 migrates veles's v5 into it.
-- **Needs your call:** "repository wins". Alternative: schema wins and repositories may only add, which
-  is simpler but cannot express veles's archive timing.
+- **Needs your call:** "repository wins". Alternative: schema wins and repositories only add; simpler,
+  but it cannot express veles's archive timing.
 
 ### Left to implementation
 
@@ -250,22 +251,23 @@ The deciding trade-off: the setup skill is needed either way, and a fork keeps `
 
 ## Drawbacks and risks
 
-- **Instruction reach.** Trigger: a model still ends with a skill's own offer. Mitigation: M1 checks on a
-  real change; a repository adds a hooked rule where it persists.
+- **Instruction reach.** A model may still follow a skill's own question or offer. Mitigation: M1 checks
+  it; a repository adds a hooked rule where it persists.
 - **Lost customization** (hardest to reverse). Trigger: migrate misfiles a repository's rule. Mitigation:
   the report lists every difference and its destination, contradictions go to the owner, and M2 is shown
   on veles's v5.
-- **Unreviewed merge.** Trigger: auto-merge on a repository whose default branch requires no approval
-  merges on green checks with no owner review. This repository requires 0 approvals, `line-mcp` 1
-  (measured, rules API, 2026-11-29). Mitigation: see [Auto-merge without approval](#open-questions).
+- **Unreviewed merge** (accepted). Where no approval is required, a PR merges on green checks with no
+  owner review. This repository requires 0 approvals, `line-mcp` 1 (measured, rules API, 2026-11-29). A
+  repository that wants review adds branch protection.
+- **Late correction.** A wrong call after brainstorm shows only in the PR, whose body names the agent's calls.
 - **Two skills with one name.** The old `superspec-setup` in `~/.config` shadows the new one. Mitigation:
   the owner retires it and `superspec-init` after M1.
 - **Archive before CI.** A post-archive spec fix edits the archived change and main specs directly.
 
 ## Cross-cutting concerns
 
-- **Security:** fork changes go through PRs and every install shows its diff before commit;
-  write-access-only comments limit outside prompt injection.
+- **Security:** every install shows its diff before commit; write-access-only comments limit prompt
+  injection.
 - **Failure, observability, rollback:** a failed step stops with a report; migrate's report records
   every move; migrate is one commit, reverted to roll back.
 - **Cost:** about 5 PRs (estimated); no running cost.
@@ -294,15 +296,14 @@ scratch copy; the owner's repositories are migrated later, outside this RFC.
 | Reviewer orientation | onboarding content moves to the PR body | yes | agreed | "PR body is a good place" (review, 2026-11-29) | [Proposal](#proposal) |
 | Fork, setup skill here, no CI, no repo migrations | the scope | routine (chat and review, 2026-11-29) | agreed | fork holds no repository data; no rationale given for the rest | [Goals and non-goals](#goals-and-non-goals) |
 | Remove `/opsx` | OpenSpec 2 skill names | routine (skill names) | proposed | | [Proposal](#proposal) |
-| No hand-back | one paragraph per step-ending instruction | routine (agreed direction) | proposed | | [Proposal](#proposal) |
+| Question boundary | questions only in brainstorm; later steps decide or take the framework default | yes | agreed | brainstorm is the owner's main interaction (review, 2026-11-29) | [Proposal](#proposal) |
 | Monitor by outcome | outcome in schema, mechanism to the host | routine (chat, 2026-11-29) | agreed | watching is environment-specific | [Proposal](#proposal) |
 
 ## Open questions
 
 | Question (short name) | Needs your call? | Blocks the decision? | Owner | Needed by | How it is checked |
 |---|---|---|---|---|---|
-| Auto-merge without approval: where the default branch requires no approval, arm auto-merge anyway, or skip it and report? | yes | no | owner | M1 | owner decides; onboard reads the branch rules |
-| Instruction reach: does the schema paragraph stop the skills' own offers and confirmations? | no | no | agent | M1 | a change in the scratch repository runs from last task to monitored PR with no prompt; transcript reviewed |
+| Instruction reach: does the schema paragraph stop the skills' own questions, offers and confirmations after brainstorm? | no | no | agent | M1 | a change in the scratch repository runs from brainstorm's end to monitored PR with no question; transcript reviewed |
 
 ## Decision outcome
 
@@ -331,6 +332,12 @@ Pending review.
   tool PR); migration compares local edits with the fork's changes since the base and asks the owner on
   contradictions (Migration). Raised: auto-merge merges unreviewed where no approval is required, as in
   this repository; recorded as a risk and an open question.
+- **2026-11-29, review comments (third round).** Agreed: auto-merge is armed also where no approval is
+  required ("fine to merge automatically if the repo has no protection"); Unreviewed merge is now an
+  accepted risk and its open question is closed. Agreed: brainstorm is the only place for questions;
+  later steps decide, take the framework's default, and ask only about something significant they
+  cannot decide (Question boundary, which replaces No hand-back). Interpretation of "follow by existing
+  framework decision" as "take the default the framework already defines" awaits the owner's confirmation.
 
 ## Appendix
 
