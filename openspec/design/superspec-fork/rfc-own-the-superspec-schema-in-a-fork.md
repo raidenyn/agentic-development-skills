@@ -75,7 +75,7 @@ avoided schema edits that updates would undo; a three-way update removes that re
 - **More automation.** Questions happen in brainstorm. After it, a change reaches a ready PR with green
   checks and no owner action, and the agent handles checks, conflicts and comments until merge.
   Baseline: at least two prompts per change (PR offer, archive confirmation), plus the feature-branch
-  fallback question (`schema.yaml` line 321).
+  two fallback questions (`schema.yaml` lines 316-317 and 321).
 - **Setup from this repository.** `superspec-setup` onboards, migrates and updates, losing no feature of
   today's setup.
 - Counter-metric: a question the decision policy marks "ask" still reaches the owner.
@@ -142,29 +142,21 @@ confirmations (incomplete artifacts, incomplete tasks, "sync first?"); this is t
 
 <a id="the-superspec-setup-skill"></a>**The `superspec-setup` skill.** A new skill in
 `skills/superspec-setup/` (routine, `AGENTS.md`): concise instructions run with `git`, `openspec` and
-`diff`, no tool (agreed). **Onboard** keeps everything `superspec-init` does: `openspec` installed and git root
-checks; `openspec init --tools` (default `claude,opencode`), custom profile; schema install, keeping an
-existing one; `schema: superspec` keeping other config keys; `openspec schemas` and `openspec validate
---all`; "commit `openspec/` and the skill folders". It installs from the fork, creates
-the policy file from the skill's template and the [reminder](#single-source), and checks that the schema
-validates and every Superpowers skill named in `schema.yaml` and the templates is installed. It keeps the old guidance: review the diff,
-never run upstream's global setup script (it deletes `~/.config/openspec`), the cheat sheet.
+`diff`, no tool (agreed). **Onboard** keeps every feature of `superspec-init` and the old skill
+([Appendix](#onboard-inventory)), installs from the fork, creates the policy file from the skill's
+template and the [reminder](#single-source), and checks that the schema validates and every Superpowers
+skill named in `schema.yaml` and the templates is installed.
 
 **Migrate and update: agreed.** One three-way procedure serves migration and every update. It finds the
 base (the install stamp, otherwise the closest upstream commit) and compares the repository's edits with
 the fork's changes since. A one-sided change is taken; where both sides changed the same behavior, or an
-edit contradicts the new schema, the agent asks the owner. It also finds rules stated twice, including hooked rules that restate schema
-or policy text, and asks which file keeps each. It ends with a report of every difference and where it
-went. Veles's v5 is the test case.
+edit contradicts the new schema, the agent asks the owner. It also finds rules stated twice, including
+hooked rules that restate schema or policy text, and asks which file keeps each. It ends with a report
+of every difference and where it went. Veles's v5 is the test case.
 
-The generic policy template keeps the ADR's rows that fit any change: open design choices, names,
-wording (decide); a contradicted assumption with an in-scope fix, a named or non-overlapping maintained
-dependency, an additive contract extension (decide, list in the PR); other dependencies (ask); an
-unrelated failing check (retry twice, then fix or report); a breaking contract change (stop, propose a
-brainstorm); an ambiguous PR comment (ask in the PR). It drops task size, real devices and parking, and
-adds "ask in the session" and a default row: no row fits, ask. The schema's two fallback questions (which
-feature branch, which worktree) become decisions: the current non-default branch, else a new branch
-named after the change; the worktree from `git worktree list`.
+The generic policy template adapts the ADR's table to any change ([rows](#policy-template)). Its default
+is "no row fits: ask", and a procedural question from a framework skill takes the option that continues
+the ship flow, listed in the PR.
 
 <a id="policy-home"></a>
 
@@ -190,7 +182,8 @@ Rejected: `.agents/decision-policy.md`, a lone folder in repositories without th
 
 - **What it is:** workflow.
 - **Shape:** verify (fix loop, iteration limit kept) → merge back, `finalize.md` → sync and archive →
-  draft PR → green checks, no conflict → ready, review requested, auto-merge armed → monitor to merge.
+  draft PR, monitored from here → green checks, no conflict, no unaddressed write-access comment →
+  ready, review requested, auto-merge armed → monitor to merge.
   "Green" means no failing check, so a repository without checks goes straight to ready. If auto-merge
   cannot be armed, the PR stays ready and the report says so. Stops only at the iteration limit, merge
   or close, or where the policy says ask or stop; a failed step reports. Receipt outcomes `pr-created` /
@@ -345,6 +338,11 @@ Pending review.
   policy really marks "ask"; the template gains a default "no row fits: ask" row, and the schema's two
   fallback questions become decisions; `config.yaml` `context` and `operations` are placed; removing the
   old skill and installer is a manual owner step.
+- **2026-11-29, review round 10 (Fable review 4).** Fixed: the fallback decisions now work where the
+  schema asks (main checkout's branch or `change/<change-name>`; the worktree holding the change's
+  commits); a procedural framework question takes the option that continues the ship flow, so the
+  default "ask" row does not stop M1; the ready gate also needs no unaddressed write-access comment, and
+  monitoring starts at the draft; the template rows and onboard inventory moved to the Appendix.
 
 ## Appendix
 
@@ -352,6 +350,23 @@ Pending review.
 repository with `schema: superspec`, OpenSpec CLI 2.2.0: `openspec schema validate superspec` printed
 "Schema 'superspec' is valid", exit 0. Adding an extra file (`.superspec-source.yaml`) to the schema
 folder still validates and lists. Not tested: a newer CLI.
+
+<a id="policy-template"></a>**Policy template rows.** From the ADR's table: open design choices, names, wording (decide); a
+contradicted assumption with an in-scope fix, a named or non-overlapping maintained dependency, an
+additive contract extension (decide, list in the PR); other dependencies (ask); an unrelated failing
+check (retry twice, then fix or report); a breaking contract change (stop, propose a brainstorm); an
+ambiguous PR comment (ask in the PR). Dropped: task size, real devices, parking. Added: "ask in the
+session"; procedural framework questions (take the option that continues the ship flow, list in the
+PR); no row fits (ask). The schema's two fallback questions become decisions. Feature branch: the main
+checkout's current non-default branch, otherwise a new branch `change/<change-name>`, which cannot
+collide with the worktree branch `<change-name>`. Worktree: the one whose branch holds the change's
+commits, otherwise the escape hatch.
+
+<a id="onboard-inventory"></a>**Onboard inventory.** From `superspec-init`: `openspec` installed and git root checks; `openspec
+init --tools` (default `claude,opencode`), custom profile; schema install, keeping an existing one;
+`schema: superspec` keeping other config keys; `openspec schemas` and `openspec validate --all`;
+"commit `openspec/` and the skill folders". From the old skill: review the diff, never run upstream's
+global setup script (it deletes `~/.config/openspec`), the workflow cheat sheet.
 
 **Measurements (2026-11-29).** Upstream `schema.yaml` 776 lines, templates 396; `/opsx` on 13 lines of
 `schema.yaml` and 9 of the templates (15 and 11 occurrences), about 50 in README and `INTEGRATION.md`; 8 Superpowers skills named.
