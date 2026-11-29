@@ -12,6 +12,7 @@ import { CLAUDE_EVENTS } from './lib/claude-adapter.mts';
 import { loadSection } from './lib/config.mts';
 import {
   checkTool,
+  claudeTimeoutIssues,
   DEFAULT_CLAUDE_COMMAND,
   DEFAULT_OPENCODE_PLUGIN,
   ensureSection,
@@ -97,6 +98,9 @@ function install(repoRoot: string, mode: InstallMode, io: Io): number {
   if (res.code !== 0) return io.fail(res.messages);
   const messages = [...res.messages];
   if (ensureSection(repoRoot, TOOL, {})) messages.push(`added "${TOOL}" to .agents/harness.json`);
+  // A running session keeps the hook snapshot it started with, so a rewritten timeout needs a restart.
+  if (res.messages.some((m) => /^updated \d+ hook timeouts in /.test(m)))
+    messages.push('restart Claude Code sessions, or review the hooks in /hooks, so the new timeouts apply');
   return io.ok(messages);
 }
 
@@ -109,6 +113,11 @@ function check(repoRoot: string, io: Io): number {
   }
   try {
     issues.push(...sectionErrors(repoRoot).map((e) => `.agents/harness.json: ${e}`));
+  } catch (err) {
+    issues.push(errText(err));
+  }
+  try {
+    issues.push(...claudeTimeoutIssues(repoRoot, DEFAULT_CLAUDE_COMMAND, CLAUDE_EVENTS));
   } catch (err) {
     issues.push(errText(err));
   }

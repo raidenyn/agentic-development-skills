@@ -240,11 +240,7 @@ class WorkerRecord {
     this.locks = new Map(); // lockId -> {handle, requestId, pgids}
     this.children = new Map(); // callId -> pgid
     generations.set(this.gen, this);
-    this.worker = new Worker(ENTRY, {
-      workerData: { handlerPath: join(pool.toolDir, 'handler.mjs'), workerGen: this.gen },
-      stdout: true,
-      stderr: true,
-    });
+    this.worker = pool.createWorker(this.gen);
     // Handler output must never reach the host's stdout (Claude Code reads hook JSON there).
     const toStderr = (d) => {
       try {
@@ -365,6 +361,11 @@ class WorkerRecord {
       case 'trace': {
         const p = this.pending.get(`event:${requestId}`);
         if (p && this.busy === requestId) p.ctx.trace?.(msg.outcome);
+        return;
+      }
+      case 'fail-closed': {
+        const p = this.pending.get(`event:${requestId}`);
+        if (p && this.busy === requestId) p.ctx.failClosed?.(msg.text);
         return;
       }
       case 'proof.request':
@@ -599,19 +600,34 @@ export function terminateWorker(gen, opts) {
 }
 
 class HandlerPool {
-  constructor(toolDir, tool, loadBudgetMs) {
+  constructor(toolDir, tool, loadBudgetMs, createWorker) {
     this.toolDir = toolDir;
     this.tool = tool;
     this.loadBudgetMs = loadBudgetMs;
+    // Builds one worker of a generation. Tests replace it to make the Worker constructor fail.
+    this.createWorker =
+      createWorker ??
+      ((gen) =>
+        new Worker(ENTRY, {
+          workerData: { handlerPath: join(toolDir, 'handler.mjs'), workerGen: gen },
+          stdout: true,
+          stderr: true,
+        }));
     this.workers = [];
     this.waiters = [];
     this.closed = false;
   }
 
   spawnWorker(budgetMs = this.loadBudgetMs) {
-    const rec = new WorkerRecord(this, budgetMs);
-    this.workers.push(rec);
-    return rec;
+    try {
+      const rec = new WorkerRecord(this, budgetMs);
+      this.workers.push(rec);
+      return rec;
+    } catch (err) {
+      // The constructor registered its generation before building the worker, so drop that record.
+      generations.delete(genCounter);
+      throw err;
+    }
   }
 
   remove(rec) {
@@ -626,7 +642,13 @@ class HandlerPool {
 
   replenish() {
     if (this.closed || this.workers.length) return;
-    const rec = this.spawnWorker();
+    let rec;
+    try {
+      rec = this.spawnWorker();
+    } catch {
+      // A pool that cannot build a worker stays short; the next acquire reports the failure.
+      return;
+    }
     rec.ready.then(
       () => rec.refresh(),
       () => {},
@@ -722,8 +744,8 @@ class HandlerPool {
 
 // Start the first worker of a handler pool and return its proxy Handler once the worker reports
 // `loaded`. Rejects when the handler is still loading after loadBudgetMs, or fails to load.
-export async function startWorker(toolDir, { loadBudgetMs = 2000, tool = basename(toolDir) } = {}) {
-  const pool = new HandlerPool(toolDir, tool, loadBudgetMs);
+export async function startWorker(toolDir, { loadBudgetMs = 2000, tool = basename(toolDir), createWorker } = {}) {
+  const pool = new HandlerPool(toolDir, tool, loadBudgetMs, createWorker);
   const rec = pool.spawnWorker();
   rec.busy = 'reserved';
   let meta;

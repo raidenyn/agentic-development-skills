@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ASSETS, runNode, tempRepo } from './helpers.mjs';
 
-const { CLAUDE_EVENTS, toEvent, toOutput } = await import(
+const { CLAUDE_EVENTS, crashOutput, toEvent, toOutput } = await import(
   pathToFileURL(join(ASSETS.hookRuntime, 'lib', 'claude-adapter.mjs')).href
 );
 const { installTool } = await import(pathToFileURL(join(ASSETS.hookRuntime, 'lib', 'install.mjs')).href);
@@ -25,7 +25,7 @@ after(async () => {
 
 test('CLAUDE_EVENTS lists every event with its host timeout in seconds', () => {
   assert.deepEqual(CLAUDE_EVENTS, {
-    PreToolUse: 10,
+    PreToolUse: 30,
     PostToolUse: 1800,
     PostToolUseFailure: 1800,
     UserPromptSubmit: 10,
@@ -208,6 +208,26 @@ test('toOutput block and notice at Stop and SubagentStop', () => {
 test('toOutput gives null when there is nothing to say, and always at PreCompact', () => {
   assert.equal(toOutput('PostToolUse', { notices: [] }), null);
   assert.equal(toOutput('PreCompact', { notices: ['n'] }), null);
+});
+
+test('crashOutput builds the PreToolUse deny from the armed texts', () => {
+  assert.deepEqual(JSON.parse(crashOutput({ armed: { a: 'R' }, written: false, reason: 'x' })), {
+    hookSpecificOutput: {
+      hookEventName: 'PreToolUse',
+      permissionDecision: 'deny',
+      permissionDecisionReason: 'R\n\nhook-runtime failed on tool.before: x',
+    },
+  });
+  assert.deepEqual(
+    JSON.parse(crashOutput({ armed: { b: 'B', a: 'A' }, written: false, reason: 'x' })).hookSpecificOutput
+      .permissionDecisionReason,
+    'A\n\nB\n\nhook-runtime failed on tool.before: x',
+  );
+});
+
+test('crashOutput is null with nothing armed or once output was written', () => {
+  assert.equal(crashOutput({ armed: {}, written: false, reason: 'x' }), null);
+  assert.equal(crashOutput({ armed: { a: 'R' }, written: true, reason: 'x' }), null);
 });
 
 // ---- spawned claude.mjs -------------------------------------------------------------------------

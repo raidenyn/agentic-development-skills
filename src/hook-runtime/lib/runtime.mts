@@ -35,6 +35,9 @@ export interface DispatchOptions {
   // Epoch ms by which the host stops waiting.
   hostDeadline?: number;
   workDeadline?: number;
+  // Tracks fail-closed arming: 'arm' when a tool.before handler arms, 'result' when its armed call
+  // ends (with the mergeable deny text, or null when the call produced no deny).
+  onArm?: (handler: string, text: string | null, phase: 'arm' | 'result') => void;
 }
 export interface RuntimeOptions {
   repoRoot: string;
@@ -240,6 +243,8 @@ export function createRuntime(
       config,
       signal: controller.signal,
       trace() {},
+      // A proof runs on behalf of the requesting event: it can never arm that event's deny.
+      failClosed() {},
     };
     ownerCtx.proof = (n: string) => proof(n, ownerCtx);
     try {
@@ -264,7 +269,7 @@ export function createRuntime(
     event: EventPayload,
     opts: DispatchOptions & { workDeadline: number; deadlines: Record<string, unknown>; config: Record<string, any> },
   ): Promise<Record<string, any>> {
-    const { workDeadline, deadlines, config, hostDeadline } = opts;
+    const { workDeadline, deadlines, config, hostDeadline, onArm } = opts;
     const type = event.type;
     const budget: number = positive(handler.timeouts?.[type]) ?? positive(deadlines?.[type]) ?? DEFAULT_DEADLINE_MS;
     const t0 = now();
@@ -273,6 +278,7 @@ export function createRuntime(
     const controller = new AbortController();
     let open = true;
     let traced: string | undefined;
+    let armed: string | null = null;
     const ctx: HandlerContext = {
       repoRoot,
       host,
@@ -286,11 +292,23 @@ export function createRuntime(
       trace: (outcome: unknown) => {
         if (open) traced = String(outcome);
       },
+      failClosed: (text: string) => {
+        if (open && type === 'tool.before' && typeof text === 'string' && text !== '') {
+          armed = text;
+          onArm?.(handler.name, text, 'arm');
+        }
+      },
     };
-    const fail = (reason: unknown) => ({
-      failure: failureNotice(handler.name, type, reason, handler.manual),
-      outcome: 'failed',
-    });
+    // An armed call that fails keeps its text and becomes a deny carrying the ordinary failure line.
+    const fail = (reason: unknown) => {
+      const line = failureNotice(handler.name, type, reason, handler.manual);
+      if (armed !== null) {
+        const text = `${armed}${JOIN}${line}`;
+        onArm?.(handler.name, text, 'result');
+        return { result: { kind: 'deny', text }, outcome: 'failed-closed' };
+      }
+      return { failure: line, outcome: 'failed' };
+    };
 
     let pending: Promise<unknown>;
     try {
@@ -330,12 +348,14 @@ export function createRuntime(
       if (isObject(first.value) && typeof first.value.release === 'function') callQuietly(first.value.release);
       return fail(v.error);
     }
+    // An armed call that ends cleanly keeps only the deny it produced, if any.
+    if (armed !== null) onArm?.(handler.name, v.kind === 'deny' ? (v.text as string) : null, 'result');
     return { result: v.kind ? v : null, outcome: traced ?? (v.kind ? 'result' : 'null') };
   }
 
   async function dispatch(
     event: EventPayload,
-    { sessionId, agentId, hostDeadline, workDeadline: wd }: DispatchOptions = {},
+    { sessionId, agentId, hostDeadline, workDeadline: wd, onArm }: DispatchOptions = {},
   ): Promise<DispatchResult> {
     const type = event?.type;
     const notices = [...problems];
@@ -383,6 +403,7 @@ export function createRuntime(
         hostDeadline,
         sessionId,
         agentId,
+        onArm,
       });
       outcomes[handler.name] = r.outcome;
       if (r.failure) notices.push(r.failure);

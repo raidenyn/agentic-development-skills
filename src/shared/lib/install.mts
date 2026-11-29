@@ -229,23 +229,71 @@ function planClaude(repoRoot: string, command: string, events: HookEvents): Writ
   if (!isObject(settings)) return refuse('must contain a JSON object');
   if (settings.hooks !== undefined && !isObject(settings.hooks)) return refuse('"hooks" is not an object');
   const hooks: Record<string, unknown[]> = settings.hooks ?? {};
-  const added: [string, unknown[]][] = [];
+  const changed: [string, unknown[]][] = [];
+  let added = 0;
+  let updated = 0;
   for (const [event, timeout] of Object.entries(events)) {
     if (hooks[event] !== undefined && !Array.isArray(hooks[event])) return refuse(`"hooks.${event}" is not an array`);
     const list = hooks[event] ?? [];
-    const has = list.some(
-      (e) =>
-        isObject(e) && Array.isArray(e.hooks) && e.hooks.some((h: unknown) => isObject(h) && h.command === command),
-    );
-    if (!has) added.push([event, [...list, entryFor(timeout)]]);
+    let has = false;
+    let touched = false;
+    // The runtime's own hook keeps its position and every other property; only its timeout changes.
+    const next = list.map((entry) => {
+      if (!isObject(entry) || !Array.isArray(entry.hooks)) return entry;
+      let entryTouched = false;
+      const inner = entry.hooks.map((h: unknown) => {
+        if (!isObject(h) || h.command !== command) return h;
+        has = true;
+        if (h.timeout === timeout) return h;
+        entryTouched = true;
+        updated++;
+        return { ...h, timeout };
+      });
+      if (!entryTouched) return entry;
+      touched = true;
+      return { ...entry, hooks: inner };
+    });
+    if (!has) {
+      next.push(entryFor(timeout));
+      added++;
+      touched = true;
+    }
+    if (touched) changed.push([event, next]);
   }
-  if (!added.length) return { code: 0, messages: [], write: null };
-  const next = { ...settings, hooks: { ...hooks, ...Object.fromEntries(added) } };
+  if (!changed.length) return { code: 0, messages: [], write: null };
+  const next = { ...settings, hooks: { ...hooks, ...Object.fromEntries(changed) } };
+  const messages: string[] = [];
+  if (added) messages.push(`added ${added} hook entries to ${file}`);
+  if (updated) messages.push(`updated ${updated} hook timeouts in ${file}`);
   return {
     code: 0,
-    messages: [`added ${added.length} hook entries to ${file}`],
+    messages,
     write: () => writeFileAtomic(file, `${JSON.stringify(next, null, 2)}\n`),
   };
+}
+
+const CLAUDE_TIMEOUT_FIX = 'run node .agents/harness/hook-runtime/cli.mjs update';
+
+export function claudeTimeoutIssues(repoRoot: string, command: string, events: HookEvents): string[] {
+  const read = readJsonFile(join(repoRoot, '.claude', 'settings.json'));
+  if (!read.exists) return [];
+  if (read.error) return [".claude/settings.json: cannot parse; fix it or add the runtime's entries by hand"];
+  const hooks = isObject(read.value) && isObject(read.value.hooks) ? read.value.hooks : {};
+  const issues: string[] = [];
+  for (const [event, expected] of Object.entries(events)) {
+    const list = Array.isArray(hooks[event]) ? hooks[event] : [];
+    const own: Record<string, any>[] = [];
+    for (const entry of list)
+      if (isObject(entry) && Array.isArray(entry.hooks))
+        for (const h of entry.hooks) if (isObject(h) && h.command === command) own.push(h);
+    const wrong = own.find((h) => h.timeout !== expected);
+    if (own.length && !wrong) continue;
+    const found = wrong && wrong.timeout !== undefined ? String(wrong.timeout) : 'missing';
+    issues.push(
+      `.claude/settings.json: hooks.${event} timeout is ${found}, expected ${expected}; ${CLAUDE_TIMEOUT_FIX}`,
+    );
+  }
+  return issues;
 }
 
 function planOpencode(repoRoot: string, pluginPath: string): WritePlan {

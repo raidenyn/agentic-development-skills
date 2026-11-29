@@ -461,11 +461,15 @@ async function runLedger<T>(
   fn: LedgerOperation<T>,
   live: () => boolean,
   held: HeldLock,
+  hooks?: LedgerOptions['hooks'],
 ): Promise<T | null> {
   try {
     const owned = held.owned();
     const { ledger, corrupt } = readLedgerState(dir);
     const result = fn(ledger, owned);
+    // The test seam runs between the read and the ownership and liveness checks, where a takeover can
+    // land, so a test can prove the write is refused without racing the process.
+    hooks?.afterRead?.();
     if (result === null) return null;
     if (!owned) return result.value;
     if (result.ledger === ledger && !corrupt) return result.value;
@@ -502,13 +506,13 @@ export async function withLedger<T>(
   fn: LedgerOperation<T>,
   options: LedgerOptions = {},
 ): Promise<T | null> {
-  const { live = () => true, lock: runtimeLock, skip } = options;
+  const { live = () => true, lock: runtimeLock, skip, hooks } = options;
   const { turn, leave } = enqueue(dir);
   let held: HeldLock | null = null;
   try {
     if (!(await waitForTurn(turn, live))) {
       held = heldLock(null, leave);
-      return await runLedger(dir, fn, live, held);
+      return await runLedger(dir, fn, live, held, hooks);
     }
     if (skip !== undefined) {
       // Only an intact ledger can prove that nothing changes: a corrupt one is repaired under the lock.
@@ -516,7 +520,7 @@ export async function withLedger<T>(
       if (!peek.corrupt && skip(peek.ledger, peek.corrupt)) return null;
     }
     held = heldLock(await acquireLock(dir, { live, lock: runtimeLock }), leave);
-    return await runLedger(dir, fn, live, held);
+    return await runLedger(dir, fn, live, held, hooks);
   } finally {
     // The handle leaves the turn on release; a skip, a failed acquisition or a throw leaves it here.
     if (held === null) leave();

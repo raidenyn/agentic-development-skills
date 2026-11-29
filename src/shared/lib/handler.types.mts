@@ -48,6 +48,10 @@ export interface HandlerContext {
   config: Record<string, any>;
   proof(name: string): Promise<string | null>;
   trace(outcome: unknown): void;
+  // Arms a fail-closed deny for this tool.before call: any later failure of the handler (throw,
+  // reject, invalid value, deadline, dead worker) becomes a deny instead of a fail-open notice.
+  // Ignored outside tool.before, once the call has ended, and for an empty or non-string text.
+  failClosed(text: string): void;
 }
 
 export type HandlerResult =

@@ -23,8 +23,8 @@ export class RuleError extends Error {
 const SCALAR_KEYS = ['pointer'];
 const LIST_KEYS = ['skills', 'commands', 'gates', 'stops', 'requires', 'exempt'];
 const RULE_KEYS = new Set([...SCALAR_KEYS, ...LIST_KEYS]);
-// The scope rejections for this version; #17 and #18 replace them with veles's checks.
-const UNSUPPORTED_KEYS = ['requires', 'exempt'];
+// No key is rejected as unsupported any more (design D1): `requires` and `exempt` parse below, and
+// `stops` keeps its 0.2.0 checks.
 // The OpenSpec 1.x `opsx:` names OpenSpec 2 replaced, from its "Upgrade to 2.0" table. A name outside
 // this map is still rejected; its error just cannot name a replacement.
 const OPSX = {
@@ -182,6 +182,18 @@ const listValue = (values, key) => {
   return Array.isArray(value) ? value : [];
 };
 
+// The proof names a `requires` entry holds: trimmed non-empty strings, in order, without duplicates.
+function proofNames(items) {
+  const names = [];
+  for (const item of items) {
+    const name = item.trim();
+    if (name === '') throw new RuleError('`requires` holds an empty proof name');
+    if (names.includes(name)) throw new RuleError(`\`requires\` holds a duplicate proof name ${JSON.stringify(name)}`);
+    names.push(name);
+  }
+  return names;
+}
+
 // The config that switches one predicate on, written exactly as `.agents/harness.json` shows it.
 const switchHint = (names) => `"hooked-rules": {"stops": [${names.map((name) => JSON.stringify(name)).join(', ')}]}`;
 
@@ -202,15 +214,17 @@ export function parseRule(name, text, options = {}) {
   const pointer = values.get('pointer');
   if (pointer === undefined) throw new RuleError('`pointer` is required');
   if (!pointer.trim()) throw new RuleError('`pointer` must not be empty');
-  for (const key of UNSUPPORTED_KEYS) {
-    if (values.has(key)) throw new RuleError(`\`${key}\` is not supported by this hooked-rules version`);
-  }
   const skills = listValue(values, 'skills');
   for (const skill of skills) {
     if (skill.startsWith(OPSX_PREFIX)) throw opsxError(skill);
   }
   const commands = patterns('commands', listValue(values, 'commands'));
   const gates = patterns('gates', listValue(values, 'gates'));
+  const requires = proofNames(listValue(values, 'requires'));
+  const exempt = patterns('exempt', listValue(values, 'exempt'));
+  // veles's dependency checks, after compiling so an invalid regex is named first.
+  if (requires.length > 0 && gates.length === 0) throw new RuleError('`requires` needs a non-empty `gates` list');
+  if (exempt.length > 0 && requires.length === 0) throw new RuleError('`exempt` needs a non-empty `requires` list');
   const stops = listValue(values, 'stops');
   const switchedOn = options.stops ?? [];
   for (const predicate of stops) {
@@ -237,6 +251,8 @@ export function parseRule(name, text, options = {}) {
     commands,
     gates,
     stops,
+    requires,
+    exempt,
     body,
   };
 }

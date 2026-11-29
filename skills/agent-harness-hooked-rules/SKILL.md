@@ -8,10 +8,10 @@ description: "Use when a repo wants rules delivered to an agent at a skill, afte
 A handler for the agent harness hook runtime (skill `agent-harness-hook-runtime`). It reads the rule
 files in `.agents/hooked-rules/*.md` and brings each rule's text to the model at the moments the rule
 names: when a skill runs, after a matching command succeeds, as a one-time denial before a gated
-command, and, in the main context, as a block before a turn ends with a change that was applied but not
-finalized. It keeps a per-agent-context ledger, so a rule arrives once per moment and again after an edit
-or a compaction; the stop reminder's phases are kept separately, and neither an edit nor a compaction
-resets them.
+command, as a denial on every command whose required proof fails, and, in the main context, as a block
+before a turn ends with a change that was applied but not finalized. It keeps a per-agent-context ledger,
+so a rule arrives once per moment and again after an edit or a compaction; the stop reminder's phases are
+kept separately, and neither an edit nor a compaction resets them.
 
 Before starting an agent in a clone you do not trust, read its `.claude/settings.json`, `opencode.json`,
 `.agents/harness.json` and `.agents/harness/`, its `.agents/hooked-rules/`, and the scripts the
@@ -27,8 +27,8 @@ text is injected into the model's context.
 - `pointers --check` fails, or the `## Hook-delivered rules` block in `AGENTS.md` is missing or stale.
 - The handler should be installed, updated or removed.
 
-The hook runtime must be installed first, at 0.2.0 or newer. The handler's `install`, `update` and
-`check` refuse an older runtime, because only 0.2.0 normalizes a skill call and a successful tool call.
+The hook runtime must be installed first, at 0.3.0 or newer. The handler's `install`, `update` and
+`check` refuse an older runtime, because only 0.3.0 arms a gate fail-closed and resolves a proof.
 
 ## Rule files
 
@@ -58,13 +58,16 @@ Frontmatter keys:
 | `pointer` | a required, non-empty, double-quoted string | the one-line description in the `AGENTS.md` pointer block |
 | `skills` | list of strings | skill names that deliver the rule |
 | `commands` | list of regexes | shell commands whose success delivers the rule |
-| `gates` | list of regexes | shell commands that are denied once before they run |
+| `gates` | list of regexes | shell commands that are matched before they run |
+| `requires` | list of proof names | proofs that must hold before a matching gated command runs |
+| `exempt` | list of regexes | command segments a rule's `gates` do not apply to |
 | `stops` | list of stop predicates | turn ends that block with the rule while a change needs finalize |
 
 - A list is flow (`["a", "b"]`) or block, one `  - "a"` per line, of double-quoted strings.
 - The only escapes are `\"` and `\\`; write a regex backslash as `\\`.
 - Tabs, indentation, unknown keys, duplicate keys and empty lists are errors.
 - A rule needs at least one entry in `skills`, `commands`, `gates` or `stops`.
+- `requires` needs `gates`, with no duplicate proof name; `exempt` needs `requires`.
 
 The body is the text the model sees. It is at most 4096 bytes, counted on the raw bytes before line
 endings are normalized, and must contain text. Leading and trailing blank lines are trimmed; internal
@@ -82,7 +85,7 @@ iteration and verify state.
 |---|---|---|
 | Skill | `tool.after` with `ok: true` and a `skill` field, or a `prompt` whose first word is `/<name>` | `skill:<name>` |
 | Command | `tool.after` of kind `shell` with `ok: true` whose command matches a `commands` regex | `command:<pattern source>` |
-| Gate | `tool.before` of kind `shell` whose command matches a `gates` regex; denies once | none |
+| Gate | `tool.before` of kind `shell` whose command matches a `gates` regex; denies once, or, with `requires`, denies until its proofs hold | none |
 | Stop | `turn.end` in the main context while a pending change's phase has no record | none |
 
 - **Skill.** A skill call delivers every rule whose `skills` lists the call's name exactly. A skill file
@@ -97,7 +100,64 @@ iteration and verify state.
   rule: it passes and marks the rule delivered, whatever the rest of the command says, but another rule
   whose gate matches can still deny the retry. A disjoint gate for the same rule denies again while the
   rule is pending, and its pattern joins the pending set. A rule that was already delivered at a skill
-  or command never denies.
+  or command never denies. A rule with `requires` is not a deny-once gate: it applies on every match and
+  denies only while a proof fails (see "Gate with a proof").
+
+## Gate with a proof
+
+A rule with `requires` is a gate that demands a proof, such as `verify-pass`, before the command runs.
+Each name is another installed handler's proof, resolved through the runtime's `proof(name)`;
+`verify-pass` is the verify gate's, and it holds when a full verify run passed for the current tree and
+its config has not changed since. An unknown name fails as `proof <name> is not registered`.
+
+- **Repeat deny.** A matching command resolves the proofs every time; there is no pending/delivered
+  retry. A failing proof denies with the rule text, a blank line, then each failure in `requires` order,
+  for example `verify-pass: no full pass yet` or `verify-pass: the content changed since the last pass`.
+  The rule is recorded delivered, and the next matching command denies again until the proofs hold.
+- **1.5 s cutoff.** The handler resolves each distinct proof name once, in parallel, and stops 1.5 s
+  before its deadline; a proof still running then fails with `<name>: proof timed out`. A failing proof
+  never passes the command.
+- **20 s budget.** The handler declares `tool.before: 20000`, which fits under the runtime's 30 s
+  Claude Code `PreToolUse` timeout. Checkout resolution, handler loading and output add a few seconds,
+  so a command can wait up to about 30 s when its proof is slow; normal proofs take under 1 s.
+- **Fail closed.** Before the first proof call, the handler arms the runtime with
+  `failClosed("<rule texts>\n\nhooked-rules could not check <names>; retry the command")`. If the
+  handler then fails — a throw, a rejection, an invalid result, its deadline or a dead worker — the
+  command is denied with that text and the failure line instead of passing. The text asks for a retry,
+  because the failure may be transient. A ledger or session lock it cannot win, or a state file it
+  cannot read or write, returns the proof denial unrecorded instead; a command whose proofs held still
+  passes.
+- **`exempt`.** A command segment matching any `exempt` pattern needs no proof, so `git push --dry-run`
+  and `git push -n` pass. Exemption is per segment: `git push --dry-run && git push` still needs the
+  proof for the second segment. The patterns are plain regexes over the command text, so shell quoting,
+  expansion and comments are not parsed: `git push # --dry-run` is exempt.
+- **Paths that open before arming.** These let a gated command run unchecked; CI is the backstop for all
+  of them:
+  - the runtime crashes, or the host kills the hook before `claude.mjs` starts;
+  - a broken `.agents/harness.json` (`configError`) skips the handlers with a notice;
+  - an event budget used up by an earlier handler (`spent`) skips the later ones;
+  - a hooked-rules copy that differs from the lock, or that loads in over 2 s, is not loaded;
+  - on OpenCode, no free worker before the deadline, or a disposed plugin;
+  - an unreadable rules folder, which throws before the handler can know a rule applies;
+  - an invalid rule file, which is skipped at load, reported at `session.start` and failed by `check`;
+  - a `git rev-parse` timeout while the runtime resolves the checkout;
+  - a command in a linked worktree whose own copy has no hook runtime, or only an older one;
+  - a session runtime older than 0.3.0 delegating to a newer worktree, whose crash output is empty;
+  - a settings timeout so low that checkout resolution and handler loading use the whole work budget;
+  - a session started before the update whose hook snapshot keeps the old 10 s timeout;
+  - a runtime hook in user or managed settings with a lower timeout, which `claude.mjs` does not read;
+  - a state folder the runtime cannot create, which throws before `handle` runs;
+  - command forms the gate pattern misses: `sudo -E git push`, `$(git push)`, git aliases, `sh -c`,
+    scripts that push, `if git push; then …; fi`, `while ! git push; do …; done`, `elif`/`until`
+    forms, a quoted assignment such as `GIT_SSH_COMMAND="ssh -i k" git push`, and `gh` or MCP
+    pull-request tools;
+  - a push of another checkout, whose tree the proof does not check;
+  - an OpenCode session owned by another folder, where only that folder's instance gates the call.
+- **A lower settings timeout denies.** A `.claude/settings.json` timeout below the mapped 30 s shrinks
+  the work deadline to that timeout minus 7 s, so a gated command denies at its proof cutoff instead of
+  running past the host's kill. At 10 s, resolution and loading can use the whole budget and skip the
+  handler before it arms, one path above. `check` reports a wrong timeout, and `update` writes the
+  mapped one (restart running Claude Code sessions or review the hooks in `/hooks`).
 
 ## Once per context and re-delivery
 
@@ -172,11 +232,6 @@ Patterns are JavaScript regular expressions compiled with the `u` flag. Lookbehi
   cancellation: the runtime's timer cannot preempt a synchronous match. The supervisor terminates the
   worker at the deadline, so the host's call still settles. Treat rule files as reviewed repo content.
 
-## Keys not supported yet
-
-`requires` and `exempt` parse but are rejected by hooked-rules 0.2.0 as not supported. A rule that uses
-one is an invalid rule, and its gates do not deny.
-
 ## Pointer block
 
 `node .agents/harness/hooked-rules/cli.mjs pointers` writes one line per rule, in name order, under a
@@ -213,7 +268,7 @@ block turns with no finalize artifact to run.
 
 ## Onboard
 
-1. **Install the hook runtime first**, by its skill's Onboard, at 0.2.0 or newer.
+1. **Install the hook runtime first**, by its skill's Onboard, at 0.3.0 or newer.
 2. **Install the handler.** From the installed skill folder, run
    `node <skill>/assets/hooked-rules/cli.mjs install --repo <repo>`. Without `--repo` it uses the git
    checkout around the current directory. It copies the tool to `.agents/harness/hooked-rules/`, writes

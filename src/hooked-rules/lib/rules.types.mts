@@ -15,6 +15,10 @@ export interface Rule {
   gates: Pattern[];
   /** The stop predicates the rule names, each switched on in the config section. */
   stops: string[];
+  /** The proof names its gate requires: trimmed, non-empty, unique and in the file's order. */
+  requires: string[];
+  /** The patterns that exempt one command segment from the gate. */
+  exempt: Pattern[];
   /** The body with LF line endings, leading and trailing blank lines kept. */
   body: string;
 }

@@ -29,7 +29,14 @@ The tool runs on Node 22.0.0 or newer, has no npm dependencies, and uses plain `
 | `opencode.json` | `./.agents/harness/hook-runtime/opencode` added to `plugins`. |
 | `<git dir>/agent-harness/<tool>/` | Runtime state per tool and per session. It is outside the work tree and never committed. |
 
-Claude Code hook timeouts written by `install`: `PostToolUse`, `PostToolUseFailure`, `Stop` and `SubagentStop` 1800 s; `PreToolUse`, `UserPromptSubmit`, `PreCompact` and `SessionStart` 10 s.
+Claude Code hook timeouts written by `install`: `PostToolUse`, `PostToolUseFailure`, `Stop` and
+`SubagentStop` 1800 s; `UserPromptSubmit`, `PreCompact` and `SessionStart` 10 s; `PreToolUse` 30 s,
+because a proof-gated `tool.before` may wait for its proof.
+
+On Claude Code, `claude.mjs` does not assume the file: at each hook call it reads the `timeout` of every
+hook entry whose command contains `claude.mjs` in `.claude/settings.json` and `settings.local.json`, and
+uses the smallest as the host budget. An entry without a valid timeout counts as 10 s at `PreToolUse` and
+as the mapped value elsewhere. User and managed settings are not read.
 
 The runtime's own config key is `hook-runtime.deadlines`: `{"<event>": milliseconds}`. It overrides the 5 s default deadline for events where a handler declares no `timeouts` of its own. Unknown keys and unknown events fail `check`.
 
@@ -53,7 +60,7 @@ result:  { deny: text } | { context: text, stale?: string }        // stale: add
        | { block: text, stale?: string, ack?: () -> void,
            release?: () -> void }        // ack, release, stale: additions
 context: { repoRoot, host, sessionId, agentId, deadline, signal, stateDir, config,
-           proof(name), trace(outcome) }        // signal, trace: additions
+           proof(name), trace(outcome), failClosed(text) }  // signal, trace, failClosed: additions
 ```
 
 The names marked as additions are optional and extend the RFC's handler shape without changing it.
@@ -70,6 +77,7 @@ The names marked as additions are optional and extend the RFC's handler shape wi
 - **`config`** is the handler's own section of `.agents/harness.json`, read fresh for every event.
 - **`deadline`** is the epoch ms after which the result is discarded. **`signal`** aborts at that moment; stop writing state when it does.
 - **`proof(name)`** runs another handler's named check, such as `verify-pass`, and returns null or a failure text.
+- **`failClosed(text)`** arms a deny for the current `tool.before` call. Only there, only while the call is open, and only for a non-empty string; elsewhere it does nothing. After arming, any failure of the handler for that event — a throw, a rejection, an invalid result, its deadline or a dead worker — becomes `{deny: text + "\n\n" + failure line}` instead of the fail-open notice. A clean result keeps whatever result the handler returned, and a clean null passes; the arm is never remembered beyond the event.
 - **`trace(outcome)`** names what the handler did, for example `"no-change"`. With `AGENT_HARNESS_TRACE=1`, each event appends a line to `<git dir>/agent-harness/hook-runtime/trace.jsonl` with the timings and every handler's outcome.
 - **`stale`** is the text to show if the result is superseded; the result itself is not delivered. Claude Code never uses it, because it never supersedes a result.
 
@@ -87,13 +95,16 @@ When several handlers answer, any `deny` wins, and the `block` and `context` tex
 On a block, the runtime calls `ack` once the host accepted it and `release` when it is known not to have been delivered. Charge any limit before returning the block, confirm it in `ack` and refund it in `release`.
 
 **Deadlines.** A handler's deadline is `timeouts[event]`, else `hook-runtime.deadlines[event]`, else 5000 ms. Each event also has a work deadline that the handler deadline cannot pass:
-- On Claude Code, the work deadline is the host timeout minus 7 s. That leaves about 3 s for the 10 s events and 1793 s for the 1800 s ones.
+- On Claude Code, the host timeout is the smallest `timeout` the project's settings files give this runtime's hook entry, falling back to the mapped value when no settings file has a runtime entry (an entry without a valid timeout counts as 10 s at `PreToolUse`). The work deadline is the host timeout minus 7 s, which leaves about 23 s for the 30 s `PreToolUse`, about 3 s for the 10 s events and 1793 s for the 1800 s ones.
 - On OpenCode, the clock of a turn end starts when its queued entry starts running.
+
+A settings timeout lower than the mapped value shrinks the work deadline with it, which is a path that can pass a gated command: it usually denies at its proof cutoff, but at 10 s the handler can be skipped before it arms. `check` fails on a runtime entry whose timeout differs from the mapped value, naming the found and expected values.
 
 A handler that would start after the work deadline is skipped and reported. Loading a handler is bounded at 2 s.
 
 **Fail open.** A throw, a rejection, a timeout or an invalid result skips that handler, and the host call proceeds. Where the event has a model channel, the model gets `hook <name> failed on <event>: <reason>.`, followed by the handler's `manual` text or `Do this step by hand.`.
-- On Claude Code, a `PreToolUse` failure goes out as `additionalContext` with no permission decision, so the command still runs.
+- A `tool.before` handler that armed with `failClosed` is the exception: every such failure becomes `{deny: armed text + "\n\n" + the failure line}`. `claude.mjs` also prints the armed text when its own process crashes or is killed after the arm and before it wrote output, so the command is denied rather than run.
+- On Claude Code, a `PreToolUse` failure of a handler that did not arm goes out as `additionalContext` with no permission decision, so the command still runs.
 - On Claude Code, a `Stop` or `SubagentStop` notice is a `systemMessage`, which only the user sees. `PreCompact` notices are dropped.
 - On OpenCode, a notice with no channel of its own, such as one at `tool.before` or after a failed tool call, is added to the system prompt at the session's next `context` hook.
 - The Claude Code entry always exits 0.
@@ -157,7 +168,7 @@ Host behaviour to know when you write a handler:
    - It refuses before writing anything if `.claude/settings.json` or `opencode.json` is not plain JSON, for example with comments. In that case it prints the entries to add by hand.
    - Running it twice changes nothing.
 2. **Config.** `"hook-runtime": {}` needs nothing. Add `deadlines` only if a handler without its own `timeouts` needs more than 5 s.
-3. **CI.** Add `node .agents/harness/hook-runtime/cli.mjs check` to CI. It exits 1 when a copied file is missing, extra or differs from the lock, or when the section has errors.
+3. **CI.** Add `node .agents/harness/hook-runtime/cli.mjs check` to CI. It exits 1 when a copied file is missing, extra or differs from the lock, when the section has errors, or when a runtime hook entry is missing or its timeout differs from the mapped value (naming the event, the found and expected values and the `update` command). A repo with no `.claude/settings.json` passes: there is no entry to drift.
 4. **Commit** `.agents/`, `.claude/settings.json` and `opencode.json`.
 5. **Install handlers.** For example, run the `agent-harness-verify-gate` Onboard.
 6. **Verify live.** Start a new session on each host the repo uses, then:
@@ -169,11 +180,12 @@ Host behaviour to know when you write a handler:
 ## Update
 
 1. **Update.** From the newer skill folder, run `node <skill>/assets/hook-runtime/cli.mjs update --repo <repo>`.
-   - It replaces a copy whose files all match its lock, removes files the new version no longer has, rewrites the lock entry and merges the host configs again.
+   - It replaces a copy whose files all match its lock, removes files the new version no longer has, rewrites the lock entry, merges the host configs again, and sets each of its own hook entries' `timeout` to the mapped value.
+   - When it changed a timeout, it prints `restart Claude Code sessions, or review the hooks in /hooks, so the new timeouts apply`: a running session can keep the hook snapshot it started with, including an old timeout.
    - It refuses on an edited, missing or extra file, naming it. Restore the file with `git checkout -- .agents/harness/<tool>/<file>`, or delete the tool folder and its lock entry and install again. There is no override flag.
    - `install` refuses when a different version is installed, so use `update` for that.
 2. **Review** the diff of `.agents/` and the host configs.
-3. **Check.** Run `node .agents/harness/hook-runtime/cli.mjs check`.
+3. **Check.** Run `node .agents/harness/hook-runtime/cli.mjs check`; it also fails on a runtime hook entry whose timeout is not the mapped one.
 4. **Restart host sessions.** OpenCode reloads the hook-runtime plugin when files in its plugin folder change, at its next request (handler workers load again with it); if a session still runs the old copy, restart OpenCode. An update that changes only a handler tool (for example the verify gate alone) does not touch the plugin's files, so restart OpenCode for it. Claude Code loads the runtime for each hook call.
 
 In the skill's own source repo, `assets/hook-runtime/` is generated from TypeScript under `src/hook-runtime/`; edit the source, never the assets. When you change it, bump `version` in `src/hook-runtime/tool.json` by hand and rebuild. Nothing enforces the bump yet. The lock's per-file hashes still show an outdated copy in a target repo.

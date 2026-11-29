@@ -19,6 +19,20 @@ let callCounter = 0;
 const calls = new Map<number, Call>(); // callId -> {resolve, onData?}
 const blocks = new Map<unknown, { ack?: () => unknown; release?: () => unknown }>(); // event requestId -> {ack, release}
 
+// The event this worker is currently running, so a crash can fail it closed instead of leaving the
+// supervisor to fail open. A concurrent proof crash is charged to the running event too.
+let current: unknown = null;
+const crash = (err: unknown) => {
+  if (current !== null) {
+    try {
+      post({ type: 'result', requestId: current, ok: false, error: errText(err) });
+    } catch {}
+  }
+  process.exit(1);
+};
+process.on('uncaughtException', crash);
+process.on('unhandledRejection', crash);
+
 function call(requestId: unknown, type: string, payload: Msg, extra: Partial<Call> = {}): Promise<Msg> {
   const callId = ++callCounter;
   return new Promise<Msg>((resolve) => {
@@ -95,6 +109,9 @@ function buildContext(requestId: unknown, data: Msg): { ctx: WorkerContext; done
     signal: controller.signal,
     proof: (name: string) => call(requestId, 'proof.request', { name }).then((m) => m.value ?? null),
     trace: (outcome: unknown) => post({ type: 'trace', requestId, outcome: String(outcome) }),
+    failClosed: (text: string) => {
+      if (typeof text === 'string' && text !== '') post({ type: 'fail-closed', requestId, text });
+    },
     spawn: (argv: readonly unknown[], opts?: SpawnOptions) => spawnVia(requestId, argv, opts),
     lock: {
       async acquire(dir: string) {
@@ -125,6 +142,7 @@ function sendResult(type: string, requestId: unknown, fields: Msg): void {
 }
 
 async function runEvent({ requestId, event, context }: Msg): Promise<void> {
+  current = requestId;
   const { ctx, done } = buildContext(requestId, context);
   try {
     let result: unknown = await handler.handle(event, ctx);
@@ -142,12 +160,15 @@ async function runEvent({ requestId, event, context }: Msg): Promise<void> {
     post({ type: 'result', requestId, ok: false, error: errText(err) });
   } finally {
     done();
+    current = null;
   }
 }
 
 async function runProof({ requestId, name, context }: Msg): Promise<void> {
   const { ctx, done } = buildContext(requestId, context);
   ctx.trace = () => {};
+  // A proof cannot arm the requesting event's fail-closed deny.
+  ctx.failClosed = () => {};
   try {
     const check = handler.proofs?.[name];
     if (typeof check !== 'function') throw new Error(`proof ${name} is not registered`);

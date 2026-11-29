@@ -13,6 +13,7 @@ const { createOpencodePlugin, eventDeadlines, toToolEvent } = await lib('opencod
 const { createRuntime } = await lib('runtime.mjs');
 const { installTool } = await lib('install.mjs');
 const { sessionStateDir } = await lib('state.mjs');
+const { default: hookedRules } = await import(pathToFileURL(join(ASSETS.hookedRules, 'handler.mjs')).href);
 
 const FIXTURES = join(import.meta.dirname, 'fixtures', 'opencode');
 const fx = (name, root) => JSON.parse(readFileSync(join(FIXTURES, `${name}.json`), 'utf8').replaceAll('/REPO', root));
@@ -3273,6 +3274,105 @@ test('a blocked mark store still starts the session and flushes its context', as
 
 // ---- round 9 regression: the identity generation must be read when the wait starts -----------------
 
+// ---- fail-closed arming through execute.before -------------------------------------------------
+
+test('an armed throwing handler makes execute.before throw the deny', async () => {
+  const { handler } = recorder(['tool.before'], (_e, c) => {
+    c.failClosed('R');
+    throw new Error('boom');
+  });
+  const p = await plugin({ handlers: [handler] });
+  await assert.rejects(
+    p.hooks['execute.before'](shellInput(ROOT, 'echo HARNESS_DENY')),
+    (err) => err instanceof Error && err.message.startsWith('R\n\nhook rec failed on tool.before: boom'),
+  );
+});
+
+test('run catch returns the armed deny', async () => {
+  const p = await plugin({
+    factory: async () => ({
+      handlers: [],
+      dispatch: async (_event, opts) => {
+        opts.onArm('a', 'R', 'arm');
+        throw new Error('boom');
+      },
+    }),
+  });
+  await assert.rejects(
+    p.hooks['execute.before'](shellInput(ROOT, 'echo HARNESS_DENY')),
+    (err) => err instanceof Error && err.message.startsWith('R\n\n'),
+  );
+});
+
+test('armed deny survives dispose', async () => {
+  let armed;
+  const wasArmed = new Promise((resolve) => {
+    armed = resolve;
+  });
+  let fail;
+  const gate = new Promise((_resolve, reject) => {
+    fail = reject;
+  });
+  const p = await plugin({
+    factory: async () => ({
+      handlers: [],
+      dispatch: async (event, opts) => {
+        if (event.type !== 'tool.before') return { notices: [] };
+        opts.onArm('a', 'R', 'arm');
+        armed();
+        await gate;
+      },
+    }),
+  });
+  const call = p.hooks['execute.before'](shellInput(ROOT, 'echo HARNESS_DENY'));
+  await wasArmed;
+  await p.dispose();
+  fail(new Error('boom'));
+  const err = await call.then(
+    () => null,
+    (e) => e,
+  );
+  assert.ok(err instanceof Error, 'the armed deny is thrown after a dispose');
+  assert.ok(err.message.startsWith('R\n\n'), err.message);
+});
+
+test('foreign session drops an armed deny', async () => {
+  const r = await repo();
+  const other = await repo();
+  const P = 'ses_armedforeignroot00000000001';
+  const C = 'ses_armedforeignchild000000001';
+  let armed;
+  const wasArmed = new Promise((resolve) => {
+    armed = resolve;
+  });
+  let fail;
+  const gate = new Promise((_resolve, reject) => {
+    fail = reject;
+  });
+  const p = await plugin({
+    dir: r.dir,
+    sessions: { [P]: { id: P, location: { directory: r.dir } }, [C]: { id: C, parentID: P } },
+    factory: async () => ({
+      handlers: [],
+      dispatch: async (event, opts) => {
+        if (event.type !== 'tool.before') return { notices: [] };
+        opts.onArm('a', 'R', 'arm');
+        armed();
+        await gate;
+      },
+    }),
+  });
+  p.emit('session.created', P, { location: { directory: r.dir } });
+  p.emit('session.created', C, { parentID: P });
+  await sleep(20);
+  const call = p.hooks['execute.before'](shellInput(C, 'echo HARNESS_DENY'));
+  await wasArmed;
+  p.emit('session.created', C, { parentID: P, location: { directory: other.dir } });
+  await sleep(20);
+  fail(new Error('boom'));
+  await call; // a foreign session drops the armed deny instead of throwing
+});
+
 test('a correction after the walk settles does not let a stale hook consume the migrated mark', async () => {
   // `begin` must read the identity generation when it starts waiting, not when it resumes: a
   // correction that lands after the walk returned the provisional (C, main) and before `begin`
@@ -3321,4 +3421,24 @@ test('a correction after the walk settles does not let a stale hook consume the 
     await p.dispose();
   }
   assert.ok(corrected.length > 0, `the window delivers the compaction as the corrected (G, C) (gaps ${corrected})`);
+});
+
+// The requires push rule of the delivery skill's gate, as a rule file (design D2).
+const PUSH_RULE_FILE = `---\npointer: "see AGENTS.md"\ngates: ["^\\\\s*git\\\\s+push\\\\b"]\nrequires: ["verify-pass"]\n---\nPush rule.\n`;
+
+test('push gate on OpenCode: a failing verify-pass proof denies execute.before', async () => {
+  const r = await repo();
+  await r.write('.agents/hooked-rules/push.md', PUSH_RULE_FILE);
+  const handler = {
+    ...hookedRules,
+    proofs: { 'verify-pass': () => 'verify-pass: the content changed since the last pass' },
+  };
+  const p = await plugin({ dir: r.dir, handlers: [handler] });
+  await assert.rejects(
+    p.hooks['execute.before'](shellInput(ROOT, 'git push')),
+    (err) =>
+      err instanceof Error &&
+      err.message.includes('Push rule.') &&
+      err.message.includes('verify-pass: the content changed since the last pass'),
+  );
 });

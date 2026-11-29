@@ -997,6 +997,137 @@ test('a vanished group is skipped without delay', async () => {
   assert.ok(elapsed < 1000, `returned after ${elapsed} ms`);
 });
 
+// ---- fail-closed arming through the worker (design "Runtime fail-closed arming") ----------------
+
+const beforeEvent = () => ({ type: 'tool.before', host: 'claude-code', tool: { kind: 'shell' }, command: 'x' });
+
+test('fail-closed message arms the busy event', async () => {
+  const p = await proxy(
+    'armer',
+    `
+    export default {
+      name: 'armer', events: ['tool.before'], timeouts: { 'tool.before': 300 },
+      handle(ev, c) { c.failClosed('R'); return new Promise(() => {}); },
+    };
+  `,
+  );
+  const out = await rt([p]).dispatch(beforeEvent(), { ...ids, hostDeadline: Date.now() + 2000 });
+  assert.ok(out.deny.startsWith('R\n\n'), out.deny);
+  assert.match(out.deny, /timed out/);
+});
+
+test('worker exit after arming denies', async () => {
+  const p = await proxy(
+    'exiter',
+    `
+    export default {
+      name: 'exiter', events: ['tool.before'],
+      handle(ev, c) { c.failClosed('R'); process.exit(1); },
+    };
+  `,
+  );
+  const out = await rt([p]).dispatch(beforeEvent(), { ...ids, hostDeadline: Date.now() + 3000 });
+  assert.ok(out.deny.startsWith('R\n\n'), out.deny);
+});
+
+test('late fail-closed is dropped', async () => {
+  const p = await proxy(
+    'latearm',
+    `
+    export default {
+      name: 'latearm', events: ['tool.before'],
+      handle(ev, c) {
+        if (ev.mode === 'arm') {
+          setTimeout(() => c.failClosed('LATE'), 100);
+          return null;
+        }
+        return new Promise((_resolve, reject) => setTimeout(() => reject(new Error('boom')), 200));
+      },
+    };
+  `,
+  );
+  const r = rt([p]);
+  const first = await r.dispatch({ ...beforeEvent(), mode: 'arm' }, ids);
+  assert.equal(first.deny, undefined);
+  const second = await r.dispatch({ ...beforeEvent(), mode: 'throw' }, { ...ids, hostDeadline: Date.now() + 3000 });
+  assert.equal(second.deny, undefined, 'the late message must not arm the next event');
+  assert.match(second.notices[0], /hook latearm failed on tool\.before: boom/);
+});
+
+test('timer throw after arming denies', async () => {
+  const p = await proxy(
+    'thrower',
+    `
+    export default {
+      name: 'thrower', events: ['tool.before'], timeouts: { 'tool.before': 2000 },
+      handle(ev, c) { c.failClosed('R'); setTimeout(() => { throw new Error('late'); }, 0); return new Promise(() => {}); },
+    };
+  `,
+  );
+  const out = await rt([p]).dispatch(beforeEvent(), { ...ids, hostDeadline: Date.now() + 4000 });
+  assert.ok(out.deny.startsWith('R\n\n'), out.deny);
+  assert.match(out.deny, /late/);
+});
+
+test('a proof cannot arm', async () => {
+  const p = await proxy(
+    'proofarm',
+    `
+    export default {
+      name: 'proofarm', events: ['tool.before'],
+      proofs: { p: (c) => { c.failClosed('x'); return null; } },
+      async handle(ev, c) { await c.proof('p'); throw new Error('boom'); },
+    };
+  `,
+  );
+  const out = await rt([p]).dispatch(beforeEvent(), { ...ids, hostDeadline: Date.now() + 3000 });
+  assert.equal(out.deny, undefined);
+  assert.match(out.notices[0], /hook proofarm failed on tool\.before: boom/);
+});
+
+test('replenish survives a Worker constructor failure', async () => {
+  const { Worker } = await import('node:worker_threads');
+  const ENTRY = join(ASSETS.hookRuntime, 'lib', 'worker-entry.mjs');
+  const dir = writeTool(
+    join(repo.dir, '.agents', 'harness', 'workerfail'),
+    'workerfail',
+    `
+    export default {
+      name: 'workerfail', events: ['tool.before'],
+      handle(ev, c) { c.failClosed('R'); process.exit(1); },
+    };
+  `,
+  );
+  let calls = 0;
+  const p = await startWorker(dir, {
+    tool: 'workerfail',
+    createWorker: (gen) => {
+      calls += 1;
+      if (calls === 2) throw new Error('no second worker');
+      return new Worker(ENTRY, {
+        workerData: { handlerPath: join(dir, 'handler.mjs'), workerGen: gen },
+        stdout: true,
+        stderr: true,
+      });
+    },
+  });
+  proxies.push(p);
+  let unhandled;
+  const onUnhandled = (err) => {
+    unhandled = err;
+  };
+  process.on('unhandledRejection', onUnhandled);
+  try {
+    const out = await rt([p]).dispatch(beforeEvent(), { ...ids, hostDeadline: Date.now() + 3000 });
+    assert.ok(out.deny.startsWith('R\n\n'), out.deny);
+    await sleep(100);
+    assert.equal(unhandled, undefined, 'the failed replenish must not leak an unhandled rejection');
+    assert.equal(calls, 2, 'the replacement worker was attempted once');
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+  }
+});
+
 test('runtime.close with a cleanup deadline kills a TERM-trapping group while its spawn is in flight', async () => {
   const dir = scratch('closer');
   const marker = join(dir, 'pgid');

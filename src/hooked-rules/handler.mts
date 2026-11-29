@@ -1,17 +1,19 @@
-// The hooked-rules handler (design D4, D5): delivers rule texts at a skill, a `/<skill>` prompt or
+// The hooked-rules handler (design D2–D5): delivers rule texts at a skill, a `/<skill>` prompt or
 // a successful command, denies a gated command once, and keeps one ledger per agent context. It also
 // keeps the session file, shared by the session's agent contexts, that records the apply flag and the
-// change names the turn end reads. Any failure passes the host's call with the manual text (design
-// D6); the event budget stays the runtime default because the handler does no process work.
-import { decide, stopText } from './lib/deliver.mts';
+// change names the turn end reads. Outside an applying `requires` gate any failure passes the host's
+// call with the manual text (design D6); a gate arms fail-closed, resolves its proofs in parallel
+// under a cutoff 1.5 s before its deadline, and declares a 20 s `tool.before` budget.
+import { decide, requiredRules, requiresDenial, stopText, PROOF_RESERVE_MS } from './lib/deliver.mts';
 import { bump, holdLock, readLedgerState, withLedger } from './lib/ledger.mts';
-import { loadRules } from './lib/rules.mts';
+import { loadRules, ruleText } from './lib/rules.mts';
 import { readSession, recordSession, SESSION_LOST, sessionDir, withSession, writeSession } from './lib/session.mts';
 import { changeRoots, finalizePending } from './lib/stops.mts';
 import { stopsConfig } from './lib/stops-config.mts';
 import type { DecisionResult, Ledger } from './lib/deliver.types.mts';
 import type { EventPayload, Handler, HandlerContext, HandlerResult, WorkerContext } from './lib/handler.types.mts';
-import type { RuleIssue, RuleLoad, RuleOptions } from './lib/rules.types.mts';
+import type { LedgerOptions } from './lib/ledger.types.mts';
+import type { Rule, RuleIssue, RuleLoad, RuleOptions } from './lib/rules.types.mts';
 import type { StopRecord, UseSession } from './lib/session.types.mts';
 
 type Ctx = HandlerContext & Partial<Pick<WorkerContext, 'lock'>> & { stateDir: string };
@@ -44,6 +46,42 @@ let stopCounter = 0;
 const newStopId = (): string =>
   `${process.pid}-${Date.now().toString(36)}-${stopCounter++}-${Math.random().toString(36).slice(2)}`;
 
+const errText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/**
+ * Resolve each distinct proof name once, in parallel, racing every call against one timer at the
+ * deadline's proof reserve (design D3). A proof still pending at the cutoff becomes
+ * `<name>: proof timed out`, and a rejected or synchronously throwing call becomes `<name>: <error>`.
+ * Both handlers are attached before the race, so a proof that settles after the cutoff can never
+ * reject unhandled; the timer is cleared once every race has settled.
+ */
+async function resolveProofs(names: string[], ctx: Ctx): Promise<Map<string, string | null>> {
+  if (names.length === 0) return new Map();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const cutoff = new Promise<null>((resolve) => {
+    timer = setTimeout(resolve, Math.max(0, ctx.deadline - PROOF_RESERVE_MS - Date.now()), null);
+  });
+  try {
+    const entries = await Promise.all(
+      names.map(async (name) => {
+        // `Promise.resolve().then` catches a proof that throws synchronously; the rejection handler
+        // below makes a late rejection a value instead of an unhandled rejection.
+        const proof = Promise.resolve()
+          .then(() => ctx.proof(name))
+          .then(
+            (value) => value ?? null,
+            (error) => `${name}: ${errText(error)}`,
+          );
+        const value = await Promise.race([proof, cutoff.then(() => `${name}: proof timed out`)]);
+        return [name, value] as const;
+      }),
+    );
+    return new Map(entries);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // A folder that cannot be read at all is not an invalid rule among valid siblings: it rejects, so the
 // runtime emits its fail-open notice with this handler's manual. Individual file errors stay in the
 // load result, so valid siblings keep delivering and the startup report names each bad file.
@@ -69,24 +107,36 @@ const resultOf = (value: DecisionResult): HandlerResult | null => {
 };
 
 /**
- * The hooked-rules handler; `loadRules` lets a test supply the rules it matches, and `withSession`
- * lets it drive the session lock's late-takeover path without a real race.
+ * The hooked-rules handler; `loadRules` lets a test supply the rules it matches, `withSession` lets it
+ * drive the session lock's late-takeover path without a real race, and `ledgerHooks` passes the
+ * ledger's test seam into its locked operation.
  */
 export function createHookedRulesHandler({
   loadRules: load = loadRules,
   withSession: useSession = withSession,
+  ledgerHooks,
 }: {
   loadRules?: LoadRules;
   withSession?: UseSession;
+  ledgerHooks?: LedgerOptions['hooks'];
 } = {}): Handler {
   // A moment or a gate: decide on the ledger under its lock, then record what the call decided, and
   // keep the session-wide facts (the apply flag and the change names) that the turn end reads. The
   // deadline and abort check sits right before the write, so a result the runtime drops is not
   // recorded as delivered. A match or persistence failure rejects, so the runtime shows the manual
   // notice and the host's call still passes. Most shell events match no rule: an unlocked read of both
-  // files proves that and skips both locks, so a sibling shell call cannot contend for either.
-  const deliver = async (stateDir: string, event: EventPayload, ctx: Ctx, options: RuleOptions) => {
-    const check = (ledger: Ledger) => decide(loadChecked(load, ctx, options).rules, ledger, event);
+  // files proves that and skips both locks, so a sibling shell call cannot contend for either. A gate
+  // passes the rules it matched and the proofs it resolved, so nothing is reloaded between the arming
+  // and the decision.
+  const deliver = async (
+    stateDir: string,
+    event: EventPayload,
+    ctx: Ctx,
+    options: RuleOptions,
+    rules?: Rule[],
+    proofs?: ReadonlyMap<string, string | null>,
+  ) => {
+    const check = (ledger: Ledger) => decide(rules ?? loadChecked(load, ctx, options).rules, ledger, event, proofs);
     const operation = (ledger: Ledger, locked: boolean): { ledger: Ledger; value: DecisionResult } | null => {
       const decision = check(ledger);
       if (!locked) {
@@ -102,6 +152,7 @@ export function createHookedRulesHandler({
     const ledgerOptions = {
       live: () => !expired(ctx),
       lock: ctx.lock,
+      hooks: ledgerHooks,
       skip: (ledger: Ledger, corrupt: boolean) => {
         if (expired(ctx)) return true;
         if (corrupt) return false;
@@ -143,6 +194,34 @@ export function createHookedRulesHandler({
       return resultOf(await withLedger<DecisionResult>(stateDir, operation, ledgerOptions));
     } finally {
       await held.release();
+    }
+  };
+
+  // A `requires` gate (design D2–D4) on a shell command: the applying rules and their proofs resolve
+  // before the ledger lock, the handler arms fail-closed first, and the whole delivery is wrapped so a
+  // failure after the gate matched cannot pass the command. The step-1 rules and the proof map go into
+  // every decision, so a rule edited between two loads cannot drop the denial.
+  const gatedCommand = async (stateDir: string, event: EventPayload, ctx: Ctx, options: RuleOptions) => {
+    const rules = loadChecked(load, ctx, options).rules;
+    const applied = requiredRules(rules, typeof event.command === 'string' ? event.command : '');
+    if (applied.length === 0) return deliver(stateDir, event, ctx, options);
+    const names = [...new Set(applied.flatMap((rule) => rule.requires))];
+    // This text is not capped: it is the last thing the agent reads if the handler dies before it
+    // returns, and it names every rule the command would have checked.
+    const texts = applied.map((rule) => ruleText(rule.body)).join('\n\n');
+    ctx.failClosed?.(`${texts}\n\nhooked-rules could not check ${names.join(', ')}; retry the command`);
+    const proofs = await resolveProofs(names, ctx);
+    const denial = requiresDenial(applied, proofs);
+    try {
+      const result = await deliver(stateDir, event, ctx, options, rules, proofs);
+      if (result !== null && 'deny' in result) return result;
+      return denial === null ? result : { deny: denial };
+    } catch {
+      // A lock that cannot be won, a lock taken over, an expired call, or a state file that cannot be
+      // read or written must not pass a failing gate: the denial is returned unrecorded. When every
+      // proof held the 0.2.0 fail-open still applies, and a deny-once rule matched by the same command
+      // stays unrecorded, so it denies at its next matching call.
+      return denial === null ? null : { deny: denial };
     }
   };
 
@@ -230,6 +309,7 @@ export function createHookedRulesHandler({
   return {
     name: 'hooked-rules',
     events: [...EVENTS],
+    timeouts: { 'tool.before': 20000 },
     manual: MANUAL,
     async handle(event: EventPayload, ctx: Ctx) {
       const stateDir = ctx?.stateDir;
@@ -253,7 +333,7 @@ export function createHookedRulesHandler({
         case 'tool.before':
           // A gate is checked on a shell command only; an edit or read call never denies.
           if (event.tool?.kind !== 'shell') return null;
-          return deliver(stateDir, event, ctx, options);
+          return gatedCommand(stateDir, event, ctx, options);
         case 'tool.after':
           if (event.ok !== true) return null;
           return deliver(stateDir, event, ctx, options);

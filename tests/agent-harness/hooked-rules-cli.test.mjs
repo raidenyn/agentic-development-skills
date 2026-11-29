@@ -64,7 +64,7 @@ test('install: fresh install copies the tool, records the lock, adds the section
   assert.ok(existsSync(join(r.dir, HR_TOOL, 'cli.mjs')));
   assert.ok(existsSync(join(r.dir, HR_TOOL, 'handler.mjs')));
   const entry = json(r, LOCK).tools['hooked-rules'];
-  assert.equal(entry.version, '0.2.0');
+  assert.equal(entry.version, '0.3.0');
   assert.ok(entry.files['cli.mjs']);
   assert.ok(entry.files['lib/pointers.mjs']);
   assert.deepEqual(json(r, CONFIG)['hooked-rules'], {});
@@ -92,44 +92,44 @@ test('install: a repeated install exits 0 and changes nothing', async () => {
   assert.equal(read(r, `${HR_TOOL}/handler.mjs`), before.handler);
 });
 
-test('install: a lock with hook-runtime 0.1.6 refuses and changes nothing; check also fails', async () => {
+test('install: a lock with hook-runtime 0.2.2 refuses and changes nothing; check also fails', async () => {
   const r = await withRuntime();
-  setLockVersion(r, 'hook-runtime', '0.1.6');
+  setLockVersion(r, 'hook-runtime', '0.2.2');
   const lockText = read(r, LOCK);
 
   const out = await hr(r, 'install');
   assert.equal(out.code, 1);
-  assert.match(out.stderr, /hooked-rules needs agent-harness-hook-runtime 0\.2\.0 or newer; update it first\./);
+  assert.match(out.stderr, /hooked-rules needs agent-harness-hook-runtime 0\.3\.0 or newer; update it first\./);
   assert.equal(read(r, LOCK), lockText);
   assert.equal(existsSync(join(r.dir, HR_TOOL)), false);
   assert.equal(json(r, CONFIG)['hooked-rules'], undefined);
 
   const check = await hr(r, 'check');
   assert.equal(check.code, 1);
-  assert.match(check.stderr, /0\.2\.0 or newer/);
+  assert.match(check.stderr, /0\.3\.0 or newer/);
 });
 
-test('install: versions compare numerically on major.minor.patch (0.10.0 is newer than 0.2.0)', async () => {
+test('install: versions compare numerically on major.minor.patch (0.10.0 is newer than 0.3.0)', async () => {
   const r = await withRuntime();
   setLockVersion(r, 'hook-runtime', '0.10.0');
   const out = await hr(r, 'install');
   assert.equal(out.code, 0, out.stderr);
-  assert.equal(json(r, LOCK).tools['hooked-rules'].version, '0.2.0');
+  assert.equal(json(r, LOCK).tools['hooked-rules'].version, '0.3.0');
 });
 
-test('install and update: a 0.0.9 lock entry makes install refuse with "use update" and update install 0.2.0', async () => {
+test('install and update: a 0.0.9 lock entry makes install refuse with "use update" and update install 0.3.0', async () => {
   const r = await withRuntime();
   assert.equal((await hr(r, 'install')).code, 0);
   setLockVersion(r, 'hooked-rules', '0.0.9');
 
   const refused = await hr(r, 'install');
   assert.equal(refused.code, 1);
-  assert.match(refused.stderr, /hooked-rules 0\.0\.9 is installed; use update to install 0\.2\.0/);
+  assert.match(refused.stderr, /hooked-rules 0\.0\.9 is installed; use update to install 0\.3\.0/);
   assert.equal(json(r, LOCK).tools['hooked-rules'].version, '0.0.9');
 
   const updated = await hr(r, 'update');
   assert.equal(updated.code, 0, updated.stderr);
-  assert.equal(json(r, LOCK).tools['hooked-rules'].version, '0.2.0');
+  assert.equal(json(r, LOCK).tools['hooked-rules'].version, '0.3.0');
 });
 
 test('check and update: an edited copied file fails check with its path, and update refuses', async () => {
@@ -380,12 +380,12 @@ test('install and check: a malformed hook-runtime version is refused instead of 
 
     const out = await hr(r, 'install');
     assert.equal(out.code, 1, version);
-    assert.match(out.stderr, /hooked-rules needs agent-harness-hook-runtime 0\.2\.0 or newer; update it first\./);
+    assert.match(out.stderr, /hooked-rules needs agent-harness-hook-runtime 0\.3\.0 or newer; update it first\./);
     assert.equal(json(r, LOCK).tools['hooked-rules'], undefined, version);
 
     const check = await hr(r, 'check');
     assert.equal(check.code, 1, version);
-    assert.match(check.stderr, /0\.2\.0 or newer/, version);
+    assert.match(check.stderr, /0\.3\.0 or newer/, version);
   }
 });
 
@@ -398,13 +398,13 @@ test('install, update and check: a non-string hook-runtime version is refused', 
   for (const mode of ['install', 'update']) {
     const out = await hr(r, mode);
     assert.equal(out.code, 1, mode);
-    assert.match(out.stderr, /hooked-rules needs agent-harness-hook-runtime 0\.2\.0 or newer; update it first\./);
+    assert.match(out.stderr, /hooked-rules needs agent-harness-hook-runtime 0\.3\.0 or newer; update it first\./);
     assert.equal(json(r, LOCK).tools['hooked-rules'], undefined, mode);
   }
 
   const check = await hr(r, 'check');
   assert.equal(check.code, 1);
-  assert.match(check.stderr, /0\.2\.0 or newer/);
+  assert.match(check.stderr, /0\.3\.0 or newer/);
 });
 
 test('pointers: an undecodable AGENTS.md reports "cannot be read" and is left byte-identical', async () => {
