@@ -59,22 +59,36 @@ const clean = (id: unknown): string => {
   return s === '' || /^\.+$/.test(s) ? `_${s}` : s;
 };
 
-export function rootSessionStateDir({ repoRoot, tool, host, sessionId }: SessionKey): string {
-  const dir = join(toolStateDir(repoRoot, tool), 'sessions', `${clean(host)}-${clean(sessionId)}`);
+export function rootSessionStatePath({ repoRoot, tool, host, sessionId }: SessionKey): string {
+  return join(toolStateDir(repoRoot, tool), 'sessions', `${clean(host)}-${clean(sessionId)}`);
+}
+
+export function rootSessionStateDir(key: SessionKey): string {
+  const dir = rootSessionStatePath(key);
   mkdirSync(dir, { recursive: true });
   return dir;
 }
 
 // <git common dir>/agent-harness/<tool>/sessions/<host>-<session>: session state that follows the
-// session across the repository's worktrees. In a main checkout it is rootSessionStateDir.
-export function commonSessionDir({ repoRoot, tool, host, sessionId }: SessionKey): string {
-  const dir = join(gitCommonDir(repoRoot), 'agent-harness', tool, 'sessions', `${clean(host)}-${clean(sessionId)}`);
+// session across the repository's worktrees. In a main checkout it is rootSessionStatePath.
+export function commonSessionPath({ repoRoot, tool, host, sessionId }: SessionKey): string {
+  return join(gitCommonDir(repoRoot), 'agent-harness', tool, 'sessions', `${clean(host)}-${clean(sessionId)}`);
+}
+
+export function commonSessionDir(key: SessionKey): string {
+  const dir = commonSessionPath(key);
   mkdirSync(dir, { recursive: true });
   return dir;
 }
 
-export function sessionStateDir({ repoRoot, tool, host, sessionId, agentId }: SessionKey): string {
-  const dir = join(rootSessionStateDir({ repoRoot, tool, host, sessionId }), clean(agentId ?? 'main'));
+// The `*Path` helpers never create the directory: use them for existence and removal checks, so a
+// session that never had state leaves no directory behind. The `*Dir` helpers create it for a write.
+export function sessionStatePath({ repoRoot, tool, host, sessionId, agentId }: SessionKey): string {
+  return join(rootSessionStatePath({ repoRoot, tool, host, sessionId }), clean(agentId ?? 'main'));
+}
+
+export function sessionStateDir(key: SessionKey): string {
+  const dir = sessionStatePath(key);
   mkdirSync(dir, { recursive: true });
   return dir;
 }

@@ -182,6 +182,15 @@ test('block texts are joined at turn.end, with combined ack and release', async 
   assert.deepEqual(seen, ['ack a', 'ack b', 'rel a', 'rel b']);
 });
 
+test('verify gate and hooked-rules both block', async () => {
+  const out = await rt([
+    { name: 'verify-gate', events: ['turn.end'], handle: () => ({ block: 'B' }) },
+    { name: 'hooked-rules', events: ['turn.end'], handle: () => ({ block: 'A' }) },
+  ]).dispatch({ type: 'turn.end', host: 'claude-code', background: 0 }, ids);
+  assert.equal(out.block, `A${JOIN}B`, 'hooked-rules is first by name, joined with a blank line');
+  assert.deepEqual(out.outcomes, { 'hooked-rules': 'result', 'verify-gate': 'result' });
+});
+
 test('keeps stale texts and joins them in name order', async () => {
   const out = await rt([
     { name: 'b', events: ['turn.end'], handle: () => ({ context: 'B', stale: 'sb' }) },
@@ -397,4 +406,201 @@ test('a proof called without a signal is aborted at its deadline', async () => {
   const text = await rt([owner]).proof('slow', { ...ids, deadline: Date.now() + 80 });
   assert.match(text, /proof slow timed out/);
   assert.equal(aborted, true);
+});
+
+// ---- skill declarations (design D1) ------------------------------------------------------------
+
+test('declaredKinds accepts skill', () => {
+  assert.deepEqual(declaredKinds({ tools: ['shell', 'skill'] }), ['shell', 'skill']);
+});
+
+test('a handler declaring skill is called for a skill read and not for a plain read', async () => {
+  const handler = { name: 'h', events: ['tool.after'], tools: ['shell', 'skill'], handle: () => ({ context: 'x' }) };
+  const r = rt([handler]);
+  const skillRead = await r.dispatch(
+    { type: 'tool.after', host: 'claude-code', tool: { name: 'Read', kind: 'read', input: {} }, skill: 'x' },
+    ids,
+  );
+  assert.equal(skillRead.context, 'x');
+  const plainRead = await r.dispatch(
+    { type: 'tool.after', host: 'claude-code', tool: { name: 'Read', kind: 'read', input: {} } },
+    ids,
+  );
+  assert.equal(plainRead.context, undefined);
+});
+
+// ---- fail-closed arming (design D? / spec "Runtime fail-closed arming") --------------------------
+
+const before = (extra = {}) => ({
+  type: 'tool.before',
+  host: 'claude-code',
+  tool: { kind: 'shell' },
+  command: 'x',
+  ...extra,
+});
+
+test('armed handler that throws denies', async () => {
+  const out = await rt([
+    {
+      name: 'a',
+      events: ['tool.before'],
+      handle: (_e, c) => {
+        c.failClosed('R');
+        throw new Error('boom');
+      },
+    },
+  ]).dispatch(before(), ids);
+  assert.ok(out.deny.startsWith(`R${JOIN}hook a failed on tool.before: boom`), out.deny);
+  assert.equal(out.outcomes.a, 'failed-closed');
+});
+
+test('armed handler past its deadline denies', async () => {
+  const out = await rt([
+    {
+      name: 'a',
+      events: ['tool.before'],
+      timeouts: { 'tool.before': 50 },
+      handle: (_e, c) => {
+        c.failClosed('R');
+        return new Promise(() => {});
+      },
+    },
+  ]).dispatch(before(), { ...ids, hostDeadline: Date.now() + 1500 });
+  assert.ok(out.deny.startsWith(`R${JOIN}`), out.deny);
+  assert.match(out.deny, /timed out/);
+});
+
+test('armed invalid value denies', async () => {
+  const out = await rt([
+    {
+      name: 'a',
+      events: ['tool.before'],
+      handle: (_e, c) => {
+        c.failClosed('R');
+        return { context: 'x' };
+      },
+    },
+  ]).dispatch(before(), ids);
+  assert.ok(out.deny.startsWith(`R${JOIN}`), out.deny);
+});
+
+test('null after arming passes', async () => {
+  const out = await rt([
+    {
+      name: 'a',
+      events: ['tool.before'],
+      handle: (_e, c) => {
+        c.failClosed('R');
+        return null;
+      },
+    },
+  ]).dispatch(before(), ids);
+  assert.equal(out.deny, undefined);
+});
+
+test('arming on tool.after is ignored', async () => {
+  const out = await rt([
+    {
+      name: 'a',
+      events: ['tool.after'],
+      handle: (_e, c) => {
+        c.failClosed('R');
+        throw new Error('boom');
+      },
+    },
+  ]).dispatch({ type: 'tool.after', host: 'claude-code' }, ids);
+  assert.equal(out.deny, undefined);
+  assert.deepEqual(out.notices, ['hook a failed on tool.after: boom. Do this step by hand.']);
+});
+
+test('empty text does not arm', async () => {
+  const out = await rt([
+    {
+      name: 'a',
+      events: ['tool.before'],
+      handle: (_e, c) => {
+        c.failClosed('');
+        throw new Error('boom');
+      },
+    },
+  ]).dispatch(before(), ids);
+  assert.equal(out.deny, undefined);
+});
+
+test('unarmed throw still fails open', async () => {
+  const out = await rt([
+    {
+      name: 'a',
+      events: ['tool.before'],
+      handle: () => {
+        throw new Error('boom');
+      },
+    },
+  ]).dispatch(before(), ids);
+  assert.equal(out.deny, undefined);
+  assert.match(out.notices[0], /hook a failed on tool\.before: boom/);
+});
+
+test('a proof cannot arm', async () => {
+  const owner = {
+    name: 'owner',
+    events: [],
+    proofs: {
+      p: (c) => {
+        c.failClosed('x');
+        return null;
+      },
+    },
+    handle: () => null,
+  };
+  const out = await rt([
+    owner,
+    {
+      name: 'asker',
+      events: ['tool.before'],
+      handle: async (_e, c) => {
+        await c.proof('p');
+        throw new Error('boom');
+      },
+    },
+  ]).dispatch(before(), ids);
+  assert.equal(out.deny, undefined);
+  assert.match(out.notices[0], /hook asker failed on tool\.before: boom/);
+});
+
+test('onArm clears after a null result', async () => {
+  const calls = [];
+  await rt([
+    {
+      name: 'a',
+      events: ['tool.before'],
+      handle: (_e, c) => {
+        c.failClosed('R');
+        return null;
+      },
+    },
+  ]).dispatch(before(), { ...ids, onArm: (...args) => calls.push(args) });
+  assert.deepEqual(calls, [
+    ['a', 'R', 'arm'],
+    ['a', null, 'result'],
+  ]);
+});
+
+test('onArm keeps a valid deny', async () => {
+  const calls = [];
+  await rt([
+    {
+      name: 'a',
+      events: ['tool.before'],
+      handle: (_e, c) => {
+        c.failClosed('R');
+        return { deny: 'D' };
+      },
+    },
+  ]).dispatch(before(), { ...ids, onArm: (...args) => calls.push(args) });
+  assert.deepEqual(calls.at(-1), ['a', 'D', 'result']);
+  assert.equal(
+    calls.some(([, text]) => text === null),
+    false,
+  );
 });

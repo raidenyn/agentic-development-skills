@@ -1,0 +1,301 @@
+// Generated from src/hooked-rules/lib/deliver.mts by scripts/build.mts. Do not edit.
+// Delivery at a skill, a `/<skill>` prompt or a successful command, the deny-once and proof gates, and
+// the capped join (design D2, D4, ported from veles's scripts/agent_rules.py: _moment_rules,
+// _capped_texts, _gate, _live). Pure: `decide` returns the next ledger and never mutates its arguments.
+import { ruleText } from './rules.mjs';
+
+export const CONTEXT_CAP = 9000; // UTF-8 bytes of the emitted text
+// The part of the handler's deadline the proof resolution leaves for the ledger and the session file
+// (design D3); the handler owns the timer, this module only publishes the reserve.
+export const PROOF_RESERVE_MS = 1500;
+const RULE_SEPARATOR = '\n\n'; // one blank line between two rule texts
+
+/** The `<name>` of a prompt whose first word is `/<name>`, or null. */
+export function promptSkill(prompt) {
+  if (!prompt) return null;
+  const match = /^\s*(\S+)/.exec(prompt);
+  if (match === null) return null;
+  const word = match[1];
+  if (!word.startsWith('/') || word.length < 2) return null;
+  return word.slice(1);
+}
+
+/**
+ * The included rules and their joined text: a prefix, then each whole rule text in rule-name order,
+ * at most CONTEXT_CAP UTF-8 bytes. The prefix and the blank line after it count against the cap, so
+ * a stop line leaves less room for rules; when no rule fits, the text is the prefix alone, with no
+ * trailing blank line.
+ */
+export function capped(items, prefix = '') {
+  const included = [];
+  const parts = [];
+  let size = Buffer.byteLength(prefix, 'utf8');
+  const sorted = [...items].sort(([a], [b]) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  for (const [rule, part] of sorted) {
+    if (!part) continue; // unreachable for a parsed rule; a rule with no text is never credited
+    // Existing callers pass no prefix, so their first rule keeps no separator; a prefix always has one
+    // blank line after it once a rule follows.
+    const lead = parts.length > 0 || prefix !== '' ? RULE_SEPARATOR : '';
+    const added = Buffer.byteLength(lead, 'utf8') + Buffer.byteLength(part, 'utf8');
+    if (size + added > CONTEXT_CAP) continue;
+    included.push(rule);
+    parts.push(part);
+    size += added;
+  }
+  const text =
+    parts.length === 0
+      ? prefix
+      : prefix === ''
+        ? parts.join(RULE_SEPARATOR)
+        : `${prefix}${RULE_SEPARATOR}${parts.join(RULE_SEPARATOR)}`;
+  return { included, text };
+}
+
+/** The stop line naming the change: the reminder's first line, counted against CONTEXT_CAP. */
+export const STOP_LINE = (change) =>
+  `Change \`${change}\` has an apply receipt and no finalize receipt. Run verify if it has not run, then finalize now. If a rule requires you to ask the user, or the user told you to stop, say which and end your turn; the next stop is not blocked.`;
+
+/** The stop block for a change: the stop line, one blank line, then the rule texts that fit. */
+export function stopText(rules, change) {
+  return capped(
+    rules.map((rule) => [rule, ruleText(rule.body)]),
+    STOP_LINE(change),
+  ).text;
+}
+
+const byName = (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+
+/** The command split at the shell separators a gate is matched per segment with. */
+export function segments(command) {
+  return command.split(/[;&|\n]/);
+}
+
+/**
+ * The rules with `requires` whose gate matches one segment that none of their exempt patterns match,
+ * in name order. This is the set whose proofs the handler resolves (design D2).
+ */
+export function requiredRules(rules, command) {
+  if (rules.length === 0) return [];
+  const parts = segments(command);
+  return rules
+    .filter(
+      (rule) =>
+        rule.requires.length > 0 &&
+        parts.some(
+          (part) =>
+            rule.gates.some((pattern) => pattern.regex.test(part)) &&
+            !rule.exempt.some((pattern) => pattern.regex.test(part)),
+        ),
+    )
+    .sort(byName);
+}
+
+// veles's proof check: only `null` holds. A missing answer is unresolved, and an empty failure text
+// still fails instead of passing on a truthiness check.
+function proofFailure(name, proofs) {
+  const value = proofs?.get(name);
+  if (value === undefined) return `${name}: proof was not resolved`;
+  if (value === null) return null;
+  return value === '' ? `${name}: proof failed` : value;
+}
+
+// Each failing requires rule's deny text: the rule text, a blank line, then its failures in
+// `requires` order separated by blank lines. In rule-name order.
+function requiresParts(rules, proofs) {
+  return rules
+    .map((rule) => [rule, rule.requires.map((name) => proofFailure(name, proofs))])
+    .filter(([, failures]) => failures.some((failure) => failure !== null))
+    .map(([rule, failures]) => [
+      rule,
+      `${ruleText(rule.body)}${RULE_SEPARATOR}${failures.filter((failure) => failure !== null).join(RULE_SEPARATOR)}`,
+    ])
+    .sort(([a], [b]) => byName(a, b));
+}
+
+// The text cut to at most CONTEXT_CAP UTF-8 bytes on a code-point boundary, ending with `…`; a text
+// that already fits is returned unchanged.
+function cutToCap(text) {
+  const buffer = Buffer.from(text, 'utf8');
+  if (buffer.length <= CONTEXT_CAP) return text;
+  const ellipsis = '…';
+  let end = CONTEXT_CAP - Buffer.byteLength(ellipsis, 'utf8');
+  while (end > 0 && (buffer[end] & 0xc0) === 0x80) end -= 1;
+  return `${buffer.subarray(0, end).toString('utf8')}${ellipsis}`;
+}
+
+/**
+ * The capped denial text of the failing requires rules among `applied` (callers pass only rules from
+ * `requiredRules`), or null when every proof holds. A denial too large for CONTEXT_CAP is truncated on
+ * a UTF-8 boundary and ends with `…`; it is never dropped.
+ */
+export function requiresDenial(rules, proofs) {
+  const parts = requiresParts(rules, proofs);
+  if (parts.length === 0) return null;
+  return cutToCap(parts.map(([, text]) => text).join(RULE_SEPARATOR));
+}
+
+// The gate patterns a requires rule matched, per segment, as the ledger records them.
+function gatePatterns(rule, command) {
+  const parts = segments(command);
+  return sorted(
+    rule.gates.filter((pattern) => parts.some((part) => pattern.regex.test(part))).map((pattern) => pattern.source),
+  );
+}
+
+/** The entry for rule when it was recorded at the current generation, or null. */
+function liveEntry(ledger, rule) {
+  const entry = ledger.entries[rule.name];
+  if (entry === undefined || entry.sha256 !== rule.sha256 || entry.generation < ledger.generation) return null;
+  return entry;
+}
+
+// Whether the event's skill is one the rule's `skills` lists. A SKILL.md read also answers to each
+// listed name's part after the last `:` (veles `_skill_dirs`); a Skill call matches exactly.
+function skillMatches(rule, event) {
+  const skill = event.skill;
+  if (skill === undefined) return false;
+  if (rule.skills.includes(skill)) return true;
+  if (event.skillVia !== 'read') return false;
+  return rule.skills.some((name) => name.slice(name.lastIndexOf(':') + 1) === skill);
+}
+
+const sorted = (values) => [...new Set(values)].sort();
+
+// veles's SessionState.put: a live entry keeps its patterns and triggers and gains the new ones, and
+// stays delivered once either step delivered; an entry of another generation is replaced.
+function put(ledger, rule, state, patterns, triggers) {
+  const existing = liveEntry(ledger, rule);
+  const entry = {
+    sha256: rule.sha256,
+    generation: ledger.generation,
+    state: existing?.state === 'delivered' || state === 'delivered' ? 'delivered' : 'pending',
+    patterns: sorted([...(existing?.patterns ?? []), ...patterns]),
+    triggers: sorted([...(existing?.triggers ?? []), ...triggers]),
+  };
+  return { ...ledger, entries: { ...ledger.entries, [rule.name]: entry } };
+}
+
+// veles's _moment_rules: the rules and the triggers this event matched, sorted by rule name.
+function momentMatches(rules, event) {
+  if (event.type === 'prompt') {
+    const skill = promptSkill(event.prompt ?? '');
+    if (skill === null) return [];
+    const trigger = `skill:${skill}`;
+    return rules.filter((rule) => rule.skills.includes(skill)).map((rule) => [rule, [trigger]]);
+  }
+  if (event.type !== 'tool.after' || event.ok !== true) return [];
+  const command = event.tool?.kind === 'shell' && typeof event.command === 'string' ? event.command : null;
+  const matches = [];
+  for (const rule of rules) {
+    const triggers = [];
+    if (skillMatches(rule, event)) triggers.push(`skill:${event.skill}`);
+    if (command !== null) {
+      for (const pattern of rule.commands) {
+        if (pattern.regex.test(command)) triggers.push(`command:${pattern.source}`);
+      }
+    }
+    if (triggers.length > 0) matches.push([rule, sorted(triggers)]);
+  }
+  return matches;
+}
+
+function moment(rules, ledger, event) {
+  const fresh = [];
+  for (const [rule, triggers] of momentMatches(rules, event)) {
+    const entry = liveEntry(ledger, rule);
+    if (entry !== null && entry.state === 'delivered' && triggers.every((trigger) => entry.triggers.includes(trigger)))
+      continue;
+    fresh.push([rule, triggers]);
+  }
+  const { included, text } = capped(fresh.map(([rule]) => [rule, ruleText(rule.body)]));
+  if (included.length === 0) return { result: null, ledger };
+  const matched = new Map(fresh);
+  let next = ledger;
+  for (const rule of included) {
+    next = put(next, rule, 'delivered', liveEntry(next, rule)?.patterns ?? [], matched.get(rule) ?? []);
+  }
+  return { result: { context: text }, ledger: next };
+}
+
+// veles's _gate: a rule without `requires` is denied once, confirmed on a pending pattern, denied
+// again with the union for another gate, and passed once delivered. A rule with `requires` is denied
+// on every matching call while any proof fails, recorded delivered, and untouched when they hold.
+// Inclusion picks the failing requires denials first, truncating them rather than dropping them, and
+// fits deny-once rules into the remaining budget; the texts are emitted in rule-name order.
+function gate(rules, ledger, event, proofs) {
+  const command = event.tool?.kind === 'shell' && typeof event.command === 'string' ? event.command : null;
+  if (command === null) return { result: null, ledger };
+  const failing = requiresParts(requiredRules(rules, command), proofs);
+  const denied = new Map();
+  let next = ledger;
+  for (const rule of rules) {
+    if (rule.requires.length > 0) continue; // follows the requires branch through requiredRules
+    const patterns = sorted(
+      rule.gates.filter((pattern) => pattern.regex.test(command)).map((pattern) => pattern.source),
+    );
+    if (patterns.length === 0) continue;
+    const entry = liveEntry(next, rule);
+    if (entry === null) {
+      denied.set(rule.name, { rule, patterns, state: 'pending' });
+    } else if (entry.state === 'pending') {
+      if (patterns.some((pattern) => entry.patterns.includes(pattern))) {
+        next = put(next, rule, 'delivered', entry.patterns, []);
+      } else {
+        denied.set(rule.name, { rule, patterns: sorted([...patterns, ...entry.patterns]), state: 'pending' });
+      }
+    }
+  }
+  const denyOnce = [...denied.values()].map(({ rule }) => [rule, ruleText(rule.body)]);
+  let included;
+  let text;
+  if (failing.length === 0) {
+    if (denyOnce.length === 0) return { result: null, ledger: next };
+    const cappedDeny = capped(denyOnce);
+    included = cappedDeny.included;
+    text = cappedDeny.text;
+  } else {
+    const failingText = failing.map(([, part]) => part).join(RULE_SEPARATOR);
+    if (Buffer.byteLength(failingText, 'utf8') > CONTEXT_CAP) {
+      // The denial never fits with anything else, so the cut is the whole text and every failing
+      // requires rule stays recorded.
+      included = failing.map(([rule]) => rule);
+      text = cutToCap(failingText);
+    } else {
+      let remaining = CONTEXT_CAP - Buffer.byteLength(failingText, 'utf8');
+      const kept = denyOnce
+        .sort(([a], [b]) => byName(a, b))
+        .filter(([, part]) => {
+          const cost = Buffer.byteLength(RULE_SEPARATOR, 'utf8') + Buffer.byteLength(part, 'utf8');
+          if (cost > remaining) return false;
+          remaining -= cost;
+          return true;
+        });
+      const merged = [...failing, ...kept].sort(([a], [b]) => byName(a, b));
+      included = merged.map(([rule]) => rule);
+      text = merged.map(([, part]) => part).join(RULE_SEPARATOR);
+    }
+  }
+  for (const rule of included) {
+    if (rule.requires.length > 0) {
+      next = put(next, rule, 'delivered', gatePatterns(rule, command), []);
+    } else {
+      const { patterns, state } = denied.get(rule.name);
+      next = put(next, rule, state, patterns, []);
+    }
+  }
+  if (included.length === 0) return { result: null, ledger: next };
+  return { result: { deny: text }, ledger: next };
+}
+
+/** The result of one event and the ledger to write; records nothing when the event is not a moment or a gate. */
+export function decide(rules, ledger, event, proofs) {
+  switch (event.type) {
+    case 'prompt':
+    case 'tool.after':
+      return moment(rules, ledger, event);
+    case 'tool.before':
+      return gate(rules, ledger, event, proofs);
+    default:
+      return { result: null, ledger };
+  }
+}

@@ -2,12 +2,13 @@
 // Claude Code adapter (design D2 tool kinds, D3 event mapping and result delivery): hook payload to
 // normalized event, and merged dispatch result to the host's hook JSON.
 import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { skillFromPath } from './skill-path.mjs';
 
 export const HOST = 'claude-code';
 
 // Event -> host timeout in seconds, written by install into .claude/settings.json.
 export const CLAUDE_EVENTS = Object.freeze({
-  PreToolUse: 10,
+  PreToolUse: 30,
   PostToolUse: 1800,
   PostToolUseFailure: 1800,
   UserPromptSubmit: 10,
@@ -37,6 +38,7 @@ const KINDS = {
   Read: 'read',
   Glob: 'read',
   Grep: 'read',
+  Skill: 'skill',
 };
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -70,12 +72,23 @@ export function toEvent(payload, repoRoot) {
     const toolName = String(payload.tool_name ?? '');
     const input = isObject(payload.tool_input) ? payload.tool_input : {};
     const kind = Object.hasOwn(KINDS, toolName) ? KINDS[toolName] : 'other';
+    const base = typeof payload.cwd === 'string' && payload.cwd ? payload.cwd : repoRoot;
     event.tool = { name: toolName, kind, input, callId: payload.tool_use_id };
     if (kind === 'shell' && typeof input.command === 'string') event.command = input.command;
-    if (kind === 'edit') {
-      const base = typeof payload.cwd === 'string' && payload.cwd ? payload.cwd : repoRoot;
-      event.files = editFiles(input, repoRoot, base);
+    if (kind === 'edit') event.files = editFiles(input, repoRoot, base);
+    if (kind === 'skill') {
+      event.skillVia = 'call';
+      if (typeof input.skill === 'string' && input.skill) event.skill = input.skill;
     }
+    // Only the Read tool can read a skill file: Glob and Grep share the kind but never resolve one.
+    if (toolName === 'Read') {
+      const skill = skillFromPath(input.file_path, base);
+      if (skill) {
+        event.skill = skill;
+        event.skillVia = 'read';
+      }
+    }
+    if (type === 'tool.after') event.ok = name === 'PostToolUse';
   } else if (type === 'prompt') {
     event.prompt = typeof payload.prompt === 'string' ? payload.prompt : '';
   } else if (type === 'session.start') {
@@ -129,4 +142,18 @@ export function toOutput(hookEventName, merged = {}) {
     default:
       return null; // PreCompact has no channel; its notices are dropped.
   }
+}
+
+// The deny JSON a crash writes when a handler armed a tool.before call but the entry never wrote the
+// merged result. `armed` maps handler name to its armed text; order follows the name.
+export function crashOutput({ armed, written, reason = 'unknown error' }) {
+  if (written) return null;
+  const texts = Object.keys(armed)
+    .sort()
+    .map((name) => armed[name])
+    .filter((text) => typeof text === 'string' && text !== '');
+  if (!texts.length) return null;
+  const denial = `${texts.join(JOIN)}${JOIN}hook-runtime failed on tool.before: ${String(reason)}`;
+  const out = toOutput('PreToolUse', { deny: denial });
+  return out ? JSON.stringify(out) : null;
 }

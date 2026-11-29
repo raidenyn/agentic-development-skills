@@ -24,6 +24,7 @@ type Validated = {
   error?: string;
   ack?: () => unknown;
   release?: () => unknown;
+  settle?: () => unknown;
 };
 interface ProofCtx extends Partial<HandlerContext> {
   [key: string]: unknown;
@@ -34,6 +35,9 @@ export interface DispatchOptions {
   // Epoch ms by which the host stops waiting.
   hostDeadline?: number;
   workDeadline?: number;
+  // Tracks fail-closed arming: 'arm' when a tool.before handler arms, 'result' when its armed call
+  // ends (with the mergeable deny text, or null when the call produced no deny).
+  onArm?: (handler: string, text: string | null, phase: 'arm' | 'result') => void;
 }
 export interface RuntimeOptions {
   repoRoot: string;
@@ -74,7 +78,7 @@ export const OUTPUT_MS = 1000;
 export const LOAD_BUDGET_MS = 2000;
 
 const KINDS = ['deny', 'block', 'context'];
-const TOOL_KINDS: readonly ToolKind[] = ['shell', 'edit', 'read', 'other'];
+const TOOL_KINDS: readonly ToolKind[] = ['shell', 'edit', 'read', 'skill', 'other'];
 const JOIN = '\n\n';
 const byName = (a: { name: string }, b: { name: string }) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
@@ -143,6 +147,8 @@ function validate(result: unknown, type: HarnessEvent): Validated {
   if (kind === 'block') {
     if (typeof result.ack === 'function') out.ack = result.ack;
     if (typeof result.release === 'function') out.release = result.release;
+    // The supervisor's discard handle for a release-only worker callback, used on confirmed delivery.
+    if (typeof result.settle === 'function') out.settle = result.settle;
   }
   return out;
 }
@@ -171,10 +177,18 @@ export function declaredKinds(meta: unknown): ToolKind[] | null {
   return kinds;
 }
 
-// Whether any installed handler tool could want a tool call of this kind (design D2). A missing or
-// unreadable lock, tool.json or `tools` list means every kind, so the caller loads handlers instead
-// of skipping. Returns false only when every handler tool provably excludes the kind.
-export function anyHandlerWants(repoRoot: string, kind: ToolKind): boolean {
+// Whether a handler with these declared kinds (null for every kind) wants a tool event (design D1).
+// `skill` covers a skill call and a read of a skill file, whatever the event's kind.
+export function wantsEvent(kinds: readonly ToolKind[] | null, event: EventPayload): boolean {
+  if (!kinds) return true;
+  if (kinds.includes(event.tool?.kind ?? 'other')) return true;
+  return kinds.includes('skill') && event.skill !== undefined;
+}
+
+// Whether any installed handler tool could want a tool event (design D2). A missing or unreadable
+// lock, tool.json or `tools` list means every kind, so the caller loads handlers instead of
+// skipping. Returns false only when every handler tool provably excludes the event.
+export function anyHandlerWants(repoRoot: string, event: EventPayload): boolean {
   let lock: ReturnType<typeof readLock>;
   try {
     lock = readLock(repoRoot);
@@ -189,8 +203,7 @@ export function anyHandlerWants(repoRoot: string, kind: ToolKind): boolean {
       return true;
     }
     if (!isObject(meta) || meta.handler !== true) continue;
-    const kinds = declaredKinds(meta);
-    if (!kinds || kinds.includes(kind)) return true;
+    if (wantsEvent(declaredKinds(meta), event)) return true;
   }
   return false;
 }
@@ -230,6 +243,8 @@ export function createRuntime(
       config,
       signal: controller.signal,
       trace() {},
+      // A proof runs on behalf of the requesting event: it can never arm that event's deny.
+      failClosed() {},
     };
     ownerCtx.proof = (n: string) => proof(n, ownerCtx);
     try {
@@ -254,7 +269,7 @@ export function createRuntime(
     event: EventPayload,
     opts: DispatchOptions & { workDeadline: number; deadlines: Record<string, unknown>; config: Record<string, any> },
   ): Promise<Record<string, any>> {
-    const { workDeadline, deadlines, config, hostDeadline } = opts;
+    const { workDeadline, deadlines, config, hostDeadline, onArm } = opts;
     const type = event.type;
     const budget: number = positive(handler.timeouts?.[type]) ?? positive(deadlines?.[type]) ?? DEFAULT_DEADLINE_MS;
     const t0 = now();
@@ -263,6 +278,7 @@ export function createRuntime(
     const controller = new AbortController();
     let open = true;
     let traced: string | undefined;
+    let armed: string | null = null;
     const ctx: HandlerContext = {
       repoRoot,
       host,
@@ -276,11 +292,23 @@ export function createRuntime(
       trace: (outcome: unknown) => {
         if (open) traced = String(outcome);
       },
+      failClosed: (text: string) => {
+        if (open && type === 'tool.before' && typeof text === 'string' && text !== '') {
+          armed = text;
+          onArm?.(handler.name, text, 'arm');
+        }
+      },
     };
-    const fail = (reason: unknown) => ({
-      failure: failureNotice(handler.name, type, reason, handler.manual),
-      outcome: 'failed',
-    });
+    // An armed call that fails keeps its text and becomes a deny carrying the ordinary failure line.
+    const fail = (reason: unknown) => {
+      const line = failureNotice(handler.name, type, reason, handler.manual);
+      if (armed !== null) {
+        const text = `${armed}${JOIN}${line}`;
+        onArm?.(handler.name, text, 'result');
+        return { result: { kind: 'deny', text }, outcome: 'failed-closed' };
+      }
+      return { failure: line, outcome: 'failed' };
+    };
 
     let pending: Promise<unknown>;
     try {
@@ -320,12 +348,14 @@ export function createRuntime(
       if (isObject(first.value) && typeof first.value.release === 'function') callQuietly(first.value.release);
       return fail(v.error);
     }
+    // An armed call that ends cleanly keeps only the deny it produced, if any.
+    if (armed !== null) onArm?.(handler.name, v.kind === 'deny' ? (v.text as string) : null, 'result');
     return { result: v.kind ? v : null, outcome: traced ?? (v.kind ? 'result' : 'null') };
   }
 
   async function dispatch(
     event: EventPayload,
-    { sessionId, agentId, hostDeadline, workDeadline: wd }: DispatchOptions = {},
+    { sessionId, agentId, hostDeadline, workDeadline: wd, onArm }: DispatchOptions = {},
   ): Promise<DispatchResult> {
     const type = event?.type;
     const notices = [...problems];
@@ -348,6 +378,7 @@ export function createRuntime(
     const staleTexts: string[] = [];
     const acks: (() => unknown)[] = [];
     const releases: (() => unknown)[] = [];
+    const settles: (() => unknown)[] = [];
     const cleanups: Promise<unknown>[] = [];
     let cleanupUntil = -Infinity;
     let spent = false; // a timer can fire a little before Date.now() reaches its moment
@@ -357,7 +388,7 @@ export function createRuntime(
       if (type === 'tool.before' || type === 'tool.after') {
         // Validate on every tool dispatch so an in-process `tools: []` or an unknown kind means every kind.
         const kinds = declaredKinds(handler);
-        if (kinds && !kinds.includes(event.tool?.kind ?? 'other')) continue;
+        if (!wantsEvent(kinds, event)) continue;
       }
       if (configError || spent || now() >= workDeadline) {
         const reason = configError ?? "skipped, the event's time budget was used up";
@@ -372,6 +403,7 @@ export function createRuntime(
         hostDeadline,
         sessionId,
         agentId,
+        onArm,
       });
       outcomes[handler.name] = r.outcome;
       if (r.failure) notices.push(r.failure);
@@ -385,6 +417,7 @@ export function createRuntime(
         if (r.result.stale !== undefined) staleTexts.push(r.result.stale);
         if (r.result.ack) acks.push(r.result.ack);
         if (r.result.release) releases.push(r.result.release);
+        if (r.result.settle) settles.push(r.result.settle);
       }
     }
 
@@ -402,6 +435,10 @@ export function createRuntime(
     if (releases.length)
       out.release = async () => {
         for (const fn of releases) await callQuietly(fn);
+      };
+    if (settles.length)
+      out.settle = async () => {
+        for (const fn of settles) await callQuietly(fn);
       };
     return out;
   }

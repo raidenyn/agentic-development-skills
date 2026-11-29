@@ -22,7 +22,7 @@ export const OUTPUT_MS = 1000;
 export const LOAD_BUDGET_MS = 2000;
 
 const KINDS = ['deny', 'block', 'context'];
-const TOOL_KINDS = ['shell', 'edit', 'read', 'other'];
+const TOOL_KINDS = ['shell', 'edit', 'read', 'skill', 'other'];
 const JOIN = '\n\n';
 const byName = (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 const errText = (err) => (err instanceof Error ? err.message : String(err));
@@ -86,6 +86,8 @@ function validate(result, type) {
   if (kind === 'block') {
     if (typeof result.ack === 'function') out.ack = result.ack;
     if (typeof result.release === 'function') out.release = result.release;
+    // The supervisor's discard handle for a release-only worker callback, used on confirmed delivery.
+    if (typeof result.settle === 'function') out.settle = result.settle;
   }
   return out;
 }
@@ -114,10 +116,18 @@ export function declaredKinds(meta) {
   return kinds;
 }
 
-// Whether any installed handler tool could want a tool call of this kind (design D2). A missing or
-// unreadable lock, tool.json or `tools` list means every kind, so the caller loads handlers instead
-// of skipping. Returns false only when every handler tool provably excludes the kind.
-export function anyHandlerWants(repoRoot, kind) {
+// Whether a handler with these declared kinds (null for every kind) wants a tool event (design D1).
+// `skill` covers a skill call and a read of a skill file, whatever the event's kind.
+export function wantsEvent(kinds, event) {
+  if (!kinds) return true;
+  if (kinds.includes(event.tool?.kind ?? 'other')) return true;
+  return kinds.includes('skill') && event.skill !== undefined;
+}
+
+// Whether any installed handler tool could want a tool event (design D2). A missing or unreadable
+// lock, tool.json or `tools` list means every kind, so the caller loads handlers instead of
+// skipping. Returns false only when every handler tool provably excludes the event.
+export function anyHandlerWants(repoRoot, event) {
   let lock;
   try {
     lock = readLock(repoRoot);
@@ -132,8 +142,7 @@ export function anyHandlerWants(repoRoot, kind) {
       return true;
     }
     if (!isObject(meta) || meta.handler !== true) continue;
-    const kinds = declaredKinds(meta);
-    if (!kinds || kinds.includes(kind)) return true;
+    if (wantsEvent(declaredKinds(meta), event)) return true;
   }
   return false;
 }
@@ -168,6 +177,8 @@ export function createRuntime({ repoRoot, host, handlers = [], problems = [], no
       config,
       signal: controller.signal,
       trace() {},
+      // A proof runs on behalf of the requesting event: it can never arm that event's deny.
+      failClosed() {},
     };
     ownerCtx.proof = (n) => proof(n, ownerCtx);
     try {
@@ -188,7 +199,7 @@ export function createRuntime({ repoRoot, host, handlers = [], problems = [], no
   }
 
   async function runHandler(handler, event, opts) {
-    const { workDeadline, deadlines, config, hostDeadline } = opts;
+    const { workDeadline, deadlines, config, hostDeadline, onArm } = opts;
     const type = event.type;
     const budget = positive(handler.timeouts?.[type]) ?? positive(deadlines?.[type]) ?? DEFAULT_DEADLINE_MS;
     const t0 = now();
@@ -197,6 +208,7 @@ export function createRuntime({ repoRoot, host, handlers = [], problems = [], no
     const controller = new AbortController();
     let open = true;
     let traced;
+    let armed = null;
     const ctx = {
       repoRoot,
       host,
@@ -210,11 +222,23 @@ export function createRuntime({ repoRoot, host, handlers = [], problems = [], no
       trace: (outcome) => {
         if (open) traced = String(outcome);
       },
+      failClosed: (text) => {
+        if (open && type === 'tool.before' && typeof text === 'string' && text !== '') {
+          armed = text;
+          onArm?.(handler.name, text, 'arm');
+        }
+      },
     };
-    const fail = (reason) => ({
-      failure: failureNotice(handler.name, type, reason, handler.manual),
-      outcome: 'failed',
-    });
+    // An armed call that fails keeps its text and becomes a deny carrying the ordinary failure line.
+    const fail = (reason) => {
+      const line = failureNotice(handler.name, type, reason, handler.manual);
+      if (armed !== null) {
+        const text = `${armed}${JOIN}${line}`;
+        onArm?.(handler.name, text, 'result');
+        return { result: { kind: 'deny', text }, outcome: 'failed-closed' };
+      }
+      return { failure: line, outcome: 'failed' };
+    };
 
     let pending;
     try {
@@ -254,10 +278,12 @@ export function createRuntime({ repoRoot, host, handlers = [], problems = [], no
       if (isObject(first.value) && typeof first.value.release === 'function') callQuietly(first.value.release);
       return fail(v.error);
     }
+    // An armed call that ends cleanly keeps only the deny it produced, if any.
+    if (armed !== null) onArm?.(handler.name, v.kind === 'deny' ? v.text : null, 'result');
     return { result: v.kind ? v : null, outcome: traced ?? (v.kind ? 'result' : 'null') };
   }
 
-  async function dispatch(event, { sessionId, agentId, hostDeadline, workDeadline: wd } = {}) {
+  async function dispatch(event, { sessionId, agentId, hostDeadline, workDeadline: wd, onArm } = {}) {
     const type = event?.type;
     const notices = [...problems];
     const outcomes = {};
@@ -279,6 +305,7 @@ export function createRuntime({ repoRoot, host, handlers = [], problems = [], no
     const staleTexts = [];
     const acks = [];
     const releases = [];
+    const settles = [];
     const cleanups = [];
     let cleanupUntil = -Infinity;
     let spent = false; // a timer can fire a little before Date.now() reaches its moment
@@ -288,7 +315,7 @@ export function createRuntime({ repoRoot, host, handlers = [], problems = [], no
       if (type === 'tool.before' || type === 'tool.after') {
         // Validate on every tool dispatch so an in-process `tools: []` or an unknown kind means every kind.
         const kinds = declaredKinds(handler);
-        if (kinds && !kinds.includes(event.tool?.kind ?? 'other')) continue;
+        if (!wantsEvent(kinds, event)) continue;
       }
       if (configError || spent || now() >= workDeadline) {
         const reason = configError ?? "skipped, the event's time budget was used up";
@@ -303,6 +330,7 @@ export function createRuntime({ repoRoot, host, handlers = [], problems = [], no
         hostDeadline,
         sessionId,
         agentId,
+        onArm,
       });
       outcomes[handler.name] = r.outcome;
       if (r.failure) notices.push(r.failure);
@@ -316,6 +344,7 @@ export function createRuntime({ repoRoot, host, handlers = [], problems = [], no
         if (r.result.stale !== undefined) staleTexts.push(r.result.stale);
         if (r.result.ack) acks.push(r.result.ack);
         if (r.result.release) releases.push(r.result.release);
+        if (r.result.settle) settles.push(r.result.settle);
       }
     }
 
@@ -333,6 +362,10 @@ export function createRuntime({ repoRoot, host, handlers = [], problems = [], no
     if (releases.length)
       out.release = async () => {
         for (const fn of releases) await callQuietly(fn);
+      };
+    if (settles.length)
+      out.settle = async () => {
+        for (const fn of settles) await callQuietly(fn);
       };
     return out;
   }

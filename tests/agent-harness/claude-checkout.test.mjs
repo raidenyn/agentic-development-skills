@@ -72,6 +72,17 @@ async function worktreeOf(r, opts) {
   return wt;
 }
 
+// Installs hook-runtime and hooked-rules through their CLIs, as onboarding does.
+async function installHookedRules(repoRoot) {
+  for (const [tool, asset] of [
+    ['hook-runtime', ASSETS.hookRuntime],
+    ['hooked-rules', ASSETS.hookedRules],
+  ]) {
+    const out = await runNode(join(asset, 'cli.mjs'), ['install', '--repo', repoRoot], { cwd: repoRoot });
+    assert.equal(out.code, 0, `${tool} install failed: ${out.stderr}${out.stdout}`);
+  }
+}
+
 const prompt = (projectDir, cwd, env = {}) =>
   runNode(CLAUDE_MJS, [], {
     cwd: '/',
@@ -247,6 +258,101 @@ test('(guard) a project dir below the git top level, with cwd elsewhere in the c
   const out = await prompt(app, join(r.dir, 'docs'));
   assert.equal(out.code, 0, out.stderr);
   assert.equal(rootOf(out), app);
+});
+
+// ---- hooked-rules at a nested project dir and across worktrees ---------------------------------
+
+test('a nested CLAUDE_PROJECT_DIR still delivers an ordinary rule', async () => {
+  const r = await tempRepo();
+  cleanups.push(r.cleanup);
+  const nested = join(r.dir, 'app');
+  mkdirSync(nested, { recursive: true });
+  await installHookedRules(nested);
+  await r.write('app/.agents/hooked-rules/hello.md', '---\npointer: "hello"\nskills: ["hello"]\n---\nHello rule.\n');
+  const payload = { ...fixture('UserPromptSubmit', nested), prompt: '/hello' };
+  const out = await runNode(CLAUDE_MJS, [], {
+    cwd: '/',
+    input: JSON.stringify(payload),
+    env: { CLAUDE_PROJECT_DIR: nested },
+  });
+  assert.equal(out.code, 0, out.stderr);
+  const text = JSON.parse(out.stdout).hookSpecificOutput.additionalContext;
+  assert.match(text, /Hello rule\./);
+  assert.doesNotMatch(text, /failed/);
+});
+
+test('a delegated child apply in a linked worktree arms the main checkout Stop', async () => {
+  const r = await tempRepo();
+  cleanups.push(r.cleanup);
+  await installHookedRules(r.dir);
+  await r.write('.agents/harness.json', JSON.stringify({ 'hooked-rules': { stops: ['superspec-finalize-pending'] } }));
+  await r.write(
+    '.agents/hooked-rules/z-stop.md',
+    '---\npointer: "finalize"\nstops: ["superspec-finalize-pending"]\n---\nFinalize before you stop.\n',
+  );
+  await r.write('openspec/changes/add-x/apply.md', '# Apply\n\n**Iteration**: 1\n');
+  r.git('add', '-A');
+  r.git('commit', '-q', '-m', 'hooked rules');
+  const wt = await worktreeOf(r);
+
+  // Prove the child events are served by the linked worktree's copy, not the main one: replace that
+  // copy with a wrapper that records its import and then delegates to the real entry.
+  const marker = join(wt.dir, 'delegated.log');
+  const installed = join(wt.dir, '.agents', 'harness', 'hook-runtime');
+  writeFileSync(join(installed, 'claude-real.mjs'), readFileSync(join(installed, 'claude.mjs'), 'utf8'));
+  writeFileSync(
+    join(installed, 'claude.mjs'),
+    [
+      "import { appendFileSync } from 'node:fs';",
+      "import * as real from './claude-real.mjs';",
+      `appendFileSync(${JSON.stringify(marker)}, 'served\\n');`,
+      'export const main = real.main;',
+      'export const closeAll = real.closeAll;',
+      '',
+    ].join('\n'),
+  );
+
+  const apply = {
+    ...fixture('PostToolUse-Bash', wt.dir),
+    tool_name: 'Skill',
+    tool_input: { skill: 'openspec-apply-change' },
+    agent_id: 'acce120c0d6e8559b',
+  };
+  const armed = await runNode(CLAUDE_MJS, [], {
+    cwd: '/',
+    input: JSON.stringify(apply),
+    env: { CLAUDE_PROJECT_DIR: r.dir },
+  });
+  assert.equal(armed.code, 0, armed.stderr);
+
+  const status = {
+    ...fixture('PostToolUse-Bash', wt.dir),
+    tool_input: { command: 'openspec status --change add-x' },
+    agent_id: 'acce120c0d6e8559b',
+  };
+  const recorded = await runNode(CLAUDE_MJS, [], {
+    cwd: '/',
+    input: JSON.stringify(status),
+    env: { CLAUDE_PROJECT_DIR: r.dir },
+  });
+  assert.equal(recorded.code, 0, recorded.stderr);
+  assert.deepEqual(
+    readFileSync(marker, 'utf8').trim().split('\n'),
+    ['served', 'served'],
+    'both child events were served by the linked worktree copy',
+  );
+
+  const stop = { ...fixture('Stop', r.dir), background_tasks: [] };
+  const out = await runNode(CLAUDE_MJS, [], {
+    cwd: '/',
+    input: JSON.stringify(stop),
+    env: { CLAUDE_PROJECT_DIR: r.dir },
+  });
+  assert.equal(out.code, 0, out.stderr);
+  const res = JSON.parse(out.stdout);
+  assert.equal(res.decision, 'block', out.stdout);
+  assert.match(res.reason, /Change `add-x` has an apply receipt/);
+  assert.match(res.reason, /Finalize before you stop\./);
 });
 
 // ---- the verify gate in the worktree ------------------------------------------------------------

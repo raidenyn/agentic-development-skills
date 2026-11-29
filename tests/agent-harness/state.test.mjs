@@ -12,7 +12,9 @@ const {
   acquireGateLock,
   writeJsonAtomic,
   sessionStateDir,
+  sessionStatePath,
   rootSessionStateDir,
+  rootSessionStatePath,
   gitDir,
   toolStateDir,
   updateGateLock,
@@ -50,6 +52,18 @@ test('sessionStateDir differs per agent', async () => {
   assert.equal(a, join(root, 'main'));
   assert.equal(b, join(root, 'a1'));
   assert.ok(!a.slice(base.length).includes('s/1'));
+  await r.cleanup();
+});
+
+test('a session state path exists without creating it', async () => {
+  const r = await tempRepo();
+  const key = { repoRoot: r.dir, tool: 'verify-gate', host: 'claude', sessionId: 's/1', agentId: 'a1' };
+  const path = sessionStatePath(key);
+  assert.equal(path, join(rootSessionStatePath(key), 'a1'));
+  assert.equal(existsSync(path), false, 'the path helper creates nothing');
+  assert.equal(existsSync(rootSessionStatePath(key)), false, 'nor its root');
+  assert.equal(sessionStateDir(key), path, 'the directory helper returns the same path');
+  assert.ok(existsSync(path), 'the directory helper creates it');
   await r.cleanup();
 });
 

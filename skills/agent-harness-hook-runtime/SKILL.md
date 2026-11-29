@@ -29,7 +29,14 @@ The tool runs on Node 22.0.0 or newer, has no npm dependencies, and uses plain `
 | `opencode.json` | `./.agents/harness/hook-runtime/opencode` added to `plugins`. |
 | `<git dir>/agent-harness/<tool>/` | Runtime state per tool and per session. It is outside the work tree and never committed. |
 
-Claude Code hook timeouts written by `install`: `PostToolUse`, `PostToolUseFailure`, `Stop` and `SubagentStop` 1800 s; `PreToolUse`, `UserPromptSubmit`, `PreCompact` and `SessionStart` 10 s.
+Claude Code hook timeouts written by `install`: `PostToolUse`, `PostToolUseFailure`, `Stop` and
+`SubagentStop` 1800 s; `UserPromptSubmit`, `PreCompact` and `SessionStart` 10 s; `PreToolUse` 30 s,
+because a proof-gated `tool.before` may wait for its proof.
+
+On Claude Code, `claude.mjs` does not assume the file: at each hook call it reads the `timeout` of every
+hook entry whose command contains `claude.mjs` in `.claude/settings.json` and `settings.local.json`, and
+uses the smallest as the host budget. An entry without a valid timeout counts as 10 s at `PreToolUse` and
+as the mapped value elsewhere. User and managed settings are not read.
 
 The runtime's own config key is `hook-runtime.deadlines`: `{"<event>": milliseconds}`. It overrides the 5 s default deadline for events where a handler declares no `timeouts` of its own. Unknown keys and unknown events fail `check`.
 
@@ -45,29 +52,32 @@ handler: { name, events, handle(event, context) -> result | null,
            manual?: text }                      // addition: what to do by hand when the handler fails
 event:   { type: tool.before | tool.after | prompt | turn.end | compact | session.start,
            host: "claude-code" | "opencode",
-           tool?: { name, kind: shell|edit|read|other, input, callId },   // callId: addition
+           tool?: { name, kind: shell|edit|read|skill|other, input, callId },  // callId: addition
            command?, files?, prompt?, afterCompact?,
+           skill?, skillVia?: "call"|"read", ok?,  // additions, tool events
            background? }                        // addition, turn.end: running subagents of this agent
 result:  { deny: text } | { context: text, stale?: string }        // stale: addition
        | { block: text, stale?: string, ack?: () -> void,
            release?: () -> void }        // ack, release, stale: additions
 context: { repoRoot, host, sessionId, agentId, deadline, signal, stateDir, config,
-           proof(name), trace(outcome) }        // signal, trace: additions
+           proof(name), trace(outcome), failClosed(text) }  // signal, trace, failClosed: additions
 ```
 
 The names marked as additions are optional and extend the RFC's handler shape without changing it.
 
 - **`events`** lists the types the handler wants. `handle` is called once per event, handlers one at a time in name order.
-- **`tools`** lists the tool kinds (`shell`, `edit`, `read`, `other`) the handler needs on `tool.before` and `tool.after`. Only a non-empty list of known kinds filters: a missing key, an empty array, a non-array value or an unknown kind means every kind is eligible. When it filters, a tool call of another kind is not dispatched to the handler. On Claude Code, handler loading is skipped only when every installed handler's `tool.json` proves it excludes the call's kind; a missing lock file is an empty lock and still skips, while an error thrown by a lock or `tool.json` metadata read loads handlers as before.
+- **`tools`** lists the tool kinds (`shell`, `edit`, `read`, `skill`, `other`) the handler needs on `tool.before` and `tool.after`. Only a non-empty list of known kinds filters: a missing key, an empty array, a non-array value or an unknown kind means every kind is eligible. When it filters, a tool call of another kind is not dispatched to the handler. A handler that declares `skill` is also called for any tool event that carries a `skill`, whatever its kind, so a rule handler can see a `SKILL.md` read without declaring `read`. On Claude Code, handler loading is skipped only when every installed handler's `tool.json` proves it excludes the call's kind; a missing lock file is an empty lock and still skips, while an error thrown by a lock or `tool.json` metadata read loads handlers as before.
 - **`tool`** is set on `tool.before` and `tool.after`. `command` is set for shell calls. `files` lists repo-relative paths for edit calls; paths outside the repo are dropped. On OpenCode a `patch` call lists its files only at `tool.after`, so its `tool.before` has `files: []`. `callId` is the same on a call's `tool.before` and `tool.after`.
+- **`skill`, `skillVia` and `ok`** are additions on tool events. `skill` names the invoked skill: on a `skill`-kind call it is Claude Code's `Skill` tool input `skill`, or on OpenCode the tool argument `id`, falling back to `name` (never the hook input's call id). On a plain `Read` or `read` whose real path ends in `/skills/<name>/SKILL.md` it is `<name>`, and the call keeps kind `read`. `skillVia` says which, `"call"` or `"read"`. A path that cannot be resolved has no `skill`. `ok` is set on `tool.after` and is `true` when the call completed: Claude Code `PostToolUse`, or OpenCode status `completed` and, for a shell call, exit `0`. It is `false` otherwise, for example on `PostToolUseFailure` or an OpenCode call that did not complete.
 - **`afterCompact: true`** on `session.start` means the context was compacted. Re-deliver whatever the model must not forget.
 - **`background`** is set at `turn.end`: the number of this agent's subagents still running. It is always 0 at a Claude Code subagent's turn end. A subagent's own turn end is a `turn.end` too, with `agentId` set to the subagent.
-- **`repoRoot`** is the checkout the agent is in. On Claude Code, when the event's `cwd` is in another worktree of the session's repository (same git common directory), that is the worktree's top level, and the event runs from the worktree's own copy of the runtime, so its tools and `.agents/harness.json` apply. A worktree reached through a symlink keeps that spelling. Otherwise it is `$CLAUDE_PROJECT_DIR`, as given, or the git top level of `cwd` when `CLAUDE_PROJECT_DIR` is unset.
+- **`repoRoot`** is the checkout the agent is in. On Claude Code, when the event's `cwd` is in another worktree of the session's repository (same git common directory), that is the worktree's top level, and the event runs from the worktree's own copy of the runtime, so its tools and `.agents/harness.json` apply. A worktree reached through a symlink keeps that spelling. Otherwise it is `$CLAUDE_PROJECT_DIR`, as given, or the git top level of `cwd` when `CLAUDE_PROJECT_DIR` is unset. On OpenCode, it is the git top level of the folder OpenCode set the plugin up for.
 - **`sessionId`** is the root session. **`agentId`** is `"main"` for the root agent and the subagent's id otherwise. An identity that cannot be resolved is treated as a root.
 - **`stateDir`** is `<git dir>/agent-harness/<tool>/sessions/<host>-<session>/<agent>`.
 - **`config`** is the handler's own section of `.agents/harness.json`, read fresh for every event.
 - **`deadline`** is the epoch ms after which the result is discarded. **`signal`** aborts at that moment; stop writing state when it does.
 - **`proof(name)`** runs another handler's named check, such as `verify-pass`, and returns null or a failure text.
+- **`failClosed(text)`** arms a deny for the current `tool.before` call. Only there, only while the call is open, and only for a non-empty string; elsewhere it does nothing. After arming, any failure of the handler for that event — a throw, a rejection, an invalid result, its deadline or a dead worker — becomes `{deny: text + "\n\n" + failure line}` instead of the fail-open notice. A clean result keeps whatever result the handler returned, and a clean null passes; the arm is never remembered beyond the event.
 - **`trace(outcome)`** names what the handler did, for example `"no-change"`. With `AGENT_HARNESS_TRACE=1`, each event appends a line to `<git dir>/agent-harness/hook-runtime/trace.jsonl` with the timings and every handler's outcome.
 - **`stale`** is the text to show if the result is superseded; the result itself is not delivered. Claude Code never uses it, because it never supersedes a result.
 
@@ -85,13 +95,16 @@ When several handlers answer, any `deny` wins, and the `block` and `context` tex
 On a block, the runtime calls `ack` once the host accepted it and `release` when it is known not to have been delivered. Charge any limit before returning the block, confirm it in `ack` and refund it in `release`.
 
 **Deadlines.** A handler's deadline is `timeouts[event]`, else `hook-runtime.deadlines[event]`, else 5000 ms. Each event also has a work deadline that the handler deadline cannot pass:
-- On Claude Code, the work deadline is the host timeout minus 7 s. That leaves about 3 s for the 10 s events and 1793 s for the 1800 s ones.
+- On Claude Code, the host timeout is the smallest `timeout` the project's settings files give this runtime's hook entry, falling back to the mapped value when no settings file has a runtime entry (an entry without a valid timeout counts as 10 s at `PreToolUse`). The work deadline is the host timeout minus 7 s, which leaves about 23 s for the 30 s `PreToolUse`, about 3 s for the 10 s events and 1793 s for the 1800 s ones.
 - On OpenCode, the clock of a turn end starts when its queued entry starts running.
+
+A settings timeout lower than the mapped value shrinks the work deadline with it, which is a path that can pass a gated command: it usually denies at its proof cutoff, but at 10 s the handler can be skipped before it arms. `check` fails on a runtime entry whose timeout differs from the mapped value, naming the found and expected values.
 
 A handler that would start after the work deadline is skipped and reported. Loading a handler is bounded at 2 s.
 
 **Fail open.** A throw, a rejection, a timeout or an invalid result skips that handler, and the host call proceeds. Where the event has a model channel, the model gets `hook <name> failed on <event>: <reason>.`, followed by the handler's `manual` text or `Do this step by hand.`.
-- On Claude Code, a `PreToolUse` failure goes out as `additionalContext` with no permission decision, so the command still runs.
+- A `tool.before` handler that armed with `failClosed` is the exception: every such failure becomes `{deny: armed text + "\n\n" + the failure line}`. `claude.mjs` also prints the armed text when its own process crashes or is killed after the arm and before it wrote output, so the command is denied rather than run.
+- On Claude Code, a `PreToolUse` failure of a handler that did not arm goes out as `additionalContext` with no permission decision, so the command still runs.
 - On Claude Code, a `Stop` or `SubagentStop` notice is a `systemMessage`, which only the user sees. `PreCompact` notices are dropped.
 - On OpenCode, a notice with no channel of its own, such as one at `tool.before` or after a failed tool call, is added to the system prompt at the session's next `context` hook.
 - The Claude Code entry always exits 0.
@@ -125,7 +138,7 @@ Event mapping:
 | `prompt` | `UserPromptSubmit` | session hook `prompt` |
 | `turn.end` | `Stop`, `SubagentStop` (except compaction's own `agent_type: ""` agent) | `session.execution.succeeded`, detached and queued per session |
 | `compact` | `PreCompact` | `session.compaction.started` |
-| `session.start` | `SessionStart` | the first event seen for a session, and the next `context` hook after a compaction |
+| `session.start` | `SessionStart` | the first event seen for a session the copy serves, and the next `context` hook after a compaction |
 
 Tool kinds:
 
@@ -134,10 +147,14 @@ Tool kinds:
 | `shell` | `Bash` | `shell`, `bash` |
 | `edit` | `Edit`, `Write`, `MultiEdit`, `NotebookEdit` | `patch`, `edit`, `write` |
 | `read` | `Read`, `Glob`, `Grep` | `read`, `glob`, `grep` |
-| `other` | everything else, `Agent` included | everything else, `subagent` and `skill` included |
+| `skill` | `Skill` | `skill` |
+| `other` | everything else, `Agent` included | everything else, `subagent` included |
+
+A `Read` or `read` of a skill's `SKILL.md` stays kind `read` and carries `skill`/`skillVia: "read"`, so a handler that declares `read` sees it as before. Use `skill` in a handler's `tools` to receive skill calls, and also any such read. A handler that declares only `other` no longer receives a Skill call, because a Skill call is now kind `skill`; declare `skill` (or no `tools` list) to keep seeing it.
 
 Host behaviour to know when you write a handler:
 - **Subagents run in the background on both hosts.** A root turn end can come while a subagent still edits, which is what `background` is for. Both hosts start a new root turn when the subagent finishes.
+- **On OpenCode, a plugin copy serves only the sessions of its own folder.** One OpenCode server can host several projects, worktrees and folders of one checkout. It sets up one copy of the plugin per session folder and sends a session's hooks to that copy only, but every copy receives every session's events. A copy serves a session's turn ends and compactions only when the session's folder is the copy's folder, so each turn end runs once, in the copy OpenCode set up for that folder; a session started in a subfolder is served by the subfolder's copy, which loads the same checkout's handlers. When OpenCode reports no folder, the session is served. When the lookup fails, a copy serves a session that has hook evidence: any of its hooks reached it (its prompt, a tool call or a `context` hook), or one of a known ancestor's, since a subagent's hooks reach its parent's copy. It skips the other sessions' turn ends and compactions, and reads the record again at the session's next execution start, turn end or compaction only while ownership remains undecided; hook evidence, or a later `session.created` folder, can decide it first, and then no further read is made. A slow lookup never skips a tool hook or its deny. A nested checkout or submodule is served by its own folder's copy, not the outer one. The fix is complete on a server only once every checkout it hosts runs 0.2.2: a copy of 0.2.1 still serves every session.
 - **On OpenCode, the parent is handed every round of a blocked subagent's work.** That includes the failing round before the fix, and the round after it.
 - **On OpenCode, a superseded turn-end result is not delivered as a block.** A result is superseded when a later turn has started before the result is ready. Its `release` is called. If no later turn end is queued and the result has `stale`, that text is sent as a message that does not resume the agent.
 - **One-shot `opencode run --standalone` gets no turn-end checks or blocks.** The process exits when the session goes idle, which kills the detached turn-end check, and the turn ends unverified. Use the long-lived server (`opencode serve` or the TUI), or run `node .agents/harness/verify-gate/cli.mjs run` afterwards.
@@ -151,7 +168,7 @@ Host behaviour to know when you write a handler:
    - It refuses before writing anything if `.claude/settings.json` or `opencode.json` is not plain JSON, for example with comments. In that case it prints the entries to add by hand.
    - Running it twice changes nothing.
 2. **Config.** `"hook-runtime": {}` needs nothing. Add `deadlines` only if a handler without its own `timeouts` needs more than 5 s.
-3. **CI.** Add `node .agents/harness/hook-runtime/cli.mjs check` to CI. It exits 1 when a copied file is missing, extra or differs from the lock, or when the section has errors.
+3. **CI.** Add `node .agents/harness/hook-runtime/cli.mjs check` to CI. It exits 1 when a copied file is missing, extra or differs from the lock, when the section has errors, or when a runtime hook entry is missing or its timeout differs from the mapped value (naming the event, the found and expected values and the `update` command). A repo with no `.claude/settings.json` passes: there is no entry to drift.
 4. **Commit** `.agents/`, `.claude/settings.json` and `opencode.json`.
 5. **Install handlers.** For example, run the `agent-harness-verify-gate` Onboard.
 6. **Verify live.** Start a new session on each host the repo uses, then:
@@ -163,12 +180,13 @@ Host behaviour to know when you write a handler:
 ## Update
 
 1. **Update.** From the newer skill folder, run `node <skill>/assets/hook-runtime/cli.mjs update --repo <repo>`.
-   - It replaces a copy whose files all match its lock, removes files the new version no longer has, rewrites the lock entry and merges the host configs again.
+   - It replaces a copy whose files all match its lock, removes files the new version no longer has, rewrites the lock entry, merges the host configs again, and sets each of its own hook entries' `timeout` to the mapped value.
+   - When it changed a timeout, it prints `restart Claude Code sessions, or review the hooks in /hooks, so the new timeouts apply`: a running session can keep the hook snapshot it started with, including an old timeout.
    - It refuses on an edited, missing or extra file, naming it. Restore the file with `git checkout -- .agents/harness/<tool>/<file>`, or delete the tool folder and its lock entry and install again. There is no override flag.
    - `install` refuses when a different version is installed, so use `update` for that.
 2. **Review** the diff of `.agents/` and the host configs.
-3. **Check.** Run `node .agents/harness/hook-runtime/cli.mjs check`.
-4. **Restart host sessions.** OpenCode loads the plugin and the handler workers once per process, so restart it. Claude Code loads the runtime for each hook call.
+3. **Check.** Run `node .agents/harness/hook-runtime/cli.mjs check`; it also fails on a runtime hook entry whose timeout is not the mapped one.
+4. **Restart host sessions.** OpenCode reloads the hook-runtime plugin when files in its plugin folder change, at its next request (handler workers load again with it); if a session still runs the old copy, restart OpenCode. An update that changes only a handler tool (for example the verify gate alone) does not touch the plugin's files, so restart OpenCode for it. Claude Code loads the runtime for each hook call.
 
 In the skill's own source repo, `assets/hook-runtime/` is generated from TypeScript under `src/hook-runtime/`; edit the source, never the assets. When you change it, bump `version` in `src/hook-runtime/tool.json` by hand and rebuild. Nothing enforces the bump yet. The lock's per-file hashes still show an outdated copy in a target repo.
 

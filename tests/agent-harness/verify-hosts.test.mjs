@@ -6,7 +6,7 @@ import { after, test } from 'node:test';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { ASSETS, fakeOpencodeCtx, runNode, until } from './helpers.mjs';
+import { ASSETS, fakeOpencodeCtx, fakeOpencodeServer, runNode, until } from './helpers.mjs';
 import { installBoth, toolStateDir, verifyRepo } from './verify-helpers.mjs';
 
 const { createOpencodePlugin } = await import(
@@ -103,7 +103,8 @@ test('an Edit outside editFiles prints nothing and traces edit-skipped', async (
 
 test('a no-change Stop prints nothing and its trace line says no-change', async () => {
   const r = await installed();
-  assert.equal(out(await stop(r)), null);
+  // The first Stop must stay untraced whatever the parent environment holds; only the second writes.
+  assert.equal(out(await stop(r, { env: { AGENT_HARNESS_TRACE: '' } })), null);
   assert.equal(r.log().length, 1);
   const res = await stop(r, { env: { AGENT_HARNESS_TRACE: '1' } });
   assert.equal(res.stdout, '');
@@ -140,6 +141,81 @@ const turn = (emit, sid) => {
   emit('session.execution.succeeded', sid);
 };
 
+// One plugin instance on one folder of a shared fake server, as OpenCode sets up one copy per
+// session folder. Each test disposes what it set up in its `finally`.
+/**
+ * @param {any} server
+ * @param {string} dir
+ * @param {{ get?: Function, worktree?: string }} [opts]
+ * @param {{ setTimer?: Function, clearTimer?: Function, fire?: Function }} [pluginOpts]
+ */
+async function onServer(server, dir, opts, pluginOpts) {
+  const f = server.ctx(dir, opts);
+  return { ...f, dispose: await createOpencodePlugin(pluginOpts).setup(f.ctx) };
+}
+
+// Holds the adapter's 2000 ms lookup budget so a controlled `get` is genuinely the read that drives
+// the ownership decision; every other delay goes to the real timer. `fire()` releases leftover
+// budgets at teardown so the process exits cleanly.
+function lookupClock() {
+  const held = new Set();
+  const setTimer = (fn, ms) => {
+    if (ms !== 2000) return setTimeout(fn, ms);
+    const timer = { fn };
+    held.add(timer);
+    return timer;
+  };
+  const clearTimer = (timer) => {
+    if (!held.delete(timer)) clearTimeout(timer);
+  };
+  const fire = () => {
+    const timers = [...held];
+    held.clear();
+    for (const { fn } of timers) fn();
+  };
+  return { setTimer, clearTimer, fire };
+}
+
+// A per-ctx `get` that holds one session id until the test releases it. A foreign turn end's only
+// wait before its ownership branch is this lookup, so releasing it and awaiting the settlement makes
+// the decision observable: after that branch a wrong-instance run starts at once, and a correct one
+// has nothing left to start.
+/** @param {any} server @param {string} sid */
+function heldGet(server, sid) {
+  let release;
+  const gate = new Promise((r) => {
+    release = r;
+  });
+  return {
+    release,
+    async get(sessionID) {
+      if (sessionID === sid) await gate;
+      if (!Object.hasOwn(server.sessions, sessionID)) {
+        const err = new Error(`session ${sessionID} not found`);
+        err.name = 'Session.NotFoundError';
+        throw err;
+      }
+      return server.sessions[sessionID];
+    },
+  };
+}
+
+/** Waits until `read()` has returned the same value for `ms`, so a detached run that starts late is counted. */
+async function unchanged(read, ms = 500) {
+  let last = read();
+  let since = Date.now();
+  while (Date.now() - since < ms) {
+    await new Promise((r) => setTimeout(r, 25));
+    const now = read();
+    if (now !== last) {
+      last = now;
+      since = Date.now();
+    }
+  }
+}
+
+const opencodeSession = (r, tool, sid) => join(toolStateDir(r.dir, tool), 'sessions', `opencode-${sid}`);
+
 test('two simultaneous failures at count two (two OpenCode sessions sharing a root): exactly one block, one notice', async () => {
   const r = await installed();
   r.fail();
@@ -167,14 +243,160 @@ test('two simultaneous failures at count two (two OpenCode sessions sharing a ro
   await p.close();
 });
 
-test('OpenCode: a no-change turn end writes a trace line with hostCreatedAt', async () => {
-  const r = await installed();
-  const p = await opencode(r);
-  turn(p.emit, ROOT);
-  await until(() => r.passRecord() !== null, 15000, 'a first full pass');
-  await new Promise((res) => setTimeout(res, 200));
-  process.env.AGENT_HARNESS_TRACE = '1';
+test("OpenCode: one server, two checkouts: a failing B never blocks A's session", async () => {
+  const SA = 'ses_checkoutA0000000000000001';
+  const SB = 'ses_checkoutB0000000000000001';
+  const a = await installed();
+  const b = await installed();
+  b.fail();
+  const server = fakeOpencodeServer({
+    sessions: {
+      [SA]: { id: SA, location: { directory: a.dir } },
+      [SB]: { id: SB, location: { directory: b.dir } },
+    },
+  });
+  // Each instance's lookup of the other's session is held until both own turns are observed, so the
+  // foreign turn end waits on the ownership branch instead of racing ahead of the barrier. The clock
+  // holds the adapter's 2000 ms budget, so the released read is the one that drives the decision.
+  const clock = lookupClock();
+  const aGet = heldGet(server, SB);
+  const bGet = heldGet(server, SA);
+  const aCtx = await onServer(server, a.dir, { get: aGet.get }, clock);
+  let bCtx;
   try {
+    bCtx = await onServer(server, b.dir, { get: bGet.get }, clock);
+    // The host routes each session's hooks to the instance of its folder; every instance gets every event.
+    await aCtx.hooks['session.prompt']({ sessionID: SA, prompt: { text: 'a' } });
+    await bCtx.hooks['session.prompt']({ sessionID: SB, prompt: { text: 'b' } });
+    turn(server.emit, SA);
+    turn(server.emit, SB);
+    await until(() => bCtx.calls.synthetic.some((s) => s.sessionID === SB && s.resume === true), 15000, "B's block");
+    // The synthetic is recorded before the adapter confirms the charge, so wait for B's own committed
+    // charge: its own turn end ran for real, not merely delivered a block.
+    await until(() => b.blocks('opencode', SB)?.charges.filter((c) => c.confirmed).length === 1, 15000, "B's charge");
+    await until(() => a.passRecord() !== null, 15000, "A's pass");
+    // Both own turns are done and both foreign lookups are in flight; release them. Their settlement is
+    // each foreign turn end's only await before its ownership branch, so after one macrotask the
+    // adapter has consumed the result; a wrong-instance run starts at once and the quiet window stays
+    // as the final backstop.
+    await until(() => bCtx.calls.get.includes(SA) && aCtx.calls.get.includes(SB), 15000, 'both foreign lookups');
+    aGet.release();
+    bGet.release();
+    await until(() => bCtx.calls.settled.includes(SA), 15000, "B's ownership decision for A's session");
+    await until(() => aCtx.calls.settled.includes(SB), 15000, "A's ownership decision for B's session");
+    await new Promise((r) => setImmediate(r));
+    await unchanged(() => `${a.log().length}:${b.log().length}`);
+    assert.equal(
+      b.log().length,
+      1,
+      `B ran 1 check, not one per turn end; it answered ${JSON.stringify(bCtx.calls.synthetic.map((s) => s.sessionID))}`,
+    );
+    assert.equal(b.blocks('opencode', SB)?.charges.length, 1, "B's own turn end committed one charge");
+    assert.deepEqual(
+      bCtx.calls.synthetic.filter((s) => s.sessionID === SA),
+      [],
+      "B never answered A's session",
+    );
+    assert.deepEqual(
+      aCtx.calls.synthetic.filter((s) => s.sessionID === SA && s.resume),
+      [],
+      'A never blocked its own passing session',
+    );
+    for (const tool of ['verify-gate', 'hook-runtime']) {
+      assert.equal(existsSync(opencodeSession(b, tool, SA)), false, `B has no ${tool} state for A's session`);
+      assert.equal(existsSync(opencodeSession(a, tool, SB)), false, `A has no ${tool} state for B's session`);
+    }
+  } finally {
+    if (bCtx) await bCtx.dispose();
+    await aCtx.dispose();
+    aGet.release();
+    bGet.release();
+    clock.fire();
+  }
+});
+
+test('OpenCode: a checkout used from two folders runs verify once per turn end', async () => {
+  const SS = 'ses_subfolder0000000000000001';
+  // A root-owned session whose start proves the root's stream advanced past SS's turn end (finding 2).
+  const CANARY = 'ses_rootstart0000000000000001';
+  const a = await installed();
+  a.fail();
+  const subDir = join(a.dir, 'sub');
+  mkdirSync(subDir);
+  const server = fakeOpencodeServer({
+    sessions: {
+      [SS]: { id: SS, location: { directory: subDir } },
+      [CANARY]: { id: CANARY, location: { directory: a.dir } },
+    },
+  });
+  // The root is seeded for SS and makes no lookup for it (design D1), so hold the canary's lookup to
+  // observe the root's SS decision: the same stream handles SS's turn end first, and its decision
+  // microtasks precede the canary lookup this test releases by hand. The clock holds the adapter's
+  // 2000 ms budget, so the released read is the one that drives the decision.
+  const clock = lookupClock();
+  const canaryGet = heldGet(server, CANARY);
+  const root = await onServer(server, a.dir, { get: canaryGet.get }, clock);
+  let sub;
+  try {
+    // The host publishes session.created before it sets up the subfolder's instance (apply.md).
+    server.emit('session.created', SS, { location: { directory: subDir }, subpath: 'sub' });
+    sub = await onServer(server, subDir, undefined, clock);
+    await sub.hooks['session.prompt']({ sessionID: SS, prompt: { text: 'x' } });
+    turn(server.emit, SS);
+    // Same event stream: the root's SS turn end is decided before it issues this later lookup.
+    server.emit('session.execution.started', CANARY);
+    await until(
+      () => [...root.calls.synthetic, ...sub.calls.synthetic].some((s) => s.sessionID === SS && s.resume),
+      15000,
+      'the block',
+    );
+    // The synthetic precedes the acknowledgement; wait for the committed charge of the one serve.
+    await until(
+      () => (a.blocks('opencode', SS)?.charges.filter((c) => c.confirmed).length ?? 0) >= 1,
+      15000,
+      'the committed charge',
+    );
+    // Release after the lookup is issued; its settlement proves the root passed SS's ownership branch,
+    // and one macrotask lets the adapter consume it before absence is asserted.
+    await until(() => root.calls.get.includes(CANARY), 15000, 'the root canary lookup');
+    canaryGet.release();
+    await until(() => root.calls.settled.includes(CANARY), 15000, "the root's SS decision");
+    await new Promise((r) => setImmediate(r));
+    await unchanged(() => a.log().length);
+    assert.equal(
+      a.log().length,
+      1,
+      `one check per turn end; root answered ${JSON.stringify(root.calls.synthetic.map((s) => s.sessionID))}, ` +
+        `sub answered ${JSON.stringify(sub.calls.synthetic.map((s) => s.sessionID))}`,
+    );
+    assert.equal(a.blocks('opencode', SS)?.charges.length, 1, 'one turn end, one charge');
+    const resumes = [...root.calls.synthetic, ...sub.calls.synthetic].filter((s) => s.sessionID === SS && s.resume);
+    assert.equal(resumes.length, 1, JSON.stringify(resumes));
+    assert.equal(sub.calls.synthetic.filter((s) => s.sessionID === SS && s.resume).length, 1);
+    assert.deepEqual(
+      root.calls.synthetic.filter((s) => s.sessionID === SS),
+      [],
+      'the root instance never answers the subfolder session, not even with a contended notice',
+    );
+  } finally {
+    if (sub) await sub.dispose();
+    await root.dispose();
+    canaryGet.release();
+    clock.fire();
+  }
+});
+
+test('OpenCode: a no-change turn end writes a trace line with hostCreatedAt', async () => {
+  const saved = process.env.AGENT_HARNESS_TRACE;
+  // The first pass must stay untraced even when the parent environment already turns tracing on.
+  delete process.env.AGENT_HARNESS_TRACE;
+  try {
+    const r = await installed();
+    const p = await opencode(r);
+    turn(p.emit, ROOT);
+    await until(() => r.passRecord() !== null, 15000, 'a first full pass');
+    await new Promise((res) => setTimeout(res, 200));
+    process.env.AGENT_HARNESS_TRACE = '1';
     const file = join(r.gitDir, 'agent-harness', 'hook-runtime', 'trace.jsonl');
     p.emit('session.execution.started', ROOT);
     p.emit('session.execution.succeeded', ROOT, {});
@@ -187,11 +409,12 @@ test('OpenCode: a no-change turn end writes a trace line with hostCreatedAt', as
     assert.deepEqual(t.outcomes, { 'verify-gate': 'no-change' });
     assert.equal(typeof t.hostCreatedAt, 'number');
     assert.ok(t.receivedAt <= t.settledAt);
+    assert.equal(r.log().length, 1);
+    await p.close();
   } finally {
-    delete process.env.AGENT_HARNESS_TRACE;
+    if (saved === undefined) delete process.env.AGENT_HARNESS_TRACE;
+    else process.env.AGENT_HARNESS_TRACE = saved;
   }
-  assert.equal(r.log().length, 1);
-  await p.close();
 });
 
 test('an OpenCode handler that spawns with default settings gets 5 s of work', async () => {
@@ -372,4 +595,60 @@ test('an unreadable tool.json falls back to the full load', async () => {
   assert.equal(res.code, 0, res.stderr);
   const text = JSON.parse(res.stdout).hookSpecificOutput.additionalContext;
   assert.match(text, /hook verify-gate was not loaded/);
+});
+
+// ---- skill fields: a rules-style declaration and skill-file reads (design D1) -----------------
+
+async function rulesStyleStub(r) {
+  const src = join(r.gitDir, 'src-skill-stub');
+  mkdirSync(src, { recursive: true });
+  writeFileSync(
+    join(src, 'tool.json'),
+    JSON.stringify({ name: 'skill-stub', version: '0.1.0', handler: true, tools: ['shell', 'skill'] }),
+  );
+  writeFileSync(
+    join(src, 'handler.mjs'),
+    "export default { name: 'skill-stub', events: ['tool.after'],\n" +
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: the string is source text that holds ${...} on purpose
+      '  handle: (e) => ({ context: `stub ${e.skill}|${e.skillVia}|${e.tool.kind}|${e.ok}` }) };\n',
+  );
+  const install = installTool({ sourceDir: src, repoRoot: r.dir });
+  assert.equal(install.code, 0, install.messages.join('\n'));
+}
+
+const readPayload = (r, path) => ({
+  ...JSON.parse(fxClaude('PostToolUse-Read', r.dir)),
+  tool_input: { file_path: join(r.dir, path) },
+});
+
+test('a plain Read and a missing SKILL.md with a rules-style handler installed are traced as skipped', async () => {
+  const r = await installed();
+  await rulesStyleStub(r);
+  await r.write('src/a.mts', 'a\n');
+  for (const path of ['src/a.mts', 'skills/x/SKILL.md']) {
+    const res = await claudeRun(r, JSON.stringify(readPayload(r, path)), { AGENT_HARNESS_TRACE: '1' });
+    assert.equal(res.code, 0, res.stderr);
+    assert.equal(res.stdout, '', path);
+    const t = traceLines(r).at(-1);
+    assert.equal(t.event, 'tool.after');
+    assert.equal(t.skipped, 'no-subscriber', path);
+    assert.deepEqual(t.outcomes, {});
+  }
+});
+
+test('a Read of a skill file loads the handlers and the rules-style stub sees the skill', async () => {
+  const r = await installed();
+  await rulesStyleStub(r);
+  await r.write('skills/agent-harness-verify-gate/SKILL.md', '# gate\n');
+  const res = await claudeRun(r, JSON.stringify(readPayload(r, 'skills/agent-harness-verify-gate/SKILL.md')), {
+    AGENT_HARNESS_TRACE: '1',
+  });
+  assert.equal(res.code, 0, res.stderr);
+  assert.equal(
+    JSON.parse(res.stdout).hookSpecificOutput.additionalContext,
+    'stub agent-harness-verify-gate|read|read|true',
+  );
+  const t = traceLines(r).at(-1);
+  assert.equal(typeof t.handlersLoadedAt, 'number');
+  assert.equal(t.outcomes['skill-stub'], 'result');
 });

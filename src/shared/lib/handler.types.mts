@@ -3,7 +3,7 @@
 
 export type HarnessEvent = 'tool.before' | 'tool.after' | 'prompt' | 'turn.end' | 'compact' | 'session.start';
 export type HostName = 'claude-code' | 'opencode' | (string & {});
-export type ToolKind = 'shell' | 'edit' | 'read' | 'other';
+export type ToolKind = 'shell' | 'edit' | 'read' | 'skill' | 'other';
 
 // A host event after the adapter normalized it. Fields beyond `type` and `host` depend on the type.
 export interface EventPayload {
@@ -14,6 +14,12 @@ export interface EventPayload {
   command?: string;
   // tool.after on an edit tool: repo-relative paths with forward slashes.
   files?: string[];
+  // on a tool event: the invoked skill's name, for a skill call or a read of its SKILL.md.
+  skill?: string;
+  // how a tool event reached the skill: a Skill call, or a Read of the skill file.
+  skillVia?: 'call' | 'read';
+  // tool.after: whether the call succeeded.
+  ok?: boolean;
   prompt?: string;
   afterCompact?: boolean;
   // turn.end: running background subagents.
@@ -42,6 +48,10 @@ export interface HandlerContext {
   config: Record<string, any>;
   proof(name: string): Promise<string | null>;
   trace(outcome: unknown): void;
+  // Arms a fail-closed deny for this tool.before call: any later failure of the handler (throw,
+  // reject, invalid value, deadline, dead worker) becomes a deny instead of a fail-open notice.
+  // Ignored outside tool.before, once the call has ended, and for an empty or non-string text.
+  failClosed(text: string): void;
 }
 
 export type HandlerResult =
@@ -83,6 +93,8 @@ export interface DispatchResult {
   stale?: string;
   ack?: () => Promise<void>;
   release?: () => Promise<void>;
+  // Discard a release-only block's delivery callback on confirmed delivery, without invoking release.
+  settle?: () => Promise<void>;
 }
 
 export interface SpawnOptions {

@@ -7,7 +7,7 @@ One hook runtime that connects Claude Code and OpenCode to installed handlers. I
 ## Requirements
 
 ### Requirement: Six normalized events
-The hook runtime SHALL turn host events into exactly six event types: `tool.before`, `tool.after`, `prompt`, `turn.end`, `compact` and `session.start`. Each tool event SHALL carry the tool's raw name, a kind (`shell`, `edit`, `read` or `other`) and its input. An edit event SHALL carry the edited paths relative to the repo root, dropping paths outside it, and a shell event SHALL carry the command.
+The hook runtime SHALL turn host events into exactly six event types: `tool.before`, `tool.after`, `prompt`, `turn.end`, `compact` and `session.start`. Each tool event SHALL carry the tool's raw name, a kind (`shell`, `edit`, `read`, `skill` or `other`) and its input. An edit event SHALL carry the edited paths relative to the repo root, dropping paths outside it, and a shell event SHALL carry the command. The Claude Code `Skill` tool and the OpenCode `skill` tool SHALL have kind `skill`.
 
 #### Scenario: Claude Code edit becomes tool.after
 - **WHEN** `claude.mjs` receives a `PostToolUse` payload for the `Edit` tool with `tool_input.file_path` inside the repo
@@ -16,6 +16,10 @@ The hook runtime SHALL turn host events into exactly six event types: `tool.befo
 #### Scenario: Path outside the repo
 - **WHEN** an edit event names a file outside the repo root
 - **THEN** that path is not in `files`
+
+#### Scenario: Skill tool kind
+- **WHEN** `claude.mjs` receives a `PreToolUse` for the `Skill` tool, or the OpenCode plugin's `execute.before` runs for the `skill` tool
+- **THEN** handlers receive a `tool.before` whose `tool.kind` is `skill`
 
 ### Requirement: Claude Code entry
 On Claude Code, one command, `node "$CLAUDE_PROJECT_DIR/.agents/harness/hook-runtime/claude.mjs"`, SHALL handle every hook event, dispatching on `hook_event_name`: `PreToolUse` to `tool.before`, `PostToolUse` and `PostToolUseFailure` to `tool.after`, `UserPromptSubmit` to `prompt`, `Stop` and `SubagentStop` to `turn.end`, `PreCompact` to `compact`, and `SessionStart` to `session.start`.
@@ -33,14 +37,14 @@ On Claude Code, one command, `node "$CLAUDE_PROJECT_DIR/.agents/harness/hook-run
 - **THEN** no handler is called and the output is empty
 
 ### Requirement: OpenCode entry
-On OpenCode, the host SHALL import the plugin `.agents/harness/hook-runtime/opencode/index.mjs`. It SHALL map the `execute.before` and `execute.after` tool hooks, the `prompt` session hook, the `session.execution.succeeded` event (turn end) and the `session.compaction.started` event to the six types, and the first event seen for a session to `session.start`.
+On OpenCode, the host SHALL import the plugin `.agents/harness/hook-runtime/opencode/index.mjs`. For each session the instance serves (see the OpenCode serving requirements), it SHALL map the `execute.before` and `execute.after` tool hooks, the `prompt` session hook, the `session.execution.succeeded` event (turn end) and the `session.compaction.started` event to the six types, and the first event it serves for that session to `session.start`.
 
 #### Scenario: OpenCode turn end becomes turn.end
-- **WHEN** the OpenCode plugin observes a `session.execution.succeeded` event for a session
+- **WHEN** the OpenCode plugin observes a `session.execution.succeeded` event for a session it serves
 - **THEN** handlers subscribed to `turn.end` are called once for that session, detached from the event stream
 
 #### Scenario: First event starts a session
-- **WHEN** the first event the plugin sees for a root session is a `prompt`
+- **WHEN** the first event the plugin sees for a root session it serves is a `prompt`
 - **THEN** handlers receive `session.start` for that session before the `prompt`
 
 ### Requirement: Running subagents
@@ -77,11 +81,15 @@ The runtime SHALL load `handler.mjs` from `.agents/harness/<tool>/` for each too
 - **THEN** nothing is denied and a failure notice names the handler
 
 ### Requirement: Handler context
-Every `handle` call SHALL receive the repo root, the host name, the session id, the agent context id (`main` for the root agent, a subagent's own id otherwise), a deadline and an abort signal that fires at it, a state folder unique to (tool, host, session, agent context) under `<git-dir>/agent-harness/`, the tool's config section, `proof(name)`, and `trace(outcome)`.
+Every `handle` call SHALL receive the repo root, the host name, the session id, the agent context id (`main` for the root agent, a subagent's own id otherwise), a deadline and an abort signal that fires at it, a state folder unique to (tool, host, session, agent context) under `<git-dir>/agent-harness/`, the tool's config section, `proof(name)`, `trace(outcome)`, and `failClosed(text)`.
 
 #### Scenario: Subagent state is separate
 - **WHEN** the root agent and a subagent of the same session trigger the same handler
 - **THEN** the two calls receive different agent context ids and different state folders
+
+#### Scenario: failClosed in a worker
+- **WHEN** a handler running in a worker calls `context.failClosed("x")`
+- **THEN** the call returns without throwing, and the supervisor records the armed text for that event
 
 ### Requirement: Result delivery on Claude Code
 On Claude Code, the runtime SHALL write the host's hook JSON: a `PreToolUse` deny decision, `additionalContext` for context, and `{decision: "block", reason}` for a block. A turn-end notice or turn-end context SHALL be a `systemMessage`, which reaches the user only, and a `PreCompact` notice SHALL be dropped. It SHALL flush the output and exit 0 on every path. It SHALL call a block result's `ack` after the output is written, and its `release` on any path that does not write it.
@@ -113,7 +121,7 @@ On OpenCode, turn-end context and notices SHALL be sent as a synthetic message t
 - **THEN** the command runs, and the notice is appended to `system` at that session's next `context` hook call
 
 ### Requirement: OpenCode turn-end slot
-On OpenCode, turn-end work SHALL run detached, one slot per session. Turn ends that arrive while the slot is busy SHALL be queued in order, and each SHALL run. A result whose start generation was overtaken by a newer `session.execution.started` SHALL NOT be delivered as a block, and its `release` SHALL be called.
+On OpenCode, turn-end work SHALL run detached, one slot per session. Turn ends that arrive while the slot is busy SHALL be queued in order, and each that the instance serves SHALL run; a turn end of a session the instance does not serve at that moment SHALL be dropped. A result whose start generation was overtaken by a newer `session.execution.started` SHALL NOT be delivered as a block, and its `release` SHALL be called.
 
 #### Scenario: A later turn fixes the tree
 - **WHEN** turn A's slow run fails and turn B starts and fixes the tree before A's result is ready
@@ -146,14 +154,14 @@ When an OpenCode turn-end result is superseded, its merged `stale` is not empty,
 - **THEN** nothing is sent and its `release` is called
 
 ### Requirement: Re-delivery after compaction
-After a compaction, the runtime SHALL dispatch `session.start` with `afterCompact: true` before the model's next request and deliver its context. On OpenCode it SHALL record the compaction in the session's state folder on `session.compaction.ended`, and SHALL dispatch and deliver once, at the next `context` hook call for that session.
+After a compaction, the runtime SHALL dispatch `session.start` with `afterCompact: true` before the model's next request and deliver its context. On OpenCode it SHALL record the compaction in the session's state folder on `session.compaction.ended` for a session it serves, or, while it cannot yet tell whether it serves the session, keep the mark in memory and record it once it serves the session; it SHALL dispatch and deliver once, at the next `context` hook call for that session.
 
 #### Scenario: OpenCode re-delivery
 - **WHEN** `session.compaction.ended` arrives for a session and a handler returns `{context: "rule"}` for `session.start` with `afterCompact`
 - **THEN** the next `context` hook call for that session has `rule` appended to `system`, and later calls do not repeat it
 
 ### Requirement: Fail open
-When a handler throws, rejects, returns an invalid value or passes its deadline, the host call SHALL proceed as if that handler had returned null. On an event with a model channel, the model SHALL be told which hook failed, on which event, and what to do by hand, using the handler's `manual` text when it has one. On Claude Code, any runtime failure SHALL still exit 0.
+When a handler that has not armed fail-closed throws, rejects, returns an invalid value or passes its deadline, the host call SHALL proceed as if that handler had returned null. On an event with a model channel, the model SHALL be told which hook failed, on which event, and what to do by hand, using the handler's `manual` text when it has one. On Claude Code, any runtime failure SHALL still exit 0.
 
 #### Scenario: Notice after a failed OpenCode tool
 - **WHEN** a handler throws during `execute.after` of a call whose status is `error`
@@ -164,8 +172,12 @@ When a handler throws, rejects, returns an invalid value or passes its deadline,
 - **THEN** the tool result reaches the model unchanged plus a line `hook <name> failed on tool.after: <reason>` and the manual instruction
 
 #### Scenario: Failure before a command on Claude Code
-- **WHEN** a handler throws during `PreToolUse`
+- **WHEN** a handler that has not armed throws during `PreToolUse`
 - **THEN** `claude.mjs` prints `additionalContext` with the failure notice and no permission decision, and the command runs
+
+#### Scenario: Armed failure before a command on Claude Code
+- **WHEN** a handler that armed fail-closed throws during `PreToolUse`
+- **THEN** `claude.mjs` prints a `deny` permission decision with the armed text and the failure line, and exits 0
 
 #### Scenario: Broken runtime config on Claude Code
 - **WHEN** `.agents/harness.json` is not valid JSON and a `Stop` event arrives
@@ -208,6 +220,51 @@ The reap SHALL send SIGTERM and then SIGKILL, bounded by the requesting event's 
 - **WHEN** an event ends while the supervisor is still terminating a dead holder's group that ignores SIGTERM
 - **THEN** the acquisition answers with an error, no unreleased lock is left, and the group ends up dead
 
+### Requirement: No group runs before it is recorded
+When the supervisor spawns a process for a worker, it SHALL write the new process group's pgid into the `pgids` of every gate lock it holds before the requested command starts. Until then the group SHALL NOT run the requested command.
+
+#### Scenario: A SIGKILL right after the command starts
+- **WHEN** a Claude Code hook process is killed with SIGKILL as soon as its verify command has started and written its own pid
+- **THEN** the newest gate lock already lists that command's pgid, and the next turn end in the same repository reaps it before its own verify command runs
+
+#### Scenario: The command waits for the release
+- **WHEN** a spawned process has started but the supervisor has not yet released it
+- **THEN** the requested command has not run
+
+### Requirement: An unrecorded group never runs
+If a gate lock cannot be written during a spawn, the supervisor SHALL NOT run the requested command, SHALL kill the group, and SHALL answer the spawn with an error once the group is gone. If the supervisor process dies before it releases a spawned process, that process SHALL exit without running the requested command.
+
+#### Scenario: The lock cannot be written
+- **WHEN** writing the pgid into a held gate lock fails during a spawn
+- **THEN** the requested command never runs, and the spawn answers with an error after the group is gone
+
+#### Scenario: The supervisor dies before the release
+- **WHEN** the supervisor's side of the release channel closes before the release
+- **THEN** the spawned process exits without running the requested command
+
+### Requirement: Spawn results are unchanged
+A spawn through the supervisor SHALL return the same results as a direct spawn of the command in its own group: its pid as `pgid`, its output, its exit code or signal, and `timedOut` when its timeout fires. A missing command, a non-executable file, and a missing `cwd` SHALL each be answered with an error that names the command. An empty command name SHALL get the same invalid-argument error a direct spawn gives; a name beginning with `-` SHALL get `spawn <name> ENOENT`.
+
+#### Scenario: Results of a command
+- **WHEN** a worker spawns a command that prints its own pid, writes to stdout and stderr, and exits 3
+- **THEN** the result has code 3, the output, and a `pgid` equal to the printed pid
+
+#### Scenario: A timeout
+- **WHEN** a worker spawns `sleep 30` with `timeoutMs` 100
+- **THEN** the result reports `timedOut` and signal SIGTERM
+
+#### Scenario: A missing command
+- **WHEN** a worker spawns a command that is not on PATH
+- **THEN** the spawn answers with an error naming the command and ENOENT
+
+#### Scenario: A command that is not executable
+- **WHEN** a worker spawns a path to a file without execute permission
+- **THEN** the spawn answers with an error naming the command and EACCES
+
+#### Scenario: An invalid working directory
+- **WHEN** a worker spawns a command with a `cwd` that does not exist
+- **THEN** the spawn answers with an error that names the command, not the shell
+
 ### Requirement: Claude Code entry cleans up on signals
 When `claude.mjs` runs as a script and receives SIGTERM, SIGHUP or SIGINT, it SHALL close every runtime it started in this process with a cleanup deadline of 4.5 seconds, including that of a delegated checkout whose copy supports it, so that the groups are killed and the locks are released. Calling `main()` in-process SHALL NOT install signal listeners.
 
@@ -220,7 +277,7 @@ When `claude.mjs` runs as a script and receives SIGTERM, SIGHUP or SIGINT, it SH
 - **THEN** the group is killed with SIGKILL
 
 ### Requirement: Exit after a signal
-After a signal, the Claude Code entry SHALL exit 0 within 5 seconds and SHALL write nothing to stdout. If `main()` has already returned a result that is not yet delivered, the entry SHALL call that result's `release`, bounded by 1 second, before it closes the runtimes, and SHALL NOT call `ack`. A charge made by a handler that is terminated before it returns SHALL stay, as the charge rules already say. A second signal SHALL make it exit at once.
+After a signal, the Claude Code entry SHALL exit 0 within 5 seconds. It SHALL write nothing to stdout, except that when a `tool.before` deny is armed and nothing was written yet, it SHALL write that deny. If `main()` has already returned a result that is not yet delivered, the entry SHALL call that result's `release`, bounded by 1 second, before it closes the runtimes, and SHALL NOT call `ack`. A charge made by a handler that is terminated before it returns SHALL stay, as the charge rules already say. A second signal SHALL make it exit at once.
 
 #### Scenario: Quiet exit
 - **WHEN** the hook process receives SIGTERM while its verify command runs
@@ -230,19 +287,31 @@ After a signal, the Claude Code entry SHALL exit 0 within 5 seconds and SHALL wr
 - **WHEN** a signal arrives after `main()` returned a block and before it was written
 - **THEN** that block's `release` is called before the runtimes are closed, and `ack` is never called
 
+#### Scenario: Signal after arming
+- **WHEN** the hook process receives SIGTERM while an armed `PreToolUse` handler is still running
+- **THEN** it prints the armed deny and exits 0
+
 ### Requirement: Worker messages
-Every message between the supervisor and a worker SHALL carry the worker generation and the request id of its event. Messages from an ended event or a replaced worker SHALL be dropped. A proof request SHALL be answered by the worker of the handler that registered the proof, under the requesting event's deadline.
+Every message between the supervisor and a worker SHALL carry the worker generation and the request id of its event. Messages from an ended event or a replaced worker SHALL be dropped. A proof request SHALL be answered by the worker of the handler that registered the proof, under the requesting event's deadline. A `fail-closed` message SHALL arm the pending event it names while that event is busy.
 
 #### Scenario: Late trace
 - **WHEN** a terminated event's worker posts a `trace` after a new event started
 - **THEN** the trace is not credited to the new event
 
+#### Scenario: Late fail-closed
+- **WHEN** a terminated event's worker posts `fail-closed` after a new event started
+- **THEN** the new event is not armed
+
 ### Requirement: Event deadline
-Each handler SHALL get a work budget: its `timeouts[event]`, else `hook-runtime.deadlines[event]`, else 5 seconds. Cleanup of its child processes and writing the output SHALL get a separate budget after it, within the host's limit. A result that settles after the work budget SHALL be discarded.
+Each handler SHALL get a work budget: its `timeouts[event]`, else `hook-runtime.deadlines[event]`, else 5 seconds. Cleanup of its child processes and writing the output SHALL get a separate budget after it, within the host's limit. A result that settles after the work budget SHALL be discarded. On Claude Code the mapped `PreToolUse` hook timeout SHALL be 30 seconds, so with that timeout configured the `tool.before` work deadline is 23 seconds.
 
 #### Scenario: Handler exceeds its deadline before a command
-- **WHEN** a handler does not settle before its deadline at `tool.before`
+- **WHEN** a handler that has not armed fail-closed does not settle before its deadline at `tool.before`
 - **THEN** the command runs (no deny)
+
+#### Scenario: Armed handler exceeds its deadline
+- **WHEN** a handler that armed fail-closed does not settle before its deadline at `tool.before`
+- **THEN** the command is denied, and on Claude Code the deny is printed before the 30-second hook timeout
 
 #### Scenario: Timeout on a text event
 - **WHEN** a handler never settles at `tool.after` in a spawned `claude.mjs` with no other live handle
@@ -319,7 +388,7 @@ The two git calls that resolve the checkout SHALL run in parallel, each bounded 
 - **THEN** the event is handled in `CLAUDE_PROJECT_DIR`, and resolution took at most about 2 seconds
 
 ### Requirement: Declared tool kinds
-A handler tool's `tool.json` MAY declare `"tools"`, a non-empty list of tool kinds (`shell`, `edit`, `read`, `other`). The runtime SHALL attach it to the loaded handler as `tools`. A missing `tools` key, or a value that is not a non-empty list of known kinds, SHALL mean every kind. `tools` SHALL NOT affect events other than `tool.before` and `tool.after`.
+A handler tool's `tool.json` MAY declare `"tools"`, a non-empty list of tool kinds (`shell`, `edit`, `read`, `skill`, `other`). The runtime SHALL attach it to the loaded handler as `tools`. A missing `tools` key, or a value that is not a non-empty list of known kinds, SHALL mean every kind. A handler whose declared kinds include `skill` SHALL also be called for a tool event that carries a `skill` field, whatever its kind. `tools` SHALL NOT affect events other than `tool.before` and `tool.after`.
 
 #### Scenario: No declaration means every kind
 - **WHEN** a handler's `tool.json` has no `tools` key, and a `tool.before` with kind `other` is dispatched
@@ -333,8 +402,16 @@ A handler tool's `tool.json` MAY declare `"tools"`, a non-empty list of tool kin
 - **WHEN** a handler declares `"tools": ["shell"]` and subscribes to `prompt`
 - **THEN** it is called on every `prompt`
 
+#### Scenario: A skill declaration receives a skill read
+- **WHEN** a handler declares `"tools": ["shell", "skill"]` and a `tool.after` of kind `read` with `skill: "x"` is dispatched
+- **THEN** the handler is called
+
+#### Scenario: A skill declaration skips a plain read
+- **WHEN** the same handler and a `tool.after` of kind `read` without `skill` are dispatched
+- **THEN** the handler is not called
+
 ### Requirement: Claude Code skips tool calls no handler needs
-On a `PreToolUse`, `PostToolUse` or `PostToolUseFailure`, once the checkout is resolved and before any handler is loaded, `claude.mjs` SHALL read the lock and each locked tool's `tool.json`. When every tool with `"handler": true` has valid `tools` that exclude the call's kind, it SHALL load no handler, print nothing and exit 0. On any read or parse error it SHALL load handlers as before.
+On a `PreToolUse`, `PostToolUse` or `PostToolUseFailure`, once the checkout is resolved and before any handler is loaded, `claude.mjs` SHALL read the lock and each locked tool's `tool.json`. When every tool with `"handler": true` has valid `tools` that exclude the call's kind, and, for a call that carries `skill`, also exclude `skill`, it SHALL load no handler, print nothing and exit 0. On any read or parse error it SHALL load handlers as before.
 
 #### Scenario: Read with only the verify gate installed
 - **WHEN** only the hook runtime and the verify gate (`"tools": ["shell", "edit"]`) are installed and `claude.mjs` receives a `PostToolUse` for `Read`
@@ -352,9 +429,200 @@ On a `PreToolUse`, `PostToolUse` or `PostToolUseFailure`, once the checkout is r
 - **WHEN** a locked tool's `tool.json` is missing or is not valid JSON and a `PostToolUse` for `Read` arrives
 - **THEN** the handlers are loaded and the existing `was not loaded` notice is reported
 
+#### Scenario: Plain read with the rules handler installed
+- **WHEN** the verify gate and hooked-rules (`"tools": ["shell", "skill"]`) are installed and a `PostToolUse` for `Read` of `src/a.mts` arrives
+- **THEN** no handler is loaded and the output is empty
+
+#### Scenario: Skill file read with the rules handler installed
+- **WHEN** the same repo receives a `PostToolUse` for `Read` of `skills/agent-harness-verify-gate/SKILL.md`
+- **THEN** the handlers are loaded and hooked-rules receives the event with `skill: "agent-harness-verify-gate"`
+
 ### Requirement: Trace of a skipped tool call
 With `AGENT_HARNESS_TRACE=1`, a tool call that `claude.mjs` skips SHALL append a trace record with `skipped: "no-subscriber"`, empty `outcomes` and no `handlersLoadedAt`.
 
 #### Scenario: Skip is traced
 - **WHEN** a `PostToolUse` for `Read` is skipped with `AGENT_HARNESS_TRACE=1`
 - **THEN** the last line of `trace.jsonl` has `skipped: "no-subscriber"` and `outcomes: {}`
+
+### Requirement: Skill fields on tool events
+A tool event of kind `skill` SHALL carry `skill`, the invoked skill's name, and `skillVia: "call"`. On Claude Code the name SHALL be `tool_input.skill`. On OpenCode it SHALL be the tool arguments' `id`, else their `name`, and never the call id. A call without a string name SHALL carry no `skill`.
+
+#### Scenario: Claude Code Skill call
+- **WHEN** `claude.mjs` receives a `PostToolUse` for `Skill` with `tool_input.skill: "openspec-apply-change"`
+- **THEN** handlers receive `skill: "openspec-apply-change"` and `skillVia: "call"`
+
+#### Scenario: OpenCode skill call
+- **WHEN** the OpenCode plugin's `execute.after` runs for tool `skill` with input `{id: "openspec-apply-change"}`
+- **THEN** handlers receive `skill: "openspec-apply-change"` and `skillVia: "call"`
+
+### Requirement: Skill file reads
+A call of the `Read` tool (Claude Code) or the `read` tool (OpenCode) SHALL carry `skill: "<name>"` and `skillVia: "read"` when its path, resolved against the payload's `cwd` on Claude Code or the instance's folder on OpenCode (else the repo root) with backslashes read as slashes, has a real path ending in `/skills/<name>/SKILL.md`. Only a path whose text ends in `SKILL.md` SHALL be resolved. A path that cannot be resolved (including a missing file) or resolves elsewhere, and any other `read`-kind tool, SHALL carry no `skill`.
+
+#### Scenario: Read of a skill file through a symlink
+- **WHEN** a read names `.claude/skills/x/SKILL.md`, which is a symlink to `skills/x/SKILL.md`
+- **THEN** the event carries `skill: "x"` and `skillVia: "read"`
+
+#### Scenario: Lookalike path
+- **WHEN** a read names `docs/skills/x/SKILL.md.bak`, or a `SKILL.md` symlink whose target is `notes/x.md`
+- **THEN** the event carries no `skill`
+
+#### Scenario: Grep of a skill file
+- **WHEN** OpenCode's `grep` tool runs with `path: "skills/x/SKILL.md"`
+- **THEN** the event carries no `skill`
+
+#### Scenario: Relative skill read in a subfolder session
+- **WHEN** the OpenCode instance for folder `A/sub` of checkout A receives a `read` whose `filePath` is `../skills/x/SKILL.md` and that file exists in checkout A
+- **THEN** the tool event carries `skill: "x"` and `skillVia: "read"`
+
+### Requirement: Tool call outcome
+Every `tool.after` SHALL carry `ok`. On Claude Code `ok` SHALL be `true` for `PostToolUse` and `false` for `PostToolUseFailure`. On OpenCode `ok` SHALL be `true` exactly when the call's `status` is `completed` and, for a shell call, its `result.metadata.exit` is `0`.
+
+#### Scenario: Failed Bash call on Claude Code
+- **WHEN** `claude.mjs` receives a `PostToolUseFailure` for `Bash`
+- **THEN** handlers receive `tool.after` with `ok: false`
+
+#### Scenario: Non-zero exit on OpenCode
+- **WHEN** `execute.after` runs for `shell` with status `completed` and `result.metadata.exit: 1`
+- **THEN** handlers receive `tool.after` with `ok: false`
+
+### Requirement: OpenCode serves only its own folder's sessions
+On OpenCode, a plugin instance SHALL serve a session only when the session's folder (`location.directory`) equals the instance's folder (`ctx.location.directory`) after path normalization (symlinks are not resolved; the host resolves them before it picks an instance). For a session found to be in another folder, it SHALL NOT dispatch events, write state, marks or traces, deny a tool call, append tool-result content, add `system` text or send a synthetic message.
+
+#### Scenario: Turn end of another project's session
+- **WHEN** two plugin instances, for checkouts A and B, run in one OpenCode server, B's verify command fails, and a session whose folder is A ends a turn
+- **THEN** B's verify command does not run for it, no message reaches that session from B's instance, and no folder for that session exists under B's `.git/agent-harness/`
+
+#### Scenario: Own session is served
+- **WHEN** a session whose folder is the instance's folder calls a tool or ends a turn
+- **THEN** the instance dispatches the event to its handlers as before
+
+#### Scenario: Checkout used from two folders
+- **WHEN** OpenCode runs instances of checkout A's plugin for folder A and for folder `A/sub`, A's verify command fails, and a session whose folder is `A/sub` ends a turn
+- **THEN** A's `turn.end` handlers run once, in the instance for `A/sub`, and only that instance sends a message to the session
+
+#### Scenario: Linked worktree or nested checkout
+- **WHEN** a session's folder is a linked worktree or a clone inside the instance's folder
+- **THEN** the instance serves nothing for it
+
+#### Scenario: Instance without a host folder
+- **WHEN** the plugin ctx gives no non-empty `location.directory` or `directory` (only `worktree`, or nothing, so `repoRoot` comes from `worktree` or the process working folder)
+- **THEN** the instance serves every session, as before
+
+### Requirement: OpenCode session record lookup
+The OpenCode plugin SHALL take a session's folder from its `session.created` event when the instance saw it, else from the `ctx.session.get` read the parentID walk uses, and keep the decision after a successful read; a child whose own folder is already known is decided by it, and otherwise a child with a known parent takes its root's decision. A record without a folder SHALL make the session its own.
+
+#### Scenario: Record without a folder
+- **WHEN** `ctx.session.get` returns a record without `location.directory` or `directory` for a session
+- **THEN** the instance serves the session and does not read its record again
+
+#### Scenario: Folder known from session.created
+- **WHEN** an instance receives `session.created` with `location.directory` for a session, also while a read of that session is in flight, and then events of that session
+- **THEN** later decisions use that folder, and no further `ctx.session.get` is started for the session
+
+#### Scenario: Child with a known parent
+- **WHEN** a child session whose parent is known from `session.created` or the subagent launch, and whose own folder is not known (for example from `noteLaunch`, or a `session.created` without `location`), and whose parent chain ends at a root (no cycle), sends an event
+- **THEN** the instance applies its root's decision and does not look up the child's record
+
+#### Scenario: No extra host calls on a single-folder server
+- **WHEN** a session in the instance's own folder, whose record read succeeds, sends several events
+- **THEN** `ctx.session.get` is called at most once for that session id
+
+### Requirement: OpenCode failed session lookup
+When a session's record read fails or exceeds 2 seconds, the OpenCode plugin SHALL serve the session if one of its hooks, or one of an ancestor's, has reached this instance, and otherwise SHALL skip its stream events. A failed read SHALL be retried only at the session's next execution start, turn end or compaction event.
+
+#### Scenario: Hooked session with a failing lookup
+- **WHEN** every `ctx.session.get` fails, a session's `prompt` hook reaches the instance, and the session then ends a turn
+- **THEN** the turn end is dispatched to the handlers
+
+#### Scenario: Unhooked session with a failing lookup
+- **WHEN** a session that sent no hook to this instance ends a turn and its lookup fails
+- **THEN** no handler runs and no message is sent for that turn end, streamed events of the session start no new lookup, and its next execution start or turn end reads the record again
+
+#### Scenario: Tool hook during a retry read
+- **WHEN** a session's first lookup failed, a later execution start has started a retry read that is still in flight, and an `execute.before` of that session arrives
+- **THEN** the call is dispatched without waiting for the retry read, and a deny still blocks it
+
+#### Scenario: Tool hook during a slow lookup
+- **WHEN** a stream event of a session has started a lookup that then times out, and an `execute.before` of that session arrives before the timeout
+- **THEN** the call waits for that one lookup only, is dispatched to the handlers, and a deny still blocks it
+
+### Requirement: OpenCode tool paths relative to the session folder
+On OpenCode, the plugin SHALL resolve a relative `path` or `filePath` of the native `edit` and `write` tools against the instance's folder, and report it relative to `repoRoot`.
+
+#### Scenario: Relative tool path in a subfolder session
+- **WHEN** the instance for folder `A/sub` of checkout A receives an `edit` or `write` tool call whose `path` is `x.ts`
+- **THEN** the tool event's `files` is `["sub/x.ts"]`
+
+### Requirement: Fail-closed after arming
+At `tool.before`, a handler SHALL be able to call `context.failClosed(text)` while its call is open. After a call with a non-empty string, when that handler throws, rejects, returns an invalid value, passes its deadline or its worker ends, the runtime SHALL treat its result as `{deny}` whose text is the armed text, a blank line, and the line `hook <name> failed on tool.before: <reason>`, instead of failing open. A later call SHALL replace the text. A valid result, including null, SHALL be used as returned. A call on any other event, after the handler's call ended, or with an empty or non-string text SHALL be ignored. On OpenCode, a call of a session that another folder's instance owns SHALL still be dropped, armed or not, as "OpenCode serves only its own folder's sessions" requires. A handler that never calls `failClosed` SHALL fail open as before.
+
+#### Scenario: Deadline after arming
+- **WHEN** a handler arms at `tool.before` and then never settles
+- **THEN** after its deadline the command is denied with the armed text and a `timed out` reason, on Claude Code and on OpenCode
+
+#### Scenario: Worker exits after arming
+- **WHEN** a handler arms and its worker then calls `process.exit(1)`
+- **THEN** the command is denied with the armed text
+
+#### Scenario: Null after arming
+- **WHEN** a handler arms and then returns null
+- **THEN** the command runs
+
+#### Scenario: Arming on another event
+- **WHEN** a handler calls `failClosed` during `tool.after` and then throws
+- **THEN** the tool result gets the usual failure notice and nothing is denied
+
+#### Scenario: Runtime process crash after arming
+- **WHEN** a handler armed at `PreToolUse` and the runtime's main thread then hits an unhandled rejection
+- **THEN** `claude.mjs` prints a deny with the armed text and exits 0
+
+#### Scenario: Crash in a delegated checkout after arming
+- **WHEN** the entry delegated to a linked worktree's `claude.mjs`, a handler there armed, and the process then hits an unhandled rejection
+- **THEN** the deny with the armed text is printed
+
+#### Scenario: Crash after a valid deny, before it is written
+- **WHEN** a handler armed and returned a valid deny, and an unhandled rejection happens before stdout is written
+- **THEN** a deny is printed
+
+#### Scenario: Two handlers armed
+- **WHEN** handlers `a` and `b` run in turn, `a` armed and returned null, then `b` armed, and the runtime then hits an unhandled rejection
+- **THEN** the deny printed holds `b`'s armed text
+
+#### Scenario: Crash after a held proof
+- **WHEN** a handler armed and then returned null, and a later unhandled rejection happens before exit
+- **THEN** no deny is printed
+
+#### Scenario: Crash after the deny was written
+- **WHEN** the merged deny was already written to stdout and an unhandled rejection follows
+- **THEN** nothing more is written
+
+#### Scenario: OpenCode plugin disposed during an armed call
+- **WHEN** a handler armed in `execute.before` and the plugin is disposed before the call returns
+- **THEN** `execute.before` still throws the deny
+
+#### Scenario: Throw without arming
+- **WHEN** a handler throws during `tool.before` without having called `failClosed`
+- **THEN** the command runs with the failure notice
+
+### Requirement: Host deadline follows the configured hook timeout
+On Claude Code, the host deadline of an event SHALL be the entry's start (or the process start, when run as a script and earlier) plus the smallest of the mapped timeout and the `timeout` of every hook for that event whose command runs `claude.mjs` in the session project's `.claude/settings.json` and `.claude/settings.local.json` (`$CLAUDE_PROJECT_DIR`). Such a hook without a valid positive timeout SHALL count as 10 seconds at `PreToolUse` and as the mapped timeout at every other event. A file without such a hook, a file that does not parse and a missing file SHALL give no value; when no file gives one, the mapped timeout SHALL be used. An entry that delegates to another checkout SHALL pass its host deadline to the delegate. A delegate called without one SHALL use its start plus 10 seconds at `PreToolUse` and its start plus the mapped timeout at every other event.
+
+#### Scenario: Stale settings timeout
+- **WHEN** `.claude/settings.json` gives the runtime's `PreToolUse` entry `"timeout": 10` and an armed handler never settles
+- **THEN** `claude.mjs` prints the deny within 10 seconds of starting
+
+#### Scenario: Delegated checkout with a stale session timeout
+- **WHEN** the session project's settings give `PreToolUse` 10 s, the command runs in a linked worktree whose settings give 30 s, and an armed handler there never settles
+- **THEN** the deny is printed within 10 seconds of the entry starting
+
+#### Scenario: Local settings with permissions only
+- **WHEN** `.claude/settings.local.json` holds only `permissions` and `.claude/settings.json` gives `PreToolUse` 30 s
+- **THEN** the host deadline is 30 seconds after the start
+
+#### Scenario: Older delegator at turn end
+- **WHEN** an entry without a `hostDeadline` argument delegates a `Stop` event to this checkout
+- **THEN** the host deadline is 1800 seconds after the delegate's start
+
+#### Scenario: Unreadable settings
+- **WHEN** `.claude/settings.json` is not valid JSON
+- **THEN** the host deadline uses the mapped timeout
