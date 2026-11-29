@@ -47,7 +47,7 @@ Implementation commits:
 
 ## Verification evidence
 
-- `pnpm run check` exit 0: build check, strict typecheck, Biome, `221` unit tests and `643`
+- `pnpm run check` exit 0: build check, strict typecheck, Biome, `221` unit tests and `645`
   integration tests pass.
 - `pnpm run test:unit` 221 tests, about `3.5 s` wall clock.
 - `node --run test:tools` on Node `24.0.0` in a copy without `node_modules` (with

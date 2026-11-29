@@ -89,14 +89,37 @@ test('emits a shared file into every tool that lists it', () => {
   const root = fixture({
     'src/build.json': TWO_TOOLS(['lib/c.mts']),
     'src/shared/lib/c.mts': 'export const c = 1;\n',
-    'src/t1/a.mts': "export { c } from './lib/c.mts';\n",
-    'src/t2/a.mts': "export { c } from './lib/c.mts';\n",
+    'src/t1/a.mts': "export { c } from '../shared/lib/c.mts';\n",
+    'src/t1/lib/x.mts': "export { c } from '../../shared/lib/c.mts';\n",
+    'src/t2/a.mts': "export { c } from '../shared/lib/c.mts';\n",
   });
   const plan = planBuild(root);
   const one = plan.get('skills/s1/assets/t1/lib/c.mjs');
   const two = plan.get('skills/s2/assets/t2/lib/c.mjs');
   assert.ok(one && two);
   assert.deepEqual(one, two);
+  // Both tool files, nested and top-level, get the emitted in-tool copy.
+  assert.ok(plan.get('skills/s1/assets/t1/a.mjs')?.toString().includes("from './lib/c.mjs'"));
+  assert.ok(plan.get('skills/s1/assets/t1/lib/x.mjs')?.toString().includes("from './c.mjs'"));
+  assert.ok(plan.get('skills/s2/assets/t2/a.mjs')?.toString().includes("from './lib/c.mjs'"));
+});
+
+test('fails on an unlisted shared import through planBuild', () => {
+  const root = fixture({
+    'src/shared/lib/other.mts': 'export const o = 1;\n',
+    'src/t1/lib/x.mts': "export { o } from '../../shared/lib/other.mts';\n",
+  });
+  throwsBuild(() => planBuild(root), 'src/t1/lib/x.mts', '../../shared/lib/other.mts', 'lib/other.mts');
+});
+
+test('fails when a shared file imports a shared file the tool does not list', () => {
+  const root = fixture({
+    'src/build.json': JSON.stringify({ tools: { t1: { skill: 's1', shared: ['lib/a.mts'] } } }),
+    'src/shared/lib/a.mts': "export { b } from './b.mts';\nexport const a = 1;\n",
+    'src/shared/lib/b.mts': 'export const b = 1;\n',
+    'src/t1/main.mts': 'export {};\n',
+  });
+  throwsBuild(() => planBuild(root), 'skills/s1/assets/t1/lib/a.mjs', './b.mjs');
 });
 
 test('fails on a shared and own file collision', () => {

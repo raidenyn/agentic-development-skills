@@ -3,8 +3,8 @@
 ## Summary
 | Dimension    | Status |
 |--------------|--------|
-| Completeness | 33/33 tasks; 22 requirements (15 added, 7 modified) checked; 1 removal confirmed, 0 renames |
-| Correctness  | 22/22 requirements implemented; scenarios covered by unit or integration tests |
+| Completeness | 33/33 tasks; 20 requirements (10 added, 10 modified) checked; 1 removal confirmed, 0 renames |
+| Correctness  | 20/20 requirements implemented; scenarios covered by unit or integration tests |
 | Coherence    | Design D1–D9 followed; one plan-level deviation noted below |
 
 ## Completeness
@@ -13,7 +13,7 @@
 - **Spec Coverage**: every ADDED and MODIFIED requirement in the five delta specs was searched in the
   codebase and found:
   - `node-test-suites`: unit tests colocated (221 under `src/`, `scripts/`, `tests/support/`), the
-    `--import` preload and its guard tests, 643 integration tests under `tests/integrations/`, the
+    `--import` preload and its guard tests, 645 integration tests under `tests/integrations/`, the
     `test:unit`/`test:integration`/`test:tools` commands, strict `tsconfig.json`, the build's
     `buildable()` test skip, no-tests-shipped and smoke checks, `GitLookup`/`setGitLookup`.
   - `code-quality-checks`: `editChecks()` appends `pnpm run test:unit`; `scripts/*.mts` run directly;
@@ -33,7 +33,7 @@
 
 ## Correctness
 
-- **Requirement Implementation Mapping**: all 22 ADDED/MODIFIED requirements map to code (see paths in
+- **Requirement Implementation Mapping**: all 20 ADDED/MODIFIED requirements map to code (see paths in
   `test-moves.md` and `apply.md`); no divergence found.
 - **Scenario Coverage**: every scenario has a test. Spot checks: `suites.test.mts` (a glob matching
   nothing), `unit-preload.test.mts` (git, worker, chdir, eval), `source-tool.test.mts` (real handler in
@@ -58,7 +58,7 @@
   wholesale to `tests/integrations/` rather than splitting their in-process parts into unit files.
   Reason: most of their tests wait on real timers (1–2 s) or spawn, which made `test:unit` 13.6 s; the
   design makes the guard the arbiter and the D9 budget (under 5 s) is met at 3.5 s. The unit suite has
-  221 tests and the integration suite 643, not the "roughly 480/350" estimate. Recommendation: if a
+  221 tests and the integration suite 645, not the "roughly 480/350" estimate. Recommendation: if a
   larger unit suite is wanted later, split the pure mapping tests out of `claude-adapter.test.mts` and
   `failure.test.mts`; no spec behavior depends on the count.
 

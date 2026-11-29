@@ -1,5 +1,5 @@
 // Unit tests for the build's specifier rewriting, which loads source by its real shared path and
-// emits the in-tool copy. The rest of test-build.mts moves here as `.test.mts` later.
+// emits the in-tool copy. Biome-backed build tests live in tests/integrations/scripts/build.test.mts.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { existsSync, readFileSync } from 'node:fs';

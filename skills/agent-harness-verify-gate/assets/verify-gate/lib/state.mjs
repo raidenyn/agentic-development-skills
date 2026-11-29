@@ -21,22 +21,24 @@ let tmpCounter = 0;
 // lookup (tests/support/git.mts) instead of running git; with nothing installed the defaults below
 // run git exactly as before.
 
-const run = (args, dir) =>
+// `timeoutMs` preserves the old per-call bounds: gitDir and isWorkTree had none, the common dir and
+// the OpenCode repo-root lookup had 2 s. A timeout throws (for gitDir) or falls back (showToplevel).
+const run = (args, dir, timeoutMs) =>
   execFileSync('git', args, {
     cwd: dir,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
-    timeout: 2000,
+    ...(timeoutMs ? { timeout: timeoutMs } : {}),
   }).trim();
 
 const defaultLookup = {
   gitDir: (repoRoot) => run(['rev-parse', '--absolute-git-dir'], repoRoot),
   // No --path-format: older git echoes an unknown option and exits 0; the common dir prints
   // relative in a main checkout.
-  gitCommonDir: (repoRoot) => realpathSync(resolve(repoRoot, run(['rev-parse', '--git-common-dir'], repoRoot))),
+  gitCommonDir: (repoRoot) => realpathSync(resolve(repoRoot, run(['rev-parse', '--git-common-dir'], repoRoot, 2000))),
   showToplevel: (dir) => {
     try {
-      return run(['rev-parse', '--show-toplevel'], dir) || null;
+      return run(['rev-parse', '--show-toplevel'], dir, 2000) || null;
     } catch {
       return null;
     }

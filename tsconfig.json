@@ -8,17 +8,10 @@
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true,
     "allowImportingTsExtensions": true,
-    "types": [
-      "node"
-    ],
+    "types": ["node"],
     "skipLibCheck": true,
     "allowJs": false,
     "checkJs": false
   },
-  "include": [
-    "src/**/*.mts",
-    "scripts/**/*.mts",
-    "scripts/**/*.d.ts",
-    "tests/**/*.mts"
-  ]
+  "include": ["src/**/*.mts", "scripts/**/*.mts", "scripts/**/*.d.ts", "tests/**/*.mts"]
 }

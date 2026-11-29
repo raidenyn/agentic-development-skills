@@ -6,10 +6,10 @@ with another test; a missing name must be recorded here with its reason. Counts 
 
 | Area | Old file (tests) | New file(s) (tests) | Note |
 | --- | --- | --- | --- |
-| scripts | `scripts/test-build.mts` (29) | `scripts/build.test.mts` (7), `tests/integrations/scripts/build.test.mts` (28) | Six new tests: four specifier rewrites, two `buildable` checks. Pure checks stay unit; `planBuild` runs Biome, so the rest is integration. `rootDirs matches the manifest` became `rootDirs is gone and every shared file exists`. |
+| scripts | `scripts/test-build.mts` (29) | `scripts/build.test.mts` (7), `tests/integrations/scripts/build.test.mts` (30) | Eight new tests: four specifier rewrites, two `buildable` checks, two `planBuild` shared-import checks. Pure checks stay unit; `planBuild` runs Biome, so the rest is integration. `rootDirs matches the manifest` became `rootDirs is gone and every shared file exists`. |
 | scripts | `scripts/test-verify.mts` (18) | `scripts/verify.test.mts` (12), `tests/integrations/scripts/verify.test.mts` (8) | The spawned `main()` runs stay integration; new edit-check cases came from design D9, and one test was merged into `FULL_CHECKS is the full list and contains the full check`. |
 | scripts | `scripts/test-release-rules.mts` (4) | `scripts/release-rules.test.mts` (4) | |
-| scripts | `scripts/test-project-ready.mts` (8) | `scripts/project-ready.test.mts` (7) | |
+| scripts | `scripts/test-project-ready.mts` (8) | `scripts/project-ready.test.mts` (8) | |
 | scripts | `scripts/test-release-lifecycle.mts` (5) | `tests/integrations/scripts/release-lifecycle.test.mts` (5) | Spawns semantic-release and git. |
 | verify-gate | `triggers.test.mjs` (16) | `src/verify-gate/lib/triggers.test.mts` (16) | Unit: pure trigger helpers, fixtures from `tests/support/fixtures/`. |
 | verify-gate | `run.test.mjs` (9) | `tests/integrations/verify-gate/run.test.mts` (9) | Spawns real process groups (`/bin/sh`, `sleep`), so the guard makes it integration. |
@@ -19,7 +19,7 @@ with another test; a missing name must be recorded here with its reason. Counts 
 | verify-gate | `verify-hosts.test.mjs` (20) | `tests/integrations/verify-gate/verify-hosts.test.mts` (20) | Installs the built tools. |
 | verify-gate | `cli-verify.test.mjs` (16) | `tests/integrations/verify-gate/cli-verify.test.mts` (16) | Spawns the built CLIs. |
 | hooked-rules | `hooked-rules-grammar.test.mjs` (36) | `src/hooked-rules/lib/rules.test.mts` (36) | Unit: pure grammar; `fakeRepo` instead of a git repo. |
-| hooked-rules | `hooked-rules-session.test.mjs` (26) | `src/hooked-rules/lib/session.test.mts` (26) | Unit: the real handler, imported from source. |
+| hooked-rules | `hooked-rules-session.test.mjs` (26) | `src/hooked-rules/lib/session.test.mts` (24), `tests/integrations/hook-runtime/session-timing.test.mts` (2) | The lock-wait tests use real 1 s timers, so they are integration. |
 | hooked-rules | `hooked-rules-stop-gate.test.mjs` (21) | `src/hooked-rules/handler.test.mts` (20), `tests/integrations/hooked-rules/worktree.test.mts` (1) | The linked-worktree test needs real git, so it is integration. |
 | hooked-rules | `hooked-rules-delivery.test.mjs` (89) | `tests/integrations/hooked-rules/delivery.test.mts` (89) | Starts handler workers and the built handler; integration. |
 | hooked-rules | `hooked-rules-stops.test.mjs` (28) | `tests/integrations/hooked-rules/stops.test.mts` (28) | Real git and worktrees. |
@@ -27,10 +27,10 @@ with another test; a missing name must be recorded here with its reason. Counts 
 | hooked-rules | `ledger-worktree.test.mjs` (3) | `tests/integrations/hooked-rules/ledger-worktree.test.mts` (3) | Real worktrees. |
 | shared | `state.test.mjs` (22) | `src/shared/lib/state.test.mts` (22), `tests/integrations/hook-runtime/state-process.test.mts` (2) | Two tests spawn node processes (atomic write, lock race) so they are integration; two lookup-seam tests are new. |
 | shared | `config.test.mjs` (5) | `src/shared/lib/config.test.mts` (5) | Unit: `fakeRepo`. |
-| shared | `host-config.test.mjs` (7) | `src/shared/lib/install.test.mts` (6), `src/shared/lib/install.test.mts` (1) | The `requireNode22` test became the two `requireNode24` tests in Task 5. |
+| shared | `host-config.test.mjs` (7) | `src/shared/lib/install.test.mts` (7) | The merge tests moved here; the `requireNode22` test became the two `requireNode24` tests in Task 5. |
 | shared | `install.test.mjs` (17) | `src/shared/lib/install.test.mts` (10), `tests/integrations/hook-runtime/install-cli.test.mts` (7) | The copied-CLI update/check tests spawn, so they are integration. |
 | hook-runtime | `runtime.test.mjs` (36) | `src/hook-runtime/lib/runtime.test.mts` (36) | Unit: in-process handlers and worker loading. |
-| hook-runtime | `opencode-adapter.test.mjs` (113) | `src/hook-runtime/lib/opencode-adapter.test.mts` (112), `tests/integrations/hook-runtime/opencode-process.test.mts` (1) | The dispose test spawns a real process group, so it is integration; its linked-worktree case became foreign folders behind the fs git lookup. |
+| hook-runtime | `opencode-adapter.test.mjs` (113) | `tests/integrations/hook-runtime/opencode-adapter.test.mts` (112), `tests/integrations/hook-runtime/opencode-process.test.mts` (1) | The whole file moved to integration (real timers and one real process group); the three-case linked-worktree test is restored with real git. |
 | hook-runtime | `supervisor.test.mjs` (40) | `tests/integrations/hook-runtime/supervisor.test.mts` (40) | Real workers plus real process groups and kill escalation. |
 | hook-runtime | `failure.test.mjs` (25) | `tests/integrations/hook-runtime/failure.test.mts` (25) | The failure path is exercised through the spawned entry. |
 | hook-runtime | `capability-handler.test.mjs` (2) | `tests/integrations/hook-runtime/capability-handler.test.mts` (2) | Spawns the built claude.mjs. |
@@ -46,11 +46,16 @@ with another test; a missing name must be recorded here with its reason. Counts 
 
 - Baseline: 836 tests.
 - Unit: 221 tests, about 3.5 s wall clock (`pnpm run test:unit`).
-- Integration: 643 tests (`pnpm run test:integration`).
-- Total: 864 tests, 28 more than the baseline: the preload (8), git lookup (3), build rewrite/buildable (6),
-  sourceTool (1), install Node minimum (2), verify edit checks (5), and the new build-output checks (3).
+- Integration: 645 tests (`pnpm run test:integration`).
+- Total: 866 tests, 30 more than the baseline: the preload (8), git lookup (4: 2 in `git.test.mts`, 2 in
+  `state.test.mts`), build rewrite/buildable (6), sourceTool (1), install Node minimum (2), verify edit
+  checks (2 net), build-output checks (5), and two `planBuild` shared-import checks (2).
 - `node --run test:tools` on Node 24.0.0 in a copy without `node_modules` (with
   `NODE_OPTIONS=--disable-warning=ExperimentalWarning`): 190 unit tool tests and 602 integration tool tests pass.
+
+Task 7.7's per-file unit targets were superseded by the guard and the D9 budget: `opencode-adapter`,
+`failure`, `claude-adapter`, `supervisor`, `run`, `cli-runtime`, `claude-checkout` and `claude-signals`
+moved wholesale to integration, and the two real-timer session tests did too. `verify.md` records this.
 
 Renamed tests (no test lost): `FULL_CHECKS is the full list` → `... and contains the full check`;
 `edit of a harness/source/repo-script ...` → their new edit-check names; `rootDirs matches the manifest` →

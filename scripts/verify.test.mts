@@ -1,5 +1,5 @@
-// Unit tests for the verify command's per-file edit checks. The spawned-main tests stay in
-// scripts/test-verify.mts until the scripts area moves.
+// Unit tests for the verify command's per-file edit checks. The spawned-main tests live in
+// tests/integrations/scripts/verify.test.mts.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { editChecks, FULL_CHECKS } from './verify.mts';

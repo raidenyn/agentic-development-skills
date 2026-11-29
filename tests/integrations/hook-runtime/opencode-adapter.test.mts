@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fakeClock } from '../../support/clock.mts';
 import { fakeOpencodeServer } from '../../support/opencode.mts';
-import { tempDir, tempRepo } from '../../support/temp.mts';
+import { linkedWorktree, tempRepo } from '../../support/temp.mts';
 import { until } from '../../support/process.mts';
 import hookedRules from '../../../src/hooked-rules/handler.mts';
 import { installTool } from '../../../src/shared/lib/install.mts';
@@ -977,21 +977,26 @@ test("a subfolder is foreign to the root's instance and served by its own", asyn
 
 test('a linked worktree and a nested clone are foreign', async () => {
   const r = await repo();
-  const wt = await tempDir();
-  writeFileSync(join(wt.dir, '.git'), 'gitdir: elsewhere\n');
-  const nested = await tempDir();
-  mkdirSync(join(nested.dir, '.git'), { recursive: true });
-  cleanups.push(wt.cleanup, nested.cleanup);
-  const ids = ['ses_worktree00000000000000000001', 'ses_nestedclone00000000000000001'];
+  const wt = await linkedWorktree(r);
+  cleanups.push(wt.cleanup);
+  mkdirSync(join(r.dir, '.wt'), { recursive: true });
+  r.git('worktree', 'add', '-q', '-b', 'x', join(r.dir, '.wt', 'x'));
+  r.git('init', '-q', 'nested');
+  const ids = [
+    'ses_worktree00000000000000000001',
+    'ses_innerworktree000000000000001',
+    'ses_nestedclone00000000000000001',
+  ];
   const { handler, seen } = ownershipRecorder();
-  const sessions: any = {
+  const sessions = {
     [OWN]: { id: OWN, location: { directory: r.dir } },
     [ids[0]]: { id: ids[0], location: { directory: wt.dir } },
-    [ids[1]]: { id: ids[1], location: { directory: nested.dir } },
+    [ids[1]]: { id: ids[1], location: { directory: join(r.dir, '.wt', 'x') } },
+    [ids[2]]: { id: ids[2], location: { directory: join(r.dir, 'nested') } },
   };
   const p = await plugin({ dir: r.dir, handlers: [handler], sessions });
   for (const sid of ids) p.emit('session.execution.succeeded', sid);
-  await until(() => ids.every((sid) => p.calls.settled.includes(sid)), 4000, 'the two foreign lookups');
+  await until(() => ids.every((sid) => p.calls.settled.includes(sid)), 4000, 'the three foreign lookups');
   await sleep(100);
   assert.deepEqual(
     seen.filter((s: any) => s.e.type === 'turn.end'),

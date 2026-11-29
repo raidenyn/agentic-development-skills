@@ -46,10 +46,14 @@ test('restore brings back the previous lookup', async () => {
   const dir = join(r.dir, 'a');
   const before = gitDir(dir);
   const restore = setGitLookup({ gitDir: () => '/a' });
-  assert.equal(gitDir(dir), '/a');
-  restore();
-  assert.equal(gitDir(dir), before);
-  await r.cleanup();
+  try {
+    assert.equal(gitDir(dir), '/a');
+    restore();
+    assert.equal(gitDir(dir), before);
+  } finally {
+    restore();
+    await r.cleanup();
+  }
 });
 
 const locks = (d: any) =>
