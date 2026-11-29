@@ -377,11 +377,12 @@ repository with `schema: superspec`, OpenSpec CLI 2.2.0: `openspec schema valida
 folder still validates and lists. Not tested: a newer CLI.
 
 <a id="open-tasks"></a>**Effect on open tasks (2026-11-29).** Project 6, unattended runs: #37 waits for M1
-and M2 here and starts with migrating `line-mcp`; #38 shrinks to
+and M2 here and starts with migrating `line-mcp`; its "Override on the coding model" loses the
+`config.yaml` fallback and its coding-model run becomes an Instruction reach check; #38 shrinks to
 the run mark, the stop check and `task-run`'s pointers; #39 adds the conductor rows to the policy
-template; #41 keeps only the review of the head before ready; #43 keeps only waking the task thread;
+template; #41 keeps only the review of the head before ready; #43 keeps waking the task thread and the UR bounded-fixing limits;
 #51 becomes migrating veles with `superspec-setup`; #40, #44, #45, #47, #48, #50 unchanged. Project 5,
-agent harness: #23 ports veles's rules as they are, and a later migration turns its Superspec rules into
+agent harness: #23 ports veles's rules without making them reminders, and a later migration turns its Superspec rules into
 reminders; #19 to #22 and #24 unchanged; the post-archive gap needs its own harness proposal.
 
 <a id="policy-template"></a>**Policy template rows.** From the ADR's table: open design choices, names, wording (decide); a
