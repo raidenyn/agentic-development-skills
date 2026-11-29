@@ -80,17 +80,6 @@
       }
     },
     {
-      "includes": ["src/hook-runtime/lib/opencode-adapter.mts"],
-      "linter": {
-        "rules": {
-          "complexity": {
-            "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 45 } },
-            "noExcessiveLinesPerFunction": { "level": "error", "options": { "maxLines": 864 } }
-          }
-        }
-      }
-    },
-    {
       "includes": ["src/hook-runtime/lib/runtime.mts"],
       "linter": {
         "rules": {
