@@ -20,8 +20,8 @@ The fork works with current OpenSpec (2.2.0, no `/opsx:*` commands) and Superpow
 the owner's questions in brainstorm: after that, the agent decides by the repository's decision policy,
 a file the skill creates from a generic template, and carries the change through verify, archive and a
 pull request (PR) that it keeps moving until it merges. Every rule lives in exactly one file in the
-repository; nothing overrides anything. Migrating the owner's repositories is out of scope. One point
-needs the decider's call.
+repository; nothing overrides anything. Migrating the owner's repositories is out of scope. No point is left
+open for the decider's call.
 
 ## Problem and context
 
@@ -170,12 +170,10 @@ as the way to ask. A repository edits its own copy.
 
 <a id="policy-home"></a>
 
-> **Needs your call: Policy home.** The decision policy file is `openspec/decision-policy.md`, next to
-> `openspec/config.yaml`, and the schema names that path. It sits with the other OpenSpec files, needs
-> no agent harness, and is reached through every step's instructions. Strongest alternative:
-> `.agents/decision-policy.md`, beside the hooked rules, which groups it with agent rules but leaves
-> repositories without the harness with a lone `.agents/` folder. Cost of changing later: one path in
-> the schema and the skill, and a file move per repository.
+**Policy home: agreed.** The decision policy file is `openspec/decision-policy.md`, next to
+`openspec/config.yaml`, and the schema names that path. It sits with the other OpenSpec files, needs no
+agent harness, and is reached through every step's instructions. Rejected: `.agents/decision-policy.md`,
+which would leave repositories without the harness with a lone `.agents/` folder.
 
 ## Contracts
 
@@ -279,13 +277,13 @@ scratch copy; the owner's repositories are migrated later, outside this RFC.
 | Decision | In one sentence | Needs your call? | Status | Reason (once agreed) | Argued in |
 |---|---|---|---|---|---|
 | Single source | each rule in one file; repositories edit their schema copy; hooked rules only remind | yes | agreed | edit the step in the repository's copy; reminders keep long sessions on the schema without contradicting it (review, 2026-11-29) | [Single source](#single-source) |
-| Policy home | `openspec/decision-policy.md`, from the skill's template | yes | proposed | | [Policy home](#policy-home) |
+| Policy home | `openspec/decision-policy.md`, from the skill's template | yes | agreed | "fine" (review, 2026-11-29); works without the harness | [Policy home](#policy-home) |
 | Schema source | fork, name `superspec`, v5, install stamp | yes (frozen) | agreed | keep the name (review, 2026-11-29) | [Schema source](#schema-source) |
 | Ship flow | archive, draft PR, green and no conflict, ready with review and auto-merge (also unprotected), monitor | yes | agreed | review only once CI is green and conflict-free; merging unprotected repositories automatically is fine (review, 2026-11-29) | [Ship flow](#ship-flow) |
 | Question boundary | questions in brainstorm; later steps follow the decision policy | yes | agreed | brainstorm is the owner's main interaction (review, 2026-11-29) | [Proposal](#proposal) |
 | Migrate and update | three-way, asks on contradictions and duplicates, report | yes | agreed | finds contradictions for the owner (review, 2026-11-29) | [Proposal](#proposal) |
 | Scope | fork, setup skill here, instructions only, no CI, no repo migrations | routine (review, 2026-11-29) | agreed | no rationale given | [Goals and non-goals](#goals-and-non-goals) |
-| Remove `/opsx` | OpenSpec 2 skill names | routine (skill names) | proposed | | [Proposal](#proposal) |
+| Remove `/opsx` | OpenSpec 2 skill names | routine (skill names) | agreed | | [Proposal](#proposal) |
 | Monitor by outcome | outcome in schema, mechanism to the host | routine (chat, 2026-11-29) | agreed | watching is environment-specific | [Proposal](#proposal) |
 
 ## Open questions
@@ -325,6 +323,9 @@ Pending review.
   a Superspec hooked rule only points the agent to `openspec instructions` and the policy file, so it
   cannot contradict the schema. `superspec-setup` creates the reminder; migration turns restating hooked
   rules into reminders.
+- **2026-11-29, review round 6.** Agreed: the policy file lives at `openspec/decision-policy.md` (Policy
+  home). Every decision is now agreed; no spike is pending; the open question Instruction reach does not
+  block and is checked in M1.
 
 ## Appendix
 
