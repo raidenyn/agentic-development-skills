@@ -148,6 +148,31 @@ test('frontmatter and body errors', () => {
   }
 });
 
+test('a block list with no items before the closing marker is an error', () => {
+  assert.equal(errorOf('---\npointer: "p"\nskills:\n---\nBody.\n'), '`skills` has no list items');
+});
+
+test('a block list with no items before the next key is an error', () => {
+  assert.equal(errorFor('pointer: "p"\nskills:\ngates: ["x"]'), '`skills` has no list items');
+});
+
+test('a frontmatter line that is neither a key nor a block item names the expected form', () => {
+  const message = errorFor('pointer: "p"\nskills: ["a"]\nnot-a-key');
+  assert.match(message, /expected `key: value` or `key:`/);
+  assert.match(message, /"not-a-key"/);
+});
+
+test('a list key whose value is a plain string is an error', () => {
+  const message = errorFor('pointer: "p"\nskills: "a"');
+  assert.equal(message, '`skills` must be a list of double-quoted strings, got "\\"a\\""');
+});
+
+test('a tab error wins over a missing closing line', () => {
+  const message = errorOf('---\npointer: "p"\t\nskills: ["a"]\n');
+  assert.match(message, /tabs are not allowed in frontmatter/);
+  assert.doesNotMatch(message, /missing its closing/);
+});
+
 test('requires parses, and exempt without requires is an error', () => {
   const frontmatter = `pointer: "p"\ngates: ["\\\\bgit\\\\s+push\\\\b"]`;
   const parsed = parseRule('a.md', rule(`${frontmatter}\nrequires: ["verify-pass"]`));
