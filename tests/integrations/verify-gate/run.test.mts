@@ -137,6 +137,22 @@ test('ENOENT gives spawnError naming the command', async () => {
   assert.match(r.spawnError, /ENOENT/);
 });
 
+test('a spawn reporting timedOut before the timer fires still exits as a timeout', async () => {
+  const fakeSpawn = async () => ({
+    code: null,
+    signal: null,
+    timedOut: true,
+    truncated: false,
+    stdout: 'late',
+    stderr: '',
+  });
+  const r = await runCommand(base({ spawn: fakeSpawn, argv: ['noop'], timeoutMs: 60_000 }));
+  assert.equal(r.exitKind, 'timeout');
+  assert.equal(r.timedOut, true);
+  assert.equal(r.code, null);
+  assert.equal(r.tail, 'late');
+});
+
 test('output over maxBytes is truncated, not fatal', async () => {
   const r = await runCommand(
     base({
