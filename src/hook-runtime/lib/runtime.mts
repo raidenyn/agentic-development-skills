@@ -385,7 +385,7 @@ async function awaitHandler(
   return { result: v.kind ? v : null, outcome: run.traced ?? (v.kind ? 'result' : 'null') };
 }
 
-async function runHandler(
+function runHandler(
   env: Env,
   handler: RuntimeHandler,
   event: EventPayload,

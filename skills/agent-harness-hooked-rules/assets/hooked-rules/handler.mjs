@@ -209,8 +209,6 @@ async function gatedCommand(env, stateDir, event, ctx, options) {
   }
 }
 
-// The block one turn end hands back: its text and the release that removes its record.
-
 // OpenCode releases a superseded block after the event has ended, so the release takes its own
 // window from the moment it is called, never the event's deadline or signal. It removes exactly
 // its own record; a lost lock, whether at acquisition or at the write, keeps the record and

@@ -94,7 +94,7 @@ function spawnCheck(argv: string[], quiet: boolean): SpawnSyncReturns<string | B
     : spawnSync(argv[0] as string, argv.slice(1), { stdio: 'inherit' });
 }
 
-// Writes a quiet check's captured output to stderr and returns everything it printed, so the fix
+// Writes a quiet check's captured output to stderr and returns the captured text, so the fix
 // hint can be read from it after the streams are shown.
 function replayOutput(result: SpawnSyncReturns<string | Buffer>): string {
   const stdout = typeof result.stdout === 'string' ? result.stdout : '';

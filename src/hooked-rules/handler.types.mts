@@ -11,3 +11,9 @@ export interface Env {
   useSession: UseSession;
   ledgerHooks?: LedgerOptions['hooks'];
 }
+
+// The block one turn end hands back: its text and the release that removes its record.
+export interface StopBlock {
+  block: string;
+  release: () => Promise<void>;
+}

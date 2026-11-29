@@ -282,7 +282,7 @@ async function awaitHandler(env, handler, event, opts, ctx, run, controller, tim
   return { result: v.kind ? v : null, outcome: run.traced ?? (v.kind ? 'result' : 'null') };
 }
 
-async function runHandler(env, handler, event, opts) {
+function runHandler(env, handler, event, opts) {
   const { workDeadline, deadlines, hostDeadline } = opts;
   const type = event.type;
   const budget = positive(handler.timeouts?.[type]) ?? positive(deadlines?.[type]) ?? DEFAULT_DEADLINE_MS;

@@ -21,7 +21,7 @@ import type {
 import type { LedgerOperation, LedgerOptions } from './lib/ledger.types.mts';
 import type { Rule, RuleIssue, RuleLoad, RuleOptions } from './lib/rules.types.mts';
 import type { SessionOperation, StopRecord, UseSession } from './lib/session.types.mts';
-import type { Env, LoadRules } from './handler.types.mts';
+import type { Env, LoadRules, StopBlock } from './handler.types.mts';
 
 type Ctx = HandlerContext & Partial<Pick<WorkerContext, 'lock'>> & { stateDir: string };
 
@@ -249,12 +249,6 @@ async function gatedCommand(
     // stays unrecorded, so it denies at its next matching call.
     return denial === null ? null : { deny: denial };
   }
-}
-
-// The block one turn end hands back: its text and the release that removes its record.
-interface StopBlock {
-  block: string;
-  release: () => Promise<void>;
 }
 
 // OpenCode releases a superseded block after the event has ended, so the release takes its own

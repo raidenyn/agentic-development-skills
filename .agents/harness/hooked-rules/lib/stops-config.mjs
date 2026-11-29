@@ -9,8 +9,6 @@ export const STOP_PREDICATES = ['superspec-finalize-pending'];
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
-// The section as the validators build it: the accepted predicates and every error so far.
-
 // The `stops` key is the only key the section may name.
 function sectionKey(key, parse) {
   if (key !== 'stops') parse.errors.push(`unknown key "${key}" in "${TOOL}"`);

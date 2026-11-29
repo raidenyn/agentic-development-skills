@@ -445,7 +445,8 @@ async function toMainResult(
   // The capability check runs at session.start and adds a context line when something is missing.
   const missing =
     state.type === 'session.start' ? capabilityNotice(HOST, state.handlers ?? [], opts.capabilities) : null;
-  const result = missing ? { ...merged, notices: [...(merged.notices ?? []), missing] } : merged;
+  if (missing) state.merged = { ...merged, notices: [...(merged.notices ?? []), missing] };
+  const result = state.merged as DispatchResult;
   const out = toOutput(opts.name, result);
   const text = out ? JSON.stringify(out) : '';
   const written = out && typeof out.reason === 'string' && out.decision === 'block';

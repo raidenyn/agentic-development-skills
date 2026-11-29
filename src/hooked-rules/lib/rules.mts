@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { STOP_PREDICATES } from './stops-config.mts';
-import type { Pattern, Rule, RuleIssue, RuleLoad, RuleOptions } from './rules.types.mts';
+import type { FrontmatterParse, Pattern, Rule, RuleIssue, RuleLoad, RuleOptions } from './rules.types.mts';
 
 export const RULES_DIR = '.agents/hooked-rules';
 export const BODY_LIMIT = 4096;
@@ -88,13 +88,6 @@ function scalar(key: string, value: string | null): string {
       `\`${key}\` must be a double-quoted string, got ${value === null ? 'nothing' : JSON.stringify(value)}`,
     );
   return quoted(value);
-}
-
-// The frontmatter as far as it is parsed: the values so far and the open block list, if any.
-interface FrontmatterParse {
-  values: Map<string, string | string[]>;
-  blockKey: string | null;
-  block: string[] | null;
 }
 
 // The index of the first non-blank line: the frontmatter's opening marker.

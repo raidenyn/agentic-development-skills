@@ -2,7 +2,7 @@
 // the capped join (design D2, D4, ported from veles's scripts/agent_rules.py: _moment_rules,
 // _capped_texts, _gate, _live). Pure: `decide` returns the next ledger and never mutates its arguments.
 import { ruleText } from './rules.mts';
-import type { Decision, Entry, Ledger } from './deliver.types.mts';
+import type { Decision, Denied, Entry, Ledger } from './deliver.types.mts';
 import type { EventPayload } from '../../shared/lib/handler.types.mts';
 import type { Rule } from './rules.types.mts';
 
@@ -234,13 +234,6 @@ function moment(rules: Rule[], ledger: Ledger, event: EventPayload): Decision {
     next = put(next, rule, 'delivered', liveEntry(next, rule)?.patterns ?? [], matched.get(rule) ?? []);
   }
   return { result: { context: text }, ledger: next };
-}
-
-// A deny-once candidate of one gate: the rule and the patterns the ledger would record.
-interface Denied {
-  rule: Rule;
-  patterns: string[];
-  state: Entry['state'];
 }
 
 // The deny-once rules the command matched, and the ledger after an already-confirmed rule was recorded.

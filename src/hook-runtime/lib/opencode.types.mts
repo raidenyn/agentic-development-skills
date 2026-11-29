@@ -24,7 +24,7 @@ export type Own = 'own' | 'foreign' | 'undecided';
 // identity has been corrected (a provisional identity resolved from a miss).
 export type Gate = { who: Who; real: boolean; gen?: number };
 export type Within = <T>(fn: () => T | Promise<T>, ms: number) => Promise<Bounded<T>>;
-export type Waited<T> = { value: T } | { error: unknown } | { timedOut: true };
+export type Waited<T> = Bounded<T>;
 export type PluginOptions = {
   runtimeFactory?: (opts: { repoRoot: string; host: string }) => Promise<PluginRuntime>;
   setTimer?: (fn: () => void, ms: number) => unknown;

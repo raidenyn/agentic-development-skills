@@ -1,18 +1,13 @@
 // The hooked-rules config section (design D8, "Config section and rules folder"): `stops` is the
 // section's only key, a list of the stop predicates it switches on. A rule's `stops` entries may
 // name only the predicates switched on here.
+import type { SectionParse } from './stops-config.types.mts';
 export const TOOL = 'hooked-rules';
 
 /** The stop predicates this version knows; every one must be listed here before a rule may name it. */
 export const STOP_PREDICATES: readonly string[] = ['superspec-finalize-pending'];
 
 const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
-
-// The section as the validators build it: the accepted predicates and every error so far.
-interface SectionParse {
-  stops: string[];
-  errors: string[];
-}
 
 // The `stops` key is the only key the section may name.
 function sectionKey(key: string, parse: SectionParse): void {

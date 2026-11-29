@@ -90,8 +90,6 @@ function scalar(key, value) {
   return quoted(value);
 }
 
-// The frontmatter as far as it is parsed: the values so far and the open block list, if any.
-
 // The index of the first non-blank line: the frontmatter's opening marker.
 function frontmatterStart(lines) {
   for (const [index, line] of lines.entries()) {

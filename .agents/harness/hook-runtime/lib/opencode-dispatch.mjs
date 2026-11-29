@@ -131,14 +131,6 @@ export function ensureStarted(host, state, identity, marks, sid, who, gen) {
   return p;
 }
 
-// The single ownership gate (design D3): decide, resolve the real identity, then start, then return
-// it. A hook is rejected only as `foreign`; an event must be `own`. `null` means nothing is
-// dispatched, including when any wait outlasted a dispose (disposal is final) or when the session
-// turned foreign while an await ran (a seed or another event decided it). A hook's allowance bounds
-// its ownership and identity lookups only, never a startup dispatch or an identity that is already
-// settled. When the identity is still in flight at the deadline the caller gets a local
-// `{sessionId, agentId: 'main'}` fallback to dispatch its own handler only: no session start and no
-// compaction mark read/write happens with it.
 async function resolveIdentity(host, state, identity, marks, sid, deadline, gen, known) {
   if (state.disposed || identity.foreignNow(sid)) return null;
   if (!('value' in known)) return { who: { sessionId: sid, agentId: 'main' }, real: false };
@@ -152,6 +144,14 @@ async function resolveIdentity(host, state, identity, marks, sid, deadline, gen,
   return { who, real: true, gen };
 }
 
+// The single ownership gate (design D3): decide, resolve the real identity, then start, then return
+// it. A hook is rejected only as `foreign`; an event must be `own`. `null` means nothing is
+// dispatched, including when any wait outlasted a dispose (disposal is final) or when the session
+// turned foreign while an await ran (a seed or another event decided it). A hook's allowance bounds
+// its ownership and identity lookups only, never a startup dispatch or an identity that is already
+// settled. When the identity is still in flight at the deadline the caller gets a local
+// `{sessionId, agentId: 'main'}` fallback to dispatch its own handler only: no session start and no
+// compaction mark read/write happens with it.
 async function begin(host, state, records, identity, marks, sid, from) {
   const deadline = from === 'hook' ? host.now() + LOOKUP_MS : undefined;
   const o = from === 'hook' ? await identity.owns(sid, { deadline }) : await identity.owns(sid, { retry: true });
@@ -160,7 +160,8 @@ async function begin(host, state, records, identity, marks, sid, from) {
   // The generation, the settled identity and the shared walk launch are read in one synchronous
   // block right after the ownership check. A correction that lands after the walk returned a
   // provisional identity but before this caller resumes bumps the counter; a later read would pair
-  // that stale identity with the fresh generation.
+  // that stale identity with the fresh generation. A correction always drops the cached identity,
+  // so an identity resolved after it is covered by the fresh generation.
   const gen = state.identityGen.get(sid) ?? 0;
   // A settled real identity is used even when the caller's remaining budget is zero.
   const settled = state.identityValues.get(sid);

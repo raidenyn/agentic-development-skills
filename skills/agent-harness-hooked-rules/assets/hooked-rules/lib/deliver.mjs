@@ -231,8 +231,6 @@ function moment(rules, ledger, event) {
   return { result: { context: text }, ledger: next };
 }
 
-// A deny-once candidate of one gate: the rule and the patterns the ledger would record.
-
 // The deny-once rules the command matched, and the ledger after an already-confirmed rule was recorded.
 function gateRules(rules, ledger, command) {
   const denied = new Map();
