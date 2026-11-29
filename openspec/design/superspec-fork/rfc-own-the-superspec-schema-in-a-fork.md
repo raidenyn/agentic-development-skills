@@ -38,8 +38,7 @@ Three repositories run `superspec`: this one, `line-mcp` and `veles-android` (me
 
 ## How it works today
 
-Setup lives in `~/.config`: `superspec-init` (bash) and the `superspec-setup` skill that runs it. Each
-step skill calls `openspec instructions`, which returns the artifact's `instruction` from `schema.yaml`
+Setup lives in `~/.config`: `superspec-init` and a `superspec-setup` skill. Each step skill calls `openspec instructions`, which returns the artifact's `instruction` from `schema.yaml`
 plus `openspec/config.yaml` `context`, `rules` and `operations.<op>.guidance`; there is no schema-wide
 instruction field.
 
@@ -74,10 +73,9 @@ avoided schema edits that updates would undo; a three-way update removes that re
   or asks about a contradiction.
 - **More automation.** Questions happen in brainstorm. After it, a change reaches a ready PR with green
   checks and no owner action, and the agent handles checks, conflicts and comments until merge.
-  Baseline: at least two prompts per change (PR offer, archive confirmation), plus the schema's two
-  fallback questions (worktree, `schema.yaml` lines 316-317; feature branch, line 321).
-- **Setup from this repository.** `superspec-setup` onboards, migrates and updates, losing no feature of
-  today's setup.
+  Baseline: at least two prompts per change (PR offer, archive confirmation) plus two fallback
+  questions (`schema.yaml` lines 316-321).
+- **Setup from this repository.** `superspec-setup` onboards, migrates and updates, losing nothing.
 - Counter-metric: a question the decision policy marks "ask" still reaches the owner.
 
 **Non-goals:** migrating the owner's repositories (later, with the skill); CI in the fork; changing
@@ -251,8 +249,7 @@ Deciding trade-off: the setup skill is needed anyway, and a fork keeps upstream 
 
 - **Instruction reach.** A model may follow a skill's own question or forget the schema late in a
   session. Mitigation: reminders; M1 checks it.
-- **Lost customization** (hardest to reverse). An update misreads an edit. Mitigation: the report,
-  owner answers on contradictions, M2 on veles's v5.
+- **Lost customization** (hardest to reverse). Mitigation: the update report, owner answers, M2 on veles.
 - **Post-archive gap.** `superspec-finalize-pending` releases once `finalize.md` exists, so the steps
   after it have no turn-end block. Mitigation: reminders at PR commands; a predicate change needs its own
   harness proposal.
@@ -276,7 +273,9 @@ Deciding trade-off: the setup skill is needed anyway, and a fork keeps upstream 
 | M2 Migrate without loss | `superspec-setup` migrates a copy of `veles-android`'s setup; its report places every v5 difference and duplicate, each rule ends in one file, and veles's behaviors still work | — | Schema source, Ship flow, Single source | M1 | ~2 PRs |
 
 M1 is the thinnest end-to-end path and tests the riskiest assumption, Instruction reach. M2 runs on a
-scratch copy; the owner's repositories are migrated later, outside this RFC.
+scratch copy; the owner's repositories are migrated later, outside this RFC. The unattended-runs RFC's
+M2 runs in `line-mcp`, so it needs M1 and M2 here and starts by migrating `line-mcp` (agreed). Both
+RFCs share project 6.
 
 ## Decisions to approve
 
@@ -367,6 +366,8 @@ Pending review.
   accepted RFC counts as the design approval ("the agent follows the decision framework and doesn't find
   any questions to ask"). New: [One schema](#one-schema), [Supersedes](#supersedes), the open-task
   appendix.
+- **2026-11-29, review round 14.** Agreed: this RFC's M2 comes before the unattended-runs M2, whose
+  breakdown starts by migrating `line-mcp`; this RFC's items go on the existing project 6 board.
 
 ## Appendix
 
@@ -375,7 +376,8 @@ repository with `schema: superspec`, OpenSpec CLI 2.2.0: `openspec schema valida
 "Schema 'superspec' is valid", exit 0. Adding an extra file (`.superspec-source.yaml`) to the schema
 folder still validates and lists. Not tested: a newer CLI.
 
-<a id="open-tasks"></a>**Effect on open tasks (2026-11-29).** Project 6, unattended runs: #38 shrinks to
+<a id="open-tasks"></a>**Effect on open tasks (2026-11-29).** Project 6, unattended runs: #37 waits for M1
+and M2 here and starts with migrating `line-mcp`; #38 shrinks to
 the run mark, the stop check and `task-run`'s pointers; #39 adds the conductor rows to the policy
 template; #41 keeps only the review of the head before ready; #43 keeps only waking the task thread;
 #51 becomes migrating veles with `superspec-setup`; #40, #44, #45, #47, #48, #50 unchanged. Project 5,
