@@ -99,6 +99,238 @@ const resultOf = (value) => {
 };
 
 /**
+ * A moment or a gate: decide on the ledger under its lock, then record what the call decided, and
+ * keep the session-wide facts (the apply flag and the change names) that the turn end reads. The
+ * deadline and abort check sits right before the write, so a result the runtime drops is not
+ * recorded as delivered. A match or persistence failure rejects, so the runtime shows the manual
+ * notice and the host's call still passes. Most shell events match no rule: an unlocked read of both
+ * files proves that and skips both locks, so a sibling shell call cannot contend for either. A gate
+ * passes the rules it matched and the proofs it resolved, so nothing is reloaded between the arming
+ * and the decision.
+ */
+async function deliver(env, stateDir, event, ctx, options, rules, proofs) {
+  const check = (ledger) => decide(rules ?? loadChecked(env.load, ctx, options).rules, ledger, event, proofs);
+  const operation = (ledger, locked) => decideLocked(check(ledger), ledger, ctx, locked);
+  const ledgerOptions = {
+    live: () => !expired(ctx),
+    lock: ctx.lock,
+    hooks: env.ledgerHooks,
+    skip: (ledger, corrupt) => skipDecision(check, ctx, ledger, corrupt),
+  };
+
+  // Only an intact file can prove that nothing changes: a broken one is repaired under its lock.
+  const session = sessionOf(ctx);
+  const ledgerPeek = readLedgerState(stateDir);
+  const sessionPeek = readSession(session);
+  const decision = check(ledgerPeek.ledger);
+  const recorded = recordSession(sessionPeek.state, event);
+  const ledgerChanges = ledgerPeek.corrupt || decision.ledger !== ledgerPeek.ledger;
+  const sessionChanges = sessionPeek.corrupt || recorded !== sessionPeek.state;
+  if (!sessionChanges && !ledgerChanges) return resultOf(decision.result);
+  if (expired(ctx)) return null;
+  // The session holds the facts that cannot be recovered, and a ledger write lost after it only
+  // delivers again, so the session is written first. The lock order is therefore session, then
+  // ledger, the only order any path takes, so it cannot deadlock with a turn end that takes only the
+  // session lock. An event that changes only the ledger keeps the ledger's own lost-lock behaviour.
+  if (!sessionChanges) return resultOf(await withLedger(stateDir, operation, ledgerOptions));
+  return writeSessionThenLedger(session, stateDir, event, ctx, operation, ledgerOptions);
+}
+
+// The decision a lock run records, and the ledger to write: a lost lock must not swallow a gate, and
+// an expired event records nothing.
+function decideLocked(decision, ledger, ctx, locked) {
+  if (!locked) {
+    if (decision.result !== null && 'deny' in decision.result) throw new Error(LOST);
+    if (expired(ctx)) return null;
+    return { ledger, value: decision.result };
+  }
+  if (expired(ctx)) return null;
+  return { ledger: decision.ledger, value: decision.result };
+}
+
+// The unlocked peek: only an intact ledger that no event would change skips the lock.
+function skipDecision(check, ctx, ledger, corrupt) {
+  if (expired(ctx)) return true;
+  if (corrupt) return false;
+  const decision = check(ledger);
+  return decision.result === null && decision.ledger === ledger;
+}
+
+// The session write, then the ledger under the same liveness, in the session-then-ledger order.
+async function writeSessionThenLedger(session, stateDir, event, ctx, operation, ledgerOptions) {
+  const held = await holdLock(session, { live: () => !expired(ctx), lock: ctx.lock });
+  try {
+    // Nothing is written under a lost session lock, so the runtime shows the manual notice and both
+    // files are left as they were: the rule stays undelivered and delivers at the next matching event.
+    if (!held.locked) throw new Error(SESSION_LOST);
+    // Recomputed under the lock: the unlocked result only decided that a lock was needed, so two
+    // parallel `openspec --change` calls never lose a name and a parallel arming is not lost.
+    const current = readSession(session);
+    const next = recordSession(current.state, event);
+    // Ownership and then liveness are the last reads before the write: a lock another dispatch took
+    // over rejects here, and an event that expired during the lock or the recomputation writes
+    // nothing. Liveness is last so a slow ownership read cannot let an expired event write.
+    if (!held.owned()) throw new Error(SESSION_LOST);
+    if (expired(ctx)) return null;
+    if (current.corrupt || next !== current.state) writeSession(session, next);
+    return resultOf(await withLedger(stateDir, operation, ledgerOptions));
+  } finally {
+    await held.release();
+  }
+}
+
+// A `requires` gate (design D2–D4) on a shell command: the applying rules and their proofs resolve
+// before the ledger lock, the handler arms fail-closed first, and the whole delivery is wrapped so a
+// failure after the gate matched cannot pass the command. The step-1 rules and the proof map go into
+// every decision, so a rule edited between two loads cannot drop the denial.
+async function gatedCommand(env, stateDir, event, ctx, options) {
+  const rules = loadChecked(env.load, ctx, options).rules;
+  const applied = requiredRules(rules, typeof event.command === 'string' ? event.command : '');
+  if (applied.length === 0) return deliver(env, stateDir, event, ctx, options);
+  const names = [...new Set(applied.flatMap((rule) => rule.requires))];
+  // This text is not capped: it is the last thing the agent reads if the handler dies before it
+  // returns, and it names every rule the command would have checked.
+  const texts = applied.map((rule) => ruleText(rule.body)).join('\n\n');
+  ctx.failClosed?.(`${texts}\n\nhooked-rules could not check ${names.join(', ')}; retry the command`);
+  const proofs = await resolveProofs(names, ctx);
+  const denial = requiresDenial(applied, proofs);
+  try {
+    const result = await deliver(env, stateDir, event, ctx, options, rules, proofs);
+    if (result !== null && 'deny' in result) return result;
+    return denial === null ? result : { deny: denial };
+  } catch {
+    // A lock that cannot be won, a lock taken over, an expired call, or a state file that cannot be
+    // read or written must not pass a failing gate: the denial is returned unrecorded. When every
+    // proof held the 0.2.0 fail-open still applies, and a deny-once rule matched by the same command
+    // stays unrecorded, so it denies at its next matching call.
+    return denial === null ? null : { deny: denial };
+  }
+}
+
+// The block one turn end hands back: its text and the release that removes its record.
+
+// The release takes its own window from the moment it is called, never the event's deadline or
+// signal. It removes exactly its own record; a lost lock, whether at acquisition or at the write,
+// keeps the record and resolves, which errs toward one missed reminder over a repeated one.
+async function releaseStop(env, session, id, lock) {
+  const until = Date.now() + RELEASE_MS;
+  try {
+    await env.useSession(
+      session,
+      (current, owned) => {
+        if (!owned) return null;
+        const remaining = current.stops.filter((record) => record.id !== id);
+        if (remaining.length === current.stops.length) return null;
+        return { state: { ...current, stops: remaining }, value: undefined };
+      },
+      { live: () => Date.now() < until, lock },
+    );
+  } catch (error) {
+    if (!(error instanceof Error && error.message === SESSION_LOST)) throw error;
+  }
+}
+
+// The locked turn-end write: one block and record per pending finalize phase, and the release that
+// removes exactly that record.
+function stopWrite(env, session, ctx, gated) {
+  return (state, locked) => {
+    // An event that expired while its queue turn was pending passes without a block.
+    if (expired(ctx)) return null;
+    if (!locked) throw new Error(SESSION_LOST);
+    if (!state.applied) return null;
+    const recorded = new Set(state.stops.map((record) => phaseKey(record.change, record.iteration, record.verify)));
+    const target = finalizePending(changeRoots(ctx.repoRoot), state.changes).find(
+      (change) => !recorded.has(phaseKey(change.name, change.iteration, change.verify)),
+    );
+    if (target === undefined) return null;
+    // As for a moment, a result the runtime drops is not recorded as delivered.
+    if (expired(ctx)) return null;
+    const id = newStopId();
+    const records = [...state.stops, { change: target.name, iteration: target.iteration, verify: target.verify, id }];
+    const kept = records.length > STOP_CAP ? records.slice(records.length - STOP_CAP) : records;
+    const release = () => releaseStop(env, session, id, ctx.lock);
+    return { state: { ...state, stops: kept }, value: { block: stopText(gated, target.name), release } };
+  };
+}
+
+// The turn-end stop reminder: one block per pending finalize phase, then the phase's record. The
+// cheap checks run unlocked and write nothing, so a turn end that cannot block costs no lock. The
+// decision and the write are made under the session lock alone; the ledger is never touched, so the
+// stop rules stay undelivered and the next matching moment still delivers them. A lost lock throws,
+// so the runtime shows the manual notice and neither a block nor a record is made; an unreadable
+// receipt propagates for the same reason.
+async function stop(env, event, ctx, options) {
+  if (!isRoot(ctx)) return null;
+  if (event.background !== 0) return null;
+  const stops = options.stops ?? [];
+  if (stops.length === 0) return null;
+  const gated = loadChecked(env.load, ctx, options).rules.filter((rule) => rule.stops.includes(FINALIZE_PENDING));
+  if (gated.length === 0) return null;
+  const session = sessionOf(ctx);
+  // The unlocked peek only decides whether the session was armed; it is read again under the lock.
+  if (!readSession(session).state.applied) return null;
+  return env.useSession(session, stopWrite(env, session, ctx, gated), {
+    live: () => !expired(ctx),
+    lock: ctx.lock,
+  });
+}
+
+// The startup diagnostic is not a moment: it waits until its keys can be recorded, so a lock
+// timeout cannot show the same report at the next session start.
+function report(env, stateDir, ctx, config) {
+  return withLedger(
+    stateDir,
+    (ledger, locked) => {
+      if (!locked) return null;
+      if (expired(ctx)) return null;
+      const { errors } = loadChecked(env.load, ctx, { stops: config.stops });
+      const issues = [...errors, ...config.errors.map((message) => ({ path: CONFIG, message }))];
+      const fresh = issues.filter((issue) => !ledger.reported.includes(issueKey(issue)));
+      if (fresh.length === 0) return { ledger, value: null };
+      const value = { context: reportText(fresh) };
+      return { ledger: { ...ledger, reported: [...ledger.reported, ...fresh.map(issueKey)] }, value };
+    },
+    { live: () => !expired(ctx), lock: ctx.lock },
+  ).then(resultOf);
+}
+
+// The event switch: each event reaches its one delivery path, in the order the host sends them.
+async function handleEvent(env, event, ctx) {
+  const stateDir = ctx?.stateDir;
+  if (typeof stateDir !== 'string' || stateDir === '') return null;
+  // The config section is read once per event: an invalid one switches nothing on, and the
+  // session-start report names its errors.
+  const config = stopsConfig(ctx.config);
+  const options = { stops: config.stops };
+  switch (event?.type) {
+    case 'compact':
+      await bump(stateDir, { signal: ctx.signal, deadline: ctx.deadline });
+      return null;
+    case 'session.start':
+      // OpenCode emits session.start for each child session too; only the main context reports.
+      if (event.afterCompact) {
+        await bump(stateDir, { signal: ctx.signal, deadline: ctx.deadline });
+        return null;
+      }
+      if (!isRoot(ctx)) return null;
+      return report(env, stateDir, ctx, config);
+    case 'tool.before':
+      // A gate is checked on a shell command only; an edit or read call never denies.
+      if (event.tool?.kind !== 'shell') return null;
+      return gatedCommand(env, stateDir, event, ctx, options);
+    case 'tool.after':
+      if (event.ok !== true) return null;
+      return deliver(env, stateDir, event, ctx, options);
+    case 'prompt':
+      return deliver(env, stateDir, event, ctx, options);
+    case 'turn.end':
+      return stop(env, event, ctx, options);
+    default:
+      return null;
+  }
+}
+
+/**
  * The hooked-rules handler; `loadRules` lets a test supply the rules it matches, `withSession` lets it
  * drive the session lock's late-takeover path without a real race, and `ledgerHooks` passes the
  * ledger's test seam into its locked operation.
@@ -108,225 +340,15 @@ export function createHookedRulesHandler({
   withSession: useSession = withSession,
   ledgerHooks,
 } = {}) {
-  // A moment or a gate: decide on the ledger under its lock, then record what the call decided, and
-  // keep the session-wide facts (the apply flag and the change names) that the turn end reads. The
-  // deadline and abort check sits right before the write, so a result the runtime drops is not
-  // recorded as delivered. A match or persistence failure rejects, so the runtime shows the manual
-  // notice and the host's call still passes. Most shell events match no rule: an unlocked read of both
-  // files proves that and skips both locks, so a sibling shell call cannot contend for either. A gate
-  // passes the rules it matched and the proofs it resolved, so nothing is reloaded between the arming
-  // and the decision.
-  const deliver = async (stateDir, event, ctx, options, rules, proofs) => {
-    const check = (ledger) => decide(rules ?? loadChecked(load, ctx, options).rules, ledger, event, proofs);
-    const operation = (ledger, locked) => {
-      const decision = check(ledger);
-      if (!locked) {
-        // A lost lock must not swallow a gate: the runtime's failure notice names the manual. A
-        // moment still returns its context, which costs at most a second delivery in that event.
-        if (decision.result !== null && 'deny' in decision.result) throw new Error(LOST);
-        if (expired(ctx)) return null;
-        return { ledger, value: decision.result };
-      }
-      if (expired(ctx)) return null;
-      return { ledger: decision.ledger, value: decision.result };
-    };
-    const ledgerOptions = {
-      live: () => !expired(ctx),
-      lock: ctx.lock,
-      hooks: ledgerHooks,
-      skip: (ledger, corrupt) => {
-        if (expired(ctx)) return true;
-        if (corrupt) return false;
-        const decision = check(ledger);
-        return decision.result === null && decision.ledger === ledger;
-      },
-    };
-
-    // Only an intact file can prove that nothing changes: a broken one is repaired under its lock.
-    const session = sessionOf(ctx);
-    const ledgerPeek = readLedgerState(stateDir);
-    const sessionPeek = readSession(session);
-    const decision = check(ledgerPeek.ledger);
-    const recorded = recordSession(sessionPeek.state, event);
-    const ledgerChanges = ledgerPeek.corrupt || decision.ledger !== ledgerPeek.ledger;
-    const sessionChanges = sessionPeek.corrupt || recorded !== sessionPeek.state;
-    if (!sessionChanges && !ledgerChanges) return resultOf(decision.result);
-    if (expired(ctx)) return null;
-    // The session holds the facts that cannot be recovered, and a ledger write lost after it only
-    // delivers again, so the session is written first. The lock order is therefore session, then
-    // ledger, the only order any path takes, so it cannot deadlock with a turn end that takes only the
-    // session lock. An event that changes only the ledger keeps the ledger's own lost-lock behaviour.
-    if (!sessionChanges) return resultOf(await withLedger(stateDir, operation, ledgerOptions));
-    const held = await holdLock(session, { live: () => !expired(ctx), lock: ctx.lock });
-    try {
-      // Nothing is written under a lost session lock, so the runtime shows the manual notice and both
-      // files are left as they were: the rule stays undelivered and delivers at the next matching event.
-      if (!held.locked) throw new Error(SESSION_LOST);
-      // Recomputed under the lock: the unlocked result only decided that a lock was needed, so two
-      // parallel `openspec --change` calls never lose a name and a parallel arming is not lost.
-      const current = readSession(session);
-      const next = recordSession(current.state, event);
-      // Ownership and then liveness are the last reads before the write: a lock another dispatch took
-      // over rejects here, and an event that expired during the lock or the recomputation writes
-      // nothing. Liveness is last so a slow ownership read cannot let an expired event write.
-      if (!held.owned()) throw new Error(SESSION_LOST);
-      if (expired(ctx)) return null;
-      if (current.corrupt || next !== current.state) writeSession(session, next);
-      return resultOf(await withLedger(stateDir, operation, ledgerOptions));
-    } finally {
-      await held.release();
-    }
-  };
-
-  // A `requires` gate (design D2–D4) on a shell command: the applying rules and their proofs resolve
-  // before the ledger lock, the handler arms fail-closed first, and the whole delivery is wrapped so a
-  // failure after the gate matched cannot pass the command. The step-1 rules and the proof map go into
-  // every decision, so a rule edited between two loads cannot drop the denial.
-  const gatedCommand = async (stateDir, event, ctx, options) => {
-    const rules = loadChecked(load, ctx, options).rules;
-    const applied = requiredRules(rules, typeof event.command === 'string' ? event.command : '');
-    if (applied.length === 0) return deliver(stateDir, event, ctx, options);
-    const names = [...new Set(applied.flatMap((rule) => rule.requires))];
-    // This text is not capped: it is the last thing the agent reads if the handler dies before it
-    // returns, and it names every rule the command would have checked.
-    const texts = applied.map((rule) => ruleText(rule.body)).join('\n\n');
-    ctx.failClosed?.(`${texts}\n\nhooked-rules could not check ${names.join(', ')}; retry the command`);
-    const proofs = await resolveProofs(names, ctx);
-    const denial = requiresDenial(applied, proofs);
-    try {
-      const result = await deliver(stateDir, event, ctx, options, rules, proofs);
-      if (result !== null && 'deny' in result) return result;
-      return denial === null ? result : { deny: denial };
-    } catch {
-      // A lock that cannot be won, a lock taken over, an expired call, or a state file that cannot be
-      // read or written must not pass a failing gate: the denial is returned unrecorded. When every
-      // proof held the 0.2.0 fail-open still applies, and a deny-once rule matched by the same command
-      // stays unrecorded, so it denies at its next matching call.
-      return denial === null ? null : { deny: denial };
-    }
-  };
-
-  // The turn-end stop reminder: one block per pending finalize phase, then the phase's record. The
-  // cheap checks run unlocked and write nothing, so a turn end that cannot block costs no lock. The
-  // decision and the write are made under the session lock alone; the ledger is never touched, so the
-  // stop rules stay undelivered and the next matching moment still delivers them. A lost lock throws,
-  // so the runtime shows the manual notice and neither a block nor a record is made; an unreadable
-  // receipt propagates for the same reason.
-  const stop = async (event, ctx, options) => {
-    if (!isRoot(ctx)) return null;
-    if (event.background !== 0) return null;
-    const stops = options.stops ?? [];
-    if (stops.length === 0) return null;
-    const gated = loadChecked(load, ctx, options).rules.filter((rule) => rule.stops.includes(FINALIZE_PENDING));
-    if (gated.length === 0) return null;
-    const session = sessionOf(ctx);
-    // The unlocked peek only decides whether the session was armed; it is read again under the lock.
-    if (!readSession(session).state.applied) return null;
-    return useSession(
-      session,
-      (state, locked) => {
-        // An event that expired while its queue turn was pending passes without a block.
-        if (expired(ctx)) return null;
-        if (!locked) throw new Error(SESSION_LOST);
-        if (!state.applied) return null;
-        const recorded = new Set(state.stops.map((record) => phaseKey(record.change, record.iteration, record.verify)));
-        const target = finalizePending(changeRoots(ctx.repoRoot), state.changes).find(
-          (change) => !recorded.has(phaseKey(change.name, change.iteration, change.verify)),
-        );
-        if (target === undefined) return null;
-        // As for a moment, a result the runtime drops is not recorded as delivered.
-        if (expired(ctx)) return null;
-        const id = newStopId();
-        const records = [
-          ...state.stops,
-          { change: target.name, iteration: target.iteration, verify: target.verify, id },
-        ];
-        const kept = records.length > STOP_CAP ? records.slice(records.length - STOP_CAP) : records;
-        // OpenCode releases a superseded block after the event has ended, so the release takes its own
-        // window from the moment it is called, never the event's deadline or signal. It removes exactly
-        // its own record; a lost lock, whether at acquisition or at the write, keeps the record and
-        // resolves, which errs toward one missed reminder over a repeated one.
-        const release = async () => {
-          const until = Date.now() + RELEASE_MS;
-          try {
-            await useSession(
-              session,
-              (current, owned) => {
-                if (!owned) return null;
-                const remaining = current.stops.filter((record) => record.id !== id);
-                if (remaining.length === current.stops.length) return null;
-                return { state: { ...current, stops: remaining }, value: undefined };
-              },
-              { live: () => Date.now() < until, lock: ctx.lock },
-            );
-          } catch (error) {
-            if (!(error instanceof Error && error.message === SESSION_LOST)) throw error;
-          }
-        };
-        return { state: { ...state, stops: kept }, value: { block: stopText(gated, target.name), release } };
-      },
-      { live: () => !expired(ctx), lock: ctx.lock },
-    );
-  };
-
-  // The startup diagnostic is not a moment: it waits until its keys can be recorded, so a lock
-  // timeout cannot show the same report at the next session start.
-  const report = (stateDir, ctx, config) =>
-    withLedger(
-      stateDir,
-      (ledger, locked) => {
-        if (!locked) return null;
-        if (expired(ctx)) return null;
-        const { errors } = loadChecked(load, ctx, { stops: config.stops });
-        const issues = [...errors, ...config.errors.map((message) => ({ path: CONFIG, message }))];
-        const fresh = issues.filter((issue) => !ledger.reported.includes(issueKey(issue)));
-        if (fresh.length === 0) return { ledger, value: null };
-        const value = { context: reportText(fresh) };
-        return { ledger: { ...ledger, reported: [...ledger.reported, ...fresh.map(issueKey)] }, value };
-      },
-      { live: () => !expired(ctx), lock: ctx.lock },
-    ).then(resultOf);
-
+  const env = { load, useSession, ledgerHooks };
   return {
     name: 'hooked-rules',
     events: [...EVENTS],
     timeouts: { 'tool.before': 20000 },
     manual: MANUAL,
-    async handle(event, ctx) {
-      const stateDir = ctx?.stateDir;
-      if (typeof stateDir !== 'string' || stateDir === '') return null;
-      // The config section is read once per event: an invalid one switches nothing on, and the
-      // session-start report names its errors.
-      const config = stopsConfig(ctx.config);
-      const options = { stops: config.stops };
-      switch (event?.type) {
-        case 'compact':
-          await bump(stateDir, { signal: ctx.signal, deadline: ctx.deadline });
-          return null;
-        case 'session.start':
-          // OpenCode emits session.start for each child session too; only the main context reports.
-          if (event.afterCompact) {
-            await bump(stateDir, { signal: ctx.signal, deadline: ctx.deadline });
-            return null;
-          }
-          if (!isRoot(ctx)) return null;
-          return report(stateDir, ctx, config);
-        case 'tool.before':
-          // A gate is checked on a shell command only; an edit or read call never denies.
-          if (event.tool?.kind !== 'shell') return null;
-          return gatedCommand(stateDir, event, ctx, options);
-        case 'tool.after':
-          if (event.ok !== true) return null;
-          return deliver(stateDir, event, ctx, options);
-        case 'prompt':
-          return deliver(stateDir, event, ctx, options);
-        case 'turn.end':
-          return stop(event, ctx, options);
-        default:
-          return null;
-      }
+    handle(event, ctx) {
+      return handleEvent(env, event, ctx);
     },
   };
 }
-
 export default createHookedRulesHandler();

@@ -133,17 +133,6 @@
       }
     },
     {
-      "includes": ["src/hooked-rules/handler.mts"],
-      "linter": {
-        "rules": {
-          "complexity": {
-            "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 19 } },
-            "noExcessiveLinesPerFunction": { "level": "error", "options": { "maxLines": 201 } }
-          }
-        }
-      }
-    },
-    {
       "includes": ["src/hooked-rules/lib/pointers.mts"],
       "linter": {
         "rules": {
