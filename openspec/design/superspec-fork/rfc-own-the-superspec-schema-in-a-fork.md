@@ -7,7 +7,7 @@
 | Decider | Repository owner (raidenyn) |
 | Review by | 2026-12-06 |
 | Created / Updated | 2026-11-29 / 2026-11-29 |
-| Links | Fork: [raidenyn/superspec](https://github.com/raidenyn/superspec). Upstream: [danielhanold/superspec](https://github.com/danielhanold/superspec). Supersedes in part [RFC: Run the tasks of a project board unattended](../archive/2026-11-unattended-task-runs/rfc-run-board-tasks-unattended.md) (Schema override, PR flow) and replaces [ADR: Override the schema's owner stops with a hooked rule](../archive/2026-11-unattended-task-runs/adr-override-schema-stops-with-a-hooked-rule.md). Supersedes in part [ADR: Archive before the pull request is ready](../archive/2026-11-unattended-task-runs/adr-archive-before-review-and-watch-from-the-thread.md) (archive order, approval check). Builds on [ADR: Decide by a fixed policy](../archive/2026-11-unattended-task-runs/adr-decide-by-policy-and-ask-in-the-thread.md) |
+| Links | Fork: [raidenyn/superspec](https://github.com/raidenyn/superspec). Upstream: [danielhanold/superspec](https://github.com/danielhanold/superspec). Supersedes in part [RFC: Run the tasks of a project board unattended](../archive/2026-11-unattended-task-runs/rfc-run-board-tasks-unattended.md) (Schema override, PR flow, Settings rule-file entry, M2 dependencies, M5 outcome) and replaces [ADR: Override the schema's owner stops with a hooked rule](../archive/2026-11-unattended-task-runs/adr-override-schema-stops-with-a-hooked-rule.md). Supersedes in part [ADR: Archive before the pull request is ready](../archive/2026-11-unattended-task-runs/adr-archive-before-review-and-watch-from-the-thread.md) (archive order, approval check). Builds on [ADR: Decide by a fixed policy](../archive/2026-11-unattended-task-runs/adr-decide-by-policy-and-ask-in-the-thread.md) |
 
 Reading order: [Summary](#summary) and [What changes](#what-changes) (2 min) · add [How it works today](#how-it-works-today), [Proposal](#proposal), [Contracts](#contracts), [Milestones](#milestones), [Drawbacks and risks](#drawbacks-and-risks) (10 min) · [Decisions to approve](#decisions-to-approve) last.
 
@@ -118,16 +118,14 @@ Legend: green is new, yellow is changed; arrows say how the source feeds the tar
 
 ## Proposal
 
-**Remove `/opsx`.** Every `/opsx:<cmd>` in the schema, templates, README and `INTEGRATION.md` becomes
-the OpenSpec 2 skill `openspec-<cmd>-change`; the six in use are `apply`, `continue`, `verify`,
-`archive`, `new` and `ff` (measured). Routine: follows from the skill names.
+**Remove `/opsx`.** Every `/opsx:<cmd>` in the schema folder becomes the skill `openspec-<cmd>-change`;
+the six in use are `apply`, `continue`, `verify`, `archive`, `new`, `ff` (measured). Routine.
 
-**Ship the change** ([Ship flow](#ship-flow)), agreed in review. The draft PR's title is Conventional
-Commits, from the proposal; an existing PR is updated, never duplicated. Its body orients the reviewer
-and lists the agent's calls under "Decided without you".
+**Ship the change** ([Ship flow](#ship-flow), agreed). The draft PR has a Conventional Commits title;
+an existing PR is updated. Its body orients the reviewer and lists calls under "Decided without you".
 
-**Monitor by outcome** (agreed): fix failed checks; resolve merge conflicts; analyze and address
-comments. How to watch is the host's business. Only write-access comments count; the agent never merges.
+**Monitor by outcome** (agreed): fix failed checks, resolve conflicts, address comments; how to watch is
+the host's business. Only write-access comments count; the agent never merges.
 
 **Question boundary: agreed.** Questions belong in brainstorm. After it, the agent decides by the
 [decision policy](#policy-home) and lists its calls in the PR. Each later step's instruction gets one
@@ -154,8 +152,9 @@ decides what the task leaves open by the policy; only "ask" rows reach the owner
 override (a hooked rule overriding stops) with [One schema](#one-schema) and [Single source](#single-source),
 and changes PR flow and its [ADR](../archive/2026-11-unattended-task-runs/adr-archive-before-review-and-watch-from-the-thread.md): archive moves
 before the PR, and auto-merge no longer waits for onboarding's approval check. The Settings contract's
-rule file `repo-unattended-run.md` is retired, its name reserved. Other decisions stand; archived
-records gain only a link.
+rule file `repo-unattended-run.md` is retired, its name reserved. Its M2 also needs M1 and M2 here,
+and its M5 migrates veles instead of adding an override rule. Other decisions stand; archived records
+gain only a link.
 
 <a id="the-superspec-setup-skill"></a>**The `superspec-setup` skill.** A new skill in
 `skills/superspec-setup/` (routine, `AGENTS.md`): concise instructions run with `git`, `openspec` and
@@ -284,7 +283,7 @@ RFCs share project 6.
 |---|---|---|---|---|---|
 | Single source | each rule in one file; repositories edit their schema copy; hooked rules only remind | yes | agreed | reminders keep long sessions on the schema without contradicting it (review) | [Single source](#single-source) |
 | One schema, every session | no unattended mode; conductor per project, schema per task | yes | agreed | the agent follows the decision framework (review) | [One schema](#one-schema) |
-| Supersedes in part | unattended-runs RFC's Schema override and PR flow | yes | agreed | reconciled with projects 5 and 6 (review) | [Supersedes](#supersedes) |
+| Supersedes in part | parts of the unattended-runs RFC, listed in its section | yes | agreed | reconciled with projects 5 and 6 (review) | [Supersedes](#supersedes) |
 | Policy home | `openspec/decision-policy.md`, from the skill's template | yes | agreed | works without the harness (review) | [Policy home](#policy-home) |
 | Schema source | fork, folder `superspec`, version 6, install stamp | yes (frozen) | agreed | keep the name; version 6 tells the fork from veles's 5 (review) | [Schema source](#schema-source) |
 | Ship flow | archive, draft PR (monitored), green and addressed, ready with review and auto-merge (also unprotected), merge | yes | agreed | review only once green and conflict-free; auto-merge unprotected is fine (review) | [Ship flow](#ship-flow) |
@@ -384,7 +383,8 @@ and M2 here and starts with migrating `line-mcp`; its "Override on the coding mo
 `config.yaml` fallback and its coding-model run becomes an Instruction reach check; #38 shrinks to
 the run mark, the stop check and `task-run`'s pointers; #39 adds the conductor rows to the policy
 template; #41 keeps only the review of the head before ready; #43 keeps waking the task thread and the UR bounded-fixing limits;
-#51 becomes migrating veles with `superspec-setup`; all others unchanged. Project 5,
+#51 migrates veles with `superspec-setup` before running its tasks; the plan items #29, #30 and #32
+record these changes; all others unchanged. Project 5,
 agent harness: #23 ports veles's rules without making them reminders, and a later migration turns its Superspec rules into
 reminders; all others unchanged; the post-archive gap needs its own harness proposal.
 
