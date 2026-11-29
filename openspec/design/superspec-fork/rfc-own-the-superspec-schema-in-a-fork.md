@@ -370,6 +370,9 @@ Pending review.
   breakdown starts by migrating `line-mcp`; this RFC's items go on the existing project 6 board.
 - **2026-11-29, review round 15 (amendments review 2).** Supersedes now names the PR flow ADR and the
   retired `repo-unattended-run.md` entry of the Settings contract; appendix lists say "all others".
+- **2026-11-29, review round 16 (amendments reviews 3 and 4).** Supersedes and the Links row also name
+  the UR M2 dependencies and the M5 outcome; the appendix names the plan items #29, #30 and #32 and
+  says #51 migrates veles before running its tasks.
 
 ## Appendix
 
