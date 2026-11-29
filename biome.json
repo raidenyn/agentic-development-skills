@@ -144,16 +144,6 @@
       }
     },
     {
-      "includes": ["src/hooked-rules/lib/deliver.mts"],
-      "linter": {
-        "rules": {
-          "complexity": {
-            "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 28 } }
-          }
-        }
-      }
-    },
-    {
       "includes": ["src/hooked-rules/lib/ledger.mts"],
       "linter": {
         "rules": {

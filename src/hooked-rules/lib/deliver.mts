@@ -180,28 +180,42 @@ function put(ledger: Ledger, rule: Rule, state: Entry['state'], patterns: string
   return { ...ledger, entries: { ...ledger.entries, [rule.name]: entry } };
 }
 
-// veles's _moment_rules: the rules and the triggers this event matched, sorted by rule name.
-function momentMatches(rules: Rule[], event: EventPayload): [Rule, string[]][] {
-  if (event.type === 'prompt') {
-    const skill = promptSkill(event.prompt ?? '');
-    if (skill === null) return [];
-    const trigger = `skill:${skill}`;
-    return rules.filter((rule) => rule.skills.includes(skill)).map((rule) => [rule, [trigger]]);
+// The rules a `/skill` prompt matched, each with its one trigger.
+function promptMatches(rules: Rule[], event: EventPayload): [Rule, string[]][] {
+  const skill = promptSkill(event.prompt ?? '');
+  if (skill === null) return [];
+  const trigger = `skill:${skill}`;
+  return rules.filter((rule) => rule.skills.includes(skill)).map((rule) => [rule, [trigger]]);
+}
+
+// The triggers one rule matched on a successful tool event.
+function ruleTriggers(rule: Rule, event: EventPayload, command: string | null): string[] {
+  const triggers: string[] = [];
+  if (skillMatches(rule, event)) triggers.push(`skill:${event.skill}`);
+  if (command !== null) {
+    for (const pattern of rule.commands) {
+      if (pattern.regex.test(command)) triggers.push(`command:${pattern.source}`);
+    }
   }
-  if (event.type !== 'tool.after' || event.ok !== true) return [];
-  const command = event.tool?.kind === 'shell' && typeof event.command === 'string' ? event.command : null;
+  return triggers;
+}
+
+// The rules a successful tool event matched, each with its sorted triggers.
+function toolMatches(rules: Rule[], event: EventPayload, command: string | null): [Rule, string[]][] {
   const matches: [Rule, string[]][] = [];
   for (const rule of rules) {
-    const triggers: string[] = [];
-    if (skillMatches(rule, event)) triggers.push(`skill:${event.skill}`);
-    if (command !== null) {
-      for (const pattern of rule.commands) {
-        if (pattern.regex.test(command)) triggers.push(`command:${pattern.source}`);
-      }
-    }
+    const triggers = ruleTriggers(rule, event, command);
     if (triggers.length > 0) matches.push([rule, sorted(triggers)]);
   }
   return matches;
+}
+
+// veles's _moment_rules: the rules and the triggers this event matched, sorted by rule name.
+function momentMatches(rules: Rule[], event: EventPayload): [Rule, string[]][] {
+  if (event.type === 'prompt') return promptMatches(rules, event);
+  if (event.type !== 'tool.after' || event.ok !== true) return [];
+  const command = event.tool?.kind === 'shell' && typeof event.command === 'string' ? event.command : null;
+  return toolMatches(rules, event, command);
 }
 
 function moment(rules: Rule[], ledger: Ledger, event: EventPayload): Decision {
@@ -222,21 +236,16 @@ function moment(rules: Rule[], ledger: Ledger, event: EventPayload): Decision {
   return { result: { context: text }, ledger: next };
 }
 
-// veles's _gate: a rule without `requires` is denied once, confirmed on a pending pattern, denied
-// again with the union for another gate, and passed once delivered. A rule with `requires` is denied
-// on every matching call while any proof fails, recorded delivered, and untouched when they hold.
-// Inclusion picks the failing requires denials first, truncating them rather than dropping them, and
-// fits deny-once rules into the remaining budget; the texts are emitted in rule-name order.
-function gate(
-  rules: Rule[],
-  ledger: Ledger,
-  event: EventPayload,
-  proofs?: ReadonlyMap<string, string | null>,
-): Decision {
-  const command = event.tool?.kind === 'shell' && typeof event.command === 'string' ? event.command : null;
-  if (command === null) return { result: null, ledger };
-  const failing = requiresParts(requiredRules(rules, command), proofs);
-  const denied = new Map<string, { rule: Rule; patterns: string[]; state: Entry['state'] }>();
+// A deny-once candidate of one gate: the rule and the patterns the ledger would record.
+interface Denied {
+  rule: Rule;
+  patterns: string[];
+  state: Entry['state'];
+}
+
+// The deny-once rules the command matched, and the ledger after an already-confirmed rule was recorded.
+function gateRules(rules: Rule[], ledger: Ledger, command: string): { denied: Map<string, Denied>; ledger: Ledger } {
+  const denied = new Map<string, Denied>();
   let next = ledger;
   for (const rule of rules) {
     if (rule.requires.length > 0) continue; // follows the requires branch through requiredRules
@@ -255,46 +264,61 @@ function gate(
       }
     }
   }
+  return { denied, ledger: next };
+}
+
+// The denial text and the rules it records: the failing requires texts, then the deny-once texts
+// that fit the remaining budget, in rule-name order.
+function gateText(failing: [Rule, string][], denyOnce: [Rule, string][]): { included: Rule[]; text: string } {
+  if (failing.length === 0) return capped(denyOnce);
+  const failingText = failing.map(([, part]) => part).join(RULE_SEPARATOR);
+  if (Buffer.byteLength(failingText, 'utf8') > CONTEXT_CAP) {
+    // The denial never fits with anything else, so the cut is the whole text and every failing
+    // requires rule stays recorded.
+    return { included: failing.map(([rule]) => rule), text: cutToCap(failingText) };
+  }
+  let remaining = CONTEXT_CAP - Buffer.byteLength(failingText, 'utf8');
+  const kept = denyOnce
+    .sort(([a], [b]) => byName(a, b))
+    .filter(([, part]) => {
+      const cost = Buffer.byteLength(RULE_SEPARATOR, 'utf8') + Buffer.byteLength(part, 'utf8');
+      if (cost > remaining) return false;
+      remaining -= cost;
+      return true;
+    });
+  const merged = [...failing, ...kept].sort(([a], [b]) => byName(a, b));
+  return { included: merged.map(([rule]) => rule), text: merged.map(([, part]) => part).join(RULE_SEPARATOR) };
+}
+
+// Record one rule the gate denied: a failing requires rule by its gate patterns, a deny-once rule by
+// the patterns and state its denial set.
+function recordGateRule(ledger: Ledger, rule: Rule, denied: Map<string, Denied>, command: string): Ledger {
+  if (rule.requires.length > 0) return put(ledger, rule, 'delivered', gatePatterns(rule, command), []);
+  const { patterns, state } = denied.get(rule.name) as Denied;
+  return put(ledger, rule, state, patterns, []);
+}
+
+// veles's _gate: a rule without `requires` is denied once, confirmed on a pending pattern, denied
+// again with the union for another gate, and passed once delivered. A rule with `requires` is denied
+// on every matching call while any proof fails, recorded delivered, and untouched when they hold.
+// Inclusion picks the failing requires denials first, truncating them rather than dropping them, and
+// fits deny-once rules into the remaining budget; the texts are emitted in rule-name order.
+function gate(
+  rules: Rule[],
+  ledger: Ledger,
+  event: EventPayload,
+  proofs?: ReadonlyMap<string, string | null>,
+): Decision {
+  const command = event.tool?.kind === 'shell' && typeof event.command === 'string' ? event.command : null;
+  if (command === null) return { result: null, ledger };
+  const failing = requiresParts(requiredRules(rules, command), proofs);
+  const { denied, ledger: next } = gateRules(rules, ledger, command);
   const denyOnce = [...denied.values()].map(({ rule }) => [rule, ruleText(rule.body)] as [Rule, string]);
-  let included: Rule[];
-  let text: string;
-  if (failing.length === 0) {
-    if (denyOnce.length === 0) return { result: null, ledger: next };
-    const cappedDeny = capped(denyOnce);
-    included = cappedDeny.included;
-    text = cappedDeny.text;
-  } else {
-    const failingText = failing.map(([, part]) => part).join(RULE_SEPARATOR);
-    if (Buffer.byteLength(failingText, 'utf8') > CONTEXT_CAP) {
-      // The denial never fits with anything else, so the cut is the whole text and every failing
-      // requires rule stays recorded.
-      included = failing.map(([rule]) => rule);
-      text = cutToCap(failingText);
-    } else {
-      let remaining = CONTEXT_CAP - Buffer.byteLength(failingText, 'utf8');
-      const kept = denyOnce
-        .sort(([a], [b]) => byName(a, b))
-        .filter(([, part]) => {
-          const cost = Buffer.byteLength(RULE_SEPARATOR, 'utf8') + Buffer.byteLength(part, 'utf8');
-          if (cost > remaining) return false;
-          remaining -= cost;
-          return true;
-        });
-      const merged = [...failing, ...kept].sort(([a], [b]) => byName(a, b));
-      included = merged.map(([rule]) => rule);
-      text = merged.map(([, part]) => part).join(RULE_SEPARATOR);
-    }
-  }
-  for (const rule of included) {
-    if (rule.requires.length > 0) {
-      next = put(next, rule, 'delivered', gatePatterns(rule, command), []);
-    } else {
-      const { patterns, state } = denied.get(rule.name) as { patterns: string[]; state: Entry['state'] };
-      next = put(next, rule, state, patterns, []);
-    }
-  }
-  if (included.length === 0) return { result: null, ledger: next };
-  return { result: { deny: text }, ledger: next };
+  const { included, text } = gateText(failing, denyOnce);
+  let recorded = next;
+  for (const rule of included) recorded = recordGateRule(recorded, rule, denied, command);
+  if (included.length === 0) return { result: null, ledger: recorded };
+  return { result: { deny: text }, ledger: recorded };
 }
 
 /** The result of one event and the ledger to write; records nothing when the event is not a moment or a gate. */
