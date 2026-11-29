@@ -2,7 +2,7 @@
 // tests/integrations/scripts/verify.test.mts.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { editChecks, FULL_CHECKS } from './verify.mts';
+import { editChecks, FULL_CHECKS, functionLimitHint, FUNCTION_LIMIT_HINT } from './verify.mts';
 
 const VALIDATE = ['python3', 'scripts/skills.py', 'validate'];
 const BIOME = 'node_modules/.bin/biome';
@@ -77,4 +77,10 @@ test('edit of a rule file or AGENTS.md runs the pointer check', () => {
   const POINTER_CHECK = ['node', '.agents/harness/hooked-rules/cli.mjs', 'pointers', '--check'];
   assert.deepEqual(editChecks('.agents/hooked-rules/repo-commit-types.md'), [POINTER_CHECK]);
   assert.deepEqual(editChecks('AGENTS.md'), [POINTER_CHECK]);
+});
+
+test('functionLimitHint matches only the two rule names', () => {
+  assert.equal(functionLimitHint('lint/complexity/noExcessiveCognitiveComplexity'), FUNCTION_LIMIT_HINT);
+  assert.equal(functionLimitHint('lint/complexity/noUselessUndefined'), null);
+  assert.equal(functionLimitHint(''), null);
 });

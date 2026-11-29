@@ -90,6 +90,32 @@ test('a failing edit check prints its output on stderr', async () => {
   assert.match(out.stderr, /verify: failed \(exit 1\): node_modules\/\.bin\/biome check scripts\/x\.mts/);
 });
 
+const HINT =
+  'verify: split the function by responsibility; do not raise an override in biome.json, add biome-ignore or split the file to pass\n';
+const FAILED = 'verify: failed (exit 1): node_modules/.bin/biome check scripts/x.mts\n';
+
+test('a complexity failure adds the fix hint before the failed line', async () => {
+  const out = await editRun("echo 'x.mts:1:1 lint/complexity/noExcessiveCognitiveComplexity'; exit 1");
+  assert.equal(out.stderr, `x.mts:1:1 lint/complexity/noExcessiveCognitiveComplexity\n${HINT}${FAILED}`);
+});
+
+test('a function length failure adds the fix hint', async () => {
+  const out = await editRun("echo 'x.mts:1:1 lint/complexity/noExcessiveLinesPerFunction' >&2; exit 1");
+  assert.equal(out.stderr, `x.mts:1:1 lint/complexity/noExcessiveLinesPerFunction\n${HINT}${FAILED}`);
+});
+
+test('both rules in one output add the hint once', async () => {
+  const out = await editRun(
+    "echo 'lint/complexity/noExcessiveCognitiveComplexity'; echo 'lint/complexity/noExcessiveLinesPerFunction' >&2; exit 1",
+  );
+  assert.equal(out.stderr.split(HINT).length, 2);
+});
+
+test('another failure adds no hint', async () => {
+  const out = await editRun("echo 'x.mts:1 lint/bad'; exit 1");
+  assert.doesNotMatch(out.stderr, /split the function/);
+});
+
 test('a failing edit check keeps stdout and stderr apart', async () => {
   const out = await editRun("printf 'stdout-fragment'; printf 'stderr-diagnostic\\n' >&2; exit 1");
   assert.equal(out.code, 1);
