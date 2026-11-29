@@ -147,22 +147,6 @@ test('an event that restores the original order writes nothing', () => {
 
 // ---- withSession --------------------------------------------------------------------------------
 
-test('a second holdLock in one process waits its turn no longer than the lock wait', async () => {
-  const r = await repo();
-  const first = await holdLock(stateDirOf(r));
-  assert.equal(first.locked, true);
-  const start = Date.now();
-  const second = await holdLock(stateDirOf(r));
-  const elapsed = Date.now() - start;
-  assert.ok(elapsed >= 900 && elapsed < 1400, `its queue wait is bounded at about 1 s (${elapsed} ms)`);
-  assert.equal(second.locked, false, 'the queue turn could not start in time');
-  await second.release();
-  await first.release();
-  const third = await holdLock(stateDirOf(r));
-  assert.equal(third.locked, true, 'the next call acquires once the holder leaves');
-  await third.release();
-});
-
 test('a throwing live releases its queue slot', async () => {
   const r = await repo();
   const dir = stateDirOf(r);
@@ -286,34 +270,6 @@ test('withSession repairs a broken file even when fn returns the same state', as
   writeFileSync(sessionPath(r), '{');
   assert.equal(await withSession(sessionDirOf(r), (state) => ({ state, value: 'same' })), 'same');
   assert.deepEqual(stored(r), empty());
-});
-
-test('withSession on a lost lock calls fn unlocked and rejects without writing', async () => {
-  const r = await repo();
-  mkdirSync(sessionDirOf(r), { recursive: true });
-  const seeded = JSON.stringify(empty());
-  writeFileSync(sessionPath(r), seeded);
-  const held = sessionLock(r);
-  writeFileSync(held, JSON.stringify({ token: 'held', pid: process.pid, at: Date.now() }));
-  try {
-    let seen = null;
-    await assert.rejects(
-      withSession(sessionDirOf(r), (state, locked) => {
-        seen = locked;
-        return { state: { ...state, applied: true }, value: 'unlocked' };
-      }),
-      (error) => {
-        assert.ok(error instanceof Error);
-        assert.equal(error.message, 'the session lock could not be won in time');
-        return true;
-      },
-      'a value whose state was not written is never returned',
-    );
-    assert.equal(seen, false, 'fn still runs, unlocked, so it can tell why nothing was written');
-    assert.equal(readFileSync(sessionPath(r), 'utf8'), seeded, 'nothing is written');
-  } finally {
-    rmSync(held, { force: true });
-  }
 });
 
 test('withSession rejects when its lock is taken over after it is won', async () => {

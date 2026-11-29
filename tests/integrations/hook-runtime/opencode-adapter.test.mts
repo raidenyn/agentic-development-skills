@@ -5,17 +5,17 @@ import { after, test } from 'node:test';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fakeClock } from '../../../tests/support/clock.mts';
-import { fakeOpencodeServer } from '../../../tests/support/opencode.mts';
-import { fakeRepo, tempDir } from '../../../tests/support/temp.mts';
-import { until } from '../../../tests/support/process.mts';
-import hookedRules from '../../hooked-rules/handler.mts';
-import { installTool } from '../../shared/lib/install.mts';
-import { sessionStateDir } from '../../shared/lib/state.mts';
-import { createOpencodePlugin, eventDeadlines, toToolEvent } from './opencode-adapter.mts';
-import { createRuntime } from './runtime.mts';
+import { fakeClock } from '../../support/clock.mts';
+import { fakeOpencodeServer } from '../../support/opencode.mts';
+import { tempDir, tempRepo } from '../../support/temp.mts';
+import { until } from '../../support/process.mts';
+import hookedRules from '../../../src/hooked-rules/handler.mts';
+import { installTool } from '../../../src/shared/lib/install.mts';
+import { sessionStateDir } from '../../../src/shared/lib/state.mts';
+import { createOpencodePlugin, eventDeadlines, toToolEvent } from '../../../src/hook-runtime/lib/opencode-adapter.mts';
+import { createRuntime } from '../../../src/hook-runtime/lib/runtime.mts';
 
-const FIXTURES = join(import.meta.dirname, '..', '..', '..', 'tests', 'support', 'fixtures', 'opencode');
+const FIXTURES = join(import.meta.dirname, '..', '..', 'support', 'fixtures', 'opencode');
 const fx = (name: any, root: any) =>
   JSON.parse(readFileSync(join(FIXTURES, `${name}.json`), 'utf8').replaceAll('/REPO', root));
 
@@ -31,7 +31,7 @@ after(async () => {
 });
 
 async function repo() {
-  const r = await fakeRepo();
+  const r = await tempRepo();
   cleanups.push(r.cleanup);
   return r;
 }

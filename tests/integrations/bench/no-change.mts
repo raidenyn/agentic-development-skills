@@ -12,23 +12,25 @@ import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { ASSETS, fakeOpencodeCtx, runNode, until } from './helpers.mjs';
-import { installBoth, verifyRepo } from './verify-helpers.mjs';
+import { ASSETS } from '../../support/assets.mts';
+import { fakeOpencodeCtx } from '../../support/opencode.mts';
+import { runNode, until } from '../../support/process.mts';
+import { installBoth, verifyRepo } from '../../support/verify.mts';
 
 const RUNS = 20;
 const { createOpencodePlugin } = await import(
   pathToFileURL(join(ASSETS.hookRuntime, 'lib', 'opencode-adapter.mjs')).href
 );
-const STOP = JSON.parse(readFileSync(new URL('./fixtures/claude/Stop.json', import.meta.url), 'utf8'));
+const STOP = JSON.parse(readFileSync(new URL('../../support/fixtures/claude/Stop.json', import.meta.url), 'utf8'));
 
-const median = (xs) => {
+const median = (xs: any) => {
   const s = [...xs].sort((a, b) => a - b);
   const m = s.length >> 1;
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 };
-const fmt = (ms) => `${ms.toFixed(1)} ms`;
+const fmt = (ms: any) => `${ms.toFixed(1)} ms`;
 
-function traceLines(r) {
+function traceLines(r: any) {
   const f = join(r.gitDir, 'agent-harness', 'hook-runtime', 'trace.jsonl');
   return existsSync(f)
     ? readFileSync(f, 'utf8')
@@ -39,7 +41,7 @@ function traceLines(r) {
     : [];
 }
 
-function spawnStop(r) {
+function spawnStop(r: any) {
   const payload = JSON.stringify({ ...STOP, cwd: r.dir, background_tasks: [] });
   return new Promise((resolve, reject) => {
     const t0 = performance.now();
@@ -70,7 +72,7 @@ try {
   const claudeRuntime = [];
   for (let i = 0; i < RUNS; i++) {
     const before = traceLines(r).length;
-    const res = await spawnStop(r);
+    const res: any = await spawnStop(r);
     assert.equal(res.code, 0);
     assert.equal(res.out, '', 'a no-change Stop prints nothing');
     const t = traceLines(r)[before];

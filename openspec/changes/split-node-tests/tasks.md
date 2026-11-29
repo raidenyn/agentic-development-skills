@@ -43,7 +43,7 @@
 - [x] 7.6 shared unit (`state`, `config`, `host-config`, `install` with a source fixture)
 - [x] 7.7 hook-runtime unit (`runtime`, in-process `failure`, `capability-handler`, `claude-adapter` payloads, `opencode-adapter`, `supervisor`, `cli-runtime` without install)
 - [x] 7.8 hook-runtime integration (`claude-checkout`, `claude-signals`, spawned `failure`/`claude-adapter`, `cli-runtime` installs)
-- [ ] 7.9 Build-output tests: `vendored`, `no-tests-shipped`, `smoke`, `suites`
+- [x] 7.9 Build-output tests: `vendored`, `no-tests-shipped`, `smoke`, `suites`
 - [x] 7.10 `helpers.test.mjs` and `bench-no-change.mjs` (one commit with 7.11)
 - [x] 7.11 Delete `tests/agent-harness/` (old fixture copies included), `test:legacy`, the legacy part of `test:tools`, `tsconfig.legacy.json`, `tsconfig.tests.json`; compare with the baseline; unit suite under 5 s
 

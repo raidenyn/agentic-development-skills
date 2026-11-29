@@ -1,0 +1,51 @@
+// The build output is exercised end to end: every emitted .mjs imports, and the three installed
+// tools answer one real Claude Code event.
+import assert from 'node:assert/strict';
+import { existsSync, readdirSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { installTool } from '../../../src/shared/lib/install.mts';
+import { ASSETS } from '../../support/assets.mts';
+import { claudePayload } from '../../support/claude-payloads.mts';
+import { runNode } from '../../support/process.mts';
+import { tempRepo } from '../../support/temp.mts';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+
+function filesUnder(dir: string): string[] {
+  if (!existsSync(dir)) return [];
+  const out: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...filesUnder(full));
+    else out.push(full);
+  }
+  return out;
+}
+
+test('every shipped .mjs is an importable module', async () => {
+  const shipped = [...filesUnder(join(root, 'skills')), ...filesUnder(join(root, '.agents', 'harness'))];
+  for (const path of shipped.filter((p) => p.endsWith('.mjs') && !p.endsWith('worker-entry.mjs'))) {
+    await import(pathToFileURL(path).href);
+  }
+});
+
+test('the three installed tools answer one Claude Code event', async () => {
+  const r = await tempRepo();
+  try {
+    for (const sourceDir of [ASSETS.hookRuntime, ASSETS.verifyGate, ASSETS.hookedRules]) {
+      const res = installTool({ sourceDir, repoRoot: r.dir, mode: 'install' });
+      assert.equal(res.code, 0, res.messages.join('\n'));
+    }
+    const cli = join(r.dir, '.agents', 'harness', 'hook-runtime', 'claude.mjs');
+    const out = await runNode(cli, [], {
+      cwd: r.dir,
+      input: JSON.stringify(claudePayload('Stop', r.dir)),
+      env: { CLAUDE_PROJECT_DIR: r.dir },
+    });
+    assert.equal(out.code, 0, out.stderr);
+  } finally {
+    await r.cleanup();
+  }
+});

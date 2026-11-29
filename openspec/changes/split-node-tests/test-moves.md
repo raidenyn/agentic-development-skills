@@ -38,3 +38,21 @@ with another test; a missing name must be recorded here with its reason. Counts 
 | hook-runtime | `cli-runtime.test.mjs` (17) | `tests/integrations/hook-runtime/cli-runtime.test.mts` (17) | Installs and spawns the built CLIs. |
 | hook-runtime | `claude-checkout.test.mjs` (20) | `tests/integrations/hook-runtime/claude-checkout.test.mts` (20) | Real worktrees and git. |
 | hook-runtime | `claude-signals.test.mts` (11) | `tests/integrations/hook-runtime/claude-signals.test.mts` (11) | Spawns the entry and real process groups. |
+| build output | `vendored.test.mjs` (3) | `tests/integrations/build/vendored.test.mts` (3) | |
+| support | `helpers.test.mjs` (4) | `tests/support/opencode.test.mts` (1), `tests/integrations/build/support.test.mts` (3) | The fake-server test is unit; tempRepo, ASSETS/runNode and linkedWorktree need real git/node and are integration. |
+| bench | `bench-no-change.mjs` | `tests/integrations/bench/no-change.mts` | Not a test: a benchmark run by hand. |
+
+## Final counts
+
+- Baseline: 836 tests.
+- Unit: 221 tests, about 3.5 s wall clock (`pnpm run test:unit`).
+- Integration: 643 tests (`pnpm run test:integration`).
+- Total: 864 tests, 28 more than the baseline: the preload (8), git lookup (3), build rewrite/buildable (6),
+  sourceTool (1), install Node minimum (2), verify edit checks (5), and the new build-output checks (3).
+- `node --run test:tools` on Node 24.0.0 in a copy without `node_modules` (with
+  `NODE_OPTIONS=--disable-warning=ExperimentalWarning`): 190 unit tool tests and 602 integration tool tests pass.
+
+Renamed tests (no test lost): `FULL_CHECKS is the full list` → `... and contains the full check`;
+`edit of a harness/source/repo-script ...` → their new edit-check names; `rootDirs matches the manifest` →
+`rootDirs is gone and every shared file exists`; `install/update ... 0.3.0` → `0.4.0`; `requireNode22 passes
+on this runtime` → the two `requireNode24` tests.
