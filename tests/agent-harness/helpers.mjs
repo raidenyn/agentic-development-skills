@@ -145,6 +145,8 @@ export function fakeOpencodeServer({ sessions = {}, synthetic } = {}) {
               queue.push(evt);
               wakeUp();
             },
+            // Waiting for the next event with none queued: the consumer has taken every event.
+            idle: () => queue.length === 0 && wake !== null,
           };
           const remove = () => {
             subscribers.delete(subscriber);
@@ -179,7 +181,11 @@ export function fakeOpencodeServer({ sessions = {}, synthetic } = {}) {
     return { ctx: host, hooks, calls };
   };
 
-  return { ctx, emit, sessions, calls: log };
+  // True once every subscriber waits for its next event: a plugin that handles each event
+  // synchronously in its `for await` loop, as the OpenCode adapter does, has then applied them all.
+  const applied = () => [...subscribers].every((s) => s.idle());
+
+  return { ctx, emit, applied, sessions, calls: log };
 }
 
 // A fake OpenCode 2.4.1 plugin ctx (see fixtures/spike/opencode-plugin.mjs) that records hook
