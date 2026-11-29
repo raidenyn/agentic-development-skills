@@ -161,41 +161,59 @@ export async function acquireLedgerLock(dir, hooks = {}) {
   const path = join(dir, LOCK_FILE);
   const end = Date.now() + WAIT_MS;
   for (;;) {
-    if (!live()) return null;
-    const token = newToken();
-    const tmp = uniqueName(join(dir, '.ledger-lock'));
-    let created = false;
-    try {
-      writeFileSync(tmp, JSON.stringify({ token, pid: process.pid, at: Date.now() }));
-      await hooks.beforeLink?.();
-      try {
-        linkSync(tmp, path);
-        created = true;
-      } catch (error) {
-        if (error.code !== 'EEXIST') throw error;
-      }
-    } finally {
-      try {
-        unlinkSync(tmp);
-      } catch {}
-    }
-    if (created) return makeLock(path, token);
-    if (Date.now() >= end || !live()) return null;
-    const state = lockState(path);
-    if (state.kind === 'dead') {
-      await hooks.beforeTakeOver?.();
-      const recheck = lockState(path);
-      // A paused contender must not displace a lock another takeover created meanwhile.
-      if (recheck.kind !== 'dead' || recheck.token !== state.token) continue;
-      await hooks.beforeRename?.();
-      // The rename is verified against the token we saw, so even a contender that was not paused
-      // here cannot become a second writer: a mismatched artifact is discarded and this dispatch
-      // gives up instead of claiming it.
-      if (takeOver(path, state.token) === 'give-up') return null;
-      continue;
-    }
-    await sleep(RETRY_MS);
+    const lock = await retryLock(dir, path, end, live, hooks);
+    if (lock !== 'retry') return lock;
   }
+}
+
+// One acquisition attempt: a complete owner record is written to a temp file and hard-linked into
+// place, so no contender can observe an ownerless lock.
+async function attemptLock(dir, path, token, hooks) {
+  const tmp = uniqueName(join(dir, '.ledger-lock'));
+  let created = false;
+  try {
+    writeFileSync(tmp, JSON.stringify({ token, pid: process.pid, at: Date.now() }));
+    await hooks.beforeLink?.();
+    try {
+      linkSync(tmp, path);
+      created = true;
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+    }
+  } finally {
+    try {
+      unlinkSync(tmp);
+    } catch {}
+  }
+  return created ? makeLock(path, token) : null;
+}
+
+// Take over a dead holder's lock. A paused contender must not displace a lock another takeover
+// created meanwhile, and the rename is verified against the token we saw, so even a contender that
+// was not paused here cannot become a second writer: a mismatched artifact is discarded and this
+// dispatch gives up instead of claiming it.
+async function staleLock(path, state, hooks) {
+  await hooks.beforeTakeOver?.();
+  const recheck = lockState(path);
+  if (recheck.kind !== 'dead' || recheck.token !== state.token) return 'retry';
+  await hooks.beforeRename?.();
+  return takeOver(path, state.token);
+}
+
+// One retry iteration: the lock, null when the wait is over, or 'retry' for an immediate new attempt
+// after a dead holder's lock was taken over.
+async function retryLock(dir, path, end, live, hooks) {
+  if (!live()) return null;
+  const token = newToken();
+  const lock = await attemptLock(dir, path, token, hooks);
+  if (lock !== null) return lock;
+  if (Date.now() >= end || !live()) return null;
+  const state = lockState(path);
+  if (state.kind !== 'dead') {
+    await sleep(RETRY_MS);
+    return 'retry';
+  }
+  return (await staleLock(path, state, hooks)) === 'retry' ? 'retry' : null;
 }
 
 function readEntry(value) {
