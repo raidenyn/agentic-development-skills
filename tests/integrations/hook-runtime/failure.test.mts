@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ASSETS } from '../../support/assets.mts';
@@ -501,6 +501,33 @@ test('main catch returns the armed deny', async () => {
     now,
   });
   assert.equal(JSON.parse(result.text).hookSpecificOutput.permissionDecisionReason, 'D');
+  await closeAll({ cleanupDeadline: Date.now() + 1000 });
+});
+
+test('main catch releases a merged turn-end block', async () => {
+  const r = await handlerRepo(`
+    import { writeFileSync } from 'node:fs';
+    import { join } from 'node:path';
+    export default {
+      name: 'a', events: ['turn.end'],
+      handle(e, c) {
+        return { block: 'B', release: () => writeFileSync(join(c.repoRoot, 'released.txt'), 'yes') };
+      },
+    };
+  `);
+  const base = { CLAUDE_PROJECT_DIR: r.dir };
+  // writeTrace reads AGENT_HARNESS_TRACE outside its try, so this throws after the block was merged.
+  const env = new Proxy(base, {
+    get(target: any, key) {
+      if (key === 'AGENT_HARNESS_TRACE') throw new Error('trace failed');
+      return Reflect.get(target, key);
+    },
+  });
+  const result = await main({ stdin: JSON.stringify(fixture('Stop', r.dir)), cwd: r.dir, env });
+  assert.equal(existsSync(join(r.dir, 'released.txt')), true, 'the merged block was released');
+  const out = JSON.parse(result.text);
+  assert.equal(out.decision, undefined, 'no block reaches the host');
+  assert.match(out.systemMessage, /hook-runtime failed on turn\.end: trace failed/);
   await closeAll({ cleanupDeadline: Date.now() + 1000 });
 });
 
