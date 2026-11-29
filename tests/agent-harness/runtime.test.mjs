@@ -3,7 +3,7 @@ import { after, test } from 'node:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { ASSETS, tempRepo } from './helpers.mjs';
+import { ASSETS, fakeClock, tempRepo } from './helpers.mjs';
 
 const lib = (f) => import(pathToFileURL(join(ASSETS.hookRuntime, 'lib', f)).href);
 const { createRuntime, declaredKinds, loadHandlers, EVENTS, RESULT_KINDS, failureNotice } = await lib('runtime.mjs');
@@ -403,9 +403,12 @@ test('a proof called without a signal is aborted at its deadline', async () => {
     },
     handle: () => null,
   };
-  const text = await rt([owner]).proof('slow', { ...ids, deadline: Date.now() + 80 });
+  const clock = fakeClock();
+  const deadline = clock.now() + 80;
+  const text = await clock.run(rt([owner], clock.timers).proof('slow', { ...ids, deadline }));
   assert.match(text, /proof slow timed out/);
   assert.equal(aborted, true);
+  assert.equal(clock.now(), deadline, 'aborted exactly at its deadline');
 });
 
 // ---- skill declarations (design D1) ------------------------------------------------------------
@@ -455,19 +458,25 @@ test('armed handler that throws denies', async () => {
 });
 
 test('armed handler past its deadline denies', async () => {
-  const out = await rt([
-    {
-      name: 'a',
-      events: ['tool.before'],
-      timeouts: { 'tool.before': 50 },
-      handle: (_e, c) => {
-        c.failClosed('R');
-        return new Promise(() => {});
-      },
-    },
-  ]).dispatch(before(), { ...ids, hostDeadline: Date.now() + 1500 });
+  const clock = fakeClock();
+  const out = await clock.run(
+    rt(
+      [
+        {
+          name: 'a',
+          events: ['tool.before'],
+          timeouts: { 'tool.before': 50 },
+          handle: (_e, c) => {
+            c.failClosed('R');
+            return new Promise(() => {});
+          },
+        },
+      ],
+      clock.timers,
+    ).dispatch(before(), { ...ids, hostDeadline: clock.now() + 1500 }),
+  );
   assert.ok(out.deny.startsWith(`R${JOIN}`), out.deny);
-  assert.match(out.deny, /timed out/);
+  assert.match(out.deny, /timed out after 50 ms/);
 });
 
 test('armed invalid value denies', async () => {

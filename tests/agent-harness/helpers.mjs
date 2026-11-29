@@ -145,6 +145,8 @@ export function fakeOpencodeServer({ sessions = {}, synthetic } = {}) {
               queue.push(evt);
               wakeUp();
             },
+            // Waiting for the next event with none queued: the consumer has taken every event.
+            idle: () => queue.length === 0 && wake !== null,
           };
           const remove = () => {
             subscribers.delete(subscriber);
@@ -179,7 +181,12 @@ export function fakeOpencodeServer({ sessions = {}, synthetic } = {}) {
     return { ctx: host, hooks, calls };
   };
 
-  return { ctx, emit, sessions, calls: log };
+  // True once every subscriber waits for its next event: a plugin that handles each event
+  // synchronously in its `for await` loop, as the OpenCode adapter does, has then applied them all.
+  // False with no subscriber: a plugin that has not subscribed, or has stopped, applied nothing.
+  const applied = () => subscribers.size > 0 && [...subscribers].every((s) => s.idle());
+
+  return { ctx, emit, applied, sessions, calls: log };
 }
 
 // A fake OpenCode 2.4.1 plugin ctx (see fixtures/spike/opencode-plugin.mjs) that records hook
@@ -206,6 +213,68 @@ export function fakeOpencodeCtx(dir, { sessions = {}, synthetic } = {}) {
     return stream;
   };
   return { ...f, emit };
+}
+
+// A fake clock for createRuntime and createOpencodePlugin: `now`, `setTimer` and `clearTimer` share
+// one time that moves only when the test moves it, so no result depends on the wall clock.
+// `advance(ms)` runs every timer due by then, earliest first, moving `now` to each one's moment.
+// `run(promise)` fires the next timer, again and again, until the promise settles, and fails if it
+// is still pending with no timer left. Promise callbacks settle before each step: a setImmediate
+// callback runs only after the microtask queue is empty.
+export function fakeClock(start = 1_000_000) {
+  let t = start;
+  let seq = 0;
+  const timers = new Set();
+  const settle = async () => {
+    for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r));
+  };
+  const next = () => [...timers].sort((a, b) => a.at - b.at || a.seq - b.seq)[0];
+  const fire = (timer) => {
+    timers.delete(timer);
+    t = Math.max(t, timer.at);
+    timer.fn();
+  };
+  const clock = {
+    now: () => t,
+    setTimer: (fn, ms) => {
+      const timer = { at: t + Math.max(0, ms), seq: ++seq, fn };
+      timers.add(timer);
+      return timer;
+    },
+    clearTimer: (timer) => {
+      timers.delete(timer);
+    },
+    pending: () => timers.size,
+    async advance(ms) {
+      if (!(ms >= 0)) throw new Error(`fake clock: advance(${ms}) would move time backwards`);
+      const end = t + ms;
+      for (;;) {
+        await settle();
+        const timer = next();
+        if (!timer || timer.at > end) break;
+        fire(timer);
+      }
+      t = end;
+      await settle();
+    },
+    async run(promise) {
+      let done = false;
+      const watched = promise.finally(() => {
+        done = true;
+      });
+      watched.catch(() => {});
+      for (;;) {
+        await settle();
+        if (done) return watched;
+        const timer = next();
+        if (!timer) throw new Error('fake clock: the promise is pending and no timer is left');
+        fire(timer);
+      }
+    },
+  };
+  // Only the time source, for createRuntime and createOpencodePlugin options.
+  clock.timers = { now: clock.now, setTimer: clock.setTimer, clearTimer: clock.clearTimer };
+  return clock;
 }
 
 export async function until(fn, ms = 4000, what = 'condition') {

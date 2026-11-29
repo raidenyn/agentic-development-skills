@@ -45,6 +45,8 @@ export interface RuntimeOptions {
   handlers?: RuntimeHandler[];
   problems?: string[];
   now?: () => number;
+  setTimer?: (fn: () => void, ms: number) => unknown;
+  clearTimer?: (t: any) => void;
   budgetMs?: number;
 }
 export interface Runtime {
@@ -105,25 +107,25 @@ export function failureNotice(name: string, event: string, reason: unknown, manu
   return `hook ${name} failed on ${event}: ${r}.${manual ? ` ${manual}` : ' Do this step by hand.'}`;
 }
 
-// A referenced timer (never unref): a handler whose promise never settles cannot let Node exit early.
-function timer(ms: number): { p: Promise<void>; clear: () => void } {
-  let id: NodeJS.Timeout | undefined;
+type Clock = Required<Pick<RuntimeOptions, 'now' | 'setTimer' | 'clearTimer'>>;
+
+// The runtime's time source: `now` and the timer pair are injectable together, so a test can step
+// through deadlines on a fake clock. The default timer is referenced (never unref): a handler whose
+// promise never settles cannot let Node exit early.
+function timer(ms: number, clock: Clock): { p: Promise<void>; clear: () => void } {
+  let id: unknown;
   const p = new Promise<void>((resolve) => {
-    id = setTimeout(resolve, Math.max(0, ms));
+    id = clock.setTimer(resolve, Math.max(0, ms));
   });
-  return { p, clear: () => clearTimeout(id) };
+  return { p, clear: () => clock.clearTimer(id) };
 }
 
 const TIMED_OUT = Symbol('timed out');
 
 // Resolves to the promise's value, or TIMED_OUT once `until` passes.
-async function within<T>(
-  promise: Promise<T>,
-  until: number,
-  now: () => number,
-): Promise<Awaited<T> | typeof TIMED_OUT> {
+async function within<T>(promise: Promise<T>, until: number, clock: Clock): Promise<Awaited<T> | typeof TIMED_OUT> {
   if (!Number.isFinite(until)) return promise as Promise<Awaited<T>>;
-  const t = timer(until - now());
+  const t = timer(until - clock.now(), clock);
   try {
     return await Promise.race([promise, t.p.then((): typeof TIMED_OUT => TIMED_OUT)]);
   } finally {
@@ -209,8 +211,18 @@ export function anyHandlerWants(repoRoot: string, event: EventPayload): boolean 
 }
 
 export function createRuntime(
-  { repoRoot, host, handlers = [], problems = [], now = Date.now, budgetMs }: RuntimeOptions = {} as RuntimeOptions,
+  {
+    repoRoot,
+    host,
+    handlers = [],
+    problems = [],
+    now = Date.now,
+    setTimer = setTimeout,
+    clearTimer = clearTimeout,
+    budgetMs,
+  }: RuntimeOptions = {} as RuntimeOptions,
 ): Runtime {
+  const clock: Clock = { now, setTimer, clearTimer };
   const sorted = [...handlers].sort(byName);
 
   function stateDirFor(
@@ -249,7 +261,7 @@ export function createRuntime(
     ownerCtx.proof = (n: string) => proof(n, ownerCtx);
     try {
       ownerCtx.stateDir = stateDirFor(owner, ctx);
-      const value = await within(Promise.resolve(owner.proofs![name]!(ownerCtx as HandlerContext)), deadline, now);
+      const value = await within(Promise.resolve(owner.proofs![name]!(ownerCtx as HandlerContext)), deadline, clock);
       if (value === TIMED_OUT) {
         controller.abort(new Error('deadline'));
         return `proof ${name} timed out`;
@@ -321,7 +333,7 @@ export function createRuntime(
       (value) => ({ ok: true as const, value }),
       (error: unknown) => ({ ok: false as const, error }),
     );
-    const t = timer(deadline - now());
+    const t = timer(deadline - now(), clock);
     const first = await Promise.race([settled, t.p.then(() => null)]);
     t.clear();
     open = false;
@@ -381,7 +393,7 @@ export function createRuntime(
     const settles: (() => unknown)[] = [];
     const cleanups: Promise<unknown>[] = [];
     let cleanupUntil = -Infinity;
-    let spent = false; // a timer can fire a little before Date.now() reaches its moment
+    let spent = false; // a timer can fire a little before now() reaches its moment
 
     for (const handler of sorted.filter((h) => Array.isArray(h.events) && h.events.includes(type))) {
       // Only tool events read `tools` at all, so an unrelated dispatch never touches the key.
@@ -421,7 +433,7 @@ export function createRuntime(
       }
     }
 
-    if (cleanups.length) await within(Promise.allSettled(cleanups), cleanupUntil, now);
+    if (cleanups.length) await within(Promise.allSettled(cleanups), cleanupUntil, clock);
 
     const out: DispatchResult = { notices, outcomes };
     if (texts.deny!.length) out.deny = texts.deny!.join(JOIN);

@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { ASSETS, fakeOpencodeServer, linkedWorktree, tempRepo, until } from './helpers.mjs';
+import { ASSETS, fakeClock, fakeOpencodeServer, linkedWorktree, tempRepo, until } from './helpers.mjs';
 
 const lib = (f) => import(pathToFileURL(join(ASSETS.hookRuntime, 'lib', f)).href);
 const { createOpencodePlugin, eventDeadlines, toToolEvent } = await lib('opencode-adapter.mjs');
@@ -36,7 +36,7 @@ async function repo() {
 }
 
 // A plugin over in-process handler objects (the real createRuntime), or over installed handlers.
-/** @param {{ dir?: string | null, server?: ReturnType<typeof fakeOpencodeServer>, get?: Function, worktree?: string, handlers?: object[], sessions?: Record<string, unknown>, synthetic?: Function, factory?: Function, capabilities?: object, clock?: { setTimer: Function, clearTimer: Function }, now?: Function }} [opts] */
+/** @param {{ dir?: string | null, server?: ReturnType<typeof fakeOpencodeServer>, get?: Function, worktree?: string, handlers?: object[], sessions?: Record<string, unknown>, synthetic?: Function, factory?: Function, capabilities?: object, clock?: { setTimer: Function, clearTimer: Function }, now?: Function, runtimeClock?: { now: Function, setTimer: Function, clearTimer: Function } }} [opts] */
 async function plugin({
   dir,
   server,
@@ -49,12 +49,14 @@ async function plugin({
   capabilities,
   clock,
   now,
+  runtimeClock,
 } = {}) {
   if (dir === undefined) dir = (await repo()).dir;
   server ??= fakeOpencodeServer({ sessions: sessions ?? SESSIONS, synthetic });
   const f = server.ctx(dir, { get, worktree });
   const runtimeFactory =
-    factory ?? (handlers ? async ({ repoRoot, host }) => createRuntime({ repoRoot, host, handlers }) : undefined);
+    factory ??
+    (handlers ? async ({ repoRoot, host }) => createRuntime({ repoRoot, host, handlers, ...runtimeClock }) : undefined);
   const p = createOpencodePlugin({
     runtimeFactory,
     capabilities,
@@ -522,11 +524,28 @@ test('a rejected synthetic calls release, not ack', async () => {
   assert.deepEqual(order, ['release']);
 });
 
-// Turn-end handler whose n-th call (1-based) sleeps slow[n] ms and answers make(n).
+// Turn-end handler whose n-th call (1-based) answers make(n). A call whose n is in `hold` waits
+// until the test calls `release(n)`, so a run is still in flight exactly as long as a test needs.
+// `clock` is a fakeClock that drives both the adapter and the runtime (see scriptedPlugin): time
+// moves only on `clock.advance(ms)`, so every budget and deadline these tests compare is exact and
+// no timer runs on the wall clock.
+// `log` records each call's start and end in order.
 // `make` may return `stale` too: the handler returns `out` unchanged, so the adapter sees it.
-/** @param {{ slow?: Record<number, number>, make?: (n: number) => any, budget?: number }} [opts] */
-function scripted({ slow = {}, make = () => null, budget } = {}) {
+/** @param {{ hold?: number[], make?: (n: number) => any, budget?: number }} [opts] */
+function scripted({ hold = [], make = () => null, budget } = {}) {
+  const clock = fakeClock();
+  const now = clock.now;
+  const gates = new Map();
+  const gate = (n) => {
+    if (!gates.has(n)) {
+      let open;
+      const wait = new Promise((r) => (open = r));
+      gates.set(n, { wait, open });
+    }
+    return gates.get(n);
+  };
   const calls = [];
+  const log = [];
   const acks = [];
   const releases = [];
   const handler = {
@@ -535,42 +554,58 @@ function scripted({ slow = {}, make = () => null, budget } = {}) {
     timeouts: budget ? { 'turn.end': budget } : undefined,
     async handle(e, c) {
       const n = calls.length + 1;
-      const rec = { n, start: Date.now(), room: c.deadline - Date.now(), background: e.background };
+      const rec = { n, room: c.deadline - now(), background: e.background };
       calls.push(rec);
-      await sleep(slow[n] ?? 0);
-      rec.end = Date.now();
-      rec.aborted = c.signal.aborted;
+      log.push(`start ${n}`);
+      if (hold.includes(n)) await gate(n).wait;
+      rec.left = c.deadline - now();
+      rec.end = true;
+      log.push(`end ${n}`);
       const out = make(n);
       if (out?.block) Object.assign(out, { ack: () => acks.push(n), release: () => releases.push(n) });
       return out;
     },
   };
-  return { handler, calls, acks, releases };
+  return {
+    handler,
+    calls,
+    log,
+    acks,
+    releases,
+    clock,
+    release: (n) => gate(n).open(),
+  };
 }
 
+// A plugin over a scripted handler: the adapter and the runtime both run on the scripted clock.
+const scriptedPlugin = (s) =>
+  plugin({ handlers: [s.handler], now: s.clock.now, clock: s.clock.timers, runtimeClock: s.clock.timers });
+
+// Every event emitted so far has been applied by the plugin, so its turn ends are queued.
+const applied = (p) => until(() => p.server.applied(), 2000, 'events applied');
+
 test("turn ends B and C during A's run both run after A, in order", async () => {
-  const s = scripted({ slow: { 1: 300 } });
-  const p = await plugin({ handlers: [s.handler] });
+  const s = scripted({ hold: [1] });
+  const p = await scriptedPlugin(s);
   turn(p.emit, ROOT);
   await until(() => s.calls.length === 1, 2000, 'A started');
   turn(p.emit, ROOT);
   turn(p.emit, ROOT);
+  await applied(p);
+  s.release(1);
   await until(() => s.calls.length === 3 && s.calls[2].end, 3000, 'three runs');
-  assert.deepEqual(
-    s.calls.map((c) => c.n),
-    [1, 2, 3],
-  );
-  for (let i = 1; i < 3; i++)
-    assert.ok(s.calls[i].start >= s.calls[i - 1].end, `run ${i + 1} started after run ${i} ended`);
+  assert.deepEqual(s.log, ['start 1', 'end 1', 'start 2', 'end 2', 'start 3', 'end 3']);
 });
 
 test('only the latest current result is delivered', async () => {
-  const s = scripted({ slow: { 1: 300 }, make: (n) => ({ block: `block ${n}` }) });
-  const p = await plugin({ handlers: [s.handler] });
+  const s = scripted({ hold: [1], make: (n) => ({ block: `block ${n}` }) });
+  const p = await scriptedPlugin(s);
   turn(p.emit, ROOT);
   await until(() => s.calls.length === 1, 2000, 'A started');
   turn(p.emit, ROOT);
   turn(p.emit, ROOT);
+  await applied(p);
+  s.release(1);
   await until(() => s.acks.length === 1, 3000, 'ack of C');
   assert.deepEqual(p.calls.synthetic, [{ sessionID: ROOT, text: 'block 3', resume: true }]);
   assert.deepEqual(s.releases, [1, 2]);
@@ -578,38 +613,44 @@ test('only the latest current result is delivered', async () => {
 });
 
 test("turn B fixes the tree while A's slow run fails: A's block is released, not delivered, and B passes", async () => {
-  const s = scripted({ slow: { 1: 300 }, make: (n) => (n === 1 ? { block: 'A failed' } : null) });
-  const p = await plugin({ handlers: [s.handler] });
+  const s = scripted({ hold: [1], make: (n) => (n === 1 ? { block: 'A failed' } : null) });
+  const p = await scriptedPlugin(s);
   turn(p.emit, ROOT);
   await until(() => s.calls.length === 1, 2000, 'A started');
   turn(p.emit, ROOT);
+  await applied(p);
+  s.release(1);
+  // A's result is settled (released or delivered) before B's run starts, and B returns nothing.
   await until(() => s.calls.length === 2 && s.calls[1].end, 3000, 'B ran');
-  await sleep(50);
   assert.deepEqual(p.calls.synthetic, []);
   assert.deepEqual(s.releases, [1]);
   assert.deepEqual(s.acks, []);
 });
 
 test("C starts but has not ended when B's run settles: only B's stale notice is sent and both are released", async () => {
-  const s = scripted({ slow: { 1: 300 }, make: (n) => ({ block: `block ${n}`, stale: `stale ${n}` }) });
-  const p = await plugin({ handlers: [s.handler] });
+  const s = scripted({ hold: [1], make: (n) => ({ block: `block ${n}`, stale: `stale ${n}` }) });
+  const p = await scriptedPlugin(s);
   turn(p.emit, ROOT);
   await until(() => s.calls.length === 1, 2000, 'A started');
   turn(p.emit, ROOT);
   p.emit('session.execution.started', ROOT); // C starts, no end yet
+  await applied(p);
+  s.release(1);
+  // A stale notice is sent before its release, and no turn end is left queued after B.
   await until(() => s.releases.length === 2, 3000, 'two releases');
-  await sleep(50);
   assert.deepEqual(s.releases, [1, 2]);
   assert.deepEqual(p.calls.synthetic, [{ sessionID: ROOT, text: 'stale 2', resume: false }]);
   assert.equal(s.calls.length, 2);
 });
 
 test('a superseded result with no later turn end is shown as a stale notice', async () => {
-  const s = scripted({ slow: { 1: 300 }, make: () => ({ block: 'A', stale: 'stale A' }) });
-  const p = await plugin({ handlers: [s.handler] });
+  const s = scripted({ hold: [1], make: () => ({ block: 'A', stale: 'stale A' }) });
+  const p = await scriptedPlugin(s);
   turn(p.emit, ROOT);
   await until(() => s.calls.length === 1, 2000, 'A started');
   p.emit('session.execution.started', ROOT); // a newer turn starts, no end yet
+  await applied(p);
+  s.release(1);
   await until(() => s.releases.length === 1, 3000, 'release of A');
   assert.deepEqual(p.calls.synthetic, [{ sessionID: ROOT, text: 'stale A', resume: false }]);
   assert.deepEqual(s.releases, [1]);
@@ -617,43 +658,57 @@ test('a superseded result with no later turn end is shown as a stale notice', as
 });
 
 test('a superseded result with a queued turn end is dropped even with stale', async () => {
-  const s = scripted({ slow: { 1: 300 }, make: (n) => ({ block: `block ${n}`, stale: `stale ${n}` }) });
-  const p = await plugin({ handlers: [s.handler] });
+  const s = scripted({ hold: [1], make: (n) => ({ block: `block ${n}`, stale: `stale ${n}` }) });
+  const p = await scriptedPlugin(s);
   turn(p.emit, ROOT);
   await until(() => s.calls.length === 1, 2000, 'A started');
   turn(p.emit, ROOT); // B is queued while A runs
+  await applied(p);
+  s.release(1);
   await until(() => s.acks.length === 1, 3000, 'ack of B');
   assert.deepEqual(p.calls.synthetic, [{ sessionID: ROOT, text: 'block 2', resume: true }]);
   assert.deepEqual(s.releases, [1]);
 });
 
 test('a superseded result without stale sends nothing', async () => {
-  const s = scripted({ slow: { 1: 300 }, make: () => ({ block: 'A' }) });
-  const p = await plugin({ handlers: [s.handler] });
+  const s = scripted({ hold: [1], make: () => ({ block: 'A' }) });
+  const p = await scriptedPlugin(s);
   turn(p.emit, ROOT);
   await until(() => s.calls.length === 1, 2000, 'A started');
   p.emit('session.execution.started', ROOT); // a newer turn starts, no end yet
+  await applied(p);
+  s.release(1);
+  // A notice would be sent before the release, and nothing else is queued.
   await until(() => s.releases.length === 1, 3000, 'release of A');
-  await sleep(50);
   assert.deepEqual(p.calls.synthetic, []);
   assert.deepEqual(s.releases, [1]);
 });
 
 test('a backlog of three turn ends behind a run that used almost all its budget: all three run', async () => {
-  const s = scripted({ budget: 400, slow: { 1: 350, 2: 350, 3: 350, 4: 350 }, make: (n) => ({ context: `run ${n}` }) });
-  const p = await plugin({ handlers: [s.handler] });
+  // No timer runs on the wall clock, so these are exact: run 1 uses 800 of its 1000 ms.
+  const s = scripted({ budget: 1000, hold: [1], make: (n) => ({ context: `run ${n}` }) });
+  const p = await scriptedPlugin(s);
   turn(p.emit, ROOT);
   await until(() => s.calls.length === 1, 2000, 'first run started');
   turn(p.emit, ROOT);
   turn(p.emit, ROOT);
   turn(p.emit, ROOT);
+  await applied(p);
+  await s.clock.advance(800);
+  s.release(1);
   await until(() => p.calls.synthetic.length === 1, 4000, 'last result');
-  assert.equal(s.calls.length, 4);
-  for (const c of s.calls) {
-    // A fresh budget is 400 ms; the leftover after a 350 ms run would be about 50 ms. 300 tells them apart under load.
-    assert.ok(c.room >= 300, `run ${c.n} had its full budget (${c.room} ms)`);
-    assert.equal(c.aborted, false, `run ${c.n} finished within its budget`);
-  }
+  // Each backlog run gets a fresh 1000 ms from dequeue; a budget counted from receipt would leave
+  // run 2 only the 200 ms run 1 left over.
+  assert.deepEqual(
+    s.calls.map((c) => [c.n, c.room, c.left]),
+    [
+      [1, 1000, 200],
+      [2, 1000, 1000],
+      [3, 1000, 1000],
+      [4, 1000, 1000],
+    ],
+  );
+  // No run timed out: a timeout notice would be part of the delivered text.
   assert.deepEqual(p.calls.synthetic, [{ sessionID: ROOT, text: 'run 4', resume: false }]);
 });
 

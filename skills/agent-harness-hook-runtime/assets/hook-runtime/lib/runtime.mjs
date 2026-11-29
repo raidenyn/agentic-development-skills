@@ -48,21 +48,23 @@ export function failureNotice(name, event, reason, manual) {
   return `hook ${name} failed on ${event}: ${r}.${manual ? ` ${manual}` : ' Do this step by hand.'}`;
 }
 
-// A referenced timer (never unref): a handler whose promise never settles cannot let Node exit early.
-function timer(ms) {
+// The runtime's time source: `now` and the timer pair are injectable together, so a test can step
+// through deadlines on a fake clock. The default timer is referenced (never unref): a handler whose
+// promise never settles cannot let Node exit early.
+function timer(ms, clock) {
   let id;
   const p = new Promise((resolve) => {
-    id = setTimeout(resolve, Math.max(0, ms));
+    id = clock.setTimer(resolve, Math.max(0, ms));
   });
-  return { p, clear: () => clearTimeout(id) };
+  return { p, clear: () => clock.clearTimer(id) };
 }
 
 const TIMED_OUT = Symbol('timed out');
 
 // Resolves to the promise's value, or TIMED_OUT once `until` passes.
-async function within(promise, until, now) {
+async function within(promise, until, clock) {
   if (!Number.isFinite(until)) return promise;
-  const t = timer(until - now());
+  const t = timer(until - clock.now(), clock);
   try {
     return await Promise.race([promise, t.p.then(() => TIMED_OUT)]);
   } finally {
@@ -147,7 +149,17 @@ export function anyHandlerWants(repoRoot, event) {
   return false;
 }
 
-export function createRuntime({ repoRoot, host, handlers = [], problems = [], now = Date.now, budgetMs } = {}) {
+export function createRuntime({
+  repoRoot,
+  host,
+  handlers = [],
+  problems = [],
+  now = Date.now,
+  setTimer = setTimeout,
+  clearTimer = clearTimeout,
+  budgetMs,
+} = {}) {
+  const clock = { now, setTimer, clearTimer };
   const sorted = [...handlers].sort(byName);
 
   function stateDirFor(handler, { sessionId, agentId }) {
@@ -183,7 +195,7 @@ export function createRuntime({ repoRoot, host, handlers = [], problems = [], no
     ownerCtx.proof = (n) => proof(n, ownerCtx);
     try {
       ownerCtx.stateDir = stateDirFor(owner, ctx);
-      const value = await within(Promise.resolve(owner.proofs[name](ownerCtx)), deadline, now);
+      const value = await within(Promise.resolve(owner.proofs[name](ownerCtx)), deadline, clock);
       if (value === TIMED_OUT) {
         controller.abort(new Error('deadline'));
         return `proof ${name} timed out`;
@@ -251,7 +263,7 @@ export function createRuntime({ repoRoot, host, handlers = [], problems = [], no
       (value) => ({ ok: true, value }),
       (error) => ({ ok: false, error }),
     );
-    const t = timer(deadline - now());
+    const t = timer(deadline - now(), clock);
     const first = await Promise.race([settled, t.p.then(() => null)]);
     t.clear();
     open = false;
@@ -308,7 +320,7 @@ export function createRuntime({ repoRoot, host, handlers = [], problems = [], no
     const settles = [];
     const cleanups = [];
     let cleanupUntil = -Infinity;
-    let spent = false; // a timer can fire a little before Date.now() reaches its moment
+    let spent = false; // a timer can fire a little before now() reaches its moment
 
     for (const handler of sorted.filter((h) => Array.isArray(h.events) && h.events.includes(type))) {
       // Only tool events read `tools` at all, so an unrelated dispatch never touches the key.
@@ -348,7 +360,7 @@ export function createRuntime({ repoRoot, host, handlers = [], problems = [], no
       }
     }
 
-    if (cleanups.length) await within(Promise.allSettled(cleanups), cleanupUntil, now);
+    if (cleanups.length) await within(Promise.allSettled(cleanups), cleanupUntil, clock);
 
     const out = { notices, outcomes };
     if (texts.deny.length) out.deny = texts.deny.join(JOIN);
