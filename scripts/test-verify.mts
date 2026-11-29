@@ -4,72 +4,10 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { editChecks, FULL_CHECKS } from './verify.mts';
+
 import { runNode } from '../tests/support/process.mts';
 
 const script = resolve(dirname(fileURLToPath(import.meta.url)), 'verify.mts');
-const VALIDATE = ['python3', 'scripts/skills.py', 'validate'];
-
-const BIOME = 'node_modules/.bin/biome';
-const BUILD = ['node', 'scripts/build.mts'];
-
-test('editChecks maps a file to its argv list', () => {
-  assert.deepEqual(editChecks('scripts/x.py'), [['python3', '-m', 'py_compile', 'scripts/x.py']]);
-  assert.deepEqual(editChecks('skills/feature-rfc/SKILL.md'), [VALIDATE]);
-  assert.deepEqual(editChecks('.claude-plugin/marketplace.json'), [VALIDATE]);
-  assert.deepEqual(editChecks('README.md'), []);
-});
-
-test('edit of a source file lints it and builds', () => {
-  assert.deepEqual(editChecks('src/verify-gate/lib/run.mts'), [[BIOME, 'check', 'src/verify-gate/lib/run.mts'], BUILD]);
-});
-
-test('edit of a data file under src builds', () => {
-  assert.deepEqual(editChecks('src/hook-runtime/tool.json'), [BUILD]);
-});
-
-test('edit of a repo script lints it', () => {
-  assert.deepEqual(editChecks('scripts/build.mts'), [[BIOME, 'check', 'scripts/build.mts']]);
-});
-
-test('edit of a harness test lints it', () => {
-  assert.deepEqual(editChecks('tests/agent-harness/run.test.mjs'), [
-    [BIOME, 'check', 'tests/agent-harness/run.test.mjs'],
-  ]);
-});
-
-test('edit of a recorded fixture is not linted', () => {
-  assert.deepEqual(editChecks('tests/agent-harness/fixtures/capability-handler/handler.mjs'), []);
-});
-
-test('edit of a generated file runs the build check', () => {
-  const checks = editChecks('skills/agent-harness-verify-gate/assets/verify-gate/cli.mjs');
-  assert.deepEqual(checks, [[...BUILD, '--check'], VALIDATE]);
-  assert.ok(!checks.some((c) => c[0] === BIOME));
-});
-
-test('edit of an installed copy is not linted', () => {
-  assert.ok(!editChecks('.agents/harness/verify-gate/cli.mjs').some((c) => c[0] === BIOME));
-});
-
-test('FULL_CHECKS is the full list', () => {
-  assert.deepEqual(FULL_CHECKS, [
-    VALIDATE,
-    ['python3', '-m', 'unittest', 'discover', '-s', 'scripts', '-p', 'test_*.py'],
-    ['pnpm', 'run', 'check'],
-    ['node', '.agents/harness/hook-runtime/cli.mjs', 'check'],
-    ['node', '.agents/harness/verify-gate/cli.mjs', 'check'],
-    ['node', '.agents/harness/hooked-rules/cli.mjs', 'check'],
-    ['node', '.agents/harness/hooked-rules/cli.mjs', 'pointers', '--check'],
-  ]);
-  assert.ok(!FULL_CHECKS.some((c) => c.join(' ') === 'pnpm test'));
-});
-
-test('edit of a rule file or AGENTS.md runs the pointer check', () => {
-  const POINTER_CHECK = ['node', '.agents/harness/hooked-rules/cli.mjs', 'pointers', '--check'];
-  assert.deepEqual(editChecks('.agents/hooked-rules/repo-commit-types.md'), [POINTER_CHECK]);
-  assert.deepEqual(editChecks('AGENTS.md'), [POINTER_CHECK]);
-});
 
 test('an invalid .json file fails the edit run', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'repo-verify-'));
@@ -107,12 +45,24 @@ async function editRun(stub: string | null) {
   try {
     await mkdir(join(dir, 'scripts'));
     await writeFile(join(dir, 'scripts', 'x.mts'), 'export {};\n');
+    // The edit check also runs `pnpm run test:unit`; a passing stub keeps these tests focused on the
+    // biome check's output handling.
+    await mkdir(join(dir, 'bin'));
+    await writeFile(join(dir, 'bin', 'pnpm'), '#!/bin/sh\nexit 0\n');
+    await chmod(join(dir, 'bin', 'pnpm'), 0o755);
     if (stub !== null) {
       await mkdir(join(dir, 'node_modules', '.bin'), { recursive: true });
       await writeFile(join(dir, 'node_modules', '.bin', 'biome'), `#!/bin/sh\n${stub}\n`);
       await chmod(join(dir, 'node_modules', '.bin', 'biome'), 0o755);
     }
-    return await runNode(script, [], { cwd: dir, env: { VERIFY_TRIGGER: 'edit', VERIFY_FILE: 'scripts/x.mts' } });
+    return await runNode(script, [], {
+      cwd: dir,
+      env: {
+        VERIFY_TRIGGER: 'edit',
+        VERIFY_FILE: 'scripts/x.mts',
+        PATH: `${join(dir, 'bin')}:${process.env.PATH}`,
+      },
+    });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

@@ -31,7 +31,7 @@
 
 ## 6. Verify gate (design D9)
 
-- [ ] 6.1 `editChecks()` adds `pnpm run test:unit`; tests in `scripts/verify.test.mts`
+- [x] 6.1 `editChecks()` adds `pnpm run test:unit`; tests in `scripts/verify.test.mts`
 
 ## 7. Move the tests (unit next to source, integration under tests/integrations/)
 
