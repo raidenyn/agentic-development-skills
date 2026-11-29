@@ -3695,26 +3695,39 @@ test('an event without a session id is ignored and an event without a numeric cr
 
 test('a delivery timeout neither acks nor releases the charge', async () => {
   const clock = fakeClock();
-  let started = false;
+  const delivered: any[] = [];
+  let runs = 0;
   const order: any = [];
   const handler = {
     name: 'timeout',
     events: ['turn.end'],
-    handle: () => ({ block: 'fix it', ack: () => order.push('ack'), release: () => order.push('release') }),
+    handle: () => {
+      runs++;
+      return { block: 'fix it', ack: () => order.push('ack'), release: () => order.push('release') };
+    },
   };
   const p = await plugin({
     handlers: [handler],
-    synthetic: async () => {
-      started = true;
+    synthetic: async (args: any) => {
+      delivered.push(args);
       await new Promise(() => {});
     },
     clock: clock.timers,
     now: clock.now,
+    runtimeClock: clock.timers,
   });
   turn(p.emit, ROOT);
-  await until(() => started, 4000, 'the delivery call');
+  await until(() => delivered.length === 1, 4000, 'the first delivery call');
+  assert.deepEqual(delivered, [{ sessionID: ROOT, text: 'fix it', resume: true }]);
+  // A second turn end is queued behind the first: the first timeout must let the queue drain, so
+  // the handler really ran (not skipped) and the timeout really fired.
+  turn(p.emit, ROOT);
+  await applied(p);
   await clock.advance(6000); // CALLBACK_MS: the delivery times out
+  await until(() => runs === 2 && delivered.length === 2, 4000, 'the queued turn end runs');
+  assert.deepEqual(order, [], 'a timed-out delivery leaves its charge and the queue continues');
+  await clock.advance(6000);
   await sleep(50);
-  assert.deepEqual(order, [], 'a timed-out delivery leaves the charge');
+  assert.deepEqual(order, [], 'the second timed-out delivery also leaves its charge');
   assert.deepEqual(p.calls.synthetic, [], 'the host call never returned');
 });

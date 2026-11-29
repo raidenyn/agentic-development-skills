@@ -47,15 +47,32 @@ function settleChild(host: Host, state: State, records: Records, sid: string, an
   return answer === 'undecided' && rule4(state, records, sid) === 'own' ? 'own' : answer;
 }
 
-// Rule 2: a child whose parent is known takes its root's decision.
-async function childDecision(
+// The two waitFor branches of rule 2: the only part of a child decision that has to await.
+async function settleFromRoot(
+  host: Host,
+  state: State,
+  records: Records,
+  sid: string,
+  root: string,
+  retry: boolean,
+  deadline?: number,
+): Promise<Own> {
+  const wait = retry
+    ? await records.waitFor(owns(host, state, records, root, { retry: true, deadline }), deadline)
+    : await records.waitFor(owns(host, state, records, root, { deadline }), deadline);
+  return settleChild(host, state, records, sid, 'timedOut' in wait || 'error' in wait ? 'undecided' : wait.value);
+}
+
+// Rule 2: a child whose parent is known takes its root's decision. The guards and the cycle/cap
+// fallthrough stay synchronous so a cached decision is not delayed by an extra microtask.
+function childDecision(
   host: Host,
   state: State,
   records: Records,
   sid: string,
   retry: boolean,
   deadline?: number,
-): Promise<Own> {
+): Own | Promise<Own> {
   const own = state.records.get(sid)?.result;
   if (own && isRec(own) && own.directory !== null) return decide(host, state, records, sid, own); // rule 3
   const root = records.knownRoot(sid);
@@ -63,21 +80,18 @@ async function childDecision(
   if (retry) {
     const rootRec = state.records.get(root)?.result;
     if (rootRec && !isRec(rootRec) && rule4(state, records, sid) === 'own') return 'own';
-    const wait = await records.waitFor(owns(host, state, records, root, { retry: true, deadline }), deadline);
-    return settleChild(host, state, records, sid, 'timedOut' in wait || 'error' in wait ? 'undecided' : wait.value);
   }
-  const wait = await records.waitFor(owns(host, state, records, root, { deadline }), deadline);
-  return settleChild(host, state, records, sid, 'timedOut' in wait || 'error' in wait ? 'undecided' : wait.value);
+  return settleFromRoot(host, state, records, sid, root, retry, deadline);
 }
 
-async function decideOwn(
+function decideOwn(
   host: Host,
   state: State,
   records: Records,
   sid: string,
   retry: boolean,
   deadline?: number,
-): Promise<Own> {
+): Own | Promise<Own> {
   if (typeof state.parents.get(sid) === 'string') return childDecision(host, state, records, sid, retry, deadline);
   return ownRecordDecision(host, state, records, sid, retry, deadline);
 }
@@ -179,8 +193,6 @@ async function parentOf(
   records: Records,
   cur: string,
 ): Promise<{ known: true; parent: string | null } | { known: false }> {
-  const cached = state.parents.get(cur);
-  if (cached !== undefined) return { known: true, parent: cached };
   const r = await records.record(cur);
   // The settled record wins over the read this walk joined: a `session.created` seed that landed
   // while the read was pending is authoritative.
@@ -202,14 +214,18 @@ export async function walk(state: State, records: Records, sid: string): Promise
   const visited = new Set([sid]);
   let cur = sid;
   for (let depth = 0; depth < MAX_DEPTH; depth++) {
-    const step = await parentOf(state, records, cur);
-    if (!step.known) {
-      // A miss makes the session a root; a parent or record supplied later by a retry read or a
-      // seed invalidates this provisional identity.
-      state.provisional.set(sid, cur);
-      return root;
+    // A known parent resolves without a microtask; only an unknown one reads the record.
+    let parent = state.parents.get(cur);
+    if (parent === undefined) {
+      const step = await parentOf(state, records, cur);
+      if (!step.known) {
+        // A miss makes the session a root; a parent or record supplied later by a retry read or a
+        // seed invalidates this provisional identity.
+        state.provisional.set(sid, cur);
+        return root;
+      }
+      parent = step.parent;
     }
-    const parent = step.parent;
     if (!parent) return cur === sid ? root : { sessionId: cur, agentId: sid };
     if (visited.has(parent)) return root;
     visited.add(parent);

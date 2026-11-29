@@ -139,22 +139,7 @@ export function ensureStarted(host, state, identity, marks, sid, who, gen) {
 // settled. When the identity is still in flight at the deadline the caller gets a local
 // `{sessionId, agentId: 'main'}` fallback to dispatch its own handler only: no session start and no
 // compaction mark read/write happens with it.
-async function gateOwnership(host, state, identity, sid, from) {
-  const deadline = from === 'hook' ? host.now() + LOOKUP_MS : undefined;
-  const o = from === 'hook' ? await identity.owns(sid, { deadline }) : await identity.owns(sid, { retry: true });
-  if (state.disposed || identity.foreignNow(sid)) return null;
-  if (from === 'hook' ? o === 'foreign' : o !== 'own') return null;
-  // The generation is read when the wait starts, not when it ends: a correction that lands after
-  // the walk returned a provisional identity but before this caller resumes bumps the counter, and
-  // a later read would pair that stale identity with the fresh generation. A correction always
-  // drops the cached identity, so an identity resolved after it is covered by the fresh generation.
-  return { deadline, gen: state.identityGen.get(sid) ?? 0 };
-}
-
-async function resolveIdentity(host, state, records, identity, marks, sid, deadline, gen) {
-  // A settled real identity is used even when the caller's remaining budget is zero.
-  const settled = state.identityValues.get(sid);
-  const known = settled ? { value: settled } : await records.waitFor(identity.identity(sid), deadline);
+async function resolveIdentity(host, state, identity, marks, sid, deadline, gen, known) {
   if (state.disposed || identity.foreignNow(sid)) return null;
   if (!('value' in known)) return { who: { sessionId: sid, agentId: 'main' }, real: false };
   const who = known.value;
@@ -168,9 +153,19 @@ async function resolveIdentity(host, state, records, identity, marks, sid, deadl
 }
 
 async function begin(host, state, records, identity, marks, sid, from) {
-  const gate = await gateOwnership(host, state, identity, sid, from);
-  if (!gate) return null;
-  return resolveIdentity(host, state, records, identity, marks, sid, gate.deadline, gate.gen);
+  const deadline = from === 'hook' ? host.now() + LOOKUP_MS : undefined;
+  const o = from === 'hook' ? await identity.owns(sid, { deadline }) : await identity.owns(sid, { retry: true });
+  if (state.disposed || identity.foreignNow(sid)) return null;
+  if (from === 'hook' ? o === 'foreign' : o !== 'own') return null;
+  // The generation, the settled identity and the shared walk launch are read in one synchronous
+  // block right after the ownership check. A correction that lands after the walk returned a
+  // provisional identity but before this caller resumes bumps the counter; a later read would pair
+  // that stale identity with the fresh generation.
+  const gen = state.identityGen.get(sid) ?? 0;
+  // A settled real identity is used even when the caller's remaining budget is zero.
+  const settled = state.identityValues.get(sid);
+  const known = settled ? { value: settled } : await records.waitFor(identity.identity(sid), deadline);
+  return await resolveIdentity(host, state, identity, marks, sid, deadline, gen, known);
 }
 
 // Detached turn ends: one in flight per session, a FIFO behind it, every entry runs.
