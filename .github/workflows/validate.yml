@@ -47,7 +47,7 @@ jobs:
       - name: Run Python tests
         run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
 
-      - name: Run release config tests
+      - name: Run Node tests
         run: pnpm test
 
       - name: Check the hook runtime install

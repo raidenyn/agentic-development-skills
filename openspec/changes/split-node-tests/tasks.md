@@ -49,8 +49,8 @@
 
 ## 8. Lint and CI
 
-- [ ] 8.1 `biome.json` covers the new paths, fixtures ignored
-- [ ] 8.2 `validate.yml`: the test step runs `pnpm test`
+- [x] 8.1 `biome.json` covers the new paths, fixtures ignored
+- [x] 8.2 `validate.yml`: the test step runs `pnpm test`
 
 ## 9. Docs, final checks, archive
 
