@@ -612,3 +612,50 @@ test('onArm keeps a valid deny', async () => {
     false,
   );
 });
+
+test('an unknown event is ignored with a notice', async () => {
+  const out = await rt([{ name: 'a', events: ['prompt'], handle: () => ({ context: 'x' }) }]).dispatch({
+    type: 'not-an-event',
+  } as any);
+  assert.deepEqual(out.notices, ['hook-runtime: unknown event "not-an-event" was ignored.']);
+  assert.deepEqual(out.outcomes, {});
+});
+
+test('an unreadable harness config skips every handler', async () => {
+  await repo.write('.agents/harness.json', '{');
+  try {
+    const out = await rt([{ name: 'a', events: ['prompt'], handle: () => ({ context: 'x' }) }]).dispatch({
+      type: 'prompt',
+    });
+    assert.equal(out.context, undefined);
+    assert.deepEqual(out.outcomes, { a: 'skipped' });
+    assert.match(out.notices[0], /hook a failed on prompt: .* is not valid JSON/);
+  } finally {
+    await repo.write('.agents/harness.json', '{}');
+  }
+});
+
+test('hook-runtime deadlines set the handler budget', async () => {
+  const clock = fakeClock();
+  await repo.write('.agents/harness.json', JSON.stringify({ 'hook-runtime': { deadlines: { prompt: 77 } } }));
+  try {
+    let deadline: any;
+    const r = rt(
+      [
+        {
+          name: 'a',
+          events: ['prompt'],
+          handle: (_e: any, c: any) => {
+            deadline = c.deadline;
+            return null;
+          },
+        },
+      ],
+      clock.timers,
+    );
+    await clock.run(r.dispatch({ type: 'prompt' }, ids));
+    assert.equal(deadline, clock.now() + 77);
+  } finally {
+    await repo.write('.agents/harness.json', '{}');
+  }
+});
