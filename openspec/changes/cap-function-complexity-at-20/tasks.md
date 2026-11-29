@@ -1,7 +1,7 @@
 ## 1. Baseline
 
-- [ ] 1.1 Install dependencies, confirm `pnpm run check` passes, and measure every function over 20 or 80 lines again; update the table in `design.md` if the tree moved
-- [ ] 1.2 Run the tests with `--experimental-test-coverage` and list the uncovered branches inside the functions to be refactored
+- [x] 1.1 Install dependencies, confirm `pnpm run check` passes, and measure every function over 20 or 80 lines again; update the table in `design.md` if the tree moved
+- [x] 1.2 Run the tests with `--experimental-test-coverage` and list the uncovered branches inside the functions to be refactored
 
 ## 2. Scripts and test support
 
