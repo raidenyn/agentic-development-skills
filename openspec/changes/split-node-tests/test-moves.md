@@ -25,3 +25,7 @@ with another test; a missing name must be recorded here with its reason. Counts 
 | hooked-rules | `hooked-rules-stops.test.mjs` (28) | `tests/integrations/hooked-rules/stops.test.mts` (28) | Real git and worktrees. |
 | hooked-rules | `hooked-rules-cli.test.mjs` (29) | `tests/integrations/hooked-rules/cli.test.mts` (29) | Installs the built tools. |
 | hooked-rules | `ledger-worktree.test.mjs` (3) | `tests/integrations/hooked-rules/ledger-worktree.test.mts` (3) | Real worktrees. |
+| shared | `state.test.mjs` (22) | `src/shared/lib/state.test.mts` (22), `tests/integrations/hook-runtime/state-process.test.mts` (2) | Two tests spawn node processes (atomic write, lock race) so they are integration; two lookup-seam tests are new. |
+| shared | `config.test.mjs` (5) | `src/shared/lib/config.test.mts` (5) | Unit: `fakeRepo`. |
+| shared | `host-config.test.mjs` (7) | `src/shared/lib/install.test.mts` (6), `src/shared/lib/install.test.mts` (1) | The `requireNode22` test became the two `requireNode24` tests in Task 5. |
+| shared | `install.test.mjs` (17) | `src/shared/lib/install.test.mts` (10), `tests/integrations/hook-runtime/install-cli.test.mts` (7) | The copied-CLI update/check tests spawn, so they are integration. |

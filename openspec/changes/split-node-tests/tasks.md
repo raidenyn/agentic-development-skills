@@ -40,7 +40,7 @@
 - [x] 7.3 verify-gate integration (`tree`, `verify-handler`, `verify-proof`, install/CLI parts of `cli-verify`, `verify-hosts` installs)
 - [x] 7.4 hooked-rules unit (`grammar`, `delivery`, `session`, `stops` in process, `stop-gate`, `cli` without install)
 - [x] 7.5 hooked-rules integration (`ledger-worktree`, real-git `stops`, `delivery` worker-from-assets tests, `cli` install)
-- [ ] 7.6 shared unit (`state`, `config`, `host-config`, `install` with a source fixture)
+- [x] 7.6 shared unit (`state`, `config`, `host-config`, `install` with a source fixture)
 - [ ] 7.7 hook-runtime unit (`runtime`, in-process `failure`, `capability-handler`, `claude-adapter` payloads, `opencode-adapter`, `supervisor`, `cli-runtime` without install)
 - [ ] 7.8 hook-runtime integration (`claude-checkout`, `claude-signals`, spawned `failure`/`claude-adapter`, `cli-runtime` installs)
 - [ ] 7.9 Build-output tests: `vendored`, `no-tests-shipped`, `smoke`, `suites`
