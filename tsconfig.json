@@ -10,9 +10,8 @@
     "allowImportingTsExtensions": true,
     "types": ["node"],
     "skipLibCheck": true,
-    "allowJs": true,
-    "checkJs": false,
-    "rootDirs": ["src/hook-runtime", "src/verify-gate", "src/shared", "src/hooked-rules"]
+    "allowJs": false,
+    "checkJs": false
   },
-  "include": ["src/**/*.mts", "scripts/**/*.mts", "scripts/**/*.d.ts"]
+  "include": ["src/**/*.mts", "scripts/**/*.mts", "scripts/**/*.d.ts", "tests/**/*.mts"]
 }

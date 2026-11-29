@@ -18,7 +18,7 @@ Before starting an agent in a clone you do not trust, read its `.claude/settings
 
 ## What it installs
 
-The tool runs on Node 22.0.0 or newer, has no npm dependencies, and uses plain `.mjs` files.
+The tool runs on Node 24.0.0 or newer, has no npm dependencies, and uses plain `.mjs` files.
 
 | Path | What it is |
 |---|---|
@@ -164,7 +164,7 @@ Host behaviour to know when you write a handler:
 ## Onboard
 
 1. **Install.** From the installed skill folder, run `node <skill>/assets/hook-runtime/cli.mjs install --repo <repo>`. Without `--repo`, it uses the git checkout around the current directory.
-   - It checks Node 22 and that the target is a git work tree. It copies the tool, merges both host configs and writes the lock last.
+   - It checks Node 24 and that the target is a git work tree. It copies the tool, merges both host configs and writes the lock last.
    - It refuses before writing anything if `.claude/settings.json` or `opencode.json` is not plain JSON, for example with comments. In that case it prints the entries to add by hand.
    - Running it twice changes nothing.
 2. **Config.** `"hook-runtime": {}` needs nothing. Add `deadlines` only if a handler without its own `timeouts` needs more than 5 s.

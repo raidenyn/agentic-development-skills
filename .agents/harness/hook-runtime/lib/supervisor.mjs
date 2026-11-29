@@ -5,13 +5,14 @@
 // generation's groups (SIGTERM, then SIGKILL, until empty) and only then releases its locks.
 import { spawn as spawnChild, spawnSync } from 'node:child_process';
 import { accessSync, constants, readFileSync, statSync } from 'node:fs';
-import { basename, delimiter, isAbsolute, join } from 'node:path';
+import { basename, delimiter, extname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inspect } from 'node:util';
 import { Worker } from 'node:worker_threads';
 import { acquireGateLock, staleGroups, writeJsonAtomic } from './state.mjs';
 
-const ENTRY = fileURLToPath(new URL('./worker-entry.mjs', import.meta.url));
+// From source the worker entry is `worker-entry.mts`; in the built tool it is `.mjs`.
+const ENTRY = fileURLToPath(new URL(`./worker-entry${extname(fileURLToPath(import.meta.url))}`, import.meta.url));
 export const POOL_SIZE = 4;
 export const KILL_AFTER_MS = 5000;
 export const REAP_MAX_AGE_MS = 86_400_000;

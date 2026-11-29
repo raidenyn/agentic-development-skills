@@ -4,7 +4,6 @@
 //   node <skill>/assets/hook-runtime/cli.mjs update [--repo DIR]
 //   node .agents/harness/hook-runtime/cli.mjs check [--repo DIR]
 //   node .agents/harness/hook-runtime/cli.mjs capabilities [--repo DIR]
-import { execFileSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -18,9 +17,10 @@ import {
   DEFAULT_OPENCODE_PLUGIN,
   ensureSection,
   installHookRuntime,
-  requireNode22,
+  requireNode24,
 } from './lib/install.mjs';
 import { EVENTS, loadHandlers } from './lib/runtime.mjs';
+import { isWorkTree, showToplevel } from './lib/state.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const TOOL = 'hook-runtime';
@@ -30,21 +30,13 @@ const USAGE = 'usage: node cli.mjs install|update|check|capabilities [--repo DIR
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const errText = (err) => (err instanceof Error ? err.message : String(err));
 
-function git(args, cwd) {
-  try {
-    return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-  } catch {
-    return null;
-  }
-}
-
 // From the copied folder (<repo>/.agents/harness/hook-runtime) the repo is three levels up;
 // otherwise the git checkout around the working directory.
 function defaultRepo() {
   const harness = resolve(HERE, '..');
   if (basename(harness) === 'harness' && basename(resolve(harness, '..')) === '.agents')
     return resolve(harness, '..', '..');
-  return git(['rev-parse', '--show-toplevel'], process.cwd()) || process.cwd();
+  return showToplevel(process.cwd()) ?? process.cwd();
 }
 
 // Errors in the own section of .agents/harness.json; other tools' keys are ignored. Throws on an
@@ -68,10 +60,9 @@ export function sectionErrors(repoRoot) {
 }
 
 function install(repoRoot, mode, io) {
-  const node = requireNode22();
+  const node = requireNode24();
   if (node) return io.fail([node]);
-  if (git(['rev-parse', '--is-inside-work-tree'], repoRoot) !== 'true')
-    return io.fail([`${repoRoot} is not a git work tree`]);
+  if (!isWorkTree(repoRoot)) return io.fail([`${repoRoot} is not a git work tree`]);
   let errors;
   try {
     errors = sectionErrors(repoRoot);

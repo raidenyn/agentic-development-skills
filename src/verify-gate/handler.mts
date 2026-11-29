@@ -5,7 +5,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readHarnessConfig } from './lib/config.mts';
+import { readHarnessConfig } from '../shared/lib/config.mts';
 import {
   chargeBlock,
   confirmCharge,
@@ -25,7 +25,7 @@ import {
   verifyPass,
   waitLock,
 } from './lib/gate.mts';
-import { commonSessionDir, writeJsonAtomic } from './lib/state.mts';
+import { commonSessionDir, writeJsonAtomic } from '../shared/lib/state.mts';
 import { detectTicks, itemCounts, matchesGlob, matchesPathGlob, suppressSeen } from './lib/triggers.mts';
 import type {
   EventPayload,
@@ -34,7 +34,7 @@ import type {
   HandlerResult,
   HarnessEvent,
   WorkerContext,
-} from './lib/handler.types.mts';
+} from '../shared/lib/handler.types.mts';
 import type { Failure, GateResult } from './lib/gate.mts';
 import type { Counts } from './lib/triggers.mts';
 

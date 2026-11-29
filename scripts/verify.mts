@@ -38,6 +38,9 @@ export function editChecks(relPath: string): string[][] {
   // A rule edit changes the generated pointer block, and an AGENTS.md edit can stale it too.
   if (relPath === 'AGENTS.md' || /^\.agents\/hooked-rules\/[^/]+\.md$/.test(relPath))
     checks.push(['node', '.agents/harness/hooked-rules/cli.mjs', 'pointers', '--check']);
+  // The unit suite is fast and guarded; it runs last so a lint or build failure stops sooner.
+  // Support fixtures can change what the unit suite reads, so they run it too.
+  if (linted(relPath) || relPath.startsWith('tests/support/fixtures/')) checks.push(['pnpm', 'run', 'test:unit']);
   return checks;
 }
 

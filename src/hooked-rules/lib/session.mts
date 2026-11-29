@@ -9,9 +9,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { promptSkill } from './deliver.mts';
 import { holdLock } from './ledger.mts';
-import { writeJsonAtomic } from './state.mts';
+import { writeJsonAtomic } from '../../shared/lib/state.mts';
 import { commonGitDir } from './stops.mts';
-import type { EventPayload } from './handler.types.mts';
+import type { EventPayload } from '../../shared/lib/handler.types.mts';
 import type { HoldLockOptions } from './ledger.types.mts';
 import type { SessionKey, SessionOperation, SessionState, StopRecord } from './session.types.mts';
 

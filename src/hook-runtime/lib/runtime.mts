@@ -1,9 +1,9 @@
 // Dispatch, deadlines, fail-open, result merging, handler loading and proofs (design D2, D3).
 import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { readHarnessConfig } from './config.mts';
-import { checkTool, readLock } from './install.mts';
-import { sessionStateDir, toolStateDir } from './state.mts';
+import { readHarnessConfig } from '../../shared/lib/config.mts';
+import { checkTool, readLock } from '../../shared/lib/install.mts';
+import { sessionStateDir, toolStateDir } from '../../shared/lib/state.mts';
 import { startWorker } from './supervisor.mts';
 import type {
   DispatchResult,
@@ -13,8 +13,8 @@ import type {
   HarnessEvent,
   HostName,
   ToolKind,
-} from './handler.types.mts';
-import type { ToolMeta } from './lock.types.mts';
+} from '../../shared/lib/handler.types.mts';
+import type { ToolMeta } from '../../shared/lib/lock.types.mts';
 
 type RuntimeHandler = Handler & Record<string, any>;
 type Validated = {

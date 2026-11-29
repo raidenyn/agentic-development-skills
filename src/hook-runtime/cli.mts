@@ -3,13 +3,12 @@
 //   node <skill>/assets/hook-runtime/cli.mjs update [--repo DIR]
 //   node .agents/harness/hook-runtime/cli.mjs check [--repo DIR]
 //   node .agents/harness/hook-runtime/cli.mjs capabilities [--repo DIR]
-import { execFileSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { capabilityReport } from './lib/capabilities.mts';
 import { CLAUDE_EVENTS } from './lib/claude-adapter.mts';
-import { loadSection } from './lib/config.mts';
+import { loadSection } from '../shared/lib/config.mts';
 import {
   checkTool,
   claudeTimeoutIssues,
@@ -17,11 +16,12 @@ import {
   DEFAULT_OPENCODE_PLUGIN,
   ensureSection,
   installHookRuntime,
-  requireNode22,
-} from './lib/install.mts';
+  requireNode24,
+} from '../shared/lib/install.mts';
 import { EVENTS, loadHandlers } from './lib/runtime.mts';
-import type { HarnessEvent } from './lib/handler.types.mts';
-import type { InstallMode } from './lib/install.mts';
+import { isWorkTree, showToplevel } from '../shared/lib/state.mts';
+import type { HarnessEvent } from '../shared/lib/handler.types.mts';
+import type { InstallMode } from '../shared/lib/install.mts';
 
 interface Io {
   out: (s: string) => unknown;
@@ -37,21 +37,13 @@ const USAGE = 'usage: node cli.mjs install|update|check|capabilities [--repo DIR
 const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
-function git(args: string[], cwd: string): string | null {
-  try {
-    return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-  } catch {
-    return null;
-  }
-}
-
 // From the copied folder (<repo>/.agents/harness/hook-runtime) the repo is three levels up;
 // otherwise the git checkout around the working directory.
 function defaultRepo(): string {
   const harness = resolve(HERE, '..');
   if (basename(harness) === 'harness' && basename(resolve(harness, '..')) === '.agents')
     return resolve(harness, '..', '..');
-  return git(['rev-parse', '--show-toplevel'], process.cwd()) || process.cwd();
+  return showToplevel(process.cwd()) ?? process.cwd();
 }
 
 // Errors in the own section of .agents/harness.json; other tools' keys are ignored. Throws on an
@@ -75,10 +67,9 @@ export function sectionErrors(repoRoot: string): string[] {
 }
 
 function install(repoRoot: string, mode: InstallMode, io: Io): number {
-  const node = requireNode22();
+  const node = requireNode24();
   if (node) return io.fail([node]);
-  if (git(['rev-parse', '--is-inside-work-tree'], repoRoot) !== 'true')
-    return io.fail([`${repoRoot} is not a git work tree`]);
+  if (!isWorkTree(repoRoot)) return io.fail([`${repoRoot} is not a git work tree`]);
   let errors: string[];
   try {
     errors = sectionErrors(repoRoot);

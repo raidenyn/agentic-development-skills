@@ -1,7 +1,7 @@
 // Capability report (design D3): the five capabilities per host adapter, the host version each was
 // live-verified on (spike.md), and which installed handler events need a capability a host lacks.
 
-import type { Handler } from './handler.types.mts';
+import type { Handler } from '../../shared/lib/handler.types.mts';
 
 type CapabilityTable = Record<string, Record<string, boolean | string>>;
 

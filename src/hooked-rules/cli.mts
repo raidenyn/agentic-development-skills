@@ -3,17 +3,17 @@
 //   node <skill>/assets/hooked-rules/cli.mjs update [--repo DIR]
 //   node .agents/harness/hooked-rules/cli.mjs check [--repo DIR]
 //   node .agents/harness/hooked-rules/cli.mjs pointers [--check] [--repo DIR]
-import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { readHarnessConfig } from './lib/config.mts';
-import { checkTool, ensureSection, installTool, readLock, requireNode22 } from './lib/install.mts';
+import { readHarnessConfig } from '../shared/lib/config.mts';
+import { checkTool, ensureSection, installTool, readLock, requireNode24 } from '../shared/lib/install.mts';
 import { applyBlock, locateBlock, normalizeLineEndings, POINTER_HEADING, renderBlock } from './lib/pointers.mts';
 import { loadRules, RULES_DIR } from './lib/rules.mts';
 import { stopsConfig } from './lib/stops-config.mts';
 import type { Io } from './cli.types.mts';
-import type { InstallMode } from './lib/install.mts';
+import { isWorkTree, showToplevel } from '../shared/lib/state.mts';
+import type { InstallMode } from '../shared/lib/install.mts';
 import type { RuleOptions } from './lib/rules.types.mts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -31,21 +31,13 @@ const FIX = 'run: node .agents/harness/hooked-rules/cli.mjs pointers';
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
-function git(args: string[], cwd: string): string | null {
-  try {
-    return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-  } catch {
-    return null;
-  }
-}
-
 // From the copied folder (<repo>/.agents/harness/hooked-rules) the repo is three levels up;
 // otherwise the git checkout around the working directory.
 function defaultRepo(): string {
   const harness = resolve(HERE, '..');
   if (basename(harness) === 'harness' && basename(resolve(harness, '..')) === '.agents')
     return resolve(harness, '..', '..');
-  return git(['rev-parse', '--show-toplevel'], process.cwd()) || process.cwd();
+  return showToplevel(process.cwd()) ?? process.cwd();
 }
 
 // A locked version must be a complete major.minor.patch number before anything is compared, so a
@@ -95,10 +87,9 @@ function rulesDirError(repoRoot: string): string | null {
 }
 
 function install(repoRoot: string, mode: InstallMode, io: Io): number {
-  const node = requireNode22();
+  const node = requireNode24();
   if (node) return io.fail([node]);
-  if (git(['rev-parse', '--is-inside-work-tree'], repoRoot) !== 'true')
-    return io.fail([`${repoRoot} is not a git work tree`]);
+  if (!isWorkTree(repoRoot)) return io.fail([`${repoRoot} is not a git work tree`]);
   let config: Record<string, unknown> = {};
   try {
     const runtime = readLock(repoRoot).tools[RUNTIME];

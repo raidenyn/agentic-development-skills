@@ -34,7 +34,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { writeJsonAtomic } from './state.mts';
+import { writeJsonAtomic } from '../../shared/lib/state.mts';
 import type { Entry, Ledger } from './deliver.types.mts';
 import type {
   HeldLock,

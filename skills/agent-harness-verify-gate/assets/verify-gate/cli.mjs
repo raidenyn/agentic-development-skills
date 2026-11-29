@@ -4,33 +4,24 @@
 //   node <skill>/assets/verify-gate/cli.mjs update [--repo DIR]
 //   node .agents/harness/verify-gate/cli.mjs check [--repo DIR]
 //   node .agents/harness/verify-gate/cli.mjs run [--repo DIR]     a plain full run
-import { execFileSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readHarnessConfig } from './lib/config.mjs';
 import { configErrors, normalizeConfig, runGate } from './lib/gate.mjs';
-import { checkTool, ensureSection, installTool, readLock, requireNode22 } from './lib/install.mjs';
-import { toolStateDir } from './lib/state.mjs';
+import { checkTool, ensureSection, installTool, readLock, requireNode24 } from './lib/install.mjs';
+import { isWorkTree, showToplevel, toolStateDir } from './lib/state.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const TOOL = 'verify-gate';
 const USAGE = 'usage: node cli.mjs install|update|check|run [--repo DIR]\n';
 const errText = (err) => (err instanceof Error ? err.message : String(err));
 
-function git(args, cwd) {
-  try {
-    return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-  } catch {
-    return null;
-  }
-}
-
 function defaultRepo() {
   const harness = resolve(HERE, '..');
   if (basename(harness) === 'harness' && basename(resolve(harness, '..')) === '.agents')
     return resolve(harness, '..', '..');
-  return git(['rev-parse', '--show-toplevel'], process.cwd()) || process.cwd();
+  return showToplevel(process.cwd()) ?? process.cwd();
 }
 
 const hasRuntime = (repoRoot) => Boolean(readLock(repoRoot).tools['hook-runtime']);
@@ -38,10 +29,9 @@ const NO_RUNTIME =
   'hook-runtime is not installed in this repo (no entry in .agents/harness/lock.json); install agent-harness-hook-runtime first.';
 
 function install(repoRoot, mode, io) {
-  const node = requireNode22();
+  const node = requireNode24();
   if (node) return io.fail([node]);
-  if (git(['rev-parse', '--is-inside-work-tree'], repoRoot) !== 'true')
-    return io.fail([`${repoRoot} is not a git work tree`]);
+  if (!isWorkTree(repoRoot)) return io.fail([`${repoRoot} is not a git work tree`]);
   let config;
   try {
     if (!hasRuntime(repoRoot)) return io.fail([NO_RUNTIME]);

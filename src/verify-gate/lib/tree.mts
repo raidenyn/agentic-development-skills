@@ -9,7 +9,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import type { SpawnResult, WorkerContext } from './handler.types.mts';
+import type { SpawnResult, WorkerContext } from '../../shared/lib/handler.types.mts';
 
 type Spawn = WorkerContext['spawn'];
 type Res = SpawnResult & { args: string[] };

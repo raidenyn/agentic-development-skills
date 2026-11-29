@@ -2,7 +2,13 @@
 // normalized event, and merged dispatch result to the host's hook JSON.
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { skillFromPath } from './skill-path.mts';
-import type { AdaptedEvent, DispatchResult, EventPayload, HarnessEvent, ToolKind } from './handler.types.mts';
+import type {
+  AdaptedEvent,
+  DispatchResult,
+  EventPayload,
+  HarnessEvent,
+  ToolKind,
+} from '../../shared/lib/handler.types.mts';
 
 export const HOST = 'claude-code';
 

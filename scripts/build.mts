@@ -42,17 +42,47 @@ const errText = (err: unknown) => (err instanceof Error ? err.message : String(e
 const SPECIFIER = /(\bfrom\s*|\bimport\s*|\bimport\s*\(\s*)(['"])([^'"\n]+)\2/g;
 const TEMPLATE_IMPORT = /\bimport\s*\(\s*`(\.\.?\/[^`]*)`/;
 
-/** Rewrites relative specifiers ending in .mts to .mjs. Throws BuildError on a relative dynamic import that is not a string literal. */
-export function rewriteSpecifiers(js: string, sourcePath: string): string {
+// The path from `fromDir` to `target`, both POSIX and relative to the tool's output folder, always
+// starting with `./` or `../`.
+function relativeSpecifier(fromDir: string, target: string): string {
+  const rel = posix.relative(fromDir === '' ? '.' : fromDir, target);
+  return rel.startsWith('.') ? rel : `./${rel}`;
+}
+
+/**
+ * Rewrites relative specifiers ending in .mts to .mjs, and a shared file's real path to the copy
+ * emitted into the same tool. Throws BuildError on a shared import the tool does not list, or on a
+ * relative dynamic import that is not a string literal.
+ */
+export function rewriteSpecifiers(js: string, sourcePath: string, shared: readonly string[] = []): string {
   const template = TEMPLATE_IMPORT.exec(js);
   if (template) {
     throw new BuildError(
       `${sourcePath}: dynamic import of a template literal (\`${template[1]}\`) cannot be rewritten; use a string literal`,
     );
   }
-  return js.replace(SPECIFIER, (whole, lead: string, quote: string, spec: string) =>
-    RELATIVE.test(spec) && spec.endsWith('.mts') ? `${lead}${quote}${spec.slice(0, -4)}.mjs${quote}` : whole,
-  );
+  const local = sourcePath.startsWith('src/') ? sourcePath.slice('src/'.length) : sourcePath;
+  const slash = local.indexOf('/');
+  const dir = slash === -1 ? local : local.slice(0, slash);
+  const own = slash === -1 ? '' : local.slice(slash + 1);
+  const sourceDir = posix.dirname(sourcePath);
+  return js.replace(SPECIFIER, (whole, lead: string, quote: string, spec: string) => {
+    if (!RELATIVE.test(spec) || !spec.endsWith('.mts')) return whole;
+    const target = posix.normalize(posix.join(sourceDir, spec));
+    if (target.startsWith(`src/${SHARED}/`)) {
+      const rel = target.slice(`src/${SHARED}/`.length);
+      if (dir !== SHARED && !shared.includes(rel)) {
+        throw new BuildError(`${sourcePath} imports ${spec}, but its tool does not list ${rel} as shared`);
+      }
+      const from = posix.dirname(own);
+      return `${lead}${quote}${relativeSpecifier(from, rel).slice(0, -4)}.mjs${quote}`;
+    }
+    if (dir !== SHARED && target.startsWith(`src/${dir}/`)) {
+      const rel = target.slice(`src/${dir}/`.length);
+      return `${lead}${quote}${relativeSpecifier(posix.dirname(own), rel).slice(0, -4)}.mjs${quote}`;
+    }
+    return `${lead}${quote}${spec.slice(0, -4)}.mjs${quote}`;
+  });
 }
 
 // stripTypeScriptTypes is experimental and warns on every call; silence only that warning.
@@ -100,9 +130,15 @@ function format(js: string, sourcePath: string, biomeBin: string, biomeConfigDir
 }
 
 /** Strip, rewrite, format, add the header. sourcePath is relative to root, for the header and for errors. */
-export function emitModule(source: string, sourcePath: string, biomeBin: string, biomeConfigDir: string): string {
+export function emitModule(
+  source: string,
+  sourcePath: string,
+  biomeBin: string,
+  biomeConfigDir: string,
+  shared: readonly string[] = [],
+): string {
   const lf = source.replace(/\r\n/g, '\n');
-  const js = rewriteSpecifiers(dropTypeOnlyLines(lf, strip(lf, sourcePath)), sourcePath);
+  const js = rewriteSpecifiers(dropTypeOnlyLines(lf, strip(lf, sourcePath)), sourcePath, shared);
   return header(sourcePath) + format(js, sourcePath, biomeBin, biomeConfigDir);
 }
 
@@ -143,8 +179,10 @@ function listFiles(dir: string): string[] {
 const assetsDir = (skill: string, tool: string) => posix.join('skills', skill, 'assets', tool);
 // Only .mts modules are emitted and only .json data is copied: any other file (a .ts, a hand-written
 // .mjs, a declaration file) would ship unchecked, so it is an error. *.types.mts is never emitted.
-function buildable(rel: string, source: string): boolean {
+export function buildable(rel: string, source: string): boolean {
+  // Tests and type-only files never ship, whatever a tool folder happens to hold.
   if (rel.endsWith('.types.mts')) return false;
+  if (rel.endsWith('.test.mts')) return false;
   if (rel.endsWith('.mts') && !rel.endsWith('.d.mts')) return true;
   if (rel.endsWith('.json')) return true;
   throw new BuildError(`${source}: only .mts modules and .json data can be built; rename it or move it out of src/`);
@@ -225,7 +263,7 @@ export function planBuild(root: string, opts: BuildOptions = {}): Map<string, Bu
     for (const [out, source] of [...sources].sort(([a], [b]) => (a < b ? -1 : 1))) {
       const bytes = readFileSync(join(root, source));
       const text = source.endsWith('.mts')
-        ? emitModule(bytes.toString('utf8'), source, biomeBin, biomeConfigDir)
+        ? emitModule(bytes.toString('utf8'), source, biomeBin, biomeConfigDir, shared)
         : null;
       files.set(out, { text: text ?? '', source });
       plan.set(posix.join(assetsDir(skill, tool), out), text === null ? bytes : Buffer.from(text));

@@ -3,7 +3,7 @@
 // _capped_texts, _gate, _live). Pure: `decide` returns the next ledger and never mutates its arguments.
 import { ruleText } from './rules.mts';
 import type { Decision, Entry, Ledger } from './deliver.types.mts';
-import type { EventPayload } from './handler.types.mts';
+import type { EventPayload } from '../../shared/lib/handler.types.mts';
 import type { Rule } from './rules.types.mts';
 
 export const CONTEXT_CAP = 9000; // UTF-8 bytes of the emitted text

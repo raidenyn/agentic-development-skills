@@ -1,0 +1,112 @@
+import assert from 'node:assert/strict';
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import { runNode } from '../../support/process.mts';
+
+const script = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'scripts', 'verify.mts');
+
+test('an invalid .json file fails the edit run', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'repo-verify-'));
+  try {
+    await writeFile(join(dir, 'bad.json'), '{ nope');
+    await writeFile(join(dir, 'good.json'), '{"a": 1}');
+    const env = { VERIFY_TRIGGER: 'edit' };
+    const bad = await runNode(script, [], { cwd: dir, env: { ...env, VERIFY_FILE: 'bad.json' } });
+    assert.notEqual(bad.code, 0);
+    assert.match(bad.stderr, /bad\.json/);
+    const good = await runNode(script, [], { cwd: dir, env: { ...env, VERIFY_FILE: 'good.json' } });
+    assert.equal(good.code, 0, good.stderr);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('a missing PyYAML fails with the install hint', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'repo-verify-'));
+  try {
+    await mkdir(join(dir, 'bin'));
+    await writeFile(join(dir, 'bin', 'python3'), '#!/bin/sh\nexit 1\n');
+    await chmod(join(dir, 'bin', 'python3'), 0o755);
+    const env = { VERIFY_TRIGGER: 'turn-end', PATH: `${join(dir, 'bin')}:${process.env.PATH}` };
+    const out = await runNode(script, [], { cwd: dir, env });
+    assert.notEqual(out.code, 0);
+    assert.match(out.stderr, /PyYAML is missing: pip install -r requirements-dev\.txt/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+async function editRun(stub: string | null) {
+  const dir = await mkdtemp(join(tmpdir(), 'repo-verify-'));
+  try {
+    await mkdir(join(dir, 'scripts'));
+    await writeFile(join(dir, 'scripts', 'x.mts'), 'export {};\n');
+    // The edit check also runs `pnpm run test:unit`; a passing stub keeps these tests focused on the
+    // biome check's output handling.
+    await mkdir(join(dir, 'bin'));
+    await writeFile(join(dir, 'bin', 'pnpm'), '#!/bin/sh\nexit 0\n');
+    await chmod(join(dir, 'bin', 'pnpm'), 0o755);
+    if (stub !== null) {
+      await mkdir(join(dir, 'node_modules', '.bin'), { recursive: true });
+      await writeFile(join(dir, 'node_modules', '.bin', 'biome'), `#!/bin/sh\n${stub}\n`);
+      await chmod(join(dir, 'node_modules', '.bin', 'biome'), 0o755);
+    }
+    return await runNode(script, [], {
+      cwd: dir,
+      env: {
+        VERIFY_TRIGGER: 'edit',
+        VERIFY_FILE: 'scripts/x.mts',
+        PATH: `${join(dir, 'bin')}:${process.env.PATH}`,
+      },
+    });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+test('a passing edit check prints nothing', async () => {
+  const out = await editRun("echo 'Checked 1 file in 3ms. No fixes applied.' >&2; echo ok; exit 0");
+  assert.equal(out.code, 0);
+  assert.equal(out.stdout, '');
+  assert.equal(out.stderr, '');
+});
+
+test('a passing edit check with large output prints nothing', async () => {
+  const out = await editRun("head -c 2000000 /dev/zero | tr '\\0' a; exit 0");
+  assert.equal(out.code, 0);
+  assert.equal(out.stdout, '');
+  assert.equal(out.stderr, '');
+});
+
+test('a failing edit check prints its output on stderr', async () => {
+  const out = await editRun("echo 'x.mts:1 lint/bad'; exit 1");
+  assert.equal(out.code, 1);
+  assert.equal(out.stdout, '');
+  assert.match(out.stderr, /x\.mts:1 lint\/bad/);
+  assert.match(out.stderr, /verify: failed \(exit 1\): node_modules\/\.bin\/biome check scripts\/x\.mts/);
+});
+
+test('a failing edit check keeps stdout and stderr apart', async () => {
+  const out = await editRun("printf 'stdout-fragment'; printf 'stderr-diagnostic\\n' >&2; exit 1");
+  assert.equal(out.code, 1);
+  assert.equal(
+    out.stderr,
+    'stdout-fragment\nstderr-diagnostic\nverify: failed (exit 1): node_modules/.bin/biome check scripts/x.mts\n',
+  );
+});
+
+test('a stdout-only unterminated failure starts the failed line on a new line', async () => {
+  const out = await editRun("printf 'stdout-fragment'; exit 1");
+  assert.equal(out.code, 1);
+  assert.equal(out.stderr, 'stdout-fragment\nverify: failed (exit 1): node_modules/.bin/biome check scripts/x.mts\n');
+});
+
+test('an edit check that cannot start reports it', async () => {
+  const out = await editRun(null);
+  assert.equal(out.code, 1);
+  assert.match(out.stderr, /verify: failed \(spawnSync node_modules\/\.bin\/biome ENOENT\)/);
+});
