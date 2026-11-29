@@ -74,8 +74,8 @@ avoided schema edits that updates would undo; a three-way update removes that re
   or asks about a contradiction.
 - **More automation.** Questions happen in brainstorm. After it, a change reaches a ready PR with green
   checks and no owner action, and the agent handles checks, conflicts and comments until merge.
-  Baseline: at least two prompts per change (PR offer, archive confirmation), plus the feature-branch
-  two fallback questions (`schema.yaml` lines 316-317 and 321).
+  Baseline: at least two prompts per change (PR offer, archive confirmation), plus the schema's two
+  fallback questions (worktree, `schema.yaml` lines 316-317; feature branch, line 321).
 - **Setup from this repository.** `superspec-setup` onboards, migrates and updates, losing no feature of
   today's setup.
 - Counter-metric: a question the decision policy marks "ask" still reaches the owner.
@@ -89,7 +89,7 @@ OpenSpec or Superpowers; prescribing how a PR is watched.
 |---|---|---|---|---|
 | Schema source | upstream | `raidenyn/superspec`, `superspec` v6 | CHANGED | [Schema source](#schema-source), M1 |
 | `/opsx` references | 26 in schema and templates | OpenSpec 2 skill names | REMOVED | M1 |
-| Finalize | merge back, push, offer PR | merge back, archive, draft PR, green, ready, monitor to merge | CHANGED | [Ship flow](#ship-flow), M1 |
+| Finalize | merge back, push, offer PR | merge back, archive, draft PR (monitored), green and addressed, ready, merge | CHANGED | [Ship flow](#ship-flow), M1 |
 | Questions | asked at any step | brainstorm; later only where the policy says ask | CHANGED | M1 |
 | Decision policy file | ADR, conductor runs only | one file per repository, from a template | NEW | [Policy home](#policy-home), M1 |
 | `superspec-setup` skill | in `~/.config`, runs `superspec-init` | in this repo: onboard, migrate, update | NEW | M1, M2 |
@@ -136,8 +136,9 @@ comments. How to watch is the host's business. Only write-access comments count;
 later step's instruction, and `apply.instruction`, gets one paragraph: follow the policy; when done, go
 on, never offer it; answer a framework skill's procedural question by the policy. Step skills fetch
 these instructions, so it reaches them unedited. The archive skill fetches no step instruction from the schema and warns against
-inferring skipped prompts, so finalize's instruction, which runs archive, answers its three
-confirmations (incomplete artifacts, incomplete tasks, "sync first?"); this is the hardest case for
+inferring skipped prompts, so finalize's instruction, which runs archive, answers its
+confirmations: "sync first?" is "Sync now"; incomplete artifacts or tasks, or a sync-blocked change,
+are a failed step that reports, never "proceed"; this is the hardest case for
 [Instruction reach](#open-questions).
 
 <a id="the-superspec-setup-skill"></a>**The `superspec-setup` skill.** A new skill in
@@ -155,8 +156,8 @@ hooked rules that restate schema or policy text, and asks which file keeps each.
 of every difference and where it went. Veles's v5 is the test case.
 
 The generic policy template adapts the ADR's table to any change ([rows](#policy-template)). Its default
-is "no row fits: ask", and a procedural question from a framework skill takes the option that continues
-the ship flow, listed in the PR.
+is "no row fits: ask", and a procedural question from a framework skill whose every option completes the
+change takes the one that continues the ship flow, listed in the PR.
 
 <a id="policy-home"></a>
 
@@ -276,7 +277,7 @@ scratch copy; the owner's repositories are migrated later, outside this RFC.
 | Single source | each rule in one file; repositories edit their schema copy; hooked rules only remind | yes | agreed | reminders keep long sessions on the schema without contradicting it (review) | [Single source](#single-source) |
 | Policy home | `openspec/decision-policy.md`, from the skill's template | yes | agreed | works without the harness (review) | [Policy home](#policy-home) |
 | Schema source | fork, folder `superspec`, version 6, install stamp | yes (frozen) | agreed | keep the name; version 6 tells the fork from veles's 5 (review) | [Schema source](#schema-source) |
-| Ship flow | archive, draft PR, green and no conflict, ready with review and auto-merge (also unprotected), monitor | yes | agreed | review only once green and conflict-free; auto-merge unprotected is fine (review) | [Ship flow](#ship-flow) |
+| Ship flow | archive, draft PR (monitored), green and addressed, ready with review and auto-merge (also unprotected), merge | yes | agreed | review only once green and conflict-free; auto-merge unprotected is fine (review) | [Ship flow](#ship-flow) |
 | Question boundary | questions in brainstorm; later steps follow the decision policy | yes | agreed | brainstorm is the owner's main interaction (review) | [Proposal](#proposal) |
 | Migrate and update | three-way, asks on contradictions and duplicates, report | yes | agreed | finds contradictions for the owner (review) | [Proposal](#proposal) |
 | Scope | fork, setup skill here, instructions only, no CI, no repo migrations | routine (review) | agreed | no rationale given | [Goals and non-goals](#goals-and-non-goals) |
@@ -344,6 +345,11 @@ Pending review.
   default "ask" row does not stop M1; the ready gate also needs no unaddressed write-access comment, and
   monitoring starts at the draft; the template rows and onboard inventory moved to the Appendix.
 - **2026-11-29, review round 11.** Agreed: `version: 6` (Schema source).
+- **2026-11-29, review round 12 (Fable review 5).** Fixed: the procedural row only covers questions
+  whose every option completes the change, and finalize's archive answers are named, so incomplete or
+  sync-blocked work fails and reports instead of archiving and auto-merging; on the integration branch,
+  finalize creates `change/<change-name>` instead of the escape hatch (author's call); fallback labels
+  and the Ship flow summaries corrected.
 
 ## Appendix
 
@@ -357,10 +363,11 @@ contradicted assumption with an in-scope fix, a named or non-overlapping maintai
 additive contract extension (decide, list in the PR); other dependencies (ask); an unrelated failing
 check (retry twice, then fix or report); a breaking contract change (stop, propose a brainstorm); an
 ambiguous PR comment (ask in the PR). Dropped: task size, real devices, parking. Added: "ask in the
-session"; procedural framework questions (take the option that continues the ship flow, list in the
-PR); no row fits (ask). The schema's two fallback questions become decisions. Feature branch: the main
-checkout's current non-default branch, otherwise a new branch `change/<change-name>`, which cannot
-collide with the worktree branch `<change-name>`. Worktree: the one whose branch holds the change's
+session"; procedural framework questions whose every option completes the change (take the one that
+continues the ship flow, list in the PR); no row fits (ask). The schema's two fallback questions become decisions. Feature branch: the main
+checkout's current non-default branch; on the integration branch, finalize creates `change/<change-name>`
+(which cannot collide with the worktree branch `<change-name>`) instead of sending the run to the escape
+hatch, replacing that prerequisite (`schema.yaml` lines 288-290, 307-310). Worktree: the one whose branch holds the change's
 commits, otherwise the escape hatch.
 
 <a id="onboard-inventory"></a>**Onboard inventory.** From `superspec-init`: `openspec` installed and git root checks; `openspec
