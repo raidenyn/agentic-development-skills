@@ -4,41 +4,18 @@
 // are loaded once at setup and run in workers under the supervisor (runtime.mjs, supervisor.mjs).
 import { realpathSync } from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
-import { capabilityNotice, HOST_CAPABILITIES } from './capabilities.mts';
+import { HOST_CAPABILITIES } from './capabilities.mts';
 import { readHarnessConfig } from '../../shared/lib/config.mts';
-import {
-  CALLBACK_MS,
-  errText,
-  eventDeadlines,
-  HOST,
-  isId,
-  isObject,
-  JOIN,
-  LOOKUP_MS,
-  STREAMED,
-  toToolEvent,
-  unique,
-} from './opencode-event.mts';
+import { errText, HOST, isId, isObject, STREAMED, toToolEvent, unique } from './opencode-event.mts';
 import { createIdentity } from './opencode-identity.mts';
 import { createMarks } from './opencode-marks.mts';
-import { callBounded, createRecords, detached } from './opencode-records.mts';
-import { createRuntime, failureNotice, loadHandlers, writeTrace } from './runtime.mts';
+import { createDispatch } from './opencode-dispatch.mts';
+import { createRecords, detached } from './opencode-records.mts';
+import { createRuntime, failureNotice, loadHandlers } from './runtime.mts';
 import { createState, supplyParent } from './opencode-state.mts';
 import { showToplevel } from '../../shared/lib/state.mts';
 import type { DispatchResult, EventPayload, HarnessEvent } from '../../shared/lib/handler.types.mts';
-import type {
-  Bounded,
-  Gate,
-  Host,
-  HostObject,
-  Out,
-  PluginOptions,
-  PluginRuntime,
-  Received,
-  Slot,
-  SlotEntry,
-  Who,
-} from './opencode.types.mts';
+import type { Host, HostObject, PluginOptions, PluginRuntime } from './opencode.types.mts';
 
 export { eventDeadlines, HOST, toToolEvent } from './opencode-event.mts';
 export type { PluginOptions } from './opencode.types.mts';
@@ -113,13 +90,13 @@ async function createHost(
 
 async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise<() => Promise<void>> {
   const host = await createHost(ctx, options);
-  const { repoRoot, runtime, handlers, handlersLoadedAt, capabilities, deadlines, now } = host;
+  const { handlers, now } = host;
   const state = createState();
-  const { identityValues, identityGen, parents, lifecycle, generations, slots, started, pending, hooked, prefixes } =
-    state;
+  const { lifecycle, generations, hooked, prefixes } = state;
   const records = createRecords(host, state);
   const identity = createIdentity(host, state, records);
   const marks = createMarks(host, state, records, identity);
+  const dispatch = createDispatch(host, state, records, identity, marks);
   // A native edit's relative path is relative to the session folder: the folder below the repo root.
   // Real paths, so a symlinked prefix cannot break the comparison; empty when it is the root or not
   // below it. A worktree-only host uses each session's record folder instead (looked up per call).
@@ -140,240 +117,6 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
     return prefix;
   };
 
-  const background = (sid: string): number => {
-    let n = 0;
-    for (const [child, parent] of parents) if (parent === sid && lifecycle.get(child) === 'running') n++;
-    return n;
-  };
-
-  function queueSystem(sid: string, ...texts: unknown[]): void {
-    const list = pending.get(sid) ?? [];
-    for (const t of unique(texts)) if (!list.includes(t)) list.push(t);
-    if (list.length) pending.set(sid, list);
-  }
-
-  function flush(sid: string, input: HostObject): void {
-    const list = pending.get(sid);
-    pending.delete(sid);
-    if (!list?.length) return;
-    const items = list.map((text) => ({ type: 'text', text }));
-    if (Array.isArray(input.system)) input.system.push(...items);
-    else input.system = items;
-  }
-
-  // A synthetic message is a visible effect: `within` defers the host call by one microtask, so the
-  // ownership check lives inside the callback, immediately before the call, and reports whether
-  // anything was sent. Nothing is sent for a session another instance owns.
-  async function sendSynthetic(
-    sid: string,
-    text: string,
-    resume: boolean,
-  ): Promise<{ r: Bounded<HostObject>; sent: boolean }> {
-    let sent = false;
-    const r = await records.within(() => {
-      if (identity.foreignNow(sid)) return undefined;
-      sent = true;
-      return ctx.session.synthetic({ sessionID: sid, text, resume });
-    }, CALLBACK_MS);
-    return { r, sent };
-  }
-
-  // `received` is {receivedAt, hostCreatedAt?} for the trace line; receipt defaults to the start.
-  // The trace is a visible effect like any other: a session that turned foreign while the handler
-  // ran drops the dispatch silently (`null`), so every caller must return early on it. A dispose is
-  // not a drop: a superseded turn end still has to release its result.
-  async function run(
-    sid: string,
-    event: EventPayload,
-    who: Who,
-    startedAt: number = now(),
-    received: Received = {},
-  ): Promise<Out | null> {
-    const { workDeadline, hostDeadline } = eventDeadlines(handlers, event, startedAt, deadlines);
-    // The arms of this event: a dispatch-level crash after an arm still denies instead of failing open.
-    const armed = new Map<string, string>();
-    let out: Out;
-    try {
-      const merged = await runtime.dispatch(event, {
-        sessionId: who.sessionId,
-        agentId: who.agentId,
-        workDeadline,
-        hostDeadline,
-        onArm: (handler, text) => {
-          if (text === null) armed.delete(handler);
-          else armed.set(handler, text);
-        },
-      });
-      out = { ...merged, notices: Array.isArray(merged?.notices) ? merged.notices : [] };
-    } catch (err) {
-      const names = [...armed.keys()].sort();
-      const text = names.map((name) => armed.get(name)).join(JOIN);
-      out = text
-        ? { notices: [], deny: `${text}${JOIN}hook-runtime failed on ${event.type}: ${errText(err)}` }
-        : { notices: [failureNotice('hook-runtime', event.type, errText(err))] };
-    }
-    if (identity.foreignNow(sid)) return null;
-    const trace: Record<string, unknown> = {
-      event: event.type,
-      processStart: performance.timeOrigin,
-      receivedAt: received.receivedAt ?? startedAt,
-      handlersLoadedAt,
-      settledAt: now(),
-      outcomes: out.outcomes ?? {},
-    };
-    if (typeof received.hostCreatedAt === 'number') trace.hostCreatedAt = received.hostCreatedAt;
-    writeTrace(repoRoot, trace);
-    return out;
-  }
-
-  async function sessionStart(sid: string, who: Who, afterCompact: boolean): Promise<void> {
-    const merged = await run(sid, { type: 'session.start', host: HOST, afterCompact }, who);
-    if (!merged) return; // the session turned foreign during the dispatch: nothing is queued
-    // A seed can land after `run`'s check and before this caller resumes: queue nothing for a
-    // session another instance owns.
-    if (identity.foreignNow(sid)) return;
-    const problems = Array.isArray(runtime.problems) ? runtime.problems : [];
-    queueSystem(sid, merged.context, merged.notices, problems, capabilityNotice(HOST, handlers, capabilities));
-  }
-
-  // session.start runs once per session id, from the first accepted path: a hook that passed the
-  // gate, an event whose ownership answer was already `own`, or a retry read that answered `own`. A
-  // caller passes the real identity it resolved so the startup context reaches that caller's first
-  // context hook; when it does not, the full walk decides. A caller-local fallback identity never
-  // reaches here: it may dispatch its own handler but must not start a session or touch the
-  // compaction mark. A dispose during the identity wait suppresses the dispatch.
-  function ensureStarted(sid: string, who?: Who, gen?: number): Promise<void> {
-    let p = started.get(sid);
-    if (!p) {
-      p = (async () => {
-        // Read the generation before the identity wait for the same reason as `begin`: a correction
-        // during the wait makes the awaited identity stale, and a late read would hide it.
-        const at = gen ?? identityGen.get(sid) ?? 0;
-        const resolved = who ?? (await identity.identityWithin(sid));
-        if (state.disposed || identity.foreignNow(sid)) return;
-        // A caller's identity generation is passed through so a corrected identity does not consume
-        // the mark here.
-        await sessionStart(sid, resolved, marks.takeMark(sid, resolved, { persistedOnly: true, gen: at }));
-      })().catch(() => {});
-      started.set(sid, p);
-    }
-    return p;
-  }
-
-  // The single ownership gate (design D3): decide, resolve the real identity, then start, then return
-  // it. A hook is rejected only as `foreign`; an event must be `own`. `null` means nothing is
-  // dispatched, including when any wait outlasted a dispose (disposal is final) or when the session
-  // turned foreign while an await ran (a seed or another event decided it). A hook's allowance bounds
-  // its ownership and identity lookups only, never a startup dispatch or an identity that is already
-  // settled. When the identity is still in flight at the deadline the caller gets a local
-  // `{sessionId, agentId: 'main'}` fallback to dispatch its own handler only: no session start and no
-  // compaction mark read/write happens with it.
-  async function begin(sid: string, from: 'hook' | 'event'): Promise<Gate | null> {
-    const deadline = from === 'hook' ? now() + LOOKUP_MS : undefined;
-    const o = from === 'hook' ? await identity.owns(sid, { deadline }) : await identity.owns(sid, { retry: true });
-    if (state.disposed || identity.foreignNow(sid)) return null;
-    if (from === 'hook' ? o === 'foreign' : o !== 'own') return null;
-    // The generation is read when the wait starts, not when it ends: a correction that lands after
-    // the walk returned a provisional identity but before this caller resumes bumps the counter, and
-    // a later read would pair that stale identity with the fresh generation. A correction always
-    // drops the cached identity, so an identity resolved after it is covered by the fresh generation.
-    const gen = identityGen.get(sid) ?? 0;
-    // A settled real identity is used even when the caller's remaining budget is zero.
-    const settled = identityValues.get(sid);
-    const known = settled ? { value: settled } : await records.waitFor(identity.identity(sid), deadline);
-    if (state.disposed || identity.foreignNow(sid)) return null;
-    if (!('value' in known)) return { who: { sessionId: sid, agentId: 'main' }, real: false };
-    const who = known.value;
-    await marks.persistDeferredMark(sid, deadline);
-    if (state.disposed || identity.foreignNow(sid)) return null;
-    // A real identity lets this caller start the session. Await it so the first context hook carries
-    // the startup text; only the lookups above are bounded by the allowance.
-    await ensureStarted(sid, who, gen);
-    if (state.disposed || identity.foreignNow(sid)) return null;
-    return { who, real: true, gen };
-  }
-
-  // Detached turn ends: one in flight per session, a FIFO behind it, every entry runs.
-  function enqueueTurnEnd(sid: string, received: Received): void {
-    let slot = slots.get(sid);
-    if (!slot) {
-      slot = { busy: false, queue: [] };
-      slots.set(sid, slot);
-    }
-    slot.queue.push({ generation: generations.get(sid) ?? 0, received });
-    if (!slot.busy) detached(drain(sid, slot));
-  }
-
-  async function drain(sid: string, slot: Slot): Promise<void> {
-    slot.busy = true;
-    try {
-      while (slot.queue.length && !state.disposed) {
-        const entry = slot.queue.shift() as SlotEntry;
-        try {
-          await turnEnd(sid, entry, slot);
-        } catch {}
-      }
-    } finally {
-      slot.busy = false;
-    }
-  }
-
-  async function turnEnd(sid: string, entry: SlotEntry, slot: Slot): Promise<void> {
-    const gate = await begin(sid, 'event');
-    if (!gate || state.disposed) return;
-    // A session that turned foreign while `begin` awaited must not dispatch its turn end: no trace
-    // line, no state write, no synthetic message.
-    if (identity.foreignNow(sid)) return;
-    const who = gate.who;
-    const event: EventPayload = { type: 'turn.end', host: HOST, background: background(sid) };
-    // The run owns the post-dispatch ownership check: the session can also turn foreign while the
-    // handler runs, and then its result is dropped with no trace line and no delivery at all.
-    const merged = await run(sid, event, who, now(), entry.received); // the budget starts at dequeue
-    if (!merged) return;
-    // A newer session.execution.started supersedes this result: not delivered as a block, its
-    // release is called, and its stale text may still be shown as a notice.
-    const superseded = state.disposed || (generations.get(sid) ?? 0) !== entry.generation;
-    if (superseded) {
-      // A session that turned foreign after `run`'s check sends its stale notice to nobody: drop it
-      // without release (accepted).
-      if (identity.foreignNow(sid)) return;
-      // The newest superseded result is shown as a notice: only with no later turn end queued.
-      const stale = typeof merged.stale === 'string' ? merged.stale : '';
-      if (!state.disposed && slot.queue.length === 0 && stale) {
-        const { sent } = await sendSynthetic(sid, stale, false);
-        if (!sent) return; // foreign at the host call: drop without release, as for a block
-      }
-      await callBounded(merged.release, records.within);
-      return;
-    }
-    const text = unique([merged.block, merged.context, merged.notices]).join(JOIN);
-    if (!text) return;
-    let resume = typeof merged.block === 'string';
-    // The root's background is checked again just before delivery.
-    if (resume && event.background === 0 && background(sid) > 0) resume = false;
-    // Ownership is checked again immediately before the delivery, and once more inside the deferred
-    // host call itself: a seed can land after `run`'s check and before the caller resumes.
-    if (identity.foreignNow(sid)) return;
-    const { r, sent } = await sendSynthetic(sid, text, resume);
-    if (!sent) return; // the session turned foreign at the host call: no ack and no release
-    if ('value' in r && resume) {
-      await callBounded(merged.ack, records.within);
-      // A release-only block has no ack: settle discards its worker callback without releasing it.
-      await callBounded(merged.settle, records.within);
-    } else if ('error' in r || !resume) await callBounded(merged.release, records.within); // a timeout leaves the charge
-  }
-
-  async function compact(sid: string): Promise<void> {
-    const gate = await begin(sid, 'event');
-    if (!gate || state.disposed) return;
-    if (identity.foreignNow(sid)) return;
-    const merged = await run(sid, { type: 'compact', host: HOST }, gate.who);
-    if (!merged || state.disposed) return;
-    // A seed can land after `run`'s check and before this caller resumes: queue nothing then.
-    if (identity.foreignNow(sid)) return;
-    queueSystem(sid, merged.notices);
-  }
-
   // Applied in arrival order, synchronously, before any await.
   function onEvent(ev: HostObject): void {
     const type = ev?.type;
@@ -393,7 +136,7 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
         break;
       case 'session.execution.succeeded':
         lifecycle.set(sid, 'idle');
-        enqueueTurnEnd(sid, {
+        dispatch.enqueueTurnEnd(sid, {
           receivedAt: now(),
           hostCreatedAt: typeof ev.created === 'number' ? ev.created : undefined,
         });
@@ -403,7 +146,7 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
         lifecycle.set(sid, 'idle');
         break;
       case 'session.compaction.started':
-        detached(compact(sid));
+        detached(dispatch.compact(sid));
         break;
       case 'session.compaction.ended':
         detached(marks.setMark(sid));
@@ -419,7 +162,7 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
         identity.owns(sid, { retry: true }).then(async (o) => {
           if (o !== 'own' || state.disposed) return;
           await marks.persistDeferredMark(sid);
-          if (!state.disposed) await ensureStarted(sid);
+          if (!state.disposed) await dispatch.ensureStarted(sid);
         }),
       );
     } else if (
@@ -428,7 +171,7 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
       !STREAMED.test(type) &&
       identity.knownOwn(sid)
     ) {
-      detached(ensureStarted(sid));
+      detached(dispatch.ensureStarted(sid));
     }
   }
 
@@ -446,7 +189,7 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
   // metadata keeps resolving against the repo root inside `toToolEvent`.
   const toolEvent = (type: HarnessEvent, input: HostObject, sid: string): EventPayload => {
     const folder = records.sessionFolder(sid);
-    return toToolEvent(type, input, repoRoot, folder ? prefixOf(folder) : '', folder ?? repoRoot);
+    return toToolEvent(type, input, host.repoRoot, folder ? prefixOf(folder) : '', folder ?? host.repoRoot);
   };
 
   const register = async (target: HostObject, name: string, fn: (input: HostObject) => Promise<void>) => {
@@ -462,13 +205,13 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
       if (!isObject(input) || !isId(input.sessionID)) return;
       hooked.add(input.sessionID);
       if (state.disposed) return;
-      const gate = await begin(input.sessionID, 'hook');
+      const gate = await dispatch.begin(input.sessionID, 'hook');
       if (!gate) return;
-      const merged = await run(input.sessionID, toolEvent('tool.before', input, input.sessionID), gate.who);
+      const merged = await dispatch.run(input.sessionID, toolEvent('tool.before', input, input.sessionID), gate.who);
       if (!merged) return; // foreign since the handler ran: no deny, no notice
       // A seed can land after `run`'s check and before this caller resumes.
       if (identity.foreignNow(input.sessionID)) return;
-      queueSystem(input.sessionID, merged.notices);
+      dispatch.queueSystem(input.sessionID, merged.notices);
       // A dispose during the call does not open an armed tool.before: the deny still reaches the host.
       if (typeof merged.deny === 'string') deny = merged.deny;
     } catch {}
@@ -482,9 +225,9 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
       hooked.add(input.sessionID);
       noteLaunch(input);
       if (state.disposed) return;
-      const gate = await begin(input.sessionID, 'hook');
+      const gate = await dispatch.begin(input.sessionID, 'hook');
       if (!gate) return;
-      const merged = await run(input.sessionID, toolEvent('tool.after', input, input.sessionID), gate.who);
+      const merged = await dispatch.run(input.sessionID, toolEvent('tool.after', input, input.sessionID), gate.who);
       if (!merged || state.disposed) return; // foreign since the handler ran: nothing is appended or queued
       // A seed can land after `run`'s check and before this caller resumes: nothing is appended.
       if (identity.foreignNow(input.sessionID)) return;
@@ -498,7 +241,7 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
           typeof merged.context === 'string'
             ? `hook-runtime: the context from tool.after of the failed ${input.tool} call was not delivered.`
             : null;
-        queueSystem(input.sessionID, merged.notices, lost);
+        dispatch.queueSystem(input.sessionID, merged.notices, lost);
       }
     } catch {}
   });
@@ -508,10 +251,10 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
       if (!isId(input?.sessionID)) return;
       hooked.add(input.sessionID);
       if (state.disposed) return;
-      const gate = await begin(input.sessionID, 'hook');
+      const gate = await dispatch.begin(input.sessionID, 'hook');
       if (!gate) return;
       const text = input.prompt?.text ?? input.prompt;
-      const merged = await run(
+      const merged = await dispatch.run(
         input.sessionID,
         { type: 'prompt', host: HOST, prompt: typeof text === 'string' ? text : '' },
         gate.who,
@@ -519,7 +262,7 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
       if (!merged) return; // foreign since the handler ran: no text is queued
       // A seed can land after `run`'s check and before this caller resumes.
       if (identity.foreignNow(input.sessionID)) return;
-      queueSystem(input.sessionID, merged.context, merged.notices);
+      dispatch.queueSystem(input.sessionID, merged.context, merged.notices);
     } catch {}
   });
 
@@ -529,15 +272,16 @@ async function setup(ctx: HostObject, options: Required<PluginOptions>): Promise
       const sid = input.sessionID;
       hooked.add(sid);
       if (state.disposed) return;
-      const gate = await begin(sid, 'hook');
+      const gate = await dispatch.begin(sid, 'hook');
       if (!gate) return;
       // A caller-local fallback identity never touches the mark: the next call with a real identity
       // delivers the compaction exactly once. The identity generation stops this call from consuming
       // the mark under an identity that was corrected after the gate resolved it.
-      if (gate.real && marks.takeMark(sid, gate.who, { gen: gate.gen })) await sessionStart(sid, gate.who, true);
+      if (gate.real && marks.takeMark(sid, gate.who, { gen: gate.gen }))
+        await dispatch.sessionStart(sid, gate.who, true);
       // Pending text belongs to the session's owner: a seed that made it foreign drops it instead.
       if (identity.foreignNow(sid)) return;
-      flush(sid, input);
+      dispatch.flush(sid, input);
     } catch {}
   });
 
