@@ -70,16 +70,6 @@
       }
     },
     {
-      "includes": ["scripts/verify.mts"],
-      "linter": {
-        "rules": {
-          "complexity": {
-            "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 21 } }
-          }
-        }
-      }
-    },
-    {
       "includes": ["src/hook-runtime/claude.mts"],
       "linter": {
         "rules": {
