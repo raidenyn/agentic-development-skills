@@ -38,7 +38,7 @@ test('edit of a unit test lints it and runs the unit suite', () => {
 });
 
 test('edit of a recorded fixture is not linted', () => {
-  assert.deepEqual(editChecks('tests/agent-harness/fixtures/capability-handler/handler.mjs'), []);
+  assert.deepEqual(editChecks('tests/integrations/fixtures/capability-handler/handler.mjs'), []);
 });
 
 test('edit of an integration fixture runs nothing', () => {

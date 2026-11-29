@@ -1,5 +1,5 @@
 // The no-change turn-end benchmark (design D7). Not part of `npm test`:
-//   node tests/agent-harness/bench-no-change.mjs
+//   node tests/integrations/bench/no-change.mts
 // Installs both tools into a temp repo whose verify command appends to a log in the git dir and
 // exits 0, makes one full pass, then times 20 Stop events through spawned claude.mjs and 20
 // session.execution.succeeded events through the OpenCode plugin's setup with a fake event stream.
