@@ -184,16 +184,6 @@
       }
     },
     {
-      "includes": ["src/hooked-rules/lib/stops-config.mts"],
-      "linter": {
-        "rules": {
-          "complexity": {
-            "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 26 } }
-          }
-        }
-      }
-    },
-    {
       "includes": ["src/hooked-rules/lib/stops.mts"],
       "linter": {
         "rules": {
