@@ -30,6 +30,6 @@
 
 - [x] 5.1 Run `node scripts/skills.mts validate`, `claude plugin validate .`, `pnpm run check` and `openspec validate --all`; all pass.
 - [x] 5.2 Update the `superspec-onboarding` delta if a fix changed behavior; write `apply.md` and `verify.md`.
-- [ ] 5.3 Archive the change, write the finalize receipt and open the Conventional Commits PR with the required reports.
+- [x] 5.3 Archive the change, write the finalize receipt and open the Conventional Commits PR with the required reports.
 
 After the last task: write the receipt and verify as the `apply:` block of `openspec/schemas/superspec/schema.yaml` says.
