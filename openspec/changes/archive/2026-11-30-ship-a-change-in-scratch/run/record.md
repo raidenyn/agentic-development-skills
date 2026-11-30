@@ -1,7 +1,7 @@
 # A change shipped in a scratch repository — the record
 
 Task [#88](https://github.com/raidenyn/agentic-development-skills/issues/88), milestone M1 of the
-[Superspec fork RFC](../../../design/archive/2026-11-superspec-fork/rfc-own-the-superspec-schema-in-a-fork.md).
+[Superspec fork RFC](../../../../design/archive/2026-11-superspec-fork/rfc-own-the-superspec-schema-in-a-fork.md).
 Recorded 2026-11-30 on a fresh public repository, [raidenyn-shadow/superspec-ship-proof](https://github.com/raidenyn-shadow/superspec-ship-proof).
 
 The environment: T3 Code and OpenCode, model `ollama-cloud/deepseek-v4.1-flash:1017` (variant max),
