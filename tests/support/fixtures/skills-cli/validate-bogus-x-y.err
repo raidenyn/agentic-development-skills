@@ -1,0 +1,3 @@
+usage: skills.mts [-h]
+                  {validate,new,check-commit-msg,install-hooks,build-pages} ...
+skills.mts: error: unrecognized arguments: --bogus x y

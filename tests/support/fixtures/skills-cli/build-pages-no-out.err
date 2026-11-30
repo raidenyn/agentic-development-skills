@@ -1,0 +1,2 @@
+usage: skills.mts build-pages [-h] --version X.Y.Z --out DIR
+skills.mts build-pages: error: the following arguments are required: --out

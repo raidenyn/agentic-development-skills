@@ -1,0 +1,2 @@
+usage: skills.mts install-hooks [-h] [--force]
+skills.mts install-hooks: error: argument --force: ignored explicit argument '1'

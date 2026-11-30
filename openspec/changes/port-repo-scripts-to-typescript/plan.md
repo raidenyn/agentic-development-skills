@@ -37,9 +37,9 @@
 
 **Files:** Modify `package.json`, `pnpm-lock.yaml`. Create `tests/support/fixtures/skills-cli/*`.
 
-- [ ] **Step 1:** Run `pnpm install --frozen-lockfile && pip install -r requirements-dev.txt`.
-- [ ] **Step 2:** Run `B=$(mktemp -d); python3 scripts/skills.py validate > $B/validate.txt; GITHUB_REPOSITORY=raidenyn/agentic-development-skills python3 scripts/skills.py build-pages --version 0.0.0-dev --out $B/site`, and write `$B` into `apply.md`.
-- [ ] **Step 2b: argparse golden files.** Run `cp scripts/skills.py $B/skills.mts`, then replace the copy's module docstring with the Node text from design D3. For each case below, run `env -u FORCE_COLOR -u COLUMNS NO_COLOR=1 PYTHON_COLORS=0 python3 $B/skills.mts <argv>` from the repo root and save four files to `tests/support/fixtures/skills-cli/`:
+- [x] **Step 1:** Run `pnpm install --frozen-lockfile && pip install -r requirements-dev.txt`.
+- [x] **Step 2:** Run `B=$(mktemp -d); python3 scripts/skills.py validate > $B/validate.txt; GITHUB_REPOSITORY=raidenyn/agentic-development-skills python3 scripts/skills.py build-pages --version 0.0.0-dev --out $B/site`, and write `$B` into `apply.md`.
+- [x] **Step 2b: argparse golden files.** Run `cp scripts/skills.py $B/skills.mts`, then replace the copy's module docstring with the Node text from design D3. For each case below, run `env -u FORCE_COLOR -u COLUMNS NO_COLOR=1 PYTHON_COLORS=0 python3 $B/skills.mts <argv>` from the repo root and save four files to `tests/support/fixtures/skills-cli/`:
   - `<case>.args`: the argv as a JSON array;
   - `<case>.out` and `<case>.err`: stdout and stderr;
   - `<case>.code`: the exit code.
@@ -64,8 +64,8 @@
   | `unknown-option` | `["check-commit-msg", "--bogus"]` |
   | `validate-bogus-x-y` | `["validate", "--bogus", "x", "y"]` |
   | `force-value` | `["install-hooks", "--force=1"]` |
-- [ ] **Step 3:** Run `pnpm add -D -E yaml@2.9.1`. Expected: `"yaml": "2.9.1"`.
-- [ ] **Step 4:** Commit `build: add yaml and the argparse golden files for the TypeScript port`.
+- [x] **Step 3:** Run `pnpm add -D -E yaml@2.9.1`. Expected: `"yaml": "2.9.1"`.
+- [x] **Step 4:** Commit `build: add yaml and the argparse golden files for the TypeScript port`.
 
 ### Task 2: Python formatting helpers and the frontmatter reader
 

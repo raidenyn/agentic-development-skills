@@ -1,0 +1,2 @@
+usage: skills.mts check-commit-msg [-h] [--text TITLE] [path]
+skills.mts check-commit-msg: error: argument --text: expected one argument

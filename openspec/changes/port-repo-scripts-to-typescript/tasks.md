@@ -1,7 +1,7 @@
 ## 1. Groundwork
 
-- [ ] 1.1 Add `yaml@2.9.1` as an exact devDependency with `pnpm add -D -E yaml@2.9.1`, and commit the updated `pnpm-lock.yaml`
-- [ ] 1.2 Record a baseline from the Python scripts in a temp directory outside the repo, for the comparison in 3.7: the `validate` output on this repo, and a `build-pages --version 0.0.0-dev` tree. Also record the argparse golden files in `tests/support/fixtures/skills-cli/`: run a copy of `skills.py` named `skills.mts`, with its docstring rewritten to the Node text, for each help and argument-error case in design D3 (under `env -u FORCE_COLOR -u COLUMNS NO_COLOR=1 PYTHON_COLORS=0`), and keep each case's argv (`.args`), stdout, stderr and exit code
+- [x] 1.1 Add `yaml@2.9.1` as an exact devDependency with `pnpm add -D -E yaml@2.9.1`, and commit the updated `pnpm-lock.yaml`
+- [x] 1.2 Record a baseline from the Python scripts in a temp directory outside the repo, for the comparison in 3.7: the `validate` output on this repo, and a `build-pages --version 0.0.0-dev` tree. Also record the argparse golden files in `tests/support/fixtures/skills-cli/`: run a copy of `skills.py` named `skills.mts`, with its docstring rewritten to the Node text, for each help and argument-error case in design D3 (under `env -u FORCE_COLOR -u COLUMNS NO_COLOR=1 PYTHON_COLORS=0`), and keep each case's argv (`.args`), stdout, stderr and exit code
 
 ## 2. Skill tooling modules (TDD, porting the cases from `scripts/test_skills.py`)
 
