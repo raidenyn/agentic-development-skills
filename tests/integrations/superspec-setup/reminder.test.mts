@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { after, test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ASSETS } from '../../support/assets.mts';
 import { runNode } from '../../support/process.mts';
 import { tempRepo } from '../../support/temp.mts';
@@ -164,4 +164,55 @@ test('policy template has the required rows', () => {
   }
   const rows = text.split('\n').filter((line) => line.startsWith('|'));
   assert.equal(rows.length - 2, 10, 'the ten decision rows, plus a header and separator');
+});
+
+// ---- the rule fires at its moments ---------------------------------------------------------------
+// The criterion "the reminder fired at a PR command and at the finalize stop" is checked against the
+// installed rule with the same functions the handler runs: the gate and command decisions, the
+// finalize-pending predicate, and the stop block's text.
+
+const shellEvent = (type: 'tool.before' | 'tool.after', command: string) => ({
+  type,
+  host: 'claude-code',
+  tool: { name: 'Bash', kind: 'shell', input: { command } },
+  command,
+  ...(type === 'tool.after' ? { ok: true } : {}),
+});
+
+test('the reminder fires at a PR command, a push, an instructions call and the finalize stop', async () => {
+  const r = await installedRepo();
+  await setStops(r, [STOP]);
+  const { loadRules } = await import(pathToFileURL(join(ASSETS.hookedRules, 'lib/rules.mjs')).href);
+  const { decide, stopText } = await import(pathToFileURL(join(ASSETS.hookedRules, 'lib/deliver.mjs')).href);
+  const { changeRoots, finalizePending } = await import(pathToFileURL(join(ASSETS.hookedRules, 'lib/stops.mjs')).href);
+  const { rules, errors } = loadRules(r.dir, { stops: [STOP] });
+  assert.deepEqual(errors, []);
+  assert.equal(rules.length, 1);
+  const rule = rules[0];
+  const { body } = splitRule(readFileSync(join(r.dir, RULE), 'utf8'));
+  const first = body.trim().split('\n')[0] as string;
+  const empty = { version: 1, generation: 0, entries: {}, reported: [] };
+
+  for (const [command, expected] of [
+    ['gh pr create --title x', 'deny'],
+    ['gh pr ready', 'deny'],
+    ['git push origin main', 'context'],
+    ['openspec instructions brainstorm --change x', 'context'],
+  ] as const) {
+    const type = expected === 'deny' ? 'tool.before' : 'tool.after';
+    const result = decide(rules, structuredClone(empty), shellEvent(type, command)).result as any;
+    assert.equal(typeof result?.[expected], 'string', `${command} returns ${expected}`);
+    assert.ok(result[expected].includes(first), `${command} carries the reminder body`);
+  }
+
+  await r.write('openspec/changes/x/apply.md', '# Apply\n\n**Iteration**: `1`\n');
+  const pending = finalizePending(changeRoots(r.dir), ['x']);
+  assert.deepEqual(
+    pending.map((change: any) => [change.name, change.iteration]),
+    [['x', 1]],
+    'a change with an apply receipt and no finalize receipt is pending',
+  );
+  const block = stopText([rule], 'x');
+  assert.ok(block.includes('no finalize receipt'), 'the stop block names the finalize receipt');
+  assert.ok(block.includes(first), 'the stop block carries the reminder body');
 });
