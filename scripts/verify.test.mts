@@ -118,6 +118,8 @@ const SKIP_DIRS = new Set([
   'node_modules',
   '.git',
   '.venv',
+  'venv',
+  'env',
   '__pycache__',
   '_release-check',
   '_site',

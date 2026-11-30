@@ -385,4 +385,10 @@ export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env)
   }
 }
 
-if (import.meta.main) process.exitCode = await main(process.argv.slice(2));
+// import.meta.main is missing before Node 26: fail loudly so the commit hook cannot pass silently.
+if (typeof import.meta.main !== 'boolean') {
+  console.error('skills.mts requires Node 26 (import.meta.main is missing)');
+  process.exitCode = 1;
+} else if (import.meta.main) {
+  process.exitCode = await main(process.argv.slice(2));
+}

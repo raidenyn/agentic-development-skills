@@ -36,7 +36,7 @@ jobs:
       - name: Lint and format check
         run: pnpm run lint
 
-      # The npx-based marketplace test needs the Node version from .nvmrc.
+      # The pnpm dlx-based marketplace test needs the Node version from .nvmrc.
       - name: Run Node tests
         run: pnpm test
 

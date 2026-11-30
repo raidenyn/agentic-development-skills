@@ -184,7 +184,7 @@ The dry run prints the next version and the notes. It still needs a `GITHUB_TOKE
 
 ### Recovery
 
-- **Pages builds from the release tag's scripts.** The Pages job checks out the newest published release and builds with that tag's `scripts/`, so a tag from before the Node port cannot build. Release once after this change — and once after a revert — before re-running Pages.
+- **Pages builds from the release tag's scripts.** The Pages job checks out the newest published release and builds with that tag's `scripts/`, so a tag from before the Node port cannot build. Release once after this change — and once after a revert — before the next Release run's Pages job.
 - **The Pages deploy failed.** Start a new release run (Actions → Release → Run workflow on `main`); do not re-run the old run's job, which can reuse an old artifact. No new commits means no new release, and the Pages job redeploys the latest published release.
 - **The tag exists but the GitHub release does not.** The run failed between pushing the tag and creating the release. Its Pages job never started, because it needs the release job, so the previous deployment stays in place; the next run's Pages job fails the orphan check and prints `See README → Releasing → Recovery`. Delete the orphan tag and start a new run:
 
