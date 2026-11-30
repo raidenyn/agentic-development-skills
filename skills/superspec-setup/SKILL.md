@@ -21,8 +21,7 @@ the result, then commit. It replaces the read-only `superspec-init` and the old 
 
 **Onboard.** The steps below. It installs a schema that is absent and fills in what is missing.
 
-**Migrate and update: not yet.** When `openspec/schemas/superspec/` exists, keep it unchanged, report its stamp
-commit or "no stamp", and say update and migration come later; never copy over an existing schema.
+**Migrate and update: not yet.** When `openspec/schemas/superspec/` exists, keep it unchanged, report its stamp commit or "no stamp", and say update and migration come later; never copy over an existing schema.
 
 ## Before you start
 
@@ -39,8 +38,8 @@ base directory, the path the host shows when it loads. If a **Stop if** holds, s
 ### Step 1: Preflight
 
 ```bash
-command -v openspec git
-root="$(git rev-parse --show-toplevel)" && cd "$root"
+command -v openspec git || exit 1
+root="$(git rev-parse --show-toplevel)" && cd "$root" || exit 1
 openspec --version
 config="$(openspec config list)"
 for wf in new continue ff apply verify sync archive; do
@@ -48,12 +47,13 @@ for wf in new continue ff apply verify sync archive; do
 done
 baseline="$(git rev-parse --git-dir)/superspec-setup-baseline"
 git -c core.quotePath=false status --short --untracked-files=all | tee "$baseline"
+git status --porcelain=v1 -z --untracked-files=all --no-renames > "$baseline.z"
 ```
 
-The `tee` saves the baseline inside `.git`, so steps 5 and 8 read it in later shell calls; it is never committed. If
-the version is 2.x but not 2.2.0, say 2.2.0 is tested and go on. If a workflow is missing, stop before
-`openspec init` (it would leave that workflow's skill out) and give the user the fork README's commands to run
-before onboarding again. Onboard never changes the global config itself:
+The `tee` saves the baseline inside `.git` and the `.z` copy is its NUL path list, so steps 5 and 8 read them in later
+shell calls; neither is committed. If the version is 2.x but not 2.2.0, say 2.2.0 is tested and go on. If a workflow
+is missing, stop before `openspec init` (it would leave that workflow's skill out) and give the user the fork README's
+commands to run before onboarding again. Onboard never changes the global config itself:
 
 ```bash
 openspec config set profile custom
@@ -81,13 +81,13 @@ if [ -d openspec/schemas/superspec ]; then
   stamp=openspec/schemas/superspec/.superspec-source.yaml
   [ -f "$stamp" ] && sed -n 's/^commit: //p' "$stamp" || echo "no stamp"
 else
-  tmp="$(mktemp -d)"
-  git clone --depth 1 https://github.com/raidenyn/superspec.git "$tmp/src"
+  tmp="$(mktemp -d)" || exit 1
+  git clone --depth 1 https://github.com/raidenyn/superspec.git "$tmp/src" || { rm -rf "$tmp"; exit 1; }
   commit="$(git -C "$tmp/src" rev-parse HEAD)"
   printf '%s' "$commit" | grep -qE '^[0-9a-f]{40}$' || { rm -rf "$tmp"; exit 1; }
-  mkdir -p openspec/schemas || exit 1
-  cp -R "$tmp/src/openspec/schemas/superspec" openspec/schemas/ || exit 1
-  cat > openspec/schemas/superspec/.superspec-source.yaml <<EOF
+  mkdir -p openspec/schemas || { rm -rf "$tmp"; exit 1; }
+  cp -R "$tmp/src/openspec/schemas/superspec" openspec/schemas/ || { rm -rf "$tmp"; exit 1; }
+  cat > openspec/schemas/superspec/.superspec-source.yaml <<EOF || { rm -rf "$tmp"; exit 1; }
 # Written by superspec-setup: the fork commit this schema copy came from.
 # superspec-setup reads it as the base of a three-way update. Do not edit.
 source: https://github.com/raidenyn/superspec
@@ -99,8 +99,7 @@ EOF
 fi
 ```
 
-Run the fresh-install branch as one shell call: `commit`, `tmp` and the stamp must not cross calls. An existing schema
-is kept byte-identical and reported (`commit:` value or `no stamp`); update and migration come later. The
+Run the fresh-install branch as one shell call: `commit`, `tmp` and the stamp must not cross calls. An existing schema is kept byte-identical and reported (`commit:` or `no stamp`); update and migration come later.
 `mkdir -p openspec/schemas` is required (`openspec init` does not create it), or `cp -R` spills into that folder.
 
 **Stop if** the clone fails, `$commit` is not a 40-character hex SHA, `$tmp/src/openspec/schemas/superspec` is
@@ -135,9 +134,8 @@ for name in $(grep -ohE 'superpowers:[a-z0-9-]+' openspec/schemas/superspec/sche
 done
 ```
 
-The fork at `1469308` names seven Superpowers skills. A name passes if it is in your available skill list, or the loop
-finds its `SKILL.md` in the Claude Code plugin cache, the OpenCode skill folder or a project skill folder. The checks
-cover the schema the repository ends up with, kept or newly installed.
+The fork at `1469308` names seven Superpowers skills. A name passes if it is in your available skill list, or the loop finds its `SKILL.md` in the Claude Code plugin cache, the OpenCode skill folder or a project skill folder.
+The checks cover the schema the repository ends up with, kept or newly installed.
 
 **Stop if** the validator exits non-zero (show its output), or a name is in neither proof. Stop before step 6 and the
 reminder, name each failure, and list the files onboard wrote: current `git status` entries not in
@@ -173,22 +171,28 @@ git status --short --untracked-files=all
 git diff --stat
 ```
 
-`openspec schemas` must list `superspec`. On a fresh repository, `validate --all` with no changes yet is fine. Show
+`openspec schemas` must list `superspec`; on a fresh repository, `validate --all` with no changes yet is fine. Show
 the status and the diff stat, then read the schema and the policy diff yourself (new files: open them). The entries
-new since the step 1 baseline — `openspec/`, the skill folders step 2 wrote and the reminder files — are what onboard
-wrote; stage exactly those paths, never directories wholesale. An entry in both lists was already changed before
-onboard: leave it unstaged and flag it to the user, as "changed, was already modified" when onboard changed it too.
-Pre-existing changes are not a stop.
+new since the step 1 baseline are what onboard wrote (`openspec/`, the skill folders step 2 wrote, the reminder
+files). The script stages exactly those paths and commits only them with `--only`, so work the user had already
+staged stays out; an entry in both lists is left out and flagged, as "changed, was already modified" when onboard
+changed it too. Pre-existing changes are not a stop, and no new paths means "nothing to commit":
 
 ```bash
 baseline="$(git rev-parse --git-dir)/superspec-setup-baseline"
-git -c core.quotePath=false status --short --untracked-files=all | cut -c4- | sort -u > "$baseline.now"
-cut -c4- "$baseline" | sort -u > "$baseline.before"
-comm -13 "$baseline.before" "$baseline.now" | while IFS= read -r path; do git add -- "$path"; done
-git commit -m "feat: add the Superspec schema"   # empty new list: nothing to commit
+node -e '
+const { execFileSync: run } = require("node:child_process"), { readFileSync } = require("node:fs");
+const paths = (text) => text.split("\0").filter(Boolean).map((entry) => entry.slice(3));
+const before = new Set(paths(readFileSync(process.argv[1], "utf8")));
+const now = paths(run("git", ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"], { encoding: "utf8" }));
+const added = now.filter((path) => !before.has(path));
+if (added.length === 0) { console.log("nothing new; nothing to commit"); process.exit(0); }
+run("git", ["add", "--", ...added], { stdio: "inherit" });
+run("git", ["commit", "-m", "feat: add the Superspec schema", "--", ...added], { stdio: "inherit" });
+' "$baseline.z"
 ```
 
-**Stop if** `openspec schemas` does not list `superspec`, `openspec validate --all` fails, or you have not shown the status and read the schema and policy diff.
+**Stop if** `openspec schemas` does not list `superspec`, `openspec validate --all` fails, the commit fails, or you have not shown the status and read the schema and policy diff.
 
 ## Install stamp
 
@@ -238,10 +242,7 @@ archive, and to `openspec/decision-policy.md`. Copy the template unchanged; neve
    ```
 
 3. Create an empty `AGENTS.md` if it is missing, because `pointers` cannot run without it:
-
-   ```bash
-   test -f AGENTS.md || : > AGENTS.md
-   ```
+   `test -f AGENTS.md || : > AGENTS.md`.
 
 4. Regenerate the pointer block, then check the rule:
 
@@ -281,8 +282,7 @@ fi
 
 ## Workflow cheat sheet
 
-Ask the agent harness to run these OpenSpec 2 skills. They are not shell commands, and the schema's steps are the
-rule. If a run stops, resume it with the matching skill.
+Ask the agent harness to run these OpenSpec 2 skills; they are not shell commands, and the schema's steps are the rule. If a run stops, resume it with the matching skill.
 
 | To | Skill |
 |---|---|
@@ -295,5 +295,4 @@ Finalize does the ship flow: merge back, sync, archive, draft pull request, then
 separate archive step. Once `finalize.md` exists, tell the agent to follow the `finalize` instruction in
 `openspec/schemas/superspec/schema.yaml`.
 
-After brainstorm the decision policy file decides; before it, questions belong in brainstorm. Required: Superpowers
-7.0.2 and `gh`, signed in for the pull request; other versions are unchecked.
+After brainstorm the decision policy file decides; before it, questions belong in brainstorm. Required: Superpowers 7.0.2 and `gh`, signed in for the pull request; other versions are unchecked.
