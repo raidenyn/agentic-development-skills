@@ -1,49 +1,18 @@
 // This repository's verify command. The verify gate (.agents/harness/verify-gate) runs it with
-// VERIFY_TRIGGER=edit|task|turn-end and, for edits, VERIFY_FILE. Run by hand with
-// `node .agents/harness/verify-gate/cli.mjs run`.
+// VERIFY_TRIGGER=edit|task|turn-end and, for edits, VERIFY_FILE; task and turn-end also receive
+// VERIFY_CHANGED_FILES. Run by hand with `node .agents/harness/verify-gate/cli.mjs run`.
 import { spawnSync } from 'node:child_process';
 import type { SpawnSyncReturns } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-const VALIDATE = ['python3', 'scripts/skills.py', 'validate'];
-// The binary itself: an edit check runs on every edit, and a package-manager wrapper adds start-up time.
-const BIOME = 'node_modules/.bin/biome';
-const BUILD = ['node', 'scripts/build.mts'];
+import { editChecks, INSTALL_CHECKS, planChecks, POINTERS, VALIDATE } from './affected.mts';
 
-export const FULL_CHECKS: string[][] = [
-  VALIDATE,
-  ['python3', '-m', 'unittest', 'discover', '-s', 'scripts', '-p', 'test_*.py'],
-  ['pnpm', 'run', 'check'],
-  ['node', '.agents/harness/hook-runtime/cli.mjs', 'check'],
-  ['node', '.agents/harness/verify-gate/cli.mjs', 'check'],
-  ['node', '.agents/harness/hooked-rules/cli.mjs', 'check'],
-  ['node', '.agents/harness/hooked-rules/cli.mjs', 'pointers', '--check'],
-];
+export { editChecks } from './affected.mts';
 
-// Biome checks hand-written Node code only: not the generated skill assets, not the installed copy
-// under .agents/harness, not recorded fixtures (biome.json ignores them too).
-const linted = (relPath: string) =>
-  /\.m[jt]s$/.test(relPath) && /^(src|scripts|tests)\//.test(relPath) && !relPath.includes('/fixtures/');
-const generated = (relPath: string) => /^skills\/[^/]+\/assets\//.test(relPath);
+const PY_ALL = ['python3', '-m', 'unittest', 'discover', '-s', 'scripts', '-p', 'test_*.py'];
 
-// Argv lists to run for one edited file. JSON syntax is checked in process (see jsonProblem).
-export function editChecks(relPath: string): string[][] {
-  const checks: string[][] = [];
-  if (linted(relPath)) checks.push([BIOME, 'check', relPath]);
-  else if (relPath.endsWith('.py')) checks.push(['python3', '-m', 'py_compile', relPath]);
-  // An edit under src/ rebuilds the skill assets; an edit of the assets themselves is reported.
-  if (relPath.startsWith('src/')) checks.push(BUILD);
-  else if (generated(relPath)) checks.push([...BUILD, '--check']);
-  if (relPath.startsWith('skills/') || relPath === '.claude-plugin/marketplace.json') checks.push(VALIDATE);
-  // A rule edit changes the generated pointer block, and an AGENTS.md edit can stale it too.
-  if (relPath === 'AGENTS.md' || /^\.agents\/hooked-rules\/[^/]+\.md$/.test(relPath))
-    checks.push(['node', '.agents/harness/hooked-rules/cli.mjs', 'pointers', '--check']);
-  // The unit suite is fast and guarded; it runs last so a lint or build failure stops sooner.
-  // Support fixtures can change what the unit suite reads, so they run it too.
-  if (linted(relPath) || relPath.startsWith('tests/support/fixtures/')) checks.push(['pnpm', 'run', 'test:unit']);
-  return checks;
-}
+export const FULL_CHECKS: string[][] = [VALIDATE, PY_ALL, ['pnpm', 'run', 'check'], ...INSTALL_CHECKS, POINTERS];
 
 function jsonProblem(relPath: string): string | null {
   if (!relPath.endsWith('.json') || !existsSync(relPath)) return null;
@@ -134,9 +103,18 @@ function run(argv: string[], quiet = false): boolean {
   return false;
 }
 
+/** The changed list the gate writes, one repo-relative path per line. */
+function changedFiles(path: string | undefined): string[] {
+  if (!path || !existsSync(path)) return [];
+  return readFileSync(path, 'utf8')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
+
 function main(): number {
   const trigger = process.env.VERIFY_TRIGGER || 'turn-end';
-  let checks = FULL_CHECKS;
+  let checks: string[][] = FULL_CHECKS;
   if (trigger === 'edit') {
     const file = process.env.VERIFY_FILE || '';
     const problem = jsonProblem(file);
@@ -145,6 +123,8 @@ function main(): number {
       return 1;
     }
     checks = file && existsSync(file) ? editChecks(file) : [];
+  } else {
+    checks = planChecks(changedFiles(process.env.VERIFY_CHANGED_FILES), 'full') ?? FULL_CHECKS;
   }
   for (const argv of checks) if (!run(argv, trigger === 'edit')) return 1;
   return 0;
