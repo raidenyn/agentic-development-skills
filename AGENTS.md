@@ -2,7 +2,7 @@
 
 This repo publishes Agent Skills. Each skill lives in `skills/<name>/` and is listed once in `.claude-plugin/marketplace.json`.
 
-If `repo-search` exists, use it for where/why questions; fall back to grep.
+For any where/why/which question, run `repo-search -- "<the words the code uses>"` first; use `grep` for exact identifiers and strings, YAML/CI workflows, and extensionless files, or when repo-search is missing or prints the weak-query warning.
 
 ## Conventions (enforced by `scripts/skills.py validate` in CI)
 
@@ -37,5 +37,6 @@ Agent hooks run `node scripts/verify.mts` on edits, ticked tasks and turn end (`
 - Functions have lint-enforced complexity and length limits: write small single-purpose functions, never suppress or raise a limit — .agents/hooked-rules/repo-function-size.md
 - Harness tools: bump tool.json, never edit assets, run harness:update — .agents/hooked-rules/repo-harness-tools.md
 - Push only after verify passed for the current tree — .agents/hooked-rules/repo-push-verified.md
+- Search: repo-search first for where/why; grep for exact strings, YAML and extensionless files — .agents/hooked-rules/repo-search-first.md
 - After apply, run verify then finalize; delivered at apply, verify and archive and at a stop before finalize; read this file then if it was not. — .agents/hooked-rules/repo-superspec-finalize.md
 <!-- hooked-rules:end -->
