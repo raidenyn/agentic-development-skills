@@ -26,6 +26,12 @@ const BUILD_GUARDS = [
   'tests/integrations/build/no-tests-shipped.test.mts',
   'tests/integrations/build/vendored.test.mts',
 ];
+// Runtime module loads the static import scanner cannot see. Every new `new URL(...)` or
+// `pathToFileURL(join(...))` module load must be listed here.
+const RUNTIME_EDGES: ReadonlyArray<readonly [string, readonly string[]]> = [
+  ['src/hook-runtime/lib/supervisor.mts', ['src/hook-runtime/lib/worker-entry.mts']],
+  ['tests/support/source-tool.mts', ['src/hooked-rules/handler.mts', 'src/verify-gate/handler.mts']],
+];
 
 interface Index {
   root: string;
@@ -191,6 +197,16 @@ function scanSources(root: string): SourceScan {
   return { mts, files, imports };
 }
 
+/** Adds the module loads that happen at run time, which the static scanner cannot see. */
+function addRuntimeEdges(root: string, scan: SourceScan): void {
+  for (const [from, targets] of RUNTIME_EDGES) {
+    if (!scan.files.has(from)) continue;
+    const deps = scan.imports.get(from) ?? [];
+    for (const target of targets) if (existsSync(join(root, target))) deps.push(target);
+    scan.imports.set(from, sort(deps));
+  }
+}
+
 function assetSourceOf(root: string, file: string, dir: string): string | null {
   if (file.endsWith('.mjs')) return headerSource(root, file);
   if (!file.endsWith('/tool.json')) return null;
@@ -214,6 +230,7 @@ function scanAssets(root: string, assets: AssetRoots, scan: SourceScan): Map<str
 
 function readIndex(root: string): Index {
   const scan = scanSources(root);
+  addRuntimeEdges(root, scan);
   const assets = assetRoots(root);
   const assetSource = scanAssets(root, assets, scan);
   const sourceCopies = new Map<string, string[]>();

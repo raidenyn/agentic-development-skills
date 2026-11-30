@@ -23,8 +23,12 @@ test('editChecks maps a file to its argv list', () => {
   assert.deepEqual(editChecks('README.md'), []);
 });
 
-test('edit of a source file lints it and builds, and runs no unrelated test', () => {
-  assert.deepEqual(editChecks('src/verify-gate/lib/run.mts'), [[BIOME, 'check', 'src/verify-gate/lib/run.mts'], BUILD]);
+test('edit of a source file lints it, builds, and runs the tests that reach it', () => {
+  assert.deepEqual(editChecks('src/verify-gate/lib/run.mts'), [
+    [BIOME, 'check', 'src/verify-gate/lib/run.mts'],
+    BUILD,
+    UNIT(['tests/support/source-tool.test.mts']),
+  ]);
 });
 
 test('edit of a data file under src builds', () => {

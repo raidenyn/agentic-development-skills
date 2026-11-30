@@ -28,6 +28,12 @@ const fixture: Record<string, string> = {
   'src/tool/b.mts': 'export const b = 1;\n',
   'src/tool/b.test.mts': "import test from 'node:test';\nimport { b } from './b.mts';\ntest('b', () => {});\n",
   'src/tool/cli.mts': 'export const cli = 1;\n',
+  'src/hook-runtime/lib/supervisor.mts': 'export const supervisor = 1;\n',
+  'src/hook-runtime/lib/worker-entry.mts': 'export const worker = 1;\n',
+  'src/hook-runtime/lib/supervisor.test.mts':
+    "import { supervisor } from './supervisor.mts';\nexport const x = supervisor;\n",
+  'src/hooked-rules/handler.mts': 'export default 1;\n',
+  'src/verify-gate/handler.mts': 'export default 1;\n',
   'skills/s/assets/tool/a.mjs': `${GENERATED('src/tool/a.mts')}export const a = 1;\n`,
   'skills/s/assets/tool/b.mjs': `${GENERATED('src/tool/b.mts')}export const b = 1;\n`,
   'skills/s/assets/tool/cli.mjs': `${GENERATED('src/tool/cli.mts')}export const cli = 1;\n`,
@@ -47,6 +53,9 @@ const fixture: Record<string, string> = {
   'tests/integrations/build/x.test.mts': '// build output test\n',
   'tests/support/unit-preload.mts': "import { helper } from './preload-helper.mts';\nexport const preload = helper;\n",
   'tests/support/preload-helper.mts': 'export const helper = 1;\n',
+  'tests/support/source-tool.mts': 'export const sourceTool = 1;\n',
+  'tests/support/source-tool.test.mts':
+    "import { sourceTool } from './source-tool.mts';\nexport const x = sourceTool;\n",
   'scripts/affected.mts': 'export const affected = 1;\n',
   'scripts/affected.test.mts': "import { affected } from './affected.mts';\nexport const x = affected;\n",
   'scripts/verify.mts': "import { affected } from './affected.mts';\nexport const verify = affected;\n",
@@ -74,6 +83,14 @@ const INTEGRATION = (files: string[]): string[] => [
   '--disable-warning=ExperimentalWarning',
   '--test',
   ...files,
+];
+const ALL_UNIT = [
+  'scripts/affected.test.mts',
+  'scripts/build.test.mts',
+  'src/hook-runtime/lib/supervisor.test.mts',
+  'src/tool/a.test.mts',
+  'src/tool/b.test.mts',
+  'tests/support/source-tool.test.mts',
 ];
 
 test('docs select no checks, and skill docs or AGENTS.md select the doc checks', () => {
@@ -132,7 +149,7 @@ test('a change to the unit preload runs every unit test', () => {
   assert.deepEqual(planChecks(['tests/support/unit-preload.mts'], 'full', root), [
     [BIOME, 'check', 'tests/support/unit-preload.mts'],
     TYPECHECK,
-    UNIT(['scripts/affected.test.mts', 'scripts/build.test.mts', 'src/tool/a.test.mts', 'src/tool/b.test.mts']),
+    UNIT(ALL_UNIT),
   ]);
 });
 
@@ -140,7 +157,27 @@ test('a change to a module the unit preload imports runs every unit test', () =>
   assert.deepEqual(planChecks(['tests/support/preload-helper.mts'], 'full', root), [
     [BIOME, 'check', 'tests/support/preload-helper.mts'],
     TYPECHECK,
-    UNIT(['scripts/affected.test.mts', 'scripts/build.test.mts', 'src/tool/a.test.mts', 'src/tool/b.test.mts']),
+    UNIT(ALL_UNIT),
+  ]);
+});
+
+test('a runtime-loaded worker selects its source-mode test', () => {
+  assert.deepEqual(planChecks(['src/hook-runtime/lib/worker-entry.mts'], 'full', root), [
+    [BIOME, 'check', 'src/hook-runtime/lib/worker-entry.mts'],
+    BUILD_CHECK,
+    TYPECHECK,
+    UNIT(['src/hook-runtime/lib/supervisor.test.mts']),
+    INTEGRATION(['tests/integrations/build/no-tests-shipped.test.mts', 'tests/integrations/build/vendored.test.mts']),
+  ]);
+});
+
+test('a handler loaded by the source-tool helper selects its test', () => {
+  assert.deepEqual(planChecks(['src/hooked-rules/handler.mts'], 'full', root), [
+    [BIOME, 'check', 'src/hooked-rules/handler.mts'],
+    BUILD_CHECK,
+    TYPECHECK,
+    UNIT(['tests/support/source-tool.test.mts']),
+    INTEGRATION(['tests/integrations/build/no-tests-shipped.test.mts', 'tests/integrations/build/vendored.test.mts']),
   ]);
 });
 
