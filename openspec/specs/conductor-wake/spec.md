@@ -11,7 +11,7 @@ The skill `project-conductor` SHALL hold a procedure "Run one wake" with one sec
 - The skill's description MUST name the wake triggers: the webhook, the timer, a phase report and a manual wake.
 
 #### Scenario: Validators accept the skill
-- **WHEN** `python3 scripts/skills.py validate`, `claude plugin validate .`, the Python unit tests and `pnpm run check` run
+- **WHEN** `node scripts/skills.mts validate`, `claude plugin validate .` and `pnpm run check` run
 - **THEN** all pass, and `SKILL.md` has the sections Repair, Settle, Advance and Start in that order
 
 ### Requirement: Wake message
