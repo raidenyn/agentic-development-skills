@@ -10,7 +10,7 @@ import { isMapping, pyStr } from './pyformat.mts';
 const SKILLS_REL = 'skills';
 const MARKET_REL = '.claude-plugin/marketplace.json';
 
-export const NAME_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+export const NAME_RE = /^[a-z0-9]+(-[a-z0-9]+)*\n?$/;
 export const SPEC_KEYS = new Set(['name', 'description', 'license', 'compatibility', 'metadata', 'allowed-tools']);
 export const RESERVED_PREFIXES = ['claude-', 'anthropic-', 'anthropics-', 'cc-plugin-'];
 export const RESERVED_NAMES = new Set(['claude', 'anthropic', 'anthropics', 'claude-code', 'claude-mods']);
@@ -180,15 +180,16 @@ function checkEntry(
 
 function checkMarketplace(market: any, skillNames: Set<string>, errors: string[]): void {
   const entries: MarketEntry[] = market?.plugins ?? [];
-  const counts = new Map<string, number>();
+  const counts = new Map<unknown, number>();
   const listed = new Set<string>();
   entries.forEach((entry, index) => {
-    const key = pyStr(entry.name);
+    // Python keys the count by the raw value, so null and the string "None" stay apart.
+    const key = entry.name ?? null;
     counts.set(key, (counts.get(key) ?? 0) + 1);
     checkEntry(entry, index, skillNames, listed, errors);
   });
   for (const [name, count] of counts) {
-    if (count > 1) errors.push(`${MARKET_REL}: plugin '${name}' is listed ${count} times`);
+    if (count > 1) errors.push(`${MARKET_REL}: plugin '${pyStr(name)}' is listed ${count} times`);
   }
   const unlisted = [...skillNames].filter((name) => !listed.has(name)).sort();
   for (const name of unlisted) {

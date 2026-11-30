@@ -54,6 +54,18 @@ test('missing SKILL.md is reported and the skill is not counted', async () => {
   });
 });
 
+test('an unparseable SKILL.md is reported and the skill is not counted', async () => {
+  const repo = await make({ a: { 'SKILL.md': 'name: a\n' } });
+  assert.deepEqual(await run(repo), {
+    code: 1,
+    lines: [
+      "error: skills/a/SKILL.md: SKILL.md must start with a '---' YAML frontmatter block",
+      'error: .claude-plugin/marketplace.json plugins[0]: no skill directory skills/a/',
+      '0 skill(s), 2 error(s), 0 warning(s)',
+    ],
+  });
+});
+
 test('name missing prints None and must match its directory', async () => {
   const repo = await make({ a: { 'SKILL.md': skill(['description: Use when testing.']) } });
   assert.deepEqual(await run(repo), {
@@ -89,6 +101,19 @@ test('bad name characters are reported for the skill and the entry', async () =>
       `error: skills/${name}/SKILL.md: name '${name}' ${message}`,
       `error: .claude-plugin/marketplace.json plugins[0]: name '${name}' ${message}`,
       '1 skill(s), 2 error(s), 0 warning(s)',
+    ],
+  });
+});
+
+test('a trailing newline in the name gives only the directory mismatch', async () => {
+  const repo = await make({
+    abc: { 'SKILL.md': skill(['name: |', '  abc', 'description: Use when testing.']) },
+  });
+  assert.deepEqual(await run(repo), {
+    code: 1,
+    lines: [
+      "error: skills/abc/SKILL.md: name 'abc\n' must match its directory 'abc'",
+      '1 skill(s), 1 error(s), 0 warning(s)',
     ],
   });
 });
@@ -239,6 +264,18 @@ test('an entry with no skill folder is reported', async () => {
     lines: [
       'error: .claude-plugin/marketplace.json plugins[0]: no skill directory skills/ghost/',
       '0 skill(s), 1 error(s), 0 warning(s)',
+    ],
+  });
+});
+
+test('a marketplace entry without a description is reported', async () => {
+  const repo = await make({ a: validSkill('a') });
+  await writeMarketplace(repo, [{ name: 'a', source: './skills/a', description: '' }]);
+  assert.deepEqual(await run(repo), {
+    code: 1,
+    lines: [
+      'error: .claude-plugin/marketplace.json plugins[0]: description is required',
+      '1 skill(s), 1 error(s), 0 warning(s)',
     ],
   });
 });
