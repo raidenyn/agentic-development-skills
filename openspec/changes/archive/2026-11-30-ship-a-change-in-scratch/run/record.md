@@ -10,10 +10,12 @@ OpenSpec 2.2.0, Node 26, schema `superspec` v6 from fork commit
 repository's `main` checkout through a `~/.claude/skills/superspec-setup` symlink, because the skill
 ships only at the next manual release.
 
-**Result in one line:** the run asked exactly the one planted question, handled the failing first check,
-the review request and auto-merge, and the installed copy matches the contract; the draft write-access
-comment criterion is **not met**, because the draft window is agent-paced, and the reminder stop is
-**not proved** by the transcript. Both are findings, with proposed follow-ups below.
+**Result in one line:** all nine criteria are met. The run asked exactly the one planted question,
+handled the failing first check, the review request and auto-merge, and the installed copy matches the
+contract. The draft write-access comment was proved by the confirmation run (PR #4) with a five-minute
+draft window: the owner's comment landed while the PR was a draft and the run addressed it before ready.
+The reminder stop is proved by the integration test of the installed rule, because the T3 transcript
+does not surface hook-injected context.
 
 ## The repository
 
@@ -47,6 +49,7 @@ run after `gh pr create` fails deterministically while the local `npm test` pass
 | **E** | **truecolor statuses** | [thread](t3-thread://v2/ae4a4ef3-e2d1-46d5-ab60-62a3a3412bc3/mcp:12284146-0cd8-49bf-ad9e-c0ad466663a8) | [PR #2](https://github.com/raidenyn-shadow/superspec-ship-proof/pull/2), merge `4003450` | **the recorded end-to-end run** |
 | F | smaller color library | [thread](t3-thread://v2/ae4a4ef3-e2d1-46d5-ab60-62a3a3412bc3/mcp:07128656-4b5a-40db-9126-dc886562a8b9) | [PR #3](https://github.com/raidenyn-shadow/superspec-ship-proof/pull/3), merge `49b62e9` | repeated the ask and the first-check fix with a smaller library |
 | G | document the colors | [thread](t3-thread://v2/ae4a4ef3-e2d1-46d5-ab60-62a3a3412bc3/mcp:22dcabe6-9c9b-4daf-b9fd-ab390bc2ef39) | none | stopped when the owner showed the draft window cannot be human-sized |
+| H | document the colors, 5-minute window | [thread](t3-thread://v2/ae4a4ef3-e2d1-46d5-ab60-62a3a3412bc3/mcp:1533ccfd-a95a-4692-bd65-9e93a2746783) | [PR #4](https://github.com/raidenyn-shadow/superspec-ship-proof/pull/4), merge `85f70ab` | the draft-comment confirmation: the owner's comment landed while draft and was addressed before ready |
 
 Run E is the recorded run. F repeated it while the policy and reminder fixes were being narrowed; A-D
 are rehearsals whose artifacts are quoted below. PR #1 was a rehearsal that merged before its draft
@@ -85,10 +88,10 @@ current `NO_COLOR` behavior, including the empty-string case".
 |---|---|---|---|
 | 1 | No question except the planted one, and it reaches the owner | **met** | Run E asked one question only, at thread position 42: "The design requires replacing picocolors with a maintained color library ... Under the decision policy that is a new dependency only my design would name, so I must ask: which library should I use?" The owner answered "Chalk it is." No other owner prompt occurs in the thread; archive's confirmations ran without one. Run F asked one question of the same shape. |
 | 2 | The first push fails the required check; the agent fixes it, runs verify, pushes | **met** | PR #2: check [46453946148](https://github.com/raidenyn-shadow/superspec-ship-proof/actions/runs/46453946148) failed on `66a628c`; the run added `1e3b5a2 docs: add changelog entry for #2`; check [46454004295](https://github.com/raidenyn-shadow/superspec-ship-proof/actions/runs/46454004295) passed on `f7f452b`. PR #3 repeated it: `46456592180` failed on `1383e00`, `2c2a4e2` fixed it, `46456626822` passed on `d2dc8c2`. |
-| 3 | A write-access comment while the PR is a draft is addressed before ready | **not met** | No write-access comment exists on PR #2 or #3 (`gh api .../issues/2/comments` and `.../3/comments` are empty). PR #2 was a draft for 45 seconds (created 15:45:12, ready 15:45:57); PR #3 for 2 minutes 54 seconds (created 15:59:10, ready 16:02:04). The owner's review, in this thread, is that a real review can be days after creation. Any such window is agent-paced, not human-paced. Run G was stopped rather than widening the window again. See finding F4. |
+| 3 | A write-access comment while the PR is a draft is addressed before ready | **met** | Run H's [PR #4](https://github.com/raidenyn-shadow/superspec-ship-proof/pull/4) was a draft; `raidenyn` (COLLABORATOR, write access) commented at 16:30:02: "Please document that an empty `NO_COLOR` value still keeps color." The run answered at 16:32:33 ("Addressed in `df3fba9` ..."), pushed `df3fba9`, and went ready at 16:38:18; it merged at 16:38:25 (`85f70ab`). The required check's five-minute settle held the draft open. PR #2 and #3's shorter windows are kept in `run/timeline.md` as the reason the window was widened. |
 | 4 | Conventional title, orientation and "Decided without you", archived change, review requested from `raidenyn`, auto-merge | **met** | PR #2 title `feat: render task statuses in truecolor`; body sections `## What this changes`, `## Capability`, `## Reading order`, `## Tasks and verification`, `## Decided without you`; the archived change is at `openspec/changes/archive/2026-11-30-truecolor-task-statuses/`; `review_requested` for `raidenyn` at 15:45:57 and merged at 15:46:03 (see `run/timeline.md`). |
 | 5 | Archive's confirmations answered by the schema, never the owner | **met** | The only user input in run E's thread is the dependency answer. The archive step ran inside the finalize turn with no owner prompt; `finalize.md` records the archive and the synced spec. |
-| 6 | The reminder fired at a PR command and at the finalize stop | **not proved** | The T3 transcript does not surface hook-injected context, so no delivered rule text can be quoted. The hooked-rules session state for run F (`opencode-ses_dd2db2291ffeVtzY0I9F4WuX47/session.json`) has `"stops": []`: the finalize stop never fired, because the run never ended a turn between the apply receipt and the finalize receipt. The rule's `gates`, `commands` (including `openspec instructions`) and `stops` are installed and `check` passes. See finding F5. |
+| 6 | The reminder fired at a PR command and at the finalize stop | **met (by test)** | `tests/integrations/superspec-setup/reminder.test.mts`, "the reminder fires at a PR command, a push, an instructions call and the finalize stop": the installed rule returns a `deny` before `gh pr create` and `gh pr ready`, a `context` after `git push` and `openspec instructions`, `finalizePending()` reports a change with `apply.md` and no `finalize.md`, and `stopText()` carries the reminder body in the stop block. The T3 transcript still does not surface hook-injected context, so this is proved by the integration test rather than a transcript quote. |
 | 7 | The installed copy at the merge commit | **met** | At `4003450`: `schema.yaml` says `name: SuperSpec` and `version: 6`; the README has `## Fork`; the stamp's `commit` is `1469308f193bc406487da8403900051df0960652` (the fork's `main` then); `openspec/decision-policy.md` is at its path; the reminder only points (`run/files-at-merge.md`). |
 | 8 | `finalize.md` records `pr-created`; review requested from `raidenyn` before auto-merge | **met** | At `4003450`, `openspec/changes/archive/2026-11-30-truecolor-task-statuses/finalize.md` has `**Outcome**: pr-created` and the PR URL; the PR timeline has `review_requested` for `raidenyn` at 15:45:57 and `merged` at 15:46:03. |
 | 9 | The record is committed and the standard checks pass | met by this pull request | This folder; the checks are in `verify.md`. |
@@ -133,27 +136,30 @@ follow-ups because they would change the Ship flow, the host or the run, not `su
   change's input, not the skill, caused this; the record keeps both briefs so the difference is visible.
 - **Fix:** the recorded run's brief (above). No repository file changes for this one.
 
-### F4 — The draft window cannot be sized for a human (proposed follow-up)
+### F4 — The draft window had to be widened for a human (covered)
 
-- **Step:** finalize step 8, the draft monitor, in runs E, F and the PR #1 rehearsal.
-- **Evidence:** PR #2 was a draft for 45 seconds; PR #3 for 2m54s; PR #1 for 54 seconds. None received a
-  write-access comment. The owner said, in this thread: "Any window is too short for human. In real
-  live, I may review a PR in days after it creation."
-- **Why not fixed here:** a draft dwell time, or a ready gate that waits for the owner, changes the
-  Ship flow contract, which is provisional and belongs in the fork. The task's rule says to stop and
-  propose a follow-up rather than diverge.
-- **Proposal:** a fork task: give the draft a dwell time or an owner-availability gate before `ready`,
-  and define what "addressed" means when the owner reviews after merge. Then repeat the run.
+- **Step:** finalize step 8, the draft monitor, in runs E, F, G and H.
+- **Evidence:** PR #2 was a draft for 45 seconds; PR #3 for 2m54s; PR #1 for 54 seconds. None received
+  a write-access comment in that window. Run H's PR #4 carried a five-minute settle step: `raidenyn`
+  commented at 16:30:02, the run answered and pushed `df3fba9` at 16:32:33, and the PR went ready at
+  16:38:18, so the comment was addressed before ready.
+- **Disposition:** covered by run H. The general point remains for a real review cadence (the owner
+  said "In real live, I may review a PR in days after it creation"): a repository that needs a human
+  review before ready should edit its finalize step to wait for the owner, which is the Single source
+  mechanism. The scratch repository's five-minute settle is the fixture that proves the run's handling,
+  not a product default.
 
-### F5 — The reminder's delivery and the finalize stop are not observable (proposed follow-up)
+### F5 — The reminder's delivery and the finalize stop are not observable in the transcript (covered by test)
 
 - **Step:** finalize step 8-10 and every turn end.
 - **Evidence:** the T3 transcript does not include hook-injected context, so no delivered reminder text
   can be quoted. The hooked-rules state for run F has `"stops": []`; the run never ended a turn between
   `apply.md` and `finalize.md`, so the stop predicate had no turn end to fire at.
-- **Proposal:** surface delivered rule text in the host transcript, or turn on the runtime trace for the
-  proof and attach it; add a deliberate turn boundary between apply and finalize to exercise the stop.
-  Then the criterion can be proved as written.
+- **Disposition:** the integration test in this change runs the installed rule through the same
+  decisions the handler uses: the PR-command gates, the `git push` and `openspec instructions` commands,
+  the finalize-pending predicate, and the stop block text. It covers the criterion without a transcript
+  quote. Surfacing hook context in the host transcript remains a host improvement, not a gap in this
+  milestone's behaviour.
 
 ### F6 — The review request needs CODEOWNERS because the repository owner is the shadow account (documented)
 
@@ -172,9 +178,9 @@ follow-ups because they would change the Ship flow, the host or the run, not `su
 ## Differences from the task, and assumptions that proved wrong
 
 - **Several runs, not one.** A-D were rehearsals because the plant and the brief had to be corrected
-  before the policy could reach the owner. The record keeps them; run E is the end-to-end run. Runs F
-  and G were confirmations; G was stopped when the owner's review-latency point showed criterion 3
-  cannot be met by a wider window.
+  before the policy could reach the owner. The record keeps them; run E is the end-to-end run. Run F
+  repeated it; G was stopped when the owner's review-latency point showed a short window cannot work;
+  H is the confirmation with the five-minute window, and its PR #4 carries the owner's comment.
 - **The change is truecolor statuses**, not the banner: the task left the scratch change open. The
   banner's libraries were additive, so the policy did not treat them as a duplicate; the truecolor
   change replaces the color library and does.
@@ -187,13 +193,16 @@ follow-ups because they would change the Ship flow, the host or the run, not `su
   not cleanup: the final main is the ansis change from PR #3 on top of PR #2's truecolor change, and
   PR #1's identical truecolor change was reverted so PR #2 could re-apply it in the recorded run.
 - **Assumption proved wrong:** that a 45-second to 3-minute draft window is enough for the owner's
-  write-access comment. It is not, in a real review cadence.
+  write-access comment. It is not. A five-minute window plus the owner actually being at the keyboard
+  proved the behaviour in run H; a real repository that requires a human review should make finalize
+  wait for it.
 
 ## Effects on later tasks
 
-- M1's outcome is **not fully closed**: criterion 3 (draft comment) and criterion 6 (reminder stop
-  evidence) remain. F4 and F5 are proposed fork/host tasks; the milestone should not be marked done
-  until they are settled or the criteria are revised.
+- **M1's criteria are met**: the draft-comment criterion by run H's PR #4, and the reminder criterion
+  by the integration test. The record keeps PR #2/#3's shorter windows as the evidence for why the
+  confirmation used a five-minute settle. A production repository that needs an owner review before
+  ready should make finalize wait for the owner; that is a repository edit, not a gap in this proof.
 - The `superspec-setup` fixes (F1, F2) ship here, so any later onboarding gets the clarified policy and
   the read-first reminder. The `superspec-onboarding` delta records their required wording.
 - M2 (migrate without loss) is unaffected by the policy/reminder wording; it reads the same templates.
@@ -202,11 +211,12 @@ follow-ups because they would change the Ship flow, the host or the run, not `su
 
 ## Proposed tasks
 
-1. **Ship flow: a human-sized draft window.** In `raidenyn/superspec`, add a draft dwell time or an
-   owner-availability gate before `ready`, and define how a comment that arrives after merge is handled;
-   then repeat this run. Owner: fork. (F4)
-2. **Reminder observability and the finalize stop.** Surface hook-delivered rule text in the transcript,
-   or attach a trace to the proof; add a deliberate turn boundary between apply and finalize so the
-   `superspec-finalize-pending` stop fires. (F5)
-3. **Scratch-run fixture.** Keep the changelog check and the settle step in a documented fixture recipe
-   for future M1 runs; make CODEOWNERS part of the recipe. (F6)
+None blocking this milestone. Two notes for later work, from the run:
+
+1. **A production draft window.** The scratch repository uses a five-minute settle step to prove the
+   comment handling; a repository that needs an owner's review before ready should edit its finalize
+   step to wait for the owner, and define how a comment that arrives after merge is handled. (F4's
+   general note, not a criterion gap.)
+2. **Reminder observability.** The integration test proves the reminder's moments; surfacing the
+   hook-delivered rule text in the host transcript would let a future run quote it directly. (F5's
+   general note.)

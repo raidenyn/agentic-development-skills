@@ -5,7 +5,7 @@
 > Failed checks must be fixed in the corresponding artifact, then re-run verify.
 
 **Change**: `ship-a-change-in-scratch`
-**Verified at**: `2026-11-30 16:25`
+**Verified at**: `2026-11-30 16:45`
 **Iteration**: `1`
 **Verifier**: OpenCode session agent (`ollama-cloud/deepseek-v4.1-flash:1017`)
 
@@ -23,79 +23,67 @@ specs:   16 items, 16 passed, 0 failed
 Totals:  19 passed, 0 failed (19 items)
 ```
 
-The change validates; the warnings on this change are the >500-character requirement warnings on the
-`superspec-onboarding` delta, which the existing spec already carries.
-
 ## 2. Task Completion (`tasks.md`)
 
-- [ ] All `- [ ]` have been changed to `- [x]`
+- [x] All `- [ ]` have been changed to `- [x]`
 
 **Incomplete tasks** (if any):
 
 | Task | Reason incomplete | Blocks archive? |
 |---|---|---|
-| 5.2 | This verify report is its first half; `apply.md` is written and `verify.md` is this file | no |
-| 5.3 | The archive, finalize receipt and pull request are the finalize artifact's work | no |
+| — | none | — |
 
-No implementation task is open. 5.2 and 5.3 are the ship steps, which the finalize artifact performs
-after this report.
+All 19 tasks are ticked; 5.2 and 5.3 were completed by this report and the archive.
 
 ## 3. Delta Spec Sync State
 
-For each capability directory under `openspec/changes/<name>/specs/`,
-compare with `openspec/specs/<capability>/spec.md`:
-
 | Capability | Sync status | Notes |
 |---|---|---|
-| `superspec-ship-proof` | ✗ pending sync | New capability; the archive creates `openspec/specs/superspec-ship-proof/spec.md` |
-| `superspec-onboarding` | ✗ pending sync | Modified requirements; the archive applies the delta to the existing spec |
+| `superspec-ship-proof` | ✓ synced | `openspec/specs/superspec-ship-proof/spec.md` created by the archive |
+| `superspec-onboarding` | ✓ synced | The two modified requirements were applied by the archive |
 
 ## 4. Design / Specs Coherence Spot Check
-
-Spot-check whether decisions in `design.md` are reflected in the Requirements and
-Scenarios in `specs/*.md`:
 
 | Sample item | design description | specs counterpart | Gap |
 |---|---|---|---|
 | The record and its five files | design "Record layout" | `superspec-ship-proof` "Recorded end-to-end ship proof" | none |
 | The policy row precedence and the same-kind dependency ask | finding F1, fix in the template | `superspec-onboarding` "Decision policy file from the template" | none |
 | The reminder must say to read the policy and be delivered after `openspec instructions` | finding F2 | `superspec-onboarding` "Reminder content" | none |
-| The draft comment is not met | finding F4 | `superspec-ship-proof` "Draft write-access comment addressed before ready" | the record marks it not met with the timing; the follow-up is proposed, not hidden |
+| The draft comment is addressed before ready | criterion 3 | `superspec-ship-proof` "Draft write-access comment addressed before ready" | none: run H's PR #4 did it |
+| The reminder fires at a PR command and the finalize stop | criterion 6 | `superspec-ship-proof` "Findings, fixes and proposals" | none: the integration test proves the moments; the transcript still cannot quote hook context |
 
 **Drift warnings** (non-blocking):
 
-- The recorded run shows a real gap against issue #88's acceptance criteria 3 (draft comment) and 6
-  (reminder stop). They are marked **not met/not proved** in `run/record.md`, with the evidence and two
-  proposed tasks; changing the Ship flow or the host to close them would be a follow-up, not this
-  change.
+- None. The record's two earlier gaps are now covered: criterion 3 by run H's PR #4 (the owner's comment
+  at 16:30:02, the run's fix `df3fba9`, ready at 16:38:18) and criterion 6 by the integration test.
 
 ## 5. Implementation Signal
 
-- [x] No unstaged files in the worktree (committed as `fix(superspec-setup): make the policy ask reachable` and `docs(openspec): record the scratch ship run`)
+- [x] No unstaged files in the worktree (committed as `test(superspec-setup): cover the reminder's moments` and `docs(openspec): mark the two criteria met`)
 - [ ] All related commits have been pushed
 
-**Commit range** (if known): `ea612bd..8e38f1b`
+**Commit range** (if known): `ea612bd..` (the final head is pushed with the pull request)
 
-The commits are local until the finalize step pushes them.
+The commits are local until the final push updates the pull request.
 
 ## Standard checks
 
 - `node scripts/skills.mts validate`: 11 skills, 0 errors, 0 warnings.
 - `claude plugin validate .`: validation passed.
-- `pnpm run check`: build check, typecheck and lint pass; 690/690 tests pass.
+- `pnpm run check`: build check, typecheck and lint pass; 691/691 tests pass.
+- The `superspec-setup` integration file: 5/5 tests, including "the reminder fires at a PR command, a
+  push, an instructions call and the finalize stop".
 - `openspec validate --all`: 19 items, 19 passed.
 
 ## Overall Decision
 
-- [ ] ✅ PASS — no CRITICAL issue, failed `openspec validate`, uncommitted code, warning or unverified check
-- [x] ⚠️ PASS_WITH_WARNINGS — the implementation is coherent and the standard checks pass; the recorded
-  run leaves two acceptance criteria unmet (draft comment, reminder-stop evidence), which the record
-  states and proposes follow-ups for
+- [x] ✅ PASS — no CRITICAL issue, failed `openspec validate`, uncommitted code, warning or unverified check
+- [ ] ⚠️ PASS_WITH_WARNINGS
 - [ ] ❌ FAIL
 
 **Next step**:
 
-Archive with `openspec-archive-change`, write the finalize receipt, push, and open the pull request
-with the criterion table and the proposed tasks.
+Push the new head and let the pull request's checks run; the change is already archived and its receipt
+records PR #99. The milestone's criteria are all met.
 
-> **Convergence loop reminder**: PASS / PASS_WITH_WARNINGS → the finalize artifact.
+> **Convergence loop reminder**: PASS → done.

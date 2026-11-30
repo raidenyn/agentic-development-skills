@@ -30,3 +30,12 @@ The schema pushes the feature branch before `gh pr create`, so the first `pull_r
 starts at PR creation. Both recorded runs failed that first run and passed the next one after a
 changelog-only commit. That is the "first push fails the required check" criterion as the check history
 proves it.
+
+
+## PR #4 — the draft-comment confirmation
+
+| Head | Run | Result | Detail |
+|---|---|---|---|
+| `c7d7a57` (initial draft) | [46461894414](https://github.com/raidenyn-shadow/superspec-ship-proof/actions/runs/46461894414) | **failure** | the changelog entry lacks `(#4)` |
+| `2896b63` (changelog commit) | [46461935274](https://github.com/raidenyn-shadow/superspec-ship-proof/actions/runs/46461935274) | success | check passed at 16:26:38 |
+| `df3fba9` (the owner's comment fix) | [46463086109](https://github.com/raidenyn-shadow/superspec-ship-proof/actions/runs/46463086109) | success | passed at 16:37:44, after the 5-minute settle; ready at 16:38:18 |

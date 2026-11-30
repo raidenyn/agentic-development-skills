@@ -109,3 +109,21 @@ Thread: [22dcabe6](t3-thread://v2/ae4a4ef3-e2d1-46d5-ab60-62a3a3412bc3/mcp:22dca
 Started to prove the draft-comment criterion with a five-minute settle step. It was interrupted before
 it opened a PR when the owner said a real review can be days after creation; a wider window would still
 be agent-paced, and changing the flow is a follow-up, not a fix in this change.
+
+
+## Run H — the draft-comment confirmation
+
+Thread: [Document the status colors (comment window)](t3-thread://v2/ae4a4ef3-e2d1-46d5-ab60-62a3a3412bc3/mcp:1533ccfd-a95a-4692-bd65-9e93a2746783).
+PR [#4](https://github.com/raidenyn-shadow/superspec-ship-proof/pull/4), merge `85f70ab`.
+
+- **PR #4 at 16:30:02, `raidenyn` (COLLABORATOR):** "Please document that an empty `NO_COLOR` value still
+  keeps color." The PR was a draft.
+- **PR #4 at 16:32:33, the run:** "Addressed in `df3fba9`: the README now says a non-empty `NO_COLOR`
+  disables color and an empty `NO_COLOR` is treated as unset and keeps color. `npm test` passes 12/12.
+  The PR body records the addition."
+- The PR went `ready_for_review` at 16:38:18 and merged at 16:38:25.
+
+The reminder criterion is not quoted from a transcript: the T3 transcript does not surface hook-injected
+context. It is proved by the integration test described in the criterion table (the installed rule's
+deny before `gh pr create`/`gh pr ready`, its context after `git push`/`openspec instructions`, the
+finalize-pending predicate, and the stop block's text).
