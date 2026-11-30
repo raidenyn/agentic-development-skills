@@ -96,9 +96,9 @@ The `Validate skills` workflow SHALL run the build check, the type check and lin
 ### Requirement: The verify gate runs related tests
 On an edit trigger, `scripts/verify.mts` SHALL run only the unit tests whose relative imports reach the edited file, or the edited test itself when it is a test. It SHALL NOT run an integration test unless the edited file is an integration test.
 
-On `task` and `turn-end`, it SHALL run the unit and integration tests that reach a changed path through: relative imports in `.mts` files; the `// Generated from src/...` header of a `.mjs` file under `skills/*/assets/`; and the `ASSETS.<tool>` paths in a test or helper, including a path inside a template interpolation. A bare or dynamic `ASSETS.<tool>`, a reference to the tool's `cli.mjs`, or an install of the tool SHALL select every file of that tool, because the built tool loads its handlers and copies its folder at run time. A changed generated file SHALL select the tests that load it and the tests of its source. A changed script SHALL also select the named integration test of each script that imports it, because a test that spawns a script does not import what the script imports.
+On `task` and `turn-end`, it SHALL run the unit and integration tests that reach a changed path through: relative imports in `.mts` files; the `// Generated from src/...` header of a `.mjs` file under `skills/*/assets/`; and the `ASSETS.<tool>` paths in a test or helper, including a path inside a template interpolation. A bare or dynamic `ASSETS.<tool>`, a reference to the tool's `cli.mjs`, or an install of the tool SHALL select every file of that tool, because the built tool loads its handlers and copies its folder at run time. A changed generated file SHALL select the tests that load it and the tests of its source. A changed script SHALL also select the named integration test of each script that imports it, because a test that spawns a script does not import what the script imports. A changed build input or `.agents/harness/**` path SHALL run `tests/integrations/build/no-tests-shipped.test.mts` and `tests/integrations/build/vendored.test.mts`.
 
-It SHALL run `python3 -m unittest scripts.test_<stem>` for a changed `scripts/<stem>.py` when that test file exists, and that test file for a changed `scripts/test_*.py`. A changed `skills/**` path or `.claude-plugin/marketplace.json` SHALL run `scripts/skills.py validate`; `AGENTS.md` and `.agents/hooked-rules/*.md` SHALL run the pointer check; other Markdown and `openspec/**` SHALL run no check. A change to `tests/support/unit-preload.mts` SHALL run every unit test. A deleted path SHALL NOT become a Biome or Python argument; the build check and type check still run. A changed path the mapping does not know, a fixture, and a full run with no changed list SHALL run `FULL_CHECKS`.
+It SHALL run `python3 -m unittest scripts.test_<stem>` for a changed `scripts/<stem>.py` when that test file exists, and that test file for a changed `scripts/test_*.py`. A changed `skills/**` path or `.claude-plugin/marketplace.json` SHALL run `scripts/skills.py validate`; `AGENTS.md` and `.agents/hooked-rules/*.md` SHALL run the pointer check; other Markdown and `openspec/**` SHALL run no check. A change to `tests/support/unit-preload.mts` or any path in its import closure SHALL run every unit test. A deleted path SHALL NOT become a Biome or Python argument; the build check and type check still run. A changed path the mapping does not know, a fixture, and a full run with no changed list SHALL run `FULL_CHECKS`.
 
 #### Scenario: Edit of a source file
 - **WHEN** the verify command runs with `VERIFY_TRIGGER=edit` and `VERIFY_FILE=src/verify-gate/lib/run.mts`
@@ -133,8 +133,12 @@ It SHALL run `python3 -m unittest scripts.test_<stem>` for a changed `scripts/<s
 - **THEN** the plan includes `tests/integrations/scripts/verify.test.mts`
 
 #### Scenario: The unit preload
-- **WHEN** the changed list contains `tests/support/unit-preload.mts`
+- **WHEN** the changed list contains `tests/support/unit-preload.mts` or `tests/support/git.mts`, which the preload imports
 - **THEN** the plan runs every unit test
+
+#### Scenario: A build input or an installed harness file
+- **WHEN** the changed list contains `src/verify-gate/lib/run.mts` or `.agents/harness/verify-gate/lib/run.mjs`
+- **THEN** the plan includes `tests/integrations/build/vendored.test.mts` and `tests/integrations/build/no-tests-shipped.test.mts`
 
 #### Scenario: A deleted path
 - **WHEN** the changed list contains `src/verify-gate/lib/gone.mts` or `scripts/test_gone.py`, which no longer exist

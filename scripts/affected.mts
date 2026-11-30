@@ -21,6 +21,11 @@ export type Mode = 'edit' | 'full';
 const PY_ALL = ['python3', '-m', 'unittest', 'discover', '-s', 'scripts', '-p', 'test_*.py'];
 const NODE_WARN = '--disable-warning=ExperimentalWarning';
 const UNIT_PRELOAD = './tests/support/unit-preload.mts';
+const PRELOAD_FILE = 'tests/support/unit-preload.mts';
+const BUILD_GUARDS = [
+  'tests/integrations/build/no-tests-shipped.test.mts',
+  'tests/integrations/build/vendored.test.mts',
+];
 
 interface Index {
   root: string;
@@ -308,6 +313,7 @@ function addTest(index: Index, unit: Set<string>, integration: Set<string>, test
 function addScriptTests(
   index: Index,
   importers: Map<string, Set<string>>,
+  preload: Set<string>,
   path: string,
   unit: Set<string>,
   integration: Set<string>,
@@ -315,15 +321,25 @@ function addScriptTests(
   for (const script of scriptImporters(importers, path)) {
     for (const test of namedIntegration(index, script)) addTest(index, unit, integration, test);
   }
-  if (path === 'tests/support/unit-preload.mts') {
+  if (preload.has(path)) {
     for (const test of index.unitTests) addTest(index, unit, integration, test);
   }
+}
+
+const buildInput = (file: string): boolean =>
+  file.startsWith('src/') || (file.startsWith('skills/') && file.includes('/assets/')) || file === 'scripts/build.mts';
+
+function addBuildGuardTests(index: Index, path: string, unit: Set<string>, integration: Set<string>): void {
+  const harness = path === '.agents/harness.json' || path.startsWith('.agents/harness/');
+  if (!buildInput(path) && !harness) return;
+  for (const test of BUILD_GUARDS) if (index.files.has(test)) addTest(index, unit, integration, test);
 }
 
 function addSelected(
   index: Index,
   reverse: Map<string, Set<string>>,
   importers: Map<string, Set<string>>,
+  preload: Set<string>,
   path: string,
   unit: Set<string>,
   integration: Set<string>,
@@ -333,16 +349,18 @@ function addSelected(
     for (const test of reverse.get(copy) ?? []) addTest(index, unit, integration, test);
   }
   for (const test of namedIntegration(index, path)) addTest(index, unit, integration, test);
-  addScriptTests(index, importers, path, unit, integration);
+  addScriptTests(index, importers, preload, path, unit, integration);
+  addBuildGuardTests(index, path, unit, integration);
   if (index.unitTests.includes(path) || index.integrationTests.includes(path)) addTest(index, unit, integration, path);
 }
 
 function selectTests(index: Index, paths: string[]): { unit: string[]; integration: string[] } {
   const reverse = reverseMap(index);
   const importers = importersMap(index);
+  const preload = index.files.has(PRELOAD_FILE) ? dependencyClosure(index, PRELOAD_FILE) : new Set<string>();
   const unit = new Set<string>();
   const integration = new Set<string>();
-  for (const path of paths) addSelected(index, reverse, importers, path, unit, integration);
+  for (const path of paths) addSelected(index, reverse, importers, preload, path, unit, integration);
   return { unit: sort(unit), integration: sort(integration) };
 }
 
@@ -374,9 +392,6 @@ const isKnown = (file: string): boolean =>
 
 const linted = (file: string): boolean =>
   /\.m[jt]s$/.test(file) && /^(src|scripts|tests)\//.test(file) && !file.includes('/fixtures/');
-
-const buildInput = (file: string): boolean =>
-  file.startsWith('src/') || (file.startsWith('skills/') && file.includes('/assets/')) || file === 'scripts/build.mts';
 
 function add(checks: string[][], argv: string[]): void {
   if (!checks.some((existing) => existing.join('\0') === argv.join('\0'))) checks.push(argv);

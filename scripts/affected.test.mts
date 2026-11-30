@@ -42,8 +42,11 @@ const fixture: Record<string, string> = {
   'tests/integrations/tool/template.test.mts': `const body = \`x ${DOLLAR}{JSON.stringify(join(ASSETS.tool, 'a.mjs'))}\`;\n`,
   'tests/integrations/scripts/build.test.mts': '// integration build test\n',
   'tests/integrations/scripts/verify.test.mts': '// spawned verify test\n',
+  'tests/integrations/build/no-tests-shipped.test.mts': '// no tests shipped test\n',
+  'tests/integrations/build/vendored.test.mts': '// vendored test\n',
   'tests/integrations/build/x.test.mts': '// build output test\n',
-  'tests/support/unit-preload.mts': '',
+  'tests/support/unit-preload.mts': "import { helper } from './preload-helper.mts';\nexport const preload = helper;\n",
+  'tests/support/preload-helper.mts': 'export const helper = 1;\n',
   'scripts/affected.mts': 'export const affected = 1;\n',
   'scripts/affected.test.mts': "import { affected } from './affected.mts';\nexport const x = affected;\n",
   'scripts/verify.mts': "import { affected } from './affected.mts';\nexport const verify = affected;\n",
@@ -93,6 +96,8 @@ test('a source selects its own unit test and the tests that load its generated c
     TYPECHECK,
     UNIT(['src/tool/a.test.mts']),
     INTEGRATION([
+      'tests/integrations/build/no-tests-shipped.test.mts',
+      'tests/integrations/build/vendored.test.mts',
       'tests/integrations/tool/a.test.mts',
       'tests/integrations/tool/cli.test.mts',
       'tests/integrations/tool/install.test.mts',
@@ -107,7 +112,11 @@ test('an ASSETS path inside a template interpolation is a dependency', () => {
 });
 
 test('a deleted path is not passed to a command that cannot accept it', () => {
-  assert.deepEqual(planChecks(['src/tool/gone.mts', 'scripts/test_gone.py'], 'full', root), [BUILD_CHECK, TYPECHECK]);
+  assert.deepEqual(planChecks(['src/tool/gone.mts', 'scripts/test_gone.py'], 'full', root), [
+    BUILD_CHECK,
+    TYPECHECK,
+    INTEGRATION(['tests/integrations/build/no-tests-shipped.test.mts', 'tests/integrations/build/vendored.test.mts']),
+  ]);
 });
 
 test('a changed script selects the integration test of the script that imports it', () => {
@@ -122,6 +131,14 @@ test('a changed script selects the integration test of the script that imports i
 test('a change to the unit preload runs every unit test', () => {
   assert.deepEqual(planChecks(['tests/support/unit-preload.mts'], 'full', root), [
     [BIOME, 'check', 'tests/support/unit-preload.mts'],
+    TYPECHECK,
+    UNIT(['scripts/affected.test.mts', 'scripts/build.test.mts', 'src/tool/a.test.mts', 'src/tool/b.test.mts']),
+  ]);
+});
+
+test('a change to a module the unit preload imports runs every unit test', () => {
+  assert.deepEqual(planChecks(['tests/support/preload-helper.mts'], 'full', root), [
+    [BIOME, 'check', 'tests/support/preload-helper.mts'],
     TYPECHECK,
     UNIT(['scripts/affected.test.mts', 'scripts/build.test.mts', 'src/tool/a.test.mts', 'src/tool/b.test.mts']),
   ]);
@@ -160,7 +177,12 @@ test('a script selects its named integration test and the build tests', () => {
     BUILD_CHECK,
     TYPECHECK,
     UNIT(['scripts/build.test.mts']),
-    INTEGRATION(['tests/integrations/build/x.test.mts', 'tests/integrations/scripts/build.test.mts']),
+    INTEGRATION([
+      'tests/integrations/build/no-tests-shipped.test.mts',
+      'tests/integrations/build/vendored.test.mts',
+      'tests/integrations/build/x.test.mts',
+      'tests/integrations/scripts/build.test.mts',
+    ]),
   ]);
 });
 
