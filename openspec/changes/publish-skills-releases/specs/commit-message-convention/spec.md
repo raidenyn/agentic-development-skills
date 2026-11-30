@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Conventional Commits header rule
-`scripts/skills.py check-commit-msg` SHALL accept a header only if it matches `^(feat|fix|perf|docs|chore|ci|build|refactor|test|style|revert)(\([a-z0-9-]+\))?!?: \S.*`. On rejection it SHALL exit non-zero with a short message that includes an example of a valid header. It SHALL run with the Python standard library only.
+`node scripts/skills.mts check-commit-msg` SHALL accept a header only if it matches `^(feat|fix|perf|docs|chore|ci|build|refactor|test|style|revert)(\([a-z0-9-]+\))?!?: \S.*`. On rejection it SHALL exit non-zero with a short message that includes an example of a valid header. It SHALL run with Node built-ins only.
 
 #### Scenario: Valid header
 - **WHEN** the header is `feat(harness-audit): add sandbox checks`
@@ -11,8 +11,8 @@
 - **WHEN** the header is `Added sandbox checks`
 - **THEN** the checker exits non-zero and prints an example such as `feat: add sandbox checks`
 
-#### Scenario: Without PyYAML
-- **WHEN** PyYAML is not installed
+#### Scenario: Without node_modules
+- **WHEN** `node_modules` is missing
 - **THEN** `check-commit-msg` and `install-hooks` still run
 
 ### Requirement: File mode for git hooks
@@ -52,7 +52,7 @@ In title mode (`check-commit-msg --text "<title>"`), the checker SHALL apply the
 - **THEN** the checker exits non-zero
 
 ### Requirement: Local commit-msg hook
-The repository SHALL include an executable `.githooks/commit-msg` that runs the checker in file mode. `scripts/skills.py install-hooks` SHALL set `core.hooksPath` to `.githooks`, and running it again SHALL change nothing. It SHALL refuse to replace a different existing `core.hooksPath` unless `--force` is given. No package-manager lifecycle script SHALL change git config.
+The repository SHALL include an executable `.githooks/commit-msg` that runs the checker in file mode. `node scripts/skills.mts install-hooks` SHALL set `core.hooksPath` to `.githooks`, and running it again SHALL change nothing. It SHALL refuse to replace a different existing `core.hooksPath` unless `--force` is given. No package-manager lifecycle script SHALL change git config.
 
 #### Scenario: Commit rejected locally
 - **WHEN** hooks are installed and a user or agent runs `git commit -m "update stuff"`
@@ -66,8 +66,8 @@ The repository SHALL include an executable `.githooks/commit-msg` that runs the 
 - **WHEN** `core.hooksPath` is already set to `/somewhere/else`
 - **THEN** `install-hooks` exits non-zero and reports the current value, and doesn't change it
 
-#### Scenario: npm install
-- **WHEN** `npm ci` runs
+#### Scenario: pnpm install
+- **WHEN** `pnpm install --frozen-lockfile` runs
 - **THEN** git config is not changed
 
 ### Requirement: PR-title CI check runs the checker from main
@@ -82,7 +82,7 @@ The repository SHALL include an executable `.githooks/commit-msg` that runs the 
 - **THEN** the check re-runs and passes
 
 #### Scenario: PR changes the checker
-- **WHEN** a PR changes `scripts/skills.py` to accept any title
+- **WHEN** a PR changes `scripts/skills.mts` to accept any title
 - **THEN** the check still runs the checker from `main`
 
 #### Scenario: Shell metacharacters in a title

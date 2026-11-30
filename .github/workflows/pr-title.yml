@@ -15,7 +15,11 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+
       - name: Check the PR title against Conventional Commits
-        run: python3 scripts/skills.py check-commit-msg --text="$TITLE"
+        run: node scripts/skills.mts check-commit-msg --text="$TITLE"
         env:
           TITLE: ${{ github.event.pull_request.title }}

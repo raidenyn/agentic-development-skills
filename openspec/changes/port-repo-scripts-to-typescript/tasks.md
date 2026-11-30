@@ -35,17 +35,17 @@
 
 ## 4. Switch the remaining callers and remove Python
 
-- [ ] 4.1 `scripts/affected.mts` and `scripts/verify.mts`, per design D8: `VALIDATE` switches to Node, and the Python test selection, the `py_compile` edit check, `requirements-dev.txt` in `isGlobal`, `PY_ALL` in `FULL_CHECKS` and `pyYamlProblem` are removed, with `import.meta.main` in `verify.mts`. Update `scripts/affected.test.mts` (drop the `.py` cases, add the `scripts/skills/pages.mts` selection case), `scripts/verify.test.mts` (new `FULL_CHECKS` and edit expectations) and `tests/integrations/scripts/verify.test.mts` (drop the PyYAML case, re-stub the docs-only case)
-- [ ] 4.2 `validate.yml`: drop setup-python, pip and the Python test step; run `node scripts/skills.mts validate` after the pnpm install
-- [ ] 4.3 `pr-title.yml`: add setup-node with `node-version-file: .nvmrc` (SHA-pinned like the other workflows) and run the Node title check
-- [ ] 4.4 `release.yml`: drop both Python setups and the pip installs. The pages job sets up Node before the picker and runs `node scripts/pages-release.mts`; after the tag checkout it sets up pnpm, runs `pnpm install --frozen-lockfile`, then `node scripts/skills.mts build-pages`
-- [ ] 4.5 `.releaserc.json`: `verifyReleaseCmd` and `prepareCmd` use `node scripts/skills.mts`
-- [ ] 4.6 Delete `scripts/skills.py`, `scripts/pages_release.py`, `scripts/test_skills.py`, `scripts/test_pages_release.py` and `requirements-dev.txt`, add the "No Python toolchain" test to `scripts/verify.test.mts` (design D8), and delete `scripts/__pycache__/`. `__pycache__/` and `*.pyc` stay in `.gitignore`, and the walk skips `__pycache__/`, which existing clones keep
-- [ ] 4.7 Check that both find nothing: `git ls-files '*.py' ':!openspec'`, and `grep -rnE --exclude='*.test.mts' 'python3|setup-python|pip install|requirements-dev' .github scripts .githooks .releaserc.json package.json AGENTS.md README.md (the policy tests name the forbidden words on purpose)`
+- [x] 4.1 `scripts/affected.mts` and `scripts/verify.mts`, per design D8: `VALIDATE` switches to Node, and the Python test selection, the `py_compile` edit check, `requirements-dev.txt` in `isGlobal`, `PY_ALL` in `FULL_CHECKS` and `pyYamlProblem` are removed, with `import.meta.main` in `verify.mts`. Update `scripts/affected.test.mts` (drop the `.py` cases, add the `scripts/skills/pages.mts` selection case), `scripts/verify.test.mts` (new `FULL_CHECKS` and edit expectations) and `tests/integrations/scripts/verify.test.mts` (drop the PyYAML case, re-stub the docs-only case)
+- [x] 4.2 `validate.yml`: drop setup-python, pip and the Python test step; run `node scripts/skills.mts validate` after the pnpm install
+- [x] 4.3 `pr-title.yml`: add setup-node with `node-version-file: .nvmrc` (SHA-pinned like the other workflows) and run the Node title check
+- [x] 4.4 `release.yml`: drop both Python setups and the pip installs. The pages job sets up Node before the picker and runs `node scripts/pages-release.mts`; after the tag checkout it sets up pnpm, runs `pnpm install --frozen-lockfile`, then `node scripts/skills.mts build-pages`
+- [x] 4.5 `.releaserc.json`: `verifyReleaseCmd` and `prepareCmd` use `node scripts/skills.mts`
+- [x] 4.6 Delete `scripts/skills.py`, `scripts/pages_release.py`, `scripts/test_skills.py`, `scripts/test_pages_release.py` and `requirements-dev.txt`, add the "No Python toolchain" test to `scripts/verify.test.mts` (design D8), and delete `scripts/__pycache__/`. `__pycache__/` and `*.pyc` stay in `.gitignore`, and the walk skips `__pycache__/`, which existing clones keep
+- [x] 4.7 Check that both find nothing: `git ls-files '*.py' ':!openspec'`, and `grep -rnE --exclude='*.test.mts' 'python3|setup-python|pip install|requirements-dev' .github scripts .githooks .releaserc.json package.json AGENTS.md README.md (the policy tests name the forbidden words on purpose)`
 
 ## 5. Docs and the pending release change
 
-- [ ] 5.1 `AGENTS.md`: the conventions header and workflow steps 0, 1 and 3 (Node commands, no pip, no Python tests); run `pointers --check`
-- [ ] 5.2 `README.md`: the layout block, every `python3 scripts/skills.py` command, the CI line, and a Recovery note that Pages builds from the tag's scripts, so release once after this change, or after a revert, before re-running Pages
-- [ ] 5.3 Rewrite the delta specs in `openspec/changes/publish-skills-releases` (`commit-message-convention`, `skill-release-pipeline`) to the Node and pnpm commands, as listed in design D10, including the remaining `npm ci` and `npm test` mentions, then run `openspec validate publish-skills-releases`
-- [ ] 5.4 Run `node .agents/harness/verify-gate/cli.mjs run`, `claude plugin validate .` and `openspec validate port-repo-scripts-to-typescript`
+- [x] 5.1 `AGENTS.md`: the conventions header and workflow steps 0, 1 and 3 (Node commands, no pip, no Python tests); run `pointers --check`
+- [x] 5.2 `README.md`: the layout block, every `python3 scripts/skills.py` command, the CI line, and a Recovery note that Pages builds from the tag's scripts, so release once after this change, or after a revert, before re-running Pages
+- [x] 5.3 Rewrite the delta specs in `openspec/changes/publish-skills-releases` (`commit-message-convention`, `skill-release-pipeline`) to the Node and pnpm commands, as listed in design D10, including the remaining `npm ci` and `npm test` mentions, then run `openspec validate publish-skills-releases`
+- [x] 5.4 Run `node .agents/harness/verify-gate/cli.mjs run`, `claude plugin validate .` and `openspec validate port-repo-scripts-to-typescript`

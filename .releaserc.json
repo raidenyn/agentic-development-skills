@@ -37,8 +37,8 @@
     [
       "@semantic-release/exec",
       {
-        "verifyReleaseCmd": "python3 scripts/skills.py validate",
-        "prepareCmd": "rm -rf _release-check && python3 scripts/skills.py build-pages --version ${nextRelease.version} --out _release-check"
+        "verifyReleaseCmd": "node scripts/skills.mts validate",
+        "prepareCmd": "rm -rf _release-check && node scripts/skills.mts build-pages --version ${nextRelease.version} --out _release-check"
       }
     ],
     [

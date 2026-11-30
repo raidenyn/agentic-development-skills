@@ -4,7 +4,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 
-export const VALIDATE: string[] = ['python3', 'scripts/skills.py', 'validate'];
+export const VALIDATE: string[] = ['node', 'scripts/skills.mts', 'validate'];
 export const BIOME = 'node_modules/.bin/biome';
 export const BUILD: string[] = ['node', 'scripts/build.mts'];
 export const BUILD_CHECK: string[] = ['node', 'scripts/build.mts', '--check'];
@@ -18,7 +18,6 @@ export const INSTALL_CHECKS: string[][] = [
 
 export type Mode = 'edit' | 'full';
 
-const PY_ALL = ['python3', '-m', 'unittest', 'discover', '-s', 'scripts', '-p', 'test_*.py'];
 const NODE_WARN = '--disable-warning=ExperimentalWarning';
 const UNIT_PRELOAD = './tests/support/unit-preload.mts';
 const PRELOAD_FILE = 'tests/support/unit-preload.mts';
@@ -388,9 +387,7 @@ const isPlainDoc = (file: string): boolean =>
   file.startsWith('openspec/');
 const isFixture = (file: string): boolean => /(^|\/)fixtures\//.test(file);
 const isGlobal = (file: string): boolean =>
-  /^(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|biome\.json|\.nvmrc|\.releaserc\.json|requirements-dev\.txt)$/.test(
-    file,
-  ) ||
+  /^(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|biome\.json|\.nvmrc|\.releaserc\.json)$/.test(file) ||
   /^tsconfig.*\.json$/.test(file) ||
   file === 'src/build.json' ||
   file.startsWith('.github/') ||
@@ -398,15 +395,16 @@ const isGlobal = (file: string): boolean =>
   (file.startsWith('.claude-plugin/') && file !== '.claude-plugin/marketplace.json') ||
   isFixture(file);
 const isKnown = (file: string): boolean =>
-  isPlainDoc(file) ||
-  file === 'AGENTS.md' ||
-  isRuleDoc(file) ||
-  file.startsWith('skills/') ||
-  file === '.claude-plugin/marketplace.json' ||
-  file.startsWith('.agents/') ||
-  file.startsWith('src/') ||
-  file.startsWith('scripts/') ||
-  file.startsWith('tests/');
+  !file.endsWith('.py') &&
+  (isPlainDoc(file) ||
+    file === 'AGENTS.md' ||
+    isRuleDoc(file) ||
+    file.startsWith('skills/') ||
+    file === '.claude-plugin/marketplace.json' ||
+    file.startsWith('.agents/') ||
+    file.startsWith('src/') ||
+    file.startsWith('scripts/') ||
+    file.startsWith('tests/'));
 
 const linted = (file: string): boolean =>
   /\.m[jt]s$/.test(file) && /^(src|scripts|tests)\//.test(file) && !file.includes('/fixtures/');
@@ -432,36 +430,6 @@ function staticChecks(paths: string[], mode: Mode, root: string): string[][] {
   return checks;
 }
 
-function pythonEditChecks(paths: string[]): string[][] {
-  const checks: string[][] = [];
-  for (const file of paths.filter((path) => path.endsWith('.py'))) add(checks, ['python3', '-m', 'py_compile', file]);
-  return checks;
-}
-
-/** The test modules for the changed Python sources, `all` for a source with no matching test, or `[]`. */
-function pythonModules(paths: string[], root: string): string[] | 'all' {
-  const modules = new Set<string>();
-  for (const file of paths) {
-    const match = /^scripts\/([^/]+)\.py$/.exec(file);
-    if (!match) continue;
-    if (match[1].startsWith('test_')) {
-      if (existsSync(join(root, file))) modules.add(`scripts.${match[1]}`);
-    } else if (existsSync(join(root, `scripts/test_${match[1]}.py`))) {
-      modules.add(`scripts.test_${match[1]}`);
-    } else {
-      return 'all';
-    }
-  }
-  return sort(modules);
-}
-
-function pythonChecks(paths: string[], mode: Mode, root: string): string[][] {
-  if (mode === 'edit') return pythonEditChecks(paths);
-  const modules = pythonModules(paths, root);
-  if (modules === 'all') return [PY_ALL];
-  return modules.length > 0 ? [['python3', '-m', 'unittest', ...modules]] : [];
-}
-
 function testChecks(tests: { unit: string[]; integration: string[] }): string[][] {
   const checks: string[][] = [];
   if (tests.unit.length > 0) add(checks, ['node', NODE_WARN, '--import', UNIT_PRELOAD, '--test', ...tests.unit]);
@@ -485,7 +453,6 @@ export function planChecks(files: readonly string[], mode: Mode, root = process.
   const tests = selectTests(index, paths);
   const editTests = mode === 'edit' && !paths.some((file) => index.integrationTests.includes(file));
   const checks = staticChecks(paths, mode, root);
-  for (const check of pythonChecks(paths, mode, root)) add(checks, check);
   for (const check of testChecks(editTests ? { unit: tests.unit, integration: [] } : tests)) add(checks, check);
   return checks;
 }

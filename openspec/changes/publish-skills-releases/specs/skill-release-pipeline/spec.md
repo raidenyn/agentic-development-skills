@@ -57,7 +57,7 @@ Each release SHALL publish a GitHub release whose notes group commits into secti
 The release SHALL validate the skills and build the Pages catalogs successfully **before** the tag is pushed. A failure in either SHALL stop the release with no tag created.
 
 #### Scenario: Invalid skill
-- **WHEN** `scripts/skills.py validate` fails during a release run
+- **WHEN** `node scripts/skills.mts validate` fails during a release run
 - **THEN** the run fails and no tag is pushed
 
 #### Scenario: Catalog build fails
@@ -76,11 +76,11 @@ The release MUST NOT push commits or change any branch, and MUST NOT publish to 
 - **THEN** only the commit analyzer, the notes generator, exec and github run, as listed explicitly in `.releaserc.json`
 
 ### Requirement: Pinned, current toolchain
-The release and validate workflows SHALL use exact pins: Node 26.13.1 (from `.nvmrc`), semantic-release 26.0.1 with a committed lockfile, Python 3.15, PyYAML 6.0.4 and Claude Code CLI 2.1.330. Every GitHub Action SHALL be pinned to a full commit SHA of its newest release.
+The release and validate workflows SHALL use exact pins: Node 26.13.1 (from `.nvmrc`), semantic-release 26.0.1 with a committed lockfile, `yaml` 2.9.1 and Claude Code CLI 2.1.330. Every GitHub Action SHALL be pinned to a full commit SHA of its newest release.
 
 #### Scenario: Reproducible install
-- **WHEN** CI runs `npm ci` and `pip install -r requirements-dev.txt`
-- **THEN** the exact versions from the lockfile and requirements are installed
+- **WHEN** CI runs `pnpm install --frozen-lockfile`
+- **THEN** the exact versions from the lockfile are installed
 
 #### Scenario: Action pinning
 - **WHEN** any workflow file is inspected
@@ -91,4 +91,4 @@ The repository SHALL include an automated test that runs fixture commits through
 
 #### Scenario: Rule regression
 - **WHEN** a dependency update changes how the analyzer treats `docs!:`
-- **THEN** `npm test` fails in `validate.yml`
+- **THEN** `pnpm test` fails in `validate.yml`
