@@ -145,10 +145,11 @@ reminder, name each failure, and list the files onboard wrote: current `git stat
 ### Step 6: Decision policy
 
 ```bash
-test -f openspec/decision-policy.md || cp "<skill>/references/decision-policy.md" openspec/decision-policy.md
+test -f openspec/decision-policy.md && echo "kept: openspec/decision-policy.md" \
+  || { cp "<skill>/references/decision-policy.md" openspec/decision-policy.md && echo "wrote: openspec/decision-policy.md"; }
 ```
 
-An existing policy file is kept and reported.
+An existing policy file is kept and reported (the block prints `kept:` or `wrote:`).
 
 **Stop if** the template is missing or unreadable, or the copy fails.
 
@@ -224,8 +225,8 @@ archive, and to `openspec/decision-policy.md`. Copy the template unchanged; neve
 
    ```bash
    mkdir -p .agents/hooked-rules
-   test -f .agents/hooked-rules/superspec-reminder.md \
-     || cp "<skill>/references/superspec-reminder.md" .agents/hooked-rules/superspec-reminder.md
+   test -f .agents/hooked-rules/superspec-reminder.md && echo "kept: .agents/hooked-rules/superspec-reminder.md" \
+     || { cp "<skill>/references/superspec-reminder.md" .agents/hooked-rules/superspec-reminder.md && echo "wrote: .agents/hooked-rules/superspec-reminder.md"; }
    ```
 
 2. Add `superspec-finalize-pending` to `hooked-rules.stops` in `.agents/harness.json` if it is absent, never twice,
@@ -252,15 +253,16 @@ archive, and to `openspec/decision-policy.md`. Copy the template unchanged; neve
    node .agents/harness/hooked-rules/cli.mjs pointers --check
    ```
 
-**Stop if** the copy or the merge fails, or any of the three commands exits non-zero; show its output. Keep an
-existing rule file.
+**Stop if** the copy or the merge fails, or any of the three commands exits non-zero; show its output.
 
 **Without the handler**, append one bullet with the same content to `AGENTS.md` (create the file if missing), unless
 a line there already mentions both `openspec instructions` and `openspec/decision-policy.md`:
 
 ```bash
-if ! grep -Eq 'openspec instructions.*openspec/decision-policy\.md|openspec/decision-policy\.md.*openspec instructions' AGENTS.md 2>/dev/null; then
-  printf '\n- Superspec: before each step run `openspec instructions <step> --change <name>` and follow it; after archive reread `finalize` in `openspec/schemas/superspec/schema.yaml`; decide, ask or stop by `openspec/decision-policy.md`.\n' >> AGENTS.md
+if grep -Eq 'openspec instructions.*openspec/decision-policy\.md|openspec/decision-policy\.md.*openspec instructions' AGENTS.md 2>/dev/null; then
+  echo "kept: AGENTS.md reminder"
+else
+  printf '\n- Superspec: before each step run `openspec instructions <step> --change <name>` and follow it; after archive reread `finalize` in `openspec/schemas/superspec/schema.yaml`; decide, ask or stop by `openspec/decision-policy.md`.\n' >> AGENTS.md && echo "wrote: AGENTS.md reminder"
 fi
 ```
 
