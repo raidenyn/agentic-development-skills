@@ -132,6 +132,10 @@ test('reminder only points', () => {
     'no command matches a push word after a separator',
   );
 
+  assert.ok(
+    body.includes('Read `openspec/decision-policy.md` in full before you act'),
+    'the body says to read the policy itself',
+  );
   const lines = body.trim().split('\n');
   assert.ok(lines.length <= 6, `the body has ${lines.length} lines, over 6`);
   for (const place of [
@@ -146,7 +150,13 @@ test('reminder only points', () => {
 
 test('policy template has the required rows', () => {
   const text = readFileSync(POLICY, 'utf8');
-  for (const phrase of ['No row fits', 'Any other new dependency', 'every option completes the change']) {
+  for (const phrase of [
+    'No row fits',
+    'Any other new dependency',
+    'every option completes the change',
+    'wins over "An open design choice"',
+    'only your own design names',
+  ]) {
     assert.ok(text.includes(phrase), `the policy has ${phrase}`);
   }
   for (const schemaText of ['change/<change-name>', 'finalize copies']) {
