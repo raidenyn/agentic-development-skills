@@ -114,12 +114,12 @@
 
 **Interfaces — Produces:** `newSkill(name: string, description: string, category: string, root: string, log?: (line: string) => void): Promise<number>`. Errors go to stdout as `error: …`.
 
-- [ ] **Step 1: Failing tests:**
+- [x] **Step 1: Failing tests:**
   - `scaffolds and lists`: `{{description}}` is replaced by `asciiJson(JSON.stringify(description))`, so `—` becomes `\u2014`; the marketplace entry is `{ name, source, description, category }`; the entries stay sorted; the file ends with a newline; stdout is `Created skills/<n>/SKILL.md and added it to .claude-plugin/marketplace.json`.
   - `existing folder` → `error: skills/<n> already exists`, exit 1.
   - `bad name` together with `description containing '<'` → both errors, exit 1, nothing written.
-- [ ] **Step 2–4:** Run → FAIL, implement, run → PASS.
-- [ ] **Step 5:** Commit `refactor: port skills new to TypeScript`.
+- [x] **Step 2–4:** Run → FAIL, implement, run → PASS.
+- [x] **Step 5:** Commit `refactor: port skills new to TypeScript`.
 
 ### Task 5: build-pages
 
