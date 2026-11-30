@@ -1,3 +1,10 @@
+## Purpose
+
+Install the Superspec v6 OpenSpec schema into a repository with an install stamp, a
+decision policy file and the reminder that keeps agents reading the schema and the
+policy. This capability covers the instruction-only `superspec-setup` skill's onboard
+mode; migration and updates come later.
+
 ## ADDED Requirements
 
 ### Requirement: Onboard preflight
