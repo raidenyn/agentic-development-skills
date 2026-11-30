@@ -470,34 +470,6 @@ class InstallHooksTests(unittest.TestCase):
         self.assertIn("core.hooksPath already .githooks", output)
         self.assertEqual(self.hooks_path(repo), ".githooks")
 
-    def test_hook_rejects_non_conventional_header(self):
-        repo = self.make_hook_repo()
-        self.assertEqual(self.install(repo)[0], 0)
-        result = run_git(
-            "commit", "--allow-empty", "-m", "update stuff", cwd=repo, check=False
-        )
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("invalid commit header", result.stderr)
-
-    def test_hook_accepts_conventional_header(self):
-        repo = self.make_hook_repo()
-        self.assertEqual(self.install(repo)[0], 0)
-        result = run_git(
-            "commit", "--allow-empty", "-m", "chore: ok", cwd=repo, check=False
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-
-    def test_hook_applies_in_linked_worktree(self):
-        repo = self.make_hook_repo()
-        self.assertEqual(self.install(repo)[0], 0)
-        wt = repo.parent / "wt"
-        run_git("worktree", "add", "-q", str(wt), cwd=repo)
-        result = run_git(
-            "commit", "--allow-empty", "-m", "update stuff", cwd=wt, check=False
-        )
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("invalid commit header", result.stderr)
-
     def test_refuses_to_replace_another_hooks_path(self):
         repo = self.make_hook_repo()
         run_git("config", "core.hooksPath", "/somewhere/else", cwd=repo)

@@ -199,8 +199,8 @@
 
 **Files:** Modify `.githooks/commit-msg`. Create `tests/integrations/scripts/skills.test.mts` and `tests/integrations/scripts/pages-release.test.mts`.
 
-- [ ] **Step 1:** Change the hook to `exec node "$(git rev-parse --show-toplevel)/scripts/skills.mts" check-commit-msg "$1"`. In the same step, delete `test_hook_accepts_conventional_header`, `test_hook_rejects_non_conventional_header` and `test_hook_applies_in_linked_worktree` from `scripts/test_skills.py`: their fixture copies only `skills.py`, so with the switched hook they fail and would block the verify gate (`FULL_CHECKS` still runs the Python suite until 4.1). Their ports are in 3.3. Run `python3 -m unittest discover -s scripts -p 'test_*.py'` → OK.
-- [ ] **Step 2: Real-git cases.** The file sets the git isolation variables on `process.env` first. A fixture copies `scripts/` and `.githooks/` into a `tempRepo`, runs `chmodSync('.githooks/commit-msg', 0o755)` on the working file, then `git add` and commits, so the index records 100755. Capture hooks in `.git/hooks` are written with `{ mode: 0o755 }`. Cases:
+- [x] **Step 1:** Change the hook to `exec node "$(git rev-parse --show-toplevel)/scripts/skills.mts" check-commit-msg "$1"`. In the same step, delete `test_hook_accepts_conventional_header`, `test_hook_rejects_non_conventional_header` and `test_hook_applies_in_linked_worktree` from `scripts/test_skills.py`: their fixture copies only `skills.py`, so with the switched hook they fail and would block the verify gate (`FULL_CHECKS` still runs the Python suite until 4.1). Their ports are in 3.3. Run `python3 -m unittest discover -s scripts -p 'test_*.py'` → OK.
+- [x] **Step 2: Real-git cases.** The file sets the git isolation variables on `process.env` first. A fixture copies `scripts/` and `.githooks/` into a `tempRepo`, runs `chmodSync('.githooks/commit-msg', 0o755)` on the working file, then `git add` and commits, so the index records 100755. Capture hooks in `.git/hooks` are written with `{ mode: 0o755 }`. Cases:
   - `install-hooks` is idempotent;
   - the hook rejects `update stuff` and accepts `feat: x`;
   - the hook works in a `linkedWorktree`;
@@ -212,15 +212,15 @@
   - the CLI title and file modes;
   - `build-pages` through the CLI writes the catalog;
   - title through the shell: run `sh -c 'node scripts/skills.mts check-commit-msg --text="$TITLE"'` with `TITLE='feat: $(touch pwned)'`; the file `pwned` does not exist afterwards.
-- [ ] **Step 3: No-dependency cases.** The same fixture in a `mkdtemp` that has no `node_modules` above it, plus one skill and its marketplace from `tests/support/skills-repo.mts` `makeRepo`: `check-commit-msg --text "feat: x"` exits 0, `install-hooks` exits 0, and `validate` exits 1 with the hint.
-- [ ] **Step 4:** `claude plugin validate`: write the generated `claude/marketplace.json` into a scratch `.claude-plugin/` and run `pnpm dlx @anthropic-ai/claude-code@2.1.330 plugin validate <scratch>`, using `{ skip: !onPath('pnpm') }`.
-- [ ] **Step 5: `pages-release.test.mts`.** Write `git` and `gh` shell stubs into a temp `bin` on `PATH`. Each stub prints the file from `FAKE_TAGS` or `FAKE_RELEASES` and appends its argv to a log. Assert the exact argv:
+- [x] **Step 3: No-dependency cases.** The same fixture in a `mkdtemp` that has no `node_modules` above it, plus one skill and its marketplace from `tests/support/skills-repo.mts` `makeRepo`: `check-commit-msg --text "feat: x"` exits 0, `install-hooks` exits 0, and `validate` exits 1 with the hint.
+- [x] **Step 4:** `claude plugin validate`: write the generated `claude/marketplace.json` into a scratch `.claude-plugin/` and run `pnpm dlx @anthropic-ai/claude-code@2.1.330 plugin validate <scratch>`, using `{ skip: !onPath('pnpm') }`.
+- [x] **Step 5: `pages-release.test.mts`.** Write `git` and `gh` shell stubs into a temp `bin` on `PATH`. Each stub prints the file from `FAKE_TAGS` or `FAKE_RELEASES` and appends its argv to a log. Assert the exact argv:
   - `git tag --merged origin/main --list v*`;
   - `gh release list --exclude-drafts --exclude-pre-releases --limit 1000 --json tagName -q .[].tagName`.
   Cases: success, orphan, and `git` exiting 1, which must give exit 1 and an empty `GITHUB_OUTPUT`.
-- [ ] **Step 6:** `pnpm run test:integration && pnpm run typecheck && pnpm run lint` → PASS.
-- [ ] **Step 7: Parity check.** `node scripts/skills.mts validate | diff - $B/validate.txt` and `GITHUB_REPOSITORY=raidenyn/agentic-development-skills node scripts/skills.mts build-pages --version 0.0.0-dev --out $B/site-ts && diff -r $B/site $B/site-ts` both print nothing.
-- [ ] **Step 8:** Commit `test: integration tests for the TypeScript skill tooling`.
+- [x] **Step 6:** `pnpm run test:integration && pnpm run typecheck && pnpm run lint` → PASS.
+- [x] **Step 7: Parity check.** `node scripts/skills.mts validate | diff - $B/validate.txt` and `GITHUB_REPOSITORY=raidenyn/agentic-development-skills node scripts/skills.mts build-pages --version 0.0.0-dev --out $B/site-ts && diff -r $B/site $B/site-ts` both print nothing.
+- [x] **Step 8:** Commit `test: integration tests for the TypeScript skill tooling`.
 
 ### Task 10: Switch the remaining callers, remove Python and update the docs
 

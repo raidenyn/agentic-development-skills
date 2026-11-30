@@ -1,0 +1,367 @@
+// Integration tests for the TypeScript skill tooling: the real git commit-msg hook, install-hooks,
+// the CLI title and file modes, build-pages and claude plugin validate. These start real programs,
+// so the git isolation variables go on process.env for the tempRepo and linkedWorktree helpers.
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import {
+  chmodSync,
+  copyFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { delimiter, join, resolve } from 'node:path';
+import test from 'node:test';
+import type { TestContext } from 'node:test';
+
+import { checkCommitMsg, gitCommentChar } from '../../../scripts/skills/commit-msg.mts';
+import { buildPages } from '../../../scripts/skills/pages.mts';
+import { runNode } from '../../support/process.mts';
+import { makeRepo } from '../../support/skills-repo.mts';
+import { linkedWorktree, tempRepo } from '../../support/temp.mts';
+import type { TempRepo } from '../../support/temp.mts';
+
+process.env.GIT_CONFIG_GLOBAL = '/dev/null';
+process.env.GIT_CONFIG_NOSYSTEM = '1';
+process.env.GIT_AUTHOR_NAME = 'Test';
+process.env.GIT_AUTHOR_EMAIL = 'test@example.invalid';
+process.env.GIT_COMMITTER_NAME = 'Test';
+process.env.GIT_COMMITTER_EMAIL = 'test@example.invalid';
+process.env.GIT_TERMINAL_PROMPT = '0';
+
+const ROOT = resolve(import.meta.dirname, '..', '..', '..');
+const CLI = join(ROOT, 'scripts', 'skills.mts');
+const SCISSORS = ' ------------------------ >8 ------------------------';
+
+interface CaptureRepo {
+  repo: TempRepo;
+  capture: string;
+  editor: string;
+}
+
+/** A valid SKILL.md for a skill directory of the same name. */
+function skillMd(name: string): string {
+  return `---\nname: ${name}\ndescription: Use when testing.\n---\n# Demo\n`;
+}
+
+/** A marketplace manifest listing the given skills with one sorted entry each. */
+function marketplace(descriptions: Record<string, string>): string {
+  const plugins = Object.keys(descriptions)
+    .sort()
+    .map((name) => ({
+      name,
+      source: `./skills/${name}`,
+      description: descriptions[name],
+      category: 'development',
+    }));
+  return `${JSON.stringify({ name: 'test-marketplace', owner: { name: 'Test' }, plugins }, null, 2)}\n`;
+}
+
+/**
+ * A real repo with the copied scripts and hook, one valid skill and a matching marketplace.
+ * The hook is made executable before the fixture commit, so the index records 100755 and a
+ * linked worktree checks it out executable.
+ */
+async function fixtureRepo(): Promise<TempRepo> {
+  const repo = await tempRepo({ commit: false });
+  cpSync(join(ROOT, 'scripts'), join(repo.dir, 'scripts'), { recursive: true });
+  cpSync(join(ROOT, '.githooks'), join(repo.dir, '.githooks'), { recursive: true });
+  chmodSync(join(repo.dir, '.githooks', 'commit-msg'), 0o755);
+  await repo.write('skills/demo-skill/SKILL.md', skillMd('demo-skill'));
+  await repo.write('.claude-plugin/marketplace.json', marketplace({ 'demo-skill': 'demo-skill test skill.' }));
+  repo.git('add', '-A');
+  repo.git('commit', '-q', '-m', 'chore: fixture');
+  return repo;
+}
+
+/** Writes an executable script; the explicit chmod makes the mode independent of the umask. */
+function executable(path: string, text: string): void {
+  writeFileSync(path, text, { mode: 0o755 });
+  chmodSync(path, 0o755);
+}
+
+/** Runs git and fails the test on a non-zero status, merging extra environment variables. */
+function runGit(dir: string, args: string[], env: Record<string, string> = {}): void {
+  execFileSync('git', args, {
+    cwd: dir,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, ...env },
+  });
+}
+
+/** Runs git expecting failure and returns the captured stderr. */
+function failedCommit(dir: string, args: string[]): string {
+  try {
+    execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  } catch (error) {
+    return String((error as { stderr?: string }).stderr ?? '');
+  }
+  assert.fail(`git ${args.join(' ')} should have failed`);
+}
+
+/** A fixture repo with a capturing commit-msg hook and an editor that prepends a header. */
+async function captureRepo(t: TestContext): Promise<CaptureRepo> {
+  const repo = await fixtureRepo();
+  t.after(() => repo.cleanup());
+  writeFileSync(join(repo.dir, 'a.txt'), 'a\n');
+  repo.git('add', 'a.txt');
+  const capture = join(repo.dir, 'captured-msg');
+  executable(join(repo.dir, '.git', 'hooks', 'commit-msg'), '#!/bin/sh\ncat "$1" > "$CAPTURE"\n');
+  const editor = join(repo.dir, 'editor.sh');
+  executable(editor, '#!/bin/sh\n{ printf "feat: x\\n\\n"; cat "$1"; } > "$1.tmp"\nmv "$1.tmp" "$1"\n');
+  return { repo, capture, editor };
+}
+
+/** Runs `git [args] commit -v` with the capture hook and editor, returning the hook's file. */
+function verboseCommit(c: CaptureRepo, args: string[] = []): string {
+  runGit(c.repo.dir, [...args, 'commit', '-v'], { CAPTURE: c.capture, GIT_EDITOR: c.editor });
+  return readFileSync(c.capture, 'utf8');
+}
+
+/** Runs a git command that invokes the capture hook. */
+function commitWithHook(c: CaptureRepo, args: string[]): void {
+  runGit(c.repo.dir, args, { CAPTURE: c.capture });
+}
+
+/** True when command is an executable on PATH. */
+function onPath(command: string): boolean {
+  return (process.env.PATH ?? '').split(delimiter).some((dir) => existsSync(join(dir, command)));
+}
+
+// -- install-hooks and the hook ----------------------------------------------------------------
+
+test('install-hooks sets .githooks once and is idempotent', async (t) => {
+  const repo = await fixtureRepo();
+  t.after(() => repo.cleanup());
+  const script = join(repo.dir, 'scripts', 'skills.mts');
+
+  const first = await runNode(script, ['install-hooks'], { cwd: repo.dir });
+  assert.equal(first.code, 0, first.stderr);
+  assert.equal(first.stdout.trim(), 'core.hooksPath set to .githooks');
+
+  const second = await runNode(script, ['install-hooks'], { cwd: repo.dir });
+  assert.equal(second.code, 0, second.stderr);
+  assert.equal(second.stdout.trim(), 'core.hooksPath already .githooks');
+  assert.equal(repo.git('config', 'core.hooksPath').trim(), '.githooks');
+});
+
+test('the hook rejects a non-conventional header and accepts a conventional one', async (t) => {
+  const repo = await fixtureRepo();
+  t.after(() => repo.cleanup());
+  repo.git('config', 'core.hooksPath', '.githooks');
+
+  const stderr = failedCommit(repo.dir, ['commit', '--allow-empty', '-m', 'update stuff']);
+  assert.match(stderr, /invalid commit header/);
+  repo.git('commit', '--allow-empty', '-m', 'feat: x');
+});
+
+test('the hook applies in a linked worktree', async (t) => {
+  const repo = await fixtureRepo();
+  t.after(() => repo.cleanup());
+  repo.git('config', 'core.hooksPath', '.githooks');
+  const wt = await linkedWorktree(repo);
+  try {
+    const stderr = failedCommit(wt.dir, ['commit', '--allow-empty', '-m', 'update stuff']);
+    assert.match(stderr, /invalid commit header/);
+    wt.git('commit', '--allow-empty', '-m', 'feat: x');
+  } finally {
+    await wt.cleanup();
+  }
+});
+
+test('another core.hooksPath value is refused unless --force is given', async (t) => {
+  const repo = await fixtureRepo();
+  t.after(() => repo.cleanup());
+  const script = join(repo.dir, 'scripts', 'skills.mts');
+  repo.git('config', 'core.hooksPath', '/somewhere/else');
+
+  const refused = await runNode(script, ['install-hooks'], { cwd: repo.dir });
+  assert.equal(refused.code, 1);
+  assert.match(refused.stderr, /core\.hooksPath is '\/somewhere\/else'; refusing to replace it \(use --force\)/);
+  assert.equal(repo.git('config', 'core.hooksPath').trim(), '/somewhere/else');
+
+  const forced = await runNode(script, ['install-hooks', '--force'], { cwd: repo.dir });
+  assert.equal(forced.code, 0, forced.stderr);
+  assert.equal(forced.stdout.trim(), 'core.hooksPath set to .githooks');
+  assert.equal(repo.git('config', 'core.hooksPath').trim(), '.githooks');
+});
+
+test('outside a checkout the error has no stack trace', async (t) => {
+  const repo = await fixtureRepo();
+  t.after(() => repo.cleanup());
+  const outside = mkdtempSync(join(tmpdir(), 'no-checkout-'));
+  try {
+    const result = await runNode(join(repo.dir, 'scripts', 'skills.mts'), ['install-hooks'], { cwd: outside });
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /not a git checkout \(or git not found\)/);
+    assert.doesNotMatch(result.stderr, /\n\s+at /);
+  } finally {
+    rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+// -- real git messages -------------------------------------------------------------------------
+
+test('a real verbose commit with the default comment char is accepted', async (t) => {
+  const c = await captureRepo(t);
+  const message = verboseCommit(c);
+  assert.ok(message.includes(`#${SCISSORS}`), message);
+  assert.ok(message.includes('diff --git'), message);
+  assert.equal(checkCommitMsg(message, 'file'), null);
+});
+
+test('a real verbose commit with core.commentChar=; is accepted', async (t) => {
+  const c = await captureRepo(t);
+  const message = verboseCommit(c, ['-c', 'core.commentChar=;']);
+  assert.ok(message.includes(`;${SCISSORS}`), message);
+  assert.ok(message.includes('diff --git'), message);
+  assert.equal(checkCommitMsg(message, 'file', ';'), null);
+});
+
+test('core.commentString takes precedence over core.commentChar', async (t) => {
+  const c = await captureRepo(t);
+  c.repo.git('config', 'core.commentChar', ';');
+  c.repo.git('config', 'core.commentString', '%');
+  assert.equal(gitCommentChar(c.repo.dir), '%');
+
+  const message = verboseCommit(c, ['-c', 'core.commentString=%']);
+  assert.ok(message.includes(`%${SCISSORS}`), message);
+  assert.equal(checkCommitMsg(message, 'file', '%'), null);
+});
+
+test('a real merge message starts with Merge branch and is accepted', async (t) => {
+  const c = await captureRepo(t);
+  commitWithHook(c, ['commit', '--allow-empty', '-m', 'feat: a']);
+  c.repo.git('checkout', '-q', '-b', 'feature');
+  writeFileSync(join(c.repo.dir, 'b.txt'), 'b\n');
+  c.repo.git('add', 'b.txt');
+  commitWithHook(c, ['commit', '-m', 'feat: b']);
+  c.repo.git('checkout', '-q', 'main');
+  writeFileSync(join(c.repo.dir, 'c.txt'), 'c\n');
+  c.repo.git('add', 'c.txt');
+  commitWithHook(c, ['commit', '-m', 'feat: c']);
+  commitWithHook(c, ['merge', '--no-ff', '--no-edit', 'feature']);
+
+  const message = readFileSync(c.capture, 'utf8');
+  assert.ok(message.startsWith("Merge branch 'feature'"), message);
+  assert.equal(checkCommitMsg(message, 'file'), null);
+});
+
+// -- CLI and build -----------------------------------------------------------------------------
+
+test('the title stays data through the workflow shell line', async (t) => {
+  const repo = await fixtureRepo();
+  t.after(() => repo.cleanup());
+  const result = spawnSync('sh', ['-c', 'node scripts/skills.mts check-commit-msg --text="$TITLE"'], {
+    cwd: repo.dir,
+    env: { ...process.env, TITLE: 'feat: $(touch pwned)' },
+    encoding: 'utf8',
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(!existsSync(join(repo.dir, 'pwned')), 'the title was executed as shell code');
+});
+
+test('the CLI checks titles and commit message files', async (t) => {
+  const repo = await fixtureRepo();
+  t.after(() => repo.cleanup());
+  const script = join(repo.dir, 'scripts', 'skills.mts');
+
+  const okTitle = await runNode(script, ['check-commit-msg', '--text=feat(harness-audit): add sandbox checks'], {
+    cwd: repo.dir,
+  });
+  assert.equal(okTitle.code, 0, okTitle.stderr);
+
+  const badTitle = await runNode(script, ['check-commit-msg', '--text=Added sandbox checks'], { cwd: repo.dir });
+  assert.equal(badTitle.code, 1);
+  assert.match(badTitle.stderr, /invalid commit header: 'Added sandbox checks'/);
+
+  const file = join(repo.dir, 'COMMIT_EDITMSG');
+  writeFileSync(file, 'feat: x\n\n# comment\n');
+  const okFile = await runNode(script, ['check-commit-msg', file], { cwd: repo.dir });
+  assert.equal(okFile.code, 0, okFile.stderr);
+
+  writeFileSync(file, 'update stuff\n');
+  const badFile = await runNode(script, ['check-commit-msg', file], { cwd: repo.dir });
+  assert.equal(badFile.code, 1);
+  assert.match(badFile.stderr, /invalid commit header: 'update stuff'/);
+});
+
+test('build-pages writes the catalog through the CLI', async () => {
+  const parent = mkdtempSync(join(tmpdir(), 'build-pages-'));
+  try {
+    const out = join(parent, 'site');
+    const result = await runNode(CLI, ['build-pages', '--version', '0.1.0', '--out', out], {
+      cwd: ROOT,
+      env: { GITHUB_REPOSITORY: 'raidenyn/agentic-development-skills' },
+    });
+    assert.equal(result.code, 0, result.stderr);
+    const index = JSON.parse(readFileSync(join(out, 'opencode', 'index.json'), 'utf8'));
+    const names = index.skills.map((skill: { name: string }) => skill.name);
+    assert.ok(names.includes('harness-audit'), names.join(', '));
+    assert.deepEqual(
+      readFileSync(join(out, 'opencode', 'harness-audit', 'SKILL.md')),
+      readFileSync(join(ROOT, 'skills', 'harness-audit', 'SKILL.md')),
+    );
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+  }
+});
+
+// -- no dependencies ---------------------------------------------------------------------------
+
+test('without node_modules the CLI runs and validate names the install hint', async () => {
+  const temp = mkdtempSync(join(tmpdir(), 'no-node-modules-'));
+  try {
+    const root = await makeRepo(temp, { demo: { 'SKILL.md': skillMd('demo') } });
+    cpSync(join(ROOT, 'scripts'), join(root, 'scripts'), { recursive: true });
+    cpSync(join(ROOT, '.githooks'), join(root, '.githooks'), { recursive: true });
+    chmodSync(join(root, '.githooks', 'commit-msg'), 0o755);
+    runGit(root, ['init', '-q', '-b', 'main']);
+    runGit(root, ['add', '-A']);
+    runGit(root, ['commit', '-q', '-m', 'chore: fixture']);
+    const script = join(root, 'scripts', 'skills.mts');
+
+    const check = await runNode(script, ['check-commit-msg', '--text', 'feat: x'], { cwd: root });
+    assert.equal(check.code, 0, check.stderr);
+
+    const hooks = await runNode(script, ['install-hooks'], { cwd: root });
+    assert.equal(hooks.code, 0, hooks.stderr);
+
+    const validate = await runNode(script, ['validate'], { cwd: root });
+    assert.equal(validate.code, 1);
+    assert.match(validate.stderr, /yaml is required: pnpm install --frozen-lockfile/);
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+// -- claude marketplace ------------------------------------------------------------------------
+
+test('the generated marketplace passes claude plugin validate', { skip: !onPath('pnpm') }, async () => {
+  const temp = mkdtempSync(join(tmpdir(), 'claude-validate-'));
+  try {
+    const root = await makeRepo(temp, { demo: { 'SKILL.md': skillMd('demo') } });
+    const out = join(temp, 'site');
+    assert.equal(await buildPages('0.1.0', out, 'owner/repo', root), 0);
+    const scratch = join(temp, 'scratch');
+    mkdirSync(join(scratch, '.claude-plugin'), { recursive: true });
+    copyFileSync(join(out, 'claude', 'marketplace.json'), join(scratch, '.claude-plugin', 'marketplace.json'));
+
+    const result = spawnSync('pnpm', ['dlx', '@anthropic-ai/claude-code@2.1.330', 'plugin', 'validate', scratch], {
+      cwd: temp,
+      env: process.env,
+      encoding: 'utf8',
+      timeout: 240_000,
+    });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.match(result.stdout + result.stderr, /Validation passed/);
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+});

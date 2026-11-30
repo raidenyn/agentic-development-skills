@@ -1,2 +1,2 @@
 #!/bin/sh
-exec python3 "$(git rev-parse --show-toplevel)/scripts/skills.py" check-commit-msg "$1"
+exec node "$(git rev-parse --show-toplevel)/scripts/skills.mts" check-commit-msg "$1"
