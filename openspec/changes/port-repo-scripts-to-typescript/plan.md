@@ -186,14 +186,14 @@
 
 **Interfaces — Consumes:** `Run` and `realRun`. **Produces:** `selectRelease(tagsOnMain: string[], published: string[]): { tag: string | null; error: string | null }`; `lines(cmd: string, args: string[], run?: Run): string[]`, which throws `Error('<cmd> <args…> failed: …')` on a non-zero status or a spawn error; `main(run?: Run, env?: NodeJS.ProcessEnv): number`.
 
-- [ ] **Step 1: Failing tests.** The 6 `SelectReleaseTests` cases and the 4 CLI cases, all through a fake `Run` and a temp `GITHUB_OUTPUT`:
+- [x] **Step 1: Failing tests.** The 6 `SelectReleaseTests` cases and the 4 CLI cases, all through a fake `Run` and a temp `GITHUB_OUTPUT`:
   - `tag=v0.1.0\nversion=0.1.0\n`;
   - no release → `tag=\n`, with stdout `no published release; nothing to deploy`;
   - orphan → both stderr lines, exit 1, and the output file empty;
   - `v1.10.0` wins over `v1.9.0`.
   Plus `a failing git throws and writes nothing`.
-- [ ] **Step 2–4:** Run → FAIL, implement (stable regex `^v(\d+)\.(\d+)\.(\d+)$`, numeric sort), run → PASS. The entry point catches the thrown error, prints it and exits 1.
-- [ ] **Step 5:** Commit `refactor: port the Pages release picker to TypeScript`.
+- [x] **Step 2–4:** Run → FAIL, implement (stable regex `^v(\d+)\.(\d+)\.(\d+)$`, numeric sort), run → PASS. The entry point catches the thrown error, prints it and exits 1.
+- [x] **Step 5:** Commit `refactor: port the Pages release picker to TypeScript`.
 
 ### Task 9: Hook switch and integration tests
 
