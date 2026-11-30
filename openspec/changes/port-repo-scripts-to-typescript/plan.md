@@ -94,7 +94,7 @@
 
 **Interfaces — Consumes:** `readFrontmatter`, `pyStr`, `pyRepr`. **Produces:** `checkName(name: unknown, where: string, errors: string[]): void`; `validate(root: string, log?: (line: string) => void): Promise<number>`, with every line on stdout; `makeRepo(dir: string, skills: Record<string, Record<string, string>>): Promise<string>`, a port of `make_repo`; and the constants `SPEC_KEYS`, `RESERVED_PREFIXES`, `RESERVED_NAMES`, `MAX_SKILL_LINES = 500` and `NAME_RE`.
 
-- [ ] **Step 1: Failing tests.** One test per message, each asserting the exact line and the summary `N skill(s), E error(s), W warning(s)`. The cases:
+- [x] **Step 1: Failing tests.** One test per message, each asserting the exact line and the summary `N skill(s), E error(s), W warning(s)`. The cases:
   - missing SKILL.md;
   - name missing (`name 'None' must match its directory 'a'`);
   - a name of 65 code points; bad characters; a reserved prefix;
@@ -105,8 +105,8 @@
   - a duplicate entry, and a duplicate entry without a name (`plugin 'None' is listed 2 times`);
   - an unlisted skill, where the hint now names `node scripts/skills.mts new`;
   - a symlinked skill folder is validated like a real one (`statSync`).
-- [ ] **Step 2–4:** Run → FAIL, implement it in small helpers in Python's print order (warnings, then errors, then the summary), run → PASS, and `pnpm run lint` is clean.
-- [ ] **Step 5:** Commit `refactor: port skills validate to TypeScript`.
+- [x] **Step 2–4:** Run → FAIL, implement it in small helpers in Python's print order (warnings, then errors, then the summary), run → PASS, and `pnpm run lint` is clean.
+- [x] **Step 5:** Commit `refactor: port skills validate to TypeScript`.
 
 ### Task 4: new
 
