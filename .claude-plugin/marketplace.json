@@ -84,6 +84,12 @@
       ]
     },
     {
+      "name": "superspec-setup",
+      "source": "./skills/superspec-setup",
+      "description": "Use when onboarding a repository to OpenSpec with the Superspec v6 schema: install it from the raidenyn/superspec fork with its install stamp, decision policy file and reminder. Migrate and update come later.",
+      "category": "development"
+    },
+    {
       "name": "task-publishing",
       "source": "./skills/task-publishing",
       "description": "Publish the task files of a milestone or RFC breakdown to a tracker and keep it in step: a GitHub Project with issues, milestones, blocked-by links, sub-issues and Status, Phase and Area fields.",
