@@ -127,7 +127,7 @@
 
 **Interfaces — Consumes:** `validate`, `pyRepr`. **Produces:** `class BuildError extends Error`; `checkPublishPath(rel: string): void`; `skillFiles(skillDir: string): string[]`; `claudeMarketplace(market: any, version: string, slug: string): any`; `indexPage(market: any, version: string, slug: string): string`; `htmlEscape(s: string): string`; `buildPages(version: string, out: string, slug: string, root: string): Promise<number>`, with errors on stderr.
 
-- [ ] **Step 1: Failing tests.** Port every `BuildPagesTests` case except the CLI and `npx` ones, which go to Task 9. Add:
+- [x] **Step 1: Failing tests.** Port every `BuildPagesTests` case except the CLI and `npx` ones, which go to Task 9. Add:
   - `existing empty out is used`;
   - `failure leaves no catalog`: a skill file with `chmod 0` → exit 1, `out` absent, and no `.build-*` sibling (skipped when `process.getuid?.() === 0`);
   - `non-ASCII is escaped like Python`: a description with `—` appears as `\u2014` in both JSON files and in the HTML snippet;
@@ -137,10 +137,10 @@
   - `htmlEscape("<a href='x'>&\"")` → `&lt;a href=&#x27;x&#x27;&gt;&amp;&quot;`;
   - `invalid version` → `error: invalid version '1.0' (expected X.Y.Z)`;
   - `hidden symlink fails`: `skills/a/.env -> ../x` → exit 1 naming `.env`.
-- [ ] **Step 2:** Run → FAIL.
-- [ ] **Step 3:** Implement. `skillFiles` walks with `readdirSync` and runs `lstatSync` on every entry, hidden ones and `__pycache__` included, rejecting symlinks *before* it skips `.`-prefixed names and `__pycache__`. It returns the paths sorted. `buildPages` follows D5: `mkdtempSync(join(dirname(out), '.build-'))`, `writeFileSync(target, readFileSync(src))`, `chmodSync(temp, 0o755)`, then `renameSync(temp, out)`, which replaces an empty directory, and `rmSync(temp, { recursive: true, force: true })` on failure. The version regex is `^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$`.
-- [ ] **Step 4:** Run → PASS.
-- [ ] **Step 5:** Commit `refactor: port skills build-pages to TypeScript`.
+- [x] **Step 2:** Run → FAIL.
+- [x] **Step 3:** Implement. `skillFiles` walks with `readdirSync` and runs `lstatSync` on every entry, hidden ones and `__pycache__` included, rejecting symlinks *before* it skips `.`-prefixed names and `__pycache__`. It returns the paths sorted. `buildPages` follows D5: `mkdtempSync(join(dirname(out), '.build-'))`, `writeFileSync(target, readFileSync(src))`, `chmodSync(temp, 0o755)`, then `renameSync(temp, out)`, which replaces an empty directory, and `rmSync(temp, { recursive: true, force: true })` on failure. The version regex is `^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$`.
+- [x] **Step 4:** Run → PASS.
+- [x] **Step 5:** Commit `refactor: port skills build-pages to TypeScript`.
 
 ### Task 6: Commit-message check and install-hooks
 
