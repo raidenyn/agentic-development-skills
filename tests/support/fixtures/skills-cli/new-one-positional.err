@@ -1,0 +1,2 @@
+usage: skills.mts new [-h] [--category CATEGORY] name description
+skills.mts new: error: the following arguments are required: description

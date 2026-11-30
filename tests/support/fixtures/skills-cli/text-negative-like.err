@@ -1,0 +1,3 @@
+invalid commit header: '-1abc'
+expected '<type>(<scope>)!: <subject>', e.g. 'feat: add sandbox checks'
+types: feat, fix, perf, docs, chore, ci, build, refactor, test, style, revert

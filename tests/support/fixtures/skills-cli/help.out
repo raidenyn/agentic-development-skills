@@ -1,0 +1,48 @@
+usage: skills.mts [-h]
+                  {validate,new,check-commit-msg,install-hooks,build-pages} ...
+
+Validate and scaffold skills in this repository.
+
+Usage:
+    node scripts/skills.mts validate
+    node scripts/skills.mts new <skill-name> "<description>" [--category CATEGORY]
+    node scripts/skills.mts check-commit-msg [PATH] [--text TITLE]
+    node scripts/skills.mts install-hooks [--force]
+    node scripts/skills.mts build-pages --version X.Y.Z --out DIR
+
+`validate` checks every skills/<name>/SKILL.md against the Agent Skills spec
+(https://agentskills.io/specification) and checks that
+.claude-plugin/marketplace.json lists exactly one plugin entry per skill.
+
+`new` copies template/SKILL.md into skills/<name>/ and adds the matching
+marketplace entry.
+
+`build-pages` validates the repository, then writes the static catalogs for a
+release into DIR: opencode/index.json plus a byte-for-byte copy of every skill
+file under DIR/opencode/<name>/, a URL-based Claude marketplace at
+DIR/claude/marketplace.json, and DIR/index.html with the skill table and the
+install snippets. It builds into a temporary directory and renames it into
+place at the end, so a failed build leaves no partial catalog.
+
+`check-commit-msg` checks a git commit message file (file mode, used by the
+commit-msg hook) or a PR title (title mode) against the Conventional Commits
+header rule.
+
+`install-hooks` points this checkout's `core.hooksPath` at the committed
+`.githooks` directory, so the commit-msg hook runs. It is safe to run again
+and refuses to replace a different value unless `--force` is given.
+
+Requires Node 26 and, for `validate`, `new` and `build-pages`, the `yaml`
+package (`pnpm install --frozen-lockfile`). The YAML import is lazy, so other
+subcommands, `check-commit-msg` and `install-hooks` included, run without it.
+
+positional arguments:
+  {validate,new,check-commit-msg,install-hooks,build-pages}
+    validate            validate all skills and the marketplace manifest
+    new                 scaffold a new skill
+    check-commit-msg    check a commit message or PR title
+    install-hooks       point core.hooksPath at .githooks
+    build-pages         build the static release catalogs
+
+options:
+  -h, --help            show this help message and exit

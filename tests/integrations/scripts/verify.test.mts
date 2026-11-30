@@ -26,31 +26,14 @@ test('an invalid .json file fails the edit run', async () => {
   }
 });
 
-test('a missing PyYAML fails with the install hint', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'repo-verify-'));
-  try {
-    await mkdir(join(dir, 'bin'));
-    await writeFile(join(dir, 'bin', 'python3'), '#!/bin/sh\nexit 1\n');
-    await chmod(join(dir, 'bin', 'python3'), 0o755);
-    const env = {
-      VERIFY_TRIGGER: 'turn-end',
-      VERIFY_CHANGED_FILES: '',
-      PATH: `${join(dir, 'bin')}:${process.env.PATH}`,
-    };
-    const out = await runNode(script, [], { cwd: dir, env });
-    assert.notEqual(out.code, 0);
-    assert.match(out.stderr, /PyYAML is missing: pip install -r requirements-dev\.txt/);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-});
-
 test('a docs-only turn end starts no check', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'repo-verify-'));
   try {
     await mkdir(join(dir, 'bin'));
-    await writeFile(join(dir, 'bin', 'python3'), '#!/bin/sh\nexit 1\n');
-    await chmod(join(dir, 'bin', 'python3'), 0o755);
+    await writeFile(join(dir, 'bin', 'node'), '#!/bin/sh\nexit 1\n');
+    await chmod(join(dir, 'bin', 'node'), 0o755);
+    await writeFile(join(dir, 'bin', 'pnpm'), '#!/bin/sh\nexit 1\n');
+    await chmod(join(dir, 'bin', 'pnpm'), 0o755);
     const changed = join(dir, 'changed.txt');
     await writeFile(changed, 'README.md\n');
     const out = await runNode(script, [], {

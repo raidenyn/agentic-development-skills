@@ -1,0 +1,394 @@
+// The skills CLI, a port of Python's skills.main with argparse replaced by a small layer over
+// util.parseArgs. Help, usage and error text are hardcoded from the argparse golden files under
+// tests/support/fixtures/skills-cli/, which are the authority for this wording. The repo root is
+// derived from this file, so the CLI works from any directory; unit tests call main() in process.
+import { resolve } from 'node:path';
+import { parseArgs } from 'node:util';
+
+import { checkCommitMsgCli } from './skills/commit-msg.mts';
+import { MissingYamlError } from './skills/frontmatter.mts';
+import { installHooksCli } from './skills/hooks.mts';
+import { newSkill } from './skills/new.mts';
+import { buildPages } from './skills/pages.mts';
+import { validate } from './skills/validate.mts';
+
+const ROOT = resolve(import.meta.dirname, '..');
+
+export const DEFAULT_SLUG = 'raidenyn/agentic-development-skills';
+
+const COMMAND_NAMES = ['validate', 'new', 'check-commit-msg', 'install-hooks', 'build-pages'] as const;
+
+const TOP_USAGE = [
+  'usage: skills.mts [-h]',
+  '                  {validate,new,check-commit-msg,install-hooks,build-pages} ...',
+].join('\n');
+
+const TOP_HELP = [
+  'usage: skills.mts [-h]',
+  '                  {validate,new,check-commit-msg,install-hooks,build-pages} ...',
+  '',
+  'Validate and scaffold skills in this repository.',
+  '',
+  'Usage:',
+  '    node scripts/skills.mts validate',
+  '    node scripts/skills.mts new <skill-name> "<description>" [--category CATEGORY]',
+  '    node scripts/skills.mts check-commit-msg [PATH] [--text TITLE]',
+  '    node scripts/skills.mts install-hooks [--force]',
+  '    node scripts/skills.mts build-pages --version X.Y.Z --out DIR',
+  '',
+  '`validate` checks every skills/<name>/SKILL.md against the Agent Skills spec',
+  '(https://agentskills.io/specification) and checks that',
+  '.claude-plugin/marketplace.json lists exactly one plugin entry per skill.',
+  '',
+  '`new` copies template/SKILL.md into skills/<name>/ and adds the matching',
+  'marketplace entry.',
+  '',
+  '`build-pages` validates the repository, then writes the static catalogs for a',
+  'release into DIR: opencode/index.json plus a byte-for-byte copy of every skill',
+  'file under DIR/opencode/<name>/, a URL-based Claude marketplace at',
+  'DIR/claude/marketplace.json, and DIR/index.html with the skill table and the',
+  'install snippets. It builds into a temporary directory and renames it into',
+  'place at the end, so a failed build leaves no partial catalog.',
+  '',
+  '`check-commit-msg` checks a git commit message file (file mode, used by the',
+  'commit-msg hook) or a PR title (title mode) against the Conventional Commits',
+  'header rule.',
+  '',
+  "`install-hooks` points this checkout's `core.hooksPath` at the committed",
+  '`.githooks` directory, so the commit-msg hook runs. It is safe to run again',
+  'and refuses to replace a different value unless `--force` is given.',
+  '',
+  'Requires Node 26 and, for `validate`, `new` and `build-pages`, the `yaml`',
+  'package (`pnpm install --frozen-lockfile`). The YAML import is lazy, so other',
+  'subcommands, `check-commit-msg` and `install-hooks` included, run without it.',
+  '',
+  'positional arguments:',
+  '  {validate,new,check-commit-msg,install-hooks,build-pages}',
+  '    validate            validate all skills and the marketplace manifest',
+  '    new                 scaffold a new skill',
+  '    check-commit-msg    check a commit message or PR title',
+  '    install-hooks       point core.hooksPath at .githooks',
+  '    build-pages         build the static release catalogs',
+  '',
+  'options:',
+  '  -h, --help            show this help message and exit',
+].join('\n');
+
+type OptionSpec = { name: string; takesValue: boolean; required?: boolean };
+type PositionalSpec = { name: string; required: boolean };
+type CommandSpec = {
+  options: OptionSpec[];
+  positionals: PositionalSpec[];
+  usage: string;
+  help: string;
+};
+
+const SPECS: Record<string, CommandSpec> = {
+  validate: {
+    options: [],
+    positionals: [],
+    usage: 'usage: skills.mts validate [-h]',
+    help: ['usage: skills.mts validate [-h]', '', 'options:', '  -h, --help  show this help message and exit'].join(
+      '\n',
+    ),
+  },
+  new: {
+    options: [{ name: '--category', takesValue: true }],
+    positionals: [
+      { name: 'name', required: true },
+      { name: 'description', required: true },
+    ],
+    usage: 'usage: skills.mts new [-h] [--category CATEGORY] name description',
+    help: [
+      'usage: skills.mts new [-h] [--category CATEGORY] name description',
+      '',
+      'positional arguments:',
+      '  name',
+      '  description',
+      '',
+      'options:',
+      '  -h, --help           show this help message and exit',
+      '  --category CATEGORY',
+    ].join('\n'),
+  },
+  'check-commit-msg': {
+    options: [{ name: '--text', takesValue: true }],
+    positionals: [{ name: 'path', required: false }],
+    usage: 'usage: skills.mts check-commit-msg [-h] [--text TITLE] [path]',
+    help: [
+      'usage: skills.mts check-commit-msg [-h] [--text TITLE] [path]',
+      '',
+      'positional arguments:',
+      '  path          commit message file (file mode)',
+      '',
+      'options:',
+      '  -h, --help    show this help message and exit',
+      '  --text TITLE  PR title to check (title mode)',
+    ].join('\n'),
+  },
+  'install-hooks': {
+    options: [{ name: '--force', takesValue: false }],
+    positionals: [],
+    usage: 'usage: skills.mts install-hooks [-h] [--force]',
+    help: [
+      'usage: skills.mts install-hooks [-h] [--force]',
+      '',
+      'options:',
+      '  -h, --help  show this help message and exit',
+      '  --force     replace a different core.hooksPath',
+    ].join('\n'),
+  },
+  'build-pages': {
+    options: [
+      { name: '--version', takesValue: true, required: true },
+      { name: '--out', takesValue: true, required: true },
+    ],
+    positionals: [],
+    usage: 'usage: skills.mts build-pages [-h] --version X.Y.Z --out DIR',
+    help: [
+      'usage: skills.mts build-pages [-h] --version X.Y.Z --out DIR',
+      '',
+      'options:',
+      '  -h, --help       show this help message and exit',
+      '  --version X.Y.Z',
+      '  --out DIR',
+    ].join('\n'),
+  },
+};
+
+type Token = {
+  kind: 'option' | 'positional' | 'option-terminator';
+  name?: string;
+  rawName?: string;
+  index: number;
+  value?: string;
+  inlineValue?: boolean;
+};
+
+type Values = Record<string, string | true>;
+type OkState = { kind: 'ok'; values: Values; positionals: string[]; extras: string[] };
+type ParseOutcome = OkState | { kind: 'help' } | { kind: 'error'; message: string };
+type TopOutcome =
+  | { kind: 'help' }
+  | { kind: 'error'; message: string }
+  | { kind: 'command'; cmd: string; rest: string[] };
+
+// argparse treats a negative-number-like argument as a positional, even inside a short cluster.
+const NEGATIVE_LIKE = /^-\.?\d/;
+
+/** Args that argparse treats as the start of an option, not a value (`-1`, `-` and `-x y` are values). */
+function isOptionLike(token: string): boolean {
+  return token.startsWith('-') && token.length > 1 && !token.includes(' ') && !NEGATIVE_LIKE.test(token);
+}
+
+/** argparse's message for `-h=1` / `--help=1`; its action name is the combined short/long name. */
+function helpValueError(value: string): string {
+  return `argument -h/--help: ignored explicit argument '${value}'`;
+}
+
+/** Builds parseArgs options: help plus one entry per declared option. */
+function parseOptions(spec: CommandSpec): Record<string, { type: 'string' | 'boolean'; short?: string }> {
+  const options: Record<string, { type: 'string' | 'boolean'; short?: string }> = {
+    help: { type: 'boolean', short: 'h' },
+  };
+  for (const option of spec.options) options[option.name.slice(2)] = { type: option.takesValue ? 'string' : 'boolean' };
+  return options;
+}
+
+/** Assigns a positional value to its declared slot, or to the extras in argv order. */
+function collectPositional(value: string, spec: CommandSpec, positionals: string[], extras: string[]): void {
+  if (positionals.length < spec.positionals.length) positionals.push(value);
+  else extras.push(value);
+}
+
+/** Applies a flag token, returning argparse's error when it got an inline value. */
+function collectFlag(option: OptionSpec, token: Token, values: Values): ParseOutcome | null {
+  if (token.inlineValue === true) {
+    return { kind: 'error', message: `argument ${option.name}: ignored explicit argument '${token.value ?? ''}'` };
+  }
+  values[option.name] = true;
+  return null;
+}
+
+/** Applies a whole short-option argument (`-hx`, `-xy`, `-h=1`), which parseArgs splits per letter. */
+function collectShort(rawArg: string, extras: string[]): ParseOutcome | null {
+  if (rawArg.startsWith('-h=')) return { kind: 'error', message: helpValueError(rawArg.slice(3)) };
+  if (rawArg.startsWith('-h')) return { kind: 'help' };
+  extras.push(rawArg);
+  return null;
+}
+
+/** Returns help, or argparse's error when the help flag got an explicit value. */
+function collectHelp(token: Token): ParseOutcome {
+  if (token.inlineValue === true) return { kind: 'error', message: helpValueError(token.value ?? '') };
+  return { kind: 'help' };
+}
+
+/** Applies an option token, returning help, argparse's first error, or null to continue. */
+function collectOption(
+  token: Token,
+  spec: CommandSpec,
+  values: Values,
+  extras: string[],
+  rawArg: string,
+): ParseOutcome | null {
+  const rawName = token.rawName ?? '';
+  if (!rawArg.startsWith('--') && rawArg !== rawName) return collectShort(rawArg, extras);
+  if (rawName === '-h' || rawName === '--help') return collectHelp(token);
+  const option = spec.options.find((candidate) => candidate.name === rawName);
+  if (option === undefined) {
+    extras.push(token.inlineValue === true ? `${rawName}=${token.value ?? ''}` : rawName);
+    return null;
+  }
+  if (!option.takesValue) return collectFlag(option, token, values);
+  if (token.value === undefined || (token.inlineValue !== true && isOptionLike(token.value))) {
+    return { kind: 'error', message: `argument ${rawName}: expected one argument` };
+  }
+  values[rawName] = token.value;
+  return null;
+}
+
+/** Classifies parseArgs tokens into help, argparse's first parse error, or the parsed values. */
+function classifyTokens(tokens: readonly Token[], spec: CommandSpec, argv: string[]): ParseOutcome {
+  const values: Values = {};
+  const positionals: string[] = [];
+  const extras: string[] = [];
+  let lastIndex = -1;
+  for (const token of tokens) {
+    // parseArgs emits one token per letter of a short cluster; the raw argv holds the whole argument.
+    if (token.index === lastIndex) continue;
+    lastIndex = token.index;
+    if (token.kind === 'option-terminator') continue;
+    const rawArg = argv[token.index] ?? '';
+    if (token.kind === 'positional' || NEGATIVE_LIKE.test(rawArg)) {
+      collectPositional(rawArg, spec, positionals, extras);
+      continue;
+    }
+    const outcome = collectOption(token, spec, values, extras, rawArg);
+    if (outcome !== null) return outcome;
+  }
+  return { kind: 'ok', values, positionals, extras };
+}
+
+/** Names of missing required positionals and options, in argparse's action order. */
+function missingNames(spec: CommandSpec, state: OkState): string[] {
+  const missing: string[] = [];
+  for (const [index, positional] of spec.positionals.entries()) {
+    if (positional.required && state.positionals.length <= index) missing.push(positional.name);
+  }
+  for (const option of spec.options) {
+    if (option.required && state.values[option.name] === undefined) missing.push(option.name);
+  }
+  return missing;
+}
+
+/** Splits the top-level argv into help, an argparse error, or a command plus its arguments. */
+function parseTop(argv: string[]): TopOutcome {
+  const first = argv[0];
+  if (first === undefined) return { kind: 'error', message: 'the following arguments are required: cmd' };
+  if (first === '-h' || first === '--help') return { kind: 'help' };
+  if (first.startsWith('--help=')) return { kind: 'error', message: helpValueError(first.slice('--help='.length)) };
+  if (first.startsWith('-h=')) return { kind: 'error', message: helpValueError(first.slice(3)) };
+  if (first.startsWith('-h') && !first.startsWith('--')) return { kind: 'help' };
+  if (Object.hasOwn(SPECS, first)) return { kind: 'command', cmd: first, rest: argv.slice(1) };
+  if (isOptionLike(first)) return { kind: 'error', message: `unrecognized arguments: ${argv.join(' ')}` };
+  return {
+    kind: 'error',
+    message: `argument cmd: invalid choice: '${first}' (choose from ${COMMAND_NAMES.join(', ')})`,
+  };
+}
+
+/** Parses one subcommand, mirroring argparse's error precedence and usage selection. */
+function parseSubcommand(cmd: string, argv: string[]): ParseOutcome {
+  const spec = SPECS[cmd];
+  const parsed = parseArgs({
+    args: argv,
+    options: parseOptions(spec),
+    strict: false,
+    allowPositionals: true,
+    tokens: true,
+  });
+  const outcome = classifyTokens(parsed.tokens as Token[], spec, argv);
+  if (outcome.kind !== 'ok') return outcome;
+  const missing = missingNames(spec, outcome);
+  if (missing.length > 0) {
+    return { kind: 'error', message: `the following arguments are required: ${missing.join(', ')}` };
+  }
+  return outcome;
+}
+
+/** Prints usage and an argparse error to stderr and returns exit code 2. */
+function report(usage: string, prog: string, message: string): number {
+  console.error(`${usage}\n${prog}: error: ${message}`);
+  return 2;
+}
+
+/** Runs the parsed command through the stubbable handler table. */
+async function dispatch(cmd: string, state: OkState, env: NodeJS.ProcessEnv): Promise<number> {
+  switch (cmd) {
+    case 'validate':
+      return commands.validate();
+    case 'new':
+      return commands.new(
+        state.positionals[0],
+        state.positionals[1],
+        (state.values['--category'] as string | undefined) ?? 'development',
+      );
+    case 'check-commit-msg':
+      return commands.checkCommitMsg(state.positionals[0], state.values['--text'] as string | undefined);
+    case 'install-hooks':
+      return commands.installHooks(state.values['--force'] === true);
+    default:
+      return commands.buildPages(
+        state.values['--version'] as string,
+        state.values['--out'] as string,
+        env.GITHUB_REPOSITORY || DEFAULT_SLUG,
+      );
+  }
+}
+
+export const commands = {
+  validate: () => validate(ROOT),
+  new: (name: string, description: string, category: string) => newSkill(name, description, category, ROOT),
+  checkCommitMsg: (path: string | undefined, text: string | undefined) => checkCommitMsgCli(path, text),
+  installHooks: (force: boolean) => installHooksCli(force),
+  buildPages: (version: string, out: string, slug: string) => buildPages(version, out, slug, ROOT),
+};
+
+/** Runs the CLI, returning the process exit code; help goes to stdout, errors to stderr. */
+export async function main(argv: string[], env: NodeJS.ProcessEnv = process.env): Promise<number> {
+  const top = parseTop(argv);
+  if (top.kind === 'help') {
+    console.log(TOP_HELP);
+    return 0;
+  }
+  if (top.kind === 'error') return report(TOP_USAGE, 'skills.mts', top.message);
+
+  const parsed = parseSubcommand(top.cmd, top.rest);
+  if (parsed.kind === 'help') {
+    console.log(SPECS[top.cmd].help);
+    return 0;
+  }
+  if (parsed.kind === 'error') return report(SPECS[top.cmd].usage, `skills.mts ${top.cmd}`, parsed.message);
+
+  const { extras } = parsed;
+  if (extras.length > 0) return report(TOP_USAGE, 'skills.mts', `unrecognized arguments: ${extras.join(' ')}`);
+
+  try {
+    return await dispatch(top.cmd, parsed, env);
+  } catch (error) {
+    if (error instanceof MissingYamlError) {
+      console.error(error.message);
+      return 1;
+    }
+    throw error;
+  }
+}
+
+// import.meta.main is missing before Node 26: fail loudly so the commit hook cannot pass silently.
+if (typeof import.meta.main !== 'boolean') {
+  console.error('skills.mts requires Node 26 (import.meta.main is missing)');
+  process.exitCode = 1;
+} else if (import.meta.main) {
+  process.exitCode = await main(process.argv.slice(2));
+}

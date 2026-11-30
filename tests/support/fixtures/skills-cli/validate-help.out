@@ -1,0 +1,4 @@
+usage: skills.mts validate [-h]
+
+options:
+  -h, --help  show this help message and exit

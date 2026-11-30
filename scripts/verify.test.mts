@@ -1,10 +1,13 @@
 // Unit tests for the verify command's per-file edit checks and the full check list. The spawned-main
 // tests live in tests/integrations/scripts/verify.test.mts.
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { BIOME, BUILD, BUILD_CHECK, VALIDATE } from './affected.mts';
 import { editChecks, FULL_CHECKS, functionLimitHint, FUNCTION_LIMIT_HINT } from './verify.mts';
 
+const ROOT = resolve(import.meta.dirname, '..');
 const POINTER_CHECK = ['node', '.agents/harness/hooked-rules/cli.mjs', 'pointers', '--check'];
 const UNIT = (files: string[]) => [
   'node',
@@ -17,7 +20,7 @@ const UNIT = (files: string[]) => [
 const INTEGRATION = (files: string[]) => ['node', '--disable-warning=ExperimentalWarning', '--test', ...files];
 
 test('editChecks maps a file to its argv list', () => {
-  assert.deepEqual(editChecks('scripts/x.py'), [['python3', '-m', 'py_compile', 'scripts/x.py']]);
+  assert.deepEqual(editChecks('scripts/x.py'), []);
   assert.deepEqual(editChecks('skills/feature-rfc/SKILL.md'), [VALIDATE]);
   assert.deepEqual(editChecks('.claude-plugin/marketplace.json'), [VALIDATE]);
   assert.deepEqual(editChecks('README.md'), []);
@@ -87,8 +90,7 @@ test('edit of an installed copy is not linted', () => {
 test('FULL_CHECKS is the full list and contains the full check', () => {
   assert.ok(FULL_CHECKS.some((c) => c.join(' ') === 'pnpm run check'));
   assert.deepEqual(FULL_CHECKS, [
-    VALIDATE,
-    ['python3', '-m', 'unittest', 'discover', '-s', 'scripts', '-p', 'test_*.py'],
+    ['node', 'scripts/skills.mts', 'validate'],
     ['pnpm', 'run', 'check'],
     ['node', '.agents/harness/hook-runtime/cli.mjs', 'check'],
     ['node', '.agents/harness/verify-gate/cli.mjs', 'check'],
@@ -107,4 +109,51 @@ test('functionLimitHint matches only the two rule names', () => {
   assert.equal(functionLimitHint('lint/complexity/noExcessiveCognitiveComplexity'), FUNCTION_LIMIT_HINT);
   assert.equal(functionLimitHint('lint/complexity/noUselessUndefined'), null);
   assert.equal(functionLimitHint(''), null);
+});
+
+// Local folders an existing clone keeps after pulling: ignored caches and generated sites. The walk
+// skips them so a leftover scripts/__pycache__ does not fail the test.
+const SKIP_DIRS = new Set([
+  'openspec',
+  'node_modules',
+  '.git',
+  '.venv',
+  'venv',
+  'env',
+  '__pycache__',
+  '_release-check',
+  '_site',
+  '.claude',
+]);
+
+/** Repo-relative paths of every file under `rel`, skipping the folders an existing clone may keep. */
+function walk(rel: string): string[] {
+  const out: string[] = [];
+  for (const entry of readdirSync(join(ROOT, rel), { withFileTypes: true })) {
+    const path = rel === '' ? entry.name : `${rel}/${entry.name}`;
+    if (entry.isDirectory()) {
+      if (!SKIP_DIRS.has(entry.name)) out.push(...walk(path));
+    } else {
+      out.push(path);
+    }
+  }
+  return out;
+}
+
+const NO_PYTHON = /setup-python|\bpython3\b|\bpip install\b/;
+
+test('no Python toolchain', () => {
+  const files = walk('');
+  assert.deepEqual(
+    files.filter((file) => file.endsWith('.py')),
+    [],
+  );
+  assert.deepEqual(
+    files.filter((file) => /(^|\/)requirements[^/]*\.txt$/.test(file)),
+    [],
+  );
+  const workflows = files.filter((file) => /^\.github\/workflows\/[^/]+\.yml$/.test(file));
+  assert.ok(workflows.length > 0, 'no workflow files found');
+  for (const file of workflows) assert.doesNotMatch(readFileSync(join(ROOT, file), 'utf8'), NO_PYTHON, file);
+  for (const argv of FULL_CHECKS) assert.notEqual(argv[0], 'python3', `FULL_CHECKS runs ${argv.join(' ')}`);
 });

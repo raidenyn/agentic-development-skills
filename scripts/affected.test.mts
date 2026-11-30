@@ -61,8 +61,11 @@ const fixture: Record<string, string> = {
   'scripts/verify.mts': "import { affected } from './affected.mts';\nexport const verify = affected;\n",
   'scripts/build.mts': 'export const build = 1;\n',
   'scripts/build.test.mts': "import { build } from './build.mts';\nexport const x = build;\n",
-  'scripts/skills.py': '',
-  'scripts/test_skills.py': '',
+  'scripts/skills.mts': "import { pages } from './skills/pages.mts';\nexport const skills = pages;\n",
+  'scripts/skills.test.mts': "import { skills } from './skills.mts';\nexport const y = skills;\n",
+  'scripts/skills/pages.mts': 'export const pages = 1;\n',
+  'scripts/skills/pages.test.mts': "import { pages } from './pages.mts';\nexport const x = pages;\n",
+  'tests/integrations/scripts/skills.test.mts': '// skills integration test\n',
   'README.md': '# readme\n',
   'AGENTS.md': '# agents\n',
   'openspec/specs/x/spec.md': '# spec\n',
@@ -87,6 +90,8 @@ const INTEGRATION = (files: string[]): string[] => [
 const ALL_UNIT = [
   'scripts/affected.test.mts',
   'scripts/build.test.mts',
+  'scripts/skills.test.mts',
+  'scripts/skills/pages.test.mts',
   'src/hook-runtime/lib/supervisor.test.mts',
   'src/tool/a.test.mts',
   'src/tool/b.test.mts',
@@ -129,7 +134,7 @@ test('an ASSETS path inside a template interpolation is a dependency', () => {
 });
 
 test('a deleted path is not passed to a command that cannot accept it', () => {
-  assert.deepEqual(planChecks(['src/tool/gone.mts', 'scripts/test_gone.py'], 'full', root), [
+  assert.deepEqual(planChecks(['src/tool/gone.mts', 'scripts/skills/gone.mts'], 'full', root), [
     BUILD_CHECK,
     TYPECHECK,
     INTEGRATION(['tests/integrations/build/no-tests-shipped.test.mts', 'tests/integrations/build/vendored.test.mts']),
@@ -223,8 +228,15 @@ test('a script selects its named integration test and the build tests', () => {
   ]);
 });
 
-test('a Python source selects its test module', () => {
-  assert.deepEqual(planChecks(['scripts/skills.py'], 'full', root), [
-    ['python3', '-m', 'unittest', 'scripts.test_skills'],
+test('a skill tooling module selects its unit tests and the skills integration test', () => {
+  assert.deepEqual(planChecks(['scripts/skills/pages.mts'], 'full', root), [
+    [BIOME, 'check', 'scripts/skills/pages.mts'],
+    TYPECHECK,
+    UNIT(['scripts/skills.test.mts', 'scripts/skills/pages.test.mts']),
+    INTEGRATION(['tests/integrations/scripts/skills.test.mts']),
   ]);
+});
+
+test('a .py path runs the full checks', () => {
+  assert.equal(planChecks(['scripts/x.py'], 'full', root), null);
 });

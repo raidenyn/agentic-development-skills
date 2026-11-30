@@ -4,15 +4,12 @@
 import { spawnSync } from 'node:child_process';
 import type { SpawnSyncReturns } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 
 import { editChecks, INSTALL_CHECKS, planChecks, POINTERS, VALIDATE } from './affected.mts';
 
 export { editChecks } from './affected.mts';
 
-const PY_ALL = ['python3', '-m', 'unittest', 'discover', '-s', 'scripts', '-p', 'test_*.py'];
-
-export const FULL_CHECKS: string[][] = [VALIDATE, PY_ALL, ['pnpm', 'run', 'check'], ...INSTALL_CHECKS, POINTERS];
+export const FULL_CHECKS: string[][] = [VALIDATE, ['pnpm', 'run', 'check'], ...INSTALL_CHECKS, POINTERS];
 
 function jsonProblem(relPath: string): string | null {
   if (!relPath.endsWith('.json') || !existsSync(relPath)) return null;
@@ -22,13 +19,6 @@ function jsonProblem(relPath: string): string | null {
   } catch (error) {
     return `${relPath}: ${(error as Error).message}`;
   }
-}
-
-// The Python checks import PyYAML; without it the failure should say how to fix the environment.
-function pyYamlProblem(argv: string[]): string | null {
-  if (argv[0] !== 'python3' || argv.includes('py_compile')) return null;
-  const probe = spawnSync('python3', ['-c', 'import yaml'], { stdio: 'ignore' });
-  return probe.status === 0 ? null : 'PyYAML is missing: pip install -r requirements-dev.txt';
 }
 
 // The two Biome rules that report a function too big to pass. Neither has an automatic fix, so the hint
@@ -90,11 +80,6 @@ function failureReason(result: SpawnSyncReturns<string | Buffer>): string {
 
 // With `quiet` the check's output is held back and shown only when it fails, so a passing edit prints nothing.
 function run(argv: string[], quiet = false): boolean {
-  const missing = pyYamlProblem(argv);
-  if (missing) {
-    console.error(`verify: ${missing}`);
-    return false;
-  }
   const result = spawnCheck(argv, quiet);
   if (result.status === 0) return true;
   const captured = quiet ? replayOutput(result) : '';
@@ -130,4 +115,4 @@ function main(): number {
   return 0;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) process.exitCode = main();
+if (import.meta.main) process.exitCode = main();

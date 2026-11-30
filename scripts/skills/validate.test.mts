@@ -1,0 +1,331 @@
+// Unit tests for validate, ported from the Python messages one report at a time. Every temp repo
+// lives under one mkdtemp directory; nothing here starts another program.
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test, { after } from 'node:test';
+
+import { makeRepo } from '../../tests/support/skills-repo.mts';
+import { validate } from './validate.mts';
+
+const root = await mkdtemp(join(tmpdir(), 'validate-'));
+
+after(async () => {
+  await rm(root, { recursive: true, force: true });
+});
+
+/** A SKILL.md whose frontmatter is the given lines. */
+function skill(fields: string[], body = '# Demo\n'): string {
+  return `---\n${fields.join('\n')}\n---\n\n${body}`;
+}
+
+/** Writes a test repo under the shared temp root. */
+async function make(skills: Record<string, Record<string, string>>): Promise<string> {
+  return makeRepo(await mkdtemp(join(root, 'repo-')), skills);
+}
+
+/** Runs validate over repo, collecting every printed line. */
+async function run(repo: string): Promise<{ code: number; lines: string[] }> {
+  const lines: string[] = [];
+  const code = await validate(repo, (line) => lines.push(line));
+  return { code, lines };
+}
+
+/** Replaces the repo's marketplace with the given plugin entries. */
+async function writeMarketplace(repo: string, plugins: unknown[]): Promise<void> {
+  const market = { name: 'test-marketplace', owner: { name: 'Test' }, plugins };
+  await writeFile(join(repo, '.claude-plugin', 'marketplace.json'), `${JSON.stringify(market, null, 2)}\n`);
+}
+
+const validSkill = (name: string): Record<string, string> => ({
+  'SKILL.md': skill([`name: ${name}`, 'description: Use when testing.']),
+});
+
+test('missing SKILL.md is reported and the skill is not counted', async () => {
+  const repo = await make({ a: { 'README.md': 'x\n' } });
+  assert.deepEqual(await run(repo), {
+    code: 1,
+    lines: [
+      'error: skills/a: missing SKILL.md',
+      'error: .claude-plugin/marketplace.json plugins[0]: no skill directory skills/a/',
+      '0 skill(s), 2 error(s), 0 warning(s)',
+    ],
+  });
+});
+
+test('an unparseable SKILL.md is reported and the skill is not counted', async () => {
+  const repo = await make({ a: { 'SKILL.md': 'name: a\n' } });
+  assert.deepEqual(await run(repo), {
+    code: 1,
+    lines: [
+      "error: skills/a/SKILL.md: SKILL.md must start with a '---' YAML frontmatter block",
+      'error: .claude-plugin/marketplace.json plugins[0]: no skill directory skills/a/',
+      '0 skill(s), 2 error(s), 0 warning(s)',
+    ],
+  });
+});
+
+test('name missing prints None and must match its directory', async () => {
+  const repo = await make({ a: { 'SKILL.md': skill(['description: Use when testing.']) } });
+  assert.deepEqual(await run(repo), {
+    code: 1,
+    lines: [
+      'error: skills/a/SKILL.md: name is required',
+      "error: skills/a/SKILL.md: name 'None' must match its directory 'a'",
+      '1 skill(s), 2 error(s), 0 warning(s)',
+    ],
+  });
+});
+
+test('a name of 65 code points is too long', async () => {
+  const name = 'a'.repeat(65);
+  const repo = await make({ [name]: { 'SKILL.md': skill([`name: ${name}`, 'description: Use when testing.']) } });
+  assert.deepEqual(await run(repo), {
+    code: 1,
+    lines: [
+      `error: skills/${name}/SKILL.md: name '${name}' is longer than 64 characters`,
+      `error: .claude-plugin/marketplace.json plugins[0]: name '${name}' is longer than 64 characters`,
+      '1 skill(s), 2 error(s), 0 warning(s)',
+    ],
+  });
+});
+
+test('bad name characters are reported for the skill and the entry', async () => {
+  const name = 'Bad_Name';
+  const repo = await make({ [name]: { 'SKILL.md': skill([`name: ${name}`, 'description: Use when testing.']) } });
+  const message = 'must be lowercase a-z, 0-9 and single hyphens, with no leading or trailing hyphen';
+  assert.deepEqual(await run(repo), {
+    code: 1,
+    lines: [
+      `error: skills/${name}/SKILL.md: name '${name}' ${message}`,
+      `error: .claude-plugin/marketplace.json plugins[0]: name '${name}' ${message}`,
+      '1 skill(s), 2 error(s), 0 warning(s)',
+    ],
+  });
+});
+
+test('a trailing newline in the name gives only the directory mismatch', async () => {
+  const repo = await make({
+    abc: { 'SKILL.md': skill(['name: |', '  abc', 'description: Use when testing.']) },
+  });
+  assert.deepEqual(await run(repo), {
+    code: 1,
+    lines: [
+      "error: skills/abc/SKILL.md: name 'abc\n' must match its directory 'abc'",
+      '1 skill(s), 1 error(s), 0 warning(s)',
+    ],
+  });
+});
+
+test('a reserved prefix is reported for the skill and the entry', async () => {
+  const name = 'claude-tool';
+  const repo = await make({ [name]: { 'SKILL.md': skill([`name: ${name}`, 'description: Use when testing.']) } });
+  assert.deepEqual(await run(repo), {
+    code: 1,
+    lines: [
+      `error: skills/${name}/SKILL.md: name '${name}' is reserved by Claude Code for plugins`,
+      `error: .claude-plugin/marketplace.json plugins[0]: name '${name}' is reserved by Claude Code for plugins`,
+      '1 skill(s), 2 error(s), 0 warning(s)',
+    ],
+  });
+});
+
+test('description missing', async () => {
+  const repo = await make({ a: { 'SKILL.md': skill(['name: a']) } });
+  assert.deepEqual(await run(repo), {
+    code: 1,
+    lines: ['error: skills/a/SKILL.md: description is required', '1 skill(s), 1 error(s), 0 warning(s)'],
+  });
+});
+
+test('a 1025 code point description with an emoji is too long', async () => {
+  const description = `${'a'.repeat(1024)}😀`;
+  const repo = await make({ a: { 'SKILL.md': skill(['name: a', `description: ${description}`]) } });
+  assert.deepEqual(await run(repo), {
+    code: 1,
+    lines: [
+      'error: skills/a/SKILL.md: description is 1025 characters (max 1024)',
+      '1 skill(s), 1 error(s), 0 warning(s)',
+    ],
+  });
+});
+
+test('a description with < is reported', async () => {
+  const repo = await make({ a: { 'SKILL.md': skill(['name: a', 'description: Use when <x> is set.']) } });
+  assert.deepEqual(await run(repo), {
+    code: 1,
+    lines: [
+      "error: skills/a/SKILL.md: description must not contain '<' or '>'",
+      '1 skill(s), 1 error(s), 0 warning(s)',
+    ],
+  });
+});
+
+test('metadata with a number value is reported', async () => {
+  const repo = await make({
+    a: { 'SKILL.md': skill(['name: a', 'description: Use when testing.', 'metadata:', '  version: 1']) },
+  });
+  assert.deepEqual(await run(repo), {
+    code: 1,
+    lines: [
+      'error: skills/a/SKILL.md: metadata must be a map of string values (quote numbers)',
+      '1 skill(s), 1 error(s), 0 warning(s)',
+    ],
+  });
+});
+
+test('scalar metadata is reported', async () => {
+  const repo = await make({
+    a: { 'SKILL.md': skill(['name: a', 'description: Use when testing.', 'metadata: 2024-01-01']) },
+  });
+  assert.deepEqual(await run(repo), {
+    code: 1,
+    lines: [
+      'error: skills/a/SKILL.md: metadata must be a map of string values (quote numbers)',
+      '1 skill(s), 1 error(s), 0 warning(s)',
+    ],
+  });
+});
+
+test('non-spec keys are a sorted warning', async () => {
+  const repo = await make({
+    a: { 'SKILL.md': skill(['name: a', 'description: Use when testing.', 'foo: bar', 'x-y: z']) },
+  });
+  assert.deepEqual(await run(repo), {
+    code: 0,
+    lines: [
+      "warning: skills/a/SKILL.md: non-spec keys ['foo', 'x-y'] work in Claude Code but are rejected by claude.ai and the Skills API",
+      '1 skill(s), 0 error(s), 1 warning(s)',
+    ],
+  });
+});
+
+test('more than 500 lines is a warning', async () => {
+  const text = `---\nname: a\ndescription: Use when testing.\n---\n${'x\n'.repeat(496)}`;
+  const repo = await make({ a: { 'SKILL.md': text } });
+  assert.deepEqual(await run(repo), {
+    code: 0,
+    lines: [
+      'warning: skills/a/SKILL.md: 501 lines; consider moving detail into references/ (guideline is under 500)',
+      '1 skill(s), 0 error(s), 1 warning(s)',
+    ],
+  });
+});
+
+test('an unreadable marketplace reports the prefix and continues', async () => {
+  const repo = await make({ a: validSkill('a') });
+  await rm(join(repo, '.claude-plugin', 'marketplace.json'));
+  const result = await run(repo);
+  assert.equal(result.code, 1);
+  assert.equal(result.lines.length, 3);
+  assert.ok(result.lines[0].startsWith('error: .claude-plugin/marketplace.json: cannot read: '));
+  assert.deepEqual(result.lines.slice(1), [
+    'error: skills/a/: not listed in .claude-plugin/marketplace.json (add an entry, or create skills with: node scripts/skills.mts new)',
+    '1 skill(s), 2 error(s), 0 warning(s)',
+  ]);
+});
+
+test('a wrong source path is reported', async () => {
+  const repo = await make({ a: validSkill('a') });
+  await writeMarketplace(repo, [
+    { name: 'a', source: './skills/wrong', description: 'a test skill.', category: 'development' },
+  ]);
+  assert.deepEqual(await run(repo), {
+    code: 1,
+    lines: [
+      "error: .claude-plugin/marketplace.json plugins[0]: source must be './skills/a', found './skills/wrong'",
+      '1 skill(s), 1 error(s), 0 warning(s)',
+    ],
+  });
+});
+
+test('an object source prints as a Python dict', async () => {
+  const repo = await make({ a: validSkill('a') });
+  await writeMarketplace(repo, [
+    { name: 'a', source: { source: 'github', repo: 'o/r' }, description: 'a test skill.', category: 'development' },
+  ]);
+  assert.deepEqual(await run(repo), {
+    code: 1,
+    lines: [
+      "error: .claude-plugin/marketplace.json plugins[0]: source must be './skills/a', found '{'source': 'github', 'repo': 'o/r'}'",
+      '1 skill(s), 1 error(s), 0 warning(s)',
+    ],
+  });
+});
+
+test('an entry with no skill folder is reported', async () => {
+  const repo = await make({});
+  await writeMarketplace(repo, [
+    { name: 'ghost', source: './skills/ghost', description: 'ghost test skill.', category: 'development' },
+  ]);
+  assert.deepEqual(await run(repo), {
+    code: 1,
+    lines: [
+      'error: .claude-plugin/marketplace.json plugins[0]: no skill directory skills/ghost/',
+      '0 skill(s), 1 error(s), 0 warning(s)',
+    ],
+  });
+});
+
+test('a marketplace entry without a description is reported', async () => {
+  const repo = await make({ a: validSkill('a') });
+  await writeMarketplace(repo, [{ name: 'a', source: './skills/a', description: '' }]);
+  assert.deepEqual(await run(repo), {
+    code: 1,
+    lines: [
+      'error: .claude-plugin/marketplace.json plugins[0]: description is required',
+      '1 skill(s), 1 error(s), 0 warning(s)',
+    ],
+  });
+});
+
+test('a duplicate entry is reported once', async () => {
+  const repo = await make({ a: validSkill('a') });
+  const entry = { name: 'a', source: './skills/a', description: 'a test skill.', category: 'development' };
+  await writeMarketplace(repo, [entry, entry]);
+  assert.deepEqual(await run(repo), {
+    code: 1,
+    lines: [
+      "error: .claude-plugin/marketplace.json: plugin 'a' is listed 2 times",
+      '1 skill(s), 1 error(s), 0 warning(s)',
+    ],
+  });
+});
+
+test('a duplicate entry without a name prints None', async () => {
+  const repo = await make({});
+  const entry = { source: './skills/None', description: 'x' };
+  await writeMarketplace(repo, [entry, entry]);
+  assert.deepEqual(await run(repo), {
+    code: 1,
+    lines: [
+      'error: .claude-plugin/marketplace.json plugins[0]: name is required',
+      'error: .claude-plugin/marketplace.json plugins[0]: no skill directory skills/None/',
+      'error: .claude-plugin/marketplace.json plugins[1]: name is required',
+      'error: .claude-plugin/marketplace.json plugins[1]: no skill directory skills/None/',
+      "error: .claude-plugin/marketplace.json: plugin 'None' is listed 2 times",
+      '0 skill(s), 5 error(s), 0 warning(s)',
+    ],
+  });
+});
+
+test('an unlisted skill names the Node scaffolding command', async () => {
+  const repo = await make({ a: validSkill('a') });
+  await writeMarketplace(repo, []);
+  assert.deepEqual(await run(repo), {
+    code: 1,
+    lines: [
+      'error: skills/a/: not listed in .claude-plugin/marketplace.json (add an entry, or create skills with: node scripts/skills.mts new)',
+      '1 skill(s), 1 error(s), 0 warning(s)',
+    ],
+  });
+});
+
+test('a symlinked skill folder is validated like a real one', async () => {
+  const repo = await make({ a: validSkill('a') });
+  await mkdir(join(repo, 'real'));
+  await rename(join(repo, 'skills', 'a'), join(repo, 'real', 'a'));
+  await symlink(join(repo, 'real', 'a'), join(repo, 'skills', 'a'), 'dir');
+  assert.deepEqual(await run(repo), { code: 0, lines: ['1 skill(s), 0 error(s), 0 warning(s)'] });
+});
