@@ -1,0 +1,140 @@
+// superspec-setup's two whole-file templates (design D4/D5/D6): the hooked rule onboard copies
+// and the decision policy it installs. Integration only: the real hook runtime and hooked-rules
+// are installed in a temp repo and their copied CLIs run there.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { after, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { ASSETS } from '../../support/assets.mts';
+import { runNode } from '../../support/process.mts';
+import { tempRepo } from '../../support/temp.mts';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+const REMINDER = join(ROOT, 'skills', 'superspec-setup', 'references', 'superspec-reminder.md');
+const POLICY = join(ROOT, 'skills', 'superspec-setup', 'references', 'decision-policy.md');
+const INSTALLED = '.agents/harness/hooked-rules/cli.mjs';
+const CONFIG = '.agents/harness.json';
+const RULE = '.agents/hooked-rules/superspec-reminder.md';
+const STOP = 'superspec-finalize-pending';
+
+const cleanups: any[] = [];
+after(async () => {
+  for (const cleanup of cleanups.reverse()) await cleanup();
+});
+
+async function repo(files: Record<string, string> = {}) {
+  const r = await tempRepo({ files });
+  cleanups.push(r.cleanup);
+  return r;
+}
+
+const read = (r: any, rel: string) => readFileSync(join(r.dir, rel), 'utf8');
+const run = (r: any, script: string, ...args: string[]) => runNode(script, args, { cwd: r.dir });
+
+/** Writes the hooked-rules config section, keeping the other tools' sections. */
+async function setStops(r: any, stops: string[]): Promise<void> {
+  const config = JSON.parse(read(r, CONFIG));
+  config['hooked-rules'] = { ...(config['hooked-rules'] ?? {}), stops };
+  await r.write(CONFIG, `${JSON.stringify(config, null, 2)}\n`);
+}
+
+/** A temp repo with both harness tools installed and the reminder template copied in. */
+async function installedRepo() {
+  const r = await repo({ 'AGENTS.md': '' });
+  for (const tool of [ASSETS.hookRuntime, ASSETS.hookedRules]) {
+    const out = await run(r, join(tool, 'cli.mjs'), 'install', '--repo', r.dir);
+    assert.equal(out.code, 0, out.stderr);
+  }
+  await r.write(RULE, readFileSync(REMINDER, 'utf8'));
+  return r;
+}
+
+/** The merge SKILL.md describes: add the predicate to `stops` only when it is absent. */
+const mergeStop = (stops: string[]): string[] => (stops.includes(STOP) ? stops : [...stops, STOP]);
+
+const FRONTMATTER = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/;
+function splitRule(text: string): { fm: string; body: string } {
+  const match = FRONTMATTER.exec(text);
+  assert.ok(match !== null, 'the reminder has frontmatter and a body');
+  return { fm: match[1] as string, body: match[2] as string };
+}
+
+function list(fm: string, key: string): string[] {
+  const line = fm.split('\n').find((candidate) => candidate.startsWith(`${key}: `));
+  assert.ok(line !== undefined, `${key} is in the frontmatter`);
+  return JSON.parse(line.slice(key.length + 2));
+}
+
+test('reminder template passes hooked-rules check and pointers --check', async () => {
+  const r = await installedRepo();
+  await setStops(r, [STOP]);
+
+  for (const args of [['pointers'], ['check'], ['pointers', '--check']]) {
+    const out = await run(r, join(r.dir, INSTALLED), ...args);
+    assert.equal(out.code, 0, `${args.join(' ')}\n${out.stderr}`);
+  }
+  assert.ok(read(r, 'AGENTS.md').includes(RULE), 'the AGENTS.md block names the rule');
+});
+
+test('stop merge adds no duplicate', async () => {
+  const r = await installedRepo();
+  await setStops(r, [STOP]);
+
+  // Apply the merge twice; the second pass sees the predicate already on.
+  for (let pass = 0; pass < 2; pass += 1) {
+    const current = JSON.parse(read(r, CONFIG))['hooked-rules'].stops;
+    await setStops(r, mergeStop(current));
+  }
+
+  assert.deepEqual(JSON.parse(read(r, CONFIG))['hooked-rules'].stops, [STOP]);
+  const check = await run(r, join(r.dir, INSTALLED), 'check');
+  assert.equal(check.code, 0, check.stderr);
+});
+
+test('reminder only points', () => {
+  const { fm, body } = splitRule(readFileSync(REMINDER, 'utf8'));
+  const pointer = fm.split('\n').find((line) => line.startsWith('pointer: '));
+  assert.ok(pointer !== undefined, 'the frontmatter has a pointer');
+  assert.equal(
+    JSON.parse(pointer.slice('pointer: '.length)),
+    'Superspec: before each step reread its instructions; decide by openspec/decision-policy.md',
+  );
+
+  assert.ok(list(fm, 'skills').includes('openspec-apply-change'), 'skills lists the apply skill');
+  assert.deepEqual(list(fm, 'stops'), [STOP]);
+
+  for (const command of ['gh pr create --title x', 'gh pr ready']) {
+    assert.ok(
+      list(fm, 'gates').some((source) => new RegExp(source, 'u').test(command)),
+      `a gate matches ${command}`,
+    );
+  }
+  assert.ok(
+    list(fm, 'commands').some((source) => new RegExp(source, 'u').test('git push origin main')),
+    'a command matches git push',
+  );
+
+  const lines = body.trim().split('\n');
+  assert.ok(lines.length <= 6, `the body has ${lines.length} lines, over 6`);
+  for (const place of [
+    'openspec instructions <step> --change <name>',
+    'finalize',
+    'openspec/schemas/superspec/schema.yaml',
+    'openspec/decision-policy.md',
+  ]) {
+    assert.ok(body.includes(place), `the body names ${place}`);
+  }
+});
+
+test('policy template has the required rows', () => {
+  const text = readFileSync(POLICY, 'utf8');
+  for (const phrase of ['No row fits', 'Any other new dependency', 'every option completes the change']) {
+    assert.ok(text.includes(phrase), `the policy has ${phrase}`);
+  }
+  for (const schemaText of ['change/<change-name>', 'finalize copies']) {
+    assert.ok(!text.includes(schemaText), `the policy does not restate ${schemaText}`);
+  }
+  const rows = text.split('\n').filter((line) => line.startsWith('|'));
+  assert.equal(rows.length - 2, 10, 'the ten decision rows, plus a header and separator');
+});
