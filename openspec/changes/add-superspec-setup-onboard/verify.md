@@ -48,7 +48,7 @@ compare with `openspec/specs/<capability>/spec.md`:
 
 | Capability | Sync status | Notes |
 |---|---|---|
-| `superspec-onboarding` | ✗ pending sync | New capability; `openspec/specs/superspec-onboarding/spec.md` does not exist yet. The finalize artifact's sync step creates it. |
+| `superspec-onboarding` | ✗ pending sync | New capability; `openspec/specs/superspec-onboarding/spec.md` does not exist yet. The archive artifact's sync step creates it. |
 
 ---
 
@@ -95,8 +95,9 @@ opens or updates the pull request. That is the expected pre-finalize state.
 
 **Next step**:
 
-Run the `finalize` artifact: sync `superspec-onboarding` into `openspec/specs/`, merge
-and push the branch, open the pull request, and then archive the change.
+After PR review, run `/opsx:archive` on this feature branch: it syncs
+`superspec-onboarding` into `openspec/specs/`, moves the change directory into the
+archive, and updates PR #98; then merge the PR.
 
 > **Convergence loop reminder**:
 > - PASS / PASS_WITH_WARNINGS → `/opsx:continue` advances to the finalize
