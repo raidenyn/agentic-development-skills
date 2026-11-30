@@ -48,15 +48,15 @@ The type check, lint and format checks for this repository's Node code, and wher
 - **THEN** `pnpm run check` exits 0
 
 ### Requirement: The verify gate runs the checks
-`scripts/verify.mts` SHALL run `pnpm run check` as part of its full checks. On an edit trigger it SHALL run Biome on an edited `.mts` or `.mjs` file that is not generated, SHALL run the build when the edited file is under `src/`, and SHALL run the unit suite (Requirement: The verify gate runs the unit suite on edits). On an edit trigger it SHALL capture each check's output and print it only when that check fails, so a passing edit run prints nothing. When a failing check's captured output names `noExcessiveCognitiveComplexity` or `noExcessiveLinesPerFunction`, it SHALL print one hint line after that output and before the `verify: failed` line. The hint SHALL say to split the function by responsibility, and not to raise an override in `biome.json`, add `biome-ignore` or split the file to pass.
+`scripts/verify.mts` SHALL read `VERIFY_CHANGED_FILES` for `task` and `turn-end` and `VERIFY_FILE` for `edit`, and run only the checks those paths select (Requirement: The verify gate runs related tests). It SHALL fall back to `FULL_CHECKS`, including `pnpm run check`, when a path is unknown or repo-global and when a full run has no changed list. `pnpm run check` SHALL remain the full check in CI. On an edit trigger it SHALL run Biome on an edited `.mts` or `.mjs` file that is not generated or a fixture, SHALL run the build when the edited file is under `src/`, SHALL run the build check when it is a generated asset or `scripts/build.mts`, and SHALL run only the related unit tests. On an edit trigger it SHALL capture each check's output and print it only when that check fails, so a passing edit run prints nothing. When a failing check's captured output names `noExcessiveCognitiveComplexity` or `noExcessiveLinesPerFunction`, it SHALL print one hint line after that output and before the `verify: failed` line. The hint SHALL say to split the function by responsibility, and not to raise an override in `biome.json`, add `biome-ignore` or split the file to pass.
 
 #### Scenario: Edit of a shipped source file
 - **WHEN** the verify command runs with `VERIFY_TRIGGER=edit` and `VERIFY_FILE=src/verify-gate/lib/run.mts`
-- **THEN** it runs Biome on that file and then `node scripts/build.mts`
+- **THEN** it runs Biome on that file, `node scripts/build.mts`, and only the unit tests whose imports reach that file
 
 #### Scenario: Edit of a generated file
 - **WHEN** the verify command runs with `VERIFY_TRIGGER=edit` and `VERIFY_FILE` under `skills/agent-harness-verify-gate/assets/`
-- **THEN** it runs `node scripts/build.mts --check`, which fails and names the file
+- **THEN** it runs `node scripts/build.mts --check`, which fails and names the file, and `scripts/skills.py validate`
 
 #### Scenario: Passing edit prints nothing
 - **WHEN** the verify command runs with `VERIFY_TRIGGER=edit` and every check for `VERIFY_FILE` passes after printing a summary
@@ -66,9 +66,13 @@ The type check, lint and format checks for this repository's Node code, and wher
 - **WHEN** a check for `VERIFY_FILE` exits non-zero after printing a diagnostic
 - **THEN** the verify command prints that check's output and the `verify: failed` line, and exits 1
 
-#### Scenario: Turn end
-- **WHEN** the verify command runs with `VERIFY_TRIGGER=turn-end`
-- **THEN** the checks it runs include `pnpm run check`, which runs both test suites
+#### Scenario: Docs-only turn end
+- **WHEN** the verify command runs with `VERIFY_TRIGGER=turn-end` and the changed list contains only `README.md` or an `openspec/` document
+- **THEN** it runs no check and exits 0
+
+#### Scenario: Turn end with a source change
+- **WHEN** the verify command runs with `VERIFY_TRIGGER=turn-end` and the changed list contains `src/verify-gate/lib/tree.mts`
+- **THEN** it runs the related unit and integration tests, and does not run `pnpm run check`
 
 #### Scenario: Hint for a function limit
 - **WHEN** a check for `VERIFY_FILE` exits non-zero and its output contains `lint/complexity/noExcessiveCognitiveComplexity`
@@ -89,24 +93,48 @@ The `Validate skills` workflow SHALL run the build check, the type check and lin
 - **WHEN** the `Validate skills` workflow runs on a pull request
 - **THEN** a job runs `node --run test:tools` on Node 24.0.0 and fails if any test fails
 
-### Requirement: The verify gate runs the unit suite on edits
-On an edit trigger, `scripts/verify.mts` SHALL run `pnpm run test:unit` after the other edit checks when the edited file is a `.mts` or `.mjs` file under `src/`, `scripts/` or `tests/` that is neither generated nor a fixture, or any file under `tests/support/fixtures/`. It SHALL NOT run the integration suite on an edit.
+### Requirement: The verify gate runs related tests
+On an edit trigger, `scripts/verify.mts` SHALL run only the unit tests whose relative imports reach the edited file, or the edited test itself when it is a test. It SHALL NOT run an integration test unless the edited file is an integration test.
 
-#### Scenario: Edit of a shipped source file runs the unit suite
+On `task` and `turn-end`, it SHALL run the unit and integration tests that reach a changed path through: relative imports in `.mts` files; the `// Generated from src/...` header of a `.mjs` file under `skills/*/assets/`; and the `ASSETS.<tool>` paths in a test or helper. A bare or dynamic `ASSETS.<tool>`, a reference to the tool's `cli.mjs`, or an install of the tool SHALL select every file of that tool, because the built tool loads its handlers and copies its folder at run time. A changed generated file SHALL select the tests that load it and the tests of its source.
+
+It SHALL run `python3 -m unittest scripts.test_<stem>` for a changed `scripts/<stem>.py`, and that test file for a changed `scripts/test_*.py`. A changed `skills/**` path or `.claude-plugin/marketplace.json` SHALL run `scripts/skills.py validate`; `AGENTS.md` and `.agents/hooked-rules/*.md` SHALL run the pointer check; other Markdown and `openspec/**` SHALL run no check. A changed path the mapping does not know, a fixture, and a full run with no changed list SHALL run `FULL_CHECKS`.
+
+#### Scenario: Edit of a source file
 - **WHEN** the verify command runs with `VERIFY_TRIGGER=edit` and `VERIFY_FILE=src/verify-gate/lib/run.mts`
-- **THEN** it runs `pnpm run test:unit` after `node scripts/build.mts`
+- **THEN** it runs only the unit tests whose imports reach that file, and no integration test
 
 #### Scenario: Edit of an integration test
 - **WHEN** the verify command runs with `VERIFY_TRIGGER=edit` and `VERIFY_FILE=tests/integrations/verify-gate/tree.test.mts`
-- **THEN** it runs Biome on that file and `pnpm run test:unit`, and does not run the integration suite
-
-#### Scenario: Edit of an integration fixture
-- **WHEN** the verify command runs with `VERIFY_TRIGGER=edit` and `VERIFY_FILE` under `tests/integrations/fixtures/`
-- **THEN** it does not run `pnpm run test:unit`
+- **THEN** it runs Biome on that file and that integration test only
 
 #### Scenario: Edit of a unit fixture
 - **WHEN** the verify command runs with `VERIFY_TRIGGER=edit` and `VERIFY_FILE=tests/support/fixtures/claude/Stop.json`
-- **THEN** it runs `pnpm run test:unit` and does not run Biome on that file
+- **THEN** it runs no test
+
+#### Scenario: Changed source selects its generated copy's tests
+- **WHEN** the changed list contains `src/verify-gate/lib/tree.mts`
+- **THEN** the plan includes `tests/integrations/verify-gate/tree.test.mts`, and does not include `tests/integrations/verify-gate/run.test.mts` unless that test's imports also reach the changed file
+
+#### Scenario: Shared source
+- **WHEN** the changed list contains `src/shared/lib/config.mts`
+- **THEN** the plan includes the tests that load the copy generated into each tool
+
+#### Scenario: Whole-tool reference
+- **WHEN** a test passes `ASSETS.<tool>` as the source folder of an install
+- **THEN** that test depends on every file of that tool
+
+#### Scenario: Script name map
+- **WHEN** the changed list contains `scripts/build.mts`
+- **THEN** the plan includes `tests/integrations/scripts/build.test.mts` and the tests under `tests/integrations/build/`
+
+#### Scenario: Docs-only change
+- **WHEN** the changed list contains `skills/feature-rfc/SKILL.md`, or `AGENTS.md`, or only `README.md`
+- **THEN** the plan contains `scripts/skills.py validate`, or the pointer check, or nothing, respectively, and no test
+
+#### Scenario: Unknown or global path
+- **WHEN** the changed list contains `pnpm-lock.yaml` or an unknown path
+- **THEN** `planChecks` returns `null` and the command runs `FULL_CHECKS`
 
 ### Requirement: Repo scripts are TypeScript run directly
 Node scripts that run only in this repository SHALL be `.mts` files under `scripts/`, run directly with the Node version in `.nvmrc`. Every reference to them (package scripts, workflows, `.agents/harness.json`, documentation) SHALL use the `.mts` path.
