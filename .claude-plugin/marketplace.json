@@ -86,7 +86,7 @@
     {
       "name": "superspec-setup",
       "source": "./skills/superspec-setup",
-      "description": "Use when setting up spec-driven development in a repository with OpenSpec and the Superspec schema: onboarding a repository that has no openspec/ directory or no Superspec schema, installing the schema from the raidenyn/superspec fork with its decision policy and reminder, or when asked how to install or enable superspec or openspec in a repo.",
+      "description": "Use when onboarding a repository to OpenSpec with the Superspec v6 schema: install it from the raidenyn/superspec fork with its install stamp, decision policy file and reminder. Migrate and update come later.",
       "category": "development"
     },
     {
