@@ -43,6 +43,11 @@ function fixture(name: string): string {
   return readFileSync(join(FIXTURES, name), 'utf8');
 }
 
+/** The two-line top-level usage at the start of the help fixture. */
+function topUsage(): string {
+  return fixture('help.out').split('\n').slice(0, 2).join('\n');
+}
+
 const goldenCases = readdirSync(FIXTURES)
   .filter((name) => name.endsWith('.args'))
   .map((name) => name.slice(0, -'.args'.length))
@@ -81,7 +86,62 @@ test('--text=--help reaches the checker and exits 1', async () => {
 test('--text -x is an option error, not a value', async () => {
   const result = await capture(['check-commit-msg', '--text', '-x']);
   assert.equal(result.code, 2);
-  assert.match(result.stderr, /argument --text: expected one argument/);
+  assert.equal(result.stdout, '');
+  assert.equal(
+    result.stderr,
+    'usage: skills.mts check-commit-msg [-h] [--text TITLE] [path]\n' +
+      'skills.mts check-commit-msg: error: argument --text: expected one argument\n',
+  );
+});
+
+test('an unknown short cluster is one unrecognized argument', async () => {
+  const result = await capture(['validate', '-xy']);
+  assert.equal(result.code, 2);
+  assert.equal(result.stdout, '');
+  assert.equal(result.stderr, `${topUsage()}\nskills.mts: error: unrecognized arguments: -xy\n`);
+});
+
+test('a negative-number-like short argument is the PATH positional', async () => {
+  const original = process.cwd();
+  const temp = await mkdtemp(join(tmpdir(), 'skills-negative-'));
+  try {
+    process.chdir(temp);
+    const result = await capture(['check-commit-msg', '-1abc']);
+    assert.equal(result.code, 1);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, /^error: cannot read -1abc: /);
+  } finally {
+    process.chdir(original);
+    await rm(temp, { recursive: true, force: true });
+  }
+});
+
+test('a leading -h in a short cluster prints help', async () => {
+  const top = await capture(['-hx']);
+  assert.equal(top.code, 0);
+  assert.equal(top.stdout, fixture('help.out'));
+  assert.equal(top.stderr, '');
+  const subcommand = await capture(['validate', '-hx']);
+  assert.equal(subcommand.code, 0);
+  assert.equal(subcommand.stdout, fixture('validate-help.out'));
+  assert.equal(subcommand.stderr, '');
+});
+
+test('-h not leading leaves the whole cluster unrecognized', async () => {
+  const result = await capture(['validate', '-xh']);
+  assert.equal(result.code, 2);
+  assert.equal(result.stdout, '');
+  assert.equal(result.stderr, `${topUsage()}\nskills.mts: error: unrecognized arguments: -xh\n`);
+});
+
+test('help with an explicit value is an error', async () => {
+  const expected = `${topUsage()}\nskills.mts: error: argument -h/--help: ignored explicit argument '1'\n`;
+  for (const argv of [['--help=1'], ['-h=1']]) {
+    const result = await capture(argv);
+    assert.equal(result.code, 2, argv.join(' '));
+    assert.equal(result.stdout, '', argv.join(' '));
+    assert.equal(result.stderr, expected, argv.join(' '));
+  }
 });
 
 test('exactly one of PATH or --text is required', async () => {

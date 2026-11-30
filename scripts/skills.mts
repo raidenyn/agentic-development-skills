@@ -173,9 +173,17 @@ type TopOutcome =
   | { kind: 'error'; message: string }
   | { kind: 'command'; cmd: string; rest: string[] };
 
+// argparse treats a negative-number-like argument as a positional, even inside a short cluster.
+const NEGATIVE_LIKE = /^-\.?\d/;
+
 /** Args that argparse treats as the start of an option, not a value (`-1`, `-` and `-x y` are values). */
 function isOptionLike(token: string): boolean {
-  return token.startsWith('-') && token.length > 1 && !token.includes(' ') && !/^-\.?\d/.test(token);
+  return token.startsWith('-') && token.length > 1 && !token.includes(' ') && !NEGATIVE_LIKE.test(token);
+}
+
+/** argparse's message for `-h=1` / `--help=1`; its action name is the combined short/long name. */
+function helpValueError(value: string): string {
+  return `argument -h/--help: ignored explicit argument '${value}'`;
 }
 
 /** Builds parseArgs options: help plus one entry per declared option. */
@@ -187,10 +195,10 @@ function parseOptions(spec: CommandSpec): Record<string, { type: 'string' | 'boo
   return options;
 }
 
-/** Assigns a positional token to its declared slot, or to the extras in argv order. */
-function collectPositional(token: Token, spec: CommandSpec, positionals: string[], extras: string[]): void {
-  if (positionals.length < spec.positionals.length) positionals.push(token.value ?? '');
-  else extras.push(token.value ?? '');
+/** Assigns a positional value to its declared slot, or to the extras in argv order. */
+function collectPositional(value: string, spec: CommandSpec, positionals: string[], extras: string[]): void {
+  if (positionals.length < spec.positionals.length) positionals.push(value);
+  else extras.push(value);
 }
 
 /** Applies a flag token, returning argparse's error when it got an inline value. */
@@ -202,10 +210,31 @@ function collectFlag(option: OptionSpec, token: Token, values: Values): ParseOut
   return null;
 }
 
+/** Applies a whole short-option argument (`-hx`, `-xy`, `-h=1`), which parseArgs splits per letter. */
+function collectShort(rawArg: string, extras: string[]): ParseOutcome | null {
+  if (rawArg.startsWith('-h=')) return { kind: 'error', message: helpValueError(rawArg.slice(3)) };
+  if (rawArg.startsWith('-h')) return { kind: 'help' };
+  extras.push(rawArg);
+  return null;
+}
+
+/** Returns help, or argparse's error when the help flag got an explicit value. */
+function collectHelp(token: Token): ParseOutcome {
+  if (token.inlineValue === true) return { kind: 'error', message: helpValueError(token.value ?? '') };
+  return { kind: 'help' };
+}
+
 /** Applies an option token, returning help, argparse's first error, or null to continue. */
-function collectOption(token: Token, spec: CommandSpec, values: Values, extras: string[]): ParseOutcome | null {
+function collectOption(
+  token: Token,
+  spec: CommandSpec,
+  values: Values,
+  extras: string[],
+  rawArg: string,
+): ParseOutcome | null {
   const rawName = token.rawName ?? '';
-  if (rawName === '-h' || rawName === '--help') return { kind: 'help' };
+  if (!rawArg.startsWith('--') && rawArg !== rawName) return collectShort(rawArg, extras);
+  if (rawName === '-h' || rawName === '--help') return collectHelp(token);
   const option = spec.options.find((candidate) => candidate.name === rawName);
   if (option === undefined) {
     extras.push(token.inlineValue === true ? `${rawName}=${token.value ?? ''}` : rawName);
@@ -220,16 +249,23 @@ function collectOption(token: Token, spec: CommandSpec, values: Values, extras: 
 }
 
 /** Classifies parseArgs tokens into help, argparse's first parse error, or the parsed values. */
-function classifyTokens(tokens: readonly Token[], spec: CommandSpec): ParseOutcome {
+function classifyTokens(tokens: readonly Token[], spec: CommandSpec, argv: string[]): ParseOutcome {
   const values: Values = {};
   const positionals: string[] = [];
   const extras: string[] = [];
+  let lastIndex = -1;
   for (const token of tokens) {
-    if (token.kind === 'positional') collectPositional(token, spec, positionals, extras);
-    else if (token.kind === 'option') {
-      const outcome = collectOption(token, spec, values, extras);
-      if (outcome !== null) return outcome;
+    // parseArgs emits one token per letter of a short cluster; the raw argv holds the whole argument.
+    if (token.index === lastIndex) continue;
+    lastIndex = token.index;
+    if (token.kind === 'option-terminator') continue;
+    const rawArg = argv[token.index] ?? '';
+    if (token.kind === 'positional' || NEGATIVE_LIKE.test(rawArg)) {
+      collectPositional(rawArg, spec, positionals, extras);
+      continue;
     }
+    const outcome = collectOption(token, spec, values, extras, rawArg);
+    if (outcome !== null) return outcome;
   }
   return { kind: 'ok', values, positionals, extras };
 }
@@ -251,6 +287,9 @@ function parseTop(argv: string[]): TopOutcome {
   const first = argv[0];
   if (first === undefined) return { kind: 'error', message: 'the following arguments are required: cmd' };
   if (first === '-h' || first === '--help') return { kind: 'help' };
+  if (first.startsWith('--help=')) return { kind: 'error', message: helpValueError(first.slice('--help='.length)) };
+  if (first.startsWith('-h=')) return { kind: 'error', message: helpValueError(first.slice(3)) };
+  if (first.startsWith('-h') && !first.startsWith('--')) return { kind: 'help' };
   if (Object.hasOwn(SPECS, first)) return { kind: 'command', cmd: first, rest: argv.slice(1) };
   if (isOptionLike(first)) return { kind: 'error', message: `unrecognized arguments: ${argv.join(' ')}` };
   return {
@@ -269,7 +308,7 @@ function parseSubcommand(cmd: string, argv: string[]): ParseOutcome {
     allowPositionals: true,
     tokens: true,
   });
-  const outcome = classifyTokens(parsed.tokens as Token[], spec);
+  const outcome = classifyTokens(parsed.tokens as Token[], spec, argv);
   if (outcome.kind !== 'ok') return outcome;
   const missing = missingNames(spec, outcome);
   if (missing.length > 0) {
