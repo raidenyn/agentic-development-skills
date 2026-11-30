@@ -101,18 +101,35 @@ test('reminder only points', () => {
     'Superspec: before each step reread its instructions; decide by openspec/decision-policy.md',
   );
 
-  assert.ok(list(fm, 'skills').includes('openspec-apply-change'), 'skills lists the apply skill');
+  assert.deepEqual(list(fm, 'skills'), [
+    'openspec-new-change',
+    'openspec-continue-change',
+    'openspec-ff-change',
+    'openspec-apply-change',
+    'openspec-verify-change',
+    'openspec-sync-specs',
+    'openspec-archive-change',
+  ]);
   assert.deepEqual(list(fm, 'stops'), [STOP]);
 
+  const gates = list(fm, 'gates').map((source) => new RegExp(source, 'u'));
   for (const command of ['gh pr create --title x', 'gh pr ready']) {
     assert.ok(
-      list(fm, 'gates').some((source) => new RegExp(source, 'u').test(command)),
+      gates.some((gate) => gate.test(command)),
       `a gate matches ${command}`,
     );
   }
+  for (const command of ['gh pr view', 'gh pr createx', 'git status']) {
+    assert.ok(!gates.some((gate) => gate.test(command)), `no gate matches ${command}`);
+  }
+  const commands = list(fm, 'commands').map((source) => new RegExp(source, 'u'));
   assert.ok(
-    list(fm, 'commands').some((source) => new RegExp(source, 'u').test('git push origin main')),
+    commands.some((command) => command.test('git push origin main')),
     'a command matches git push',
+  );
+  assert.ok(
+    !commands.some((command) => command.test('git status; echo push')),
+    'no command matches a push word after a separator',
   );
 
   const lines = body.trim().split('\n');
