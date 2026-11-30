@@ -1,0 +1,137 @@
+// Unit tests for the changed-file planner: which checks and which tests a set of changed
+// paths selects. The planner only reads the file system; no outside program starts here.
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import test, { after } from 'node:test';
+
+import { BIOME, BUILD, BUILD_CHECK, editChecks, POINTERS, planChecks, TYPECHECK, VALIDATE } from './affected.mts';
+
+const root = await mkdtemp(join(tmpdir(), 'affected-'));
+
+after(async () => {
+  await rm(root, { recursive: true, force: true });
+});
+
+async function put(relPath: string, text: string): Promise<void> {
+  await mkdir(dirname(join(root, relPath)), { recursive: true });
+  await writeFile(join(root, relPath), text);
+}
+
+const GENERATED = (source: string) => `// Generated from ${source} by scripts/build.mts. Do not edit.\n`;
+
+const fixture: Record<string, string> = {
+  'src/tool/a.mts': 'export const a = 1;\n',
+  'src/tool/a.test.mts': "import test from 'node:test';\nimport { a } from './a.mts';\ntest('a', () => {});\n",
+  'src/tool/b.mts': 'export const b = 1;\n',
+  'src/tool/b.test.mts': "import test from 'node:test';\nimport { b } from './b.mts';\ntest('b', () => {});\n",
+  'src/tool/cli.mts': 'export const cli = 1;\n',
+  'skills/s/assets/tool/a.mjs': `${GENERATED('src/tool/a.mts')}export const a = 1;\n`,
+  'skills/s/assets/tool/b.mjs': `${GENERATED('src/tool/b.mts')}export const b = 1;\n`,
+  'skills/s/assets/tool/cli.mjs': `${GENERATED('src/tool/cli.mts')}export const cli = 1;\n`,
+  'skills/s/assets/tool/tool.json': '{"name":"tool"}\n',
+  'skills/s/SKILL.md': '---\nname: s\n---\n',
+  'tests/support/helper.mts': "import { b } from '../../src/tool/b.mts';\nexport const helper = b;\n",
+  'tests/integrations/tool/a.test.mts': "const A = join(ASSETS.tool, 'a.mjs');\n",
+  'tests/integrations/tool/b.test.mts': "const B = join(ASSETS.tool, 'b.mjs');\n",
+  'tests/integrations/tool/cli.test.mts': "const CLI = join(ASSETS.tool, 'cli.mjs');\n",
+  'tests/integrations/tool/install.test.mts': 'installTool({ sourceDir: ASSETS.tool });\n',
+  'tests/integrations/tool/helper.test.mts': "import { helper } from '../../support/helper.mts';\n",
+  'tests/integrations/scripts/build.test.mts': '// integration build test\n',
+  'tests/integrations/build/x.test.mts': '// build output test\n',
+  'scripts/build.mts': 'export const build = 1;\n',
+  'scripts/build.test.mts': "import { build } from './build.mts';\nexport const x = build;\n",
+  'scripts/skills.py': '',
+  'scripts/test_skills.py': '',
+  'README.md': '# readme\n',
+  'AGENTS.md': '# agents\n',
+  'openspec/specs/x/spec.md': '# spec\n',
+};
+
+for (const [relPath, text] of Object.entries(fixture)) await put(relPath, text);
+
+const UNIT = (files: string[]): string[] => [
+  'node',
+  '--disable-warning=ExperimentalWarning',
+  '--import',
+  './tests/support/unit-preload.mts',
+  '--test',
+  ...files,
+];
+const INTEGRATION = (files: string[]): string[] => [
+  'node',
+  '--disable-warning=ExperimentalWarning',
+  '--test',
+  ...files,
+];
+
+test('docs select no checks, and skill docs or AGENTS.md select the doc checks', () => {
+  assert.deepEqual(planChecks(['README.md'], 'full', root), []);
+  assert.deepEqual(planChecks(['openspec/specs/x/spec.md'], 'full', root), []);
+  assert.deepEqual(planChecks(['skills/s/SKILL.md'], 'full', root), [VALIDATE]);
+  assert.deepEqual(planChecks(['AGENTS.md'], 'full', root), [POINTERS]);
+});
+
+test('an unknown path, a fixture or an empty list falls back to the full checks', () => {
+  assert.equal(planChecks(['unknown.xyz'], 'full', root), null);
+  assert.equal(planChecks(['tests/support/fixtures/claude/Stop.json'], 'full', root), null);
+  assert.equal(planChecks([], 'full', root), null);
+});
+
+test('a source selects its own unit test and the tests that load its generated copy', () => {
+  assert.deepEqual(planChecks(['src/tool/a.mts'], 'full', root), [
+    [BIOME, 'check', 'src/tool/a.mts'],
+    BUILD_CHECK,
+    TYPECHECK,
+    UNIT(['src/tool/a.test.mts']),
+    INTEGRATION([
+      'tests/integrations/tool/a.test.mts',
+      'tests/integrations/tool/cli.test.mts',
+      'tests/integrations/tool/install.test.mts',
+    ]),
+  ]);
+});
+
+test('the build check comes before every test command', () => {
+  const plan = planChecks(['src/tool/a.mts'], 'full', root) ?? [];
+  const build = plan.findIndex((argv) => argv.join(' ') === BUILD_CHECK.join(' '));
+  const firstTest = plan.findIndex((argv) => argv.includes('--test'));
+  assert.ok(build >= 0);
+  assert.ok(firstTest > build);
+});
+
+test('a changed generated file selects the same tests as its source', () => {
+  const fromSource = planChecks(['src/tool/a.mts'], 'full', root) ?? [];
+  const fromAsset = planChecks(['skills/s/assets/tool/a.mjs'], 'full', root) ?? [];
+  const sourceTests = fromSource.filter((argv) => argv.includes('--test'));
+  const assetTests = fromAsset.filter((argv) => argv.includes('--test'));
+  assert.deepEqual(assetTests, sourceTests);
+  assert.deepEqual(fromAsset[0], VALIDATE);
+  assert.ok(fromAsset.some((argv) => argv.join(' ') === BUILD_CHECK.join(' ')));
+});
+
+test('an edit selects lint, the build and only the related unit tests', () => {
+  assert.deepEqual(editChecks('src/tool/b.mts', root), [
+    [BIOME, 'check', 'src/tool/b.mts'],
+    BUILD,
+    UNIT(['src/tool/b.test.mts']),
+  ]);
+  assert.deepEqual(editChecks('README.md', root), []);
+});
+
+test('a script selects its named integration test and the build tests', () => {
+  assert.deepEqual(planChecks(['scripts/build.mts'], 'full', root), [
+    [BIOME, 'check', 'scripts/build.mts'],
+    BUILD_CHECK,
+    TYPECHECK,
+    UNIT(['scripts/build.test.mts']),
+    INTEGRATION(['tests/integrations/build/x.test.mts', 'tests/integrations/scripts/build.test.mts']),
+  ]);
+});
+
+test('a Python source selects its test module', () => {
+  assert.deepEqual(planChecks(['scripts/skills.py'], 'full', root), [
+    ['python3', '-m', 'unittest', 'scripts.test_skills'],
+  ]);
+});
