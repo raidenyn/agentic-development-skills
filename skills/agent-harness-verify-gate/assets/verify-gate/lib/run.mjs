@@ -67,6 +67,43 @@ function tailOf(stdout, stderr, maxBytes, tailLines) {
   return endsWithNewline && kept ? `${kept}\n` : kept;
 }
 
+function stopWith(state, ctl, why) {
+  if (state.reason) return;
+  state.reason = why;
+  state.killStart = Date.now();
+  ctl.abort(new Error(why));
+}
+
+// The run's time budget: the smaller of the timeout and the time left before the hook deadline.
+function runLimit(timeoutMs, deadline) {
+  return Math.min(
+    Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : Infinity,
+    Number.isFinite(deadline) ? deadline - Date.now() : Infinity,
+  );
+}
+
+function startTimer(stop, limit) {
+  return Number.isFinite(limit) ? setTimeout(() => stop('timeout'), Math.min(MAX_TIMER_MS, Math.max(0, limit))) : null;
+}
+
+const spawnTimeoutMs = (limit) => (Number.isFinite(limit) ? Math.max(1, Math.ceil(limit)) : undefined);
+
+async function spawnResult(spawn, argv, opts) {
+  try {
+    return { res: await spawn(argv, opts), spawnError: null };
+  } catch (err) {
+    return { res: null, spawnError: `could not start ${argv?.[0]}: ${errText(err)}` };
+  }
+}
+
+function exitKindOf(spawnError, reason, res) {
+  if (spawnError !== null) return 'spawn-error';
+  if (reason === 'aborted') return 'aborted';
+  if (reason === 'timeout') return 'timeout';
+  if (res.signal) return 'signal';
+  return 'exit';
+}
+
 export async function runCommand({
   spawn,
   argv,
@@ -80,52 +117,30 @@ export async function runCommand({
   tailLines = 60,
 }) {
   const ctl = new AbortController();
-  let reason = null;
-  let killStart = null;
-  const stop = (why) => {
-    if (reason) return;
-    reason = why;
-    killStart = Date.now();
-    ctl.abort(new Error(why));
-  };
-  const limit = Math.min(
-    Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : Infinity,
-    Number.isFinite(deadline) ? deadline - Date.now() : Infinity,
-  );
-  const timer = Number.isFinite(limit)
-    ? setTimeout(() => stop('timeout'), Math.min(MAX_TIMER_MS, Math.max(0, limit)))
-    : null;
+  const state = { reason: null, killStart: null };
+  const stop = (why) => stopWith(state, ctl, why);
+  const limit = runLimit(timeoutMs, deadline);
+  const timer = startTimer(stop, limit);
   const onAbort = () => stop('aborted');
   if (signal?.aborted) onAbort();
   else signal?.addEventListener('abort', onAbort, { once: true });
 
-  let res = null;
-  let spawnError = null;
-  try {
-    res = await spawn(argv, {
-      cwd,
-      env,
-      signal: ctl.signal,
-      maxBytes,
-      timeoutMs: Number.isFinite(limit) ? Math.max(1, Math.ceil(limit)) : undefined,
-    });
-  } catch (err) {
-    spawnError = `could not start ${argv?.[0]}: ${errText(err)}`;
-  }
+  const { res, spawnError } = await spawnResult(spawn, argv, {
+    cwd,
+    env,
+    signal: ctl.signal,
+    maxBytes,
+    timeoutMs: spawnTimeoutMs(limit),
+  });
   clearTimeout(timer);
   signal?.removeEventListener('abort', onAbort);
-  if (res?.timedOut && !reason) {
-    reason = 'timeout';
-    killStart = Date.now();
+  if (res?.timedOut && !state.reason) {
+    state.reason = 'timeout';
+    state.killStart = Date.now();
   }
-  if (res?.pgid) await settleGroup(res.pgid, killStart, cleanupDeadline);
+  if (res?.pgid) await settleGroup(res.pgid, state.killStart, cleanupDeadline);
 
-  let exitKind;
-  if (spawnError !== null) exitKind = 'spawn-error';
-  else if (reason === 'aborted') exitKind = 'aborted';
-  else if (reason === 'timeout') exitKind = 'timeout';
-  else if (res.signal) exitKind = 'signal';
-  else exitKind = 'exit';
+  const exitKind = exitKindOf(spawnError, state.reason, res);
   return {
     code: res?.code ?? null,
     exitKind,

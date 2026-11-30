@@ -90,6 +90,34 @@ function headingAfter(text: string): number | null {
   return null;
 }
 
+// text with the block appended under its heading, or under a new heading at the end.
+function appendBlock(text: string, block: string): string {
+  const eol = lineEnding(text);
+  const under = headingAfter(text);
+  if (under !== null) {
+    const head = under === text.length && !text.endsWith(eol) ? `${text}${eol}` : text.slice(0, under);
+    const tail = text.slice(under);
+    const after = tail === '' || tail.startsWith(eol) ? tail : eol + tail;
+    return `${head}${block.replace(/\n/g, eol)}${eol}${after}`;
+  }
+  const separator = !text || text.endsWith(eol + eol) ? '' : text.endsWith(eol) ? eol : eol + eol;
+  return `${text}${separator}${POINTER_HEADING}${eol}${block.replace(/\n/g, eol)}${eol}`;
+}
+
+// text with the located block replaced between its markers, or written under its heading.
+function replaceBlock(text: string, location: BlockLocation, block: string): string {
+  const eol = lineEnding(text);
+  if (location.headingOk && normalizeLineEndings(text.slice(location.begin, location.end)) === block) return text;
+  if (location.headingOk) {
+    const afterBegin = text.slice(location.begin + POINTER_BEGIN.length);
+    const breakMatch = LINE_BREAK_RE.exec(afterBegin);
+    const prefixEnd = location.begin + POINTER_BEGIN.length + (breakMatch?.index === 0 ? breakMatch[0].length : 0);
+    return `${text.slice(0, prefixEnd)}${block.split('\n').slice(1).join(eol)}${text.slice(location.end)}`;
+  }
+  const start = location.heading === null ? location.begin : location.heading;
+  return `${text.slice(0, start)}${POINTER_HEADING}${eol}${block.replace(/\n/g, eol)}${text.slice(location.end)}`;
+}
+
 /**
  * text with the block replaced between its markers, or appended under its heading. A block that is
  * already current right under its heading leaves the text untouched; blank lines between the heading
@@ -100,25 +128,6 @@ function headingAfter(text: string): number | null {
  */
 export function applyBlock(text: string, block: string): string {
   const location = locateBlock(text);
-  const eol = lineEnding(text);
-  if (location === null) {
-    const under = headingAfter(text);
-    if (under !== null) {
-      const head = under === text.length && !text.endsWith(eol) ? `${text}${eol}` : text.slice(0, under);
-      const tail = text.slice(under);
-      const after = tail === '' || tail.startsWith(eol) ? tail : eol + tail;
-      return `${head}${block.replace(/\n/g, eol)}${eol}${after}`;
-    }
-    const separator = !text || text.endsWith(eol + eol) ? '' : text.endsWith(eol) ? eol : eol + eol;
-    return `${text}${separator}${POINTER_HEADING}${eol}${block.replace(/\n/g, eol)}${eol}`;
-  }
-  if (location.headingOk && normalizeLineEndings(text.slice(location.begin, location.end)) === block) return text;
-  if (location.headingOk) {
-    const afterBegin = text.slice(location.begin + POINTER_BEGIN.length);
-    const breakMatch = LINE_BREAK_RE.exec(afterBegin);
-    const prefixEnd = location.begin + POINTER_BEGIN.length + (breakMatch?.index === 0 ? breakMatch[0].length : 0);
-    return `${text.slice(0, prefixEnd)}${block.split('\n').slice(1).join(eol)}${text.slice(location.end)}`;
-  }
-  const start = location.heading === null ? location.begin : location.heading;
-  return `${text.slice(0, start)}${POINTER_HEADING}${eol}${block.replace(/\n/g, eol)}${text.slice(location.end)}`;
+  if (location === null) return appendBlock(text, block);
+  return replaceBlock(text, location, block);
 }

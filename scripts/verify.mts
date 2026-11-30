@@ -2,6 +2,7 @@
 // VERIFY_TRIGGER=edit|task|turn-end and, for edits, VERIFY_FILE. Run by hand with
 // `node .agents/harness/verify-gate/cli.mjs run`.
 import { spawnSync } from 'node:child_process';
+import type { SpawnSyncReturns } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -82,6 +83,42 @@ function printFunctionLimitHint(output: string): void {
   if (hint !== null) console.error(hint);
 }
 
+// The quiet variant captures both streams; the interactive one shares them with the terminal.
+function spawnCheck(argv: string[], quiet: boolean): SpawnSyncReturns<string | Buffer> {
+  return quiet
+    ? spawnSync(argv[0] as string, argv.slice(1), {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        encoding: 'utf8',
+        maxBuffer: Infinity,
+      })
+    : spawnSync(argv[0] as string, argv.slice(1), { stdio: 'inherit' });
+}
+
+// Writes a quiet check's captured output to stderr and returns the captured text, so the fix
+// hint can be read from it after the streams are shown.
+function replayOutput(result: SpawnSyncReturns<string | Buffer>): string {
+  const stdout = typeof result.stdout === 'string' ? result.stdout : '';
+  const stderr = typeof result.stderr === 'string' ? result.stderr : '';
+  // The last captured chunk: the failure line must start on a new line after an unterminated one.
+  let last = '';
+  if (stdout) {
+    process.stderr.write(stdout);
+    last = stdout;
+  }
+  if (stderr) {
+    // Keep the two streams apart as the gate's tailOf does when stdout has no trailing newline.
+    if (last && !last.endsWith('\n')) process.stderr.write('\n');
+    process.stderr.write(stderr);
+    last = stderr;
+  }
+  if (last && !last.endsWith('\n')) process.stderr.write('\n');
+  return stdout + stderr;
+}
+
+function failureReason(result: SpawnSyncReturns<string | Buffer>): string {
+  return result.error ? result.error.message : result.signal ? `signal ${result.signal}` : `exit ${result.status}`;
+}
+
 // With `quiet` the check's output is held back and shown only when it fails, so a passing edit prints nothing.
 function run(argv: string[], quiet = false): boolean {
   const missing = pyYamlProblem(argv);
@@ -89,37 +126,11 @@ function run(argv: string[], quiet = false): boolean {
     console.error(`verify: ${missing}`);
     return false;
   }
-  const result = quiet
-    ? spawnSync(argv[0] as string, argv.slice(1), {
-        stdio: ['ignore', 'pipe', 'pipe'],
-        encoding: 'utf8',
-        maxBuffer: Infinity,
-      })
-    : spawnSync(argv[0] as string, argv.slice(1), { stdio: 'inherit' });
+  const result = spawnCheck(argv, quiet);
   if (result.status === 0) return true;
-  // The last captured chunk: the failure line must start on a new line after an unterminated one.
-  let last = '';
-  // Everything the quiet check printed, so the fix hint can be read from it after the streams are shown.
-  let captured = '';
-  if (quiet) {
-    const stdout = typeof result.stdout === 'string' ? result.stdout : '';
-    const stderr = typeof result.stderr === 'string' ? result.stderr : '';
-    captured = stdout + stderr;
-    if (stdout) {
-      process.stderr.write(stdout);
-      last = stdout;
-    }
-    if (stderr) {
-      // Keep the two streams apart as the gate's tailOf does when stdout has no trailing newline.
-      if (last && !last.endsWith('\n')) process.stderr.write('\n');
-      process.stderr.write(stderr);
-      last = stderr;
-    }
-  }
-  if (last && !last.endsWith('\n')) process.stderr.write('\n');
+  const captured = quiet ? replayOutput(result) : '';
   printFunctionLimitHint(captured);
-  const why = result.error ? result.error.message : result.signal ? `signal ${result.signal}` : `exit ${result.status}`;
-  console.error(`verify: failed (${why}): ${argv.join(' ')}`);
+  console.error(`verify: failed (${failureReason(result)}): ${argv.join(' ')}`);
   return false;
 }
 

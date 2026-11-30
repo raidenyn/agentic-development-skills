@@ -5,10 +5,10 @@ import { readHarnessConfig } from '../../shared/lib/config.mts';
 import { checkTool, readLock } from '../../shared/lib/install.mts';
 import { sessionStateDir, toolStateDir } from '../../shared/lib/state.mts';
 import { startWorker } from './supervisor.mts';
+import type { Clock, DispatchAcc, Env, RunState, RuntimeHandler, Settled } from './runtime.types.mts';
 import type {
   DispatchResult,
   EventPayload,
-  Handler,
   HandlerContext,
   HarnessEvent,
   HostName,
@@ -16,7 +16,6 @@ import type {
 } from '../../shared/lib/handler.types.mts';
 import type { ToolMeta } from '../../shared/lib/lock.types.mts';
 
-type RuntimeHandler = Handler & Record<string, any>;
 type Validated = {
   kind?: string | null;
   text?: string;
@@ -106,8 +105,6 @@ export function failureNotice(name: string, event: string, reason: unknown, manu
   const r = String(reason ?? 'unknown error').replace(/[.\s]+$/, '');
   return `hook ${name} failed on ${event}: ${r}.${manual ? ` ${manual}` : ' Do this step by hand.'}`;
 }
-
-type Clock = Required<Pick<RuntimeOptions, 'now' | 'setTimer' | 'clearTimer'>>;
 
 // The runtime's time source: `now` and the timer pair are injectable together, so a test can step
 // through deadlines on a fake clock. The default timer is referenced (never unref): a handler whose
@@ -210,6 +207,317 @@ export function anyHandlerWants(repoRoot: string, event: EventPayload): boolean 
   return false;
 }
 
+function stateDirFor(
+  env: Env,
+  handler: RuntimeHandler,
+  { sessionId, agentId }: { sessionId?: unknown; agentId?: unknown },
+): string {
+  return sessionStateDir({ repoRoot: env.repoRoot, tool: toolOf(handler), host: env.host, sessionId, agentId });
+}
+
+async function runProof(env: Env, name: string, ctx: ProofCtx = {}): Promise<string | null> {
+  const owner = env.sorted.find(
+    (h) => isObject(h.proofs) && Object.hasOwn(h.proofs, name) && typeof h.proofs[name] === 'function',
+  );
+  if (!owner) return `proof ${name} is not registered`;
+  const deadline = ctx.deadline ?? env.now() + DEFAULT_DEADLINE_MS;
+  let config: unknown = {};
+  try {
+    config = readHarnessConfig(env.repoRoot)[toolOf(owner)] ?? {};
+  } catch {}
+  // The proof's own signal aborts at its deadline, also when the caller passed none.
+  const controller = new AbortController();
+  const forward = () => controller.abort(ctx.signal!.reason);
+  if (ctx.signal?.aborted) forward();
+  else ctx.signal?.addEventListener('abort', forward, { once: true });
+  const ownerCtx: Record<string, any> = {
+    ...ctx,
+    repoRoot: env.repoRoot,
+    host: env.host,
+    deadline,
+    config,
+    signal: controller.signal,
+    trace() {},
+    // A proof runs on behalf of the requesting event: it can never arm that event's deny.
+    failClosed() {},
+  };
+  ownerCtx.proof = (n: string) => runProof(env, n, ownerCtx);
+  try {
+    ownerCtx.stateDir = stateDirFor(env, owner, ctx);
+    const value = await within(Promise.resolve(owner.proofs![name]!(ownerCtx as HandlerContext)), deadline, env.clock);
+    if (value === TIMED_OUT) {
+      controller.abort(new Error('deadline'));
+      return `proof ${name} timed out`;
+    }
+    if (value === null || value === undefined) return null;
+    if (typeof value !== 'string') return `proof ${name} returned an invalid value`;
+    return value;
+  } catch (err) {
+    return `proof ${name} failed: ${errText(err)}`;
+  } finally {
+    ctx.signal?.removeEventListener('abort', forward);
+  }
+}
+
+type RunOptions = DispatchOptions & {
+  workDeadline: number;
+  deadlines: Record<string, unknown>;
+  config: Record<string, any>;
+};
+
+function handlerContext(
+  env: Env,
+  handler: RuntimeHandler,
+  event: EventPayload,
+  opts: RunOptions,
+  run: RunState,
+  controller: AbortController,
+  deadline: number,
+): HandlerContext {
+  const ctx = {
+    repoRoot: env.repoRoot,
+    host: env.host,
+    sessionId: opts.sessionId,
+    agentId: opts.agentId,
+    deadline,
+    signal: controller.signal,
+    stateDir: undefined,
+    config: opts.config[toolOf(handler)] ?? {},
+    trace: (outcome: unknown) => {
+      if (run.open) run.traced = String(outcome);
+    },
+    failClosed: (text: string) => {
+      if (run.open && event.type === 'tool.before' && typeof text === 'string' && text !== '') {
+        run.armed = text;
+        opts.onArm?.(handler.name, text, 'arm');
+      }
+    },
+  } as HandlerContext;
+  // The finished ctx, like the literal before: a proof sees stateDir and config too.
+  ctx.proof = (name: string) => runProof(env, name, ctx as ProofCtx);
+  return ctx;
+}
+
+// An armed call that fails keeps its text and becomes a deny carrying the ordinary failure line.
+function failResult(
+  handler: RuntimeHandler,
+  type: HarnessEvent,
+  run: RunState,
+  onArm: DispatchOptions['onArm'],
+  reason: unknown,
+): Record<string, any> {
+  const line = failureNotice(handler.name, type, reason, handler.manual);
+  if (run.armed !== null) {
+    const text = `${run.armed}${JOIN}${line}`;
+    onArm?.(handler.name, text, 'result');
+    return { result: { kind: 'deny', text }, outcome: 'failed-closed' };
+  }
+  return { failure: line, outcome: 'failed' };
+}
+
+function timedOutResult(
+  handler: RuntimeHandler,
+  type: HarnessEvent,
+  run: RunState,
+  onArm: DispatchOptions['onArm'],
+  {
+    deadline,
+    t0,
+    cleanupDeadline,
+    workDeadline,
+  }: { deadline: number; t0: number; cleanupDeadline: number; workDeadline: number },
+  settled: Promise<Settled>,
+): Record<string, any> {
+  // The cleanup the abort starts is awaited separately; a late block is released, never delivered.
+  const cleanup = settled.then((r) => {
+    if (r.ok && isObject(r.value) && r.value.block !== undefined && typeof r.value.release === 'function') {
+      return callQuietly(r.value.release);
+    }
+    return undefined;
+  });
+  return {
+    ...failResult(handler, type, run, onArm, `timed out after ${Math.max(0, Math.round(deadline - t0))} ms`),
+    cleanup,
+    cleanupDeadline,
+    spent: deadline >= workDeadline,
+  };
+}
+
+async function awaitHandler(
+  env: Env,
+  handler: RuntimeHandler,
+  event: EventPayload,
+  opts: RunOptions,
+  ctx: HandlerContext,
+  run: RunState,
+  controller: AbortController,
+  times: { deadline: number; t0: number; cleanupDeadline: number },
+): Promise<Record<string, any>> {
+  const type = event.type;
+  let pending: Promise<unknown>;
+  try {
+    ctx.stateDir = stateDirFor(env, handler, opts);
+    pending = Promise.resolve(handler.handle(structuredClone(event), ctx, { cleanupDeadline: times.cleanupDeadline }));
+  } catch (err) {
+    pending = Promise.reject(err);
+  }
+  const settled: Promise<Settled> = pending.then(
+    (value) => ({ ok: true as const, value }),
+    (error: unknown) => ({ ok: false as const, error }),
+  );
+  const t = timer(times.deadline - env.now(), env.clock);
+  const first = await Promise.race([settled, t.p.then(() => null)]);
+  t.clear();
+  run.open = false;
+
+  if (first === null || env.now() > times.deadline) {
+    controller.abort(new Error('deadline'));
+    return timedOutResult(handler, type, run, opts.onArm, { ...times, workDeadline: opts.workDeadline }, settled);
+  }
+  if (!first.ok) return failResult(handler, type, run, opts.onArm, errText(first.error));
+  const v = validate(first.value, type);
+  if (v.error) {
+    if (isObject(first.value) && typeof first.value.release === 'function') callQuietly(first.value.release);
+    return failResult(handler, type, run, opts.onArm, v.error);
+  }
+  // An armed call that ends cleanly keeps only the deny it produced, if any.
+  if (run.armed !== null) opts.onArm?.(handler.name, v.kind === 'deny' ? (v.text as string) : null, 'result');
+  return { result: v.kind ? v : null, outcome: run.traced ?? (v.kind ? 'result' : 'null') };
+}
+
+function runHandler(
+  env: Env,
+  handler: RuntimeHandler,
+  event: EventPayload,
+  opts: RunOptions,
+): Promise<Record<string, any>> {
+  const { workDeadline, deadlines, hostDeadline } = opts;
+  const type = event.type;
+  const budget: number = positive(handler.timeouts?.[type]) ?? positive(deadlines?.[type]) ?? DEFAULT_DEADLINE_MS;
+  const t0 = env.now();
+  const deadline = Math.min(t0 + budget, workDeadline);
+  const cleanupDeadline = hostDeadline !== undefined ? hostDeadline - OUTPUT_MS : deadline + CLEANUP_MS - OUTPUT_MS;
+  const controller = new AbortController();
+  const run: RunState = { open: true, traced: undefined, armed: null };
+  const ctx = handlerContext(env, handler, event, opts, run, controller, deadline);
+  return awaitHandler(env, handler, event, opts, ctx, run, controller, { deadline, t0, cleanupDeadline });
+}
+
+function loadConfig(env: Env): { config: Record<string, any>; configError?: string } {
+  try {
+    return { config: readHarnessConfig(env.repoRoot) };
+  } catch (err) {
+    return { config: {}, configError: errText(err) };
+  }
+}
+
+function collect(acc: DispatchAcc, handler: RuntimeHandler, outcome: Record<string, any>): void {
+  acc.outcomes[handler.name] = outcome.outcome;
+  if (outcome.failure) acc.notices.push(outcome.failure);
+  if (outcome.spent) acc.spent = true;
+  if (outcome.cleanup) {
+    acc.cleanups.push(outcome.cleanup);
+    acc.cleanupUntil = Math.max(acc.cleanupUntil, outcome.cleanupDeadline);
+  }
+  if (outcome.result) {
+    acc.texts[outcome.result.kind]!.push(outcome.result.text);
+    if (outcome.result.stale !== undefined) acc.staleTexts.push(outcome.result.stale);
+    if (outcome.result.ack) acc.acks.push(outcome.result.ack);
+    if (outcome.result.release) acc.releases.push(outcome.result.release);
+    if (outcome.result.settle) acc.settles.push(outcome.result.settle);
+  }
+}
+
+function mergeResult(acc: DispatchAcc): DispatchResult {
+  const out: DispatchResult = { notices: acc.notices, outcomes: acc.outcomes };
+  if (acc.texts.deny!.length) out.deny = acc.texts.deny!.join(JOIN);
+  if (acc.texts.block!.length) out.block = acc.texts.block!.join(JOIN);
+  if (acc.texts.context!.length && !out.deny) out.context = acc.texts.context!.join(JOIN);
+  if (acc.staleTexts.length) out.stale = acc.staleTexts.join(JOIN);
+  if (acc.acks.length)
+    out.ack = async () => {
+      for (const fn of acc.acks) await callQuietly(fn);
+    };
+  if (acc.releases.length)
+    out.release = async () => {
+      for (const fn of acc.releases) await callQuietly(fn);
+    };
+  if (acc.settles.length)
+    out.settle = async () => {
+      for (const fn of acc.settles) await callQuietly(fn);
+    };
+  return out;
+}
+
+// Only tool events read `tools` at all, so an unrelated dispatch never touches the key.
+function dispatchWants(handler: RuntimeHandler, type: HarnessEvent, event: EventPayload): boolean {
+  if (type !== 'tool.before' && type !== 'tool.after') return true;
+  // Validate on every tool dispatch so an in-process `tools: []` or an unknown kind means every kind.
+  return wantsEvent(declaredKinds(handler), event);
+}
+
+async function dispatch(
+  env: Env,
+  event: EventPayload,
+  { sessionId, agentId, hostDeadline, workDeadline: wd, onArm }: DispatchOptions = {},
+): Promise<DispatchResult> {
+  const type = event?.type;
+  const acc: DispatchAcc = {
+    notices: [...env.problems],
+    outcomes: {},
+    texts: { deny: [], block: [], context: [] },
+    staleTexts: [],
+    acks: [],
+    releases: [],
+    settles: [],
+    cleanups: [],
+    cleanupUntil: -Infinity,
+    spent: false, // a timer can fire a little before now() reaches its moment
+  };
+  if (!EVENTS.includes(type)) {
+    acc.notices.push(`hook-runtime: unknown event ${JSON.stringify(type)} was ignored.`);
+    return { notices: acc.notices, outcomes: acc.outcomes };
+  }
+  const start = env.now();
+  const workDeadline = Math.min(
+    positive(env.budgetMs) !== undefined ? start + env.budgetMs! : Infinity,
+    wd ?? Infinity,
+  );
+  const { config, configError } = loadConfig(env);
+  const deadlines = isObject(config['hook-runtime']?.deadlines) ? config['hook-runtime'].deadlines : {};
+
+  for (const handler of env.sorted.filter((h) => Array.isArray(h.events) && h.events.includes(type))) {
+    if (!dispatchWants(handler, type, event)) continue;
+    if (configError || acc.spent || env.now() >= workDeadline) {
+      const reason = configError ?? "skipped, the event's time budget was used up";
+      acc.notices.push(failureNotice(handler.name, type, reason, handler.manual));
+      acc.outcomes[handler.name] = 'skipped';
+      continue;
+    }
+    const outcome = await runHandler(env, handler, event, {
+      workDeadline,
+      deadlines,
+      config,
+      hostDeadline,
+      sessionId,
+      agentId,
+      onArm,
+    });
+    collect(acc, handler, outcome);
+  }
+
+  if (acc.cleanups.length) await within(Promise.allSettled(acc.cleanups), acc.cleanupUntil, env.clock);
+
+  return mergeResult(acc);
+}
+
+// A failing close does not skip the others; the caller gets no error, because there is nothing
+// useful left to do once a handler's worker is gone.
+async function closeRuntime(env: Env, opts: { cleanupDeadline?: number } = {}): Promise<void> {
+  const closers = env.sorted.filter((h) => typeof h.close === 'function').map((h) => callQuietly(() => h.close(opts)));
+  await Promise.allSettled(closers);
+}
+
 export function createRuntime(
   {
     repoRoot,
@@ -223,246 +531,14 @@ export function createRuntime(
   }: RuntimeOptions = {} as RuntimeOptions,
 ): Runtime {
   const clock: Clock = { now, setTimer, clearTimer };
-  const sorted = [...handlers].sort(byName);
-
-  function stateDirFor(
-    handler: RuntimeHandler,
-    { sessionId, agentId }: { sessionId?: unknown; agentId?: unknown },
-  ): string {
-    return sessionStateDir({ repoRoot, tool: toolOf(handler), host, sessionId, agentId });
-  }
-
-  async function proof(name: string, ctx: ProofCtx = {}): Promise<string | null> {
-    const owner = sorted.find(
-      (h) => isObject(h.proofs) && Object.hasOwn(h.proofs, name) && typeof h.proofs[name] === 'function',
-    );
-    if (!owner) return `proof ${name} is not registered`;
-    const deadline = ctx.deadline ?? now() + DEFAULT_DEADLINE_MS;
-    let config: unknown = {};
-    try {
-      config = readHarnessConfig(repoRoot)[toolOf(owner)] ?? {};
-    } catch {}
-    // The proof's own signal aborts at its deadline, also when the caller passed none.
-    const controller = new AbortController();
-    const forward = () => controller.abort(ctx.signal!.reason);
-    if (ctx.signal?.aborted) forward();
-    else ctx.signal?.addEventListener('abort', forward, { once: true });
-    const ownerCtx: Record<string, any> = {
-      ...ctx,
-      repoRoot,
-      host,
-      deadline,
-      config,
-      signal: controller.signal,
-      trace() {},
-      // A proof runs on behalf of the requesting event: it can never arm that event's deny.
-      failClosed() {},
-    };
-    ownerCtx.proof = (n: string) => proof(n, ownerCtx);
-    try {
-      ownerCtx.stateDir = stateDirFor(owner, ctx);
-      const value = await within(Promise.resolve(owner.proofs![name]!(ownerCtx as HandlerContext)), deadline, clock);
-      if (value === TIMED_OUT) {
-        controller.abort(new Error('deadline'));
-        return `proof ${name} timed out`;
-      }
-      if (value === null || value === undefined) return null;
-      if (typeof value !== 'string') return `proof ${name} returned an invalid value`;
-      return value;
-    } catch (err) {
-      return `proof ${name} failed: ${errText(err)}`;
-    } finally {
-      ctx.signal?.removeEventListener('abort', forward);
-    }
-  }
-
-  async function runHandler(
-    handler: RuntimeHandler,
-    event: EventPayload,
-    opts: DispatchOptions & { workDeadline: number; deadlines: Record<string, unknown>; config: Record<string, any> },
-  ): Promise<Record<string, any>> {
-    const { workDeadline, deadlines, config, hostDeadline, onArm } = opts;
-    const type = event.type;
-    const budget: number = positive(handler.timeouts?.[type]) ?? positive(deadlines?.[type]) ?? DEFAULT_DEADLINE_MS;
-    const t0 = now();
-    const deadline = Math.min(t0 + budget, workDeadline);
-    const cleanupDeadline = hostDeadline !== undefined ? hostDeadline - OUTPUT_MS : deadline + CLEANUP_MS - OUTPUT_MS;
-    const controller = new AbortController();
-    let open = true;
-    let traced: string | undefined;
-    let armed: string | null = null;
-    const ctx: HandlerContext = {
-      repoRoot,
-      host,
-      sessionId: opts.sessionId,
-      agentId: opts.agentId,
-      deadline,
-      signal: controller.signal,
-      stateDir: undefined,
-      config: config[toolOf(handler)] ?? {},
-      proof: (name: string) => proof(name, ctx as ProofCtx),
-      trace: (outcome: unknown) => {
-        if (open) traced = String(outcome);
-      },
-      failClosed: (text: string) => {
-        if (open && type === 'tool.before' && typeof text === 'string' && text !== '') {
-          armed = text;
-          onArm?.(handler.name, text, 'arm');
-        }
-      },
-    };
-    // An armed call that fails keeps its text and becomes a deny carrying the ordinary failure line.
-    const fail = (reason: unknown) => {
-      const line = failureNotice(handler.name, type, reason, handler.manual);
-      if (armed !== null) {
-        const text = `${armed}${JOIN}${line}`;
-        onArm?.(handler.name, text, 'result');
-        return { result: { kind: 'deny', text }, outcome: 'failed-closed' };
-      }
-      return { failure: line, outcome: 'failed' };
-    };
-
-    let pending: Promise<unknown>;
-    try {
-      ctx.stateDir = stateDirFor(handler, opts);
-      pending = Promise.resolve(handler.handle(structuredClone(event), ctx, { cleanupDeadline }));
-    } catch (err) {
-      pending = Promise.reject(err);
-    }
-    const settled = pending.then(
-      (value) => ({ ok: true as const, value }),
-      (error: unknown) => ({ ok: false as const, error }),
-    );
-    const t = timer(deadline - now(), clock);
-    const first = await Promise.race([settled, t.p.then(() => null)]);
-    t.clear();
-    open = false;
-
-    if (first === null || now() > deadline) {
-      controller.abort(new Error('deadline'));
-      // The cleanup the abort starts is awaited separately; a late block is released, never delivered.
-      const cleanup = settled.then((r) => {
-        if (r.ok && isObject(r.value) && r.value.block !== undefined && typeof r.value.release === 'function') {
-          return callQuietly(r.value.release);
-        }
-        return undefined;
-      });
-      return {
-        ...fail(`timed out after ${Math.max(0, Math.round(deadline - t0))} ms`),
-        cleanup,
-        cleanupDeadline,
-        spent: deadline >= workDeadline,
-      };
-    }
-    if (!first.ok) return fail(errText(first.error));
-    const v = validate(first.value, type);
-    if (v.error) {
-      if (isObject(first.value) && typeof first.value.release === 'function') callQuietly(first.value.release);
-      return fail(v.error);
-    }
-    // An armed call that ends cleanly keeps only the deny it produced, if any.
-    if (armed !== null) onArm?.(handler.name, v.kind === 'deny' ? (v.text as string) : null, 'result');
-    return { result: v.kind ? v : null, outcome: traced ?? (v.kind ? 'result' : 'null') };
-  }
-
-  async function dispatch(
-    event: EventPayload,
-    { sessionId, agentId, hostDeadline, workDeadline: wd, onArm }: DispatchOptions = {},
-  ): Promise<DispatchResult> {
-    const type = event?.type;
-    const notices = [...problems];
-    const outcomes: Record<string, string> = {};
-    if (!EVENTS.includes(type)) {
-      notices.push(`hook-runtime: unknown event ${JSON.stringify(type)} was ignored.`);
-      return { notices, outcomes };
-    }
-    const start = now();
-    const workDeadline = Math.min(positive(budgetMs) !== undefined ? start + budgetMs! : Infinity, wd ?? Infinity);
-    let config: Record<string, any> = {};
-    let configError: string | undefined;
-    try {
-      config = readHarnessConfig(repoRoot);
-    } catch (err) {
-      configError = errText(err);
-    }
-    const deadlines = isObject(config['hook-runtime']?.deadlines) ? config['hook-runtime'].deadlines : {};
-    const texts: Record<string, string[]> = { deny: [], block: [], context: [] };
-    const staleTexts: string[] = [];
-    const acks: (() => unknown)[] = [];
-    const releases: (() => unknown)[] = [];
-    const settles: (() => unknown)[] = [];
-    const cleanups: Promise<unknown>[] = [];
-    let cleanupUntil = -Infinity;
-    let spent = false; // a timer can fire a little before now() reaches its moment
-
-    for (const handler of sorted.filter((h) => Array.isArray(h.events) && h.events.includes(type))) {
-      // Only tool events read `tools` at all, so an unrelated dispatch never touches the key.
-      if (type === 'tool.before' || type === 'tool.after') {
-        // Validate on every tool dispatch so an in-process `tools: []` or an unknown kind means every kind.
-        const kinds = declaredKinds(handler);
-        if (!wantsEvent(kinds, event)) continue;
-      }
-      if (configError || spent || now() >= workDeadline) {
-        const reason = configError ?? "skipped, the event's time budget was used up";
-        notices.push(failureNotice(handler.name, type, reason, handler.manual));
-        outcomes[handler.name] = 'skipped';
-        continue;
-      }
-      const r = await runHandler(handler, event, {
-        workDeadline,
-        deadlines,
-        config,
-        hostDeadline,
-        sessionId,
-        agentId,
-        onArm,
-      });
-      outcomes[handler.name] = r.outcome;
-      if (r.failure) notices.push(r.failure);
-      if (r.spent) spent = true;
-      if (r.cleanup) {
-        cleanups.push(r.cleanup);
-        cleanupUntil = Math.max(cleanupUntil, r.cleanupDeadline);
-      }
-      if (r.result) {
-        texts[r.result.kind]!.push(r.result.text);
-        if (r.result.stale !== undefined) staleTexts.push(r.result.stale);
-        if (r.result.ack) acks.push(r.result.ack);
-        if (r.result.release) releases.push(r.result.release);
-        if (r.result.settle) settles.push(r.result.settle);
-      }
-    }
-
-    if (cleanups.length) await within(Promise.allSettled(cleanups), cleanupUntil, clock);
-
-    const out: DispatchResult = { notices, outcomes };
-    if (texts.deny!.length) out.deny = texts.deny!.join(JOIN);
-    if (texts.block!.length) out.block = texts.block!.join(JOIN);
-    if (texts.context!.length && !out.deny) out.context = texts.context!.join(JOIN);
-    if (staleTexts.length) out.stale = staleTexts.join(JOIN);
-    if (acks.length)
-      out.ack = async () => {
-        for (const fn of acks) await callQuietly(fn);
-      };
-    if (releases.length)
-      out.release = async () => {
-        for (const fn of releases) await callQuietly(fn);
-      };
-    if (settles.length)
-      out.settle = async () => {
-        for (const fn of settles) await callQuietly(fn);
-      };
-    return out;
-  }
-
-  // A failing close does not skip the others; the caller gets no error, because there is nothing
-  // useful left to do once a handler's worker is gone.
-  async function close(opts: { cleanupDeadline?: number } = {}): Promise<void> {
-    const closers = sorted.filter((h) => typeof h.close === 'function').map((h) => callQuietly(() => h.close(opts)));
-    await Promise.allSettled(closers);
-  }
-
-  return { dispatch, proof, close, handlers: sorted, problems };
+  const env: Env = { repoRoot, host, sorted: [...handlers].sort(byName), problems, now, clock, budgetMs };
+  return {
+    dispatch: (event, opts) => dispatch(env, event, opts),
+    proof: (name, ctx) => runProof(env, name, ctx),
+    close: (opts) => closeRuntime(env, opts),
+    handlers: env.sorted,
+    problems,
+  };
 }
 
 export async function loadHandlers(

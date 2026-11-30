@@ -115,37 +115,26 @@ function restoreEnv(env: Record<string, unknown>): string {
 // Resolve the command the way execvp would (design D2): `onSpawn` runs this before it spawns, so a
 // command that would fail gets a `spawn <file> ENOENT|EACCES` error naming what the handler asked
 // for. Resolution only decides the error; the barrier still execs `argv[0]` itself.
-export function resolveCommand(
-  file: string,
-  cwd: string | undefined,
-  env: Record<string, string | undefined>,
-): { ok: true } | { ok: false; error: string } {
+function argumentError(file: string): string | null {
   if (typeof file !== 'string') {
-    return { ok: false, error: `The argument 'file' must be of type string. Received ${inspect(file)}` };
+    return `The argument 'file' must be of type string. Received ${inspect(file)}`;
   }
-  if (!file) return { ok: false, error: "The argument 'file' cannot be empty. Received ''" };
+  if (!file) return "The argument 'file' cannot be empty. Received ''";
   if (file.includes('\0')) {
-    return { ok: false, error: `The argument 'file' must be a string without null bytes. Received ${inspect(file)}` };
+    return `The argument 'file' must be a string without null bytes. Received ${inspect(file)}`;
   }
-  // Any other non-string cwd is left to spawnChild to reject, as it did before the barrier.
-  const cwdValue: unknown = cwd;
-  if (cwdValue != null && typeof cwdValue !== 'string') return { ok: true };
-  if (file.startsWith('-')) return { ok: false, error: `spawn ${file} ENOENT` };
-  // The raw cwd, not `resolve(cwd)`: the filesystem follows symlinks before `..`, as a direct spawn
-  // does, while `resolve()` would collapse `..` lexically and miss a cwd such as `link/..`.
-  const base = typeof cwdValue === 'string' ? cwdValue : process.cwd();
-  // Keep `entry` and `file` verbatim after the raw base: the filesystem resolves symlinks before
-  // `..`, as a direct spawn does. An absolute entry and an absolute file are probed as they are.
-  let candidates: string[];
-  if (isAbsolute(file)) {
-    candidates = [file];
-  } else if (file.includes('/')) {
-    candidates = [`${base}/${file}`];
-  } else {
-    candidates = (env.PATH ?? libraryPath())
-      .split(delimiter)
-      .map((entry) => (isAbsolute(entry) ? `${entry}/${file}` : `${base}/${entry}/${file}`));
-  }
+  return null;
+}
+
+function candidatePaths(file: string, base: string, env: Record<string, string | undefined>): string[] {
+  if (isAbsolute(file)) return [file];
+  if (file.includes('/')) return [`${base}/${file}`];
+  return (env.PATH ?? libraryPath())
+    .split(delimiter)
+    .map((entry) => (isAbsolute(entry) ? `${entry}/${file}` : `${base}/${entry}/${file}`));
+}
+
+function probe(candidates: string[]): { found: boolean; eacces: boolean } {
   let eacces = false;
   for (const candidate of candidates) {
     let stats: ReturnType<typeof statSync>;
@@ -161,12 +150,33 @@ export function resolveCommand(
     }
     try {
       accessSync(candidate, constants.X_OK);
-      return { ok: true };
+      return { found: true, eacces };
     } catch {
       eacces = true;
     }
   }
-  return { ok: false, error: `spawn ${file} ${eacces ? 'EACCES' : 'ENOENT'}` };
+  return { found: false, eacces };
+}
+
+export function resolveCommand(
+  file: string,
+  cwd: string | undefined,
+  env: Record<string, string | undefined>,
+): { ok: true } | { ok: false; error: string } {
+  const invalid = argumentError(file);
+  if (invalid !== null) return { ok: false, error: invalid };
+  // Any other non-string cwd is left to spawnChild to reject, as it did before the barrier.
+  const cwdValue: unknown = cwd;
+  if (cwdValue != null && typeof cwdValue !== 'string') return { ok: true };
+  if (file.startsWith('-')) return { ok: false, error: `spawn ${file} ENOENT` };
+  // The raw cwd, not `resolve(cwd)`: the filesystem follows symlinks before `..`, as a direct spawn
+  // does, while `resolve()` would collapse `..` lexically and miss a cwd such as `link/..`.
+  const base = typeof cwdValue === 'string' ? cwdValue : process.cwd();
+  // Keep `entry` and `file` verbatim after the raw base: the filesystem resolves symlinks before
+  // `..`, as a direct spawn does. An absolute entry and an absolute file are probed as they are.
+  const result = probe(candidatePaths(file, base, env));
+  if (result.found) return { ok: true };
+  return { ok: false, error: `spawn ${file} ${result.eacces ? 'EACCES' : 'ENOENT'}` };
 }
 
 let genCounter = 0;
@@ -382,60 +392,70 @@ class WorkerRecord {
         return this.onLoad?.(null, msg.meta);
       case 'load-error':
         return this.onLoad?.(new Error(msg.error));
-      case 'result': {
-        if (this.busy !== requestId) return;
-        const p = this.finish('event', requestId);
-        this.busy = null;
-        this.refresh();
-        this.pool.wake();
-        if (!p) return;
-        if (!msg.ok) return p.reject(new Error(msg.error));
-        const result = msg.result;
-        if (result && typeof result === 'object') {
-          if (msg.hasAck) result.ack = () => this.blockCallback('ack', requestId);
-          if (msg.hasRelease) result.release = () => this.blockCallback('release', requestId);
-          // A release-only block has no handler-visible ack, so confirmed delivery settles its worker
-          // callback instead: the callback is discarded without invoking release.
-          if (msg.hasRelease && !msg.hasAck) result.settle = () => this.blockCallback('settle', requestId);
-        }
-        return p.resolve(result);
-      }
+      case 'result':
+        return this.onResult(msg);
       case 'proof.result':
       case 'acked':
       case 'released':
-      case 'settled': {
-        const kind =
-          type === 'proof.result' ? 'proof' : type === 'acked' ? 'ack' : type === 'settled' ? 'settle' : 'release';
-        const p = this.finish(kind, requestId);
-        this.refresh();
-        if (!p) return;
-        return msg.ok ? p.resolve(msg.value ?? null) : p.reject(new Error(msg.error));
-      }
-      case 'trace': {
-        const p = this.pending.get(`event:${requestId}`);
-        if (p && this.busy === requestId) p.ctx!.trace?.(msg.outcome);
-        return;
-      }
-      case 'fail-closed': {
-        const p = this.pending.get(`event:${requestId}`);
-        if (p && this.busy === requestId) p.ctx!.failClosed?.(msg.text);
-        return;
-      }
+      case 'settled':
+        return this.onCallbackDone(type, requestId, msg);
+      case 'trace':
+        return this.onHandlerSignal('trace', requestId, msg);
+      case 'fail-closed':
+        return this.onHandlerSignal('fail-closed', requestId, msg);
       case 'proof.request':
         return this.onProofRequest(msg);
       case 'spawn':
         return this.onSpawn(msg);
-      case 'spawn.kill': {
-        const pgid = this.children.get(callId);
-        if (pgid) killGroups([pgid]).catch(() => {});
-        return;
-      }
+      case 'spawn.kill':
+        return this.onKill(callId);
       case 'lock.acquire':
         return this.onLockAcquire(msg);
       case 'lock.release':
         return this.onLockRelease(msg);
       default:
     }
+  }
+
+  onResult(msg: Msg): unknown {
+    const { requestId } = msg;
+    if (this.busy !== requestId) return;
+    const p = this.finish('event', requestId);
+    this.busy = null;
+    this.refresh();
+    this.pool.wake();
+    if (!p) return;
+    if (!msg.ok) return p.reject(new Error(msg.error));
+    const result = msg.result;
+    if (result && typeof result === 'object') {
+      if (msg.hasAck) result.ack = () => this.blockCallback('ack', requestId);
+      if (msg.hasRelease) result.release = () => this.blockCallback('release', requestId);
+      // A release-only block has no handler-visible ack, so confirmed delivery settles its worker
+      // callback instead: the callback is discarded without invoking release.
+      if (msg.hasRelease && !msg.hasAck) result.settle = () => this.blockCallback('settle', requestId);
+    }
+    return p.resolve(result);
+  }
+
+  onCallbackDone(type: string, requestId: unknown, msg: Msg): unknown {
+    const kind =
+      type === 'proof.result' ? 'proof' : type === 'acked' ? 'ack' : type === 'settled' ? 'settle' : 'release';
+    const p = this.finish(kind, requestId);
+    this.refresh();
+    if (!p) return;
+    return msg.ok ? p.resolve(msg.value ?? null) : p.reject(new Error(msg.error));
+  }
+
+  onHandlerSignal(kind: 'trace' | 'fail-closed', requestId: unknown, msg: Msg): void {
+    const p = this.pending.get(`event:${requestId}`);
+    if (!p || this.busy !== requestId) return;
+    if (kind === 'trace') p.ctx!.trace?.(msg.outcome);
+    else p.ctx!.failClosed?.(msg.text);
+  }
+
+  onKill(callId: unknown): void {
+    const pgid = this.children.get(callId);
+    if (pgid) killGroups([pgid]).catch(() => {});
   }
 
   onProofRequest({ requestId, callId, name }: Msg): unknown {

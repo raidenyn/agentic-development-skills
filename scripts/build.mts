@@ -212,14 +212,8 @@ function checkSpecifiers(tool: string, dir: string, files: Map<string, { text: s
   }
 }
 
-/** Every output file of the build: path relative to root -> bytes. Throws BuildError. */
-export function planBuild(root: string, opts: BuildOptions = {}): Map<string, Buffer> {
-  const biomeBin = opts.biomeBin ?? DEFAULT_BIOME;
-  const biomeConfigDir = opts.biomeConfigDir ?? REPO;
-  const manifest = readManifest(root);
-  const srcDir = join(root, 'src');
-  const toolNames = Object.keys(manifest.tools).sort();
-
+// Every directory under src/ must be shared/ or a tool in the manifest.
+function checkToolFolders(srcDir: string, manifest: Manifest): void {
   for (const entry of readdirSync(srcDir, { withFileTypes: true })) {
     if (
       entry.isDirectory() &&
@@ -230,45 +224,71 @@ export function planBuild(root: string, opts: BuildOptions = {}): Map<string, Bu
       throw new BuildError(`src/${entry.name} is not listed in src/build.json`);
     }
   }
+}
+
+// output path relative to the tool's assets folder -> source path relative to root
+function toolSources(root: string, tool: string, entry: ToolEntry): Map<string, string> {
+  const srcDir = join(root, 'src');
+  const toolDir = join(srcDir, tool);
+  if (!existsSync(toolDir) || !statSync(toolDir).isDirectory()) throw new BuildError(`src/${tool} not found`);
+
+  const sources = new Map<string, string>();
+  const add = (rel: string, source: string) => {
+    const out = outName(rel);
+    if (sources.has(out)) {
+      throw new BuildError(
+        `${posix.join(assetsDir(entry.skill, tool), out)} would be written from both ${sources.get(out)} and ${source}`,
+      );
+    }
+    sources.set(out, source);
+  };
+  for (const rel of listFiles(toolDir)) {
+    const source = posix.join('src', tool, rel);
+    if (buildable(rel, source)) add(rel, source);
+  }
+  for (const rel of [...entry.shared].sort()) {
+    if (!existsSync(join(srcDir, SHARED, rel)))
+      throw new BuildError(`${tool} lists shared ${rel}, but src/shared/${rel} does not exist`);
+    const source = posix.join('src', SHARED, rel);
+    if (buildable(rel, source)) add(rel, source);
+  }
+  return sources;
+}
+
+// Emits one tool's sources into the plan, then checks every specifier against what it emitted.
+function emitTool(
+  plan: Map<string, Buffer>,
+  root: string,
+  tool: string,
+  entry: ToolEntry,
+  sources: Map<string, string>,
+  biomeBin: string,
+  biomeConfigDir: string,
+): void {
+  const files = new Map<string, { text: string; source: string }>();
+  for (const [out, source] of [...sources].sort(([a], [b]) => (a < b ? -1 : 1))) {
+    const bytes = readFileSync(join(root, source));
+    const text = source.endsWith('.mts')
+      ? emitModule(bytes.toString('utf8'), source, biomeBin, biomeConfigDir, entry.shared)
+      : null;
+    files.set(out, { text: text ?? '', source });
+    plan.set(posix.join(assetsDir(entry.skill, tool), out), text === null ? bytes : Buffer.from(text));
+  }
+  checkSpecifiers(tool, assetsDir(entry.skill, tool), files);
+}
+
+/** Every output file of the build: path relative to root -> bytes. Throws BuildError. */
+export function planBuild(root: string, opts: BuildOptions = {}): Map<string, Buffer> {
+  const biomeBin = opts.biomeBin ?? DEFAULT_BIOME;
+  const biomeConfigDir = opts.biomeConfigDir ?? REPO;
+  const manifest = readManifest(root);
+  const srcDir = join(root, 'src');
+  checkToolFolders(srcDir, manifest);
 
   const plan = new Map<string, Buffer>();
-  for (const tool of toolNames) {
-    const { skill, shared } = manifest.tools[tool] as ToolEntry;
-    const toolDir = join(srcDir, tool);
-    if (!existsSync(toolDir) || !statSync(toolDir).isDirectory()) throw new BuildError(`src/${tool} not found`);
-
-    // output path relative to the tool's assets folder -> source path relative to root
-    const sources = new Map<string, string>();
-    const add = (rel: string, source: string) => {
-      const out = outName(rel);
-      if (sources.has(out)) {
-        throw new BuildError(
-          `${posix.join(assetsDir(skill, tool), out)} would be written from both ${sources.get(out)} and ${source}`,
-        );
-      }
-      sources.set(out, source);
-    };
-    for (const rel of listFiles(toolDir)) {
-      const source = posix.join('src', tool, rel);
-      if (buildable(rel, source)) add(rel, source);
-    }
-    for (const rel of [...shared].sort()) {
-      if (!existsSync(join(srcDir, SHARED, rel)))
-        throw new BuildError(`${tool} lists shared ${rel}, but src/shared/${rel} does not exist`);
-      const source = posix.join('src', SHARED, rel);
-      if (buildable(rel, source)) add(rel, source);
-    }
-
-    const files = new Map<string, { text: string; source: string }>();
-    for (const [out, source] of [...sources].sort(([a], [b]) => (a < b ? -1 : 1))) {
-      const bytes = readFileSync(join(root, source));
-      const text = source.endsWith('.mts')
-        ? emitModule(bytes.toString('utf8'), source, biomeBin, biomeConfigDir, shared)
-        : null;
-      files.set(out, { text: text ?? '', source });
-      plan.set(posix.join(assetsDir(skill, tool), out), text === null ? bytes : Buffer.from(text));
-    }
-    checkSpecifiers(tool, assetsDir(skill, tool), files);
+  for (const tool of Object.keys(manifest.tools).sort()) {
+    const entry = manifest.tools[tool] as ToolEntry;
+    emitTool(plan, root, tool, entry, toolSources(root, tool, entry), biomeBin, biomeConfigDir);
   }
   return plan;
 }

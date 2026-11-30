@@ -396,6 +396,21 @@ test('a contended run whose deadline passes reports that nothing was checked', a
   }
 });
 
+test('a task tick found while another run holds the gate reports contention', async () => {
+  const r = await repo();
+  const held = acquireGateLock(r.toolDir);
+  try {
+    await fire(h, r, editBefore([TASKS], 'c1'));
+    await r.write(TASKS, tick(TASKS_TEXT, '1.2 Write the thing'));
+    const { result, traced } = await fire(h, r, edit([TASKS], 'c1'), { budgetMs: 1800 });
+    assert.equal(result.context, 'verify: verification already running; nothing was checked.');
+    assert.deepEqual(traced, ['contended']);
+    assert.deepEqual(r.log(), []);
+  } finally {
+    held.release();
+  }
+});
+
 test("interleaved agents: a subagent's tick is detected once, and the root's later edit of the same file does not re-detect it", async () => {
   const r = await repo();
   const sub = { agentId: 'agent-1' };
@@ -502,6 +517,17 @@ test('session.start creates the worktree tasks snapshot if absent', async () => 
   const snap = JSON.parse(readFileSync(join(r.toolDir, 'tasks.json'), 'utf8'));
   assert.equal(snap.version, 1);
   assert.deepEqual(snap.files[TASKS]['1.2 Write the thing'], { ticked: 0, unticked: 1, ticks: [] });
+});
+
+test('session.start records a tasks.md the ** pattern matches at zero depth', async () => {
+  const r = await repo({
+    files: { [TASKS]: TASKS_TEXT, 'tasks.md': '- [ ] root item\n' },
+    config: { taskFiles: ['**/tasks.md'] },
+  });
+  await fire(h, r, { type: 'session.start', host: 'claude-code', afterCompact: false });
+  const snap = JSON.parse(readFileSync(join(r.toolDir, 'tasks.json'), 'utf8'));
+  assert.deepEqual(snap.files['tasks.md']['root item'], { ticked: 0, unticked: 1, ticks: [] });
+  assert.ok(snap.files[TASKS], 'the nested tasks.md is found too');
 });
 
 test('a before-image with no tool.after is deleted after one hour', async () => {

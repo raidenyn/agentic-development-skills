@@ -63,6 +63,30 @@ export function decide(item: Item): Decision | null {
   return { status: 'Ready', reason: 'every blocker is completed' };
 }
 
+/**
+ * Log every Status change and apply it with `update`, unless `dryRun`; returns how many changed.
+ * The mutation is injected so the decision loop can be tested without GitHub.
+ */
+export function applyDecisions(
+  items: readonly Item[],
+  {
+    dryRun,
+    log,
+    update,
+  }: { dryRun: boolean; log: (line: string) => void; update: (item: Item, status: string) => void },
+): number {
+  let changed = 0;
+  for (const item of items) {
+    const wanted = decide(item);
+    if (!wanted || wanted.status.toLowerCase() === (item.status ?? '').toLowerCase()) continue;
+    changed += 1;
+    log(`${dryRun ? 'would set' : 'set'} ${item.ref}: ${item.status} -> ${wanted.status} (${wanted.reason})`);
+    if (dryRun) continue;
+    update(item, wanted.status);
+  }
+  return changed;
+}
+
 const QUERY = `
 query($owner: String!, $number: Int!, $cursor: String) {
   user(login: $owner) {
@@ -125,6 +149,33 @@ function readProject(owner: string, number: number): any {
   return { id: project.id, field: project.field, items };
 }
 
+// One project's items. False when its Status field has no Backlog or Ready option.
+function processProject(owner: string, projectNumber: string, dryRun: boolean): boolean {
+  const project = readProject(owner, Number(projectNumber));
+  const option = (name: string) =>
+    project.field?.options.find((o: { name: string }) => o.name.toLowerCase() === name.toLowerCase());
+  if (!option('Backlog') || !option('Ready')) {
+    console.error(`project ${projectNumber}: Status has no Backlog or no Ready option; skipped`);
+    return false;
+  }
+  const changed = applyDecisions(project.items, {
+    dryRun,
+    log: (line) => console.log(line),
+    update: (item, status) => {
+      graphql(
+        `mutation($project: ID!, $item: ID!, $field: ID!, $option: String!) {
+          updateProjectV2ItemFieldValue(input: {projectId: $project, itemId: $item, fieldId: $field,
+            value: {singleSelectOptionId: $option}}) { projectV2Item { id } } }`,
+        { project: project.id, item: item.id, field: project.field.id, option: option(status).id },
+      );
+    },
+  });
+  console.log(
+    `project ${projectNumber}: ${project.items.length} issues read, ${changed} ${dryRun ? 'to change' : 'changed'}`,
+  );
+  return true;
+}
+
 function main() {
   const owner = process.env.PROJECT_OWNER;
   const numbers = (process.env.PROJECT_NUMBERS ?? '')
@@ -138,29 +189,7 @@ function main() {
   }
   let failed = false;
   for (const n of numbers) {
-    const project = readProject(owner, Number(n));
-    const option = (name: string) =>
-      project.field?.options.find((o: { name: string }) => o.name.toLowerCase() === name.toLowerCase());
-    if (!option('Backlog') || !option('Ready')) {
-      console.error(`project ${n}: Status has no Backlog or no Ready option; skipped`);
-      failed = true;
-      continue;
-    }
-    let changed = 0;
-    for (const item of project.items) {
-      const wanted = decide(item);
-      if (!wanted || wanted.status.toLowerCase() === item.status.toLowerCase()) continue;
-      changed += 1;
-      console.log(`${dryRun ? 'would set' : 'set'} ${item.ref}: ${item.status} -> ${wanted.status} (${wanted.reason})`);
-      if (dryRun) continue;
-      graphql(
-        `mutation($project: ID!, $item: ID!, $field: ID!, $option: String!) {
-          updateProjectV2ItemFieldValue(input: {projectId: $project, itemId: $item, fieldId: $field,
-            value: {singleSelectOptionId: $option}}) { projectV2Item { id } } }`,
-        { project: project.id, item: item.id, field: project.field.id, option: option(wanted.status).id },
-      );
-    }
-    console.log(`project ${n}: ${project.items.length} issues read, ${changed} ${dryRun ? 'to change' : 'changed'}`);
+    if (!processProject(owner, n, dryRun)) failed = true;
   }
   if (failed) process.exit(1);
 }

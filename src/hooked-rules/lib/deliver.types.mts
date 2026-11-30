@@ -1,5 +1,7 @@
 // The delivery ledger of one agent context (design D5): the generation a compaction bumps, one entry
 // per rule file name, and the load-error keys already reported. Type-only: never emitted.
+import type { Rule } from './rules.types.mts';
+
 export interface Entry {
   /** The sha256 of the rule file the entry was recorded for. */
   sha256: string;
@@ -27,4 +29,11 @@ export interface Decision {
   result: DecisionResult;
   /** The next ledger; the same object as the argument when nothing was recorded. */
   ledger: Ledger;
+}
+
+// A deny-once candidate of one gate: the rule and the patterns the ledger would record.
+export interface Denied {
+  rule: Rule;
+  patterns: string[];
+  state: Entry['state'];
 }

@@ -78,41 +78,54 @@ function installedTimeoutSeconds(): number {
 
 // ---- task files and before-images ---------------------------------------------------------------
 
+type Walk = { root: string; segs: string[]; out: Set<string> };
+
+const readEntries = (dir: string) => {
+  try {
+    return readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+};
+const under = (rel: string, name: string) => (rel ? `${rel}/${name}` : name);
+
+function addIfFile(walk: Walk, dir: string, rel: string): void {
+  try {
+    if (statSync(dir).isFile()) walk.out.add(rel);
+  } catch {}
+}
+
+function walkGlobstar(walk: Walk, dir: string, i: number, rel: string): void {
+  walkPattern(walk, dir, i + 1, rel);
+  for (const e of readEntries(dir))
+    if (e.isDirectory() && !SKIP_DIRS.has(e.name)) walkPattern(walk, join(dir, e.name), i, under(rel, e.name));
+}
+
+function walkSegment(walk: Walk, dir: string, i: number, rel: string): void {
+  const seg = walk.segs[i] as string;
+  if (!/[*?]/.test(seg)) {
+    walkPattern(walk, join(dir, seg), i + 1, under(rel, seg));
+    return;
+  }
+  for (const e of readEntries(dir))
+    if (!SKIP_DIRS.has(e.name) && matchesGlob(seg, e.name))
+      walkPattern(walk, join(dir, e.name), i + 1, under(rel, e.name));
+}
+
+function walkPattern(walk: Walk, dir: string, i: number, rel: string): void {
+  if (i === walk.segs.length) addIfFile(walk, dir, rel);
+  else if (walk.segs[i] === '**') walkGlobstar(walk, dir, i, rel);
+  else walkSegment(walk, dir, i, rel);
+}
+
 function listTaskFiles(repoRoot: string, patterns: readonly string[]): string[] {
   const out = new Set<string>();
-  const entries = (dir: string) => {
-    try {
-      return readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return [];
-    }
-  };
   for (const pattern of patterns) {
     const segs = String(pattern)
       .replace(/\\/g, '/')
       .split('/')
       .filter((s) => s && s !== '.');
-    const walk = (dir: string, i: number, rel: string): void => {
-      if (i === segs.length) {
-        try {
-          if (statSync(dir).isFile()) out.add(rel);
-        } catch {}
-        return;
-      }
-      const seg = segs[i] as string;
-      const sub = (name: string) => (rel ? `${rel}/${name}` : name);
-      if (seg === '**') {
-        walk(dir, i + 1, rel);
-        for (const e of entries(dir))
-          if (e.isDirectory() && !SKIP_DIRS.has(e.name)) walk(join(dir, e.name), i, sub(e.name));
-      } else if (!/[*?]/.test(seg)) {
-        walk(join(dir, seg), i + 1, sub(seg));
-      } else {
-        for (const e of entries(dir))
-          if (!SKIP_DIRS.has(e.name) && matchesGlob(seg, e.name)) walk(join(dir, e.name), i + 1, sub(e.name));
-      }
-    };
-    walk(repoRoot, 0, '');
+    walkPattern({ root: repoRoot, segs, out }, repoRoot, 0, '');
   }
   return [...out].sort();
 }
@@ -273,6 +286,62 @@ function gateOptions(ctx: Ctx, deps: Deps) {
 
 const body = (r: GateResult) => `${r.detail}.${r.tail ? `\n\n${r.tail}` : ''}`;
 
+async function taskTickResult(
+  ticks: Tick[],
+  ctx: Ctx,
+  deps: Deps,
+  trace: Trace,
+  cmd: string,
+): Promise<HandlerResult | null> {
+  const r = await runGate({ ...gateOptions(ctx, deps), trigger: 'task' });
+  trace(r.status === 'skipped' ? 'no-change' : r.status === 'contended' ? 'contended' : 'ran');
+  if (r.status === 'contended') return { context: CONTENDED };
+  if (r.status !== 'failed') return null;
+  const items = ticks.map((t) => `"${t.key}" in ${t.path}`).join(', ');
+  return {
+    context: `verify: a task was ticked while verification fails. Ticked: ${items}. ${cmd} failed: ${body(r)}`,
+  };
+}
+
+function editTargets(event: EventPayload, cfg: ReturnType<typeof resolveConfig>): { all: string[]; files: string[] } {
+  const all = event.files ?? [];
+  const globs = cfg.editFiles;
+  return { all, files: globs ? all.filter((f) => globs.some((g) => matchesPathGlob(g, f))) : all };
+}
+
+type EditOutcome = { ran: boolean; contended: boolean; texts: string[] };
+
+function noteEdit(out: EditOutcome, r: GateResult, file: string, cmd: string): void {
+  if (r.status === 'contended') out.contended = true;
+  if (r.status === 'passed' || r.status === 'failed') out.ran = true;
+  if (r.status === 'passed' && String(r.tail ?? '').trim()) {
+    out.texts.push(`verify: ${cmd} passed after the edit of ${file}:\n\n${r.tail}`);
+  }
+  if (r.status === 'failed') out.texts.push(`verify: ${cmd} failed after the edit of ${file}: ${body(r)}`);
+}
+
+async function editResult(
+  event: EventPayload,
+  ctx: Ctx,
+  deps: Deps,
+  trace: Trace,
+  cmd: string,
+  cfg: ReturnType<typeof resolveConfig>,
+): Promise<HandlerResult | null> {
+  const { all, files } = editTargets(event, cfg);
+  if (all.length && !files.length) {
+    trace('edit-skipped');
+    return null;
+  }
+  const out: EditOutcome = { ran: false, contended: false, texts: [] };
+  for (const file of files)
+    noteEdit(out, await runGate({ ...gateOptions(ctx, deps), trigger: 'edit', file }), file, cmd);
+  if (!all.length) return null;
+  trace(out.ran ? 'ran' : out.contended ? 'contended' : 'no-change');
+  if (out.contended) out.texts.push(CONTENDED);
+  return out.texts.length ? { context: out.texts.join('\n\n') } : null;
+}
+
 async function afterTool(event: EventPayload, ctx: Ctx, deps: Deps, trace: Trace): Promise<HandlerResult | null> {
   const kind = event.tool?.kind;
   if (kind !== 'shell' && kind !== 'edit') return null;
@@ -283,40 +352,9 @@ async function afterTool(event: EventPayload, ctx: Ctx, deps: Deps, trace: Trace
     trace('contended');
     return { context: CONTENDED };
   }
-  if (found.ticks!.length) {
-    const r = await runGate({ ...gateOptions(ctx, deps), trigger: 'task' });
-    trace(r.status === 'skipped' ? 'no-change' : r.status === 'contended' ? 'contended' : 'ran');
-    if (r.status === 'contended') return { context: CONTENDED };
-    if (r.status !== 'failed') return null;
-    const items = found.ticks!.map((t) => `"${t.key}" in ${t.path}`).join(', ');
-    return {
-      context: `verify: a task was ticked while verification fails. Ticked: ${items}. ${cmd} failed: ${body(r)}`,
-    };
-  }
+  if (found.ticks!.length) return await taskTickResult(found.ticks!, ctx, deps, trace, cmd);
   if (kind !== 'edit') return null;
-  const texts: string[] = [];
-  let ran = false;
-  let contended = false;
-  const all = event.files ?? [];
-  const globs = cfg.editFiles;
-  const files = globs ? all.filter((f) => globs.some((g) => matchesPathGlob(g, f))) : all;
-  if (all.length && !files.length) {
-    trace('edit-skipped');
-    return null;
-  }
-  for (const file of files) {
-    const r = await runGate({ ...gateOptions(ctx, deps), trigger: 'edit', file });
-    if (r.status === 'contended') contended = true;
-    if (r.status === 'passed' || r.status === 'failed') ran = true;
-    if (r.status === 'passed' && String(r.tail ?? '').trim()) {
-      texts.push(`verify: ${cmd} passed after the edit of ${file}:\n\n${r.tail}`);
-    }
-    if (r.status === 'failed') texts.push(`verify: ${cmd} failed after the edit of ${file}: ${body(r)}`);
-  }
-  if (!all.length) return null;
-  trace(ran ? 'ran' : contended ? 'contended' : 'no-change');
-  if (contended) texts.push(CONTENDED);
-  return texts.length ? { context: texts.join('\n\n') } : null;
+  return await editResult(event, ctx, deps, trace, cmd, cfg);
 }
 
 async function turnEnd(event: EventPayload, ctx: Ctx, deps: Deps, trace: Trace): Promise<HandlerResult | null> {

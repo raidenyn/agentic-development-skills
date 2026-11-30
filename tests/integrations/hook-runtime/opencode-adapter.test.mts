@@ -3496,3 +3496,238 @@ test('push gate on OpenCode: a failing verify-pass proof denies execute.before',
       err.message.includes('verify-pass: the content changed since the last pass'),
   );
 });
+
+// ---- characterization tests for Task 6 (added before the complexity split) -----------------------
+
+test('a throwing runtime factory becomes a delivered setup problem, not a throw', async () => {
+  const p = await plugin({
+    factory: async () => {
+      throw new Error('factory down');
+    },
+  });
+  const ctxIn = contextInput(ROOT);
+  await p.hooks['session.context'](ctxIn);
+  assert.deepEqual(systemTexts(ctxIn), ['hook hook-runtime failed on setup: factory down. Do this step by hand.']);
+});
+
+test('setup reads deadlines from harness config and tolerates an unreadable config', async () => {
+  const withDeadlines = await repo();
+  await withDeadlines.write(
+    '.agents/harness.json',
+    JSON.stringify({ 'hook-runtime': { deadlines: { 'turn.end': 1234 } } }),
+  );
+  const unreadable = await repo();
+  await unreadable.write('.agents/harness.json', '{not json');
+  const plain = await repo();
+  for (const r of [plain, withDeadlines]) {
+    const { handler, seen } = recorder(['tool.before']);
+    const p = await plugin({ dir: r.dir, handlers: [handler] });
+    await p.hooks['execute.before'](shellInput(ROOT, 'echo hi'));
+    assert.equal(seen.length, 1, 'the plugin still dispatches');
+  }
+  // An unreadable config is swallowed by setup; the hook then reports the config problem instead of
+  // running the handler, but setup itself never throws and the lookup still happens.
+  const { handler } = recorder(['tool.before']);
+  const p = await plugin({ dir: unreadable.dir, handlers: [handler] });
+  await p.hooks['execute.before'](shellInput(ROOT, 'echo hi'));
+  assert.ok(p.calls.get.includes(ROOT), 'the hook still reaches the ownership lookup');
+});
+
+test('a parent chain past the walk cap resolves to the chain start root and is cached', async () => {
+  const ids = Array.from({ length: 20 }, (_, i) => `ses_depthcap${String(i).padStart(18, '0')}`);
+  const sessions: any = {};
+  ids.forEach((id, i) => {
+    sessions[id] = i + 1 < ids.length ? { id, parentID: ids[i + 1] } : { id };
+  });
+  const { handler, seen } = recorder(['tool.before']);
+  const p = await plugin({ handlers: [handler], sessions });
+  await p.hooks['execute.before'](shellInput(ids[0], 'echo hi'));
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].sessionId, ids[0]);
+  assert.equal(seen[0].agentId, 'main', 'the depth cap makes the chain start a root');
+  const reads = p.calls.get.length;
+  await p.hooks['execute.before'](shellInput(ids[0], 'echo again'));
+  assert.equal(p.calls.get.length, reads, 'the root identity is cached');
+});
+
+test('a dispose while begin waits for ownership drops the hook', async () => {
+  const S = 'ses_disposeown0000000000000001';
+  let p: any;
+  let arm = false;
+  let timers = 0;
+  let disposed = false;
+  const clock = fakeClock();
+  const setTimer = (fn: any, ms: any) => {
+    if (arm && ++timers === 1 && !disposed) {
+      disposed = true;
+      void p.dispose();
+    }
+    return clock.setTimer(fn, ms);
+  };
+  const { handler, seen } = recorder(['tool.before']);
+  p = await plugin({
+    handlers: [handler],
+    sessions: {},
+    get: () => Promise.reject(new Error('missing')),
+    clock: { setTimer, clearTimer: clock.clearTimer },
+    now: clock.now,
+  });
+  arm = true;
+  await p.hooks['execute.before'](shellInput(S, 'echo HARNESS_DENY'));
+  assert.deepEqual(seen, [], 'nothing is dispatched after the dispose');
+});
+
+test('a dispose while begin waits on a deferred mark drops the hook and writes no mark', async () => {
+  const r = await repo();
+  const S = 'ses_disposemark000000000000001';
+  let p: any;
+  let arm = false;
+  let timers = 0;
+  let disposed = false;
+  const clock = fakeClock();
+  const setTimer = (fn: any, ms: any) => {
+    if (arm && ++timers === 3 && !disposed) {
+      disposed = true;
+      void p.dispose();
+    }
+    return clock.setTimer(fn, ms);
+  };
+  const { handler, seen } = recorder(['tool.before']);
+  p = await plugin({
+    dir: r.dir,
+    handlers: [handler],
+    sessions: {},
+    get: () => Promise.reject(new Error('missing')),
+    clock: { setTimer, clearTimer: clock.clearTimer },
+    now: clock.now,
+  });
+  p.emit('session.compaction.ended', S);
+  await until(() => p.calls.settled.includes(S), 4000, 'the setMark lookup');
+  await sleep(20);
+  arm = true;
+  await p.hooks['execute.before'](shellInput(S, 'echo HARNESS_DENY'));
+  assert.deepEqual(seen, [], 'nothing is dispatched after the dispose');
+  assert.equal(existsSync(compactionMark(r.dir, S)), false, 'the deferred mark is not written');
+});
+
+test('a turn end whose ownership lookup is held while it turns foreign writes nothing', async () => {
+  const r = await repo();
+  const other = await repo();
+  const S = 'ses_turnforeignheld00000000001';
+  let release: any;
+  const gate = new Promise((res) => {
+    release = res;
+  });
+  const { handler } = ownershipRecorder();
+  const p = await plugin({
+    dir: r.dir,
+    handlers: [handler],
+    sessions: { [S]: { id: S } },
+    get: () => gate.then(() => ({ id: S, location: { directory: r.dir } })),
+  });
+  p.emit('session.execution.succeeded', S);
+  await until(() => p.calls.get.includes(S), 4000, 'the held ownership lookup');
+  p.emit('session.created', S, { location: { directory: other.dir } });
+  release();
+  await sleep(100);
+  assert.deepEqual(
+    p.calls.synthetic.filter((m: any) => m.sessionID === S),
+    [],
+    'no block or notice',
+  );
+});
+
+test('an event without a session id is ignored and an event without a numeric created is not traced', async () => {
+  const saved = process.env.AGENT_HARNESS_TRACE;
+  process.env.AGENT_HARNESS_TRACE = '1';
+  try {
+    const r = await repo();
+    const S = 'ses_createdfallback0000000001';
+    const events: any[] = [];
+    let wake: any;
+    const iterable = {
+      [Symbol.asyncIterator]() {
+        return this;
+      },
+      next() {
+        if (events.length) return Promise.resolve({ value: events.shift(), done: false });
+        return new Promise((res) => {
+          wake = () => res({ value: events.shift(), done: false });
+        });
+      },
+      return() {
+        return Promise.resolve({ value: undefined, done: true });
+      },
+    };
+    const server = fakeOpencodeServer({ sessions: { [S]: { id: S } } });
+    const f = server.ctx(r.dir);
+    f.ctx.event.subscribe = () => iterable;
+    const { handler, seen } = recorder(['turn.end']);
+    const created = createOpencodePlugin({
+      runtimeFactory: async ({ repoRoot, host }) => createRuntime({ repoRoot, host, handlers: [handler] }),
+    });
+    const dispose = await created.setup(f.ctx);
+    const push = (ev: any) => {
+      events.push(ev);
+      const w = wake;
+      wake = null;
+      w?.();
+    };
+    push({ type: 'session.execution.succeeded', data: {} });
+    push({ type: 'session.execution.succeeded', created: 'not-a-number', data: { sessionID: S } });
+    await until(() => seen.some((s: any) => s.e.type === 'turn.end'), 4000, 'the turn end');
+    const trace = join(r.dir, '.git', 'agent-harness', 'hook-runtime', 'trace.jsonl');
+    const lines = readFileSync(trace, 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line));
+    assert.equal(
+      lines.some((line: any) => line.event === 'turn.end' && 'hostCreatedAt' in line),
+      false,
+      'a non-numeric created is not traced',
+    );
+    await dispose();
+  } finally {
+    if (saved === undefined) delete process.env.AGENT_HARNESS_TRACE;
+    else process.env.AGENT_HARNESS_TRACE = saved;
+  }
+});
+
+test('a delivery timeout neither acks nor releases the charge', async () => {
+  const clock = fakeClock();
+  const delivered: any[] = [];
+  let runs = 0;
+  const order: any = [];
+  const handler = {
+    name: 'timeout',
+    events: ['turn.end'],
+    handle: () => {
+      runs++;
+      return { block: 'fix it', ack: () => order.push('ack'), release: () => order.push('release') };
+    },
+  };
+  const p = await plugin({
+    handlers: [handler],
+    synthetic: async (args: any) => {
+      delivered.push(args);
+      await new Promise(() => {});
+    },
+    clock: clock.timers,
+    now: clock.now,
+    runtimeClock: clock.timers,
+  });
+  turn(p.emit, ROOT);
+  await until(() => delivered.length === 1, 4000, 'the first delivery call');
+  assert.deepEqual(delivered, [{ sessionID: ROOT, text: 'fix it', resume: true }]);
+  // A second turn end is queued behind the first: the first timeout must let the queue drain, so
+  // the handler really ran (not skipped) and the timeout really fired.
+  turn(p.emit, ROOT);
+  await applied(p);
+  await clock.advance(6000); // CALLBACK_MS: the delivery times out
+  await until(() => runs === 2 && delivered.length === 2, 4000, 'the queued turn end runs');
+  assert.deepEqual(order, [], 'a timed-out delivery leaves its charge and the queue continues');
+  await clock.advance(6000);
+  await sleep(50);
+  assert.deepEqual(order, [], 'the second timed-out delivery also leaves its charge');
+  assert.deepEqual(p.calls.synthetic, [], 'the host call never returned');
+});

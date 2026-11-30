@@ -19,7 +19,7 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { installTool } from '../../../src/shared/lib/install.mts';
 import { createRuntime, loadHandlers } from '../../../src/hook-runtime/lib/runtime.mts';
-import { killGroups, SPAWN_BARRIER, startWorker } from '../../../src/hook-runtime/lib/supervisor.mts';
+import { killGroups, resolveCommand, SPAWN_BARRIER, startWorker } from '../../../src/hook-runtime/lib/supervisor.mts';
 import { until } from '../../support/process.mts';
 import { tempRepo } from '../../support/temp.mts';
 
@@ -1156,4 +1156,82 @@ test('runtime.close with a cleanup deadline kills a TERM-trapping group while it
   assert.ok(elapsed < 2000, `close resolved after ${elapsed} ms`);
   await until(() => !groupAlive(pgid), Math.max(200, 2000 - elapsed), `group ${pgid} to die`);
   await inFlight;
+});
+
+test('resolveCommand rejects a non-string file', () => {
+  assert.deepEqual(resolveCommand(null as any, undefined, {}), {
+    ok: false,
+    error: "The argument 'file' must be of type string. Received null",
+  });
+});
+
+test('resolveCommand reports EACCES when the candidate is not a regular file', () => {
+  const dir = scratch('resolve-dir');
+  const bin = join(dir, 'bin');
+  mkdirSync(join(bin, 'tool'), { recursive: true });
+  assert.deepEqual(resolveCommand('tool', dir, { PATH: bin }), { ok: false, error: 'spawn tool EACCES' });
+});
+
+test('a handler that throws while importing fails the load with its message', async () => {
+  const dir = writeTool(
+    join(repo.dir, '.agents', 'harness', 'badload'),
+    'badload',
+    "throw new Error('import boom');\n",
+  );
+  await assert.rejects(() => startWorker(dir), /import boom/);
+});
+
+test('a spawn aborted after it is recorded kills its process group', async () => {
+  const dir = scratch('spawnkill');
+  const marker = join(dir, 'pid');
+  const p = await proxy(
+    'spawnkill',
+    `
+    import { existsSync, readFileSync } from 'node:fs';
+    export default {
+      name: 'spawnkill', events: ['prompt'],
+      async handle(ev, c) {
+        const controller = new AbortController();
+        const pending = c.spawn(['sh', '-c', 'echo $$ > "$0"; sleep 30', ev.marker], { signal: controller.signal });
+        while (!existsSync(ev.marker)) await new Promise((r) => setTimeout(r, 10));
+        const pgid = Number(readFileSync(ev.marker, 'utf8'));
+        controller.abort();
+        try { await pending; } catch {}
+        return { context: String(pgid) };
+      },
+    };
+  `,
+  );
+  const out = await rt([p]).dispatch({ type: 'prompt', marker }, ids);
+  const pgid = Number(out.context);
+  groups.push(pgid);
+  await until(() => !groupAlive(pgid), 1000, `group ${pgid} to die`);
+});
+
+test('an unknown worker message is ignored', async () => {
+  const { Worker } = await import('node:worker_threads');
+  const ENTRY = join(import.meta.dirname, '..', '..', '..', 'src', 'hook-runtime', 'lib', 'worker-entry.mts');
+  const dir = writeTool(
+    join(repo.dir, '.agents', 'harness', 'unknownmsg'),
+    'unknownmsg',
+    "export default { name: 'unknownmsg', events: ['prompt'], handle: () => ({ context: 'ok' }) };\n",
+  );
+  let worker: any;
+  let gen: any;
+  const p = await startWorker(dir, {
+    tool: 'unknownmsg',
+    createWorker: (g) => {
+      gen = g;
+      worker = new Worker(ENTRY, {
+        workerData: { handlerPath: join(dir, 'handler.mjs'), workerGen: g },
+        stdout: true,
+        stderr: true,
+      });
+      return worker;
+    },
+  });
+  proxies.push(p);
+  assert.doesNotThrow(() => worker.emit('message', { workerGen: gen, type: 'not-a-message' }));
+  const out = await rt([p]).dispatch({ type: 'prompt' }, ids);
+  assert.equal(out.context, 'ok');
 });

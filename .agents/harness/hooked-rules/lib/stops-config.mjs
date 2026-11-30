@@ -9,6 +9,37 @@ export const STOP_PREDICATES = ['superspec-finalize-pending'];
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
+// The `stops` key is the only key the section may name.
+function sectionKey(key, parse) {
+  if (key !== 'stops') parse.errors.push(`unknown key "${key}" in "${TOOL}"`);
+}
+
+// One `stops` entry: a string, not a duplicate and a known predicate; a valid one is switched on.
+function stopEntry(entry, parse, seen) {
+  if (typeof entry !== 'string') {
+    parse.errors.push(`"stops" in "${TOOL}" must hold only strings`);
+  } else if (seen.has(entry)) {
+    parse.errors.push(`duplicate stop predicate "${entry}" in "${TOOL}"`);
+  } else if (!STOP_PREDICATES.includes(entry)) {
+    seen.add(entry);
+    parse.errors.push(`unknown stop predicate "${entry}" in "${TOOL}" (known: ${STOP_PREDICATES.join(', ')})`);
+  } else {
+    seen.add(entry);
+    parse.stops.push(entry);
+  }
+}
+
+// The `stops` value: when present it must be an array of known, non-duplicate predicate strings.
+function stopsValue(value, parse) {
+  if (value === undefined) return;
+  if (!Array.isArray(value)) {
+    parse.errors.push(`"stops" in "${TOOL}" must be an array of strings`);
+    return;
+  }
+  const seen = new Set();
+  for (const entry of value) stopEntry(entry, parse, seen);
+}
+
 /**
  * The predicates the config section switches on, and every error in it: an unknown key, a `stops`
  * value that is not a list of strings, a duplicate, and an unknown predicate. Any error switches
@@ -17,31 +48,8 @@ const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 export function stopsConfig(section) {
   if (section === undefined) return { stops: [], errors: [] };
   if (!isObject(section)) return { stops: [], errors: [`"${TOOL}" must be an object`] };
-  const errors = [];
-  const stops = [];
-  for (const key of Object.keys(section)) {
-    if (key !== 'stops') errors.push(`unknown key "${key}" in "${TOOL}"`);
-  }
-  const value = section.stops;
-  if (value !== undefined) {
-    if (!Array.isArray(value)) {
-      errors.push(`"stops" in "${TOOL}" must be an array of strings`);
-    } else {
-      const seen = new Set();
-      for (const entry of value) {
-        if (typeof entry !== 'string') {
-          errors.push(`"stops" in "${TOOL}" must hold only strings`);
-        } else if (seen.has(entry)) {
-          errors.push(`duplicate stop predicate "${entry}" in "${TOOL}"`);
-        } else if (!STOP_PREDICATES.includes(entry)) {
-          seen.add(entry);
-          errors.push(`unknown stop predicate "${entry}" in "${TOOL}" (known: ${STOP_PREDICATES.join(', ')})`);
-        } else {
-          seen.add(entry);
-          stops.push(entry);
-        }
-      }
-    }
-  }
-  return errors.length === 0 ? { stops, errors } : { stops: [], errors };
+  const parse = { stops: [], errors: [] };
+  for (const key of Object.keys(section)) sectionKey(key, parse);
+  stopsValue(section.stops, parse);
+  return parse.errors.length === 0 ? { stops: parse.stops, errors: parse.errors } : { stops: [], errors: parse.errors };
 }

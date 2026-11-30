@@ -40,3 +40,10 @@ export interface RuleLoad {
   rules: Rule[];
   errors: RuleIssue[];
 }
+
+// The frontmatter as far as it is parsed: the values so far and the open block list, if any.
+export interface FrontmatterParse {
+  values: Map<string, string | string[]>;
+  blockKey: string | null;
+  block: string[] | null;
+}

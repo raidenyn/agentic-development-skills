@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { decide, hasStartCondition } from './project-ready.mts';
+import { applyDecisions, decide, hasStartCondition } from './project-ready.mts';
 import type { Decision, Item } from './project-ready.mts';
 
 const done = { state: 'CLOSED', stateReason: 'COMPLETED' };
@@ -49,4 +49,34 @@ test('items in another Status and closed issues are not managed', () => {
   assert.equal(decide(item({ status: 'Todo' })), null);
   assert.equal(decide(item({ status: null })), null);
   assert.equal(decide(item({ state: 'CLOSED' })), null);
+});
+
+test('applyDecisions logs and updates only an item whose Status changes', () => {
+  const items = [item({ ref: 'o/r#1' }), item({ ref: 'o/r#2', blockers: [open] })];
+  const lines: string[] = [];
+  const updates: [string, string][] = [];
+  const changed = applyDecisions(items, {
+    dryRun: false,
+    log: (line) => lines.push(line),
+    update: (i, status) => updates.push([String(i.ref), status]),
+  });
+  assert.equal(changed, 1);
+  assert.deepEqual(lines, ['set o/r#1: Backlog -> Ready (every blocker is completed)']);
+  assert.deepEqual(updates, [['o/r#1', 'Ready']]);
+});
+
+test('applyDecisions in a dry run logs would set and never updates', () => {
+  const items = [item({ ref: 'o/r#1' }), item({ ref: 'o/r#2', blockers: [open] })];
+  const lines: string[] = [];
+  let updates = 0;
+  const changed = applyDecisions(items, {
+    dryRun: true,
+    log: (line) => lines.push(line),
+    update: () => {
+      updates += 1;
+    },
+  });
+  assert.equal(changed, 1);
+  assert.deepEqual(lines, ['would set o/r#1: Backlog -> Ready (every blocker is completed)']);
+  assert.equal(updates, 0);
 });

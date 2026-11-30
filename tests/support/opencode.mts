@@ -44,6 +44,79 @@ interface Subscriber {
   idle(): boolean;
 }
 
+// A get override replaces the table lookup for this ctx, but its calls are still recorded and
+// settle whether it resolves or rejects.
+function fakeLookup(
+  sessions: Record<string, unknown>,
+  dir: string | null,
+  get: ((sessionID: string, dir: string | null) => Promise<unknown>) | undefined,
+  calls: CtxCalls,
+  log: FakeServerCalls,
+): (args: { sessionID: string }) => Promise<unknown> {
+  return async ({ sessionID }): Promise<unknown> => {
+    calls.get.push(sessionID);
+    log.get.push(sessionID);
+    try {
+      if (get) return await get(sessionID, dir);
+      if (!Object.hasOwn(sessions, sessionID)) {
+        const err = new Error(`session ${sessionID} not found`);
+        err.name = 'Session.NotFoundError';
+        throw err;
+      }
+      return sessions[sessionID];
+    } finally {
+      calls.settled.push(sessionID);
+      log.settled.push(sessionID);
+    }
+  };
+}
+
+// One subscriber's stream of events from the shared server. It registers synchronously, before the
+// generator body runs, so an emit right after setup reaches this instance.
+function fakeSubscription(
+  subscribers: Set<Subscriber>,
+  signal?: AbortSignal,
+): AsyncIterableIterator<Record<string, unknown>> {
+  const queue: Record<string, unknown>[] = [];
+  let wake: (() => void) | null = null;
+  const wakeUp = (): void => {
+    const r = wake;
+    wake = null;
+    r?.();
+  };
+  const subscriber: Subscriber = {
+    push: (evt) => {
+      queue.push(evt);
+      wakeUp();
+    },
+    // Waiting for the next event with none queued: the consumer has taken every event.
+    idle: () => queue.length === 0 && wake !== null,
+  };
+  const remove = (): void => {
+    subscribers.delete(subscriber);
+    wakeUp();
+  };
+  subscribers.add(subscriber);
+  signal?.addEventListener('abort', remove, { once: true });
+  return (async function* stream(): AsyncIterableIterator<Record<string, unknown>> {
+    try {
+      while (!signal?.aborted) {
+        if (queue.length) {
+          yield queue.shift() as Record<string, unknown>;
+          continue;
+        }
+        await new Promise<void>((r) => {
+          wake = r;
+        });
+        wake = null;
+      }
+    } finally {
+      signal?.removeEventListener('abort', remove);
+      subscribers.delete(subscriber);
+    }
+  })();
+}
+
 export function fakeOpencodeServer({ sessions = {}, synthetic }: FakeServerOptions = {}): FakeServer {
   const log = { get: [], settled: [] } as { get: string[]; settled: string[] };
   const subscribers = new Set<Subscriber>();
@@ -61,24 +134,7 @@ export function fakeOpencodeServer({ sessions = {}, synthetic }: FakeServerOptio
   ): FakeCtx => {
     const hooks: Record<string, (input: any) => unknown> = {};
     const calls: CtxCalls = { synthetic: [], get: [], settled: [] };
-    // A get override replaces the table lookup for this ctx, but its calls are still recorded and
-    // settle whether it resolves or rejects.
-    const lookup = async ({ sessionID }: { sessionID: string }): Promise<unknown> => {
-      calls.get.push(sessionID);
-      log.get.push(sessionID);
-      try {
-        if (get) return await get(sessionID, dir);
-        if (!Object.hasOwn(sessions, sessionID)) {
-          const err = new Error(`session ${sessionID} not found`);
-          err.name = 'Session.NotFoundError';
-          throw err;
-        }
-        return sessions[sessionID];
-      } finally {
-        calls.settled.push(sessionID);
-        log.settled.push(sessionID);
-      }
-    };
+    const lookup = fakeLookup(sessions, dir, get, calls, log);
     const host: HostObject = {
       tool: {
         hook: async (name: string, fn: (input: any) => unknown): Promise<void> => {
@@ -97,48 +153,8 @@ export function fakeOpencodeServer({ sessions = {}, synthetic }: FakeServerOptio
         },
       },
       event: {
-        subscribe: ({ signal }: { signal?: AbortSignal } = {}): AsyncIterableIterator<Record<string, unknown>> => {
-          const queue: Record<string, unknown>[] = [];
-          let wake: (() => void) | null = null;
-          const wakeUp = (): void => {
-            const r = wake;
-            wake = null;
-            r?.();
-          };
-          const subscriber: Subscriber = {
-            push: (evt) => {
-              queue.push(evt);
-              wakeUp();
-            },
-            // Waiting for the next event with none queued: the consumer has taken every event.
-            idle: () => queue.length === 0 && wake !== null,
-          };
-          const remove = (): void => {
-            subscribers.delete(subscriber);
-            wakeUp();
-          };
-          // Registered synchronously, before the generator body runs, so an emit right after setup
-          // reaches this instance.
-          subscribers.add(subscriber);
-          signal?.addEventListener('abort', remove, { once: true });
-          return (async function* stream(): AsyncIterableIterator<Record<string, unknown>> {
-            try {
-              while (!signal?.aborted) {
-                if (queue.length) {
-                  yield queue.shift() as Record<string, unknown>;
-                  continue;
-                }
-                await new Promise<void>((r) => {
-                  wake = r;
-                });
-                wake = null;
-              }
-            } finally {
-              signal?.removeEventListener('abort', remove);
-              subscribers.delete(subscriber);
-            }
-          })();
-        },
+        subscribe: ({ signal }: { signal?: AbortSignal } = {}): AsyncIterableIterator<Record<string, unknown>> =>
+          fakeSubscription(subscribers, signal),
       },
     };
     if (typeof dir === 'string') host.location = { directory: dir };

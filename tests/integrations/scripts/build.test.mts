@@ -80,6 +80,14 @@ test('fails on a shared file that is not .mts or .json', () => {
   throwsBuild(() => planBuild(root), 'src/shared/lib/c.js');
 });
 
+test('fails on a shared file the tool lists but src/shared does not have', () => {
+  const root = fixture({
+    'src/build.json': JSON.stringify({ tools: { t1: { skill: 's1', shared: ['lib/missing.mts'] } } }),
+    'src/t1/a.mts': 'export const a = 1;\n',
+  });
+  throwsBuild(() => planBuild(root), 't1 lists shared lib/missing.mts', 'src/shared/lib/missing.mts does not exist');
+});
+
 test('fails on a tool missing from the manifest', () => {
   const root = fixture({ 'src/t1/a.mts': 'export const a = 1;\n', 'src/t9/b.mts': 'export const b = 1;\n' });
   throwsBuild(() => planBuild(root), 'src/t9');

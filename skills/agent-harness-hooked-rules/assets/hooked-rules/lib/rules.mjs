@@ -90,79 +90,104 @@ function scalar(key, value) {
   return quoted(value);
 }
 
-// The text may use CRLF or a lone CR and start with a UTF-8 BOM. The body is everything after the
-// closing `---` line with LF line endings; originalBody is the same text before normalisation, which
-// is what the size cap counts.
+// The index of the first non-blank line: the frontmatter's opening marker.
+function frontmatterStart(lines) {
+  for (const [index, line] of lines.entries()) {
+    if (line.trimEnd() !== '') return index;
+  }
+  throw new RuleError('frontmatter must start with a `---` line');
+}
+
+// A tab anywhere on a frontmatter line is an error, including one a trailing trim would hide and
+// one inside a block-list item.
+function tabError(raw) {
+  return new RuleError(`tabs are not allowed in frontmatter: ${JSON.stringify(raw)}`);
+}
+
+// A block-list item of the open block, appended when the line is one.
+function blockItem(parse, line) {
+  const item = FRONTMATTER_BLOCK_RE.exec(line);
+  if (item === null) return false;
+  parse.block?.push(quoted(item[1]));
+  return true;
+}
+
+// End the open block; a block that got no item is an error whether the closing marker or a key ends it.
+function endBlock(parse) {
+  if (parse.blockKey !== null && parse.block !== null && parse.block.length === 0)
+    throw new RuleError(`\`${parse.blockKey}\` has no list items`);
+  parse.blockKey = null;
+  parse.block = null;
+}
+
+// A `key: value` or `key:` line: set the value, or open a block list.
+function settingLine(parse, line) {
+  const match = FRONTMATTER_KEY_RE.exec(line);
+  if (match === null)
+    throw new RuleError(`expected \`key: value\` or \`key:\` in frontmatter: ${JSON.stringify(line)}`);
+  const key = match[1];
+  const value = match[2] ?? null;
+  if (!RULE_KEYS.has(key)) throw new RuleError(`unsupported frontmatter key ${JSON.stringify(key)}`);
+  if (parse.values.has(key)) throw new RuleError(`duplicate frontmatter key ${JSON.stringify(key)}`);
+  if (SCALAR_KEYS.includes(key)) {
+    parse.values.set(key, scalar(key, value));
+  } else if (value === null) {
+    const block = [];
+    parse.block = block;
+    parse.blockKey = key;
+    parse.values.set(key, block);
+  } else if (value.startsWith('[')) {
+    parse.values.set(key, flow(value));
+  } else {
+    throw new RuleError(`\`${key}\` must be a list of double-quoted strings, got ${JSON.stringify(value)}`);
+  }
+}
+
+// Apply one frontmatter line to the parse; true when it is the closing marker.
+function frontmatterLine(parse, raw) {
+  const line = raw.trimEnd();
+  if (line === '---') {
+    if (raw.includes('\t')) throw tabError(raw);
+    endBlock(parse);
+    return true;
+  }
+  if (raw.includes('\t')) throw tabError(raw);
+  if (parse.blockKey !== null && parse.block !== null) {
+    if (blockItem(parse, line)) return false;
+    endBlock(parse);
+  }
+  if (line === '') return false;
+  if (line.startsWith(' '))
+    throw new RuleError(`nested mappings and indentation are not supported: ${JSON.stringify(line)}`);
+  settingLine(parse, line);
+  return false;
+}
+
+// Parse the frontmatter in one pass from its opening line; close is the index of its closing marker.
+// The missing-closing error is thrown only after the pass, so an earlier line's error still wins.
+function parseFrontmatter(lines, start) {
+  const parse = { values: new Map(), blockKey: null, block: null };
+  for (let index = start + 1; index < lines.length; index += 1) {
+    if (frontmatterLine(parse, lines[index])) return { values: parse.values, close: index };
+  }
+  throw new RuleError('frontmatter is missing its closing `---` line');
+}
+
+// The text may use CRLF or a lone CR and start with a UTF-8 BOM.
 function split(text) {
   if (text.startsWith('\uFEFF')) text = text.slice(1);
   const pieces = text.split(/(\r\n|\r|\n)/); // line, terminator, line, terminator, ..., line
   const lines = pieces.filter((_, index) => index % 2 === 0);
-  let start = null;
-  for (const [index, line] of lines.entries()) {
-    if (line.trimEnd() !== '') {
-      start = index;
-      break;
-    }
-  }
-  if (start === null) throw new RuleError('frontmatter must start with a `---` line');
+  const start = frontmatterStart(lines);
   const opening = lines[start];
   // The delimiter checks below trim before comparing, so a tab after either `---` must be rejected
   // on the raw line, before the trim can hide it.
   if (opening.includes('\t')) throw new RuleError(`tabs are not allowed in frontmatter: ${JSON.stringify(opening)}`);
   if (opening.trimEnd() !== '---') throw new RuleError('frontmatter must start with a `---` line');
-
-  const values = new Map();
-  let blockKey = null;
-  let block = null;
-  for (let index = start + 1; index < lines.length; index += 1) {
-    const raw = lines[index];
-    const line = raw.trimEnd();
-    if (line === '---') {
-      if (raw.includes('\t')) throw new RuleError(`tabs are not allowed in frontmatter: ${JSON.stringify(raw)}`);
-      if (blockKey !== null && block !== null && block.length === 0)
-        throw new RuleError(`\`${blockKey}\` has no list items`);
-      return {
-        values,
-        body: lines.slice(index + 1).join('\n'),
-        originalBody: pieces.slice(2 * index + 2).join(''),
-      };
-    }
-    // A tab anywhere on a frontmatter line is an error, including one a trailing trim would hide
-    // and one inside a block-list item.
-    if (raw.includes('\t')) throw new RuleError(`tabs are not allowed in frontmatter: ${JSON.stringify(raw)}`);
-    if (blockKey !== null && block !== null) {
-      const item = FRONTMATTER_BLOCK_RE.exec(line);
-      if (item !== null) {
-        block.push(quoted(item[1]));
-        continue;
-      }
-      if (block.length === 0) throw new RuleError(`\`${blockKey}\` has no list items`);
-      blockKey = null;
-      block = null;
-    }
-    if (line === '') continue;
-    if (line.startsWith(' '))
-      throw new RuleError(`nested mappings and indentation are not supported: ${JSON.stringify(line)}`);
-    const match = FRONTMATTER_KEY_RE.exec(line);
-    if (match === null)
-      throw new RuleError(`expected \`key: value\` or \`key:\` in frontmatter: ${JSON.stringify(line)}`);
-    const key = match[1];
-    const value = match[2] ?? null;
-    if (!RULE_KEYS.has(key)) throw new RuleError(`unsupported frontmatter key ${JSON.stringify(key)}`);
-    if (values.has(key)) throw new RuleError(`duplicate frontmatter key ${JSON.stringify(key)}`);
-    if (SCALAR_KEYS.includes(key)) {
-      values.set(key, scalar(key, value));
-    } else if (value === null) {
-      block = [];
-      blockKey = key;
-      values.set(key, block);
-    } else if (value.startsWith('[')) {
-      values.set(key, flow(value));
-    } else {
-      throw new RuleError(`\`${key}\` must be a list of double-quoted strings, got ${JSON.stringify(value)}`);
-    }
-  }
-  throw new RuleError('frontmatter is missing its closing `---` line');
+  const { values, close } = parseFrontmatter(lines, start);
+  // The body is everything after the closing `---` line with LF line endings; originalBody is the
+  // same text before normalisation, which is what the size cap counts.
+  return { values, body: lines.slice(close + 1).join('\n'), originalBody: pieces.slice(2 * close + 2).join('') };
 }
 
 function patterns(key, sources) {
