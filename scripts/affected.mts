@@ -26,8 +26,9 @@ const BUILD_GUARDS = [
   'tests/integrations/build/no-tests-shipped.test.mts',
   'tests/integrations/build/vendored.test.mts',
 ];
-// Runtime module loads the static import scanner cannot see. Every new `new URL(...)` or
-// `pathToFileURL(join(...))` module load must be listed here.
+// Runtime module loads the static import scanner cannot see. Every module path built at run
+// time (`new URL`, `pathToFileURL`, `new Worker(path)`, or a path written into a spawned script)
+// must be listed here.
 const RUNTIME_EDGES: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['src/hook-runtime/lib/supervisor.mts', ['src/hook-runtime/lib/worker-entry.mts']],
   ['tests/support/source-tool.mts', ['src/hooked-rules/handler.mts', 'src/verify-gate/handler.mts']],
