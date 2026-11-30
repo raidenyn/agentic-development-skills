@@ -119,24 +119,28 @@ Node scripts that run only in this repository SHALL be `.mts` files under `scrip
 - **WHEN** the repository is searched for `scripts/` paths ending in `.mjs` outside `openspec/` and `pnpm-lock.yaml`
 - **THEN** nothing is found
 
-### Requirement: Function complexity and length limits
-`biome.json` SHALL enable `noExcessiveCognitiveComplexity` with a limit of 15 and `noExcessiveLinesPerFunction` with a limit of 80 lines, both at level `error`, for every file the lint covers. A file that exceeds a limit when this requirement takes effect SHALL have its own entry under `overrides` that names that one file and sets the rule to that file's worst score at that time. An override SHALL NOT be added for a file that is within the limits, and an override's value SHALL NOT be raised. The source SHALL NOT contain a `biome-ignore` comment for either rule.
+### Requirement: Function limits with a bounded baseline
+`biome.json` SHALL enable `noExcessiveCognitiveComplexity` at 15 and `noExcessiveLinesPerFunction` at 80, both as errors, for every file the lint covers. Only the complexity limit MAY be overridden, per file, at that file's worst score and at most 20. An override SHALL NOT be added or raised, and the source SHALL NOT contain a `biome-ignore` comment for either rule.
 
 #### Scenario: A new function over the complexity limit
 - **WHEN** a function with a cognitive complexity of 16 is added to a file that has no override
 - **THEN** `pnpm run lint` exits non-zero and names `noExcessiveCognitiveComplexity`, the file and the line
 
+#### Scenario: No file allows more than 20
+- **WHEN** a function with a cognitive complexity of 21 is added to any file the lint covers
+- **THEN** `pnpm run lint` exits non-zero and names `noExcessiveCognitiveComplexity`
+
 #### Scenario: A new function over the length limit
-- **WHEN** a function of 81 lines is added to a file under `tests/` that has no override
+- **WHEN** a function of 81 lines is added to any file the lint covers
 - **THEN** `pnpm run lint` exits non-zero and names `noExcessiveLinesPerFunction`
 
-#### Scenario: Legacy code passes unchanged
-- **WHEN** `pnpm run lint` runs on the tree in which the two rules were first enabled
-- **THEN** it exits 0, and no function under `src/`, `scripts/` or `tests/` was changed to make it pass
-
-#### Scenario: An override covers one file
+#### Scenario: An override covers one file at its worst score
 - **WHEN** the entries under `overrides` in `biome.json` that set either rule are listed
-- **THEN** each names exactly one file, and that file contains a function over the general limit
+- **THEN** each sets only the complexity rule, names exactly one file, has a value from 16 to 20, and lowering that value by one makes `pnpm run lint` fail on that file
+
+#### Scenario: The set of overridden files only shrinks
+- **WHEN** a change adds an entry under `overrides` for either rule that `biome.json` did not have before it
+- **THEN** the change does not meet this requirement, even if the value is at most 20
 
 #### Scenario: A violation fails at the edit
 - **WHEN** the verify command runs with `VERIFY_TRIGGER=edit` and `VERIFY_FILE` set to a file with a function over a limit
