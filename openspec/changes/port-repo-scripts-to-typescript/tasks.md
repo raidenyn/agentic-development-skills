@@ -11,7 +11,7 @@
 - [x] 2.4 `scripts/skills/new.mts`: scaffold with an `asciiJson` description, add the sorted marketplace entry, and print errors to stdout
 - [x] 2.5 `scripts/skills/pages.mts`: `checkPublishPath` (repr in its messages), `skillFiles` (`lstat` every entry, hidden ones included, before filtering, so a hidden symlink fails), `claudeMarketplace`, `indexPage` and `buildPages` (byte copy without the file mode, `asciiJson` output, `chmod 0755`, a rename that replaces an empty directory, cleanup on failure); port the in-process `BuildPagesTests` cases and skip the permission-based one as root
 - [x] 2.6 `scripts/skills/git.mts`, `git.types.mts`, `commit-msg.mts` and `hooks.mts`: the `Run` injection, `checkHeader` (code points), `checkCommitMsg`, `gitCommentChar`, a commit-file read with a fatal decoder that keeps the BOM and normalizes CRLF, `gitToplevel` and `installHooks`; port the pure `CommitMsgTests` cases and test the runner-backed functions with fakes
-- [ ] 2.7 `scripts/skills.mts`: a `parseArgs` CLI with an argparse layer:
+- [x] 2.7 `scripts/skills.mts`: a `parseArgs` CLI with an argparse layer:
   - help exits 0;
   - a missing positional, a missing required option or `--text -x` exits 2 with the subcommand usage and `skills.mts <cmd>: error:`;
   - extra positionals and unknown options exit 2 with the top-level usage and `skills.mts: error: unrecognized arguments: <every extra>`;
@@ -21,7 +21,7 @@
   - `--text=--help`, `--text -1`, `--text -1abc`, `--text -` and `--text "-x y"` reach the checker, as in argparse.
 
   Parse with `strict: false` and `tokens: true`, and classify the tokens. Take the repo root from `resolve(import.meta.dirname, '..')`, not the cwd, and test it from another directory. Also take the slug from `GITHUB_REPOSITORY` and guard the entry point with `import.meta.main`. Unit tests call `main(argv)` in process
-- [ ] 2.8 Port `ReadmeInstallTest`, "committed marketplace is unchanged" and "real repo publishes harness assets" to the unit suite
+- [x] 2.8 Port `ReadmeInstallTest`, "committed marketplace is unchanged" and "real repo publishes harness assets" to the unit suite
 
 ## 3. Pages release picker, hook switch and integration tests
 

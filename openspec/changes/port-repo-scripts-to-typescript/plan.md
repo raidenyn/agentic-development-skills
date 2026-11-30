@@ -168,7 +168,7 @@
 
 **Interfaces — Produces:** `commands`, an object of the five handlers that `main` dispatches through, so tests can stub them; `main(argv: string[], env?: NodeJS.ProcessEnv): Promise<number>`; `if (import.meta.main) process.exitCode = await main(process.argv.slice(2))`.
 
-- [ ] **Step 1: Failing tests:**
+- [x] **Step 1: Failing tests:**
   - `--help` and `validate -h`: help on stdout, exit 0.
   - `argparse golden files`: for each `<case>.args` in `tests/support/fixtures/skills-cli/`, `main(JSON.parse(args))` with captured stdout and stderr equals the `.out` and `.err` files, and its exit code equals `.code`. This covers the subcommand errors, `unrecognized arguments: b`, `x`, `--bogus` and `--bogus x y`, `the following arguments are required: cmd`, `argument cmd: invalid choice: 'bogus' (choose from …)` and `argument --force: ignored explicit argument '1'`.
   - `root comes from the script, not the cwd`: `process.chdir(tmp)`, then `main(['validate'])` validates this repo and exits 0.
@@ -177,8 +177,8 @@
   - `GITHUB_REPOSITORY=o/r` → `https://github.com/o/r.git`. Unset → the `raidenyn/agentic-development-skills` slug.
   - A stubbed `commands.validate` that throws `MissingYamlError` → stderr is the hint, exit 1.
   - The ports of `ReadmeInstallTest`, `test_committed_marketplace_is_unchanged` and `test_real_repo_publishes_harness_assets`.
-- [ ] **Step 2–4:** Run → FAIL, implement, run → PASS. Parse with `parseArgs({ strict: false, allowPositionals: true, tokens: true, options })` and classify the tokens in a helper: options that are unknown, extra positionals, a flag that got an inline value, a value option with no value, or with a next argument that argparse treats as an option (`expected one argument`: starts with `-`, longer than one character, no space, not matching `/^-\.?\d/`), and missing positionals or required options. Pick argparse's message from that. The usage strings are constants copied from the golden files. The repo root is `resolve(import.meta.dirname, '..')`.
-- [ ] **Step 5:** Commit `refactor: add the skills.mts CLI`.
+- [x] **Step 2–4:** Run → FAIL, implement, run → PASS. Parse with `parseArgs({ strict: false, allowPositionals: true, tokens: true, options })` and classify the tokens in a helper: options that are unknown, extra positionals, a flag that got an inline value, a value option with no value, or with a next argument that argparse treats as an option (`expected one argument`: starts with `-`, longer than one character, no space, not matching `/^-\.?\d/`), and missing positionals or required options. Pick argparse's message from that. The usage strings are constants copied from the golden files. The repo root is `resolve(import.meta.dirname, '..')`.
+- [x] **Step 5:** Commit `refactor: add the skills.mts CLI`.
 
 ### Task 8: Pages release picker
 
