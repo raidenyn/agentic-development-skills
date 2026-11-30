@@ -153,14 +153,14 @@
 - `hooks.mts`: `NOT_A_CHECKOUT`; `gitToplevel(cwd: string, run?: Run): string | null`; `installHooks(repo: string, force: boolean, run?: Run): number`; `installHooksCli(force: boolean, run?: Run): number`.
 - The constants `HEADER_LIMIT = 100`, `TITLE_LIMIT = 92`, `COMMIT_PASS_PREFIXES` and `SCISSORS_TAIL`, copied from Python.
 
-- [ ] **Step 1: Failing tests:**
+- [x] **Step 1: Failing tests:**
   - Port the pure `CommitMsgTests` cases.
   - `92 code points with emoji are accepted` and `93 are rejected`.
   - `gitCommentChar` with a fake `Run`: `core.commentString` wins, `auto` gives `#`, a missing key falls through, and a spawn error gives `#`.
   - `installHooks` with fakes: already set → `core.hooksPath already .githooks`, exit 0; another value → the refusal, exit 1; `--force` sets it; a git error → `not a git checkout (or git not found)`, exit 1.
   - `invalid UTF-8 → error: cannot read <path>:`; `a BOM before the header fails the check`; `a CRLF file passes`.
-- [ ] **Step 2–4:** Run → FAIL, implement, run → PASS.
-- [ ] **Step 5:** Commit `refactor: port check-commit-msg and install-hooks to TypeScript`.
+- [x] **Step 2–4:** Run → FAIL, implement, run → PASS.
+- [x] **Step 5:** Commit `refactor: port check-commit-msg and install-hooks to TypeScript`.
 
 ### Task 7: CLI entry and repo-level tests
 
