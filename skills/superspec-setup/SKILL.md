@@ -38,7 +38,7 @@ base directory, the path the host shows when it loads. If a **Stop if** holds, s
 ### Step 1: Preflight
 
 ```bash
-command -v openspec git || exit 1
+for c in openspec git; do command -v "$c" >/dev/null || exit 1; done
 root="$(git rev-parse --show-toplevel)" && cd "$root" || exit 1
 openspec --version
 config="$(openspec config list)"
@@ -50,14 +50,17 @@ git -c core.quotePath=false status --short --untracked-files=all | tee "$baselin
 git status --porcelain=v1 -z --untracked-files=all --no-renames > "$baseline.z"
 ```
 
-The `tee` saves the baseline inside `.git` and the `.z` copy is its NUL path list, so steps 5 and 8 read them in later
-shell calls; neither is committed. If the version is 2.x but not 2.2.0, say 2.2.0 is tested and go on. If a workflow
-is missing, stop before `openspec init` (it would leave that workflow's skill out) and give the user the fork README's
-commands to run before onboarding again. Onboard never changes the global config itself:
+The `tee` saves the baseline inside `.git` and the `.z` copy is its NUL path list; steps 5 and 8 read them later, and
+neither is committed. If the version is 2.x but not 2.2.0, say 2.2.0 is tested and go on. If a workflow is missing,
+stop before `openspec init` (it would leave that workflow's skill out) and show, without running, the commands it
+prints: the current list plus missing names, since `set workflows` replaces the whole list and the fork README's
+eight are the minimum. `set profile custom` appears only when the profile is not `custom`; onboard never changes it:
 
 ```bash
-openspec config set profile custom
-openspec config set workflows '["explore","new","continue","apply","ff","verify","sync","archive"]'
+list="$(openspec config list | sed -n 's/^[[:space:]]*- //p')"
+list="$(printf '%s\n' "$list" explore new continue apply ff verify sync archive | awk 'NF && !seen[$0]++')"
+openspec config list | grep -qE '^profile: custom$' || echo "openspec config set profile custom"
+echo "openspec config set workflows '[$(printf '%s\n' "$list" | sed 's/^/"/;s/$/"/' | paste -sd, -)]'"
 ```
 
 **Stop if** `openspec` or `git` is missing, you are not inside a git repository, the OpenSpec major version is not 2, or a listed workflow is missing; write nothing before this step passes.
@@ -134,7 +137,7 @@ for name in $(grep -ohE 'superpowers:[a-z0-9-]+' openspec/schemas/superspec/sche
 done
 ```
 
-The fork at `1469308` names seven Superpowers skills. A name passes if it is in your available skill list, or the loop finds its `SKILL.md` in the Claude Code plugin cache, the OpenCode skill folder or a project skill folder.
+At the time of writing, the fork names seven Superpowers skills. A name passes if it is in your available skill list, or the loop finds its `SKILL.md` in the Claude Code plugin cache, the OpenCode skill folder or a project skill folder.
 The checks cover the schema the repository ends up with, kept or newly installed.
 
 **Stop if** the validator exits non-zero (show its output), or a name is in neither proof. Stop before step 6 and the
@@ -175,18 +178,20 @@ git diff --stat
 `openspec schemas` must list `superspec`; on a fresh repository, `validate --all` with no changes yet is fine. Show
 the status and the diff stat, then read the schema and the policy diff yourself (new files: open them). The entries
 new since the step 1 baseline are what onboard wrote (`openspec/`, the skill folders step 2 wrote, the reminder
-files). The script stages exactly those paths and commits only them with `--only`, so work the user had already
-staged stays out; an entry in both lists is left out and flagged, as "changed, was already modified" when onboard
-changed it too. Pre-existing changes are not a stop, and no new paths means "nothing to commit":
+files). The script stages those and commits only them with the pathspec form `git commit -- <paths>`, so work the
+user had already staged stays out; an entry in both lists is printed under `left out`, as "changed, was already
+modified" when it is still modified. Pre-existing changes are not a stop, and no new paths means "nothing to commit":
 
 ```bash
 baseline="$(git rev-parse --git-dir)/superspec-setup-baseline"
 node -e '
 const { execFileSync: run } = require("node:child_process"), { readFileSync } = require("node:fs");
-const paths = (text) => text.split("\0").filter(Boolean).map((entry) => entry.slice(3));
-const before = new Set(paths(readFileSync(process.argv[1], "utf8")));
-const now = paths(run("git", ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"], { encoding: "utf8" }));
-const added = now.filter((path) => !before.has(path));
+const entries = (text) => text.split("\0").filter(Boolean).map((entry) => [entry.slice(3), entry.slice(0, 2)]);
+const before = new Set(entries(readFileSync(process.argv[1], "utf8")).map(([path]) => path));
+const now = entries(run("git", ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"], { encoding: "utf8" }));
+const added = now.map(([path]) => path).filter((path) => !before.has(path));
+const left = now.filter(([path]) => before.has(path));
+if (left.length > 0) console.log(`left out (already changed before onboard):\n${left.map(([path, state]) => `  ${path}${state.includes("M") ? " (changed, was already modified)" : ""}`).join("\n")}`);
 if (added.length === 0) { console.log("nothing new; nothing to commit"); process.exit(0); }
 run("git", ["add", "--", ...added], { stdio: "inherit" });
 run("git", ["commit", "-m", "feat: add the Superspec schema", "--", ...added], { stdio: "inherit" });
@@ -237,8 +242,8 @@ archive, and to `openspec/decision-policy.md`. Copy the template unchanged; neve
    const fs = require("node:fs"), file = ".agents/harness.json";
    const config = JSON.parse(fs.readFileSync(file, "utf8"));
    const section = (config["hooked-rules"] ??= {}), stops = (section.stops ??= []);
-   if (!stops.includes("superspec-finalize-pending")) stops.push("superspec-finalize-pending");
-   fs.writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`);
+   if (stops.includes("superspec-finalize-pending")) process.exit(0);
+   stops.push("superspec-finalize-pending"); fs.writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`);
    '
    ```
 
