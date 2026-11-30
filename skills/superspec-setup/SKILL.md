@@ -5,10 +5,9 @@ description: "Use when setting up spec-driven development in a repository with O
 
 # Superspec setup
 
-Superspec is the OpenSpec schema maintained in the fork `raidenyn/superspec`, at version 6. This skill onboards a
-repository to it: initialize OpenSpec, install the schema with an install stamp, write the decision policy and the
-reminder, check the result, then commit it. It replaces the read-only `superspec-init` installer and the old setup
-skill that lived in `~/.config/`.
+Superspec is the OpenSpec schema maintained in `raidenyn/superspec`, at version 6. This skill onboards a repository
+to it: initialize OpenSpec, install the schema with an install stamp, write the decision policy and reminder, check
+the result, then commit. It replaces the read-only `superspec-init` and the old setup skill in `~/.config/`.
 
 ## When to use
 
@@ -23,48 +22,45 @@ skill that lived in `~/.config/`.
 **Onboard.** The steps below. It installs a schema that is absent and fills in what is missing.
 
 **Migrate and update: not yet.** When `openspec/schemas/superspec/` exists, keep it unchanged, report its stamp
-commit or "no stamp", and say that update and migration come with a later version of the skill. Never copy over an
-existing schema.
+commit or "no stamp", and say update and migration come later; never copy over an existing schema.
 
 ## Before you start
 
-The schema is instruction: once installed, every OpenSpec step skill reads it and the agent follows it. It steers the
-agent more than this file does. Treat the schema and the policy as code you are about to run — read their diff before
-you commit — and install only what you would trust a teammate to follow.
-
-Onboard writes files in the repository. It changes no machine-wide config and runs no upstream setup script.
+The schema is instruction: once installed, every OpenSpec step skill reads it and the agent follows it, more than this
+file steers. Treat the schema and the policy as code you are about to run — read their diff before you commit — and
+install only what you would trust a teammate to follow. Onboard writes files in the repository; it changes no
+machine-wide config and runs no upstream setup script.
 
 ## Onboard
 
-Run every command from the repository root. `<skill>` is the folder holding this `SKILL.md`; in Claude Code it is
-`${CLAUDE_PLUGIN_ROOT}`, elsewhere the folder you installed. If a **Stop if** holds, stop with its message and leave
-the work uncommitted.
+Run every command from the repository root; a `cd` in one shell call does not reach the next. `<skill>` is the skill's
+base directory, the path the host shows when it loads. If a **Stop if** holds, stop with its message and leave the work uncommitted.
 
 ### Step 1: Preflight
 
 ```bash
 command -v openspec git
-cd "$(git rev-parse --show-toplevel)"
+root="$(git rev-parse --show-toplevel)" && cd "$root"
 openspec --version
 config="$(openspec config list)"
 for wf in new continue ff apply verify sync archive; do
   printf '%s\n' "$config" | grep -qE "^[[:space:]]*- ${wf}$" || echo "missing: ${wf}"
 done
-git status --short --untracked-files=all
+baseline="$(git rev-parse --git-dir)/superspec-setup-baseline"
+git -c core.quotePath=false status --short --untracked-files=all | tee "$baseline"
 ```
 
-Keep the `git status` output: it is the baseline for step 5. If the version is 2.x but not 2.2.0, say that 2.2.0 is
-the tested version and go on. If a workflow is missing, stop before `openspec init` (it would leave that workflow's
-skill out) and give the user the fork README's commands to run before onboarding again. Onboard never changes the
-global config itself:
+The `tee` saves the baseline inside `.git`, so steps 5 and 8 read it in later shell calls; it is never committed. If
+the version is 2.x but not 2.2.0, say 2.2.0 is tested and go on. If a workflow is missing, stop before
+`openspec init` (it would leave that workflow's skill out) and give the user the fork README's commands to run
+before onboarding again. Onboard never changes the global config itself:
 
 ```bash
 openspec config set profile custom
 openspec config set workflows '["explore","new","continue","apply","ff","verify","sync","archive"]'
 ```
 
-**Stop if** `openspec` or `git` is missing, you are not inside a git repository, the OpenSpec major version is not 2,
-or a listed workflow is missing. Write nothing before this step passes.
+**Stop if** `openspec` or `git` is missing, you are not inside a git repository, the OpenSpec major version is not 2, or a listed workflow is missing; write nothing before this step passes.
 
 ### Step 2: OpenSpec init
 
@@ -72,12 +68,11 @@ or a listed workflow is missing. Write nothing before this step passes.
 openspec init --tools claude,opencode --profile custom --scope project --no-animation
 ```
 
-`claude,opencode` is the default; use the list the user names instead (`openspec init --help` lists the tools).
-`--scope project` writes the skills into the repository and leaves the machine-wide `~/.agents/skills/` and
-`~/.claude/skills/` alone. A rerun of the same command leaves `git status` clean.
+`claude,opencode` is the default; use the user's list instead (`openspec init --help`). `--scope project` writes the
+skills into the repository and leaves machine-wide `~/.agents/skills/` and `~/.claude/skills/` alone; a rerun is clean.
 
-**Stop if** the command exits non-zero or asks something `--no-animation` cannot answer, or a skill folder appears
-under `~/.agents/skills/` or `~/.claude/skills/` because the scope was ignored. Show the output.
+**Stop if** the command exits non-zero, asks something `--no-animation` cannot answer, or a skill folder appears under
+`~/.agents/skills/` or `~/.claude/skills/` because the scope was ignored. Show the output.
 
 ### Step 3: Schema
 
@@ -89,31 +84,44 @@ else
   tmp="$(mktemp -d)"
   git clone --depth 1 https://github.com/raidenyn/superspec.git "$tmp/src"
   commit="$(git -C "$tmp/src" rev-parse HEAD)"
-  mkdir -p openspec/schemas
-  cp -R "$tmp/src/openspec/schemas/superspec" openspec/schemas/
+  printf '%s' "$commit" | grep -qE '^[0-9a-f]{40}$' || { rm -rf "$tmp"; exit 1; }
+  mkdir -p openspec/schemas || exit 1
+  cp -R "$tmp/src/openspec/schemas/superspec" openspec/schemas/ || exit 1
+  cat > openspec/schemas/superspec/.superspec-source.yaml <<EOF
+# Written by superspec-setup: the fork commit this schema copy came from.
+# superspec-setup reads it as the base of a three-way update. Do not edit.
+source: https://github.com/raidenyn/superspec
+ref: main
+commit: $commit
+installed: $(date +%F)
+EOF
+  rm -rf "$tmp"
 fi
 ```
 
-With an existing schema, keep it byte-identical, report its `commit:` value or `no stamp`, and say that update and
-migration come later. With a fresh copy, write the stamp from [Install stamp](#install-stamp) using `$commit`, then
-remove the clone with `rm -rf "$tmp"`.
+Run the fresh-install branch as one shell call: `commit`, `tmp` and the stamp must not cross calls. An existing schema
+is kept byte-identical and reported (`commit:` value or `no stamp`); update and migration come later. The
+`mkdir -p openspec/schemas` is required (`openspec init` does not create it), or `cp -R` spills into that folder.
 
-The `mkdir -p openspec/schemas` is required: `openspec init` does not create that folder, and without it `cp -R`
-spills the schema's files directly into `openspec/schemas/`.
-
-**Stop if** the clone fails, `$tmp/src/openspec/schemas/superspec` is missing, or the copy fails.
+**Stop if** the clone fails, `$commit` is not a 40-character hex SHA, `$tmp/src/openspec/schemas/superspec` is
+missing, or the copy fails.
 
 ### Step 4: Config
 
 ```bash
-test -f openspec/config.yaml
-grep -q '^schema:' openspec/config.yaml \
-  && sed 's/^schema:.*/schema: superspec/' openspec/config.yaml > openspec/config.yaml.new \
-  || { printf 'schema: superspec\n'; cat openspec/config.yaml; } > openspec/config.yaml.new
-mv openspec/config.yaml.new openspec/config.yaml
+if test -f openspec/config.yaml; then
+  if grep -q '^schema:' openspec/config.yaml; then
+    sed 's/^schema:.*/schema: superspec/' openspec/config.yaml > openspec/config.yaml.new || exit 1
+  else
+    { printf 'schema: superspec\n'; cat openspec/config.yaml; } > openspec/config.yaml.new || exit 1
+  fi
+  mv openspec/config.yaml.new openspec/config.yaml
+else
+  echo "error: openspec/config.yaml is missing" >&2; exit 1
+fi
 ```
 
-This replaces an existing `schema:` line or adds one at the top. Keep every other key and comment.
+This replaces an existing `schema:` line or adds one at the top; a failed `sed` never falls through to a second prepend. Keep every other key and comment.
 
 **Stop if** `openspec/config.yaml` is missing after step 2 or the edit fails. Show the file.
 
@@ -127,15 +135,14 @@ for name in $(grep -ohE 'superpowers:[a-z0-9-]+' openspec/schemas/superspec/sche
 done
 ```
 
-The fork at `1469308` names seven Superpowers skills. A name passes if it is in your available skill list, or the
-loop finds its `SKILL.md` in the Claude Code plugin cache, the OpenCode skill folder or a project skill folder. These
-checks run on the schema the repository ends up with, kept or newly installed.
+The fork at `1469308` names seven Superpowers skills. A name passes if it is in your available skill list, or the loop
+finds its `SKILL.md` in the Claude Code plugin cache, the OpenCode skill folder or a project skill folder. The checks
+cover the schema the repository ends up with, kept or newly installed.
 
 **Stop if** the validator exits non-zero (show its output), or a name is in neither proof. Stop before step 6 and the
-reminder. Name each failure and list the files onboard wrote so far: the current
-`git status --short --untracked-files=all` entries that were not in the step 1 snapshot. A file that was already
-modified before onboard and that onboard changed again is listed as "changed, was already modified". Leave all of it
-uncommitted.
+reminder, name each failure, and list the files onboard wrote: current `git status` entries not in
+`$(git rev-parse --git-dir)/superspec-setup-baseline`, marking a file that was already modified and changed again as
+"changed, was already modified". Leave it all uncommitted.
 
 ### Step 6: Decision policy
 
@@ -162,47 +169,45 @@ Follow the matching branch in [Reminder](#reminder).
 ```bash
 openspec schemas
 openspec validate --all
-git status
+git status --short --untracked-files=all
 git diff --stat
 ```
 
 `openspec schemas` must list `superspec`. On a fresh repository, `validate --all` with no changes yet is fine. Show
-the status and the diff stat, then read the schema and the policy diff yourself (new files: open them). Commit
-`openspec/`, the skill folders step 2 wrote (`.agents/skills/`, `.claude/skills/`, and the like — use the folders your
-`--tools` list produced) and the reminder files (`AGENTS.md`, plus `.agents/harness.json` and
-`.agents/hooked-rules/superspec-reminder.md` with the harness) as one Conventional Commit if the repository uses them:
+the status and the diff stat, then read the schema and the policy diff yourself (new files: open them). The entries
+new since the step 1 baseline — `openspec/`, the skill folders step 2 wrote and the reminder files — are what onboard
+wrote; stage exactly those paths, never directories wholesale. An entry in both lists was already changed before
+onboard: leave it unstaged and flag it to the user, as "changed, was already modified" when onboard changed it too.
+Pre-existing changes are not a stop.
 
 ```bash
-git add openspec/
-git add .agents/skills .claude/skills
-git add AGENTS.md
-git add .agents/harness.json .agents/hooked-rules/   # only with the harness
-git commit -m "feat: add the Superspec schema"
+baseline="$(git rev-parse --git-dir)/superspec-setup-baseline"
+git -c core.quotePath=false status --short --untracked-files=all | cut -c4- | sort -u > "$baseline.now"
+cut -c4- "$baseline" | sort -u > "$baseline.before"
+comm -13 "$baseline.before" "$baseline.now" | while IFS= read -r path; do git add -- "$path"; done
+git commit -m "feat: add the Superspec schema"   # empty new list: nothing to commit
 ```
 
-**Stop if** `openspec schemas` does not list `superspec`, `openspec validate --all` fails, the status or diff shows a
-file onboard did not write, or you have not shown the status and read the schema and policy diff.
+**Stop if** `openspec schemas` does not list `superspec`, `openspec validate --all` fails, or you have not shown the status and read the schema and policy diff.
 
 ## Install stamp
 
-A fresh copy carries one extra file, `openspec/schemas/superspec/.superspec-source.yaml`. Write it after step 3 with
-the `commit` from the clone, and never on a kept schema:
+A fresh copy carries one extra file, `openspec/schemas/superspec/.superspec-source.yaml`, written in step 3's block
+with the `commit` it just read, and never on a kept schema:
 
-```bash
-cat > openspec/schemas/superspec/.superspec-source.yaml <<EOF
+```yaml
 # Written by superspec-setup: the fork commit this schema copy came from.
 # superspec-setup reads it as the base of a three-way update. Do not edit.
 source: https://github.com/raidenyn/superspec
 ref: main
-commit: $commit
-installed: $(date +%F)
-EOF
+commit: <40-hex SHA>
+installed: <YYYY-MM-DD>
 ```
 
 The copy equals the fork's `main` plus this one file. A dotfile is ignored by `openspec schemas` and
 `openspec schema validate`.
 
-**Stop if** `$commit` is empty or not a 40-character hex SHA; do not write a stamp on an existing schema.
+**Stop if** the clone's commit is empty or not a 40-character hex SHA; do not write a stamp on an existing schema.
 
 ## Reminder
 
@@ -224,11 +229,9 @@ archive, and to `openspec/decision-policy.md`. Copy the template unchanged; neve
 
    ```bash
    node -e '
-   const fs = require("node:fs");
-   const file = ".agents/harness.json";
+   const fs = require("node:fs"), file = ".agents/harness.json";
    const config = JSON.parse(fs.readFileSync(file, "utf8"));
-   const section = (config["hooked-rules"] ??= {});
-   const stops = (section.stops ??= []);
+   const section = (config["hooked-rules"] ??= {}), stops = (section.stops ??= []);
    if (!stops.includes("superspec-finalize-pending")) stops.push("superspec-finalize-pending");
    fs.writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`);
    '
@@ -292,6 +295,5 @@ Finalize does the ship flow: merge back, sync, archive, draft pull request, then
 separate archive step. Once `finalize.md` exists, tell the agent to follow the `finalize` instruction in
 `openspec/schemas/superspec/schema.yaml`.
 
-After brainstorm the decision policy file decides; before it, questions belong in brainstorm.
-
-Required: Superpowers 7.0.2 and `gh`, signed in for the pull request. Other versions are unchecked.
+After brainstorm the decision policy file decides; before it, questions belong in brainstorm. Required: Superpowers
+7.0.2 and `gh`, signed in for the pull request; other versions are unchecked.
