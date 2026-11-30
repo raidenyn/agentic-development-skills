@@ -31,6 +31,10 @@ test('edit of a data file under src builds', () => {
   assert.deepEqual(editChecks('src/hook-runtime/tool.json'), [BUILD]);
 });
 
+test('edit of the build manifest runs the build', () => {
+  assert.deepEqual(editChecks('src/build.json'), [BUILD]);
+});
+
 test('edit of the build script lints it, checks the build, and runs its unit test', () => {
   assert.deepEqual(editChecks('scripts/build.mts'), [
     [BIOME, 'check', 'scripts/build.mts'],

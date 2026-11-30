@@ -393,6 +393,7 @@ export function planChecks(files: readonly string[], mode: Mode, root = process.
     files.map((file) => posix.normalize(file.replaceAll('\\', '/').replace(/^\.\//, ''))).filter(Boolean),
   );
   if (paths.length === 0) return mode === 'full' ? null : [];
+  if (mode === 'edit' && paths.includes('src/build.json')) return [BUILD];
   if (paths.some(isGlobal)) return mode === 'full' ? null : [];
   if (mode === 'full' && paths.some((file) => !isKnown(file))) return null;
   const index = readIndex(root);
