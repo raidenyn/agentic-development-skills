@@ -149,23 +149,19 @@ function assetRefs(root: string, file: string, assets: AssetRoots): string[] {
     if (target.endsWith('/cli.mjs')) whole.add(key);
     else if (assets.all.has(target)) found.add(target);
   };
-  rest = rest.replace(JOIN_ASSET, (whole: string, key: string, segments: string, offset: number) => {
-    if (insideStringOrComment(rest, offset)) return whole;
+  rest = rest.replace(JOIN_ASSET, (_match: string, key: string, segments: string) => {
     want(
       key,
-      [...segments.matchAll(/'([^']*)'/g)].map((match) => match[1] as string),
+      [...segments.matchAll(/'([^']*)'/g)].map((part) => part[1] as string),
     );
     return '';
   });
-  rest = rest.replace(TEMPLATE_ASSET, (whole: string, key: string, tail: string, offset: number) => {
-    if (insideStringOrComment(rest, offset)) return whole;
+  rest = rest.replace(TEMPLATE_ASSET, (_match: string, key: string, tail: string) => {
     want(key, tail.split('/').filter(Boolean));
     return '';
   });
   for (const key of assets.roots.keys()) {
-    for (const match of rest.matchAll(new RegExp(`\\bASSETS\\.${key}\\b`, 'g'))) {
-      if (!insideStringOrComment(rest, match.index ?? 0)) whole.add(key);
-    }
+    if (new RegExp(`\\bASSETS\\.${key}\\b`).test(rest)) whole.add(key);
   }
   for (const key of whole) for (const asset of assets.files.get(key) ?? []) found.add(asset);
   return sort(found);
@@ -276,14 +272,58 @@ function namedIntegration(index: Index, file: string): string[] {
   return [...named, ...buildArea].filter((test) => index.files.has(test));
 }
 
+/** Every file that imports each file, for the scripts whose spawned tests are named after them. */
+function importersMap(index: Index): Map<string, Set<string>> {
+  const map = new Map<string, Set<string>>();
+  for (const [file, deps] of index.imports) {
+    for (const dep of deps) {
+      const importers = map.get(dep) ?? new Set<string>();
+      importers.add(file);
+      map.set(dep, importers);
+    }
+  }
+  return map;
+}
+
+/** Scripts that reach `path` through imports; their named integration tests run with it. */
+function scriptImporters(importers: Map<string, Set<string>>, path: string): string[] {
+  const out = new Set<string>();
+  const stack = [path];
+  while (stack.length > 0) {
+    const file = stack.pop() as string;
+    for (const importer of importers.get(file) ?? []) {
+      if (out.has(importer)) continue;
+      out.add(importer);
+      stack.push(importer);
+    }
+  }
+  return [...out].filter((file) => file.startsWith('scripts/') && file.endsWith('.mts') && !file.endsWith('.test.mts'));
+}
+
 function addTest(index: Index, unit: Set<string>, integration: Set<string>, test: string): void {
   if (index.unitTests.includes(test)) unit.add(test);
   else if (index.integrationTests.includes(test)) integration.add(test);
 }
 
+function addScriptTests(
+  index: Index,
+  importers: Map<string, Set<string>>,
+  path: string,
+  unit: Set<string>,
+  integration: Set<string>,
+): void {
+  for (const script of scriptImporters(importers, path)) {
+    for (const test of namedIntegration(index, script)) addTest(index, unit, integration, test);
+  }
+  if (path === 'tests/support/unit-preload.mts') {
+    for (const test of index.unitTests) addTest(index, unit, integration, test);
+  }
+}
+
 function addSelected(
   index: Index,
   reverse: Map<string, Set<string>>,
+  importers: Map<string, Set<string>>,
   path: string,
   unit: Set<string>,
   integration: Set<string>,
@@ -293,14 +333,16 @@ function addSelected(
     for (const test of reverse.get(copy) ?? []) addTest(index, unit, integration, test);
   }
   for (const test of namedIntegration(index, path)) addTest(index, unit, integration, test);
+  addScriptTests(index, importers, path, unit, integration);
   if (index.unitTests.includes(path) || index.integrationTests.includes(path)) addTest(index, unit, integration, path);
 }
 
 function selectTests(index: Index, paths: string[]): { unit: string[]; integration: string[] } {
   const reverse = reverseMap(index);
+  const importers = importersMap(index);
   const unit = new Set<string>();
   const integration = new Set<string>();
-  for (const path of paths) addSelected(index, reverse, path, unit, integration);
+  for (const path of paths) addSelected(index, reverse, importers, path, unit, integration);
   return { unit: sort(unit), integration: sort(integration) };
 }
 
@@ -340,11 +382,11 @@ function add(checks: string[][], argv: string[]): void {
   if (!checks.some((existing) => existing.join('\0') === argv.join('\0'))) checks.push(argv);
 }
 
-function staticChecks(paths: string[], mode: Mode): string[][] {
+function staticChecks(paths: string[], mode: Mode, root: string): string[][] {
   const checks: string[][] = [];
   if (paths.some((file) => file.startsWith('skills/') || file === '.claude-plugin/marketplace.json'))
     add(checks, VALIDATE);
-  const lint = paths.filter(linted);
+  const lint = paths.filter(linted).filter((file) => existsSync(join(root, file)));
   if (lint.length > 0) add(checks, [BIOME, 'check', ...sort(lint)]);
   if (paths.some(buildInput))
     add(checks, mode === 'edit' && paths.some((file) => file.startsWith('src/')) ? BUILD : BUILD_CHECK);
@@ -357,24 +399,34 @@ function staticChecks(paths: string[], mode: Mode): string[][] {
   return checks;
 }
 
-function pythonChecks(paths: string[], mode: Mode, root: string): string[][] {
+function pythonEditChecks(paths: string[]): string[][] {
   const checks: string[][] = [];
-  if (mode === 'edit') {
-    for (const file of paths.filter((path) => path.endsWith('.py'))) add(checks, ['python3', '-m', 'py_compile', file]);
-    return checks;
-  }
+  for (const file of paths.filter((path) => path.endsWith('.py'))) add(checks, ['python3', '-m', 'py_compile', file]);
+  return checks;
+}
+
+/** The test modules for the changed Python sources, `all` for a source with no matching test, or `[]`. */
+function pythonModules(paths: string[], root: string): string[] | 'all' {
   const modules = new Set<string>();
-  let everything = false;
   for (const file of paths) {
     const match = /^scripts\/([^/]+)\.py$/.exec(file);
     if (!match) continue;
-    if (match[1].startsWith('test_')) modules.add(`scripts.${match[1]}`);
-    else if (existsSync(join(root, `scripts/test_${match[1]}.py`))) modules.add(`scripts.test_${match[1]}`);
-    else everything = true;
+    if (match[1].startsWith('test_')) {
+      if (existsSync(join(root, file))) modules.add(`scripts.${match[1]}`);
+    } else if (existsSync(join(root, `scripts/test_${match[1]}.py`))) {
+      modules.add(`scripts.test_${match[1]}`);
+    } else {
+      return 'all';
+    }
   }
-  if (everything) add(checks, PY_ALL);
-  else if (modules.size > 0) add(checks, ['python3', '-m', 'unittest', ...sort(modules)]);
-  return checks;
+  return sort(modules);
+}
+
+function pythonChecks(paths: string[], mode: Mode, root: string): string[][] {
+  if (mode === 'edit') return pythonEditChecks(paths);
+  const modules = pythonModules(paths, root);
+  if (modules === 'all') return [PY_ALL];
+  return modules.length > 0 ? [['python3', '-m', 'unittest', ...modules]] : [];
 }
 
 function testChecks(tests: { unit: string[]; integration: string[] }): string[][] {
@@ -399,7 +451,7 @@ export function planChecks(files: readonly string[], mode: Mode, root = process.
   const index = readIndex(root);
   const tests = selectTests(index, paths);
   const editTests = mode === 'edit' && !paths.some((file) => index.integrationTests.includes(file));
-  const checks = staticChecks(paths, mode);
+  const checks = staticChecks(paths, mode, root);
   for (const check of pythonChecks(paths, mode, root)) add(checks, check);
   for (const check of testChecks(editTests ? { unit: tests.unit, integration: [] } : tests)) add(checks, check);
   return checks;

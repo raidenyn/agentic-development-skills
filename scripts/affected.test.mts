@@ -20,6 +20,7 @@ async function put(relPath: string, text: string): Promise<void> {
 }
 
 const GENERATED = (source: string) => `// Generated from ${source} by scripts/build.mts. Do not edit.\n`;
+const DOLLAR = '$';
 
 const fixture: Record<string, string> = {
   'src/tool/a.mts': 'export const a = 1;\n',
@@ -38,8 +39,14 @@ const fixture: Record<string, string> = {
   'tests/integrations/tool/cli.test.mts': "const CLI = join(ASSETS.tool, 'cli.mjs');\n",
   'tests/integrations/tool/install.test.mts': 'installTool({ sourceDir: ASSETS.tool });\n',
   'tests/integrations/tool/helper.test.mts': "import { helper } from '../../support/helper.mts';\n",
+  'tests/integrations/tool/template.test.mts': `const body = \`x ${DOLLAR}{JSON.stringify(join(ASSETS.tool, 'a.mjs'))}\`;\n`,
   'tests/integrations/scripts/build.test.mts': '// integration build test\n',
+  'tests/integrations/scripts/verify.test.mts': '// spawned verify test\n',
   'tests/integrations/build/x.test.mts': '// build output test\n',
+  'tests/support/unit-preload.mts': '',
+  'scripts/affected.mts': 'export const affected = 1;\n',
+  'scripts/affected.test.mts': "import { affected } from './affected.mts';\nexport const x = affected;\n",
+  'scripts/verify.mts': "import { affected } from './affected.mts';\nexport const verify = affected;\n",
   'scripts/build.mts': 'export const build = 1;\n',
   'scripts/build.test.mts': "import { build } from './build.mts';\nexport const x = build;\n",
   'scripts/skills.py': '',
@@ -89,7 +96,34 @@ test('a source selects its own unit test and the tests that load its generated c
       'tests/integrations/tool/a.test.mts',
       'tests/integrations/tool/cli.test.mts',
       'tests/integrations/tool/install.test.mts',
+      'tests/integrations/tool/template.test.mts',
     ]),
+  ]);
+});
+
+test('an ASSETS path inside a template interpolation is a dependency', () => {
+  const plan = planChecks(['src/tool/a.mts'], 'full', root) ?? [];
+  assert.ok(plan.some((argv) => argv.includes('tests/integrations/tool/template.test.mts')));
+});
+
+test('a deleted path is not passed to a command that cannot accept it', () => {
+  assert.deepEqual(planChecks(['src/tool/gone.mts', 'scripts/test_gone.py'], 'full', root), [BUILD_CHECK, TYPECHECK]);
+});
+
+test('a changed script selects the integration test of the script that imports it', () => {
+  assert.deepEqual(planChecks(['scripts/affected.mts'], 'full', root), [
+    [BIOME, 'check', 'scripts/affected.mts'],
+    TYPECHECK,
+    UNIT(['scripts/affected.test.mts']),
+    INTEGRATION(['tests/integrations/scripts/verify.test.mts']),
+  ]);
+});
+
+test('a change to the unit preload runs every unit test', () => {
+  assert.deepEqual(planChecks(['tests/support/unit-preload.mts'], 'full', root), [
+    [BIOME, 'check', 'tests/support/unit-preload.mts'],
+    TYPECHECK,
+    UNIT(['scripts/affected.test.mts', 'scripts/build.test.mts', 'src/tool/a.test.mts', 'src/tool/b.test.mts']),
   ]);
 });
 

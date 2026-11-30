@@ -96,9 +96,9 @@ The `Validate skills` workflow SHALL run the build check, the type check and lin
 ### Requirement: The verify gate runs related tests
 On an edit trigger, `scripts/verify.mts` SHALL run only the unit tests whose relative imports reach the edited file, or the edited test itself when it is a test. It SHALL NOT run an integration test unless the edited file is an integration test.
 
-On `task` and `turn-end`, it SHALL run the unit and integration tests that reach a changed path through: relative imports in `.mts` files; the `// Generated from src/...` header of a `.mjs` file under `skills/*/assets/`; and the `ASSETS.<tool>` paths in a test or helper. A bare or dynamic `ASSETS.<tool>`, a reference to the tool's `cli.mjs`, or an install of the tool SHALL select every file of that tool, because the built tool loads its handlers and copies its folder at run time. A changed generated file SHALL select the tests that load it and the tests of its source.
+On `task` and `turn-end`, it SHALL run the unit and integration tests that reach a changed path through: relative imports in `.mts` files; the `// Generated from src/...` header of a `.mjs` file under `skills/*/assets/`; and the `ASSETS.<tool>` paths in a test or helper, including a path inside a template interpolation. A bare or dynamic `ASSETS.<tool>`, a reference to the tool's `cli.mjs`, or an install of the tool SHALL select every file of that tool, because the built tool loads its handlers and copies its folder at run time. A changed generated file SHALL select the tests that load it and the tests of its source. A changed script SHALL also select the named integration test of each script that imports it, because a test that spawns a script does not import what the script imports.
 
-It SHALL run `python3 -m unittest scripts.test_<stem>` for a changed `scripts/<stem>.py`, and that test file for a changed `scripts/test_*.py`. A changed `skills/**` path or `.claude-plugin/marketplace.json` SHALL run `scripts/skills.py validate`; `AGENTS.md` and `.agents/hooked-rules/*.md` SHALL run the pointer check; other Markdown and `openspec/**` SHALL run no check. A changed path the mapping does not know, a fixture, and a full run with no changed list SHALL run `FULL_CHECKS`.
+It SHALL run `python3 -m unittest scripts.test_<stem>` for a changed `scripts/<stem>.py` when that test file exists, and that test file for a changed `scripts/test_*.py`. A changed `skills/**` path or `.claude-plugin/marketplace.json` SHALL run `scripts/skills.py validate`; `AGENTS.md` and `.agents/hooked-rules/*.md` SHALL run the pointer check; other Markdown and `openspec/**` SHALL run no check. A change to `tests/support/unit-preload.mts` SHALL run every unit test. A deleted path SHALL NOT become a Biome or Python argument; the build check and type check still run. A changed path the mapping does not know, a fixture, and a full run with no changed list SHALL run `FULL_CHECKS`.
 
 #### Scenario: Edit of a source file
 - **WHEN** the verify command runs with `VERIFY_TRIGGER=edit` and `VERIFY_FILE=src/verify-gate/lib/run.mts`
@@ -127,6 +127,22 @@ It SHALL run `python3 -m unittest scripts.test_<stem>` for a changed `scripts/<s
 #### Scenario: Script name map
 - **WHEN** the changed list contains `scripts/build.mts`
 - **THEN** the plan includes `tests/integrations/scripts/build.test.mts` and the tests under `tests/integrations/build/`
+
+#### Scenario: A changed script imported by another script
+- **WHEN** the changed list contains `scripts/affected.mts`, which `scripts/verify.mts` imports
+- **THEN** the plan includes `tests/integrations/scripts/verify.test.mts`
+
+#### Scenario: The unit preload
+- **WHEN** the changed list contains `tests/support/unit-preload.mts`
+- **THEN** the plan runs every unit test
+
+#### Scenario: A deleted path
+- **WHEN** the changed list contains `src/verify-gate/lib/gone.mts` or `scripts/test_gone.py`, which no longer exist
+- **THEN** neither path becomes a Biome or Python argument, and the build check and type check still run
+
+#### Scenario: An ASSETS path in a template interpolation
+- **WHEN** a test contains `` join(ASSETS.verifyGate, 'lib', 'tree.mjs') `` inside a template interpolation
+- **THEN** the test depends on the generated `tree.mjs` and so on `src/verify-gate/lib/tree.mts`
 
 #### Scenario: Docs-only change
 - **WHEN** the changed list contains `skills/feature-rfc/SKILL.md`, or `AGENTS.md`, or only `README.md`
