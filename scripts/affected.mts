@@ -1,0 +1,496 @@
+// Maps a set of changed paths to the checks the verify command should run. Unit tests are
+// selected by their relative imports; integration tests by the built assets they load, read from
+// the generated header in skills/*/assets/ and from the ASSETS.<tool> paths in the test source.
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join, posix } from 'node:path';
+
+export const VALIDATE: string[] = ['python3', 'scripts/skills.py', 'validate'];
+export const BIOME = 'node_modules/.bin/biome';
+export const BUILD: string[] = ['node', 'scripts/build.mts'];
+export const BUILD_CHECK: string[] = ['node', 'scripts/build.mts', '--check'];
+export const TYPECHECK: string[] = ['pnpm', 'run', 'typecheck'];
+export const POINTERS: string[] = ['node', '.agents/harness/hooked-rules/cli.mjs', 'pointers', '--check'];
+export const INSTALL_CHECKS: string[][] = [
+  ['node', '.agents/harness/hook-runtime/cli.mjs', 'check'],
+  ['node', '.agents/harness/verify-gate/cli.mjs', 'check'],
+  ['node', '.agents/harness/hooked-rules/cli.mjs', 'check'],
+];
+
+export type Mode = 'edit' | 'full';
+
+const PY_ALL = ['python3', '-m', 'unittest', 'discover', '-s', 'scripts', '-p', 'test_*.py'];
+const NODE_WARN = '--disable-warning=ExperimentalWarning';
+const UNIT_PRELOAD = './tests/support/unit-preload.mts';
+const PRELOAD_FILE = 'tests/support/unit-preload.mts';
+const BUILD_GUARDS = [
+  'tests/integrations/build/no-tests-shipped.test.mts',
+  'tests/integrations/build/vendored.test.mts',
+];
+// Runtime module loads the static import scanner cannot see. Every module path built at run
+// time (`new URL`, `pathToFileURL`, `new Worker(path)`, or a path written into a spawned script)
+// must be listed here.
+const RUNTIME_EDGES: ReadonlyArray<readonly [string, readonly string[]]> = [
+  ['src/hook-runtime/lib/supervisor.mts', ['src/hook-runtime/lib/worker-entry.mts']],
+  ['tests/support/source-tool.mts', ['src/hooked-rules/handler.mts', 'src/verify-gate/handler.mts']],
+];
+
+interface Index {
+  root: string;
+  files: Set<string>;
+  imports: Map<string, string[]>;
+  assets: Map<string, string[]>;
+  assetSource: Map<string, string>;
+  sourceCopies: Map<string, string[]>;
+  unitTests: string[];
+  integrationTests: string[];
+}
+
+interface AssetRoots {
+  roots: Map<string, string>;
+  files: Map<string, string[]>;
+  all: Set<string>;
+}
+
+const HEADER = /^\/\/ Generated from (src\/[^ ]+) by scripts\/build\.mts\./;
+const SPECIFIER = /(?:\bfrom\s*|\bimport\s*|import\s*\(\s*)(['"])([^'"\n]+)\1/g;
+const JOIN_ASSET = /join\(\s*ASSETS\.(\w+)\s*((?:,\s*'[^']*'\s*)+)\)/g;
+const TEMPLATE_ASSET = /`\$\{ASSETS\.(\w+)\}\/([^`$]*)`/g;
+
+const camel = (tool: string): string => tool.replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase());
+const sort = (values: Iterable<string>): string[] => [...new Set(values)].sort();
+
+/** Child directories of a repo-relative directory, as repo-relative POSIX paths. */
+function childDirs(root: string, rel: string): string[] {
+  const full = join(root, rel);
+  if (!existsSync(full)) return [];
+  return readdirSync(full, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => posix.join(rel, entry.name))
+    .sort();
+}
+
+/** Every file under a repo-relative directory, as repo-relative POSIX paths. */
+function walk(root: string, rel: string): string[] {
+  const out: string[] = [];
+  const visit = (dir: string): void => {
+    for (const entry of readdirSync(join(root, dir), { withFileTypes: true }).sort((a, b) =>
+      a.name.localeCompare(b.name),
+    )) {
+      const path = posix.join(dir, entry.name);
+      if (entry.isDirectory()) visit(path);
+      else out.push(path);
+    }
+  };
+  if (existsSync(join(root, rel))) visit(rel);
+  return out;
+}
+
+/** True when the match sits after a quote or a line comment on its source line. */
+function insideStringOrComment(text: string, index: number): boolean {
+  const start = text.lastIndexOf('\n', index) + 1;
+  const line = text.slice(start, index);
+  if (line.includes('//')) return true;
+  let quote: string | null = null;
+  for (let i = 0; i < line.length; i += 1) {
+    const char = line[i];
+    if (char === '\\') i += 1;
+    else if (quote && char === quote) quote = null;
+    else if (!quote && (char === "'" || char === '"' || char === '`')) quote = char;
+  }
+  return quote !== null;
+}
+
+/** Relative imports of one .mts or .mjs file, resolved to repo-relative paths. */
+function importsOf(root: string, file: string): string[] {
+  const text = readFileSync(join(root, file), 'utf8');
+  const out: string[] = [];
+  for (const match of text.matchAll(SPECIFIER)) {
+    if (insideStringOrComment(text, match.index ?? 0)) continue;
+    const spec = match[2];
+    if (!spec.startsWith('.')) continue;
+    const target = posix.normalize(posix.join(posix.dirname(file), spec));
+    if (
+      (target.endsWith('.mts') || target.endsWith('.mjs') || target.endsWith('.json')) &&
+      existsSync(join(root, target))
+    ) {
+      out.push(target);
+    }
+  }
+  return sort(out);
+}
+
+/** Tool asset roots and every file under each, keyed by the ASSETS.<camel> name. */
+function assetRoots(root: string): AssetRoots {
+  const roots = new Map<string, string>();
+  const files = new Map<string, string[]>();
+  const all = new Set<string>();
+  for (const skill of childDirs(root, 'skills')) {
+    for (const tool of childDirs(root, posix.join(skill, 'assets'))) {
+      const key = camel(posix.basename(tool));
+      const dir = posix.join(skill, 'assets', posix.basename(tool));
+      const toolFiles = walk(root, dir);
+      roots.set(key, dir);
+      files.set(key, toolFiles);
+      for (const file of toolFiles) all.add(file);
+    }
+  }
+  return { roots, files, all };
+}
+
+/** The generated copy of a source, from the header the build writes. */
+function headerSource(root: string, file: string): string | null {
+  const first = readFileSync(join(root, file), 'utf8').split('\n', 1)[0] ?? '';
+  return HEADER.exec(first)?.[1] ?? null;
+}
+
+function addCopy(sourceCopies: Map<string, string[]>, source: string | null, asset: string): void {
+  if (!source) return;
+  sourceCopies.set(source, [...(sourceCopies.get(source) ?? []), asset]);
+}
+
+/** Assets one test or helper loads through ASSETS.<tool>, with whole-tool refs expanded. */
+function assetRefs(root: string, file: string, assets: AssetRoots): string[] {
+  if (!file.endsWith('.mts')) return [];
+  let rest = readFileSync(join(root, file), 'utf8');
+  const found = new Set<string>();
+  const whole = new Set<string>();
+  const want = (key: string, segments: string[]): void => {
+    const dir = assets.roots.get(key);
+    if (!dir) return;
+    const target = posix.normalize(posix.join(dir, ...segments));
+    if (target.endsWith('/cli.mjs')) whole.add(key);
+    else if (assets.all.has(target)) found.add(target);
+  };
+  rest = rest.replace(JOIN_ASSET, (_match: string, key: string, segments: string) => {
+    want(
+      key,
+      [...segments.matchAll(/'([^']*)'/g)].map((part) => part[1] as string),
+    );
+    return '';
+  });
+  rest = rest.replace(TEMPLATE_ASSET, (_match: string, key: string, tail: string) => {
+    want(key, tail.split('/').filter(Boolean));
+    return '';
+  });
+  for (const key of assets.roots.keys()) {
+    if (new RegExp(`\\bASSETS\\.${key}\\b`).test(rest)) whole.add(key);
+  }
+  for (const key of whole) for (const asset of assets.files.get(key) ?? []) found.add(asset);
+  return sort(found);
+}
+
+interface SourceScan {
+  mts: string[];
+  files: Set<string>;
+  imports: Map<string, string[]>;
+}
+
+function scanSources(root: string): SourceScan {
+  const files = new Set<string>();
+  const imports = new Map<string, string[]>();
+  const mts = [...walk(root, 'src'), ...walk(root, 'scripts'), ...walk(root, 'tests')].filter((file) =>
+    file.endsWith('.mts'),
+  );
+  for (const file of mts) {
+    files.add(file);
+    imports.set(file, importsOf(root, file));
+  }
+  return { mts, files, imports };
+}
+
+/** Adds the module loads that happen at run time, which the static scanner cannot see. */
+function addRuntimeEdges(root: string, scan: SourceScan): void {
+  for (const [from, targets] of RUNTIME_EDGES) {
+    if (!scan.files.has(from)) continue;
+    const deps = scan.imports.get(from) ?? [];
+    for (const target of targets) if (existsSync(join(root, target))) deps.push(target);
+    scan.imports.set(from, sort(deps));
+  }
+}
+
+function assetSourceOf(root: string, file: string, dir: string): string | null {
+  if (file.endsWith('.mjs')) return headerSource(root, file);
+  if (!file.endsWith('/tool.json')) return null;
+  const source = `src/${posix.basename(dir)}/tool.json`;
+  return existsSync(join(root, source)) ? source : null;
+}
+
+/** Adds the built assets, their imports, and the asset↔source edges to the index. */
+function scanAssets(root: string, assets: AssetRoots, scan: SourceScan): Map<string, string> {
+  const assetSource = new Map<string, string>();
+  for (const files of assets.files.values()) for (const file of files) scan.files.add(file);
+  for (const [tool, dir] of assets.roots) {
+    for (const file of assets.files.get(tool) ?? []) {
+      if (file.endsWith('.mjs')) scan.imports.set(file, importsOf(root, file));
+      const source = assetSourceOf(root, file, dir);
+      if (source) assetSource.set(file, source);
+    }
+  }
+  return assetSource;
+}
+
+function readIndex(root: string): Index {
+  const scan = scanSources(root);
+  addRuntimeEdges(root, scan);
+  const assets = assetRoots(root);
+  const assetSource = scanAssets(root, assets, scan);
+  const sourceCopies = new Map<string, string[]>();
+  for (const [asset, source] of assetSource) addCopy(sourceCopies, source, asset);
+  const unitTests = scan.mts.filter(
+    (file) => file.endsWith('.test.mts') && /^(src|scripts|tests\/support)\//.test(file),
+  );
+  const integrationTests = scan.mts.filter(
+    (file) => file.endsWith('.test.mts') && file.startsWith('tests/integrations/'),
+  );
+  const fileAssets = new Map(scan.mts.map((file) => [file, assetRefs(root, file, assets)]));
+  return {
+    root,
+    files: scan.files,
+    imports: scan.imports,
+    assets: fileAssets,
+    assetSource,
+    sourceCopies,
+    unitTests,
+    integrationTests,
+  };
+}
+
+/** Everything a test reaches through imports, loaded assets and generated source edges. */
+function dependencyClosure(index: Index, test: string): Set<string> {
+  const seen = new Set<string>();
+  const stack = [test];
+  while (stack.length > 0) {
+    const file = stack.pop() as string;
+    if (seen.has(file)) continue;
+    seen.add(file);
+    for (const dep of index.imports.get(file) ?? []) stack.push(dep);
+    for (const asset of index.assets.get(file) ?? []) stack.push(asset);
+    const source = index.assetSource.get(file);
+    if (source) stack.push(source);
+    for (const copy of index.sourceCopies.get(file) ?? []) stack.push(copy);
+  }
+  return seen;
+}
+
+function reverseMap(index: Index): Map<string, Set<string>> {
+  const reverse = new Map<string, Set<string>>();
+  for (const test of [...index.unitTests, ...index.integrationTests]) {
+    for (const dep of dependencyClosure(index, test)) {
+      const tests = reverse.get(dep) ?? new Set<string>();
+      tests.add(test);
+      reverse.set(dep, tests);
+    }
+  }
+  return reverse;
+}
+
+/** Integration tests a changed script selects by name, not by an import the graph can see. */
+function namedIntegration(index: Index, file: string): string[] {
+  const match = /^scripts\/([^/]+)\.mts$/.exec(file);
+  const named = match ? [`tests/integrations/scripts/${match[1]}.test.mts`] : [];
+  const buildArea =
+    file === 'scripts/build.mts'
+      ? index.integrationTests.filter((test) => test.startsWith('tests/integrations/build/'))
+      : [];
+  return [...named, ...buildArea].filter((test) => index.files.has(test));
+}
+
+/** Every file that imports each file, for the scripts whose spawned tests are named after them. */
+function importersMap(index: Index): Map<string, Set<string>> {
+  const map = new Map<string, Set<string>>();
+  for (const [file, deps] of index.imports) {
+    for (const dep of deps) {
+      const importers = map.get(dep) ?? new Set<string>();
+      importers.add(file);
+      map.set(dep, importers);
+    }
+  }
+  return map;
+}
+
+/** Scripts that reach `path` through imports; their named integration tests run with it. */
+function scriptImporters(importers: Map<string, Set<string>>, path: string): string[] {
+  const out = new Set<string>();
+  const stack = [path];
+  while (stack.length > 0) {
+    const file = stack.pop() as string;
+    for (const importer of importers.get(file) ?? []) {
+      if (out.has(importer)) continue;
+      out.add(importer);
+      stack.push(importer);
+    }
+  }
+  return [...out].filter((file) => file.startsWith('scripts/') && file.endsWith('.mts') && !file.endsWith('.test.mts'));
+}
+
+function addTest(index: Index, unit: Set<string>, integration: Set<string>, test: string): void {
+  if (index.unitTests.includes(test)) unit.add(test);
+  else if (index.integrationTests.includes(test)) integration.add(test);
+}
+
+function addScriptTests(
+  index: Index,
+  importers: Map<string, Set<string>>,
+  preload: Set<string>,
+  path: string,
+  unit: Set<string>,
+  integration: Set<string>,
+): void {
+  for (const script of scriptImporters(importers, path)) {
+    for (const test of namedIntegration(index, script)) addTest(index, unit, integration, test);
+  }
+  if (preload.has(path)) {
+    for (const test of index.unitTests) addTest(index, unit, integration, test);
+  }
+}
+
+const buildInput = (file: string): boolean =>
+  file.startsWith('src/') || (file.startsWith('skills/') && file.includes('/assets/')) || file === 'scripts/build.mts';
+
+function addBuildGuardTests(index: Index, path: string, unit: Set<string>, integration: Set<string>): void {
+  const harness = path === '.agents/harness.json' || path.startsWith('.agents/harness/');
+  if (!buildInput(path) && !harness) return;
+  for (const test of BUILD_GUARDS) if (index.files.has(test)) addTest(index, unit, integration, test);
+}
+
+function addSelected(
+  index: Index,
+  reverse: Map<string, Set<string>>,
+  importers: Map<string, Set<string>>,
+  preload: Set<string>,
+  path: string,
+  unit: Set<string>,
+  integration: Set<string>,
+): void {
+  for (const test of reverse.get(path) ?? []) addTest(index, unit, integration, test);
+  for (const copy of index.sourceCopies.get(path) ?? []) {
+    for (const test of reverse.get(copy) ?? []) addTest(index, unit, integration, test);
+  }
+  for (const test of namedIntegration(index, path)) addTest(index, unit, integration, test);
+  addScriptTests(index, importers, preload, path, unit, integration);
+  addBuildGuardTests(index, path, unit, integration);
+  if (index.unitTests.includes(path) || index.integrationTests.includes(path)) addTest(index, unit, integration, path);
+}
+
+function selectTests(index: Index, paths: string[]): { unit: string[]; integration: string[] } {
+  const reverse = reverseMap(index);
+  const importers = importersMap(index);
+  const preload = index.files.has(PRELOAD_FILE) ? dependencyClosure(index, PRELOAD_FILE) : new Set<string>();
+  const unit = new Set<string>();
+  const integration = new Set<string>();
+  for (const path of paths) addSelected(index, reverse, importers, preload, path, unit, integration);
+  return { unit: sort(unit), integration: sort(integration) };
+}
+
+const isRuleDoc = (file: string): boolean => /^\.agents\/hooked-rules\/[^/]+\.md$/.test(file);
+const isPlainDoc = (file: string): boolean =>
+  (file.endsWith('.md') && !file.startsWith('skills/') && file !== 'AGENTS.md' && !isRuleDoc(file)) ||
+  file.startsWith('openspec/');
+const isFixture = (file: string): boolean => /(^|\/)fixtures\//.test(file);
+const isGlobal = (file: string): boolean =>
+  /^(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|biome\.json|\.nvmrc|\.releaserc\.json|requirements-dev\.txt)$/.test(
+    file,
+  ) ||
+  /^tsconfig.*\.json$/.test(file) ||
+  file === 'src/build.json' ||
+  file.startsWith('.github/') ||
+  file.startsWith('.githooks/') ||
+  (file.startsWith('.claude-plugin/') && file !== '.claude-plugin/marketplace.json') ||
+  isFixture(file);
+const isKnown = (file: string): boolean =>
+  isPlainDoc(file) ||
+  file === 'AGENTS.md' ||
+  isRuleDoc(file) ||
+  file.startsWith('skills/') ||
+  file === '.claude-plugin/marketplace.json' ||
+  file.startsWith('.agents/') ||
+  file.startsWith('src/') ||
+  file.startsWith('scripts/') ||
+  file.startsWith('tests/');
+
+const linted = (file: string): boolean =>
+  /\.m[jt]s$/.test(file) && /^(src|scripts|tests)\//.test(file) && !file.includes('/fixtures/');
+
+function add(checks: string[][], argv: string[]): void {
+  if (!checks.some((existing) => existing.join('\0') === argv.join('\0'))) checks.push(argv);
+}
+
+function staticChecks(paths: string[], mode: Mode, root: string): string[][] {
+  const checks: string[][] = [];
+  if (paths.some((file) => file.startsWith('skills/') || file === '.claude-plugin/marketplace.json'))
+    add(checks, VALIDATE);
+  const lint = paths.filter(linted).filter((file) => existsSync(join(root, file)));
+  if (lint.length > 0) add(checks, [BIOME, 'check', ...sort(lint)]);
+  if (paths.some(buildInput))
+    add(checks, mode === 'edit' && paths.some((file) => file.startsWith('src/')) ? BUILD : BUILD_CHECK);
+  if (mode === 'full' && paths.some((file) => /\.mts$/.test(file) && /^(src|scripts|tests)\//.test(file)))
+    add(checks, TYPECHECK);
+  if (paths.some((file) => file === '.agents/harness.json' || file.startsWith('.agents/harness/'))) {
+    for (const check of INSTALL_CHECKS) add(checks, check);
+  }
+  if (paths.some((file) => file === 'AGENTS.md' || isRuleDoc(file))) add(checks, POINTERS);
+  return checks;
+}
+
+function pythonEditChecks(paths: string[]): string[][] {
+  const checks: string[][] = [];
+  for (const file of paths.filter((path) => path.endsWith('.py'))) add(checks, ['python3', '-m', 'py_compile', file]);
+  return checks;
+}
+
+/** The test modules for the changed Python sources, `all` for a source with no matching test, or `[]`. */
+function pythonModules(paths: string[], root: string): string[] | 'all' {
+  const modules = new Set<string>();
+  for (const file of paths) {
+    const match = /^scripts\/([^/]+)\.py$/.exec(file);
+    if (!match) continue;
+    if (match[1].startsWith('test_')) {
+      if (existsSync(join(root, file))) modules.add(`scripts.${match[1]}`);
+    } else if (existsSync(join(root, `scripts/test_${match[1]}.py`))) {
+      modules.add(`scripts.test_${match[1]}`);
+    } else {
+      return 'all';
+    }
+  }
+  return sort(modules);
+}
+
+function pythonChecks(paths: string[], mode: Mode, root: string): string[][] {
+  if (mode === 'edit') return pythonEditChecks(paths);
+  const modules = pythonModules(paths, root);
+  if (modules === 'all') return [PY_ALL];
+  return modules.length > 0 ? [['python3', '-m', 'unittest', ...modules]] : [];
+}
+
+function testChecks(tests: { unit: string[]; integration: string[] }): string[][] {
+  const checks: string[][] = [];
+  if (tests.unit.length > 0) add(checks, ['node', NODE_WARN, '--import', UNIT_PRELOAD, '--test', ...tests.unit]);
+  if (tests.integration.length > 0) add(checks, ['node', NODE_WARN, '--test', ...tests.integration]);
+  return checks;
+}
+
+/**
+ * The checks for these changed paths. `null` means the caller must run the full check list; an
+ * empty array means no check applies. In edit mode only unit tests run, so the edit stays quick.
+ */
+export function planChecks(files: readonly string[], mode: Mode, root = process.cwd()): string[][] | null {
+  const paths = sort(
+    files.map((file) => posix.normalize(file.replaceAll('\\', '/').replace(/^\.\//, ''))).filter(Boolean),
+  );
+  if (paths.length === 0) return mode === 'full' ? null : [];
+  if (mode === 'edit' && paths.includes('src/build.json')) return [BUILD];
+  if (paths.some(isGlobal)) return mode === 'full' ? null : [];
+  if (mode === 'full' && paths.some((file) => !isKnown(file))) return null;
+  const index = readIndex(root);
+  const tests = selectTests(index, paths);
+  const editTests = mode === 'edit' && !paths.some((file) => index.integrationTests.includes(file));
+  const checks = staticChecks(paths, mode, root);
+  for (const check of pythonChecks(paths, mode, root)) add(checks, check);
+  for (const check of testChecks(editTests ? { unit: tests.unit, integration: [] } : tests)) add(checks, check);
+  return checks;
+}
+
+/** The edit checks for one file; an unknown or global file runs nothing, as before. */
+export function editChecks(relPath: string, root = process.cwd()): string[][] {
+  return planChecks([relPath], 'edit', root) ?? [];
+}
