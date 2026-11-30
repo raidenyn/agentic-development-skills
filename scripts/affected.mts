@@ -73,11 +73,27 @@ function walk(root: string, rel: string): string[] {
   return out;
 }
 
+/** True when the match sits after a quote or a line comment on its source line. */
+function insideStringOrComment(text: string, index: number): boolean {
+  const start = text.lastIndexOf('\n', index) + 1;
+  const line = text.slice(start, index);
+  if (line.includes('//')) return true;
+  let quote: string | null = null;
+  for (let i = 0; i < line.length; i += 1) {
+    const char = line[i];
+    if (char === '\\') i += 1;
+    else if (quote && char === quote) quote = null;
+    else if (!quote && (char === "'" || char === '"' || char === '`')) quote = char;
+  }
+  return quote !== null;
+}
+
 /** Relative imports of one .mts or .mjs file, resolved to repo-relative paths. */
 function importsOf(root: string, file: string): string[] {
   const text = readFileSync(join(root, file), 'utf8');
   const out: string[] = [];
   for (const match of text.matchAll(SPECIFIER)) {
+    if (insideStringOrComment(text, match.index ?? 0)) continue;
     const spec = match[2];
     if (!spec.startsWith('.')) continue;
     const target = posix.normalize(posix.join(posix.dirname(file), spec));
@@ -133,19 +149,23 @@ function assetRefs(root: string, file: string, assets: AssetRoots): string[] {
     if (target.endsWith('/cli.mjs')) whole.add(key);
     else if (assets.all.has(target)) found.add(target);
   };
-  rest = rest.replace(JOIN_ASSET, (_, key: string, segments: string) => {
+  rest = rest.replace(JOIN_ASSET, (whole: string, key: string, segments: string, offset: number) => {
+    if (insideStringOrComment(rest, offset)) return whole;
     want(
       key,
       [...segments.matchAll(/'([^']*)'/g)].map((match) => match[1] as string),
     );
     return '';
   });
-  rest = rest.replace(TEMPLATE_ASSET, (_, key: string, tail: string) => {
+  rest = rest.replace(TEMPLATE_ASSET, (whole: string, key: string, tail: string, offset: number) => {
+    if (insideStringOrComment(rest, offset)) return whole;
     want(key, tail.split('/').filter(Boolean));
     return '';
   });
   for (const key of assets.roots.keys()) {
-    if (new RegExp(`\\bASSETS\\.${key}\\b`).test(rest)) whole.add(key);
+    for (const match of rest.matchAll(new RegExp(`\\bASSETS\\.${key}\\b`, 'g'))) {
+      if (!insideStringOrComment(rest, match.index ?? 0)) whole.add(key);
+    }
   }
   for (const key of whole) for (const asset of assets.files.get(key) ?? []) found.add(asset);
   return sort(found);
@@ -357,10 +377,10 @@ function pythonChecks(paths: string[], mode: Mode, root: string): string[][] {
   return checks;
 }
 
-function testChecks(tests: { unit: string[]; integration: string[] }, mode: Mode): string[][] {
+function testChecks(tests: { unit: string[]; integration: string[] }): string[][] {
   const checks: string[][] = [];
   if (tests.unit.length > 0) add(checks, ['node', NODE_WARN, '--import', UNIT_PRELOAD, '--test', ...tests.unit]);
-  if (mode === 'full' && tests.integration.length > 0) add(checks, ['node', NODE_WARN, '--test', ...tests.integration]);
+  if (tests.integration.length > 0) add(checks, ['node', NODE_WARN, '--test', ...tests.integration]);
   return checks;
 }
 
@@ -380,7 +400,7 @@ export function planChecks(files: readonly string[], mode: Mode, root = process.
   const editTests = mode === 'edit' && !paths.some((file) => index.integrationTests.includes(file));
   const checks = staticChecks(paths, mode);
   for (const check of pythonChecks(paths, mode, root)) add(checks, check);
-  for (const check of testChecks(editTests ? { unit: tests.unit, integration: [] } : tests, mode)) add(checks, check);
+  for (const check of testChecks(editTests ? { unit: tests.unit, integration: [] } : tests)) add(checks, check);
   return checks;
 }
 
