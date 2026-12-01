@@ -11,6 +11,6 @@
 
 ## 3. Proof
 
-- [ ] 3.1 Record a run in `run/`: scratch repository at a fork commit older than `2a0763a` with an unchanged-area local edit and a clashing edit; commands, the owner's question and answer, report, diff, check output, `git log -1 --stat`, revert
-- [ ] 3.2 Record the unstamped-copy refusal in the same run
-- [ ] 3.3 Run `node scripts/skills.mts validate`, `claude plugin validate .` and `pnpm run check`
+- [x] 3.1 Record a run in `run/`: scratch repository at a fork commit older than `2a0763a` with an unchanged-area local edit and a clashing edit; commands, the owner's question and answer, report, diff, check output, `git log -1 --stat`, revert
+- [x] 3.2 Record the unstamped-copy refusal in the same run
+- [x] 3.3 Run `node scripts/skills.mts validate`, `claude plugin validate .` and `pnpm run check`
