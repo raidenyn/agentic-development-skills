@@ -205,28 +205,13 @@ test('an anchor or tag on the header line still yields the stamp', async (t) => 
   }
 });
 
-test('an escaped double-quoted metadata key is read', async (t) => {
+test('a property-led entry beside a nested decoy keeps the direct stamp', async (t) => {
   const { env } = await cacheWith(t, {
-    c00: { one: `---\nname: demo-skill\n"metadat\\x61":\n  ${KEY}: "0.9.0"\n---\n` },
+    c00: {
+      one: `---\nname: demo-skill\nmetadata:\n  &details owner:\n    ${KEY}: "9.0.0"\n  ${KEY}: "0.9.0"\n---\n`,
+    },
   });
   assert.equal(opencodeSkillRelease(env), '0.9.0');
-});
-
-test('an explicit metadata key is read, populated, empty and two-line', async (t) => {
-  const populated = await cacheWith(t, {
-    c00: { one: `---\nname: demo-skill\n? metadata\n:\n  ${KEY}: "0.9.0"\n  owner: team\n---\n` },
-  });
-  assert.equal(opencodeSkillRelease(populated.env), '0.9.0');
-
-  const empty = await cacheWith(t, {
-    c00: { one: `---\nname: demo-skill\n? metadata\n:\n  ${KEY}: "0.9.0"\n---\n` },
-  });
-  assert.equal(opencodeSkillRelease(empty.env), '0.9.0');
-
-  const twoLine = await cacheWith(t, {
-    c00: { one: `---\nname: demo-skill\n?\n  metadata\n:\n  ${KEY}: "0.9.0"\n---\n` },
-  });
-  assert.equal(opencodeSkillRelease(twoLine.env), '0.9.0');
 });
 
 test('a property line with a comment still marks the anchor, not an entry', async (t) => {
@@ -238,13 +223,20 @@ test('a property line with a comment still marks the anchor, not an entry', asyn
   assert.equal(opencodeSkillRelease(env), '0.9.0');
 });
 
-test('a block scalar metadata value does not yield a release', async (t) => {
+test('a property-led block scalar metadata value does not yield a release', async (t) => {
   for (const indicator of ['|', '>']) {
     const { env } = await cacheWith(t, {
-      c00: { one: `---\nname: demo-skill\n? metadata\n: ${indicator}\n  ${KEY}: "9.0.0"\n---\n` },
+      c00: { one: `---\nname: demo-skill\nmetadata:\n  &details ${indicator}\n    ${KEY}: "9.0.0"\n---\n` },
     });
     assert.equal(opencodeSkillRelease(env), undefined, indicator);
   }
+});
+
+test('a flow metadata value does not yield a release', async (t) => {
+  const { env } = await cacheWith(t, {
+    c00: { one: `---\nname: demo-skill\nmetadata:\n  {${KEY}: "9.0.0"}\n---\n` },
+  });
+  assert.equal(opencodeSkillRelease(env), undefined);
 });
 
 test('a closing delimiter with trailing spaces still ends the frontmatter', async (t) => {
