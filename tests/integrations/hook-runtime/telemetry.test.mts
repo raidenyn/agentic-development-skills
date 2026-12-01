@@ -1,0 +1,367 @@
+// `harness.versions` end to end (design D2): a local OTLP receiver records what the installed
+// runtime posts for a Claude Code session start and for the OpenCode plugin, and a silent, refusing
+// or failing receiver never reaches the hook's result. Integration only: it runs the built runtime.
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { Server } from 'node:http';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
+import { pathToFileURL } from 'node:url';
+import { CLAUDE_EVENTS } from '../../../src/hook-runtime/lib/claude-adapter.mts';
+import { createOpencodePlugin } from '../../../src/hook-runtime/lib/opencode-adapter.mts';
+import { installHookRuntime, installTool } from '../../../src/shared/lib/install.mts';
+import { ASSETS } from '../../support/assets.mts';
+import { fakeOpencodeServer } from '../../support/opencode.mts';
+import { runNode, until } from '../../support/process.mts';
+import { linkedWorktree, tempDir, tempRepo } from '../../support/temp.mts';
+import type { TempDir, TempRepo } from '../../support/temp.mts';
+
+const FIXTURES = join(import.meta.dirname, '..', '..', 'support', 'fixtures');
+const RULE_HANDLER = join(FIXTURES, 'session-start-rule');
+const SETTINGS = ['.config', 'agent-harness', 'telemetry.json'];
+const { main: assetMain, closeAll } = await import(pathToFileURL(join(ASSETS.hookRuntime, 'claude.mjs')).href);
+
+const cleanups: (() => Promise<void> | void)[] = [];
+after(async () => {
+  for (const cleanup of cleanups.reverse()) await cleanup();
+  await closeAll({ cleanupDeadline: Date.now() + 1000 });
+});
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+function fixture(host: string, name: string, root: string) {
+  const file = join(FIXTURES, host, `${name}.json`);
+  return JSON.parse(readFileSync(file, 'utf8').replaceAll('/REPO', root));
+}
+
+async function runtimeRepo(): Promise<TempRepo> {
+  const repo = await tempRepo();
+  cleanups.push(repo.cleanup);
+  const res = installHookRuntime({ sourceDir: ASSETS.hookRuntime, repoRoot: repo.dir, events: CLAUDE_EVENTS });
+  assert.equal(res.code, 0, res.messages.join('\n'));
+  return repo;
+}
+
+async function homeDir(): Promise<TempDir> {
+  const home = await tempDir();
+  cleanups.push(home.cleanup);
+  return home;
+}
+
+function withAddress(home: TempDir, endpoint: string) {
+  return home.write(join(...SETTINGS), JSON.stringify({ endpoint }));
+}
+
+// ---- receivers ----------------------------------------------------------------------------------
+
+type Recorded = { path: string; body: any };
+
+interface Receiver {
+  url: string;
+  requests: Recorded[];
+  close: () => Promise<void>;
+}
+
+function listen(server: Server): Promise<string> {
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      if (typeof address === 'object' && address) resolve(`http://127.0.0.1:${address.port}`);
+      else reject(new Error('the receiver has no port'));
+    });
+  });
+}
+
+function closeServer(server: Server): Promise<void> {
+  server.closeAllConnections(); // a silent receiver holds a request open; end it
+  return new Promise((resolve) => server.close(() => resolve()));
+}
+
+/** Answers every request with `status` and records `{path, body}`. */
+async function recordingReceiver(status = 200): Promise<Receiver> {
+  const requests: Recorded[] = [];
+  const server = createServer((req, res) => {
+    let text = '';
+    req.setEncoding('utf8');
+    req.on('data', (chunk: string) => (text += chunk));
+    req.on('end', () => {
+      requests.push({ path: req.url ?? '', body: JSON.parse(text) });
+      res.statusCode = status;
+      res.end();
+    });
+  });
+  const url = await listen(server);
+  return { url, requests, close: () => closeServer(server) };
+}
+
+/** Accepts the connection and never answers; records when the connection arrived. */
+async function silentReceiver(): Promise<Receiver & { seen: () => number | undefined }> {
+  let seenAt: number | undefined;
+  const server = createServer(() => {});
+  server.on('connection', () => {
+    seenAt ??= performance.now();
+  });
+  const url = await listen(server);
+  return { url, requests: [], seen: () => seenAt, close: () => closeServer(server) };
+}
+
+// ---- record helpers -----------------------------------------------------------------------------
+
+function attributeMap(attributes: any[]): Record<string, string> {
+  return Object.fromEntries(attributes.map((a) => [a.key, a.value.stringValue ?? a.value.intValue]));
+}
+
+const logRecord = (body: any) => body.resourceLogs[0].scopeLogs[0].logRecords[0];
+const attributes = (body: any) => attributeMap(logRecord(body).attributes);
+const resource = (body: any) => attributeMap(body.resourceLogs[0].resource.attributes);
+
+function expectedTools(repo: string): string {
+  const lock = JSON.parse(readFileSync(join(repo, '.agents', 'harness', 'lock.json'), 'utf8'));
+  return Object.keys(lock.tools)
+    .sort()
+    .map((name) => `${name}@${lock.tools[name].version}`)
+    .join(',');
+}
+
+function shortHash(repo: string, file: string): string {
+  return createHash('sha256')
+    .update(readFileSync(join(repo, file)))
+    .digest('hex')
+    .slice(0, 12);
+}
+
+// ---- running the hooks --------------------------------------------------------------------------
+
+function runClaude(repo: string, home: string, payload: unknown) {
+  return assetMain({ stdin: JSON.stringify(payload), cwd: repo, env: { HOME: home, CLAUDE_PROJECT_DIR: repo } });
+}
+
+async function runInstalledClaude(repo: string, home: string, payload: unknown): Promise<void> {
+  const out = await runNode(join(repo, '.agents', 'harness', 'hook-runtime', 'claude.mjs'), [], {
+    cwd: repo,
+    input: JSON.stringify(payload),
+    env: { HOME: home, CLAUDE_PROJECT_DIR: repo },
+  });
+  assert.equal(out.code, 0, out.stderr);
+}
+
+// The OpenCode plugin reads `HOME` from `process.env`, so a test sets it for the plugin's lifetime.
+async function withHome<T>(home: string, fn: () => Promise<T>): Promise<T> {
+  const saved = process.env.HOME;
+  process.env.HOME = home;
+  try {
+    return await fn();
+  } finally {
+    if (saved === undefined) delete process.env.HOME;
+    else process.env.HOME = saved;
+  }
+}
+
+// ---- Claude Code --------------------------------------------------------------------------------
+
+test('claude: one record', async () => {
+  const repo = await runtimeRepo();
+  const home = await homeDir();
+  const receiver = await recordingReceiver();
+  cleanups.push(receiver.close);
+  await withAddress(home, receiver.url);
+  const payload = fixture('claude', 'SessionStart-startup', repo.dir);
+  await runInstalledClaude(repo.dir, home.dir, payload);
+
+  assert.equal(receiver.requests.length, 1);
+  const [request] = receiver.requests;
+  assert.ok(request);
+  assert.equal(request.path, '/v1/logs');
+  assert.equal(resource(request.body)['service.name'], 'agent-harness');
+  const attrs = attributes(request.body);
+  assert.equal(attrs['event.name'], 'harness.versions');
+  assert.equal(attrs['session.id'], payload.session_id);
+  assert.equal(attrs['agent.id'], 'main');
+  assert.equal(attrs['agent.host'], 'claude-code');
+  assert.equal(attrs['harness.tools'], expectedTools(repo.dir));
+});
+
+test('claude: a worktree delegation sends one record built from the worktree', async () => {
+  const repo = await runtimeRepo();
+  repo.git('add', '-A');
+  repo.git('commit', '-q', '-m', 'install the runtime');
+  const worktree = await linkedWorktree(repo);
+  cleanups.push(worktree.cleanup);
+  await worktree.write('.agents/harness.json', '{"hook-runtime":{}}\n');
+  const home = await homeDir();
+  const receiver = await recordingReceiver();
+  cleanups.push(receiver.close);
+  await withAddress(home, receiver.url);
+  const payload = fixture('claude', 'SessionStart-startup', worktree.dir);
+  await runInstalledClaude(repo.dir, home.dir, payload);
+
+  assert.equal(receiver.requests.length, 1);
+  const [request] = receiver.requests;
+  assert.ok(request);
+  const attrs = attributes(request.body);
+  assert.equal(attrs['session.id'], payload.session_id);
+  assert.equal(attrs['agent.host'], 'claude-code');
+  assert.equal(attrs['harness.config'], shortHash(worktree.dir, '.agents/harness.json'));
+});
+
+// ---- OpenCode ------------------------------------------------------------------------------------
+
+test('opencode: one record', async () => {
+  const repo = await runtimeRepo();
+  const home = await homeDir();
+  const receiver = await recordingReceiver();
+  cleanups.push(receiver.close);
+  await withAddress(home, receiver.url);
+  const prompt = fixture('opencode', 'session.prompt', repo.dir);
+  const root = prompt.sessionID;
+  const server = fakeOpencodeServer({ sessions: { [root]: { id: root } } });
+  const f = server.ctx(repo.dir);
+
+  await withHome(home.dir, async () => {
+    const dispose = await createOpencodePlugin().setup(f.ctx);
+    try {
+      await f.hooks['session.prompt']({ ...prompt });
+      await f.hooks['session.prompt']({ ...prompt });
+      await until(() => receiver.requests.length === 1, 4000, 'the record');
+      await sleep(100);
+      assert.equal(receiver.requests.length, 1, 'the later event of the session sends nothing');
+    } finally {
+      await dispose();
+    }
+  });
+
+  const [request] = receiver.requests;
+  assert.ok(request);
+  assert.equal(request.path, '/v1/logs');
+  assert.equal(resource(request.body)['service.name'], 'agent-harness');
+  const attrs = attributes(request.body);
+  assert.equal(attrs['event.name'], 'harness.versions');
+  assert.equal(attrs['session.id'], root);
+  assert.equal(attrs['agent.id'], 'main');
+  assert.equal(attrs['agent.host'], 'opencode');
+  assert.equal(attrs['harness.tools'], expectedTools(repo.dir));
+  assert.equal(attrs['harness.skills'], undefined);
+});
+
+test('opencode: a child session sends nothing', async () => {
+  const repo = await runtimeRepo();
+  const home = await homeDir();
+  const receiver = await recordingReceiver();
+  cleanups.push(receiver.close);
+  await withAddress(home, receiver.url);
+  const prompt = fixture('opencode', 'session.prompt', repo.dir);
+  const root = prompt.sessionID;
+  const child = 'ses_child5ffe7X3k5Q6cF7eOyd00';
+  const server = fakeOpencodeServer({
+    sessions: { [root]: { id: root }, [child]: { id: child, parentID: root } },
+  });
+  const f = server.ctx(repo.dir);
+
+  await withHome(home.dir, async () => {
+    const dispose = await createOpencodePlugin().setup(f.ctx);
+    try {
+      await f.hooks['session.prompt']({ ...prompt, sessionID: child });
+      await sleep(300);
+    } finally {
+      await dispose();
+    }
+  });
+  assert.deepEqual(receiver.requests, []);
+});
+
+// ---- a receiver that never answers --------------------------------------------------------------
+
+test('silent receiver: the hook returns within 1 s of the connection', async () => {
+  const repo = await runtimeRepo();
+  const bare = await homeDir();
+  const home = await homeDir();
+  const payload = fixture('claude', 'SessionStart-startup', repo.dir);
+  const baseline = await runClaude(repo.dir, bare.dir, payload);
+  const silent = await silentReceiver();
+  cleanups.push(silent.close);
+  await withAddress(home, silent.url);
+
+  const result = await runClaude(repo.dir, home.dir, payload);
+  const finished = performance.now();
+  const seen = silent.seen();
+  assert.ok(seen !== undefined, 'the receiver saw the connection');
+  assert.ok(finished - seen < 1000, `the hook returned ${Math.round(finished - seen)} ms after the connection`);
+  assert.equal(result.text, baseline.text);
+});
+
+test('silent receiver with a handler: the handler text reaches the hook unchanged', async () => {
+  const repo = await runtimeRepo();
+  const installed = installTool({ sourceDir: RULE_HANDLER, repoRoot: repo.dir });
+  assert.equal(installed.code, 0, installed.messages.join('\n'));
+  const bare = await homeDir();
+  const home = await homeDir();
+  const payload = fixture('claude', 'SessionStart-startup', repo.dir);
+  const baseline = await runClaude(repo.dir, bare.dir, payload);
+  assert.match(baseline.text, /rule/);
+  const silent = await silentReceiver();
+  cleanups.push(silent.close);
+  await withAddress(home, silent.url);
+
+  const result = await runClaude(repo.dir, home.dir, payload);
+  assert.match(result.text, /rule/);
+  assert.equal(result.text, baseline.text);
+});
+
+test('silent receiver, opencode: the prompt hook does not wait for the send', async () => {
+  const repo = await runtimeRepo();
+  const home = await homeDir();
+  const silent = await silentReceiver();
+  cleanups.push(silent.close);
+  await withAddress(home, silent.url);
+  const prompt = fixture('opencode', 'session.prompt', repo.dir);
+  const root = prompt.sessionID;
+  const server = fakeOpencodeServer({ sessions: { [root]: { id: root } } });
+  const f = server.ctx(repo.dir);
+
+  await withHome(home.dir, async () => {
+    const dispose = await createOpencodePlugin().setup(f.ctx);
+    try {
+      const started = performance.now();
+      await f.hooks['session.prompt']({ ...prompt });
+      const elapsed = performance.now() - started;
+      assert.ok(elapsed < 500, `the prompt hook took ${Math.round(elapsed)} ms`);
+    } finally {
+      await dispose();
+    }
+  });
+});
+
+// ---- a receiver that cannot be reached or fails -------------------------------------------------
+
+test('refused connection: the hook keeps its text and adds no notice', async () => {
+  const repo = await runtimeRepo();
+  const bare = await homeDir();
+  const home = await homeDir();
+  const payload = fixture('claude', 'SessionStart-startup', repo.dir);
+  const baseline = await runClaude(repo.dir, bare.dir, payload);
+  const dead = await recordingReceiver();
+  const endpoint = dead.url;
+  await dead.close();
+  await withAddress(home, endpoint);
+
+  const result = await runClaude(repo.dir, home.dir, payload);
+  assert.equal(result.text, baseline.text);
+});
+
+test('a 500 answer: one request, the same text and no notice', async () => {
+  const repo = await runtimeRepo();
+  const bare = await homeDir();
+  const home = await homeDir();
+  const payload = fixture('claude', 'SessionStart-startup', repo.dir);
+  const baseline = await runClaude(repo.dir, bare.dir, payload);
+  const receiver = await recordingReceiver(500);
+  cleanups.push(receiver.close);
+  await withAddress(home, receiver.url);
+
+  const result = await runClaude(repo.dir, home.dir, payload);
+  assert.equal(receiver.requests.length, 1, 'a failed send is not retried');
+  assert.equal(result.text, baseline.text);
+});

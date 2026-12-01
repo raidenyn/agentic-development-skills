@@ -5,6 +5,7 @@ import { capabilityNotice } from './capabilities.mts';
 import { CALLBACK_MS, errText, eventDeadlines, HOST, JOIN, LOOKUP_MS, unique } from './opencode-event.mts';
 import { callBounded, detached } from './opencode-records.mts';
 import { failureNotice, writeTrace } from './runtime.mts';
+import { reportSessionStart } from './versions.mts';
 import type { EventPayload } from '../../shared/lib/handler.types.mts';
 import type {
   Bounded,
@@ -128,6 +129,15 @@ export async function sessionStart(
   // A seed can land after `run`'s check and before this caller resumes: queue nothing for a
   // session another instance owns.
   if (identity.foreignNow(sid)) return;
+  // The root session start reports `harness.versions` beside the dispatch (design D2). The plugin
+  // process lives on, so the first model request is never held for the send.
+  void reportSessionStart({
+    repoRoot: host.repoRoot,
+    host: HOST,
+    sessionId: who.sessionId,
+    agentId: who.agentId,
+    afterCompact,
+  });
   const problems = Array.isArray(host.runtime.problems) ? host.runtime.problems : [];
   queueSystem(
     state,

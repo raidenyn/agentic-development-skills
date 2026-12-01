@@ -4,7 +4,7 @@
     "hook-runtime": {
       "version": "0.5.0",
       "files": {
-        "claude.mjs": "53436938b8dbcb7456f22ba7b269334629b79e61fddf9f6da0a3f37eb7bea498",
+        "claude.mjs": "f04fce6e5d1ef76fd616bfb70ef6b13f6651fd575c1851febbbc44a097782e52",
         "cli.mjs": "8bb532fe4079bf0af2f04509c26a4dd2d47273752ef6fc6b29193e69d3715c8f",
         "lib/capabilities.mjs": "554bb968549ed7292ff4c5501f655fe218627b23db11d2539ce919259b0b9e93",
         "lib/claude-adapter.mjs": "f5bfb014909696e0a192d99fd8b31adf39f2ee20b062fd09c4eb771b5fa3b30f",
@@ -12,7 +12,7 @@
         "lib/config.mjs": "afcabd0f71591de520665f08798e5456e5abdb6ed95bb4ff6a79f24739270d40",
         "lib/install.mjs": "525b9bdfe31676c6f409a1adcb1490fc3e42144ade0cfc719c69092c18877222",
         "lib/opencode-adapter.mjs": "6c97ef305eff7cbf1a2c3445b9fdb891844ab23e5dcc37278abc9e56ba4ed90e",
-        "lib/opencode-dispatch.mjs": "51cce97063b360babd39a2438a7119f3563300c763a53566db36a7b247105140",
+        "lib/opencode-dispatch.mjs": "be7653cb3efbf3d0e64d5d4a536810ee1ecdeba4da5f060d5b78f16e08f5b788",
         "lib/opencode-event.mjs": "d00eca72c67f3ba3341fcda85a4456529ee59992b2f30c1d4b8d77c23a34dab9",
         "lib/opencode-hooks.mjs": "88d5f7eb81f7a69e84eb50483631909dc99488fd8d36ba701bb227376f233e99",
         "lib/opencode-identity.mjs": "14989bc7660ee3d7e88587ef5effa7660548e4aeb3862e07b0a770529ac58dcc",
