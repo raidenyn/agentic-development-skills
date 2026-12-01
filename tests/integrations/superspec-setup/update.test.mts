@@ -1,4 +1,4 @@
-// superspec-setup's update mode (design D1-D7): the six marked shell blocks of references/update.md,
+// superspec-setup's update mode (design D1-D7): the seven marked shell blocks of references/update.md,
 // run as the skill runs them, from inside a temp consumer repository. The schema folder, the stamp,
 // the fork and every edit are real files and real commits; nothing is mocked but `openspec`.
 import assert from 'node:assert/strict';
@@ -847,6 +847,21 @@ test('commit refuses a report edited after its hash was recorded', async () => {
   assert.equal(head(consumer), before, 'nothing was committed');
 });
 
+test('commit and undo stop when the report is staged with different bytes', async () => {
+  const { consumer } = await fixture();
+  start(consumer);
+  resolveAll(consumer);
+  ok(run(consumer, 'apply'), 'apply');
+  const report = await writeReport(consumer);
+  const recorded = read(consumer, report);
+  await consumer.write(report, '# a staged edit\n');
+  consumer.git('add', '--', report);
+  await consumer.write(report, recorded);
+  stops(run(consumer, 'commit'), /index has staged changes to/);
+  stops(run(consumer, 'undo'), /index has staged changes to/);
+  assert.equal(read(consumer, report), recorded, 'the recorded bytes are still the worktree copy');
+});
+
 test('apply refuses a symlinked report folder', async () => {
   const { consumer } = await fixture();
   start(consumer);
@@ -870,6 +885,66 @@ test('commit refuses a report folder replaced by a symlink after apply', async (
   const before = consumer.git('status', '--porcelain', '--untracked-files=all', '--ignored');
   stops(run(consumer, 'commit'), /report must stay inside the checkout/);
   assert.equal(consumer.git('status', '--porcelain', '--untracked-files=all', '--ignored'), before);
+});
+
+test('the report block writes the draft and records its hash', async () => {
+  const { consumer } = await fixture();
+  start(consumer);
+  resolveAll(consumer);
+  ok(run(consumer, 'apply'), 'apply');
+  const body = '# Superspec update\n\n| a | b | c | d | - |\n';
+  writeWork(consumer, 'report.md', body);
+  ok(run(consumer, 'report'), 'report');
+  const report = reportPath(consumer);
+  assert.equal(read(consumer, report), body);
+  assert.equal(
+    readWork(consumer, 'report-hash').trim(),
+    consumer.git('hash-object', '--no-filters', '--', report).trim(),
+    'the block records the hash',
+  );
+});
+
+test('the report block stops before writing when the report folder is a symlink', async () => {
+  const { consumer } = await fixture();
+  start(consumer);
+  resolveAll(consumer);
+  ok(run(consumer, 'apply'), 'apply');
+  writeWork(consumer, 'report.md', '# a draft\n');
+  mkdirSync(join(consumer.dir, 'openspec', 'elsewhere'), { recursive: true });
+  symlinkSync('elsewhere', join(consumer.dir, REPORTS));
+  const report = reportPath(consumer);
+  const before = consumer.git('status', '--porcelain', '--untracked-files=all', '--ignored');
+  stops(run(consumer, 'report'), /report cannot be written inside the checkout/);
+  const name = report.split('/').at(-1) ?? '';
+  assert.equal(existsSync(join(consumer.dir, 'openspec', 'elsewhere', name)), false, 'nothing is written');
+  assert.equal(consumer.git('status', '--porcelain', '--untracked-files=all', '--ignored'), before);
+});
+
+test('the report block refuses a report it did not write', async () => {
+  const { consumer } = await fixture();
+  start(consumer);
+  resolveAll(consumer);
+  ok(run(consumer, 'apply'), 'apply');
+  writeWork(consumer, 'report.md', '# a draft\n');
+  const report = reportPath(consumer);
+  await consumer.write(report, '# an earlier report\n');
+  stops(run(consumer, 'report'), /report path is already taken/);
+  assert.equal(read(consumer, report), '# an earlier report\n', 'the earlier report is kept');
+});
+
+test('the report block replaces a report whose recorded hash matches', async () => {
+  const { consumer } = await fixture();
+  start(consumer);
+  resolveAll(consumer);
+  ok(run(consumer, 'apply'), 'apply');
+  const report = await writeReport(consumer);
+  writeWork(consumer, 'report.md', '# the fixed report\n');
+  ok(run(consumer, 'report'), 'report');
+  assert.equal(read(consumer, report), '# the fixed report\n', 'the matching report is replaced from the draft');
+  assert.equal(
+    readWork(consumer, 'report-hash').trim(),
+    consumer.git('hash-object', '--no-filters', '--', report).trim(),
+  );
 });
 
 test('merge stops when a file and a folder collide', async () => {
@@ -906,6 +981,28 @@ test('merge accepts a layout both sides agreed on', async () => {
   assert.equal(readWork(consumer, 'result/templates/example/step.md'), 's\n', 'the folder is in the result');
 });
 
+test('merge accepts a file replacing a folder both sides deleted', async () => {
+  const { consumer } = await fixture({
+    extraBase: { [`${DIR}/templates/example/step.md`]: 's\n' },
+    forkCommit: async (fork) => {
+      await forkChanges(fork);
+      rmSync(join(fork.dir, DIR, 'templates/example'), { recursive: true, force: true });
+      await fork.write(`${DIR}/templates/example`, 'a file\n');
+    },
+  });
+  rmSync(join(consumer.dir, DIR, 'templates/example'), { recursive: true, force: true });
+  await consumer.write(`${DIR}/templates/example`, 'a file\n');
+  commitAll(consumer, 'chore: the same layout change');
+  ok(run(consumer, 'prepare'), 'prepare');
+  ok(run(consumer, 'merge'), 'merge');
+  assert.equal(readWork(consumer, 'result/templates/example'), 'a file\n', 'the file is in the result');
+  assert.equal(
+    existsSync(join(work(consumer), 'result', 'templates', 'example', 'step.md')),
+    false,
+    'the base-only descendant is deleted by both sides',
+  );
+});
+
 test('merge refuses when the last-byte probe fails', async () => {
   const { consumer } = await fixture();
   ok(run(consumer, 'prepare'), 'prepare');
@@ -939,18 +1036,25 @@ test('merge keeps every trailing newline in a conflict file', async () => {
 
 test('a changed local file gives a report row even when the fork schema is unchanged', async () => {
   const { consumer } = await fixture({
+    ours: false,
     forkCommit: (fork) => fork.write('README.md', '# the fork moved on\n'),
   });
+  await consumer.write(`${DIR}/ours.md`, 'a2\n');
+  commitAll(consumer, 'chore: one local edit');
   start(consumer);
   const status = statusOf(consumer);
   assert.equal(status['ours.md'], 'from-ours', 'a local edit is a change');
   assert.equal(status['gone.md'], 'unchanged', 'an untouched file is unchanged');
-  // Every status that is not `unchanged` needs at least one report row.
-  assert.ok(
-    Object.values(status).some((kind) => kind !== 'unchanged'),
-    'the report has at least one row',
+  // Every status that is not `unchanged` needs a report row; this copy has exactly one.
+  assert.deepEqual(
+    Object.entries(status)
+      .filter(([, kind]) => kind !== 'unchanged')
+      .map(([path]) => path),
+    ['ours.md'],
+    'the local edit is the only change',
   );
   ok(run(consumer, 'apply'), 'apply');
+  const row = '| ours.md | a2 | taken from ours | ours.md | - |';
   const report = await writeReport(
     consumer,
     [
@@ -958,11 +1062,11 @@ test('a changed local file gives a report row even when the fork schema is uncha
       '',
       "| Source file | Change | Kind | Destination file | Owner's answer |",
       '|---|---|---|---|---|',
-      '| ours.md | edited | taken from ours | ours.md | - |',
+      row,
       '',
     ].join('\n'),
   );
-  assert.match(read(consumer, report), /\| taken from ours \|/, 'the local edit has its requested row');
+  assert.ok(read(consumer, report).split('\n').includes(row), 'the local edit has its full row');
   ok(run(consumer, 'commit'), 'commit');
 });
 
@@ -990,12 +1094,13 @@ test('snapshot re-records an owner-approved fix so commit accepts it', async () 
   start(consumer);
   resolveAll(consumer);
   ok(run(consumer, 'apply'), 'apply');
-  const report = await writeReport(consumer);
+  await writeReport(consumer);
   await consumer.write(`${DIR}/merged.md`, 'fixed\n');
   stops(run(consumer, 'commit'), /schema folder changed after apply/);
   stops(run(consumer, 'undo'), /schema folder changed after apply/);
-  await consumer.write(
-    report,
+  writeWork(
+    consumer,
+    'report.md',
     [
       '# Superspec update',
       '',
@@ -1005,6 +1110,8 @@ test('snapshot re-records an owner-approved fix so commit accepts it', async () 
       '',
     ].join('\n'),
   );
+  ok(run(consumer, 'report'), 'report');
+  appendWork(consumer, 'approved', `${DIR}/merged.md\n`);
   ok(run(consumer, 'snapshot'), 'snapshot');
   ok(run(consumer, 'commit'), 'commit');
   assert.equal(consumer.git('show', `HEAD:${DIR}/merged.md`), 'fixed\n', 'the approved fix is committed');
@@ -1019,10 +1126,45 @@ test('snapshot re-records an owner-approved fix so undo restores it', async () =
   await writeReport(consumer);
   await consumer.write(`${DIR}/merged.md`, 'fixed\n');
   stops(run(consumer, 'undo'), /schema folder changed after apply/);
+  appendWork(consumer, 'approved', `${DIR}/merged.md\n`);
   ok(run(consumer, 'snapshot'), 'snapshot');
   ok(run(consumer, 'undo'), 'undo');
   assert.equal(read(consumer, `${DIR}/merged.md`), original, 'undo restores the copy the update started from');
   assert.equal(consumer.git('status', '--porcelain'), '');
+});
+
+test('snapshot refuses an unapproved change and accepts an approved one', async () => {
+  const { consumer } = await fixture();
+  start(consumer);
+  resolveAll(consumer);
+  ok(run(consumer, 'apply'), 'apply');
+  await writeReport(consumer);
+  mkdirSync(join(consumer.dir, DIR, 'late-empty'));
+  stops(run(consumer, 'snapshot'), /unapproved change: openspec\/schemas\/superspec\/late-empty/);
+  appendWork(consumer, 'approved', `${DIR}/late-empty\n`);
+  ok(run(consumer, 'snapshot'), 'snapshot');
+  ok(run(consumer, 'commit'), 'commit');
+  const paths = consumer.git('show', '--name-only', '--format=', 'HEAD').trim().split('\n').filter(Boolean);
+  for (const path of paths) {
+    assert.ok(
+      path.startsWith(`${DIR}/`) || path.startsWith(`${REPORTS}/`),
+      `the commit holds only the schema folder and the report: ${path}`,
+    );
+  }
+});
+
+test('commit checks ignore rules for a file an approved fix added', async () => {
+  const { consumer } = await fixture();
+  start(consumer);
+  resolveAll(consumer);
+  ok(run(consumer, 'apply'), 'apply');
+  await writeReport(consumer);
+  appendFileSync(join(consumer.dir, '.git', 'info', 'exclude'), 'late.md\n');
+  await consumer.write(`${DIR}/late.md`, 'late\n');
+  assert.equal(consumer.git('status', '--porcelain', '--', `${DIR}/late.md`), '', 'the late file is ignored');
+  appendWork(consumer, 'approved', `${DIR}/late.md\n`);
+  ok(run(consumer, 'snapshot'), 'snapshot');
+  stops(run(consumer, 'commit'), /ignore rule/);
 });
 
 test('undo refuses a report this run did not record', async () => {
@@ -1034,4 +1176,17 @@ test('undo refuses a report this run did not record', async () => {
   await consumer.write(report, '# a report this run did not write\n');
   stops(run(consumer, 'undo'), /report was not written by this run/);
   assert.equal(read(consumer, report), '# a report this run did not write\n', 'the foreign report is kept');
+});
+
+test('undo refuses a report replaced by a symlink', async () => {
+  const { consumer } = await fixture();
+  start(consumer);
+  resolveAll(consumer);
+  ok(run(consumer, 'apply'), 'apply');
+  const report = await writeReport(consumer);
+  const copy = join(work(consumer), 'report-copy');
+  writeFileSync(copy, read(consumer, report));
+  rmSync(join(consumer.dir, report));
+  symlinkSync(copy, join(consumer.dir, report));
+  stops(run(consumer, 'undo'), /is a symlink; inspect it/);
 });

@@ -98,6 +98,7 @@ sed 's|^\./||' "$work/found" | LC_ALL=C sort -u > "$work/paths" || stop "cannot 
 while IFS= read -r rel; do
   [ -f "$work/ours/$rel" ] || [ -f "$work/theirs/$rel" ] || continue
   while IFS= read -r longer; do
+    [ -f "$work/ours/$longer" ] || [ -f "$work/theirs/$longer" ] || continue
     case "$longer" in "$rel"/*) stop "the repository and the fork disagree about whether $rel is a file or a folder (see $longer); resolve the layout, commit, and start again" ;; esac
   done < "$work/paths"
 done < "$work/paths"
@@ -292,8 +293,9 @@ Run all three:
 for what changed, and run all three checks again), or run the undo block.
 
 An approved fix changes the applied result, so `commit` and `undo` refuse it until the run records the fixed result.
-Show the owner the fixed diff and the updated report, then run the snapshot block. It re-records the applied manifest
-and the report hash; afterwards `commit` and `undo` act on the fixed result.
+For every path the fix changed, append it to `$work/approved` (the exact path, one per line). Put the updated report in
+`$work/report.md` and run the report block, then run the snapshot block. Snapshot refuses any entry that changed without
+an approved path and records the rest as the applied manifest; afterwards `commit` and `undo` act on the fixed result.
 
 ```bash
 # update:snapshot
@@ -304,14 +306,6 @@ work="$(git rev-parse --absolute-git-dir)/superspec-update"
 tab="$(printf '\t')"
 [ -f "$work/applied" ] || stop "run the apply block first"
 [ -f "$work/applied-manifest" ] || stop "the apply block did not record the result; show git status and ask the owner"
-short="$(cut -c1-7 "$work/theirs-commit")"
-report="openspec/superspec-updates/$(cat "$work/date")-$short.md"
-[ -f "$report" ] || stop "write the report first: $report"
-[ ! -L "$report" ] || stop "$report is a symlink; write the report as a plain file"
-{ [ ! -L openspec ] && [ -d openspec ]; } || stop "openspec is not a plain folder; the report must stay inside the checkout"
-reports=openspec/superspec-updates
-[ ! -L "$reports" ] || stop "$reports is a symlink; the report must stay inside the checkout"
-[ -d "$reports" ] || stop "$reports is not a folder"
 manifest() {
   find "$dir" -mindepth 1 -print > "$work/entries" || stop "cannot list $dir"
   LC_ALL=C sort -o "$work/entries" "$work/entries" || stop "cannot sort the list of $dir"
@@ -327,41 +321,64 @@ manifest() {
     fi
   done < "$work/entries"
 }
-manifest "$work/applied-manifest"
-git hash-object --no-filters -- "$report" > "$work/report-hash" || stop "cannot read $report"
-git status --short -- "$dir" "$report"
+manifest "$work/now-manifest"
+{ cat "$work/applied-manifest"; cat "$work/now-manifest"; } | LC_ALL=C sort | uniq -u > "$work/drift" || stop "cannot compare the applied result"
+while IFS= read -r line; do
+  case "$line" in
+    dir\ *|link\ *|other\ *) path=${line#* } ;;
+    *) rest=${line#* }; path=${rest#* } ;;
+  esac
+  grep -qxF -- "$path" "$work/approved" 2>/dev/null || stop "unapproved change: $path"
+done < "$work/drift"
+mv "$work/now-manifest" "$work/applied-manifest" || stop "cannot record the approved result"
+rm -f "$work/drift"
+git status --short -- "$dir"
 ```
 
 ## 7. Report
-
-Create the report folder first, then check that it is a plain folder, so a symlink cannot send the write outside the
-checkout. Draft the report under `$work/report.md`, then write it into the checkout in one noclobber call, so an
-existing file or symlink at the path is not followed:
-
-```bash
-stop() { echo "stop: $*" >&2; exit 1; }
-mkdir -p openspec/superspec-updates || stop "cannot create openspec/superspec-updates"
-{ [ ! -L openspec ] && [ -d openspec ]; } || stop "openspec is not a plain folder; the report cannot be written inside the checkout"
-{ [ ! -L openspec/superspec-updates ] && [ -d openspec/superspec-updates ]; } || stop "openspec/superspec-updates is not a plain folder; the report cannot be written inside the checkout"
-report="<the report path>"
-( set -C; cat "$work/report.md" > "$report" ) || stop "the report path is already taken: $report"
-```
 
 Write the report at the `report:` path the prepare block printed,
 `openspec/superspec-updates/<YYYY-MM-DD>-<first 7 of the fork commit>.md`. Every path whose `status` is not
 `unchanged` has at least one row; a file taken whole is one change; a `merged` or `conflict` file has one row per
 change. A local edit is a change: a file taken from `ours` gets a `taken from ours` row even when the fork did not
 change the schema. The no-rows case is a copy identical to the base, where every status is `unchanged`.
-`Owner's answer` is `-` where nothing was asked. Never overwrite an existing report: `apply` stops when the report
-path is already taken, and the noclobber write stops when one appeared since.
+`Owner's answer` is `-` where nothing was asked.
 
-After the last change to the report, record its hash; `commit` refuses a report edited after this:
+Draft the report in `$work/report.md`, then run the report block. It checks `openspec` before making any folder,
+creates `openspec/superspec-updates` only as a plain folder, refuses an occupied or symlinked report path, writes from
+the draft with noclobber so an existing file or symlink is not followed, and records the report hash. Run it again
+after an approved check fix: when a report at the path already exists with the recorded hash, it replaces it from the
+draft; when the hash differs or none is recorded, it stops and the report is kept.
 
 ```bash
-git hash-object --no-filters -- "<the report path>" > "$work/report-hash"
+# update:report
+stop() { echo "stop: $*" >&2; exit 1; }
+root="$(git rev-parse --show-toplevel)" && cd "$root" || stop "not inside a git repository"
+dir=openspec/schemas/superspec
+work="$(git rev-parse --absolute-git-dir)/superspec-update"
+tab="$(printf '\t')"
+[ -f "$work/applied" ] || stop "run the apply block first"
+[ -f "$work/report.md" ] || stop "write the report draft to $work/report.md first"
+{ [ ! -L openspec ] && [ -d openspec ]; } || stop "openspec is not a plain folder; the report cannot be written inside the checkout"
+reports=openspec/superspec-updates
+{ [ ! -e "$reports" ] || { [ ! -L "$reports" ] && [ -d "$reports" ]; }; } || stop "$reports is not a plain folder; the report cannot be written inside the checkout"
+mkdir -p "$reports" || stop "cannot create $reports"
+{ [ ! -L "$reports" ] && [ -d "$reports" ]; } || stop "$reports is not a plain folder; the report cannot be written inside the checkout"
+report="$reports/$(cat "$work/date")-$(cut -c1-7 "$work/theirs-commit").md"
+if [ -e "$report" ] || [ -L "$report" ]; then
+  [ ! -L "$report" ] || stop "$report is a symlink; the report must stay inside the checkout"
+  [ -f "$work/report-hash" ] || stop "the report path is already taken: $report"
+  report_now="$(git hash-object --no-filters -- "$report")" || stop "cannot read $report"
+  [ "$(cat "$work/report-hash")" = "$report_now" ] || stop "the report changed after it was shown; show it again and record its hash"
+  rm -f "$report" || stop "cannot replace the report: $report"
+fi
+( set -C; cat "$work/report.md" > "$report" ) || stop "the report path is already taken: $report"
+git hash-object --no-filters -- "$report" > "$work/report-hash" || stop "cannot read $report"
+git status --short -- "$dir" "$report"
 ```
 
-If you change the report after recording the hash, show the new report to the owner and record the hash again.
+`commit` refuses a report edited after its hash was recorded, and a staged report edit. If you change the report after
+the block, show the new report to the owner and run the block again.
 
 ```markdown
 # Superspec update <YYYY-MM-DD>
@@ -420,6 +437,7 @@ short="$(cut -c1-7 "$work/theirs-commit")"
 report="openspec/superspec-updates/$(cat "$work/date")-$short.md"
 [ -f "$report" ] || stop "write the report first: $report"
 [ ! -L "$report" ] || stop "$report is a symlink; write the report as a plain file"
+git diff --cached --quiet -- "$report" || stop "the index has staged changes to $report; unstage them and run this block again"
 { [ ! -L openspec ] && [ -d openspec ]; } || stop "openspec is not a plain folder; the report must stay inside the checkout"
 reports=openspec/superspec-updates
 [ ! -L "$reports" ] || stop "$reports is a symlink; the report must stay inside the checkout"
@@ -427,9 +445,13 @@ reports=openspec/superspec-updates
 [ -f "$work/report-hash" ] || stop "record the report's hash first: git hash-object --no-filters -- \"$report\" > \"$work/report-hash\""
 report_now="$(git hash-object --no-filters -- "$report")" || stop "cannot read $report"
 [ "$(cat "$work/report-hash")" = "$report_now" ] || stop "the report changed after it was shown; show it again and record its hash"
-while IFS= read -r rel; do
-  git check-ignore -q -- "$dir/$rel" && stop "an ignore rule would leave $dir/$rel out of the commit; check .gitignore"
-done < "$work/new-paths"
+while IFS= read -r line; do
+  case "$line" in
+    dir\ *|link\ *|other\ *) path=${line#* } ;;
+    *) rest=${line#* }; path=${rest#* } ;;
+  esac
+  git check-ignore -q -- "$path" && stop "an ignore rule would leave $path out of the commit; check .gitignore"
+done < "$work/applied-manifest"
 git check-ignore -q -- "$report" && stop "an ignore rule would leave $report out of the commit; check .gitignore"
 manifest() {
   find "$dir" -mindepth 1 -print > "$work/entries" || stop "cannot list $dir"
@@ -450,25 +472,29 @@ manifest "$work/now-manifest"
 cmp -s "$work/applied-manifest" "$work/now-manifest" || stop "the schema folder changed after apply; show git status and ask the owner"
 rm -f "$work/now-manifest"
 git add -A -- "$dir" "$report" || stop "cannot stage the update; run the undo block"
-git commit -q -m "chore: update the Superspec schema to $short" -- "$dir" "$report" || stop "the commit failed; fix the cause and run this block again, or run the undo block"
+git commit -q -m "chore: update the Superspec schema to $short" -- "$dir" "$report" || stop "the commit failed; if git add staged the update, run git restore --staged -- \"$dir\" \"$report\" before retrying or running the undo block"
 rm -rf "$work"
 git log -1 --stat
 ```
 
 **Stop if** you have not shown the report and the diff, or the owner has not approved. The commit block refuses when
 any entry under the schema folder changed after `apply` (or since an approved `snapshot`), when the index has staged
-changes under the folder, when the report changed after its hash was recorded, or when the report folder is a symlink;
-show `git status` and ask the owner. Work the owner had staged elsewhere stays out of the commit and stays staged. If
-a check fix was approved, run the snapshot block and show its diff and report first. If the owner rejects the result,
-run the undo block; to change an answer, run it and start again at prepare.
+changes under the folder or to the report, when the report changed after its hash was recorded, or when the report or
+its folder is a symlink; show `git status` and ask the owner. Work the owner had staged elsewhere stays out of the
+commit and stays staged. If a check fix was approved, run the report block and the snapshot block and show the fixed
+diff and report first. If `git add` succeeded and the commit itself failed, run
+`git restore --staged -- openspec/schemas/superspec <report>` before retrying or running the undo block, since both
+refuse the update's own staged changes. If the owner rejects the result, run the undo block; to change an answer, run
+it and start again at prepare.
 
 ## Undo
 
 Before the commit, the undo block restores the schema folder, removes the report, keeps other staged work staged and
 deletes `$work`. It runs only after `apply`. It acts only when the folder is exactly what `apply` (or an approved
-`snapshot`) recorded and the index has no staged change under it: if any entry changed afterwards, it stops and leaves
-the folder alone, so work added during review is not deleted. It removes the report only when its recorded hash still
-matches; a report with no recorded hash stops it.
+`snapshot`) recorded and the index has no staged change under it or to the report: if any entry changed afterwards, it
+stops and leaves the folder alone, so work added during review is not deleted. It removes the report only when the
+report is a plain file whose recorded hash still matches; a report that is a symlink, has no recorded hash or has
+changed stops it.
 
 ```bash
 # update:undo
@@ -502,7 +528,9 @@ git diff --quiet "$(cat "$work/head")" HEAD -- "$dir" || stop "a commit changed 
 report="openspec/superspec-updates/$(cat "$work/date")-$(cut -c1-7 "$work/theirs-commit").md"
 git cat-file -e "$(cat "$work/head"):$report" 2>/dev/null && stop "the report path existed before the update; check git log first"
 git cat-file -e "HEAD:$report" 2>/dev/null && stop "the report path exists in a commit; check git log first"
+git diff --cached --quiet -- "$report" || stop "the index has staged changes to $report; unstage them and run this block again"
 if [ -e "$report" ] || [ -L "$report" ]; then
+  [ ! -L "$report" ] || stop "$report is a symlink; inspect it"
   [ -f "$work/report-hash" ] || stop "the report was not written by this run; inspect it"
   report_now="$(git hash-object --no-filters -- "$report")" || stop "cannot read $report"
   [ "$(cat "$work/report-hash")" = "$report_now" ] || stop "the report changed after it was shown; show it again and record its hash"

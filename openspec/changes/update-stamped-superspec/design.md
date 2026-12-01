@@ -16,9 +16,10 @@ templates; a shipped tool; file mode changes (the schema holds only plain text f
 ## Decisions
 
 ### D1 A reference file with marked shell blocks
-The mode lives in `references/update.md`, since `SKILL.md` has 305 of about 500 lines. Six bash blocks, each
-starting with a marker comment (`# update:prepare`, `merge`, `apply`, `snapshot`, `commit`, `undo`), do the mechanical
-work; prose between them holds the judgment. The markers let the integration test run exactly the text the agent runs.
+The mode lives in `references/update.md`, since `SKILL.md` has 305 of about 500 lines. Seven bash blocks, each
+starting with a marker comment (`# update:prepare`, `merge`, `apply`, `snapshot`, `report`, `commit`, `undo`), do the
+mechanical work; prose between them holds the judgment. The markers let the integration test run exactly the text the
+agent runs.
 
 ### D2 Work area inside `.git`
 `$(git rev-parse --git-dir)/superspec-update/` holds `src/` (a full clone, so the stamp's commit is available),
