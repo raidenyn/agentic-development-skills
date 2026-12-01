@@ -310,77 +310,21 @@ function entryIndent(text: string, options: MetadataStamp, map: YAMLMap<unknown,
   return /^[ \t]*/.exec(text.slice(lineStart, keyOffset))?.[0] ?? '  ';
 }
 
-/** The byte offset where the first entry starts: its `?` marker for an explicit key, else its key. */
-function entryStartOffset(
-  yaml: typeof import('yaml'),
-  bounds: FrontmatterBounds,
-  item: Pair<unknown, unknown>,
-): number | undefined {
-  const marker = item.srcToken?.start.find((token) => token.type === 'explicit-key-ind');
-  if (marker !== undefined) return bounds.start + marker.offset;
-  const range = nodeRange(yaml, item.key);
-  return range === undefined ? undefined : bounds.start + range[0];
-}
-
-/** True when a parsed mapping entry's key carries an anchor or a tag. */
-function hasKeyProperty(item: Pair<unknown, unknown>): boolean {
-  return (item.srcToken?.start ?? []).some((token) => token.type === 'anchor' || token.type === 'tag');
-}
-
-/**
- * The first entry's byte offset and indent when it shares the `:` line, as in `: owner: team`.
- * Throws when that key carries an anchor or tag: its own column is then not a safe block indent.
- */
-function compactEntry(
-  text: string,
-  options: MetadataStamp,
-  map: YAMLMap<unknown, unknown>,
-): { offset: number; indent: string } | undefined {
-  const { yaml, pair, bounds, where } = options;
-  const first = map.items[0];
-  const colon = valueIndicatorOffset(pair);
-  if (first === undefined || colon === undefined) return undefined;
-  const colonOffset = bounds.start + colon;
-  const offset = entryStartOffset(yaml, bounds, first);
-  const newline = text.indexOf('\n', colonOffset);
-  if (offset === undefined || offset <= colonOffset) return undefined;
-  if (newline !== -1 && offset > newline) return undefined;
-  if (hasKeyProperty(first)) {
-    throw new BuildError(`${where}: cannot stamp a compact metadata value whose first key has an anchor or tag`);
-  }
-  const lineStart = text.lastIndexOf('\n', offset - 1) + 1;
-  return { offset, indent: ' '.repeat(offset - lineStart) };
-}
-
 /** The offset just past the line that contains offset, or -1 when no newline follows. */
 function lineEndAfter(text: string, offset: number): number {
   const newline = text.indexOf('\n', offset);
   return newline === -1 ? -1 : newline + 1;
 }
 
-/** The offset of the `:` that opens an explicit key's value, if the pair has one. */
-function valueIndicatorOffset(pair: Pair<unknown, unknown>): number | undefined {
-  return pair.srcToken?.sep?.find((token) => token.type === 'map-value-ind')?.offset;
-}
-
-/** The offset just past the header line: the key's line, or the `:` line of an explicit key. */
-function headerLineEnd(text: string, options: MetadataStamp): number {
-  const { yaml, pair, bounds, where } = options;
-  const range = nodeRange(yaml, pair.key);
-  const offset = explicitKeyIndent(pair) === undefined ? range?.[1] : valueIndicatorOffset(pair);
-  const end = offset === undefined ? -1 : lineEndAfter(text, bounds.start + offset);
-  if (end === -1) throw new BuildError(`${where}: cannot locate the metadata header line`);
-  return end;
-}
-
 /** The offset where the stamp goes: past the header line and any anchor or tag lines after it. */
 function insertionOffset(text: string, options: MetadataStamp): number {
-  const { pair, bounds } = options;
-  let offset = headerLineEnd(text, options);
+  const { yaml, pair, bounds, where } = options;
+  const range = nodeRange(yaml, pair.key);
+  let offset = range === undefined ? -1 : lineEndAfter(text, bounds.start + range[1]);
+  if (offset === -1) throw new BuildError(`${where}: cannot locate the metadata header line`);
   for (const token of pair.srcToken?.sep ?? []) {
     if (token.type !== 'anchor' && token.type !== 'tag') continue;
-    const end = lineEndAfter(text, bounds.start + token.offset);
-    if (end > offset) offset = end;
+    offset = Math.max(offset, lineEndAfter(text, bounds.start + token.offset));
   }
   return offset;
 }
@@ -388,19 +332,6 @@ function insertionOffset(text: string, options: MetadataStamp): number {
 /** Inserts the stamp after the value's properties, at indent. */
 function insertAfterHeader(source: Buffer, text: string, options: MetadataStamp, indent: string): Buffer {
   return insertAt(source, insertionOffset(text, options), `${indent}${options.stamp}${options.bounds.eol}`);
-}
-
-/** Inserts the stamp as the first block-mapping entry, compact values included. */
-function insertFirstEntry(
-  source: Buffer,
-  text: string,
-  options: MetadataStamp,
-  map: YAMLMap<unknown, unknown>,
-): Buffer {
-  const compact = compactEntry(text, options, map);
-  if (compact === undefined) return insertAfterHeader(source, text, options, entryIndent(text, options, map));
-  const { eol } = options.bounds;
-  return insertAt(source, compact.offset, `${eol}${compact.indent}${options.stamp}${eol}${compact.indent}`);
 }
 
 /** Throws unless the metadata key is written literally, the only shape the runtime reader reads. */
@@ -433,7 +364,7 @@ function stampMetadata(source: Buffer, text: string, options: MetadataStamp): Bu
   if (value.items.some((item) => keyText(yaml, doc, item.key) === STAMP_KEY)) {
     throw new BuildError(`${where}: the release stamp is already present`);
   }
-  return insertFirstEntry(source, text, options, value);
+  return insertAfterHeader(source, text, options, entryIndent(text, options, value));
 }
 
 /** A copy of source with text inserted at byte offset, keeping every other byte. */

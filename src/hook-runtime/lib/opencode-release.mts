@@ -21,9 +21,10 @@ const BLANK = /^[ \t]*$/;
 const COMMENT = /^[ \t]*#/;
 const CLOSING = /^---[ \t]*$/;
 // The publisher writes the metadata key literally, as plain, double-quoted or single-quoted text; the
-// guard in scripts/skills/pages.mts refuses escapes and explicit keys. Everything after the colon (a
-// comment, an anchor, a tag, a value) is ignored here.
-const HEADER = /^(?:"metadata"|'metadata'|metadata)[ \t]*:/;
+// guard in scripts/skills/pages.mts refuses escapes and explicit keys. The colon must end the key, so
+// `metadata:legacy:` and `metadata:value` are different keys; the rest of the line (a comment, an
+// anchor, a tag, a value) is ignored.
+const HEADER = /^(?:"metadata"|'metadata'|metadata)[ \t]*:(?:[ \t]|$)/;
 // A node property token (`&anchor`, `!tag`) and the whitespace that ends it.
 const PROPERTY = /^[&!][^ \t]*[ \t]*/;
 // A stamp value is double-quoted, single-quoted or plain. The key is a marketplace name, never a pattern.
@@ -60,11 +61,14 @@ function stampValue(body: string): string | undefined {
 }
 
 // The first content line inside the block, with its index, or undefined when a top-level line or the
-// end of the frontmatter comes first. A scalar first says the metadata value is not a mapping.
+// end of the frontmatter comes first. Blank and comment lines say nothing, even at column zero; a
+// scalar first says the metadata value is not a mapping.
 function firstContent(lines: string[], start: number, end: number): [number, number, string] | 'scalar' | undefined {
   for (let i = start; i < end; i += 1) {
-    if (indentOf(lines[i]) === 0) return undefined;
-    const content = contentOf(lines[i]);
+    const line = lines[i];
+    if (BLANK.test(line) || COMMENT.test(line)) continue;
+    if (indentOf(line) === 0) return undefined;
+    const content = contentOf(line);
     if (content === undefined) continue;
     return content === 'scalar' ? 'scalar' : [i, content[0], content[1]];
   }
@@ -72,15 +76,17 @@ function firstContent(lines: string[], start: number, end: number): [number, num
 }
 
 // The stamp on a direct child of the metadata mapping: the first entry line at the indentation of
-// the block's first entry. Nested entries, block scalars and flow values are skipped, and the next
-// top-level key or comment ends the block.
+// the block's first entry. Nested entries, block scalars and flow values are skipped, blank and
+// comment lines say nothing, and the next top-level key ends the block.
 function stampAmong(lines: string[], start: number, end: number): string | undefined {
   const first = firstContent(lines, start, end);
   if (first === undefined || first === 'scalar') return undefined;
   const [at, indent] = first;
   for (let i = at; i < end; i += 1) {
-    if (indentOf(lines[i]) === 0) return undefined;
-    const content = contentOf(lines[i]);
+    const line = lines[i];
+    if (BLANK.test(line) || COMMENT.test(line)) continue;
+    if (indentOf(line) === 0) return undefined;
+    const content = contentOf(line);
     if (content === undefined || content === 'scalar') continue;
     if (content[0] !== indent) continue;
     const release = stampValue(content[1]);

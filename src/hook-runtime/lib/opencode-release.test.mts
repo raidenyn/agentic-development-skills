@@ -239,6 +239,29 @@ test('a flow metadata value does not yield a release', async (t) => {
   assert.equal(opencodeSkillRelease(env), undefined);
 });
 
+test('a lookalike key does not stand in for the metadata key', async (t) => {
+  const both = await cacheWith(t, {
+    c00: {
+      one: `---\nname: demo-skill\nmetadata:legacy:\n  ${KEY}: "9.0.0"\nmetadata:\n  ${KEY}: "0.9.0"\n---\n`,
+    },
+  });
+  assert.equal(opencodeSkillRelease(both.env), '0.9.0');
+
+  const lookalikeOnly = await cacheWith(t, {
+    c00: { one: `---\nname: demo-skill\nmetadata:legacy:\n  ${KEY}: "9.0.0"\n---\n` },
+  });
+  assert.equal(opencodeSkillRelease(lookalikeOnly.env), undefined);
+});
+
+test('a column-zero comment inside the block does not hide the stamp', async (t) => {
+  const { env } = await cacheWith(t, {
+    c00: {
+      one: `---\nname: demo-skill\nmetadata:\n# docs\n  &details\n  ${KEY}: "0.9.0"\n  owner: team\n---\n`,
+    },
+  });
+  assert.equal(opencodeSkillRelease(env), '0.9.0');
+});
+
 test('a closing delimiter with trailing spaces still ends the frontmatter', async (t) => {
   const { env } = await cacheWith(t, {
     c00: { one: `---\nname: demo-skill\nmetadata:\n  ${KEY}: "0.9.0"\n---  \n# Demo\n` },
