@@ -204,6 +204,18 @@ test('a broken lock still posts one record without harness.tools', async () => {
   await home.cleanup();
 });
 
+test('reportSessionStart yields before any file read or send', async () => {
+  const home = await homeWithEndpoint();
+  const repo = await repoWith();
+  const { calls, send } = fakeSend();
+  const pending = reportSessionStart(reportAt(repo.dir, home.dir, { send }));
+  assert.equal(calls.length, 0, 'the sender is not called on the caller stack');
+  await pending;
+  assert.equal(calls.length, 1);
+  await repo.cleanup();
+  await home.cleanup();
+});
+
 test('reportSessionStart resolves when the invoked send rejects', async () => {
   const home = await homeWithEndpoint();
   const repo = await repoWith();

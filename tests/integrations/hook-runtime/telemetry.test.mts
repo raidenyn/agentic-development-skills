@@ -10,7 +10,6 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { CLAUDE_EVENTS } from '../../../src/hook-runtime/lib/claude-adapter.mts';
-import { createOpencodePlugin } from '../../../src/hook-runtime/lib/opencode-adapter.mts';
 import { installHookRuntime, installTool } from '../../../src/shared/lib/install.mts';
 import { ASSETS } from '../../support/assets.mts';
 import { fakeOpencodeServer } from '../../support/opencode.mts';
@@ -22,6 +21,8 @@ const FIXTURES = join(import.meta.dirname, '..', '..', 'support', 'fixtures');
 const RULE_HANDLER = join(FIXTURES, 'session-start-rule');
 const SETTINGS = ['.config', 'agent-harness', 'telemetry.json'];
 const { main: assetMain, closeAll } = await import(pathToFileURL(join(ASSETS.hookRuntime, 'claude.mjs')).href);
+// The shipped plugin entry, wired as OpenCode loads it: the built adapter, not the source module.
+const { default: opencodePlugin } = await import(pathToFileURL(join(ASSETS.hookRuntime, 'opencode', 'index.mjs')).href);
 
 const cleanups: (() => Promise<void> | void)[] = [];
 after(async () => {
@@ -56,14 +57,6 @@ function withAddress(home: TempDir, endpoint: string) {
 
 // ---- receivers ----------------------------------------------------------------------------------
 
-type Recorded = { path: string; body: any };
-
-interface Receiver {
-  url: string;
-  requests: Recorded[];
-  close: () => Promise<void>;
-}
-
 function listen(server: Server): Promise<string> {
   return new Promise((resolve, reject) => {
     server.once('error', reject);
@@ -81,8 +74,8 @@ function closeServer(server: Server): Promise<void> {
 }
 
 /** Answers every request with `status` and records `{path, body}`. */
-async function recordingReceiver(status = 200): Promise<Receiver> {
-  const requests: Recorded[] = [];
+async function recordingReceiver(status = 200) {
+  const requests: { path: string; body: any }[] = [];
   const server = createServer((req, res) => {
     let text = '';
     req.setEncoding('utf8');
@@ -97,15 +90,21 @@ async function recordingReceiver(status = 200): Promise<Receiver> {
   return { url, requests, close: () => closeServer(server) };
 }
 
-/** Accepts the connection and never answers; records when the connection arrived. */
-async function silentReceiver(): Promise<Receiver & { seen: () => number | undefined }> {
+/** Accepts the connection, records the request and never answers. */
+async function silentReceiver() {
   let seenAt: number | undefined;
-  const server = createServer(() => {});
+  const requests: { path: string; body: any }[] = [];
+  const server = createServer((req) => {
+    let text = '';
+    req.setEncoding('utf8');
+    req.on('data', (chunk: string) => (text += chunk));
+    req.on('end', () => requests.push({ path: req.url ?? '', body: JSON.parse(text) }));
+  });
   server.on('connection', () => {
     seenAt ??= performance.now();
   });
   const url = await listen(server);
-  return { url, requests: [], seen: () => seenAt, close: () => closeServer(server) };
+  return { url, requests, seen: () => seenAt, close: () => closeServer(server) };
 }
 
 // ---- record helpers -----------------------------------------------------------------------------
@@ -114,8 +113,17 @@ function attributeMap(attributes: any[]): Record<string, string> {
   return Object.fromEntries(attributes.map((a) => [a.key, a.value.stringValue ?? a.value.intValue]));
 }
 
-const logRecord = (body: any) => body.resourceLogs[0].scopeLogs[0].logRecords[0];
-const attributes = (body: any) => attributeMap(logRecord(body).attributes);
+/** The attributes of the single log record a POST must carry; `event.version` is the format guard. */
+function attributes(body: any): Record<string, string> {
+  const records = body.resourceLogs.flatMap((resourceLog: any) =>
+    resourceLog.scopeLogs.flatMap((scopeLog: any) => scopeLog.logRecords),
+  );
+  assert.equal(records.length, 1, 'one log record per POST');
+  const attrs = attributeMap(records[0].attributes);
+  assert.equal(attrs['event.version'], '1');
+  return attrs;
+}
+
 const resource = (body: any) => attributeMap(body.resourceLogs[0].resource.attributes);
 
 function expectedTools(repo: string): string {
@@ -221,7 +229,7 @@ test('opencode: one record', async () => {
   const f = server.ctx(repo.dir);
 
   await withHome(home.dir, async () => {
-    const dispose = await createOpencodePlugin().setup(f.ctx);
+    const dispose = await opencodePlugin.setup(f.ctx);
     try {
       await f.hooks['session.prompt']({ ...prompt });
       await f.hooks['session.prompt']({ ...prompt });
@@ -261,7 +269,7 @@ test('opencode: a child session sends nothing', async () => {
   const f = server.ctx(repo.dir);
 
   await withHome(home.dir, async () => {
-    const dispose = await createOpencodePlugin().setup(f.ctx);
+    const dispose = await opencodePlugin.setup(f.ctx);
     try {
       await f.hooks['session.prompt']({ ...prompt, sessionID: child });
       await sleep(300);
@@ -290,6 +298,12 @@ test('silent receiver: the hook returns within 1 s of the connection', async () 
   assert.ok(seen !== undefined, 'the receiver saw the connection');
   assert.ok(finished - seen < 1000, `the hook returned ${Math.round(finished - seen)} ms after the connection`);
   assert.equal(result.text, baseline.text);
+  // The connection above is the send; it reached the receiver with the ordinary record.
+  await until(() => silent.requests.length === 1, 4000, 'the silent request');
+  const [request] = silent.requests;
+  assert.ok(request);
+  assert.equal(request.path, '/v1/logs');
+  assert.equal(attributes(request.body)['agent.host'], 'claude-code');
 });
 
 test('silent receiver with a handler: the handler text reaches the hook unchanged', async () => {
@@ -308,6 +322,12 @@ test('silent receiver with a handler: the handler text reaches the hook unchange
   const result = await runClaude(repo.dir, home.dir, payload);
   assert.match(result.text, /rule/);
   assert.equal(result.text, baseline.text);
+  // The silent receiver never answers, yet the send reached it and did not annotate the hook.
+  await until(() => silent.requests.length === 1, 4000, 'the silent request');
+  const [request] = silent.requests;
+  assert.ok(request);
+  assert.equal(request.path, '/v1/logs');
+  assert.equal(attributes(request.body)['agent.host'], 'claude-code');
 });
 
 test('silent receiver, opencode: the prompt hook does not wait for the send', async () => {
@@ -322,16 +342,22 @@ test('silent receiver, opencode: the prompt hook does not wait for the send', as
   const f = server.ctx(repo.dir);
 
   await withHome(home.dir, async () => {
-    const dispose = await createOpencodePlugin().setup(f.ctx);
+    const dispose = await opencodePlugin.setup(f.ctx);
     try {
       const started = performance.now();
       await f.hooks['session.prompt']({ ...prompt });
       const elapsed = performance.now() - started;
       assert.ok(elapsed < 500, `the prompt hook took ${Math.round(elapsed)} ms`);
+      // The hook did not wait for the send, but the send still started and reached the receiver.
+      await until(() => silent.requests.length === 1, 4000, 'the silent request');
     } finally {
       await dispose();
     }
   });
+  const [request] = silent.requests;
+  assert.ok(request);
+  assert.equal(request.path, '/v1/logs');
+  assert.equal(attributes(request.body)['agent.host'], 'opencode');
 });
 
 // ---- a receiver that cannot be reached or fails -------------------------------------------------
@@ -364,4 +390,7 @@ test('a 500 answer: one request, the same text and no notice', async () => {
   const result = await runClaude(repo.dir, home.dir, payload);
   assert.equal(receiver.requests.length, 1, 'a failed send is not retried');
   assert.equal(result.text, baseline.text);
+  const [request] = receiver.requests;
+  assert.ok(request);
+  assert.equal(attributes(request.body)['event.name'], 'harness.versions');
 });

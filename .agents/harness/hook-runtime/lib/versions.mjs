@@ -99,6 +99,9 @@ export function versionFields(repoRoot, host, env = process.env) {
 /** Posts one `harness.versions` record for a root session start; never rejects (design D2, D6). */
 export async function reportSessionStart(report) {
   try {
+    // Design D2: no hook waits for this report. Yield one turn before the guards and every file read,
+    // so a caller that does not await it (the OpenCode prompt hook) never pays the reporter's I/O.
+    await new Promise((resolve) => setTimeout(resolve, 0));
     if (report.agentId !== 'main' || report.afterCompact) return;
     const env = report.env ?? process.env;
     const endpoint = readEndpoint(homeFolder(env));
