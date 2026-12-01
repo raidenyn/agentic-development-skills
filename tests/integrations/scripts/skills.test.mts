@@ -301,13 +301,13 @@ test('build-pages writes the catalog through the CLI', async () => {
       env: { GITHUB_REPOSITORY: 'raidenyn/agentic-development-skills' },
     });
     assert.equal(result.code, 0, result.stderr);
+    assert.equal(result.stderr, '', 'build-pages wrote to stderr');
     const index = JSON.parse(readFileSync(join(out, 'opencode', 'index.json'), 'utf8'));
     const names = index.skills.map((skill: { name: string }) => skill.name);
     assert.ok(names.includes('harness-audit'), names.join(', '));
-    assert.deepEqual(
-      readFileSync(join(out, 'opencode', 'harness-audit', 'SKILL.md')),
-      readFileSync(join(ROOT, 'skills', 'harness-audit', 'SKILL.md')),
-    );
+    const source = readFileSync(join(ROOT, 'skills', 'harness-audit', 'SKILL.md'), 'utf8');
+    const stamped = source.replace('\n---\n', '\nmetadata:\n  agentic-development-skills-release: "0.1.0"\n---\n');
+    assert.equal(readFileSync(join(out, 'opencode', 'harness-audit', 'SKILL.md'), 'utf8'), stamped);
   } finally {
     rmSync(parent, { recursive: true, force: true });
   }

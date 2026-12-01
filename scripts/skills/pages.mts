@@ -1,6 +1,7 @@
-// Builds the static release catalogs: the OpenCode index plus byte-for-byte skill copies, a
-// URL-based Claude marketplace and the Pages index. A port of Python's skills.build_pages, which
-// builds into a temporary directory and renames it into place so a failure leaves no catalog.
+// Builds the static release catalogs: the OpenCode index plus a copy of every skill file (byte for
+// byte except the release stamp in SKILL.md), a URL-based Claude marketplace and the Pages index. A
+// port of Python's skills.build_pages, which builds into a temporary directory and renames it into
+// place so a failure leaves no catalog.
 import {
   chmodSync,
   existsSync,
@@ -16,13 +17,23 @@ import {
 } from 'node:fs';
 import { basename, dirname, join, relative, sep } from 'node:path';
 
-import { asciiJson, pyRepr } from './pyformat.mts';
+import type { Document, Pair, YAMLMap } from 'yaml';
+
+import { loadYaml, pyYamlTags, readFrontmatter } from './frontmatter.mts';
+import { asciiJson, isMapping, pyRepr } from './pyformat.mts';
 import { validate } from './validate.mts';
 
 const MARKET_REL = '.claude-plugin/marketplace.json';
 const VERSION_RE = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
+// The runtime ignores a release past its own limit (MAX_RELEASE_LENGTH in
+// src/hook-runtime/lib/release.mts), and scripts/ must run without src/, so the value is repeated here
+// and a test pins the two together.
+export const MAX_VERSION_LENGTH = 64;
 // OpenCode silently drops a whole skill when a file name contains one of these.
 const UNSAFE_PATH_CHARS = '?#\\\0';
+
+/** The metadata key the OpenCode catalog stamps with the release. */
+export const STAMP_KEY = 'agentic-development-skills-release';
 
 type SkillFiles = { dir: string; files: string[] };
 
@@ -207,12 +218,240 @@ function skillDirs(root: string): string[] {
     .map((name) => join(dir, name));
 }
 
-/** Copies one skill's files into opencode/<name>/, keeping the bytes and dropping the mode. */
-function copySkill(skillDir: string, files: string[], opencode: string): void {
+/** Where the frontmatter's content starts and ends, and the EOL its opening line uses. */
+type FrontmatterBounds = { start: number; close: number; eol: string };
+
+/** The parsed frontmatter region and the UTF-8 text it was parsed from. */
+type ParsedFrontmatter = {
+  yaml: typeof import('yaml');
+  doc: Document;
+  bounds: FrontmatterBounds;
+  where: string;
+};
+
+/** Everything placing the stamp inside an existing metadata pair needs. */
+type MetadataStamp = ParsedFrontmatter & { pair: Pair<unknown, unknown>; stamp: string };
+
+/** The message for a layout validate() accepts but the byte insertion cannot stamp. */
+const UNSUPPORTED_LAYOUT =
+  'unsupported frontmatter layout: the mapping must start at column 0 and must not use a document end marker';
+const UNSUPPORTED_STYLE = 'unsupported frontmatter layout: the mapping must be written in block style';
+
+/** Finds the `---` delimiters: the opening one starts the file, the closing one is a `---` line. */
+function frontmatterBounds(text: string, where: string): FrontmatterBounds {
+  const open = /^---(\r\n|\n)/.exec(text);
+  if (open === null) {
+    throw new BuildError(`${where}: SKILL.md must start with a '---' YAML frontmatter block`);
+  }
+  return { start: open[0].length, close: closingOffset(text, open[0].length, where), eol: open[1] };
+}
+
+/** The offset of the first line after from that is exactly `---`, trailing whitespace aside. */
+function closingOffset(text: string, from: number, where: string): number {
+  let lineStart = from;
+  while (lineStart < text.length) {
+    const newline = text.indexOf('\n', lineStart);
+    const lineEnd = newline === -1 ? text.length : newline;
+    const content = text.slice(lineStart, lineEnd).replace(/\r$/, '');
+    if (/^---[ \t]*$/.test(content)) return lineStart;
+    if (newline === -1) break;
+    lineStart = newline + 1;
+  }
+  throw new BuildError(`${where}: frontmatter block is not closed with '---'`);
+}
+
+/** Parses the frontmatter region for node identity and offsets; it is never re-serialized. */
+function parseFrontmatter(yaml: typeof import('yaml'), region: string, where: string): Document {
+  // The same semantics validate() reads with, so a key has one identity everywhere.
+  const doc = yaml.parseDocument(region, {
+    version: '1.1',
+    uniqueKeys: false,
+    logLevel: 'error',
+    keepSourceTokens: true,
+    customTags: pyYamlTags,
+  });
+  const invalid = doc.errors[0];
+  if (invalid !== undefined) {
+    throw new BuildError(`${where}: frontmatter is not valid YAML: ${invalid.message}`);
+  }
+  if (doc.contents !== null && !yaml.isMap(doc.contents)) {
+    throw new BuildError(`${where}: frontmatter must be a YAML mapping`);
+  }
+  return doc;
+}
+
+/** Rejects the layouts validate() accepts but a top-level insertion would break. */
+function requireSupportedLayout(text: string, options: ParsedFrontmatter): void {
+  const { yaml, doc, bounds, where } = options;
+  const contents = doc.contents;
+  if (!yaml.isMap(contents)) return;
+  if (contents.flow === true) throw new BuildError(`${where}: ${UNSUPPORTED_STYLE}`);
+  const metadataKeys = contents.items.filter((item) => keyText(yaml, doc, item.key) === 'metadata').length;
+  if (metadataKeys > 1) throw new BuildError(`${where}: frontmatter has more than one 'metadata' key`);
+  const indented = contents.items.length > 0 && entryIndent(text, options, contents) !== '';
+  const region = text.slice(bounds.start, bounds.close);
+  if (indented || /^\.\.\.[ \t]*\r?$/m.test(region)) {
+    throw new BuildError(`${where}: ${UNSUPPORTED_LAYOUT}`);
+  }
+}
+
+/** The text of a mapping key node, resolving an alias, or null when it is not a scalar. */
+function keyText(yaml: typeof import('yaml'), doc: Document, node: unknown): string | null {
+  const key = yaml.isAlias(node) ? node.resolve(doc) : node;
+  if (!yaml.isScalar(key)) return null;
+  const value: unknown = key.value;
+  if (value === null || value === undefined) return null;
+  return typeof value === 'string' ? value : String(value);
+}
+
+/** The top-level metadata pair, matched by parsed key identity rather than by text. */
+function metadataPair(yaml: typeof import('yaml'), doc: Document): Pair<unknown, unknown> | undefined {
+  const contents = doc.contents;
+  if (!yaml.isMap(contents)) return undefined;
+  return contents.items.find((item) => keyText(yaml, doc, item.key) === 'metadata');
+}
+
+/** A node's source range in the parsed frontmatter region. */
+function nodeRange(yaml: typeof import('yaml'), node: unknown): [number, number, number] | undefined {
+  return (yaml.isNode(node) ? node.range : undefined) ?? undefined;
+}
+
+/** The column of an explicit `?` key marker, or undefined for an implicit key. */
+function explicitKeyIndent(pair: Pair<unknown, unknown>): number | undefined {
+  return pair.srcToken?.start.find((token) => token.type === 'explicit-key-ind')?.indent;
+}
+
+/** True for a parsed null scalar with no source text, as after `metadata:` or its comment. */
+function isEmptyScalar(yaml: typeof import('yaml'), value: unknown): boolean {
+  if (!yaml.isScalar(value) || value.value !== null) return false;
+  const range = value.range;
+  return range !== null && range !== undefined && range[0] === range[1];
+}
+
+/** The indentation of the metadata block's first entry, or two spaces when it has none. */
+function entryIndent(text: string, options: ParsedFrontmatter, map: YAMLMap<unknown, unknown>): string {
+  const first = map.items[0];
+  if (first === undefined) return '  ';
+  const explicit = explicitKeyIndent(first);
+  if (explicit !== undefined) return ' '.repeat(explicit);
+  const { yaml, bounds, where } = options;
+  const range = nodeRange(yaml, first.key);
+  if (range === undefined) throw new BuildError(`${where}: cannot locate the metadata block`);
+  const keyOffset = bounds.start + range[0];
+  const lineStart = text.lastIndexOf('\n', keyOffset - 1) + 1;
+  return /^[ \t]*/.exec(text.slice(lineStart, keyOffset))?.[0] ?? '  ';
+}
+
+/** The offset just past the line that contains offset, or -1 when no newline follows. */
+function lineEndAfter(text: string, offset: number): number {
+  const newline = text.indexOf('\n', offset);
+  return newline === -1 ? -1 : newline + 1;
+}
+
+/** The offset where the stamp goes: past the header line and any anchor or tag lines after it. */
+function insertionOffset(text: string, options: MetadataStamp): number {
+  const { yaml, pair, bounds, where } = options;
+  const range = nodeRange(yaml, pair.key);
+  let offset = range === undefined ? -1 : lineEndAfter(text, bounds.start + range[1]);
+  if (offset === -1) throw new BuildError(`${where}: cannot locate the metadata header line`);
+  for (const token of pair.srcToken?.sep ?? []) {
+    if (token.type !== 'anchor' && token.type !== 'tag') continue;
+    offset = Math.max(offset, lineEndAfter(text, bounds.start + token.offset));
+  }
+  return offset;
+}
+
+/** Inserts the stamp after the value's properties, at indent. */
+function insertAfterHeader(source: Buffer, text: string, options: MetadataStamp, indent: string): Buffer {
+  const offset = insertionOffset(text, options);
+  return insertAt(source, text, offset, `${indent}${options.stamp}${options.bounds.eol}`, options.where);
+}
+
+/** Throws unless the metadata key is written literally, the only shape the runtime reader reads. */
+function requirePlainMetadataKey(text: string, options: MetadataStamp): void {
+  const { yaml, pair, bounds, where } = options;
+  const range = nodeRange(yaml, pair.key);
+  const offset = range === undefined ? -1 : bounds.start + range[0];
+  const start = offset === -1 ? -1 : text.lastIndexOf('\n', offset - 1) + 1;
+  const newline = start === -1 ? -1 : text.indexOf('\n', start);
+  const line = start === -1 ? '' : text.slice(start, newline === -1 ? text.length : newline);
+  // A byte order mark is stripped at the start of the parsed region, so YAML reads `metadata` there;
+  // the runtime reader accepts the same prefix.
+  if (!/^\uFEFF?(?:"metadata"|'metadata'|metadata)\s*:/.test(line)) {
+    throw new BuildError(`${where}: the metadata key must be written as 'metadata'`);
+  }
+}
+
+/** Adds the stamp to an existing metadata pair, or throws when its value cannot take one. */
+function stampMetadata(source: Buffer, text: string, options: MetadataStamp): Buffer {
+  const { yaml, doc, pair, where } = options;
+  // Escapes and explicit keys are valid YAML the runtime reader cannot reliably find: refuse them
+  // rather than publish a stamp nothing reads.
+  requirePlainMetadataKey(text, options);
+  const value = pair.value;
+  if (value === null || isEmptyScalar(yaml, value)) {
+    return insertAfterHeader(source, text, options, '  ');
+  }
+  if (!yaml.isMap(value)) throw new BuildError(`${where}: metadata must be a block mapping`);
+  if (value.flow === true) {
+    throw new BuildError(`${where}: metadata must be a block mapping, not flow style`);
+  }
+  const resolved: unknown = value.toJS(doc);
+  if (isMapping(resolved) && Object.hasOwn(resolved, STAMP_KEY)) {
+    throw new BuildError(`${where}: the release stamp is already present`);
+  }
+  return insertAfterHeader(source, text, options, entryIndent(text, options, value));
+}
+
+/** A copy of source with insert placed at the character offset's byte position, keeping other bytes. */
+function insertAt(source: Buffer, text: string, offset: number, insert: string, where: string): Buffer {
+  const prefix = text.slice(0, offset);
+  const bytes = Buffer.from(prefix, 'utf8');
+  const at = Buffer.byteLength(prefix, 'utf8');
+  if (!source.subarray(0, at).equals(bytes)) {
+    throw new BuildError(`${where}: the frontmatter is not valid UTF-8, so the release stamp cannot be placed`);
+  }
+  return Buffer.concat([source.subarray(0, at), Buffer.from(insert, 'utf8'), source.subarray(at)]);
+}
+
+/**
+ * Returns source with the release stamped into the frontmatter's metadata block, inserting bytes into
+ * the original buffer rather than re-serializing the YAML. Throws BuildError, naming where, when the
+ * source has no frontmatter, no valid YAML mapping, or metadata that cannot take the stamp.
+ */
+export function stampSkill(source: Buffer, version: string, where: string, yaml: typeof import('yaml')): Buffer {
+  // The structure is read from the UTF-8 view, as validate() reads it, and only the chosen offset is
+  // translated back to a byte position in the original buffer.
+  const text = source.toString('utf8');
+  const bounds = frontmatterBounds(text, where);
+  const doc = parseFrontmatter(yaml, text.slice(bounds.start, bounds.close), where);
+  const parsed = { yaml, doc, bounds, where };
+  requireSupportedLayout(text, parsed);
+  const stamp = `${STAMP_KEY}: "${version}"`;
+  const pair = metadataPair(yaml, doc);
+  if (pair === undefined) {
+    return insertAt(source, text, bounds.close, `metadata:${bounds.eol}  ${stamp}${bounds.eol}`, where);
+  }
+  return stampMetadata(source, text, { ...parsed, pair, stamp });
+}
+
+/** Copies one skill into opencode/<name>/: SKILL.md is stamped, every other file keeps its bytes. */
+function copySkill(
+  skillDir: string,
+  files: string[],
+  opencode: string,
+  version: string,
+  yaml: typeof import('yaml'),
+): void {
+  const name = basename(skillDir);
   for (const rel of files) {
-    const target = join(opencode, basename(skillDir), rel);
+    const target = join(opencode, name, rel);
     mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(target, readFileSync(join(skillDir, rel)));
+    if (rel === 'SKILL.md') {
+      writeFileSync(target, stampSkill(readFileSync(join(skillDir, rel)), version, name, yaml));
+    } else {
+      writeFileSync(target, readFileSync(join(skillDir, rel)));
+    }
   }
 }
 
@@ -222,16 +461,40 @@ function writeJson(path: string, value: unknown): void {
 }
 
 /** Writes the copied skills and opencode/index.json into the temporary build directory. */
-function writeCatalog(temp: string, filesBySkill: SkillFiles[], version: string): void {
+function writeCatalog(temp: string, filesBySkill: SkillFiles[], version: string, yaml: typeof import('yaml')): void {
   const opencode = join(temp, 'opencode');
-  for (const { dir, files } of filesBySkill) copySkill(dir, files, opencode);
+  for (const { dir, files } of filesBySkill) copySkill(dir, files, opencode, version, yaml);
   const catalog = filesBySkill.map(({ dir, files }) => ({ name: basename(dir), version, files }));
   mkdirSync(opencode, { recursive: true });
   writeJson(join(opencode, 'index.json'), { skills: catalog });
 }
 
+/** True when path parses with the release stamp; a read that fails counts as a failed stamp. */
+async function stampReadsBack(path: string, version: string): Promise<boolean> {
+  try {
+    const { data, error } = await readFrontmatter(path);
+    return error === null && isMapping(data) && isMapping(data.metadata) && data.metadata[STAMP_KEY] === version;
+  } catch {
+    return false;
+  }
+}
+
+/** Fails the build unless every copied SKILL.md reads back with the release stamp. */
+export async function checkStamps(opencode: string, names: string[], version: string): Promise<void> {
+  for (const name of names) {
+    if (!(await stampReadsBack(join(opencode, name, 'SKILL.md'), version))) {
+      throw new BuildError(`${name}: the release stamp does not read back`);
+    }
+  }
+}
+
 /** Builds the static catalogs for a release into out, returning an exit code. */
 export async function buildPages(version: string, out: string, slug: string, root: string): Promise<number> {
+  // The runtime ignores a stamp past the shared release limit, so fail here rather than publish one.
+  if (version.length > MAX_VERSION_LENGTH) {
+    console.error(`error: invalid version '${version}' (longer than ${MAX_VERSION_LENGTH} characters)`);
+    return 1;
+  }
   if (!VERSION_RE.test(version)) {
     console.error(`error: invalid version '${version}' (expected X.Y.Z)`);
     return 1;
@@ -260,6 +523,8 @@ export async function buildPages(version: string, out: string, slug: string, roo
   const market = JSON.parse(readFileSync(join(root, MARKET_REL), 'utf8'));
   const claudeMarket = claudeMarketplace(market, version, slug);
   const page = indexPage(market, version, slug);
+  // validate() parsed every SKILL.md, so the yaml package is loaded and cached here.
+  const yaml = await loadYaml();
 
   let temp: string;
   try {
@@ -269,7 +534,12 @@ export async function buildPages(version: string, out: string, slug: string, roo
     return 1;
   }
   try {
-    writeCatalog(temp, filesBySkill, version);
+    writeCatalog(temp, filesBySkill, version, yaml);
+    await checkStamps(
+      join(temp, 'opencode'),
+      filesBySkill.map(({ dir }) => basename(dir)),
+      version,
+    );
     mkdirSync(join(temp, 'claude'));
     writeJson(join(temp, 'claude', 'marketplace.json'), claudeMarket);
     writeFileSync(join(temp, 'index.html'), page);

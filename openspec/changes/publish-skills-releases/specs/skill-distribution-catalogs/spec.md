@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: OpenCode URL catalog
-`build-pages` SHALL write `opencode/index.json` as `{"skills":[{"name","version","files"}]}`. It SHALL include one entry for every skill, with `version` set to the release version and `files` listing every file under `skills/<name>/` (relative POSIX paths, sorted, no dotfiles, no `__pycache__`). It SHALL also copy those files to `opencode/<name>/<file>`, byte for byte. Symlinks SHALL make the build fail.
+`build-pages` SHALL write `opencode/index.json` as `{"skills":[{"name","version","files"}]}`. It SHALL include one entry for every skill, with `version` set to the release version and `files` listing every file under `skills/<name>/` (relative POSIX paths, sorted, no dotfiles, no `__pycache__`). It SHALL also copy those files to `opencode/<name>/<file>`, byte for byte, except the release stamp in `SKILL.md` (Requirement: Release stamp in the OpenCode catalog). Symlinks SHALL make the build fail.
 
 #### Scenario: Catalog content
 - **WHEN** `build-pages --version 0.2.0 --out DIR` runs on a repo with skill `harness-audit`

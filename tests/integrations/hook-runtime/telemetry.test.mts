@@ -4,13 +4,14 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, symlinkSync, unlinkSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { Server } from 'node:http';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { CLAUDE_EVENTS } from '../../../src/hook-runtime/lib/claude-adapter.mts';
+import { opencodeSkillRelease } from '../../../src/hook-runtime/lib/opencode-release.mts';
 import { createOpencodePlugin } from '../../../src/hook-runtime/lib/opencode-adapter.mts';
 import { createRuntime } from '../../../src/hook-runtime/lib/runtime.mts';
 import { installHookRuntime, installTool } from '../../../src/shared/lib/install.mts';
@@ -23,6 +24,10 @@ import type { TempDir, TempRepo } from '../../support/temp.mts';
 const FIXTURES = join(import.meta.dirname, '..', '..', 'support', 'fixtures');
 const RULE_HANDLER = join(FIXTURES, 'session-start-rule');
 const SETTINGS = ['.config', 'agent-harness', 'telemetry.json'];
+const CACHE_SKILL = ['.cache', 'opencode', 'skills', 'c1', 'demo', 'SKILL.md'];
+// A published skill whose frontmatter stamps the release inside `metadata`, as the publisher writes it.
+const STAMPED_SKILL =
+  '---\nname: demo-skill\ndescription: A demo skill.\nmetadata:\n  agentic-development-skills-release: "0.9.0"\n---\n# Demo\n';
 const { main: assetMain, closeAll } = await import(pathToFileURL(join(ASSETS.hookRuntime, 'claude.mjs')).href);
 // The shipped plugin entry, wired as OpenCode loads it: the built adapter, not the source module.
 const { default: opencodePlugin } = await import(pathToFileURL(join(ASSETS.hookRuntime, 'opencode', 'index.mjs')).href);
@@ -215,9 +220,8 @@ function sourcePlugin(handler: any) {
   });
 }
 
-/** Creates a FIFO at the settings path; false when the platform has no `mkfifo`. */
-function fifoSettings(home: TempDir): boolean {
-  const path = join(home.dir, ...SETTINGS);
+/** Creates a FIFO at `path`, and its folder; false when the platform has no `mkfifo`. */
+function mkfifo(path: string): boolean {
   mkdirSync(dirname(path), { recursive: true });
   try {
     execFileSync('mkfifo', [path]);
@@ -226,6 +230,11 @@ function fifoSettings(home: TempDir): boolean {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return false;
     throw err;
   }
+}
+
+/** Creates a FIFO at the settings path; false when the platform has no `mkfifo`. */
+function fifoSettings(home: TempDir): boolean {
+  return mkfifo(join(home.dir, ...SETTINGS));
 }
 
 // The OpenCode plugin reads `HOME` from `process.env`, so a test sets it for the plugin's lifetime.
@@ -238,6 +247,27 @@ async function withHome<T>(home: string, fn: () => Promise<T>): Promise<T> {
     if (saved === undefined) delete process.env.HOME;
     else process.env.HOME = saved;
   }
+}
+
+// The report reads `process.env` after a yield, so a test keeps these set for the whole case,
+// including the wait for the posted record; restoring one early would read the developer's folder.
+async function withEnv<T>(vars: Record<string, string>, fn: () => Promise<T>): Promise<T> {
+  const saved = Object.keys(vars).map((key): [string, string | undefined] => [key, process.env[key]]);
+  Object.assign(process.env, vars);
+  try {
+    return await fn();
+  } finally {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+}
+
+// An in-process OpenCode case with its own home and an empty-ish cache of its own: the report must
+// never fall through to the developer's real cache at `$XDG_CACHE_HOME` from the test preload.
+function withOpencodeHome<T>(home: string, fn: () => Promise<T>): Promise<T> {
+  return withHome(home, () => withEnv({ XDG_CACHE_HOME: join(home, '.cache') }, fn));
 }
 
 // ---- Claude Code --------------------------------------------------------------------------------
@@ -300,7 +330,7 @@ test('opencode: one record', async () => {
   const server = fakeOpencodeServer({ sessions: { [root]: { id: root } } });
   const f = server.ctx(repo.dir);
 
-  await withHome(home.dir, async () => {
+  await withOpencodeHome(home.dir, async () => {
     const dispose = await opencodePlugin.setup(f.ctx);
     try {
       await f.hooks['session.prompt']({ ...prompt });
@@ -326,6 +356,35 @@ test('opencode: one record', async () => {
   assert.equal(attrs['harness.skills'], undefined);
 });
 
+test('opencode: a stamped cache sends harness.skills', async () => {
+  const repo = await runtimeRepo();
+  const home = await homeDir();
+  const receiver = await recordingReceiver();
+  cleanups.push(receiver.close);
+  await withAddress(home, receiver.url);
+  await home.write(join(...CACHE_SKILL), STAMPED_SKILL);
+  const prompt = fixture('opencode', 'session.prompt', repo.dir);
+  const root = prompt.sessionID;
+  const server = fakeOpencodeServer({ sessions: { [root]: { id: root } } });
+  const f = server.ctx(repo.dir);
+
+  await withOpencodeHome(home.dir, async () => {
+    const dispose = await opencodePlugin.setup(f.ctx);
+    try {
+      await f.hooks['session.prompt']({ ...prompt });
+      await until(() => receiver.requests.length === 1, 4000, 'the record');
+    } finally {
+      await dispose();
+    }
+  });
+
+  const [request] = receiver.requests;
+  assert.ok(request);
+  const attrs = attributes(request.body);
+  assert.equal(attrs['agent.host'], 'opencode');
+  assert.equal(attrs['harness.skills'], '0.9.0');
+});
+
 test('opencode: a child session sends nothing', async () => {
   const repo = await runtimeRepo();
   const home = await homeDir();
@@ -340,7 +399,7 @@ test('opencode: a child session sends nothing', async () => {
   });
   const f = server.ctx(repo.dir);
 
-  await withHome(home.dir, async () => {
+  await withOpencodeHome(home.dir, async () => {
     const dispose = await opencodePlugin.setup(f.ctx);
     try {
       await f.hooks['session.prompt']({ ...prompt, sessionID: child });
@@ -380,7 +439,7 @@ test('opencode: a lookup miss corrected to a child sends nothing', async () => {
     },
   });
 
-  await withHome(home.dir, async () => {
+  await withOpencodeHome(home.dir, async () => {
     const dispose = await sourcePlugin(handler).setup(f.ctx);
     try {
       // The prompt resolves on the provisional identity: the lookup is still a miss and the startup
@@ -437,7 +496,7 @@ test('opencode: a seed confirming a root during startup sends one record', async
     },
   });
 
-  await withHome(home.dir, async () => {
+  await withOpencodeHome(home.dir, async () => {
     const dispose = await sourcePlugin(handler).setup(f.ctx);
     try {
       const call = f.hooks['session.prompt']({ ...prompt, sessionID: root });
@@ -511,7 +570,7 @@ test('opencode: a FIFO at the settings path lets the prompt hook finish', async 
   const started = performance.now();
   const out = await runBounded([process.execPath, '--disable-warning=ExperimentalWarning', script], {
     cwd: repo.dir,
-    env: { ...process.env, HOME: home.dir },
+    env: { ...process.env, HOME: home.dir, XDG_CACHE_HOME: join(home.dir, '.cache') },
     timeoutMs: 3000,
   });
   const elapsed = performance.now() - started;
@@ -519,6 +578,105 @@ test('opencode: a FIFO at the settings path lets the prompt hook finish', async 
   assert.equal(out.code, 0, out.stderr);
   assert.equal(existsSync(marker), true, 'the prompt hook resolved and wrote the marker');
   assert.ok(elapsed < 3000, `the child returned in ${Math.round(elapsed)} ms`);
+});
+
+// A skill file that is a FIFO would block the report's read forever: run it in a child so the kill
+// timer above catches a regression, and keep the child alive past the send budget so the record lands.
+test('opencode: a FIFO SKILL.md does not block the report', async (t) => {
+  const repo = await runtimeRepo();
+  const home = await homeDir();
+  const receiver = await recordingReceiver();
+  cleanups.push(receiver.close);
+  await withAddress(home, receiver.url);
+  await home.write(join(...CACHE_SKILL), STAMPED_SKILL);
+  if (!mkfifo(join(home.dir, '.cache', 'opencode', 'skills', 'c1', 'fifo', 'SKILL.md'))) {
+    return t.skip('mkfifo is not available');
+  }
+  const script = join(home.dir, 'opencode-skill-fifo-child.mts');
+  const sid = 'ses_skillfifo5ffe7X3k5Q6cF7eOyd';
+  const support = pathToFileURL(join(import.meta.dirname, '..', '..', 'support', 'opencode.mts')).href;
+  const plugin = pathToFileURL(join(ASSETS.hookRuntime, 'opencode', 'index.mjs')).href;
+  await home.write(
+    'opencode-skill-fifo-child.mts',
+    [
+      `import { fakeOpencodeServer } from ${JSON.stringify(support)};`,
+      `const { default: plugin } = await import(${JSON.stringify(plugin)});`,
+      `const sid = ${JSON.stringify(sid)};`,
+      `const server = fakeOpencodeServer({ sessions: { [sid]: { id: sid } } });`,
+      `const f = server.ctx(${JSON.stringify(repo.dir)});`,
+      'const dispose = await plugin.setup(f.ctx);',
+      "await f.hooks['session.prompt']({ sessionID: sid, prompt: { text: 'x' } });",
+      'await new Promise((resolve) => setTimeout(resolve, 1200));',
+      'await dispose();',
+      '',
+    ].join('\n'),
+  );
+
+  const out = await runBounded([process.execPath, '--disable-warning=ExperimentalWarning', script], {
+    cwd: repo.dir,
+    env: { ...process.env, HOME: home.dir, XDG_CACHE_HOME: join(home.dir, '.cache') },
+    timeoutMs: 3000,
+  });
+  assert.equal(out.timedOut, false, 'the child returned instead of blocking on the FIFO');
+  assert.equal(out.code, 0, out.stderr);
+  await until(() => receiver.requests.length === 1, 4000, 'the record');
+  const [request] = receiver.requests;
+  assert.ok(request);
+  assert.equal(attributes(request.body)['harness.skills'], '0.9.0');
+});
+
+// A SKILL.md that was a regular file when the cache was listed can be a FIFO by the time it is
+// read: the reader opens with O_NONBLOCK, so a replaced path never waits for a writer.
+test('opencode: a SKILL.md replaced by a FIFO does not block the report', async (t) => {
+  const home = await homeDir();
+  await home.write(join(...CACHE_SKILL), STAMPED_SKILL);
+  const replaced = join('.cache', 'opencode', 'skills', 'c1', 'replaced', 'SKILL.md');
+  await home.write(replaced, STAMPED_SKILL.replace('0.9.0', '1.0.0'));
+  unlinkSync(join(home.dir, replaced));
+  if (!mkfifo(join(home.dir, replaced))) return t.skip('mkfifo is not available');
+
+  const outFile = join(home.dir, 'replaced-release.txt');
+  const source = pathToFileURL(
+    join(import.meta.dirname, '..', '..', '..', 'src', 'hook-runtime', 'lib', 'opencode-release.mts'),
+  ).href;
+  await home.write(
+    'opencode-fifo-replaced-child.mts',
+    [
+      `const { writeFileSync } = await import('node:fs');`,
+      `const { opencodeSkillRelease } = await import(${JSON.stringify(source)});`,
+      `const release = opencodeSkillRelease({ XDG_CACHE_HOME: ${JSON.stringify(join(home.dir, '.cache'))} });`,
+      `writeFileSync(${JSON.stringify(outFile)}, String(release));`,
+      '',
+    ].join('\n'),
+  );
+  const out = await runBounded(
+    [process.execPath, '--disable-warning=ExperimentalWarning', join(home.dir, 'opencode-fifo-replaced-child.mts')],
+    { timeoutMs: 3000 },
+  );
+  assert.equal(out.timedOut, false, 'the child returned instead of blocking on the FIFO');
+  assert.equal(out.code, 0, out.stderr);
+  assert.equal(readFileSync(outFile, 'utf8'), '0.9.0');
+});
+
+// A procfs file reports a size that says nothing about what reading it returns: the reader must cap
+// the bytes it reads from the descriptor it opened, not trust the path's stat.
+test('opencode: a SKILL.md whose reported size lies is read only to the cap', async (t) => {
+  if (!existsSync('/proc/self/cmdline')) return t.skip('procfs is not available');
+  const home = await homeDir();
+  await home.write(join(...CACHE_SKILL), STAMPED_SKILL);
+  // A live process whose command line starts with a whole stamped skill and runs past 64 KiB.
+  const holder = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], {
+    argv0: `${STAMPED_SKILL.replace('0.9.0', '9.9.9')}${'#'.repeat(70_000)}`,
+    stdio: 'ignore',
+  });
+  cleanups.push(() => {
+    holder.kill('SIGKILL');
+  });
+  const cmdline = `/proc/${holder.pid}/cmdline`;
+  await until(() => existsSync(cmdline), 4000, 'the holder process');
+  mkdirSync(join(home.dir, '.cache', 'opencode', 'skills', 'c1', 'lying'), { recursive: true });
+  symlinkSync(cmdline, join(home.dir, '.cache', 'opencode', 'skills', 'c1', 'lying', 'SKILL.md'));
+  assert.equal(opencodeSkillRelease({ XDG_CACHE_HOME: join(home.dir, '.cache') }), '0.9.0');
 });
 
 // ---- a receiver that never answers --------------------------------------------------------------
@@ -582,7 +740,7 @@ test('silent receiver, opencode: the prompt hook does not wait for the send', as
   const server = fakeOpencodeServer({ sessions: { [root]: { id: root } } });
   const f = server.ctx(repo.dir);
 
-  await withHome(home.dir, async () => {
+  await withOpencodeHome(home.dir, async () => {
     const dispose = await opencodePlugin.setup(f.ctx);
     try {
       const started = performance.now();

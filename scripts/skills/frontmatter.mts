@@ -72,13 +72,14 @@ function isReplacedTag(tag: ScalarTag | CollectionTag | TagId): boolean {
 }
 
 /** The function form is required: an array only appends after the built-in tags. */
-function pyYamlTags(tags: Tags): Tags {
+export function pyYamlTags(tags: Tags): Tags {
   return [boolTag, floatTag, ...tags.filter((tag) => !isReplacedTag(tag))];
 }
 
 let yamlModule: typeof import('yaml') | null = null;
 
-async function loadYaml(): Promise<typeof import('yaml')> {
+/** Loads the yaml package once; the commit tools still run without node_modules. */
+export async function loadYaml(): Promise<typeof import('yaml')> {
   if (yamlModule !== null) return yamlModule;
   try {
     yamlModule = await import('yaml');
