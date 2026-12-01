@@ -86,7 +86,7 @@
     {
       "name": "superspec-setup",
       "source": "./skills/superspec-setup",
-      "description": "Use when onboarding a repository to OpenSpec with the Superspec v6 schema: install it from the raidenyn/superspec fork with its install stamp, decision policy file and reminder. Migrate and update come later.",
+      "description": "Use when onboarding a repository to OpenSpec with the Superspec schema from the raidenyn/superspec fork (install stamp, decision policy file and reminder), or updating a stamped copy by a three-way merge; migration comes later.",
       "category": "development"
     },
     {
