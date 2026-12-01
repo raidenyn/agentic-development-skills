@@ -379,6 +379,43 @@ test('stampSkill stamps an empty explicit metadata key', () => {
   assert.deepEqual(metadataKeys(output), ['agentic-development-skills-release']);
 });
 
+test('stampSkill stamps a compact explicit metadata value', () => {
+  const text = '---\nname: demo-skill\ndescription: Use when testing.\n? metadata\n: owner: team\n---\n# Demo\n';
+  const output = stampText(text);
+  assert.equal(
+    output,
+    '---\nname: demo-skill\ndescription: Use when testing.\n? metadata\n: \n' +
+      '  agentic-development-skills-release: "0.9.0"\n  owner: team\n---\n# Demo\n',
+  );
+  assert.deepEqual(metadataKeys(output), ['agentic-development-skills-release', 'owner']);
+});
+
+test('stampSkill stamps a compact explicit metadata value with a second entry', () => {
+  const text =
+    '---\nname: demo-skill\ndescription: Use when testing.\n? metadata\n: owner: team\n  size: 3\n---\n# Demo\n';
+  const output = stampText(text);
+  assert.equal(
+    output,
+    '---\nname: demo-skill\ndescription: Use when testing.\n? metadata\n: \n' +
+      '  agentic-development-skills-release: "0.9.0"\n  owner: team\n  size: 3\n---\n# Demo\n',
+  );
+  assert.deepEqual(stampedFrontmatter(output), {
+    name: 'demo-skill',
+    description: 'Use when testing.',
+    metadata: { 'agentic-development-skills-release': '0.9.0', owner: 'team', size: 3 },
+  });
+});
+
+test('stampSkill keeps CRLF in a compact explicit metadata value', () => {
+  const text =
+    '---\r\nname: demo-skill\r\ndescription: Use when testing.\r\n? metadata\r\n: owner: team\r\n---\r\n# Demo\r\n';
+  assert.equal(
+    stampText(text),
+    '---\r\nname: demo-skill\r\ndescription: Use when testing.\r\n? metadata\r\n: \r\n' +
+      '  agentic-development-skills-release: "0.9.0"\r\n  owner: team\r\n---\r\n# Demo\r\n',
+  );
+});
+
 test('stampSkill rejects an explicit existing stamp', () => {
   assertStampFails(
     '---\nname: demo-skill\ndescription: Use when testing.\nmetadata:\n' +
