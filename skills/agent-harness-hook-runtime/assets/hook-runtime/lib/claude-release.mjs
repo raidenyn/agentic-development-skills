@@ -5,11 +5,9 @@ import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { isRegularFile } from './telemetry.mjs';
+import { singleRelease } from './release.mjs';
 
 export const SKILL_MARKETPLACE = 'agentic-development-skills';
-
-const RELEASE = /^\d+\.\d+\.\d+([-+][0-9A-Za-z.-]+)?$/;
-const MAX_RELEASE_LENGTH = 64;
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
@@ -36,12 +34,6 @@ function applyingVersions(plugins, repoRoot) {
     for (const record of applyingRecords(records, repoRoot)) versions.push(record.version);
   }
   return versions;
-}
-
-function singleRelease(versions) {
-  const [first] = versions;
-  if (typeof first !== 'string' || first.length > MAX_RELEASE_LENGTH || !RELEASE.test(first)) return undefined;
-  return versions.every((v) => v === first) ? first : undefined;
 }
 
 /** The one release version the records give this repository, else undefined. Never throws. */
