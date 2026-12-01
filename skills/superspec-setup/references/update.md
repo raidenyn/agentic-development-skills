@@ -108,7 +108,7 @@ while IFS= read -r rel; do
     if [ "$code" -eq 0 ]; then kind=merged; else kind=conflict; fi
   else kind=contradiction
   fi
-  printf '%s\t%s\n' "$kind" "$rel" | tee -a "$work/status.partial"
+  printf '%s\t%s\n' "$kind" "$rel" | tee -a "$work/status.partial" || stop "cannot record the status for $rel"
 done < "$work/paths"
 mv "$work/status.partial" "$work/status" || stop "cannot finish the merge"
 ```
@@ -152,7 +152,8 @@ it if the result should. Record the answer with the path exactly as `status` pri
 printf '%s\n' '<path>' >> "$work/answered"
 ```
 
-A conflict marker left anywhere in `$work/result/` stops `apply`. Every `contradiction` path must be in `$work/answered`.
+A labelled conflict marker left anywhere in `$work/result/`, or a bare `=======` line left in a `conflict` file, stops
+`apply`. Every `contradiction` path must be in `$work/answered`.
 
 ## 4. Consistency check
 
@@ -183,6 +184,10 @@ while IFS="$tab" read -r kind rel; do
   [ "$kind" != contradiction ] || grep -qxF -- "$rel" "$work/answered" 2>/dev/null || stop "not answered: $rel"
 done < "$work/status"
 grep -rnE '^(<{7} ours|\|{7} base|>{7} theirs)' "$work/result" && stop "conflict markers are left in the result"
+while IFS="$tab" read -r kind rel; do
+  [ "$kind" = conflict ] || continue
+  grep -qxE '={7}' "$work/result/$rel" && stop "conflict markers are left in the result"
+done < "$work/status"
 git diff --quiet "$(cat "$work/head")" HEAD -- "$dir" || stop "a commit changed $dir since the prepare block; start again"
 changed="$(git status --porcelain --untracked-files=all --ignored -- "$dir")" || stop "git status failed"
 [ -z "$changed" ] || stop "$dir changed since the prepare block"
@@ -193,6 +198,7 @@ while IFS= read -r rel; do
 done < "$work/new-paths"
 report="openspec/superspec-updates/$(cat "$work/date")-$(cut -c1-7 "$work/theirs-commit").md"
 git check-ignore -q -- "$report" && stop "an ignore rule would leave $report out of the commit"
+[ ! -e "$report" ] || stop "the report path is already taken: $report"
 sed -e "s/^commit: [0-9a-f]*/commit: $(cat "$work/theirs-commit")/" -e "s/^installed: [0-9-]*/installed: $(cat "$work/date")/" \
   "$work/ours/.superspec-source.yaml" > "$work/result/.superspec-source.yaml" || stop "cannot write the stamp"
 : > "$work/applied" || stop "cannot record the run"
@@ -206,6 +212,9 @@ while IFS= read -r rel; do
   mkdir -p "$(dirname "$dir/$rel")" && cp "$work/result/$rel" "$dir/$rel" || stop "cannot write $rel; run the undo block"
 done < "$work/new-paths"
 cp "$work/result/.superspec-source.yaml" "$dir/.superspec-source.yaml" || stop "cannot write the stamp; run the undo block"
+while IFS= read -r rel; do
+  git check-ignore -q -- "$dir/$rel" && stop "an ignore rule would leave $dir/$rel out of the commit; run the undo block"
+done < "$work/new-paths"
 git status --short --untracked-files=all -- "$dir"
 ```
 
@@ -228,8 +237,9 @@ for what changed, and run all three checks again), or run the undo block.
 
 Write the report at the `report:` path the prepare block printed,
 `openspec/superspec-updates/<YYYY-MM-DD>-<first 7 of the fork commit>.md`. Every path whose `status` is not
-`unchanged` has at least one row; a `merged` or `conflict` file gets one row per change. `Owner's answer` is `-`
-where nothing was asked.
+`unchanged` has at least one row; a file taken whole is one change; a `merged` or `conflict` file has one row per
+change. `Owner's answer` is `-` where nothing was asked. Never overwrite an existing report: `apply` stops when the
+report path is already taken.
 
 ```markdown
 # Superspec update <YYYY-MM-DD>
@@ -251,6 +261,7 @@ where nothing was asked.
 | `merged`, `conflict` | one row per change, each with its own kind: the three above, or `contradiction` where the owner was asked |
 | `contradiction` | `contradiction` |
 | consistency finding | `contradiction` or `duplicate` |
+| — | `placement` is reserved for migration; a stamped update never uses it |
 
 `Source file` is the path in the version the change came from (`ours` or the fork); `Destination file` is the path in
 the updated folder, or `deleted`. With no changed file, the table has no rows and the report says the schema folder

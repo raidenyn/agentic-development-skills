@@ -60,6 +60,13 @@ function failingGit(): string {
   return dir;
 }
 
+/** A PATH folder whose `tee` refuses every append. */
+function failingTee(): string {
+  const dir = scratch('superspec-tee-');
+  writeFileSync(join(dir, 'tee'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  return dir;
+}
+
 interface Ran {
   status: number | null;
   stdout: string;
@@ -79,6 +86,12 @@ function run(repo: TempRepo, name: string, shell = 'bash', extraPath: string[] =
 
 function ok(out: Ran, label: string): void {
   assert.equal(out.status, 0, `${label}:\n${out.stderr}`);
+}
+
+/** An expected refusal: exit 1 and the `stop:` reason on stderr. */
+function stops(out: Ran, reason: RegExp): void {
+  assert.equal(out.status, 1, `expected a stop, got exit ${out.status}:\n${out.stdout}`);
+  assert.match(out.stderr, reason);
 }
 
 let cachedBlocks: Map<string, string> | undefined;
@@ -225,9 +238,13 @@ function statusOf(repo: TempRepo): Record<string, string> {
   );
 }
 
+const today = (): string => execFileSync('date', ['+%F'], { encoding: 'utf8' }).trim();
+
+/** The report path a run at `theirs` writes, without needing a work folder. */
+const reportFor = (theirs: string): string => `${REPORTS}/${today()}-${theirs.slice(0, 7)}.md`;
+
 function reportPath(repo: TempRepo): string {
-  const short = readWork(repo, 'theirs-commit').trim().slice(0, 7);
-  return `${REPORTS}/${readWork(repo, 'date').trim()}-${short}.md`;
+  return reportFor(readWork(repo, 'theirs-commit').trim());
 }
 
 async function writeReport(repo: TempRepo): Promise<string> {
@@ -282,9 +299,9 @@ test('merge classifies every file and writes nothing in the repository', async (
 test('apply refuses until each contradiction is answered and no marker is left', async () => {
   const { consumer } = await fixture();
   start(consumer);
-  assert.match(run(consumer, 'apply').stderr, /not answered: mod\.md/);
+  stops(run(consumer, 'apply'), /not answered: mod\.md/);
   appendWork(consumer, 'answered', 'mod.md\n');
-  assert.match(run(consumer, 'apply').stderr, /conflict markers/);
+  stops(run(consumer, 'apply'), /conflict markers/);
   assert.equal(consumer.git('status', '--porcelain'), '');
 });
 
@@ -349,9 +366,7 @@ async function prepareStops({ mutate, message }: StopCase): Promise<void> {
   const f = await fixture();
   await mutate(f);
   const before = f.consumer.git('status', '--porcelain', '--untracked-files=all', '--ignored');
-  const out = run(f.consumer, 'prepare');
-  assert.equal(out.status, 1, `prepare stops with ${message}; got ${out.stdout}`);
-  assert.match(out.stderr, message);
+  stops(run(f.consumer, 'prepare'), message);
   assert.equal(f.consumer.git('status', '--porcelain', '--untracked-files=all', '--ignored'), before);
 }
 
@@ -420,24 +435,22 @@ test('prepare again drops earlier answers', async () => {
   ok(again, 'the second prepare');
   assert.match(again.stdout, /dropping 1 answers/);
   ok(run(consumer, 'merge'), 'the second merge');
-  assert.match(run(consumer, 'apply').stderr, /not answered: mod\.md/);
+  stops(run(consumer, 'apply'), /not answered: mod\.md/);
 });
 
 test('a merge that did not finish cannot be applied', async () => {
   const { consumer } = await fixture();
   ok(run(consumer, 'prepare'), 'prepare');
-  const out = run(consumer, 'merge', 'bash', [failingGit()]);
-  assert.equal(out.status, 1);
-  assert.match(out.stderr, /git merge-file failed/);
-  assert.match(run(consumer, 'apply').stderr, /merge block has not finished/);
-  assert.match(run(consumer, 'merge').stderr, /already ran/);
+  stops(run(consumer, 'merge', 'bash', [failingGit()]), /git merge-file failed/);
+  stops(run(consumer, 'apply'), /merge block has not finished/);
+  stops(run(consumer, 'merge'), /already ran/);
 });
 
 test('a second merge refuses and keeps the resolved result', async () => {
   const { consumer } = await fixture();
   start(consumer);
   writeWork(consumer, 'result/clash.md', 'RESOLVED\n');
-  assert.match(run(consumer, 'merge').stderr, /already ran/);
+  stops(run(consumer, 'merge'), /already ran/);
   assert.equal(readWork(consumer, 'result/clash.md'), 'RESOLVED\n');
 });
 
@@ -452,7 +465,7 @@ test('undo restores the repository after apply', async () => {
   consumer.git('add', '-A', 'openspec');
   ok(run(consumer, 'undo'), 'undo');
   assert.equal(consumer.git('status', '--porcelain'), 'A  staged\n');
-  assert.match(run(consumer, 'undo').stderr, /nothing was applied/);
+  stops(run(consumer, 'undo'), /nothing was applied/);
 });
 
 test('apply refuses a file the repository ignores', async () => {
@@ -462,7 +475,7 @@ test('apply refuses a file the repository ignores', async () => {
   consumer.git('commit', '-q', '-m', 'chore: ignore new.md');
   start(consumer);
   resolveAll(consumer);
-  assert.match(run(consumer, 'apply').stderr, /ignore rule/);
+  stops(run(consumer, 'apply'), /ignore rule/);
   assert.equal(consumer.git('status', '--porcelain'), '');
 });
 
@@ -490,7 +503,7 @@ test('CRLF checkouts update like LF ones', async () => {
   });
   appendWork(consumer, 'answered', 'mod.md\n');
   writeWork(consumer, 'result/clash.md', 'a\r\n<<<<<<< ours\r\nx\r\n||||||| base\r\ny\r\n>>>>>>> theirs\r\n');
-  assert.match(run(consumer, 'apply').stderr, /conflict markers/);
+  stops(run(consumer, 'apply'), /conflict markers/);
 });
 
 test('a fork that moved outside the schema folder still gets a new stamp', async () => {
@@ -540,7 +553,7 @@ test('apply leaves unchanged files alone and refuses an ignored report', async (
   second.consumer.git('commit', '-q', '-m', 'chore: ignore the reports');
   start(second.consumer);
   resolveAll(second.consumer);
-  assert.match(run(second.consumer, 'apply').stderr, /ignore rule/);
+  stops(run(second.consumer, 'apply'), /ignore rule/);
   assert.equal(second.consumer.git('status', '--porcelain'), '');
 });
 
@@ -551,4 +564,60 @@ test('the blocks run under sh too', async () => {
   ok(run(consumer, 'apply', 'sh'), 'apply');
   await writeReport(consumer);
   ok(run(consumer, 'commit', 'sh'), 'commit');
+});
+
+test('apply refuses a report path that is already taken', async () => {
+  const { consumer, theirs } = await fixture();
+  const report = reportFor(theirs);
+  await consumer.write(report, '# an earlier report\n');
+  consumer.git('add', '--', report);
+  consumer.git('commit', '-q', '-m', 'chore: an earlier report');
+  start(consumer);
+  resolveAll(consumer);
+  stops(run(consumer, 'apply'), /report path is already taken/);
+  assert.equal(read(consumer, report), '# an earlier report\n', 'the earlier report is unchanged');
+  assert.equal(consumer.git('status', '--porcelain'), '');
+});
+
+test('an incoming ignore rule does not drop a result file', async () => {
+  const { consumer } = await fixture({
+    // The fork adds an ignore rule and the file it hides, staged by force, as a fork can.
+    forkCommit: async (fork) => {
+      await forkChanges(fork);
+      await fork.write(`${DIR}/.gitignore`, 'new.md\n');
+      fork.git('add', '-f', '--', `${DIR}/new.md`);
+    },
+  });
+  start(consumer);
+  resolveAll(consumer);
+  const out = run(consumer, 'apply');
+  stops(out, /ignore rule/);
+  assert.match(out.stderr, /run the undo block/);
+  ok(run(consumer, 'undo'), 'undo');
+  assert.equal(consumer.git('status', '--porcelain'), '');
+  assert.equal(existsSync(join(consumer.dir, DIR, '.gitignore')), false, 'the incoming ignore rule is gone');
+  assert.equal(existsSync(join(consumer.dir, DIR, 'new.md')), false, 'the file it hid is gone');
+});
+
+test('merge refuses to publish a status it could not append', async () => {
+  const { consumer } = await fixture();
+  ok(run(consumer, 'prepare'), 'prepare');
+  stops(run(consumer, 'merge', 'bash', [failingTee()]), /cannot record the status/);
+  assert.equal(existsSync(join(work(consumer), 'status')), false, 'no status is published');
+});
+
+test('a bare conflict separator stops apply', async () => {
+  const { consumer } = await fixture();
+  start(consumer);
+  appendWork(consumer, 'answered', 'mod.md\n');
+  writeWork(consumer, 'result/clash.md', 'OURS\n=======\nTHEIRS\n');
+  stops(run(consumer, 'apply'), /conflict markers/);
+});
+
+test('a setext heading in a merged file is not a conflict marker', async () => {
+  const { consumer } = await fixture();
+  start(consumer);
+  resolveAll(consumer);
+  writeWork(consumer, 'result/merged.md', 'Title\n=======\nbody\n');
+  ok(run(consumer, 'apply'), 'apply');
 });
