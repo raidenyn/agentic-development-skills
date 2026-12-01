@@ -1,4 +1,4 @@
-// superspec-setup's update mode (design D1-D7): the five marked shell blocks of references/update.md,
+// superspec-setup's update mode (design D1-D7): the six marked shell blocks of references/update.md,
 // run as the skill runs them, from inside a temp consumer repository. The schema folder, the stamp,
 // the fork and every edit are real files and real commits; nothing is mocked but `openspec`.
 import assert from 'node:assert/strict';
@@ -10,6 +10,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -71,6 +72,13 @@ function failingTee(): string {
 function failingOd(): string {
   const dir = scratch('superspec-od-');
   writeFileSync(join(dir, 'od'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  return dir;
+}
+
+/** A PATH folder whose `tail` fails, so `od` would otherwise read empty input. */
+function failingTail(): string {
+  const dir = scratch('superspec-tail-');
+  writeFileSync(join(dir, 'tail'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
   return dir;
 }
 
@@ -262,9 +270,9 @@ function recordReportHash(repo: TempRepo, report: string): void {
   writeFileSync(join(work(repo), 'report-hash'), hash);
 }
 
-async function writeReport(repo: TempRepo): Promise<string> {
+async function writeReport(repo: TempRepo, body = '# Superspec update\n\nNo change rows.\n'): Promise<string> {
   const report = reportPath(repo);
-  await repo.write(report, '# Superspec update\n\nNo change rows.\n');
+  await repo.write(report, body);
   recordReportHash(repo, report);
   return report;
 }
@@ -479,6 +487,9 @@ test('undo restores the repository after apply', async () => {
   ok(run(consumer, 'apply'), 'apply');
   await writeReport(consumer);
   consumer.git('add', '-A', 'openspec');
+  // A staged folder change is work undo did not record: it refuses until the index is clean.
+  stops(run(consumer, 'undo'), /index has staged changes under openspec\/schemas\/superspec/);
+  consumer.git('reset', '-q', '--', 'openspec');
   ok(run(consumer, 'undo'), 'undo');
   assert.equal(consumer.git('status', '--porcelain'), 'A  staged\n');
   stops(run(consumer, 'undo'), /nothing was applied/);
@@ -556,6 +567,7 @@ test('a fork that moved outside the schema folder still gets a new stamp', async
   ok(run(consumer, 'apply'), 'apply');
   assert.equal(consumer.git('status', '--porcelain'), ` M ${DIR}/${STAMP}\n`, 'only the stamp changes');
   await writeReport(consumer);
+  assert.doesNotMatch(read(consumer, reportPath(consumer)), /taken from ours/, 'an identical copy has no change rows');
   ok(run(consumer, 'commit'), 'commit');
   assert.equal(
     consumer.git('log', '-1', '--format=%s').trim(),
@@ -805,6 +817,23 @@ test('commit and undo stop when an ignored file appears after apply', async () =
   assert.equal(read(consumer, `${DIR}/late.txt`), 'late\n', 'undo leaves the late ignored file');
 });
 
+test('commit and undo stop when a mode or an empty folder changes after apply', async () => {
+  const { consumer } = await fixture({ keep: true });
+  start(consumer);
+  resolveAll(consumer);
+  ok(run(consumer, 'apply'), 'apply');
+  await writeReport(consumer);
+  const kept = join(consumer.dir, DIR, 'kept.sh');
+  chmodSync(kept, 0o755);
+  stops(run(consumer, 'commit'), /schema folder changed after apply/);
+  stops(run(consumer, 'undo'), /schema folder changed after apply/);
+  chmodSync(kept, 0o644);
+  mkdirSync(join(consumer.dir, DIR, 'late-empty'));
+  stops(run(consumer, 'commit'), /schema folder changed after apply/);
+  stops(run(consumer, 'undo'), /schema folder changed after apply/);
+  assert.equal(read(consumer, `${DIR}/kept.sh`), '#!/bin/sh\nexit 0\n', 'undo leaves the work added after apply');
+});
+
 test('commit refuses a report edited after its hash was recorded', async () => {
   const { consumer } = await fixture();
   start(consumer);
@@ -829,6 +858,20 @@ test('apply refuses a symlinked report folder', async () => {
   assert.equal(consumer.git('status', '--porcelain', '--untracked-files=all', '--ignored'), before);
 });
 
+test('commit refuses a report folder replaced by a symlink after apply', async () => {
+  const { consumer } = await fixture();
+  start(consumer);
+  resolveAll(consumer);
+  ok(run(consumer, 'apply'), 'apply');
+  await writeReport(consumer);
+  // The report is written between apply and commit, so a link swapped in after apply must still stop the commit.
+  renameSync(join(consumer.dir, REPORTS), join(consumer.dir, 'openspec', 'elsewhere'));
+  symlinkSync('elsewhere', join(consumer.dir, REPORTS));
+  const before = consumer.git('status', '--porcelain', '--untracked-files=all', '--ignored');
+  stops(run(consumer, 'commit'), /report must stay inside the checkout/);
+  assert.equal(consumer.git('status', '--porcelain', '--untracked-files=all', '--ignored'), before);
+});
+
 test('merge stops when a file and a folder collide', async () => {
   const { consumer } = await fixture({
     forkCommit: (fork) => fork.write(`${DIR}/templates/example/step.md`, 's\n'),
@@ -841,10 +884,39 @@ test('merge stops when a file and a folder collide', async () => {
   assert.equal(consumer.git('status', '--porcelain'), '', 'the repository is untouched');
 });
 
+test('merge accepts a layout both sides agreed on', async () => {
+  const { consumer } = await fixture({
+    extraBase: { [`${DIR}/templates/example`]: 'a file\n' },
+    forkCommit: async (fork) => {
+      await forkChanges(fork);
+      rmSync(join(fork.dir, DIR, 'templates/example'));
+      await fork.write(`${DIR}/templates/example/step.md`, 's\n');
+    },
+  });
+  rmSync(join(consumer.dir, DIR, 'templates/example'));
+  await consumer.write(`${DIR}/templates/example/step.md`, 's\n');
+  commitAll(consumer, 'chore: the same layout change');
+  ok(run(consumer, 'prepare'), 'prepare');
+  ok(run(consumer, 'merge'), 'merge');
+  assert.equal(
+    statSync(join(work(consumer), 'result', 'templates', 'example')).isDirectory(),
+    true,
+    'the base-only file is deleted by both sides and the folder takes its place',
+  );
+  assert.equal(readWork(consumer, 'result/templates/example/step.md'), 's\n', 'the folder is in the result');
+});
+
 test('merge refuses when the last-byte probe fails', async () => {
   const { consumer } = await fixture();
   ok(run(consumer, 'prepare'), 'prepare');
   stops(run(consumer, 'merge', 'bash', [failingOd()]), /cannot read/);
+  assert.equal(existsSync(join(work(consumer), 'status')), false, 'no status is published');
+});
+
+test('merge refuses when the last-byte read fails before od', async () => {
+  const { consumer } = await fixture();
+  ok(run(consumer, 'prepare'), 'prepare');
+  stops(run(consumer, 'merge', 'bash', [failingTail()]), /cannot read/);
   assert.equal(existsSync(join(work(consumer), 'status')), false, 'no status is published');
 });
 
@@ -879,7 +951,18 @@ test('a changed local file gives a report row even when the fork schema is uncha
     'the report has at least one row',
   );
   ok(run(consumer, 'apply'), 'apply');
-  await writeReport(consumer);
+  const report = await writeReport(
+    consumer,
+    [
+      '# Superspec update',
+      '',
+      "| Source file | Change | Kind | Destination file | Owner's answer |",
+      '|---|---|---|---|---|',
+      '| ours.md | edited | taken from ours | ours.md | - |',
+      '',
+    ].join('\n'),
+  );
+  assert.match(read(consumer, report), /\| taken from ours \|/, 'the local edit has its requested row');
   ok(run(consumer, 'commit'), 'commit');
 });
 
@@ -900,4 +983,55 @@ test('undo stops when the report path is in a later commit', async () => {
   );
   assert.equal(read(consumer, report), '# Superspec update\n\nNo change rows.\n', 'the report is kept');
   assert.equal(read(consumer, `${DIR}/clash.md`), 'OURS\n', 'the applied result is still in place');
+});
+
+test('snapshot re-records an owner-approved fix so commit accepts it', async () => {
+  const { consumer } = await fixture();
+  start(consumer);
+  resolveAll(consumer);
+  ok(run(consumer, 'apply'), 'apply');
+  const report = await writeReport(consumer);
+  await consumer.write(`${DIR}/merged.md`, 'fixed\n');
+  stops(run(consumer, 'commit'), /schema folder changed after apply/);
+  stops(run(consumer, 'undo'), /schema folder changed after apply/);
+  await consumer.write(
+    report,
+    [
+      '# Superspec update',
+      '',
+      "| Source file | Change | Kind | Destination file | Owner's answer |",
+      '|---|---|---|---|---|',
+      '| merged.md | the check fix | taken from ours | merged.md | approved |',
+      '',
+    ].join('\n'),
+  );
+  ok(run(consumer, 'snapshot'), 'snapshot');
+  ok(run(consumer, 'commit'), 'commit');
+  assert.equal(consumer.git('show', `HEAD:${DIR}/merged.md`), 'fixed\n', 'the approved fix is committed');
+});
+
+test('snapshot re-records an owner-approved fix so undo restores it', async () => {
+  const { consumer } = await fixture();
+  start(consumer);
+  resolveAll(consumer);
+  const original = read(consumer, `${DIR}/merged.md`);
+  ok(run(consumer, 'apply'), 'apply');
+  await writeReport(consumer);
+  await consumer.write(`${DIR}/merged.md`, 'fixed\n');
+  stops(run(consumer, 'undo'), /schema folder changed after apply/);
+  ok(run(consumer, 'snapshot'), 'snapshot');
+  ok(run(consumer, 'undo'), 'undo');
+  assert.equal(read(consumer, `${DIR}/merged.md`), original, 'undo restores the copy the update started from');
+  assert.equal(consumer.git('status', '--porcelain'), '');
+});
+
+test('undo refuses a report this run did not record', async () => {
+  const { consumer } = await fixture();
+  start(consumer);
+  resolveAll(consumer);
+  ok(run(consumer, 'apply'), 'apply');
+  const report = reportPath(consumer);
+  await consumer.write(report, '# a report this run did not write\n');
+  stops(run(consumer, 'undo'), /report was not written by this run/);
+  assert.equal(read(consumer, report), '# a report this run did not write\n', 'the foreign report is kept');
 });

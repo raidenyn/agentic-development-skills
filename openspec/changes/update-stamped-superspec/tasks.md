@@ -1,7 +1,7 @@
 ## 1. Update mode
 
 - [x] 1.1 Add `tests/integrations/superspec-setup/update.test.mts`, failing: one-sided changes, add and delete, contradiction, conflict, unfinished-merge and ignore guards, preflight stops, up to date, undo, CRLF, `sh`, one commit and revert
-- [x] 1.2 Add `skills/superspec-setup/references/update.md` with the five marked shell blocks so the test passes
+- [x] 1.2 Add `skills/superspec-setup/references/update.md` with the six marked shell blocks so the test passes
 - [x] 1.3 Add the instructions between the blocks: neighboring edits, contradictions, consistency check, checks, report format, diff review and stop conditions
 
 ## 2. Wording
