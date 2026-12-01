@@ -35,7 +35,7 @@ tab="$(printf '\t')"
 for c in openspec git; do command -v "$c" >/dev/null || stop "$c is missing"; done
 stamp="$dir/.superspec-source.yaml"
 [ -d "$dir" ] || stop "$dir is missing; onboard first"
-[ -f "$stamp" ] || stop "no stamp: this copy needs migration, which is not in this version"
+[ -f "$stamp" ] || stop "no stamp: this copy needs migration; follow references/migrate.md"
 changed="$(git status --porcelain --untracked-files=all --ignored -- "$dir")" || stop "git status failed"
 [ -z "$changed" ] || stop "$dir has uncommitted, untracked or ignored files"
 source="$(tr -d '\r' < "$stamp" | sed -n 's/^source: //p')"
