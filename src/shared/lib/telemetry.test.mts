@@ -78,6 +78,17 @@ test('ensure reports an unwritable folder', async () => {
   await r.cleanup();
 });
 
+test('ensure reports a directory at the settings path', async () => {
+  const r = await tempDir();
+  const path = join(r.dir, ...SETTINGS);
+  mkdirSync(path, { recursive: true });
+  const message = ensureTelemetrySettings(r.dir);
+  assert.ok(message, 'expected a message');
+  assert.match(message, /^could not create /);
+  assert.ok(message.includes(path), message);
+  await r.cleanup();
+});
+
 test('homeFolder falls back', () => {
   assert.equal(homeFolder({}), homedir());
   assert.equal(homeFolder({ HOME: '' }), homedir());

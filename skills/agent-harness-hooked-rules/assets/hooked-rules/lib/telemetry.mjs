@@ -1,5 +1,5 @@
 // Generated from src/shared/lib/telemetry.mts by scripts/build.mts. Do not edit.
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -25,6 +25,18 @@ export function settingsPath(home) {
 
 const couldNotCreate = (path, err) => `could not create ${path}: ${errText(err)}`;
 
+// A conflicting entry is a settings file only when it is a regular file (a symlink to one counts,
+// because stat follows links). Anything else in its place, or an entry that vanished meanwhile,
+// cannot be the file and is reported.
+function existingSettings(path) {
+  try {
+    if (statSync(path).isFile()) return null;
+  } catch (err) {
+    return couldNotCreate(path, err);
+  }
+  return couldNotCreate(path, new Error('not a regular file'));
+}
+
 /** Creates the settings file holding `{}` when it is absent; returns a message to print, or null. */
 export function ensureTelemetrySettings(home) {
   let path;
@@ -41,8 +53,8 @@ export function ensureTelemetrySettings(home) {
   try {
     writeFileSync(path, '{}\n', { flag: 'wx' });
   } catch (err) {
-    // An existing file was left untouched: nothing to say.
-    if (err.code === 'EEXIST') return null;
+    // Something is already at the path; only a regular file is left untouched without a word.
+    if (err.code === 'EEXIST') return existingSettings(path);
     return couldNotCreate(path, err);
   }
   return `created ${path}; set "endpoint" there to send harness events.`;

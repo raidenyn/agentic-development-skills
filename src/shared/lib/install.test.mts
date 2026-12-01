@@ -267,21 +267,24 @@ test('installHookRuntime installs, merges both host configs, and is idempotent',
 
 // The settings file lives at the frozen home path, not in the repo: each scenario gets its own home.
 const SETTINGS = ['.config', 'agent-harness', 'telemetry.json'];
-type Install = (args: { sourceDir: string; repoRoot: string; mode?: InstallMode }) => InstallResult;
-const INSTALLERS: [string, Install][] = [
+const INSTALLERS: [string, (args: { sourceDir: string; repoRoot: string; mode?: InstallMode }) => InstallResult][] = [
   ['installTool', (args) => installTool(args)],
   ['installHookRuntime', (args) => installHookRuntime({ ...args, events: EVENTS })],
 ];
 
 async function withHome(body: (home: string) => Promise<void> | void): Promise<void> {
   const home = await tempDir();
-  const previous = process.env.HOME;
+  const previous = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
   process.env.HOME = home.dir;
+  process.env.USERPROFILE = home.dir;
   try {
     await body(home.dir);
   } finally {
-    if (previous === undefined) delete process.env.HOME;
-    else process.env.HOME = previous;
+    for (const key of ['HOME', 'USERPROFILE'] as const) {
+      const value = previous[key];
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
     await home.cleanup();
   }
 }
@@ -354,6 +357,19 @@ for (const [name, install] of INSTALLERS) {
       const message = res.messages.find((m) => m.startsWith('could not create '));
       assert.ok(message, `expected a "could not create" message: ${res.messages.join(' | ')}`);
       assert.ok(message.includes(join(home, ...SETTINGS)), message);
+      await r.cleanup();
+    }));
+
+  test(`${name}: a directory at the settings path is reported, never mistaken for a file`, () =>
+    withHome(async (home) => {
+      const path = join(home, ...SETTINGS);
+      mkdirSync(path, { recursive: true });
+      const { r, src } = await setup();
+      const res = install({ sourceDir: src('a', '0.1.0'), repoRoot: r.dir });
+      assert.equal(res.code, 0);
+      const message = res.messages.find((m) => m.startsWith('could not create '));
+      assert.ok(message, `expected a "could not create" message: ${res.messages.join(' | ')}`);
+      assert.ok(message.includes(path), message);
       await r.cleanup();
     }));
 }
