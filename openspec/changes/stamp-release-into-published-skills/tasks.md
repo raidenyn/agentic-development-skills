@@ -1,0 +1,25 @@
+## 1. Release stamp in the catalog build
+
+- [ ] 1.1 Add failing tests in `scripts/skills/pages.test.mts`: no `metadata` (exact expected bytes, source unchanged), block `metadata` with four-space children, CRLF frontmatter, other files byte for byte; at build level, flow-style `metadata` and an existing stamp key fail naming the skill and leave no catalog; `stampSkill` unit test for missing frontmatter (the build rejects that earlier in `validate`). Drop `SKILL.md` from the loop in the existing `copies skill files byte for byte` test, because the requirement "Release stamp in the OpenCode catalog" changes it. The new exact-bytes test covers that file. Likewise change `build-pages writes the catalog through the CLI` in `tests/integrations/scripts/skills.test.mts` to assert that the catalog `harness-audit/SKILL.md` equals the source with the stamp lines inserted. Reword the "byte-for-byte copy" CLI help (`scripts/skills.mts`), its golden file `tests/support/fixtures/skills-cli/help.out`, and the `pages.mts` comments to name the stamp exception. The PR report lists all three test and fixture edits
+- [ ] 1.2 Implement `stampSkill(text, version, where)` in `scripts/skills/pages.mts` (design D1, D2), and make `copySkill` stamp only the top-level `SKILL.md`, throwing `BuildError` that names the skill
+- [ ] 1.3 After writing, read each stamped `SKILL.md` back with `readFrontmatter` and fail the build unless `metadata["agentic-development-skills-release"] === version`
+- [ ] 1.4 Test that the stamped catalog built from the real repo (`ROOT`) passes `validate()`: a temporary root with every `opencode/<skill>/` copied to `skills/<skill>/` and `ROOT`'s marketplace, asserting exit code `0`
+
+## 2. Release reader on OpenCode
+
+- [ ] 2.1 Bump `src/hook-runtime/tool.json` to `0.6.0` (the one bump of this PR) and run `pnpm run harness:update` after this and every later `src/` edit, so `.agents/harness/` matches the assets for the verify gate. Move `RELEASE`, `MAX_RELEASE_LENGTH` and `singleRelease` from `src/hook-runtime/lib/claude-release.mts` to a new `src/hook-runtime/lib/release.mts`, keeping `claude-release.test.mts` green, and add `newestRelease` with its unit tests (`0.10.0` > `0.9.0` > `0.10.0-rc.1` ordering, invalid values ignored)
+- [ ] 2.2 Add failing tests in `src/hook-runtime/lib/opencode-release.test.mts` with fixture cache folders: stamped (one release), no cache, no stamp, a dropped skill with an older stamp (the highest wins), version order (`0.10.0` over `0.9.0` and `0.10.0-rc.1`), unstamped beside stamped, `XDG_CACHE_HOME` versus home, only `main` and over-64-character values, a directory named `SKILL.md` and an oversized file skipped, a 33rd catalog not read, reading stops after 512 `SKILL.md` files in total, quoted, single-quoted and plain values
+- [ ] 2.3 Implement `opencodeSkillRelease(env)` in `src/hook-runtime/lib/opencode-release.mts` (design D3): bounded, regular files only, never throws
+- [ ] 2.4 Re-run `pnpm run harness:update` (it rebuilds the assets and `.agents/harness/`, which the integration tests load). In `versionFields` (`src/hook-runtime/lib/versions.mts`), use `opencodeSkillRelease` for host `opencode`; replace `opencode never asks for the skill release` (spec change, listed in the PR report); and add `versions.test.mts` cases: OpenCode with a stamped fixture carries `harness.skills`, and without a stamp the field is absent while the other fields are present
+- [ ] 2.5 Extend `tests/integrations/hook-runtime/telemetry.test.mts` so every OpenCode case sets `XDG_CACHE_HOME` (the child-process FIFO case passes it in its `env`), held until the record is posted. A stamped fixture cache gives `harness.skills` in the posted record, and an empty cache gives a record without it. A FIFO `SKILL.md` beside a stamped skill still gives `0.9.0` without blocking: this case runs in a child under `runBounded` with the `mkfifo` guard as in `fifoSettings`
+
+## 3. Build-to-runtime contract
+
+- [ ] 3.1 In `pages.test.mts`, build a catalog, lay its skill folders out as `<cache>/opencode/skills/<sha1>/<skill>/`, and assert that `opencodeSkillRelease` returns the build version (design D4)
+
+## 4. Ship the tool and docs
+
+- [ ] 4.0 Amend the "byte for byte" sentence in `openspec/changes/publish-skills-releases/specs/skill-distribution-catalogs/spec.md` to name the `SKILL.md` stamp exception (design D5); done during planning, so verify it is still present
+- [ ] 4.1 Re-run `pnpm run harness:update` after any later `src/` edit (the version stays `0.6.0`, bumped once in 2.1), never editing `skills/*/assets/` or `.agents/harness/` by hand
+- [ ] 4.2 In `skills/agent-harness-hook-runtime/SKILL.md`, update the `harness.skills` row: remove "OpenCode" from the absent column, and document the OpenCode source (the highest `metadata.agentic-development-skills-release` stamp in the cache)
+- [ ] 4.3 Run `node scripts/skills.mts validate`, `claude plugin validate .` and `pnpm run check`, and confirm no source skill is stamped: `grep -rn 'agentic-development-skills-release' skills/ --include=SKILL.md` matches only body lines of `agent-harness-hook-runtime/SKILL.md`, none in any frontmatter
