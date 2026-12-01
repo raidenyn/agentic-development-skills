@@ -164,6 +164,78 @@ test('the key outside the frontmatter metadata is ignored', async (t) => {
   assert.equal(opencodeSkillRelease(after.env), undefined);
 });
 
+test('a nested stamp does not override a direct one', async (t) => {
+  const { env } = await cacheWith(t, {
+    c00: { one: `---\nname: demo-skill\nmetadata:\n  owner:\n    ${KEY}: "9.0.0"\n  ${KEY}: "1.2.3"\n---\n` },
+  });
+  assert.equal(opencodeSkillRelease(env), '1.2.3');
+});
+
+test('an anchor at a deeper indent keeps the two-space direct stamp', async (t) => {
+  const { env } = await cacheWith(t, {
+    c00: {
+      one: `---\nname: demo-skill\nmetadata:\n    &details\n  owner:\n    ${KEY}: "9.0.0"\n  ${KEY}: "1.2.3"\n---\n`,
+    },
+  });
+  assert.equal(opencodeSkillRelease(env), '1.2.3');
+});
+
+test('a two-space anchor keeps the four-space direct stamp', async (t) => {
+  const { env } = await cacheWith(t, {
+    c00: { one: `---\nname: demo-skill\nmetadata:\n  &details\n    ${KEY}: "0.9.0"\n    owner: team\n---\n` },
+  });
+  assert.equal(opencodeSkillRelease(env), '0.9.0');
+});
+
+test('standalone property lines before the children do not set the indent', async (t) => {
+  for (const property of ['&details', '!!map', '&a !!map']) {
+    const { env } = await cacheWith(t, {
+      c00: { one: `---\nname: demo-skill\nmetadata:\n  ${property}\n  ${KEY}: "0.9.0"\n  owner: team\n---\n` },
+    });
+    assert.equal(opencodeSkillRelease(env), '0.9.0', property);
+  }
+});
+
+test('an anchor or tag on the header line still yields the stamp', async (t) => {
+  for (const header of ['metadata: &details', 'metadata: !!map', 'metadata: &a !!map']) {
+    const { env } = await cacheWith(t, {
+      c00: { one: `---\nname: demo-skill\n${header}\n  ${KEY}: "0.9.0"\n---\n` },
+    });
+    assert.equal(opencodeSkillRelease(env), '0.9.0', header);
+  }
+});
+
+test('an escaped double-quoted metadata key is read', async (t) => {
+  const { env } = await cacheWith(t, {
+    c00: { one: `---\nname: demo-skill\n"metadat\\x61":\n  ${KEY}: "0.9.0"\n---\n` },
+  });
+  assert.equal(opencodeSkillRelease(env), '0.9.0');
+});
+
+test('an explicit metadata key is read, populated, empty and two-line', async (t) => {
+  const populated = await cacheWith(t, {
+    c00: { one: `---\nname: demo-skill\n? metadata\n:\n  ${KEY}: "0.9.0"\n  owner: team\n---\n` },
+  });
+  assert.equal(opencodeSkillRelease(populated.env), '0.9.0');
+
+  const empty = await cacheWith(t, {
+    c00: { one: `---\nname: demo-skill\n? metadata\n:\n  ${KEY}: "0.9.0"\n---\n` },
+  });
+  assert.equal(opencodeSkillRelease(empty.env), '0.9.0');
+
+  const twoLine = await cacheWith(t, {
+    c00: { one: `---\nname: demo-skill\n?\n  metadata\n:\n  ${KEY}: "0.9.0"\n---\n` },
+  });
+  assert.equal(opencodeSkillRelease(twoLine.env), '0.9.0');
+});
+
+test('a closing delimiter with trailing spaces still ends the frontmatter', async (t) => {
+  const { env } = await cacheWith(t, {
+    c00: { one: `---\nname: demo-skill\nmetadata:\n  ${KEY}: "0.9.0"\n---  \n# Demo\n` },
+  });
+  assert.equal(opencodeSkillRelease(env), '0.9.0');
+});
+
 test('a non-regular SKILL.md is skipped', async (t) => {
   // A folder in place of the file: unit tests cannot make a FIFO, which the same gate refuses.
   const { dir, env } = await cacheWith(t, { c00: { one: stamped('0.9.0') } });
