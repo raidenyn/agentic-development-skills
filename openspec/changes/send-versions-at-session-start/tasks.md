@@ -1,6 +1,6 @@
 ## 1. Test isolation
 
-- [ ] 1.1 Add `tests/support/isolate-home.mts`; import it from `unit-preload.mts` and load it for integration tests in `package.json` and `scripts/affected.mts`; update the expected commands in the affected and verify unit tests and in the verify integration test; the existing suites stay green
+- [x] 1.1 Add `tests/support/isolate-home.mts`; import it from `unit-preload.mts` and load it for integration tests in `package.json` and `scripts/affected.mts`; update the expected commands in the affected and verify unit tests and in the verify integration test; the existing suites stay green
 
 ## 2. Shared telemetry library
 
