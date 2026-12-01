@@ -252,7 +252,7 @@ function closingOffset(text: string, from: number, where: string): number {
 
 /** Parses the frontmatter region for node identity and offsets; it is never re-serialized. */
 function parseFrontmatter(yaml: typeof import('yaml'), region: string, where: string): Document {
-  const doc = yaml.parseDocument(region, { uniqueKeys: false, logLevel: 'error' });
+  const doc = yaml.parseDocument(region, { uniqueKeys: false, logLevel: 'error', keepSourceTokens: true });
   const invalid = doc.errors[0];
   if (invalid !== undefined) {
     throw new BuildError(`${where}: frontmatter is not valid YAML: ${invalid.message}`);
@@ -284,45 +284,59 @@ function nodeRange(yaml: typeof import('yaml'), node: unknown): [number, number,
   return (yaml.isNode(node) ? node.range : undefined) ?? undefined;
 }
 
-/** The byte offset just past the line that holds the metadata key. */
-function metadataLineEnd(
-  text: string,
-  start: number,
-  range: [number, number, number] | undefined,
-  where: string,
-): number {
-  const newline = range === undefined ? -1 : text.indexOf('\n', start + range[0]);
-  if (newline === -1) throw new BuildError(`${where}: cannot locate the metadata block`);
-  return newline + 1;
+/** The column of an explicit `?` key marker, or undefined for an implicit key. */
+function explicitKeyIndent(pair: Pair<unknown, unknown>): number | undefined {
+  return pair.srcToken?.start.find((token) => token.type === 'explicit-key-ind')?.indent;
 }
 
-/** Inserts the stamp before the first item of a block metadata map, at that item's indentation. */
-function stampBlockMap(source: Buffer, text: string, options: MetadataStamp, map: YAMLMap<unknown, unknown>): Buffer {
-  const { yaml, doc, bounds, stamp, where } = options;
-  if (map.items.some((item) => keyText(yaml, doc, item.key) === STAMP_KEY)) {
-    throw new BuildError(`${where}: the release stamp is already present`);
-  }
-  const range = nodeRange(yaml, map.items[0]?.key);
+/** True for a parsed null scalar with no source text, as after `metadata:` or its comment. */
+function isEmptyScalar(yaml: typeof import('yaml'), value: unknown): boolean {
+  if (!yaml.isScalar(value) || value.value !== null) return false;
+  const range = value.range;
+  return range !== null && range !== undefined && range[0] === range[1];
+}
+
+/** The indentation of the metadata block's first entry, or two spaces when it has none. */
+function entryIndent(text: string, options: MetadataStamp, map: YAMLMap<unknown, unknown>): string {
+  const first = map.items[0];
+  if (first === undefined) return '  ';
+  const explicit = explicitKeyIndent(first);
+  if (explicit !== undefined) return ' '.repeat(explicit);
+  const { yaml, bounds, where } = options;
+  const range = nodeRange(yaml, first.key);
   if (range === undefined) throw new BuildError(`${where}: cannot locate the metadata block`);
   const keyOffset = bounds.start + range[0];
   const lineStart = text.lastIndexOf('\n', keyOffset - 1) + 1;
-  const indent = /^[ \t]*/.exec(text.slice(lineStart, keyOffset))?.[0] ?? '';
-  return insertAt(source, lineStart, `${indent}${stamp}${bounds.eol}`);
+  return /^[ \t]*/.exec(text.slice(lineStart, keyOffset))?.[0] ?? '  ';
+}
+
+/** Inserts the stamp right after the metadata header line, at indent. */
+function insertAfterHeader(source: Buffer, text: string, options: MetadataStamp, indent: string): Buffer {
+  const { yaml, pair, bounds, stamp, where } = options;
+  const range = nodeRange(yaml, pair.key);
+  const newline = range === undefined ? -1 : text.indexOf('\n', bounds.start + range[1]);
+  if (newline === -1) throw new BuildError(`${where}: cannot locate the metadata header line`);
+  return insertAt(source, newline + 1, `${indent}${stamp}${bounds.eol}`);
 }
 
 /** Adds the stamp to an existing metadata pair, or throws when its value cannot take one. */
 function stampMetadata(source: Buffer, text: string, options: MetadataStamp): Buffer {
-  const { yaml, pair, bounds, stamp, where } = options;
+  const { yaml, doc, pair, where } = options;
+  if (explicitKeyIndent(pair) !== undefined) {
+    throw new BuildError(`${where}: an explicit '?' key cannot carry the release stamp`);
+  }
   const value = pair.value;
-  if (value === null || (yaml.isScalar(value) && value.value === null)) {
-    const end = metadataLineEnd(text, bounds.start, nodeRange(yaml, pair.key), where);
-    return insertAt(source, end, `  ${stamp}${bounds.eol}`);
+  if (value === null || isEmptyScalar(yaml, value)) {
+    return insertAfterHeader(source, text, options, '  ');
   }
   if (!yaml.isMap(value)) throw new BuildError(`${where}: metadata must be a block mapping`);
   if (value.flow === true) {
     throw new BuildError(`${where}: metadata must be a block mapping, not flow style`);
   }
-  return stampBlockMap(source, text, options, value);
+  if (value.items.some((item) => keyText(yaml, doc, item.key) === STAMP_KEY)) {
+    throw new BuildError(`${where}: the release stamp is already present`);
+  }
+  return insertAfterHeader(source, text, options, entryIndent(text, options, value));
 }
 
 /** A copy of source with text inserted at byte offset, keeping every other byte. */

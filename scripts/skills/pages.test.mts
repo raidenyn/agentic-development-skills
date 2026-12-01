@@ -147,6 +147,15 @@ function stampText(text: string, where = 'demo-skill'): string {
   return stampSkill(Buffer.from(text), '0.9.0', where, yaml).toString('utf8');
 }
 
+/** Parses the frontmatter of a stamped output, asserting that it is valid YAML. */
+function stampedFrontmatter(output: string): unknown {
+  const start = output.indexOf('\n') + 1;
+  const end = output.indexOf('\n---', start);
+  const doc = yaml.parseDocument(output.slice(start, end), { uniqueKeys: false });
+  assert.deepEqual(doc.errors, []);
+  return doc.toJS();
+}
+
 test('stamps a skill without metadata', async () => {
   const repo = await demoRepo();
   const out = await outDir();
@@ -263,11 +272,11 @@ test('stampSkill treats a commented metadata line as block style', () => {
   );
 });
 
-test('stampSkill takes the indent from the first real child', () => {
+test('stampSkill places the stamp after the header, before comments', () => {
   const text = '---\nname: demo-skill\ndescription: Use when testing.\nmetadata:\n  # note\n\n    owner: team\n---\n';
   assert.equal(
     stampText(text),
-    text.replace('    owner: team\n', '    agentic-development-skills-release: "0.9.0"\n    owner: team\n'),
+    text.replace('metadata:\n', 'metadata:\n    agentic-development-skills-release: "0.9.0"\n'),
   );
 });
 
@@ -326,12 +335,13 @@ test('stampSkill rejects an escaped existing stamp', () => {
   );
 });
 
-test('stampSkill recognizes an explicit metadata key', () => {
-  const text = '---\nname: demo-skill\ndescription: Use when testing.\n? metadata\n:\n  owner: team\n---\n# Demo\n';
-  assert.equal(
-    stampText(text),
-    text.replace('  owner: team\n', '  agentic-development-skills-release: "0.9.0"\n  owner: team\n'),
-  );
+test('stampSkill rejects an explicit metadata key', () => {
+  for (const value of ['  owner: team\n', '']) {
+    assertStampFails(
+      `---\nname: demo-skill\ndescription: Use when testing.\n? metadata\n:\n${value}---\n# Demo\n`,
+      'demo-skill',
+    );
+  }
 });
 
 test('stampSkill rejects an explicit existing stamp', () => {
@@ -340,6 +350,38 @@ test('stampSkill rejects an explicit existing stamp', () => {
       '  ? agentic-development-skills-release\n  : "0.1.0"\n---\n# Demo\n',
     'demo-skill',
   );
+});
+
+test('stampSkill keeps a single-line explicit child key valid', () => {
+  const text = '---\nname: demo-skill\ndescription: Use when testing.\nmetadata:\n  ? owner\n  : team\n---\n# Demo\n';
+  const output = stampText(text);
+  assert.equal(output, text.replace('metadata:\n', 'metadata:\n  agentic-development-skills-release: "0.9.0"\n'));
+  assert.deepEqual(stampedFrontmatter(output), {
+    name: 'demo-skill',
+    description: 'Use when testing.',
+    metadata: { 'agentic-development-skills-release': '0.9.0', owner: 'team' },
+  });
+});
+
+test('stampSkill keeps a multiline explicit child key valid', () => {
+  const text =
+    '---\nname: demo-skill\ndescription: Use when testing.\nmetadata:\n  ?\n    owner\n  : team\n---\n# Demo\n';
+  const output = stampText(text);
+  assert.equal(output, text.replace('metadata:\n', 'metadata:\n  agentic-development-skills-release: "0.9.0"\n'));
+  assert.deepEqual(stampedFrontmatter(output), {
+    name: 'demo-skill',
+    description: 'Use when testing.',
+    metadata: { 'agentic-development-skills-release': '0.9.0', owner: 'team' },
+  });
+});
+
+test('stampSkill rejects a non-mapping metadata value', () => {
+  for (const value of ['null', '~', 'foo', '[a, b]']) {
+    assertStampFails(
+      `---\nname: demo-skill\ndescription: Use when testing.\nmetadata: ${value}\n---\n# Demo\n`,
+      'demo-skill',
+    );
+  }
 });
 
 test('stampSkill rejects a delimiter prefix as the closing line', () => {
@@ -398,6 +440,7 @@ test('a stamp failure leaves no catalog', async () => {
         '  agentic-development-skills-release: "0.1.0"\n---\n# Demo\n',
     ],
     ['prefix', '---\nname: demo-skill\ndescription: Use when testing build-pages.\n---junk\n'],
+    ['null', '---\nname: demo-skill\ndescription: Use when testing build-pages.\nmetadata: null\n---\n# Demo\n'],
   ];
   for (const [label, source] of cases) {
     const repo = await demoRepo({ 'SKILL.md': source });
