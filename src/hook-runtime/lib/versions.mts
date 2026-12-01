@@ -116,6 +116,8 @@ export async function reportSessionStart(report: SessionStartReport): Promise<vo
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
     // One deadline covers preparation as well as transport: `postEvent` bounds its own fetch, but a
     // blocked reader or a send that ignores its signal must not hold the hook past the send budget.
+    const now = report.now ?? Date.now;
+    const startedAt = now();
     let timer: NodeJS.Timeout | undefined;
     const deadline = new Promise<void>((resolve) => {
       timer = setTimeout(resolve, SEND_TIMEOUT_MS);
@@ -126,10 +128,14 @@ export async function reportSessionStart(report: SessionStartReport): Promise<vo
       const endpoint = readEndpoint(homeFolder(env));
       if (endpoint === null) return;
       const fields = versionFields(report.repoRoot, report.host, env);
+      // Preparation can outlast the budget: never start a request that would outlive the deadline.
+      const remaining = startedAt + SEND_TIMEOUT_MS - now();
+      if (remaining <= 0) return;
       await postEvent(
         endpoint,
         { name: 'harness.versions', sessionId: report.sessionId, agentId: report.agentId, host: report.host, fields },
         report.send,
+        Math.max(1, remaining),
       );
     })();
     try {

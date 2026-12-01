@@ -81,7 +81,15 @@ function linkEscapes(root, target, link) {
   let real = resolved;
   try {
     real = realpathSync(resolved);
-  } catch {}
+  } catch {
+    // The link target is missing: its deepest existing ancestor decides where a read would land
+    // (`link -> hop/missing` still escapes when `hop` resolves outside the repository).
+    try {
+      real = realpathSync(existingAncestor(resolved));
+    } catch {
+      return true;
+    }
+  }
   return !inside(root, real);
 }
 

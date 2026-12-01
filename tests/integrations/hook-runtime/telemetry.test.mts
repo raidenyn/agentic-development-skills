@@ -4,13 +4,15 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { Server } from 'node:http';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { CLAUDE_EVENTS } from '../../../src/hook-runtime/lib/claude-adapter.mts';
+import { createOpencodePlugin } from '../../../src/hook-runtime/lib/opencode-adapter.mts';
+import { createRuntime } from '../../../src/hook-runtime/lib/runtime.mts';
 import { installHookRuntime, installTool } from '../../../src/shared/lib/install.mts';
 import { ASSETS } from '../../support/assets.mts';
 import { fakeOpencodeServer } from '../../support/opencode.mts';
@@ -157,20 +159,19 @@ async function runInstalledClaude(repo: string, home: string, payload: unknown):
   assert.equal(out.code, 0, out.stderr);
 }
 
-// A settings path that is a FIFO with no writer blocks readFileSync forever. Run the built entry in
-// a child with a kill timer, so a regression fails the test instead of hanging the suite.
-function runInstalledClaudeBounded(
-  repo: string,
-  home: string,
-  payload: unknown,
-  timeoutMs = 3000,
+// A child with a parent-enforced kill timer: a regression that blocks the child fails the test
+// instead of hanging the suite.
+function runBounded(
+  argv: string[],
+  {
+    cwd,
+    env,
+    input,
+    timeoutMs = 3000,
+  }: { cwd?: string; env?: NodeJS.ProcessEnv; input?: string; timeoutMs?: number } = {},
 ): Promise<{ code: number | null; stderr: string; timedOut: boolean }> {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [join(repo, '.agents', 'harness', 'hook-runtime', 'claude.mjs')], {
-      cwd: repo,
-      env: { ...process.env, HOME: home, CLAUDE_PROJECT_DIR: repo },
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
+    const child = spawn(argv[0] as string, argv.slice(1), { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
     let stderr = '';
     let timedOut = false;
     child.stderr.on('data', (d: Buffer) => (stderr += d));
@@ -187,7 +188,30 @@ function runInstalledClaudeBounded(
       resolve({ code, stderr, timedOut });
     });
     child.stdin.on('error', () => {});
-    child.stdin.end(JSON.stringify(payload));
+    child.stdin.end(input ?? '');
+  });
+}
+
+// A settings path that is a FIFO with no writer blocks readFileSync forever: run the built entry in
+// a child so the kill timer above catches it.
+function runInstalledClaudeBounded(
+  repo: string,
+  home: string,
+  payload: unknown,
+  timeoutMs = 3000,
+): Promise<{ code: number | null; stderr: string; timedOut: boolean }> {
+  return runBounded([process.execPath, join(repo, '.agents', 'harness', 'hook-runtime', 'claude.mjs')], {
+    cwd: repo,
+    env: { ...process.env, HOME: home, CLAUDE_PROJECT_DIR: repo },
+    input: JSON.stringify(payload),
+    timeoutMs,
+  });
+}
+
+// A source adapter over one in-process handler, for tests that must hold a startup handler pending.
+function sourcePlugin(handler: any) {
+  return createOpencodePlugin({
+    runtimeFactory: async ({ repoRoot, host }) => createRuntime({ repoRoot, host, handlers: [handler] }),
   });
 }
 
@@ -336,8 +360,17 @@ test('opencode: a lookup miss corrected to a child sends nothing', async () => {
   await withAddress(home, receiver.url);
   const prompt = fixture('opencode', 'session.prompt', repo.dir);
   const child = 'ses_misschild5ffe7X3k5Q6cF7eOyd';
-  const parent = 'ses_missparent5ffe7X3k5Q6cF7eOy';
+  const parent = 'ses_missparent5ffe7X3k5Q6cF7eOJy';
   let confirmed = false;
+  const seen: { type: string; sessionId: string; agentId: string }[] = [];
+  const handler = {
+    name: 'record',
+    events: ['session.start', 'prompt'],
+    handle: (e: any, c: any) => {
+      seen.push({ type: e.type, sessionId: c.sessionId, agentId: c.agentId });
+      return null;
+    },
+  };
   const server = fakeOpencodeServer({ sessions: {} });
   const f = server.ctx(repo.dir, {
     get: async (sessionID: string) => {
@@ -348,19 +381,88 @@ test('opencode: a lookup miss corrected to a child sends nothing', async () => {
   });
 
   await withHome(home.dir, async () => {
-    const dispose = await opencodePlugin.setup(f.ctx);
+    const dispose = await sourcePlugin(handler).setup(f.ctx);
     try {
-      // The first event walks the miss: the provisional (child, main), which must not report.
+      // The prompt resolves on the provisional identity: the lookup is still a miss and the startup
+      // handler ran as (child, main). The correction only arrives afterwards.
       await f.hooks['session.prompt']({ ...prompt, sessionID: child });
-      // The correction arrives as a seed: the same session is a child now.
-      server.emit('session.created', child, { parentID: parent });
+      assert.equal(confirmed, false, 'the prompt resolved while the lookup was still a miss');
+      assert.deepEqual(
+        seen.map((s) => [s.type, s.sessionId, s.agentId]),
+        [
+          ['session.start', child, 'main'],
+          ['prompt', child, 'main'],
+        ],
+        'the provisional startup ran before the correction',
+      );
+      // The seed confirms the same session as a child and drops the provisional identity.
+      server.emit('session.created', child, { parentID: parent, location: { directory: repo.dir } });
       confirmed = true;
-      await sleep(300);
+      await sleep(100);
+      assert.deepEqual(receiver.requests, [], 'the correction sends nothing');
     } finally {
       await dispose();
     }
   });
-  assert.deepEqual(receiver.requests, []);
+});
+
+test('opencode: a seed confirming a root during startup sends one record', async () => {
+  const repo = await runtimeRepo();
+  const home = await homeDir();
+  const receiver = await recordingReceiver();
+  cleanups.push(receiver.close);
+  await withAddress(home, receiver.url);
+  const prompt = fixture('opencode', 'session.prompt', repo.dir);
+  const root = 'ses_seedroot5ffe7X3k5Q6cF7eOyd0';
+  let confirmed = false;
+  let started!: () => void;
+  const startup = new Promise<void>((resolve) => (started = resolve));
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const handler = {
+    name: 'hold',
+    events: ['session.start'],
+    handle: async () => {
+      started();
+      await gate;
+      return null;
+    },
+  };
+  const server = fakeOpencodeServer({ sessions: {} });
+  const f = server.ctx(repo.dir, {
+    get: async (sessionID: string) => {
+      if (sessionID !== root) return { id: sessionID };
+      if (!confirmed) throw new Error('the root lookup missed');
+      return { id: root };
+    },
+  });
+
+  await withHome(home.dir, async () => {
+    const dispose = await sourcePlugin(handler).setup(f.ctx);
+    try {
+      const call = f.hooks['session.prompt']({ ...prompt, sessionID: root });
+      await startup; // the startup handler is pending on the provisional miss
+      assert.equal(confirmed, false, 'the startup runs while the lookup is still a miss');
+      // The folder-bearing seed settles the record as a root and drops the provisional identity.
+      confirmed = true;
+      server.emit('session.created', root, { location: { directory: repo.dir } });
+      await sleep(50);
+      release();
+      await call;
+      await until(() => receiver.requests.length === 1, 4000, 'one record');
+      await sleep(100);
+      assert.equal(receiver.requests.length, 1, 'the root reports exactly once');
+    } finally {
+      await dispose();
+    }
+  });
+
+  const [request] = receiver.requests;
+  assert.ok(request);
+  const attrs = attributes(request.body);
+  assert.equal(attrs['session.id'], root);
+  assert.equal(attrs['agent.id'], 'main');
+  assert.equal(attrs['agent.host'], 'opencode');
 });
 
 // ---- a settings path that would block -----------------------------------------------------------
@@ -382,24 +484,41 @@ test('opencode: a FIFO at the settings path lets the prompt hook finish', async 
   const repo = await runtimeRepo();
   const home = await homeDir();
   if (!fifoSettings(home)) return t.skip('mkfifo is not available');
-  const prompt = fixture('opencode', 'session.prompt', repo.dir);
-  const root = prompt.sessionID;
-  const server = fakeOpencodeServer({ sessions: { [root]: { id: root } } });
-  const f = server.ctx(repo.dir);
+  const marker = join(home.dir, 'opencode-fifo-done');
+  const script = join(home.dir, 'opencode-fifo-child.mts');
+  const sid = 'ses_fifochild5ffe7X3k5Q6cF7eOyd';
+  const support = pathToFileURL(join(import.meta.dirname, '..', '..', 'support', 'opencode.mts')).href;
+  const plugin = pathToFileURL(join(ASSETS.hookRuntime, 'opencode', 'index.mjs')).href;
+  await home.write(
+    'opencode-fifo-child.mts',
+    [
+      "import { writeFileSync } from 'node:fs';",
+      "import { pathToFileURL } from 'node:url';",
+      `import { fakeOpencodeServer } from ${JSON.stringify(support)};`,
+      `const { default: plugin } = await import(${JSON.stringify(plugin)});`,
+      `const sid = ${JSON.stringify(sid)};`,
+      `const server = fakeOpencodeServer({ sessions: { [sid]: { id: sid } } });`,
+      `const f = server.ctx(${JSON.stringify(repo.dir)});`,
+      'const dispose = await plugin.setup(f.ctx);',
+      "await f.hooks['session.prompt']({ sessionID: sid, prompt: { text: 'x' } });",
+      'await new Promise((resolve) => setTimeout(resolve, 100));',
+      'await dispose();',
+      `writeFileSync(${JSON.stringify(marker)}, 'ok');`,
+      '',
+    ].join('\n'),
+  );
 
-  await withHome(home.dir, async () => {
-    const dispose = await opencodePlugin.setup(f.ctx);
-    try {
-      const started = performance.now();
-      await f.hooks['session.prompt']({ ...prompt });
-      // Let the one-turn-deferred report run too: it must not block on the FIFO either.
-      await sleep(100);
-      const elapsed = performance.now() - started;
-      assert.ok(elapsed < 3000, `the prompt hook and report took ${Math.round(elapsed)} ms`);
-    } finally {
-      await dispose();
-    }
+  const started = performance.now();
+  const out = await runBounded([process.execPath, '--disable-warning=ExperimentalWarning', script], {
+    cwd: repo.dir,
+    env: { ...process.env, HOME: home.dir },
+    timeoutMs: 3000,
   });
+  const elapsed = performance.now() - started;
+  assert.equal(out.timedOut, false, 'the child returned instead of blocking on the FIFO');
+  assert.equal(out.code, 0, out.stderr);
+  assert.equal(existsSync(marker), true, 'the prompt hook resolved and wrote the marker');
+  assert.ok(elapsed < 3000, `the child returned in ${Math.round(elapsed)} ms`);
 });
 
 // ---- a receiver that never answers --------------------------------------------------------------

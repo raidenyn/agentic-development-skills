@@ -135,7 +135,7 @@ export function logRecord(event, nowMs) {
 }
 
 /** Posts one record to `<endpoint>/v1/logs` and swallows every failure, including a slow receiver. */
-export async function postEvent(endpoint, event, send) {
+export async function postEvent(endpoint, event, send, timeoutMs = SEND_TIMEOUT_MS) {
   try {
     // Resolved per call, never captured at module load: tests replace the global fetch.
     const post = send ?? globalThis.fetch;
@@ -147,7 +147,7 @@ export async function postEvent(endpoint, event, send) {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(logRecord(event, Date.now())),
       redirect: 'error',
-      signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+      signal: AbortSignal.timeout(Math.max(1, timeoutMs)),
     });
   } catch {}
 }

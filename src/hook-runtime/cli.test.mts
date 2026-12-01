@@ -61,3 +61,15 @@ test('check rejects a dangling symlink whose target is outside the repository', 
   await repo.cleanup();
   await outside.cleanup();
 });
+
+test('check rejects an indirect dangling link through an outside directory', async () => {
+  const outside = await tempDir();
+  const repo = await fakeRepo({ files: config({ buildFiles: ['link'] }) });
+  symlinkSync(outside.dir, join(repo.dir, 'hop'), 'dir');
+  symlinkSync(join('hop', 'missing.txt'), join(repo.dir, 'link'));
+  const errors = sectionErrors(repo.dir);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0] ?? '', /"hook-runtime\.buildFiles"/);
+  await repo.cleanup();
+  await outside.cleanup();
+});

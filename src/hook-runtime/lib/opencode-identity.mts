@@ -277,15 +277,25 @@ export async function identityWithin(state: State, records: Records, sid: string
   return 'timedOut' in r || 'error' in r ? { sessionId: sid, agentId: 'main' } : r.value;
 }
 
+// A root proven by what this instance already settled, without a new host lookup: a known parent of
+// null, or a settled record with no parent. A parent, a miss or no record proves nothing.
+function settledRecordRoot(state: State, sid: string): boolean {
+  if (state.parents.has(sid)) return state.parents.get(sid) === null;
+  const rec = state.records.get(sid)?.result;
+  return rec !== undefined && isRec(rec) && rec.parentID === null;
+}
+
 // An identity a session-start report may use: settled at `who` for this session and not a provisional
 // root derived from a missed lookup. Dispatch and ownership keep using the provisional identity; only
 // a report needs an affirmative root, because a missed child lookup is indistinguishable from a root
-// until the correction arrives.
+// until the correction arrives. A seed can settle the record as a root and drop the provisional
+// identity while the startup handler is pending, so the settled record also confirms a root.
 export function isSettledRoot(state: State, sid: string, who: Who): boolean {
   if (who.agentId !== 'main' || who.sessionId !== sid) return false;
   if (state.provisional.has(sid)) return false;
   const settled = state.identityValues.get(sid);
-  return settled?.sessionId === who.sessionId && settled.agentId === who.agentId;
+  if (settled?.sessionId === who.sessionId && settled.agentId === who.agentId) return true;
+  return settledRecordRoot(state, sid);
 }
 
 export function createIdentity(host: Host, state: State, records: Records): Identity {

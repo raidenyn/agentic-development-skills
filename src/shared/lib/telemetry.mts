@@ -135,7 +135,12 @@ export function logRecord(event: HarnessEventRecord, nowMs: number): object {
 }
 
 /** Posts one record to `<endpoint>/v1/logs` and swallows every failure, including a slow receiver. */
-export async function postEvent(endpoint: string, event: HarnessEventRecord, send?: typeof fetch): Promise<void> {
+export async function postEvent(
+  endpoint: string,
+  event: HarnessEventRecord,
+  send?: typeof fetch,
+  timeoutMs: number = SEND_TIMEOUT_MS,
+): Promise<void> {
   try {
     // Resolved per call, never captured at module load: tests replace the global fetch.
     const post = send ?? globalThis.fetch;
@@ -147,7 +152,7 @@ export async function postEvent(endpoint: string, event: HarnessEventRecord, sen
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(logRecord(event, Date.now())),
       redirect: 'error',
-      signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+      signal: AbortSignal.timeout(Math.max(1, timeoutMs)),
     });
   } catch {}
 }

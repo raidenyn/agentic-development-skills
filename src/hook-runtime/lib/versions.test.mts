@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fakeRepo, tempDir } from '../../../tests/support/temp.mts';
 import type { TempDir } from '../../../tests/support/temp.mts';
+import { SEND_TIMEOUT_MS } from '../../shared/lib/telemetry.mts';
 import type { SessionStartReport } from './versions.types.mts';
 import { buildFilesProblem, reportSessionStart, versionFields } from './versions.mts';
 
@@ -250,11 +251,33 @@ test('reportSessionStart resolves when the invoked send rejects', async () => {
 test('reportSessionStart returns when a send never settles', async () => {
   const home = await homeWithEndpoint();
   const repo = await repoWith();
-  const send = (() => new Promise<Response>(() => {})) as typeof fetch;
+  let calls = 0;
+  const send = (() => {
+    calls++;
+    return new Promise<Response>(() => {});
+  }) as typeof fetch;
   const started = performance.now();
   await reportSessionStart(reportAt(repo.dir, home.dir, { send }));
   const elapsed = performance.now() - started;
+  assert.equal(calls, 1, 'the sender is invoked exactly once');
   assert.ok(elapsed >= 800 && elapsed < 2000, `the report returned in ${Math.round(elapsed)} ms`);
+  await repo.cleanup();
+  await home.cleanup();
+});
+
+test('reportSessionStart starts no request when preparation spent the budget', async () => {
+  const home = await homeWithEndpoint();
+  const repo = await repoWith();
+  const { calls, send } = fakeSend();
+  // The report's first reading is the start; the second is the budget check after preparation.
+  const readings = [0, SEND_TIMEOUT_MS + 1];
+  let reads = 0;
+  const now = () => readings[Math.min(reads++, readings.length - 1)] as number;
+  const started = performance.now();
+  await reportSessionStart(reportAt(repo.dir, home.dir, { send, now }));
+  const elapsed = performance.now() - started;
+  assert.equal(calls.length, 0, 'a request would outlive the deadline, so none starts');
+  assert.ok(elapsed < 500, `the report returned in ${Math.round(elapsed)} ms`);
   await repo.cleanup();
   await home.cleanup();
 });

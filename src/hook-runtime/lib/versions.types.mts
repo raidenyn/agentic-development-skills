@@ -7,4 +7,5 @@ export interface SessionStartReport {
   afterCompact?: boolean;
   env?: NodeJS.ProcessEnv; // default process.env
   send?: typeof fetch;
+  now?: () => number; // default Date.now; a test seam for the send budget
 }
