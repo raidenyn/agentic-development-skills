@@ -88,9 +88,10 @@ function ok(out: Ran, label: string): void {
   assert.equal(out.status, 0, `${label}:\n${out.stderr}`);
 }
 
-/** An expected refusal: exit 1 and the `stop:` reason on stderr. */
+/** An expected refusal: exit 1 and a `stop: ` line naming the reason. */
 function stops(out: Ran, reason: RegExp): void {
   assert.equal(out.status, 1, `expected a stop, got exit ${out.status}:\n${out.stdout}`);
+  assert.match(out.stderr, /^stop: /m);
   assert.match(out.stderr, reason);
 }
 
@@ -238,13 +239,12 @@ function statusOf(repo: TempRepo): Record<string, string> {
   );
 }
 
+/** The date `date +%F` gives now; only a test that writes the report before prepare reads the clock. */
 const today = (): string => execFileSync('date', ['+%F'], { encoding: 'utf8' }).trim();
 
-/** The report path a run at `theirs` writes, without needing a work folder. */
-const reportFor = (theirs: string): string => `${REPORTS}/${today()}-${theirs.slice(0, 7)}.md`;
-
+/** The report path of the run prepare recorded: its date and the fork commit's first 7. */
 function reportPath(repo: TempRepo): string {
-  return reportFor(readWork(repo, 'theirs-commit').trim());
+  return `${REPORTS}/${readWork(repo, 'date').trim()}-${readWork(repo, 'theirs-commit').trim().slice(0, 7)}.md`;
 }
 
 async function writeReport(repo: TempRepo): Promise<string> {
@@ -504,6 +504,9 @@ test('CRLF checkouts update like LF ones', async () => {
   appendWork(consumer, 'answered', 'mod.md\n');
   writeWork(consumer, 'result/clash.md', 'a\r\n<<<<<<< ours\r\nx\r\n||||||| base\r\ny\r\n>>>>>>> theirs\r\n');
   stops(run(consumer, 'apply'), /conflict markers/);
+  // A bare CRLF separator, with no labelled line, is a leftover marker too.
+  writeWork(consumer, 'result/clash.md', 'a\r\n=======\r\nb\r\n');
+  stops(run(consumer, 'apply'), /conflict markers/);
 });
 
 test('a fork that moved outside the schema folder still gets a new stamp', async () => {
@@ -568,7 +571,8 @@ test('the blocks run under sh too', async () => {
 
 test('apply refuses a report path that is already taken', async () => {
   const { consumer, theirs } = await fixture();
-  const report = reportFor(theirs);
+  // The report must be there before prepare records the date, so read the clock here.
+  const report = `${REPORTS}/${today()}-${theirs.slice(0, 7)}.md`;
   await consumer.write(report, '# an earlier report\n');
   consumer.git('add', '--', report);
   consumer.git('commit', '-q', '-m', 'chore: an earlier report');
@@ -577,6 +581,19 @@ test('apply refuses a report path that is already taken', async () => {
   stops(run(consumer, 'apply'), /report path is already taken/);
   assert.equal(read(consumer, report), '# an earlier report\n', 'the earlier report is unchanged');
   assert.equal(consumer.git('status', '--porcelain'), '');
+});
+
+test('apply refuses a report path that is staged but deleted', async () => {
+  const { consumer, theirs } = await fixture();
+  // The report must be there before prepare records the date, so read the clock here.
+  const report = `${REPORTS}/${today()}-${theirs.slice(0, 7)}.md`;
+  await consumer.write(report, '# an earlier report\n');
+  consumer.git('add', '--', report);
+  rmSync(join(consumer.dir, report));
+  start(consumer);
+  resolveAll(consumer);
+  stops(run(consumer, 'apply'), /report path is already taken/);
+  assert.match(consumer.git('status', '--porcelain', '--', report), /^AD /, 'the staged report is untouched');
 });
 
 test('an incoming ignore rule does not drop a result file', async () => {
@@ -593,10 +610,25 @@ test('an incoming ignore rule does not drop a result file', async () => {
   const out = run(consumer, 'apply');
   stops(out, /ignore rule/);
   assert.match(out.stderr, /run the undo block/);
+  // Writing the report and committing must not bypass the post-copy check.
+  await writeReport(consumer);
+  stops(run(consumer, 'commit'), /ignore rule/);
   ok(run(consumer, 'undo'), 'undo');
   assert.equal(consumer.git('status', '--porcelain'), '');
   assert.equal(existsSync(join(consumer.dir, DIR, '.gitignore')), false, 'the incoming ignore rule is gone');
   assert.equal(existsSync(join(consumer.dir, DIR, 'new.md')), false, 'the file it hid is gone');
+});
+
+test('commit refuses an ignore rule added after apply', async () => {
+  const { consumer } = await fixture();
+  start(consumer);
+  resolveAll(consumer);
+  ok(run(consumer, 'apply'), 'apply');
+  await writeReport(consumer);
+  await consumer.write(`${DIR}/.gitignore`, 'new.md\n');
+  stops(run(consumer, 'commit'), /ignore rule/);
+  ok(run(consumer, 'undo'), 'undo');
+  assert.equal(consumer.git('status', '--porcelain'), '');
 });
 
 test('merge refuses to publish a status it could not append', async () => {
@@ -619,5 +651,13 @@ test('a setext heading in a merged file is not a conflict marker', async () => {
   start(consumer);
   resolveAll(consumer);
   writeWork(consumer, 'result/merged.md', 'Title\n=======\nbody\n');
+  ok(run(consumer, 'apply'), 'apply');
+});
+
+test('a setext heading in a resolved conflict is not a conflict marker', async () => {
+  const { consumer } = await fixture();
+  start(consumer);
+  appendWork(consumer, 'answered', 'mod.md\n');
+  writeWork(consumer, 'result/clash.md', 'Title\n=======\n\nbody\n');
   ok(run(consumer, 'apply'), 'apply');
 });
