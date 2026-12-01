@@ -301,6 +301,7 @@ test('build-pages writes the catalog through the CLI', async () => {
       env: { GITHUB_REPOSITORY: 'raidenyn/agentic-development-skills' },
     });
     assert.equal(result.code, 0, result.stderr);
+    assert.equal(result.stderr, '', 'build-pages wrote to stderr');
     const index = JSON.parse(readFileSync(join(out, 'opencode', 'index.json'), 'utf8'));
     const names = index.skills.map((skill: { name: string }) => skill.name);
     assert.ok(names.includes('harness-audit'), names.join(', '));

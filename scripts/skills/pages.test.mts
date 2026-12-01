@@ -9,11 +9,13 @@ import { join, relative, resolve, sep } from 'node:path';
 import test, { after } from 'node:test';
 
 import { makeRepo } from '../../tests/support/skills-repo.mts';
+import { loadYaml } from './frontmatter.mts';
 import { BuildError, buildPages, checkPublishPath, htmlEscape, stampSkill } from './pages.mts';
 import { pyRepr } from './pyformat.mts';
 
 const ROOT = resolve(import.meta.dirname, '..', '..');
 const DEMO_SKILL_MD = '---\nname: demo-skill\ndescription: Use when testing build-pages.\n---\n# Demo\n';
+const yaml = await loadYaml();
 
 const root = await mkdtemp(join(tmpdir(), 'pages-'));
 
@@ -135,14 +137,14 @@ async function builtSkillMd(source: string): Promise<string> {
 /** Asserts that stampSkill rejects text with a BuildError whose message names where. */
 function assertStampFails(text: string, where: string): void {
   assert.throws(
-    () => stampSkill(Buffer.from(text), '0.9.0', where),
+    () => stampSkill(Buffer.from(text), '0.9.0', where, yaml),
     (error: unknown): boolean => error instanceof BuildError && error.message.includes(where),
   );
 }
 
 /** stampSkill's bytes as UTF-8 text, for the ASCII fixtures below. */
 function stampText(text: string, where = 'demo-skill'): string {
-  return stampSkill(Buffer.from(text), '0.9.0', where).toString('utf8');
+  return stampSkill(Buffer.from(text), '0.9.0', where, yaml).toString('utf8');
 }
 
 test('stamps a skill without metadata', async () => {
@@ -232,10 +234,12 @@ test('copies other files byte for byte', async () => {
 });
 
 test('stampSkill rejects flow-style metadata', () => {
-  assertStampFails(
-    '---\nname: demo-skill\ndescription: Use when testing.\nmetadata: {owner: team}\n---\n# Demo\n',
-    'demo-skill',
-  );
+  for (const value of ['{owner: team}', '{}']) {
+    assertStampFails(
+      `---\nname: demo-skill\ndescription: Use when testing.\nmetadata: ${value}\n---\n# Demo\n`,
+      'demo-skill',
+    );
+  }
 });
 
 test('stampSkill rejects an already stamped skill', () => {
@@ -263,7 +267,7 @@ test('stampSkill takes the indent from the first real child', () => {
   const text = '---\nname: demo-skill\ndescription: Use when testing.\nmetadata:\n  # note\n\n    owner: team\n---\n';
   assert.equal(
     stampText(text),
-    text.replace('metadata:\n', 'metadata:\n    agentic-development-skills-release: "0.9.0"\n'),
+    text.replace('    owner: team\n', '    agentic-development-skills-release: "0.9.0"\n    owner: team\n'),
   );
 });
 
@@ -306,6 +310,51 @@ test('stampSkill rejects a quoted existing stamp', () => {
   }
 });
 
+test('stampSkill recognizes an escaped metadata key', () => {
+  const text = '---\nname: demo-skill\ndescription: Use when testing.\n"metadat\\x61":\n  owner: team\n---\n# Demo\n';
+  assert.equal(
+    stampText(text),
+    text.replace('"metadat\\x61":\n', '"metadat\\x61":\n  agentic-development-skills-release: "0.9.0"\n'),
+  );
+});
+
+test('stampSkill rejects an escaped existing stamp', () => {
+  assertStampFails(
+    '---\nname: demo-skill\ndescription: Use when testing.\nmetadata:\n' +
+      '  "agentic-development-skills-releas\\x65": "0.1.0"\n---\n# Demo\n',
+    'demo-skill',
+  );
+});
+
+test('stampSkill recognizes an explicit metadata key', () => {
+  const text = '---\nname: demo-skill\ndescription: Use when testing.\n? metadata\n:\n  owner: team\n---\n# Demo\n';
+  assert.equal(
+    stampText(text),
+    text.replace('  owner: team\n', '  agentic-development-skills-release: "0.9.0"\n  owner: team\n'),
+  );
+});
+
+test('stampSkill rejects an explicit existing stamp', () => {
+  assertStampFails(
+    '---\nname: demo-skill\ndescription: Use when testing.\nmetadata:\n' +
+      '  ? agentic-development-skills-release\n  : "0.1.0"\n---\n# Demo\n',
+    'demo-skill',
+  );
+});
+
+test('stampSkill rejects a delimiter prefix as the closing line', () => {
+  assertStampFails('---\nname: demo-skill\ndescription: Use when testing.\n---junk\n', 'demo-skill');
+});
+
+test('stampSkill accepts whitespace after the closing delimiter', () => {
+  const text = '---\nname: demo-skill\ndescription: Use when testing.\n---  \n# Demo\n';
+  assert.equal(
+    stampText(text),
+    '---\nname: demo-skill\ndescription: Use when testing.\nmetadata:\n' +
+      '  agentic-development-skills-release: "0.9.0"\n---  \n# Demo\n',
+  );
+});
+
 test('stampSkill ignores the stamp key in a metadata block scalar', () => {
   const text =
     '---\nname: demo-skill\ndescription: Use when testing.\nmetadata:\n  note: |\n' +
@@ -332,7 +381,7 @@ test('stampSkill keeps every source byte', () => {
   ]);
   const close = source.indexOf('\n---') + 1;
   const stamp = Buffer.from('metadata:\n  agentic-development-skills-release: "0.9.0"\n');
-  const output = stampSkill(source, '0.9.0', 'demo-skill');
+  const output = stampSkill(source, '0.9.0', 'demo-skill', yaml);
   assert.deepEqual(output, Buffer.concat([source.subarray(0, close), stamp, source.subarray(close)]));
   assert.ok(output.includes(0x80), 'the raw 0x80 byte was replaced');
 });
@@ -348,6 +397,7 @@ test('a stamp failure leaves no catalog', async () => {
       '---\nname: demo-skill\ndescription: Use when testing build-pages.\nmetadata:\n' +
         '  agentic-development-skills-release: "0.1.0"\n---\n# Demo\n',
     ],
+    ['prefix', '---\nname: demo-skill\ndescription: Use when testing build-pages.\n---junk\n'],
   ];
   for (const [label, source] of cases) {
     const repo = await demoRepo({ 'SKILL.md': source });

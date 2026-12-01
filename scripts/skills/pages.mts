@@ -17,6 +17,9 @@ import {
 } from 'node:fs';
 import { basename, dirname, join, relative, sep } from 'node:path';
 
+import type { Document, Pair, YAMLMap } from 'yaml';
+
+import { loadYaml } from './frontmatter.mts';
 import { asciiJson, pyRepr } from './pyformat.mts';
 import { validate } from './validate.mts';
 
@@ -211,142 +214,115 @@ function skillDirs(root: string): string[] {
     .map((name) => join(dir, name));
 }
 
-/** A frontmatter line: its text without the terminator, and the byte offset after the terminator. */
-type FrontmatterLine = { content: string; next: number };
-
-/** Where the frontmatter starts and ends, and the EOL its opening line uses. */
+/** Where the frontmatter's content starts and ends, and the EOL its opening line uses. */
 type FrontmatterBounds = { start: number; close: number; eol: string };
 
-/** Locates the frontmatter by its own `---` lines, so their line endings need not match. */
+/** Everything placing the stamp inside an existing metadata pair needs. */
+type MetadataStamp = {
+  yaml: typeof import('yaml');
+  doc: Document;
+  pair: Pair<unknown, unknown>;
+  bounds: FrontmatterBounds;
+  stamp: string;
+  where: string;
+};
+
+/** Finds the `---` delimiters: the opening one starts the file, the closing one is a `---` line. */
 function frontmatterBounds(text: string, where: string): FrontmatterBounds {
   const open = /^---(\r\n|\n)/.exec(text);
   if (open === null) {
     throw new BuildError(`${where}: SKILL.md must start with a '---' YAML frontmatter block`);
   }
-  const close = text.indexOf('\n---', open[0].length);
-  if (close === -1) throw new BuildError(`${where}: frontmatter block is not closed with '---'`);
-  return { start: open[0].length, close: close + 1, eol: open[1] };
+  return { start: open[0].length, close: closingOffset(text, open[0].length, where), eol: open[1] };
 }
 
-/** The end of a line's text when its terminator ends at next. */
-function contentEndOf(text: string, next: number): number {
-  if (text[next - 1] !== '\n') return next;
-  return text[next - 2] === '\r' ? next - 2 : next - 1;
-}
-
-/** The frontmatter's lines, each keeping the byte offset after its own terminator. */
-function frontmatterLines(text: string, start: number, close: number): FrontmatterLine[] {
-  const lines: FrontmatterLine[] = [];
-  let offset = start;
-  while (offset < close) {
-    const newline = text.indexOf('\n', offset);
-    const next = newline === -1 ? close : Math.min(newline + 1, close);
-    lines.push({ content: text.slice(offset, contentEndOf(text, next)), next });
-    offset = next;
+/** The offset of the first line after from that is exactly `---`, trailing whitespace aside. */
+function closingOffset(text: string, from: number, where: string): number {
+  let lineStart = from;
+  while (lineStart < text.length) {
+    const newline = text.indexOf('\n', lineStart);
+    const lineEnd = newline === -1 ? text.length : newline;
+    const content = text.slice(lineStart, lineEnd).replace(/\r$/, '');
+    if (/^---[ \t]*$/.test(content)) return lineStart;
+    if (newline === -1) break;
+    lineStart = newline + 1;
   }
-  return lines;
+  throw new BuildError(`${where}: frontmatter block is not closed with '---'`);
 }
 
-/** The number of leading spaces and tabs on a frontmatter line. */
-function indentLength(content: string): number {
-  let index = 0;
-  while (content[index] === ' ' || content[index] === '\t') index += 1;
-  return index;
-}
-
-/** True for a frontmatter line that is neither blank nor a comment. */
-function isRealLine(content: string): boolean {
-  return !/^[ \t]*(#|$)/.test(content);
-}
-
-/** The index of the `:` that separates a plain key, or -1. */
-function plainColon(body: string): number {
-  for (let index = 0; index < body.length; index += 1) {
-    if (body[index] !== ':') continue;
-    const after = body[index + 1];
-    if (after === undefined || after === ' ' || after === '\t') return index;
+/** Parses the frontmatter region for node identity and offsets; it is never re-serialized. */
+function parseFrontmatter(yaml: typeof import('yaml'), region: string, where: string): Document {
+  const doc = yaml.parseDocument(region, { uniqueKeys: false, logLevel: 'error' });
+  const invalid = doc.errors[0];
+  if (invalid !== undefined) {
+    throw new BuildError(`${where}: frontmatter is not valid YAML: ${invalid.message}`);
   }
-  return -1;
-}
-
-/** The index just past the closing quote of the quoted scalar at column 0, or -1. */
-function quotedEnd(body: string, quote: string): number {
-  for (let index = 1; index < body.length; index += 1) {
-    if (quote === '"' && body[index] === '\\') {
-      index += 1;
-      continue;
-    }
-    if (body[index] !== quote) continue;
-    if (quote === "'" && body[index + 1] === "'") {
-      index += 1;
-      continue;
-    }
-    return index + 1;
+  if (doc.contents !== null && !yaml.isMap(doc.contents)) {
+    throw new BuildError(`${where}: frontmatter must be a YAML mapping`);
   }
-  return -1;
+  return doc;
 }
 
-/** A quoted key's text: `''` in single quotes, `\\` and `\"` in double quotes. */
-function quotedText(raw: string, quote: string): string {
-  return quote === "'" ? raw.replaceAll("''", "'") : raw.replaceAll('\\\\', '\\').replaceAll('\\"', '"');
+/** The text of a mapping key node, resolving an alias, or null when it is not a scalar. */
+function keyText(yaml: typeof import('yaml'), doc: Document, node: unknown): string | null {
+  const key = yaml.isAlias(node) ? node.resolve(doc) : node;
+  if (!yaml.isScalar(key)) return null;
+  const value: unknown = key.value;
+  if (value === null || value === undefined) return null;
+  return typeof value === 'string' ? value : String(value);
 }
 
-/** A YAML mapping key at column 0, with the text after its colon, or null when there is none. */
-function keyOf(content: string): { key: string; rest: string } | null {
-  if (content.startsWith(' ') || content.startsWith('\t')) return null;
-  const quote = content[0];
-  if (quote === "'" || quote === '"') {
-    const end = quotedEnd(content, quote);
-    if (end === -1) return null;
-    const after = content.slice(end).trimStart();
-    if (!after.startsWith(':')) return null;
-    return { key: quotedText(content.slice(1, end - 1), quote), rest: after.slice(1) };
+/** The top-level metadata pair, matched by parsed key identity rather than by text. */
+function metadataPair(yaml: typeof import('yaml'), doc: Document): Pair<unknown, unknown> | undefined {
+  const contents = doc.contents;
+  if (!yaml.isMap(contents)) return undefined;
+  return contents.items.find((item) => keyText(yaml, doc, item.key) === 'metadata');
+}
+
+/** A node's source range in the parsed frontmatter region. */
+function nodeRange(yaml: typeof import('yaml'), node: unknown): [number, number, number] | undefined {
+  return (yaml.isNode(node) ? node.range : undefined) ?? undefined;
+}
+
+/** The byte offset just past the line that holds the metadata key. */
+function metadataLineEnd(
+  text: string,
+  start: number,
+  range: [number, number, number] | undefined,
+  where: string,
+): number {
+  const newline = range === undefined ? -1 : text.indexOf('\n', start + range[0]);
+  if (newline === -1) throw new BuildError(`${where}: cannot locate the metadata block`);
+  return newline + 1;
+}
+
+/** Inserts the stamp before the first item of a block metadata map, at that item's indentation. */
+function stampBlockMap(source: Buffer, text: string, options: MetadataStamp, map: YAMLMap<unknown, unknown>): Buffer {
+  const { yaml, doc, bounds, stamp, where } = options;
+  if (map.items.some((item) => keyText(yaml, doc, item.key) === STAMP_KEY)) {
+    throw new BuildError(`${where}: the release stamp is already present`);
   }
-  const colon = plainColon(content);
-  if (colon === -1) return null;
-  return { key: content.slice(0, colon).trimEnd(), rest: content.slice(colon + 1) };
+  const range = nodeRange(yaml, map.items[0]?.key);
+  if (range === undefined) throw new BuildError(`${where}: cannot locate the metadata block`);
+  const keyOffset = bounds.start + range[0];
+  const lineStart = text.lastIndexOf('\n', keyOffset - 1) + 1;
+  const indent = /^[ \t]*/.exec(text.slice(lineStart, keyOffset))?.[0] ?? '';
+  return insertAt(source, lineStart, `${indent}${stamp}${bounds.eol}`);
 }
 
-/** The top-level metadata key line's index (-1 when absent) and its text after the colon. */
-function metadataLine(lines: FrontmatterLine[]): { index: number; rest: string } {
-  for (let index = 0; index < lines.length; index += 1) {
-    const entry = keyOf(lines[index].content);
-    if (entry !== null && entry.key === 'metadata') {
-      return { index, rest: entry.rest.replace(/\s+#.*$/, '').trim() };
-    }
+/** Adds the stamp to an existing metadata pair, or throws when its value cannot take one. */
+function stampMetadata(source: Buffer, text: string, options: MetadataStamp): Buffer {
+  const { yaml, pair, bounds, stamp, where } = options;
+  const value = pair.value;
+  if (value === null || (yaml.isScalar(value) && value.value === null)) {
+    const end = metadataLineEnd(text, bounds.start, nodeRange(yaml, pair.key), where);
+    return insertAt(source, end, `  ${stamp}${bounds.eol}`);
   }
-  return { index: -1, rest: '' };
-}
-
-/** The index just past the metadata block: its end is the next real top-level line. */
-function metadataBlockEnd(lines: FrontmatterLine[], from: number): number {
-  for (let index = from; index < lines.length; index += 1) {
-    const content = lines[index].content;
-    if (isRealLine(content) && indentLength(content) === 0) return index;
+  if (!yaml.isMap(value)) throw new BuildError(`${where}: metadata must be a block mapping`);
+  if (value.flow === true) {
+    throw new BuildError(`${where}: metadata must be a block mapping, not flow style`);
   }
-  return lines.length;
-}
-
-/** The indentation of the metadata block's first real child, or two spaces when it has none. */
-function childIndent(lines: FrontmatterLine[], from: number, end: number): string {
-  for (let index = from; index < end; index += 1) {
-    const content = lines[index].content;
-    if (!isRealLine(content)) continue;
-    const indent = content.slice(0, indentLength(content));
-    return indent === '' ? '  ' : indent;
-  }
-  return '  ';
-}
-
-/** True when a direct child of the metadata block already carries the stamp key. */
-function hasStampChild(lines: FrontmatterLine[], from: number, end: number, indent: string): boolean {
-  for (let index = from; index < end; index += 1) {
-    const content = lines[index].content;
-    if (content.slice(0, indentLength(content)) !== indent) continue;
-    const entry = keyOf(content.slice(indent.length));
-    if (entry !== null && entry.key === STAMP_KEY) return true;
-  }
-  return false;
+  return stampBlockMap(source, text, options, value);
 }
 
 /** A copy of source with text inserted at byte offset, keeping every other byte. */
@@ -357,35 +333,32 @@ function insertAt(source: Buffer, offset: number, text: string): Buffer {
 /**
  * Returns source with the release stamped into the frontmatter's metadata block, inserting bytes into
  * the original buffer rather than re-serializing the YAML. Throws BuildError, naming where, when the
- * source has no frontmatter or its metadata cannot take the stamp.
+ * source has no frontmatter, no valid YAML mapping, or metadata that cannot take the stamp.
  */
-export function stampSkill(source: Buffer, version: string, where: string): Buffer {
+export function stampSkill(source: Buffer, version: string, where: string, yaml: typeof import('yaml')): Buffer {
   const text = source.toString('latin1');
-  const { start, close, eol } = frontmatterBounds(text, where);
-  const lines = frontmatterLines(text, start, close);
+  const bounds = frontmatterBounds(text, where);
+  const doc = parseFrontmatter(yaml, text.slice(bounds.start, bounds.close), where);
   const stamp = `${STAMP_KEY}: "${version}"`;
-  const metadata = metadataLine(lines);
-  if (metadata.index === -1) return insertAt(source, close, `metadata:${eol}  ${stamp}${eol}`);
-  if (metadata.rest !== '') {
-    throw new BuildError(`${where}: metadata must be a block mapping, not flow style`);
-  }
-  const from = metadata.index + 1;
-  const end = metadataBlockEnd(lines, from);
-  const indent = childIndent(lines, from, end);
-  if (hasStampChild(lines, from, end, indent)) {
-    throw new BuildError(`${where}: the release stamp is already present`);
-  }
-  return insertAt(source, lines[metadata.index].next, `${indent}${stamp}${eol}`);
+  const pair = metadataPair(yaml, doc);
+  if (pair === undefined) return insertAt(source, bounds.close, `metadata:${bounds.eol}  ${stamp}${bounds.eol}`);
+  return stampMetadata(source, text, { yaml, doc, pair, bounds, stamp, where });
 }
 
 /** Copies one skill into opencode/<name>/: SKILL.md is stamped, every other file keeps its bytes. */
-function copySkill(skillDir: string, files: string[], opencode: string, version: string): void {
+function copySkill(
+  skillDir: string,
+  files: string[],
+  opencode: string,
+  version: string,
+  yaml: typeof import('yaml'),
+): void {
   const name = basename(skillDir);
   for (const rel of files) {
     const target = join(opencode, name, rel);
     mkdirSync(dirname(target), { recursive: true });
     if (rel === 'SKILL.md') {
-      writeFileSync(target, stampSkill(readFileSync(join(skillDir, rel)), version, name));
+      writeFileSync(target, stampSkill(readFileSync(join(skillDir, rel)), version, name, yaml));
     } else {
       writeFileSync(target, readFileSync(join(skillDir, rel)));
     }
@@ -398,9 +371,9 @@ function writeJson(path: string, value: unknown): void {
 }
 
 /** Writes the copied skills and opencode/index.json into the temporary build directory. */
-function writeCatalog(temp: string, filesBySkill: SkillFiles[], version: string): void {
+function writeCatalog(temp: string, filesBySkill: SkillFiles[], version: string, yaml: typeof import('yaml')): void {
   const opencode = join(temp, 'opencode');
-  for (const { dir, files } of filesBySkill) copySkill(dir, files, opencode, version);
+  for (const { dir, files } of filesBySkill) copySkill(dir, files, opencode, version, yaml);
   const catalog = filesBySkill.map(({ dir, files }) => ({ name: basename(dir), version, files }));
   mkdirSync(opencode, { recursive: true });
   writeJson(join(opencode, 'index.json'), { skills: catalog });
@@ -436,6 +409,8 @@ export async function buildPages(version: string, out: string, slug: string, roo
   const market = JSON.parse(readFileSync(join(root, MARKET_REL), 'utf8'));
   const claudeMarket = claudeMarketplace(market, version, slug);
   const page = indexPage(market, version, slug);
+  // validate() parsed every SKILL.md, so the yaml package is loaded and cached here.
+  const yaml = await loadYaml();
 
   let temp: string;
   try {
@@ -445,7 +420,7 @@ export async function buildPages(version: string, out: string, slug: string, roo
     return 1;
   }
   try {
-    writeCatalog(temp, filesBySkill, version);
+    writeCatalog(temp, filesBySkill, version, yaml);
     mkdirSync(join(temp, 'claude'));
     writeJson(join(temp, 'claude', 'marketplace.json'), claudeMarket);
     writeFileSync(join(temp, 'index.html'), page);
