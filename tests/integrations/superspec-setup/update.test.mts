@@ -184,6 +184,8 @@ async function oursChanges(consumer: TempRepo): Promise<void> {
 interface FixtureOptions {
   /** Add `kept.sh` to the base, untouched by both sides. */
   keep?: boolean;
+  /** Extra base files, keyed by repository-relative path. */
+  extraBase?: Record<string, string>;
   /** Apply the consumer's local edits; false is a copy of the base. */
   ours?: boolean;
   /** Replace the fork's second commit. */
@@ -198,7 +200,7 @@ interface Fixture {
 }
 
 async function fixture(options: FixtureOptions = {}): Promise<Fixture> {
-  const files = baseFiles(options.keep ?? false);
+  const files = { ...baseFiles(options.keep ?? false), ...(options.extraBase ?? {}) };
   const fork = await tempRepo({ files });
   cleanups.push(fork.cleanup);
   const base = head(fork);
@@ -685,4 +687,52 @@ test('a setext heading followed by a paragraph is not a conflict marker', async 
   appendWork(consumer, 'answered', 'mod.md\n');
   writeWork(consumer, 'result/clash.md', 'Title\n=======\nParagraph\n');
   ok(run(consumer, 'apply'), 'apply');
+});
+
+test('merge marks every separator in a conflict, a base heading underline too', async () => {
+  const { consumer } = await fixture({
+    extraBase: { [`${DIR}/setext.md`]: 'Title\n=======\n\nalpha\n' },
+    forkCommit: async (fork) => {
+      await forkChanges(fork);
+      await fork.write(`${DIR}/setext.md`, '# THEIRS heading\n\nalpha\n');
+    },
+  });
+  await consumer.write(`${DIR}/setext.md`, '# OURS heading\n\nalpha\n');
+  commitAll(consumer, 'chore: rewrite the heading');
+  start(consumer);
+
+  const result = readWork(consumer, 'result/setext.md');
+  assert.match(result, /^======= superspec conflict$/m, 'the separator carries the token');
+  assert.doesNotMatch(result, /^=======$/m, 'no bare separator is left in the result');
+  assert.match(result, /^Title\n(======= superspec conflict\n){2}/m, 'the base heading underline is tokenized too');
+});
+
+test('merge keeps an unterminated last line unterminated', async () => {
+  const { consumer } = await fixture({
+    extraBase: { [`${DIR}/tail.md`]: 'one\ntwo\nthree\nfour' },
+    forkCommit: async (fork) => {
+      await forkChanges(fork);
+      await fork.write(`${DIR}/tail.md`, 'THEIRS one\ntwo\nthree\nfour');
+    },
+  });
+  await consumer.write(`${DIR}/tail.md`, 'OURS one\ntwo\nthree\nfour');
+  commitAll(consumer, 'chore: an unterminated tail');
+  start(consumer);
+
+  const result = readWork(consumer, 'result/tail.md');
+  assert.match(result, /^======= superspec conflict$/m, 'the separator carries the token');
+  assert.equal(result.endsWith('\n'), false, 'the unterminated last line stays unterminated');
+});
+
+test('apply refuses a report a later commit added and the index deleted', async () => {
+  const { consumer } = await fixture();
+  start(consumer);
+  const report = reportPath(consumer);
+  await consumer.write(report, '# an earlier report\n');
+  consumer.git('add', '--', report);
+  consumer.git('commit', '-q', '-m', 'chore: an earlier report');
+  consumer.git('rm', '-q', '--', report);
+  assert.match(consumer.git('status', '--porcelain', '--', report), /^D {2}/, 'the worktree and index are vacant');
+  resolveAll(consumer);
+  stops(run(consumer, 'apply'), /report path is already taken/);
 });

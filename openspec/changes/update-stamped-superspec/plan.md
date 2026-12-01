@@ -232,13 +232,17 @@ while IFS= read -r rel; do
       awk '
       {
         line=$0; sub(/\r$/, "", line)
-        if (line == "<<<<<<< ours") { inconflict=1; afterbase=0 }
-        if (inconflict && line == "||||||| base") afterbase=1
-        if (inconflict && afterbase && line == "=======") { print "======= superspec conflict"; afterbase=0; next }
-        if (line == ">>>>>>> theirs") { inconflict=0; afterbase=0 }
+        if (line == "<<<<<<< ours") inconflict=1
+        if (inconflict && line == "=======") { print "======= superspec conflict"; next }
+        if (line == ">>>>>>> theirs") inconflict=0
         print
       }
-      ' "$work/result/$rel" > "$work/result/$rel.tmp" && mv "$work/result/$rel.tmp" "$work/result/$rel" || stop "cannot mark the conflict in $rel"
+      ' "$work/result/$rel" > "$work/result/$rel.tmp" || stop "cannot mark the conflict in $rel"
+      # awk ends every record with a newline; keep a last line that had none unterminated.
+      if [ -s "$work/result/$rel" ] && ! tail -c 1 "$work/result/$rel" | od -An -tx1 | grep -q ' 0a'; then
+        body="$(cat "$work/result/$rel.tmp")" && printf '%s' "$body" > "$work/result/$rel.tmp" || stop "cannot mark the conflict in $rel"
+      fi
+      mv "$work/result/$rel.tmp" "$work/result/$rel" || stop "cannot mark the conflict in $rel"
     fi
   else kind=contradiction
   fi
@@ -273,6 +277,7 @@ git check-ignore -q -- "$report" && stop "an ignore rule would leave $report out
 { [ ! -e "$report" ] && [ ! -L "$report" ]; } || stop "the report path is already taken: $report"
 git ls-files --error-unmatch -- "$report" >/dev/null 2>&1 && stop "the report path is already taken: $report"
 git cat-file -e "$(cat "$work/head"):$report" 2>/dev/null && stop "the report path is already taken: $report"
+git cat-file -e "HEAD:$report" 2>/dev/null && stop "the report path is already taken: $report"
 sed -e "s/^commit: [0-9a-f]*/commit: $(cat "$work/theirs-commit")/" -e "s/^installed: [0-9-]*/installed: $(cat "$work/date")/" \
   "$work/ours/.superspec-source.yaml" > "$work/result/.superspec-source.yaml" || stop "cannot write the stamp"
 : > "$work/applied" || stop "cannot record the run"
@@ -339,7 +344,7 @@ git status --short
   - **Before you start:** run from the repository root; the schema and the stamp's `source` are instructions you are about to install, so read the diff; the source must be one the owner trusts. Run every block with `bash`, as one call: `bash <<'BLOCK'`, the block, `BLOCK`. `$work` below is the `work:` path prepare prints; write it out in later commands.
   - **1. Prepare:** first run `openspec validate --all`; **Stop if** it already fails, and say to fix that first. Then the block. **Stop if** it prints `stop:` (show it). "needs migration": say migration is not in this version, write nothing. "already up to date": report it and end.
   - **2. Merge:** the block, then `git diff --no-index "$work/base" "$work/ours"` and `git diff --no-index "$work/base" "$work/theirs"` to read the changes. **Stop if** it prints `stop:`; the only way on is prepare again.
-  - **3. Resolve:** in a `conflict` file, a block where no line was changed by both sides is two one-sided changes: keep both, report both. The separator there is written `======= superspec conflict`, not seven `=`, so it can never be mistaken for a Markdown heading; remove it with the labels. Any other block, and each `contradiction` path, is shown with both versions (and the base) and a recommendation; **wait for the owner**; write nothing for it before the answer. Then edit `$work/result/<path>` (delete or create it for a `contradiction`) and record it: `printf '%s\n' '<path>' >> "$work/answered"`.
+  - **3. Resolve:** in a `conflict` file, a block where no line was changed by both sides is two one-sided changes: keep both, report both. Inside a conflict block every `=======` line is written `======= superspec conflict`, so it can never be mistaken for a Markdown heading; remove it with the labels, and change a heading underline you keep back to seven `=`. Any other block, and each `contradiction` path, is shown with both versions (and the base) and a recommendation; **wait for the owner**; write nothing for it before the answer. Then edit `$work/result/<path>` (delete or create it for a `contradiction`) and record it: `printf '%s\n' '<path>' >> "$work/answered"`.
   - **4. Consistency check:** read each `merged`, `conflict`, `from-ours`, `same-on-both` and answered `contradiction` file in `$work/result/` whole, and the files it names. Also search `$work/result/` for the name of every file deleted on either side and read each hit. Look for: leftover markers; rules that contradict each other; a rule stated twice; a reference to a step, name or file that no longer exists; broken step order or numbering. Show each finding with a recommendation and ask; never fix one silently; report it as `contradiction` or `duplicate`.
   - **5. Apply:** the block. If it stops on a changed folder, start again at prepare. If the owner abandons the update before this step, delete `$work`. If it stops after saying to run the undo block, run it.
   - **6. Checks:** `openspec schema validate superspec`, the Superpowers-name loop of `SKILL.md` step 5 (link it, do not copy it), `openspec validate --all`. **Stop if** any fails: show the output and commit nothing. Ask the owner: fix a file (edit it, add a report row, run all three checks again) or run the undo block.

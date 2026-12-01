@@ -112,13 +112,17 @@ while IFS= read -r rel; do
       awk '
       {
         line=$0; sub(/\r$/, "", line)
-        if (line == "<<<<<<< ours") { inconflict=1; afterbase=0 }
-        if (inconflict && line == "||||||| base") afterbase=1
-        if (inconflict && afterbase && line == "=======") { print "======= superspec conflict"; afterbase=0; next }
-        if (line == ">>>>>>> theirs") { inconflict=0; afterbase=0 }
+        if (line == "<<<<<<< ours") inconflict=1
+        if (inconflict && line == "=======") { print "======= superspec conflict"; next }
+        if (line == ">>>>>>> theirs") inconflict=0
         print
       }
-      ' "$work/result/$rel" > "$work/result/$rel.tmp" && mv "$work/result/$rel.tmp" "$work/result/$rel" || stop "cannot mark the conflict in $rel"
+      ' "$work/result/$rel" > "$work/result/$rel.tmp" || stop "cannot mark the conflict in $rel"
+      # awk ends every record with a newline; keep a last line that had none unterminated.
+      if [ -s "$work/result/$rel" ] && ! tail -c 1 "$work/result/$rel" | od -An -tx1 | grep -q ' 0a'; then
+        body="$(cat "$work/result/$rel.tmp")" && printf '%s' "$body" > "$work/result/$rel.tmp" || stop "cannot mark the conflict in $rel"
+      fi
+      mv "$work/result/$rel.tmp" "$work/result/$rel" || stop "cannot mark the conflict in $rel"
     fi
   else kind=contradiction
   fi
@@ -155,8 +159,9 @@ only way on is the prepare block again.
 ## 3. Resolve
 
 - In a `conflict` file, a block where no line was changed by both sides is two one-sided changes: keep both, and
-  report both. The separator there is written `======= superspec conflict`, not seven `=`, so it can never be mistaken
-  for a Markdown heading; remove it together with the `<<<<<<< ours`, `||||||| base` and `>>>>>>> theirs` lines.
+  report both. Inside a conflict block every `=======` line is written `======= superspec conflict`, so it can never be
+  mistaken for a Markdown heading; remove it together with the `<<<<<<< ours`, `||||||| base` and `>>>>>>> theirs`
+  lines. If a heading underline you keep was written that way, change it back to seven `=`.
 - Any other block, and each `contradiction` path, is shown to the owner with both versions (and the base) and a
   recommendation. **Wait for the owner.** Write nothing for it before the answer.
 
@@ -212,6 +217,7 @@ git check-ignore -q -- "$report" && stop "an ignore rule would leave $report out
 { [ ! -e "$report" ] && [ ! -L "$report" ]; } || stop "the report path is already taken: $report"
 git ls-files --error-unmatch -- "$report" >/dev/null 2>&1 && stop "the report path is already taken: $report"
 git cat-file -e "$(cat "$work/head"):$report" 2>/dev/null && stop "the report path is already taken: $report"
+git cat-file -e "HEAD:$report" 2>/dev/null && stop "the report path is already taken: $report"
 sed -e "s/^commit: [0-9a-f]*/commit: $(cat "$work/theirs-commit")/" -e "s/^installed: [0-9-]*/installed: $(cat "$work/date")/" \
   "$work/ours/.superspec-source.yaml" > "$work/result/.superspec-source.yaml" || stop "cannot write the stamp"
 : > "$work/applied" || stop "cannot record the run"
