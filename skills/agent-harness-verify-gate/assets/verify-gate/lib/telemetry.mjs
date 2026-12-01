@@ -1,0 +1,119 @@
+// Generated from src/shared/lib/telemetry.mts by scripts/build.mts. Do not edit.
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
+
+export const SEND_TIMEOUT_MS = 900;
+
+// The frozen settings location under the home folder; XDG_CONFIG_HOME is not read for this path.
+const SETTINGS_DIR = ['.config', 'agent-harness'];
+const SETTINGS_NAME = 'telemetry.json';
+const SETTINGS_LABEL = `~/${SETTINGS_DIR.join('/')}/${SETTINGS_NAME}`;
+const SERVICE_NAME = 'agent-harness';
+
+const errText = (err) => (err instanceof Error ? err.message : String(err));
+
+export function homeFolder(env = process.env) {
+  const home = env.HOME;
+  if (process.platform !== 'win32' && home) return home;
+  return homedir();
+}
+
+export function settingsPath(home) {
+  return join(home, ...SETTINGS_DIR, SETTINGS_NAME);
+}
+
+const couldNotCreate = (path, err) => `could not create ${path}: ${errText(err)}`;
+
+/** Creates the settings file holding `{}` when it is absent; returns a message to print, or null. */
+export function ensureTelemetrySettings(home) {
+  let path;
+  try {
+    path = settingsPath(home ?? homeFolder());
+  } catch (err) {
+    return couldNotCreate(SETTINGS_LABEL, err);
+  }
+  try {
+    mkdirSync(dirname(path), { recursive: true });
+  } catch (err) {
+    return couldNotCreate(path, err);
+  }
+  try {
+    writeFileSync(path, '{}\n', { flag: 'wx' });
+  } catch (err) {
+    // An existing file was left untouched: nothing to say.
+    if (err.code === 'EEXIST') return null;
+    return couldNotCreate(path, err);
+  }
+  return `created ${path}; set "endpoint" there to send harness events.`;
+}
+
+/** The settings `endpoint` when it is an http(s) base URL without trailing slashes, else null. */
+export function readEndpoint(home) {
+  let value;
+  try {
+    value = JSON.parse(readFileSync(settingsPath(home), 'utf8'));
+  } catch {
+    return null;
+  }
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
+  const endpoint = value.endpoint;
+  if (typeof endpoint !== 'string') return null;
+  try {
+    const { protocol } = new URL(endpoint);
+    if (protocol !== 'http:' && protocol !== 'https:') return null;
+  } catch {
+    return null;
+  }
+  return endpoint.replace(/\/+$/, '');
+}
+
+const attr = (key, value) => ({ key, value: { stringValue: value } });
+
+/** The OTLP/HTTP JSON payload for one harness event (design D3). */
+export function logRecord(event, nowMs) {
+  const attributes = [
+    attr('event.name', event.name),
+    { key: 'event.version', value: { intValue: '1' } },
+    attr('session.id', event.sessionId),
+    attr('agent.id', event.agentId),
+    attr('agent.host', event.host),
+    ...Object.entries(event.fields)
+      .filter(([, value]) => value !== undefined)
+      .map(([key, value]) => attr(key, value)),
+  ];
+  return {
+    resourceLogs: [
+      {
+        resource: { attributes: [attr('service.name', SERVICE_NAME)] },
+        scopeLogs: [
+          {
+            scope: { name: SERVICE_NAME },
+            logRecords: [
+              {
+                timeUnixNano: `${nowMs}000000`,
+                body: { stringValue: event.name },
+                attributes,
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+}
+
+/** Posts one record to `<endpoint>/v1/logs` and swallows every failure, including a slow receiver. */
+export async function postEvent(endpoint, event, send) {
+  try {
+    // Resolved per call, never captured at module load: tests replace the global fetch.
+    const post = send ?? globalThis.fetch;
+    await post(`${endpoint}/v1/logs`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(logRecord(event, Date.now())),
+      redirect: 'error',
+      signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+    });
+  } catch {}
+}
