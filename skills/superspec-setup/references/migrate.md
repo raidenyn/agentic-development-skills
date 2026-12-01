@@ -242,11 +242,15 @@ order:
    `apply`, and report it with the schema file as its destination. Do not list it in `$work/extra`; it is inside the
    folder, which `record` covers.
 2. Rewrite a Superspec hooked rule that restates steps, never one that is `kept`. Keep its front matter (`pointer`,
-   `skills`, `gates`, `commands`, `stops`), so it still fires at the same moments, and replace the body with the
-   reminder template's lines: read `openspec/decision-policy.md` in full before acting; before each Superspec step
-   run `openspec instructions <step> --change <name>` and follow it; after archive reread `finalize` in
-   `openspec/schemas/superspec/schema.yaml`; never offer the next step, and ask or stop only where the policy says to.
-   The body names only when to look again and where, never what a step does.
+   `skills`, `gates`, `commands`, `stops`), so it still fires at the same moments. Replace the body with only the
+   pointer for the moment it fires: before a step, run `openspec instructions <step> --change <name>` and follow it;
+   after archive, reread `finalize` in `openspec/schemas/superspec/schema.yaml`; for a decision, ask or stop, read
+   `openspec/decision-policy.md`. It names only when to look again and where, never what a step does. When the
+   reminder step 4 will install or keep (`references/superspec-reminder.md`, or the reminder step 4 keeps)
+   already fires at the same moments (the rule's `skills`, `gates`, `commands` and `stops` are within the reminder's),
+   delete the rule instead: the reminder text lives only in the reminder file, and the rule must not repeat it. Report
+   the answer under the rule's row with the single home as its destination: the schema file that states the step, or
+   the reminder when that is the only file left that points to it.
 3. Install `openspec/decision-policy.md` as onboard step 6 does ([SKILL.md](../SKILL.md) step 6): copy
    `references/decision-policy.md` when the file is missing. Keep an existing policy file, and add the rows the
    answers add to the policy whether it was just copied or already there, keeping its other rows and wording.
@@ -255,10 +259,15 @@ order:
    repository has its own rule runtime (`.agents/hooked-rules/`, no `.agents/harness/hooked-rules/cli.mjs`, and a
    script of its own that renders the pointer block): write the reminder as a rule file named by that repository's
    naming rule (`repo-superspec-reminder.md` in a repository whose rule files take a `repo-` prefix), regenerate the
-   pointer block with that script, and keep an existing reminder under that name instead of adding a second. A
-   leftover `.agents/hooked-rules/` with no such script gets the `AGENTS.md` line.
+   pointer block with that script, and keep an existing reminder under that name instead of adding a second. This one
+   reminder file is the single home of the reminder text: a rule step 2 kept names only its own pointer, and a rule
+   that repeated the reminder was deleted. A leftover `.agents/hooked-rules/` with no such script gets the `AGENTS.md`
+   line.
 5. Move or rewrite the other rule files where the answers say, and make every file that mentioned the rule point to
    its one home. Update each check that pins a moved rule file's path.
+
+When the edits are done, the whole reminder text is in exactly one file, the reminder step 4 installed or kept; a
+rewritten rule names only its own pointer and never repeats it.
 
 List every path outside `openspec/schemas/superspec/` that this work wrote or changed in `$work/extra`, one repository
 path per line, exactly as `git status` prints it: a rule file an answer edited, moved or deleted,
@@ -438,7 +447,7 @@ merge result to read. `Change` describes what happened in words; `Kind` is one o
 |---|---|---|---|
 | plan `replaced` or `added` | the fork's path | `taken from the fork` | the same path under `openspec/schemas/superspec/` |
 | plan `removed` | the copy's path | `taken from the fork` | `deleted` |
-| rule stated twice | the file the rule was found in | `duplicate` | the one file that now states it |
+| rule stated twice | the file the rule was found in | `duplicate` | the one file that now states it, or the reminder that is the only file left that points to it |
 | rule that contradicted the fork | the file the rule was found in | `contradiction` | the file that now states it, or `deleted` |
 | rule with a home to choose | the file the rule was found in | `placement` | where it now lives: a schema file, `openspec/decision-policy.md`, `openspec/config.yaml`, or the file it stayed in |
 | repository rule at a Superspec step | the file the rule was found in | `kept` | the same file, unchanged |
