@@ -322,13 +322,21 @@ function entryStartOffset(
   return range === undefined ? undefined : bounds.start + range[0];
 }
 
-/** The first entry's byte offset and indent when it shares the `:` line, as in `: owner: team`. */
+/** True when a parsed mapping entry's key carries an anchor or a tag. */
+function hasKeyProperty(item: Pair<unknown, unknown>): boolean {
+  return (item.srcToken?.start ?? []).some((token) => token.type === 'anchor' || token.type === 'tag');
+}
+
+/**
+ * The first entry's byte offset and indent when it shares the `:` line, as in `: owner: team`.
+ * Throws when that key carries an anchor or tag: its own column is then not a safe block indent.
+ */
 function compactEntry(
   text: string,
   options: MetadataStamp,
   map: YAMLMap<unknown, unknown>,
 ): { offset: number; indent: string } | undefined {
-  const { yaml, pair, bounds } = options;
+  const { yaml, pair, bounds, where } = options;
   const first = map.items[0];
   const colon = valueIndicatorOffset(pair);
   if (first === undefined || colon === undefined) return undefined;
@@ -337,6 +345,9 @@ function compactEntry(
   const newline = text.indexOf('\n', colonOffset);
   if (offset === undefined || offset <= colonOffset) return undefined;
   if (newline !== -1 && offset > newline) return undefined;
+  if (hasKeyProperty(first)) {
+    throw new BuildError(`${where}: cannot stamp a compact metadata value whose first key has an anchor or tag`);
+  }
   const lineStart = text.lastIndexOf('\n', offset - 1) + 1;
   return { offset, indent: ' '.repeat(offset - lineStart) };
 }

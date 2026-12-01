@@ -406,6 +406,15 @@ test('stampSkill stamps a compact explicit metadata value with a second entry', 
   });
 });
 
+test('stampSkill rejects a property on a compact metadata key', () => {
+  for (const entry of ['&own owner: team', '!!str owner: team']) {
+    assertStampFails(
+      `---\nname: demo-skill\ndescription: Use when testing.\n? metadata\n: ${entry}\n  size: "3"\n---\n# Demo\n`,
+      'demo-skill',
+    );
+  }
+});
+
 test('stampSkill keeps CRLF in a compact explicit metadata value', () => {
   const text =
     '---\r\nname: demo-skill\r\ndescription: Use when testing.\r\n? metadata\r\n: owner: team\r\n---\r\n# Demo\r\n';
@@ -513,6 +522,11 @@ test('a stamp failure leaves no catalog', async () => {
     ],
     ['prefix', '---\nname: demo-skill\ndescription: Use when testing build-pages.\n---junk\n'],
     ['null', '---\nname: demo-skill\ndescription: Use when testing build-pages.\nmetadata: null\n---\n# Demo\n'],
+    [
+      'compact-anchor',
+      '---\nname: demo-skill\ndescription: Use when testing build-pages.\n? metadata\n' +
+        ': &own owner: team\n  size: "3"\n---\n# Demo\n',
+    ],
   ];
   for (const [label, source] of cases) {
     const repo = await demoRepo({ 'SKILL.md': source });
