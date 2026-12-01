@@ -12,9 +12,9 @@
 
 ## 4. Version fields
 
-- [ ] 4.1 `src/hook-runtime/lib/claude-release.mts` with unit tests for plugin selection and the marketplace name
-- [ ] 4.2 `src/hook-runtime/lib/versions.mts` with unit tests: tools, config hash, build hash, skipped starts, no request without an address
-- [ ] 4.3 `hook-runtime.buildFiles` accepted and validated by `check`
+- [x] 4.1 `src/hook-runtime/lib/claude-release.mts` with unit tests for plugin selection and the marketplace name
+- [x] 4.2 `src/hook-runtime/lib/versions.mts` with unit tests: tools, config hash, build hash, skipped starts, no request without an address
+- [x] 4.3 `hook-runtime.buildFiles` accepted and validated by `check`
 
 ## 5. Host wiring
 
