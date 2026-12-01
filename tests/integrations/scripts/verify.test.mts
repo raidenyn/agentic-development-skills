@@ -105,7 +105,7 @@ test('a one-file code turn end runs only the checks that depend on it', async ()
       'node scripts/build.mts --check',
       'pnpm run typecheck',
       'node --disable-warning=ExperimentalWarning --import ./tests/support/unit-preload.mts --test src/tool/a.test.mts',
-      'node --disable-warning=ExperimentalWarning --test tests/integrations/tool/a.test.mts',
+      'node --disable-warning=ExperimentalWarning --import ./tests/support/isolate-home.mts --test tests/integrations/tool/a.test.mts',
     ]);
     assert.ok(!log.some((line) => line.includes('b.test.mts')));
   } finally {

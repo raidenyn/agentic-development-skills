@@ -51,7 +51,9 @@ const fixture: Record<string, string> = {
   'tests/integrations/build/no-tests-shipped.test.mts': '// no tests shipped test\n',
   'tests/integrations/build/vendored.test.mts': '// vendored test\n',
   'tests/integrations/build/x.test.mts': '// build output test\n',
-  'tests/support/unit-preload.mts': "import { helper } from './preload-helper.mts';\nexport const preload = helper;\n",
+  'tests/support/unit-preload.mts':
+    "import { helper } from './preload-helper.mts';\nimport './isolate-home.mts';\nexport const preload = helper;\n",
+  'tests/support/isolate-home.mts': 'export const preload = 1;\n',
   'tests/support/preload-helper.mts': 'export const helper = 1;\n',
   'tests/support/source-tool.mts': 'export const sourceTool = 1;\n',
   'tests/support/source-tool.test.mts':
@@ -84,6 +86,8 @@ const UNIT = (files: string[]): string[] => [
 const INTEGRATION = (files: string[]): string[] => [
   'node',
   '--disable-warning=ExperimentalWarning',
+  '--import',
+  './tests/support/isolate-home.mts',
   '--test',
   ...files,
 ];
@@ -96,6 +100,20 @@ const ALL_UNIT = [
   'src/tool/a.test.mts',
   'src/tool/b.test.mts',
   'tests/support/source-tool.test.mts',
+];
+const ALL_INTEGRATION = [
+  'tests/integrations/build/no-tests-shipped.test.mts',
+  'tests/integrations/build/vendored.test.mts',
+  'tests/integrations/build/x.test.mts',
+  'tests/integrations/scripts/build.test.mts',
+  'tests/integrations/scripts/skills.test.mts',
+  'tests/integrations/scripts/verify.test.mts',
+  'tests/integrations/tool/a.test.mts',
+  'tests/integrations/tool/b.test.mts',
+  'tests/integrations/tool/cli.test.mts',
+  'tests/integrations/tool/helper.test.mts',
+  'tests/integrations/tool/install.test.mts',
+  'tests/integrations/tool/template.test.mts',
 ];
 
 test('docs select no checks, and skill docs or AGENTS.md select the doc checks', () => {
@@ -163,6 +181,15 @@ test('a change to a module the unit preload imports runs every unit test', () =>
     [BIOME, 'check', 'tests/support/preload-helper.mts'],
     TYPECHECK,
     UNIT(ALL_UNIT),
+  ]);
+});
+
+test('a change to the isolation preload runs every unit and integration test', () => {
+  assert.deepEqual(planChecks(['tests/support/isolate-home.mts'], 'full', root), [
+    [BIOME, 'check', 'tests/support/isolate-home.mts'],
+    TYPECHECK,
+    UNIT(ALL_UNIT),
+    INTEGRATION(ALL_INTEGRATION),
   ]);
 });
 
