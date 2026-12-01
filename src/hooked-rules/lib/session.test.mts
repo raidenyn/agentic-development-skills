@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { after, test } from 'node:test';
+import { after, describe, test } from 'node:test';
 import { fakeRepo } from '../../../tests/support/temp.mts';
 
 import { holdLock } from './ledger.mts';
@@ -161,30 +161,6 @@ test('a throwing live releases its queue slot', async () => {
   const held = await holdLock(dir);
   assert.equal(held.locked, true, 'the queue is not stranded after the throw');
   await held.release();
-});
-
-test('a runtime lock that resolves late is released and the wait gives up', async () => {
-  const r = await repo();
-  const dir = stateDirOf(r);
-  const released: any = [];
-  const deadline = Date.now() + 100;
-  const lock = {
-    async acquire() {
-      await new Promise((resolve) => setTimeout(resolve, 250));
-      return {
-        async release() {
-          released.push('released');
-        },
-      };
-    },
-  };
-  const start = Date.now();
-  const held = await holdLock(dir, { live: () => Date.now() < deadline, lock });
-  const elapsed = Date.now() - start;
-  assert.equal(held.locked, false, 'the wait gives up at its window');
-  assert.ok(elapsed < 200, `holdLock returned within the window (${elapsed} ms)`);
-  await new Promise((resolve) => setTimeout(resolve, 300));
-  assert.deepEqual(released, ['released'], 'the late handle is released');
 });
 
 test('a closed window sends no acquire after the retry sleep', async () => {
@@ -392,30 +368,57 @@ test('an event that changes nothing writes no session file', async () => {
   assert.equal(existsSync(sessionPath(r)), false);
 });
 
-test('a lost session lock writes neither file and rejects, and the next call records both', async () => {
-  const r = await repo({ '.agents/hooked-rules/apply.md': RULE('skills: ["openspec-apply-change"]', 'Apply.\n') });
-  mkdirSync(sessionDirOf(r), { recursive: true });
-  const session = JSON.stringify({ ...empty(), changes: ['keep-me'] });
-  writeFileSync(sessionPath(r), session);
-  mkdirSync(stateDirOf(r), { recursive: true });
-  const ledger = JSON.stringify({ version: 1, generation: 0, entries: {}, reported: [] });
-  writeFileSync(ledgerPath(r), ledger);
-  const held = sessionLock(r);
-  writeFileSync(held, JSON.stringify({ token: 'held', pid: process.pid, at: Date.now() }));
-  try {
-    await assert.rejects(call(h, r, skill('openspec-apply-change')), (error) => {
-      assert.ok(error instanceof Error);
-      assert.equal(error.message, 'the session lock could not be won in time');
-      return true;
-    });
-    assert.equal(readFileSync(sessionPath(r), 'utf8'), session, 'the session is unchanged');
-    assert.equal(readFileSync(ledgerPath(r), 'utf8'), ledger, 'the ledger is unchanged');
-  } finally {
-    rmSync(held, { force: true });
-  }
-  assert.deepEqual(await call(h, r, skill('openspec-apply-change')), { context: 'Apply.' });
-  assert.equal(stored(r).applied, true);
-  const recorded = JSON.parse(readFileSync(ledgerPath(r), 'utf8'));
-  assert.equal(recorded.entries['apply.md'].state, 'delivered', 'the retry recorded the delivery');
-  assert.equal(await call(h, r, skill('openspec-apply-change')), null, 'the rule is not delivered again');
+// These wait on real lock windows, each on its own fixture, so they run side by side.
+describe('lock windows', { concurrency: true }, () => {
+  test('a runtime lock that resolves late is released and the wait gives up', async () => {
+    const r = await repo();
+    const dir = stateDirOf(r);
+    const released: any = [];
+    const deadline = Date.now() + 100;
+    const lock = {
+      async acquire() {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        return {
+          async release() {
+            released.push('released');
+          },
+        };
+      },
+    };
+    const start = Date.now();
+    const held = await holdLock(dir, { live: () => Date.now() < deadline, lock });
+    const elapsed = Date.now() - start;
+    assert.equal(held.locked, false, 'the wait gives up at its window');
+    assert.ok(elapsed < 200, `holdLock returned within the window (${elapsed} ms)`);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.deepEqual(released, ['released'], 'the late handle is released');
+  });
+
+  test('a lost session lock writes neither file and rejects, and the next call records both', async () => {
+    const r = await repo({ '.agents/hooked-rules/apply.md': RULE('skills: ["openspec-apply-change"]', 'Apply.\n') });
+    mkdirSync(sessionDirOf(r), { recursive: true });
+    const session = JSON.stringify({ ...empty(), changes: ['keep-me'] });
+    writeFileSync(sessionPath(r), session);
+    mkdirSync(stateDirOf(r), { recursive: true });
+    const ledger = JSON.stringify({ version: 1, generation: 0, entries: {}, reported: [] });
+    writeFileSync(ledgerPath(r), ledger);
+    const held = sessionLock(r);
+    writeFileSync(held, JSON.stringify({ token: 'held', pid: process.pid, at: Date.now() }));
+    try {
+      await assert.rejects(call(h, r, skill('openspec-apply-change')), (error) => {
+        assert.ok(error instanceof Error);
+        assert.equal(error.message, 'the session lock could not be won in time');
+        return true;
+      });
+      assert.equal(readFileSync(sessionPath(r), 'utf8'), session, 'the session is unchanged');
+      assert.equal(readFileSync(ledgerPath(r), 'utf8'), ledger, 'the ledger is unchanged');
+    } finally {
+      rmSync(held, { force: true });
+    }
+    assert.deepEqual(await call(h, r, skill('openspec-apply-change')), { context: 'Apply.' });
+    assert.equal(stored(r).applied, true);
+    const recorded = JSON.parse(readFileSync(ledgerPath(r), 'utf8'));
+    assert.equal(recorded.entries['apply.md'].state, 'delivered', 'the retry recorded the delivery');
+    assert.equal(await call(h, r, skill('openspec-apply-change')), null, 'the rule is not delivered again');
+  });
 });

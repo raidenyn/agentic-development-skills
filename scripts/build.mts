@@ -5,6 +5,7 @@
 //
 // Usage: node scripts/build.mts [--check]
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { dirname, join, posix, resolve } from 'node:path';
@@ -111,6 +112,54 @@ function dropTypeOnlyLines(source: string, stripped: string): string {
   return after.filter((line, i) => line.trim() !== '' || (before[i] ?? '').trim() === '').join('\n');
 }
 
+// Formatting is one Biome process per module, most of a build's time. Its output is cached under
+// node_modules/.cache, keyed by everything that decides it: the input, the path Biome sees, the
+// Biome config and the Biome install. A cache that cannot be read or written is skipped.
+function fileStamp(path: string): string {
+  try {
+    const stat = statSync(path);
+    return `${path}:${stat.size}:${stat.mtimeMs}`;
+  } catch {
+    return `${path}:missing`;
+  }
+}
+
+function readOr(path: string, fallback: string): string {
+  try {
+    return readFileSync(path, 'utf8');
+  } catch {
+    return fallback;
+  }
+}
+
+function formatKey(js: string, stdinPath: string, biomeBin: string, biomeConfigDir: string): string {
+  return createHash('sha256')
+    .update(
+      JSON.stringify([
+        js,
+        stdinPath,
+        fileStamp(biomeBin),
+        readOr(join(biomeConfigDir, 'biome.json'), ''),
+        readOr(join(biomeConfigDir, 'node_modules', '@biomejs', 'biome', 'package.json'), ''),
+      ]),
+    )
+    .digest('hex');
+}
+
+function cachedFormat(js: string, sourcePath: string, biomeBin: string, biomeConfigDir: string): string {
+  const stdinPath = sourcePath.replace(/\.mts$/, '.mjs');
+  const cache = join(REPO, 'node_modules', '.cache', 'build-format');
+  const file = join(cache, formatKey(js, stdinPath, biomeBin, biomeConfigDir));
+  const hit = readOr(file, '');
+  if (hit !== '') return hit;
+  const out = format(js, sourcePath, biomeBin, biomeConfigDir);
+  try {
+    mkdirSync(cache, { recursive: true });
+    writeFileSync(file, out);
+  } catch {}
+  return out;
+}
+
 function format(js: string, sourcePath: string, biomeBin: string, biomeConfigDir: string): string {
   // Biome is given the source-side path: output folders are ignored in biome.json.
   const stdinPath = sourcePath.replace(/\.mts$/, '.mjs');
@@ -139,7 +188,7 @@ export function emitModule(
 ): string {
   const lf = source.replace(/\r\n/g, '\n');
   const js = rewriteSpecifiers(dropTypeOnlyLines(lf, strip(lf, sourcePath)), sourcePath, shared);
-  return header(sourcePath) + format(js, sourcePath, biomeBin, biomeConfigDir);
+  return header(sourcePath) + cachedFormat(js, sourcePath, biomeBin, biomeConfigDir);
 }
 
 function readManifest(root: string): Manifest {

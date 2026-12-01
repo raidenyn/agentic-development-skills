@@ -3,9 +3,36 @@
 // VERIFY_CHANGED_FILES. Run by hand with `node .agents/harness/verify-gate/cli.mjs run`.
 import { spawnSync } from 'node:child_process';
 import type { SpawnSyncReturns } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-import { editChecks, INSTALL_CHECKS, planChecks, POINTERS, VALIDATE } from './affected.mts';
+import type { Planner } from './affected.mts';
+import {
+  BIOME,
+  BUILD,
+  BUILD_CHECK,
+  createPlanner,
+  editChecks,
+  INSTALL_CHECKS,
+  planChecks,
+  POINTERS,
+  TYPECHECK,
+  testChecks,
+  UNIT_RUNNER,
+  VALIDATE,
+} from './affected.mts';
+import type { Snapshot, Unit } from './verify-cache.mts';
+import {
+  cacheDir,
+  fileArgs,
+  isTestArgv,
+  narrow,
+  PassFilter,
+  PassStore,
+  takeSnapshot,
+  unitsOf,
+} from './verify-cache.mts';
 
 export { editChecks } from './affected.mts';
 
@@ -97,21 +124,144 @@ function changedFiles(path: string | undefined): string[] {
     .filter(Boolean);
 }
 
-function main(): number {
-  const trigger = process.env.VERIFY_TRIGGER || 'turn-end';
-  let checks: string[][] = FULL_CHECKS;
+/** The full check list split into units a pass record can skip one by one; `pnpm run check` in parts. */
+export function fullUnits(planner: Planner): string[][] {
+  const tests = testChecks({ unit: planner.unitTests().sort(), integration: planner.integrationTests().sort() });
+  return [
+    VALIDATE,
+    [BIOME, 'check', '--error-on-warnings', 'src', 'scripts', 'tests'],
+    TYPECHECK,
+    BUILD_CHECK,
+    ...INSTALL_CHECKS,
+    POINTERS,
+    ...tests,
+  ];
+}
+
+const REPORTER = fileURLToPath(new URL('./verify-reporter.mts', import.meta.url));
+
+interface Recorder {
+  store: PassStore;
+  snapshot: Snapshot;
+}
+
+// The build writes files, so it runs whenever an edit plans it and is never recorded.
+const UNRECORDED = new Set([BUILD.join(' ')]);
+
+/** A test run that lists the files that passed in `results`, next to the usual output. */
+function withReporter(argv: string[], results: string): string[] {
+  if (argv.join(' ').startsWith(UNIT_RUNNER.join(' '))) {
+    return [...UNIT_RUNNER, `--results=${results}`, ...argv.slice(UNIT_RUNNER.length)];
+  }
+  const at = argv.indexOf('--test') + 1;
+  return [
+    ...argv.slice(0, at),
+    '--test-reporter=spec',
+    '--test-reporter-destination=stdout',
+    `--test-reporter=${REPORTER}`,
+    `--test-reporter-destination=${results}`,
+    ...argv.slice(at),
+  ];
+}
+
+function reportedPasses(results: string, files: readonly string[]): string[] {
+  if (!existsSync(results)) return [];
+  const passed = new Set(
+    readFileSync(results, 'utf8')
+      .split('\n')
+      .map((line) => line.split('\t'))
+      .filter(([status, file]) => status === 'pass' && file)
+      .map(([, file]) => relative(process.cwd(), file as string).replaceAll('\\', '/')),
+  );
+  return files.filter((file) => passed.has(file));
+}
+
+/** Runs a test check and records each file that passed, even when another file failed. */
+function runTests(argv: string[], quiet: boolean, recorder: Recorder): boolean {
+  const results = join(recorder.store.dir, `results-${process.pid}.txt`);
+  rmSync(results, { force: true });
+  const ok = run(withReporter(argv, results), quiet);
+  const passed = reportedPasses(results, fileArgs(argv));
+  rmSync(results, { force: true });
+  recorder.store.record(
+    passed.map((file) => `test:${file}`),
+    recorder.snapshot,
+  );
+  return ok;
+}
+
+function runRecorded(argv: string[], quiet: boolean, recorder: Recorder | null): boolean {
+  if (recorder === null || UNRECORDED.has(argv.join(' '))) return run(argv, quiet);
+  if (isTestArgv(argv)) return runTests(argv, quiet, recorder);
+  const ok = run(argv, quiet);
+  if (ok)
+    recorder.store.record(
+      unitsOf(argv).map((unit) => unit.key),
+      recorder.snapshot,
+    );
+  return ok;
+}
+
+interface Plan {
+  checks: string[][];
+  recorder: Recorder | null;
+}
+
+function editPlan(file: string): string[][] {
+  return file && existsSync(file) ? editChecks(file) : [];
+}
+
+/** Without a pass record (outside a git work tree): the checks the changed paths select. */
+function plainPlan(trigger: string): Plan {
+  if (trigger === 'edit') return { checks: editPlan(process.env.VERIFY_FILE || ''), recorder: null };
+  const checks = planChecks(changedFiles(process.env.VERIFY_CHANGED_FILES), 'full') ?? FULL_CHECKS;
+  return { checks, recorder: null };
+}
+
+/**
+ * With a pass record: an edit runs its checks minus the units that passed on content that would
+ * not select them again; a full run starts from every unit and keeps those the gate's changed list
+ * selects when no record says otherwise.
+ */
+function recordedPlan(trigger: string, recorder: Recorder): Plan {
+  const planner = createPlanner();
+  const filter = new PassFilter(recorder.store, recorder.snapshot, planner);
+  let candidates: string[][];
+  let fallback: (unit: Unit) => boolean = () => true;
   if (trigger === 'edit') {
     const file = process.env.VERIFY_FILE || '';
-    const problem = jsonProblem(file);
+    candidates = file && existsSync(file) ? (planner.plan([file], 'edit') ?? []) : [];
+  } else {
+    const gate = planner.plan(changedFiles(process.env.VERIFY_CHANGED_FILES), 'full');
+    candidates = fullUnits(planner);
+    fallback = (unit) => gate === null || unit.selectedBy(gate);
+  }
+  const keep = (unit: Unit): boolean => filter.mustRun(unit, () => fallback(unit));
+  const checks = candidates
+    .map((argv) => (UNRECORDED.has(argv.join(' ')) ? argv : narrow(argv, keep)))
+    .filter((argv): argv is string[] => argv !== null);
+  return { checks, recorder };
+}
+
+function openRecorder(): Recorder | null {
+  if (process.env.VERIFY_NO_CACHE) return null;
+  const snapshot = takeSnapshot(process.cwd());
+  const dir = snapshot === null ? null : cacheDir(process.cwd());
+  return snapshot === null || dir === null ? null : { store: new PassStore(dir), snapshot };
+}
+
+function main(): number {
+  const trigger = process.env.VERIFY_TRIGGER || 'turn-end';
+  if (trigger === 'edit') {
+    const problem = jsonProblem(process.env.VERIFY_FILE || '');
     if (problem) {
       console.error(`verify: invalid JSON in ${problem}`);
       return 1;
     }
-    checks = file && existsSync(file) ? editChecks(file) : [];
-  } else {
-    checks = planChecks(changedFiles(process.env.VERIFY_CHANGED_FILES), 'full') ?? FULL_CHECKS;
   }
-  for (const argv of checks) if (!run(argv, trigger === 'edit')) return 1;
+  const recorder = openRecorder();
+  const { checks } = recorder === null ? plainPlan(trigger) : recordedPlan(trigger, recorder);
+  for (const argv of checks) if (!runRecorded(argv, trigger === 'edit', recorder)) return 1;
   return 0;
 }
 

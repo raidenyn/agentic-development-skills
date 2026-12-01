@@ -15,7 +15,7 @@
     "test": "pnpm run test:unit && pnpm run test:integration",
     "check": "pnpm run build:check && pnpm run typecheck && pnpm run lint && pnpm test",
     "harness:update": "pnpm run build && node skills/agent-harness-hook-runtime/assets/hook-runtime/cli.mjs update && node skills/agent-harness-verify-gate/assets/verify-gate/cli.mjs update && node skills/agent-harness-hooked-rules/assets/hooked-rules/cli.mjs update",
-    "test:unit": "node --disable-warning=ExperimentalWarning --import ./tests/support/unit-preload.mts --test \"src/**/*.test.mts\" \"scripts/**/*.test.mts\" \"tests/support/**/*.test.mts\"",
+    "test:unit": "node scripts/unit-tests.mts \"src/**/*.test.mts\" \"scripts/**/*.test.mts\" \"tests/support/**/*.test.mts\"",
     "test:integration": "node --disable-warning=ExperimentalWarning --import ./tests/support/isolate-home.mts --test \"tests/integrations/**/*.test.mts\"",
     "test:tools": "node --disable-warning=ExperimentalWarning --import ./tests/support/unit-preload.mts --test \"src/**/*.test.mts\" \"tests/support/**/*.test.mts\" && node --disable-warning=ExperimentalWarning --import ./tests/support/isolate-home.mts --test \"tests/integrations/hook-runtime/**/*.test.mts\" \"tests/integrations/verify-gate/**/*.test.mts\" \"tests/integrations/hooked-rules/**/*.test.mts\" \"tests/integrations/build/**/*.test.mts\""
   },
