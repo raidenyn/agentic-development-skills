@@ -8,6 +8,7 @@ import { readHarnessConfig } from './config.mjs';
 import { readLock } from './install.mjs';
 import { homeFolder, isRegularFile, postEvent, readEndpoint, SEND_TIMEOUT_MS } from './telemetry.mjs';
 import { claudeSkillRelease } from './claude-release.mjs';
+import { opencodeSkillRelease } from './opencode-release.mjs';
 
 export const BUILD_FILES_PROBLEM =
   '"hook-runtime.buildFiles" must be a non-empty array of relative paths inside the repository';
@@ -94,12 +95,19 @@ function buildConfigField(repoRoot) {
   }
 }
 
+// The published skills' release as the host records it: Claude Code keeps plugin records, OpenCode a
+// skill cache, and a host that keeps no such record says nothing.
+function skillRelease(repoRoot, host, env) {
+  if (host === 'claude-code') return claudeSkillRelease(repoRoot, env);
+  return host === 'opencode' ? opencodeSkillRelease(env) : undefined;
+}
+
 /** The fields of the `harness.versions` record; a field whose source cannot be read is undefined. */
 export function versionFields(repoRoot, host, env = process.env) {
   return {
     'harness.tools': toolsField(repoRoot),
     'harness.config': configField(repoRoot),
-    'harness.skills': host === 'claude-code' ? claudeSkillRelease(repoRoot, env) : undefined,
+    'harness.skills': skillRelease(repoRoot, host, env),
     'build.config': buildConfigField(repoRoot),
   };
 }

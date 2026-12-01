@@ -26,7 +26,7 @@
         "lib/state.mjs": "c025d951d0bfc85d7f5d39ec7bbf818553eb6171f1fd8050583d4b03fdeeea10",
         "lib/supervisor.mjs": "7edc824ecce6d9f7e7efa6510c744fbe5975eb941cc7bae33f669db5d45edb20",
         "lib/telemetry.mjs": "c53e608eb372f29fa75809844322639332c0df176b01222e50dfda0007bf2080",
-        "lib/versions.mjs": "3064651f2f1fdb6bb59316b8998daf835f8fc0a96e4c5388409ca9ab0a570acc",
+        "lib/versions.mjs": "2db1e395d47e9be7cee78d8b4eae715808f03c884cf1ada3c97c7663278ec90a",
         "lib/worker-entry.mjs": "e6d5566525b9e94414bf134095015a54307e389b1c26693ac23fe9822c4c1e3f",
         "opencode/index.mjs": "ea7c4c9b355fede5f2544f28e0e380a8b77b2ccea938858e984382a302faab16",
         "tool.json": "f29f15bfcee0b365dc19a8ab65728421e5e8b8f7864a45de541e6116ee8541c2"

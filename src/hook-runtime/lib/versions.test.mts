@@ -20,6 +20,9 @@ const LOCK = {
   },
 };
 const CONFIG_TEXT = '{"hook-runtime":{"deadlines":{"session.start":500}}}\n';
+// A published skill whose frontmatter stamps the release inside `metadata`, as the publisher writes it.
+const STAMPED_SKILL =
+  '---\nname: demo-skill\ndescription: A demo skill.\nmetadata:\n  agentic-development-skills-release: "0.9.0"\n---\n# Demo\n';
 
 const repoWith = (files: Record<string, string> = {}) =>
   fakeRepo({
@@ -75,7 +78,7 @@ test('a missing harness configuration leaves out harness.config', async () => {
   await repo.cleanup();
 });
 
-test('opencode never asks for the skill release', async () => {
+test('opencode reads the skill release from its cache', async () => {
   const plugins = await tempDir();
   await plugins.write(
     'plugins/installed_plugins.json',
@@ -84,11 +87,26 @@ test('opencode never asks for the skill release', async () => {
       plugins: { 'agent-harness-hook-runtime@agentic-development-skills': [{ version: '0.8.0' }] },
     }),
   );
+  const cache = await tempDir();
+  await cache.write(join('opencode', 'skills', 'c1', 'demo', 'SKILL.md'), STAMPED_SKILL);
+  const env = { CLAUDE_CONFIG_DIR: plugins.dir, XDG_CACHE_HOME: cache.dir };
   const repo = await repoWith();
-  assert.equal(versionFields(repo.dir, 'opencode', { CLAUDE_CONFIG_DIR: plugins.dir })['harness.skills'], undefined);
-  assert.equal(versionFields(repo.dir, 'claude-code', { CLAUDE_CONFIG_DIR: plugins.dir })['harness.skills'], '0.8.0');
+  assert.equal(versionFields(repo.dir, 'opencode', env)['harness.skills'], '0.9.0');
+  assert.equal(versionFields(repo.dir, 'claude-code', env)['harness.skills'], '0.8.0');
   await repo.cleanup();
   await plugins.cleanup();
+  await cache.cleanup();
+});
+
+test('opencode without a stamp leaves harness.skills out', async () => {
+  const cache = await tempDir();
+  const repo = await repoWith();
+  const fields = versionFields(repo.dir, 'opencode', { XDG_CACHE_HOME: cache.dir });
+  assert.equal(fields['harness.skills'], undefined);
+  assert.equal(fields['harness.tools'], 'hook-runtime@0.5.0,verify-gate@0.4.0');
+  assert.equal(fields['harness.config'], sha12(CONFIG_TEXT));
+  await repo.cleanup();
+  await cache.cleanup();
 });
 
 test('build.config hashes the sorted, deduplicated path and file digests', async () => {
