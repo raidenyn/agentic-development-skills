@@ -1,14 +1,14 @@
 ---
 name: superspec-setup
-description: "Use when setting up or updating spec-driven development in a repository with OpenSpec and the Superspec schema: onboarding a repository that has no openspec/ directory or no Superspec schema, installing v6 from the raidenyn/superspec fork with its decision policy and reminder, updating a stamped Superspec copy from the fork, or when asked how to install, enable or update superspec or openspec in a repo."
+description: "Use when setting up or updating spec-driven development in a repository with OpenSpec and the Superspec schema: onboarding a repository that has no openspec/ directory or no Superspec schema, installing v6 from the raidenyn/superspec fork with its decision policy and reminder, updating a stamped Superspec copy from the fork, migrating an unstamped, older or hand-edited Superspec copy onto the fork, or when asked how to install, enable, update or migrate superspec or openspec in a repo."
 ---
 
 # Superspec setup
 
 Superspec is the OpenSpec schema maintained in `raidenyn/superspec`, at version 6. This skill onboards a repository
 to it: initialize OpenSpec, install the schema with an install stamp, write the decision policy and reminder, check
-the result, then commit. It also updates a stamped copy from the fork. It replaces the read-only `superspec-init` and
-the old setup skill in `~/.config/`.
+the result, then commit. It also updates a stamped copy from the fork and migrates an unstamped one onto the fork. It
+replaces the read-only `superspec-init` and the old setup skill in `~/.config/`.
 
 ## When to use
 
@@ -16,8 +16,9 @@ the old setup skill in `~/.config/`.
 - A repository has the schema but is missing the decision policy or the reminder; onboard can run again and keeps
   every file that already exists.
 - A repository has a stamped schema copy and wants the fork's later changes; see [update](references/update.md).
-- Someone asks how to install, enable or set up Superspec or OpenSpec in a repository.
-- Not for migrating a copy without a stamp. Migration comes later.
+- A repository has an unstamped, older or hand-edited schema copy and wants the fork's; see
+  [migrate](references/migrate.md).
+- Someone asks how to install, enable, update or migrate Superspec or OpenSpec in a repository.
 
 ## Modes
 
@@ -25,8 +26,9 @@ the old setup skill in `~/.config/`.
 
 **Update.** For a stamped copy: follow [references/update.md](references/update.md).
 
-**Migrate: not yet.** A copy without a stamp is kept unchanged; say it needs migration, which comes later; never
-copy over an existing schema.
+**Migrate.** For a copy without a stamp: follow [references/migrate.md](references/migrate.md). It shows the plan and
+what the replace drops, then replaces the copy with the fork's; never copy over an existing schema except through
+migrate's plan and the owner's approval.
 
 ## Before you start
 
@@ -107,7 +109,7 @@ EOF
 fi
 ```
 
-Run the fresh-install branch as one shell call: `commit`, `tmp` and the stamp must not cross calls. An existing schema is kept byte-identical and reported (`commit:` or `no stamp`): a stamped copy is brought up to date by [update](references/update.md); an unstamped one needs migration, which comes later.
+Run the fresh-install branch as one shell call: `commit`, `tmp` and the stamp must not cross calls. An existing schema is kept byte-identical and reported (`commit:` or `no stamp`): a stamped copy is brought up to date by [update](references/update.md); an unstamped one goes to [migrate](references/migrate.md).
 `mkdir -p openspec/schemas` is required (`openspec init` does not create it), or `cp -R` spills into that folder.
 
 **Stop if** the clone fails, `$commit` is not a 40-character hex SHA, `$tmp/src/openspec/schemas/superspec` is
@@ -292,8 +294,8 @@ fi
 - Commit before showing the status and reading the schema and policy diff, or commit a file onboard did not write.
 - Restate a schema or policy rule in `AGENTS.md`, in the reminder or here. Install pointers; the schema copy and the
   policy file are the single homes.
-- Copy a schema over an existing one, or claim a copy was migrated. A stamped copy changes only through update;
-  migration is not in this version.
+- Copy a schema over an existing one, or claim a copy was migrated, except through migrate's plan and the owner's
+  approval. A stamped copy changes only through update; an unstamped copy only through migrate.
 
 ## Workflow cheat sheet
 

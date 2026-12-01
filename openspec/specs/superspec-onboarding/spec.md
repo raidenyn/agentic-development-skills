@@ -5,7 +5,7 @@
 Install the Superspec v6 OpenSpec schema into a repository with an install stamp, a
 decision policy file and the reminder that keeps agents reading the schema and the
 policy. This capability covers the instruction-only `superspec-setup` skill's onboard
-mode; `superspec-migration` covers update, and migration comes later.
+mode; `superspec-migration` covers update and migrate.
 
 ## Requirements
 

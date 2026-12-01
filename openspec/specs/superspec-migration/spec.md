@@ -2,7 +2,9 @@
 
 ## Purpose
 
-Bring an existing Superspec schema copy to the fork's current version without losing the repository's edits. Covers update of a stamped copy; migration of an unstamped one comes later.
+Bring an existing Superspec schema copy to the fork's current version. Update merges a stamped copy three-way and
+keeps the repository's edits; migrate replaces an unstamped copy with the fork's, reports what it dropped, and places
+the repository's Superspec rules in one file each.
 
 ## Requirements
 

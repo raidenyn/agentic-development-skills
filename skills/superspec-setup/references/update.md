@@ -4,7 +4,7 @@
 This mode brings it to the fork's `main` by a three-way merge: base is the stamp's `commit` in the stamp's `source`,
 ours is the repository's copy, theirs is that source's `main`. It asks the owner about every clash, checks that the
 result reads right, reports every change and makes one revertible commit. A copy without a stamp is not updated: it
-needs migration, which is not in this version.
+needs migration, which [migrate](migrate.md) does.
 
 ## Before you start
 
@@ -70,7 +70,7 @@ echo "report: openspec/superspec-updates/$(cat "$work/date")-$(printf '%s' "$the
 
 **Stop if** it prints `stop:`; show the line and write nothing.
 
-- `needs migration`: the copy has no stamp. Say migration is not in this version, and write nothing.
+- `needs migration`: the copy has no stamp. Say to follow references/migrate.md, and write nothing.
 - `already up to date`: the source's `main` is the stamp's commit. Report that and end; there is nothing to update.
 
 ## 2. Merge
