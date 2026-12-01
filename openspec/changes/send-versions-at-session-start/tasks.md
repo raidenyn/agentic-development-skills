@@ -18,9 +18,9 @@
 
 ## 5. Host wiring
 
-- [ ] 5.1 Claude Code: send beside the dispatch; unit test that the hook result is unchanged without an address
-- [ ] 5.2 OpenCode: send from `sessionStart` without awaiting
-- [ ] 5.3 `tests/integrations/hook-runtime/telemetry.test.mts`: one record per host against a local server, silent and refusing receivers
+- [x] 5.1 Claude Code: send beside the dispatch; unit test that the hook result is unchanged without an address
+- [x] 5.2 OpenCode: send from `sessionStart` without awaiting
+- [x] 5.3 `tests/integrations/hook-runtime/telemetry.test.mts`: one record per host against a local server, silent and refusing receivers
 
 ## 6. Ship
 
