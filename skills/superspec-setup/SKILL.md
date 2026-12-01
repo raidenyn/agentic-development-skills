@@ -1,27 +1,32 @@
 ---
 name: superspec-setup
-description: "Use when setting up spec-driven development in a repository with OpenSpec and the Superspec schema: onboarding a repository that has no openspec/ directory or no Superspec schema, installing v6 from the raidenyn/superspec fork with its decision policy and reminder, or when asked how to install or enable superspec or openspec in a repo."
+description: "Use when setting up or updating spec-driven development in a repository with OpenSpec and the Superspec schema: onboarding a repository that has no openspec/ directory or no Superspec schema, installing v6 from the raidenyn/superspec fork with its decision policy and reminder, updating a stamped Superspec copy from the fork, or when asked how to install, enable or update superspec or openspec in a repo."
 ---
 
 # Superspec setup
 
 Superspec is the OpenSpec schema maintained in `raidenyn/superspec`, at version 6. This skill onboards a repository
 to it: initialize OpenSpec, install the schema with an install stamp, write the decision policy and reminder, check
-the result, then commit. It replaces the read-only `superspec-init` and the old setup skill in `~/.config/`.
+the result, then commit. It also updates a stamped copy from the fork. It replaces the read-only `superspec-init` and
+the old setup skill in `~/.config/`.
 
 ## When to use
 
 - A repository has OpenSpec, or needs it, and no `openspec/schemas/superspec/`.
 - A repository has the schema but is missing the decision policy or the reminder; onboard can run again and keeps
   every file that already exists.
+- A repository has a stamped schema copy and wants the fork's later changes; see [update](references/update.md).
 - Someone asks how to install, enable or set up Superspec or OpenSpec in a repository.
-- Not for migrating an older or hand-edited Superspec, or for updating it. See [Modes](#modes).
+- Not for migrating a copy without a stamp. Migration comes later.
 
 ## Modes
 
 **Onboard.** The steps below. It installs a schema that is absent and fills in what is missing.
 
-**Migrate and update: not yet.** When `openspec/schemas/superspec/` exists, keep it unchanged, report its stamp commit or "no stamp", and say update and migration come later; never copy over an existing schema.
+**Update.** For a stamped copy: follow [references/update.md](references/update.md).
+
+**Migrate: not yet.** A copy without a stamp is kept unchanged; say it needs migration, which comes later; never
+copy over an existing schema.
 
 ## Before you start
 
@@ -102,7 +107,7 @@ EOF
 fi
 ```
 
-Run the fresh-install branch as one shell call: `commit`, `tmp` and the stamp must not cross calls. An existing schema is kept byte-identical and reported (`commit:` or `no stamp`); update and migration come later.
+Run the fresh-install branch as one shell call: `commit`, `tmp` and the stamp must not cross calls. An existing schema is kept byte-identical and reported (`commit:` or `no stamp`): a stamped copy is brought up to date by [update](references/update.md); an unstamped one needs migration, which comes later.
 `mkdir -p openspec/schemas` is required (`openspec init` does not create it), or `cp -R` spills into that folder.
 
 **Stop if** the clone fails, `$commit` is not a 40-character hex SHA, `$tmp/src/openspec/schemas/superspec` is
@@ -203,7 +208,7 @@ run("git", ["commit", "-m", "feat: add the Superspec schema", "--", ...added], {
 ## Install stamp
 
 A fresh copy carries one extra file, `openspec/schemas/superspec/.superspec-source.yaml`, written in step 3's block
-with the `commit` it just read, and never on a kept schema:
+with the `commit` it just read:
 
 ```yaml
 # Written by superspec-setup: the fork commit this schema copy came from.
@@ -214,10 +219,11 @@ commit: <40-hex SHA>
 installed: <YYYY-MM-DD>
 ```
 
-The copy equals the fork's `main` plus this one file. A dotfile is ignored by `openspec schemas` and
-`openspec schema validate`.
+The copy equals the fork's `main` plus this one file, and a dotfile is ignored by `openspec schemas` and
+`openspec schema validate`. Onboard never writes a stamp on an existing schema; update rewrites the stamp's `commit`
+and `installed` and keeps `source` and `ref`.
 
-**Stop if** the clone's commit is empty or not a 40-character hex SHA; do not write a stamp on an existing schema.
+**Stop if** the clone's commit is empty or not a 40-character hex SHA.
 
 ## Reminder
 
@@ -277,7 +283,8 @@ fi
 ## Do not
 
 - Run the upstream Superspec README's global setup script; it deletes `~/.config/openspec`. Onboard never needs it.
-- Overwrite an existing `openspec/schemas/superspec/`, `openspec/decision-policy.md` or
+- Overwrite an existing `openspec/schemas/superspec/` while onboarding (update changes a stamped copy only as
+  [update](references/update.md) says), or an existing `openspec/decision-policy.md` or
   `.agents/hooked-rules/superspec-reminder.md`. Keep it and say so.
 - Change the machine-wide OpenSpec config. Print the `openspec config set ...` commands for the user and stop; step 1
   is the only place they appear.
@@ -285,7 +292,8 @@ fi
 - Commit before showing the status and reading the schema and policy diff, or commit a file onboard did not write.
 - Restate a schema or policy rule in `AGENTS.md`, in the reminder or here. Install pointers; the schema copy and the
   policy file are the single homes.
-- Copy a schema over an existing one or claim that an update happened. Migrate and update are not in this version.
+- Copy a schema over an existing one, or claim a copy was migrated. A stamped copy changes only through update;
+  migration is not in this version.
 
 ## Workflow cheat sheet
 

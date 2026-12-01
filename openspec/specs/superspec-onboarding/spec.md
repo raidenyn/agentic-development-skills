@@ -5,7 +5,7 @@
 Install the Superspec v6 OpenSpec schema into a repository with an install stamp, a
 decision policy file and the reminder that keeps agents reading the schema and the
 policy. This capability covers the instruction-only `superspec-setup` skill's onboard
-mode; migration and updates come later.
+mode; `superspec-migration` covers update, and migration comes later.
 
 ## Requirements
 
@@ -54,11 +54,18 @@ upstream Superspec README.
 - **THEN** the folder equals the fork's `main` plus `.superspec-source.yaml`, whose `commit` is that `main` SHA
 
 ### Requirement: Existing schema kept
-When `openspec/schemas/superspec/` exists, onboard SHALL keep it unchanged and SHALL say that it kept it.
+When `openspec/schemas/superspec/` exists, onboard SHALL keep it unchanged and SHALL say that it kept it, with the
+stamp's commit or "no stamp". It SHALL point a stamped copy to update, and SHALL say that an unstamped copy needs
+migration, which comes later.
 
 #### Scenario: Schema already present
 - **WHEN** onboard runs again in the same repository
-- **THEN** the schema folder is byte-identical to before and onboard reports that it kept the existing schema
+- **THEN** the schema folder is byte-identical to before and onboard reports that it kept the existing schema and
+  that update brings it up to date
+
+#### Scenario: Unstamped schema present
+- **WHEN** onboard runs in a repository whose schema copy has no stamp
+- **THEN** the folder is unchanged and onboard says it needs migration, which comes later
 
 ### Requirement: Default schema in config
 Onboard SHALL make `openspec/config.yaml` say `schema: superspec`, replacing an existing `schema:` line or adding
