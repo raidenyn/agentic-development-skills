@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, w
 import { dirname, join, posix } from 'node:path';
 import { readHarnessConfig } from './config.mts';
 import type { LockEntry, LockFile, ToolMeta } from './lock.types.mts';
+import { ensureTelemetrySettings } from './telemetry.mts';
 
 export type InstallMode = 'install' | 'update';
 export interface InstallResult {
@@ -157,6 +158,14 @@ function checkAgainst(dest: string, lockFiles: Record<string, string>, present: 
   return problems;
 }
 
+// A successful install or update gives every machine a settings file to point at a receiver, so a
+// later session can send harness events without any further setup. A missing folder is reported
+// but never fails the install.
+function noteTelemetrySettings(messages: string[]): void {
+  const note = ensureTelemetrySettings();
+  if (note) messages.push(note);
+}
+
 export function installTool({
   sourceDir,
   repoRoot,
@@ -167,8 +176,12 @@ export function installTool({
   mode?: InstallMode;
 }): InstallResult {
   const plan = planTool({ sourceDir, repoRoot, mode });
-  if (plan.code === 0) plan.apply();
-  return { code: plan.code, messages: plan.messages, changed: plan.changed };
+  const messages = [...plan.messages];
+  if (plan.code === 0) {
+    plan.apply();
+    noteTelemetrySettings(messages);
+  }
+  return { code: plan.code, messages, changed: plan.changed };
 }
 
 export function checkTool({ toolDir, repoRoot }: { toolDir: string; repoRoot: string }): string[] {
@@ -377,5 +390,6 @@ export function installHookRuntime({
   if (opencode.write) opencode.write();
   tool.apply();
   for (const p of plans) messages.push(...p.messages);
+  noteTelemetrySettings(messages);
   return { code: 0, messages, changed: tool.changed || Boolean(claude.write || opencode.write) };
 }

@@ -279,6 +279,8 @@ block turns with no finalize artifact to run.
    checkout around the current directory. It copies the tool to `.agents/harness/hooked-rules/`, writes
    its lock entry, adds `"hooked-rules": {}` to `.agents/harness.json` and creates
    `.agents/hooked-rules/`. It does not touch the host configs: the runtime already routes every event.
+   Install also creates `~/.config/agent-harness/telemetry.json`, without an address, when it is
+   missing; see the Telemetry section of the hook runtime skill.
 3. **Write the rules.** One file per moment or topic, with a `pointer` you want to see in `AGENTS.md`.
    Keep each body short, because every delivered rule costs context.
    - Replace an `opsx:` skills entry with its OpenSpec 2 name from the

@@ -10,6 +10,7 @@ import { createRequire, syncBuiltinESMExports } from 'node:module';
 import type { WorkerOptions } from 'node:worker_threads';
 import { setGitLookup } from '../../src/shared/lib/state.mts';
 import { fsGitLookup } from './git.mts';
+import './isolate-home.mts';
 
 const require = createRequire(import.meta.url);
 const childProcess = require('node:child_process') as typeof import('node:child_process');

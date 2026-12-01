@@ -21,6 +21,8 @@ export type Mode = 'edit' | 'full';
 const NODE_WARN = '--disable-warning=ExperimentalWarning';
 const UNIT_PRELOAD = './tests/support/unit-preload.mts';
 const PRELOAD_FILE = 'tests/support/unit-preload.mts';
+const ISOLATE_HOME = './tests/support/isolate-home.mts';
+const ISOLATE_HOME_FILE = 'tests/support/isolate-home.mts';
 const BUILD_GUARDS = [
   'tests/integrations/build/no-tests-shipped.test.mts',
   'tests/integrations/build/vendored.test.mts',
@@ -343,6 +345,12 @@ function addScriptTests(
   }
 }
 
+/** Every test loads the isolation preload, so a change to it reruns every unit and integration test. */
+function addIsolationTests(index: Index, path: string, unit: Set<string>, integration: Set<string>): void {
+  if (path !== ISOLATE_HOME_FILE) return;
+  for (const test of [...index.unitTests, ...index.integrationTests]) addTest(index, unit, integration, test);
+}
+
 const buildInput = (file: string): boolean =>
   file.startsWith('src/') || (file.startsWith('skills/') && file.includes('/assets/')) || file === 'scripts/build.mts';
 
@@ -367,6 +375,7 @@ function addSelected(
   }
   for (const test of namedIntegration(index, path)) addTest(index, unit, integration, test);
   addScriptTests(index, importers, preload, path, unit, integration);
+  addIsolationTests(index, path, unit, integration);
   addBuildGuardTests(index, path, unit, integration);
   if (index.unitTests.includes(path) || index.integrationTests.includes(path)) addTest(index, unit, integration, path);
 }
@@ -433,7 +442,8 @@ function staticChecks(paths: string[], mode: Mode, root: string): string[][] {
 function testChecks(tests: { unit: string[]; integration: string[] }): string[][] {
   const checks: string[][] = [];
   if (tests.unit.length > 0) add(checks, ['node', NODE_WARN, '--import', UNIT_PRELOAD, '--test', ...tests.unit]);
-  if (tests.integration.length > 0) add(checks, ['node', NODE_WARN, '--test', ...tests.integration]);
+  if (tests.integration.length > 0)
+    add(checks, ['node', NODE_WARN, '--import', ISOLATE_HOME, '--test', ...tests.integration]);
   return checks;
 }
 

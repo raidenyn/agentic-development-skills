@@ -9,6 +9,7 @@ import { pathToFileURL } from 'node:url';
 import { capabilityNotice, HOST_CAPABILITIES } from './lib/capabilities.mjs';
 import { CLAUDE_EVENTS, crashOutput, HOST, toEvent, toOutput } from './lib/claude-adapter.mjs';
 import { anyHandlerWants, createRuntime, failureNotice, loadHandlers, OUTPUT_MS, writeTrace } from './lib/runtime.mjs';
+import { reportSessionStart } from './lib/versions.mjs';
 
 const HOST_MARGIN_MS = 7000; // work deadline = host deadline - 7 s (cleanup 6 s + output 1 s)
 const GIT_TIMEOUT_MS = 2000;
@@ -302,27 +303,44 @@ function skipUnsubscribed(repoRoot, type, event, opts) {
 
 // Load the handlers, hand them to a runtime and dispatch. The orphaned record covers a throw between
 // the load and the runtime owning them, so their workers do not keep an in-process caller alive.
+// A root session start reports `harness.versions` beside the dispatch (design D2); the settings decide
+// whether a request is made, and the finally awaits the send because `claude.mjs` exits after writing.
 async function dispatchEvent(state, opts) {
-  const { handlers, problems } = await loadHandlers(opts.repoRoot);
-  state.handlers = handlers;
-  state.orphaned = handlers;
-  const handlersLoadedAt = opts.now();
-  const runtime = createRuntime({ repoRoot: opts.repoRoot, host: HOST, handlers, problems, now: opts.now });
-  runtimes.add(runtime);
-  state.orphaned = undefined;
-  state.merged = await runtime.dispatch(opts.event, {
-    sessionId: opts.sessionId,
-    agentId: opts.agentId,
-    hostDeadline: opts.hostDeadline,
-    workDeadline: opts.hostDeadline - HOST_MARGIN_MS,
-    onArm: (handler, text, phase) => {
-      if (text === null) delete slot.armed[handler];
-      else slot.armed[handler] = text;
-      // Test-only: can only turn an already-armed call into a deny, never open one.
-      if (text !== null && opts.env.HOOK_RUNTIME_TEST_REJECT_AFTER_ARM === phase) Promise.reject(new Error('test'));
-    },
-  });
-  return handlersLoadedAt;
+  const report =
+    opts.event.type === 'session.start'
+      ? reportSessionStart({
+          repoRoot: opts.repoRoot,
+          host: HOST,
+          sessionId: opts.sessionId,
+          agentId: opts.agentId,
+          afterCompact: opts.event.afterCompact,
+          env: opts.env,
+        })
+      : null;
+  try {
+    const { handlers, problems } = await loadHandlers(opts.repoRoot);
+    state.handlers = handlers;
+    state.orphaned = handlers;
+    const handlersLoadedAt = opts.now();
+    const runtime = createRuntime({ repoRoot: opts.repoRoot, host: HOST, handlers, problems, now: opts.now });
+    runtimes.add(runtime);
+    state.orphaned = undefined;
+    state.merged = await runtime.dispatch(opts.event, {
+      sessionId: opts.sessionId,
+      agentId: opts.agentId,
+      hostDeadline: opts.hostDeadline,
+      workDeadline: opts.hostDeadline - HOST_MARGIN_MS,
+      onArm: (handler, text, phase) => {
+        if (text === null) delete slot.armed[handler];
+        else slot.armed[handler] = text;
+        // Test-only: can only turn an already-armed call into a deny, never open one.
+        if (text !== null && opts.env.HOOK_RUNTIME_TEST_REJECT_AFTER_ARM === phase) Promise.reject(new Error('test'));
+      },
+    });
+    return handlersLoadedAt;
+  } finally {
+    if (report) await report;
+  }
 }
 
 // Write the trace and the merged result. The trace write and its now() read stay after `state.merged`

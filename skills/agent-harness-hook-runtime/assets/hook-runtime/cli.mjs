@@ -4,8 +4,8 @@
 //   node <skill>/assets/hook-runtime/cli.mjs update [--repo DIR]
 //   node .agents/harness/hook-runtime/cli.mjs check [--repo DIR]
 //   node .agents/harness/hook-runtime/cli.mjs capabilities [--repo DIR]
-import { realpathSync } from 'node:fs';
-import { basename, dirname, resolve } from 'node:path';
+import { existsSync, lstatSync, readlinkSync, realpathSync } from 'node:fs';
+import { basename, dirname, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { capabilityReport } from './lib/capabilities.mjs';
 import { CLAUDE_EVENTS } from './lib/claude-adapter.mjs';
@@ -20,11 +20,12 @@ import {
   requireNode24,
 } from './lib/install.mjs';
 import { EVENTS, loadHandlers } from './lib/runtime.mjs';
+import { BUILD_FILES_PROBLEM, buildFilesProblem } from './lib/versions.mjs';
 import { isWorkTree, showToplevel } from './lib/state.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const TOOL = 'hook-runtime';
-export const OWN_KEYS = Object.freeze(['deadlines']);
+export const OWN_KEYS = Object.freeze(['deadlines', 'buildFiles']);
 const USAGE = 'usage: node cli.mjs install|update|check|capabilities [--repo DIR]\n';
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -39,23 +40,98 @@ function defaultRepo() {
   return showToplevel(process.cwd()) ?? process.cwd();
 }
 
+// Deadlines name a known event and a positive number of milliseconds each.
+function deadlineErrors(value) {
+  if (value === undefined) return [];
+  if (!isObject(value)) return [`"${TOOL}.deadlines" must be an object of event: milliseconds`];
+  const errors = [];
+  for (const [event, ms] of Object.entries(value)) {
+    if (!EVENTS.includes(event))
+      errors.push(`unknown event "${event}" in "${TOOL}.deadlines" (allowed: ${EVENTS.join(', ')})`);
+    else if (typeof ms !== 'number' || !Number.isFinite(ms) || ms <= 0)
+      errors.push(`"${TOOL}.deadlines.${event}" must be a positive number of milliseconds`);
+  }
+  return errors;
+}
+
+// A listed path that exists must still resolve inside the real repository, so a symlink out is an error.
+function existingAncestor(target) {
+  let path = target;
+  while (!existsSync(path)) {
+    const parent = dirname(path);
+    if (parent === path) break;
+    path = parent;
+  }
+  return path;
+}
+
+const inside = (root, real) => real === root || real.startsWith(`${root}${sep}`);
+
+// A dangling symlink is not a missing leaf: its target is checked even when it does not exist, because
+// reading the link would reach it. The parent is resolved first, so a relative link below a symlinked
+// folder is judged from that folder's real location.
+function linkEscapes(root, target, link) {
+  let base;
+  try {
+    base = realpathSync(dirname(target));
+  } catch {
+    return true;
+  }
+  const resolved = resolve(base, link);
+  let real = resolved;
+  try {
+    real = realpathSync(resolved);
+  } catch {
+    // The link target is missing: its deepest existing ancestor decides where a read would land
+    // (`link -> hop/missing` still escapes when `hop` resolves outside the repository).
+    try {
+      real = realpathSync(existingAncestor(resolved));
+    } catch {
+      return true;
+    }
+  }
+  return !inside(root, real);
+}
+
+// A missing leaf is judged by the deepest ancestor that exists: `link/missing` still escapes when `link`
+// resolves to a folder outside the repository. An existing symlink is judged by its own target.
+function buildFilesEscapes(root, rel) {
+  const target = resolve(root, rel);
+  let stats;
+  try {
+    stats = lstatSync(target);
+  } catch {
+    stats = undefined;
+  }
+  if (stats?.isSymbolicLink()) {
+    try {
+      return linkEscapes(root, target, readlinkSync(target));
+    } catch {
+      return true;
+    }
+  }
+  try {
+    // A path that cannot be resolved is not a safe one.
+    return !inside(root, realpathSync(existingAncestor(target)));
+  } catch {
+    return true;
+  }
+}
+
+function buildFilesErrors(repoRoot, value) {
+  if (value === undefined) return [];
+  if (buildFilesProblem(value) !== null) return [BUILD_FILES_PROBLEM];
+  const root = realpathSync(repoRoot);
+  return value.some((rel) => buildFilesEscapes(root, rel)) ? [BUILD_FILES_PROBLEM] : [];
+}
+
 // Errors in the own section of .agents/harness.json; other tools' keys are ignored. Throws on an
 // unreadable or invalid file.
 export function sectionErrors(repoRoot) {
-  const { section, errors } = loadSection(repoRoot, TOOL, { keys: [...OWN_KEYS] });
-  const d = section.deadlines;
-  if (d !== undefined) {
-    if (!isObject(d)) {
-      errors.push(`"${TOOL}.deadlines" must be an object of event: milliseconds`);
-    } else {
-      for (const [event, ms] of Object.entries(d)) {
-        if (!EVENTS.includes(event))
-          errors.push(`unknown event "${event}" in "${TOOL}.deadlines" (allowed: ${EVENTS.join(', ')})`);
-        else if (typeof ms !== 'number' || !Number.isFinite(ms) || ms <= 0)
-          errors.push(`"${TOOL}.deadlines.${event}" must be a positive number of milliseconds`);
-      }
-    }
-  }
+  const { section, errors } = loadSection(repoRoot, TOOL, {
+    keys: [...OWN_KEYS],
+  });
+  errors.push(...deadlineErrors(section.deadlines), ...buildFilesErrors(repoRoot, section.buildFiles));
   return errors;
 }
 

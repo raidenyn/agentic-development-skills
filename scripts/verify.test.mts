@@ -17,7 +17,14 @@ const UNIT = (files: string[]) => [
   '--test',
   ...files,
 ];
-const INTEGRATION = (files: string[]) => ['node', '--disable-warning=ExperimentalWarning', '--test', ...files];
+const INTEGRATION = (files: string[]) => [
+  'node',
+  '--disable-warning=ExperimentalWarning',
+  '--import',
+  './tests/support/isolate-home.mts',
+  '--test',
+  ...files,
+];
 
 test('editChecks maps a file to its argv list', () => {
   assert.deepEqual(editChecks('scripts/x.py'), []);

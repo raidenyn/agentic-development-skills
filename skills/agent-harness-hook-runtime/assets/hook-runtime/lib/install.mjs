@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, posix } from 'node:path';
 import { readHarnessConfig } from './config.mjs';
+import { ensureTelemetrySettings } from './telemetry.mjs';
 
 export const DEFAULT_CLAUDE_COMMAND = 'node "$CLAUDE_PROJECT_DIR/.agents/harness/hook-runtime/claude.mjs"';
 export const DEFAULT_OPENCODE_PLUGIN = './.agents/harness/hook-runtime/opencode';
@@ -138,10 +139,22 @@ function checkAgainst(dest, lockFiles, present) {
   return problems;
 }
 
+// A successful install or update gives every machine a settings file to point at a receiver, so a
+// later session can send harness events without any further setup. A missing folder is reported
+// but never fails the install.
+function noteTelemetrySettings(messages) {
+  const note = ensureTelemetrySettings();
+  if (note) messages.push(note);
+}
+
 export function installTool({ sourceDir, repoRoot, mode = 'install' }) {
   const plan = planTool({ sourceDir, repoRoot, mode });
-  if (plan.code === 0) plan.apply();
-  return { code: plan.code, messages: plan.messages, changed: plan.changed };
+  const messages = [...plan.messages];
+  if (plan.code === 0) {
+    plan.apply();
+    noteTelemetrySettings(messages);
+  }
+  return { code: plan.code, messages, changed: plan.changed };
 }
 
 export function checkTool({ toolDir, repoRoot }) {
@@ -339,5 +352,6 @@ export function installHookRuntime({
   if (opencode.write) opencode.write();
   tool.apply();
   for (const p of plans) messages.push(...p.messages);
+  noteTelemetrySettings(messages);
   return { code: 0, messages, changed: tool.changed || Boolean(claude.write || opencode.write) };
 }
