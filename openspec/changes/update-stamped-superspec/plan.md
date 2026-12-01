@@ -199,7 +199,11 @@ test('the report block stops when openspec is a symlink', async () => {
 });
 
 test('the report block keeps the old report when the draft is unreadable', async () => {
-  // apply, report, then an unreadable draft: report stops and the old report is unchanged
+  // apply, report, then a `cat` stub that fails on the draft: report stops and the old report is unchanged
+});
+
+test('the report block stops when the leaf becomes a directory symlink', async () => {
+  // apply, report, a `cp` stub that swaps the leaf for a directory symlink after the hash check: report stops and writes nothing outside
 });
 
 test('merge stops when a file and a folder collide', async () => {
@@ -252,6 +256,14 @@ test('snapshot refuses an unapproved change and accepts an approved one', async 
 
 test('snapshot stops when the drift comparison fails', async () => {
   // a `comm` stub that exits 1: snapshot stops before recording and the manifest is unchanged
+});
+
+test('snapshot stops when the drift file cannot be read', async () => {
+  // a `comm` stub that leaves drift unreadable: snapshot stops before recording and the manifest is unchanged
+});
+
+test('snapshot stops when it cannot consume the approvals', async () => {
+  // an `mv` stub that refuses `approved`: snapshot stops before recording and leaves the old manifest and approvals
 });
 
 test('snapshot consumes approvals so the same path needs fresh approval', async () => {
@@ -487,6 +499,8 @@ manifest "$work/now-manifest"
 LC_ALL=C sort -o "$work/applied.sorted" "$work/applied-manifest" || stop "cannot sort the applied result"
 LC_ALL=C sort -o "$work/now.sorted" "$work/now-manifest" || stop "cannot sort the current result"
 LC_ALL=C comm -3 "$work/applied.sorted" "$work/now.sorted" > "$work/drift" || stop "cannot compare the applied result"
+[ -f "$work/drift" ] && [ -r "$work/drift" ] || stop "cannot read the drift"
+exec 3< "$work/drift" || stop "cannot read the drift"
 while IFS= read -r line; do
   line=${line#"$tab"}
   case "$line" in
@@ -494,10 +508,13 @@ while IFS= read -r line; do
     *) rest=${line#* }; path=${rest#* } ;;
   esac
   grep -qxF -- "$path" "$work/approved" 2>/dev/null || stop "unapproved change: $path"
-done < "$work/drift"
+done <&3
+exec 3<&-
+if [ -e "$work/approved" ] || [ -L "$work/approved" ]; then
+  mv "$work/approved" "$work/approved.used" || stop "cannot consume the approvals"
+fi
 mv "$work/now-manifest" "$work/applied-manifest" || stop "cannot record the approved result"
-: > "$work/approved" || stop "cannot consume the approvals"
-rm -f "$work/applied.sorted" "$work/now.sorted"
+rm -f "$work/approved.used" "$work/applied.sorted" "$work/now.sorted"
 git status --short -- "$dir"
 ```
 
@@ -526,9 +543,16 @@ if [ -e "./$leaf" ] || [ -L "./$leaf" ]; then
   [ -f "$work/report-hash" ] || stop "the report path is already taken: openspec/superspec-updates/$leaf"
   report_now="$(git hash-object --no-filters -- "./$leaf")" || stop "cannot read openspec/superspec-updates/$leaf"
   [ "$(cat "$work/report-hash")" = "$report_now" ] || stop "the report changed after it was shown; show it again and record its hash"
-  tmp="./$leaf.$$"
-  ( set -C; cat "$work/report.out" > "$tmp" ) || stop "cannot write the report"
-  mv -f "$tmp" "./$leaf" || stop "cannot replace the report"
+  cp "./$leaf" "$work/report.old" || stop "cannot keep the old report"
+  [ ! -d "./$leaf" ] || stop "the report path became a folder: openspec/superspec-updates/$leaf"
+  rm -f "./$leaf" || stop "cannot replace the report"
+  if ! ( set -C; cat "$work/report.out" > "./$leaf" ); then
+    rm -f "./$leaf"
+    ( set -C; cat "$work/report.old" > "./$leaf" ) || stop "cannot restore the old report"
+    rm -f "$work/report.old"
+    stop "cannot write the report; the old report is restored"
+  fi
+  rm -f "$work/report.old"
 else
   ( set -C; cat "$work/report.out" > "./$leaf" ) || stop "the report path is already taken: openspec/superspec-updates/$leaf"
 fi
@@ -662,8 +686,8 @@ git status --short
   - **3. Resolve:** in a `conflict` file, a block where no line was changed by both sides is two one-sided changes: keep both, report both. Inside a conflict block every `=======` line is written `======= superspec conflict`, so it can never be mistaken for a Markdown heading; remove it with the labels, and change a heading underline you keep back to seven `=`. Any other block, and each `contradiction` path, is shown with both versions (and the base) and a recommendation; **wait for the owner**; write nothing for it before the answer. Then edit `$work/result/<path>` (delete or create it for a `contradiction`) and record it: `printf '%s\n' '<path>' >> "$work/answered"`.
   - **4. Consistency check:** read each `merged`, `conflict`, `from-ours`, `same-on-both` and answered `contradiction` file in `$work/result/` whole, and the files it names. Also search `$work/result/` for the name of every file deleted on either side and read each hit. Look for: leftover markers; rules that contradict each other; a rule stated twice; a reference to a step, name or file that no longer exists; broken step order or numbering. Show each finding with a recommendation and ask; never fix one silently; report it as `contradiction` or `duplicate`.
   - **5. Apply:** the block records every entry under the folder in `$work/applied-manifest`. If it stops on a changed folder, start again at prepare. If the owner abandons the update before this step, delete `$work`. If it stops after saying to run the undo block, run it.
-  - **6. Checks:** `openspec schema validate superspec`, the Superpowers-name loop of `SKILL.md` step 5 (link it, do not copy it), `openspec validate --all`. **Stop if** any fails: show the output and commit nothing. Ask the owner: fix a file (edit it, add a report row, run all three checks again) or run the undo block. An approved fix changes the applied result: put the updated report in `$work/report.md` and run the report block, then run snapshot. If it stops `unapproved change: <path>`, show `$work/drift` and ask the owner, write only the approved paths to `$work/approved`, and run snapshot again; do not pre-fill approvals. A successful snapshot records them and clears `$work/approved`, so a later edit to the same path needs fresh approval.
-  - **7. Report:** write the report at the `report:` path prepare printed. Every path whose status is not `unchanged` has at least one row; a file taken whole is one change; a `merged` or `conflict` file has one row per change; a local edit taken from `ours` gets a row even when the fork did not change the schema, and the no-rows case is a copy identical to the base; `Owner's answer` is `-` where nothing was asked. Draft the report in `$work/report.md`, then run the report block: it changes into `openspec` and `openspec/superspec-updates` and checks each physical path, creates the folder only as a plain folder, refuses an occupied or symlinked report path, writes from the pinned folder with noclobber and records `$work/report-hash`; a replacement is written to a temporary file and moved into place, so a failure leaves the old report. It replaces an existing report only when its recorded hash matches, so a report this run did not write stops it. Run it again after an approved check fix.
+  - **6. Checks:** `openspec schema validate superspec`, the Superpowers-name loop of `SKILL.md` step 5 (link it, do not copy it), `openspec validate --all`. **Stop if** any fails: show the output and commit nothing. Ask the owner: fix a file (edit it, add a report row, run all three checks again) or run the undo block. An approved fix changes the applied result: put the updated report in `$work/report.md` and run the report block, then run snapshot. If it stops `unapproved change: <path>`, show `$work/drift` and ask the owner, write only the approved paths to `$work/approved`, and run snapshot again; do not pre-fill approvals. A successful snapshot consumes `$work/approved` before it records the new manifest, so a failed publication leaves the old manifest and a later edit to the same path needs fresh approval.
+  - **7. Report:** write the report at the `report:` path prepare printed. Every path whose status is not `unchanged` has at least one row; a file taken whole is one change; a `merged` or `conflict` file has one row per change; a local edit taken from `ours` gets a row even when the fork did not change the schema, and the no-rows case is a copy identical to the base; `Owner's answer` is `-` where nothing was asked. Draft the report in `$work/report.md`, then run the report block: it changes into `openspec` and `openspec/superspec-updates` and checks each physical path, creates the folder only as a plain folder, refuses an occupied or symlinked report path, writes from the pinned folder with noclobber and records `$work/report-hash`. A replacement copies the old report aside, removes the leaf (refusing a folder), writes the draft with noclobber, and restores the old bytes on failure; it replaces an existing report only when its recorded hash matches, so a report this run did not write stops it. Run it again after an approved check fix.
 
     ```markdown
     # Superspec update <YYYY-MM-DD>

@@ -296,8 +296,8 @@ An approved fix changes the applied result, so `commit` and `undo` refuse it unt
 Put the updated report in `$work/report.md` and run the report block, then run the snapshot block. If it stops
 `unapproved change: <path>`, it has written every drifted path to `$work/drift`: show the drift and ask the owner,
 write only the approved paths to `$work/approved` (one exact path per line; do not pre-fill), and run snapshot again.
-A successful snapshot records the approved result and clears `$work/approved`, so a later edit to the same path needs
-fresh approval.
+A successful snapshot consumes `$work/approved` before it records the new manifest, so a failed publication leaves the
+old manifest, and a later edit to the same path needs fresh approval.
 
 ```bash
 # update:snapshot
@@ -327,6 +327,8 @@ manifest "$work/now-manifest"
 LC_ALL=C sort -o "$work/applied.sorted" "$work/applied-manifest" || stop "cannot sort the applied result"
 LC_ALL=C sort -o "$work/now.sorted" "$work/now-manifest" || stop "cannot sort the current result"
 LC_ALL=C comm -3 "$work/applied.sorted" "$work/now.sorted" > "$work/drift" || stop "cannot compare the applied result"
+[ -f "$work/drift" ] && [ -r "$work/drift" ] || stop "cannot read the drift"
+exec 3< "$work/drift" || stop "cannot read the drift"
 while IFS= read -r line; do
   line=${line#"$tab"}
   case "$line" in
@@ -334,10 +336,13 @@ while IFS= read -r line; do
     *) rest=${line#* }; path=${rest#* } ;;
   esac
   grep -qxF -- "$path" "$work/approved" 2>/dev/null || stop "unapproved change: $path"
-done < "$work/drift"
+done <&3
+exec 3<&-
+if [ -e "$work/approved" ] || [ -L "$work/approved" ]; then
+  mv "$work/approved" "$work/approved.used" || stop "cannot consume the approvals"
+fi
 mv "$work/now-manifest" "$work/applied-manifest" || stop "cannot record the approved result"
-: > "$work/approved" || stop "cannot consume the approvals"
-rm -f "$work/applied.sorted" "$work/now.sorted"
+rm -f "$work/approved.used" "$work/applied.sorted" "$work/now.sorted"
 git status --short -- "$dir"
 ```
 
@@ -354,9 +359,9 @@ Draft the report in `$work/report.md`, then run the report block. It changes int
 `openspec/superspec-updates` and verifies each physical path, so a parent swapped after the checks cannot redirect the
 write. It creates the folder only as a plain folder, refuses an occupied or symlinked report path, writes from the
 pinned folder with noclobber, and records the report hash. Run it again after an approved check fix: when a report at
-the path already exists with the recorded hash, it writes the draft to a temporary file in the pinned folder and moves
-it into place, so a failure leaves the old report; when the hash differs or none is recorded, it stops and the report
-is kept.
+the path already exists with the recorded hash, it copies the old report aside, removes the leaf (refusing a folder),
+and writes the draft with noclobber; if that write fails it restores the old bytes and stops. When the hash differs or
+none is recorded, it stops and the report is kept.
 
 ```bash
 # update:report
@@ -383,9 +388,16 @@ if [ -e "./$leaf" ] || [ -L "./$leaf" ]; then
   [ -f "$work/report-hash" ] || stop "the report path is already taken: openspec/superspec-updates/$leaf"
   report_now="$(git hash-object --no-filters -- "./$leaf")" || stop "cannot read openspec/superspec-updates/$leaf"
   [ "$(cat "$work/report-hash")" = "$report_now" ] || stop "the report changed after it was shown; show it again and record its hash"
-  tmp="./$leaf.$$"
-  ( set -C; cat "$work/report.out" > "$tmp" ) || stop "cannot write the report"
-  mv -f "$tmp" "./$leaf" || stop "cannot replace the report"
+  cp "./$leaf" "$work/report.old" || stop "cannot keep the old report"
+  [ ! -d "./$leaf" ] || stop "the report path became a folder: openspec/superspec-updates/$leaf"
+  rm -f "./$leaf" || stop "cannot replace the report"
+  if ! ( set -C; cat "$work/report.out" > "./$leaf" ); then
+    rm -f "./$leaf"
+    ( set -C; cat "$work/report.old" > "./$leaf" ) || stop "cannot restore the old report"
+    rm -f "$work/report.old"
+    stop "cannot write the report; the old report is restored"
+  fi
+  rm -f "$work/report.old"
 else
   ( set -C; cat "$work/report.out" > "./$leaf" ) || stop "the report path is already taken: openspec/superspec-updates/$leaf"
 fi

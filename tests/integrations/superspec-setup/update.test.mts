@@ -89,6 +89,56 @@ function failingComm(): string {
   return dir;
 }
 
+/** A PATH folder whose `comm` succeeds but leaves `$work/drift` unreadable. */
+function vanishingComm(): string {
+  const dir = scratch('superspec-comm-vanish-');
+  const body = [
+    '#!/bin/sh',
+    'work=$(dirname "$2")',
+    'rm -f "$work/drift"',
+    'ln -s missing "$work/drift"',
+    'exit 0',
+    '',
+  ].join('\n');
+  writeFileSync(join(dir, 'comm'), body, { mode: 0o755 });
+  return dir;
+}
+
+/** A PATH folder whose `mv` refuses to consume `$work/approved`. */
+function failingApprovedMove(): string {
+  const dir = scratch('superspec-mv-');
+  const real = execFileSync('sh', ['-c', 'command -v mv'], { encoding: 'utf8' }).trim();
+  const body = `#!/bin/sh\ncase "$1" in */approved) exit 1;; esac\nexec '${real}' "$@"\n`;
+  writeFileSync(join(dir, 'mv'), body, { mode: 0o755 });
+  return dir;
+}
+
+/** A PATH folder whose `cp` copies, then replaces the leaf with a directory symlink. */
+function directorySymlinkAfterCopy(): string {
+  const dir = scratch('superspec-cp-');
+  const real = execFileSync('sh', ['-c', 'command -v cp'], { encoding: 'utf8' }).trim();
+  const body = [
+    '#!/bin/sh',
+    `'${real}' "$@" || exit $?`,
+    'mkdir -p "../../escaped" || exit 1',
+    'rm -f "$1" || exit 1',
+    'ln -s "../../escaped" "$1" || exit 1',
+    'exit 0',
+    '',
+  ].join('\n');
+  writeFileSync(join(dir, 'cp'), body, { mode: 0o755 });
+  return dir;
+}
+
+/** A PATH folder whose `cat` fails only on the report draft. */
+function failingDraftCat(): string {
+  const dir = scratch('superspec-cat-');
+  const real = execFileSync('sh', ['-c', 'command -v cat'], { encoding: 'utf8' }).trim();
+  const body = `#!/bin/sh\ncase "$1" in *report.md) exit 1;; esac\nexec '${real}' "$@"\n`;
+  writeFileSync(join(dir, 'cat'), body, { mode: 0o755 });
+  return dir;
+}
+
 interface Ran {
   status: number | null;
   stdout: string;
@@ -974,9 +1024,20 @@ test('the report block keeps the old report when the draft is unreadable', async
   ok(run(consumer, 'apply'), 'apply');
   const report = await writeReport(consumer);
   writeWork(consumer, 'report.md', '# a new report\n');
-  chmodSync(join(work(consumer), 'report.md'), 0o000);
-  stops(run(consumer, 'report'), /cannot read the report draft/);
+  stops(run(consumer, 'report', 'bash', [failingDraftCat()]), /cannot read the report draft/);
   assert.equal(read(consumer, report), '# Superspec update\n\nNo change rows.\n', 'the old report is kept');
+});
+
+test('the report block stops when the leaf becomes a directory symlink', async () => {
+  const { consumer } = await fixture();
+  start(consumer);
+  resolveAll(consumer);
+  ok(run(consumer, 'apply'), 'apply');
+  const report = await writeReport(consumer);
+  writeWork(consumer, 'report.md', '# the fixed report\n');
+  const name = report.split('/').at(-1) ?? '';
+  stops(run(consumer, 'report', 'bash', [directorySymlinkAfterCopy()]), /became a folder/);
+  assert.equal(existsSync(join(consumer.dir, 'escaped', name)), false, 'nothing is written outside');
 });
 
 test('merge stops when a file and a folder collide', async () => {
@@ -1199,6 +1260,33 @@ test('snapshot stops when the drift comparison fails', async () => {
   assert.equal(readWork(consumer, 'approved'), `${DIR}/late-empty\n`, 'the approvals are not consumed');
 });
 
+test('snapshot stops when the drift file cannot be read', async () => {
+  const { consumer } = await fixture();
+  start(consumer);
+  resolveAll(consumer);
+  ok(run(consumer, 'apply'), 'apply');
+  await writeReport(consumer);
+  mkdirSync(join(consumer.dir, DIR, 'late-empty'));
+  appendWork(consumer, 'approved', `${DIR}/late-empty\n`);
+  const applied = readWork(consumer, 'applied-manifest');
+  stops(run(consumer, 'snapshot', 'bash', [vanishingComm()]), /cannot read the drift/);
+  assert.equal(readWork(consumer, 'applied-manifest'), applied, 'the applied manifest is unchanged');
+});
+
+test('snapshot stops when it cannot consume the approvals', async () => {
+  const { consumer } = await fixture();
+  start(consumer);
+  resolveAll(consumer);
+  ok(run(consumer, 'apply'), 'apply');
+  await writeReport(consumer);
+  mkdirSync(join(consumer.dir, DIR, 'late-empty'));
+  appendWork(consumer, 'approved', `${DIR}/late-empty\n`);
+  const applied = readWork(consumer, 'applied-manifest');
+  stops(run(consumer, 'snapshot', 'bash', [failingApprovedMove()]), /cannot consume the approvals/);
+  assert.equal(readWork(consumer, 'applied-manifest'), applied, 'the old manifest is still applied');
+  assert.equal(readWork(consumer, 'approved'), `${DIR}/late-empty\n`, 'the approvals are still there to be consumed');
+});
+
 test('snapshot consumes approvals so the same path needs fresh approval', async () => {
   const { consumer } = await fixture();
   start(consumer);
@@ -1208,7 +1296,7 @@ test('snapshot consumes approvals so the same path needs fresh approval', async 
   await consumer.write(`${DIR}/merged.md`, 'first fix\n');
   appendWork(consumer, 'approved', `${DIR}/merged.md\n`);
   ok(run(consumer, 'snapshot'), 'snapshot');
-  assert.equal(readWork(consumer, 'approved'), '', 'the approvals are consumed');
+  assert.equal(existsSync(join(work(consumer), 'approved')), false, 'the approvals are consumed');
   await consumer.write(`${DIR}/merged.md`, 'second fix\n');
   stops(run(consumer, 'snapshot'), /unapproved change: openspec\/schemas\/superspec\/merged\.md/);
   appendWork(consumer, 'approved', `${DIR}/merged.md\n`);
