@@ -194,6 +194,14 @@ test('the report block replaces a report whose recorded hash matches', async () 
   // apply, report, then a new draft: report replaces it and records the new hash
 });
 
+test('the report block stops when openspec is a symlink', async () => {
+  // apply, link openspec: report stops before writing and status is unchanged
+});
+
+test('the report block keeps the old report when the draft is unreadable', async () => {
+  // apply, report, then an unreadable draft: report stops and the old report is unchanged
+});
+
 test('merge stops when a file and a folder collide', async () => {
   // ours adds templates/example, the fork adds templates/example/step.md: merge stops, no status, repo untouched
 });
@@ -242,6 +250,14 @@ test('snapshot refuses an unapproved change and accepts an approved one', async 
   // apply, report, add a late empty folder: snapshot stops with /unapproved change/; approve its path, snapshot and commit succeed
 });
 
+test('snapshot stops when the drift comparison fails', async () => {
+  // a `comm` stub that exits 1: snapshot stops before recording and the manifest is unchanged
+});
+
+test('snapshot consumes approvals so the same path needs fresh approval', async () => {
+  // approve and snapshot one edit; a second edit to the same path stops until it is approved again
+});
+
 test('commit checks ignore rules for a file an approved fix added', async () => {
   // apply, report, approve and snapshot an ignored file: commit stops on the ignore rule
 });
@@ -252,6 +268,10 @@ test('undo refuses a report this run did not record', async () => {
 
 test('undo refuses a report replaced by a symlink', async () => {
   // apply, report, replace it with a symlink to the same bytes: undo stops on the symlink
+});
+
+test('undo stops when openspec is a symlink', async () => {
+  // apply, report, link openspec: undo stops and removes nothing
 });
 ```
 
@@ -464,8 +484,11 @@ manifest() {
   done < "$work/entries"
 }
 manifest "$work/now-manifest"
-{ cat "$work/applied-manifest"; cat "$work/now-manifest"; } | LC_ALL=C sort | uniq -u > "$work/drift" || stop "cannot compare the applied result"
+LC_ALL=C sort -o "$work/applied.sorted" "$work/applied-manifest" || stop "cannot sort the applied result"
+LC_ALL=C sort -o "$work/now.sorted" "$work/now-manifest" || stop "cannot sort the current result"
+LC_ALL=C comm -3 "$work/applied.sorted" "$work/now.sorted" > "$work/drift" || stop "cannot compare the applied result"
 while IFS= read -r line; do
+  line=${line#"$tab"}
   case "$line" in
     dir\ *|link\ *|other\ *) path=${line#* } ;;
     *) rest=${line#* }; path=${rest#* } ;;
@@ -473,7 +496,8 @@ while IFS= read -r line; do
   grep -qxF -- "$path" "$work/approved" 2>/dev/null || stop "unapproved change: $path"
 done < "$work/drift"
 mv "$work/now-manifest" "$work/applied-manifest" || stop "cannot record the approved result"
-rm -f "$work/drift"
+: > "$work/approved" || stop "cannot consume the approvals"
+rm -f "$work/applied.sorted" "$work/now.sorted"
 git status --short -- "$dir"
 ```
 
@@ -486,22 +510,31 @@ work="$(git rev-parse --absolute-git-dir)/superspec-update"
 tab="$(printf '\t')"
 [ -f "$work/applied" ] || stop "run the apply block first"
 [ -f "$work/report.md" ] || stop "write the report draft to $work/report.md first"
-{ [ ! -L openspec ] && [ -d openspec ]; } || stop "openspec is not a plain folder; the report cannot be written inside the checkout"
-reports=openspec/superspec-updates
-{ [ ! -e "$reports" ] || { [ ! -L "$reports" ] && [ -d "$reports" ]; }; } || stop "$reports is not a plain folder; the report cannot be written inside the checkout"
-mkdir -p "$reports" || stop "cannot create $reports"
-{ [ ! -L "$reports" ] && [ -d "$reports" ]; } || stop "$reports is not a plain folder; the report cannot be written inside the checkout"
-report="$reports/$(cat "$work/date")-$(cut -c1-7 "$work/theirs-commit").md"
-if [ -e "$report" ] || [ -L "$report" ]; then
-  [ ! -L "$report" ] || stop "$report is a symlink; the report must stay inside the checkout"
-  [ -f "$work/report-hash" ] || stop "the report path is already taken: $report"
-  report_now="$(git hash-object --no-filters -- "$report")" || stop "cannot read $report"
-  [ "$(cat "$work/report-hash")" = "$report_now" ] || stop "the report changed after it was shown; show it again and record its hash"
-  rm -f "$report" || stop "cannot replace the report: $report"
+{ [ ! -L "$root/openspec" ] && [ -d "$root/openspec" ]; } || stop "openspec is not a plain folder; the report cannot be written inside the checkout"
+cd "$root/openspec" || stop "cannot enter openspec"
+[ "$(pwd -P)" = "$root/openspec" ] || stop "openspec is not a plain folder; the report cannot be written inside the checkout"
+if [ -e superspec-updates ] || [ -L superspec-updates ]; then
+  { [ ! -L superspec-updates ] && [ -d superspec-updates ]; } || stop "openspec/superspec-updates is not a plain folder; the report cannot be written inside the checkout"
 fi
-( set -C; cat "$work/report.md" > "$report" ) || stop "the report path is already taken: $report"
-git hash-object --no-filters -- "$report" > "$work/report-hash" || stop "cannot read $report"
-git status --short -- "$dir" "$report"
+mkdir -p superspec-updates || stop "cannot create openspec/superspec-updates"
+cd superspec-updates || stop "cannot enter openspec/superspec-updates"
+[ "$(pwd -P)" = "$root/openspec/superspec-updates" ] || stop "openspec/superspec-updates is not a plain folder; the report cannot be written inside the checkout"
+leaf="$(cat "$work/date")-$(cut -c1-7 "$work/theirs-commit").md"
+cat "$work/report.md" > "$work/report.out" || stop "cannot read the report draft"
+if [ -e "./$leaf" ] || [ -L "./$leaf" ]; then
+  [ ! -L "./$leaf" ] || stop "openspec/superspec-updates/$leaf is a symlink; the report must stay inside the checkout"
+  [ -f "$work/report-hash" ] || stop "the report path is already taken: openspec/superspec-updates/$leaf"
+  report_now="$(git hash-object --no-filters -- "./$leaf")" || stop "cannot read openspec/superspec-updates/$leaf"
+  [ "$(cat "$work/report-hash")" = "$report_now" ] || stop "the report changed after it was shown; show it again and record its hash"
+  tmp="./$leaf.$$"
+  ( set -C; cat "$work/report.out" > "$tmp" ) || stop "cannot write the report"
+  mv -f "$tmp" "./$leaf" || stop "cannot replace the report"
+else
+  ( set -C; cat "$work/report.out" > "./$leaf" ) || stop "the report path is already taken: openspec/superspec-updates/$leaf"
+fi
+git hash-object --no-filters -- "./$leaf" > "$work/report-hash" || stop "cannot read openspec/superspec-updates/$leaf"
+cd "$root" || stop "cannot return to the repository root"
+git status --short -- "$dir" "openspec/superspec-updates/$leaf"
 ```
 
 ```bash
@@ -588,19 +621,34 @@ manifest "$work/now-manifest"
 cmp -s "$work/applied-manifest" "$work/now-manifest" || stop "the schema folder changed after apply; show git status and ask the owner"
 rm -f "$work/now-manifest"
 git diff --quiet "$(cat "$work/head")" HEAD -- "$dir" || stop "a commit changed $dir since the prepare block; check git log first"
-report="openspec/superspec-updates/$(cat "$work/date")-$(cut -c1-7 "$work/theirs-commit").md"
+short="$(cut -c1-7 "$work/theirs-commit")"
+leaf="$(cat "$work/date")-$short.md"
+report="openspec/superspec-updates/$leaf"
 git cat-file -e "$(cat "$work/head"):$report" 2>/dev/null && stop "the report path existed before the update; check git log first"
 git cat-file -e "HEAD:$report" 2>/dev/null && stop "the report path exists in a commit; check git log first"
 git diff --cached --quiet -- "$report" || stop "the index has staged changes to $report; unstage them and run this block again"
-if [ -e "$report" ] || [ -L "$report" ]; then
-  [ ! -L "$report" ] || stop "$report is a symlink; inspect it"
-  [ -f "$work/report-hash" ] || stop "the report was not written by this run; inspect it"
-  report_now="$(git hash-object --no-filters -- "$report")" || stop "cannot read $report"
-  [ "$(cat "$work/report-hash")" = "$report_now" ] || stop "the report changed after it was shown; show it again and record its hash"
+# Pin the report folder before reading or removing its leaf.
+{ [ ! -L "$root/openspec" ] && [ -d "$root/openspec" ]; } || stop "openspec is not a plain folder; inspect it"
+cd "$root/openspec" || stop "cannot enter openspec"
+[ "$(pwd -P)" = "$root/openspec" ] || stop "openspec is not a plain folder; inspect it"
+pinned=
+if [ -e superspec-updates ] || [ -L superspec-updates ]; then
+  { [ ! -L superspec-updates ] && [ -d superspec-updates ]; } || stop "openspec/superspec-updates is not a plain folder; inspect it"
+  cd superspec-updates || stop "cannot enter openspec/superspec-updates"
+  [ "$(pwd -P)" = "$root/openspec/superspec-updates" ] || stop "openspec/superspec-updates is not a plain folder; inspect it"
+  pinned=1
+  if [ -e "./$leaf" ] || [ -L "./$leaf" ]; then
+    [ ! -L "./$leaf" ] || stop "$report is a symlink; inspect it"
+    [ -f "$work/report-hash" ] || stop "the report was not written by this run; inspect it"
+    report_now="$(git hash-object --no-filters -- "./$leaf")" || stop "cannot read $report"
+    [ "$(cat "$work/report-hash")" = "$report_now" ] || stop "the report changed after it was shown; show it again and record its hash"
+  fi
 fi
-git restore --source=HEAD --staged --worktree -- "$dir" || stop "cannot restore $dir"
-git clean -qfdx -- "$dir" || stop "cannot clean $dir"
-git reset -q -- "$report" && rm -f "$report" || stop "cannot remove $report"
+git -C "$root" restore --source=HEAD --staged --worktree -- "$dir" || stop "cannot restore $dir"
+git -C "$root" clean -qfdx -- "$dir" || stop "cannot clean $dir"
+git -C "$root" reset -q -- "$report" || stop "cannot remove $report"
+if [ -n "$pinned" ]; then rm -f "./$leaf" || stop "cannot remove $report"; fi
+cd "$root" || stop "cannot return to the repository root"
 rm -rf "$work"
 git status --short
 ```
@@ -614,8 +662,8 @@ git status --short
   - **3. Resolve:** in a `conflict` file, a block where no line was changed by both sides is two one-sided changes: keep both, report both. Inside a conflict block every `=======` line is written `======= superspec conflict`, so it can never be mistaken for a Markdown heading; remove it with the labels, and change a heading underline you keep back to seven `=`. Any other block, and each `contradiction` path, is shown with both versions (and the base) and a recommendation; **wait for the owner**; write nothing for it before the answer. Then edit `$work/result/<path>` (delete or create it for a `contradiction`) and record it: `printf '%s\n' '<path>' >> "$work/answered"`.
   - **4. Consistency check:** read each `merged`, `conflict`, `from-ours`, `same-on-both` and answered `contradiction` file in `$work/result/` whole, and the files it names. Also search `$work/result/` for the name of every file deleted on either side and read each hit. Look for: leftover markers; rules that contradict each other; a rule stated twice; a reference to a step, name or file that no longer exists; broken step order or numbering. Show each finding with a recommendation and ask; never fix one silently; report it as `contradiction` or `duplicate`.
   - **5. Apply:** the block records every entry under the folder in `$work/applied-manifest`. If it stops on a changed folder, start again at prepare. If the owner abandons the update before this step, delete `$work`. If it stops after saying to run the undo block, run it.
-  - **6. Checks:** `openspec schema validate superspec`, the Superpowers-name loop of `SKILL.md` step 5 (link it, do not copy it), `openspec validate --all`. **Stop if** any fails: show the output and commit nothing. Ask the owner: fix a file (edit it, add a report row, run all three checks again) or run the undo block. An approved fix changes the applied result: append every changed path to `$work/approved`, put the updated report in `$work/report.md` and run the report block, then run snapshot. Snapshot stops on any drifted entry whose path is not approved and records only the approved result; afterwards `commit` and `undo` act on it.
-  - **7. Report:** write the report at the `report:` path prepare printed. Every path whose status is not `unchanged` has at least one row; a file taken whole is one change; a `merged` or `conflict` file has one row per change; a local edit taken from `ours` gets a row even when the fork did not change the schema, and the no-rows case is a copy identical to the base; `Owner's answer` is `-` where nothing was asked. Draft the report in `$work/report.md`, then run the report block: it validates `openspec` before any `mkdir`, creates `openspec/superspec-updates` only as a plain folder, refuses an occupied or symlinked report path, writes from the draft with noclobber and records `$work/report-hash`; it replaces an existing report only when its recorded hash matches, so a report this run did not write stops it. Run it again after an approved check fix.
+  - **6. Checks:** `openspec schema validate superspec`, the Superpowers-name loop of `SKILL.md` step 5 (link it, do not copy it), `openspec validate --all`. **Stop if** any fails: show the output and commit nothing. Ask the owner: fix a file (edit it, add a report row, run all three checks again) or run the undo block. An approved fix changes the applied result: put the updated report in `$work/report.md` and run the report block, then run snapshot. If it stops `unapproved change: <path>`, show `$work/drift` and ask the owner, write only the approved paths to `$work/approved`, and run snapshot again; do not pre-fill approvals. A successful snapshot records them and clears `$work/approved`, so a later edit to the same path needs fresh approval.
+  - **7. Report:** write the report at the `report:` path prepare printed. Every path whose status is not `unchanged` has at least one row; a file taken whole is one change; a `merged` or `conflict` file has one row per change; a local edit taken from `ours` gets a row even when the fork did not change the schema, and the no-rows case is a copy identical to the base; `Owner's answer` is `-` where nothing was asked. Draft the report in `$work/report.md`, then run the report block: it changes into `openspec` and `openspec/superspec-updates` and checks each physical path, creates the folder only as a plain folder, refuses an occupied or symlinked report path, writes from the pinned folder with noclobber and records `$work/report-hash`; a replacement is written to a temporary file and moved into place, so a failure leaves the old report. It replaces an existing report only when its recorded hash matches, so a report this run did not write stops it. Run it again after an approved check fix.
 
     ```markdown
     # Superspec update <YYYY-MM-DD>
@@ -642,7 +690,7 @@ git status --short
     `Source file` is the path in the version the change came from (`ours` or the fork); `Destination file` is the path in the updated folder, or `deleted`. With no changed file, the table has no rows and says the schema folder did not change.
 
   - **8. Review and commit:** show the report, then `git status --short --untracked-files=all -- openspec/schemas/superspec openspec/superspec-updates` and `git diff --no-index --ignore-cr-at-eol "$work/ours" openspec/schemas/superspec` (exit code 1 means there are differences; the flag keeps a CRLF checkout's untouched files out of the diff, and Git stores the result normalized, so the committed blobs match the LF result). Neither touches the index. **Wait for the owner's approval**, then the commit block; it refuses when an entry under the folder changed after apply (or since an approved snapshot), when the index has staged changes under the folder or to the report, when the report changed after its hash, or when the report or its folder is a symlink, and leaves the folder alone. **Stop if** you have not shown the report and the diff. If a check fix was approved, run the report block and snapshot and show the fixed diff and report first. If `git add` succeeded and the commit itself failed, run `git restore --staged -- openspec/schemas/superspec <report>` before retrying or running the undo block, since both refuse the update's own staged changes. If the owner rejects the result, run the undo block; to change an answer, run it and start again at prepare.
-  - **Undo:** before the commit, the undo block restores the folder and removes the report, but only when the folder is exactly what apply (or an approved snapshot) recorded, the index has no staged change under it or to the report, and the report is a plain file whose recorded hash still matches; otherwise it stops and leaves everything alone. After the commit, `git revert <commit>`; Git refuses while other changes are staged, so commit or unstage them first.
+  - **Undo:** before the commit, the undo block restores the folder and removes the report, but only when the folder is exactly what apply (or an approved snapshot) recorded, the index has no staged change under it or to the report, and the report is a plain file whose recorded hash still matches. It pins `openspec` and `openspec/superspec-updates` by changing into them and checking their physical paths before reading or removing the leaf; a symlinked parent or report, a missing hash or a changed hash stops it and leaves everything alone. After the commit, `git revert <commit>`; Git refuses while other changes are staged, so commit or unstage them first.
 
 - [ ] **Step 6: Verify and commit.** `node .agents/harness/verify-gate/cli.mjs run` passes, then:
 

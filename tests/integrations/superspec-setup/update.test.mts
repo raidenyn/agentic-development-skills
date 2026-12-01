@@ -82,6 +82,13 @@ function failingTail(): string {
   return dir;
 }
 
+/** A PATH folder whose `comm` fails, as an unreadable manifest comparison would. */
+function failingComm(): string {
+  const dir = scratch('superspec-comm-');
+  writeFileSync(join(dir, 'comm'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  return dir;
+}
+
 interface Ran {
   status: number | null;
   stdout: string;
@@ -947,6 +954,31 @@ test('the report block replaces a report whose recorded hash matches', async () 
   );
 });
 
+test('the report block stops when openspec is a symlink', async () => {
+  const { consumer } = await fixture();
+  start(consumer);
+  resolveAll(consumer);
+  ok(run(consumer, 'apply'), 'apply');
+  writeWork(consumer, 'report.md', '# a draft\n');
+  renameSync(join(consumer.dir, 'openspec'), join(consumer.dir, 'openspec-real'));
+  symlinkSync('openspec-real', join(consumer.dir, 'openspec'));
+  const before = consumer.git('status', '--porcelain', '--untracked-files=all', '--ignored');
+  stops(run(consumer, 'report'), /openspec is not a plain folder/);
+  assert.equal(consumer.git('status', '--porcelain', '--untracked-files=all', '--ignored'), before);
+});
+
+test('the report block keeps the old report when the draft is unreadable', async () => {
+  const { consumer } = await fixture();
+  start(consumer);
+  resolveAll(consumer);
+  ok(run(consumer, 'apply'), 'apply');
+  const report = await writeReport(consumer);
+  writeWork(consumer, 'report.md', '# a new report\n');
+  chmodSync(join(work(consumer), 'report.md'), 0o000);
+  stops(run(consumer, 'report'), /cannot read the report draft/);
+  assert.equal(read(consumer, report), '# Superspec update\n\nNo change rows.\n', 'the old report is kept');
+});
+
 test('merge stops when a file and a folder collide', async () => {
   const { consumer } = await fixture({
     forkCommit: (fork) => fork.write(`${DIR}/templates/example/step.md`, 's\n'),
@@ -1153,6 +1185,36 @@ test('snapshot refuses an unapproved change and accepts an approved one', async 
   }
 });
 
+test('snapshot stops when the drift comparison fails', async () => {
+  const { consumer } = await fixture();
+  start(consumer);
+  resolveAll(consumer);
+  ok(run(consumer, 'apply'), 'apply');
+  await writeReport(consumer);
+  mkdirSync(join(consumer.dir, DIR, 'late-empty'));
+  appendWork(consumer, 'approved', `${DIR}/late-empty\n`);
+  const applied = readWork(consumer, 'applied-manifest');
+  stops(run(consumer, 'snapshot', 'bash', [failingComm()]), /cannot compare the applied result/);
+  assert.equal(readWork(consumer, 'applied-manifest'), applied, 'the applied manifest is unchanged');
+  assert.equal(readWork(consumer, 'approved'), `${DIR}/late-empty\n`, 'the approvals are not consumed');
+});
+
+test('snapshot consumes approvals so the same path needs fresh approval', async () => {
+  const { consumer } = await fixture();
+  start(consumer);
+  resolveAll(consumer);
+  ok(run(consumer, 'apply'), 'apply');
+  await writeReport(consumer);
+  await consumer.write(`${DIR}/merged.md`, 'first fix\n');
+  appendWork(consumer, 'approved', `${DIR}/merged.md\n`);
+  ok(run(consumer, 'snapshot'), 'snapshot');
+  assert.equal(readWork(consumer, 'approved'), '', 'the approvals are consumed');
+  await consumer.write(`${DIR}/merged.md`, 'second fix\n');
+  stops(run(consumer, 'snapshot'), /unapproved change: openspec\/schemas\/superspec\/merged\.md/);
+  appendWork(consumer, 'approved', `${DIR}/merged.md\n`);
+  ok(run(consumer, 'snapshot'), 'the second snapshot');
+});
+
 test('commit checks ignore rules for a file an approved fix added', async () => {
   const { consumer } = await fixture();
   start(consumer);
@@ -1189,4 +1251,17 @@ test('undo refuses a report replaced by a symlink', async () => {
   rmSync(join(consumer.dir, report));
   symlinkSync(copy, join(consumer.dir, report));
   stops(run(consumer, 'undo'), /is a symlink; inspect it/);
+});
+
+test('undo stops when openspec is a symlink', async () => {
+  const { consumer } = await fixture();
+  start(consumer);
+  resolveAll(consumer);
+  ok(run(consumer, 'apply'), 'apply');
+  const report = await writeReport(consumer);
+  renameSync(join(consumer.dir, 'openspec'), join(consumer.dir, 'openspec-real'));
+  symlinkSync('openspec-real', join(consumer.dir, 'openspec'));
+  stops(run(consumer, 'undo'), /openspec is not a plain folder/);
+  assert.equal(read(consumer, report), '# Superspec update\n\nNo change rows.\n', 'the report is kept');
+  assert.equal(read(consumer, `${DIR}/clash.md`), 'OURS\n', 'the applied result is still in place');
 });
