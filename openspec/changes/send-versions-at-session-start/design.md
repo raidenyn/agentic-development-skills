@@ -76,8 +76,8 @@ Path: `<home>/.config/agent-harness/telemetry.json`, exactly as the frozen contr
 not read. `<home>` is `$HOME` outside Windows when it is set and not empty, else
 `os.homedir()`. Creation catches every error, so an install that already copied its files never fails here. An address counts only when it is a
 string that parses as an `http:` or `https:` URL and carries no username or password; trailing slashes are
-dropped. `fetch` refuses a URL with credentials, so such an address would send nothing anyway. Creation uses
-flag `wx` with `{}\n`, so an existing file or link is never touched.
+dropped. Without that check the normalization would drop the credentials and post unauthenticated, so the
+address is refused instead. Creation uses flag `wx` with `{}\n`, so an existing file or link is never touched.
 
 ### D5. Field sources
 

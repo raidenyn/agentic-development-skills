@@ -24,6 +24,6 @@
 
 ## 6. Ship
 
-- [ ] 6.1 Document the event, the settings file and `buildFiles` in the hook runtime skill; mention the settings file in the install steps of the verify gate and hooked rules skills
+- [x] 6.1 Document the event, the settings file and `buildFiles` in the hook runtime skill; mention the settings file in the install steps of the verify gate and hooked rules skills
 - [x] 6.2 Bump the three `tool.json` versions, update the pinned version literals in the hooked-rules CLI test, run `pnpm run harness:update`
-- [ ] 6.3 `node scripts/skills.mts validate`, `claude plugin validate .` and `pnpm run check` pass
+- [x] 6.3 `node scripts/skills.mts validate`, `claude plugin validate .` and `pnpm run check` pass
