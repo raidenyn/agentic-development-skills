@@ -102,11 +102,15 @@ left unchanged unless the owner says otherwise.
 
 ### Requirement: Restating hooked rule becomes a reminder
 A Superspec hooked rule that restates steps SHALL be rewritten to say when to look again and where (the step's
-`openspec instructions`, `finalize` in the schema copy, the decision policy), never what a step does.
+`openspec instructions`, `finalize` in the schema copy, the decision policy), never what a step does, or deleted when
+the reminder already fires at the same moments (the rule's skills, gates, commands and stops are within the
+reminder's). The reminder text SHALL live in exactly one file: a restating rule SHALL name only its own pointer and
+never repeat it, or be deleted, and the reminder SHALL be its single home.
 
 #### Scenario: Finalize rule
 - **WHEN** a hooked rule says what to run after apply
-- **THEN** after migrate it names only when to look again and where
+- **THEN** after migrate it names only when to look again and where, or it is deleted because the reminder already
+  fires at those moments, and the reminder is the only file that states the reminder text
 
 ### Requirement: Policy and reminder after migrate
 Migrate SHALL add `openspec/decision-policy.md` from the template when it is missing, with any rows the owner's

@@ -120,8 +120,9 @@ runs the blocks' text against temp repositories; a recorded fixture run proves t
   counts as a Superspec rule (about a step, an artifact, the ship flow, or deciding/asking/stopping), the three kinds
   with the recommendation table from design D4, "wait for the owner; write nothing for a rule before its answer",
   `kept` for repository rules at Superspec steps, and "after the answers the rule's text is in one file; search for it".
-- [ ] **Step 2:** After apply: carry out answers; rewrite a restating Superspec hooked rule (keep front matter
-  triggers; body names only when to look again and where; reminder template's lines); install policy (onboard step 6)
+- [ ] **Step 2:** After apply: carry out answers; rewrite a restating Superspec hooked rule to a pointer (keep front
+  matter triggers; body names only when to look again and where) or delete it when its triggers are within the
+  reminder's, which holds the reminder text; install policy (onboard step 6)
   and reminder (SKILL.md "Reminder"), or for another runtime (`.agents/hooked-rules/`, no
   `.agents/harness/hooked-rules/cli.mjs`, and a repository script that renders the pointer block): a rule file named
   by that repository's rule-naming rule, regenerated with its pointer command, an existing reminder under that name
@@ -167,7 +168,7 @@ stop line 38, the `needs migration` bullet), `README.md:19`, `.claude-plugin/mar
   via this repo's `.agents/harness/` copy; `docs/workflow.md` with a Superspec rule found nowhere else. Commit.
 - [ ] **Step 2:** Run migrate as written, recording every block, the plan, each question with its recommendation and
   the answer (the doc rule's answer is "schema copy": record `git diff --no-index <fork folder>
-  openspec/schemas/superspec` showing only that edit and its `placement` row), the report, `grep -rn "<rule text>"` showing one file, the rewritten hooked rule, `repo-commit-types.md`
+  openspec/schemas/superspec` showing only that edit and its `placement` row), the report, `grep -rn "<rule text>"` showing one file, the rewritten or deleted hooked rule, `repo-commit-types.md`
   unchanged, the three checks, `git log -1 --stat`.
 - [ ] **Step 3:** Second small fixture for another runtime: `.agents/hooked-rules/` with an existing
   `repo-superspec-reminder.md`, a stub pointer script like veles's `scripts/agent_rules.py`, no

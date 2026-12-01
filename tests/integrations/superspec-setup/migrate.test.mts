@@ -204,9 +204,9 @@ const reportPath = (repo: TempRepo): string =>
   `${REPORTS}/${readWork(repo, 'date').trim()}-${readWork(repo, 'theirs-commit').trim().slice(0, 7)}.md`;
 
 /** Writes the report draft and runs the report block, as the instructions do. */
-function writeReport(consumer: TempRepo): string {
+function writeReport(consumer: TempRepo, shell = 'bash'): string {
   writeWork(consumer, 'report.md', '# Superspec migration\n\nNo change rows.\n');
-  ok(run(consumer, 'report'), 'report');
+  ok(run(consumer, 'report', {}, shell), 'report');
   return reportPath(consumer);
 }
 
@@ -513,6 +513,61 @@ test('record refuses unsafe paths', async () => {
   symlinkSync('elsewhere', join(f.consumer.dir, 'linked'));
   setExtra(f.consumer, ['linked/x.md']);
   stops(run(f.consumer, 'record'), /not a safe path/);
+});
+
+test('record refuses an absent extra path but accepts a tracked deletion', async () => {
+  const absent = await fixture();
+  start(absent);
+  ok(run(absent.consumer, 'apply'), 'apply');
+  setExtra(absent.consumer, ['docs/absent.md']);
+  stops(run(absent.consumer, 'record'), /absent and not tracked at HEAD/);
+
+  const deleted = await fixture();
+  start(deleted);
+  ok(run(deleted.consumer, 'apply'), 'apply');
+  rmSync(join(deleted.consumer.dir, 'AGENTS.md'));
+  setExtra(deleted.consumer, ['AGENTS.md']);
+  ok(run(deleted.consumer, 'record'), 'a tracked deletion is a legitimate extra path');
+});
+
+test('record refuses a symlinked extra path', async () => {
+  const f = await fixture();
+  const outside = scratch('superspec-outside-');
+  const target = join(outside, 'target.md');
+  writeFileSync(target, 'outside\n');
+  symlinkSync(target, join(f.consumer.dir, 'link.md'));
+  commitAll(f.consumer, 'chore: add a linked file');
+  start(f);
+  ok(run(f.consumer, 'apply'), 'apply');
+  writeFileSync(join(f.consumer.dir, 'link.md'), 'changed\n');
+  setExtra(f.consumer, ['link.md']);
+  stops(run(f.consumer, 'record'), /is a symlink/);
+  assert.equal(readFileSync(target, 'utf8'), 'changed\n', 'record refuses before undo can miss the outside file');
+});
+
+test('commit refuses an ignored placement file inside the folder', async () => {
+  const f = await fixture({ consumerFiles: { '.gitignore': '*.log\n' } });
+  start(f);
+  ok(run(f.consumer, 'apply'), 'apply');
+  await f.consumer.write(`${DIR}/placed.log`, 'placed\n');
+  ok(run(f.consumer, 'record'), 'record');
+  writeReport(f.consumer);
+  stops(run(f.consumer, 'commit'), /ignore rule/);
+});
+
+test('the blocks run under sh', async () => {
+  const f = await fixture();
+  await f.consumer.write('staged', 'staged\n');
+  f.consumer.git('add', 'staged');
+  ok(run(f.consumer, 'prepare', { SUPERSPEC_SOURCE: f.fork.dir }, 'sh'), 'prepare');
+  ok(run(f.consumer, 'plan', {}, 'sh'), 'plan');
+  ok(run(f.consumer, 'apply', {}, 'sh'), 'apply');
+  await addExtras(f.consumer);
+  ok(run(f.consumer, 'record', {}, 'sh'), 'record');
+  const report = writeReport(f.consumer, 'sh');
+  ok(run(f.consumer, 'commit', {}, 'sh'), 'commit');
+  assert.equal(f.consumer.git('status', '--porcelain'), 'A  staged\n', 'staged work elsewhere stays staged');
+  assert.ok(f.consumer.git('show', '--name-only', '--format=', 'HEAD').includes(report), 'the commit holds the report');
 });
 
 test('undo restores before the report', async () => {

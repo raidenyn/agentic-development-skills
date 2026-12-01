@@ -149,7 +149,7 @@ Read these places, and list each rule with its file and lines:
 - Every file under `.agents/hooked-rules/` and `.agents/rules/`, plus `AGENTS.md`, `CLAUDE.md` and any file they
   point to.
 - `openspec/specs/`.
-- Every check that pins a rule file's path, so an answer that moves or renames a file updates it too.
+- Every check that pins a rule file's path, so an answer that moves, renames or deletes a file updates it too.
 - Every file those point to for a Superspec step.
 
 A Superspec rule is about an OpenSpec or Superspec step (brainstorm, new, continue, ff, apply, verify, sync, archive,
@@ -178,6 +178,13 @@ check that every other file only points to it. A second copy, or a file that ove
 the counts the report needs: the rules found and the questions asked.
 
 ## Apply
+
+Before the block, list every path outside `openspec/schemas/superspec/` the answers will write or change — a rule
+file, `openspec/decision-policy.md`, the reminder, `AGENTS.md`, `.agents/harness.json`, a check updated for a moved,
+renamed or deleted rule file — and stop when any of them is already dirty at prepare: `grep -qxF -- "<path>"
+"$work/prepared-paths"` (the plain list prepare wrote from `status-at-prepare`) prints it. That path holds the owner's
+own work; after `apply`, `record` refuses it and `undo` would restore over it. Write nothing, show the path, and ask the
+owner to commit or revert it, then start again at prepare.
 
 Run the block. It refuses when a commit changed the copy since prepare, then makes
 `openspec/schemas/superspec/` the fork's `main` folder plus a new install stamp, rewriting only files whose content
@@ -229,8 +236,25 @@ git status --short --untracked-files=all -- "$dir"
 
 **Stop if** it prints `stop:`. If a commit changed the copy, start again at prepare. If the owner abandons the
 migration before this block, delete `$work`; if they abandon it after this block and before `record`, run the `record`
-block (correcting `$work/extra` first if it refuses), then the `undo` block, which needs the manifest `record` writes
-to restore every path migrate changed.
+block, then the `undo` block, which needs the manifest `record` writes to restore every path migrate changed. Do not
+add a path the owner was working on to `$work/extra` to get past `record`: `undo` removes an untracked `extra` path and
+restores a tracked one, so that would lose or commit their work.
+
+`record` can still refuse after `apply`: an `extra` path was dirty at prepare, the owner kept editing their own file,
+or a path migrate did not write changed. When `record` cannot pass, this manual restore is the only exit. Show the
+owner exactly which paths it restores and removes first, then restore every tracked path in `$work/extra` from `HEAD`,
+remove every untracked path in `$work/extra` and the report, restore the schema folder from `HEAD`, clean it, and
+delete `$work`:
+
+```bash
+git restore --source=HEAD --staged --worktree -- openspec/schemas/superspec <each tracked extra path>
+git clean -fdx -- openspec/schemas/superspec
+rm -f <each untracked extra path> <report>
+rm -rf "$work"
+```
+
+Write out the `extra` paths and the report path, and `$work` as the `work:` path prepare printed. Never list the
+owner's own work in `$work/extra`; the manual restore removes an untracked path and restores a tracked one.
 
 ## Carry out the answers
 
@@ -246,11 +270,10 @@ order:
    pointer for the moment it fires: before a step, run `openspec instructions <step> --change <name>` and follow it;
    after archive, reread `finalize` in `openspec/schemas/superspec/schema.yaml`; for a decision, ask or stop, read
    `openspec/decision-policy.md`. It names only when to look again and where, never what a step does. When the
-   reminder step 4 will install or keep (`references/superspec-reminder.md`, or the reminder step 4 keeps)
-   already fires at the same moments (the rule's `skills`, `gates`, `commands` and `stops` are within the reminder's),
-   delete the rule instead: the reminder text lives only in the reminder file, and the rule must not repeat it. Report
-   the answer under the rule's row with the single home as its destination: the schema file that states the step, or
-   the reminder when that is the only file left that points to it.
+   reminder file step 4 installs or keeps already fires at the same moments (the rule's `skills`, `gates`, `commands`
+   and `stops` are within the reminder's), delete the rule instead: the reminder text lives only in the reminder file,
+   and the rule must not repeat it. Report the answer under the rule's row with the single home as its destination: the
+   schema file that states the step, or the reminder when that is the only file left that points to it.
 3. Install `openspec/decision-policy.md` as onboard step 6 does ([SKILL.md](../SKILL.md) step 6): copy
    `references/decision-policy.md` when the file is missing. Keep an existing policy file, and add the rows the
    answers add to the policy whether it was just copied or already there, keeping its other rows and wording.
@@ -263,15 +286,16 @@ order:
    reminder file is the single home of the reminder text: a rule step 2 kept names only its own pointer, and a rule
    that repeated the reminder was deleted. A leftover `.agents/hooked-rules/` with no such script gets the `AGENTS.md`
    line.
-5. Move or rewrite the other rule files where the answers say, and make every file that mentioned the rule point to
-   its one home. Update each check that pins a moved rule file's path.
+5. Move, rewrite or delete the other rule files where the answers say, and make every file that mentioned the rule
+   point to its one home. Update each check that pins a moved, renamed or deleted rule file's path.
 
-When the edits are done, the whole reminder text is in exactly one file, the reminder step 4 installed or kept; a
-rewritten rule names only its own pointer and never repeats it.
+When the edits are done, the whole reminder text is in exactly one file, the reminder step 4 installed or kept; a rule
+step 2 rewrote names only its own pointer and never repeats it, and a rule the reminder already covers was deleted.
 
 List every path outside `openspec/schemas/superspec/` that this work wrote or changed in `$work/extra`, one repository
 path per line, exactly as `git status` prints it: a rule file an answer edited, moved or deleted,
-`openspec/decision-policy.md`, the reminder, `AGENTS.md`, `.agents/harness.json`, a check updated for a moved file.
+`openspec/decision-policy.md`, the reminder, `AGENTS.md`, `.agents/harness.json`, a check updated for a moved, renamed
+or deleted rule file's path.
 Run the `record` block after the owner has seen the edits; it writes the manifest `commit` and `undo` compare against.
 
 ## Record
@@ -279,8 +303,9 @@ Run the `record` block after the owner has seen the edits; it writes the manifes
 Before running the block, list every path outside `openspec/schemas/superspec/` that the owner's answers make
 migrate write or change in `$work/extra`, one repository path per line, for example
 `openspec/decision-policy.md`, `AGENTS.md`, `.agents/harness.json`, `.agents/hooked-rules/<name>.md` or a rule file
-an answer edited, moved or deleted. Then run the block, which refuses a path that was already dirty at prepare, was
-not announced, or is not safe to restore, writes `$work/manifest`, and prints the folder's status.
+an answer edited, moved or deleted. Then run the block. It refuses a path that is unsafe, a symlink, a directory,
+absent and untracked, ignored, dirty at prepare, or not announced; it writes `$work/manifest` and prints the folder's
+status.
 
 ```bash
 # migrate:record
@@ -305,6 +330,7 @@ while IFS= read -r p; do
     .git|.git/*) stop "$p is not a safe path: it is inside .git" ;;
   esac
   [ ! -d "$p" ] || stop "$p is a directory; list each file instead"
+  [ ! -L "$p" ] || stop "$p is a symlink; list a regular file instead"
   git check-ignore -q -- "$p" && stop "$p is ignored; an ignore rule would leave it out of the commit"
   d="$(dirname "$p")"
   while [ ! -e "$d" ] && [ "$d" != . ] && [ "$d" != / ]; do d="$(dirname "$d")"; done
@@ -313,7 +339,9 @@ while IFS= read -r p; do
   if [ "$d" = . ]; then [ "$real" = "$root" ] || stop "$p is not a safe path: its folder is a symlink"
   else [ "$real" = "$root/$d" ] || stop "$p is not a safe path: its folder is a symlink"; fi
   grep -qixF -- "$p" "$work/prepared-paths" 2>/dev/null \
-    && stop "$p was dirty before the migration; commit or revert that edit, then start again"
+    && stop "$p was dirty before the migration; keep that edit and do not continue this migration"
+  [ -e "$p" ] || git cat-file -e "HEAD:$p" 2>/dev/null \
+    || stop "$p is absent and not tracked at HEAD; list only a path migrate wrote or deleted"
 done < "$work/extra-all"
 mv "$work/extra-all" "$work/extra-ok" || stop "cannot record the list of extra paths"
 git status --porcelain -z --untracked-files=all --no-renames > "$work/status-now" || stop "git status failed"
@@ -323,13 +351,13 @@ while IFS= read -r p; do
   [ "$p" = "$report" ] && continue
   grep -qxF -- "$p" "$work/extra-ok" 2>/dev/null && continue
   grep -qxF -- "$p" "$work/prepared-paths" 2>/dev/null && continue
-  stop "$p is not listed in extra; add it to $work/extra"
+  stop "$p changed and is not listed in extra. If migrate wrote it, add it to $work/extra; if it is the owner's own work, stop and ask: undo would remove an untracked path and commit would include it"
 done < "$work/now-paths"
 while IFS= read -r line; do
   [ -n "$line" ] || continue
   p="${line#* }"; was="${line%% *}"
   if [ -f "$p" ]; then now="$(git hash-object --no-filters -- "$p")" || stop "cannot read $p"; else now=absent; fi
-  [ "$now" = "$was" ] || stop "$p changed since prepare; put back the state prepare recorded and start again"
+  [ "$now" = "$was" ] || stop "$p changed since prepare; keep the owner's work: put it back to the state prepare recorded and run this block again, or use the manual restore under Apply's Stop if"
 done < "$work/dirty-hashes"
 : > "$work/manifest.unsorted" || stop "cannot record the result"
 find "$dir" -type f -print > "$work/entries" || stop "cannot list $dir"
@@ -346,9 +374,11 @@ rm -f "$work/manifest.unsorted"
 git status --short --untracked-files=all -- "$dir"
 ```
 
-**Stop if** it prints `stop:`. An `extra` path that was dirty at prepare must be committed or reverted first; a path
-migrate changed that is not in `extra` must be listed there or put back. Fix `$work/extra` and run the block again;
-it may run as often as needed, and every later block refuses until `manifest` matches.
+**Stop if** it prints `stop:`. A path that was dirty at prepare holds the owner's own work: keep it, do not continue
+the migration, and use the manual restore under Apply's "Stop if", which is the only exit when `record` cannot pass.
+A path migrate changed that is not in `extra` must be listed there when migrate wrote it; when it is the owner's own
+work, keep it and stop, and never add it to get past this block. Fix `$work/extra` with the paths migrate wrote and run
+the block again; it may run as often as needed, and every later block refuses until `manifest` matches.
 
 ## Checks
 
@@ -439,9 +469,10 @@ The report follows update's header and table:
 
 `Source` is `$work/source`, the title's date is `$work/date`, `Fork commit` is `$work/theirs-commit`, and `Exact
 match` is `$work/exact-match`: the fork commit whose schema folder equals the copy before the migration, or `none`.
-`rules found` counts the rules listed under "Find Superspec rules"; `questions` counts the questions put to the owner
-(a `kept` rule that stays unchanged needs none). The consistency check is not run because the fork wins: there is no
-merge result to read. `Change` describes what happened in words; `Kind` is one of the values below.
+`rules found` counts every rule row in the table, including a `kept` rule that was not asked; `questions` counts the
+questions put to the owner (a `kept` rule that stays unchanged needs none, so it has a row but no question). The
+consistency check is not run because the fork wins: there is no merge result to read. `Change` describes what happened
+in words; `Kind` is one of the values below.
 
 | Plan or rule | `Source file` | `Kind` | `Destination file` |
 |---|---|---|---|
@@ -505,6 +536,11 @@ while IFS= read -r rel; do
 done < "$work/paths"
 git check-ignore -q -- "$dir/.superspec-source.yaml" && stop "an ignore rule would leave $dir/.superspec-source.yaml out of the commit; check .gitignore"
 git check-ignore -q -- "$report" && stop "an ignore rule would leave $report out of the commit; check .gitignore"
+find "$dir" -type f -print > "$work/commit-files" || stop "cannot list $dir"
+while IFS= read -r f; do
+  git check-ignore -q -- "$f" && stop "an ignore rule would leave $f out of the commit; check .gitignore"
+done < "$work/commit-files"
+rm -f "$work/commit-files"
 set -- "$dir" "$report"
 while IFS= read -r p; do set -- "$@" "$p"; done < "$work/extra-ok"
 git diff --cached --quiet -- "$@" || stop "the index has staged changes on the migration's paths; unstage them and run this block again"

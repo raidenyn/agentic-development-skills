@@ -58,27 +58,34 @@ An answer that edits the schema copy (placement, duplicate or contradiction) is 
 fork's folder, reported with its destination. An existing policy file is kept and gains the rows the answers add. A hooked rule that only fires at a Superspec step but states a repository rule is `kept`.
 
 ### D5 Reminder
-Restating Superspec hooked rule → keep its front matter (triggers), replace the body with the reminder text's when/where
-lines, pointer says when to look again. Install the reminder as onboard step 7 does. With another runtime (a
+Restating Superspec hooked rule → keep its front matter (triggers) and rewrite the body to a pointer that says when to
+look again and where, or delete the rule when its triggers are within the reminder's; the reminder is the single home
+of the reminder text. Install the reminder as onboard step 7 does. With another runtime (a
 `.agents/hooked-rules/` folder, no `.agents/harness/hooked-rules/cli.mjs`, and a script in the repository that renders
 the pointer block; a leftover folder with no such script gets the `AGENTS.md` line instead), write the reminder as a rule file named by that repository's naming rule, regenerate with its pointer command,
 and keep an existing reminder under that name.
 
 ### D6 Apply, record, report, commit, undo
-`apply` refuses if HEAD's copy changed since `prepare`, writes `theirs` over the folder (rewriting only differing
-files, deleting `removed`) and writes a new stamp. The agent then carries out the answers and installs the policy and
-reminder, listing every path outside the folder in `$work/extra`. `record` refuses an `extra` path that is absolute, has `..`, lies under the schema folder or `.git/`, has a
-symlinked parent (checked from the nearest existing folder; a root-level path's parent is `$root`), is a directory, is matched by `git check-ignore`, or was dirty at prepare, and any unlisted path whose status changed since prepare; then it writes
-`manifest`. It runs after the owner has seen the edits, and again after any approved fix; commit's and undo's refusal
-say "show the change, then run record again". An owner who abandons before `apply` deletes `$work`; after `apply` and before `record`, runs `record` (correcting
-`extra` first if it refuses), then `undo`. `report` writes the draft into the pinned
+`apply` refuses if HEAD's copy changed since `prepare` or if a path the answers will write outside the folder was
+already dirty at prepare, writes `theirs` over the folder (rewriting only differing files, deleting `removed`) and
+writes a new stamp. The agent then carries out the answers and installs the policy and reminder, listing every path
+outside the folder in `$work/extra`. `record` refuses an `extra` path that is absolute, has `..`, lies under the schema
+folder or `.git/`, has a symlinked parent (checked from the nearest existing folder; a root-level path's parent is
+`$root`), is a directory, is a symlink, is absent and not tracked at `HEAD`, is matched by `git check-ignore`, or was
+dirty at prepare, and any unlisted path whose status changed since prepare; then it writes `manifest`. It runs after the
+owner has seen the edits, and again after any approved fix; commit's and undo's refusal say "show the change, then run
+record again". An owner who abandons before `apply` deletes `$work`; after `apply` and before `record`, runs `record`,
+then `undo`. When `record` cannot pass (a path was dirty at prepare, or the owner's own work changed again), the only
+exit is the reference's manual restore: restore the folder and tracked `extra` paths from `HEAD`, remove untracked
+`extra` paths and the report, and delete `$work`; never add the owner's own work to `extra`, because `undo` would
+remove it or commit it. `report` writes the draft into the pinned
 `openspec/superspec-updates/` folder like update's block and records `report-hash`. Report in update's format with
 `Base: none (unstamped copy; replaced by the fork)` plus the `exact-match` line, `Consistency check: not run (fork
 wins); rules found: <N>, questions: <M>`, rows from `plan` (`taken from the fork`, destination `deleted`
 for removed), from D4 (`duplicate`, `contradiction`, `placement`, `kept`; `kept` is an additive kind) and the dropped
 differences section. `commit` and `undo` refuse when `git diff --quiet "$(cat $work/head)" HEAD -- <folder> <extra paths>` fails (a
 commit during review took part of the migration). `commit` refuses when any schema entry or `extra` path differs from
-`manifest`, the report hash
+`manifest`, an ignore rule covers any file under the folder or an `extra` path, the report hash
 differs, or the index has staged changes on those paths; it stages exactly the folder, the report and `extra` with the
 pathspec form; subject `chore: migrate the Superspec schema to <7>`. `undo` refuses on the same manifest mismatch,
 then restores the folder and tracked `extra` paths from `HEAD`, removes untracked `extra` paths and the report (pinned
