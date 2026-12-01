@@ -10,4 +10,5 @@ test('tests run with an isolated home', () => {
   assert.ok(process.env.HOME?.startsWith(realpathSync(tmpdir())));
   assert.equal(process.env.CLAUDE_CONFIG_DIR, undefined);
   assert.ok(process.env.XDG_CACHE_HOME && !process.env.XDG_CACHE_HOME.startsWith(process.env.HOME as string));
+  assert.ok(process.env.XDG_CONFIG_HOME && !process.env.XDG_CONFIG_HOME.startsWith(process.env.HOME as string));
 });
