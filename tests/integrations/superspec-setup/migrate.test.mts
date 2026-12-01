@@ -354,6 +354,24 @@ test('apply and commit refuse a fork file the repository ignores', async () => {
   stops(run(late.consumer, 'commit'), /ignore rule/);
 });
 
+test('apply and commit refuse an ignored stamp', async () => {
+  const early = await fixture({ consumerFiles: { '.gitignore': '*.yaml\n' } });
+  start(early);
+  const before = early.consumer.git('status', '--porcelain', '--untracked-files=all', '--ignored');
+  stops(run(early.consumer, 'apply'), /ignore rule/);
+  assert.equal(early.consumer.git('status', '--porcelain', '--untracked-files=all', '--ignored'), before);
+  assert.equal(existsSync(join(early.consumer.dir, DIR, STAMP)), false, 'the stamp is not written');
+
+  const late = await fixture();
+  start(late);
+  ok(run(late.consumer, 'apply'), 'apply');
+  await late.consumer.write('.gitignore', '*.yaml\n');
+  setExtra(late.consumer, ['.gitignore']);
+  ok(run(late.consumer, 'record'), 'record');
+  writeReport(late.consumer);
+  stops(run(late.consumer, 'commit'), /ignore rule/);
+});
+
 test('migration is one commit', async () => {
   const f = await fixture();
   await f.consumer.write('staged', 'staged\n');
@@ -444,6 +462,15 @@ test('record refuses a path dirty at prepare', async () => {
   setExtra(doubled.consumer, ['docs//x.md']);
   stops(run(doubled.consumer, 'record'), /not a canonical path/);
   assert.equal(read(doubled.consumer, 'docs/x.md'), 'edit\n', 'the earlier edit survives a doubled separator');
+
+  const variant = await fixture();
+  await dirtyDocs(variant.consumer, 'README.md', 'edit\n');
+  start(variant);
+  ok(run(variant.consumer, 'apply'), 'apply');
+  setExtra(variant.consumer, ['README.MD']);
+  stops(run(variant.consumer, 'record'), /dirty before the migration/);
+  stops(run(variant.consumer, 'undo'), /run the record block first/);
+  assert.equal(read(variant.consumer, 'README.md'), 'edit\n', 'the earlier edit survives a case variant');
 
   const unlisted = await fixture();
   start(unlisted);

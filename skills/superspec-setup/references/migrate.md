@@ -162,6 +162,7 @@ while IFS= read -r rel; do
   [ -f "$work/theirs/$rel" ] || continue
   git check-ignore -q -- "$dir/$rel" && stop "an ignore rule would leave $dir/$rel out of the commit; fix .gitignore and start again"
 done < "$work/paths"
+git check-ignore -q -- "$dir/.superspec-source.yaml" && stop "an ignore rule would leave $dir/.superspec-source.yaml out of the commit; fix .gitignore and start again"
 source="$(cat "$work/source")"
 theirs="$(cat "$work/theirs-commit")"
 # Writes the stamp onboard writes, naming the fork commit this copy came from.
@@ -230,7 +231,7 @@ while IFS= read -r p; do
   real="$(cd "$d" && pwd -P)" || stop "cannot read the folder of $p"
   if [ "$d" = . ]; then [ "$real" = "$root" ] || stop "$p is not a safe path: its folder is a symlink"
   else [ "$real" = "$root/$d" ] || stop "$p is not a safe path: its folder is a symlink"; fi
-  grep -qxF -- "$p" "$work/prepared-paths" 2>/dev/null \
+  grep -qixF -- "$p" "$work/prepared-paths" 2>/dev/null \
     && stop "$p was dirty before the migration; commit or revert that edit, then start again"
 done < "$work/extra-all"
 mv "$work/extra-all" "$work/extra-ok" || stop "cannot record the list of extra paths"
@@ -363,6 +364,7 @@ while IFS= read -r rel; do
   [ -f "$work/theirs/$rel" ] || continue
   git check-ignore -q -- "$dir/$rel" && stop "an ignore rule would leave $dir/$rel out of the commit; check .gitignore"
 done < "$work/paths"
+git check-ignore -q -- "$dir/.superspec-source.yaml" && stop "an ignore rule would leave $dir/.superspec-source.yaml out of the commit; check .gitignore"
 git check-ignore -q -- "$report" && stop "an ignore rule would leave $report out of the commit; check .gitignore"
 set -- "$dir" "$report"
 while IFS= read -r p; do set -- "$@" "$p"; done < "$work/extra-ok"
