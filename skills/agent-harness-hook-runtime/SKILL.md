@@ -41,7 +41,7 @@ as the mapped value elsewhere. User and managed settings are not read.
 
 The runtime's own config key is `hook-runtime.deadlines`: `{"<event>": milliseconds}`. It overrides the 5 s default deadline for events where a handler declares no `timeouts` of its own. Unknown keys and unknown events fail `check`.
 
-The second key is `hook-runtime.buildFiles`: a non-empty list of repository-relative paths whose content describes the build, for example `{"hook-runtime": {"buildFiles": ["package.json", "pnpm-lock.yaml"]}}`. Their hashes become the `build.config` field of the telemetry record (see Telemetry): the first 12 hex digits of the sha256 over `"<path>\n<sha256 of the file>\n"` for the listed paths, sorted and without duplicates, so the order does not matter. `check` rejects a value that escapes the repository, naming the key. A listed file that is missing or unreadable leaves `build.config` out of the record; the record is still sent.
+The second key is `hook-runtime.buildFiles`: a non-empty list of repository-relative paths whose content describes the build, for example `{"hook-runtime": {"buildFiles": ["package.json", "pnpm-lock.yaml"]}}`. The listed files are hashed again into the `build.config` field of the telemetry record (see Telemetry): the first 12 hex digits of the sha256 over `"<path>\n<sha256 of the file>\n"` for each path, sorted and without duplicates, so the order does not matter. `check` rejects a value that is not such a list — an absolute path or one that climbs out with `..` — and rejects an existing listed path whose resolved target is outside the repository, naming the key. At runtime `build.config` is left out when a listed file is missing, unreadable, not a regular file or resolves outside the repository; the record is still sent.
 
 ## Telemetry
 
@@ -53,7 +53,7 @@ The runtime can post one `harness.versions` record when a root session starts, s
 {"endpoint": "http://127.0.0.1:4318"}
 ```
 
-`install` and `update` of any harness tool create it holding `{}` when it is missing, and print its path; an existing file is left byte for byte as it was, a refused install creates nothing, and a file that cannot be created is reported without failing the install. Adding `endpoint` turns sending on and removing it turns it off. Only a string that parses as an `http` or `https` URL counts, with trailing slashes dropped: a missing file, invalid JSON, a missing address or any other value sends nothing. The repository cannot set the address and there is no environment variable for it.
+`install` and `update` of any harness tool create it holding `{}` when it is missing, and print its path; an existing file is left byte for byte as it was, a refused install creates nothing, and a file that cannot be created is reported without failing the install. Adding `endpoint` turns sending on and removing it turns it off. Only a string that parses as an `http` or `https` URL counts: trailing slashes are dropped, and an address that carries a username or password is refused. A missing file, invalid JSON, a missing address or any other value sends nothing. The repository cannot set the address and there is no environment variable for it.
 
 **One record per root session.** Each host posts exactly one record at the start of a root session, whether or not a handler is installed. A start that follows a compaction, and the start of a subagent or a child session, send nothing. A Claude Code `resume` can send a second record for one session.
 
@@ -67,13 +67,13 @@ The runtime can post one `harness.versions` record when a root session starts, s
 | `harness.tools` | the lock's tools as `name@version`, sorted by name, comma separated: `hook-runtime@0.5.0,verify-gate@0.4.0` | the lock is unreadable or lists no tool |
 | `harness.config` | the first 12 hex digits of the sha256 of the bytes of `.agents/harness.json` | the file is unreadable |
 | `harness.skills` | the one release version of the `agentic-development-skills` plugins that apply to the repository, for example `0.8.0` | OpenCode, no matching plugin, or versions that differ or are not releases |
-| `build.config` | the hash of the `hook-runtime.buildFiles` list, described under What it installs | no valid list, or a listed file cannot be read |
+| `build.config` | the hash of the `hook-runtime.buildFiles` list, described under What it installs | no valid list, or a listed file is missing, unreadable, not a regular file or outside the repository |
 
-A field whose source cannot be read is left out and the record is still sent. The record carries no prompt, command, file name, path or tool output.
+A field whose source cannot be read is left out and the record is still sent. The record carries no prompt, command, file name, path, tool output or file contents; the build values are hashes only.
 
-**A send never fails or blocks.** It waits at most 900 ms, inside the 1 s the hook may take. Every failure — a refused connection, an error status, a receiver that never answers — is swallowed: the hook keeps its result, no notice appears and no second request is made. A dropped record is not retried, queued or written to disk. On Claude Code the send runs beside the handlers; on OpenCode no hook waits for it.
+**A send never fails or blocks.** The POST times out after 900 ms, so a send stays inside the 1 s a hook may take for it; that is not a limit on the hook as a whole. Every failure — a refused connection, an error status, a receiver that never answers — is swallowed: the hook keeps its result, no notice appears and no second request is made. A dropped record is not retried, queued or written to disk. On Claude Code the send runs beside the handlers; on OpenCode no hook waits for it.
 
-**Behind a proxy.** Claude Code hooks run on Node, whose `fetch` ignores proxy variables. The OpenCode plugin runs on Bun, whose `fetch` honours `HTTP_PROXY` and `HTTPS_PROXY`: when OpenCode runs with a proxy set, list the receiver in `NO_PROXY`, or the post goes to the proxy.
+**Behind a proxy.** Claude Code hooks run on Node, whose `fetch` ignores proxy variables by default. The OpenCode plugin runs on Bun, whose `fetch` honours `HTTP_PROXY` and `HTTPS_PROXY`: when OpenCode runs with a proxy set, list the receiver in `NO_PROXY`, or the post goes to the proxy.
 
 ## Handler interface
 
