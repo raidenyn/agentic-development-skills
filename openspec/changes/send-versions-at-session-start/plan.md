@@ -25,7 +25,7 @@
 
 1. A developer with a real address runs the tests, by `pnpm` or through the verify gate: no test reaches that receiver or writes their home (Task 1).
 2. `endpoint` is `""`, a number, `localhost:4318` (no scheme) or `file:///x`: no request, no throw (Task 2).
-3. A broken `lock.json` or `installed_plugins.json`: the event is still sent without that field, and the hook prints nothing (Task 4).
+3. A broken `lock.json` or `installed_plugins.json`: the event is still sent without that field, and telemetry adds no notice or output of its own to the hook (the runtime's existing handler-loading notice still appears) (Task 4).
 4. `buildFiles` names a symlink that leaves the repository: `build.config` is absent, so no outside content is hashed (Task 4).
 5. A `SessionStart` whose handler returns context while the receiver is silent: the context is still delivered unchanged (Task 5).
 
