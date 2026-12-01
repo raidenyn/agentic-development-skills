@@ -8,7 +8,7 @@
 
 ## 3. Settings file at install
 
-- [ ] 3.1 `installTool` and `installHookRuntime` create the settings file after success, with install tests on a temporary home (created, existing file untouched, refusal, unwritable home)
+- [x] 3.1 `installTool` and `installHookRuntime` create the settings file after success, with install tests on a temporary home (created, existing file untouched, refusal, unwritable home)
 
 ## 4. Version fields
 
