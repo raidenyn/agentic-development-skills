@@ -211,80 +211,171 @@ function skillDirs(root: string): string[] {
     .map((name) => join(dir, name));
 }
 
-/** The file's own line ending, taken from its first line. */
-function eolOf(text: string): string {
-  const index = text.indexOf('\n');
-  return index > 0 && text[index - 1] === '\r' ? '\r\n' : '\n';
-}
+/** A frontmatter line: its text without the terminator, and the byte offset after the terminator. */
+type FrontmatterLine = { content: string; next: number };
 
-/** The closing `---` line index; throws when the frontmatter is absent or unclosed. */
-function frontmatterBounds(lines: string[], where: string): number {
-  if (lines[0] !== '---') {
+/** Where the frontmatter starts and ends, and the EOL its opening line uses. */
+type FrontmatterBounds = { start: number; close: number; eol: string };
+
+/** Locates the frontmatter by its own `---` lines, so their line endings need not match. */
+function frontmatterBounds(text: string, where: string): FrontmatterBounds {
+  const open = /^---(\r\n|\n)/.exec(text);
+  if (open === null) {
     throw new BuildError(`${where}: SKILL.md must start with a '---' YAML frontmatter block`);
   }
-  const close = lines.indexOf('---', 1);
+  const close = text.indexOf('\n---', open[0].length);
   if (close === -1) throw new BuildError(`${where}: frontmatter block is not closed with '---'`);
-  return close;
+  return { start: open[0].length, close: close + 1, eol: open[1] };
 }
 
-/** The top-level `metadata:` line index (-1 when absent) and what follows its colon, comment stripped. */
-function metadataLine(lines: string[], end: number): { index: number; rest: string } {
-  for (let index = 1; index < end; index += 1) {
-    const match = /^metadata:(.*)$/.exec(lines[index]);
-    if (match !== null) return { index, rest: match[1].replace(/\s+#.*$/, '').trim() };
+/** The end of a line's text when its terminator ends at next. */
+function contentEndOf(text: string, next: number): number {
+  if (text[next - 1] !== '\n') return next;
+  return text[next - 2] === '\r' ? next - 2 : next - 1;
+}
+
+/** The frontmatter's lines, each keeping the byte offset after its own terminator. */
+function frontmatterLines(text: string, start: number, close: number): FrontmatterLine[] {
+  const lines: FrontmatterLine[] = [];
+  let offset = start;
+  while (offset < close) {
+    const newline = text.indexOf('\n', offset);
+    const next = newline === -1 ? close : Math.min(newline + 1, close);
+    lines.push({ content: text.slice(offset, contentEndOf(text, next)), next });
+    offset = next;
+  }
+  return lines;
+}
+
+/** The number of leading spaces and tabs on a frontmatter line. */
+function indentLength(content: string): number {
+  let index = 0;
+  while (content[index] === ' ' || content[index] === '\t') index += 1;
+  return index;
+}
+
+/** True for a frontmatter line that is neither blank nor a comment. */
+function isRealLine(content: string): boolean {
+  return !/^[ \t]*(#|$)/.test(content);
+}
+
+/** The index of the `:` that separates a plain key, or -1. */
+function plainColon(body: string): number {
+  for (let index = 0; index < body.length; index += 1) {
+    if (body[index] !== ':') continue;
+    const after = body[index + 1];
+    if (after === undefined || after === ' ' || after === '\t') return index;
+  }
+  return -1;
+}
+
+/** The index just past the closing quote of the quoted scalar at column 0, or -1. */
+function quotedEnd(body: string, quote: string): number {
+  for (let index = 1; index < body.length; index += 1) {
+    if (quote === '"' && body[index] === '\\') {
+      index += 1;
+      continue;
+    }
+    if (body[index] !== quote) continue;
+    if (quote === "'" && body[index + 1] === "'") {
+      index += 1;
+      continue;
+    }
+    return index + 1;
+  }
+  return -1;
+}
+
+/** A quoted key's text: `''` in single quotes, `\\` and `\"` in double quotes. */
+function quotedText(raw: string, quote: string): string {
+  return quote === "'" ? raw.replaceAll("''", "'") : raw.replaceAll('\\\\', '\\').replaceAll('\\"', '"');
+}
+
+/** A YAML mapping key at column 0, with the text after its colon, or null when there is none. */
+function keyOf(content: string): { key: string; rest: string } | null {
+  if (content.startsWith(' ') || content.startsWith('\t')) return null;
+  const quote = content[0];
+  if (quote === "'" || quote === '"') {
+    const end = quotedEnd(content, quote);
+    if (end === -1) return null;
+    const after = content.slice(end).trimStart();
+    if (!after.startsWith(':')) return null;
+    return { key: quotedText(content.slice(1, end - 1), quote), rest: after.slice(1) };
+  }
+  const colon = plainColon(content);
+  if (colon === -1) return null;
+  return { key: content.slice(0, colon).trimEnd(), rest: content.slice(colon + 1) };
+}
+
+/** The top-level metadata key line's index (-1 when absent) and its text after the colon. */
+function metadataLine(lines: FrontmatterLine[]): { index: number; rest: string } {
+  for (let index = 0; index < lines.length; index += 1) {
+    const entry = keyOf(lines[index].content);
+    if (entry !== null && entry.key === 'metadata') {
+      return { index, rest: entry.rest.replace(/\s+#.*$/, '').trim() };
+    }
   }
   return { index: -1, rest: '' };
 }
 
-/** True when an indented child of the `metadata:` block already carries the stamp key. */
-function hasStampChild(lines: string[], from: number, end: number): boolean {
-  for (let index = from; index < end; index += 1) {
-    const line = lines[index];
-    const trimmed = line.trim();
-    if (trimmed === '' || trimmed.startsWith('#')) continue;
-    if (!/^\s/.test(line)) break; // the metadata block ends at the next top-level key
-    if (line.trimStart().startsWith(`${STAMP_KEY}:`)) return true;
+/** The index just past the metadata block: its end is the next real top-level line. */
+function metadataBlockEnd(lines: FrontmatterLine[], from: number): number {
+  for (let index = from; index < lines.length; index += 1) {
+    const content = lines[index].content;
+    if (isRealLine(content) && indentLength(content) === 0) return index;
   }
-  return false;
+  return lines.length;
 }
 
-/** The indent of the `metadata:` block's first real child, or two spaces when it has none. */
-function childIndent(lines: string[], from: number, end: number): string {
+/** The indentation of the metadata block's first real child, or two spaces when it has none. */
+function childIndent(lines: FrontmatterLine[], from: number, end: number): string {
   for (let index = from; index < end; index += 1) {
-    const line = lines[index];
-    const trimmed = line.trim();
-    if (trimmed === '' || trimmed.startsWith('#')) continue;
-    const indent = /^\s+/.exec(line);
-    return indent === null ? '  ' : indent[0];
+    const content = lines[index].content;
+    if (!isRealLine(content)) continue;
+    const indent = content.slice(0, indentLength(content));
+    return indent === '' ? '  ' : indent;
   }
   return '  ';
 }
 
-/** A copy of lines with newLines inserted at index. */
-function insertAt(lines: string[], index: number, newLines: string[]): string[] {
-  return [...lines.slice(0, index), ...newLines, ...lines.slice(index)];
+/** True when a direct child of the metadata block already carries the stamp key. */
+function hasStampChild(lines: FrontmatterLine[], from: number, end: number, indent: string): boolean {
+  for (let index = from; index < end; index += 1) {
+    const content = lines[index].content;
+    if (content.slice(0, indentLength(content)) !== indent) continue;
+    const entry = keyOf(content.slice(indent.length));
+    if (entry !== null && entry.key === STAMP_KEY) return true;
+  }
+  return false;
+}
+
+/** A copy of source with text inserted at byte offset, keeping every other byte. */
+function insertAt(source: Buffer, offset: number, text: string): Buffer {
+  return Buffer.concat([source.subarray(0, offset), Buffer.from(text, 'utf8'), source.subarray(offset)]);
 }
 
 /**
- * Returns text with the release stamped into the frontmatter's metadata block, editing the text
- * rather than re-serializing the YAML. Throws BuildError, naming where, when the text has no
- * frontmatter or its metadata cannot take the stamp.
+ * Returns source with the release stamped into the frontmatter's metadata block, inserting bytes into
+ * the original buffer rather than re-serializing the YAML. Throws BuildError, naming where, when the
+ * source has no frontmatter or its metadata cannot take the stamp.
  */
-export function stampSkill(text: string, version: string, where: string): string {
-  const eol = eolOf(text);
-  const lines = text.split(eol);
-  const close = frontmatterBounds(lines, where);
+export function stampSkill(source: Buffer, version: string, where: string): Buffer {
+  const text = source.toString('latin1');
+  const { start, close, eol } = frontmatterBounds(text, where);
+  const lines = frontmatterLines(text, start, close);
   const stamp = `${STAMP_KEY}: "${version}"`;
-  const metadata = metadataLine(lines, close);
-  if (metadata.index === -1) return insertAt(lines, close, ['metadata:', `  ${stamp}`]).join(eol);
+  const metadata = metadataLine(lines);
+  if (metadata.index === -1) return insertAt(source, close, `metadata:${eol}  ${stamp}${eol}`);
   if (metadata.rest !== '') {
     throw new BuildError(`${where}: metadata must be a block mapping, not flow style`);
   }
-  if (hasStampChild(lines, metadata.index + 1, close)) {
+  const from = metadata.index + 1;
+  const end = metadataBlockEnd(lines, from);
+  const indent = childIndent(lines, from, end);
+  if (hasStampChild(lines, from, end, indent)) {
     throw new BuildError(`${where}: the release stamp is already present`);
   }
-  const indent = childIndent(lines, metadata.index + 1, close);
-  return insertAt(lines, metadata.index + 1, [`${indent}${stamp}`]).join(eol);
+  return insertAt(source, lines[metadata.index].next, `${indent}${stamp}${eol}`);
 }
 
 /** Copies one skill into opencode/<name>/: SKILL.md is stamped, every other file keeps its bytes. */
@@ -294,7 +385,7 @@ function copySkill(skillDir: string, files: string[], opencode: string, version:
     const target = join(opencode, name, rel);
     mkdirSync(dirname(target), { recursive: true });
     if (rel === 'SKILL.md') {
-      writeFileSync(target, stampSkill(readFileSync(join(skillDir, rel), 'utf8'), version, name));
+      writeFileSync(target, stampSkill(readFileSync(join(skillDir, rel)), version, name));
     } else {
       writeFileSync(target, readFileSync(join(skillDir, rel)));
     }

@@ -135,9 +135,14 @@ async function builtSkillMd(source: string): Promise<string> {
 /** Asserts that stampSkill rejects text with a BuildError whose message names where. */
 function assertStampFails(text: string, where: string): void {
   assert.throws(
-    () => stampSkill(text, '0.9.0', where),
+    () => stampSkill(Buffer.from(text), '0.9.0', where),
     (error: unknown): boolean => error instanceof BuildError && error.message.includes(where),
   );
+}
+
+/** stampSkill's bytes as UTF-8 text, for the ASCII fixtures below. */
+function stampText(text: string, where = 'demo-skill'): string {
+  return stampSkill(Buffer.from(text), '0.9.0', where).toString('utf8');
 }
 
 test('stamps a skill without metadata', async () => {
@@ -186,6 +191,34 @@ test('ignores metadata in the body', async () => {
   );
 });
 
+test('stamps a mixed-line-ending skill', async () => {
+  const source = '---\nname: demo-skill\ndescription: Use when testing build-pages.\r\n---\r\n# Demo\r\n';
+  const output = await builtSkillMd(source);
+  assert.equal(
+    output,
+    '---\nname: demo-skill\ndescription: Use when testing build-pages.\r\nmetadata:\n' +
+      '  agentic-development-skills-release: "0.9.0"\n---\r\n# Demo\r\n',
+  );
+});
+
+test('keeps body bytes that are not UTF-8', async () => {
+  const repo = await demoRepo();
+  const source = Buffer.concat([
+    Buffer.from('---\nname: demo-skill\ndescription: Use when testing build-pages.\n---\n# Demo\n', 'latin1'),
+    Buffer.from([0x80, 0x0a]),
+  ]);
+  writeFileSync(join(repo, 'skills', 'demo-skill', 'SKILL.md'), source);
+  const out = await outDir();
+  const result = await build('0.9.0', out, 'o/r', repo);
+  assert.equal(result.code, 0, result.output);
+  const close = source.indexOf('\n---') + 1;
+  const stamp = Buffer.from('metadata:\n  agentic-development-skills-release: "0.9.0"\n');
+  assert.deepEqual(
+    readFileSync(join(out, 'opencode', 'demo-skill', 'SKILL.md')),
+    Buffer.concat([source.subarray(0, close), stamp, source.subarray(close)]),
+  );
+});
+
 test('copies other files byte for byte', async () => {
   // assets/tool.mjs carries non-ASCII bytes; the copy must keep them.
   const repo = await demoRepo({ 'assets/tool.mjs': 'export const dash = "—";\n' });
@@ -220,7 +253,7 @@ test('stampSkill rejects text without frontmatter', () => {
 test('stampSkill treats a commented metadata line as block style', () => {
   const text = '---\nname: demo-skill\ndescription: Use when testing.\nmetadata: # note\n---\n# Demo\n';
   assert.equal(
-    stampSkill(text, '0.9.0', 'demo-skill'),
+    stampText(text),
     '---\nname: demo-skill\ndescription: Use when testing.\nmetadata: # note\n' +
       '  agentic-development-skills-release: "0.9.0"\n---\n# Demo\n',
   );
@@ -229,7 +262,7 @@ test('stampSkill treats a commented metadata line as block style', () => {
 test('stampSkill takes the indent from the first real child', () => {
   const text = '---\nname: demo-skill\ndescription: Use when testing.\nmetadata:\n  # note\n\n    owner: team\n---\n';
   assert.equal(
-    stampSkill(text, '0.9.0', 'demo-skill'),
+    stampText(text),
     text.replace('metadata:\n', 'metadata:\n    agentic-development-skills-release: "0.9.0"\n'),
   );
 });
@@ -237,7 +270,7 @@ test('stampSkill takes the indent from the first real child', () => {
 test('stampSkill ignores the stamp key in a block scalar', () => {
   const text = '---\nname: demo-skill\ndescription: |\n  agentic-development-skills-release: "1.0.0"\n---\n# Demo\n';
   assert.equal(
-    stampSkill(text, '0.9.0', 'demo-skill'),
+    stampText(text),
     text.replace('\n---\n', '\nmetadata:\n  agentic-development-skills-release: "0.9.0"\n---\n'),
   );
 });
@@ -247,9 +280,61 @@ test('stampSkill ignores an indented stamp key outside metadata', () => {
     '---\nname: demo-skill\ndescription: Use when testing.\nmetadata:\n  owner: team\nnotes: |\n' +
     '  agentic-development-skills-release: "1.0.0"\n---\n';
   assert.equal(
-    stampSkill(text, '0.9.0', 'demo-skill'),
+    stampText(text),
     text.replace('metadata:\n', 'metadata:\n  agentic-development-skills-release: "0.9.0"\n'),
   );
+});
+
+test('stampSkill recognizes a quoted metadata key', () => {
+  for (const key of ['"metadata"', "'metadata'"]) {
+    const text = `---\nname: demo-skill\ndescription: Use when testing.\n${key}:\n  owner: team\n---\n# Demo\n`;
+    assert.equal(
+      stampText(text),
+      `---\nname: demo-skill\ndescription: Use when testing.\n${key}:\n` +
+        '  agentic-development-skills-release: "0.9.0"\n  owner: team\n---\n# Demo\n',
+      key,
+    );
+  }
+});
+
+test('stampSkill rejects a quoted existing stamp', () => {
+  for (const key of ['"agentic-development-skills-release"', "'agentic-development-skills-release'"]) {
+    assertStampFails(
+      `---\nname: demo-skill\ndescription: Use when testing.\nmetadata:\n  ${key}: "0.1.0"\n---\n# Demo\n`,
+      'demo-skill',
+    );
+  }
+});
+
+test('stampSkill ignores the stamp key in a metadata block scalar', () => {
+  const text =
+    '---\nname: demo-skill\ndescription: Use when testing.\nmetadata:\n  note: |\n' +
+    '    agentic-development-skills-release: "1.0.0"\n---\n# Demo\n';
+  assert.equal(
+    stampText(text),
+    text.replace('metadata:\n', 'metadata:\n  agentic-development-skills-release: "0.9.0"\n'),
+  );
+});
+
+test('stampSkill preserves mixed line endings', () => {
+  const text = '---\nname: demo-skill\ndescription: Use when testing.\r\n---\r\n# Demo\r\n';
+  assert.equal(
+    stampText(text),
+    '---\nname: demo-skill\ndescription: Use when testing.\r\nmetadata:\n' +
+      '  agentic-development-skills-release: "0.9.0"\n---\r\n# Demo\r\n',
+  );
+});
+
+test('stampSkill keeps every source byte', () => {
+  const source = Buffer.concat([
+    Buffer.from('---\nname: demo-skill\ndescription: Use when testing.\n---\n# Demo\n', 'latin1'),
+    Buffer.from([0x80, 0x0a]),
+  ]);
+  const close = source.indexOf('\n---') + 1;
+  const stamp = Buffer.from('metadata:\n  agentic-development-skills-release: "0.9.0"\n');
+  const output = stampSkill(source, '0.9.0', 'demo-skill');
+  assert.deepEqual(output, Buffer.concat([source.subarray(0, close), stamp, source.subarray(close)]));
+  assert.ok(output.includes(0x80), 'the raw 0x80 byte was replaced');
 });
 
 test('a stamp failure leaves no catalog', async () => {
