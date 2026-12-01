@@ -2,12 +2,14 @@
 // one mkdtemp directory; nothing here starts another program. build() collects stdout and stderr
 // so validate's and build-pages' lines stay out of the test log.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { chmodSync, cpSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve, sep } from 'node:path';
 import test, { after } from 'node:test';
 
+import { opencodeSkillRelease } from '../../src/hook-runtime/lib/opencode-release.mts';
 import { makeRepo } from '../../tests/support/skills-repo.mts';
 import { loadYaml, readFrontmatter } from './frontmatter.mts';
 import { BuildError, buildPages, checkPublishPath, checkStamps, htmlEscape, STAMP_KEY, stampSkill } from './pages.mts';
@@ -560,6 +562,19 @@ test('a stamp failure leaves no catalog', async () => {
     assert.equal(statSync(out, { throwIfNoEntry: false }), undefined, `${label}: left an output directory`);
     assert.deepEqual(buildLeftovers(out), [], `${label}: left a temporary directory`);
   }
+});
+
+test('the runtime reads the stamp the build writes', async () => {
+  const out = await outDir();
+  const result = await build('0.9.0', out, 'o/r', await demoRepo());
+  assert.equal(result.code, 0, result.output);
+  // OpenCode keeps each catalog in a folder named with the sha1 of its URL, the one index.html lists.
+  const catalog = createHash('sha1').update('https://o.github.io/r/opencode/').digest('hex');
+  const cache = join(root, 'cache');
+  cpSync(join(out, 'opencode', 'demo-skill'), join(cache, 'opencode', 'skills', catalog, 'demo-skill'), {
+    recursive: true,
+  });
+  assert.equal(opencodeSkillRelease({ XDG_CACHE_HOME: cache }), '0.9.0');
 });
 
 // -- Claude marketplace and index ------------------------------------------------------------
