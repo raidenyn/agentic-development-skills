@@ -105,7 +105,21 @@ while IFS= read -r rel; do
     mkdir -p "$(dirname "$work/result/$rel")" || stop "cannot write $rel"
     git merge-file -p --diff3 -L ours -L base -L theirs "$o" "$b" "$t" > "$work/result/$rel"; code=$?
     [ "$code" -lt 128 ] || stop "git merge-file failed on $rel"
-    if [ "$code" -eq 0 ]; then kind=merged; else kind=conflict; fi
+    if [ "$code" -eq 0 ]; then
+      kind=merged
+    else
+      kind=conflict
+      awk '
+      {
+        line=$0; sub(/\r$/, "", line)
+        if (line == "<<<<<<< ours") { inconflict=1; afterbase=0 }
+        if (inconflict && line == "||||||| base") afterbase=1
+        if (inconflict && afterbase && line == "=======") { print "======= superspec conflict"; afterbase=0; next }
+        if (line == ">>>>>>> theirs") { inconflict=0; afterbase=0 }
+        print
+      }
+      ' "$work/result/$rel" > "$work/result/$rel.tmp" && mv "$work/result/$rel.tmp" "$work/result/$rel" || stop "cannot mark the conflict in $rel"
+    fi
   else kind=contradiction
   fi
   printf '%s\t%s\n' "$kind" "$rel" | tee -a "$work/status.partial" || stop "cannot record the status for $rel"
@@ -141,7 +155,8 @@ only way on is the prepare block again.
 ## 3. Resolve
 
 - In a `conflict` file, a block where no line was changed by both sides is two one-sided changes: keep both, and
-  report both.
+  report both. The separator there is written `======= superspec conflict`, not seven `=`, so it can never be mistaken
+  for a Markdown heading; remove it together with the `<<<<<<< ours`, `||||||| base` and `>>>>>>> theirs` lines.
 - Any other block, and each `contradiction` path, is shown to the owner with both versions (and the base) and a
   recommendation. **Wait for the owner.** Write nothing for it before the answer.
 
@@ -152,8 +167,8 @@ it if the result should. Record the answer with the path exactly as `status` pri
 printf '%s\n' '<path>' >> "$work/answered"
 ```
 
-A labelled conflict marker left anywhere in `$work/result/`, or a bare `=======` line left in a `conflict` file, stops
-`apply`. Every `contradiction` path must be in `$work/answered`.
+A leftover `<<<<<<< ours`, `||||||| base`, `>>>>>>> theirs` or `======= superspec conflict` line anywhere in
+`$work/result/` stops `apply`. Every `contradiction` path must be in `$work/answered`.
 
 ## 4. Consistency check
 
@@ -183,11 +198,7 @@ tab="$(printf '\t')"
 while IFS="$tab" read -r kind rel; do
   [ "$kind" != contradiction ] || grep -qxF -- "$rel" "$work/answered" 2>/dev/null || stop "not answered: $rel"
 done < "$work/status"
-grep -rnE '^(<{7} ours|\|{7} base|>{7} theirs)' "$work/result" && stop "conflict markers are left in the result"
-while IFS="$tab" read -r kind rel; do
-  [ "$kind" = conflict ] || continue
-  awk '{ sub(/\r$/,""); line[NR]=$0 } END { for (i=1;i<=NR;i++) if (line[i]=="=======" && (line[i-1]=="" || line[i+1]!="")) exit 1 }' "$work/result/$rel" || stop "conflict markers are left in the result"
-done < "$work/status"
+grep -rnE '^(<{7} ours|\|{7} base|>{7} theirs|={7} superspec conflict)' "$work/result" && stop "conflict markers are left in the result"
 git diff --quiet "$(cat "$work/head")" HEAD -- "$dir" || stop "a commit changed $dir since the prepare block; start again"
 changed="$(git status --porcelain --untracked-files=all --ignored -- "$dir")" || stop "git status failed"
 [ -z "$changed" ] || stop "$dir changed since the prepare block"
@@ -198,9 +209,9 @@ while IFS= read -r rel; do
 done < "$work/new-paths"
 report="openspec/superspec-updates/$(cat "$work/date")-$(cut -c1-7 "$work/theirs-commit").md"
 git check-ignore -q -- "$report" && stop "an ignore rule would leave $report out of the commit"
-[ ! -e "$report" ] || stop "the report path is already taken: $report"
+{ [ ! -e "$report" ] && [ ! -L "$report" ]; } || stop "the report path is already taken: $report"
 git ls-files --error-unmatch -- "$report" >/dev/null 2>&1 && stop "the report path is already taken: $report"
-git cat-file -e "HEAD:$report" 2>/dev/null && stop "the report path is already taken: $report"
+git cat-file -e "$(cat "$work/head"):$report" 2>/dev/null && stop "the report path is already taken: $report"
 sed -e "s/^commit: [0-9a-f]*/commit: $(cat "$work/theirs-commit")/" -e "s/^installed: [0-9-]*/installed: $(cat "$work/date")/" \
   "$work/ours/.superspec-source.yaml" > "$work/result/.superspec-source.yaml" || stop "cannot write the stamp"
 : > "$work/applied" || stop "cannot record the run"
@@ -323,6 +334,7 @@ tab="$(printf '\t')"
 git diff --quiet "$(cat "$work/head")" HEAD -- "$dir" || stop "a commit changed $dir since the prepare block; check git log first"
 report="openspec/superspec-updates/$(cat "$work/date")-$(cut -c1-7 "$work/theirs-commit").md"
 git cat-file -e "$(cat "$work/head"):$report" 2>/dev/null && stop "the report path existed before the update; check git log first"
+git cat-file -e "HEAD:$report" 2>/dev/null && stop "the report path exists in a commit; check git log first"
 git restore --source=HEAD --staged --worktree -- "$dir" || stop "cannot restore $dir"
 git clean -qfdx -- "$dir" || stop "cannot clean $dir"
 git reset -q -- "$report" && rm -f "$report" || stop "cannot remove $report"

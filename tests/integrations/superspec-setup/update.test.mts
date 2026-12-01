@@ -504,8 +504,8 @@ test('CRLF checkouts update like LF ones', async () => {
   appendWork(consumer, 'answered', 'mod.md\n');
   writeWork(consumer, 'result/clash.md', 'a\r\n<<<<<<< ours\r\nx\r\n||||||| base\r\ny\r\n>>>>>>> theirs\r\n');
   stops(run(consumer, 'apply'), /conflict markers/);
-  // A bare CRLF separator, with no labelled line, is a leftover marker too.
-  writeWork(consumer, 'result/clash.md', 'a\r\n=======\r\nb\r\n');
+  // A CRLF separator token, with no labelled line, is a leftover marker too.
+  writeWork(consumer, 'result/clash.md', 'a\r\n======= superspec conflict\r\nb\r\n');
   stops(run(consumer, 'apply'), /conflict markers/);
 });
 
@@ -584,16 +584,25 @@ test('apply refuses a report path that is already taken', async () => {
 });
 
 test('apply refuses a report path that is staged but deleted', async () => {
-  const { consumer, theirs } = await fixture();
-  // The report must be there before prepare records the date, so read the clock here.
-  const report = `${REPORTS}/${today()}-${theirs.slice(0, 7)}.md`;
+  const { consumer } = await fixture();
+  start(consumer);
+  const report = reportPath(consumer);
   await consumer.write(report, '# an earlier report\n');
   consumer.git('add', '--', report);
   rmSync(join(consumer.dir, report));
-  start(consumer);
   resolveAll(consumer);
   stops(run(consumer, 'apply'), /report path is already taken/);
   assert.match(consumer.git('status', '--porcelain', '--', report), /^AD /, 'the staged report is untouched');
+});
+
+test('apply refuses a dangling symlink at the report path', async () => {
+  const { consumer } = await fixture();
+  start(consumer);
+  const report = reportPath(consumer);
+  mkdirSync(dirname(join(consumer.dir, report)), { recursive: true });
+  symlinkSync('missing', join(consumer.dir, report));
+  resolveAll(consumer);
+  stops(run(consumer, 'apply'), /report path is already taken/);
 });
 
 test('an incoming ignore rule does not drop a result file', async () => {
@@ -638,11 +647,19 @@ test('merge refuses to publish a status it could not append', async () => {
   assert.equal(existsSync(join(work(consumer), 'status')), false, 'no status is published');
 });
 
-test('a bare conflict separator stops apply', async () => {
+test('a leftover separator token stops apply', async () => {
   const { consumer } = await fixture();
   start(consumer);
   appendWork(consumer, 'answered', 'mod.md\n');
-  writeWork(consumer, 'result/clash.md', 'OURS\n=======\nTHEIRS\n');
+  writeWork(consumer, 'result/clash.md', 'OURS\n======= superspec conflict\nTHEIRS\n');
+  stops(run(consumer, 'apply'), /conflict markers/);
+});
+
+test('a leftover separator token before a blank line stops apply', async () => {
+  const { consumer } = await fixture();
+  start(consumer);
+  appendWork(consumer, 'answered', 'mod.md\n');
+  writeWork(consumer, 'result/clash.md', 'OURS\n======= superspec conflict\n\nTHEIRS\n');
   stops(run(consumer, 'apply'), /conflict markers/);
 });
 
@@ -659,5 +676,13 @@ test('a setext heading in a resolved conflict is not a conflict marker', async (
   start(consumer);
   appendWork(consumer, 'answered', 'mod.md\n');
   writeWork(consumer, 'result/clash.md', 'Title\n=======\n\nbody\n');
+  ok(run(consumer, 'apply'), 'apply');
+});
+
+test('a setext heading followed by a paragraph is not a conflict marker', async () => {
+  const { consumer } = await fixture();
+  start(consumer);
+  appendWork(consumer, 'answered', 'mod.md\n');
+  writeWork(consumer, 'result/clash.md', 'Title\n=======\nParagraph\n');
   ok(run(consumer, 'apply'), 'apply');
 });
