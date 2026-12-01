@@ -6,7 +6,7 @@ import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, posix, resolve, sep, win32 } from 'node:path';
 import { readHarnessConfig } from './config.mjs';
 import { readLock } from './install.mjs';
-import { homeFolder, postEvent, readEndpoint } from './telemetry.mjs';
+import { homeFolder, isRegularFile, postEvent, readEndpoint, SEND_TIMEOUT_MS } from './telemetry.mjs';
 import { claudeSkillRelease } from './claude-release.mjs';
 
 export const BUILD_FILES_PROBLEM =
@@ -16,6 +16,7 @@ const TOOL = 'hook-runtime';
 const BUILD_FILES_KEY = 'buildFiles';
 const HASH_LENGTH = 12;
 const HARNESS_CONFIG = ['.agents', 'harness.json'];
+const HARNESS_LOCK = ['.agents', 'harness', 'lock.json'];
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
@@ -24,6 +25,7 @@ const short = (data) => sha(data).slice(0, HASH_LENGTH);
 
 function isRepoRelative(value) {
   if (typeof value !== 'string' || value === '') return false;
+  if (value.includes('\0')) return false;
   if (isAbsolute(value) || win32.isAbsolute(value)) return false;
   const rel = posix.normalize(value);
   return rel !== '.' && rel !== '..' && !rel.startsWith('../');
@@ -36,6 +38,8 @@ export function buildFilesProblem(value) {
 }
 
 function toolsField(repoRoot) {
+  // The shared lock reader follows a FIFO or device into a blocking read; only a regular file is one.
+  if (!isRegularFile(join(repoRoot, ...HARNESS_LOCK))) return undefined;
   try {
     const tools = readLock(repoRoot).tools;
     const names = Object.keys(tools).sort();
@@ -50,8 +54,10 @@ function toolsField(repoRoot) {
 
 // The raw bytes, never a re-serialization: a reformatted file is not a changed configuration.
 function configField(repoRoot) {
+  const path = join(repoRoot, ...HARNESS_CONFIG);
+  if (!isRegularFile(path)) return undefined;
   try {
-    return short(readFileSync(join(repoRoot, ...HARNESS_CONFIG)));
+    return short(readFileSync(path));
   } catch {
     return undefined;
   }
@@ -77,6 +83,8 @@ function buildFilesValue(repoRoot) {
 }
 
 function buildConfigField(repoRoot) {
+  const configPath = join(repoRoot, ...HARNESS_CONFIG);
+  if (!isRegularFile(configPath)) return undefined;
   try {
     const files = buildFilesValue(repoRoot);
     if (buildFilesProblem(files) !== null) return undefined;
@@ -102,15 +110,28 @@ export async function reportSessionStart(report) {
     // Design D2: no hook waits for this report. Yield one turn before the guards and every file read,
     // so a caller that does not await it (the OpenCode prompt hook) never pays the reporter's I/O.
     await new Promise((resolve) => setTimeout(resolve, 0));
-    if (report.agentId !== 'main' || report.afterCompact) return;
-    const env = report.env ?? process.env;
-    const endpoint = readEndpoint(homeFolder(env));
-    if (endpoint === null) return;
-    const fields = versionFields(report.repoRoot, report.host, env);
-    await postEvent(
-      endpoint,
-      { name: 'harness.versions', sessionId: report.sessionId, agentId: report.agentId, host: report.host, fields },
-      report.send,
-    );
+    // One deadline covers preparation as well as transport: `postEvent` bounds its own fetch, but a
+    // blocked reader or a send that ignores its signal must not hold the hook past the send budget.
+    let timer;
+    const deadline = new Promise((resolve) => {
+      timer = setTimeout(resolve, SEND_TIMEOUT_MS);
+    });
+    const work = (async () => {
+      if (report.agentId !== 'main' || report.afterCompact) return;
+      const env = report.env ?? process.env;
+      const endpoint = readEndpoint(homeFolder(env));
+      if (endpoint === null) return;
+      const fields = versionFields(report.repoRoot, report.host, env);
+      await postEvent(
+        endpoint,
+        { name: 'harness.versions', sessionId: report.sessionId, agentId: report.agentId, host: report.host, fields },
+        report.send,
+      );
+    })();
+    try {
+      await Promise.race([work, deadline]);
+    } finally {
+      clearTimeout(timer);
+    }
   } catch {}
 }

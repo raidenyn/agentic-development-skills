@@ -2,11 +2,12 @@
 // runtime posts for a Claude Code session start and for the OpenCode plugin, and a silent, refusing
 // or failing receiver never reaches the hook's result. Integration only: it runs the built runtime.
 import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { Server } from 'node:http';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { CLAUDE_EVENTS } from '../../../src/hook-runtime/lib/claude-adapter.mts';
@@ -156,6 +157,53 @@ async function runInstalledClaude(repo: string, home: string, payload: unknown):
   assert.equal(out.code, 0, out.stderr);
 }
 
+// A settings path that is a FIFO with no writer blocks readFileSync forever. Run the built entry in
+// a child with a kill timer, so a regression fails the test instead of hanging the suite.
+function runInstalledClaudeBounded(
+  repo: string,
+  home: string,
+  payload: unknown,
+  timeoutMs = 3000,
+): Promise<{ code: number | null; stderr: string; timedOut: boolean }> {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [join(repo, '.agents', 'harness', 'hook-runtime', 'claude.mjs')], {
+      cwd: repo,
+      env: { ...process.env, HOME: home, CLAUDE_PROJECT_DIR: repo },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    let stderr = '';
+    let timedOut = false;
+    child.stderr.on('data', (d: Buffer) => (stderr += d));
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill('SIGKILL');
+    }, timeoutMs);
+    child.on('error', () => {
+      clearTimeout(timer);
+      resolve({ code: null, stderr, timedOut });
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      resolve({ code, stderr, timedOut });
+    });
+    child.stdin.on('error', () => {});
+    child.stdin.end(JSON.stringify(payload));
+  });
+}
+
+/** Creates a FIFO at the settings path; false when the platform has no `mkfifo`. */
+function fifoSettings(home: TempDir): boolean {
+  const path = join(home.dir, ...SETTINGS);
+  mkdirSync(dirname(path), { recursive: true });
+  try {
+    execFileSync('mkfifo', [path]);
+    return true;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw err;
+  }
+}
+
 // The OpenCode plugin reads `HOME` from `process.env`, so a test sets it for the plugin's lifetime.
 async function withHome<T>(home: string, fn: () => Promise<T>): Promise<T> {
   const saved = process.env.HOME;
@@ -278,6 +326,80 @@ test('opencode: a child session sends nothing', async () => {
     }
   });
   assert.deepEqual(receiver.requests, []);
+});
+
+test('opencode: a lookup miss corrected to a child sends nothing', async () => {
+  const repo = await runtimeRepo();
+  const home = await homeDir();
+  const receiver = await recordingReceiver();
+  cleanups.push(receiver.close);
+  await withAddress(home, receiver.url);
+  const prompt = fixture('opencode', 'session.prompt', repo.dir);
+  const child = 'ses_misschild5ffe7X3k5Q6cF7eOyd';
+  const parent = 'ses_missparent5ffe7X3k5Q6cF7eOy';
+  let confirmed = false;
+  const server = fakeOpencodeServer({ sessions: {} });
+  const f = server.ctx(repo.dir, {
+    get: async (sessionID: string) => {
+      if (sessionID !== child) return { id: sessionID };
+      if (!confirmed) throw new Error('the child lookup missed');
+      return { id: child, parentID: parent };
+    },
+  });
+
+  await withHome(home.dir, async () => {
+    const dispose = await opencodePlugin.setup(f.ctx);
+    try {
+      // The first event walks the miss: the provisional (child, main), which must not report.
+      await f.hooks['session.prompt']({ ...prompt, sessionID: child });
+      // The correction arrives as a seed: the same session is a child now.
+      server.emit('session.created', child, { parentID: parent });
+      confirmed = true;
+      await sleep(300);
+    } finally {
+      await dispose();
+    }
+  });
+  assert.deepEqual(receiver.requests, []);
+});
+
+// ---- a settings path that would block -----------------------------------------------------------
+
+test('claude: a FIFO at the settings path does not block the hook', async (t) => {
+  const repo = await runtimeRepo();
+  const home = await homeDir();
+  if (!fifoSettings(home)) return t.skip('mkfifo is not available');
+  const payload = fixture('claude', 'SessionStart-startup', repo.dir);
+  const started = performance.now();
+  const out = await runInstalledClaudeBounded(repo.dir, home.dir, payload);
+  const elapsed = performance.now() - started;
+  assert.equal(out.timedOut, false, 'the hook returned instead of blocking on the FIFO');
+  assert.equal(out.code, 0, out.stderr);
+  assert.ok(elapsed < 3000, `the hook returned in ${Math.round(elapsed)} ms`);
+});
+
+test('opencode: a FIFO at the settings path lets the prompt hook finish', async (t) => {
+  const repo = await runtimeRepo();
+  const home = await homeDir();
+  if (!fifoSettings(home)) return t.skip('mkfifo is not available');
+  const prompt = fixture('opencode', 'session.prompt', repo.dir);
+  const root = prompt.sessionID;
+  const server = fakeOpencodeServer({ sessions: { [root]: { id: root } } });
+  const f = server.ctx(repo.dir);
+
+  await withHome(home.dir, async () => {
+    const dispose = await opencodePlugin.setup(f.ctx);
+    try {
+      const started = performance.now();
+      await f.hooks['session.prompt']({ ...prompt });
+      // Let the one-turn-deferred report run too: it must not block on the FIFO either.
+      await sleep(100);
+      const elapsed = performance.now() - started;
+      assert.ok(elapsed < 3000, `the prompt hook and report took ${Math.round(elapsed)} ms`);
+    } finally {
+      await dispose();
+    }
+  });
 });
 
 // ---- a receiver that never answers --------------------------------------------------------------

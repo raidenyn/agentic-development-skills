@@ -120,7 +120,7 @@ test('build.config is left out of every invalid list', async () => {
 });
 
 test('buildFilesProblem names the key for a value that is not a contained list', () => {
-  for (const bad of [undefined, null, [], ['../outside'], ['/etc/hostname'], [''], 'a', ['a', 5]]) {
+  for (const bad of [undefined, null, [], ['../outside'], ['/etc/hostname'], [''], 'a', ['a', 5], ['a\0b'], ['\0']]) {
     assert.equal(
       buildFilesProblem(bad),
       '"hook-runtime.buildFiles" must be a non-empty array of relative paths inside the repository',
@@ -129,6 +129,23 @@ test('buildFilesProblem names the key for a value that is not a contained list',
   }
   assert.equal(buildFilesProblem(['package.json']), null);
   assert.equal(buildFilesProblem(['a/./b']), null);
+});
+
+test('build.config is left out for a NUL path and a dangling symlink outside the repository', async () => {
+  const nul = await fakeRepo({
+    files: { '.agents/harness.json': JSON.stringify({ 'hook-runtime': { buildFiles: ['a\0b'] } }), ab: 'x\n' },
+  });
+  assert.equal(versionFields(nul.dir, 'claude-code', {})['build.config'], undefined, 'a NUL path is not read');
+  await nul.cleanup();
+
+  const outside = await tempDir();
+  const linked = await fakeRepo({
+    files: { '.agents/harness.json': JSON.stringify({ 'hook-runtime': { buildFiles: ['link'] } }) },
+  });
+  symlinkSync(join(outside.dir, 'missing.txt'), join(linked.dir, 'link'));
+  assert.equal(versionFields(linked.dir, 'claude-code', {})['build.config'], undefined, 'a dangling link is not read');
+  await linked.cleanup();
+  await outside.cleanup();
 });
 
 test('reportSessionStart sends one record for a root session', async () => {
@@ -226,6 +243,18 @@ test('reportSessionStart resolves when the invoked send rejects', async () => {
   }) as unknown as typeof fetch;
   await assert.doesNotReject(reportSessionStart(reportAt(repo.dir, home.dir, { send })));
   assert.equal(invoked, true);
+  await repo.cleanup();
+  await home.cleanup();
+});
+
+test('reportSessionStart returns when a send never settles', async () => {
+  const home = await homeWithEndpoint();
+  const repo = await repoWith();
+  const send = (() => new Promise<Response>(() => {})) as typeof fetch;
+  const started = performance.now();
+  await reportSessionStart(reportAt(repo.dir, home.dir, { send }));
+  const elapsed = performance.now() - started;
+  assert.ok(elapsed >= 800 && elapsed < 2000, `the report returned in ${Math.round(elapsed)} ms`);
   await repo.cleanup();
   await home.cleanup();
 });

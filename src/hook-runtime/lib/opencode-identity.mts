@@ -277,6 +277,17 @@ export async function identityWithin(state: State, records: Records, sid: string
   return 'timedOut' in r || 'error' in r ? { sessionId: sid, agentId: 'main' } : r.value;
 }
 
+// An identity a session-start report may use: settled at `who` for this session and not a provisional
+// root derived from a missed lookup. Dispatch and ownership keep using the provisional identity; only
+// a report needs an affirmative root, because a missed child lookup is indistinguishable from a root
+// until the correction arrives.
+export function isSettledRoot(state: State, sid: string, who: Who): boolean {
+  if (who.agentId !== 'main' || who.sessionId !== sid) return false;
+  if (state.provisional.has(sid)) return false;
+  const settled = state.identityValues.get(sid);
+  return settled?.sessionId === who.sessionId && settled.agentId === who.agentId;
+}
+
 export function createIdentity(host: Host, state: State, records: Records): Identity {
   return {
     owns: (sid, opts) => owns(host, state, records, sid, opts),

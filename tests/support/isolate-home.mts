@@ -1,8 +1,9 @@
 // Isolated home, loaded with `--import` by every test command. A test must never read a
 // developer's telemetry settings or write their home. Package manager caches stay where they were,
 // including the cacheDir/storeDir pnpm reads from XDG_CONFIG_HOME, so a download is not repeated on
-// every run. The first process to load this creates the folder; a worker or child that inherits the
-// marker does nothing.
+// every run. Git reads no user or system config, so a developer's `core.hooksPath` cannot run in a
+// fixture commit. The first process to load this creates the folder; a worker or child that inherits
+// the marker does nothing.
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -22,6 +23,10 @@ if (!process.env[MARKER]) {
   const dir = mkdtempSync(join(realpathSync(tmpdir()), 'agent-harness-home-'));
   process.env[MARKER] = dir;
   process.env.HOME = dir;
+  process.env.USERPROFILE = dir; // `os.homedir()` on Windows
+  // A fixture commit must not run the developer's hooks: no user or system Git configuration.
+  process.env.GIT_CONFIG_GLOBAL = join(dir, '.gitconfig');
+  process.env.GIT_CONFIG_NOSYSTEM = '1';
   delete process.env.CLAUDE_CONFIG_DIR;
   process.on('exit', () => rmSync(dir, { recursive: true, force: true }));
 }

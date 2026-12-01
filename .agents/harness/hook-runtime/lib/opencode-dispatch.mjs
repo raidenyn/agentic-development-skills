@@ -4,6 +4,7 @@
 // behaviour: every helper awaits where the original inline code did.
 import { capabilityNotice } from './capabilities.mjs';
 import { CALLBACK_MS, errText, eventDeadlines, HOST, JOIN, LOOKUP_MS, unique } from './opencode-event.mjs';
+import { isSettledRoot } from './opencode-identity.mjs';
 import { callBounded, detached } from './opencode-records.mjs';
 import { failureNotice, writeTrace } from './runtime.mjs';
 import { reportSessionStart } from './versions.mjs';
@@ -91,14 +92,17 @@ export async function sessionStart(host, state, identity, sid, who, afterCompact
   // session another instance owns.
   if (identity.foreignNow(sid)) return;
   // The root session start reports `harness.versions` beside the dispatch (design D2). The plugin
-  // process lives on, so the first model request is never held for the send.
-  void reportSessionStart({
-    repoRoot: host.repoRoot,
-    host: HOST,
-    sessionId: who.sessionId,
-    agentId: who.agentId,
-    afterCompact,
-  });
+  // process lives on, so the first model request is never held for the send. Only an affirmative
+  // settled root reports: a provisional identity may be a child whose lookup missed (design D2).
+  if (isSettledRoot(state, sid, who)) {
+    void reportSessionStart({
+      repoRoot: host.repoRoot,
+      host: HOST,
+      sessionId: who.sessionId,
+      agentId: who.agentId,
+      afterCompact,
+    });
+  }
   const problems = Array.isArray(host.runtime.problems) ? host.runtime.problems : [];
   queueSystem(
     state,

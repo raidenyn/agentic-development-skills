@@ -4,6 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { isRegularFile } from './telemetry.mjs';
 
 export const SKILL_MARKETPLACE = 'agentic-development-skills';
 
@@ -45,9 +46,12 @@ function singleRelease(versions) {
 
 /** The one release version the records give this repository, else undefined. Never throws. */
 export function claudeSkillRelease(repoRoot, env = process.env) {
+  const path = join(configDir(env), 'plugins', 'installed_plugins.json');
+  // A FIFO or device at the records path would block the report's read forever.
+  if (!isRegularFile(path)) return undefined;
   let value;
   try {
-    value = JSON.parse(readFileSync(join(configDir(env), 'plugins', 'installed_plugins.json'), 'utf8'));
+    value = JSON.parse(readFileSync(path, 'utf8'));
   } catch {
     return undefined;
   }

@@ -4,7 +4,7 @@
 //   node <skill>/assets/hook-runtime/cli.mjs update [--repo DIR]
 //   node .agents/harness/hook-runtime/cli.mjs check [--repo DIR]
 //   node .agents/harness/hook-runtime/cli.mjs capabilities [--repo DIR]
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, readlinkSync, realpathSync } from 'node:fs';
 import { basename, dirname, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { capabilityReport } from './lib/capabilities.mjs';
@@ -65,14 +65,48 @@ function existingAncestor(target) {
   return path;
 }
 
-// A missing leaf is judged by the deepest ancestor that exists: `link/missing` still escapes when `link`
-// resolves to a folder outside the repository.
-function buildFilesEscapes(root, rel) {
+const inside = (root, real) => real === root || real.startsWith(`${root}${sep}`);
+
+// A dangling symlink is not a missing leaf: its target is checked even when it does not exist, because
+// reading the link would reach it. The parent is resolved first, so a relative link below a symlinked
+// folder is judged from that folder's real location.
+function linkEscapes(root, target, link) {
+  let base;
   try {
-    const real = realpathSync(existingAncestor(resolve(root, rel)));
-    return real !== root && !real.startsWith(`${root}${sep}`);
+    base = realpathSync(dirname(target));
   } catch {
-    return true; // a path that cannot be resolved is not a safe one
+    return true;
+  }
+  const resolved = resolve(base, link);
+  let real = resolved;
+  try {
+    real = realpathSync(resolved);
+  } catch {}
+  return !inside(root, real);
+}
+
+// A missing leaf is judged by the deepest ancestor that exists: `link/missing` still escapes when `link`
+// resolves to a folder outside the repository. An existing symlink is judged by its own target.
+function buildFilesEscapes(root, rel) {
+  const target = resolve(root, rel);
+  let stats;
+  try {
+    stats = lstatSync(target);
+  } catch {
+    stats = undefined;
+  }
+  if (stats?.isSymbolicLink()) {
+    try {
+      return linkEscapes(root, target, readlinkSync(target));
+    } catch {
+      return true;
+    }
+  }
+  try {
+    // A path that cannot be resolved is not a safe one.
+    return !inside(root, realpathSync(existingAncestor(target)));
+  } catch {
+    return true;
   }
 }
 

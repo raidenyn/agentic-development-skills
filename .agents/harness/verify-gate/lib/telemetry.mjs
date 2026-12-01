@@ -13,6 +13,16 @@ const SERVICE_NAME = 'agent-harness';
 
 const errText = (err) => (err instanceof Error ? err.message : String(err));
 
+// A non-blocking check before a read: a FIFO or device at the path would block `readFileSync` forever,
+// and the report's deadline cannot interrupt a blocked event loop. A symlink to a regular file counts.
+export function isRegularFile(path) {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
 export function homeFolder(env = process.env) {
   const home = env.HOME;
   if (process.platform !== 'win32' && home) return home;
@@ -64,9 +74,11 @@ const withoutTrailingSlashes = (text) => text.replace(/\/+$/, '');
 
 /** The settings `endpoint` as a normalized http(s) base URL, else null. */
 export function readEndpoint(home) {
+  const path = settingsPath(home);
+  if (!isRegularFile(path)) return null;
   let value;
   try {
-    value = JSON.parse(readFileSync(settingsPath(home), 'utf8'));
+    value = JSON.parse(readFileSync(path, 'utf8'));
   } catch {
     return null;
   }
