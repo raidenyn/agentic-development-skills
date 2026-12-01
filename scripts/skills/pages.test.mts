@@ -180,11 +180,17 @@ test('stamps a skill without metadata', async () => {
   const out = await outDir();
   const result = await build('0.9.0', out, 'o/r', repo);
   assert.equal(result.code, 0, result.output);
+  const stamped = join(out, 'opencode', 'demo-skill', 'SKILL.md');
   assert.equal(
-    readFileSync(join(out, 'opencode', 'demo-skill', 'SKILL.md'), 'utf8'),
+    readFileSync(stamped, 'utf8'),
     '---\nname: demo-skill\ndescription: Use when testing build-pages.\nmetadata:\n' +
       '  agentic-development-skills-release: "0.9.0"\n---\n# Demo\n',
   );
+  const frontmatter = await readFrontmatter(stamped);
+  assert.deepEqual(frontmatter.error, null);
+  assert.deepEqual((frontmatter.data as { metadata?: unknown }).metadata, {
+    'agentic-development-skills-release': '0.9.0',
+  });
   assert.equal(readFileSync(join(repo, 'skills', 'demo-skill', 'SKILL.md'), 'utf8'), DEMO_SKILL_MD);
 });
 
@@ -526,8 +532,10 @@ test('checkStamps rejects a stamp that does not read back', async () => {
   const opencode = await mkdtemp(join(root, 'stamps-'));
   const path = join(opencode, 'demo-skill', 'SKILL.md');
   mkdirSync(join(opencode, 'demo-skill'), { recursive: true });
-  writeFileSync(path, DEMO_SKILL_MD);
   const expected = { name: 'BuildError', message: 'demo-skill: the release stamp does not read back' };
+  // A read that fails outright is a failed stamp check too.
+  await assert.rejects(checkStamps(opencode, ['demo-skill'], '0.9.0'), expected);
+  writeFileSync(path, DEMO_SKILL_MD);
   await assert.rejects(checkStamps(opencode, ['demo-skill'], '0.9.0'), expected);
   writeFileSync(path, stampSkill(Buffer.from(DEMO_SKILL_MD), '0.9.0', 'demo-skill', yaml));
   await assert.rejects(checkStamps(opencode, ['demo-skill'], '1.0.0'), expected);

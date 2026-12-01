@@ -474,13 +474,22 @@ function writeCatalog(temp: string, filesBySkill: SkillFiles[], version: string,
   writeJson(join(opencode, 'index.json'), { skills: catalog });
 }
 
+/** True when path parses with the release stamp; a read that fails counts as a failed stamp. */
+async function stampReadsBack(path: string, version: string): Promise<boolean> {
+  try {
+    const { data, error } = await readFrontmatter(path);
+    return error === null && isMapping(data) && isMapping(data.metadata) && data.metadata[STAMP_KEY] === version;
+  } catch {
+    return false;
+  }
+}
+
 /** Fails the build unless every copied SKILL.md reads back with the release stamp. */
 export async function checkStamps(opencode: string, names: string[], version: string): Promise<void> {
   for (const name of names) {
-    const { data, error } = await readFrontmatter(join(opencode, name, 'SKILL.md'));
-    const stamped =
-      error === null && isMapping(data) && isMapping(data.metadata) && data.metadata[STAMP_KEY] === version;
-    if (!stamped) throw new BuildError(`${name}: the release stamp does not read back`);
+    if (!(await stampReadsBack(join(opencode, name, 'SKILL.md'), version))) {
+      throw new BuildError(`${name}: the release stamp does not read back`);
+    }
   }
 }
 
