@@ -2508,11 +2508,15 @@ Files read whole (4): `templates/apply.md` (`conflict`, resolved), `templates/fi
 `templates/verify.md` (`merged`), `templates/proposal.md` (`from-ours`). No file was `same-on-both`.
 
 ```text
-
+$ set -e -o pipefail
+$ dir=openspec/schemas/superspec
+$ work="$(git rev-parse --absolute-git-dir)/superspec-update"
+$ base="$(sed -n 's/^commit: //p' "$dir/.superspec-source.yaml")"
+$ theirs="$(cat "$work/theirs-commit")"
 $ mkdir -p /tmp/opencode/superspec-rerun-out
-$ git -C "$work/src" ls-tree -r --name-only "$base" -- "$dir" | sed "s|^$dir/||" | LC_ALL=C sort > /tmp/opencode/superspec-rerun-out/base.list
-$ git ls-tree -r --name-only HEAD -- "$dir" | sed "s|^$dir/||" | LC_ALL=C sort > /tmp/opencode/superspec-rerun-out/ours.list
-$ git -C "$work/src" ls-tree -r --name-only "$theirs" -- "$dir" | sed "s|^$dir/||" | LC_ALL=C sort > /tmp/opencode/superspec-rerun-out/theirs.list
+$ git -C "$work/src" ls-tree -r --name-only "$base" -- "$dir" | sed "s|^$dir/||" | LC_ALL=C sort > /tmp/opencode/superspec-rerun-out/base.list || exit 1
+$ git ls-tree -r --name-only HEAD -- "$dir" | sed "s|^$dir/||" | LC_ALL=C sort > /tmp/opencode/superspec-rerun-out/ours.list || exit 1
+$ git -C "$work/src" ls-tree -r --name-only "$theirs" -- "$dir" | sed "s|^$dir/||" | LC_ALL=C sort > /tmp/opencode/superspec-rerun-out/theirs.list || exit 1
 $ comm -23 /tmp/opencode/superspec-rerun-out/base.list /tmp/opencode/superspec-rerun-out/ours.list
 $ comm -23 /tmp/opencode/superspec-rerun-out/base.list /tmp/opencode/superspec-rerun-out/theirs.list
 (both empty: no file deleted on either side)
