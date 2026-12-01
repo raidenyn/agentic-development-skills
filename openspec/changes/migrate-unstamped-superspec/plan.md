@@ -129,8 +129,10 @@ runs the blocks' text against temp repositories; a recorded fixture run proves t
   kept; a leftover folder with no such script gets the `AGENTS.md` line. A placement into the schema copy is edited
   after apply and reported. So is a duplicate or contradiction answer that edits it. An existing policy file is kept and
   gains the rows the answers add. List each written path outside the folder in `$work/extra`, then run `record` after
-  the owner has seen the edits; after any approved fix, run `record` again. An owner who abandons before `record` runs
-  `record` (correcting `extra` first if it refuses), then `undo`; one who abandons before `apply` deletes `$work`. When prepare prints a `source:` that is not the default, stop and ask.
+  the owner has seen the edits; after any approved fix, run `record` again. An owner who abandons after `apply` and
+  before `record` runs `record`, then `undo`; when `record` cannot pass, the manual restore under Apply's "Stop if"
+  leaves out every path dirty at prepare; one who abandons before `apply` deletes `$work`. When prepare prints a
+  `source:` that is not the default, stop and ask.
 - [ ] **Step 3:** Checks (link SKILL.md step 5 loop; do not copy), report format (update's header with
   `Base: none (unstamped copy; replaced by the fork)`, an `Exact match: <exact-match>` line,
   `Consistency check: not run (fork wins); rules found: <N>, questions: <M>`, kinds incl. `placement` and `kept`, and

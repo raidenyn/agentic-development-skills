@@ -181,8 +181,8 @@ the counts the report needs: the rules found and the questions asked.
 
 Before the block, list every path outside `openspec/schemas/superspec/` the answers will write or change — a rule
 file, `openspec/decision-policy.md`, the reminder, `AGENTS.md`, `.agents/harness.json`, a check updated for a moved,
-renamed or deleted rule file — and stop when any of them is already dirty at prepare: `grep -qxF -- "<path>"
-"$work/prepared-paths"` (the plain list prepare wrote from `status-at-prepare`) prints it. That path holds the owner's
+renamed or deleted rule file — and stop when any of them is already dirty at prepare: `grep -qixF -- "<path>"
+"$work/prepared-paths"` (the plain list prepare wrote from `status-at-prepare`, compared without case) prints it. That path holds the owner's
 own work; after `apply`, `record` refuses it and `undo` would restore over it. Write nothing, show the path, and ask the
 owner to commit or revert it, then start again at prepare.
 
@@ -241,20 +241,23 @@ add a path the owner was working on to `$work/extra` to get past `record`: `undo
 restores a tracked one, so that would lose or commit their work.
 
 `record` can still refuse after `apply`: an `extra` path was dirty at prepare, the owner kept editing their own file,
-or a path migrate did not write changed. When `record` cannot pass, this manual restore is the only exit. Show the
-owner exactly which paths it restores and removes first, then restore every tracked path in `$work/extra` from `HEAD`,
-remove every untracked path in `$work/extra` and the report, restore the schema folder from `HEAD`, clean it, and
-delete `$work`:
+or a path migrate did not write changed. When `record` cannot pass, this manual restore is the only exit. Leave out
+every path that `$work/status-at-prepare` lists (a case variant too) and every path that is the owner's own work: do
+not restore or remove those, show `git diff -- <path>`, and have the owner back out migrate's edit to it by hand.
+Show the owner exactly which paths it restores and removes first, then restore every remaining tracked path in
+`$work/extra` from `HEAD`, remove every remaining untracked path in `$work/extra` and the report, restore the schema
+folder from `HEAD`, clean it, and delete `$work`:
 
 ```bash
-git restore --source=HEAD --staged --worktree -- openspec/schemas/superspec <each tracked extra path>
+git restore --source=HEAD --staged --worktree -- openspec/schemas/superspec <each remaining tracked extra path>
 git clean -fdx -- openspec/schemas/superspec
-rm -f <each untracked extra path> <report>
+rm -f <each remaining untracked extra path> <report>
 rm -rf "$work"
 ```
 
-Write out the `extra` paths and the report path, and `$work` as the `work:` path prepare printed. Never list the
-owner's own work in `$work/extra`; the manual restore removes an untracked path and restores a tracked one.
+Write out the `extra` paths and the report path, and `$work` as the `work:` path prepare printed. If a dirty-at-prepare
+path is already in `$work/extra`, leave it out of both lists; it holds work that started before the migration, and
+neither `git restore` nor `rm` may touch it.
 
 ## Carry out the answers
 
@@ -375,7 +378,8 @@ git status --short --untracked-files=all -- "$dir"
 ```
 
 **Stop if** it prints `stop:`. A path that was dirty at prepare holds the owner's own work: keep it, do not continue
-the migration, and use the manual restore under Apply's "Stop if", which is the only exit when `record` cannot pass.
+the migration, and use the manual restore under Apply's "Stop if", leaving that path out of both of its lists; that
+restore is the only exit when `record` cannot pass.
 A path migrate changed that is not in `extra` must be listed there when migrate wrote it; when it is the owner's own
 work, keep it and stop, and never add it to get past this block. Fix `$work/extra` with the paths migrate wrote and run
 the block again; it may run as often as needed, and every later block refuses until `manifest` matches.
