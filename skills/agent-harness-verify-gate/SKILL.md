@@ -135,7 +135,7 @@ The gate registers the proof `verify-pass`. Another handler calls `context.proof
 ## Onboard
 
 1. **Install the hook runtime first**, by its skill's Onboard.
-2. **Install the gate.** From the installed skill folder, run `node <skill>/assets/verify-gate/cli.mjs install --repo <repo>`. It copies the tool to `.agents/harness/verify-gate/`, writes its lock entry and adds `"verify-gate": {"command": []}`. It does not touch the host configs.
+2. **Install the gate.** From the installed skill folder, run `node <skill>/assets/verify-gate/cli.mjs install --repo <repo>`. It copies the tool to `.agents/harness/verify-gate/`, writes its lock entry and adds `"verify-gate": {"command": []}`. It does not touch the host configs. Install also creates `~/.config/agent-harness/telemetry.json`, without an address, when it is missing; see the Telemetry section of the hook runtime skill.
 3. **Set the config.** These values need judgement:
    - **`command`.** Find what the repo already uses to say the work is done: its CI steps, `AGENTS.md`, the `Makefile` or the `package.json` scripts. Prefer a repo-owned script that branches on `VERIFY_TRIGGER`, and make it fast as described above. Check that it prints nothing on a passing edit, unless it means to hand the model a note.
    - **`base`.** The default branch's remote ref.
