@@ -19,8 +19,8 @@ import { basename, dirname, join, relative, sep } from 'node:path';
 
 import type { Document, Pair, YAMLMap } from 'yaml';
 
-import { loadYaml } from './frontmatter.mts';
-import { asciiJson, pyRepr } from './pyformat.mts';
+import { loadYaml, readFrontmatter } from './frontmatter.mts';
+import { asciiJson, isMapping, pyRepr } from './pyformat.mts';
 import { validate } from './validate.mts';
 
 const MARKET_REL = '.claude-plugin/marketplace.json';
@@ -474,6 +474,16 @@ function writeCatalog(temp: string, filesBySkill: SkillFiles[], version: string,
   writeJson(join(opencode, 'index.json'), { skills: catalog });
 }
 
+/** Fails the build unless every copied SKILL.md reads back with the release stamp. */
+export async function checkStamps(opencode: string, names: string[], version: string): Promise<void> {
+  for (const name of names) {
+    const { data, error } = await readFrontmatter(join(opencode, name, 'SKILL.md'));
+    const stamped =
+      error === null && isMapping(data) && isMapping(data.metadata) && data.metadata[STAMP_KEY] === version;
+    if (!stamped) throw new BuildError(`${name}: the release stamp does not read back`);
+  }
+}
+
 /** Builds the static catalogs for a release into out, returning an exit code. */
 export async function buildPages(version: string, out: string, slug: string, root: string): Promise<number> {
   if (!VERSION_RE.test(version)) {
@@ -516,6 +526,11 @@ export async function buildPages(version: string, out: string, slug: string, roo
   }
   try {
     writeCatalog(temp, filesBySkill, version, yaml);
+    await checkStamps(
+      join(temp, 'opencode'),
+      filesBySkill.map(({ dir }) => basename(dir)),
+      version,
+    );
     mkdirSync(join(temp, 'claude'));
     writeJson(join(temp, 'claude', 'marketplace.json'), claudeMarket);
     writeFileSync(join(temp, 'index.html'), page);
