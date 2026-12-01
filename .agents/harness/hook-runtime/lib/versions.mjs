@@ -1,0 +1,111 @@
+// Generated from src/hook-runtime/lib/versions.mts by scripts/build.mts. Do not edit.
+// The `harness.versions` fields and the session-start report (design D5, D6). Nothing here throws:
+// a field whose source cannot be read is left out and the record is still sent.
+import { createHash } from 'node:crypto';
+import { readFileSync, realpathSync } from 'node:fs';
+import { isAbsolute, join, posix, resolve, sep, win32 } from 'node:path';
+import { readHarnessConfig } from './config.mjs';
+import { readLock } from './install.mjs';
+import { homeFolder, postEvent, readEndpoint } from './telemetry.mjs';
+import { claudeSkillRelease } from './claude-release.mjs';
+
+export const BUILD_FILES_PROBLEM =
+  '"hook-runtime.buildFiles" must be a non-empty array of relative paths inside the repository';
+
+const TOOL = 'hook-runtime';
+const BUILD_FILES_KEY = 'buildFiles';
+const HASH_LENGTH = 12;
+const HARNESS_CONFIG = ['.agents', 'harness.json'];
+
+const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+const sha = (data) => createHash('sha256').update(data).digest('hex');
+const short = (data) => sha(data).slice(0, HASH_LENGTH);
+
+function isRepoRelative(value) {
+  if (typeof value !== 'string' || value === '') return false;
+  if (isAbsolute(value) || win32.isAbsolute(value)) return false;
+  const rel = posix.normalize(value);
+  return rel !== '.' && rel !== '..' && !rel.startsWith('../');
+}
+
+/** The message for a value that is not a non-empty list of repository-relative paths, else null. */
+export function buildFilesProblem(value) {
+  if (!Array.isArray(value) || value.length === 0) return BUILD_FILES_PROBLEM;
+  return value.every(isRepoRelative) ? null : BUILD_FILES_PROBLEM;
+}
+
+function toolsField(repoRoot) {
+  try {
+    const tools = readLock(repoRoot).tools;
+    const names = Object.keys(tools).sort();
+    if (names.length === 0) return undefined;
+    const versions = names.map((name) => tools[name]?.version);
+    if (!versions.every((version) => typeof version === 'string' && version !== '')) return undefined;
+    return names.map((name, i) => `${name}@${versions[i]}`).join(',');
+  } catch {
+    return undefined;
+  }
+}
+
+// The raw bytes, never a re-serialization: a reformatted file is not a changed configuration.
+function configField(repoRoot) {
+  try {
+    return short(readFileSync(join(repoRoot, ...HARNESS_CONFIG)));
+  } catch {
+    return undefined;
+  }
+}
+
+// A listed file that resolves outside the repository would make the hash cover a foreign build.
+function fileDigestInside(root, rel) {
+  const real = realpathSync(resolve(root, rel));
+  if (real !== root && !real.startsWith(`${root}${sep}`)) throw new Error(`${rel} resolves outside ${root}`);
+  return sha(readFileSync(real));
+}
+
+function buildHash(root, files) {
+  const lines = [...new Set(files)].sort().map((rel) => `${rel}\n${fileDigestInside(root, rel)}\n`);
+  return short(lines.join(''));
+}
+
+function buildFilesValue(repoRoot) {
+  const section = readHarnessConfig(repoRoot)[TOOL];
+  return isObject(section) ? section[BUILD_FILES_KEY] : undefined;
+}
+
+function buildConfigField(repoRoot) {
+  try {
+    const files = buildFilesValue(repoRoot);
+    if (buildFilesProblem(files) !== null) return undefined;
+    return buildHash(realpathSync(repoRoot), files);
+  } catch {
+    return undefined;
+  }
+}
+
+/** The fields of the `harness.versions` record; a field whose source cannot be read is undefined. */
+export function versionFields(repoRoot, host, env = process.env) {
+  return {
+    'harness.tools': toolsField(repoRoot),
+    'harness.config': configField(repoRoot),
+    'harness.skills': host === 'claude-code' ? claudeSkillRelease(repoRoot, env) : undefined,
+    'build.config': buildConfigField(repoRoot),
+  };
+}
+
+/** Posts one `harness.versions` record for a root session start; never rejects (design D2, D6). */
+export async function reportSessionStart(report) {
+  try {
+    if (report.agentId !== 'main' || report.afterCompact) return;
+    const env = report.env ?? process.env;
+    const endpoint = readEndpoint(homeFolder(env));
+    if (endpoint === null) return;
+    const fields = versionFields(report.repoRoot, report.host, env);
+    await postEvent(
+      endpoint,
+      { name: 'harness.versions', sessionId: report.sessionId, agentId: report.agentId, host: report.host, fields },
+      report.send,
+    );
+  } catch {}
+}

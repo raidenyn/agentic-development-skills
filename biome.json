@@ -60,16 +60,6 @@
       }
     },
     {
-      "includes": ["src/hook-runtime/cli.mts"],
-      "linter": {
-        "rules": {
-          "complexity": {
-            "noExcessiveCognitiveComplexity": { "level": "error", "options": { "maxAllowedComplexity": 16 } }
-          }
-        }
-      }
-    },
-    {
       "includes": ["src/hook-runtime/lib/claude-adapter.mts"],
       "linter": {
         "rules": {
