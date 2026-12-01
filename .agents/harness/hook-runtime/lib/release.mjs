@@ -15,8 +15,16 @@ export function singleRelease(versions) {
 }
 
 // A release splits into its numeric core and the suffix the first `-` or `+` starts.
-const core = (release) => release.split(/[-+]/, 1)[0].split('.').map(Number);
+const withoutZeros = (component) => component.replace(/^0+(?=\d)/, '');
+const core = (release) => release.split(/[-+]/, 1)[0].split('.').map(withoutZeros);
 const suffix = (release) => release.slice(release.split(/[-+]/, 1)[0].length);
+
+// Positive when `a` is the larger number. Digit strings are compared as text, never as a Number, so a
+// component past 2**53 keeps every digit; dropping leading zeros makes the longer string the larger.
+function compareDigits(a, b) {
+  if (a.length !== b.length) return a.length - b.length;
+  return a === b ? 0 : a < b ? -1 : 1;
+}
 
 // Positive when `candidate` is newer: numeric major.minor.patch first, then no suffix before a
 // suffix, then the suffix text.
@@ -24,7 +32,8 @@ function newer(candidate, best) {
   const a = core(candidate);
   const b = core(best);
   for (let i = 0; i < a.length && i < b.length; i += 1) {
-    if (a[i] !== b[i]) return a[i] - b[i];
+    const difference = compareDigits(a[i], b[i]);
+    if (difference !== 0) return difference;
   }
   const as = suffix(candidate);
   const bs = suffix(best);

@@ -98,14 +98,56 @@ test('a stamp that is not a release is ignored', async (t) => {
   assert.equal(opencodeSkillRelease(mixed.env), '0.9.0');
 });
 
-test('double-quoted, single-quoted and plain stamp values are read', async (t) => {
+test('double-quoted, single-quoted and plain stamp values are each read on their own', async (t) => {
+  for (const value of ['"0.9.0"', "'0.9.0'", '0.9.0']) {
+    const { env } = await cacheWith(t, {
+      c00: { one: `---\nname: demo-skill\nmetadata:\n  ${KEY}: ${value}\n---\n` },
+    });
+    assert.equal(opencodeSkillRelease(env), '0.9.0', value);
+  }
+});
+
+test('every metadata header the publisher keeps is read', async (t) => {
+  const headers = [
+    'metadata:',
+    '"metadata":',
+    "'metadata':",
+    'metadata: # release',
+    '"metadata": # release',
+    "'metadata': # release",
+  ];
+  for (const header of headers) {
+    const { env } = await cacheWith(t, {
+      c00: { one: `---\nname: demo-skill\n${header}\n  ${KEY}: "0.9.0"\n---\n` },
+    });
+    assert.equal(opencodeSkillRelease(env), '0.9.0', header);
+  }
+});
+
+test('blank and comment lines between the header and the stamp do not hide it', async (t) => {
   const { env } = await cacheWith(t, {
-    c00: {
-      one: `---\nname: demo-skill\nmetadata:\n  ${KEY}: '0.9.0'\n---\n`,
-      two: `---\nname: demo-skill\nmetadata:\n  ${KEY}: 0.9.0\n---\n`,
-    },
+    c00: { one: `---\nname: demo-skill\nmetadata:\n\n  # owner: team\n  ${KEY}: "0.9.0"\n---\n` },
   });
   assert.equal(opencodeSkillRelease(env), '0.9.0');
+});
+
+test('a stamp on a deeper line is not a direct metadata child', async (t) => {
+  const nested = await cacheWith(t, {
+    c00: { one: `---\nname: demo-skill\nmetadata:\n  owner:\n    ${KEY}: "9.0.0"\n---\n` },
+  });
+  assert.equal(opencodeSkillRelease(nested.env), undefined);
+
+  const blockScalar = await cacheWith(t, {
+    c00: {
+      one: `---\nname: demo-skill\nmetadata:\n  description: |\n    ${KEY}: "9.0.0"\n  ${KEY}: "1.2.3"\n---\n`,
+    },
+  });
+  assert.equal(opencodeSkillRelease(blockScalar.env), '1.2.3');
+
+  const laterKey = await cacheWith(t, {
+    c00: { one: `---\nname: demo-skill\nmetadata:\n  owner: team\ndescription:\n  ${KEY}: "0.9.0"\n---\n` },
+  });
+  assert.equal(opencodeSkillRelease(laterKey.env), undefined);
 });
 
 test('the key outside the frontmatter metadata is ignored', async (t) => {

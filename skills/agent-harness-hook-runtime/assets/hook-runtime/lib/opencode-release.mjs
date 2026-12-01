@@ -18,9 +18,15 @@ const MAX_SKILLS = 256;
 const MAX_READS = 512;
 const MAX_SKILL_BYTES = 65536;
 
-const METADATA = /^metadata:\s*$/;
+const BLANK = /^[ \t]*$/;
+const COMMENT = /^[ \t]*#/;
+// The top-level metadata header, in every form the publisher keeps: a plain, double-quoted or
+// single-quoted key, with an optional trailing comment.
+const METADATA = /^(?:metadata|"metadata"|'metadata'):(?:[ \t]+#.*)?[ \t]*$/;
 // A stamp value is double-quoted, single-quoted or plain. The key is a marketplace name, never a pattern.
-const STAMP = new RegExp(`^\\s+${OPENCODE_STAMP_KEY}:\\s*(?:"([^"]*)"|'([^']*)'|(\\S+))\\s*$`);
+const STAMP = new RegExp(`^${OPENCODE_STAMP_KEY}:[ \\t]*(?:"([^"]*)"|'([^']*)'|(\\S+))[ \\t]*$`);
+
+const indentOf = (line) => line.search(/[^ \t]/);
 
 // $XDG_CACHE_HOME when set, else .cache under the home folder (the host's own rule).
 function cacheRoot(env) {
@@ -52,20 +58,43 @@ function readSkill(path) {
   }
 }
 
-// Only a top-level `metadata:` child of the frontmatter counts: a `metadata:` in the body and a
+// The indentation of the metadata mapping's first child, or -1 when the block holds none. Blank and
+// comment lines say nothing about the block, and the next top-level key ends it.
+function childIndent(lines, start, end) {
+  for (let i = start; i < end; i += 1) {
+    const line = lines[i];
+    if (BLANK.test(line) || COMMENT.test(line)) continue;
+    return /^[ \t]/.test(line) ? indentOf(line) : -1;
+  }
+  return -1;
+}
+
+// A stamp counts only as a direct child of the metadata mapping: a nested mapping or a block scalar's
+// content sits deeper than the first child, and the next top-level key ends the block.
+function stampInBlock(lines, start, end) {
+  const indent = childIndent(lines, start, end);
+  if (indent === -1) return undefined;
+  for (let i = start; i < end; i += 1) {
+    const line = lines[i];
+    if (BLANK.test(line) || COMMENT.test(line)) continue;
+    if (!/^[ \t]/.test(line)) return undefined;
+    if (indentOf(line) !== indent) continue;
+    const match = STAMP.exec(line.slice(indent));
+    if (match !== null) return match[1] ?? match[2] ?? match[3];
+  }
+  return undefined;
+}
+
+// Only the frontmatter's top-level `metadata:` block counts: a `metadata:` in the body and a
 // stamp-shaped line outside the frontmatter say nothing about the release.
 function stampOf(text) {
   const lines = text.split(/\r?\n/);
   if (lines[0] !== '---') return undefined;
   const end = lines.indexOf('---', 1);
   if (end === -1) return undefined;
-  const start = lines.findIndex((line, i) => i > 0 && i < end && METADATA.test(line));
-  if (start === -1) return undefined;
-  for (let i = start + 1; i < end && /^\s/.test(lines[i]); i += 1) {
-    const match = STAMP.exec(lines[i]);
-    if (match !== null) return match[1] ?? match[2] ?? match[3];
-  }
-  return undefined;
+  const header = lines.findIndex((line, i) => i > 0 && i < end && METADATA.test(line));
+  if (header === -1) return undefined;
+  return stampInBlock(lines, header + 1, end);
 }
 
 function stampedReleases(cache) {
