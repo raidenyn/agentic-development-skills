@@ -1,6 +1,7 @@
-// Builds the static release catalogs: the OpenCode index plus byte-for-byte skill copies, a
-// URL-based Claude marketplace and the Pages index. A port of Python's skills.build_pages, which
-// builds into a temporary directory and renames it into place so a failure leaves no catalog.
+// Builds the static release catalogs: the OpenCode index plus a copy of every skill file (byte for
+// byte except the release stamp in SKILL.md), a URL-based Claude marketplace and the Pages index. A
+// port of Python's skills.build_pages, which builds into a temporary directory and renames it into
+// place so a failure leaves no catalog.
 import {
   chmodSync,
   existsSync,
@@ -23,6 +24,9 @@ const MARKET_REL = '.claude-plugin/marketplace.json';
 const VERSION_RE = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
 // OpenCode silently drops a whole skill when a file name contains one of these.
 const UNSAFE_PATH_CHARS = '?#\\\0';
+
+/** The metadata key the OpenCode catalog stamps with the release. */
+export const STAMP_KEY = 'agentic-development-skills-release';
 
 type SkillFiles = { dir: string; files: string[] };
 
@@ -207,12 +211,93 @@ function skillDirs(root: string): string[] {
     .map((name) => join(dir, name));
 }
 
-/** Copies one skill's files into opencode/<name>/, keeping the bytes and dropping the mode. */
-function copySkill(skillDir: string, files: string[], opencode: string): void {
+/** The file's own line ending, taken from its first line. */
+function eolOf(text: string): string {
+  const index = text.indexOf('\n');
+  return index > 0 && text[index - 1] === '\r' ? '\r\n' : '\n';
+}
+
+/** The closing `---` line index; throws when the frontmatter is absent or unclosed. */
+function frontmatterBounds(lines: string[], where: string): number {
+  if (lines[0] !== '---') {
+    throw new BuildError(`${where}: SKILL.md must start with a '---' YAML frontmatter block`);
+  }
+  const close = lines.indexOf('---', 1);
+  if (close === -1) throw new BuildError(`${where}: frontmatter block is not closed with '---'`);
+  return close;
+}
+
+/** The top-level `metadata:` line index (-1 when absent) and what follows its colon, comment stripped. */
+function metadataLine(lines: string[], end: number): { index: number; rest: string } {
+  for (let index = 1; index < end; index += 1) {
+    const match = /^metadata:(.*)$/.exec(lines[index]);
+    if (match !== null) return { index, rest: match[1].replace(/\s+#.*$/, '').trim() };
+  }
+  return { index: -1, rest: '' };
+}
+
+/** True when an indented child of the `metadata:` block already carries the stamp key. */
+function hasStampChild(lines: string[], from: number, end: number): boolean {
+  for (let index = from; index < end; index += 1) {
+    const line = lines[index];
+    const trimmed = line.trim();
+    if (trimmed === '' || trimmed.startsWith('#')) continue;
+    if (!/^\s/.test(line)) break; // the metadata block ends at the next top-level key
+    if (line.trimStart().startsWith(`${STAMP_KEY}:`)) return true;
+  }
+  return false;
+}
+
+/** The indent of the `metadata:` block's first real child, or two spaces when it has none. */
+function childIndent(lines: string[], from: number, end: number): string {
+  for (let index = from; index < end; index += 1) {
+    const line = lines[index];
+    const trimmed = line.trim();
+    if (trimmed === '' || trimmed.startsWith('#')) continue;
+    const indent = /^\s+/.exec(line);
+    return indent === null ? '  ' : indent[0];
+  }
+  return '  ';
+}
+
+/** A copy of lines with newLines inserted at index. */
+function insertAt(lines: string[], index: number, newLines: string[]): string[] {
+  return [...lines.slice(0, index), ...newLines, ...lines.slice(index)];
+}
+
+/**
+ * Returns text with the release stamped into the frontmatter's metadata block, editing the text
+ * rather than re-serializing the YAML. Throws BuildError, naming where, when the text has no
+ * frontmatter or its metadata cannot take the stamp.
+ */
+export function stampSkill(text: string, version: string, where: string): string {
+  const eol = eolOf(text);
+  const lines = text.split(eol);
+  const close = frontmatterBounds(lines, where);
+  const stamp = `${STAMP_KEY}: "${version}"`;
+  const metadata = metadataLine(lines, close);
+  if (metadata.index === -1) return insertAt(lines, close, ['metadata:', `  ${stamp}`]).join(eol);
+  if (metadata.rest !== '') {
+    throw new BuildError(`${where}: metadata must be a block mapping, not flow style`);
+  }
+  if (hasStampChild(lines, metadata.index + 1, close)) {
+    throw new BuildError(`${where}: the release stamp is already present`);
+  }
+  const indent = childIndent(lines, metadata.index + 1, close);
+  return insertAt(lines, metadata.index + 1, [`${indent}${stamp}`]).join(eol);
+}
+
+/** Copies one skill into opencode/<name>/: SKILL.md is stamped, every other file keeps its bytes. */
+function copySkill(skillDir: string, files: string[], opencode: string, version: string): void {
+  const name = basename(skillDir);
   for (const rel of files) {
-    const target = join(opencode, basename(skillDir), rel);
+    const target = join(opencode, name, rel);
     mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(target, readFileSync(join(skillDir, rel)));
+    if (rel === 'SKILL.md') {
+      writeFileSync(target, stampSkill(readFileSync(join(skillDir, rel), 'utf8'), version, name));
+    } else {
+      writeFileSync(target, readFileSync(join(skillDir, rel)));
+    }
   }
 }
 
@@ -224,7 +309,7 @@ function writeJson(path: string, value: unknown): void {
 /** Writes the copied skills and opencode/index.json into the temporary build directory. */
 function writeCatalog(temp: string, filesBySkill: SkillFiles[], version: string): void {
   const opencode = join(temp, 'opencode');
-  for (const { dir, files } of filesBySkill) copySkill(dir, files, opencode);
+  for (const { dir, files } of filesBySkill) copySkill(dir, files, opencode, version);
   const catalog = filesBySkill.map(({ dir, files }) => ({ name: basename(dir), version, files }));
   mkdirSync(opencode, { recursive: true });
   writeJson(join(opencode, 'index.json'), { skills: catalog });
