@@ -55,8 +55,7 @@ upstream Superspec README.
 
 ### Requirement: Existing schema kept
 When `openspec/schemas/superspec/` exists, onboard SHALL keep it unchanged and SHALL say that it kept it, with the
-stamp's commit or "no stamp". It SHALL point a stamped copy to update, and SHALL say that an unstamped copy needs
-migration, which comes later.
+stamp's commit or "no stamp". It SHALL point a stamped copy to update and an unstamped copy to migrate.
 
 #### Scenario: Schema already present
 - **WHEN** onboard runs again in the same repository
@@ -65,7 +64,7 @@ migration, which comes later.
 
 #### Scenario: Unstamped schema present
 - **WHEN** onboard runs in a repository whose schema copy has no stamp
-- **THEN** the folder is unchanged and onboard says it needs migration, which comes later
+- **THEN** the folder is unchanged and onboard points to migrate
 
 ### Requirement: Default schema in config
 Onboard SHALL make `openspec/config.yaml` say `schema: superspec`, replacing an existing `schema:` line or adding
