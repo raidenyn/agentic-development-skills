@@ -2,10 +2,10 @@
 // minimum. The tests that run the copied CLI live in tests/integrations/hook-runtime/install-cli.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { fakeRepo } from '../../../tests/support/temp.mts';
+import { fakeRepo, tempDir } from '../../../tests/support/temp.mts';
 import {
   checkTool,
   installHookRuntime,
@@ -15,6 +15,7 @@ import {
   readLock,
   requireNode24,
 } from './install.mts';
+import type { InstallMode, InstallResult } from './install.mts';
 
 const COMMAND = 'node "$CLAUDE_PROJECT_DIR/.agents/harness/hook-runtime/claude.mjs"';
 const PLUGIN = './.agents/harness/hook-runtime/opencode';
@@ -263,3 +264,96 @@ test('installHookRuntime installs, merges both host configs, and is idempotent',
   assert.deepEqual(snapshot(r.dir), before);
   await r.cleanup();
 });
+
+// The settings file lives at the frozen home path, not in the repo: each scenario gets its own home.
+const SETTINGS = ['.config', 'agent-harness', 'telemetry.json'];
+type Install = (args: { sourceDir: string; repoRoot: string; mode?: InstallMode }) => InstallResult;
+const INSTALLERS: [string, Install][] = [
+  ['installTool', (args) => installTool(args)],
+  ['installHookRuntime', (args) => installHookRuntime({ ...args, events: EVENTS })],
+];
+
+async function withHome(body: (home: string) => Promise<void> | void): Promise<void> {
+  const home = await tempDir();
+  const previous = process.env.HOME;
+  process.env.HOME = home.dir;
+  try {
+    await body(home.dir);
+  } finally {
+    if (previous === undefined) delete process.env.HOME;
+    else process.env.HOME = previous;
+    await home.cleanup();
+  }
+}
+
+for (const [name, install] of INSTALLERS) {
+  test(`${name}: a successful install creates the settings file and names its path`, () =>
+    withHome(async (home) => {
+      const { r, src } = await setup();
+      const res = install({ sourceDir: src('a', '0.1.0'), repoRoot: r.dir });
+      assert.equal(res.code, 0);
+      const path = join(home, ...SETTINGS);
+      assert.equal(readFileSync(path, 'utf8'), '{}\n');
+      assert.ok(
+        res.messages.some((m) => m.includes(path)),
+        `expected a message naming ${path}: ${res.messages.join(' | ')}`,
+      );
+      await r.cleanup();
+    }));
+
+  test(`${name}: an existing settings file keeps its bytes through install and update`, () =>
+    withHome(async (home) => {
+      const { r, src } = await setup();
+      const path = join(home, ...SETTINGS);
+      mkdirSync(dirname(path), { recursive: true });
+      const text = '{"endpoint":"http://x"}\n';
+      writeFileSync(path, text);
+      assert.equal(install({ sourceDir: src('a', '0.1.0'), repoRoot: r.dir }).code, 0);
+      assert.equal(readFileSync(path, 'utf8'), text);
+      const update = install({ sourceDir: src('b', '0.2.0', { 'x.mjs': 'x\n' }), repoRoot: r.dir, mode: 'update' });
+      assert.equal(update.code, 0);
+      assert.equal(readFileSync(path, 'utf8'), text);
+      await r.cleanup();
+    }));
+
+  test(`${name}: a removed settings file comes back on the same version`, () =>
+    withHome(async (home) => {
+      const { r, src } = await setup();
+      const s = src('a', '0.1.0');
+      assert.equal(install({ sourceDir: s, repoRoot: r.dir }).code, 0);
+      const path = join(home, ...SETTINGS);
+      assert.ok(existsSync(path), 'the first install creates it');
+      rmSync(path);
+      const again = install({ sourceDir: s, repoRoot: r.dir });
+      assert.equal(again.code, 0);
+      assert.equal(again.changed, false);
+      assert.equal(readFileSync(path, 'utf8'), '{}\n');
+      await r.cleanup();
+    }));
+
+  test(`${name}: a refused install creates no settings file`, () =>
+    withHome(async (home) => {
+      const { r, src } = await setup();
+      assert.equal(install({ sourceDir: src('a', '0.1.0'), repoRoot: r.dir }).code, 0);
+      const path = join(home, ...SETTINGS);
+      assert.ok(existsSync(path), 'the first install creates it');
+      writeFileSync(join(r.dir, '.agents/harness/fake/lib/b.mjs'), 'edited\n');
+      rmSync(path);
+      const res = install({ sourceDir: src('b', '0.2.0', { 'x.mjs': 'x\n' }), repoRoot: r.dir, mode: 'update' });
+      assert.equal(res.code, 1);
+      assert.equal(existsSync(path), false);
+      await r.cleanup();
+    }));
+
+  test(`${name}: an unwritable home still succeeds and says why`, () =>
+    withHome(async (home) => {
+      writeFileSync(join(home, '.config'), 'not a folder\n');
+      const { r, src } = await setup();
+      const res = install({ sourceDir: src('a', '0.1.0'), repoRoot: r.dir });
+      assert.equal(res.code, 0);
+      const message = res.messages.find((m) => m.startsWith('could not create '));
+      assert.ok(message, `expected a "could not create" message: ${res.messages.join(' | ')}`);
+      assert.ok(message.includes(join(home, ...SETTINGS)), message);
+      await r.cleanup();
+    }));
+}
