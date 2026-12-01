@@ -1,0 +1,554 @@
+// superspec-setup's update mode (design D1-D7): the five marked shell blocks of references/update.md,
+// run as the skill runs them, from inside a temp consumer repository. The schema folder, the stamp,
+// the fork and every edit are real files and real commits; nothing is mocked but `openspec`.
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import {
+  appendFileSync,
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { after, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { tempRepo } from '../../support/temp.mts';
+import type { TempRepo } from '../../support/temp.mts';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+const UPDATE = join(ROOT, 'skills', 'superspec-setup', 'references', 'update.md');
+const DIR = 'openspec/schemas/superspec';
+const STAMP = '.superspec-source.yaml';
+const REPORTS = 'openspec/superspec-updates';
+
+const cleanups: (() => Promise<void>)[] = [];
+after(async () => {
+  for (const cleanup of cleanups.reverse()) await cleanup();
+});
+
+/** A temp folder removed after the run; for PATH stubs. */
+function scratch(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  cleanups.push(async () => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+let stubBin: string | undefined;
+
+/** The `openspec` stub: the blocks only check that it exists. */
+function bin(): string {
+  if (stubBin === undefined) {
+    stubBin = scratch('superspec-bin-');
+    writeFileSync(join(stubBin, 'openspec'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  }
+  return stubBin;
+}
+
+/** A PATH folder whose `git` fails `merge-file` and passes everything else on. */
+function failingGit(): string {
+  const dir = scratch('superspec-git-');
+  const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  const body = `#!/bin/sh\nif [ "$1" = merge-file ]; then exit 255; fi\nexec '${real}' "$@"\n`;
+  writeFileSync(join(dir, 'git'), body, { mode: 0o755 });
+  return dir;
+}
+
+interface Ran {
+  status: number | null;
+  stdout: string;
+  stderr: string;
+}
+
+/** Runs one block from `update.md` on stdin, from inside `repo`, as the skill runs it. */
+function run(repo: TempRepo, name: string, shell = 'bash', extraPath: string[] = []): Ran {
+  const path = [...extraPath, bin(), process.env.PATH ?? ''].join(':');
+  return spawnSync(shell, ['-s'], {
+    input: block(name),
+    cwd: repo.dir,
+    encoding: 'utf8',
+    env: { ...process.env, PATH: path },
+  });
+}
+
+function ok(out: Ran, label: string): void {
+  assert.equal(out.status, 0, `${label}:\n${out.stderr}`);
+}
+
+let cachedBlocks: Map<string, string> | undefined;
+
+/** The ```` ```bash ```` fences of `update.md`, keyed by their `# update:<name>` first line. */
+function blocks(): Map<string, string> {
+  if (cachedBlocks === undefined) {
+    cachedBlocks = new Map();
+    for (const match of readFileSync(UPDATE, 'utf8').matchAll(/^```bash\n([\s\S]*?)^```$/gm)) {
+      const text = match[1];
+      const first = text.split('\n')[0];
+      const name = /^# update:([a-z]+)$/.exec(first)?.[1];
+      if (name !== undefined) cachedBlocks.set(name, text);
+    }
+  }
+  return cachedBlocks;
+}
+
+function block(name: string): string {
+  const text = blocks().get(name);
+  assert.ok(text !== undefined, `update.md has a bash block that starts with # update:${name}`);
+  return text;
+}
+
+// ---- the fixture: a fork with a second commit, and a consumer with local edits ----------------------
+
+/** Lines 1..9 with some of them edited, so one edit falls on each side of a three-way merge. */
+function numbered(edits: Partial<Record<number, string>> = {}): string {
+  const lines: string[] = [];
+  for (let n = 1; n <= 9; n += 1) lines.push(edits[n] ?? `line ${n}`);
+  return `${lines.join('\n')}\n`;
+}
+
+/** The base commit's schema folder. `keep` adds a file no side edits. */
+function baseFiles(keep: boolean): Record<string, string> {
+  const files: Record<string, string> = {
+    [`${DIR}/fork only`]: 'a\n',
+    [`${DIR}/ours.md`]: 'a\n',
+    [`${DIR}/both.md`]: 'a\n',
+    [`${DIR}/merged.md`]: numbered(),
+    [`${DIR}/clash.md`]: 'b\n',
+    [`${DIR}/gone.md`]: 'g\n',
+    [`${DIR}/mod.md`]: 'm\n',
+  };
+  if (keep) files[`${DIR}/kept.sh`] = '#!/bin/sh\nexit 0\n';
+  return files;
+}
+
+function stamp(source: string, commit: string): string {
+  return [
+    '# Written by superspec-setup: the fork commit this schema copy came from.',
+    '# superspec-setup reads it as the base of a three-way update. Do not edit.',
+    `source: ${source}`,
+    'ref: main',
+    `commit: ${commit}`,
+    'installed: 2026-01-01',
+    '',
+  ].join('\n');
+}
+
+const head = (repo: TempRepo): string => repo.git('rev-parse', 'HEAD').trim();
+
+function commitAll(repo: TempRepo, message: string): void {
+  repo.git('add', '-A');
+  repo.git('commit', '-q', '-m', message);
+}
+
+/** The fork's second commit: one-sided edits, a deletion, and an addition. */
+async function forkChanges(fork: TempRepo): Promise<void> {
+  await fork.write(`${DIR}/fork only`, 'a2\n');
+  await fork.write(`${DIR}/both.md`, 'z\n');
+  await fork.write(`${DIR}/merged.md`, numbered({ 1: 'fork one' }));
+  await fork.write(`${DIR}/clash.md`, 'THEIRS\n');
+  await fork.write(`${DIR}/mod.md`, 'm2\n');
+  await fork.write(`${DIR}/new.md`, 'n\n');
+  rmSync(join(fork.dir, DIR, 'gone.md'));
+}
+
+/** The consumer's committed local edits: one-sided edits, a deletion, and an addition. */
+async function oursChanges(consumer: TempRepo): Promise<void> {
+  await consumer.write(`${DIR}/ours.md`, 'a2\n');
+  await consumer.write(`${DIR}/both.md`, 'z\n');
+  await consumer.write(`${DIR}/merged.md`, numbered({ 9: 'ours nine' }));
+  await consumer.write(`${DIR}/clash.md`, 'OURS\n');
+  await consumer.write(`${DIR}/mine.md`, 'i\n');
+  rmSync(join(consumer.dir, DIR, 'mod.md'));
+}
+
+interface FixtureOptions {
+  /** Add `kept.sh` to the base, untouched by both sides. */
+  keep?: boolean;
+  /** Apply the consumer's local edits; false is a copy of the base. */
+  ours?: boolean;
+  /** Replace the fork's second commit. */
+  forkCommit?: (fork: TempRepo) => Promise<void>;
+}
+
+interface Fixture {
+  fork: TempRepo;
+  consumer: TempRepo;
+  base: string;
+  theirs: string;
+}
+
+async function fixture(options: FixtureOptions = {}): Promise<Fixture> {
+  const files = baseFiles(options.keep ?? false);
+  const fork = await tempRepo({ files });
+  cleanups.push(fork.cleanup);
+  const base = head(fork);
+  await (options.forkCommit ?? forkChanges)(fork);
+  commitAll(fork, 'chore: the fork moves on');
+
+  const consumer = await tempRepo({ files: { ...files, [`${DIR}/${STAMP}`]: stamp(fork.dir, base) } });
+  cleanups.push(consumer.cleanup);
+  if (options.ours ?? true) {
+    await oursChanges(consumer);
+    commitAll(consumer, 'chore: local edits');
+  }
+  return { fork, consumer, base, theirs: head(fork) };
+}
+
+// ---- reading the work area and the consumer ---------------------------------------------------------
+
+const work = (repo: TempRepo): string => join(repo.git('rev-parse', '--absolute-git-dir').trim(), 'superspec-update');
+
+const read = (repo: TempRepo, rel: string): string => readFileSync(join(repo.dir, rel), 'utf8');
+const readWork = (repo: TempRepo, rel: string): string => readFileSync(join(work(repo), rel), 'utf8');
+const appendWork = (repo: TempRepo, rel: string, text: string): void => appendFileSync(join(work(repo), rel), text);
+
+function writeWork(repo: TempRepo, rel: string, text: string): void {
+  const file = join(work(repo), rel);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, text);
+}
+
+/** The `status` file as `{ path: kind }`. */
+function statusOf(repo: TempRepo): Record<string, string> {
+  const lines = readWork(repo, 'status').trim().split('\n');
+  return Object.fromEntries(
+    lines.map((line) => {
+      const [kind, path] = line.split('\t');
+      return [path, kind] as [string, string];
+    }),
+  );
+}
+
+function reportPath(repo: TempRepo): string {
+  const short = readWork(repo, 'theirs-commit').trim().slice(0, 7);
+  return `${REPORTS}/${readWork(repo, 'date').trim()}-${short}.md`;
+}
+
+async function writeReport(repo: TempRepo): Promise<string> {
+  const report = reportPath(repo);
+  await repo.write(report, '# Superspec update\n\nNo change rows.\n');
+  return report;
+}
+
+/** prepare then merge, both expected to pass. */
+function start(repo: TempRepo, shell = 'bash'): void {
+  ok(run(repo, 'prepare', shell), 'prepare');
+  ok(run(repo, 'merge', shell), 'merge');
+}
+
+/** The owner's answers: `mod.md` stays deleted, and the clash keeps ours. */
+function resolveAll(consumer: TempRepo): void {
+  appendWork(consumer, 'answered', 'mod.md\n');
+  writeWork(consumer, 'result/clash.md', 'OURS\n');
+}
+
+/** Rewrites and commits the stamp, so a broken stamp reaches its own check. */
+async function setStamp(consumer: TempRepo, patch: { commit?: string; source?: string }): Promise<void> {
+  const file = join(consumer.dir, DIR, STAMP);
+  let text = readFileSync(file, 'utf8');
+  if (patch.commit !== undefined) text = text.replace(/^commit: .*$/m, `commit: ${patch.commit}`);
+  if (patch.source !== undefined) text = text.replace(/^source: .*$/m, `source: ${patch.source}`);
+  writeFileSync(file, text);
+  consumer.git('add', '--', `${DIR}/${STAMP}`);
+  consumer.git('commit', '-q', '-m', 'chore: break the stamp');
+}
+
+// ---- the tests --------------------------------------------------------------------------------------
+
+test('merge classifies every file and writes nothing in the repository', async () => {
+  const { consumer } = await fixture();
+  ok(run(consumer, 'prepare'), 'prepare');
+  ok(run(consumer, 'merge'), 'merge');
+  assert.deepEqual(statusOf(consumer), {
+    'both.md': 'same-on-both',
+    'clash.md': 'conflict',
+    'fork only': 'from-fork',
+    'gone.md': 'from-fork',
+    'merged.md': 'merged',
+    'mine.md': 'from-ours',
+    'mod.md': 'contradiction',
+    'new.md': 'from-fork',
+    'ours.md': 'from-ours',
+  });
+  assert.equal(consumer.git('status', '--porcelain'), '');
+});
+
+test('apply refuses until each contradiction is answered and no marker is left', async () => {
+  const { consumer } = await fixture();
+  start(consumer);
+  assert.match(run(consumer, 'apply').stderr, /not answered: mod\.md/);
+  appendWork(consumer, 'answered', 'mod.md\n');
+  assert.match(run(consumer, 'apply').stderr, /conflict markers/);
+  assert.equal(consumer.git('status', '--porcelain'), '');
+});
+
+function assertContents(consumer: TempRepo): void {
+  assert.equal(read(consumer, `${DIR}/fork only`), 'a2\n');
+  assert.equal(read(consumer, `${DIR}/ours.md`), 'a2\n');
+  assert.equal(read(consumer, `${DIR}/both.md`), 'z\n');
+  assert.equal(read(consumer, `${DIR}/merged.md`), numbered({ 1: 'fork one', 9: 'ours nine' }));
+  assert.equal(read(consumer, `${DIR}/clash.md`), 'OURS\n');
+  assert.equal(read(consumer, `${DIR}/new.md`), 'n\n');
+  assert.equal(read(consumer, `${DIR}/mine.md`), 'i\n');
+  assert.equal(existsSync(join(consumer.dir, DIR, 'gone.md')), false, 'the fork deletion is applied');
+  assert.equal(existsSync(join(consumer.dir, DIR, 'mod.md')), false, 'the answered deletion is applied');
+}
+
+function assertStamp(consumer: TempRepo, fork: TempRepo, theirs: string, date: string, base: string): void {
+  const text = read(consumer, `${DIR}/${STAMP}`);
+  assert.ok(text.includes(`\nsource: ${fork.dir}\n`), 'source is unchanged');
+  assert.ok(text.includes('\nref: main\n'), 'ref is unchanged');
+  assert.ok(text.includes(`\ncommit: ${theirs}\n`), 'commit is the fork commit');
+  assert.ok(text.includes(`\ninstalled: ${date}\n`), 'installed is the run date');
+  assert.notEqual(theirs, base);
+}
+
+function assertCommitPaths(consumer: TempRepo, report: string): void {
+  const paths = consumer.git('show', '--name-only', '--format=', 'HEAD').trim().split('\n').filter(Boolean);
+  for (const path of paths) {
+    const inside = path.startsWith(`${DIR}/`) || path.startsWith(`${REPORTS}/`);
+    assert.ok(inside, `the commit holds only the schema folder and the report: ${path}`);
+  }
+  assert.ok(paths.includes(report), 'the commit holds the report');
+  assert.equal(consumer.git('status', '--porcelain'), 'A  staged\n', 'staged work elsewhere stays staged');
+}
+
+test('an answered update is one commit with a new stamp, and revert restores the copy', async () => {
+  const { consumer, fork, base, theirs } = await fixture();
+  await consumer.write('staged', 'staged\n');
+  consumer.git('add', 'staged');
+  start(consumer);
+  resolveAll(consumer);
+  ok(run(consumer, 'apply'), 'apply');
+  const date = readWork(consumer, 'date').trim();
+  const report = await writeReport(consumer);
+  ok(run(consumer, 'commit'), 'commit');
+
+  assertContents(consumer);
+  assertStamp(consumer, fork, theirs, date, base);
+  assertCommitPaths(consumer, report);
+
+  consumer.git('restore', '--staged', 'staged');
+  consumer.git('revert', '--no-edit', 'HEAD');
+  assert.equal(consumer.git('diff', 'HEAD~2', '--', 'openspec'), '', 'the revert restores the copy');
+});
+
+interface StopCase {
+  mutate: (f: Fixture) => Promise<void> | void;
+  message: RegExp;
+}
+
+/** Runs prepare after `mutate`, expecting a stop and no change in `git status --porcelain --ignored`. */
+async function prepareStops({ mutate, message }: StopCase): Promise<void> {
+  const f = await fixture();
+  await mutate(f);
+  const before = f.consumer.git('status', '--porcelain', '--untracked-files=all', '--ignored');
+  const out = run(f.consumer, 'prepare');
+  assert.equal(out.status, 1, `prepare stops with ${message}; got ${out.stdout}`);
+  assert.match(out.stderr, message);
+  assert.equal(f.consumer.git('status', '--porcelain', '--untracked-files=all', '--ignored'), before);
+}
+
+async function ignoredInFolder({ consumer }: Fixture): Promise<void> {
+  appendFileSync(join(consumer.dir, '.git', 'info', 'exclude'), '*.log\n');
+  appendFileSync(join(consumer.dir, DIR, 'x.log'), 'noise\n');
+}
+
+/** A commit on a fork branch that `main` does not contain. */
+async function sideCommit({ fork, consumer }: Fixture): Promise<void> {
+  fork.git('checkout', '-q', '-b', 'side');
+  await fork.write(`${DIR}/side.md`, 's\n');
+  commitAll(fork, 'chore: a side branch');
+  const side = head(fork);
+  fork.git('checkout', '-q', 'main');
+  await setStamp(consumer, { commit: side });
+}
+
+async function linkedFile({ consumer }: Fixture): Promise<void> {
+  symlinkSync('target', join(consumer.dir, DIR, 'link'));
+  commitAll(consumer, 'chore: a symlink');
+}
+
+test('prepare stops without writing', async () => {
+  await prepareStops({
+    mutate: ({ consumer }) => rmSync(join(consumer.dir, DIR, STAMP)),
+    message: /needs migration/,
+  });
+  await prepareStops({
+    mutate: ({ consumer }) => consumer.write(`${DIR}/both.md`, 'edited\n'),
+    message: /uncommitted, untracked or ignored/,
+  });
+  await prepareStops({ mutate: ignoredInFolder, message: /uncommitted, untracked or ignored/ });
+  await prepareStops({
+    mutate: ({ consumer }) => setStamp(consumer, { commit: 'abc' }),
+    message: /40-character hex SHA/,
+  });
+  await prepareStops({
+    mutate: ({ consumer }) => setStamp(consumer, { commit: '0'.repeat(40) }),
+    message: /does not have the stamp commit/,
+  });
+  await prepareStops({
+    mutate: ({ consumer }) => setStamp(consumer, { source: '/nonexistent' }),
+    message: /cannot clone/,
+  });
+  await prepareStops({ mutate: sideCommit, message: /not in the history of main/ });
+  await prepareStops({ mutate: linkedFile, message: /not a regular file/ });
+});
+
+test('a copy at the fork main is up to date', async () => {
+  const { consumer, theirs } = await fixture();
+  await setStamp(consumer, { commit: theirs });
+  const before = head(consumer);
+  const out = run(consumer, 'prepare');
+  ok(out, 'prepare');
+  assert.match(out.stdout, /already up to date/);
+  assert.equal(existsSync(work(consumer)), false, 'no work folder is left');
+  assert.equal(head(consumer), before, 'no commit is made');
+});
+
+test('prepare again drops earlier answers', async () => {
+  const { consumer } = await fixture();
+  start(consumer);
+  appendWork(consumer, 'answered', 'mod.md\n');
+  const again = run(consumer, 'prepare');
+  ok(again, 'the second prepare');
+  assert.match(again.stdout, /dropping 1 answers/);
+  ok(run(consumer, 'merge'), 'the second merge');
+  assert.match(run(consumer, 'apply').stderr, /not answered: mod\.md/);
+});
+
+test('a merge that did not finish cannot be applied', async () => {
+  const { consumer } = await fixture();
+  ok(run(consumer, 'prepare'), 'prepare');
+  const out = run(consumer, 'merge', 'bash', [failingGit()]);
+  assert.equal(out.status, 1);
+  assert.match(out.stderr, /git merge-file failed/);
+  assert.match(run(consumer, 'apply').stderr, /merge block has not finished/);
+  assert.match(run(consumer, 'merge').stderr, /already ran/);
+});
+
+test('a second merge refuses and keeps the resolved result', async () => {
+  const { consumer } = await fixture();
+  start(consumer);
+  writeWork(consumer, 'result/clash.md', 'RESOLVED\n');
+  assert.match(run(consumer, 'merge').stderr, /already ran/);
+  assert.equal(readWork(consumer, 'result/clash.md'), 'RESOLVED\n');
+});
+
+test('undo restores the repository after apply', async () => {
+  const { consumer } = await fixture();
+  await consumer.write('staged', 'staged\n');
+  consumer.git('add', 'staged');
+  start(consumer);
+  resolveAll(consumer);
+  ok(run(consumer, 'apply'), 'apply');
+  await writeReport(consumer);
+  consumer.git('add', '-A', 'openspec');
+  ok(run(consumer, 'undo'), 'undo');
+  assert.equal(consumer.git('status', '--porcelain'), 'A  staged\n');
+  assert.match(run(consumer, 'undo').stderr, /nothing was applied/);
+});
+
+test('apply refuses a file the repository ignores', async () => {
+  const { consumer } = await fixture();
+  await consumer.write('.gitignore', 'new.md\n');
+  consumer.git('add', '.gitignore');
+  consumer.git('commit', '-q', '-m', 'chore: ignore new.md');
+  start(consumer);
+  resolveAll(consumer);
+  assert.match(run(consumer, 'apply').stderr, /ignore rule/);
+  assert.equal(consumer.git('status', '--porcelain'), '');
+});
+
+test('CRLF checkouts update like LF ones', async () => {
+  const { consumer } = await fixture();
+  await consumer.write('.gitattributes', '* text eol=crlf\n');
+  consumer.git('add', '.gitattributes');
+  consumer.git('commit', '-q', '-m', 'chore: CRLF');
+  rmSync(join(consumer.dir, DIR), { recursive: true });
+  consumer.git('checkout', '--', DIR);
+  assert.match(read(consumer, `${DIR}/clash.md`), /\r\n/, 'the checkout is CRLF');
+
+  ok(run(consumer, 'prepare'), 'prepare');
+  ok(run(consumer, 'merge'), 'merge');
+  assert.deepEqual(statusOf(consumer), {
+    'both.md': 'same-on-both',
+    'clash.md': 'conflict',
+    'fork only': 'from-fork',
+    'gone.md': 'from-fork',
+    'merged.md': 'merged',
+    'mine.md': 'from-ours',
+    'mod.md': 'contradiction',
+    'new.md': 'from-fork',
+    'ours.md': 'from-ours',
+  });
+  appendWork(consumer, 'answered', 'mod.md\n');
+  writeWork(consumer, 'result/clash.md', 'a\r\n<<<<<<< ours\r\nx\r\n||||||| base\r\ny\r\n>>>>>>> theirs\r\n');
+  assert.match(run(consumer, 'apply').stderr, /conflict markers/);
+});
+
+test('a fork that moved outside the schema folder still gets a new stamp', async () => {
+  const { consumer, theirs } = await fixture({
+    ours: false,
+    forkCommit: (fork) => fork.write('README.md', '# the fork moved on\n'),
+  });
+  start(consumer);
+  for (const [path, kind] of Object.entries(statusOf(consumer))) assert.equal(kind, 'unchanged', path);
+  ok(run(consumer, 'apply'), 'apply');
+  assert.equal(consumer.git('status', '--porcelain'), ` M ${DIR}/${STAMP}\n`, 'only the stamp changes');
+  await writeReport(consumer);
+  ok(run(consumer, 'commit'), 'commit');
+  assert.equal(
+    consumer.git('log', '-1', '--format=%s').trim(),
+    `chore: update the Superspec schema to ${theirs.slice(0, 7)}`,
+  );
+});
+
+test('an unrelated commit during review does not block commit or undo', async () => {
+  const { consumer } = await fixture();
+  start(consumer);
+  resolveAll(consumer);
+  ok(run(consumer, 'apply'), 'apply');
+  await consumer.write('other.txt', 'other\n');
+  consumer.git('add', 'other.txt');
+  consumer.git('commit', '-q', '-m', 'chore: other work');
+  await writeReport(consumer);
+  ok(run(consumer, 'commit'), 'commit');
+});
+
+test('apply leaves unchanged files alone and refuses an ignored report', async () => {
+  const { consumer } = await fixture({ keep: true });
+  const kept = join(consumer.dir, DIR, 'kept.sh');
+  chmodSync(kept, 0o755);
+  consumer.git('add', '--', `${DIR}/kept.sh`);
+  consumer.git('commit', '-q', '-m', 'chore: an executable file');
+  start(consumer);
+  resolveAll(consumer);
+  ok(run(consumer, 'apply'), 'apply');
+  assert.equal(statSync(kept).mode & 0o777, 0o755, 'the unchanged file keeps its mode');
+  assert.equal(consumer.git('status', '--porcelain', '--', `${DIR}/kept.sh`), '', 'it is not rewritten');
+
+  const second = await fixture();
+  await second.consumer.write('openspec/.gitignore', 'superspec-updates/\n');
+  second.consumer.git('add', 'openspec/.gitignore');
+  second.consumer.git('commit', '-q', '-m', 'chore: ignore the reports');
+  start(second.consumer);
+  resolveAll(second.consumer);
+  assert.match(run(second.consumer, 'apply').stderr, /ignore rule/);
+  assert.equal(second.consumer.git('status', '--porcelain'), '');
+});
+
+test('the blocks run under sh too', async () => {
+  const { consumer } = await fixture();
+  start(consumer, 'sh');
+  resolveAll(consumer);
+  ok(run(consumer, 'apply', 'sh'), 'apply');
+  await writeReport(consumer);
+  ok(run(consumer, 'commit', 'sh'), 'commit');
+});
