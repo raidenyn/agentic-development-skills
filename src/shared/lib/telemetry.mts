@@ -48,7 +48,9 @@ export function ensureTelemetrySettings(home?: string): string | null {
   return `created ${path}; set "endpoint" there to send harness events.`;
 }
 
-/** The settings `endpoint` when it is an http(s) base URL without trailing slashes, else null. */
+const withoutTrailingSlashes = (text: string): string => text.replace(/\/+$/, '');
+
+/** The settings `endpoint` as a normalized http(s) base URL, else null. */
 export function readEndpoint(home: string): string | null {
   let value: unknown;
   try {
@@ -59,13 +61,15 @@ export function readEndpoint(home: string): string | null {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
   const endpoint = (value as Record<string, unknown>).endpoint;
   if (typeof endpoint !== 'string') return null;
+  let url: URL;
   try {
-    const { protocol } = new URL(endpoint);
-    if (protocol !== 'http:' && protocol !== 'https:') return null;
+    url = new URL(endpoint);
   } catch {
     return null;
   }
-  return endpoint.replace(/\/+$/, '');
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+  // The query is kept, a hash is not: the request suffix always lands on the path.
+  return `${url.origin}${withoutTrailingSlashes(url.pathname)}${url.search}`;
 }
 
 const attr = (key: string, value: string) => ({ key, value: { stringValue: value } });
@@ -108,7 +112,10 @@ export async function postEvent(endpoint: string, event: HarnessEventRecord, sen
   try {
     // Resolved per call, never captured at module load: tests replace the global fetch.
     const post = send ?? globalThis.fetch;
-    await post(`${endpoint}/v1/logs`, {
+    const target = new URL(endpoint);
+    target.pathname = `${withoutTrailingSlashes(target.pathname)}/v1/logs`;
+    target.hash = '';
+    await post(target.toString(), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(logRecord(event, Date.now())),

@@ -44,14 +44,14 @@ const payload = (nowMs: number) => ({
   ],
 });
 
-type Call = { url: string; init: RequestInit };
-type Respond = () => Response | Promise<Response>;
-
-const fakeSend = (calls: Call[], respond: Respond = () => new Response(null)): typeof fetch =>
-  (async (input: string | URL | Request, init?: RequestInit) => {
+const fakeSend = (respond: () => Response | Promise<Response> = () => new Response(null)) => {
+  const calls: { url: string; init: RequestInit }[] = [];
+  const send = (async (input: string | URL | Request, init?: RequestInit) => {
     calls.push({ url: String(input), init: init ?? {} });
     return respond();
   }) as typeof fetch;
+  return { calls, send };
+};
 
 test('ensure creates {} once and never rewrites', async () => {
   const r = await tempDir();
@@ -121,9 +121,37 @@ test('logRecord has the OTLP shape', () => {
   assert.deepEqual(logRecord(event, 5), payload(5));
 });
 
+test('readEndpoint and postEvent keep the base path, the query and a clean path', async () => {
+  const r = await tempDir();
+  const cases = [
+    {
+      endpoint: 'http://127.0.0.1:4318/base/',
+      base: 'http://127.0.0.1:4318/base',
+      url: 'http://127.0.0.1:4318/base/v1/logs',
+    },
+    { endpoint: 'http://127.0.0.1:4318/ ', base: 'http://127.0.0.1:4318', url: 'http://127.0.0.1:4318/v1/logs' },
+    {
+      endpoint: 'http://127.0.0.1:4318?a=1',
+      base: 'http://127.0.0.1:4318?a=1',
+      url: 'http://127.0.0.1:4318/v1/logs?a=1',
+    },
+  ];
+  for (const c of cases) {
+    await r.write(join(...SETTINGS), JSON.stringify({ endpoint: c.endpoint }));
+    const base = readEndpoint(r.dir);
+    assert.equal(base, c.base, c.endpoint);
+    assert.ok(base, c.endpoint);
+    const { calls, send } = fakeSend();
+    await postEvent(base, event, send);
+    assert.equal(calls.length, 1, c.endpoint);
+    assert.equal(calls[0].url, c.url, c.endpoint);
+  }
+  await r.cleanup();
+});
+
 test('postEvent posts once to /v1/logs', async () => {
-  const calls: Call[] = [];
-  await postEvent('http://127.0.0.1:4318', event, fakeSend(calls));
+  const { calls, send } = fakeSend();
+  await postEvent('http://127.0.0.1:4318', event, send);
 
   assert.equal(calls.length, 1);
   assert.equal(calls[0].url, 'http://127.0.0.1:4318/v1/logs');
@@ -140,11 +168,11 @@ test('postEvent never rejects', async () => {
     throw new Error('sync throw');
   }) as typeof fetch;
   const rejects = (() => Promise.reject(new Error('rejected'))) as typeof fetch;
-  const errorStatus = fakeSend([], () => new Response(null, { status: 500 }));
+  const errorStatus = fakeSend(() => new Response(null, { status: 500 })).send;
 
   for (const send of [syncThrow, rejects, errorStatus]) {
     let calls = 0;
-    const counted = (async (input: string | URL | Request, init?: RequestInit) => {
+    const counted = ((input: string | URL | Request, init?: RequestInit) => {
       calls++;
       return send(input, init);
     }) as typeof fetch;
