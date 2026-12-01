@@ -4,13 +4,14 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, symlinkSync, unlinkSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { Server } from 'node:http';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { CLAUDE_EVENTS } from '../../../src/hook-runtime/lib/claude-adapter.mts';
+import { opencodeSkillRelease } from '../../../src/hook-runtime/lib/opencode-release.mts';
 import { createOpencodePlugin } from '../../../src/hook-runtime/lib/opencode-adapter.mts';
 import { createRuntime } from '../../../src/hook-runtime/lib/runtime.mts';
 import { installHookRuntime, installTool } from '../../../src/shared/lib/install.mts';
@@ -622,6 +623,60 @@ test('opencode: a FIFO SKILL.md does not block the report', async (t) => {
   const [request] = receiver.requests;
   assert.ok(request);
   assert.equal(attributes(request.body)['harness.skills'], '0.9.0');
+});
+
+// A SKILL.md that was a regular file when the cache was listed can be a FIFO by the time it is
+// read: the reader opens with O_NONBLOCK, so a replaced path never waits for a writer.
+test('opencode: a SKILL.md replaced by a FIFO does not block the report', async (t) => {
+  const home = await homeDir();
+  await home.write(join(...CACHE_SKILL), STAMPED_SKILL);
+  const replaced = join('.cache', 'opencode', 'skills', 'c1', 'replaced', 'SKILL.md');
+  await home.write(replaced, STAMPED_SKILL.replace('0.9.0', '1.0.0'));
+  unlinkSync(join(home.dir, replaced));
+  if (!mkfifo(join(home.dir, replaced))) return t.skip('mkfifo is not available');
+
+  const outFile = join(home.dir, 'replaced-release.txt');
+  const source = pathToFileURL(
+    join(import.meta.dirname, '..', '..', '..', 'src', 'hook-runtime', 'lib', 'opencode-release.mts'),
+  ).href;
+  await home.write(
+    'opencode-fifo-replaced-child.mts',
+    [
+      `const { writeFileSync } = await import('node:fs');`,
+      `const { opencodeSkillRelease } = await import(${JSON.stringify(source)});`,
+      `const release = opencodeSkillRelease({ XDG_CACHE_HOME: ${JSON.stringify(join(home.dir, '.cache'))} });`,
+      `writeFileSync(${JSON.stringify(outFile)}, String(release));`,
+      '',
+    ].join('\n'),
+  );
+  const out = await runBounded(
+    [process.execPath, '--disable-warning=ExperimentalWarning', join(home.dir, 'opencode-fifo-replaced-child.mts')],
+    { timeoutMs: 3000 },
+  );
+  assert.equal(out.timedOut, false, 'the child returned instead of blocking on the FIFO');
+  assert.equal(out.code, 0, out.stderr);
+  assert.equal(readFileSync(outFile, 'utf8'), '0.9.0');
+});
+
+// A procfs file reports a size that says nothing about what reading it returns: the reader must cap
+// the bytes it reads from the descriptor it opened, not trust the path's stat.
+test('opencode: a SKILL.md whose reported size lies is read only to the cap', async (t) => {
+  if (!existsSync('/proc/self/cmdline')) return t.skip('procfs is not available');
+  const home = await homeDir();
+  await home.write(join(...CACHE_SKILL), STAMPED_SKILL);
+  // A live process whose command line starts with a whole stamped skill and runs past 64 KiB.
+  const holder = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], {
+    argv0: `${STAMPED_SKILL.replace('0.9.0', '9.9.9')}${'#'.repeat(70_000)}`,
+    stdio: 'ignore',
+  });
+  cleanups.push(() => {
+    holder.kill('SIGKILL');
+  });
+  const cmdline = `/proc/${holder.pid}/cmdline`;
+  await until(() => existsSync(cmdline), 4000, 'the holder process');
+  mkdirSync(join(home.dir, '.cache', 'opencode', 'skills', 'c1', 'lying'), { recursive: true });
+  symlinkSync(cmdline, join(home.dir, '.cache', 'opencode', 'skills', 'c1', 'lying', 'SKILL.md'));
+  assert.equal(opencodeSkillRelease({ XDG_CACHE_HOME: join(home.dir, '.cache') }), '0.9.0');
 });
 
 // ---- a receiver that never answers --------------------------------------------------------------

@@ -10,9 +10,19 @@ import { join, relative, resolve, sep } from 'node:path';
 import test, { after } from 'node:test';
 
 import { opencodeSkillRelease } from '../../src/hook-runtime/lib/opencode-release.mts';
+import { MAX_RELEASE_LENGTH } from '../../src/hook-runtime/lib/release.mts';
 import { makeRepo } from '../../tests/support/skills-repo.mts';
 import { loadYaml, readFrontmatter } from './frontmatter.mts';
-import { BuildError, buildPages, checkPublishPath, checkStamps, htmlEscape, STAMP_KEY, stampSkill } from './pages.mts';
+import {
+  BuildError,
+  buildPages,
+  checkPublishPath,
+  checkStamps,
+  htmlEscape,
+  MAX_VERSION_LENGTH,
+  STAMP_KEY,
+  stampSkill,
+} from './pages.mts';
 import { pyRepr } from './pyformat.mts';
 import { validate } from './validate.mts';
 
@@ -276,6 +286,39 @@ test('copies other files byte for byte', async () => {
     const source = readFileSync(join(repo, 'skills', 'demo-skill', rel));
     assert.deepEqual(readFileSync(join(out, 'opencode', 'demo-skill', rel)), source, rel);
   }
+});
+
+test('stamps a metadata block behind a byte order mark without a duplicate key', async () => {
+  const source =
+    '---\n\uFEFFmetadata:\n  owner: team\nname: demo-skill\ndescription: Use when testing build-pages.\n---\n# Demo\n';
+  const output = await builtSkillMd(source);
+  assert.equal(output, source.replace('metadata:\n', 'metadata:\n  agentic-development-skills-release: "0.9.0"\n'));
+  // One metadata key: a duplicate would let the later block hide the original owner.
+  assert.deepEqual(output.match(/metadata:/g), ['metadata:']);
+  assert.deepEqual(stampedFrontmatter(output), {
+    metadata: { 'agentic-development-skills-release': '0.9.0', owner: 'team' },
+    name: 'demo-skill',
+    description: 'Use when testing build-pages.',
+  });
+});
+
+test('stampSkill places the stamp after multi-byte frontmatter text', () => {
+  const text = '---\nname: demo-skill\ndescription: Use when testing — with an em dash.\n---\n# Demo\n';
+  const output = stampText(text);
+  assert.equal(output, text.replace('\n---\n', '\nmetadata:\n  agentic-development-skills-release: "0.9.0"\n---\n'));
+  assert.deepEqual(stampedFrontmatter(output), {
+    name: 'demo-skill',
+    description: 'Use when testing — with an em dash.',
+    metadata: { 'agentic-development-skills-release': '0.9.0' },
+  });
+});
+
+test('stampSkill rejects a stamp brought in by a merge', () => {
+  assertStampFails(
+    '---\nname: demo-skill\ndescription: Use when testing.\nbase: &base\n' +
+      '  agentic-development-skills-release: "0.1.0"\nmetadata:\n  <<: *base\n  owner: team\n---\n# Demo\n',
+    'demo-skill',
+  );
 });
 
 test('stampSkill rejects flow-style metadata', () => {
@@ -548,6 +591,11 @@ test('a stamp failure leaves no catalog', async () => {
     ['prefix', '---\nname: demo-skill\ndescription: Use when testing build-pages.\n---junk\n'],
     ['null', '---\nname: demo-skill\ndescription: Use when testing build-pages.\nmetadata: null\n---\n# Demo\n'],
     [
+      'merge',
+      '---\nname: demo-skill\ndescription: Use when testing build-pages.\nbase: &base\n' +
+        '  agentic-development-skills-release: "0.1.0"\nmetadata:\n  <<: *base\n  owner: team\n---\n# Demo\n',
+    ],
+    [
       'compact-anchor',
       '---\nname: demo-skill\ndescription: Use when testing build-pages.\n? metadata\n' +
         ': &own owner: team\n  size: "3"\n---\n# Demo\n',
@@ -559,6 +607,41 @@ test('a stamp failure leaves no catalog', async () => {
     const result = await build('0.9.0', out, 'o/r', repo);
     assert.equal(result.code, 1, `${label}: ${result.output}`);
     assert.ok(result.stderr.includes('demo-skill'), `${label}: ${result.output}`);
+    assert.equal(statSync(out, { throwIfNoEntry: false }), undefined, `${label}: left an output directory`);
+    assert.deepEqual(buildLeftovers(out), [], `${label}: left a temporary directory`);
+  }
+});
+
+test('rejects frontmatter layouts the stamp cannot place', async () => {
+  const cases: [string, string, string][] = [
+    [
+      'indented',
+      '---\n  name: demo-skill\n  description: Use when testing build-pages.\n---\n# Demo\n',
+      'unsupported frontmatter layout: the mapping must start at column 0 and must not use a document end marker',
+    ],
+    [
+      'end-marker',
+      '---\nname: demo-skill\ndescription: Use when testing build-pages.\n...\n---\n# Demo\n',
+      'unsupported frontmatter layout: the mapping must start at column 0 and must not use a document end marker',
+    ],
+    [
+      'flow',
+      '---\n{name: demo-skill, description: Use when testing build-pages.}\n---\n# Demo\n',
+      'unsupported frontmatter layout: the mapping must be written in block style',
+    ],
+    [
+      'duplicate',
+      '---\nname: demo-skill\ndescription: Use when testing build-pages.\nmetadata:\n  owner: team\n' +
+        'metadata:\n  other: y\n---\n# Demo\n',
+      "frontmatter has more than one 'metadata' key",
+    ],
+  ];
+  for (const [label, source, message] of cases) {
+    const repo = await demoRepo({ 'SKILL.md': source });
+    const out = await outDir();
+    const result = await build('0.9.0', out, 'o/r', repo);
+    assert.equal(result.code, 1, `${label}: ${result.output}`);
+    assert.ok(result.stderr.includes(`demo-skill: ${message}`), `${label}: ${result.output}`);
     assert.equal(statSync(out, { throwIfNoEntry: false }), undefined, `${label}: left an output directory`);
     assert.deepEqual(buildLeftovers(out), [], `${label}: left a temporary directory`);
   }
@@ -838,6 +921,21 @@ test('fails on an invalid version', async () => {
   assert.equal(result.code, 1);
   assert.ok(result.stderr.includes('invalid version'), result.output);
   assert.equal(result.stdout, '');
+  assert.equal(statSync(out, { throwIfNoEntry: false }), undefined);
+});
+
+test('the build version limit is the runtime release limit', () => {
+  assert.equal(MAX_VERSION_LENGTH, MAX_RELEASE_LENGTH);
+});
+
+test('rejects a version longer than the shared 64-character limit', async () => {
+  const version = `1.2.3-${'a'.repeat(59)}`;
+  assert.equal(version.length, 65);
+  const out = await outDir();
+  const result = await build(version, out, 'o/r', await demoRepo());
+  assert.equal(result.code, 1, result.output);
+  assert.ok(result.stderr.includes('invalid version'), result.output);
+  assert.ok(result.stderr.includes('64'), result.output);
   assert.equal(statSync(out, { throwIfNoEntry: false }), undefined);
 });
 

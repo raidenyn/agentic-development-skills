@@ -72,7 +72,7 @@ function isReplacedTag(tag: ScalarTag | CollectionTag | TagId): boolean {
 }
 
 /** The function form is required: an array only appends after the built-in tags. */
-function pyYamlTags(tags: Tags): Tags {
+export function pyYamlTags(tags: Tags): Tags {
   return [boolTag, floatTag, ...tags.filter((tag) => !isReplacedTag(tag))];
 }
 

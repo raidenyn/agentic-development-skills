@@ -18,7 +18,7 @@
         "lib/opencode-identity.mjs": "e5f0003fd0d3e6efb5250b36308841096a1d1dddaa8b4e9b7e4a6c53ff45a20b",
         "lib/opencode-marks.mjs": "84c246394362b02ecf01379268111da0e9e879327718fe5406ed0058e92f0afd",
         "lib/opencode-records.mjs": "99adfc215039ae1c93e6adf8440b4a415e70dd9ad52ee12dced9cbc8da6e4f6d",
-        "lib/opencode-release.mjs": "4d30d0d281a57da3cbf21754b93cb62d3d14b1fe79bff94fc7078af17d56a0dc",
+        "lib/opencode-release.mjs": "12e1f8846943788647c2ef9518b07400d365eb848199b72593f7833623c665b0",
         "lib/opencode-state.mjs": "f1e71fc2f0494bbdcc1f6b59935155c3051feeaaa4762f9af048cca49cc590ae",
         "lib/release.mjs": "c70f28873512626e8d753b1be88b6c9b9497582bebe43d244d902670062f17b9",
         "lib/runtime.mjs": "014c18042cc8a3577a2eb07a0ee48cb94ddf2a479999c3efa6c12ed1413a7f03",

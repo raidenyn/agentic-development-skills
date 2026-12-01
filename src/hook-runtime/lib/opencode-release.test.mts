@@ -232,6 +232,39 @@ test('a property-led block scalar metadata value does not yield a release', asyn
   }
 });
 
+test('an inline block scalar header yields no release of its own', async (t) => {
+  for (const indicator of ['|', '>', '|-', '&- |']) {
+    const { env } = await cacheWith(t, {
+      c00: { one: `---\nname: demo-skill\nmetadata: ${indicator}\n  ${KEY}: "9.9.9"\n---\n` },
+    });
+    assert.equal(opencodeSkillRelease(env), undefined, indicator);
+  }
+});
+
+test('an inline block scalar header cannot outrank a stamped sibling', async (t) => {
+  const { env } = await cacheWith(t, {
+    c00: {
+      one: `---\nname: demo-skill\nmetadata: |\n  ${KEY}: "9.9.9"\n---\n`,
+      two: stamped('0.9.0'),
+    },
+  });
+  assert.equal(opencodeSkillRelease(env), '0.9.0');
+});
+
+test('a staging folder does not outrank the installed skill', async (t) => {
+  const { env } = await cacheWith(t, {
+    c00: { one: stamped('0.9.0'), 'one.tmp-6f1c2d7e': stamped('1.0.0') },
+  });
+  assert.equal(opencodeSkillRelease(env), '0.9.0');
+});
+
+test('a byte order mark before the metadata key still yields the stamp', async (t) => {
+  const { env } = await cacheWith(t, {
+    c00: { one: `---\nname: demo-skill\n\uFEFFmetadata:\n  ${KEY}: "0.9.0"\n---\n` },
+  });
+  assert.equal(opencodeSkillRelease(env), '0.9.0');
+});
+
 test('a flow metadata value does not yield a release', async (t) => {
   const { env } = await cacheWith(t, {
     c00: { one: `---\nname: demo-skill\nmetadata:\n  {${KEY}: "9.0.0"}\n---\n` },

@@ -19,12 +19,16 @@ import { basename, dirname, join, relative, sep } from 'node:path';
 
 import type { Document, Pair, YAMLMap } from 'yaml';
 
-import { loadYaml, readFrontmatter } from './frontmatter.mts';
+import { loadYaml, pyYamlTags, readFrontmatter } from './frontmatter.mts';
 import { asciiJson, isMapping, pyRepr } from './pyformat.mts';
 import { validate } from './validate.mts';
 
 const MARKET_REL = '.claude-plugin/marketplace.json';
 const VERSION_RE = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
+// The runtime ignores a release past its own limit (MAX_RELEASE_LENGTH in
+// src/hook-runtime/lib/release.mts), and scripts/ must run without src/, so the value is repeated here
+// and a test pins the two together.
+export const MAX_VERSION_LENGTH = 64;
 // OpenCode silently drops a whole skill when a file name contains one of these.
 const UNSAFE_PATH_CHARS = '?#\\\0';
 
@@ -217,15 +221,21 @@ function skillDirs(root: string): string[] {
 /** Where the frontmatter's content starts and ends, and the EOL its opening line uses. */
 type FrontmatterBounds = { start: number; close: number; eol: string };
 
-/** Everything placing the stamp inside an existing metadata pair needs. */
-type MetadataStamp = {
+/** The parsed frontmatter region and the UTF-8 text it was parsed from. */
+type ParsedFrontmatter = {
   yaml: typeof import('yaml');
   doc: Document;
-  pair: Pair<unknown, unknown>;
   bounds: FrontmatterBounds;
-  stamp: string;
   where: string;
 };
+
+/** Everything placing the stamp inside an existing metadata pair needs. */
+type MetadataStamp = ParsedFrontmatter & { pair: Pair<unknown, unknown>; stamp: string };
+
+/** The message for a layout validate() accepts but the byte insertion cannot stamp. */
+const UNSUPPORTED_LAYOUT =
+  'unsupported frontmatter layout: the mapping must start at column 0 and must not use a document end marker';
+const UNSUPPORTED_STYLE = 'unsupported frontmatter layout: the mapping must be written in block style';
 
 /** Finds the `---` delimiters: the opening one starts the file, the closing one is a `---` line. */
 function frontmatterBounds(text: string, where: string): FrontmatterBounds {
@@ -252,7 +262,14 @@ function closingOffset(text: string, from: number, where: string): number {
 
 /** Parses the frontmatter region for node identity and offsets; it is never re-serialized. */
 function parseFrontmatter(yaml: typeof import('yaml'), region: string, where: string): Document {
-  const doc = yaml.parseDocument(region, { uniqueKeys: false, logLevel: 'error', keepSourceTokens: true });
+  // The same semantics validate() reads with, so a key has one identity everywhere.
+  const doc = yaml.parseDocument(region, {
+    version: '1.1',
+    uniqueKeys: false,
+    logLevel: 'error',
+    keepSourceTokens: true,
+    customTags: pyYamlTags,
+  });
   const invalid = doc.errors[0];
   if (invalid !== undefined) {
     throw new BuildError(`${where}: frontmatter is not valid YAML: ${invalid.message}`);
@@ -261,6 +278,21 @@ function parseFrontmatter(yaml: typeof import('yaml'), region: string, where: st
     throw new BuildError(`${where}: frontmatter must be a YAML mapping`);
   }
   return doc;
+}
+
+/** Rejects the layouts validate() accepts but a top-level insertion would break. */
+function requireSupportedLayout(text: string, options: ParsedFrontmatter): void {
+  const { yaml, doc, bounds, where } = options;
+  const contents = doc.contents;
+  if (!yaml.isMap(contents)) return;
+  if (contents.flow === true) throw new BuildError(`${where}: ${UNSUPPORTED_STYLE}`);
+  const metadataKeys = contents.items.filter((item) => keyText(yaml, doc, item.key) === 'metadata').length;
+  if (metadataKeys > 1) throw new BuildError(`${where}: frontmatter has more than one 'metadata' key`);
+  const indented = contents.items.length > 0 && entryIndent(text, options, contents) !== '';
+  const region = text.slice(bounds.start, bounds.close);
+  if (indented || /^\.\.\.[ \t]*\r?$/m.test(region)) {
+    throw new BuildError(`${where}: ${UNSUPPORTED_LAYOUT}`);
+  }
 }
 
 /** The text of a mapping key node, resolving an alias, or null when it is not a scalar. */
@@ -297,7 +329,7 @@ function isEmptyScalar(yaml: typeof import('yaml'), value: unknown): boolean {
 }
 
 /** The indentation of the metadata block's first entry, or two spaces when it has none. */
-function entryIndent(text: string, options: MetadataStamp, map: YAMLMap<unknown, unknown>): string {
+function entryIndent(text: string, options: ParsedFrontmatter, map: YAMLMap<unknown, unknown>): string {
   const first = map.items[0];
   if (first === undefined) return '  ';
   const explicit = explicitKeyIndent(first);
@@ -331,7 +363,8 @@ function insertionOffset(text: string, options: MetadataStamp): number {
 
 /** Inserts the stamp after the value's properties, at indent. */
 function insertAfterHeader(source: Buffer, text: string, options: MetadataStamp, indent: string): Buffer {
-  return insertAt(source, insertionOffset(text, options), `${indent}${options.stamp}${options.bounds.eol}`);
+  const offset = insertionOffset(text, options);
+  return insertAt(source, text, offset, `${indent}${options.stamp}${options.bounds.eol}`, options.where);
 }
 
 /** Throws unless the metadata key is written literally, the only shape the runtime reader reads. */
@@ -342,7 +375,9 @@ function requirePlainMetadataKey(text: string, options: MetadataStamp): void {
   const start = offset === -1 ? -1 : text.lastIndexOf('\n', offset - 1) + 1;
   const newline = start === -1 ? -1 : text.indexOf('\n', start);
   const line = start === -1 ? '' : text.slice(start, newline === -1 ? text.length : newline);
-  if (!/^(?:"metadata"|'metadata'|metadata)\s*:/.test(line)) {
+  // A byte order mark is stripped at the start of the parsed region, so YAML reads `metadata` there;
+  // the runtime reader accepts the same prefix.
+  if (!/^\uFEFF?(?:"metadata"|'metadata'|metadata)\s*:/.test(line)) {
     throw new BuildError(`${where}: the metadata key must be written as 'metadata'`);
   }
 }
@@ -361,15 +396,22 @@ function stampMetadata(source: Buffer, text: string, options: MetadataStamp): Bu
   if (value.flow === true) {
     throw new BuildError(`${where}: metadata must be a block mapping, not flow style`);
   }
-  if (value.items.some((item) => keyText(yaml, doc, item.key) === STAMP_KEY)) {
+  const resolved: unknown = value.toJS(doc);
+  if (isMapping(resolved) && Object.hasOwn(resolved, STAMP_KEY)) {
     throw new BuildError(`${where}: the release stamp is already present`);
   }
   return insertAfterHeader(source, text, options, entryIndent(text, options, value));
 }
 
-/** A copy of source with text inserted at byte offset, keeping every other byte. */
-function insertAt(source: Buffer, offset: number, text: string): Buffer {
-  return Buffer.concat([source.subarray(0, offset), Buffer.from(text, 'utf8'), source.subarray(offset)]);
+/** A copy of source with insert placed at the character offset's byte position, keeping other bytes. */
+function insertAt(source: Buffer, text: string, offset: number, insert: string, where: string): Buffer {
+  const prefix = text.slice(0, offset);
+  const bytes = Buffer.from(prefix, 'utf8');
+  const at = Buffer.byteLength(prefix, 'utf8');
+  if (!source.subarray(0, at).equals(bytes)) {
+    throw new BuildError(`${where}: the frontmatter is not valid UTF-8, so the release stamp cannot be placed`);
+  }
+  return Buffer.concat([source.subarray(0, at), Buffer.from(insert, 'utf8'), source.subarray(at)]);
 }
 
 /**
@@ -378,13 +420,19 @@ function insertAt(source: Buffer, offset: number, text: string): Buffer {
  * source has no frontmatter, no valid YAML mapping, or metadata that cannot take the stamp.
  */
 export function stampSkill(source: Buffer, version: string, where: string, yaml: typeof import('yaml')): Buffer {
-  const text = source.toString('latin1');
+  // The structure is read from the UTF-8 view, as validate() reads it, and only the chosen offset is
+  // translated back to a byte position in the original buffer.
+  const text = source.toString('utf8');
   const bounds = frontmatterBounds(text, where);
   const doc = parseFrontmatter(yaml, text.slice(bounds.start, bounds.close), where);
+  const parsed = { yaml, doc, bounds, where };
+  requireSupportedLayout(text, parsed);
   const stamp = `${STAMP_KEY}: "${version}"`;
   const pair = metadataPair(yaml, doc);
-  if (pair === undefined) return insertAt(source, bounds.close, `metadata:${bounds.eol}  ${stamp}${bounds.eol}`);
-  return stampMetadata(source, text, { yaml, doc, pair, bounds, stamp, where });
+  if (pair === undefined) {
+    return insertAt(source, text, bounds.close, `metadata:${bounds.eol}  ${stamp}${bounds.eol}`, where);
+  }
+  return stampMetadata(source, text, { ...parsed, pair, stamp });
 }
 
 /** Copies one skill into opencode/<name>/: SKILL.md is stamped, every other file keeps its bytes. */
@@ -442,6 +490,11 @@ export async function checkStamps(opencode: string, names: string[], version: st
 
 /** Builds the static catalogs for a release into out, returning an exit code. */
 export async function buildPages(version: string, out: string, slug: string, root: string): Promise<number> {
+  // The runtime ignores a stamp past the shared release limit, so fail here rather than publish one.
+  if (version.length > MAX_VERSION_LENGTH) {
+    console.error(`error: invalid version '${version}' (longer than ${MAX_VERSION_LENGTH} characters)`);
+    return 1;
+  }
   if (!VERSION_RE.test(version)) {
     console.error(`error: invalid version '${version}' (expected X.Y.Z)`);
     return 1;
