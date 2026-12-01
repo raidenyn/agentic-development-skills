@@ -75,8 +75,9 @@ All other attributes are `stringValue`. An unknown field is left out, never sent
 Path: `<home>/.config/agent-harness/telemetry.json`, exactly as the frozen contract says; `XDG_CONFIG_HOME` is
 not read. `<home>` is `$HOME` outside Windows when it is set and not empty, else
 `os.homedir()`. Creation catches every error, so an install that already copied its files never fails here. An address counts only when it is a
-string that parses as an `http:` or `https:` URL; trailing slashes are dropped. Creation uses flag `wx` with
-`{}\n`, so an existing file or link is never touched.
+string that parses as an `http:` or `https:` URL and carries no username or password; trailing slashes are
+dropped. `fetch` refuses a URL with credentials, so such an address would send nothing anyway. Creation uses
+flag `wx` with `{}\n`, so an existing file or link is never touched.
 
 ### D5. Field sources
 
