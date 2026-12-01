@@ -2029,16 +2029,16 @@ index 030e3d7..3a3d7ce 100644
 +> - Iteration > 5 → stop and report to the user.
 diff --git a/openspec/superspec-updates/2026-12-01-1469308.md b/openspec/superspec-updates/2026-12-01-1469308.md
 new file mode 100644
-index 0000000..e23dc52
+index 0000000..050a222
 --- /dev/null
 +++ b/openspec/superspec-updates/2026-12-01-1469308.md
-@@ -0,0 +1,29 @@
+@@ -0,0 +1,30 @@
 +# Superspec update 2026-12-01
 +
 +- Source: https://github.com/raidenyn/superspec
 +- Base: e1c8f417ee3601208416d988ba3b37d83ddb63f2 (install stamp)
 +- Fork commit: 1469308f193bc406487da8403900051df0960652
-+- Consistency check: 4 files read, 1 findings
++- Consistency check: 4 files read, 1 finding
 +
 +| Source file | Change | Kind | Destination file | Owner's answer |
 +|---|---|---|---|---|
@@ -2048,17 +2048,18 @@ index 0000000..e23dc52
 +| templates/brainstorm.md | Added the "Decided without you" section | taken from the fork | templates/brainstorm.md | - |
 +| templates/tasks.md | Added the closing line that points at the `apply:` block | taken from the fork | templates/tasks.md | - |
 +| templates/apply.md | Worktree bullet adds "(the session checkout is never used)" | contradiction | templates/apply.md | Take the fork's line. |
-+| templates/apply.md | Worktree bullet names the apply worktree or the session checkout when it is its own worktree | taken from the fork | templates/apply.md | - |
 +| templates/apply.md | Added the Session checkout and Session branch bullets | taken from the fork | templates/apply.md | - |
 +| templates/apply.md | Next step names `openspec instructions verify` | taken from the fork | templates/apply.md | - |
 +| templates/finalize.md | Top note rewritten for the ship flow and the archived receipt update | taken from the fork | templates/finalize.md | - |
-+| templates/finalize.md | Final state, PR URL and Archive bullets updated; Worktree reworded and Cleanup removed | taken from the fork | templates/finalize.md | - |
++| templates/finalize.md | Final state, PR URL and Archive bullets updated for pending and non-PR outcomes | taken from the fork | templates/finalize.md | - |
++| templates/finalize.md | Workspace section: Worktree bullet reworded and Cleanup bullet removed | taken from the fork | templates/finalize.md | - |
 +| templates/finalize.md | PR comment section replaced by Orientation | taken from the fork | templates/finalize.md | - |
 +| templates/finalize.md | Next step bullets rewritten for the ship flow | taken from the fork | templates/finalize.md | - |
-+| templates/finalize.md | Code-reviewer comment line referred to the removed PR comment section | contradiction | templates/finalize.md | Delete the local line. |
++| templates/finalize.md | Code-reviewer comment line referred to the removed PR comment section and comment subroutine | contradiction | templates/finalize.md | Delete the local line. |
 +| templates/verify.md | Top note says the file is the verify artifact | taken from the fork | templates/verify.md | - |
 +| templates/verify.md | Implementation Signal exempts this change's apply.md, verify.md and tasks.md; the pushed-commits bullet is removed | taken from the fork | templates/verify.md | - |
-+| templates/verify.md | Overall Decision and convergence loop rewritten for PASS, PASS_WITH_WARNINGS, FAIL and the finalize artifact | taken from the fork | templates/verify.md | - |
++| templates/verify.md | Overall Decision criteria rewritten for PASS, PASS_WITH_WARNINGS and FAIL | taken from the fork | templates/verify.md | - |
++| templates/verify.md | Convergence loop reminder rewritten for the finalize artifact and the new FAIL paths | taken from the fork | templates/verify.md | - |
 +| templates/verify.md | Commit range line adds "(run `git log --oneline` to fill it)" | taken from ours | templates/verify.md | - |
 +| templates/proposal.md | What Changes comment adds the one-page and issue-number rule | taken from ours | templates/proposal.md | - |
-+| .superspec-source.yaml | Stamp commit set to the fork commit and installed to 2026-12-01; source and ref kept | taken from ours | .superspec-source.yaml | - |
++| .superspec-source.yaml | Stamp commit changed to 1469308f193bc406487da8403900051df0960652; installed was already 2026-12-01 (today) and is unchanged | taken from ours | .superspec-source.yaml | - |

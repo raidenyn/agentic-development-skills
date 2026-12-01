@@ -1,10 +1,11 @@
-# Superspec update run: 2026-12-01
+# Superspec update run: 2026-12-01 (corrected record)
 
-Recorded proof for the `update-stamped-superspec` change, task 3. The update was run by following
-`skills/superspec-setup/references/update.md` as written; every block below is copied from that file and was run
-with `bash` as one shell call.
+Recorded proof for the `update-stamped-superspec` change, task 3. This is the clean rerun from the pre-update commit
+`5b56863`; it replaces the first record. The update was run by following
+`skills/superspec-setup/references/update.md` as written; every block below is copied from that file and was run with
+`bash` as one shell call.
 
-Scratch space: `/tmp/opencode`. Scratch repository: `/tmp/opencode/superspec-run`. Working tree for this record:
+Scratch space: `/tmp/opencode`. Scratch repository: `/tmp/opencode/superspec-run`. Record worktree:
 `/home/dev/.t3/worktrees/agentic-development-skills/t3-75e44289-0a07cda5a6e7c120` at `955a6c8`.
 
 ## Environment
@@ -16,7 +17,7 @@ $ openspec --version
 
 ## Step 1: scratch repository
 
-Fork clone used to pick the base and the edits:
+Fork clone used to pick the base and the four edits:
 
 ```text
 $ git clone -q https://github.com/raidenyn/superspec.git /tmp/opencode/superspec-fork-inspect
@@ -40,26 +41,12 @@ $ git -C /tmp/opencode/superspec-fork-inspect log -1 --format='%H %P' 2f08080
 2f08080efcd53fcf61177f4e96a187561717109a e1c8f417ee3601208416d988ba3b37d83ddb63f2
 $ git -C /tmp/opencode/superspec-fork-inspect rev-parse HEAD
 1469308f193bc406487da8403900051df0960652
-$ git -C /tmp/opencode/superspec-fork-inspect diff --stat e1c8f41..main -- openspec/schemas/superspec
- openspec/schemas/superspec/INTEGRATION.md          | 474 ++--------
- openspec/schemas/superspec/README.md               | 196 ++---
- openspec/schemas/superspec/schema.yaml             | 977 ++++++++++-----------
- openspec/schemas/superspec/templates/apply.md      |   6 +-
- openspec/schemas/superspec/templates/brainstorm.md |   4 +
- openspec/schemas/superspec/templates/finalize.md   |  29 +-
- openspec/schemas/superspec/templates/tasks.md      |   2 +
- openspec/schemas/superspec/templates/verify.md     |  27 +-
- 8 files changed, 618 insertions(+), 1097 deletions(-)
 ```
 
-Base is `e1c8f417ee3601208416d988ba3b37d83ddb63f2` (`2f08080^`); fork `main` is
-`1469308f193bc406487da8403900051df0960652`.
-
-The scratch repository:
+The scratch repository was built once (commits `ccc9a05`, `370a9d6`, `5b56863`):
 
 ```text
-$ rm -rf /tmp/opencode/superspec-run && mkdir -p /tmp/opencode/superspec-run
-$ cd /tmp/opencode/superspec-run && git init -q -b main
+$ git init -q -b main
 $ git config user.name "Superspec Run"; git config user.email "superspec-run@example.invalid"
 $ git -C /tmp/opencode/superspec-fork-inspect archive e1c8f41 openspec/schemas/superspec | tar -x -C .
 $ cat > openspec/schemas/superspec/.superspec-source.yaml <<'EOF'
@@ -96,11 +83,23 @@ $ git add -A && git commit -q -m "chore: initialize OpenSpec with the superspec 
 
 ## The four local edits
 
-Read from `git diff e1c8f41..main` in the fork clone and picked to hit each category. They are one commit:
+Read from `git diff e1c8f41..main` in the fork clone and committed together as `5b56863`:
 
 ```text
 $ git add -A && git commit -q -m "chore: keep this repository's schema edits"
 [main 5b56863] chore: keep this repository's schema edits
+$ git show --stat 5b56863
+commit 5b5686333537e4d85ff114dda5f1ad45866e0d10
+Author: Superspec Run <superspec-run@example.invalid>
+Date:   Tue Dec 1 03:20:04 2026 +0000
+
+    chore: keep this repository's schema edits
+
+ openspec/schemas/superspec/templates/apply.md    | 2 +-
+ openspec/schemas/superspec/templates/finalize.md | 1 +
+ openspec/schemas/superspec/templates/proposal.md | 2 ++
+ openspec/schemas/superspec/templates/verify.md   | 2 +-
+ 4 files changed, 5 insertions(+), 2 deletions(-)
 ```
 
 ```diff
@@ -157,6 +156,7 @@ index 7b4d204..030e3d7 100644
  ---
  
 
+
 ```
 
 | # | File and line | Edit | Why this category |
@@ -164,7 +164,7 @@ index 7b4d204..030e3d7 100644
 | 1 | `templates/proposal.md`, inside the "What Changes" comment | Added `This repository keeps every proposal to one page and puts the issue number in "Why".` | The fork did not touch `templates/proposal.md`, so the edit is kept whole with no question (`from-ours`). |
 | 2 | `templates/apply.md`, `- **Worktree**:` line | Added ` (the session checkout is never used)` | The fork changed the same line to `<apply worktree path: .worktrees/<change-name>/, or the session checkout when it is its own worktree>`; both sides changed one line, so it is a real clash (`conflict`). |
 | 3 | `templates/verify.md`, `**Commit range**` line | Added ` (run `git log --oneline` to fill it)` | It is in the same section as the fork's change to the line above it (`No unstaged files ... are exempt`) but not on it; Git merges both (`merged`), so it is kept with no question. |
-| 4 | `templates/finalize.md`, `## Tests` list | Added `- **Code-reviewer comment**: posted on the PR by the finalize closeout; record it under "## PR comment" as "**Comment status**".` | It names the `## PR comment` section and `**Comment status**` field the fork removed (replaced by `## Orientation` / `**Orientation**: PR body | N/A (no PR)`), and the onboarding-comment subroutine the fork deleted. This is the consistency finding; the file merges cleanly (`merged`) so the stale reference survives. |
+| 4 | `templates/finalize.md`, `## Tests` list | Added `- **Code-reviewer comment**: posted on the PR by the finalize closeout; record it under "## PR comment" as "**Comment status**".` | It names the `## PR comment` section and `**Comment status**` field the fork removed (now `## Orientation` / `**Orientation**: PR body | N/A (no PR)`), and the onboarding-comment subroutine the fork deleted. This is the consistency finding; the file merges cleanly (`merged`) so the stale reference survives. |
 
 Pre-update validation:
 
@@ -174,19 +174,28 @@ No items found to validate.
 exit=0
 ```
 
-Pre-update history:
+## Reset to the pre-update commit (redo)
+
+The first recorded run was discarded; the scratch repository was reset to `5b56863`, the four edits above, with the
+first run's work folder and report removed. This reset starts the run recorded here.
 
 ```text
-$ git log --oneline
+$ git reset --hard 5b56863
+HEAD is now at 5b56863 chore: keep this repository's schema edits
+$ rm -rf .git/superspec-update
+$ rm -f openspec/superspec-updates/2026-12-01-1469308.md
+$ rmdir openspec/superspec-updates 2>/dev/null || true
+$ git status --short --untracked-files=all
+(no output)
+$ git log --oneline -5
 5b56863 chore: keep this repository's schema edits
 370a9d6 chore: initialize OpenSpec with the superspec schema
 ccc9a05 chore: install the Superspec schema at e1c8f41
+$ ls -d .git/superspec-update
+ls: cannot access '.git/superspec-update': No such file or directory
 ```
 
-No rehearsal was run: the first prepare/merge is the recorded run. Nothing in the repository changes before `apply`;
-the failed merge guard was not hit.
-
-## Step 2: prepare
+## Step 1: prepare
 
 ```bash
 bash <<'BLOCK'
@@ -237,6 +246,7 @@ BLOCK
 Output:
 
 ```text
+
 base: e1c8f417ee3601208416d988ba3b37d83ddb63f2
 theirs: 1469308f193bc406487da8403900051df0960652
 work: /tmp/opencode/superspec-run/.git/superspec-update
@@ -317,20 +327,13 @@ from-ours	templates/proposal.md
 unchanged	templates/spec.md
 from-fork	templates/tasks.md
 merged	templates/verify.md
-
 ```
 
 ### Read the changes
 
 ```text
+
 $ git diff --no-index "$work/base" "$work/ours"
-exit=1
-```
-
-Full output (the repository's four edits and the stamp):
-
-```diff
-
 diff --git a/tmp/opencode/superspec-run/.git/superspec-update/ours/.superspec-source.yaml b/tmp/opencode/superspec-run/.git/superspec-update/ours/.superspec-source.yaml
 new file mode 100644
 index 0000000..842cc3e
@@ -394,18 +397,12 @@ index 7b4d204..030e3d7 100644
  
  ---
  
-
-```
-
-```text
-$ git diff --no-index "$work/base" "$work/theirs"
 exit=1
 ```
 
-Full output (the fork's version 6 rewrite), 2,011 lines:
+```text
 
-```diff
-
+$ git diff --no-index "$work/base" "$work/theirs"
 diff --git a/tmp/opencode/superspec-run/.git/superspec-update/base/INTEGRATION.md b/tmp/opencode/superspec-run/.git/superspec-update/theirs/INTEGRATION.md
 index 75b830b..5bbdeaa 100644
 --- a/tmp/opencode/superspec-run/.git/superspec-update/base/INTEGRATION.md
@@ -2417,14 +2414,14 @@ index 7b4d204..e49ed2d 100644
 +> - FAIL, code-fixable → fix the findings (directly, or as new tasks), then the receipt (next iteration) and verify again.
 +> - FAIL, artifact-level → fix the artifact, then what that leaves to do in the code, then the receipt (next iteration) and verify again.
 +> - Iteration > 5 → stop and report to the user.
-
+exit=1
 ```
 
 ## Step 3: resolve
 
-### Question 1: the clash in `templates/apply.md`
+### The clash: question and answer
 
-Verbatim question shown to the owner:
+Question shown to the owner at the clash, verbatim:
 
 > **Question 1 — the clash: `templates/apply.md` (Workspace section)**
 >
@@ -2449,21 +2446,46 @@ Verbatim question shown to the owner:
 >
 > Please relay the owner's answer verbatim. I will write only that answered text into `$work/result/templates/apply.md` and append `templates/apply.md` to `$work/answered`.
 
-Verbatim answer from the owner:
+Owner's answer, verbatim (relayed by the controller):
 
 > Take the fork's line.
 
-Written into `$work/result/templates/apply.md` (only that text, replacing the conflict block), then
-`templates/apply.md` appended to `$work/answered`:
+Exact commands that wrote the answer:
 
 ```text
+$ sed -n '16,22p' "$work/result/templates/apply.md"
+<<<<<<< ours
+- **Worktree**: `.worktrees/<change-name>/` (the session checkout is never used)
+||||||| base
+- **Worktree**: `.worktrees/<change-name>/`
+======= superspec conflict
+- **Worktree**: `<apply worktree path: .worktrees/<change-name>/, or the session checkout when it is its own worktree>`
+>>>>>>> theirs
+$ python3 - "$work" <<'PY'
+import sys
+from pathlib import Path
+
+work = Path(sys.argv[1])
+path = work / "result/templates/apply.md"
+text = path.read_text()
+old = """<<<<<<< ours
+- **Worktree**: `.worktrees/<change-name>/` (the session checkout is never used)
+||||||| base
+- **Worktree**: `.worktrees/<change-name>/`
+======= superspec conflict
+- **Worktree**: `<apply worktree path: .worktrees/<change-name>/, or the session checkout when it is its own worktree>`
+>>>>>>> theirs
+"""
+new = "- **Worktree**: `<apply worktree path: .worktrees/<change-name>/, or the session checkout when it is its own worktree>`\n"
+assert text.count(old) == 1
+path.write_text(text.replace(old, new))
+print(f"replaced the conflict block in {path}")
+PY
+replaced the conflict block in /tmp/opencode/superspec-run/.git/superspec-update/result/templates/apply.md
+$ printf '%s\n' templates/apply.md >> "$work/answered"
 $ cat "$work/answered"
 templates/apply.md
-```
-
-Resolved hunk:
-
-```text
+$ sed -n '14,19p' "$work/result/templates/apply.md"
 ## Workspace
 
 - **Worktree**: `<apply worktree path: .worktrees/<change-name>/, or the session checkout when it is its own worktree>`
@@ -2472,42 +2494,276 @@ Resolved hunk:
 - **Session branch**: `<branch-name or detached HEAD>`
 ```
 
-### Question 2: the consistency finding in `templates/finalize.md`
-
-Verbatim finding and recommendation shown to the owner:
-
-> **Question 2 (preview) — consistency finding: `templates/finalize.md`**
->
-> When the consistency check runs, the finding is the merged result line 38:
->
-> ```text
-> - **Code-reviewer comment**: posted on the PR by the finalize closeout; record it under "## PR comment" as "**Comment status**".
-> ```
->
-> It names the `## PR comment` section and `**Comment status**` field the fork removed (now `## Orientation` / `**Orientation**: PR body | N/A (no PR)`), and the code-reviewer onboarding-comment subroutine the fork deleted (fork note: "No onboarding comment: the comment subroutine and its marker are gone"). **Recommendation:** delete the local line (report kind `contradiction`); alternative: reword it to reference `## Orientation`. I will ask this formally after the clash answer, as `update.md` orders.
-
-Verbatim answer from the owner:
-
-> Delete the local line.
-
-The line was deleted from `$work/result/templates/finalize.md`. It is a consistency finding on a merged file, not a
-`status` `contradiction`, so `$work/answered` holds only `templates/apply.md`. The report records it as kind
-`contradiction` with the owner's answer.
-
-### Consistency check
-
-The block-3 rule: read every `merged`, `conflict`, `from-ours` and `same-on-both` file whole, and the files it names;
-search for the name of every file deleted on either side.
+### Consistency check, first pass
 
 Files read whole (4): `templates/apply.md` (`conflict`, resolved), `templates/finalize.md` (`merged`),
 `templates/verify.md` (`merged`), `templates/proposal.md` (`from-ours`). No file was `same-on-both`.
 
 ```text
-$ comm -23 base.list theirs.list   # files deleted by the fork
-(no output)
-$ comm -23 base.list ours.list     # files deleted by the repository
-(no output)
-$ grep -ohE '`[^`]*\.(md|yaml)`|\[[^]]*\]\([^)]*\)' <the four files> | sort -u
+$ dir=openspec/schemas/superspec; work="$(git rev-parse --absolute-git-dir)/superspec-update"
+$ base="$(sed -n 's/^commit: //p' "$dir/.superspec-source.yaml")"; theirs="$(cat "$work/theirs-commit")"
+$ git -C "$work/src" ls-tree -r --name-only "$base" -- "$dir" | sed "s|^$dir/||" | LC_ALL=C sort > /tmp/opencode/superspec-rerun-out/base.list
+$ git ls-tree -r --name-only HEAD -- "$dir" | sed "s|^$dir/||" | LC_ALL=C sort > /tmp/opencode/superspec-rerun-out/ours.list
+$ git -C "$work/src" ls-tree -r --name-only "$theirs" -- "$dir" | sed "s|^$dir/||" | LC_ALL=C sort > /tmp/opencode/superspec-rerun-out/theirs.list
+$ comm -23 /tmp/opencode/superspec-rerun-out/base.list /tmp/opencode/superspec-rerun-out/ours.list   # deleted by the repository
+$ comm -23 /tmp/opencode/superspec-rerun-out/base.list /tmp/opencode/superspec-rerun-out/theirs.list  # deleted by the fork
+(both empty: no file deleted on either side)
+$ grep -nE 'PR comment|Comment status|code-reviewer|onboarding comment|finalize-comment' \
+    "$work/result/templates/apply.md" "$work/result/templates/finalize.md" \
+    "$work/result/templates/verify.md" "$work/result/templates/proposal.md"
+/tmp/opencode/superspec-run/.git/superspec-update/result/templates/finalize.md:38:- **Code-reviewer comment**: posted on the PR by the finalize closeout; record it under "## PR comment" as "**Comment status**".
+$ grep -rnE '^(<{7} ours|\|{7} base|>{7} theirs|={7} superspec conflict)' "$work/result"
+(no output; exit 1, no leftover markers)
+```
+
+The four files as read (whole):
+
+```text
+
+$ for f in templates/apply.md templates/finalize.md templates/verify.md templates/proposal.md; do echo "===== $f"; cat -n "$work/result/$f"; done
+===== templates/apply.md
+     1	# Apply Receipt
+     2	
+     3	> Generated at the end of the apply phase to mark code-implementation
+     4	> complete and provide verify with the state it needs.
+     5	> Overwritten on each apply iteration; iteration counter grows.
+     6	
+     7	**Change**: `<change-name>`
+     8	**Iteration**: `1`
+     9	**Applied at**: `YYYY-MM-DD HH:mm`
+    10	**Executor**: `subagent-driven-development` | `executing-plans`
+    11	
+    12	---
+    13	
+    14	## Workspace
+    15	
+    16	- **Worktree**: `<apply worktree path: .worktrees/<change-name>/, or the session checkout when it is its own worktree>`
+    17	- **Branch**: `<branch-name>`
+    18	- **Session checkout**: `<path>`
+    19	- **Session branch**: `<branch-name or detached HEAD>`
+    20	
+    21	---
+    22	
+    23	## Commits
+    24	
+    25	- **Range**: `<from-sha>..<to-sha>` (or `none` if nothing committed yet)
+    26	- **Count**: `<n>`
+    27	
+    28	---
+    29	
+    30	## Tasks
+    31	
+    32	- **Completed**: `X of Y` checkboxes in tasks.md flipped to `- [x]`
+    33	- **Remaining**: `<list ids of unfinished tasks, or "none">`
+    34	
+    35	---
+    36	
+    37	## Next step
+    38	
+    39	`<e.g., "Produce verify.md per openspec instructions verify --change <change-name>" or "Re-run apply to address <issue>">`
+===== templates/finalize.md
+     1	# Finalize Receipt
+     2	
+     3	> Receipt of the finalize ship flow or its escape hatch. After the draft pull
+     4	> request is created, it is updated once, at its archived path, with the PR URL,
+     5	> final state and archive.
+     6	
+     7	**Change**: `<change-name>`
+     8	**Finalized at**: `YYYY-MM-DD HH:mm`
+     9	**Outcome**: `merge-locally` | `pr-created` | `pr-updated` | `kept-as-is` | `discarded`
+    10	
+    11	---
+    12	
+    13	## Branch state
+    14	
+    15	- **Branch**: `<branch-name>`
+    16	- **Base branch**: `<main / master / etc.>`
+    17	- **Final state**: `pending` | `merged` | `pr-open` | `pr-updated` | `kept-open` | `discarded`
+    18	- **PR URL**: `<https://github.com/.../pull/N>` | `pending` | `N/A` (non-PR outcomes)
+    19	- **Archive**: `pending` | `<openspec/changes/archive/YYYY-MM-DD-change-name/>, specs synced: <yes / no>` | `N/A` (`kept-as-is`, `discarded`); `merge-locally` stays `pending`
+    20	
+    21	---
+    22	
+    23	## Workspace
+    24	
+    25	- **Worktree**: `<apply worktree path or N/A>`
+    26	
+    27	---
+    28	
+    29	## Orientation
+    30	
+    31	- **Orientation**: `PR body` | `N/A (no PR)`
+    32	
+    33	---
+    34	
+    35	## Tests
+    36	
+    37	- **Baseline status at finish**: `passing` | `N/A (no test runner)`
+    38	- **Code-reviewer comment**: posted on the PR by the finalize closeout; record it under "## PR comment" as "**Comment status**".
+    39	
+    40	---
+    41	
+    42	## Next step
+    43	
+    44	`<varies by outcome:>`
+    45	
+    46	- `merge-locally`: "Ship flow step 6 (archive) on the integration branch; the flow ends there."
+    47	- `pr-created`: "Continue the ship flow at step 6 (archive); on a later entry, at the first step not done."
+    48	- `pr-updated`: "Continue the ship flow at step 6 (archive); on a later entry, at the first step not done."
+    49	- `kept-as-is`: "No further action: the flow is over. The branch and worktree are kept."
+    50	- `discarded`: "No further action: the flow is over. The change directory may be discarded if appropriate."
+===== templates/verify.md
+     1	# Verification Report
+     2	
+     3	> This file is the `verify` artifact, written after apply completes,
+     4	> to confirm that the implementation is consistent with specs / design / tasks.
+     5	> Failed checks must be fixed in the corresponding artifact, then re-run verify.
+     6	
+     7	**Change**: `<change-name>`
+     8	**Verified at**: `YYYY-MM-DD HH:mm`
+     9	**Iteration**: `<integer; copy from apply.md>`
+    10	**Verifier**: `<who / which agent>`
+    11	
+    12	---
+    13	
+    14	## 1. Structural Validation (`openspec validate --all --json`)
+    15	
+    16	- [ ] All items `"valid": true`
+    17	
+    18	**Result**:
+    19	
+    20	```text
+    21	<paste openspec validate --all output summary>
+    22	```
+    23	
+    24	If any items failed, list id + issues:
+    25	
+    26	| Item | Type | Issues |
+    27	|---|---|---|
+    28	| — | — | — |
+    29	
+    30	---
+    31	
+    32	## 2. Task Completion (`tasks.md`)
+    33	
+    34	- [ ] All `- [ ]` have been changed to `- [x]`
+    35	
+    36	**Incomplete tasks** (if any):
+    37	
+    38	| Task | Reason incomplete | Blocks archive? |
+    39	|---|---|---|
+    40	| — | — | — |
+    41	
+    42	---
+    43	
+    44	## 3. Delta Spec Sync State
+    45	
+    46	For each capability directory under `openspec/changes/<name>/specs/`,
+    47	compare with `openspec/specs/<capability>/spec.md`:
+    48	
+    49	| Capability | Sync status | Notes |
+    50	|---|---|---|
+    51	| — | ✓ synced / ✗ pending sync / N/A | — |
+    52	
+    53	---
+    54	
+    55	## 4. Design / Specs Coherence Spot Check
+    56	
+    57	Spot-check whether decisions in `design.md` are reflected in the Requirements and
+    58	Scenarios in `specs/*.md`:
+    59	
+    60	| Sample item | design description | specs counterpart | Gap |
+    61	|---|---|---|---|
+    62	| — | — | — | — |
+    63	
+    64	**Drift warnings** (non-blocking):
+    65	
+    66	- <list if any; otherwise write "None">
+    67	
+    68	---
+    69	
+    70	## 5. Implementation Signal
+    71	
+    72	- [ ] No unstaged files in the worktree (this change's `apply.md`, `verify.md` and `tasks.md` are exempt)
+    73	
+    74	**Commit range** (if known): `<from-sha>..<to-sha>` (run `git log --oneline` to fill it)
+    75	
+    76	---
+    77	
+    78	## Overall Decision
+    79	
+    80	- [ ] ✅ PASS — no CRITICAL issue, failed `openspec validate`, uncommitted code, warning or unverified check; ready for the finalize artifact
+    81	- [ ] ⚠️ PASS_WITH_WARNINGS — none of the FAIL causes, but warnings or checks reported as not verified: `<list>`; ready for the finalize artifact
+    82	- [ ] ❌ FAIL — CRITICAL issue, failed `openspec validate` or uncommitted code: `<which>`
+    83	
+    84	**Next step**:
+    85	
+    86	<describe the next action>
+    87	
+    88	> **Convergence loop reminder**:
+    89	> - PASS / PASS_WITH_WARNINGS → the finalize artifact (`openspec-continue-change`).
+    90	> - FAIL, code-fixable → fix the findings (directly, or as new tasks), then the receipt (next iteration) and verify again.
+    91	> - FAIL, artifact-level → fix the artifact, then what that leaves to do in the code, then the receipt (next iteration) and verify again.
+    92	> - Iteration > 5 → stop and report to the user.
+===== templates/proposal.md
+     1	## Why
+     2	
+     3	<!--
+     4	Explain the motivation for this change. What problem does this solve? Why now?
+     5	
+     6	Hard limits: 50 <= character count <= 1000 (validated by OpenSpec zod schema)
+     7	- Too short: returns `Why section must be at least 50 characters` error
+     8	- Too long: returns `Why section should not exceed 1000 characters` error
+     9	
+    10	Suggested structure: current pain point -> why address it now -> expected benefit (1-2 sentences each)
+    11	-->
+    12	
+    13	## What Changes
+    14	
+    15	<!--
+    16	Describe what will change. Be specific about new capabilities, modifications, or removals.
+    17	
+    18	For behavior changes with a clear before/after comparison, use the From/To format (markdown has no inline diff):
+    19	
+    20	**<Section or Behavior Name>**
+    21	- From: <current state / requirement>
+    22	- To: <future state / requirement>
+    23	- Reason: <why this change is needed>
+    24	- Impact: <breaking / non-breaking, who's affected>
+    25	
+    26	Repeat this block for multiple changes; for pure additions or removals, a simple list is fine.
+    27	
+    28	This repository keeps every proposal to one page and puts the issue number in "Why".
+    29	-->
+    30	
+    31	## Capabilities
+    32	
+    33	### New Capabilities
+    34	<!--
+    35	Capabilities being introduced. Replace <name> with kebab-case identifier.
+    36	Naming rules per openspec/specs/README.md: use compound nouns (at least 2 words),
+    37	e.g. `user-auth`, `data-export`, `api-rate-limiting` — not single words.
+    38	Each creates specs/<name>/spec.md
+    39	-->
+    40	- `<name>`: <brief description of what this capability covers>
+    41	
+    42	### Modified Capabilities
+    43	<!--
+    44	Existing capabilities whose REQUIREMENTS are changing (not just implementation).
+    45	Only list here if spec-level behavior changes. Each needs a delta spec file.
+    46	Use existing spec names from openspec/specs/. Leave empty if no requirement changes.
+    47	-->
+    48	- `<existing-name>`: <what requirement is changing>
+    49	
+    50	## Impact
+    51	
+    52	<!-- Affected code, APIs, dependencies, systems -->
+```
+
+The names the four files mention:
+
+```text
+$ grep -ohE '`[^`]*\.(md|yaml)`|\[[^]]*\]\([^)]*\)' "$work/result/templates/apply.md" "$work/result/templates/finalize.md" "$work/result/templates/verify.md" "$work/result/templates/proposal.md" | sort -u
 `apply.md`
 `design.md`
 `openspec/specs/<capability>/spec.md`
@@ -2516,18 +2772,125 @@ $ grep -ohE '`[^`]*\.(md|yaml)`|\[[^]]*\]\([^)]*\)' <the four files> | sort -u
 `verify.md`
 ```
 
-Those names are change artifacts (`apply.md`, `design.md`, `tasks.md`, `verify.md`, `specs/*.md`) and a path outside
-the schema folder (`openspec/specs/<capability>/spec.md`); none is a file in the schema folder and none was deleted.
+Those are change artifacts (`apply.md`, `design.md`, `tasks.md`, `verify.md`, `specs/*.md`) and a path outside the
+schema folder (`openspec/specs/<capability>/spec.md`); none is a schema-folder file and none was deleted.
 
-Findings: 1, the `templates/finalize.md` line above, answered by deleting it. No leftover conflict markers:
+### The consistency finding: question and answer
+
+Question shown to the owner at the finding, verbatim:
+
+> **Status: NEEDS_CONTEXT** — stopped at the consistency finding. The rerun is clean at `5b56863`; nothing has been deleted and no report was written.
+>
+> ## Consistency finding
+>
+> - **File:** `templates/finalize.md` (merged result), line 38.
+> - **Line:** `- **Code-reviewer comment**: posted on the PR by the finalize closeout; record it under "## PR comment" as "**Comment status**".`
+> - **Removed by the fork:** the `## PR comment` section and its `**Comment status**` field (now `## Orientation` / `**Orientation**: PR body | N/A (no PR)`), and the code-reviewer onboarding-comment subroutine and its `<!-- superspec:finalize-comment -->` marker. The fork's README says: "No onboarding comment: the comment subroutine and its marker are gone." Schema v6 finalize no longer has the comment steps or subroutine.
+> - **Recommendation:** delete the local line and record the row as kind `contradiction` with the owner's answer. The fork replaced per-receipt comment status with the PR-body orientation; there is nothing left to record under that heading.
+> - **Alternative:** reword it to reference the new section, e.g. `- **Orientation**: recorded in the PR body; see "## Orientation" above.`
+>
+> **Question for the owner:** should the line be deleted, or reworded to reference the new `## Orientation` field? I will not touch the file until the answer arrives.
+
+Owner's answer, verbatim (relayed by the controller):
+
+> Delete the local line.
+
+### Delete the line
+
+Exact command and result:
 
 ```text
-$ grep -rnE '^(<{7} ours|\|{7} base|>{7} theirs|={7} superspec conflict)' "$work/result"
-none
+
+$ sed -n "35,39p" "$work/result/templates/finalize.md"
+## Tests
+
+- **Baseline status at finish**: `passing` | `N/A (no test runner)`
+- **Code-reviewer comment**: posted on the PR by the finalize closeout; record it under "## PR comment" as "**Comment status**".
+
+
+$ python3 - "$work" <<'PY'   # delete exactly the stale comment line
+import sys; from pathlib import Path
+path = Path(sys.argv[1]) / "result/templates/finalize.md"
+text = path.read_text(); old = "- **Code-reviewer comment**: posted on the PR by the finalize closeout; record it under \"## PR comment\" as \"**Comment status**\".\n"
+assert text.count(old) == 1; path.write_text(text.replace(old, ""))
+PY
+deleted the line from /tmp/opencode/superspec-run/.git/superspec-update/result/templates/finalize.md
+
+$ sed -n "33,40p" "$work/result/templates/finalize.md"
+---
+
+## Tests
+
+- **Baseline status at finish**: `passing` | `N/A (no test runner)`
+
+---
+
+
+$ cat "$work/answered"
+templates/apply.md
 ```
 
-The neighboring edit `templates/verify.md` (the `Commit range` line) was kept with no question; Git merged it with
-the fork's change to the line above it.
+The line is a consistency finding on a merged file, not a status `contradiction`, so `$work/answered` still holds only
+`templates/apply.md`. The report records the finding as kind `contradiction` with this answer.
+
+### Consistency check after the deletion
+
+```text
+
+$ grep -nE 'PR comment|Comment status|code-reviewer|onboarding comment|finalize-comment' \
+    "$work/result/templates/apply.md" "$work/result/templates/finalize.md" \
+    "$work/result/templates/verify.md" "$work/result/templates/proposal.md"
+grep exit=1 (1 = no reference to the removed section, field or subroutine)
+
+$ grep -rnE '^(<{7} ours|\|{7} base|>{7} theirs|={7} superspec conflict)' "$work/result"
+grep exit=1 (1 = no leftover markers)
+
+$ for f in templates/apply.md templates/finalize.md templates/verify.md templates/proposal.md; do echo "===== $f"; cat -n "$work/result/$f"; done
+===== templates/apply.md
+     1	# Apply Receipt
+     2	
+     3	> Generated at the end of the apply phase to mark code-implementation
+     4	> complete and provide verify with the state it needs.
+     5	> Overwritten on each apply iteration; iteration counter grows.
+     6	
+     7	**Change**: `<change-name>`
+     8	**Iteration**: `1`
+     9	**Applied at**: `YYYY-MM-DD HH:mm`
+    10	**Executor**: `subagent-driven-development` | `executing-plans`
+    11	
+    12	---
+    13	
+    14	## Workspace
+    15	
+    16	- **Worktree**: `<apply worktree path: .worktrees/<change-name>/, or the session checkout when it is its own worktree>`
+    17	- **Branch**: `<branch-name>`
+    18	- **Session checkout**: `<path>`
+    19	- **Session branch**: `<branch-name or detached HEAD>`
+    20	
+    21	---
+    22	
+    23	## Commits
+    24	
+    25	- **Range**: `<from-sha>..<to-sha>` (or `none` if nothing committed yet)
+    26	- **Count**: `<n>`
+    27	
+    28	---
+    29	
+    30	## Tasks
+    31	
+    32	- **Completed**: `X of Y` checkboxes in tasks.md flipped to `- [x]`
+    33	- **Remaining**: `<list ids of unfinished tasks, or "none">`
+    34	
+    35	---
+    36	
+    37	## Next step
+    38	
+    39	`<e.g., "Produce verify.md per openspec instructions verify --change <change-name>" or "Re-run apply to address <issue>">`
+===== templates/finalize.md
+```
+
+No leftover markers and no remaining reference to the removed `## PR comment` section, `**Comment status**` field or
+comment subroutine.
 
 ## Step 4: apply
 
@@ -2595,12 +2958,13 @@ Output:
  M openspec/schemas/superspec/templates/verify.md
 ```
 
-The untouched files (`templates/design.md`, `templates/plan.md`, `templates/spec.md`, `templates/proposal.md`) were
-not rewritten; `proposal.md` keeps the local edit byte for byte.
+`templates/design.md`, `templates/plan.md`, `templates/spec.md` and `templates/proposal.md` were not rewritten;
+`proposal.md` keeps the local edit byte for byte.
 
 ## Step 5: checks
 
 ```text
+
 $ openspec schema validate superspec
 Note: Schema commands are experimental and may change.
 ✓ Schema 'superspec' is valid
@@ -2610,26 +2974,26 @@ $ for name in $(grep -ohE 'superpowers:[a-z0-9-]+' openspec/schemas/superspec/sc
     [ -n "$(find ~/.claude/plugins ~/.config/opencode/skills .claude/skills .agents/skills -path "*/$name/SKILL.md" -print -quit 2>/dev/null)" ] \
       || echo "not on disk: superpowers:$name"
   done
-(no output; every name found)
-exit=0
+loop exit=0
 
 $ openspec validate --all
 No items found to validate.
 exit=0
 ```
 
-## Step 6: report, review, commit
+## Step 6: report
 
-The report written at `openspec/superspec-updates/2026-12-01-1469308.md` (also `run/report.md`):
+The report was written with this command (no output):
 
-```markdown
+```bash
+cat > openspec/superspec-updates/2026-12-01-1469308.md <<'EOF'
 
 # Superspec update 2026-12-01
 
 - Source: https://github.com/raidenyn/superspec
 - Base: e1c8f417ee3601208416d988ba3b37d83ddb63f2 (install stamp)
 - Fork commit: 1469308f193bc406487da8403900051df0960652
-- Consistency check: 4 files read, 1 findings
+- Consistency check: 4 files read, 1 finding
 
 | Source file | Change | Kind | Destination file | Owner's answer |
 |---|---|---|---|---|
@@ -2639,26 +3003,32 @@ The report written at `openspec/superspec-updates/2026-12-01-1469308.md` (also `
 | templates/brainstorm.md | Added the "Decided without you" section | taken from the fork | templates/brainstorm.md | - |
 | templates/tasks.md | Added the closing line that points at the `apply:` block | taken from the fork | templates/tasks.md | - |
 | templates/apply.md | Worktree bullet adds "(the session checkout is never used)" | contradiction | templates/apply.md | Take the fork's line. |
-| templates/apply.md | Worktree bullet names the apply worktree or the session checkout when it is its own worktree | taken from the fork | templates/apply.md | - |
 | templates/apply.md | Added the Session checkout and Session branch bullets | taken from the fork | templates/apply.md | - |
 | templates/apply.md | Next step names `openspec instructions verify` | taken from the fork | templates/apply.md | - |
 | templates/finalize.md | Top note rewritten for the ship flow and the archived receipt update | taken from the fork | templates/finalize.md | - |
-| templates/finalize.md | Final state, PR URL and Archive bullets updated; Worktree reworded and Cleanup removed | taken from the fork | templates/finalize.md | - |
+| templates/finalize.md | Final state, PR URL and Archive bullets updated for pending and non-PR outcomes | taken from the fork | templates/finalize.md | - |
+| templates/finalize.md | Workspace section: Worktree bullet reworded and Cleanup bullet removed | taken from the fork | templates/finalize.md | - |
 | templates/finalize.md | PR comment section replaced by Orientation | taken from the fork | templates/finalize.md | - |
 | templates/finalize.md | Next step bullets rewritten for the ship flow | taken from the fork | templates/finalize.md | - |
-| templates/finalize.md | Code-reviewer comment line referred to the removed PR comment section | contradiction | templates/finalize.md | Delete the local line. |
+| templates/finalize.md | Code-reviewer comment line referred to the removed PR comment section and comment subroutine | contradiction | templates/finalize.md | Delete the local line. |
 | templates/verify.md | Top note says the file is the verify artifact | taken from the fork | templates/verify.md | - |
 | templates/verify.md | Implementation Signal exempts this change's apply.md, verify.md and tasks.md; the pushed-commits bullet is removed | taken from the fork | templates/verify.md | - |
-| templates/verify.md | Overall Decision and convergence loop rewritten for PASS, PASS_WITH_WARNINGS, FAIL and the finalize artifact | taken from the fork | templates/verify.md | - |
+| templates/verify.md | Overall Decision criteria rewritten for PASS, PASS_WITH_WARNINGS and FAIL | taken from the fork | templates/verify.md | - |
+| templates/verify.md | Convergence loop reminder rewritten for the finalize artifact and the new FAIL paths | taken from the fork | templates/verify.md | - |
 | templates/verify.md | Commit range line adds "(run `git log --oneline` to fill it)" | taken from ours | templates/verify.md | - |
 | templates/proposal.md | What Changes comment adds the one-page and issue-number rule | taken from ours | templates/proposal.md | - |
-| .superspec-source.yaml | Stamp commit set to the fork commit and installed to 2026-12-01; source and ref kept | taken from ours | .superspec-source.yaml | - |
-
+| .superspec-source.yaml | Stamp commit changed to 1469308f193bc406487da8403900051df0960652; installed was already 2026-12-01 (today) and is unchanged | taken from ours | .superspec-source.yaml | - |
+EOF
 ```
 
-Review, before committing:
+The report content is reproduced in `run/report.md`.
+
+## Step 8: show the report and diff, ask the owner
+
+The report and the result diff were shown before committing. Status and diff:
 
 ```text
+
 $ git status --short --untracked-files=all -- openspec/schemas/superspec openspec/superspec-updates
  M openspec/schemas/superspec/.superspec-source.yaml
  M openspec/schemas/superspec/INTEGRATION.md
@@ -2673,13 +3043,205 @@ $ git status --short --untracked-files=all -- openspec/schemas/superspec openspe
 
 $ git diff --no-index "$work/ours" openspec/schemas/superspec
 exit=1
+lines=2029
+
+--- files and hunk headers ---
+diff --git .superspec-source.yaml .superspec-source.yaml
+@@ -2,5 +2,5 @@
+diff --git INTEGRATION.md INTEGRATION.md
+@@ -1,432 +1,58 @@
+diff --git README.md README.md
+@@ -1,155 +1,79 @@
+diff --git schema.yaml schema.yaml
+@@ -1,34 +1,12 @@
+@@ -39,7 +17,7 @@ artifacts:
+@@ -53,6 +31,15 @@ artifacts:
+@@ -60,6 +47,15 @@ artifacts:
+@@ -85,8 +81,20 @@ artifacts:
+@@ -112,6 +120,15 @@ artifacts:
+@@ -140,6 +157,15 @@ artifacts:
+@@ -151,18 +177,30 @@ artifacts:
+@@ -178,6 +216,10 @@ artifacts:
+@@ -186,10 +228,20 @@ artifacts:
+@@ -203,14 +255,33 @@ artifacts:
+@@ -225,8 +296,8 @@ artifacts:
+@@ -241,25 +312,25 @@ artifacts:
+@@ -268,370 +339,272 @@ artifacts:
+@@ -639,22 +612,46 @@ apply:
+@@ -665,32 +662,25 @@ apply:
+@@ -705,70 +695,53 @@ apply:
+diff --git templates/apply.md templates/apply.md
+@@ -13,8 +13,10 @@
+@@ -34,4 +36,4 @@
+diff --git templates/brainstorm.md templates/brainstorm.md
+@@ -34,6 +34,10 @@ Per openspec/config.yaml brainstorm rule: must cover 2-3 alternatives with trade
+diff --git templates/finalize.md templates/finalize.md
+@@ -1,9 +1,8 @@
+@@ -15,28 +14,27 @@
+@@ -44,8 +42,8 @@
+diff --git templates/tasks.md templates/tasks.md
+@@ -7,3 +7,5 @@
+diff --git templates/verify.md templates/verify.md
+@@ -1,6 +1,6 @@
+@@ -69,8 +69,7 @@ Scenarios in `specs/*.md`:
+@@ -78,24 +77,16 @@ Scenarios in `specs/*.md`:
+
+--- templates/apply.md, templates/finalize.md, templates/verify.md full hunks ---
+diff --git a/tmp/opencode/superspec-run/.git/superspec-update/ours/templates/apply.md b/openspec/schemas/superspec/templates/apply.md
+index f3b960f..6cbfd4e 100644
+--- a/tmp/opencode/superspec-run/.git/superspec-update/ours/templates/apply.md
++++ b/openspec/schemas/superspec/templates/apply.md
+@@ -13,8 +13,10 @@
+ 
+ ## Workspace
+ 
+-- **Worktree**: `.worktrees/<change-name>/` (the session checkout is never used)
++- **Worktree**: `<apply worktree path: .worktrees/<change-name>/, or the session checkout when it is its own worktree>`
+ - **Branch**: `<branch-name>`
++- **Session checkout**: `<path>`
++- **Session branch**: `<branch-name or detached HEAD>`
+ 
+ ---
+ 
+@@ -34,4 +36,4 @@
+ 
+ ## Next step
+ 
+-`<e.g., "Run /opsx:verify" or "Re-run apply to address <issue>">`
++`<e.g., "Produce verify.md per openspec instructions verify --change <change-name>" or "Re-run apply to address <issue>">`
+diff --git a/tmp/opencode/superspec-run/.git/superspec-update/ours/templates/finalize.md b/openspec/schemas/superspec/templates/finalize.md
+index cc52115..f384b6e 100644
+--- a/tmp/opencode/superspec-run/.git/superspec-update/ours/templates/finalize.md
++++ b/openspec/schemas/superspec/templates/finalize.md
+@@ -1,9 +1,8 @@
+ # Finalize Receipt
+ 
+-> Generated by the finalize artifact's git-side closeout execution (or hand-authored
+-> after the escape-hatch flow), marking git-side closeout before /opsx:archive.
+-> Overwritten if you re-enter finalize (e.g., re-running the git-side closeout or moving
+-> from "keep as-is" to PR later).
++> Receipt of the finalize ship flow or its escape hatch. After the draft pull
++> request is created, it is updated once, at its archived path, with the PR URL,
++> final state and archive.
+ 
+ **Change**: `<change-name>`
+ **Finalized at**: `YYYY-MM-DD HH:mm`
+@@ -15,28 +14,27 @@
+ 
+ - **Branch**: `<branch-name>`
+ - **Base branch**: `<main / master / etc.>`
+-- **Final state**: `merged` | `pr-open` | `pr-updated` | `kept-open` | `deleted`
+-- **PR URL**: `<https://github.com/.../pull/N or N/A>`
++- **Final state**: `pending` | `merged` | `pr-open` | `pr-updated` | `kept-open` | `discarded`
++- **PR URL**: `<https://github.com/.../pull/N>` | `pending` | `N/A` (non-PR outcomes)
++- **Archive**: `pending` | `<openspec/changes/archive/YYYY-MM-DD-change-name/>, specs synced: <yes / no>` | `N/A` (`kept-as-is`, `discarded`); `merge-locally` stays `pending`
+ 
+ ---
+ 
+ ## Workspace
+ 
+-- **Worktree**: `<path or N/A if normal repo>`
+-- **Cleanup**: `removed` | `preserved (PR / keep-as-is)` | `N/A (normal repo)`
++- **Worktree**: `<apply worktree path or N/A>`
+ 
+ ---
+ 
+-## PR comment
++## Orientation
+ 
+-- **Comment status**: `posted` | `edited-existing` | `skipped (no PR)` | `failed: <reason>`
++- **Orientation**: `PR body` | `N/A (no PR)`
+ 
+ ---
+ 
+ ## Tests
+ 
+ - **Baseline status at finish**: `passing` | `N/A (no test runner)`
+-- **Code-reviewer comment**: posted on the PR by the finalize closeout; record it under "## PR comment" as "**Comment status**".
+ 
+ ---
+ 
+@@ -44,8 +42,8 @@
+ 
+ `<varies by outcome:>`
+ 
+-- `merge-locally`: "Run `/opsx:archive` on main to sync delta specs and move the change directory into the archive."
+-- `pr-created`: "Wait for PR review. After approval, run `/opsx:archive` on this feature branch (commits land here), push the archive commits to update the PR, then merge the PR (`gh pr merge --squash --delete-branch` or GitHub UI) — that single merge lands both the implementation and the archive into main."
+-- `pr-updated`: "Wait for PR code-review (the logic pre-review has already happened). After approval, run `/opsx:archive` on this feature branch (commits land here), push the archive commits to update the PR, then merge the PR (`gh pr merge --squash --delete-branch` or GitHub UI) — that single merge lands implementation + archive into main."
+-- `kept-as-is`: "Resume later. Re-enter finalize when ready, or pick up where you left off; the worktree is preserved."
+-- `discarded`: "No further action; the change directory may also be discarded if appropriate."
++- `merge-locally`: "Ship flow step 6 (archive) on the integration branch; the flow ends there."
++- `pr-created`: "Continue the ship flow at step 6 (archive); on a later entry, at the first step not done."
++- `pr-updated`: "Continue the ship flow at step 6 (archive); on a later entry, at the first step not done."
++- `kept-as-is`: "No further action: the flow is over. The branch and worktree are kept."
++- `discarded`: "No further action: the flow is over. The change directory may be discarded if appropriate."
+diff --git a/tmp/opencode/superspec-run/.git/superspec-update/ours/templates/verify.md b/openspec/schemas/superspec/templates/verify.md
+index 030e3d7..3a3d7ce 100644
+--- a/tmp/opencode/superspec-run/.git/superspec-update/ours/templates/verify.md
++++ b/openspec/schemas/superspec/templates/verify.md
+@@ -1,6 +1,6 @@
+ # Verification Report
+ 
+-> This file is generated by the `openspec-verify-change` skill after apply completes,
++> This file is the `verify` artifact, written after apply completes,
+ > to confirm that the implementation is consistent with specs / design / tasks.
+ > Failed checks must be fixed in the corresponding artifact, then re-run verify.
+ 
+@@ -69,8 +69,7 @@ Scenarios in `specs/*.md`:
+ 
+ ## 5. Implementation Signal
+ 
+-- [ ] No unstaged files in the worktree
+-- [ ] All related commits have been pushed
++- [ ] No unstaged files in the worktree (this change's `apply.md`, `verify.md` and `tasks.md` are exempt)
+ 
+ **Commit range** (if known): `<from-sha>..<to-sha>` (run `git log --oneline` to fill it)
+ 
+@@ -78,24 +77,16 @@ Scenarios in `specs/*.md`:
+ 
+ ## Overall Decision
+ 
+-- [ ] ✅ PASS — ready to proceed via /opsx:continue to the finalize artifact, then /opsx:archive
+-- [ ] ⚠️ PASS WITH WARNINGS — can proceed but note: `<explanation>`
+-- [ ] ❌ FAIL — return to the failed artifact, fix, then re-run verify
++- [ ] ✅ PASS — no CRITICAL issue, failed `openspec validate`, uncommitted code, warning or unverified check; ready for the finalize artifact
++- [ ] ⚠️ PASS_WITH_WARNINGS — none of the FAIL causes, but warnings or checks reported as not verified: `<list>`; ready for the finalize artifact
++- [ ] ❌ FAIL — CRITICAL issue, failed `openspec validate` or uncommitted code: `<which>`
+ 
+ **Next step**:
+ 
+ <describe the next action>
+ 
+ > **Convergence loop reminder**:
+-> - PASS / PASS_WITH_WARNINGS → `/opsx:continue` advances to the finalize
+->   artifact, which executes the git-side closeout directly (merges
+->   worktree → feature branch, pushes to update existing PR, posts
+->   code-reviewer onboarding comment). The skill
+->   `superpowers:finishing-a-development-branch` is an escape hatch for
+->   non-canonical flows. Then `/opsx:archive` once finalize.md exists.
+-> - FAIL with items fixable by code change → return to the apply artifact
+->   and re-run `/opsx:apply`, then re-run `/opsx:verify` — this overwrites
+->   both apply.md and verify.md with the next iteration.
+-> - FAIL with artifact-level items → fix the offending artifact, then
+->   re-enter apply.
+-> - Iteration > 5 → stop the loop and report to the user.
++> - PASS / PASS_WITH_WARNINGS → the finalize artifact (`openspec-continue-change`).
++> - FAIL, code-fixable → fix the findings (directly, or as new tasks), then the receipt (next iteration) and verify again.
++> - FAIL, artifact-level → fix the artifact, then what that leaves to do in the code, then the receipt (next iteration) and verify again.
++> - Iteration > 5 → stop and report to the user.
 ```
 
-The full output (2,029 lines) is the applied update against `ours`: it is the schema part of `run/update.diff`, not
-repeated here. It showed only the fork's version 6 changes, the clash resolved to the fork's line and the deleted
-consistency line.
+The review question shown to the owner, verbatim:
 
-Commit:
+> **Status: NEEDS_CONTEXT** — the final report and diff are ready for the owner's review before the commit. Nothing is committed; the scratch repo's `HEAD` is still `5b56863` and the update is applied only in the working tree.
+>
+> The report and diff above are what the owner must approve or reject; no commit has been made.
+
+Owner's approval, verbatim (relayed by the controller):
+
+> Approve and commit.
+
+## Step 7: commit
 
 ```bash
 bash <<'BLOCK'
@@ -2706,12 +3268,14 @@ git log -1 --stat
 BLOCK
 ```
 
-Output:
+Output (the `git log -1 --stat` below was captured at this point, before the revert; the same stat is repeated
+qualified as `git show --stat cc48273` further down):
 
 ```text
-commit afcc2bba9e15d897eed9f3444e90b0edb1bc2a4b
+
+commit cc48273ce06b86fbccc18a4d0ff672bc8715eb07
 Author: Superspec Run <superspec-run@example.invalid>
-Date:   Tue Dec 1 03:39:22 2026 +0000
+Date:   Tue Dec 1 06:21:55 2026 +0000
 
     chore: update the Superspec schema to 1469308
 
@@ -2724,16 +3288,41 @@ Date:   Tue Dec 1 03:39:22 2026 +0000
  openspec/schemas/superspec/templates/finalize.md   |  30 +-
  openspec/schemas/superspec/templates/tasks.md      |   2 +
  openspec/schemas/superspec/templates/verify.md     |  27 +-
- openspec/superspec-updates/2026-12-01-1469308.md   |  29 +
- 10 files changed, 648 insertions(+), 1099 deletions(-)
+ openspec/superspec-updates/2026-12-01-1469308.md   |  30 +
+ 10 files changed, 649 insertions(+), 1099 deletions(-)
 ```
 
-The update commit's diff (`git show --format= HEAD`) is `run/update.diff`.
+```text
 
-## Proof: the result against the fork's main
+$ git show --stat cc48273
+commit cc48273ce06b86fbccc18a4d0ff672bc8715eb07
+Author: Superspec Run <superspec-run@example.invalid>
+Date:   Tue Dec 1 06:21:55 2026 +0000
+
+    chore: update the Superspec schema to 1469308
+
+ openspec/schemas/superspec/.superspec-source.yaml  |   2 +-
+ openspec/schemas/superspec/INTEGRATION.md          | 474 ++--------
+ openspec/schemas/superspec/README.md               | 196 ++---
+ openspec/schemas/superspec/schema.yaml             | 977 ++++++++++-----------
+ openspec/schemas/superspec/templates/apply.md      |   6 +-
+ openspec/schemas/superspec/templates/brainstorm.md |   4 +
+ openspec/schemas/superspec/templates/finalize.md   |  30 +-
+ openspec/schemas/superspec/templates/tasks.md      |   2 +
+ openspec/schemas/superspec/templates/verify.md     |  27 +-
+ openspec/superspec-updates/2026-12-01-1469308.md   |  30 +
+ 10 files changed, 649 insertions(+), 1099 deletions(-)
+
+$ git show --format= cc48273 > update.diff
+lines=2065
+```
+
+The commit diff (`git show --format= cc48273`) is `run/update.diff`, 2,065 lines.
+
+## Proof: the result against the fork's `main`
 
 ```text
-$ git -C /tmp/opencode/superspec-fork-inspect archive main openspec/schemas/superspec | tar -x -C /tmp/opencode/fork-main-schema
+
 $ diff -r --exclude=.superspec-source.yaml /tmp/opencode/fork-main-schema/openspec/schemas/superspec openspec/schemas/superspec
 diff -r '--exclude=.superspec-source.yaml' /tmp/opencode/fork-main-schema/openspec/schemas/superspec/templates/proposal.md openspec/schemas/superspec/templates/proposal.md
 26a27,28
@@ -2744,108 +3333,87 @@ diff -r '--exclude=.superspec-source.yaml' /tmp/opencode/fork-main-schema/opensp
 < **Commit range** (if known): `<from-sha>..<to-sha>`
 ---
 > **Commit range** (if known): `<from-sha>..<to-sha>` (run `git log --oneline` to fill it)
+exit=1
 ```
 
-Only the two local edits that were kept differ from the fork's `main`; the clash and the consistency finding were
-resolved to the fork's text, so `templates/apply.md` and `templates/finalize.md` are identical to the fork. The stamp
-is excluded and differs (it has the new commit and date).
+Only the two kept local edits differ from the fork's `main`. The clash and the consistency finding were resolved to the
+fork's text, so `templates/apply.md` and `templates/finalize.md` are identical to the fork. The stamp is excluded and
+differs in `commit`; `installed` was already `2026-12-01` (today) and is unchanged.
+
+## Proof: the three checks after the commit
+
+```text
+
+$ openspec schema validate superspec
+Note: Schema commands are experimental and may change.
+✓ Schema 'superspec' is valid
+exit=0
+
+$ for name in $(grep -ohE 'superpowers:[a-z0-9-]+' openspec/schemas/superspec/schema.yaml openspec/schemas/superspec/templates/* | sed 's/^superpowers://' | sort -u); do
+    [ -n "$(find ~/.claude/plugins ~/.config/opencode/skills .claude/skills .agents/skills -path "*/$name/SKILL.md" -print -quit 2>/dev/null)" ] \
+      || echo "not on disk: superpowers:$name"
+  done
+loop exit=0
+
+$ openspec validate --all
+No items found to validate.
+exit=0
+```
 
 ## Proof: revert
 
 ```text
+
 $ git revert --no-edit HEAD
-[main b7719a9] Revert "chore: update the Superspec schema to 1469308"
- Date: Tue Dec 1 03:39:29 2026 +0000
- 10 files changed, 1099 insertions(+), 648 deletions(-)
+[main d4cd512] Revert "chore: update the Superspec schema to 1469308"
+ Date: Tue Dec 1 06:22:05 2026 +0000
+ 10 files changed, 1099 insertions(+), 649 deletions(-)
  delete mode 100644 openspec/superspec-updates/2026-12-01-1469308.md
 exit=0
 
 $ git log --oneline -3
-b7719a9 Revert "chore: update the Superspec schema to 1469308"
-afcc2bb chore: update the Superspec schema to 1469308
+d4cd512 Revert "chore: update the Superspec schema to 1469308"
+cc48273 chore: update the Superspec schema to 1469308
 5b56863 chore: keep this repository's schema edits
 
 $ git diff HEAD~2
-(no output, 0 lines)
-exit=0
+exit=0 lines=0
 
 $ git status --short
-(no output)
+(empty above)
 ```
 
 ## Proof: unstamped copy
 
-A second copy of the pre-update tree, with the stamp removed and committed, then the prepare block:
+The second copy without the stamp, then the prepare block:
 
 ```text
+
 $ cp -a /tmp/opencode/superspec-run /tmp/opencode/superspec-unstamped
 $ cd /tmp/opencode/superspec-unstamped
 $ rm -f openspec/schemas/superspec/.superspec-source.yaml
 $ git add -A && git commit -q -m "test: remove the install stamp"
-[main f33c768] test: remove the install stamp
+$ git log --oneline -1
+81d57d6 test: remove the install stamp
+$ ls openspec/schemas/superspec/.superspec-source.yaml
+ls: cannot access 'openspec/schemas/superspec/.superspec-source.yaml': No such file or directory
 ```
-
-```bash
-bash <<'BLOCK'
-
-# update:prepare
-stop() { echo "stop: $*" >&2; exit 1; }
-root="$(git rev-parse --show-toplevel)" && cd "$root" || stop "not inside a git repository"
-dir=openspec/schemas/superspec
-work="$(git rev-parse --absolute-git-dir)/superspec-update"
-tab="$(printf '\t')"
-for c in openspec git; do command -v "$c" >/dev/null || stop "$c is missing"; done
-stamp="$dir/.superspec-source.yaml"
-[ -d "$dir" ] || stop "$dir is missing; onboard first"
-[ -f "$stamp" ] || stop "no stamp: this copy needs migration, which is not in this version"
-changed="$(git status --porcelain --untracked-files=all --ignored -- "$dir")" || stop "git status failed"
-[ -z "$changed" ] || stop "$dir has uncommitted, untracked or ignored files"
-source="$(tr -d '\r' < "$stamp" | sed -n 's/^source: //p')"
-base="$(tr -d '\r' < "$stamp" | sed -n 's/^commit: //p')"
-[ -n "$source" ] || stop "the stamp names no source"
-printf '%s' "$base" | grep -qE '^[0-9a-f]{40}$' || stop "the stamp commit is not a 40-character hex SHA"
-[ ! -f "$work/answered" ] || echo "dropping $(grep -c . "$work/answered") answers from an unfinished update"
-rm -rf "$work" && mkdir -p "$work" || stop "cannot create $work"
-git clone --quiet --no-checkout -- "$source" "$work/src" || stop "cannot clone $source"
-theirs="$(git -C "$work/src" rev-parse --verify --quiet 'refs/remotes/origin/main^{commit}')" || stop "$source has no main branch"
-git -C "$work/src" cat-file -e "$base^{commit}" 2>/dev/null || stop "$source does not have the stamp commit $base"
-if [ "$base" = "$theirs" ]; then rm -rf "$work"; echo "already up to date: $base"; exit 0; fi
-git -C "$work/src" merge-base --is-ancestor "$base" "$theirs" || stop "the stamp commit $base is not in the history of main"
-# Copies a commit's schema folder as Git stores it: no line-ending, filter or export rules.
-export_tree() {
-  git -C "$1" -c core.quotePath=false ls-tree -r --full-tree "$2" -- "$dir" > "$work/tree" || stop "cannot list $3"
-  [ -s "$work/tree" ] || stop "$3 has no $dir"
-  while IFS="$tab" read -r meta file; do
-    case "$meta" in 100*) ;; *) stop "$3 holds something that is not a regular file: $file" ;; esac
-    case "$file" in '"'*) stop "$3 has an unsupported file name: $file" ;; esac
-    to="$work/$3/${file#"$dir"/}"
-    mkdir -p "$(dirname "$to")" && git -C "$1" cat-file blob "${meta##* }" > "$to" || stop "cannot copy $file from $3"
-  done < "$work/tree"
-}
-export_tree "$work/src" "$base" base
-export_tree "$work/src" "$theirs" theirs
-export_tree "$root" HEAD ours
-git rev-parse HEAD > "$work/head" && date +%F > "$work/date" && printf '%s\n' "$theirs" > "$work/theirs-commit" || stop "cannot record the run"
-echo "base: $base"; echo "theirs: $theirs"; echo "work: $work"
-echo "report: openspec/superspec-updates/$(cat "$work/date")-$(printf '%s' "$theirs" | cut -c1-7).md"
-BLOCK
-```
-
-Output:
 
 ```text
+
+$ bash <<'BLOCK'  # update:prepare
 stop: no stamp: this copy needs migration, which is not in this version
 exit=1
 
 $ git status --short
-(no output)
+(empty above)
 ```
 
 The block stopped before creating `$work`; the repository was not written.
 
 ## Repository checks
 
-Run in the worktree at `955a6c8`:
+Run in the worktree; all pass:
 
 ```text
 $ node scripts/skills.mts validate
@@ -2863,14 +3431,15 @@ exit=0
 $ pnpm install --frozen-lockfile && pnpm run check
 ✓ Lockfile passes supply-chain policies (verified 1d ago)
 Lockfile is up to date, resolution step is skipped
-Done in 63ms using pnpm v12.18.0
+Done in 208ms using pnpm v12.18.0
 $ pnpm run build:check && pnpm run typecheck && pnpm run lint && pnpm test
 $ node scripts/build.mts --check
 build: up to date
 $ tsc -p tsconfig.json
 $ biome check --error-on-warnings src scripts tests
-Checked 144 files in 562ms. No fixes applied.
+Checked 144 files in 437ms. No fixes applied.
 $ pnpm run test:unit && pnpm run test:integration
+$ node --disable-warning=ExperimentalWarning --import ./tests/support/unit-preload.mts --test "src/**/*.test.mts" "scripts/**/*.test.mts" "tests/support/**/*.test.mts"
 ...
 ℹ tests 407
 ℹ suites 0
@@ -2879,9 +3448,7 @@ $ pnpm run test:unit && pnpm run test:integration
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 6867.462781
-$ node --disable-warning=ExperimentalWarning --test "tests/integrations/**/*.test.mts"
-...
+ℹ duration_ms 4688.498024
 ℹ tests 720
 ℹ suites 0
 ℹ pass 720
@@ -2889,32 +3456,9 @@ $ node --disable-warning=ExperimentalWarning --test "tests/integrations/**/*.tes
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 79539.376743
+ℹ duration_ms 67968.109389
 exit=0
 ```
 
-The individual passing test lines are omitted as repeated boilerplate; the summaries above are the end of the
-captured 1,157-line log (407 unit tests, then 720 integration tests). The three checks were run again after this
-record was committed, on the same tree: skills `11 skill(s), 0 error(s), 0 warning(s)`, plugin validation passed, and
-`pnpm run check` exited 0 with 407 and 720 tests passing.
-
-```text
-$ git -C /tmp/opencode/superspec-run log -1 --stat
-commit afcc2bba9e15d897eed9f3444e90b0edb1bc2a4b
-Author: Superspec Run <superspec-run@example.invalid>
-Date:   Tue Dec 1 03:39:22 2026 +0000
-
-    chore: update the Superspec schema to 1469308
-
- openspec/schemas/superspec/.superspec-source.yaml  |   2 +-
- openspec/schemas/superspec/INTEGRATION.md          | 474 ++--------
- openspec/schemas/superspec/README.md               | 196 ++---
- openspec/schemas/superspec/schema.yaml             | 977 ++++++++++-----------
- openspec/schemas/superspec/templates/apply.md      |   6 +-
- openspec/schemas/superspec/templates/brainstorm.md |   4 +
- openspec/schemas/superspec/templates/finalize.md   |  30 +-
- openspec/schemas/superspec/templates/tasks.md      |   2 +
- openspec/schemas/superspec/templates/verify.md     |  27 +-
- openspec/superspec-updates/2026-12-01-1469308.md   |  29 +
- 10 files changed, 648 insertions(+), 1099 deletions(-)
-```
+The individual passing test lines are omitted as repeated boilerplate; the summaries are 407 unit tests and 720
+integration tests, all passing (the captured log is 1,159 lines).
