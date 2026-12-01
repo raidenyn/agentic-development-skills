@@ -20,6 +20,7 @@ $ openspec --version
 Fork clone used to pick the base and the four edits:
 
 ```text
+$ rm -rf /tmp/opencode/superspec-fork-inspect
 $ git clone -q https://github.com/raidenyn/superspec.git /tmp/opencode/superspec-fork-inspect
 $ git -C /tmp/opencode/superspec-fork-inspect log --oneline -15
 1469308 Merge pull request #3 from raidenyn/docs/fork-v6-docs
@@ -46,6 +47,9 @@ $ git -C /tmp/opencode/superspec-fork-inspect rev-parse HEAD
 The scratch repository was built once (commits `ccc9a05`, `370a9d6`, `5b56863`):
 
 ```text
+$ rm -rf /tmp/opencode/superspec-run
+$ mkdir -p /tmp/opencode/superspec-run
+$ cd /tmp/opencode/superspec-run
 $ git init -q -b main
 $ git config user.name "Superspec Run"; git config user.email "superspec-run@example.invalid"
 $ git -C /tmp/opencode/superspec-fork-inspect archive e1c8f41 openspec/schemas/superspec | tar -x -C .
@@ -2500,6 +2504,7 @@ Files read whole (4): `templates/apply.md` (`conflict`, resolved), `templates/fi
 `templates/verify.md` (`merged`), `templates/proposal.md` (`from-ours`). No file was `same-on-both`.
 
 ```text
+$ mkdir -p /tmp/opencode/superspec-rerun-out
 $ dir=openspec/schemas/superspec; work="$(git rev-parse --absolute-git-dir)/superspec-update"
 $ base="$(sed -n 's/^commit: //p' "$dir/.superspec-source.yaml")"; theirs="$(cat "$work/theirs-commit")"
 $ git -C "$work/src" ls-tree -r --name-only "$base" -- "$dir" | sed "s|^$dir/||" | LC_ALL=C sort > /tmp/opencode/superspec-rerun-out/base.list
@@ -2800,7 +2805,6 @@ Owner's answer, verbatim (relayed by the controller):
 Exact command and result:
 
 ```text
-
 $ sed -n "35,39p" "$work/result/templates/finalize.md"
 ## Tests
 
@@ -2808,11 +2812,16 @@ $ sed -n "35,39p" "$work/result/templates/finalize.md"
 - **Code-reviewer comment**: posted on the PR by the finalize closeout; record it under "## PR comment" as "**Comment status**".
 
 
-$ python3 - "$work" <<'PY'   # delete exactly the stale comment line
-import sys; from pathlib import Path
+$ python3 - "$work" <<'PY'
+import sys
+from pathlib import Path
+
 path = Path(sys.argv[1]) / "result/templates/finalize.md"
-text = path.read_text(); old = "- **Code-reviewer comment**: posted on the PR by the finalize closeout; record it under \"## PR comment\" as \"**Comment status**\".\n"
-assert text.count(old) == 1; path.write_text(text.replace(old, ""))
+text = path.read_text()
+old = '- **Code-reviewer comment**: posted on the PR by the finalize closeout; record it under "## PR comment" as "**Comment status**".\n'
+assert text.count(old) == 1, text.count(old)
+path.write_text(text.replace(old, ""))
+print(f"deleted the line from {path}")
 PY
 deleted the line from /tmp/opencode/superspec-run/.git/superspec-update/result/templates/finalize.md
 
@@ -2986,8 +2995,8 @@ exit=0
 The report was written with this command (no output):
 
 ```bash
+mkdir -p openspec/superspec-updates
 cat > openspec/superspec-updates/2026-12-01-1469308.md <<'EOF'
-
 # Superspec update 2026-12-01
 
 - Source: https://github.com/raidenyn/superspec
@@ -3007,12 +3016,14 @@ cat > openspec/superspec-updates/2026-12-01-1469308.md <<'EOF'
 | templates/apply.md | Next step names `openspec instructions verify` | taken from the fork | templates/apply.md | - |
 | templates/finalize.md | Top note rewritten for the ship flow and the archived receipt update | taken from the fork | templates/finalize.md | - |
 | templates/finalize.md | Final state, PR URL and Archive bullets updated for pending and non-PR outcomes | taken from the fork | templates/finalize.md | - |
-| templates/finalize.md | Workspace section: Worktree bullet reworded and Cleanup bullet removed | taken from the fork | templates/finalize.md | - |
+| templates/finalize.md | Workspace: Worktree bullet reworded | taken from the fork | templates/finalize.md | - |
+| templates/finalize.md | Cleanup bullet removed | taken from the fork | templates/finalize.md | - |
 | templates/finalize.md | PR comment section replaced by Orientation | taken from the fork | templates/finalize.md | - |
 | templates/finalize.md | Next step bullets rewritten for the ship flow | taken from the fork | templates/finalize.md | - |
 | templates/finalize.md | Code-reviewer comment line referred to the removed PR comment section and comment subroutine | contradiction | templates/finalize.md | Delete the local line. |
 | templates/verify.md | Top note says the file is the verify artifact | taken from the fork | templates/verify.md | - |
-| templates/verify.md | Implementation Signal exempts this change's apply.md, verify.md and tasks.md; the pushed-commits bullet is removed | taken from the fork | templates/verify.md | - |
+| templates/verify.md | Implementation Signal exempts this change's apply.md, verify.md and tasks.md | taken from the fork | templates/verify.md | - |
+| templates/verify.md | The pushed-commits bullet is removed | taken from the fork | templates/verify.md | - |
 | templates/verify.md | Overall Decision criteria rewritten for PASS, PASS_WITH_WARNINGS and FAIL | taken from the fork | templates/verify.md | - |
 | templates/verify.md | Convergence loop reminder rewritten for the finalize artifact and the new FAIL paths | taken from the fork | templates/verify.md | - |
 | templates/verify.md | Commit range line adds "(run `git log --oneline` to fill it)" | taken from ours | templates/verify.md | - |
@@ -3025,10 +3036,11 @@ The report content is reproduced in `run/report.md`.
 
 ## Step 8: show the report and diff, ask the owner
 
-The report and the result diff were shown before committing. Status and diff:
+The owner was shown the report above and the decision-bearing hunks below; the full diff was captured at
+`/tmp/opencode/superspec-rerun-out/ours-to-updated.diff` (2,029 lines) and linked to the owner before the commit.
+Status and diff:
 
 ```text
-
 $ git status --short --untracked-files=all -- openspec/schemas/superspec openspec/superspec-updates
  M openspec/schemas/superspec/.superspec-source.yaml
  M openspec/schemas/superspec/INTEGRATION.md
@@ -3041,9 +3053,10 @@ $ git status --short --untracked-files=all -- openspec/schemas/superspec openspe
  M openspec/schemas/superspec/templates/verify.md
 ?? openspec/superspec-updates/2026-12-01-1469308.md
 
-$ git diff --no-index "$work/ours" openspec/schemas/superspec
+$ git diff --no-index "$work/ours" openspec/schemas/superspec > /tmp/opencode/superspec-rerun-out/ours-to-updated.diff; echo "exit=$?"
 exit=1
-lines=2029
+$ wc -l /tmp/opencode/superspec-rerun-out/ours-to-updated.diff
+2029 /tmp/opencode/superspec-rerun-out/ours-to-updated.diff
 
 --- files and hunk headers ---
 diff --git .superspec-source.yaml .superspec-source.yaml
@@ -3313,8 +3326,12 @@ Date:   Tue Dec 1 06:21:55 2026 +0000
  openspec/superspec-updates/2026-12-01-1469308.md   |  30 +
  10 files changed, 649 insertions(+), 1099 deletions(-)
 
-$ git show --format= cc48273 > update.diff
-lines=2065
+$ git -C /tmp/opencode/superspec-run show --format= cc48273 > /tmp/opencode/superspec-rerun-out/update.diff
+$ wc -l /tmp/opencode/superspec-rerun-out/update.diff
+2065 /tmp/opencode/superspec-rerun-out/update.diff
+$ cp /tmp/opencode/superspec-rerun-out/update.diff /home/dev/.t3/worktrees/agentic-development-skills/t3-75e44289-0a07cda5a6e7c120/openspec/changes/update-stamped-superspec/run/update.diff
+$ git -C /tmp/opencode/superspec-run status --short
+(no output)
 ```
 
 The commit diff (`git show --format= cc48273`) is `run/update.diff`, 2,065 lines.
@@ -3322,7 +3339,8 @@ The commit diff (`git show --format= cc48273`) is `run/update.diff`, 2,065 lines
 ## Proof: the result against the fork's `main`
 
 ```text
-
+$ rm -rf /tmp/opencode/fork-main-schema && mkdir -p /tmp/opencode/fork-main-schema
+$ git -C /tmp/opencode/superspec-fork-inspect archive main openspec/schemas/superspec | tar -x -C /tmp/opencode/fork-main-schema
 $ diff -r --exclude=.superspec-source.yaml /tmp/opencode/fork-main-schema/openspec/schemas/superspec openspec/schemas/superspec
 diff -r '--exclude=.superspec-source.yaml' /tmp/opencode/fork-main-schema/openspec/schemas/superspec/templates/proposal.md openspec/schemas/superspec/templates/proposal.md
 26a27,28

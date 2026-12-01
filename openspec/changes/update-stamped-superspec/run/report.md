@@ -17,12 +17,14 @@
 | templates/apply.md | Next step names `openspec instructions verify` | taken from the fork | templates/apply.md | - |
 | templates/finalize.md | Top note rewritten for the ship flow and the archived receipt update | taken from the fork | templates/finalize.md | - |
 | templates/finalize.md | Final state, PR URL and Archive bullets updated for pending and non-PR outcomes | taken from the fork | templates/finalize.md | - |
-| templates/finalize.md | Workspace section: Worktree bullet reworded and Cleanup bullet removed | taken from the fork | templates/finalize.md | - |
+| templates/finalize.md | Workspace: Worktree bullet reworded | taken from the fork | templates/finalize.md | - |
+| templates/finalize.md | Cleanup bullet removed | taken from the fork | templates/finalize.md | - |
 | templates/finalize.md | PR comment section replaced by Orientation | taken from the fork | templates/finalize.md | - |
 | templates/finalize.md | Next step bullets rewritten for the ship flow | taken from the fork | templates/finalize.md | - |
 | templates/finalize.md | Code-reviewer comment line referred to the removed PR comment section and comment subroutine | contradiction | templates/finalize.md | Delete the local line. |
 | templates/verify.md | Top note says the file is the verify artifact | taken from the fork | templates/verify.md | - |
-| templates/verify.md | Implementation Signal exempts this change's apply.md, verify.md and tasks.md; the pushed-commits bullet is removed | taken from the fork | templates/verify.md | - |
+| templates/verify.md | Implementation Signal exempts this change's apply.md, verify.md and tasks.md | taken from the fork | templates/verify.md | - |
+| templates/verify.md | The pushed-commits bullet is removed | taken from the fork | templates/verify.md | - |
 | templates/verify.md | Overall Decision criteria rewritten for PASS, PASS_WITH_WARNINGS and FAIL | taken from the fork | templates/verify.md | - |
 | templates/verify.md | Convergence loop reminder rewritten for the finalize artifact and the new FAIL paths | taken from the fork | templates/verify.md | - |
 | templates/verify.md | Commit range line adds "(run `git log --oneline` to fill it)" | taken from ours | templates/verify.md | - |
