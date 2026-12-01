@@ -229,6 +229,24 @@ test('an explicit metadata key is read, populated, empty and two-line', async (t
   assert.equal(opencodeSkillRelease(twoLine.env), '0.9.0');
 });
 
+test('a property line with a comment still marks the anchor, not an entry', async (t) => {
+  const { env } = await cacheWith(t, {
+    c00: {
+      one: `---\nname: demo-skill\nmetadata:\n    &details' # anchor\n  owner:\n    ${KEY}: "9.0.0"\n  ${KEY}: "0.9.0"\n---\n`,
+    },
+  });
+  assert.equal(opencodeSkillRelease(env), '0.9.0');
+});
+
+test('a block scalar metadata value does not yield a release', async (t) => {
+  for (const indicator of ['|', '>']) {
+    const { env } = await cacheWith(t, {
+      c00: { one: `---\nname: demo-skill\n? metadata\n: ${indicator}\n  ${KEY}: "9.0.0"\n---\n` },
+    });
+    assert.equal(opencodeSkillRelease(env), undefined, indicator);
+  }
+});
+
 test('a closing delimiter with trailing spaces still ends the frontmatter', async (t) => {
   const { env } = await cacheWith(t, {
     c00: { one: `---\nname: demo-skill\nmetadata:\n  ${KEY}: "0.9.0"\n---  \n# Demo\n` },

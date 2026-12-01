@@ -403,9 +403,25 @@ function insertFirstEntry(
   return insertAt(source, compact.offset, `${eol}${compact.indent}${options.stamp}${eol}${compact.indent}`);
 }
 
+/** Throws unless the metadata key is written literally, the only shape the runtime reader reads. */
+function requirePlainMetadataKey(text: string, options: MetadataStamp): void {
+  const { yaml, pair, bounds, where } = options;
+  const range = nodeRange(yaml, pair.key);
+  const offset = range === undefined ? -1 : bounds.start + range[0];
+  const start = offset === -1 ? -1 : text.lastIndexOf('\n', offset - 1) + 1;
+  const newline = start === -1 ? -1 : text.indexOf('\n', start);
+  const line = start === -1 ? '' : text.slice(start, newline === -1 ? text.length : newline);
+  if (!/^(?:"metadata"|'metadata'|metadata)\s*:/.test(line)) {
+    throw new BuildError(`${where}: the metadata key must be written as 'metadata'`);
+  }
+}
+
 /** Adds the stamp to an existing metadata pair, or throws when its value cannot take one. */
 function stampMetadata(source: Buffer, text: string, options: MetadataStamp): Buffer {
   const { yaml, doc, pair, where } = options;
+  // Escapes and explicit keys are valid YAML the runtime reader cannot reliably find: refuse them
+  // rather than publish a stamp nothing reads.
+  requirePlainMetadataKey(text, options);
   const value = pair.value;
   if (value === null || isEmptyScalar(yaml, value)) {
     return insertAfterHeader(source, text, options, '  ');

@@ -50,17 +50,27 @@ function withoutComment(text: string): string {
   return text;
 }
 
-// True when the text holds only YAML node properties (`&anchor`, `!!tag`), optionally with a comment.
-function isPropertyText(text: string): boolean {
-  const tokens = withoutComment(text)
-    .trim()
-    .split(/[ \t]+/)
-    .filter((token) => token !== '');
-  return tokens.length > 0 && tokens.every((token) => PROPERTY.test(token));
+// True when a line holds a standalone node property (`&anchor`, `!!tag`), comment and all. The raw
+// text decides: a comment can hold an apostrophe that would unbalance a quoted-scalar scan.
+const propertyLine = (line: string): boolean => /^[&!]/.test(line.trimStart());
+
+// True when the text after a key's `:` starts a block mapping: nothing, or only node properties
+// before an optional `#` comment. Tokens are read raw for the same reason as a property line.
+function startsBlock(rest: string): boolean {
+  for (const token of rest.trim().split(/[ \t]+/)) {
+    if (token === '') continue;
+    if (token.startsWith('#')) return true;
+    if (!PROPERTY.test(token)) return false;
+  }
+  return true;
 }
 
-// True when the text after a key's `:` starts a block mapping: nothing, or only node properties.
-const startsBlock = (rest: string): boolean => isPropertyText(rest) || withoutComment(rest).trim() === '';
+// True when a compact value starts a block mapping entry (`key: …`) rather than a scalar, a block
+// scalar indicator (`|`, `>`) or a flow collection.
+function compactMapping(text: string): boolean {
+  if (/^[|>{[]/.test(text) || text.startsWith('"') || text.startsWith("'")) return false;
+  return plainColon(text) !== -1;
+}
 
 // A YAML double-quoted escape at `at` (the backslash), as [decoded text, index past the escape].
 function decodeEscape(text: string, at: number): [string, number] | undefined {
@@ -158,18 +168,19 @@ function explicitPair(lines: string[], at: number, end: number): [string, number
 }
 
 // Where an explicit key's value begins: after its `:` line, plus the column a compact first entry
-// starts at (or -1 when the first real child decides the indent).
-function colonChildren(lines: string[], colon: number): [number, number] {
+// starts at (or -1 when the first real child decides the indent). Undefined when the value is a
+// scalar or a block scalar, which cannot hold mapping children.
+function colonChildren(lines: string[], colon: number): [number, number] | undefined {
   const colonAt = lines[colon].indexOf(':');
   const rest = lines[colon].slice(colonAt + 1);
-  const text = withoutComment(rest).trim();
-  if (text === '' || isPropertyText(text)) return [colon + 1, -1];
+  if (startsBlock(rest)) return [colon + 1, -1];
+  if (!compactMapping(withoutComment(rest).trim())) return undefined;
   return [colon + 1, colonAt + 1 + Math.max(0, indentOf(rest))];
 }
 
-// What an explicit key at `at` says: the metadata children it holds, or the line to resume scanning
-// from when it names something else.
-function explicitHeader(lines: string[], at: number, end: number): [number, number] | number {
+// What an explicit key at `at` says: the metadata children it holds, the line to resume scanning
+// from when it names something else, or undefined when its value is not a block mapping.
+function explicitHeader(lines: string[], at: number, end: number): [number, number] | number | undefined {
   const pair = explicitPair(lines, at, end);
   if (pair === undefined) return at + 1;
   if (pair[0] !== 'metadata') return pair[1] + 1;
@@ -213,7 +224,7 @@ function childIndent(lines: string[], start: number, end: number): number {
     if (BLANK.test(line) || COMMENT.test(line)) continue;
     const indent = indentOf(line);
     if (indent === 0) return -1;
-    if (isPropertyText(line.slice(indent))) continue;
+    if (propertyLine(line)) continue;
     return indent;
   }
   return -1;
@@ -229,7 +240,7 @@ function stampInBlock(lines: string[], start: number, end: number, fixed: number
     if (BLANK.test(line) || COMMENT.test(line)) continue;
     const lineIndent = indentOf(line);
     if (lineIndent === 0) return undefined;
-    if (isPropertyText(line.slice(lineIndent)) || lineIndent !== indent) continue;
+    if (propertyLine(line) || lineIndent !== indent) continue;
     const match = STAMP.exec(line.slice(lineIndent));
     if (match !== null) return match[1] ?? match[2] ?? match[3];
   }

@@ -143,6 +143,15 @@ function assertStampFails(text: string, where: string): void {
   );
 }
 
+/** Asserts stampSkill refuses a metadata key spelling the runtime reader could not find. */
+function assertKeyRefused(text: string, where = 'demo-skill'): void {
+  assert.throws(
+    () => stampSkill(Buffer.from(text), '0.9.0', where, yaml),
+    (error: unknown): boolean =>
+      error instanceof BuildError && error.message === `${where}: the metadata key must be written as 'metadata'`,
+  );
+}
+
 /** stampSkill's bytes as UTF-8 text, for the ASCII fixtures below. */
 function stampText(text: string, where = 'demo-skill'): string {
   return stampSkill(Buffer.from(text), '0.9.0', where, yaml).toString('utf8');
@@ -344,11 +353,15 @@ test('stampSkill rejects a quoted existing stamp', () => {
   }
 });
 
-test('stampSkill recognizes an escaped metadata key', () => {
-  const text = '---\nname: demo-skill\ndescription: Use when testing.\n"metadat\\x61":\n  owner: team\n---\n# Demo\n';
-  assert.equal(
-    stampText(text),
-    text.replace('"metadat\\x61":\n', '"metadat\\x61":\n  agentic-development-skills-release: "0.9.0"\n'),
+test('stampSkill rejects an escaped metadata key', () => {
+  assertKeyRefused(
+    '---\nname: demo-skill\ndescription: Use when testing.\n"metadat\\x61":\n  owner: team\n---\n# Demo\n',
+  );
+});
+
+test('stampSkill rejects a two-line explicit metadata key', () => {
+  assertKeyRefused(
+    '---\nname: demo-skill\ndescription: Use when testing.\n?\n  metadata\n:\n  owner: team\n---\n# Demo\n',
   );
 });
 
@@ -376,53 +389,40 @@ test('stampSkill keeps a standalone tag property line', () => {
   assert.deepEqual(metadataKeys(output), ['agentic-development-skills-release', 'owner']);
 });
 
-test('stampSkill stamps a populated explicit metadata key', () => {
-  const text = '---\nname: demo-skill\ndescription: Use when testing.\n? metadata\n:\n  owner: team\n---\n# Demo\n';
-  const output = stampText(text);
-  assert.equal(
-    output,
-    '---\nname: demo-skill\ndescription: Use when testing.\n? metadata\n:\n' +
-      '  agentic-development-skills-release: "0.9.0"\n  owner: team\n---\n# Demo\n',
+test('stampSkill rejects a populated explicit metadata key', () => {
+  assertKeyRefused(
+    '---\nname: demo-skill\ndescription: Use when testing.\n? metadata\n:\n  owner: team\n---\n# Demo\n',
   );
-  assert.deepEqual(metadataKeys(output), ['agentic-development-skills-release', 'owner']);
 });
 
-test('stampSkill stamps an empty explicit metadata key', () => {
-  const text = '---\nname: demo-skill\ndescription: Use when testing.\n? metadata\n:\n---\n# Demo\n';
-  const output = stampText(text);
-  assert.equal(
-    output,
-    '---\nname: demo-skill\ndescription: Use when testing.\n? metadata\n:\n' +
-      '  agentic-development-skills-release: "0.9.0"\n---\n# Demo\n',
-  );
-  assert.deepEqual(metadataKeys(output), ['agentic-development-skills-release']);
+test('stampSkill rejects an empty explicit metadata key', () => {
+  assertKeyRefused('---\nname: demo-skill\ndescription: Use when testing.\n? metadata\n:\n---\n# Demo\n');
 });
 
-test('stampSkill stamps a compact explicit metadata value', () => {
-  const text = '---\nname: demo-skill\ndescription: Use when testing.\n? metadata\n: owner: team\n---\n# Demo\n';
-  const output = stampText(text);
-  assert.equal(
-    output,
-    '---\nname: demo-skill\ndescription: Use when testing.\n? metadata\n: \n' +
-      '  agentic-development-skills-release: "0.9.0"\n  owner: team\n---\n# Demo\n',
+test('stampSkill rejects a compact explicit metadata value', () => {
+  assertKeyRefused('---\nname: demo-skill\ndescription: Use when testing.\n? metadata\n: owner: team\n---\n# Demo\n');
+  assertKeyRefused(
+    '---\nname: demo-skill\ndescription: Use when testing.\n? metadata\n: owner: team\n  size: 3\n---\n# Demo\n',
   );
-  assert.deepEqual(metadataKeys(output), ['agentic-development-skills-release', 'owner']);
 });
 
-test('stampSkill stamps a compact explicit metadata value with a second entry', () => {
-  const text =
-    '---\nname: demo-skill\ndescription: Use when testing.\n? metadata\n: owner: team\n  size: 3\n---\n# Demo\n';
-  const output = stampText(text);
-  assert.equal(
-    output,
-    '---\nname: demo-skill\ndescription: Use when testing.\n? metadata\n: \n' +
-      '  agentic-development-skills-release: "0.9.0"\n  owner: team\n  size: 3\n---\n# Demo\n',
+test('stampSkill rejects a CRLF compact explicit metadata value', () => {
+  assertKeyRefused(
+    '---\r\nname: demo-skill\r\ndescription: Use when testing.\r\n? metadata\r\n: owner: team\r\n---\r\n# Demo\r\n',
   );
-  assert.deepEqual(stampedFrontmatter(output), {
-    name: 'demo-skill',
-    description: 'Use when testing.',
-    metadata: { 'agentic-development-skills-release': '0.9.0', owner: 'team', size: 3 },
-  });
+});
+
+test('stampSkill keeps an anchor or tag on the metadata header', () => {
+  for (const header of ['metadata: &details', 'metadata: !!map', 'metadata: &a !!map']) {
+    const text = `---\nname: demo-skill\ndescription: Use when testing.\n${header}\n  owner: team\n---\n# Demo\n`;
+    const output = stampText(text);
+    assert.equal(
+      output,
+      text.replace(`${header}\n`, `${header}\n  agentic-development-skills-release: "0.9.0"\n`),
+      header,
+    );
+    assert.deepEqual(metadataKeys(output), ['agentic-development-skills-release', 'owner']);
+  }
 });
 
 test('stampSkill rejects a property on a compact metadata key', () => {
@@ -432,16 +432,6 @@ test('stampSkill rejects a property on a compact metadata key', () => {
       'demo-skill',
     );
   }
-});
-
-test('stampSkill keeps CRLF in a compact explicit metadata value', () => {
-  const text =
-    '---\r\nname: demo-skill\r\ndescription: Use when testing.\r\n? metadata\r\n: owner: team\r\n---\r\n# Demo\r\n';
-  assert.equal(
-    stampText(text),
-    '---\r\nname: demo-skill\r\ndescription: Use when testing.\r\n? metadata\r\n: \r\n' +
-      '  agentic-development-skills-release: "0.9.0"\r\n  owner: team\r\n---\r\n# Demo\r\n',
-  );
 });
 
 test('stampSkill rejects an explicit existing stamp', () => {
