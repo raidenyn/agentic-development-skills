@@ -156,6 +156,12 @@ function stampedFrontmatter(output: string): unknown {
   return doc.toJS();
 }
 
+/** The metadata keys of a stamped output, in the order they are parsed. */
+function metadataKeys(output: string): string[] {
+  const { metadata } = stampedFrontmatter(output) as { metadata: Record<string, string> };
+  return Object.keys(metadata);
+}
+
 test('stamps a skill without metadata', async () => {
   const repo = await demoRepo();
   const out = await outDir();
@@ -335,13 +341,42 @@ test('stampSkill rejects an escaped existing stamp', () => {
   );
 });
 
-test('stampSkill rejects an explicit metadata key', () => {
-  for (const value of ['  owner: team\n', '']) {
-    assertStampFails(
-      `---\nname: demo-skill\ndescription: Use when testing.\n? metadata\n:\n${value}---\n# Demo\n`,
-      'demo-skill',
-    );
-  }
+test('stampSkill keeps a standalone anchor property line', () => {
+  const text =
+    '---\nname: demo-skill\ndescription: Use when testing.\nmetadata:\n  &details\n  owner: team\n---\n# Demo\n';
+  const output = stampText(text);
+  assert.equal(output, text.replace('  &details\n', '  &details\n  agentic-development-skills-release: "0.9.0"\n'));
+  assert.deepEqual(metadataKeys(output), ['agentic-development-skills-release', 'owner']);
+});
+
+test('stampSkill keeps a standalone tag property line', () => {
+  const text =
+    '---\nname: demo-skill\ndescription: Use when testing.\nmetadata:\n  !!map\n  owner: team\n---\n# Demo\n';
+  const output = stampText(text);
+  assert.equal(output, text.replace('  !!map\n', '  !!map\n  agentic-development-skills-release: "0.9.0"\n'));
+  assert.deepEqual(metadataKeys(output), ['agentic-development-skills-release', 'owner']);
+});
+
+test('stampSkill stamps a populated explicit metadata key', () => {
+  const text = '---\nname: demo-skill\ndescription: Use when testing.\n? metadata\n:\n  owner: team\n---\n# Demo\n';
+  const output = stampText(text);
+  assert.equal(
+    output,
+    '---\nname: demo-skill\ndescription: Use when testing.\n? metadata\n:\n' +
+      '  agentic-development-skills-release: "0.9.0"\n  owner: team\n---\n# Demo\n',
+  );
+  assert.deepEqual(metadataKeys(output), ['agentic-development-skills-release', 'owner']);
+});
+
+test('stampSkill stamps an empty explicit metadata key', () => {
+  const text = '---\nname: demo-skill\ndescription: Use when testing.\n? metadata\n:\n---\n# Demo\n';
+  const output = stampText(text);
+  assert.equal(
+    output,
+    '---\nname: demo-skill\ndescription: Use when testing.\n? metadata\n:\n' +
+      '  agentic-development-skills-release: "0.9.0"\n---\n# Demo\n',
+  );
+  assert.deepEqual(metadataKeys(output), ['agentic-development-skills-release']);
 });
 
 test('stampSkill rejects an explicit existing stamp', () => {

@@ -310,21 +310,47 @@ function entryIndent(text: string, options: MetadataStamp, map: YAMLMap<unknown,
   return /^[ \t]*/.exec(text.slice(lineStart, keyOffset))?.[0] ?? '  ';
 }
 
-/** Inserts the stamp right after the metadata header line, at indent. */
-function insertAfterHeader(source: Buffer, text: string, options: MetadataStamp, indent: string): Buffer {
-  const { yaml, pair, bounds, stamp, where } = options;
+/** The offset just past the line that contains offset, or -1 when no newline follows. */
+function lineEndAfter(text: string, offset: number): number {
+  const newline = text.indexOf('\n', offset);
+  return newline === -1 ? -1 : newline + 1;
+}
+
+/** The offset of the `:` that opens an explicit key's value, if the pair has one. */
+function valueIndicatorOffset(pair: Pair<unknown, unknown>): number | undefined {
+  return pair.srcToken?.sep?.find((token) => token.type === 'map-value-ind')?.offset;
+}
+
+/** The offset just past the header line: the key's line, or the `:` line of an explicit key. */
+function headerLineEnd(text: string, options: MetadataStamp): number {
+  const { yaml, pair, bounds, where } = options;
   const range = nodeRange(yaml, pair.key);
-  const newline = range === undefined ? -1 : text.indexOf('\n', bounds.start + range[1]);
-  if (newline === -1) throw new BuildError(`${where}: cannot locate the metadata header line`);
-  return insertAt(source, newline + 1, `${indent}${stamp}${bounds.eol}`);
+  const offset = explicitKeyIndent(pair) === undefined ? range?.[1] : valueIndicatorOffset(pair);
+  const end = offset === undefined ? -1 : lineEndAfter(text, bounds.start + offset);
+  if (end === -1) throw new BuildError(`${where}: cannot locate the metadata header line`);
+  return end;
+}
+
+/** The offset where the stamp goes: past the header line and any anchor or tag lines after it. */
+function insertionOffset(text: string, options: MetadataStamp): number {
+  const { pair, bounds } = options;
+  let offset = headerLineEnd(text, options);
+  for (const token of pair.srcToken?.sep ?? []) {
+    if (token.type !== 'anchor' && token.type !== 'tag') continue;
+    const end = lineEndAfter(text, bounds.start + token.offset);
+    if (end > offset) offset = end;
+  }
+  return offset;
+}
+
+/** Inserts the stamp after the value's properties, at indent. */
+function insertAfterHeader(source: Buffer, text: string, options: MetadataStamp, indent: string): Buffer {
+  return insertAt(source, insertionOffset(text, options), `${indent}${options.stamp}${options.bounds.eol}`);
 }
 
 /** Adds the stamp to an existing metadata pair, or throws when its value cannot take one. */
 function stampMetadata(source: Buffer, text: string, options: MetadataStamp): Buffer {
   const { yaml, doc, pair, where } = options;
-  if (explicitKeyIndent(pair) !== undefined) {
-    throw new BuildError(`${where}: an explicit '?' key cannot carry the release stamp`);
-  }
   const value = pair.value;
   if (value === null || isEmptyScalar(yaml, value)) {
     return insertAfterHeader(source, text, options, '  ');
