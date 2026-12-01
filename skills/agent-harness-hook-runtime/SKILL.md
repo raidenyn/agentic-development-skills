@@ -66,7 +66,7 @@ The runtime can post one `harness.versions` record when a root session starts, s
 | `agent.host` | `claude-code` or `opencode` | never |
 | `harness.tools` | the lock's tools as `name@version`, sorted by name, comma separated: `hook-runtime@0.5.0,verify-gate@0.4.0` | the lock is unreadable or lists no tool |
 | `harness.config` | the first 12 hex digits of the sha256 of the bytes of `.agents/harness.json` | the file is unreadable |
-| `harness.skills` | the one release version of the `agentic-development-skills` plugins that apply to the repository, for example `0.8.0` | OpenCode, no matching plugin, or versions that differ or are not releases |
+| `harness.skills` | on Claude Code, the one release version of the `agentic-development-skills` plugins that apply to the repository; on OpenCode, the highest `metadata.agentic-development-skills-release` stamp among the cached skills under `$XDG_CACHE_HOME/opencode/skills` (default `~/.cache/opencode/skills`), for example `0.8.0` | no matching plugin, or versions that differ or are not releases (Claude Code); no cached skill holds a release stamp (OpenCode) |
 | `build.config` | the hash of the `hook-runtime.buildFiles` list, described under What it installs | no valid list, or a listed file is missing, unreadable, not a regular file or outside the repository |
 
 A field whose source cannot be read is left out and the record is still sent. The record carries no prompt, command, file name, path, tool output or file contents; the build values are hashes only.
