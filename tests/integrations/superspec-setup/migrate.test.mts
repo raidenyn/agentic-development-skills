@@ -151,6 +151,10 @@ interface Fixture {
 interface FixtureOptions {
   /** Add the consumer's local commit; false is a copy of the fork's first commit. */
   local?: boolean;
+  /** Extra files committed in the consumer's first commit. */
+  consumerFiles?: Record<string, string>;
+  /** Extra files the fork's second commit adds. */
+  forkFiles?: Record<string, string>;
 }
 
 async function fixture(options: FixtureOptions = {}): Promise<Fixture> {
@@ -158,9 +162,12 @@ async function fixture(options: FixtureOptions = {}): Promise<Fixture> {
   cleanups.push(fork.cleanup);
   const base = fork.git('rev-parse', 'HEAD').trim();
   await forkChanges(fork);
+  for (const [rel, text] of Object.entries(options.forkFiles ?? {})) await fork.write(rel, text);
   commitAll(fork, 'chore: the fork moves on');
 
-  const consumer = await tempRepo({ files: { ...baseFiles, 'AGENTS.md': '# repository rules\n' } });
+  const consumer = await tempRepo({
+    files: { ...baseFiles, 'AGENTS.md': '# repository rules\n', ...(options.consumerFiles ?? {}) },
+  });
   cleanups.push(consumer.cleanup);
   if (options.local ?? true) {
     await consumer.write(`${DIR}/a.md`, 'mine\n');
@@ -326,6 +333,27 @@ test('apply makes the folder the fork plus a stamp', async () => {
   assert.ok(text.includes(`\ninstalled: ${readWork(f.consumer, 'date').trim()}\n`), 'installed is the run date');
 });
 
+test('apply and commit refuse a fork file the repository ignores', async () => {
+  const early = await fixture({
+    consumerFiles: { '.gitignore': '*.log\n' },
+    forkFiles: { [`${DIR}/new.log`]: 'log\n' },
+  });
+  start(early);
+  const before = early.consumer.git('status', '--porcelain', '--untracked-files=all', '--ignored');
+  stops(run(early.consumer, 'apply'), /ignore rule/);
+  assert.equal(early.consumer.git('status', '--porcelain', '--untracked-files=all', '--ignored'), before);
+  assert.equal(existsSync(join(early.consumer.dir, DIR, 'new.log')), false, 'nothing is written');
+
+  const late = await fixture({ forkFiles: { [`${DIR}/new.log`]: 'log\n' } });
+  start(late);
+  ok(run(late.consumer, 'apply'), 'apply');
+  await late.consumer.write('.gitignore', '*.log\n');
+  setExtra(late.consumer, ['.gitignore']);
+  ok(run(late.consumer, 'record'), 'record');
+  writeReport(late.consumer);
+  stops(run(late.consumer, 'commit'), /ignore rule/);
+});
+
 test('migration is one commit', async () => {
   const f = await fixture();
   await f.consumer.write('staged', 'staged\n');
@@ -399,6 +427,23 @@ test('record refuses a path dirty at prepare', async () => {
   setExtra(dirty.consumer, ['docs/x.md']);
   stops(run(dirty.consumer, 'record'), /dirty before the migration/);
   assert.equal(read(dirty.consumer, 'docs/x.md'), 'edit\n', 'the earlier edit survives');
+
+  const dotted = await fixture();
+  await dirtyDocs(dotted.consumer, 'README.md', 'edit\n');
+  start(dotted);
+  ok(run(dotted.consumer, 'apply'), 'apply');
+  setExtra(dotted.consumer, ['./README.md']);
+  stops(run(dotted.consumer, 'record'), /not a canonical path/);
+  stops(run(dotted.consumer, 'undo'), /run the record block first/);
+  assert.equal(read(dotted.consumer, 'README.md'), 'edit\n', 'the earlier edit survives a dotted spelling');
+
+  const doubled = await fixture();
+  await dirtyDocs(doubled.consumer, 'docs/x.md', 'edit\n');
+  start(doubled);
+  ok(run(doubled.consumer, 'apply'), 'apply');
+  setExtra(doubled.consumer, ['docs//x.md']);
+  stops(run(doubled.consumer, 'record'), /not a canonical path/);
+  assert.equal(read(doubled.consumer, 'docs/x.md'), 'edit\n', 'the earlier edit survives a doubled separator');
 
   const unlisted = await fixture();
   start(unlisted);

@@ -158,6 +158,10 @@ tab="$(printf '\t')"
 git diff --quiet "$(cat "$work/head")" HEAD -- "$dir" || stop "a commit changed $dir since the prepare block; start again"
 changed="$(git status --porcelain --untracked-files=all --ignored -- "$dir")" || stop "git status failed"
 [ -z "$changed" ] || stop "$dir changed since the prepare block; start again"
+while IFS= read -r rel; do
+  [ -f "$work/theirs/$rel" ] || continue
+  git check-ignore -q -- "$dir/$rel" && stop "an ignore rule would leave $dir/$rel out of the commit; fix .gitignore and start again"
+done < "$work/paths"
 source="$(cat "$work/source")"
 theirs="$(cat "$work/theirs-commit")"
 # Writes the stamp onboard writes, naming the fork commit this copy came from.
@@ -205,11 +209,14 @@ work="$(git rev-parse --absolute-git-dir)/superspec-migrate"
 tab="$(printf '\t')"
 [ -f "$work/applied" ] || stop "run the apply block first"
 report="openspec/superspec-updates/$(cat "$work/date")-$(cut -c1-7 "$work/theirs-commit").md"
-: > "$work/extra-ok" || stop "cannot read the list of extra paths"
+: > "$work/extra-all" || stop "cannot read the list of extra paths"
 if [ -f "$work/extra" ]; then
-  sed -e 's/\r$//' -e '/^$/d' "$work/extra" > "$work/extra-ok" || stop "cannot read the list of extra paths"
+  sed -e 's/\r$//' -e '/^$/d' "$work/extra" > "$work/extra-all" || stop "cannot read the list of extra paths"
 fi
 while IFS= read -r p; do
+  case "$p" in
+    .|./*|*/./*|*/|*//*) stop "$p is not a canonical path; write it exactly as git status prints it" ;;
+  esac
   case "$p" in
     /*|..|../*|*/..|*/../*) stop "$p is not a safe path: it must stay inside the repository" ;;
     "$dir"|"$dir"/*) stop "$p is not a safe path: it is inside $dir" ;;
@@ -225,7 +232,8 @@ while IFS= read -r p; do
   else [ "$real" = "$root/$d" ] || stop "$p is not a safe path: its folder is a symlink"; fi
   grep -qxF -- "$p" "$work/prepared-paths" 2>/dev/null \
     && stop "$p was dirty before the migration; commit or revert that edit, then start again"
-done < "$work/extra-ok"
+done < "$work/extra-all"
+mv "$work/extra-all" "$work/extra-ok" || stop "cannot record the list of extra paths"
 git status --porcelain -z --untracked-files=all --no-renames > "$work/status-now" || stop "git status failed"
 tr '\0' '\n' < "$work/status-now" | cut -c4- | sed '/^$/d' > "$work/now-paths" || stop "cannot read git status"
 while IFS= read -r p; do
@@ -287,6 +295,7 @@ mkdir -p superspec-updates || stop "cannot create openspec/superspec-updates"
 cd superspec-updates || stop "cannot enter openspec/superspec-updates"
 [ "$(pwd -P)" = "$root/openspec/superspec-updates" ] || stop "openspec/superspec-updates is not a plain folder; the report cannot be written inside the checkout"
 leaf="$(cat "$work/date")-$(cut -c1-7 "$work/theirs-commit").md"
+git -C "$root" check-ignore -q -- "openspec/superspec-updates/$leaf" && stop "an ignore rule would leave openspec/superspec-updates/$leaf out of the commit; check .gitignore"
 cat "$work/report.md" > "$work/report.out" || stop "cannot read the report draft"
 if [ -e "./$leaf" ] || [ -L "./$leaf" ]; then
   [ ! -L "./$leaf" ] || stop "openspec/superspec-updates/$leaf is a symlink; the report must stay inside the checkout"
@@ -350,6 +359,11 @@ report="openspec/superspec-updates/$(cat "$work/date")-$short.md"
 [ -f "$work/report-hash" ] || stop "record the report's hash first by running the report block"
 report_now="$(git hash-object --no-filters -- "$report")" || stop "cannot read $report"
 [ "$(cat "$work/report-hash")" = "$report_now" ] || stop "the report changed after it was shown; show it again and record its hash"
+while IFS= read -r rel; do
+  [ -f "$work/theirs/$rel" ] || continue
+  git check-ignore -q -- "$dir/$rel" && stop "an ignore rule would leave $dir/$rel out of the commit; check .gitignore"
+done < "$work/paths"
+git check-ignore -q -- "$report" && stop "an ignore rule would leave $report out of the commit; check .gitignore"
 set -- "$dir" "$report"
 while IFS= read -r p; do set -- "$@" "$p"; done < "$work/extra-ok"
 git diff --cached --quiet -- "$@" || stop "the index has staged changes on the migration's paths; unstage them and run this block again"
