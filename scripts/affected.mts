@@ -19,7 +19,8 @@ export const INSTALL_CHECKS: string[][] = [
 export type Mode = 'edit' | 'full';
 
 const NODE_WARN = '--disable-warning=ExperimentalWarning';
-const UNIT_PRELOAD = './tests/support/unit-preload.mts';
+// Runs unit test files with the unit preload; see scripts/unit-tests.mts.
+export const UNIT_RUNNER: string[] = ['node', 'scripts/unit-tests.mts'];
 const PRELOAD_FILE = 'tests/support/unit-preload.mts';
 const ISOLATE_HOME = './tests/support/isolate-home.mts';
 const ISOLATE_HOME_FILE = 'tests/support/isolate-home.mts';
@@ -380,10 +381,34 @@ function addSelected(
   if (index.unitTests.includes(path) || index.integrationTests.includes(path)) addTest(index, unit, integration, path);
 }
 
-function selectTests(index: Index, paths: string[]): { unit: string[]; integration: string[] } {
-  const reverse = reverseMap(index);
-  const importers = importersMap(index);
-  const preload = index.files.has(PRELOAD_FILE) ? dependencyClosure(index, PRELOAD_FILE) : new Set<string>();
+interface Graph {
+  index: Index;
+  reverse: Map<string, Set<string>>;
+  importers: Map<string, Set<string>>;
+  preload: Set<string>;
+}
+
+// The unit runner and its reporter run every unit test, like the preload and what it imports.
+const UNIT_RUNNER_FILES = ['scripts/unit-tests.mts', 'scripts/verify-reporter.mts'];
+
+function unitRunnerFiles(index: Index): Set<string> {
+  const files = index.files.has(PRELOAD_FILE) ? dependencyClosure(index, PRELOAD_FILE) : new Set<string>();
+  for (const file of UNIT_RUNNER_FILES) if (index.files.has(file)) files.add(file);
+  return files;
+}
+
+function readGraph(root: string): Graph {
+  const index = readIndex(root);
+  return {
+    index,
+    reverse: reverseMap(index),
+    importers: importersMap(index),
+    preload: unitRunnerFiles(index),
+  };
+}
+
+function selectTests(graph: Graph, paths: string[]): { unit: string[]; integration: string[] } {
+  const { index, reverse, importers, preload } = graph;
   const unit = new Set<string>();
   const integration = new Set<string>();
   for (const path of paths) addSelected(index, reverse, importers, preload, path, unit, integration);
@@ -439,12 +464,58 @@ function staticChecks(paths: string[], mode: Mode, root: string): string[][] {
   return checks;
 }
 
-function testChecks(tests: { unit: string[]; integration: string[] }): string[][] {
+export function testChecks(tests: { unit: string[]; integration: string[] }): string[][] {
   const checks: string[][] = [];
-  if (tests.unit.length > 0) add(checks, ['node', NODE_WARN, '--import', UNIT_PRELOAD, '--test', ...tests.unit]);
+  if (tests.unit.length > 0) add(checks, [...UNIT_RUNNER, ...tests.unit]);
   if (tests.integration.length > 0)
     add(checks, ['node', NODE_WARN, '--import', ISOLATE_HOME, '--test', ...tests.integration]);
   return checks;
+}
+
+export interface Planner {
+  /** The checks for these changed paths; see planChecks. */
+  plan(files: readonly string[], mode: Mode): string[][] | null;
+  /** Every unit test and every integration test in the repo. */
+  unitTests(): string[];
+  integrationTests(): string[];
+}
+
+const normalize = (files: readonly string[]): string[] =>
+  sort(files.map((file) => posix.normalize(file.replaceAll('\\', '/').replace(/^\.\//, ''))).filter(Boolean));
+
+/** The checks that do not depend on the import graph, or undefined when the graph is needed. */
+function quickPlan(paths: string[], mode: Mode): string[][] | null | undefined {
+  if (paths.length === 0) return mode === 'full' ? null : [];
+  if (mode === 'edit' && paths.includes('src/build.json')) return [BUILD];
+  if (paths.some(isGlobal)) return mode === 'full' ? null : [];
+  if (mode === 'full' && paths.some((file) => !isKnown(file))) return null;
+  return undefined;
+}
+
+function graphPlan(graph: Graph, paths: string[], mode: Mode, root: string): string[][] {
+  const tests = selectTests(graph, paths);
+  const editTests = mode === 'edit' && !paths.some((file) => graph.index.integrationTests.includes(file));
+  const checks = staticChecks(paths, mode, root);
+  for (const check of testChecks(editTests ? { unit: tests.unit, integration: [] } : tests)) add(checks, check);
+  return checks;
+}
+
+/** A planner that reads the import graph once, on first use, and reuses it for every plan. */
+export function createPlanner(root = process.cwd()): Planner {
+  let graph: Graph | null = null;
+  const load = (): Graph => {
+    graph ??= readGraph(root);
+    return graph;
+  };
+  return {
+    plan(files, mode) {
+      const paths = normalize(files);
+      const quick = quickPlan(paths, mode);
+      return quick === undefined ? graphPlan(load(), paths, mode, root) : quick;
+    },
+    unitTests: () => [...load().index.unitTests],
+    integrationTests: () => [...load().index.integrationTests],
+  };
 }
 
 /**
@@ -452,19 +523,7 @@ function testChecks(tests: { unit: string[]; integration: string[] }): string[][
  * empty array means no check applies. In edit mode only unit tests run, so the edit stays quick.
  */
 export function planChecks(files: readonly string[], mode: Mode, root = process.cwd()): string[][] | null {
-  const paths = sort(
-    files.map((file) => posix.normalize(file.replaceAll('\\', '/').replace(/^\.\//, ''))).filter(Boolean),
-  );
-  if (paths.length === 0) return mode === 'full' ? null : [];
-  if (mode === 'edit' && paths.includes('src/build.json')) return [BUILD];
-  if (paths.some(isGlobal)) return mode === 'full' ? null : [];
-  if (mode === 'full' && paths.some((file) => !isKnown(file))) return null;
-  const index = readIndex(root);
-  const tests = selectTests(index, paths);
-  const editTests = mode === 'edit' && !paths.some((file) => index.integrationTests.includes(file));
-  const checks = staticChecks(paths, mode, root);
-  for (const check of testChecks(editTests ? { unit: tests.unit, integration: [] } : tests)) add(checks, check);
-  return checks;
+  return createPlanner(root).plan(files, mode);
 }
 
 /** The edit checks for one file; an unknown or global file runs nothing, as before. */

@@ -28,6 +28,7 @@ const fixture: Record<string, string> = {
   'src/tool/b.mts': 'export const b = 1;\n',
   'src/tool/b.test.mts': "import test from 'node:test';\nimport { b } from './b.mts';\ntest('b', () => {});\n",
   'src/tool/cli.mts': 'export const cli = 1;\n',
+  'scripts/unit-tests.mts': 'export {};\n',
   'src/hook-runtime/lib/supervisor.mts': 'export const supervisor = 1;\n',
   'src/hook-runtime/lib/worker-entry.mts': 'export const worker = 1;\n',
   'src/hook-runtime/lib/supervisor.test.mts':
@@ -75,14 +76,7 @@ const fixture: Record<string, string> = {
 
 for (const [relPath, text] of Object.entries(fixture)) await put(relPath, text);
 
-const UNIT = (files: string[]): string[] => [
-  'node',
-  '--disable-warning=ExperimentalWarning',
-  '--import',
-  './tests/support/unit-preload.mts',
-  '--test',
-  ...files,
-];
+const UNIT = (files: string[]): string[] => ['node', 'scripts/unit-tests.mts', ...files];
 const INTEGRATION = (files: string[]): string[] => [
   'node',
   '--disable-warning=ExperimentalWarning',
@@ -171,6 +165,14 @@ test('a changed script selects the integration test of the script that imports i
 test('a change to the unit preload runs every unit test', () => {
   assert.deepEqual(planChecks(['tests/support/unit-preload.mts'], 'full', root), [
     [BIOME, 'check', 'tests/support/unit-preload.mts'],
+    TYPECHECK,
+    UNIT(ALL_UNIT),
+  ]);
+});
+
+test('a change to the unit runner runs every unit test', () => {
+  assert.deepEqual(planChecks(['scripts/unit-tests.mts'], 'full', root), [
+    [BIOME, 'check', 'scripts/unit-tests.mts'],
     TYPECHECK,
     UNIT(ALL_UNIT),
   ]);

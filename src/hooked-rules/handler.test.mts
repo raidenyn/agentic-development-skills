@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { after, test } from 'node:test';
+import { after, describe, test } from 'node:test';
 import { fakeRepo } from '../../tests/support/temp.mts';
 
 import handlerMod, { createHookedRulesHandler } from './handler.mts';
@@ -232,37 +232,6 @@ test('release after the deadline', async () => {
   assert.deepEqual(stored(r).stops, [], 'the release is not bounded by the event deadline');
 });
 
-test('a release held past its own window keeps the record', async () => {
-  const r = await stopRepo();
-  const first = await call(r, turnEnd());
-  assert.ok(first?.block);
-  assert.equal(stored(r).stops.length, 1);
-  // The release's queue turn starts behind a session lock held past its 1 s window. It must give up
-  // and resolve without waiting for the holder to leave.
-  const held = await holdLock(sessionDirOf(r));
-  try {
-    const start = Date.now();
-    let settled = false;
-    const released = first.release().then(() => {
-      settled = true;
-    });
-    let timer: any;
-    const timeout = new Promise((resolve) => {
-      timer = setTimeout(resolve, 1400);
-    });
-    await Promise.race([released, timeout]);
-    clearTimeout(timer);
-    const elapsed = Date.now() - start;
-    assert.equal(settled, true, 'release resolves without waiting for the holder to leave');
-    assert.ok(elapsed < 1400, `release resolved in its own window (${elapsed} ms)`);
-    assert.equal(stored(r).stops.length, 1, 'a release that missed its window keeps the record');
-    await released;
-  } finally {
-    await held.release();
-  }
-  assert.equal(stored(r).stops.length, 1, 'the record stays after the holder leaves too');
-});
-
 test('an expired turn end passes without a block', async () => {
   const r = await stopRepo();
   const held = await holdLock(sessionDirOf(r));
@@ -375,24 +344,6 @@ test('stop-only rule never delivered at moments', async () => {
   assert.ok(out.block.includes(STOP_TEXT));
 });
 
-test('lost session lock at turn end', async () => {
-  const r = await stopRepo();
-  const before = readFileSync(sessionPath(r), 'utf8');
-  const held = lockPath(r);
-  writeFileSync(held, JSON.stringify({ token: 'held', pid: process.pid, at: Date.now() }));
-  try {
-    await assert.rejects(call(r, turnEnd()), (error: any) => {
-      assert.ok(error instanceof Error);
-      assert.equal(error.message, 'the session lock could not be won in time');
-      return true;
-    });
-    assert.equal(readFileSync(sessionPath(r), 'utf8'), before, 'no record is written');
-  } finally {
-    rmSync(held, { force: true });
-  }
-  assert.ok((await call(r, turnEnd()))?.block, 'the retry blocks once the lock is free');
-});
-
 test('a session lock taken over before the write rejects at turn end', async () => {
   const r = await stopRepo();
   const before = readFileSync(sessionPath(r), 'utf8');
@@ -428,4 +379,56 @@ test('a session lock taken over before the write rejects at turn end', async () 
     rmSync(`${path}.taken`, { force: true });
   }
   assert.ok((await call(r, turnEnd()))?.block, 'the phase still blocks once the lock is free');
+});
+
+// Each of these waits out a real 1 s lock window on its own fixture, so they run side by side.
+describe('session lock windows', { concurrency: true }, () => {
+  test('a release held past its own window keeps the record', async () => {
+    const r = await stopRepo();
+    const first = await call(r, turnEnd());
+    assert.ok(first?.block);
+    assert.equal(stored(r).stops.length, 1);
+    // The release's queue turn starts behind a session lock held past its 1 s window. It must give up
+    // and resolve without waiting for the holder to leave.
+    const held = await holdLock(sessionDirOf(r));
+    try {
+      const start = Date.now();
+      let settled = false;
+      const released = first.release().then(() => {
+        settled = true;
+      });
+      let timer: any;
+      const timeout = new Promise((resolve) => {
+        timer = setTimeout(resolve, 1400);
+      });
+      await Promise.race([released, timeout]);
+      clearTimeout(timer);
+      const elapsed = Date.now() - start;
+      assert.equal(settled, true, 'release resolves without waiting for the holder to leave');
+      assert.ok(elapsed < 1400, `release resolved in its own window (${elapsed} ms)`);
+      assert.equal(stored(r).stops.length, 1, 'a release that missed its window keeps the record');
+      await released;
+    } finally {
+      await held.release();
+    }
+    assert.equal(stored(r).stops.length, 1, 'the record stays after the holder leaves too');
+  });
+
+  test('lost session lock at turn end', async () => {
+    const r = await stopRepo();
+    const before = readFileSync(sessionPath(r), 'utf8');
+    const held = lockPath(r);
+    writeFileSync(held, JSON.stringify({ token: 'held', pid: process.pid, at: Date.now() }));
+    try {
+      await assert.rejects(call(r, turnEnd()), (error: any) => {
+        assert.ok(error instanceof Error);
+        assert.equal(error.message, 'the session lock could not be won in time');
+        return true;
+      });
+      assert.equal(readFileSync(sessionPath(r), 'utf8'), before, 'no record is written');
+    } finally {
+      rmSync(held, { force: true });
+    }
+    assert.ok((await call(r, turnEnd()))?.block, 'the retry blocks once the lock is free');
+  });
 });

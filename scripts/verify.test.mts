@@ -9,14 +9,7 @@ import { editChecks, FULL_CHECKS, functionLimitHint, FUNCTION_LIMIT_HINT } from 
 
 const ROOT = resolve(import.meta.dirname, '..');
 const POINTER_CHECK = ['node', '.agents/harness/hooked-rules/cli.mjs', 'pointers', '--check'];
-const UNIT = (files: string[]) => [
-  'node',
-  '--disable-warning=ExperimentalWarning',
-  '--import',
-  './tests/support/unit-preload.mts',
-  '--test',
-  ...files,
-];
+const UNIT = (files: string[]) => ['node', 'scripts/unit-tests.mts', ...files];
 const INTEGRATION = (files: string[]) => [
   'node',
   '--disable-warning=ExperimentalWarning',
