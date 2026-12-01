@@ -6,8 +6,8 @@
 
 ## 2. Wording
 
-- [ ] 2.1 Update `SKILL.md`: description, intro, "When to use", "Modes", step 3, "Do not" and cheat sheet text; only migration comes later
-- [ ] 2.2 Update the `README.md` Skills row, the marketplace description and the Purpose of `openspec/specs/superspec-onboarding/spec.md`
+- [x] 2.1 Update `SKILL.md`: description, intro, "When to use", "Modes", step 3, "Do not" and cheat sheet text; only migration comes later
+- [x] 2.2 Update the `README.md` Skills row, the marketplace description and the Purpose of `openspec/specs/superspec-onboarding/spec.md`
 
 ## 3. Proof
 
