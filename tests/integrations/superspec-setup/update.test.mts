@@ -67,6 +67,13 @@ function failingTee(): string {
   return dir;
 }
 
+/** A PATH folder whose `od` fails, as an unreadable last byte would. */
+function failingOd(): string {
+  const dir = scratch('superspec-od-');
+  writeFileSync(join(dir, 'od'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  return dir;
+}
+
 interface Ran {
   status: number | null;
   stdout: string;
@@ -249,9 +256,16 @@ function reportPath(repo: TempRepo): string {
   return `${REPORTS}/${readWork(repo, 'date').trim()}-${readWork(repo, 'theirs-commit').trim().slice(0, 7)}.md`;
 }
 
+/** Records the report's hash as the instructions do, so `commit` can refuse a changed report. */
+function recordReportHash(repo: TempRepo, report: string): void {
+  const hash = repo.git('hash-object', '--no-filters', '--', report);
+  writeFileSync(join(work(repo), 'report-hash'), hash);
+}
+
 async function writeReport(repo: TempRepo): Promise<string> {
   const report = reportPath(repo);
   await repo.write(report, '# Superspec update\n\nNo change rows.\n');
+  recordReportHash(repo, report);
   return report;
 }
 
@@ -482,7 +496,7 @@ test('apply refuses a file the repository ignores', async () => {
 });
 
 test('CRLF checkouts update like LF ones', async () => {
-  const { consumer } = await fixture();
+  const { consumer } = await fixture({ keep: true });
   await consumer.write('.gitattributes', '* text eol=crlf\n');
   consumer.git('add', '.gitattributes');
   consumer.git('commit', '-q', '-m', 'chore: CRLF');
@@ -497,6 +511,7 @@ test('CRLF checkouts update like LF ones', async () => {
     'clash.md': 'conflict',
     'fork only': 'from-fork',
     'gone.md': 'from-fork',
+    'kept.sh': 'unchanged',
     'merged.md': 'merged',
     'mine.md': 'from-ours',
     'mod.md': 'contradiction',
@@ -509,6 +524,26 @@ test('CRLF checkouts update like LF ones', async () => {
   // A CRLF separator token, with no labelled line, is a leftover marker too.
   writeWork(consumer, 'result/clash.md', 'a\r\n======= superspec conflict\r\nb\r\n');
   stops(run(consumer, 'apply'), /conflict markers/);
+
+  // Resolve and apply: only changed files are written, so the untouched CRLF file stays CRLF.
+  writeWork(consumer, 'result/clash.md', 'OURS\n');
+  ok(run(consumer, 'apply'), 'apply');
+  assert.match(read(consumer, `${DIR}/kept.sh`), /\r\n/, 'the untouched file keeps its checkout endings');
+  const oursDir = join(work(consumer), 'ours');
+  const review = spawnSync(
+    'git',
+    ['diff', '--no-index', '--ignore-cr-at-eol', '--', oursDir, join(consumer.dir, DIR)],
+    { cwd: consumer.dir, encoding: 'utf8' },
+  );
+  assert.equal(review.status, 1, 'the stamp still differs');
+  assert.doesNotMatch(review.stdout, /kept\.sh/, 'the untouched CRLF file does not show as changed');
+
+  await writeReport(consumer);
+  ok(run(consumer, 'commit'), 'commit');
+  // Git stores the result normalized: every committed blob equals the LF result.
+  assert.equal(consumer.git('show', `HEAD:${DIR}/kept.sh`), '#!/bin/sh\nexit 0\n', 'the untouched blob is LF');
+  assert.equal(consumer.git('show', `HEAD:${DIR}/clash.md`), 'OURS\n', 'the resolved blob is LF');
+  assert.equal(consumer.git('show', `HEAD:${DIR}/merged.md`), numbered({ 1: 'fork one', 9: 'ours nine' }));
 });
 
 test('a fork that moved outside the schema folder still gets a new stamp', async () => {
@@ -638,6 +673,9 @@ test('commit refuses an ignore rule added after apply', async () => {
   await writeReport(consumer);
   await consumer.write(`${DIR}/.gitignore`, 'new.md\n');
   stops(run(consumer, 'commit'), /ignore rule/);
+  // The late ignore rule is work added after apply: undo refuses and leaves it.
+  stops(run(consumer, 'undo'), /schema folder changed after apply/);
+  rmSync(join(consumer.dir, DIR, '.gitignore'));
   ok(run(consumer, 'undo'), 'undo');
   assert.equal(consumer.git('status', '--porcelain'), '');
 });
@@ -735,4 +773,131 @@ test('apply refuses a report a later commit added and the index deleted', async 
   assert.match(consumer.git('status', '--porcelain', '--', report), /^D {2}/, 'the worktree and index are vacant');
   resolveAll(consumer);
   stops(run(consumer, 'apply'), /report path is already taken/);
+});
+
+test('commit and undo stop when a changed file is edited after apply', async () => {
+  const { consumer } = await fixture();
+  start(consumer);
+  resolveAll(consumer);
+  ok(run(consumer, 'apply'), 'apply');
+  const report = await writeReport(consumer);
+  const before = head(consumer);
+  await consumer.write(`${DIR}/merged.md`, 'late\n');
+  stops(run(consumer, 'commit'), /schema folder changed after apply/);
+  assert.equal(read(consumer, `${DIR}/merged.md`), 'late\n', 'the late edit is neither committed nor reverted');
+  assert.equal(head(consumer), before, 'nothing was committed');
+  assert.equal(consumer.git('status', '--porcelain', '--', report), `?? ${report}\n`, 'the report is still untracked');
+  stops(run(consumer, 'undo'), /schema folder changed after apply/);
+  assert.equal(read(consumer, `${DIR}/merged.md`), 'late\n', 'undo leaves the late edit');
+});
+
+test('commit and undo stop when an ignored file appears after apply', async () => {
+  const { consumer } = await fixture();
+  start(consumer);
+  resolveAll(consumer);
+  ok(run(consumer, 'apply'), 'apply');
+  await writeReport(consumer);
+  appendFileSync(join(consumer.dir, '.git', 'info', 'exclude'), 'late.txt\n');
+  await consumer.write(`${DIR}/late.txt`, 'late\n');
+  assert.equal(consumer.git('status', '--porcelain', '--', `${DIR}/late.txt`), '', 'the late file is ignored');
+  stops(run(consumer, 'commit'), /schema folder changed after apply/);
+  stops(run(consumer, 'undo'), /schema folder changed after apply/);
+  assert.equal(read(consumer, `${DIR}/late.txt`), 'late\n', 'undo leaves the late ignored file');
+});
+
+test('commit refuses a report edited after its hash was recorded', async () => {
+  const { consumer } = await fixture();
+  start(consumer);
+  resolveAll(consumer);
+  ok(run(consumer, 'apply'), 'apply');
+  const report = await writeReport(consumer);
+  const before = head(consumer);
+  await consumer.write(report, '# rewritten after the hash\n');
+  stops(run(consumer, 'commit'), /report changed after it was shown/);
+  assert.equal(read(consumer, report), '# rewritten after the hash\n', 'the report is left as the owner wrote it');
+  assert.equal(head(consumer), before, 'nothing was committed');
+});
+
+test('apply refuses a symlinked report folder', async () => {
+  const { consumer } = await fixture();
+  start(consumer);
+  resolveAll(consumer);
+  mkdirSync(join(consumer.dir, 'elsewhere'), { recursive: true });
+  symlinkSync('../../elsewhere', join(consumer.dir, REPORTS));
+  const before = consumer.git('status', '--porcelain', '--untracked-files=all', '--ignored');
+  stops(run(consumer, 'apply'), /report must stay inside the checkout/);
+  assert.equal(consumer.git('status', '--porcelain', '--untracked-files=all', '--ignored'), before);
+});
+
+test('merge stops when a file and a folder collide', async () => {
+  const { consumer } = await fixture({
+    forkCommit: (fork) => fork.write(`${DIR}/templates/example/step.md`, 's\n'),
+  });
+  await consumer.write(`${DIR}/templates/example`, 'a file\n');
+  commitAll(consumer, 'chore: a file where the fork has a folder');
+  ok(run(consumer, 'prepare'), 'prepare');
+  stops(run(consumer, 'merge'), /disagree about whether templates\/example is a file or a folder/);
+  assert.equal(existsSync(join(work(consumer), 'status')), false, 'no status is published');
+  assert.equal(consumer.git('status', '--porcelain'), '', 'the repository is untouched');
+});
+
+test('merge refuses when the last-byte probe fails', async () => {
+  const { consumer } = await fixture();
+  ok(run(consumer, 'prepare'), 'prepare');
+  stops(run(consumer, 'merge', 'bash', [failingOd()]), /cannot read/);
+  assert.equal(existsSync(join(work(consumer), 'status')), false, 'no status is published');
+});
+
+test('merge keeps every trailing newline in a conflict file', async () => {
+  const { consumer } = await fixture({
+    extraBase: { [`${DIR}/multi.md`]: 'one\ntwo\n\n' },
+    forkCommit: async (fork) => {
+      await forkChanges(fork);
+      await fork.write(`${DIR}/multi.md`, 'THEIRS\ntwo\n\n');
+    },
+  });
+  await consumer.write(`${DIR}/multi.md`, 'OURS\ntwo\n\n');
+  commitAll(consumer, 'chore: a multi-newline conflict');
+  start(consumer);
+  const result = readWork(consumer, 'result/multi.md');
+  assert.match(result, /^======= superspec conflict$/m, 'the separator carries the token');
+  assert.equal(result.endsWith('two\n\n'), true, 'both trailing newlines survive');
+  assert.equal(result.endsWith('\n\n\n'), false, 'nothing is added');
+});
+
+test('a changed local file gives a report row even when the fork schema is unchanged', async () => {
+  const { consumer } = await fixture({
+    forkCommit: (fork) => fork.write('README.md', '# the fork moved on\n'),
+  });
+  start(consumer);
+  const status = statusOf(consumer);
+  assert.equal(status['ours.md'], 'from-ours', 'a local edit is a change');
+  assert.equal(status['gone.md'], 'unchanged', 'an untouched file is unchanged');
+  // Every status that is not `unchanged` needs at least one report row.
+  assert.ok(
+    Object.values(status).some((kind) => kind !== 'unchanged'),
+    'the report has at least one row',
+  );
+  ok(run(consumer, 'apply'), 'apply');
+  await writeReport(consumer);
+  ok(run(consumer, 'commit'), 'commit');
+});
+
+test('undo stops when the report path is in a later commit', async () => {
+  const { consumer } = await fixture();
+  start(consumer);
+  resolveAll(consumer);
+  ok(run(consumer, 'apply'), 'apply');
+  const report = await writeReport(consumer);
+  consumer.git('add', '--', report);
+  consumer.git('commit', '-q', '-m', 'chore: add the report');
+  const before = consumer.git('status', '--porcelain', '--untracked-files=all', '--', DIR);
+  stops(run(consumer, 'undo'), /report path exists in a commit/);
+  assert.equal(
+    consumer.git('status', '--porcelain', '--untracked-files=all', '--', DIR),
+    before,
+    'nothing is restored',
+  );
+  assert.equal(read(consumer, report), '# Superspec update\n\nNo change rows.\n', 'the report is kept');
+  assert.equal(read(consumer, `${DIR}/clash.md`), 'OURS\n', 'the applied result is still in place');
 });

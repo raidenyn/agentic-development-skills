@@ -2515,9 +2515,9 @@ $ theirs="$(cat "$work/theirs-commit")"
 $ mkdir -p /tmp/opencode/superspec-rerun-out
 $ (
   set -e -o pipefail
-  git -C "$work/src" ls-tree -r --name-only "$base" -- "$dir" | sed "s|^$dir/||" | LC_ALL=C sort > /tmp/opencode/superspec-rerun-out/base.list
-  git ls-tree -r --name-only HEAD -- "$dir" | sed "s|^$dir/||" | LC_ALL=C sort > /tmp/opencode/superspec-rerun-out/ours.list
-  git -C "$work/src" ls-tree -r --name-only "$theirs" -- "$dir" | sed "s|^$dir/||" | LC_ALL=C sort > /tmp/opencode/superspec-rerun-out/theirs.list
+  git -C "$work/src" ls-tree -r --name-only "$base" -- "$dir" | sed "s|^$dir/||" | LC_ALL=C sort > /tmp/opencode/superspec-rerun-out/base.list || exit 1
+  git ls-tree -r --name-only HEAD -- "$dir" | sed "s|^$dir/||" | LC_ALL=C sort > /tmp/opencode/superspec-rerun-out/ours.list || exit 1
+  git -C "$work/src" ls-tree -r --name-only "$theirs" -- "$dir" | sed "s|^$dir/||" | LC_ALL=C sort > /tmp/opencode/superspec-rerun-out/theirs.list || exit 1
 ) || exit 1
 $ comm -23 /tmp/opencode/superspec-rerun-out/base.list /tmp/opencode/superspec-rerun-out/ours.list
 $ comm -23 /tmp/opencode/superspec-rerun-out/base.list /tmp/opencode/superspec-rerun-out/theirs.list

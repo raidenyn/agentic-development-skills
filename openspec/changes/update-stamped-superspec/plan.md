@@ -25,6 +25,8 @@
 - A file path with a space in the schema folder: merged like any other (test in Task 1).
 - Another file staged before the update: not committed, stays staged (test in Task 1).
 - An ignored file inside the schema folder: stop, or `apply` would delete it (test in Task 1).
+- A file added under the schema folder while the owner reviews: `commit` and `undo` stop and leave it (test in Task 1).
+- A symlinked report folder or report: `apply` and `commit` stop before writing outside the checkout (test in Task 1).
 - The prepare block run again after a half-finished update: starts clean, old answers do not carry over (test in Task 1).
 - `git revert` while other changes are staged: Git refuses; the skill says to commit or unstage them first (Task 1, Step 5).
 
@@ -147,6 +149,42 @@ test('apply leaves unchanged files alone and refuses an ignored report', async (
 test('the blocks run under sh too', async () => {
   // prepare, merge, resolve, apply, report, commit with shell 'sh': all exit 0
 });
+
+test('commit and undo stop when a changed file is edited after apply', async () => {
+  // apply, report; edit a changed schema file: commit and undo stop, the edit stays, HEAD does not move
+});
+
+test('commit and undo stop when an ignored file appears after apply', async () => {
+  // apply, report; an ignored file under the schema folder: commit and undo stop, the file stays
+});
+
+test('commit refuses a report edited after its hash was recorded', async () => {
+  // apply, report, record its hash, edit it: commit stops and the report stays as written
+});
+
+test('apply refuses a symlinked report folder', async () => {
+  // openspec/superspec-updates is a symlink: apply stops and status is unchanged
+});
+
+test('merge stops when a file and a folder collide', async () => {
+  // ours adds templates/example, the fork adds templates/example/step.md: merge stops, no status, repo untouched
+});
+
+test('merge refuses when the last-byte probe fails', async () => {
+  // an `od` stub that exits 1: merge stops and writes no status
+});
+
+test('merge keeps every trailing newline in a conflict file', async () => {
+  // a conflict whose last line ends in two newlines keeps both
+});
+
+test('a changed local file gives a report row even when the fork schema is unchanged', async () => {
+  // a fork commit outside the schema folder plus a local edit: from-ours, so at least one report row
+});
+
+test('undo stops when the report path is in a later commit', async () => {
+  // apply, report, commit the report path: undo stops and restores nothing
+});
 ```
 
   Register fork and consumer cleanups in `after`, as `reminder.test.mts` does. Split helpers so each function stays under Biome's limits.
@@ -213,6 +251,13 @@ put() { [ ! -f "$1" ] || { mkdir -p "$(dirname "$work/result/$2")" && cp "$1" "$
 : > "$work/found"
 for v in base ours theirs; do (cd "$work/$v" && find . -type f) >> "$work/found" || stop "cannot list $v"; done
 sed 's|^\./||' "$work/found" | LC_ALL=C sort -u > "$work/paths" || stop "cannot list the files"
+# A path that is a file on one side and a folder on another cannot be materialized.
+while IFS= read -r rel; do
+  [ -f "$work/base/$rel" ] || [ -f "$work/ours/$rel" ] || [ -f "$work/theirs/$rel" ] || continue
+  while IFS= read -r longer; do
+    case "$longer" in "$rel"/*) stop "the repository and the fork disagree about whether $rel is a file or a folder (see $longer); resolve the layout, commit, and start again" ;; esac
+  done < "$work/paths"
+done < "$work/paths"
 : > "$work/status.partial"
 while IFS= read -r rel; do
   [ "$rel" = .superspec-source.yaml ] && continue
@@ -239,8 +284,12 @@ while IFS= read -r rel; do
       }
       ' "$work/result/$rel" > "$work/result/$rel.tmp" || stop "cannot mark the conflict in $rel"
       # awk ends every record with a newline; keep a last line that had none unterminated.
-      if [ -s "$work/result/$rel" ] && ! tail -c 1 "$work/result/$rel" | od -An -tx1 | grep -q ' 0a'; then
-        body="$(cat "$work/result/$rel.tmp")" && printf '%s' "$body" > "$work/result/$rel.tmp" || stop "cannot mark the conflict in $rel"
+      if [ -s "$work/result/$rel" ]; then
+        last="$(tail -c 1 "$work/result/$rel" | od -An -tx1)" || stop "cannot read $rel"
+        case "$last" in
+          *0a*) ;;
+          *) body="$(cat "$work/result/$rel.tmp")" && printf '%s' "$body" > "$work/result/$rel.tmp" || stop "cannot mark the conflict in $rel" ;;
+        esac
       fi
       mv "$work/result/$rel.tmp" "$work/result/$rel" || stop "cannot mark the conflict in $rel"
     fi
@@ -272,6 +321,11 @@ sed 's|^\./||' "$work/found" > "$work/new-paths" || stop "cannot list the result
 while IFS= read -r rel; do
   git check-ignore -q -- "$dir/$rel" && stop "an ignore rule would leave $dir/$rel out of the commit"
 done < "$work/new-paths"
+# The report and its parents must stay inside the checkout, or Git cannot stage it.
+{ [ ! -L openspec ] && [ -d openspec ]; } || stop "openspec is not a plain folder; the report cannot be written inside the checkout"
+reports=openspec/superspec-updates
+[ ! -L "$reports" ] || stop "$reports is a symlink; the report must stay inside the checkout"
+{ [ ! -e "$reports" ] || [ -d "$reports" ]; } || stop "$reports is not a folder"
 report="openspec/superspec-updates/$(cat "$work/date")-$(cut -c1-7 "$work/theirs-commit").md"
 git check-ignore -q -- "$report" && stop "an ignore rule would leave $report out of the commit"
 { [ ! -e "$report" ] && [ ! -L "$report" ]; } || stop "the report path is already taken: $report"
@@ -283,14 +337,29 @@ sed -e "s/^commit: [0-9a-f]*/commit: $(cat "$work/theirs-commit")/" -e "s/^insta
 : > "$work/applied" || stop "cannot record the run"
 # Only changed files are touched, so the rest keep their line endings and modes.
 while IFS= read -r rel; do
-  [ -f "$work/result/$rel" ] || [ "$rel" = .superspec-source.yaml ] || [ ! -f "$dir/$rel" ] || rm -f "$dir/$rel" || stop "cannot delete $rel; run the undo block"
+  [ -f "$work/result/$rel" ] || [ "$rel" = .superspec-source.yaml ] || [ ! -f "$dir/$rel" ] || rm -f "$dir/$rel" || stop "cannot delete $rel; show git status and ask the owner"
 done < "$work/paths"
-find "$dir" -mindepth 1 -depth -type d -empty -exec rmdir {} \; || stop "cannot remove empty folders; run the undo block"
+find "$dir" -mindepth 1 -depth -type d -empty -exec rmdir {} \; || stop "cannot remove empty folders; show git status and ask the owner"
 while IFS= read -r rel; do
   [ -f "$work/ours/$rel" ] && cmp -s "$work/result/$rel" "$work/ours/$rel" && continue
-  mkdir -p "$(dirname "$dir/$rel")" && cp "$work/result/$rel" "$dir/$rel" || stop "cannot write $rel; run the undo block"
+  mkdir -p "$(dirname "$dir/$rel")" && cp "$work/result/$rel" "$dir/$rel" || stop "cannot write $rel; show git status and ask the owner"
 done < "$work/new-paths"
-cp "$work/result/.superspec-source.yaml" "$dir/.superspec-source.yaml" || stop "cannot write the stamp; run the undo block"
+cp "$work/result/.superspec-source.yaml" "$dir/.superspec-source.yaml" || stop "cannot write the stamp; show git status and ask the owner"
+# Records every entry under $dir, so commit and undo can refuse a folder that changed later.
+manifest() {
+  find "$dir" ! -type d -print > "$work/entries" || stop "cannot list $dir"
+  LC_ALL=C sort -o "$work/entries" "$work/entries" || stop "cannot sort the list of $dir"
+  : > "$1" || stop "cannot record the applied files"
+  while IFS= read -r p; do
+    if [ -L "$p" ]; then printf 'link %s\n' "$p" >> "$1" || stop "cannot record the applied files"
+    elif [ -f "$p" ]; then
+      h="$(git hash-object --no-filters -- "$p")" || stop "cannot read $p"
+      printf '%s %s\n' "$h" "$p" >> "$1" || stop "cannot record the applied files"
+    else printf 'other %s\n' "$p" >> "$1" || stop "cannot record the applied files"
+    fi
+  done < "$work/entries"
+}
+manifest "$work/applied-manifest"
 while IFS= read -r rel; do
   git check-ignore -q -- "$dir/$rel" && stop "an ignore rule would leave $dir/$rel out of the commit; run the undo block"
 done < "$work/new-paths"
@@ -305,14 +374,39 @@ dir=openspec/schemas/superspec
 work="$(git rev-parse --absolute-git-dir)/superspec-update"
 tab="$(printf '\t')"
 [ -f "$work/applied" ] || stop "run the apply block first"
+[ -f "$work/applied-manifest" ] || stop "the apply block did not record the result; show git status and ask the owner"
 git diff --quiet "$(cat "$work/head")" HEAD -- "$dir" || stop "a commit changed $dir since the prepare block; check git log"
 short="$(cut -c1-7 "$work/theirs-commit")"
 report="openspec/superspec-updates/$(cat "$work/date")-$short.md"
 [ -f "$report" ] || stop "write the report first: $report"
+[ ! -L "$report" ] || stop "$report is a symlink; write the report as a plain file"
+{ [ ! -L openspec ] && [ -d openspec ]; } || stop "openspec is not a plain folder; the report must stay inside the checkout"
+reports=openspec/superspec-updates
+[ ! -L "$reports" ] || stop "$reports is a symlink; the report must stay inside the checkout"
+[ -d "$reports" ] || stop "$reports is not a folder"
+[ -f "$work/report-hash" ] || stop "record the report's hash first: git hash-object --no-filters -- \"$report\" > \"$work/report-hash\""
+report_now="$(git hash-object --no-filters -- "$report")" || stop "cannot read $report"
+[ "$(cat "$work/report-hash")" = "$report_now" ] || stop "the report changed after it was shown; show it again and record its hash"
 while IFS= read -r rel; do
   git check-ignore -q -- "$dir/$rel" && stop "an ignore rule would leave $dir/$rel out of the commit; check .gitignore"
 done < "$work/new-paths"
 git check-ignore -q -- "$report" && stop "an ignore rule would leave $report out of the commit; check .gitignore"
+manifest() {
+  find "$dir" ! -type d -print > "$work/entries" || stop "cannot list $dir"
+  LC_ALL=C sort -o "$work/entries" "$work/entries" || stop "cannot sort the list of $dir"
+  : > "$1" || stop "cannot record the applied files"
+  while IFS= read -r p; do
+    if [ -L "$p" ]; then printf 'link %s\n' "$p" >> "$1" || stop "cannot record the applied files"
+    elif [ -f "$p" ]; then
+      h="$(git hash-object --no-filters -- "$p")" || stop "cannot read $p"
+      printf '%s %s\n' "$h" "$p" >> "$1" || stop "cannot record the applied files"
+    else printf 'other %s\n' "$p" >> "$1" || stop "cannot record the applied files"
+    fi
+  done < "$work/entries"
+}
+manifest "$work/now-manifest"
+cmp -s "$work/applied-manifest" "$work/now-manifest" || stop "the schema folder changed after apply; show git status and ask the owner"
+rm -f "$work/now-manifest"
 git add -A -- "$dir" "$report" || stop "cannot stage the update; run the undo block"
 git commit -q -m "chore: update the Superspec schema to $short" -- "$dir" "$report" || stop "the commit failed; fix the cause and run this block again, or run the undo block"
 rm -rf "$work"
@@ -327,6 +421,23 @@ dir=openspec/schemas/superspec
 work="$(git rev-parse --absolute-git-dir)/superspec-update"
 tab="$(printf '\t')"
 [ -f "$work/applied" ] || stop "nothing was applied, so there is nothing to undo"
+[ -f "$work/applied-manifest" ] || stop "the apply block did not record the result; show git status and ask the owner"
+manifest() {
+  find "$dir" ! -type d -print > "$work/entries" || stop "cannot list $dir"
+  LC_ALL=C sort -o "$work/entries" "$work/entries" || stop "cannot sort the list of $dir"
+  : > "$1" || stop "cannot record the applied files"
+  while IFS= read -r p; do
+    if [ -L "$p" ]; then printf 'link %s\n' "$p" >> "$1" || stop "cannot record the applied files"
+    elif [ -f "$p" ]; then
+      h="$(git hash-object --no-filters -- "$p")" || stop "cannot read $p"
+      printf '%s %s\n' "$h" "$p" >> "$1" || stop "cannot record the applied files"
+    else printf 'other %s\n' "$p" >> "$1" || stop "cannot record the applied files"
+    fi
+  done < "$work/entries"
+}
+manifest "$work/now-manifest"
+cmp -s "$work/applied-manifest" "$work/now-manifest" || stop "the schema folder changed after apply; show git status and ask the owner"
+rm -f "$work/now-manifest"
 git diff --quiet "$(cat "$work/head")" HEAD -- "$dir" || stop "a commit changed $dir since the prepare block; check git log first"
 report="openspec/superspec-updates/$(cat "$work/date")-$(cut -c1-7 "$work/theirs-commit").md"
 git cat-file -e "$(cat "$work/head"):$report" 2>/dev/null && stop "the report path existed before the update; check git log first"
@@ -343,12 +454,12 @@ git status --short
 - [ ] **Step 5: Add the prose around the blocks.** Title `# Update a stamped Superspec`; sections in this order, each block in its section:
   - **Before you start:** run from the repository root; the schema and the stamp's `source` are instructions you are about to install, so read the diff; the source must be one the owner trusts. Run every block with `bash`, as one call: `bash <<'BLOCK'`, the block, `BLOCK`. `$work` below is the `work:` path prepare prints; write it out in later commands.
   - **1. Prepare:** first run `openspec validate --all`; **Stop if** it already fails, and say to fix that first. Then the block. **Stop if** it prints `stop:` (show it). "needs migration": say migration is not in this version, write nothing. "already up to date": report it and end.
-  - **2. Merge:** the block, then `git diff --no-index "$work/base" "$work/ours"` and `git diff --no-index "$work/base" "$work/theirs"` to read the changes. **Stop if** it prints `stop:`; the only way on is prepare again.
+  - **2. Merge:** the block, then `git diff --no-index "$work/base" "$work/ours"` and `git diff --no-index "$work/base" "$work/theirs"` to read the changes. **Stop if** it prints `stop:`; the only way on is prepare again. If it says a path is a file on one side and a folder on the other, the owner chooses the layout by reconciling the copy, committing and starting again at prepare.
   - **3. Resolve:** in a `conflict` file, a block where no line was changed by both sides is two one-sided changes: keep both, report both. Inside a conflict block every `=======` line is written `======= superspec conflict`, so it can never be mistaken for a Markdown heading; remove it with the labels, and change a heading underline you keep back to seven `=`. Any other block, and each `contradiction` path, is shown with both versions (and the base) and a recommendation; **wait for the owner**; write nothing for it before the answer. Then edit `$work/result/<path>` (delete or create it for a `contradiction`) and record it: `printf '%s\n' '<path>' >> "$work/answered"`.
   - **4. Consistency check:** read each `merged`, `conflict`, `from-ours`, `same-on-both` and answered `contradiction` file in `$work/result/` whole, and the files it names. Also search `$work/result/` for the name of every file deleted on either side and read each hit. Look for: leftover markers; rules that contradict each other; a rule stated twice; a reference to a step, name or file that no longer exists; broken step order or numbering. Show each finding with a recommendation and ask; never fix one silently; report it as `contradiction` or `duplicate`.
-  - **5. Apply:** the block. If it stops on a changed folder, start again at prepare. If the owner abandons the update before this step, delete `$work`. If it stops after saying to run the undo block, run it.
+  - **5. Apply:** the block records every entry under the folder in `$work/applied-manifest`. If it stops on a changed folder, start again at prepare. If the owner abandons the update before this step, delete `$work`. If it stops after saying to run the undo block, run it.
   - **6. Checks:** `openspec schema validate superspec`, the Superpowers-name loop of `SKILL.md` step 5 (link it, do not copy it), `openspec validate --all`. **Stop if** any fails: show the output and commit nothing. Ask the owner: fix a file (edit it, add a report row, run all three checks again) or run the undo block.
-  - **7. Report:** write it at the `report:` path prepare printed. Every path whose status is not `unchanged` has at least one row; a file taken whole is one change; a `merged` or `conflict` file has one row per change; `Owner's answer` is `-` where nothing was asked. Never overwrite an existing report: `apply` stops when the report path is already taken.
+  - **7. Report:** `mkdir -p openspec/superspec-updates`, then write the report at the `report:` path prepare printed. Every path whose status is not `unchanged` has at least one row; a file taken whole is one change; a `merged` or `conflict` file has one row per change; a local edit taken from `ours` gets a row even when the fork did not change the schema, and the no-rows case is a copy identical to the base; `Owner's answer` is `-` where nothing was asked. Never overwrite an existing report: `apply` stops when the report path is already taken. After the last change record its hash with `git hash-object --no-filters -- "<the report path>" > "$work/report-hash"`; if you change the report afterwards, show it again and record the hash again.
 
     ```markdown
     # Superspec update <YYYY-MM-DD>
@@ -374,8 +485,8 @@ git status --short
 
     `Source file` is the path in the version the change came from (`ours` or the fork); `Destination file` is the path in the updated folder, or `deleted`. With no changed file, the table has no rows and says the schema folder did not change.
 
-  - **8. Review and commit:** show the report, then `git status --short --untracked-files=all -- openspec/schemas/superspec openspec/superspec-updates` and `git diff --no-index "$work/ours" openspec/schemas/superspec` (exit code 1 means there are differences). Neither touches the index. Then the commit block. **Stop if** you have not shown the report and the diff. If the owner rejects the result, run the undo block; to change an answer, run it and start again at prepare.
-  - **Undo:** before the commit, the undo block restores the folder and removes the report. After the commit, `git revert <commit>`; Git refuses while other changes are staged, so commit or unstage them first.
+  - **8. Review and commit:** show the report, then `git status --short --untracked-files=all -- openspec/schemas/superspec openspec/superspec-updates` and `git diff --no-index --ignore-cr-at-eol "$work/ours" openspec/schemas/superspec` (exit code 1 means there are differences; the flag keeps a CRLF checkout's untouched files out of the diff, and Git stores the result normalized, so the committed blobs match the LF result). Neither touches the index. **Wait for the owner's approval**, then the commit block; it refuses when an entry under the folder changed after apply, when the report changed after its hash, or when the report folder is a symlink, and leaves the folder alone. **Stop if** you have not shown the report and the diff. If the owner rejects the result, run the undo block; to change an answer, run it and start again at prepare.
+  - **Undo:** before the commit, the undo block restores the folder and removes the report, but only when the folder is exactly what apply recorded; otherwise it stops and leaves the folder alone. After the commit, `git revert <commit>`; Git refuses while other changes are staged, so commit or unstage them first.
 
 - [ ] **Step 6: Verify and commit.** `node .agents/harness/verify-gate/cli.mjs run` passes, then:
 
