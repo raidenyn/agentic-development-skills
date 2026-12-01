@@ -329,7 +329,10 @@ LC_ALL=C sort -o "$work/now.sorted" "$work/now-manifest" || stop "cannot sort th
 LC_ALL=C comm -3 "$work/applied.sorted" "$work/now.sorted" > "$work/drift" || stop "cannot compare the applied result"
 [ -f "$work/drift" ] && [ -r "$work/drift" ] || stop "cannot read the drift"
 exec 3< "$work/drift" || stop "cannot read the drift"
+total="$(wc -l < "$work/drift")" || stop "cannot count the drift"
+checked=0
 while IFS= read -r line; do
+  checked=$((checked + 1))
   line=${line#"$tab"}
   case "$line" in
     dir\ *|link\ *|other\ *) path=${line#* } ;;
@@ -338,6 +341,7 @@ while IFS= read -r line; do
   grep -qxF -- "$path" "$work/approved" 2>/dev/null || stop "unapproved change: $path"
 done <&3
 exec 3<&-
+[ "$checked" -eq "$total" ] || stop "cannot read the whole drift; inspect $work/drift"
 if [ -e "$work/approved" ] || [ -L "$work/approved" ]; then
   mv "$work/approved" "$work/approved.used" || stop "cannot consume the approvals"
 fi
@@ -360,8 +364,9 @@ Draft the report in `$work/report.md`, then run the report block. It changes int
 write. It creates the folder only as a plain folder, refuses an occupied or symlinked report path, writes from the
 pinned folder with noclobber, and records the report hash. Run it again after an approved check fix: when a report at
 the path already exists with the recorded hash, it copies the old report aside, removes the leaf (refusing a folder),
-and writes the draft with noclobber; if that write fails it restores the old bytes and stops. When the hash differs or
-none is recorded, it stops and the report is kept.
+and writes the draft with noclobber; if the write fails and a leaf exists it leaves that leaf and keeps the old bytes
+in `$work/report.old`, and it restores the old bytes only when the leaf is absent. When the hash differs or none is
+recorded, it stops and the report is kept.
 
 ```bash
 # update:report
@@ -389,10 +394,15 @@ if [ -e "./$leaf" ] || [ -L "./$leaf" ]; then
   report_now="$(git hash-object --no-filters -- "./$leaf")" || stop "cannot read openspec/superspec-updates/$leaf"
   [ "$(cat "$work/report-hash")" = "$report_now" ] || stop "the report changed after it was shown; show it again and record its hash"
   cp "./$leaf" "$work/report.old" || stop "cannot keep the old report"
-  [ ! -d "./$leaf" ] || stop "the report path became a folder: openspec/superspec-updates/$leaf"
+  if [ -d "./$leaf" ]; then
+    rm -f "$work/report.old"
+    stop "the report path became a folder: openspec/superspec-updates/$leaf"
+  fi
   rm -f "./$leaf" || stop "cannot replace the report"
   if ! ( set -C; cat "$work/report.out" > "./$leaf" ); then
-    rm -f "./$leaf"
+    if [ -e "./$leaf" ] || [ -L "./$leaf" ]; then
+      stop "the report path was taken while writing; the old report is in $work/report.old; inspect it"
+    fi
     ( set -C; cat "$work/report.old" > "./$leaf" ) || stop "cannot restore the old report"
     rm -f "$work/report.old"
     stop "cannot write the report; the old report is restored"

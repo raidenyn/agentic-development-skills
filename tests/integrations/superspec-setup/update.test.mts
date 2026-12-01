@@ -10,6 +10,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   renameSync,
   rmSync,
   statSync,
@@ -135,6 +136,29 @@ function failingDraftCat(): string {
   const dir = scratch('superspec-cat-');
   const real = execFileSync('sh', ['-c', 'command -v cat'], { encoding: 'utf8' }).trim();
   const body = `#!/bin/sh\ncase "$1" in *report.md) exit 1;; esac\nexec '${real}' "$@"\n`;
+  writeFileSync(join(dir, 'cat'), body, { mode: 0o755 });
+  return dir;
+}
+
+/** A PATH folder whose `wc -l` reports more lines than the drift has. */
+function overcountingWc(): string {
+  const dir = scratch('superspec-wc-');
+  writeFileSync(join(dir, 'wc'), '#!/bin/sh\necho 999\n', { mode: 0o755 });
+  return dir;
+}
+
+/** A PATH folder whose `cat` writes a report into the leaf and fails while reading the draft output. */
+function intrudingCat(): string {
+  const dir = scratch('superspec-cat-intrude-');
+  const real = execFileSync('sh', ['-c', 'command -v cat'], { encoding: 'utf8' }).trim();
+  const body = [
+    '#!/bin/sh',
+    'case "$1" in',
+    "  *report.out) echo 'a report another process wrote'; exit 1 ;;",
+    'esac',
+    `exec '${real}' "$@"`,
+    '',
+  ].join('\n');
   writeFileSync(join(dir, 'cat'), body, { mode: 0o755 });
   return dir;
 }
@@ -1033,11 +1057,27 @@ test('the report block stops when the leaf becomes a directory symlink', async (
   start(consumer);
   resolveAll(consumer);
   ok(run(consumer, 'apply'), 'apply');
+  await writeReport(consumer);
+  writeWork(consumer, 'report.md', '# the fixed report\n');
+  stops(run(consumer, 'report', 'bash', [directorySymlinkAfterCopy()]), /became a folder/);
+  assert.deepEqual(readdirSync(join(consumer.dir, 'escaped')), [], 'nothing is written outside');
+  assert.equal(existsSync(join(work(consumer), 'report.old')), false, 'the backup is removed on refusal');
+});
+
+test('the report block leaves a report written while replacing it', async () => {
+  const { consumer } = await fixture();
+  start(consumer);
+  resolveAll(consumer);
+  ok(run(consumer, 'apply'), 'apply');
   const report = await writeReport(consumer);
   writeWork(consumer, 'report.md', '# the fixed report\n');
-  const name = report.split('/').at(-1) ?? '';
-  stops(run(consumer, 'report', 'bash', [directorySymlinkAfterCopy()]), /became a folder/);
-  assert.equal(existsSync(join(consumer.dir, 'escaped', name)), false, 'nothing is written outside');
+  stops(run(consumer, 'report', 'bash', [intrudingCat()]), /the report path was taken while writing/);
+  assert.equal(read(consumer, report), 'a report another process wrote\n', 'the new report is left alone');
+  assert.equal(
+    readWork(consumer, 'report.old'),
+    '# Superspec update\n\nNo change rows.\n',
+    'the old report is kept in report.old',
+  );
 });
 
 test('merge stops when a file and a folder collide', async () => {
@@ -1270,6 +1310,19 @@ test('snapshot stops when the drift file cannot be read', async () => {
   appendWork(consumer, 'approved', `${DIR}/late-empty\n`);
   const applied = readWork(consumer, 'applied-manifest');
   stops(run(consumer, 'snapshot', 'bash', [vanishingComm()]), /cannot read the drift/);
+  assert.equal(readWork(consumer, 'applied-manifest'), applied, 'the applied manifest is unchanged');
+});
+
+test('snapshot stops when it cannot read the whole drift', async () => {
+  const { consumer } = await fixture();
+  start(consumer);
+  resolveAll(consumer);
+  ok(run(consumer, 'apply'), 'apply');
+  await writeReport(consumer);
+  mkdirSync(join(consumer.dir, DIR, 'late-empty'));
+  appendWork(consumer, 'approved', `${DIR}/late-empty\n`);
+  const applied = readWork(consumer, 'applied-manifest');
+  stops(run(consumer, 'snapshot', 'bash', [overcountingWc()]), /cannot read the whole drift/);
   assert.equal(readWork(consumer, 'applied-manifest'), applied, 'the applied manifest is unchanged');
 });
 
