@@ -4,7 +4,7 @@
 
 ## 2. Shared telemetry library
 
-- [ ] 2.1 `src/shared/lib/telemetry.mts` with unit tests: settings path, exclusive create, endpoint reading, record shape, post that never rejects; list it in `src/build.json`
+- [x] 2.1 `src/shared/lib/telemetry.mts` with unit tests: settings path, exclusive create, endpoint reading, record shape, post that never rejects; list it in `src/build.json`
 
 ## 3. Settings file at install
 
@@ -25,5 +25,5 @@
 ## 6. Ship
 
 - [ ] 6.1 Document the event, the settings file and `buildFiles` in the hook runtime skill; mention the settings file in the install steps of the verify gate and hooked rules skills
-- [ ] 6.2 Bump the three `tool.json` versions, update the pinned version literals in the hooked-rules CLI test, run `pnpm run harness:update`
+- [x] 6.2 Bump the three `tool.json` versions, update the pinned version literals in the hooked-rules CLI test, run `pnpm run harness:update`
 - [ ] 6.3 `node scripts/skills.mts validate`, `claude plugin validate .` and `pnpm run check` pass
