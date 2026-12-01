@@ -5,10 +5,10 @@
       "version": "0.5.0",
       "files": {
         "claude.mjs": "53436938b8dbcb7456f22ba7b269334629b79e61fddf9f6da0a3f37eb7bea498",
-        "cli.mjs": "427a39b11262f1825102f1f6e550ccb988ac3b22687237a95a7b4b9e70a1a274",
+        "cli.mjs": "8bb532fe4079bf0af2f04509c26a4dd2d47273752ef6fc6b29193e69d3715c8f",
         "lib/capabilities.mjs": "554bb968549ed7292ff4c5501f655fe218627b23db11d2539ce919259b0b9e93",
         "lib/claude-adapter.mjs": "f5bfb014909696e0a192d99fd8b31adf39f2ee20b062fd09c4eb771b5fa3b30f",
-        "lib/claude-release.mjs": "13cbf2777927486f35b428246b32ba805529eccbb728997294f4330a3b3deb8a",
+        "lib/claude-release.mjs": "f6ed7dfbf25afb109fe06399c57f1e1562927afffc1f99b40457f9d8c3408b96",
         "lib/config.mjs": "afcabd0f71591de520665f08798e5456e5abdb6ed95bb4ff6a79f24739270d40",
         "lib/install.mjs": "525b9bdfe31676c6f409a1adcb1490fc3e42144ade0cfc719c69092c18877222",
         "lib/opencode-adapter.mjs": "6c97ef305eff7cbf1a2c3445b9fdb891844ab23e5dcc37278abc9e56ba4ed90e",
@@ -24,7 +24,7 @@
         "lib/state.mjs": "c025d951d0bfc85d7f5d39ec7bbf818553eb6171f1fd8050583d4b03fdeeea10",
         "lib/supervisor.mjs": "7edc824ecce6d9f7e7efa6510c744fbe5975eb941cc7bae33f669db5d45edb20",
         "lib/telemetry.mjs": "64df322a075ffeb888a1dd0ef218240a5bba2b3cf6e9086005e3d8d33323836a",
-        "lib/versions.mjs": "6ea6483c6078ab09dc9f8deb4fbc01f971dd3fa14f91d4f9515747635a4405c9",
+        "lib/versions.mjs": "2b7bb1fac2e4b26d1c9000ec16a1ea193d87e075adf00437c583582d0c083330",
         "lib/worker-entry.mjs": "e6d5566525b9e94414bf134095015a54307e389b1c26693ac23fe9822c4c1e3f",
         "opencode/index.mjs": "ea7c4c9b355fede5f2544f28e0e380a8b77b2ccea938858e984382a302faab16",
         "tool.json": "9ac340b50349e9292c968295b11a7150d78da09b9b4e6755e69b03de4682ba29"

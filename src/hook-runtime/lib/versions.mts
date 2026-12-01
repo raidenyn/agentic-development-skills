@@ -1,7 +1,7 @@
 // The `harness.versions` fields and the session-start report (design D5, D6). Nothing here throws:
 // a field whose source cannot be read is left out and the record is still sent.
 import { createHash } from 'node:crypto';
-import { readFileSync, realpathSync } from 'node:fs';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, posix, resolve, sep, win32 } from 'node:path';
 import { readHarnessConfig } from '../../shared/lib/config.mts';
 import { readLock } from '../../shared/lib/install.mts';
@@ -57,10 +57,12 @@ function configField(repoRoot: string): string | undefined {
   }
 }
 
-// A listed file that resolves outside the repository would make the hash cover a foreign build.
+// A listed file that resolves outside the repository would make the hash cover a foreign build, and a
+// FIFO or a folder would block or fail the read; only regular files describe a build.
 function fileDigestInside(root: string, rel: string): string {
   const real = realpathSync(resolve(root, rel));
   if (real !== root && !real.startsWith(`${root}${sep}`)) throw new Error(`${rel} resolves outside ${root}`);
+  if (!statSync(real).isFile()) throw new Error(`${rel} is not a regular file`);
   return sha(readFileSync(real));
 }
 

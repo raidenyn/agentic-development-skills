@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
+import type { TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { tempDir } from '../../../tests/support/temp.mts';
 import { claudeSkillRelease, SKILL_MARKETPLACE } from './claude-release.mts';
@@ -25,10 +26,17 @@ async function plugins(configDir: { write(rel: string, text: string): Promise<vo
   return configDir;
 }
 
+/** A temporary configuration folder that is removed after the test. */
+async function configDir(t: TestContext) {
+  const config = await tempDir();
+  t.after(config.cleanup);
+  return config;
+}
+
 const envFor = (dir: string | undefined) => (dir === undefined ? {} : { CLAUDE_CONFIG_DIR: dir });
 
-test('one release on every plugin is returned', async () => {
-  const config = await tempDir();
+test('one release on every plugin is returned', async (t) => {
+  const config = await configDir(t);
   await plugins(config, {
     version: 2,
     plugins: {
@@ -40,8 +48,8 @@ test('one release on every plugin is returned', async () => {
   assert.equal(claudeSkillRelease('/repo', envFor(config.dir)), '0.8.0');
 });
 
-test('mixed releases are refused', async () => {
-  const config = await tempDir();
+test('mixed releases are refused', async (t) => {
+  const config = await configDir(t);
   await plugins(config, {
     version: 2,
     plugins: {
@@ -52,14 +60,14 @@ test('mixed releases are refused', async () => {
   assert.equal(claudeSkillRelease('/repo', envFor(config.dir)), undefined);
 });
 
-test('a project record for this repository replaces the user record of the same plugin', async () => {
-  const config = await tempDir();
+test('a project record for this repository replaces the user record of the same plugin', async (t) => {
+  const config = await configDir(t);
   await plugins(config, { version: 2, plugins: { [PLUGIN]: [user('0.8.0'), project('/repo', '0.9.0')] } });
   assert.equal(claudeSkillRelease('/repo', envFor(config.dir)), '0.9.0');
 });
 
-test('a project record for another folder is ignored', async () => {
-  const config = await tempDir();
+test('a project record for another folder is ignored', async (t) => {
+  const config = await configDir(t);
   await plugins(config, {
     version: 2,
     plugins: { [PLUGIN]: [user('0.8.0'), project('/elsewhere', '0.9.0')] },
@@ -67,39 +75,46 @@ test('a project record for another folder is ignored', async () => {
   assert.equal(claudeSkillRelease('/repo', envFor(config.dir)), '0.8.0');
 });
 
-test('other marketplaces are ignored, and a record with no applying plugin is refused', async () => {
-  const config = await tempDir();
+test('other marketplaces are ignored, and a record with no applying plugin is refused', async (t) => {
+  const config = await configDir(t);
   await plugins(config, { version: 2, plugins: { 'agent-harness-hook-runtime@other-marketplace': [user('0.8.0')] } });
   assert.equal(claudeSkillRelease('/repo', envFor(config.dir)), undefined);
 });
 
-test('nothing usable yields no release', async () => {
-  const missing = await tempDir();
+test('nothing usable yields no release', async (t) => {
+  const missing = await configDir(t);
   assert.equal(claudeSkillRelease('/repo', envFor(missing.dir)), undefined);
 
-  const notJson = await tempDir();
+  const notJson = await configDir(t);
   await notJson.write(PLUGINS.join('/'), 'nonsense');
   assert.equal(claudeSkillRelease('/repo', envFor(notJson.dir)), undefined);
 
   for (const version of ['a b', 'unknown', '1a2b3c4d5e6f', 5]) {
-    const config = await tempDir();
+    const config = await configDir(t);
     await plugins(config, { version: 2, plugins: { [PLUGIN]: [user(version)] } });
     assert.equal(claudeSkillRelease('/repo', envFor(config.dir)), undefined, `version ${String(version)}`);
   }
 
-  const empty = await tempDir();
+  const empty = await configDir(t);
   await plugins(empty, { version: 2, plugins: [] });
   assert.equal(claudeSkillRelease('/repo', envFor(empty.dir)), undefined);
 });
 
-test('a suffix after the release is kept', async () => {
-  const config = await tempDir();
+test('a suffix after the release is kept', async (t) => {
+  const config = await configDir(t);
   await plugins(config, { version: 2, plugins: { [PLUGIN]: [user('0.8.0-rc.1')] } });
   assert.equal(claudeSkillRelease('/repo', envFor(config.dir)), '0.8.0-rc.1');
 });
 
-test('without CLAUDE_CONFIG_DIR the records come from the home folder', async () => {
-  const home = await tempDir();
+test('a registry large enough to break an argument spread still yields the release', async (t) => {
+  const config = await configDir(t);
+  const records = Array.from({ length: 150_000 }, () => ({ version: '0.8.0' }));
+  await plugins(config, { version: 2, plugins: { 'hook-runtime@agentic-development-skills': records } });
+  assert.equal(claudeSkillRelease('/repo', envFor(config.dir)), '0.8.0');
+});
+
+test('without CLAUDE_CONFIG_DIR the records come from the home folder', async (t) => {
+  const home = await configDir(t);
   await home.write(
     '.claude/plugins/installed_plugins.json',
     JSON.stringify({ version: 2, plugins: { [PLUGIN]: [user('0.8.0')] } }),

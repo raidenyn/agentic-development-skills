@@ -31,3 +31,14 @@ test('check rejects a listed symlink that resolves outside the repository', asyn
   await repo.cleanup();
   await outside.cleanup();
 });
+
+test('check rejects a missing file reached through a symlinked folder outside the repository', async () => {
+  const outside = await tempDir({ files: { 'secret.txt': 'outside\n' } });
+  const repo = await fakeRepo({ files: config({ buildFiles: ['link/missing.txt'] }) });
+  symlinkSync(outside.dir, join(repo.dir, 'link'), 'dir');
+  const errors = sectionErrors(repo.dir);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0] ?? '', /"hook-runtime\.buildFiles"/);
+  await repo.cleanup();
+  await outside.cleanup();
+});

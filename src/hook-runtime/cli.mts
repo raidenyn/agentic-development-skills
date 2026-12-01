@@ -3,7 +3,7 @@
 //   node <skill>/assets/hook-runtime/cli.mjs update [--repo DIR]
 //   node .agents/harness/hook-runtime/cli.mjs check [--repo DIR]
 //   node .agents/harness/hook-runtime/cli.mjs capabilities [--repo DIR]
-import { realpathSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { basename, dirname, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { capabilityReport } from './lib/capabilities.mts';
@@ -62,14 +62,25 @@ function deadlineErrors(value: unknown): string[] {
 }
 
 // A listed path that exists must still resolve inside the real repository, so a symlink out is an error.
-function buildFilesEscapes(root: string, rel: string): boolean {
-  let real: string;
-  try {
-    real = realpathSync(resolve(root, rel));
-  } catch {
-    return false; // a missing file is not a shape error; build.config is simply left out
+function existingAncestor(target: string): string {
+  let path = target;
+  while (!existsSync(path)) {
+    const parent = dirname(path);
+    if (parent === path) break;
+    path = parent;
   }
-  return real !== root && !real.startsWith(`${root}${sep}`);
+  return path;
+}
+
+// A missing leaf is judged by the deepest ancestor that exists: `link/missing` still escapes when `link`
+// resolves to a folder outside the repository.
+function buildFilesEscapes(root: string, rel: string): boolean {
+  try {
+    const real = realpathSync(existingAncestor(resolve(root, rel)));
+    return real !== root && !real.startsWith(`${root}${sep}`);
+  } catch {
+    return true; // a path that cannot be resolved is not a safe one
+  }
 }
 
 function buildFilesErrors(repoRoot: string, value: unknown): string[] {

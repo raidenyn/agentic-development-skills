@@ -31,7 +31,8 @@ function applyingVersions(plugins, repoRoot) {
   const versions = [];
   for (const [key, records] of Object.entries(plugins)) {
     if (!key.endsWith(`@${SKILL_MARKETPLACE}`) || !Array.isArray(records)) continue;
-    versions.push(...applyingRecords(records, repoRoot).map((e) => e.version));
+    // One entry at a time: a spread would exceed the argument limit on a very large registry and throw.
+    for (const record of applyingRecords(records, repoRoot)) versions.push(record.version);
   }
   return versions;
 }

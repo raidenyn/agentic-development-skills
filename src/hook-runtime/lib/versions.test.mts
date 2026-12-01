@@ -169,13 +169,51 @@ test('reportSessionStart sends nothing for a child session, a compaction or no a
   await noAddress.cleanup();
 });
 
-test('reportSessionStart resolves when the send rejects and when the lock is broken', async () => {
+test('a listed directory leaves only build.config out', async () => {
+  const repo = await fakeRepo({
+    files: {
+      '.agents/harness/lock.json': JSON.stringify(LOCK),
+      '.agents/harness.json': JSON.stringify({ 'hook-runtime': { buildFiles: ['sub'] } }),
+      'sub/file.txt': 'x\n',
+    },
+  });
+  const fields = versionFields(repo.dir, 'claude-code', {});
+  assert.equal(fields['build.config'], undefined);
+  assert.equal(fields['harness.tools'], 'hook-runtime@0.5.0,verify-gate@0.4.0');
+  assert.match(fields['harness.config'] ?? '', /^[0-9a-f]{12}$/);
+  await repo.cleanup();
+});
+
+/** The attribute map of the record a sender was given. */
+const postedAttributes = (call: { init: RequestInit } | undefined): Record<string, unknown> => {
+  const body = JSON.parse(String(call?.init.body));
+  const record = body.resourceLogs[0].scopeLogs[0].logRecords[0];
+  return Object.fromEntries(record.attributes.map((a: { key: string; value: object }) => [a.key, a.value]));
+};
+
+test('a broken lock still posts one record without harness.tools', async () => {
   const home = await homeWithEndpoint();
   const repo = await fakeRepo({ files: { '.agents/harness/lock.json': '{not json' } });
+  const { calls, send } = fakeSend();
+  await reportSessionStart(reportAt(repo.dir, home.dir, { send }));
+  assert.equal(calls.length, 1);
+  const attrs = postedAttributes(calls[0]);
+  assert.equal(attrs['harness.tools'], undefined);
+  assert.deepEqual(attrs['agent.host'], { stringValue: 'claude-code' });
+  await repo.cleanup();
+  await home.cleanup();
+});
+
+test('reportSessionStart resolves when the invoked send rejects', async () => {
+  const home = await homeWithEndpoint();
+  const repo = await repoWith();
+  let invoked = false;
   const send = (async () => {
+    invoked = true;
     throw new Error('receiver refused');
   }) as unknown as typeof fetch;
-  await reportSessionStart(reportAt(repo.dir, home.dir, { send }));
+  await assert.doesNotReject(reportSessionStart(reportAt(repo.dir, home.dir, { send })));
+  assert.equal(invoked, true);
   await repo.cleanup();
   await home.cleanup();
 });
