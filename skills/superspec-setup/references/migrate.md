@@ -140,6 +140,43 @@ changes and the copy's local edits alike, because an unstamped copy has no base 
 
 **Stop if** it prints `stop:`; show the line and write nothing.
 
+## Find Superspec rules
+
+The replace makes the schema folder the fork's, so every Superspec rule the repository states elsewhere needs a home.
+Read these places, and list each rule with its file and lines:
+
+- `openspec/config.yaml`: `context`, `rules` and `operations`.
+- Every file under `.agents/hooked-rules/` and `.agents/rules/`, plus `AGENTS.md`, `CLAUDE.md` and any file they
+  point to.
+- `openspec/specs/`.
+- Every check that pins a rule file's path, so an answer that moves or renames a file updates it too.
+- Every file those point to for a Superspec step.
+
+A Superspec rule is about an OpenSpec or Superspec step (brainstorm, new, continue, ff, apply, verify, sync, archive,
+finalize), an artifact a step writes (proposal, design, specs, tasks, report), the ship flow (pull request, merge,
+monitoring), or when to decide, ask or stop. A rule about code style, commit messages or this repository's tooling is
+not one, even when it fires at a step. Compare a rule with the new schema copy in `$work/theirs/`: `apply` is what
+puts that copy in the repository.
+
+Each Superspec rule is one of three kinds, and each is asked with a recommendation:
+
+| Kind | The rule | Recommendation |
+|---|---|---|
+| `duplicate` | also stated in the new schema copy, the policy template (`references/decision-policy.md`) or another file | keep one copy and make the other files point to it; name the file that should hold it |
+| `contradiction` | conflicts with the fork's schema copy | the fork's schema wins by default: drop the rule or align it; keep the repository's rule only by an owner-approved edit to the schema copy that says it |
+| `placement` | stated nowhere else, so its home is a choice | a step → the schema copy; decide, ask or stop → `openspec/decision-policy.md`; context that is not a step → stays in `config.yaml`; otherwise stays as the single copy where it is |
+
+Show the owner each rule with its file and lines, the kind, the options with their consequences and the
+recommendation. **Wait for the owner.** Write nothing for a rule before its answer.
+
+A repository rule that fires at a Superspec step but is not a Superspec rule (commit types, function size, a language
+rule) is `kept`: report it and leave its file unchanged unless the owner says otherwise. `kept` is an additive report
+kind, used by migration alone.
+
+After the answers, the rule's text is in one file: search the repository for the rule's sentence, not its title, and
+check that every other file only points to it. A second copy, or a file that overrides another, is not finished. Keep
+the counts the report needs: the rules found and the questions asked.
+
 ## Apply
 
 Run the block. It refuses when a commit changed the copy since prepare, then makes
@@ -191,15 +228,50 @@ git status --short --untracked-files=all -- "$dir"
 ```
 
 **Stop if** it prints `stop:`. If a commit changed the copy, start again at prepare. If the owner abandons the
-migration before this block, delete `$work`.
+migration before this block, delete `$work`; if they abandon it after this block and before `record`, run the `record`
+block (correcting `$work/extra` first if it refuses), then the `undo` block, which needs the manifest `record` writes
+to restore every path migrate changed.
+
+## Carry out the answers
+
+`apply` made the folder the fork's plus the stamp; nothing outside it has changed. Carry out the answers in this
+order:
+
+1. Edit `openspec/schemas/superspec/` where an answer places a rule in a schema step. A `placement`, `duplicate` or
+   `contradiction` answer that edits the schema copy is the owner's edit on top of the fork's folder: make it after
+   `apply`, and report it with the schema file as its destination. Do not list it in `$work/extra`; it is inside the
+   folder, which `record` covers.
+2. Rewrite a Superspec hooked rule that restates steps, never one that is `kept`. Keep its front matter (`pointer`,
+   `skills`, `gates`, `commands`, `stops`), so it still fires at the same moments, and replace the body with the
+   reminder template's lines: read `openspec/decision-policy.md` in full before acting; before each Superspec step
+   run `openspec instructions <step> --change <name>` and follow it; after archive reread `finalize` in
+   `openspec/schemas/superspec/schema.yaml`; never offer the next step, and ask or stop only where the policy says to.
+   The body names only when to look again and where, never what a step does.
+3. Install `openspec/decision-policy.md` as onboard step 6 does ([SKILL.md](../SKILL.md) step 6): copy
+   `references/decision-policy.md` when the file is missing. Keep an existing policy file, and add the rows the
+   answers add to the policy whether it was just copied or already there, keeping its other rows and wording.
+4. Install the reminder as [SKILL.md](../SKILL.md) "Reminder" says: its handler branch when
+   `.agents/harness/hooked-rules/cli.mjs` exists. Without the handler it gets the `AGENTS.md` line, except where the
+   repository has its own rule runtime (`.agents/hooked-rules/`, no `.agents/harness/hooked-rules/cli.mjs`, and a
+   script of its own that renders the pointer block): write the reminder as a rule file named by that repository's
+   naming rule (`repo-superspec-reminder.md` in a repository whose rule files take a `repo-` prefix), regenerate the
+   pointer block with that script, and keep an existing reminder under that name instead of adding a second. A
+   leftover `.agents/hooked-rules/` with no such script gets the `AGENTS.md` line.
+5. Move or rewrite the other rule files where the answers say, and make every file that mentioned the rule point to
+   its one home. Update each check that pins a moved rule file's path.
+
+List every path outside `openspec/schemas/superspec/` that this work wrote or changed in `$work/extra`, one repository
+path per line, exactly as `git status` prints it: a rule file an answer edited, moved or deleted,
+`openspec/decision-policy.md`, the reminder, `AGENTS.md`, `.agents/harness.json`, a check updated for a moved file.
+Run the `record` block after the owner has seen the edits; it writes the manifest `commit` and `undo` compare against.
 
 ## Record
 
 Before running the block, list every path outside `openspec/schemas/superspec/` that the owner's answers make
 migrate write or change in `$work/extra`, one repository path per line, for example
 `openspec/decision-policy.md`, `AGENTS.md`, `.agents/harness.json`, `.agents/hooked-rules/<name>.md` or a rule file
-an answer edited. Then run the block, which refuses a path that was already dirty at prepare, was not announced, or
-is not safe to restore, writes `$work/manifest`, and prints the folder's status.
+an answer edited, moved or deleted. Then run the block, which refuses a path that was already dirty at prepare, was
+not announced, or is not safe to restore, writes `$work/manifest`, and prints the folder's status.
 
 ```bash
 # migrate:record
@@ -269,6 +341,19 @@ git status --short --untracked-files=all -- "$dir"
 migrate changed that is not in `extra` must be listed there or put back. Fix `$work/extra` and run the block again;
 it may run as often as needed, and every later block refuses until `manifest` matches.
 
+## Checks
+
+Run all three:
+
+1. `openspec schema validate superspec`
+2. the Superpowers-name loop of [SKILL.md](../SKILL.md) step 5 (follow the link; do not copy it here)
+3. `openspec validate --all`
+
+**Stop if** any check fails: show the output and commit nothing. Ask the owner: fix a file (edit it, name what changed
+in the report, and run all three checks again), or run the undo block. A fix changes a path after `record` wrote the
+manifest: list a new path outside the folder in `$work/extra`, run the `record` block again, and update the report and
+run its block again once it is written.
+
 ## Report
 
 Draft the report at the `report:` path the prepare block printed,
@@ -328,6 +413,47 @@ git status --short -- "$dir" "openspec/superspec-updates/$leaf"
 
 **Stop if** it prints `stop:`; show the line and keep the report as it is.
 
+The report follows update's header and table:
+
+```markdown
+# Superspec migration <YYYY-MM-DD>
+
+- Source: <url>
+- Base: none (unstamped copy; replaced by the fork)
+- Fork commit: <40-hex>
+- Exact match: <exact-match>
+- Consistency check: not run (fork wins); rules found: <N>, questions: <M>
+
+| Source file | Change | Kind | Destination file | Owner's answer |
+|---|---|---|---|---|
+```
+
+`Source` is `$work/source`, the title's date is `$work/date`, `Fork commit` is `$work/theirs-commit`, and `Exact
+match` is `$work/exact-match`: the fork commit whose schema folder equals the copy before the migration, or `none`.
+`rules found` counts the rules listed under "Find Superspec rules"; `questions` counts the questions put to the owner
+(a `kept` rule that stays unchanged needs none). The consistency check is not run because the fork wins: there is no
+merge result to read. `Change` describes what happened in words; `Kind` is one of the values below.
+
+| Plan or rule | `Source file` | `Kind` | `Destination file` |
+|---|---|---|---|
+| plan `replaced` or `added` | the fork's path | `taken from the fork` | the same path under `openspec/schemas/superspec/` |
+| plan `removed` | the copy's path | `taken from the fork` | `deleted` |
+| rule stated twice | the file the rule was found in | `duplicate` | the one file that now states it |
+| rule that contradicted the fork | the file the rule was found in | `contradiction` | the file that now states it, or `deleted` |
+| rule with a home to choose | the file the rule was found in | `placement` | where it now lives: a schema file, `openspec/decision-policy.md`, `openspec/config.yaml`, or the file it stayed in |
+| repository rule at a Superspec step | the file the rule was found in | `kept` | the same file, unchanged |
+
+Every plan entry whose kind is not `unchanged` has a row, and so does every rule found. `Owner's answer` is the
+answer for a rule that was asked, and `-` for a plan row and for a `kept` rule that was left alone. `kept` is an
+additive kind, used by migration alone; a stamped update uses neither it nor `placement`. Below the table, name the
+paths in `$work/extra` that are not a rule's destination with `wrote` or `kept`: the policy, the reminder, the
+`AGENTS.md` pointer block and the `.agents/harness.json` stop.
+
+End the report with a `## Differences the replace dropped (local edits and fork changes alike)` section whose body is
+the contents of `$work/dropped.diff` in one diff code block, whole: it holds the fork's changes and the copy's local
+edits alike, because an unstamped copy has no base to tell them apart. When the diff is empty, say the copy held
+nothing the replace dropped.
+
 ## Review and commit
 
 Show the owner the plan, the report and the result:
@@ -339,6 +465,10 @@ git diff --no-index --ignore-cr-at-eol "$work/theirs" openspec/schemas/superspec
 
 Neither command touches the index; `git diff --no-index` exits 1 when there are differences. `--ignore-cr-at-eol`
 keeps a CRLF checkout's untouched files out of the diff.
+
+The folder diff does not hold the `extra` paths: show `git diff -- <path>` for each one that changed and the whole
+file for each new one, so the owner sees the policy, the reminder and every rule file the answers changed before
+approving. The report's rows name what each edit did.
 
 **Wait for the owner's approval** before running the commit block, which stages only the schema folder, the report
 and the `extra` paths, commits them with the pathspec form, and removes `$work`:
