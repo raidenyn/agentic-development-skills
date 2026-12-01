@@ -97,6 +97,7 @@ test('readEndpoint returns null', async () => {
     '5',
     '{"endpoint": "localhost:4318"}',
     '{"endpoint": "file:///x"}',
+    '{"endpoint": "http://user:pass@127.0.0.1:4318"}',
   ]) {
     await r.write(join(...SETTINGS), text);
     assert.equal(readEndpoint(r.dir), null, text);
@@ -134,6 +135,11 @@ test('readEndpoint and postEvent keep the base path, the query and a clean path'
       endpoint: 'http://127.0.0.1:4318?a=1',
       base: 'http://127.0.0.1:4318?a=1',
       url: 'http://127.0.0.1:4318/v1/logs?a=1',
+    },
+    {
+      endpoint: 'http://127.0.0.1:4318/#frag',
+      base: 'http://127.0.0.1:4318',
+      url: 'http://127.0.0.1:4318/v1/logs',
     },
   ];
   for (const c of cases) {

@@ -68,6 +68,9 @@ export function readEndpoint(home: string): string | null {
     return null;
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+  // The base URL is rebuilt from the origin, which drops credentials: refuse them rather than send
+  // an unauthenticated post to a receiver that expected one.
+  if (url.username || url.password) return null;
   // The query is kept, a hash is not: the request suffix always lands on the path.
   return `${url.origin}${withoutTrailingSlashes(url.pathname)}${url.search}`;
 }
