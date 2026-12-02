@@ -13,10 +13,10 @@
 
 ## 3. task-run ask handshake
 
-- [ ] 3.1 Add the section "Ask the owner" to `skills/task-run/SKILL.md`: reading the issue's labels (already `blocked`?), the label lookup and create, the question comment, adding `blocked`, the mark's `waiting` and `question` write command, the question in the thread, the brainstorm entry (deferred until the change exists), and ending the turn; no timeout is consent
-- [ ] 3.2 Add the answer steps: the answer comment, the newest stop-or-question check with its `gh api` command, removing `blocked` only when the question is newest and did not find the label already set (a failed read keeps it), the mark reset command, the answer in the brainstorm entry, and going on at once
-- [ ] 3.3 Update the Rules ("Stop for the owner in this thread", and "Only the report line, and the follow-up" with the label as the second exception) and the Run mark section (`handoff` `waiting`, `question`)
-- [ ] 3.4 Check the jq commands of 3.1 and 3.2 on a temp mark and sample comments JSON (question newest; stop newest; question with `Label blocked was already set.`; CRLF body; no marker; no mark file), and save the output to `evidence/handshake-commands.txt`
+- [x] 3.1 Add the section "Ask the owner" to `skills/task-run/SKILL.md`: reading the issue's labels (already `blocked`?), the label lookup and create, the question comment, adding `blocked`, the mark's `waiting` and `question` write command, the question in the thread, the brainstorm entry (deferred until the change exists), and ending the turn; no timeout is consent
+- [x] 3.2 Add the answer steps: the answer comment, the newest stop-or-question check with its `gh api` command, removing `blocked` only when the question is newest and did not find the label already set (a failed read keeps it), the mark reset command, the answer in the brainstorm entry, and going on at once
+- [x] 3.3 Update the Rules ("Stop for the owner in this thread", and "Only the report line, and the follow-up" with the label as the second exception) and the Run mark section (`handoff` `waiting`, `question`)
+- [x] 3.4 Check the jq commands of 3.1 and 3.2 on a temp mark and sample comments JSON (question newest; stop newest; question with `Label blocked was already set.`; CRLF body; no marker; no mark file), and save the output to `evidence/handshake-commands.txt`
 
 ## 4. Checks and proof
 
