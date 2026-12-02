@@ -14,9 +14,9 @@
 
 - **Branch**: `feat/openspec-issue-39`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/agentic-development-skills/pull/123`
+- **Archive**: `openspec/changes/archive/2026-12-02-ask-owner-in-task-thread/`, specs synced: yes
 
 ---
 
