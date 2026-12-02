@@ -4,8 +4,11 @@
 import type { SectionParse } from './stops-config.types.mts';
 export const TOOL = 'hooked-rules';
 
+/** The predicate that holds a conductor-run phase open until the run mark records its hand-off. */
+export const CONDUCTOR_PHASE_OPEN = 'conductor-phase-open';
+
 /** The stop predicates this version knows; every one must be listed here before a rule may name it. */
-export const STOP_PREDICATES: readonly string[] = ['superspec-finalize-pending'];
+export const STOP_PREDICATES: readonly string[] = [CONDUCTOR_PHASE_OPEN, 'superspec-finalize-pending'];
 
 const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 
