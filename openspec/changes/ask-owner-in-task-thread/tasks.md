@@ -1,8 +1,8 @@
 ## 1. Decision policy template
 
-- [ ] 1.1 Add to `tests/integrations/superspec-setup/reminder.test.mts` the assertions for the conductor rows (run mark, no size stop, ask in the task's T3 thread, `blocked` and slot, home devices and park, no timeout as consent), keep every existing phrase assertion, and move the row-count assertion from 10 to 14 (rows are added; report it in the PR); run it and see it fail
-- [ ] 1.2 Add the conductor sentence to the preamble and the four conductor rows to `skills/superspec-setup/references/decision-policy.md`, before "No row fits", leaving every existing row unchanged; run the test and see it pass
-- [ ] 1.3 Record an onboard copy into a throwaway repository (onboard Step 6's `cp` into an empty `openspec/`) and save `grep -c '^| In a conductor run'` (expected 4) and the `No row fits` last-row check to `evidence/onboard-policy.txt`
+- [x] 1.1 Add to `tests/integrations/superspec-setup/reminder.test.mts` the assertions for the conductor rows (run mark, no size stop, ask in the task's T3 thread, `blocked` and slot, home devices and park, no timeout as consent), keep every existing phrase assertion, and move the row-count assertion from 10 to 14 (rows are added; report it in the PR); run it and see it fail
+- [x] 1.2 Add the conductor sentence to the preamble and the four conductor rows to `skills/superspec-setup/references/decision-policy.md`, before "No row fits", leaving every existing row unchanged; run the test and see it pass
+- [x] 1.3 Record an onboard copy into a throwaway repository (onboard Step 6's `cp` into an empty `openspec/`) and save `grep -c '^| In a conductor run'` (expected 4) and the `No row fits` last-row check to `evidence/onboard-policy.txt`
 
 ## 2. Conductor Slots
 

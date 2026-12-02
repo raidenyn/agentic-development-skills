@@ -164,6 +164,16 @@ test('policy template has the required rows', () => {
     'every option completes the change',
     'wins over "An open design choice"',
     'only your own design names',
+    'conductor run',
+    'conductor-run.json',
+    'there is no size stop',
+    "task's T3 thread",
+    'other than Ask in the PR thread',
+    'blocked',
+    'frees its slot',
+    'home devices',
+    'parked',
+    'no timeout counts as consent',
   ]) {
     assert.ok(text.includes(phrase), `the policy has ${phrase}`);
   }
@@ -171,7 +181,10 @@ test('policy template has the required rows', () => {
     assert.ok(!text.includes(schemaText), `the policy does not restate ${schemaText}`);
   }
   const rows = text.split('\n').filter((line) => line.startsWith('|'));
-  assert.equal(rows.length - 2, 10, 'the ten decision rows, plus a header and separator');
+  assert.equal(rows.length - 2, 14, 'the fourteen decision rows, plus a header and separator');
+  assert.ok(rows.at(-1)!.includes('No row fits'), 'the last row is "No row fits"');
+  const conductorRows = text.split('\n').filter((line) => line.startsWith('| In a conductor run'));
+  assert.equal(conductorRows.length, 4, 'four conductor-run rows');
 });
 
 // ---- the rule fires at its moments ---------------------------------------------------------------
