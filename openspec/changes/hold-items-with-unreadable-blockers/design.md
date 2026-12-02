@@ -30,15 +30,18 @@ node and threw.
   log a misleading reason.
 - **Ready items go back to Backlog.** Ready means every blocker is completed; with a hidden blocker
   that cannot be shown, so the same rule as a reopened blocker applies.
-- **Warning at read time.** `toItem()`, split out of `readProject()` to keep it under the
-  complexity limit, prints `::warning::<ref> has a blocker this token cannot read; it stays in
-  Backlog` for each such item. `applyDecisions()` logs only Status changes, so without this an item
-  already in Backlog would be held silently.
+- **Warning from the decision loop.** `applyDecisions()` logs
+  `::warning::<ref> has a blocker this token cannot read; it stays in Backlog` through its `log`
+  callback for each item that `decide()` manages and that has a `null` blocker, before it skips
+  unchanged items. Without it an item already in Backlog would be held silently. Warning while
+  reading the board was rejected: it would also warn about closed and In progress items, for which
+  "it stays in Backlog" is false. The `log` callback writes to stdout, where Actions reads
+  annotations, and keeps the warning unit-testable.
 
 ## Risks / Trade-offs
 
 - [An item stays in Backlog until the token can read its blocker] → the warning names it on every
-  run; the fix is to grant the token access, or a person can still set Ready by hand, and the next
+  run; the fix is to let the token read the blocker's repository, or a person can still set Ready by hand, and the next
   run moves it back while the blocker stays unreadable.
 - [The warning repeats on every run] → wanted: it lasts as long as the gap does.
 

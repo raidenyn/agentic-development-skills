@@ -2,8 +2,8 @@
 
 The `Project ready` workflow (`.github/workflows/project-ready.yml`) runs `scripts/project-ready.mts`
 on issue close/reopen, nightly and by hand. Since 2026-11-30 16:43 UTC every run on `main` fails with
-`TypeError: Cannot read properties of null (reading 'state')` in `decide()`. Issues in the private
-repository `raidenyn/server-config` became blockers of board items at 16:31; GitHub GraphQL returns
+`TypeError: Cannot read properties of null (reading 'state')` in `decide()`. Issues in a private
+repository became blockers of board items at 16:31; GitHub GraphQL returns
 `null` in `blockedBy.nodes` for an issue the token cannot read, while `totalCount` still counts it.
 The script assumed every node is an object, so one hidden blocker fails the run for both boards.
 Pull requests never run this workflow, and the unit tests use hand-made items, so CI stayed green.
@@ -12,12 +12,13 @@ The fix makes the script tolerate an unreadable blocker:
 
 - `decide()` treats a `null` blocker as one it cannot clear: the item is set to (or stays in) Backlog,
   with the reason `N blocker(s) not readable with this token`. This holds for Backlog and Ready items.
-- Reading the board prints a GitHub Actions `::warning::` naming every item with an unreadable
+- The script prints a GitHub Actions `::warning::` naming every managed item held by an unreadable
   blocker, so the gap shows on the run page even when no Status changes.
 - The run goes on to the other items and boards and exits 0.
 
-Granting `PROJECT_TOKEN` read access to `raidenyn/server-config` is a separate, manual step for the
-owner; this change does not depend on it.
+Letting the token read that repository (the account behind a classic token needs read access; a
+fine-grained token needs the repository in its list) is a separate, manual step for the owner;
+this change does not depend on it.
 
 ## Alternatives Considered
 
@@ -58,7 +59,8 @@ It is the only option that is both safe (never moves an item to Ready on unknown
 ## Decided without you
 
 - The reason wording `blocker(s) not readable with this token` and the warning text.
-- The per-node conversion moved into a `toItem()` helper to stay under the lint complexity limit.
+- The warning is printed from `applyDecisions()` through its `log` callback, only for items that
+  `decide()` manages, so closed or In progress items with hidden blockers raise no false warning.
 
 ## Open Questions
 

@@ -9,8 +9,8 @@ updated since. One hidden blocker should hold its own item back, not stop both b
 
 **Unreadable blocker**
 - From: a `null` node in an item's `blockedBy` list throws a `TypeError` and the run exits 1.
-- To: the item is set to or stays in Backlog with the reason `N blocker(s) not readable with this
-  token`, the run prints a `::warning::` naming the item, and the other items and boards are
+- To: a managed item is set to or stays in Backlog with the reason `N blocker(s) not readable with
+  this token`, the run prints a `::warning::` naming the item, and the other items and boards are
   processed as before.
 - Reason: the script cannot show such an item's blockers are complete, and one item must not stop
   the rest.
@@ -33,5 +33,5 @@ None.
 
 - `scripts/project-ready.mts` and `scripts/project-ready.test.mts`.
 - `.github/workflows/project-ready.yml` is unchanged; its runs stop failing on unreadable blockers.
-- No new dependency. Granting `PROJECT_TOKEN` access to `raidenyn/server-config` stays a manual step
-  for the owner.
+- No new dependency. Letting `PROJECT_TOKEN` read the private repository stays a manual step for
+  the owner: the token's account needs read access to it, or a fine-grained token needs it listed.

@@ -8,7 +8,7 @@
 - **THEN** the script does not change it
 
 ### Requirement: Status follows blockers
-A managed item SHALL be Ready when every issue that blocks it is closed as completed. A managed item with an open blocker, or with a blocker closed for another reason, SHALL be Backlog.
+Unless a start condition or an unreadable blocker holds it in Backlog, a managed item SHALL be Ready when every issue that blocks it is closed as completed. A managed item with an open blocker, or with a blocker closed for another reason, SHALL be Backlog.
 
 #### Scenario: Every blocker completed
 - **WHEN** an open item in Backlog has only blockers closed as completed and no start condition
@@ -41,11 +41,15 @@ When GitHub returns a blocker of a managed item as `null` because the token cann
 - **THEN** it stays in Backlog
 
 ### Requirement: Unreadable blocker is reported, not fatal
-For every item with an unreadable blocker the script SHALL print `::warning::<owner>/<repo>#<number> has a blocker this token cannot read; it stays in Backlog`. An unreadable blocker MUST NOT make the run fail: the script SHALL go on with the other items and boards.
+For every managed item with an unreadable blocker the script SHALL print `::warning::<owner>/<repo>#<number> has a blocker this token cannot read; it stays in Backlog`. An unreadable blocker MUST NOT make the run fail: the script SHALL go on with the other items and boards.
 
 #### Scenario: Warning names the item
-- **WHEN** an item of a board has a blocker the token cannot read
-- **THEN** the run prints the warning naming that item
+- **WHEN** an item in Backlog has a blocker the token cannot read
+- **THEN** the run prints the warning naming that item, though its Status does not change
+
+#### Scenario: No warning for an unmanaged item
+- **WHEN** a closed item, or an item in In progress, has a blocker the token cannot read
+- **THEN** the run prints no warning for it
 
 #### Scenario: Other items still update
 - **WHEN** one item of a board has an unreadable blocker and another item's blockers are all completed

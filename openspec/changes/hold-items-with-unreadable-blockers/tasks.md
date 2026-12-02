@@ -5,7 +5,7 @@
 
 ## 2. Warn while reading the board
 
-- [x] 2.1 Split the per-node conversion out of `readProject()` into `toItem()` and print the `::warning::` line for an item with a `null` blocker
+- [x] 2.1 Add an `applyDecisions` test with Ready, Backlog, closed and In progress items that have `null` blockers, expecting the warning only for the managed ones; then log the warning from `applyDecisions()` and use a type guard instead of a cast in `decide()`
 - [x] 2.2 Run `pnpm run check` and a `--dry-run` of the script against boards 5 and 6
 
 After the last task: write the receipt and verify as the `apply:` block of `openspec/schemas/superspec/schema.yaml` says.

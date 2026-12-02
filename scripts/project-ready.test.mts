@@ -87,3 +87,31 @@ test('applyDecisions in a dry run logs would set and never updates', () => {
   assert.deepEqual(lines, ['would set o/r#1: Backlog -> Ready (every blocker is completed)']);
   assert.equal(updates, 0);
 });
+
+test('applyDecisions warns about an unreadable blocker only on an item it holds', () => {
+  const items = [
+    item({ ref: 'o/r#1', status: 'Ready', blockers: [null] }),
+    item({ ref: 'o/r#2', blockers: [done, null] }),
+    item({ ref: 'o/r#3', blockers: [done] }),
+    item({ ref: 'o/r#4', state: 'CLOSED', blockers: [null] }),
+    item({ ref: 'o/r#5', status: 'In progress', blockers: [null] }),
+  ];
+  const lines: string[] = [];
+  const updates: [string, string][] = [];
+  const changed = applyDecisions(items, {
+    dryRun: false,
+    log: (line) => lines.push(line),
+    update: (i, status) => updates.push([String(i.ref), status]),
+  });
+  assert.equal(changed, 2);
+  assert.deepEqual(lines, [
+    '::warning::o/r#1 has a blocker this token cannot read; it stays in Backlog',
+    'set o/r#1: Ready -> Backlog (1 blocker(s) not readable with this token)',
+    '::warning::o/r#2 has a blocker this token cannot read; it stays in Backlog',
+    'set o/r#3: Backlog -> Ready (every blocker is completed)',
+  ]);
+  assert.deepEqual(updates, [
+    ['o/r#1', 'Backlog'],
+    ['o/r#3', 'Ready'],
+  ]);
+});

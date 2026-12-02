@@ -53,7 +53,7 @@ export function decide(item: Item): Decision | null {
   if (item.state !== 'OPEN' || !MANAGED.has(current)) return null;
   const unreadable = item.blockers.filter((b) => b === null).length;
   if (unreadable > 0) return { status: 'Backlog', reason: `${unreadable} blocker(s) not readable with this token` };
-  const blockers = item.blockers as Blocker[];
+  const blockers = item.blockers.filter((b): b is Blocker => b !== null);
   const open = blockers.filter((b) => b.state !== 'CLOSED');
   if (open.length > 0) return { status: 'Backlog', reason: `${open.length} open blocker(s)` };
   const failed = blockers.filter((b) => b.stateReason !== 'COMPLETED');
@@ -83,6 +83,10 @@ export function applyDecisions(
   let changed = 0;
   for (const item of items) {
     const wanted = decide(item);
+    // decide() checks unreadable blockers first, so a decision here means they hold the item.
+    if (wanted && item.blockers.includes(null)) {
+      log(`::warning::${item.ref} has a blocker this token cannot read; it stays in Backlog`);
+    }
     if (!wanted || wanted.status.toLowerCase() === (item.status ?? '').toLowerCase()) continue;
     changed += 1;
     log(`${dryRun ? 'would set' : 'set'} ${item.ref}: ${item.status} -> ${wanted.status} (${wanted.reason})`);
@@ -127,27 +131,6 @@ function graphql(query: string, variables: Record<string, unknown>): any {
   return parsed.data;
 }
 
-// One board node as an Item, or null when it is not an issue.
-function toItem(node: any): Item | null {
-  const issue = node.content;
-  if (!issue || issue.number === undefined) return null;
-  const ref = `${issue.repository.nameWithOwner}#${issue.number}`;
-  if (issue.blockedBy.totalCount > issue.blockedBy.nodes.length) {
-    throw new Error(`${ref} has more blockers than one page holds`);
-  }
-  if (issue.blockedBy.nodes.includes(null)) {
-    console.log(`::warning::${ref} has a blocker this token cannot read; it stays in Backlog`);
-  }
-  return {
-    id: node.id,
-    ref,
-    status: node.fieldValueByName?.name ?? null,
-    state: issue.state,
-    body: issue.body,
-    blockers: issue.blockedBy.nodes,
-  };
-}
-
 function readProject(owner: string, number: number): any {
   const items: Item[] = [];
   let cursor: string | null = null;
@@ -156,8 +139,19 @@ function readProject(owner: string, number: number): any {
     project = graphql(QUERY, { owner, number, cursor }).user.projectV2;
     if (!project) throw new Error(`project ${owner}/${number} not found or not readable`);
     for (const node of project.items.nodes) {
-      const item = toItem(node);
-      if (item) items.push(item);
+      const issue = node.content;
+      if (!issue || issue.number === undefined) continue;
+      if (issue.blockedBy.totalCount > issue.blockedBy.nodes.length) {
+        throw new Error(`${issue.repository.nameWithOwner}#${issue.number} has more blockers than one page holds`);
+      }
+      items.push({
+        id: node.id,
+        ref: `${issue.repository.nameWithOwner}#${issue.number}`,
+        status: node.fieldValueByName?.name ?? null,
+        state: issue.state,
+        body: issue.body,
+        blockers: issue.blockedBy.nodes,
+      });
     }
     cursor = project.items.pageInfo.endCursor;
   } while (project.items.pageInfo.hasNextPage);
