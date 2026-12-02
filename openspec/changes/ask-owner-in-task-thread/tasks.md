@@ -20,7 +20,7 @@
 
 ## 4. Checks and proof
 
-- [ ] 4.1 Run `node scripts/skills.mts validate`, `claude plugin validate .`, `openspec validate ask-owner-in-task-thread` and `pnpm run check`
-- [ ] 4.2 Do one manual ask-and-answer run in a scratch repository by the new section, and save the transcript (comments, labels, mark) to `evidence/manual-ask-run.md`, citing the #38 test that a `waiting` mark ends the turn without being held (`src/hooked-rules/conductor-stop.test.mts`)
+- [x] 4.1 Run `node scripts/skills.mts validate`, `claude plugin validate .`, `openspec validate ask-owner-in-task-thread` and `pnpm run check`
+- [x] 4.2 Do one manual ask-and-answer run in a scratch repository by the new section, and save the transcript (comments, labels, mark) to `evidence/manual-ask-run.md`, citing the #38 test that a `waiting` mark ends the turn without being held (`src/hooked-rules/conductor-stop.test.mts`)
 
 After the last task: write the receipt and verify as the `apply:` block of `openspec/schemas/superspec/schema.yaml` says.
