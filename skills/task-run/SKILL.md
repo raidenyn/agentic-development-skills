@@ -143,10 +143,10 @@ One thread runs per issue, so a question comment by the agent account on the iss
 
    A failed post is reported in the thread, and the run goes on.
 
-2. **Decide on the label.** Read the mark. When its `handoff` is not `waiting` (a failed question post and a failed mark write can leave it so), or its `question` starts with `(not posted to the issue) `, this prints `leave`: leave the labels alone, tell the owner that the label was not touched and that `blocked` stays as it is, and go to step 4. It prints `read` otherwise:
+2. **Decide on the label.** Read the mark. When its `handoff` is not `waiting` (a failed mark write in Ask step 5 leaves it so), its `question` starts with `(not posted to the issue) `, or the mark cannot be read, this prints `leave`: leave the labels alone, tell the owner that the label was not touched, so `blocked` stays as it is, and to remove it themselves if no conductor stop holds the issue, then go to step 4. It prints `read` otherwise:
 
    ```bash
-   jq -r '(.handoff == "waiting") as $w | ((.question // "") | startswith("(not posted to the issue) ")) as $np | if $np or ($w | not) then "leave" else "read" end' "$(git rev-parse --git-dir)/agent-harness/conductor-run.json"
+   jq -r '(.handoff == "waiting") as $w | ((.question // "") | startswith("(not posted to the issue) ")) as $np | if $np or ($w | not) then "leave" else "read" end' "$(git rev-parse --git-dir)/agent-harness/conductor-run.json" 2>/dev/null | grep -qx read && echo read || echo leave
    ```
 
    When it printed `read`, read the agent's comments; `<agent>` is `gh api user --jq .login`. The newest one that starts with `Run stopped by the conductor.` or `Question from the task thread.` decides. It prints `remove`, `keep` or `read failed`:

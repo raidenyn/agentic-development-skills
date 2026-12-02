@@ -208,11 +208,24 @@ $ jq -r '.question | startswith("(not posted to the issue) ")' "$(git rev-parse 
 jq: error (at .git/agent-harness/conductor-run.json:11): startswith() requires string inputs
 exit 5
 
-
-## Answer 2: handoff guard (SKILL.md Answer step 2). Mark with handoff "waiting" and a posted question. Expected: read
-$ jq -r '(.handoff == "waiting") as $w | ((.question // "") | startswith("(not posted to the issue) ")) as $np | if $np or ($w | not) then "leave" else "read" end' "$(git rev-parse --git-dir)/agent-harness/conductor-run.json"
+## Answer 2: handoff guard (SKILL.md Answer step 2), regenerated with the setup of each mark state shown; <guard> is the jq filter of the skill
+## (1) waiting, posted question. Expected: read
+$ echo '{"handoff":"waiting","question":"Option A or B?"}' > "$mark"
+$ jq -r '<guard>' "$mark" 2>/dev/null | grep -qx read && echo read || echo leave
 read
-
-## Answer 2: handoff guard on a mark with handoff null (question post and mark write both failed earlier). Expected: leave
-$ jq -r '(.handoff == "waiting") as $w | ((.question // "") | startswith("(not posted to the issue) ")) as $np | if $np or ($w | not) then "leave" else "read" end' "$(git rev-parse --git-dir)/agent-harness/conductor-run.json"
+## (2) handoff null (Ask step 5 mark write failed). Expected: leave
+$ echo '{"handoff":null,"question":null}' > "$mark"
+$ jq -r '<guard>' "$mark" 2>/dev/null | grep -qx read && echo read || echo leave
+leave
+## (3) waiting, not posted. Expected: leave
+$ echo '{"handoff":"waiting","question":"(not posted to the issue) Option A or B?"}' > "$mark"
+$ jq -r '<guard>' "$mark" 2>/dev/null | grep -qx read && echo read || echo leave
+leave
+## (4) empty mark file. Expected: leave
+$ : > "$mark"
+$ jq -r '<guard>' "$mark" 2>/dev/null | grep -qx read && echo read || echo leave
+leave
+## (5) missing mark file. Expected: leave
+$ rm "$mark"
+$ jq -r '<guard>' "$mark" 2>/dev/null | grep -qx read && echo read || echo leave
 leave

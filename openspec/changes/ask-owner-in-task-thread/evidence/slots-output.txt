@@ -26,6 +26,7 @@
 #     echo "in use: $in_use  free: $free"
 #     echo "filter:"; sed 's/^/  /' filter.txt
 #     echo "candidates:"; grep ' start$' filter.txt | cut -d' ' -f1 | LC_ALL=C sort -t'#' -k1,1f -k2,2n | sed 's/^/  /'
+#   }
 #   echo '## RED: old jq, board-slots.json (desired value is 1; old jq counts the blocked item)'; slots old.jq board-slots.json
 #   echo; echo '## GREEN: new in-use jq, board-slots.json (expected in use 1, free 1, first candidate a/x#3)'; slots new.jq board-slots.json
 #   echo; echo '## GREEN: new in-use jq, board-slots-overflow.json (a/x#2 keeps its Blocked node, labels totalCount 2 over 1 node; expected in use 2, free 0)'; slots new.jq board-slots-overflow.json
