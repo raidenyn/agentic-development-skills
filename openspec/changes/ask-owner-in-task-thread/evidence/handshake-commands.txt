@@ -1,6 +1,7 @@
 # Task 3.4: the jq and shell commands of task-run SKILL.md › Ask the owner, run with placeholders substituted.
 # Repo for the read-only gh calls: raidenyn-shadow/task-run-scratch (issue 34). The gh writes (comment, label create/add/remove)
 # are not run here; the manual run of task 4.2 exercises them. <scratch> is the session scratch folder; <agent> is raidenyn-shadow.
+# Ask step 2's <marker> is substituted as 'Label blocked was already set.' and as '' below.
 
 # Sample comment pages (each a JSON array of {user:{login}, created_at, body}; b.json holds two pages):
 ## a.json
@@ -148,7 +149,7 @@ Answer from the task thread.
 $ gh api user --jq .login
 raidenyn-shadow
 
-$ jq -r '.question | startswith("(not posted to the issue) ")' "$(git rev-parse --git-dir)/agent-harness/conductor-run.json"
+$ jq -r '(.question // "") | startswith("(not posted to the issue) ")' "$(git rev-parse --git-dir)/agent-harness/conductor-run.json"
 false
 
 ## Answer 2: remove-or-keep on the sample pages (a: stop 10:00, question 11:00 -> remove; b: question 10:00, stop 11:00 (two pages) -> keep;
@@ -195,6 +196,15 @@ $ mark="$(git rev-parse --git-dir)/agent-harness/conductor-run.json"; jq '.hando
 }
 
 ## Answer 2: a mark whose question was not posted. Expected: true (leave the labels alone)
-$ mark="$(git rev-parse --git-dir)/agent-harness/conductor-run.json"; jq --arg q '(not posted to the issue) Add the dependency left-pad?' '.handoff = "waiting" | .question = $q' "$mark" > "$mark.tmp" && mv "$mark.tmp" "$mark" || { rm -f "$mark.tmp"; false; }; jq -r '.question | startswith("(not posted to the issue) ")' "$mark"
+$ mark="$(git rev-parse --git-dir)/agent-harness/conductor-run.json"; jq --arg q '(not posted to the issue) Add the dependency left-pad?' '.handoff = "waiting" | .question = $q' "$mark" > "$mark.tmp" && mv "$mark.tmp" "$mark" || { rm -f "$mark.tmp"; false; }; jq -r '(.question // "") | startswith("(not posted to the issue) ")' "$mark"
 true
+
+## Answer 2: not-posted check on a null question (after the reset). Expected: false
+$ mark="$(git rev-parse --git-dir)/agent-harness/conductor-run.json"; jq '.handoff = null | .question = null' "$mark" > "$mark.tmp" && mv "$mark.tmp" "$mark" || { rm -f "$mark.tmp"; false; }; jq -r '(.question // "") | startswith("(not posted to the issue) ")' "$(git rev-parse --git-dir)/agent-harness/conductor-run.json"
+false
+
+## Same check with the old filter (.question | startswith), for contrast: jq errors on null
+$ jq -r '.question | startswith("(not posted to the issue) ")' "$(git rev-parse --git-dir)/agent-harness/conductor-run.json"; echo "exit $?"
+jq: error (at .git/agent-harness/conductor-run.json:11): startswith() requires string inputs
+exit 5
 
