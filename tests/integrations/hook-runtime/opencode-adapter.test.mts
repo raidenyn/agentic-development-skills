@@ -797,28 +797,21 @@ test('a queued turn end keeps its completion time', async () => {
 });
 
 test('a slow first run does not change a queued turn end completion time', async () => {
-  const seen: any[] = [];
-  let calls = 0;
-  const handler = {
-    name: 'slow',
-    events: ['turn.end'],
-    async handle(_e: any, c: any) {
-      const n = ++calls;
-      seen.push({ n, receivedAt: c.receivedAt, hostCreatedAt: c.hostCreatedAt });
-      if (n === 1) await sleep(150);
-      return { context: `run ${n}` };
-    },
-  };
-  const p = await plugin({ handlers: [handler] });
+  const s = scripted({ hold: [1] });
+  const p = await scriptedPlugin(s);
   p.emit('session.execution.started', ROOT);
   p.emit('session.execution.succeeded', ROOT, undefined, 111);
-  await until(() => seen.length === 1, 2000, 'the first run');
-  const arrival = Date.now();
+  await until(() => s.calls.length === 1, 2000, 'the first run');
+  const arrival = s.clock.now();
   p.emit('session.execution.succeeded', ROOT, undefined, 222);
-  await until(() => seen.length === 2, 3000, 'the second run');
-  assert.equal(seen[1].hostCreatedAt, 222);
-  const lag = seen[1].receivedAt - arrival;
-  assert.ok(lag >= 0 && lag < 100, `the receipt time was ${lag} ms after arrival, not after the slow run`);
+  await applied(p);
+  await s.clock.advance(400); // time passes while the first run is still held
+  const releasedAt = s.clock.now();
+  s.release(1);
+  await until(() => s.calls.length === 2 && s.calls[1].end, 3000, 'the second run');
+  assert.equal(s.calls[1].hostCreatedAt, 222);
+  assert.equal(s.calls[1].receivedAt, arrival, 'the receipt time is recorded at arrival');
+  assert.ok(s.calls[1].receivedAt < releasedAt, 'not read when the queued run was dequeued');
 });
 
 // ---- real workers -------------------------------------------------------------------------------

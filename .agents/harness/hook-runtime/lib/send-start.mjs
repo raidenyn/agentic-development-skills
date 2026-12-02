@@ -7,6 +7,9 @@ import { dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { homeFolder, readEndpoint } from './telemetry.mjs';
 
+// The detached argv is bounded too: reports come from an unbounded number of handler calls.
+const MAX_SEND_RECORDS = 32;
+
 // The sender entry sits next to `claude.mjs`: `lib/send-start.mjs` looks up `../send.mjs`; from
 // source the same rule finds `../send.mts`. The extension follows the running module.
 function senderPath() {
@@ -19,11 +22,13 @@ export function startSender(reports, opts = {}) {
   try {
     if (!reports?.length) return;
     const now = (opts.now ?? Date.now)();
-    const deadlineAt = Math.min(...reports.map((r) => r.deadlineAt));
-    if (!(deadlineAt > now)) return;
+    // One expired report must not lose the reports that are still live (design D3a).
+    const live = reports.filter((r) => r.deadlineAt > now);
+    if (!live.length) return;
+    const deadlineAt = Math.min(...live.map((r) => r.deadlineAt));
     const home = opts.home ?? homeFolder();
     if (readEndpoint(home) === null) return;
-    const records = reports.flatMap((r) => r.records);
+    const records = live.flatMap((r) => r.records).slice(0, MAX_SEND_RECORDS);
     const child = (opts.spawn ?? spawn)(process.execPath, [senderPath(), JSON.stringify({ records, deadlineAt })], {
       detached: true,
       stdio: 'ignore',

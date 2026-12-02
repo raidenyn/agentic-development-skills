@@ -345,7 +345,7 @@ test('claude: a handler report reaches the receiver after the hook exits', async
   assert.equal(attrs['session.id'], payload.session_id);
   assert.equal(attrs['agent.id'], 'main');
   assert.equal(attrs['agent.host'], 'claude-code');
-  assert.equal(attrs['trigger'], 'session.start');
+  assert.equal(attrs.trigger, 'session.start');
 });
 
 test('claude: a delegated handler report is sent by the delegating entry', async () => {
@@ -384,6 +384,23 @@ test('claude: a directory at the settings path makes no request and no hang', as
   const out = await runInstalledClaudeBounded(repo.dir, home.dir, payload);
   const elapsed = performance.now() - started;
   assert.equal(out.timedOut, false, 'the hook returned instead of blocking on the settings path');
+  assert.equal(out.code, 0, out.stderr);
+  assert.ok(elapsed < 3000, `the hook returned in ${Math.round(elapsed)} ms`);
+});
+
+test('claude: a FIFO at the settings path makes no request and no hang', async (t) => {
+  if (process.platform === 'win32') return t.skip('mkfifo is not available');
+  const repo = await runtimeRepo();
+  const installed = installTool({ sourceDir: REPORT_HANDLER, repoRoot: repo.dir });
+  assert.equal(installed.code, 0, installed.messages.join('\n'));
+  const home = await homeDir();
+  if (!fifoSettings(home)) return t.skip('mkfifo is not available');
+  const payload = fixture('claude', 'SessionStart-startup', repo.dir);
+  // A blocking read here would hang the hook after it wrote its output; the kill timer catches it.
+  const started = performance.now();
+  const out = await runInstalledClaudeBounded(repo.dir, home.dir, payload);
+  const elapsed = performance.now() - started;
+  assert.equal(out.timedOut, false, 'the hook returned instead of blocking on the FIFO');
   assert.equal(out.code, 0, out.stderr);
   assert.ok(elapsed < 3000, `the hook returned in ${Math.round(elapsed)} ms`);
 });

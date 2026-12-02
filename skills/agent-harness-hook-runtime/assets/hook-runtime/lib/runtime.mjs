@@ -41,6 +41,14 @@ const reportedRecords = (records) => {
 // hostCreatedAt is only a finite positive integer of milliseconds; anything else is left out (D6).
 const hostTime = (v) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.trunc(v) : undefined);
 
+// Appends one report while its run is open; a closed run drops it instead of growing (design D3a).
+export function recordReport(run, records, now, deadline) {
+  if (!run.open) return;
+  const valid = reportedRecords(records);
+  if (!valid.length) return;
+  run.reports.push({ records: valid, deadlineAt: Math.min(now + REPORT_BUDGET_MS, deadline) });
+}
+
 // With AGENT_HARNESS_TRACE=1, one JSON line per dispatched event in
 // <hook-runtime state>/trace.jsonl (design D7): {event, processStart, hostCreatedAt?, receivedAt,
 // handlersLoadedAt, settledAt, outcomes}. A skipped call has skipped? instead of handlersLoadedAt.
@@ -227,12 +235,7 @@ function handlerContext(env, handler, event, opts, run, controller, deadline) {
     trace: (outcome) => {
       if (run.open) run.traced = String(outcome);
     },
-    report: (records) => {
-      if (!run.open) return;
-      const valid = reportedRecords(records);
-      if (!valid.length) return;
-      run.reports.push({ records: valid, deadlineAt: Math.min(env.now() + REPORT_BUDGET_MS, deadline) });
-    },
+    report: (records) => recordReport(run, records, env.now(), deadline),
     failClosed: (text) => {
       if (run.open && event.type === 'tool.before' && typeof text === 'string' && text !== '') {
         run.armed = text;

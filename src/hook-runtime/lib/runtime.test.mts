@@ -5,7 +5,16 @@ import { join } from 'node:path';
 import { fakeClock } from '../../../tests/support/clock.mts';
 import { fakeRepo } from '../../../tests/support/temp.mts';
 import { installTool } from '../../shared/lib/install.mts';
-import { createRuntime, declaredKinds, EVENTS, failureNotice, loadHandlers, RESULT_KINDS } from './runtime.mts';
+import {
+  createRuntime,
+  declaredKinds,
+  EVENTS,
+  failureNotice,
+  loadHandlers,
+  recordReport,
+  RESULT_KINDS,
+} from './runtime.mts';
+import type { RunState } from './runtime.types.mts';
 
 const repo = await fakeRepo();
 after(() => repo.cleanup());
@@ -710,24 +719,17 @@ test('reports of every handler are merged', async () => {
   assert.equal(out.reports[1].deadlineAt, at + 300, 'the handler deadline can be earlier than the budget');
 });
 
-test('a report after the handler timed out is dropped', async () => {
-  const clock = fakeClock();
-  let late: any;
-  const handler = {
-    name: 'late',
-    events: ['prompt'],
-    timeouts: { prompt: 50 },
-    handle: (_e: any, c: any) => {
-      late = c;
-      return new Promise(() => {});
-    },
-  };
-  const out = (await clock.run(
-    rt([handler], clock.timers).dispatch({ type: 'prompt' }, { ...ids, hostDeadline: clock.now() + 3000 }),
-  )) as any;
-  assert.match(out.notices[0], /timed out/);
-  late.report([record('late')]);
-  assert.equal(out.reports, undefined);
+test('a report after the run ended is dropped instead of growing it', () => {
+  const run: RunState = { open: true, traced: undefined, armed: null, reports: [] };
+  recordReport(run, [record('kept')], 5000, 9000);
+  assert.equal(run.reports.length, 1);
+  run.open = false;
+  recordReport(run, [record('late')], 5000, 9000);
+  assert.deepEqual(
+    run.reports.map((r) => r.records.map((x) => x.name)),
+    [['kept']],
+    'the closed run did not take the late report',
+  );
 });
 
 test('invalid records are dropped and at most 32 are kept', async () => {

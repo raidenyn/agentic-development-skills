@@ -12,14 +12,15 @@ export async function sendReports(reports: Report[] | undefined, opts: SendRepor
     // Yield one turn, as `reportSessionStart` does, so the caller returns its result first.
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
     const now = (opts.now ?? Date.now)();
-    const deadlineAt = Math.min(...reports.map((r) => r.deadlineAt));
-    const remaining = deadlineAt - now;
-    if (!(remaining > 0)) return;
+    // One expired report must not lose the reports that are still live (design D3a).
+    const live = reports.filter((r) => r.deadlineAt > now);
+    if (!live.length) return;
+    const remaining = Math.min(...live.map((r) => r.deadlineAt)) - now;
     const endpoint = readEndpoint(opts.home ?? homeFolder());
     if (endpoint === null) return;
     await postRecords(
       endpoint,
-      reports.flatMap((r) => r.records),
+      live.flatMap((r) => r.records),
       opts.send,
       Math.max(1, remaining),
     );

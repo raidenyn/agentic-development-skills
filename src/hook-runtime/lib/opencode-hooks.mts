@@ -70,8 +70,10 @@ async function toolBefore(
 ): Promise<void> {
   let deny: string | undefined;
   const sid = input?.sessionID;
-  const enteredAt = host.now(); // the hook's entry time, before the ownership gate (design D6)
   try {
+    // The hook's entry time, before the ownership gate (design D6). A throwing clock is swallowed
+    // with the rest of this hook, so the tool call is never failed by the timing read.
+    const enteredAt = host.now();
     const id = toolGuard(state, input);
     if (!id) return;
     if (state.disposed) return;
@@ -118,8 +120,10 @@ async function toolAfter(
   dispatch: Dispatch,
   input: HostObject,
 ): Promise<void> {
-  const enteredAt = host.now(); // the hook's entry time, before the ownership gate (design D6)
   try {
+    // The hook's entry time, before the ownership gate (design D6); inside the try so a throwing
+    // clock never fails the tool call.
+    const enteredAt = host.now();
     const id = toolGuard(state, input);
     if (!id) return;
     noteLaunch(host, state, input);

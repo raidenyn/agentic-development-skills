@@ -84,8 +84,9 @@ export async function run(host, identity, sid, event, who, startedAt = host.now(
   };
   if (typeof received.hostCreatedAt === 'number') trace.hostCreatedAt = received.hostCreatedAt;
   writeTrace(host.repoRoot, trace);
-  // The hook's result is ready; the plugin process sends the reports from its own thread, after a
-  // timer turn (design D3a). A dispatch dropped as foreign above reports nothing.
+  // The hook's result is ready: the plugin process sends the reports from its own thread, after a
+  // timer turn (design D3a). It does not wait for the host effect this result causes, and a
+  // dispatch dropped as foreign above reports nothing.
   void sendReports(out.reports);
   return out;
 }

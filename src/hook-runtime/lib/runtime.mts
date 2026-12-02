@@ -103,6 +103,14 @@ const reportedRecords = (records: unknown): HarnessEventRecord[] => {
 const hostTime = (v: unknown): number | undefined =>
   typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.trunc(v) : undefined;
 
+// Appends one report while its run is open; a closed run drops it instead of growing (design D3a).
+export function recordReport(run: RunState, records: unknown, now: number, deadline: number): void {
+  if (!run.open) return;
+  const valid = reportedRecords(records);
+  if (!valid.length) return;
+  run.reports.push({ records: valid, deadlineAt: Math.min(now + REPORT_BUDGET_MS, deadline) });
+}
+
 // With AGENT_HARNESS_TRACE=1, one JSON line per dispatched event in
 // <hook-runtime state>/trace.jsonl (design D7): {event, processStart, hostCreatedAt?, receivedAt,
 // handlersLoadedAt, settledAt, outcomes}. A skipped call has skipped? instead of handlersLoadedAt.
@@ -309,12 +317,7 @@ function handlerContext(
     trace: (outcome: unknown) => {
       if (run.open) run.traced = String(outcome);
     },
-    report: (records: HarnessEventRecord[]) => {
-      if (!run.open) return;
-      const valid = reportedRecords(records);
-      if (!valid.length) return;
-      run.reports.push({ records: valid, deadlineAt: Math.min(env.now() + REPORT_BUDGET_MS, deadline) });
-    },
+    report: (records: HarnessEventRecord[]) => recordReport(run, records, env.now(), deadline),
     failClosed: (text: string) => {
       if (run.open && event.type === 'tool.before' && typeof text === 'string' && text !== '') {
         run.armed = text;

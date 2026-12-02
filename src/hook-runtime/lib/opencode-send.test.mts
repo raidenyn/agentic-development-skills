@@ -67,6 +67,30 @@ test('sendReports posts nothing without a report, a closed deadline or an addres
   assert.equal(calls, 0);
 });
 
+test('sendReports posts only the live reports', async (t) => {
+  const home = await homeWith('http://127.0.0.1:4318');
+  t.after(home.cleanup);
+  const calls: any[] = [];
+  const send = (async (url: unknown, init: any) => {
+    calls.push({ url: String(url), init });
+    return new Response('', { status: 200 });
+  }) as typeof fetch;
+
+  await sendReports(
+    [
+      { records: [{ ...records[0], name: 'expired' }], deadlineAt: 500 },
+      { records: [{ ...records[0], name: 'live' }], deadlineAt: 3000 },
+    ],
+    { home: home.dir, send, now: () => 1000 },
+  );
+
+  assert.equal(calls.length, 1, 'the expired report did not lose the live one');
+  const body = JSON.parse(calls[0].init.body);
+  const logged = body.resourceLogs[0].scopeLogs[0].logRecords;
+  assert.equal(logged.length, 1, 'only the live report is sent');
+  assert.equal(logged[0].body.stringValue, 'live');
+});
+
 test('sendReports swallows a receiver that fails', async (t) => {
   const home = await homeWith('http://127.0.0.1:4318');
   t.after(home.cleanup);

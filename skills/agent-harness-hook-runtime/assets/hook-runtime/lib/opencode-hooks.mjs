@@ -55,8 +55,10 @@ function toolGuard(state, input) {
 async function toolBefore(host, state, records, identity, dispatch, input) {
   let deny;
   const sid = input?.sessionID;
-  const enteredAt = host.now(); // the hook's entry time, before the ownership gate (design D6)
   try {
+    // The hook's entry time, before the ownership gate (design D6). A throwing clock is swallowed
+    // with the rest of this hook, so the tool call is never failed by the timing read.
+    const enteredAt = host.now();
     const id = toolGuard(state, input);
     if (!id) return;
     if (state.disposed) return;
@@ -96,8 +98,10 @@ function appendResult(dispatch, input, merged) {
 }
 
 async function toolAfter(host, state, records, identity, dispatch, input) {
-  const enteredAt = host.now(); // the hook's entry time, before the ownership gate (design D6)
   try {
+    // The hook's entry time, before the ownership gate (design D6); inside the try so a throwing
+    // clock never fails the tool call.
+    const enteredAt = host.now();
     const id = toolGuard(state, input);
     if (!id) return;
     noteLaunch(host, state, input);

@@ -273,7 +273,10 @@ function untilAborted<T>(promise: Promise<T>, signal: AbortSignal | undefined, m
 
 function contextData(ctx: Ctx): Record<string, unknown> {
   const { repoRoot, host, sessionId, agentId, deadline, stateDir, config, receivedAt, hostCreatedAt } = ctx;
-  return { repoRoot, host, sessionId, agentId, deadline, stateDir, config, receivedAt, hostCreatedAt };
+  const data: Record<string, unknown> = { repoRoot, host, sessionId, agentId, deadline, stateDir, config, receivedAt };
+  // Left out when the host gave no creation time, as handlerContext leaves the key out (design D6).
+  if (hostCreatedAt !== undefined) data.hostCreatedAt = hostCreatedAt;
+  return data;
 }
 
 class WorkerRecord {

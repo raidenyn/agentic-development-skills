@@ -69,6 +69,34 @@ test('spawns nothing without a report, with a closed deadline or without an addr
   assert.doesNotThrow(() => startSender([report()], { home: blocked.dir, now: () => 1000, spawn: noSpawn as any }));
 });
 
+test('takes only live reports and caps the detached payload at 32 records', async (t) => {
+  const home = await homeWith('http://127.0.0.1:9');
+  t.after(home.cleanup);
+  const calls: any[] = [];
+  const spawn = (command: any, argv: any, opts: any) => {
+    calls.push({ command, argv, opts });
+    return { unref() {} };
+  };
+  const named = (name: string) => ({ ...records[0], name });
+  const live = Array.from({ length: 40 }, (_, i) => named(`live${i}`));
+  startSender(
+    [
+      { records: [named('expired')], deadlineAt: 500 },
+      { records: live, deadlineAt: 3000 },
+    ],
+    { home: home.dir, now: () => 1000, spawn: spawn as any },
+  );
+  assert.equal(calls.length, 1, 'the expired report did not lose the live one');
+  const payload = JSON.parse(calls[0].argv[1]);
+  assert.equal(payload.deadlineAt, 3000, 'the earliest live deadline');
+  assert.equal(payload.records.length, 32, 'the detached argv is bounded');
+  assert.equal(
+    payload.records.every((r: any) => r.name.startsWith('live')),
+    true,
+    'the expired report is not sent',
+  );
+});
+
 test('a throwing spawn is swallowed', async (t) => {
   const home = await homeWith('http://127.0.0.1:9');
   t.after(home.cleanup);
