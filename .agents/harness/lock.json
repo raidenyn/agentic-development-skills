@@ -36,7 +36,7 @@
       "version": "0.6.0",
       "files": {
         "cli.mjs": "fccc090761314e53c6eff5850d65ef7929b1df2bce2c0880ec3f09a091324cef",
-        "handler.mjs": "e1c948faa5f6e2936d36012e7f6ee626ac746f671b3a6a1fe39462327e917c8c",
+        "handler.mjs": "74af9133a71c649123828306d4750d5a5802c9e3a9ece55d6dba9b22b9a8048a",
         "lib/config.mjs": "afcabd0f71591de520665f08798e5456e5abdb6ed95bb4ff6a79f24739270d40",
         "lib/deliver.mjs": "05015ecca5143b0f2a2344cf3b8ce077f723ebfcd5775786cf9a3094e1b400c4",
         "lib/install.mjs": "525b9bdfe31676c6f409a1adcb1490fc3e42144ade0cfc719c69092c18877222",

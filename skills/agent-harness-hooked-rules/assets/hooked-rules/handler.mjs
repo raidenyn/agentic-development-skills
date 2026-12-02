@@ -322,6 +322,9 @@ async function stop(env, event, ctx, options) {
   const rules = loadChecked(env.load, ctx, options).rules;
   const conductorRules = rules.filter((rule) => rule.stops.includes(CONDUCTOR_PHASE_OPEN));
   const finalizeRules = rules.filter((rule) => rule.stops.includes(FINALIZE_PENDING));
+  // No rule lists either switched-on predicate: nothing can block, so the turn end must not need the
+  // git common dir just to find a session it will not write.
+  if (conductorRules.length === 0 && finalizeRules.length === 0) return null;
   // Only `task-run` writes the mark, and the record decision is made under the lock, so one read
   // outside it is enough. A damaged mark fails the whole turn end open.
   const mark = conductorRules.length > 0 ? readRunMark(ctx.repoRoot) : null;

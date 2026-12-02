@@ -9,7 +9,7 @@ The handler may not spawn a process: every git layout fact is read from disk (`s
 ## Goals / Non-Goals
 
 **Goals:**
-- A conductor run's turn cannot end mid-phase without a reminder; a hand-started session is untouched.
+- A conductor run's turn cannot end mid-phase without a reminder; a checkout with no run mark is untouched.
 - The predicate behaves like the finalize one: main context only, no background work, once per phase, released when undelivered, joined with other turn-end blocks.
 - `task-run` holds only the handshake; the schema and decision policy carry the steps.
 - The review settings reach the task thread as written.
@@ -71,6 +71,7 @@ The wake copies `settings.json` values; it resolves nothing.
 - [`task-run` writes no `waiting` yet (task `…/2`)] → a thread waiting for the owner is blocked once per phase, then released; the predicate is off in this repository until `…/4`.
 - [A malformed run mark fails the whole turn end open] → in a repository with both predicates on, the finalize block is also skipped on every turn end until the mark is fixed or deleted; the failure notice shows each time, and `task-run` writes the mark atomically with a guarded `jq`.
 - [A mark left behind after a run (worktree reused by hand)] → it only blocks while `handoff` is `null`, once per phase; `task-run` sets a hand-off at the end of each phase, and deleting the file ends it. Documented in the skill.
+- [A hand-started session in the run's checkout reads the same mark] → it is blocked once per open phase, like the run's thread; the block tells it to hand off or say it is waiting. Only a checkout with no mark is untouched, and a later task can name the run's own thread.
 - [Two parts make a block up to ~18 KB] → each part is capped as today; both are rare at once.
 - [The thread forgets to record a hand-off] → the block reminds once per phase, then releases; the conductor's own checks still apply.
 

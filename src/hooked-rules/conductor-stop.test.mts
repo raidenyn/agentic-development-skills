@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
-import { fakeRepo } from '../../tests/support/temp.mts';
+import { fakeRepo, tempDir } from '../../tests/support/temp.mts';
 
 import handlerMod from './handler.mts';
 import { CONDUCTOR_LINE } from './lib/deliver.mts';
@@ -179,8 +179,16 @@ test('background passes', async () => {
 
 test('switched on without a rule passes', async () => {
   const r = await repo();
-  assert.equal(await call(r, turnEnd()), null, 'a predicate with no rule blocks nothing');
+  writeMark(r, openMark());
+  assert.equal(await call(r, turnEnd()), null, 'a mark with no rule blocks nothing');
   assert.equal(existsSync(sessionPath(r)), false, 'nothing is written');
+});
+
+test('no rule listing a predicate needs no git common dir', async () => {
+  const r = await tempDir();
+  cleanups.push(r.cleanup);
+  assert.equal(await call(r, turnEnd()), null, 'a switched-on predicate with no rule passes');
+  assert.equal(existsSync(stateDirOf(r)), false, 'nothing is written');
 });
 
 test('not switched on passes', async () => {

@@ -65,7 +65,7 @@ jq -n --arg issue '<Issue>' --arg key '<Launch key>' --arg thread '<Conductor th
   '{issue: $issue, launchKey: $key,
     attempt: (($key | capture("attempt (?<n>[0-9]+)$").n | tonumber) // error("launch key has no attempt")),
     conductorThread: $thread, phase: $phase, reviewModel: (if $model == "none" then null else $model end),
-    reviewRounds: $rounds, handoff: null, question: null}' > "$mark.tmp" && mv "$mark.tmp" "$mark"
+    reviewRounds: $rounds, handoff: null, question: null}' > "$mark.tmp" && mv "$mark.tmp" "$mark" || { rm -f "$mark.tmp"; false; }
 ```
 
 A launch key without `attempt <n>` makes `jq` fail, so the command exits non-zero and the old mark stays.
@@ -73,7 +73,7 @@ A launch key without `attempt <n>` makes `jq` fail, so the command exits non-zer
 Record a hand-off with:
 
 ```bash
-mark="$(git rev-parse --git-dir)/agent-harness/conductor-run.json"; jq --arg h <plan-reported|pr-armed> '.handoff = $h' "$mark" > "$mark.tmp" && mv "$mark.tmp" "$mark"
+mark="$(git rev-parse --git-dir)/agent-harness/conductor-run.json"; jq --arg h <plan-reported|pr-armed> '.handoff = $h' "$mark" > "$mark.tmp" && mv "$mark.tmp" "$mark" || { rm -f "$mark.tmp"; false; }
 ```
 
 A hand-started session writes no mark. Delete the file to end a run by hand.
@@ -111,7 +111,7 @@ The first message of the thread starts with "Use the task-run skill to run this 
 
 ## Apply instruction
 
-The message starts with "Use the task-run skill to run the phase implement of this task." It arrives with a fresh context: nothing from the planning turns is available. Spec: Implement from the saved files; One task, one issue, one pull request; Work that does not fit becomes a follow-up task.
+The message starts with "Use the task-run skill to run the phase implement of this task." It arrives with a fresh context: nothing from the planning turns is available. Spec: Implement from the saved files; One task, one issue, one pull request; Work that does not fit becomes a follow-up task; Run mark; Hand-offs recorded in the mark.
 
 1. **Start from the files.** Rely only on the instruction, the repository and the issue. Never on anything said in earlier turns that is not in a file. If something you need is not written down, find it in the files or ask the owner in this thread.
 2. **Check the worktree.** `git branch --show-current` prints `Branch`, and `git merge-base --is-ancestor <Head> HEAD` succeeds: the worktree is at `Head` or later. If not, stop and tell the owner.

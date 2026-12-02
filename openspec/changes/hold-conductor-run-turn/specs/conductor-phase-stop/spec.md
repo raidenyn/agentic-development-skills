@@ -1,6 +1,6 @@
 ## Purpose
 
-Hold a conductor-started task thread's turn open until its phase is handed off. The `task-run` skill writes a run mark in the task's worktree; the hooked-rules stop predicate `conductor-phase-open` reads it at each main-context turn end and blocks once per phase while no hand-off is recorded. A session started by hand writes no mark and is never held.
+Hold a conductor-started task thread's turn open until its phase is handed off. The `task-run` skill writes a run mark in the task's worktree; the hooked-rules stop predicate `conductor-phase-open` reads it at each main-context turn end and blocks once per phase while no hand-off is recorded. A checkout with no run mark is never held; a hand-started session writes none in its own checkout.
 
 ## ADDED Requirements
 

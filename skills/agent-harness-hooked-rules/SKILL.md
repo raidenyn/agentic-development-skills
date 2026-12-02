@@ -246,7 +246,8 @@ directory, or the `gitdir:` target of its `.git` file resolved against the check
   file's `runStops`, keeping the 40 newest, so the next turn end in the same phase passes. A mark
   rewritten with `phase` `implement` and `handoff` `null` blocks again.
 - **No arming.** The mark is the trigger, so the predicate does not consult the session's apply flag.
-  Only `task-run` writes the mark; a session started by hand has none and is never held.
+  Only `task-run` writes the mark. A checkout with no mark is never held; any main-context session in
+  a checkout whose mark has an open phase is held once per phase.
 - **Who blocks.** Only the main agent context, and only when `background` is 0, as for the finalize
   predicate. A subagent's turn end and a turn end with running background work pass and record nothing.
 - **Block and release.** The conductor part is a line naming the `launchKey` and phase, one blank line,
