@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -11,7 +11,9 @@ import { ASSETS } from '../../support/assets.mts';
 import { directSpawn, until } from '../../support/process.mts';
 
 const { runCommand } = await import(pathToFileURL(join(ASSETS.verifyGate, 'lib', 'run.mjs')).href);
-const { localLock, runGate } = await import(pathToFileURL(join(ASSETS.verifyGate, 'lib', 'gate.mjs')).href);
+const { emptyPhaseFile, localLock, runGate } = await import(
+  pathToFileURL(join(ASSETS.verifyGate, 'lib', 'gate.mjs')).href
+);
 const { readPhases } = await import(pathToFileURL(join(ASSETS.verifyGate, 'lib', 'phases.mjs')).href);
 
 const alive = (pid: any) => {
@@ -302,6 +304,23 @@ test('a FIFO at the phase path does not block the reader', (t) => {
     const t0 = Date.now();
     assert.equal(readPhases(fifo), undefined);
     assert.ok(Date.now() - t0 < 1000, 'returned without a writer');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a FIFO at the phase path is replaced before the run, never written through', (t) => {
+  if (process.platform === 'win32') return t.skip('mkfifo is POSIX only');
+  const dir = scratch();
+  try {
+    const fifo = join(dir, 'phases.jsonl');
+    const made = spawnSync('mkfifo', [fifo]);
+    if (made.error || made.status !== 0) return t.skip('mkfifo is not available');
+    const t0 = Date.now();
+    assert.equal(emptyPhaseFile(fifo), fifo);
+    assert.ok(Date.now() - t0 < 1000, 'returned without a writer');
+    assert.equal(statSync(fifo).isFile(), true, 'the FIFO became a regular file');
+    assert.equal(readFileSync(fifo, 'utf8'), '', 'the run starts with an empty file');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

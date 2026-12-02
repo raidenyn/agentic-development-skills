@@ -30,7 +30,7 @@ test('edit of a source file lints it, builds, and runs the tests that reach it',
   assert.deepEqual(editChecks('src/verify-gate/lib/run.mts'), [
     [BIOME, 'check', 'src/verify-gate/lib/run.mts'],
     BUILD,
-    UNIT(['tests/support/source-tool.test.mts']),
+    UNIT(['src/verify-gate/lib/report.test.mts', 'tests/support/source-tool.test.mts']),
   ]);
 });
 

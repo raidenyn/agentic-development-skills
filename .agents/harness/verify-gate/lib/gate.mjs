@@ -350,10 +350,12 @@ const gateEnv = (d, changed, changedPath, phasesFile) => ({
 });
 
 // The empty phase file for this run, or undefined when it cannot be created (the run goes on
-// without the variable).
-function emptyPhaseFile(path) {
+// without the variable). The path is removed first: a FIFO left by a crashed run would make
+// `writeFileSync` wait forever for a reader (design D2).
+export function emptyPhaseFile(path) {
   if (!path) return undefined;
   try {
+    rmSync(path, { force: true });
     writeFileSync(path, '');
     return path;
   } catch {
