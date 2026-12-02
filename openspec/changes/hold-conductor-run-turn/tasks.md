@@ -3,8 +3,8 @@
 Every task that changes `src/hooked-rules/` ends with `pnpm run harness:update` and commits the regenerated assets and installed copy.
 
 - [x] 1.1 Add `conductor-phase-open` to `STOP_PREDICATES` (`src/hooked-rules/lib/stops-config.mts`, sorted); add unit tests in a new `src/hooked-rules/lib/stops-config.test.mts` and in `rules.test.mts`: both predicates switch on, a rule listing `conductor-phase-open` while only finalize is switched on is an error naming the switch (spec openspec-stop-reminder "Stop predicates switched on by config").
-- [ ] 1.2 Export `checkoutRoot` and `readLayout` from `src/hooked-rules/lib/stops.mts` without behavior change.
-- [ ] 1.3 Write failing tests, then `src/hooked-rules/lib/run-mark.mts` (+ `run-mark.types.mts`): `checkoutGitDir(repoRoot)` (main `.git` dir, linked-worktree `gitdir:` target absolute and relative, submodule `gitdir:` with no `commondir`, nested root; layouts written by hand, no git process) and `readRunMark(repoRoot)` returning `null` or `{launchKey, phase, handoff}`; absent → null; directory, >65,536 bytes, invalid UTF-8, invalid JSON, bad `launchKey`/`phase`/`handoff` → `StopError` (spec conductor-phase-stop "Run mark as the predicate reads it").
+- [x] 1.2 Export `checkoutRoot` and `readLayout` from `src/hooked-rules/lib/stops.mts` without behavior change.
+- [x] 1.3 Write failing tests, then `src/hooked-rules/lib/run-mark.mts` (+ `run-mark.types.mts`): `checkoutGitDir(repoRoot)` (main `.git` dir, linked-worktree `gitdir:` target absolute and relative, submodule `gitdir:` with no `commondir`, nested root; layouts written by hand, no git process) and `readRunMark(repoRoot)` returning `null` or `{launchKey, phase, handoff}`; absent → null; directory, >65,536 bytes, invalid UTF-8, invalid JSON, bad `launchKey`/`phase`/`handoff` → `StopError` (spec conductor-phase-stop "Run mark as the predicate reads it").
 
 ## 2. Session records
 

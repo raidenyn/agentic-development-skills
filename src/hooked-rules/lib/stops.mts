@@ -39,7 +39,7 @@ const absent = (error: unknown) => {
 // reads as empty; that is unreadable state. One byte past the limit is read, so a file over it is
 // unreadable state rather than a truncated layout that could drop a `bare` assignment or a link. An
 // absent file is absent, so each caller can fall back.
-function readLayout(path: string): { kind: 'text'; text: string } | { kind: 'absent' } {
+export function readLayout(path: string): { kind: 'text'; text: string } | { kind: 'absent' } {
   let fd: number;
   try {
     fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
@@ -132,7 +132,7 @@ function commonDir(repoRoot: string): string | null {
 // is skipped and the walk continues, so a stray path cannot shadow the enclosing checkout. Claude
 // Code keeps a nested `CLAUDE_PROJECT_DIR` as given, so an agent's project can be a subdirectory of
 // the repository; the session and the predicate still need the actual checkout.
-function checkoutRoot(repoRoot: string): string | null {
+export function checkoutRoot(repoRoot: string): string | null {
   let dir: string;
   try {
     dir = realpathSync(repoRoot);
