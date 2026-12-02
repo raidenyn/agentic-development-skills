@@ -33,6 +33,7 @@ import {
   takeSnapshot,
   unitsOf,
 } from './verify-cache.mts';
+import { PhaseLog, phaseOf } from './verify-phases.mts';
 
 export { editChecks } from './affected.mts';
 
@@ -70,14 +71,18 @@ function printFunctionLimitHint(output: string): void {
 }
 
 // The quiet variant captures both streams; the interactive one shares them with the terminal.
+// Checks never inherit VERIFY_PHASES_FILE: one that runs scripts/verify.mts again must not write
+// into the outer run's phase file.
 function spawnCheck(argv: string[], quiet: boolean): SpawnSyncReturns<string | Buffer> {
+  const env = { ...process.env, VERIFY_PHASES_FILE: undefined };
   return quiet
     ? spawnSync(argv[0] as string, argv.slice(1), {
         stdio: ['ignore', 'pipe', 'pipe'],
         encoding: 'utf8',
         maxBuffer: Infinity,
+        env,
       })
-    : spawnSync(argv[0] as string, argv.slice(1), { stdio: 'inherit' });
+    : spawnSync(argv[0] as string, argv.slice(1), { stdio: 'inherit', env });
 }
 
 // Writes a quiet check's captured output to stderr and returns the captured text, so the fix
@@ -106,9 +111,13 @@ function failureReason(result: SpawnSyncReturns<string | Buffer>): string {
 }
 
 // With `quiet` the check's output is held back and shown only when it fails, so a passing edit prints nothing.
-function run(argv: string[], quiet = false): boolean {
+// Every invocation reports one phase line, timed over the spawn only.
+function run(argv: string[], quiet: boolean, log: PhaseLog): boolean {
+  const start = performance.now();
   const result = spawnCheck(argv, quiet);
-  if (result.status === 0) return true;
+  const ok = result.status === 0;
+  log.executed(argv, performance.now() - start, ok);
+  if (ok) return true;
   const captured = quiet ? replayOutput(result) : '';
   printFunctionLimitHint(captured);
   console.error(`verify: failed (${failureReason(result)}): ${argv.join(' ')}`);
@@ -177,10 +186,10 @@ function reportedPasses(results: string, files: readonly string[]): string[] {
 }
 
 /** Runs a test check and records each file that passed, even when another file failed. */
-function runTests(argv: string[], quiet: boolean, recorder: Recorder): boolean {
+function runTests(argv: string[], quiet: boolean, recorder: Recorder, log: PhaseLog): boolean {
   const results = join(recorder.store.dir, `results-${process.pid}.txt`);
   rmSync(results, { force: true });
-  const ok = run(withReporter(argv, results), quiet);
+  const ok = run(withReporter(argv, results), quiet, log);
   const passed = reportedPasses(results, fileArgs(argv));
   rmSync(results, { force: true });
   recorder.store.record(
@@ -190,10 +199,10 @@ function runTests(argv: string[], quiet: boolean, recorder: Recorder): boolean {
   return ok;
 }
 
-function runRecorded(argv: string[], quiet: boolean, recorder: Recorder | null): boolean {
-  if (recorder === null || UNRECORDED.has(argv.join(' '))) return run(argv, quiet);
-  if (isTestArgv(argv)) return runTests(argv, quiet, recorder);
-  const ok = run(argv, quiet);
+function runRecorded(argv: string[], quiet: boolean, recorder: Recorder | null, log: PhaseLog): boolean {
+  if (recorder === null || UNRECORDED.has(argv.join(' '))) return run(argv, quiet, log);
+  if (isTestArgv(argv)) return runTests(argv, quiet, recorder, log);
+  const ok = run(argv, quiet, log);
   if (ok)
     recorder.store.record(
       unitsOf(argv).map((unit) => unit.key),
@@ -223,7 +232,7 @@ function plainPlan(trigger: string): Plan {
  * not select them again; a full run starts from every unit and keeps those the gate's changed list
  * selects when no record says otherwise.
  */
-function recordedPlan(trigger: string, recorder: Recorder): Plan {
+function recordedPlan(trigger: string, recorder: Recorder, log: PhaseLog): Plan {
   const planner = createPlanner();
   const filter = new PassFilter(recorder.store, recorder.snapshot, planner);
   let candidates: string[][];
@@ -236,11 +245,31 @@ function recordedPlan(trigger: string, recorder: Recorder): Plan {
     candidates = fullUnits(planner);
     fallback = (unit) => gate === null || unit.selectedBy(gate);
   }
-  const keep = (unit: Unit): boolean => filter.mustRun(unit, () => fallback(unit));
   const checks = candidates
-    .map((argv) => (UNRECORDED.has(argv.join(' ')) ? argv : narrow(argv, keep)))
+    .map((argv) => (UNRECORDED.has(argv.join(' ')) ? argv : narrow(argv, keepFor(argv, filter, fallback, log))))
     .filter((argv): argv is string[] => argv !== null);
   return { checks, recorder };
+}
+
+/**
+ * `PassFilter.mustRun` for one check. When it answers false without asking the fallback, a usable
+ * record skipped the unit, so the check's phase was cached.
+ */
+function keepFor(
+  argv: readonly string[],
+  filter: PassFilter,
+  fallback: (unit: Unit) => boolean,
+  log: PhaseLog,
+): (unit: Unit) => boolean {
+  return (unit: Unit): boolean => {
+    let askedFallback = false;
+    const mustRun = filter.mustRun(unit, () => {
+      askedFallback = true;
+      return fallback(unit);
+    });
+    if (!mustRun && !askedFallback) log.cached(phaseOf(argv));
+    return mustRun;
+  };
 }
 
 function openRecorder(): Recorder | null {
@@ -259,9 +288,11 @@ function main(): number {
       return 1;
     }
   }
+  const log = new PhaseLog(process.env.VERIFY_PHASES_FILE);
   const recorder = openRecorder();
-  const { checks } = recorder === null ? plainPlan(trigger) : recordedPlan(trigger, recorder);
-  for (const argv of checks) if (!runRecorded(argv, trigger === 'edit', recorder)) return 1;
+  const { checks } = recorder === null ? plainPlan(trigger) : recordedPlan(trigger, recorder, log);
+  log.flushCached();
+  for (const argv of checks) if (!runRecorded(argv, trigger === 'edit', recorder, log)) return 1;
   return 0;
 }
 
