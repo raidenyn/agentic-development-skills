@@ -41,3 +41,21 @@ Findings of the migration run, with the evidence that proved each and where it w
   `(owner preference, no file) B-archive-in-pr`), with migrate's kinds.
 - **Sorting:** no action in the skill; the issue's list W is specific to a v4 copy. Recorded for #51 and #37, which have
   their own lists.
+
+## Verdict: Single source
+
+The contract held on this repository. After the migration every Superspec rule's text is in one file among list F,
+the schema copy, the policy and the reminder (`single-source.md`); both Superspec hooked rules left only point; the one
+second copy found, the stop line of the shipped hooked-rules tool (F2), is the tool's fixed text by the owner's ruling
+(Q2), not a Superspec rule in this repository's files. Verdict: Single source can leave "provisional"; F2 is a
+proposed task for the hooked-rules tool, not a contract change, so no follow-up RFC is needed.
+
+## Check: Lost customization
+
+- Exact match `e1c8f41`: the copy equalled that fork commit byte for byte, so it held no local edit.
+- `dropped.diff` holds only the fork's own v4 → v6 changes; nothing of this repository was dropped.
+- Every `kept` and `placement` row has a home: the four repository rules, `.agents/harness.json`, `openspec/config.yaml`
+  and the skill specs stay where they are; the finalize rule stays as a pointer (Q1); B-archive-in-pr lives in the
+  schema's finalize steps 6–7 (Q3); the stop line stays as tool text (Q2).
+
+Result: no customization was lost.

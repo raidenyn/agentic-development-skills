@@ -23,8 +23,8 @@
 
 ## 4. Verify and ship
 
-- [ ] 4.1 `node scripts/skills.mts validate`, `claude plugin validate .`, `pnpm run check`, `openspec validate --all` pass.
-- [ ] 4.2 Walk every acceptance criterion of #113 against the evidence; mark any unmet one "not done" with the reason; record the Single source verdict (leaves provisional, or a follow-up RFC finding) and the Lost customization check in `run/findings.md`.
-- [ ] 4.3 Draft the issue's PR report sections in `run/pr-report.md` (the owner's confirmation quoted from `run/questions.md`, noted under "differs" as recorded by quotation, criteria with evidence, contracts and areas changed, differences, effects on #51 and #37, proposed tasks).
+- [x] 4.1 `node scripts/skills.mts validate`, `claude plugin validate .`, `pnpm run check`, `openspec validate --all` pass.
+- [x] 4.2 Walk every acceptance criterion of #113 against the evidence; mark any unmet one "not done" with the reason; record the Single source verdict (leaves provisional, or a follow-up RFC finding) and the Lost customization check in `run/findings.md`.
+- [x] 4.3 Draft the issue's PR report sections in `run/pr-report.md` (the owner's confirmation quoted from `run/questions.md`, noted under "differs" as recorded by quotation, criteria with evidence, contracts and areas changed, differences, effects on #51 and #37, proposed tasks).
 
 After the last task: write the receipt and verify as the `apply:` block of `openspec/schemas/superspec/schema.yaml` says.
