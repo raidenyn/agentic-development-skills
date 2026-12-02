@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - Reason text exactly `<n> blocker(s) not readable with this token`.
-- Warning exactly `::warning::<owner>/<repo>#<number> has a blocker this token cannot read; it stays in Backlog`.
+- Warning exactly `::warning::<owner>/<repo>#<number> has a blocker this token cannot read; it is held in Backlog`.
 - No function over a cognitive complexity of 15 or 80 lines; no lint limit raised.
 - No new dependency.
 
@@ -48,6 +48,12 @@ assert.equal(decided(item({ status: 'Ready', blockers: [null] })).status, 'Backl
 - [ ] **Step 2: Run** `node --test scripts/project-ready.test.mts`. Expected: that test fails with `TypeError: Cannot read properties of null (reading 'state')`.
 - [ ] **Step 3: Implement** in `decide()`, after the managed-item check and before the open-blocker check: count `null` blockers; if any, return `{ status: 'Backlog', reason: '<n> blocker(s) not readable with this token' }`. Type `Item.blockers` as `(Blocker | null)[]`; the later checks work on the non-null list.
 - [ ] **Step 4: Run** the same command. Expected: all tests pass.
+- [ ] **Step 5: Commit**
+
+```bash
+git add scripts/project-ready.mts scripts/project-ready.test.mts
+git commit -m "fix: hold board items whose blockers the token cannot read"
+```
 
 ### Task 2: Warn from the decision loop
 
@@ -60,12 +66,12 @@ assert.equal(decided(item({ status: 'Ready', blockers: [null] })).status, 'Backl
 - Produces: no new export; `applyDecisions()` also passes warning lines to `log`.
 
 - [ ] **Step 1: Write the failing test** `applyDecisions warns about an unreadable blocker only on an item it holds`: items `o/r#1` Ready `[null]`, `o/r#2` Backlog `[done, null]`, `o/r#3` Backlog `[done]`, `o/r#4` closed `[null]`, `o/r#5` In progress `[null]`; expect 2 changes, the warning lines for `#1` and `#2` only (each before that item's `set` line), and updates `#1 -> Backlog`, `#3 -> Ready`. Run it; expect it to fail on the missing warnings.
-- [ ] **Step 1b: Implement** in `applyDecisions()`: when `decide()` returns a decision and `item.blockers` includes `null`, `log` the Global Constraints warning before the unchanged-item skip. In `decide()`, replace the `as Blocker[]` cast with a type-guard filter.
+- [ ] **Step 1b: Implement** in `applyDecisions()`: when `decide()` returns a decision and `item.blockers` includes `null`, `log` the Global Constraints warning before the unchanged-item skip. In `decide()`, narrow the blockers with a type-guard filter `(b): b is Blocker => b !== null` rather than a cast.
 - [ ] **Step 2: Run** `pnpm run check`. Expected: build check, `tsc`, Biome and all tests pass.
 - [ ] **Step 3: Run** `PROJECT_OWNER=raidenyn PROJECT_NUMBERS=5,6 node scripts/project-ready.mts --dry-run`. Expected: `project 5: … issues read, … to change`, the same for 6, exit 0, and a warning line only for a managed item whose blocker the token cannot read.
 - [ ] **Step 4: Commit**
 
 ```bash
 git add scripts/project-ready.mts scripts/project-ready.test.mts openspec/changes/hold-items-with-unreadable-blockers
-git commit -m "fix: hold board items whose blockers the token cannot read"
+git commit -m "fix: warn about unreadable blockers only on items the script manages"
 ```

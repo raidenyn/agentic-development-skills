@@ -105,9 +105,9 @@ test('applyDecisions warns about an unreadable blocker only on an item it holds'
   });
   assert.equal(changed, 2);
   assert.deepEqual(lines, [
-    '::warning::o/r#1 has a blocker this token cannot read; it stays in Backlog',
+    '::warning::o/r#1 has a blocker this token cannot read; it is held in Backlog',
     'set o/r#1: Ready -> Backlog (1 blocker(s) not readable with this token)',
-    '::warning::o/r#2 has a blocker this token cannot read; it stays in Backlog',
+    '::warning::o/r#2 has a blocker this token cannot read; it is held in Backlog',
     'set o/r#3: Backlog -> Ready (every blocker is completed)',
   ]);
   assert.deepEqual(updates, [

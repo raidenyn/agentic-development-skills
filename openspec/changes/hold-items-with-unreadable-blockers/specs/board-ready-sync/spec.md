@@ -41,7 +41,7 @@ When GitHub returns a blocker of a managed item as `null` because the token cann
 - **THEN** it stays in Backlog
 
 ### Requirement: Unreadable blocker is reported, not fatal
-For every managed item with an unreadable blocker the script SHALL print `::warning::<owner>/<repo>#<number> has a blocker this token cannot read; it stays in Backlog`. An unreadable blocker MUST NOT make the run fail: the script SHALL go on with the other items and boards.
+For every managed item with an unreadable blocker the script SHALL print `::warning::<owner>/<repo>#<number> has a blocker this token cannot read; it is held in Backlog`. An unreadable blocker MUST NOT make the run fail: the script SHALL go on with the other items and boards.
 
 #### Scenario: Warning names the item
 - **WHEN** an item in Backlog has a blocker the token cannot read

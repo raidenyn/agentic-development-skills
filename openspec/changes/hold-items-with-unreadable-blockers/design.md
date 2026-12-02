@@ -31,11 +31,11 @@ node and threw.
 - **Ready items go back to Backlog.** Ready means every blocker is completed; with a hidden blocker
   that cannot be shown, so the same rule as a reopened blocker applies.
 - **Warning from the decision loop.** `applyDecisions()` logs
-  `::warning::<ref> has a blocker this token cannot read; it stays in Backlog` through its `log`
+  `::warning::<ref> has a blocker this token cannot read; it is held in Backlog` through its `log`
   callback for each item that `decide()` manages and that has a `null` blocker, before it skips
   unchanged items. Without it an item already in Backlog would be held silently. Warning while
   reading the board was rejected: it would also warn about closed and In progress items, for which
-  "it stays in Backlog" is false. The `log` callback writes to stdout, where Actions reads
+  "it is held in Backlog" is false. The `log` callback writes to stdout, where Actions reads
   annotations, and keeps the warning unit-testable.
 
 ## Risks / Trade-offs

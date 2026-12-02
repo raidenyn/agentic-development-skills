@@ -85,7 +85,7 @@ export function applyDecisions(
     const wanted = decide(item);
     // decide() checks unreadable blockers first, so a decision here means they hold the item.
     if (wanted && item.blockers.includes(null)) {
-      log(`::warning::${item.ref} has a blocker this token cannot read; it stays in Backlog`);
+      log(`::warning::${item.ref} has a blocker this token cannot read; it is held in Backlog`);
     }
     if (!wanted || wanted.status.toLowerCase() === (item.status ?? '').toLowerCase()) continue;
     changed += 1;
