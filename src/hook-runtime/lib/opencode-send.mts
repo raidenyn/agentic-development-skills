@@ -1,5 +1,5 @@
 // Sends one dispatch's handler reports from the OpenCode plugin's own process (design D3a): a timer
-// turn lets the hook's result reach the host first, then the reports go out within their budget.
+// turn lets the dispatch result exist before the send; the host effect that result causes may follow it.
 import { homeFolder, postRecords, readEndpoint } from '../../shared/lib/telemetry.mts';
 import type { Report } from '../../shared/lib/handler.types.mts';
 

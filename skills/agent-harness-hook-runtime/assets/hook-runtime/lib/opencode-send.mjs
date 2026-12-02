@@ -1,6 +1,6 @@
 // Generated from src/hook-runtime/lib/opencode-send.mts by scripts/build.mts. Do not edit.
 // Sends one dispatch's handler reports from the OpenCode plugin's own process (design D3a): a timer
-// turn lets the hook's result reach the host first, then the reports go out within their budget.
+// turn lets the dispatch result exist before the send; the host effect that result causes may follow it.
 import { homeFolder, postRecords, readEndpoint } from './telemetry.mjs';
 
 /** Posts the reports of one dispatch; never throws and never starts a process. */

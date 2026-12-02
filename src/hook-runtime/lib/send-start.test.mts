@@ -69,7 +69,7 @@ test('spawns nothing without a report, with a closed deadline or without an addr
   assert.doesNotThrow(() => startSender([report()], { home: blocked.dir, now: () => 1000, spawn: noSpawn as any }));
 });
 
-test('takes only live reports and caps the detached payload at 32 records', async (t) => {
+test('takes only live reports', async (t) => {
   const home = await homeWith('http://127.0.0.1:9');
   t.after(home.cleanup);
   const calls: any[] = [];
@@ -78,22 +78,67 @@ test('takes only live reports and caps the detached payload at 32 records', asyn
     return { unref() {} };
   };
   const named = (name: string) => ({ ...records[0], name });
-  const live = Array.from({ length: 40 }, (_, i) => named(`live${i}`));
   startSender(
     [
       { records: [named('expired')], deadlineAt: 500 },
-      { records: live, deadlineAt: 3000 },
+      { records: [named('live')], deadlineAt: 3000 },
     ],
     { home: home.dir, now: () => 1000, spawn: spawn as any },
   );
   assert.equal(calls.length, 1, 'the expired report did not lose the live one');
   const payload = JSON.parse(calls[0].argv[1]);
   assert.equal(payload.deadlineAt, 3000, 'the earliest live deadline');
-  assert.equal(payload.records.length, 32, 'the detached argv is bounded');
-  assert.equal(
-    payload.records.every((r: any) => r.name.startsWith('live')),
-    true,
+  assert.deepEqual(
+    payload.records.map((r: any) => r.name),
+    ['live'],
     'the expired report is not sent',
+  );
+});
+
+test('caps the serialized payload at 24 KiB, keeping the earliest records', async (t) => {
+  const home = await homeWith('http://127.0.0.1:9');
+  t.after(home.cleanup);
+  const calls: any[] = [];
+  const spawn = (command: any, argv: any, opts: any) => {
+    calls.push({ command, argv, opts });
+    return { unref() {} };
+  };
+  const big = (i: number) => ({
+    ...records[0],
+    name: `r${i}`,
+    fields: { blob: `${i}-`.padEnd(2000, 'x') },
+  });
+  startSender([{ records: Array.from({ length: 30 }, (_, i) => big(i)), deadlineAt: 3000 }], {
+    home: home.dir,
+    now: () => 1000,
+    spawn: spawn as any,
+  });
+  assert.equal(calls.length, 1);
+  const json = calls[0].argv[1];
+  assert.ok(Buffer.byteLength(json) <= 24 * 1024, `the payload was ${Buffer.byteLength(json)} bytes`);
+  const payload = JSON.parse(json);
+  const names = payload.records.map((r: any) => r.name);
+  assert.deepEqual(
+    names,
+    Array.from({ length: names.length }, (_, i) => `r${i}`),
+    'the earliest records survive, dropped from the end',
+  );
+  assert.ok(payload.records.length < 30, 'some records were dropped');
+});
+
+test('a single record over the payload bound sends nothing', async (t) => {
+  const home = await homeWith('http://127.0.0.1:9');
+  t.after(home.cleanup);
+  const noSpawn = () => {
+    throw new Error('spawned');
+  };
+  const huge = { ...records[0], fields: { blob: 'x'.repeat(30_000) } };
+  assert.doesNotThrow(() =>
+    startSender([{ records: [huge], deadlineAt: 3000 }], {
+      home: home.dir,
+      now: () => 1000,
+      spawn: noSpawn as any,
+    }),
   );
 });
 
