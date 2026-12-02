@@ -1,4 +1,4 @@
-import type { Handler, HostName } from '../../shared/lib/handler.types.mts';
+import type { Handler, HostName, Report } from '../../shared/lib/handler.types.mts';
 
 export type RuntimeHandler = Handler & Record<string, any>;
 
@@ -19,9 +19,9 @@ export type Env = {
   budgetMs?: number;
 };
 
-// One handler run's open flag, traced outcome and armed fail-closed text, shared by its ctx closures
-// and the code after the race.
-export type RunState = { open: boolean; traced: string | undefined; armed: string | null };
+// One handler run's open flag, traced outcome, armed fail-closed text and reports, shared by its ctx
+// closures and the code after the race.
+export type RunState = { open: boolean; traced: string | undefined; armed: string | null; reports: Report[] };
 
 export type Settled = { ok: true; value: unknown } | { ok: false; error: unknown };
 
@@ -37,4 +37,5 @@ export type DispatchAcc = {
   cleanups: Promise<unknown>[];
   cleanupUntil: number;
   spent: boolean;
+  reports: Report[];
 };

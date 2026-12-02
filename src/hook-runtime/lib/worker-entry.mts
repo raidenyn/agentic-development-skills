@@ -4,6 +4,7 @@
 import { pathToFileURL } from 'node:url';
 import { parentPort, workerData } from 'node:worker_threads';
 import type { Handler, SpawnOptions, SpawnResult, WorkerContext } from '../../shared/lib/handler.types.mts';
+import type { HarnessEventRecord } from '../../shared/lib/telemetry.types.mts';
 
 type Msg = Record<string, any>;
 interface Call {
@@ -109,6 +110,12 @@ function buildContext(requestId: unknown, data: Msg): { ctx: WorkerContext; done
     signal: controller.signal,
     proof: (name: string) => call(requestId, 'proof.request', { name }).then((m) => m.value ?? null),
     trace: (outcome: unknown) => post({ type: 'trace', requestId, outcome: String(outcome) }),
+    // A record that cannot be cloned must not fail the handler: reporting is best effort.
+    report: (records: HarnessEventRecord[]) => {
+      try {
+        post({ type: 'report', requestId, records });
+      } catch {}
+    },
     failClosed: (text: string) => {
       if (typeof text === 'string' && text !== '') post({ type: 'fail-closed', requestId, text });
     },
@@ -167,6 +174,8 @@ async function runEvent({ requestId, event, context }: Msg): Promise<void> {
 async function runProof({ requestId, name, context }: Msg): Promise<void> {
   const { ctx, done } = buildContext(requestId, context);
   ctx.trace = () => {};
+  // A proof never reports on behalf of the requesting event (design D3a).
+  ctx.report = () => {};
   // A proof cannot arm the requesting event's fail-closed deny.
   ctx.failClosed = () => {};
   try {

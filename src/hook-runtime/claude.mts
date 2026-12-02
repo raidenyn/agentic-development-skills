@@ -8,8 +8,9 @@ import { pathToFileURL } from 'node:url';
 import { capabilityNotice, HOST_CAPABILITIES } from './lib/capabilities.mts';
 import { CLAUDE_EVENTS, crashOutput, HOST, toEvent, toOutput } from './lib/claude-adapter.mts';
 import { anyHandlerWants, createRuntime, failureNotice, loadHandlers, OUTPUT_MS, writeTrace } from './lib/runtime.mts';
+import { startSender } from './lib/send-start.mts';
 import { reportSessionStart } from './lib/versions.mts';
-import type { DispatchResult, EventPayload } from '../shared/lib/handler.types.mts';
+import type { DispatchResult, EventPayload, Report } from '../shared/lib/handler.types.mts';
 
 interface SpawnRun {
   code: number | null;
@@ -27,6 +28,8 @@ export interface MainResult {
   ack: (() => Promise<void>) | null;
   release: (() => Promise<void>) | null;
   cleanupDeadline: number;
+  // The reports of this dispatch, sent after the output was written (design D3a).
+  reports?: Report[];
 }
 type MainState = {
   merged: DispatchResult | undefined;
@@ -393,6 +396,8 @@ async function dispatchEvent(
     hostDeadline: number;
     env: NodeJS.ProcessEnv;
     now: () => number;
+    // The runtime's receipt time of the hook input (design D6).
+    start: number;
   },
 ): Promise<number> {
   const report =
@@ -419,6 +424,7 @@ async function dispatchEvent(
       agentId: opts.agentId,
       hostDeadline: opts.hostDeadline,
       workDeadline: opts.hostDeadline - HOST_MARGIN_MS,
+      received: { receivedAt: opts.start },
       onArm: (handler, text, phase) => {
         if (text === null) delete slot.armed[handler];
         else slot.armed[handler] = text;
@@ -474,6 +480,7 @@ async function toMainResult(
     ack: written && result.ack ? bounded(result.ack, opts.cleanupDeadline) : null,
     release: written && result.release ? bounded(result.release, opts.cleanupDeadline) : null,
     cleanupDeadline: opts.cleanupDeadline,
+    reports: result.reports,
   };
 }
 
@@ -494,19 +501,26 @@ async function failureResult(
     );
   }
   const reason = errText(opts.err);
+  // A dispatch that already merged still has reports to send with its (failure) result.
+  const reports = state.merged?.reports;
   // A deny the dispatch already merged is still the answer, even when the failure came later.
   if (typeof state.merged?.deny === 'string') {
     const out = toOutput(opts.name, state.merged);
-    return { ...opts.empty, text: out ? JSON.stringify(out) : '', cleanupDeadline: opts.cleanupDeadline };
+    return {
+      ...opts.empty,
+      text: out ? JSON.stringify(out) : '',
+      cleanupDeadline: opts.cleanupDeadline,
+      reports,
+    };
   }
   const armedNames = Object.keys(slot.armed).sort();
   if (armedNames.length) {
     const denial = `${armedNames.map((n) => slot.armed[n]).join('\n\n')}\n\nhook-runtime failed on tool.before: ${reason}`;
     const out = toOutput(opts.name, { deny: denial });
-    return { ...opts.empty, text: out ? JSON.stringify(out) : '', cleanupDeadline: opts.cleanupDeadline };
+    return { ...opts.empty, text: out ? JSON.stringify(out) : '', cleanupDeadline: opts.cleanupDeadline, reports };
   }
   const out = toOutput(opts.name, { notices: [failureNotice('hook-runtime', state.type, reason)] });
-  return { ...opts.empty, text: out ? JSON.stringify(out) : '', cleanupDeadline: opts.cleanupDeadline };
+  return { ...opts.empty, text: out ? JSON.stringify(out) : '', cleanupDeadline: opts.cleanupDeadline, reports };
 }
 
 // main({stdin, cwd, env, spawn, now, capabilities}) -> {text, ack, release, cleanupDeadline}. `ack`
@@ -578,6 +592,7 @@ export async function main({
       hostDeadline,
       env,
       now,
+      start,
     });
     return await toMainResult(state, {
       name,
@@ -623,7 +638,7 @@ async function runAsScript(): Promise<void> {
   };
   for (const sig of ['SIGTERM', 'SIGHUP', 'SIGINT'] as const) process.on(sig, onSignalEvent);
 
-  let result: Pick<MainResult, 'text' | 'ack' | 'release'> = { text: '', ack: null, release: null };
+  let result: Pick<MainResult, 'text' | 'ack' | 'release' | 'reports'> = { text: '', ack: null, release: null };
   try {
     result = await main({ stdin: await readStdin(), processStart: performance.timeOrigin });
   } catch (err) {
@@ -649,9 +664,15 @@ async function runAsScript(): Promise<void> {
     if (signalled) return;
     process.exit(0);
   };
-  if (!result.text) return finish();
+  if (!result.text) {
+    // Nothing to write is still a delivered (empty) result: the reports go out after it.
+    if (!signalled) startSender(result.reports);
+    return finish();
+  }
   try {
     emit(result.text);
+    // The result reached the host: the detached sender starts now, before the ack runs (design D3a).
+    if (!signalled) startSender(result.reports);
     finish();
   } catch (err) {
     finish(err);

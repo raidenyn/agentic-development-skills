@@ -9,6 +9,7 @@ import { pathToFileURL } from 'node:url';
 import { capabilityNotice, HOST_CAPABILITIES } from './lib/capabilities.mjs';
 import { CLAUDE_EVENTS, crashOutput, HOST, toEvent, toOutput } from './lib/claude-adapter.mjs';
 import { anyHandlerWants, createRuntime, failureNotice, loadHandlers, OUTPUT_MS, writeTrace } from './lib/runtime.mjs';
+import { startSender } from './lib/send-start.mjs';
 import { reportSessionStart } from './lib/versions.mjs';
 
 const HOST_MARGIN_MS = 7000; // work deadline = host deadline - 7 s (cleanup 6 s + output 1 s)
@@ -330,6 +331,7 @@ async function dispatchEvent(state, opts) {
       agentId: opts.agentId,
       hostDeadline: opts.hostDeadline,
       workDeadline: opts.hostDeadline - HOST_MARGIN_MS,
+      received: { receivedAt: opts.start },
       onArm: (handler, text, phase) => {
         if (text === null) delete slot.armed[handler];
         else slot.armed[handler] = text;
@@ -373,6 +375,7 @@ async function toMainResult(state, opts) {
     ack: written && result.ack ? bounded(result.ack, opts.cleanupDeadline) : null,
     release: written && result.release ? bounded(result.release, opts.cleanupDeadline) : null,
     cleanupDeadline: opts.cleanupDeadline,
+    reports: result.reports,
   };
 }
 
@@ -390,19 +393,26 @@ async function failureResult(state, opts) {
     );
   }
   const reason = errText(opts.err);
+  // A dispatch that already merged still has reports to send with its (failure) result.
+  const reports = state.merged?.reports;
   // A deny the dispatch already merged is still the answer, even when the failure came later.
   if (typeof state.merged?.deny === 'string') {
     const out = toOutput(opts.name, state.merged);
-    return { ...opts.empty, text: out ? JSON.stringify(out) : '', cleanupDeadline: opts.cleanupDeadline };
+    return {
+      ...opts.empty,
+      text: out ? JSON.stringify(out) : '',
+      cleanupDeadline: opts.cleanupDeadline,
+      reports,
+    };
   }
   const armedNames = Object.keys(slot.armed).sort();
   if (armedNames.length) {
     const denial = `${armedNames.map((n) => slot.armed[n]).join('\n\n')}\n\nhook-runtime failed on tool.before: ${reason}`;
     const out = toOutput(opts.name, { deny: denial });
-    return { ...opts.empty, text: out ? JSON.stringify(out) : '', cleanupDeadline: opts.cleanupDeadline };
+    return { ...opts.empty, text: out ? JSON.stringify(out) : '', cleanupDeadline: opts.cleanupDeadline, reports };
   }
   const out = toOutput(opts.name, { notices: [failureNotice('hook-runtime', state.type, reason)] });
-  return { ...opts.empty, text: out ? JSON.stringify(out) : '', cleanupDeadline: opts.cleanupDeadline };
+  return { ...opts.empty, text: out ? JSON.stringify(out) : '', cleanupDeadline: opts.cleanupDeadline, reports };
 }
 
 // main({stdin, cwd, env, spawn, now, capabilities}) -> {text, ack, release, cleanupDeadline}. `ack`
@@ -464,6 +474,7 @@ export async function main({
       hostDeadline,
       env,
       now,
+      start,
     });
     return await toMainResult(state, {
       name,
@@ -535,9 +546,15 @@ async function runAsScript() {
     if (signalled) return;
     process.exit(0);
   };
-  if (!result.text) return finish();
+  if (!result.text) {
+    // Nothing to write is still a delivered (empty) result: the reports go out after it.
+    if (!signalled) startSender(result.reports);
+    return finish();
+  }
   try {
     emit(result.text);
+    // The result reached the host: the detached sender starts now, before the ack runs (design D3a).
+    if (!signalled) startSender(result.reports);
     finish();
   } catch (err) {
     finish(err);

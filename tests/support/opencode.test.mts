@@ -47,3 +47,20 @@ test('fakeOpencodeCtx buffers emits until its first subscriber, while the shared
   lateController.abort();
   assert.equal(first, 'none', 'the shared server does not replay');
 });
+
+test('emit takes an explicit created value and omits it for null', async () => {
+  const server = fakeOpencodeServer({ sessions: { s1: { id: 's1' } } });
+  const f = server.ctx('/repo');
+  const controller = new AbortController();
+  const stream = f.ctx.event.subscribe({ signal: controller.signal });
+  const iterator = stream[Symbol.asyncIterator]();
+  const next = () => iterator.next();
+  server.emit('session.execution.succeeded', 's1', undefined, 111);
+  server.emit('session.execution.succeeded', 's1', undefined, null);
+  server.emit('session.execution.succeeded', 's1');
+  const [first, second, third] = [await next(), await next(), await next()];
+  controller.abort();
+  assert.equal((first.value as any).created, 111);
+  assert.equal(Object.hasOwn(second.value as any, 'created'), false);
+  assert.equal(typeof (third.value as any).created, 'number', 'the default is the wall clock');
+});

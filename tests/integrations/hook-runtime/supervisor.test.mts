@@ -1235,3 +1235,35 @@ test('an unknown worker message is ignored', async () => {
   const out = await rt([p]).dispatch({ type: 'prompt' }, ids);
   assert.equal(out.context, 'ok');
 });
+
+test('a worker report reaches the dispatch result and the trigger time reaches the worker', async () => {
+  const p = await proxy(
+    'reporter',
+    `
+    export default {
+      name: 'reporter', events: ['prompt'],
+      handle(ev, c) {
+        c.report([{ name: 'harness.test', sessionId: c.sessionId, agentId: c.agentId, host: c.host,
+          fields: { trigger: ev.type } }]);
+        return { context: JSON.stringify({ receivedAt: c.receivedAt, hostCreatedAt: c.hostCreatedAt }) };
+      },
+    };
+  `,
+  );
+  const out = await rt([p]).dispatch({ type: 'prompt' }, { ...ids, received: { receivedAt: 111, hostCreatedAt: 99 } });
+  assert.deepEqual(out.context === undefined ? undefined : JSON.parse(out.context), {
+    receivedAt: 111,
+    hostCreatedAt: 99,
+  });
+  assert.equal(out.reports.length, 1);
+  assert.deepEqual(out.reports[0].records, [
+    {
+      name: 'harness.test',
+      sessionId: 's1',
+      agentId: 'main',
+      host: 'claude-code',
+      fields: { trigger: 'prompt' },
+    },
+  ]);
+  assert.equal(typeof out.reports[0].deadlineAt, 'number');
+});

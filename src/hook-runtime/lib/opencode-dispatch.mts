@@ -5,6 +5,7 @@ import { capabilityNotice } from './capabilities.mts';
 import { CALLBACK_MS, errText, eventDeadlines, HOST, JOIN, LOOKUP_MS, unique } from './opencode-event.mts';
 import { isSettledRoot } from './opencode-identity.mts';
 import { callBounded, detached } from './opencode-records.mts';
+import { sendReports } from './opencode-send.mts';
 import { failureNotice, writeTrace } from './runtime.mts';
 import { reportSessionStart } from './versions.mts';
 import type { EventPayload } from '../../shared/lib/handler.types.mts';
@@ -90,6 +91,7 @@ export async function run(
       agentId: who.agentId,
       workDeadline,
       hostDeadline,
+      received,
       onArm: (handler, text) => {
         if (text === null) armed.delete(handler);
         else armed.set(handler, text);
@@ -114,6 +116,9 @@ export async function run(
   };
   if (typeof received.hostCreatedAt === 'number') trace.hostCreatedAt = received.hostCreatedAt;
   writeTrace(host.repoRoot, trace);
+  // The hook's result is ready; the plugin process sends the reports from its own thread, after a
+  // timer turn (design D3a). A dispatch dropped as foreign above reports nothing.
+  void sendReports(out.reports);
   return out;
 }
 

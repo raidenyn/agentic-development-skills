@@ -1,5 +1,6 @@
 // The hook handler interface (harness RFC, contract "Hook handler interface"), as the runtime
 // implements it in src/hook-runtime/lib/runtime.mts. Never emitted: imported with `import type`.
+import type { HarnessEventRecord } from './telemetry.types.mts';
 
 export type HarnessEvent = 'tool.before' | 'tool.after' | 'prompt' | 'turn.end' | 'compact' | 'session.start';
 export type HostName = 'claude-code' | 'opencode' | (string & {});
@@ -42,6 +43,14 @@ export interface HandlerContext {
   // Epoch milliseconds by which the handler must settle.
   deadline: number;
   signal: AbortSignal;
+  // Epoch milliseconds at which the runtime received the triggering host event; always set by the
+  // runtime, in process and in a worker alike.
+  receivedAt?: number;
+  // Epoch milliseconds at which the host created the event; given only as a finite positive integer.
+  hostCreatedAt?: number;
+  // Hands harness event records to the runtime while this call is open; records reported after it
+  // ended, or by a replaced worker, are dropped. A proof's report is a no-op.
+  report?(records: HarnessEventRecord[]): void;
   // Per session and agent; set before the handler runs.
   stateDir?: string;
   // This tool's section of .agents/harness.json.
@@ -95,7 +104,12 @@ export interface DispatchResult {
   release?: () => Promise<void>;
   // Discard a release-only block's delivery callback on confirmed delivery, without invoking release.
   settle?: () => Promise<void>;
+  // The handler reports of this dispatch, each bounded by its own deadline (design D3a).
+  reports?: Report[];
 }
+
+// One handler report: the records it handed over and when their send must be over.
+export type Report = { records: HarnessEventRecord[]; deadlineAt: number };
 
 export interface SpawnOptions {
   cwd?: string;

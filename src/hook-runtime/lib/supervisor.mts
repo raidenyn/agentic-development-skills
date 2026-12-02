@@ -272,8 +272,8 @@ function untilAborted<T>(promise: Promise<T>, signal: AbortSignal | undefined, m
 }
 
 function contextData(ctx: Ctx): Record<string, unknown> {
-  const { repoRoot, host, sessionId, agentId, deadline, stateDir, config } = ctx;
-  return { repoRoot, host, sessionId, agentId, deadline, stateDir, config };
+  const { repoRoot, host, sessionId, agentId, deadline, stateDir, config, receivedAt, hostCreatedAt } = ctx;
+  return { repoRoot, host, sessionId, agentId, deadline, stateDir, config, receivedAt, hostCreatedAt };
 }
 
 class WorkerRecord {
@@ -401,6 +401,8 @@ class WorkerRecord {
         return this.onCallbackDone(type, requestId, msg);
       case 'trace':
         return this.onHandlerSignal('trace', requestId, msg);
+      case 'report':
+        return this.onHandlerSignal('report', requestId, msg);
       case 'fail-closed':
         return this.onHandlerSignal('fail-closed', requestId, msg);
       case 'proof.request':
@@ -446,10 +448,11 @@ class WorkerRecord {
     return msg.ok ? p.resolve(msg.value ?? null) : p.reject(new Error(msg.error));
   }
 
-  onHandlerSignal(kind: 'trace' | 'fail-closed', requestId: unknown, msg: Msg): void {
+  onHandlerSignal(kind: 'trace' | 'fail-closed' | 'report', requestId: unknown, msg: Msg): void {
     const p = this.pending.get(`event:${requestId}`);
     if (!p || this.busy !== requestId) return;
     if (kind === 'trace') p.ctx!.trace?.(msg.outcome);
+    else if (kind === 'report') p.ctx!.report?.(msg.records);
     else p.ctx!.failClosed?.(msg.text);
   }
 

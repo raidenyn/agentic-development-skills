@@ -635,6 +635,146 @@ test('an unreadable harness config skips every handler', async () => {
   }
 });
 
+// ---- trigger time and handler reports (design D6, D3a) ------------------------------------------
+
+const record = (name = 'harness.test') => ({
+  name,
+  sessionId: 's1',
+  agentId: 'main',
+  host: 'claude-code',
+  fields: { n: 1 },
+});
+
+test('received times reach the handler', async () => {
+  const clock = fakeClock();
+  const seen: any[] = [];
+  const handler = {
+    name: 'h',
+    events: ['prompt'],
+    handle: (_e: any, c: any) => {
+      seen.push(c);
+      return null;
+    },
+  };
+  const r = rt([handler], clock.timers);
+  await clock.run(r.dispatch({ type: 'prompt' }, { ...ids, received: { receivedAt: 111, hostCreatedAt: 99 } }));
+  const start = clock.now();
+  await clock.run(r.dispatch({ type: 'prompt' }, ids));
+  assert.equal(seen[0].receivedAt, 111);
+  assert.equal(seen[0].hostCreatedAt, 99);
+  assert.equal(seen[1].receivedAt, start, 'the dispatch start is the default receipt time');
+  assert.equal(Object.hasOwn(seen[1], 'hostCreatedAt'), false);
+});
+
+test('hostCreatedAt is only a finite positive integer', async () => {
+  const clock = fakeClock();
+  const seen: any[] = [];
+  const r = rt(
+    [
+      {
+        name: 'h',
+        events: ['prompt'],
+        handle: (_e: any, c: any) => {
+          seen.push(c);
+          return null;
+        },
+      },
+    ],
+    clock.timers,
+  );
+  for (const hostCreatedAt of [Number.NaN, -5, 0, Number.POSITIVE_INFINITY, 1_700_000_000_123.9]) {
+    await clock.run(r.dispatch({ type: 'prompt' }, { ...ids, received: { hostCreatedAt } }));
+  }
+  for (const c of seen.slice(0, 4)) assert.equal(Object.hasOwn(c, 'hostCreatedAt'), false);
+  assert.equal(seen[4].hostCreatedAt, 1_700_000_000_123);
+});
+
+test('reports of every handler are merged', async () => {
+  const clock = fakeClock();
+  const handler = (name: string, budget?: number) => ({
+    name,
+    events: ['prompt'],
+    timeouts: budget ? { prompt: budget } : undefined,
+    handle: (_e: any, c: any) => {
+      c.report([record(name)]);
+      return null;
+    },
+  });
+  const at = clock.now();
+  const out: any = await clock.run(
+    rt([handler('a'), handler('b', 300)], clock.timers).dispatch({ type: 'prompt' }, ids),
+  );
+  assert.equal(out.reports.length, 2);
+  assert.deepEqual(out.reports[0].records, [record('a')]);
+  assert.equal(out.reports[0].deadlineAt, at + 1000, 'min(now + 1000, deadline)');
+  assert.equal(out.reports[1].deadlineAt, at + 300, 'the handler deadline can be earlier than the budget');
+});
+
+test('a report after the handler timed out is dropped', async () => {
+  const clock = fakeClock();
+  let late: any;
+  const handler = {
+    name: 'late',
+    events: ['prompt'],
+    timeouts: { prompt: 50 },
+    handle: (_e: any, c: any) => {
+      late = c;
+      return new Promise(() => {});
+    },
+  };
+  const out = (await clock.run(
+    rt([handler], clock.timers).dispatch({ type: 'prompt' }, { ...ids, hostDeadline: clock.now() + 3000 }),
+  )) as any;
+  assert.match(out.notices[0], /timed out/);
+  late.report([record('late')]);
+  assert.equal(out.reports, undefined);
+});
+
+test('invalid records are dropped and at most 32 are kept', async () => {
+  const handler = {
+    name: 'inv',
+    events: ['prompt'],
+    handle: (_e: any, c: any) => {
+      c.report('not an array');
+      c.report([record('a'), { name: 5 }, null, record('b')]);
+      c.report(Array.from({ length: 40 }, (_, i) => record(`r${i}`)));
+      return null;
+    },
+  };
+  const out = await rt([handler]).dispatch({ type: 'prompt' }, ids);
+  assert.equal(out.reports.length, 2);
+  assert.deepEqual(
+    out.reports[0].records.map((r: any) => r.name),
+    ['a', 'b'],
+  );
+  assert.equal(out.reports[1].records.length, 32);
+  assert.equal(out.reports[1].records[31].name, 'r31');
+});
+
+test('a proof cannot report', async () => {
+  const owner = {
+    name: 'owner',
+    events: [],
+    proofs: {
+      p: (c: any) => {
+        c.report([record('proof')]);
+        return null;
+      },
+    },
+    handle: () => null,
+  };
+  const asker = {
+    name: 'asker',
+    events: ['prompt'],
+    handle: async (_e: any, c: any) => {
+      await c.proof('p');
+      return null;
+    },
+  };
+  const out = await rt([owner, asker]).dispatch({ type: 'prompt' }, ids);
+  assert.equal(out.reports, undefined);
+});
+
 test('hook-runtime deadlines set the handler budget', async () => {
   const clock = fakeClock();
   await repo.write('.agents/harness.json', JSON.stringify({ 'hook-runtime': { deadlines: { prompt: 77 } } }));
