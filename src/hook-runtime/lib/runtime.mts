@@ -93,20 +93,64 @@ const isObject = (v: unknown): v is Record<string, any> => v !== null && typeof 
 const MAX_TIMER_MS = 2 ** 31 - 1; // setTimeout fires at once above this
 const positive = (v: unknown): number | undefined =>
   typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.min(v, MAX_TIMER_MS) : undefined;
-// A report carries records only: at most 32 objects with a string name (design D3a).
-const reportedRecords = (records: unknown): HarnessEventRecord[] => {
+// A report carries records only (design D3a): each is normalized to the shape the shared writer
+// reads, so one malformed record can never fail the batch. At most 32 are kept per call.
+type ReportDefaults = { sessionId?: string; agentId?: string; host: string };
+
+const text = (value: unknown, fallback: string | undefined): string =>
+  typeof value === 'string' && value !== '' ? value : (fallback ?? '');
+
+// A plain object of string and safe-integer values; undefined is kept for the writer to skip.
+function reportFields(value: unknown): Record<string, string | number | undefined> | null {
+  if (value === undefined) return {};
+  if (!isObject(value)) return null;
+  const fields: Record<string, string | number | undefined> = {};
+  for (const [key, v] of Object.entries(value)) {
+    if (v === undefined || typeof v === 'string') fields[key] = v;
+    else if (typeof v === 'number' && Number.isSafeInteger(Math.trunc(v))) fields[key] = Math.trunc(v);
+  }
+  return fields;
+}
+
+function reportRecord(raw: unknown, defaults: ReportDefaults): HarnessEventRecord | null {
+  if (!isObject(raw) || typeof raw.name !== 'string') return null;
+  const fields = reportFields(raw.fields);
+  if (fields === null) return null;
+  const record: HarnessEventRecord = {
+    name: raw.name,
+    sessionId: text(raw.sessionId, defaults.sessionId),
+    agentId: text(raw.agentId, defaults.agentId),
+    host: text(raw.host, defaults.host),
+    fields,
+  };
+  if (typeof raw.timeMs === 'number' && Number.isFinite(raw.timeMs) && raw.timeMs > 0) record.timeMs = raw.timeMs;
+  return record;
+}
+
+const reportedRecords = (records: unknown, defaults: ReportDefaults): HarnessEventRecord[] => {
   if (!Array.isArray(records)) return [];
-  const valid = records.filter((r): r is HarnessEventRecord => isObject(r) && typeof r.name === 'string');
-  return valid.slice(0, MAX_REPORT_RECORDS);
+  const valid: HarnessEventRecord[] = [];
+  for (const raw of records) {
+    if (valid.length === MAX_REPORT_RECORDS) break;
+    const record = reportRecord(raw, defaults);
+    if (record) valid.push(record);
+  }
+  return valid;
 };
 // hostCreatedAt is only a finite positive integer of milliseconds; anything else is left out (D6).
 const hostTime = (v: unknown): number | undefined =>
   typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.trunc(v) : undefined;
 
 // Appends one report while its run is open; a closed run drops it instead of growing (design D3a).
-export function recordReport(run: RunState, records: unknown, now: number, deadline: number): void {
+export function recordReport(
+  run: RunState,
+  records: unknown,
+  now: number,
+  deadline: number,
+  defaults: ReportDefaults,
+): void {
   if (!run.open) return;
-  const valid = reportedRecords(records);
+  const valid = reportedRecords(records, defaults);
   if (!valid.length) return;
   run.reports.push({ records: valid, deadlineAt: Math.min(now + REPORT_BUDGET_MS, deadline) });
 }
@@ -317,7 +361,12 @@ function handlerContext(
     trace: (outcome: unknown) => {
       if (run.open) run.traced = String(outcome);
     },
-    report: (records: HarnessEventRecord[]) => recordReport(run, records, env.now(), deadline),
+    report: (records: HarnessEventRecord[]) =>
+      recordReport(run, records, env.now(), deadline, {
+        sessionId: opts.sessionId,
+        agentId: opts.agentId,
+        host: env.host,
+      }),
     failClosed: (text: string) => {
       if (run.open && event.type === 'tool.before' && typeof text === 'string' && text !== '') {
         run.armed = text;

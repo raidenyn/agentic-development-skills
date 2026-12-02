@@ -720,16 +720,72 @@ test('reports of every handler are merged', async () => {
 });
 
 test('a report after the run ended is dropped instead of growing it', () => {
+  const defaults = { sessionId: 's1', agentId: 'main', host: 'claude-code' };
   const run: RunState = { open: true, traced: undefined, armed: null, reports: [] };
-  recordReport(run, [record('kept')], 5000, 9000);
+  recordReport(run, [record('kept')], 5000, 9000, defaults);
   assert.equal(run.reports.length, 1);
   run.open = false;
-  recordReport(run, [record('late')], 5000, 9000);
+  recordReport(run, [record('late')], 5000, 9000, defaults);
   assert.deepEqual(
     run.reports.map((r) => r.records.map((x) => x.name)),
     [['kept']],
     'the closed run did not take the late report',
   );
+});
+
+test('a reported record is normalized to the writer shape', () => {
+  const defaults = { sessionId: 'from-context', agentId: 'main', host: 'claude-code' };
+  const run: RunState = { open: true, traced: undefined, armed: null, reports: [] };
+  recordReport(
+    run,
+    [{ name: 'x', fields: { ok: 'yes', n: 3.9, bad: true, big: 1e21, gone: undefined } }],
+    5000,
+    9000,
+    defaults,
+  );
+  const [rec] = run.reports[0].records;
+  assert.equal(rec.sessionId, 'from-context', 'a missing id is filled from the dispatch');
+  assert.equal(rec.agentId, 'main');
+  assert.equal(rec.host, 'claude-code');
+  assert.deepEqual(rec.fields, { ok: 'yes', n: 3, gone: undefined }, 'unsafe and non-string values are dropped');
+
+  recordReport(
+    run,
+    [{ name: 'y', sessionId: 'given', agentId: 'agent', host: 'host', timeMs: 42 }],
+    5000,
+    9000,
+    defaults,
+  );
+  const given = run.reports[1].records[0];
+  assert.equal(given.sessionId, 'given');
+  assert.equal(given.agentId, 'agent');
+  assert.equal(given.host, 'host');
+  assert.deepEqual(given.fields, {});
+  assert.equal(given.timeMs, 42);
+});
+
+test('a malformed record is dropped and the good ones are kept', () => {
+  const defaults = { sessionId: 's1', agentId: 'main', host: 'claude-code' };
+  const run: RunState = { open: true, traced: undefined, armed: null, reports: [] };
+  recordReport(
+    run,
+    [
+      { sessionId: 's1', fields: {} }, // no name
+      { name: 'bad-fields', fields: [] },
+      { name: 'bad-null', fields: null },
+      { name: 'good', fields: { keep: 'yes' } },
+      { name: 'bad-time', timeMs: Number.NaN },
+    ],
+    5000,
+    9000,
+    defaults,
+  );
+  const kept = run.reports[0].records;
+  assert.deepEqual(
+    kept.map((r) => r.name),
+    ['good', 'bad-time'],
+  );
+  assert.equal(Object.hasOwn(kept[1], 'timeMs'), false, 'an unusable time is left out');
 });
 
 test('invalid records are dropped and at most 32 are kept', async () => {

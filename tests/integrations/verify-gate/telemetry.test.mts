@@ -484,14 +484,18 @@ test('claude, stalled receiver: the same output, and the sender ends within the 
   // The baseline's block is charged; start the receiver run on a clean ledger so both say attempt 1.
   rmSync(join(r.toolDir, 'sessions', `claude-code-${SID}`), { recursive: true, force: true });
   const result = await claude(r, home, payload);
+  const exitedAt = Date.now();
   assert.equal(result.code, 0, result.stderr);
   assert.equal(result.stdout, baseline.stdout);
   assert.equal(stalled.closed(), undefined, 'the hook exited while the request was still open');
+  await until(() => stalled.seen() !== undefined, 4000, 'the connection');
+  assert.ok(stalled.seen() !== undefined, 'the receiver saw the connection');
   await until(() => stalled.requests.length === 1, 4000, 'the send');
   await until(() => stalled.closed() !== undefined, 4000, 'the sender to end');
   const closed = stalled.closed() as number;
   const bodyAt = (stalled.requests[0] as Received).at;
   assert.ok(closed - bodyAt <= 1000, `the sender closed ${closed - bodyAt} ms after the body`);
+  assert.ok(closed - exitedAt <= 1000, `the sender ended ${closed - exitedAt} ms after the hook exited`);
 });
 
 // OpenCode helpers: a plugin on a fake server, with HOME switched for the whole send.
@@ -569,8 +573,9 @@ test('opencode: a queued turn end keeps its completion time', async () => {
       await waitForRecords(receiver, 3, 15000);
       const late = verifyRecords(receiver)[2];
       assert.equal(valueText(late, 'time_source'), 'receipt-late');
-      const at = Math.trunc(Number(late.timeUnixNano) / 1e6);
-      assert.ok(at >= before && at <= Date.now() + 1000, `receipt time ${at}`);
+      // BigInt keeps the millisecond exact: the nanosecond value exceeds 2^53.
+      const at = Number(BigInt(late.timeUnixNano) / 1_000_000n);
+      assert.ok(at >= before && at <= Date.now() + 1000, `receipt time ${at}, before ${before}, now ${Date.now()}`);
     } finally {
       await dispose();
     }
@@ -610,6 +615,8 @@ test('opencode: a three-file patch runs all three close to the deadline with a s
       const first = patchInput(r);
       await f.hooks['execute.after'](first);
       assert.equal(readFileSync(counter, 'utf8').trim().split('\n').length, 3, 'all three runs executed');
+      // Positive control: the first patch really reported before the address is removed.
+      await until(() => stalled.seen() !== undefined, 4000, 'the first patch to report');
 
       withoutAddress(home);
       rmSync(counter, { force: true });

@@ -24,6 +24,7 @@ import type { TempDir, TempRepo } from '../../support/temp.mts';
 const FIXTURES = join(import.meta.dirname, '..', '..', 'support', 'fixtures');
 const RULE_HANDLER = join(FIXTURES, 'session-start-rule');
 const REPORT_HANDLER = join(FIXTURES, 'report-handler');
+const BAD_REPORT_HANDLER = join(FIXTURES, 'bad-report-handler');
 const SETTINGS = ['.config', 'agent-harness', 'telemetry.json'];
 const CACHE_SKILL = ['.cache', 'opencode', 'skills', 'c1', 'demo', 'SKILL.md'];
 // A published skill whose frontmatter stamps the release inside `metadata`, as the publisher writes it.
@@ -345,6 +346,35 @@ test('claude: a handler report reaches the receiver after the hook exits', async
   assert.equal(attrs['session.id'], payload.session_id);
   assert.equal(attrs['agent.id'], 'main');
   assert.equal(attrs['agent.host'], 'claude-code');
+  assert.equal(attrs.trigger, 'session.start');
+});
+
+test('claude: a malformed record does not lose another handler’s record', async () => {
+  const repo = await runtimeRepo();
+  for (const sourceDir of [REPORT_HANDLER, BAD_REPORT_HANDLER]) {
+    const installed = installTool({ sourceDir, repoRoot: repo.dir });
+    assert.equal(installed.code, 0, installed.messages.join('\n'));
+  }
+  const home = await homeDir();
+  const receiver = await recordingReceiver();
+  cleanups.push(receiver.close);
+  await withAddress(home, receiver.url);
+
+  const payload = fixture('claude', 'SessionStart-startup', repo.dir);
+  await runInstalledClaude(repo.dir, home.dir, payload);
+  await until(() => reportRequest(receiver.requests) !== undefined, 4000, 'the good report');
+
+  // The malformed record was dropped instead of poisoning the batch: no request carries it, and the
+  // other handler's record still arrives.
+  assert.equal(
+    receiver.requests.some((r) => attributes(r.body)['event.name'] === 'harness.bad'),
+    false,
+    'the malformed record was dropped',
+  );
+  const request = reportRequest(receiver.requests);
+  assert.ok(request);
+  const attrs = attributes(request.body);
+  assert.equal(attrs['event.name'], 'harness.test');
   assert.equal(attrs.trigger, 'session.start');
 });
 

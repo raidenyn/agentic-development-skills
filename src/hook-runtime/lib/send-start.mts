@@ -5,6 +5,7 @@ import { spawn } from 'node:child_process';
 import { dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { homeFolder, readEndpoint } from '../../shared/lib/telemetry.mts';
+import { liveReports } from './reports.mts';
 import type { Report } from '../../shared/lib/handler.types.mts';
 import type { HarnessEventRecord } from '../../shared/lib/telemetry.types.mts';
 
@@ -28,13 +29,18 @@ function senderPath(): string {
 
 /** The JSON payload with records dropped from the end until it fits, else null. */
 function boundedPayload(records: HarnessEventRecord[], deadlineAt: number): string | null {
-  const kept = [...records];
-  while (kept.length) {
-    const json = JSON.stringify({ records: kept, deadlineAt });
-    if (Buffer.byteLength(json) <= MAX_PAYLOAD_BYTES) return json;
-    kept.pop();
+  // Measure each record once; the empty envelope's brackets are replaced by the records' brackets.
+  const empty = Buffer.byteLength(JSON.stringify({ records: [], deadlineAt }));
+  let total = empty;
+  let count = 0;
+  for (const record of records) {
+    const part = Buffer.byteLength(JSON.stringify(record)) + (count > 0 ? 1 : 0);
+    if (total + part > MAX_PAYLOAD_BYTES) break;
+    total += part;
+    count++;
   }
-  return null;
+  if (count === 0) return null;
+  return JSON.stringify({ records: records.slice(0, count), deadlineAt });
 }
 
 /** Spawns one detached sender when reports remain, their deadline is open and an address is set. */
@@ -42,16 +48,11 @@ export function startSender(reports: Report[] | undefined, opts: SendOptions = {
   try {
     if (!reports?.length) return;
     const now = (opts.now ?? Date.now)();
-    // One expired report must not lose the reports that are still live (design D3a).
-    const live = reports.filter((r) => r.deadlineAt > now);
-    if (!live.length) return;
-    const deadlineAt = Math.min(...live.map((r) => r.deadlineAt));
+    const live = liveReports(reports, now);
+    if (live === null) return;
     const home = opts.home ?? homeFolder();
     if (readEndpoint(home) === null) return;
-    const payload = boundedPayload(
-      live.flatMap((r) => r.records),
-      deadlineAt,
-    );
+    const payload = boundedPayload(live.records, live.deadlineAt);
     if (payload === null) return;
     const child = (opts.spawn ?? spawn)(process.execPath, [senderPath(), payload], {
       detached: true,

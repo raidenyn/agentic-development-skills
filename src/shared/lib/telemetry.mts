@@ -104,16 +104,23 @@ const attr = (key: string, value: string | number) => ({
   value: typeof value === 'number' ? { intValue: `${Math.trunc(value)}` } : { stringValue: value },
 });
 
-/** The record attributes for fields: no undefined and no non-finite number (design D5). */
+/** The record attributes for fields: no undefined, no non-finite number and no unsafe integer (D5). */
 const fieldAttributes = (fields: HarnessEventRecord['fields']) =>
-  Object.entries(fields).flatMap(([key, value]) =>
-    value === undefined || (typeof value === 'number' && !Number.isFinite(value)) ? [] : [attr(key, value)],
-  );
+  Object.entries(fields).flatMap(([key, value]) => {
+    if (value === undefined) return [];
+    if (typeof value === 'number') {
+      const n = Math.trunc(value);
+      return Number.isSafeInteger(n) ? [attr(key, n)] : [];
+    }
+    return [attr(key, value)];
+  });
 
 // The event time when the runtime gave a usable one, else the send time (design D5).
 const recordTimeMs = (event: HarnessEventRecord, nowMs: number): number => {
   const timeMs = event.timeMs;
-  return typeof timeMs === 'number' && Number.isFinite(timeMs) && timeMs > 0 ? Math.trunc(timeMs) : Math.trunc(nowMs);
+  const usable =
+    typeof timeMs === 'number' && Number.isFinite(timeMs) && timeMs > 0 && Number.isSafeInteger(Math.trunc(timeMs));
+  return usable ? Math.trunc(timeMs as number) : Math.trunc(nowMs);
 };
 
 const logRecordEntry = (event: HarnessEventRecord, nowMs: number) => ({

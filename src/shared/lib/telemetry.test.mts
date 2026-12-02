@@ -166,6 +166,21 @@ test('a non-finite number field is left out', () => {
   assert.deepEqual(attrs.keep, { stringValue: 'yes' });
 });
 
+test('an unsafe integer field is left out and the record stays valid', () => {
+  const attrs = attributesOf(logRecord({ ...event, fields: { big: 1e21, small: 3.9, keep: 'yes' } }, 5));
+  assert.equal(attrs.big, undefined, 'no 1e+21 intValue is emitted');
+  assert.deepEqual(attrs.small, { intValue: '3' });
+  assert.deepEqual(attrs.keep, { stringValue: 'yes' });
+  assert.deepEqual(attrs['session.id'], { stringValue: 's1' }, 'the record itself is still sent');
+});
+
+test('an unsafe timeMs falls back to the send time', () => {
+  const timeOf = (timeMs?: number) => firstRecord(logRecord({ ...event, timeMs }, 5)).timeUnixNano;
+  assert.equal(timeOf(1e21), '5000000');
+  assert.equal(timeOf(Number.MAX_SAFE_INTEGER + 1000), '5000000');
+  assert.equal(timeOf(1700000000123), '1700000000123000000');
+});
+
 test('timeMs is used when it is finite and positive', () => {
   const timeOf = (timeMs?: number) => firstRecord(logRecord({ ...event, timeMs }, 5)).timeUnixNano;
   assert.equal(timeOf(1700000000123.9), '1700000000123000000');

@@ -91,6 +91,32 @@ test('sendReports posts only the live reports', async (t) => {
   assert.equal(logged[0].body.stringValue, 'live');
 });
 
+test('sendReports posts at most 32 merged live records', async (t) => {
+  const home = await homeWith('http://127.0.0.1:4318');
+  t.after(home.cleanup);
+  const calls: any[] = [];
+  const send = (async (url: unknown, init: any) => {
+    calls.push({ url: String(url), init });
+    return new Response('', { status: 200 });
+  }) as typeof fetch;
+  const named = (name: string) => ({ ...records[0], name });
+
+  await sendReports(
+    [
+      { records: Array.from({ length: 20 }, (_, i) => named(`a${i}`)), deadlineAt: 3000 },
+      { records: Array.from({ length: 20 }, (_, i) => named(`b${i}`)), deadlineAt: 4000 },
+    ],
+    { home: home.dir, send, now: () => 1000 },
+  );
+
+  assert.equal(calls.length, 1);
+  const body = JSON.parse(calls[0].init.body);
+  const logged = body.resourceLogs[0].scopeLogs[0].logRecords;
+  assert.equal(logged.length, 32);
+  assert.equal(logged[0].body.stringValue, 'a0');
+  assert.equal(logged[31].body.stringValue, 'b11');
+});
+
 test('sendReports swallows a receiver that fails', async (t) => {
   const home = await homeWith('http://127.0.0.1:4318');
   t.after(home.cleanup);

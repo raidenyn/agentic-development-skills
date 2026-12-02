@@ -46,27 +46,31 @@ test('spawns the sender next to the entry with the payload and no endpoint', asy
 test('spawns nothing without a report, with a closed deadline or without an address', async (t) => {
   const home = await homeWith('http://127.0.0.1:9');
   t.after(home.cleanup);
-  const noSpawn = () => {
-    throw new Error('spawned');
+  const calls: any[] = [];
+  const spawn = (command: any, argv: any, opts: any) => {
+    calls.push({ command, argv, opts });
+    return { unref() {} };
   };
-  assert.doesNotThrow(() => startSender(undefined, { home: home.dir, now: () => 1000, spawn: noSpawn as any }));
-  assert.doesNotThrow(() => startSender([], { home: home.dir, now: () => 1000, spawn: noSpawn as any }));
-  assert.doesNotThrow(() => startSender([report(1000)], { home: home.dir, now: () => 1000, spawn: noSpawn as any }));
-  assert.doesNotThrow(() => startSender([report(500)], { home: home.dir, now: () => 1000, spawn: noSpawn as any }));
+  startSender(undefined, { home: home.dir, now: () => 1000, spawn: spawn as any });
+  startSender([], { home: home.dir, now: () => 1000, spawn: spawn as any });
+  startSender([report(1000)], { home: home.dir, now: () => 1000, spawn: spawn as any });
+  startSender([report(500)], { home: home.dir, now: () => 1000, spawn: spawn as any });
 
   const missing = await tempDir();
   t.after(missing.cleanup);
-  assert.doesNotThrow(() => startSender([report()], { home: missing.dir, now: () => 1000, spawn: noSpawn as any }));
+  startSender([report()], { home: missing.dir, now: () => 1000, spawn: spawn as any });
 
   const empty = await homeWith(null);
   t.after(empty.cleanup);
   await empty.write(join(...SETTINGS), '{}');
-  assert.doesNotThrow(() => startSender([report()], { home: empty.dir, now: () => 1000, spawn: noSpawn as any }));
+  startSender([report()], { home: empty.dir, now: () => 1000, spawn: spawn as any });
 
   const blocked = await tempDir();
   t.after(blocked.cleanup);
   mkdirSync(join(blocked.dir, ...SETTINGS), { recursive: true });
-  assert.doesNotThrow(() => startSender([report()], { home: blocked.dir, now: () => 1000, spawn: noSpawn as any }));
+  startSender([report()], { home: blocked.dir, now: () => 1000, spawn: spawn as any });
+
+  assert.equal(calls.length, 0, 'no case started a process');
 });
 
 test('takes only live reports', async (t) => {
@@ -129,17 +133,43 @@ test('caps the serialized payload at 24 KiB, keeping the earliest records', asyn
 test('a single record over the payload bound sends nothing', async (t) => {
   const home = await homeWith('http://127.0.0.1:9');
   t.after(home.cleanup);
-  const noSpawn = () => {
-    throw new Error('spawned');
+  const calls: any[] = [];
+  const spawn = (command: any, argv: any, opts: any) => {
+    calls.push({ command, argv, opts });
+    return { unref() {} };
   };
   const huge = { ...records[0], fields: { blob: 'x'.repeat(30_000) } };
-  assert.doesNotThrow(() =>
-    startSender([{ records: [huge], deadlineAt: 3000 }], {
-      home: home.dir,
-      now: () => 1000,
-      spawn: noSpawn as any,
-    }),
+  startSender([{ records: [huge], deadlineAt: 3000 }], {
+    home: home.dir,
+    now: () => 1000,
+    spawn: spawn as any,
+  });
+  assert.equal(calls.length, 0, 'an oversized argv was not started');
+});
+
+test('caps the merged live records at 32', async (t) => {
+  const home = await homeWith('http://127.0.0.1:9');
+  t.after(home.cleanup);
+  const calls: any[] = [];
+  const spawn = (command: any, argv: any, opts: any) => {
+    calls.push({ command, argv, opts });
+    return { unref() {} };
+  };
+  const named = (name: string) => ({ ...records[0], name });
+  startSender(
+    [
+      { records: Array.from({ length: 20 }, (_, i) => named(`a${i}`)), deadlineAt: 3000 },
+      { records: Array.from({ length: 20 }, (_, i) => named(`b${i}`)), deadlineAt: 4000 },
+    ],
+    { home: home.dir, now: () => 1000, spawn: spawn as any },
   );
+  assert.equal(calls.length, 1);
+  const payload = JSON.parse(calls[0].argv[1]);
+  assert.equal(payload.records.length, 32, 'the merged list is capped');
+  assert.equal(payload.records[0].name, 'a0');
+  assert.equal(payload.records[19].name, 'a19');
+  assert.equal(payload.records[20].name, 'b0', 'reports are merged in order before trimming');
+  assert.equal(payload.deadlineAt, 3000, 'the earliest live deadline');
 });
 
 test('a throwing spawn is swallowed', async (t) => {
