@@ -1,0 +1,12 @@
+replaced	INTEGRATION.md
+replaced	README.md
+replaced	schema.yaml
+replaced	templates/apply.md
+replaced	templates/brainstorm.md
+unchanged	templates/design.md
+replaced	templates/finalize.md
+unchanged	templates/plan.md
+unchanged	templates/proposal.md
+unchanged	templates/spec.md
+replaced	templates/tasks.md
+replaced	templates/verify.md

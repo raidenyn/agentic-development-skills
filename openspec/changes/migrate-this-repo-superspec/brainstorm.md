@@ -66,8 +66,13 @@ the rows/trace/single-source checks after it.
   the migration's questions live.
 - The owner's confirmation of the recorded questions is taken in the session before the migration commit and quoted in
   the PR, not given as an act on the PR (v6's ready gate cannot hold for it).
+- In the run: the four W steps recorded as `taken from the fork` without a question, since none contradicted a rule
+  of this repository (migrate asks only for rules).
+- In the run: the wording of `repo-superspec-finalize.md`'s pointer and body after Q1 "Keep as a pointer"; the
+  `pointer` value changed with the body, while `skills` and `stops` stayed, so it fires at the same moments.
+- In the run: the report's change text for the eight `replaced` schema files reused the M1 report's wording (same fork
+  commit `1469308`).
 
 ## Open Questions
 
-- The owner's answers for every `duplicate`, `contradiction` and `placement` row, and for each W step that contradicts
-  v6. Asked during apply.
+- None left: the owner answered Q1 to Q4 in the run (`run/questions.md`); no W step contradicted v6.

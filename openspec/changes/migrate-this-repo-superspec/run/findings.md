@@ -15,3 +15,29 @@ Findings of the migration run, with the evidence that proved each and where it w
 - **Fix:** delete the line; `tests/integrations/superspec-setup/reminder.test.mts` "reminder only points" now requires
   every body line to name a place (the policy, the step instructions, finalize or the schema). The test failed on the
   old template ("the line points to a place: Never offer the next step; …") and passes on the fixed one.
+
+## Skill used for the final attempt
+
+- `<skill>` = `/home/dev/.t3/worktrees/agentic-development-skills/t3-a51cce97-8eb517e87316b2a9/skills/superspec-setup` (this worktree; never the Skill tool, whose
+  `~/.claude/skills/superspec-setup` links to the main checkout's `main` copy).
+- Last commit touching `skills/superspec-setup` before the migration commit: `7d6b030b4b479243f1f230db0ac8395a8a076d1a`
+  (`7d6b030b fix(superspec-setup): keep the reminder to pointers only`), so the migration commit `b1ddea85` was made with
+  the fixed skill. Attempt 1 left before `apply`; attempt 2 ran prepare to commit with no `stop:`.
+
+## F2 – The finalize stop line restates verify-then-finalize (proposed task, no change here)
+
+- **Evidence:** `src/hooked-rules/lib/deliver.mts:58` "Run verify if it has not run, then finalize now", specified by
+  `openspec/specs/openspec-stop-reminder/spec.md:153` and pinned by `tests/integrations/hooked-rules/worktree.test.mts:24`.
+  v6 `schema.yaml` states the same step.
+- **Owner's answer:** Q2 "Stays: tool text (Recommended)".
+- **Proposed task:** make the hooked-rules stop line point (for example "run `openspec instructions apply --change
+  <name>` and follow it") instead of restating the step, with the spec, the tests, a `tool.json` bump and
+  `harness:update`.
+
+## F3 – migrate gives W steps and B items no report row of their own (no change)
+
+- **Evidence:** migrate's report has rows only for plan entries and rules; the four W steps sit inside the
+  `schema.yaml` `replaced` row and B-archive-in-pr is in no file. This run added rows by hand (`schema.yaml (W-…)`,
+  `(owner preference, no file) B-archive-in-pr`), with migrate's kinds.
+- **Sorting:** no action in the skill; the issue's list W is specific to a v4 copy. Recorded for #51 and #37, which have
+  their own lists.
