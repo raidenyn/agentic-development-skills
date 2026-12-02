@@ -5,8 +5,8 @@
 > Overwritten on each apply iteration; iteration counter grows.
 
 **Change**: `ask-owner-in-task-thread`
-**Iteration**: `1`
-**Applied at**: `2026-12-02 18:51`
+**Iteration**: `2`
+**Applied at**: `2026-12-02 18:57`
 **Executor**: `subagent-driven-development`
 
 ---
@@ -22,8 +22,8 @@
 
 ## Commits
 
-- **Range**: `3107e7ae..9580bc67`
-- **Count**: `7`
+- **Range**: `3107e7ae..e2187693`
+- **Count**: `10`
 
 ---
 
@@ -32,7 +32,7 @@
 - **Completed**: `13 of 13` checkboxes in tasks.md flipped to `- [x]`
 - **Remaining**: none
 
-Reviews: Fable reviewed each task and the whole branch (verdict "with fixes"; five Minor findings fixed in aa9c2ebe). The scoped Fable re-review of that fix wave could not run (Fable usage limit, HTTP 429); the controller reviewed it instead and restored evidence the fix wave had truncated (9580bc67).
+Reviews: Fable reviewed each task, the whole branch (verdict "with fixes"; five Minor findings fixed in aa9c2ebe), and, after its usage limit reset, the fix wave (items 1-4 approved; a lost line in the slots evidence and three Minor points fixed in e2187693). Iteration 2 follows that post-verify fix.
 
 ---
 

@@ -5,8 +5,8 @@
 > Failed checks must be fixed in the corresponding artifact, then re-run verify.
 
 **Change**: `ask-owner-in-task-thread`
-**Verified at**: `2026-12-02 18:51`
-**Iteration**: `1`
+**Verified at**: `2026-12-02 18:57`
+**Iteration**: `2`
 **Verifier**: `Claude (openspec-verify-change), controller session`
 
 ---
@@ -53,7 +53,7 @@ Warnings only: five requirements in this change's delta specs exceed 500 charact
 | Sample item | design description | specs counterpart | Gap |
 |---|---|---|---|
 | D3 write order | labels read, comment, label, mark, thread question | task-run-thread "Ask the owner…" steps 1-5 | None; implemented at `skills/task-run/SKILL.md:81-131` |
-| D5 removing `blocked` safely | newest stop/question comment, already-set marker | "Go on after the owner's answer", scenarios "Conductor's label kept", "Conductor stop before the question" | None; `skills/task-run/SKILL.md:146-160`, plus the waiting-mark guard added in the final review |
+| D5 removing `blocked` safely | newest stop/question comment, already-set marker | "Go on after the owner's answer", scenarios "Conductor's label kept", "Conductor stop before the question" | None; `skills/task-run/SKILL.md:146-160`, plus the waiting-mark guard added in the final review (an unreadable mark counts as `leave`) |
 | D6 Slots drop `blocked`, overflow stays in use | in-use jq | conductor-wake "Parallel limit" scenarios | None; `skills/project-conductor/references/run-github.md:697-702`, evidence `evidence/slots-output.txt` |
 | D1 rows conditional on the run mark | preamble + four rows | superspec-onboarding "Conductor rows" | None; `skills/superspec-setup/references/decision-policy.md:7-8,21-24`, test `tests/integrations/superspec-setup/reminder.test.mts` |
 
@@ -67,7 +67,7 @@ Warnings only: five requirements in this change's delta specs exceed 500 charact
 
 - [x] No unstaged files in the worktree
 
-**Commit range** (if known): `3107e7ae..6d32ebf7`
+**Commit range** (if known): `3107e7ae..e2187693`
 
 ---
 
@@ -78,7 +78,6 @@ Warnings only: five requirements in this change's delta specs exceed 500 charact
   - Delta specs pending sync (done at finalize).
   - Spec-length warnings from `openspec validate`.
   - The manual run (`evidence/manual-ask-run.md`) replays the section's gh/jq commands against scratch issue raidenyn-shadow/task-run-scratch#36. It does not run a live conductor thread. The thread question, brainstorm entries and turn end were not exercised live; the turn end rests on the #38 test "handed off passes" in `src/hooked-rules/conductor-stop.test.mts`.
-  - The Fable scoped re-review of the final fix wave (aa9c2ebe) could not run (usage limit); the controller reviewed it.
 - [ ] ❌ FAIL
 
 **Next step**:
