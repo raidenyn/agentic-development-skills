@@ -4,8 +4,11 @@
 // name only the predicates switched on here.
 export const TOOL = 'hooked-rules';
 
+/** The predicate that holds a conductor-run phase open until the run mark records its hand-off. */
+export const CONDUCTOR_PHASE_OPEN = 'conductor-phase-open';
+
 /** The stop predicates this version knows; every one must be listed here before a rule may name it. */
-export const STOP_PREDICATES = ['superspec-finalize-pending'];
+export const STOP_PREDICATES = [CONDUCTOR_PHASE_OPEN, 'superspec-finalize-pending'];
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 

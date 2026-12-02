@@ -55,12 +55,21 @@ export function capped(items, prefix = '') {
 export const STOP_LINE = (change) =>
   `Change \`${change}\` has an apply receipt and no finalize receipt. Run verify if it has not run, then finalize now. If a rule requires you to ask the user, or the user told you to stop, say which and end your turn; the next stop is not blocked.`;
 
-/** The stop block for a change: the stop line, one blank line, then the rule texts that fit. */
-export function stopText(rules, change) {
+/** The conductor phase line: the reminder that a run phase is open, counted against CONTEXT_CAP. */
+export const CONDUCTOR_LINE = (launchKey, phase) =>
+  `Conductor run \`${launchKey}\` is in phase \`${phase}\` and has not handed it off. Go on by the schema's steps (\`openspec instructions <step> --change <name>\`) and \`openspec/decision-policy.md\`. If the phase is done, record the hand-off in the run mark as \`task-run\` says; if you are waiting for the owner, say so and end the turn. The next stop in this phase is not blocked.`;
+
+/** A stop block for one predicate: the line, one blank line, then the rule texts that fit. */
+export function blockText(rules, line) {
   return capped(
     rules.map((rule) => [rule, ruleText(rule.body)]),
-    STOP_LINE(change),
+    line,
   ).text;
+}
+
+/** The stop block for a change: the stop line, one blank line, then the rule texts that fit. */
+export function stopText(rules, change) {
+  return blockText(rules, STOP_LINE(change));
 }
 
 const byName = (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);

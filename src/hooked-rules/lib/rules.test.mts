@@ -252,6 +252,13 @@ test('stops not switched on: the error names the predicate and shows the config 
   assert.ok(message.includes('"hooked-rules": {"stops": ["superspec-finalize-pending"]}'), message);
 });
 
+test('a conductor predicate the config does not switch on is known and shows its switch', () => {
+  const message = errorOf(rule('pointer: "p"\nstops: ["conductor-phase-open"]'), {
+    stops: ['superspec-finalize-pending'],
+  });
+  assert.ok(message.includes('"hooked-rules": {"stops": ["conductor-phase-open"]}'), message);
+});
+
 test('an unknown stop predicate names the predicate and the known one', () => {
   const message = errorFor('pointer: "p"\nstops: ["x"]');
   assert.match(message, /"x"/);

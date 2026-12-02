@@ -2,10 +2,10 @@
 // The session-wide state (spec "Session state", "Session change set", "Arming by the apply skill"):
 // one `session.json` in the Git-common session directory, so every agent context of a session, in
 // every worktree of the repository, and the main context's turn end share it. It holds the change
-// names of successful `openspec` calls and the apply flag, recorded at moments, and the stop records
-// the turn end writes. It takes the ledger's lock primitive in the same directory, so a write is
-// guarded and serialized the same way a ledger write is; a broken file reads as empty and is replaced.
-// The delivery ledgers stay checkout-local, in the runtime's per-checkout state directory.
+// names of successful `openspec` calls and the apply flag, recorded at moments, and the stop and run
+// stop records the turn end writes. It takes the ledger's lock primitive in the same directory, so a
+// write is guarded and serialized the same way a ledger write is; a broken file reads as empty and is
+// replaced. The delivery ledgers stay checkout-local, in the runtime's per-checkout state directory.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { promptSkill } from './deliver.mjs';
@@ -99,6 +99,43 @@ function readStop(value) {
   return { change: value.change, iteration: value.iteration, verify: value.verify, id: value.id };
 }
 
+// A run stop record, or null when the stored value is not one. Like `readStop`, a bad entry makes
+// the whole file corrupt, since the turn end writes the records as one list.
+function readRunStop(value) {
+  if (!isObject(value)) return null;
+  if (typeof value.launchKey !== 'string' || value.launchKey === '') return null;
+  if (value.phase !== 'plan' && value.phase !== 'implement') return null;
+  if (typeof value.id !== 'string' || value.id === '') return null;
+  return { launchKey: value.launchKey, phase: value.phase, id: value.id };
+}
+
+// The stop records of a session value, or null when an entry is not one. Kept beside `readRunStops`
+// so `parseSession` stays inside the lint complexity limit.
+function readStops(value) {
+  const stops = [];
+  for (const item of value) {
+    const record = readStop(item);
+    if (record === null) return null;
+    stops.push(record);
+  }
+  return stops;
+}
+
+// The run stop records of a session value: undefined when the key is absent (an older file has
+// none), null when the key is not a list of valid records. A non-array value is as corrupt as a bad
+// entry, exactly as for `stops`.
+function readRunStops(value) {
+  if (!isObject(value) || !Object.hasOwn(value, 'runStops')) return undefined;
+  if (!Array.isArray(value.runStops)) return null;
+  const runStops = [];
+  for (const item of value.runStops) {
+    const record = readRunStop(item);
+    if (record === null) return null;
+    runStops.push(record);
+  }
+  return runStops;
+}
+
 // The session text, or null when it is not this version's JSON with this version's shape. The change
 // set is held to the invariants a write produces — valid names, no duplicates, at most 20 — so a file
 // hand-edited or written by another version takes the corrupt-file repair path rather than being
@@ -119,13 +156,12 @@ function parseSession(text) {
     seen.add(change);
   }
   if (typeof value.applied !== 'boolean' || !Array.isArray(value.stops)) return null;
-  const stops = [];
-  for (const item of value.stops) {
-    const record = readStop(item);
-    if (record === null) return null;
-    stops.push(record);
-  }
-  return { version: 1, changes, applied: value.applied, stops };
+  const stops = readStops(value.stops);
+  if (stops === null) return null;
+  const runStops = readRunStops(value);
+  if (runStops === null) return null;
+  const state = { version: 1, changes, applied: value.applied, stops };
+  return runStops === undefined ? state : { ...state, runStops };
 }
 
 /**
@@ -144,9 +180,14 @@ export function readSession(dir) {
   return state === null ? { state: empty(), corrupt: true } : { state, corrupt: false };
 }
 
-/** Write the session atomically. Only a caller that owns the session lock may call it. */
+/**
+ * Write the session atomically. Only a caller that owns the session lock may call it. The `runStops`
+ * key is omitted when its list is empty, so a state that never met a run keeps the older file shape.
+ */
 export function writeSession(dir, state) {
-  writeJsonAtomic(join(dir, SESSION_FILE), state);
+  const value = { ...state };
+  if (value.runStops?.length === 0) delete value.runStops;
+  writeJsonAtomic(join(dir, SESSION_FILE), value);
 }
 
 /** The session lock's failure text, shared by the handler so every path reports it identically. */

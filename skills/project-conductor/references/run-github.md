@@ -1190,7 +1190,7 @@ Read the label again: the lookup must now print `exit 0`. When the create fails,
 
 ## Instructions
 
-The texts sent to a task thread, verbatim. Replace only the placeholders; `<repo>` is the item's own repository and `<board URL>` the board of [Identity](#identity). `<sha of your pushed commit>` in the start instruction is not a placeholder of the conductor: leave it as written, for the thread to fill. Anchor: `#instructions`.
+The texts sent to a task thread, verbatim. Replace only the placeholders; `<repo>` is the item's own repository and `<board URL>` the board of [Identity](#identity). `<sha of your pushed commit>` in the start instruction is not a placeholder of the conductor: leave it as written, for the thread to fill. `<model.review cell, or none>` is the `Review model` line: `.model.review` of `<work>/settings.json`, as written, or `none` when it is null. `<reviewRounds>` is the `Review rounds` line: `.reviewRounds`. The wake copies both and resolves nothing; never resolve review. Anchor: `#instructions`.
 
 ### Start
 
@@ -1205,6 +1205,8 @@ Attempt: 1
 Branch: <branch>
 Board: <board URL>
 Conductor thread: <conductor id>
+Review model: <model.review cell, or none>
+Review rounds: <reviewRounds>
 
 This worktree is on the branch <branch>. Work only on it, and push with `git push -u origin HEAD`. When the planning files are pushed, send these two lines to the conductor thread, in queue mode with a fresh context, with head set to the sha of your pushed commit:
 
@@ -1226,6 +1228,8 @@ Branch: <branch>
 Head: <head>
 Board: <board URL>
 Conductor thread: <conductor id>
+Review model: <model.review cell, or none>
+Review rounds: <reviewRounds>
 Change folder: openspec/changes/<change>/
 
 Start from these files; nothing from earlier turns is available.

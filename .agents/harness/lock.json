@@ -33,22 +33,23 @@
       }
     },
     "hooked-rules": {
-      "version": "0.5.0",
+      "version": "0.6.0",
       "files": {
         "cli.mjs": "fccc090761314e53c6eff5850d65ef7929b1df2bce2c0880ec3f09a091324cef",
-        "handler.mjs": "e1ebe0586875e19485001dd3bc9ad2f85ae9137e8fae261221bf892dfc045db8",
+        "handler.mjs": "74af9133a71c649123828306d4750d5a5802c9e3a9ece55d6dba9b22b9a8048a",
         "lib/config.mjs": "afcabd0f71591de520665f08798e5456e5abdb6ed95bb4ff6a79f24739270d40",
-        "lib/deliver.mjs": "1fcc86047f76d3c17edf14ad4a4f67b4aaafd6e75c7f5ad646b873aeac50a786",
+        "lib/deliver.mjs": "05015ecca5143b0f2a2344cf3b8ce077f723ebfcd5775786cf9a3094e1b400c4",
         "lib/install.mjs": "525b9bdfe31676c6f409a1adcb1490fc3e42144ade0cfc719c69092c18877222",
         "lib/ledger.mjs": "79d7e56a11c2ebe38bbc5558d0597562ff68d66272fc46d033262ebce0ffb235",
         "lib/pointers.mjs": "64288598685ae514f0b54ff42c6fe6e7f343914137a49b87e5789c0f088aa61d",
         "lib/rules.mjs": "448d3085c3f9e5143b6e24546e8dfb7d77ef912116e2b47dcf07a92303e8c266",
-        "lib/session.mjs": "eda39f4509f74f2d572a47e5102545359cc623701c017429db5974723a3102dc",
+        "lib/run-mark.mjs": "5dd69f8fd7dd524d19f61cd36a768a2385018f6e8a39e894a4e67b94e01298d8",
+        "lib/session.mjs": "a0746511257d8705c407bab0a34f46d804e80e70ab47b285ee048d1d75737df2",
         "lib/state.mjs": "c025d951d0bfc85d7f5d39ec7bbf818553eb6171f1fd8050583d4b03fdeeea10",
-        "lib/stops-config.mjs": "d0727cd065cc0e98cd569479a8469ee83678bc163bd6483b899247b75206d5fb",
-        "lib/stops.mjs": "8b848fee2b8aa6fff5dbedf5c9928d64f128aa68ed1a1ac55fc4e995b01516cc",
+        "lib/stops-config.mjs": "0ef7eb22493df499216f42a483c8b0bdc5cca858116f57f04623fc796250636f",
+        "lib/stops.mjs": "5a3125ef526ae3da877b591ae970d78c104dbf5b077d007f452323f8aecb06f9",
         "lib/telemetry.mjs": "c53e608eb372f29fa75809844322639332c0df176b01222e50dfda0007bf2080",
-        "tool.json": "081e1072a51e929b88f69445806c224ad994b7e3ec291bff6409a2964d38b55f"
+        "tool.json": "a33da02b50c9acd366645d9f6c953dc933f2d74bc62a76427d19e24c7b3d742d"
       }
     },
     "verify-gate": {
