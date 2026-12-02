@@ -6,10 +6,10 @@
 
 ## 2. Conductor Slots
 
-- [ ] 2.1 Write `evidence/board-slots.json`: two open keyed items assigned to the agent with a "Run thread", one labelled `Blocked`, and one keyed Ready candidate; plus `evidence/board-slots-overflow.json`, where the blocked item's labels overflow; plus `evidence/repos-slots.json` for the Ready filter
-- [ ] 2.2 Change the in-use jq in `skills/project-conductor/references/run-github.md` › Slots to skip issues labelled `blocked` (lower-cased), keeping an issue whose labels overflow as in use, and add the rule sentence and the fixture's expected result
-- [ ] 2.3 With `maxParallel=2`, run the Ready filter and the Slots commands on both fixtures: in use 1 and candidate `a/x#3` claimable on the first, in use 2 and no free slot on the overflow one; save the commands and output to `evidence/slots-output.txt`
-- [ ] 2.4 Update the Slots line in `skills/project-conductor/SKILL.md` to say a `blocked` item is not in use
+- [x] 2.1 Write `evidence/board-slots.json`: two open keyed items assigned to the agent with a "Run thread", one labelled `Blocked`, and one keyed Ready candidate; plus `evidence/board-slots-overflow.json`, where the blocked item's labels overflow; plus `evidence/repos-slots.json` for the Ready filter
+- [x] 2.2 Change the in-use jq in `skills/project-conductor/references/run-github.md` › Slots to skip issues labelled `blocked` (lower-cased), keeping an issue whose labels overflow as in use, and add the rule sentence and the fixture's expected result
+- [x] 2.3 With `maxParallel=2`, run the Ready filter and the Slots commands on both fixtures: in use 1 and candidate `a/x#3` claimable on the first, in use 2 and no free slot on the overflow one; save the commands and output to `evidence/slots-output.txt`
+- [x] 2.4 Update the Slots line in `skills/project-conductor/SKILL.md` to say a `blocked` item is not in use
 
 ## 3. task-run ask handshake
 
