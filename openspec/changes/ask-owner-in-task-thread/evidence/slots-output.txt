@@ -10,6 +10,12 @@
 #              or .content.assignees.totalCount > (.content.assignees.nodes | length)
 #              or ((.runThread.text // "") != ""))
 #     | select((.content.labels.totalCount == (.content.labels.nodes | length) and any(.content.labels.nodes[]; (.name | ascii_downcase) == "blocked")) | not)] | length
+# ctl.jq (control: new.jq without the overflow clause):
+#   [.[] | select(.isArchived != true and .content.__typename == "Issue" and .content.state == "OPEN")
+#     | select(any(.content.assignees.nodes[]; .login == $agent)
+#              or .content.assignees.totalCount > (.content.assignees.nodes | length)
+#              or ((.runThread.text // "") != ""))
+#     | select(any(.content.labels.nodes[]; (.name | ascii_downcase) == "blocked") | not)] | length
 # script:
 #   # filter.jq = the Ready filter of run-github.md; old.jq / new.jq = the Slots in-use jq before / after
 #   maxParallel=2
@@ -20,10 +26,12 @@
 #     echo "in use: $in_use  free: $free"
 #     echo "filter:"; sed 's/^/  /' filter.txt
 #     echo "candidates:"; grep ' start$' filter.txt | cut -d' ' -f1 | LC_ALL=C sort -t'#' -k1,1f -k2,2n | sed 's/^/  /'
-#   }
 #   echo '## RED: old jq, board-slots.json (desired value is 1; old jq counts the blocked item)'; slots old.jq board-slots.json
 #   echo; echo '## GREEN: new in-use jq, board-slots.json (expected in use 1, free 1, first candidate a/x#3)'; slots new.jq board-slots.json
-#   echo; echo '## GREEN: new in-use jq, board-slots-overflow.json (a/x#2 keeps its Blocked node, labels totalCount 2 over 1 node; expected in use 2, free 0)
+#   echo; echo '## GREEN: new in-use jq, board-slots-overflow.json (a/x#2 keeps its Blocked node, labels totalCount 2 over 1 node; expected in use 2, free 0)'; slots new.jq board-slots-overflow.json
+#   echo; echo '## CONTROL: new jq minus the overflow clause, board-slots-overflow.json (expected 1: the overflow clause is what keeps a/x#2 in use)'; echo "in use: $(jq -r --arg agent raidenyn-shadow -f ctl.jq board-slots-overflow.json)"
+
+## RED: old jq, board-slots.json (desired value is 1; old jq counts the blocked item)
 in use: 2  free: 0
 filter:
   a/x#1 skip not-ready
@@ -32,5 +40,23 @@ filter:
 candidates:
   a/x#3
 
-## CONTROL: new jq minus the overflow clause (totalCount == length), board-slots-overflow.json (prints 1: the overflow clause is what keeps a/x#2 in use)
+## GREEN: new in-use jq, board-slots.json (expected in use 1, free 1, first candidate a/x#3)
+in use: 1  free: 1
+filter:
+  a/x#1 skip not-ready
+  a/x#2 skip not-ready
+  a/x#3 start
+candidates:
+  a/x#3
+
+## GREEN: new in-use jq, board-slots-overflow.json (a/x#2 keeps its Blocked node, labels totalCount 2 over 1 node; expected in use 2, free 0)
+in use: 2  free: 0
+filter:
+  a/x#1 skip not-ready
+  a/x#2 skip not-ready
+  a/x#3 start
+candidates:
+  a/x#3
+
+## CONTROL: new jq minus the overflow clause, board-slots-overflow.json (expected 1: the overflow clause is what keeps a/x#2 in use)
 in use: 1
