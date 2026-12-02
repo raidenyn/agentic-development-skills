@@ -26,6 +26,13 @@ test('a blocker closed as not planned does not unblock', () => {
   assert.equal(decided(item({ blockers: [dropped] })).status, 'Backlog');
 });
 
+test('a blocker the token cannot read keeps the item in Backlog', () => {
+  const backlog = decided(item({ blockers: [done, null] }));
+  assert.equal(backlog.status, 'Backlog');
+  assert.match(backlog.reason, /1 blocker\(s\) not readable/);
+  assert.equal(decided(item({ status: 'Ready', blockers: [null] })).status, 'Backlog');
+});
+
 test('a Ready item with a reopened blocker goes back to Backlog', () => {
   assert.equal(decided(item({ status: 'Ready', blockers: [open] })).status, 'Backlog');
 });

@@ -5,8 +5,9 @@
 // blocks it is closed as completed and its body names no start condition. An
 // item with a start condition stays in Backlog until a person sets it Ready. An
 // item in Ready moves back to Backlog when one of its blockers is open again or
-// was closed without being completed. Items in any other Status, and items
-// whose issue is closed, are left alone.
+// was closed without being completed, or when the token cannot read a blocker
+// (GitHub returns null for an issue in a repository the token cannot see).
+// Items in any other Status, and items whose issue is closed, are left alone.
 //
 // Usage: PROJECT_OWNER=<login> PROJECT_NUMBERS=5,6 GH_TOKEN=<token> node scripts/project-ready.mts [--dry-run]
 
@@ -23,7 +24,8 @@ export interface Item {
   status: string | null;
   state: string;
   body: string | null;
-  blockers: Blocker[];
+  /** null is a blocker the token cannot read. */
+  blockers: (Blocker | null)[];
   [field: string]: unknown;
 }
 export interface Decision {
@@ -49,9 +51,12 @@ export function hasStartCondition(body: string | null | undefined): boolean {
 export function decide(item: Item): Decision | null {
   const current = (item.status ?? '').toLowerCase();
   if (item.state !== 'OPEN' || !MANAGED.has(current)) return null;
-  const open = item.blockers.filter((b) => b.state !== 'CLOSED');
+  const unreadable = item.blockers.filter((b) => b === null).length;
+  if (unreadable > 0) return { status: 'Backlog', reason: `${unreadable} blocker(s) not readable with this token` };
+  const blockers = item.blockers as Blocker[];
+  const open = blockers.filter((b) => b.state !== 'CLOSED');
   if (open.length > 0) return { status: 'Backlog', reason: `${open.length} open blocker(s)` };
-  const failed = item.blockers.filter((b) => b.stateReason !== 'COMPLETED');
+  const failed = blockers.filter((b) => b.stateReason !== 'COMPLETED');
   if (failed.length > 0) {
     return { status: 'Backlog', reason: `${failed.length} blocker(s) closed without being completed` };
   }
@@ -122,6 +127,27 @@ function graphql(query: string, variables: Record<string, unknown>): any {
   return parsed.data;
 }
 
+// One board node as an Item, or null when it is not an issue.
+function toItem(node: any): Item | null {
+  const issue = node.content;
+  if (!issue || issue.number === undefined) return null;
+  const ref = `${issue.repository.nameWithOwner}#${issue.number}`;
+  if (issue.blockedBy.totalCount > issue.blockedBy.nodes.length) {
+    throw new Error(`${ref} has more blockers than one page holds`);
+  }
+  if (issue.blockedBy.nodes.includes(null)) {
+    console.log(`::warning::${ref} has a blocker this token cannot read; it stays in Backlog`);
+  }
+  return {
+    id: node.id,
+    ref,
+    status: node.fieldValueByName?.name ?? null,
+    state: issue.state,
+    body: issue.body,
+    blockers: issue.blockedBy.nodes,
+  };
+}
+
 function readProject(owner: string, number: number): any {
   const items: Item[] = [];
   let cursor: string | null = null;
@@ -130,19 +156,8 @@ function readProject(owner: string, number: number): any {
     project = graphql(QUERY, { owner, number, cursor }).user.projectV2;
     if (!project) throw new Error(`project ${owner}/${number} not found or not readable`);
     for (const node of project.items.nodes) {
-      const issue = node.content;
-      if (!issue || issue.number === undefined) continue;
-      if (issue.blockedBy.totalCount > issue.blockedBy.nodes.length) {
-        throw new Error(`${issue.repository.nameWithOwner}#${issue.number} has more blockers than one page holds`);
-      }
-      items.push({
-        id: node.id,
-        ref: `${issue.repository.nameWithOwner}#${issue.number}`,
-        status: node.fieldValueByName?.name ?? null,
-        state: issue.state,
-        body: issue.body,
-        blockers: issue.blockedBy.nodes,
-      });
+      const item = toItem(node);
+      if (item) items.push(item);
     }
     cursor = project.items.pageInfo.endCursor;
   } while (project.items.pageInfo.hasNextPage);
