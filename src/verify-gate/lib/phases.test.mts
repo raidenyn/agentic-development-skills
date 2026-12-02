@@ -48,6 +48,21 @@ test('empty text and a missing file have no phases', () => {
   assert.equal(readPhases('/nonexistent/agent-harness-phases.jsonl'), undefined);
 });
 
+test('non-object JSON lines are ignored and a non-string phase is other', () => {
+  assert.equal(encodePhases(['[]', '5', 'null'].join('\n')), undefined);
+  assert.equal(encodePhases(line({ phase: 5, ms: 2, ok: true })), 'other:2:1');
+});
+
+test('a non-regular file has no phases', { skip: process.platform === 'win32' }, () => {
+  const dir = scratch();
+  try {
+    assert.equal(readPhases('/dev/null'), undefined);
+    assert.equal(readPhases(dir), undefined, 'a directory');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('the reader stops at one MiB', () => {
   const dir = scratch();
   try {

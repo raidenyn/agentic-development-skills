@@ -2,7 +2,7 @@
 // `{"phase","ms","ok","cached"?}` lines to `$VERIFY_PHASES_FILE`; the gate reads them back into one
 // `phases` string. The reader is bounded so a runaway command cannot stall the hook, and it never
 // throws: invalid lines are simply dropped.
-import { closeSync, openSync, readSync } from 'node:fs';
+import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
 
 export const PHASE_MAX_ENTRIES = 32;
 export const PHASE_MAX_MS = 86_400_000;
@@ -53,15 +53,20 @@ export function encodePhases(text: string): string | undefined {
   return out.length ? out.join(',') : undefined;
 }
 
-// At most PHASE_MAX_BYTES of the file; undefined when it cannot be read. Never throws.
+// At most PHASE_MAX_BYTES of the file; undefined when it cannot be read, is not a regular file
+// (opening a FIFO must not wait for a writer), or has no content. Never throws.
 export function readPhases(path: string): string | undefined {
   let fd: number | undefined;
   try {
-    fd = openSync(path, 'r');
-    const buf = Buffer.alloc(PHASE_MAX_BYTES);
+    fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) return undefined;
+    const size = Math.min(PHASE_MAX_BYTES, stat.size);
+    if (size <= 0) return undefined;
+    const buf = Buffer.alloc(size);
     let total = 0;
-    while (total < PHASE_MAX_BYTES) {
-      const read = readSync(fd, buf, total, PHASE_MAX_BYTES - total, total);
+    while (total < size) {
+      const read = readSync(fd, buf, total, size - total, total);
       if (read <= 0) break;
       total += read;
     }
