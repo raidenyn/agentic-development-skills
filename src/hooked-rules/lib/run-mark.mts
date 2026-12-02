@@ -8,7 +8,7 @@
 import { closeSync, constants, fstatSync, openSync, readSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { checkoutRoot, readLayout, StopError } from './stops.mts';
-import type { Handoff, RunMark } from './run-mark.types.mts';
+import type { Handoff, MarkFile, RunMark } from './run-mark.types.mts';
 
 export const RUN_MARK = ['agent-harness', 'conductor-run.json'];
 const MARK_LIMIT = 65536; // bytes read from the mark; JSON of this contract is far smaller
@@ -28,8 +28,6 @@ const failure = (path: string, cause: unknown) =>
 // FIFO or a directory at the path is unreadable state rather than an empty mark. One byte past the
 // limit is read, and a fatal decoder is used, so an oversized or non-UTF-8 mark is invalid instead of
 // silently truncated or replaced.
-type MarkFile = { kind: 'text'; text: string } | { kind: 'absent' };
-
 function readMark(path: string): MarkFile {
   let fd: number;
   try {

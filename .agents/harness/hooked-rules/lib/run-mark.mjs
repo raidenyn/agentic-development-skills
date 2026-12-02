@@ -28,7 +28,6 @@ const failure = (path, cause) =>
 // FIFO or a directory at the path is unreadable state rather than an empty mark. One byte past the
 // limit is read, and a fatal decoder is used, so an oversized or non-UTF-8 mark is invalid instead of
 // silently truncated or replaced.
-
 function readMark(path) {
   let fd;
   try {

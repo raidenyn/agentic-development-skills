@@ -12,3 +12,6 @@ export interface RunMark {
   /** Null until the phase is handed off. */
   handoff: Handoff;
 }
+
+// A run mark's text, or absent when there is no file. Type-only: never emitted.
+export type MarkFile = { kind: 'text'; text: string } | { kind: 'absent' };
