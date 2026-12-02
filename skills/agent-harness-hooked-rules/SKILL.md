@@ -9,7 +9,8 @@ A handler for the agent harness hook runtime (skill `agent-harness-hook-runtime`
 files in `.agents/hooked-rules/*.md` and brings each rule's text to the model at the moments the rule
 names: when a skill runs, after a matching command succeeds, as a one-time denial before a gated
 command, as a denial on every command whose required proof fails, and, in the main context, as a block
-before a turn ends with a change that was applied but not finalized. It keeps a per-agent-context ledger,
+before a turn ends with a change that was applied but not finalized or a conductor run phase that has no
+hand-off. It keeps a per-agent-context ledger,
 so a rule arrives once per moment and again after an edit or a compaction; the stop reminder's phases are
 kept separately, and neither an edit nor a compaction resets them.
 
@@ -61,7 +62,7 @@ Frontmatter keys:
 | `gates` | list of regexes | shell commands that are matched before they run |
 | `requires` | list of proof names | proofs that must hold before a matching gated command runs |
 | `exempt` | list of regexes | command segments a rule's `gates` do not apply to |
-| `stops` | list of stop predicates | turn ends that block with the rule while a change needs finalize |
+| `stops` | list of stop predicates | turn ends that block with the rule: `superspec-finalize-pending` while a change needs finalize, `conductor-phase-open` while a conductor run phase is open |
 
 - A list is flow (`["a", "b"]`) or block, one `  - "a"` per line, of double-quoted strings.
 - The only escapes are `\"` and `\\`; write a regex backslash as `\\`.
@@ -82,16 +83,16 @@ that rule; it assumes the limit already fails the repository's verify command.
 ## The moments
 
 A rule is delivered once it matches a moment, with one trigger per match. The stop moment is the
-turn-end block described under "Stop reminder" below. An edit or a compaction resets the ordinary
-moments and delivers a rule again; neither resets a stop phase, which is recorded by change, apply
-iteration and verify state.
+turn-end block described under "Stop reminder" and "Conductor phase stop" below. An edit or a compaction
+resets the ordinary moments and delivers a rule again; neither resets a stop phase, which is recorded by
+change, apply iteration and verify state, or by launch key and phase for a conductor run.
 
 | Moment | Event that matches | Trigger |
 |---|---|---|
 | Skill | `tool.after` with `ok: true` and a `skill` field, or a `prompt` whose first word is `/<name>` | `skill:<name>` |
 | Command | `tool.after` of kind `shell` with `ok: true` whose command matches a `commands` regex | `command:<pattern source>` |
 | Gate | `tool.before` of kind `shell` whose command matches a `gates` regex; denies once, or, with `requires`, denies until its proofs hold | none |
-| Stop | `turn.end` in the main context while a pending change's phase has no record | none |
+| Stop | `turn.end` in the main context while a pending change's phase has no record, or the worktree's run mark has an open phase | none |
 
 - **Skill.** A skill call delivers every rule whose `skills` lists the call's name exactly. A skill file
   read also answers to each listed name's part after the last `:`, so a read of
@@ -226,6 +227,54 @@ per phase until the agent runs verify and finalize.
 - **Store-scoped changes.** An OpenSpec store keeps its changes outside the checkout's
   `openspec/changes/`, so the predicate does not see them and never blocks for them.
 
+## Conductor phase stop
+
+With the `conductor-phase-open` predicate switched on in the config and listed in a rule's `stops`, the
+handler blocks a turn end while the event checkout's run mark has an open phase. `task-run` writes that
+mark at `<git dir>/agent-harness/conductor-run.json`, where `<git dir>` is the checkout's `.git`
+directory, or the `gitdir:` target of its `.git` file resolved against the checkout.
+
+- **Only the event checkout's mark.** The checkout is the event root, or its nearest ancestor with a
+  `.git` directory or file. A mark in a sibling worktree is never read, so a session in one worktree is
+  never held by another's phase. The git layout and the mark are read from the filesystem, never by
+  running git.
+- **Validity.** The mark must be a regular file of at most 65,536 bytes that decodes as UTF-8 and parses
+  as a JSON object with a non-empty string `launchKey`, a `phase` of `plan` or `implement`, and a present
+  `handoff` of `null`, `plan-reported`, `waiting` or `pr-armed`. Every other field is ignored. A missing
+  file is no mark.
+- **Once per phase.** A phase is the pair `launchKey` and `phase`. The block records it in the session
+  file's `runStops`, keeping the 40 newest, so the next turn end in the same phase passes. A mark
+  rewritten with `phase` `implement` and `handoff` `null` blocks again.
+- **No arming.** The mark is the trigger, so the predicate does not consult the session's apply flag.
+  Only `task-run` writes the mark; a session started by hand has none and is never held.
+- **Who blocks.** Only the main agent context, and only when `background` is 0, as for the finalize
+  predicate. A subagent's turn end and a turn end with running background work pass and record nothing.
+- **Block and release.** The conductor part is a line naming the `launchKey` and phase, one blank line,
+  then the texts of the rules that list the predicate in rule-name order, capped at 9000 UTF-8 bytes with
+  the line counted against the cap. The line asks the agent to go on by the schema's steps, to record the
+  hand-off in the run mark when the phase is done, and otherwise to say it is waiting and end the turn.
+  When the finalize predicate blocks the same turn end, the parts are joined by one blank line in
+  predicate-name order, `conductor-phase-open` first, and one `release` removes every record that block
+  wrote. The release keeps its own 1 s window from the moment it is called; a lost lock keeps the
+  records, which misses one reminder rather than repeating it. The block does not mark the rules
+  delivered, so they still arrive at a listed skill.
+- **A bad mark fails open.** An unreadable path, a non-regular file, a file over 65,536 bytes, invalid
+  UTF-8, invalid JSON or a field that breaks the validity rules is a handler failure: the turn end is
+  not blocked and the runtime shows the handler's failure notice. The mark is read once per turn end,
+  before the session lock.
+
+A repository where `task-run` runs adds a rule such as this one as
+`.agents/hooked-rules/repo-conductor-run.md`; this repository does not install it:
+
+```markdown
+---
+pointer: "In a conductor run, hand off the phase before you stop; see task-run."
+stops: ["conductor-phase-open"]
+---
+
+This worktree is a conductor run. Before you end the turn, finish the phase by the schema, or record the hand-off in the run mark as `task-run` says.
+```
+
 ## Regex dialect
 
 Patterns are JavaScript regular expressions compiled with the `u` flag. Lookbehind is available.
@@ -264,12 +313,14 @@ predicates it switches on; any other key, a duplicate entry, and a value that is
 predicates are errors for `install`, `update` and `check`:
 
 ```json
-"hooked-rules": {"stops": ["superspec-finalize-pending"]}
+"hooked-rules": {"stops": ["conductor-phase-open", "superspec-finalize-pending"]}
 ```
 
-A missing `stops` key or an empty list switches no predicate on, and no turn end blocks. Switch it on
-only in a Superspec repository, whose apply and finalize flow the reminder names; elsewhere it would
-block turns with no finalize artifact to run.
+A missing `stops` key or an empty list switches no predicate on, and no turn end blocks. Switch
+`superspec-finalize-pending` on only in a Superspec repository, whose apply and finalize flow the
+reminder names; elsewhere it would block turns with no finalize artifact to run. Switch on
+`conductor-phase-open` only where `task-run` runs: only that skill writes the mark the predicate reads,
+so elsewhere it never blocks.
 
 ## Onboard
 
@@ -286,9 +337,10 @@ block turns with no finalize artifact to run.
    - Replace an `opsx:` skills entry with its OpenSpec 2 name from the
      [Upgrade to 2.0](https://openspec.dev/docs/upgrade-to-2) table; the parser reports an `opsx:` entry
      as a rule error naming that skill.
-   - Only in a Superspec repository, switch the stop reminder on with
+   - Switch the stop reminder on only where it applies: in a Superspec repository with
      `"hooked-rules": {"stops": ["superspec-finalize-pending"]}`, and list that predicate under `stops`
-     in the rule that says when to verify and finalize.
+     in the rule that says when to verify and finalize. Where `task-run` runs, add
+     `conductor-phase-open` and list it in a rule such as the one under "Conductor phase stop".
 4. **Write the pointer block.** Run
    `node .agents/harness/hooked-rules/cli.mjs pointers`, then check it with `pointers --check`. Commit
    the generated block in `AGENTS.md`.
@@ -320,8 +372,9 @@ block turns with no finalize artifact to run.
    - Replace every `opsx:` skills entry with its OpenSpec 2 name from the
      [Upgrade to 2.0](https://openspec.dev/docs/upgrade-to-2) table; `check` reports it with the name to
      list.
-   - Keep `stops` switched on only in a Superspec repository. A `stops` entry on a predicate the config
-     does not switch on fails `check` with the config that switches it on.
+   - Keep `stops` switched on only where it applies: `superspec-finalize-pending` only in a Superspec
+     repository, and `conductor-phase-open` only where `task-run` runs. A `stops` entry on a predicate
+     the config does not switch on fails `check` with the config that switches it on.
 3. **Check.** Run `node .agents/harness/hooked-rules/cli.mjs check` and
    `node .agents/harness/hooked-rules/cli.mjs pointers --check`.
 4. **Restart the host**, not just start a new conversation: OpenCode loads the plugin and its handlers

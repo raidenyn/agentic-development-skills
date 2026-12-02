@@ -18,7 +18,7 @@ Each release publishes versioned catalogs to [GitHub Pages](https://raidenyn.git
 | [`rfc-breakdown`](skills/rfc-breakdown/SKILL.md) | Turn an accepted feature RFC into a backlog that covers all its milestones: sort the milestones into ready and later, run `milestone-breakdown` only for the ready ones (usually the first), write outline tasks and a planning item for the rest, and check contracts and blockers across milestones. |
 | [`superspec-setup`](skills/superspec-setup/SKILL.md) | Onboard a repository to OpenSpec with the Superspec schema from the `raidenyn/superspec` fork (install stamp, decision policy file and reminder), and update a stamped copy by a three-way merge or migrate an unstamped, older or hand-edited one onto the fork. |
 | [`task-publishing`](skills/task-publishing/SKILL.md) | Publish the task files of a breakdown to a tracker and keep it in step. First target: a GitHub Project with issues, milestones, blocked-by links, sub-issues and Status, Phase and Area fields. |
-| [`task-run`](skills/task-run/SKILL.md) | Run one task in a thread started by `project-conductor`: reconcile the task with the code, plan by the repository's process, push and send the phase report, and after the model switch implement from the saved change folder through to one pull request for the task, filing anything else as a follow-up task. |
+| [`task-run`](skills/task-run/SKILL.md) | Run one task in a thread started by `project-conductor`: reconcile the task with the code, plan by the schema's steps, push and send the phase report, and after the model switch implement from the saved change folder through to one pull request for the task, filing anything else as a follow-up task. |
 
 ## Install
 

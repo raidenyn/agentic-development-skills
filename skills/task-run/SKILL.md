@@ -1,6 +1,6 @@
 ---
 name: task-run
-description: "Use when a thread was started by the project-conductor with a start instruction or an apply instruction naming task-run: reconcile the task, plan by the repository's process, send the phase report, and after the model switch implement from the saved change folder through to the pull request."
+description: "Use when a thread was started by the project-conductor with a start instruction or an apply instruction naming task-run: reconcile the task, plan by the schema's steps, send the phase report, and after the model switch implement from the saved change folder through to the pull request."
 ---
 
 # Task run
