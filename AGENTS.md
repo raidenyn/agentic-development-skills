@@ -38,5 +38,6 @@ Agent hooks run `node scripts/verify.mts` on edits, ticked tasks and turn end (`
 - Harness tools: bump tool.json, never edit assets, run harness:update — .agents/hooked-rules/repo-harness-tools.md
 - Push only after verify passed for the current tree — .agents/hooked-rules/repo-push-verified.md
 - Search: repo-search first for where/why; grep for exact strings, YAML and extensionless files — .agents/hooked-rules/repo-search-first.md
-- After apply, run verify then finalize; delivered at apply, verify and archive and at a stop before finalize; read this file then if it was not. — .agents/hooked-rules/repo-superspec-finalize.md
+- After apply and at a stop before finalize, reread openspec instructions apply; read this file then if it was not. — .agents/hooked-rules/repo-superspec-finalize.md
+- Superspec: before each step reread its instructions; decide by openspec/decision-policy.md — .agents/hooked-rules/superspec-reminder.md
 <!-- hooked-rules:end -->

@@ -1,0 +1,6 @@
+# Written by superspec-setup: the fork commit this schema copy came from.
+# superspec-setup reads it as the base of a three-way update. Do not edit.
+source: https://github.com/raidenyn/superspec
+ref: main
+commit: 1469308f193bc406487da8403900051df0960652
+installed: 2026-12-02

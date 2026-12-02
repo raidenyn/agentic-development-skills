@@ -9,4 +9,3 @@ stops: ["superspec-finalize-pending"]
 Read `openspec/decision-policy.md` in full before you act; it says when to decide, ask or stop.
 Before each Superspec step, run `openspec instructions <step> --change <name>` and follow it.
 After archive, reread `finalize` in `openspec/schemas/superspec/schema.yaml`.
-Never offer the next step; ask or stop only where the policy says to.

@@ -1,155 +1,79 @@
 # Superspec Schema
 
-Integrates OpenSpec's artifact governance workflow with Superpowers' execution skills into a single unified workflow.
+Version 6. An OpenSpec schema that runs OpenSpec's artifact workflow with Superpowers' execution skills as one workflow.
 
-## What This Schema Solves
+[schema.yaml](./schema.yaml) holds the rules. This document and [INTEGRATION.md](./INTEGRATION.md) only describe them; where they differ, the schema wins.
 
-OpenSpec manages the "what" (proposal → specs → design → tasks), while Superpowers manages the "how" (brainstorming, writing-plans, subagent-driven-development). Both are excellent on their own, but three structural problems emerge when alternating between them during real development:
+## Purpose
 
-1. **Duplicate outputs** — Brainstorming produces design documents in the Superpowers directory (`docs/superpowers/specs/`), and OpenSpec writes proposal/design again in the change directory, with highly overlapping content.
-2. **Task fragmentation** — OpenSpec's `tasks.md` (coarse-grained checkboxes) and Superpowers' plan (micro TDD steps) describe the same work, but their format, location, and status tracking are each independent.
-3. **Manual orchestration** — Users must decide on their own "which skill should I use now"; there is no automatic handoff between the two systems.
+OpenSpec manages the "what" (proposal, specs, design, tasks). Superpowers manages the "how" (brainstorming, plans, execution). Used side by side, three problems appear:
 
-### Why a Custom Schema Instead of Modifying Existing Skills
+1. **Duplicate outputs**: brainstorming writes design documents under `docs/superpowers/`, and the OpenSpec change holds overlapping ones.
+2. **Task fragmentation**: `tasks.md` and the Superpowers plan describe the same work in separate places.
+3. **Manual orchestration**: nothing says which skill comes next.
 
-Two alternatives were considered:
+A custom schema addresses them through OpenSpec's own extension point: the CLI validates and lists it, each change can pick it or another schema, and no skill file is modified.
 
-- **Adding custom fields to config.yaml** (e.g., `skill_bindings`): The OpenSpec CLI doesn't recognize these fields — no validation, no discoverability, and multiple SKILL.md files would need modification to read them.
-- **Directly modifying opsx skill files**: Highly invasive, affects all changes, and gets overwritten on SKILL.md upgrades.
-
-A custom schema leverages OpenSpec's **natively supported project-level schema mechanism**:
-- The CLI validates the schema structure
-- `openspec schemas` lists it automatically
-- Each change can independently select a schema (`--schema spec-driven` or `--schema superspec`)
-- No existing SKILL.md or command files are modified
-
----
-
-## Workflow Overview
+## Workflow
 
 ```text
 brainstorm ──→ proposal ──→ specs ──→ tasks ──→ plan ──→ apply ──→ verify ──→ finalize
-                  │                     ↑
-                  └──→ design ──────────┘
+     │                                  ▲
+     └──→ design ───────────────────────┘
 ```
 
-Differences from `spec-driven`:
+Each node generates one artifact in the change folder (`specs` one file per capability). `apply` is both a node (the `apply.md` receipt) and the top-level `apply:` block (the implementation instruction). `finalize` is the ship flow, from a verified change to a merged pull request.
 
-| | spec-driven | superspec (v4) |
-|---|---|---|
-| Starting point | proposal (written manually) | **brainstorm** (invokes brainstorming skill) |
-| Endpoint | tasks (coarse-grained) | **finalize** (the git-side closeout: merge worktree → feature branch + push the branch + if a PR exists, post code-reviewer onboarding comment; archive follows as a CLI step) |
-| apply requires | tasks | **plan** |
-| apply method | Standard task-by-task | **worktree + subagent-driven-development** |
-| Additional artifacts | — | brainstorm, plan, apply (receipt), **finalize (receipt)** |
-| verify requires | tasks | **apply** (v2 — was plan in v1) |
-| finalize requires | — | **verify** (v3) |
+## Skills
 
----
+| Schema step | Skill |
+|---|---|
+| brainstorm | `superpowers:brainstorming` |
+| plan | `superpowers:writing-plans` |
+| apply | `openspec-apply-change` (runs the phase) |
+| apply | `superpowers:using-git-worktrees` |
+| apply | `superpowers:subagent-driven-development`, or `superpowers:executing-plans` without subagent support |
+| verify | `openspec-verify-change` |
+| finalize | `openspec-archive-change` |
+| finalize, escape hatch only | `superpowers:finishing-a-development-branch` |
 
-## Integrated Superpowers Skills
-
-| Schema Phase | Superpowers Skill Invoked | Trigger |
-|------------|------------------------|---------|
-| brainstorm artifact | `superpowers:brainstorming` | artifact instruction |
-| plan artifact | `superpowers:writing-plans` | artifact instruction |
-| apply phase | `superpowers:using-git-worktrees` | apply instruction |
-| apply phase | `superpowers:subagent-driven-development` | apply instruction |
-| finalize artifact | `superpowers:finishing-a-development-branch` | **Manual escape hatch only (v4)** — the git-side closeout is executed by the schema directly |
-
-All integrations are achieved through the `instruction` field in schema.yaml — directing the AI to invoke the corresponding skill at the appropriate time via the Skill tool. No Superpowers skill files are modified.
-
-### Output Redirection
-
-Superpowers skills have default output paths (e.g., brainstorming writes to `docs/superpowers/specs/`). In this schema, artifact instructions include redirection directives that tell the invoked skill to write output into the change directory:
-
-- brainstorming → `openspec/changes/<name>/brainstorm.md` (+ optional `design.md`)
-- writing-plans → `openspec/changes/<name>/plan.md`
-
-This is achieved through context injection (appending directives when invoking the skill), not by modifying skill code.
-
----
+Where a skill would stop, ask or hand off differently, the step that runs it overrides that in its instruction.
 
 ## Usage
 
-### Quick Flow (Recommended)
-```bash
-/opsx:ff my-feature    # End-to-end: create directory + brainstorm + proposal + design + specs + tasks + plan
-/opsx:apply            # worktree + subagent-driven-development (writes apply.md)
-/opsx:verify           # 5 OpenSpec checks (writes verify.md; requires apply.md)
-/opsx:continue         # → finalize (the git-side closeout: merges worktree → feature branch, pushes branch, updates PR if one exists, writes finalize.md, posts code-reviewer comment if PR exists; v4)
-/opsx:archive          # sync delta specs + archive change dir
-```
+The repository supplies the decision policy, `openspec/decision-policy.md`, which governs questions after brainstorm.
 
-### Step-by-Step Flow
-```bash
-/opsx:new my-feature --schema superspec
-/opsx:continue         # → brainstorm (interactive conversation)
-/opsx:continue         # → proposal
-/opsx:continue         # → design (optional, only when technical decisions need explanation)
-/opsx:continue         # → specs
-/opsx:continue         # → tasks
-/opsx:continue         # → plan
-/opsx:apply            # writes apply.md
-/opsx:verify           # writes verify.md (requires apply.md)
-/opsx:continue         # → finalize (the git-side closeout: merges worktree → feature branch, pushes branch, updates PR if one exists, writes finalize.md, posts code-reviewer comment if PR exists; v4)
-/opsx:archive          # sync delta specs + archive change dir
-```
+| To | Use the skill |
+|---|---|
+| Start a change, naming the `superspec` schema unless it is the project default | `openspec-new-change` |
+| Create the next artifact, including `verify` and `finalize` | `openspec-continue-change` |
+| Create the planning artifacts up to `plan` in one go | `openspec-ff-change` |
+| Implement | `openspec-apply-change` |
+| Verify the first time (writes `verify.md`) | `openspec-continue-change` |
+| Verify again (overwrites `verify.md`) | none: follow `openspec instructions verify --change <name>` |
 
-### Switching Back to spec-driven
-```bash
-# Use a different schema for a single change
-/opsx:new my-simple-fix --schema spec-driven
+- `finalize` archives the change itself, so there is no separate archive step. Once `finalize.md` exists, resume by following the `finalize` instruction in [schema.yaml](./schema.yaml).
+- To use OpenSpec's own workflow for one change, start it with the `spec-driven` schema.
 
-# Or change the project default
-# openspec/config.yaml: schema: spec-driven
-```
+## Fork
 
----
+Forked from [danielhanold/superspec](https://github.com/danielhanold/superspec) at commit `e1c8f41`. Differences in this schema folder:
 
-## Design Decision Log
-
-### Why brainstorm Is an Artifact, Not a Hook
-
-Brainstorming is an interactive multi-turn conversation that requires user participation. Making it the first artifact rather than a schema-level hook has two benefits:
-1. **Skippable** — If the user already knows what to build, they can create brainstorm.md directly without invoking the skill
-2. **Trackable** — `openspec status` can show whether brainstorm is complete, and subsequent artifacts have explicit dependency relationships
-
-### Why plan Is Separate from tasks
-
-`tasks.md` contains coarse-grained checkboxes ("Add PdfServiceTest"), while `plan.md` contains micro steps ("Create test skeleton → Write downloadPdf test → Run → Commit"). The two differ in granularity and purpose:
-- `tasks.md` → Tracks overall progress (the apply phase's `tracks` field parses checkboxes)
-- `plan.md` → Guides subagents through step-by-step implementation (input for the executor)
-
-The apply phase requires `plan` rather than `tasks` because the executor needs micro steps to work effectively. However, `tracks: tasks.md` ensures progress is still tracked via coarse-grained checkboxes.
-
-### Why apply Is Both an Artifact and a Phase Block (v2)
-
-The OpenSpec CLI builds its DAG strictly from the `artifacts:` list, and the `ApplyPhase` zod schema has no `generates` field — so the apply phase alone cannot mark itself complete or be referenced by another artifact's `requires`. In v1 this manifested as `verify.requires: [plan]` plus an inline comment saying "actually verify needs apply, but the schema can't say so." Agents predictably ran verify before apply.
-
-v2 solves this by representing apply twice: a real artifact (`generates: apply.md`, `requires: [plan]`) so `verify.requires: [apply]` is honest, *and* the existing `apply:` top-level block so `/opsx:apply` CLI behavior is unchanged (the handler reads `schema.apply.instruction` and would not see the artifact's instruction). To avoid drift, the canonical body lives in the `apply:` block; the apply artifact's instruction is a short redirect.
-
-### Why finalize Is a DAG Artifact (v3)
-
-In v2 the post-verify git closeout (PR creation / merge / worktree cleanup) lived only in the apply: block's step 5 — a place an agent that just ran `/opsx:verify` typically doesn't re-read. The verify artifact's PASS bullets said "proceed" without naming the next call site, so agents routinely jumped straight to `/opsx:archive`, skipping `superpowers:finishing-a-development-branch` entirely.
-
-v3 promotes `finalize` to a real DAG artifact (`generates: finalize.md`, `requires: [verify]`). `/opsx:continue` surfaces its instruction after verify completes, which invokes `superpowers:finishing-a-development-branch` and records the outcome. The recommended retrospective guidance moves from the apply: block (where it was misplaced — apply ends with verify) into finalize's instruction, where it belongs as a pre-archive activity. `/opsx:archive` is unchanged; it remains an OpenSpec CLI command that runs after finalize and is documented in `docs/workflow-details.md` Phase 6 with the canonical archive-before-merge golden path.
-
-### Why We Own the Git-Side Closeout's Logic Instead of Calling the Skill (v4)
-
-The v3 finalize artifact invoked `superpowers:finishing-a-development-branch` and let its 4-option menu drive the closeout. In practice this produced two failure modes for any team using the canonical Superspec PR-pre-review workflow:
-
-1. **finalize.md ended up off the PR branch.** The skill ran Option 2 (push + create PR) before finalize.md was written; the agent then wrote finalize.md from whatever CWD it landed in (typically the main checkout, on the user's feature branch). The PR — created from the worktree branch — did not contain finalize.md.
-2. **Two related branches ended up on remote.** The user's feature branch (with artifacts and pre-review PR) sat orphaned while the skill opened a new PR from the worktree branch.
-
-The skill's "base branch" is `main`; its "feature branch" is the worktree branch. Neither aligns with Superspec's "merge worktree into the user's feature branch, then push" intent. Overriding the skill's interpretation from the schema instruction was attempted and judged too brittle.
-
-v4's resolution: the schema executes the git-side closeout directly (merge worktree → feature branch → push → code-reviewer comment if a PR exists). Two narrow pieces are borrowed from the skill with explicit attribution and a documented recreation method — the worktree-cleanup provenance guard and the test-verify → merge → test-verify → cleanup structural pattern. The schema-executed closeout handles both the "spec pre-review PR exists" and "no PR yet" cases cleanly — when a PR exists, the push updates it and the comment subroutine posts; when no PR exists, the push creates the remote tracking branch and the comment subroutine self-skips. The skill remains a first-class manual escape hatch for the truly off-canonical flows (solo merge-to-main, brand-new PR via the skill, keep-as-is, discard).
-
-### Fallback Strategy
-
-If Superpowers skills are unavailable (not installed, version incompatible, etc.), each instruction includes a fallback path:
-- brainstorm → Manually write brainstorm.md
-- plan → Manually write plan.md
-- apply → Standard task-by-task manual implementation
-- finalize → Run the git operations manually (merge / push / open PR / comment) and author finalize.md directly from templates/finalize.md
+- **Skill names**: instructions and templates name skills instead of slash commands.
+- **Question boundary**: every step after brainstorm decides by the repository's policy file, `openspec/decision-policy.md`, records the calls under "Decided without you", and goes on to the next step without asking.
+- **RFC approval**: a task file from an accepted feature RFC counts as brainstorming's design approval.
+- **Skill overrides**: each step that runs a skill overrides its conflicting stops and handoffs (no design doc under `docs/superpowers/`, no plan review or execution choice, worktree consent, path and branch fixed, no branch finishing after apply, no archiving after verify, fixed archive answers); `plan` hands off to `task-run`'s phase report in conductor-started runs.
+- **Design**: `tasks` requires `design` as well as `specs`, and `design.md` is always written.
+- **Verify**: fixed rules map the report to PASS, PASS_WITH_WARNINGS or FAIL; the receipts and `tasks.md` are committed after `verify.md` and exempt from the clean-worktree check; pushed commits are no longer checked; unchecked tasks block finalize.
+- **Hidden instructions**: the CLI stops showing the `apply:` block once every task is ticked, so the closing line of `tasks.md` and the `verify` instruction point to it in the schema file.
+- **Executors**: the apply notes follow Superpowers 7.0.2. Every plan task is told to use test-driven development, and the executors' own reviews are the only ones.
+- **Verify failures**: the findings are fixed directly or as new tasks, without re-running the whole plan.
+- **Session checkout**: the checkout the session started in replaces the assumed main checkout; `apply.md` records it, and a session already in its own worktree creates no second one.
+- **No cleanup**: no worktree or branch is removed, and the local integration branch is left alone except for a local merge the owner asks for.
+- **Ship flow**: replaces upstream's merge-back, push and pull request offer.
+- **No onboarding comment**: the comment subroutine and its marker are gone.
+- **Branch and worktree fallbacks**: finalize has its own handling for the integration branch, a missing worktree and a detached HEAD.
+- **Apply step 0**: records the session checkout and branch, and commits modified as well as untracked change files.
+- **Templates**: `brainstorm.md` gains "Decided without you"; `apply.md` records the session checkout and branch; `verify.md` and `finalize.md` follow the rules above, with the cleanup and comment fields replaced.
+- **Version**: 6 (upstream 4).
+- **Documents**: this file and `INTEGRATION.md` are trimmed; version history, lifecycle walkthrough, cheat sheet, migration notes and references to files outside the schema are gone.
