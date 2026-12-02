@@ -2,7 +2,7 @@
 // each child in its own process group (detached: true) like the supervisor does.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -10,6 +10,7 @@ import { ASSETS } from '../../support/assets.mts';
 import { directSpawn, until } from '../../support/process.mts';
 
 const { runCommand } = await import(pathToFileURL(join(ASSETS.verifyGate, 'lib', 'run.mjs')).href);
+const { localLock, runGate } = await import(pathToFileURL(join(ASSETS.verifyGate, 'lib', 'gate.mjs')).href);
 
 const alive = (pid: any) => {
   try {
@@ -164,4 +165,124 @@ test('output over maxBytes is truncated, not fatal', async () => {
   const lines = r.tail.trimEnd().split('\n');
   assert.equal(lines.length, 60);
   assert.match(lines[59], /^row 50000 /);
+});
+
+// ---- gate timing and the phase file -------------------------------------------------------------
+
+const contentKey = (tree: string) => ({ tree, stat: `s-${tree}`, statMap: new Map() });
+const changedFiles = async () => ({ base: 'main', files: [] });
+const gateBase = (dir: string, extra: any) => ({
+  repoRoot: dir,
+  trigger: 'turn-end',
+  stateDir: dir,
+  deadline: Date.now() + 20_000,
+  contentKey: async () => contentKey('t1'),
+  changedFiles,
+  ...extra,
+});
+
+test('durationMs excludes the gate lock wait', async () => {
+  const dir = scratch();
+  try {
+    const held = await localLock.acquire(dir);
+    assert.ok(held, 'the lock was taken');
+    const released = new Promise<void>((resolve) => {
+      setTimeout(() => {
+        held.release().then(resolve);
+      }, 2000);
+    });
+    const t0 = Date.now();
+    const r = await runGate(
+      gateBase(dir, { config: { command: [process.execPath, '-e', 'setTimeout(() => {}, 550)'] } }),
+    );
+    await released;
+    assert.equal(r.status, 'passed');
+    assert.ok(Date.now() - t0 >= 2000, 'the run waited for the lock');
+    assert.ok(r.durationMs >= 500 && r.durationMs < 1500, `duration ${r.durationMs} ms excludes the wait`);
+    assert.equal(r.exitKind, 'exit');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the phase file is empty at each run', async () => {
+  const dir = scratch();
+  try {
+    const stateDir = join(dir, 'state');
+    mkdirSync(stateDir);
+    const script = join(dir, 'cmd.sh');
+    const flag = join(dir, 'write-phases');
+    writeFileSync(
+      script,
+      `#!/bin/sh
+if [ -f "${flag}" ]; then
+  printf '%s\\n' '{"phase":"lint","ms":1.2,"ok":true}' '{"phase":"test","ms":3,"ok":false}' '{"phase":"build","ms":4,"ok":true,"cached":true}' >> "$VERIFY_PHASES_FILE"
+fi
+exit 0
+`,
+    );
+    chmodSync(script, 0o755);
+    writeFileSync(flag, '');
+    let key = 't1';
+    const opts = {
+      ...gateBase(dir, {}),
+      stateDir,
+      config: { command: ['sh', script] },
+      contentKey: async () => contentKey(key),
+      phasesFile: join(stateDir, 'phases.jsonl'),
+    };
+    const a = await runGate(opts);
+    assert.equal(a.status, 'passed');
+    assert.equal(a.phases, 'lint:1:1,test:3:0,build:4:1:1');
+    assert.equal(typeof a.durationMs, 'number');
+    assert.equal(existsSync(join(stateDir, 'phases.jsonl')), false, 'the file is removed after the run');
+    key = 't2';
+    rmSync(flag);
+    const b = await runGate(opts);
+    assert.equal(b.status, 'passed');
+    assert.equal(b.phases, undefined, 'the next run does not see the previous lines');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a phase file that cannot be created leaves VERIFY_PHASES_FILE unset', async () => {
+  const dir = scratch();
+  try {
+    const seen = join(dir, 'seen.txt');
+    const script = join(dir, 'cmd.sh');
+    writeFileSync(script, `#!/bin/sh\nprintf '%s' "\${VERIFY_PHASES_FILE-<unset>}" > "${seen}"\nexit 0\n`);
+    chmodSync(script, 0o755);
+    const r = await runGate(
+      gateBase(dir, {
+        config: { command: ['sh', script] },
+        phasesFile: join(dir, 'missing-dir', 'phases.jsonl'),
+      }),
+    );
+    assert.equal(r.status, 'passed');
+    assert.equal(readFileSync(seen, 'utf8'), '<unset>');
+    assert.equal(r.phases, undefined);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('an aborted run still reports durationMs and exitKind aborted', async () => {
+  const dir = scratch();
+  try {
+    const ctl = new AbortController();
+    ctl.abort();
+    const r = await runGate(
+      gateBase(dir, {
+        signal: ctl.signal,
+        config: { command: [process.execPath, '-e', 'setTimeout(() => {}, 5000)'] },
+      }),
+    );
+    assert.equal(r.status, 'failed');
+    assert.equal(r.aborted, true);
+    assert.equal(r.exitKind, 'aborted');
+    assert.equal(typeof r.durationMs, 'number');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -6,6 +6,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { readPhases } from './phases.mts';
 import { runCommand as defaultRunCommand } from './run.mts';
 import { acquireGateLock, writeJsonAtomic } from '../../shared/lib/state.mts';
 import { changedFiles as defaultChangedFiles, contentKey as defaultContentKey } from './tree.mts';
@@ -42,6 +43,10 @@ interface Ledger {
 export interface GateResult {
   status: 'skipped' | 'passed' | 'failed' | 'contended';
   text: string;
+  // Set only when the command started.
+  durationMs?: number;
+  exitKind?: string;
+  phases?: string;
   [field: string]: unknown;
 }
 
@@ -414,6 +419,7 @@ interface GateRun {
   signal?: AbortSignal;
   deadline?: number;
   spawn: Spawn;
+  phasesFile?: string;
   cleanupDeadline?: number;
   onFailure?: (failure: Failure) => Record<string, unknown> | Promise<Record<string, unknown>>;
   contentKey: typeof defaultContentKey;
@@ -424,12 +430,35 @@ interface GateRun {
 const passMatches = (pass: any, key: ContentKey, hash: string): boolean =>
   Boolean(pass && keysEqual(pass, key) && pass.config === hash);
 
-const gateEnv = (d: GateRun, changed: { base: string }, changedPath: string) => ({
+const gateEnv = (d: GateRun, changed: { base: string }, changedPath: string, phasesFile?: string) => ({
   VERIFY_TRIGGER: d.trigger,
   VERIFY_BASE: changed.base,
   VERIFY_CHANGED_FILES: changedPath,
   VERIFY_FILE: d.trigger === 'edit' ? d.file : undefined, // undefined unsets an inherited value
+  VERIFY_PHASES_FILE: phasesFile,
 });
+
+// The empty phase file for this run, or undefined when it cannot be created (the run goes on
+// without the variable).
+function emptyPhaseFile(path: string | undefined): string | undefined {
+  if (!path) return undefined;
+  try {
+    writeFileSync(path, '');
+    return path;
+  } catch {
+    return undefined;
+  }
+}
+
+// The run's phase lines, then the file goes; never throws.
+function takePhases(path: string | undefined): string | undefined {
+  if (!path) return undefined;
+  const text = readPhases(path);
+  try {
+    rmSync(path, { force: true });
+  } catch {}
+  return text;
+}
 
 async function passResult(
   d: GateRun,
@@ -492,28 +521,36 @@ async function attempt(d: GateRun): Promise<GateResult> {
   });
   const changedPath = join(d.stateDir, 'changed.txt');
   writeTextAtomic(changedPath, changed.files.map((f) => `${f}\n`).join(''));
+  const phasesFile = emptyPhaseFile(d.phasesFile);
+  const env = gateEnv(d, changed, changedPath, phasesFile);
+  const started = performance.now();
   const run = await d.runCommand({
     spawn: d.spawn,
     argv: d.cfg.command,
     cwd: d.repoRoot,
-    env: gateEnv(d, changed, changedPath),
+    env,
     timeoutMs: d.cfg.timeoutSeconds * 1000,
     signal: d.signal,
     deadline: d.deadline,
     cleanupDeadline: d.cleanupDeadline,
   });
+  const durationMs = Math.round(performance.now() - started);
+  const phases = takePhases(phasesFile);
+  const timing = { durationMs, exitKind: run.exitKind, ...(phases ? { phases } : {}) };
   // An aborted run (the handler's deadline) touches no record; its result is discarded anyway.
   if (d.signal?.aborted || run.exitKind === 'aborted')
-    return { status: 'failed', aborted: true, text: `verify: ${cmd} was aborted.` };
-  if (run.exitKind === 'exit' && run.code === 0) return await passResult(d, key, hash, passFile, run.tail);
+    return { status: 'failed', aborted: true, text: `verify: ${cmd} was aborted.`, ...timing, exitKind: 'aborted' };
+  if (run.exitKind === 'exit' && run.code === 0)
+    return { ...(await passResult(d, key, hash, passFile, run.tail)), ...timing };
   if (d.trigger !== 'edit') rmSync(passFile, { force: true });
-  return await failedResult(d, cmd, run);
+  return { ...(await failedResult(d, cmd, run)), ...timing };
 }
 
 // -> {status: 'skipped'|'passed'|'failed'|'contended', text, detail?, tail?, failure?, ...onFailure()}
 // `tail` is set on a pass too: the captured output of the run, which may be ''.
 // `stateDir` is the tool's state folder (lock, private index, records). `onFailure(failure)` runs
-// under the gate lock, so its decision is serialized with every other run.
+// under the gate lock, so its decision is serialized with every other run. `phasesFile`, when set,
+// is emptied for the run, passed as VERIFY_PHASES_FILE and read back into `phases`.
 export async function runGate({
   repoRoot,
   trigger,
@@ -524,6 +561,7 @@ export async function runGate({
   deadline,
   spawn = localSpawn,
   lock = localLock,
+  phasesFile,
   cleanupDeadline,
   onFailure,
   contentKey = defaultContentKey,
@@ -539,6 +577,7 @@ export async function runGate({
   deadline?: number;
   spawn?: Spawn;
   lock?: Lock;
+  phasesFile?: string;
   cleanupDeadline?: number;
   onFailure?: (failure: Failure) => Record<string, unknown> | Promise<Record<string, unknown>>;
   contentKey?: typeof defaultContentKey;
@@ -559,6 +598,7 @@ export async function runGate({
       signal,
       deadline,
       spawn,
+      phasesFile,
       cleanupDeadline,
       onFailure,
       contentKey,
