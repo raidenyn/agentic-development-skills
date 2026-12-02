@@ -34,6 +34,10 @@ Per openspec/config.yaml brainstorm rule: must cover 2-3 alternatives with trade
 
 <!-- Decisions made during brainstorming -->
 
+## Decided without you
+
+<!-- Calls the decision policy says to list here; later steps add to it -->
+
 ## Open Questions
 
 <!-- Any remaining questions to resolve -->
