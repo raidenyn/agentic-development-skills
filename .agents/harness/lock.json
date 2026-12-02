@@ -2,7 +2,7 @@
   "version": 1,
   "tools": {
     "hook-runtime": {
-      "version": "0.6.0",
+      "version": "0.7.0",
       "files": {
         "claude.mjs": "bc02e31750b97dd54beb87ac8abb77a6da2783f56ae1c0eb29201bc9a7bd48ed",
         "cli.mjs": "2e35193211be412f1280082ed831ae3d8bf2cf8c7c7e59dbca3445bc0dd7c9e4",
@@ -32,11 +32,11 @@
         "lib/worker-entry.mjs": "fe6cd87e04ad01214023dbc390946ab05b4fc84bbb8c1e44273f293cd6a3debb",
         "opencode/index.mjs": "ea7c4c9b355fede5f2544f28e0e380a8b77b2ccea938858e984382a302faab16",
         "send.mjs": "0ee5c1e1002488c5a84a0a93bdde9eaa14548fd11c2cf10c6e22760ff4d36fcb",
-        "tool.json": "f29f15bfcee0b365dc19a8ab65728421e5e8b8f7864a45de541e6116ee8541c2"
+        "tool.json": "56a851457b496777c0f2b146059bf92641af27eb860753574af4b22fddfb3995"
       }
     },
     "hooked-rules": {
-      "version": "0.6.0",
+      "version": "0.7.0",
       "files": {
         "cli.mjs": "fccc090761314e53c6eff5850d65ef7929b1df2bce2c0880ec3f09a091324cef",
         "handler.mjs": "74af9133a71c649123828306d4750d5a5802c9e3a9ece55d6dba9b22b9a8048a",
@@ -52,11 +52,11 @@
         "lib/stops-config.mjs": "0ef7eb22493df499216f42a483c8b0bdc5cca858116f57f04623fc796250636f",
         "lib/stops.mjs": "5a3125ef526ae3da877b591ae970d78c104dbf5b077d007f452323f8aecb06f9",
         "lib/telemetry.mjs": "3b02ed061b25537b7f146fbb3cf78425060c6ed82278d5bff09ca135237d5513",
-        "tool.json": "a33da02b50c9acd366645d9f6c953dc933f2d74bc62a76427d19e24c7b3d742d"
+        "tool.json": "acfb2e02c1ff4ba6c4acf77639a9fc2285f0169650259305724ceba176c01a56"
       }
     },
     "verify-gate": {
-      "version": "0.4.0",
+      "version": "0.5.0",
       "files": {
         "cli.mjs": "e7bc00f5a7444b5a4b3c54ccaed4b6dde54fcdbc27b869f53d53af50c137b29d",
         "handler.mjs": "84c5e55ee60c4548c0bb20500edb80b3d61bc7a94f2d40ec47277909ea5ad88e",
@@ -70,7 +70,7 @@
         "lib/telemetry.mjs": "3b02ed061b25537b7f146fbb3cf78425060c6ed82278d5bff09ca135237d5513",
         "lib/tree.mjs": "563ad861cd89398f2423edccacae18d0706945d00ddd3de769abdf23d9b96cd7",
         "lib/triggers.mjs": "f513429acf9d6df30cf291bbe42b781e8f1450a395dcfc8e26cf7eae2ee4fd42",
-        "tool.json": "27d2bd09f7f225ab1515299c3fc8ff458ee60dab3d3c9264187203efe84c4b52"
+        "tool.json": "c0ada171865478110bb5d4beab208a4cb1995498daff1ada15edda0babd69ce9"
       }
     }
   }

@@ -27,8 +27,11 @@ The hook runtime must be installed first. The gate's `install` refuses without i
 | `VERIFY_FILE` | the edited file, repo-relative; set only for `edit` |
 | `VERIFY_BASE` | `git merge-base HEAD <base>`, else `HEAD`, else empty |
 | `VERIFY_CHANGED_FILES` | path of a file listing one changed path per line |
+| `VERIFY_PHASES_FILE` | path of an empty file the command may append phase lines to; unset by `cli.mjs run` |
 
 The changed list is the union of three sets: files that differ from `VERIFY_BASE` in the working tree, untracked files that are not ignored, and files whose bytes or stat data changed since the last full pass.
+
+- **Phase lines.** A run started from a hook sets `VERIFY_PHASES_FILE` to a file in the gate's state folder that is empty when the command starts, and reads it back after the command ends, while it still holds the gate lock. Append one JSON object per line: `{"phase": "build" | "test" | "lint" | "typecheck" | "other", "ms": <number>, "ok": <boolean>, "cached"?: <boolean>}`. `ms` must be a finite number of at least 0 and `ok`/`cached` booleans; a line that is not is ignored, an unknown phase counts as `other`, `ms` is rounded and capped at 86,400,000, and at most 32 valid lines are kept in file order. The file changes neither the command's exit code and output nor the gate's result, messages, blocks, pass record or proof; when it cannot be created, the run goes on without the variable. `node .agents/harness/verify-gate/cli.mjs run` does not set it, and unsets an inherited value.
 
 - **Pass and fail.** Exit 0 is a pass; anything else is a failure. A signal, a timeout (`timeoutSeconds`) and a command that cannot start count as failures too.
 - **Output.** Output is capped at 1 MiB, and the last 60 lines of a failing run go to the model. On an edit pass the same tail goes to the model as `verify: <command> passed after the edit of <file>: ...`, which is how a command hands it a note. A command that prints nothing on a pass stays silent.
@@ -74,6 +77,14 @@ Every trigger that reaches the gate first compares the working-tree content key 
 - **Manual runs.** A killed `verify-gate run` is not reaped, and a manual run that takes over a dead hook's lock does not reap that hook's recorded groups.
 - **Signals.** A signal that arrives before a charged result is delivered can drop the result without refunding its charge. The charge counts toward the limit, and the next turn end checks again.
 - **Pid reuse.** A dead hook's recorded group could, within 24 h, belong to an unrelated process of the same user.
+
+## Telemetry
+
+A run started from a hook that started the command can send one `harness.verify_run` record to the receiver in `~/.config/agent-harness/telemetry.json`; see the Telemetry section of the hook runtime skill for the settings file. A machine with no usable `endpoint` sends nothing.
+
+- **Which runs send.** Each `edit`, `task` and `turn-end` run that started the command sends one record. A run skipped by the no-change shortcut, a contended run, a run started with `cli.mjs run`, the `verify-pass` proof and every run on a machine without a receiver send nothing.
+- **The fields.** `trigger` (`edit`, `task`, `turn-end`), `status` (`passed`, `failed`), `exit_kind` (`exit`, `timeout`, `signal`, `aborted`, `spawn-error`), `duration_ms` (the command's wall time only: the lock wait, the content key and the changed list are excluded), `time_source` (`host`, `receipt` or `receipt-late`, from the runtime's `hostCreatedAt` and `receivedAt`), and `phases` when the command wrote valid phase lines, as `<phase>:<ms>:<ok>[:<cached>]` entries joined by `,`, with `1` or `0` for the flags. No command, file name or output is sent.
+- **Block fields.** On a failing turn end, `block_n` is the number of the block charged for this failure. It marks a charged block, not a delivered one: a later refund, such as a newer turn starting first or the block becoming a notice, is invisible in the record. `block_limit` is the per-failure limit or the session cap that stopped a block. Neither is set when the block counter was busy, when the root turn end had running subagents, on a pass, on an aborted run, or on another trigger.
 
 ## Making it fast
 
