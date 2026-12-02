@@ -25,7 +25,7 @@
         "lib/skill-path.mjs": "f12e70fabbae07e40e2bb8e044e1e068918eb5880b9ec7361ed7a60c4543445e",
         "lib/state.mjs": "c025d951d0bfc85d7f5d39ec7bbf818553eb6171f1fd8050583d4b03fdeeea10",
         "lib/supervisor.mjs": "7edc824ecce6d9f7e7efa6510c744fbe5975eb941cc7bae33f669db5d45edb20",
-        "lib/telemetry.mjs": "c53e608eb372f29fa75809844322639332c0df176b01222e50dfda0007bf2080",
+        "lib/telemetry.mjs": "3b02ed061b25537b7f146fbb3cf78425060c6ed82278d5bff09ca135237d5513",
         "lib/versions.mjs": "2db1e395d47e9be7cee78d8b4eae715808f03c884cf1ada3c97c7663278ec90a",
         "lib/worker-entry.mjs": "e6d5566525b9e94414bf134095015a54307e389b1c26693ac23fe9822c4c1e3f",
         "opencode/index.mjs": "ea7c4c9b355fede5f2544f28e0e380a8b77b2ccea938858e984382a302faab16",
@@ -48,7 +48,7 @@
         "lib/state.mjs": "c025d951d0bfc85d7f5d39ec7bbf818553eb6171f1fd8050583d4b03fdeeea10",
         "lib/stops-config.mjs": "0ef7eb22493df499216f42a483c8b0bdc5cca858116f57f04623fc796250636f",
         "lib/stops.mjs": "5a3125ef526ae3da877b591ae970d78c104dbf5b077d007f452323f8aecb06f9",
-        "lib/telemetry.mjs": "c53e608eb372f29fa75809844322639332c0df176b01222e50dfda0007bf2080",
+        "lib/telemetry.mjs": "3b02ed061b25537b7f146fbb3cf78425060c6ed82278d5bff09ca135237d5513",
         "tool.json": "a33da02b50c9acd366645d9f6c953dc933f2d74bc62a76427d19e24c7b3d742d"
       }
     },
@@ -62,7 +62,7 @@
         "lib/install.mjs": "525b9bdfe31676c6f409a1adcb1490fc3e42144ade0cfc719c69092c18877222",
         "lib/run.mjs": "96e7b95d966f6c2c28f4b206aa1ae99450a3e3c03ed0d7725165076a5e105c4c",
         "lib/state.mjs": "c025d951d0bfc85d7f5d39ec7bbf818553eb6171f1fd8050583d4b03fdeeea10",
-        "lib/telemetry.mjs": "c53e608eb372f29fa75809844322639332c0df176b01222e50dfda0007bf2080",
+        "lib/telemetry.mjs": "3b02ed061b25537b7f146fbb3cf78425060c6ed82278d5bff09ca135237d5513",
         "lib/tree.mjs": "563ad861cd89398f2423edccacae18d0706945d00ddd3de769abdf23d9b96cd7",
         "lib/triggers.mjs": "f513429acf9d6df30cf291bbe42b781e8f1450a395dcfc8e26cf7eae2ee4fd42",
         "tool.json": "27d2bd09f7f225ab1515299c3fc8ff458ee60dab3d3c9264187203efe84c4b52"

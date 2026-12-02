@@ -99,20 +99,38 @@ export function readEndpoint(home) {
   return `${url.origin}${withoutTrailingSlashes(url.pathname)}${url.search}`;
 }
 
-const attr = (key, value) => ({ key, value: { stringValue: value } });
+const attr = (key, value) => ({
+  key,
+  value: typeof value === 'number' ? { intValue: `${Math.trunc(value)}` } : { stringValue: value },
+});
 
-/** The OTLP/HTTP JSON payload for one harness event (design D3). */
-export function logRecord(event, nowMs) {
-  const attributes = [
+/** The record attributes for fields: no undefined and no non-finite number (design D5). */
+const fieldAttributes = (fields) =>
+  Object.entries(fields).flatMap(([key, value]) =>
+    value === undefined || (typeof value === 'number' && !Number.isFinite(value)) ? [] : [attr(key, value)],
+  );
+
+// The event time when the runtime gave a usable one, else the send time (design D5).
+const recordTimeMs = (event, nowMs) => {
+  const timeMs = event.timeMs;
+  return typeof timeMs === 'number' && Number.isFinite(timeMs) && timeMs > 0 ? Math.trunc(timeMs) : Math.trunc(nowMs);
+};
+
+const logRecordEntry = (event, nowMs) => ({
+  timeUnixNano: `${recordTimeMs(event, nowMs)}000000`,
+  body: { stringValue: event.name },
+  attributes: [
     attr('event.name', event.name),
     { key: 'event.version', value: { intValue: '1' } },
     attr('session.id', event.sessionId),
     attr('agent.id', event.agentId),
     attr('agent.host', event.host),
-    ...Object.entries(event.fields)
-      .filter(([, value]) => value !== undefined)
-      .map(([key, value]) => attr(key, value)),
-  ];
+    ...fieldAttributes(event.fields),
+  ],
+});
+
+/** The OTLP/HTTP JSON payload for several harness events: one resource and one scope (design D5). */
+export function logRecords(events, nowMs) {
   return {
     resourceLogs: [
       {
@@ -120,13 +138,7 @@ export function logRecord(event, nowMs) {
         scopeLogs: [
           {
             scope: { name: SERVICE_NAME },
-            logRecords: [
-              {
-                timeUnixNano: `${nowMs}000000`,
-                body: { stringValue: event.name },
-                attributes,
-              },
-            ],
+            logRecords: events.map((event) => logRecordEntry(event, nowMs)),
           },
         ],
       },
@@ -134,8 +146,13 @@ export function logRecord(event, nowMs) {
   };
 }
 
-/** Posts one record to `<endpoint>/v1/logs` and swallows every failure, including a slow receiver. */
-export async function postEvent(endpoint, event, send, timeoutMs = SEND_TIMEOUT_MS) {
+/** The OTLP/HTTP JSON payload for one harness event (design D3). */
+export function logRecord(event, nowMs) {
+  return logRecords([event], nowMs);
+}
+
+/** Posts records to `<endpoint>/v1/logs` and swallows every failure, including a slow receiver. */
+export async function postRecords(endpoint, events, send, timeoutMs = SEND_TIMEOUT_MS) {
   try {
     // Resolved per call, never captured at module load: tests replace the global fetch.
     const post = send ?? globalThis.fetch;
@@ -145,9 +162,14 @@ export async function postEvent(endpoint, event, send, timeoutMs = SEND_TIMEOUT_
     await post(target.toString(), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(logRecord(event, Date.now())),
+      body: JSON.stringify(logRecords(events, Date.now())),
       redirect: 'error',
       signal: AbortSignal.timeout(Math.max(1, timeoutMs)),
     });
   } catch {}
+}
+
+/** Posts one record to `<endpoint>/v1/logs` and swallows every failure, including a slow receiver. */
+export async function postEvent(endpoint, event, send, timeoutMs = SEND_TIMEOUT_MS) {
+  await postRecords(endpoint, [event], send, timeoutMs);
 }

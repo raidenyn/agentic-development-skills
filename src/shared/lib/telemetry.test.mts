@@ -5,7 +5,16 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { tempDir } from '../../../tests/support/temp.mts';
 import type { HarnessEventRecord } from './telemetry.types.mts';
-import { ensureTelemetrySettings, homeFolder, logRecord, postEvent, readEndpoint, settingsPath } from './telemetry.mts';
+import {
+  ensureTelemetrySettings,
+  homeFolder,
+  logRecord,
+  logRecords,
+  postEvent,
+  postRecords,
+  readEndpoint,
+  settingsPath,
+} from './telemetry.mts';
 
 const SETTINGS = ['.config', 'agent-harness', 'telemetry.json'];
 
@@ -129,8 +138,54 @@ test('readEndpoint trims slashes', async () => {
   await r.cleanup();
 });
 
-test('logRecord has the OTLP shape', () => {
+/** The only log record of a payload, as plain data. */
+const firstRecord = (value: object) => JSON.parse(JSON.stringify(value)).resourceLogs[0].scopeLogs[0].logRecords[0];
+
+/** The attribute map of the only log record of a payload. */
+const attributesOf = (value: object): Record<string, unknown> => {
+  const record = firstRecord(value);
+  return Object.fromEntries(record.attributes.map((a: { key: string; value: unknown }) => [a.key, a.value]));
+};
+
+test('harness.versions is unchanged', () => {
   assert.deepEqual(logRecord(event, 5), payload(5));
+  assert.deepEqual(logRecords([event], 5), payload(5));
+});
+
+test('a number field is an intValue and a string stays stringValue', () => {
+  const attrs = attributesOf(logRecord({ ...event, fields: { duration_ms: 1234.7, trigger: 'edit' } }, 5));
+  assert.deepEqual(attrs.duration_ms, { intValue: '1234' });
+  assert.deepEqual(attrs.trigger, { stringValue: 'edit' });
+});
+
+test('a non-finite number field is left out', () => {
+  const record = { ...event, fields: { x: Number.NaN, y: Number.POSITIVE_INFINITY, keep: 'yes' } };
+  const attrs = attributesOf(logRecord(record, 5));
+  assert.equal(attrs.x, undefined);
+  assert.equal(attrs.y, undefined);
+  assert.deepEqual(attrs.keep, { stringValue: 'yes' });
+});
+
+test('timeMs is used when it is finite and positive', () => {
+  const timeOf = (timeMs?: number) => firstRecord(logRecord({ ...event, timeMs }, 5)).timeUnixNano;
+  assert.equal(timeOf(1700000000123.9), '1700000000123000000');
+  for (const timeMs of [Number.NaN, Number.POSITIVE_INFINITY, -1, 0]) assert.equal(timeOf(timeMs), '5000000');
+  assert.equal(timeOf(), '5000000');
+});
+
+test('several records in one request', async () => {
+  const other: HarnessEventRecord = { ...event, name: 'harness.verify_run', fields: { duration_ms: 12 } };
+  const { calls, send } = fakeSend();
+  await postRecords('http://127.0.0.1:4318', [event, other], send);
+
+  assert.equal(calls.length, 1);
+  const body = JSON.parse(String(calls[0].init.body));
+  assert.equal(calls[0].url, 'http://127.0.0.1:4318/v1/logs');
+  assert.equal(body.resourceLogs.length, 1);
+  const records = body.resourceLogs[0].scopeLogs[0].logRecords;
+  assert.equal(records.length, 2);
+  assert.equal(records[0].body.stringValue, 'harness.versions');
+  assert.equal(records[1].body.stringValue, 'harness.verify_run');
 });
 
 test('readEndpoint and postEvent keep the base path, the query and a clean path', async () => {
