@@ -44,7 +44,7 @@
         "lib/pointers.mjs": "64288598685ae514f0b54ff42c6fe6e7f343914137a49b87e5789c0f088aa61d",
         "lib/rules.mjs": "448d3085c3f9e5143b6e24546e8dfb7d77ef912116e2b47dcf07a92303e8c266",
         "lib/run-mark.mjs": "5dd69f8fd7dd524d19f61cd36a768a2385018f6e8a39e894a4e67b94e01298d8",
-        "lib/session.mjs": "eda39f4509f74f2d572a47e5102545359cc623701c017429db5974723a3102dc",
+        "lib/session.mjs": "a0746511257d8705c407bab0a34f46d804e80e70ab47b285ee048d1d75737df2",
         "lib/state.mjs": "c025d951d0bfc85d7f5d39ec7bbf818553eb6171f1fd8050583d4b03fdeeea10",
         "lib/stops-config.mjs": "0ef7eb22493df499216f42a483c8b0bdc5cca858116f57f04623fc796250636f",
         "lib/stops.mjs": "5a3125ef526ae3da877b591ae970d78c104dbf5b077d007f452323f8aecb06f9",

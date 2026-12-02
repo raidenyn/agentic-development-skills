@@ -9,7 +9,7 @@ import { after, describe, test } from 'node:test';
 import { fakeRepo } from '../../../tests/support/temp.mts';
 
 import { holdLock } from './ledger.mts';
-import { readSession, recordSession, sessionDir, SESSION_FILE, withSession } from './session.mts';
+import { readSession, recordSession, sessionDir, SESSION_FILE, withSession, writeSession } from './session.mts';
 import h from '../handler.mts';
 
 const cleanups: any = [];
@@ -351,6 +351,51 @@ test('a session file with a malformed change set is corrupt and is repaired', as
     assert.equal(await call(h, r, shellAfter('ls')), null);
     assert.deepEqual(stored(r), empty(), 'the next event replaces it with valid state');
   }
+});
+
+// ---- run stop records ---------------------------------------------------------------------------
+
+test('a version-1 file without runStops reads as no run stop records', async () => {
+  const r = await repo();
+  mkdirSync(sessionDirOf(r), { recursive: true });
+  writeFileSync(sessionPath(r), JSON.stringify({ version: 1, changes: [], applied: true, stops: [] }));
+  const { state, corrupt } = readSession(sessionDirOf(r));
+  assert.equal(corrupt, false);
+  assert.deepEqual(state.runStops ?? [], []);
+});
+
+test('a bad runStops value or entry is corrupt', async () => {
+  const r = await repo();
+  mkdirSync(sessionDirOf(r), { recursive: true });
+  const malformed = [
+    { ...empty(), runStops: {} },
+    { ...empty(), runStops: [{ launchKey: '', phase: 'plan', id: 'x' }] },
+    { ...empty(), runStops: [{ launchKey: 'o/r#38 attempt 1', phase: 'done', id: 'x' }] },
+  ];
+  for (const state of malformed) {
+    writeFileSync(sessionPath(r), JSON.stringify(state));
+    assert.equal(readSession(sessionDirOf(r)).corrupt, true, `${JSON.stringify(state.runStops)} is corrupt`);
+  }
+});
+
+test('runStops round-trips through the session file', async () => {
+  const r = await repo();
+  mkdirSync(sessionDirOf(r), { recursive: true });
+  const runStops = [
+    { launchKey: 'o/r#38 attempt 1', phase: 'plan', id: 'a' },
+    { launchKey: 'o/r#38 attempt 1', phase: 'implement', id: 'b' },
+  ];
+  writeSession(sessionDirOf(r), { ...empty(), runStops });
+  const { state, corrupt } = readSession(sessionDirOf(r));
+  assert.equal(corrupt, false);
+  assert.deepEqual(state.runStops, runStops);
+});
+
+test('an empty runStops is not written', async () => {
+  const r = await repo();
+  mkdirSync(sessionDirOf(r), { recursive: true });
+  writeSession(sessionDirOf(r), { ...empty(), runStops: [] });
+  assert.equal(Object.hasOwn(stored(r), 'runStops'), false);
 });
 
 test('a compaction leaves the session file byte-identical', async () => {

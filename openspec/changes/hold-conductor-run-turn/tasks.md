@@ -8,7 +8,7 @@ Every task that changes `src/hooked-rules/` ends with `pnpm run harness:update` 
 
 ## 2. Session records
 
-- [ ] 2.1 Add `RunStopRecord {launchKey, phase, id}` and an optional `runStops?` to `SessionState` (`session.types.mts`); `parseSession` reads a missing key as no records, rejects a non-array or a bad entry as corrupt, keeps `version` 1; `empty()` is unchanged and the key is written only when not empty. New unit tests in `session.test.mts`, including a version-1 file without the key; no existing test changes (spec "Run stop records and release" › Older session file).
+- [x] 2.1 Add `RunStopRecord {launchKey, phase, id}` and an optional `runStops?` to `SessionState` (`session.types.mts`); `parseSession` reads a missing key as no records, rejects a non-array or a bad entry as corrupt, keeps `version` 1; `empty()` is unchanged and the key is written only when not empty. New unit tests in `session.test.mts`, including a version-1 file without the key; no existing test changes (spec "Run stop records and release" › Older session file).
 
 ## 3. Turn end with two predicates
 

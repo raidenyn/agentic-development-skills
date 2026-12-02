@@ -1,7 +1,7 @@
 // The session-wide state (spec "Session state"): one file per session in the Git-common session
 // directory, so every agent context of the session shares it across the repository's worktrees. It
 // keeps the facts the turn end reads — the change names of successful `openspec` calls, the apply flag
-// and the stop blocks already recorded. Type-only: never emitted.
+// and the stop blocks and run stop records already recorded. Type-only: never emitted.
 import type { HoldLockOptions } from './ledger.types.mts';
 
 // What names a session: its repository, host and host session id. The session file and its lock are
@@ -23,6 +23,15 @@ export interface StopRecord {
   id: string;
 }
 
+export interface RunStopRecord {
+  /** The launch key of the run mark; with `phase`, names the one phase the block held open. */
+  launchKey: string;
+  /** The phase the block held open. */
+  phase: 'plan' | 'implement';
+  /** The block's id, so its release removes exactly the record it wrote. */
+  id: string;
+}
+
 export interface SessionState {
   version: 1;
   /** The `--change` names of successful `openspec` calls, newest last, at most 20. */
@@ -31,6 +40,8 @@ export interface SessionState {
   applied: boolean;
   /** The stop blocks already recorded, newest last, at most 40. */
   stops: StopRecord[];
+  /** The conductor phases already blocked, newest last, at most 40; the key is absent when empty. */
+  runStops?: RunStopRecord[];
 }
 
 // fn returns the next session state and the value to hand back. It returns null to write nothing;
