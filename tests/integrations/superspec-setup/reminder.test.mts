@@ -138,13 +138,21 @@ test('reminder only points', () => {
   );
   const lines = body.trim().split('\n');
   assert.ok(lines.length <= 6, `the body has ${lines.length} lines, over 6`);
-  for (const place of [
+  const places = [
     'openspec instructions <step> --change <name>',
     'finalize',
     'openspec/schemas/superspec/schema.yaml',
     'openspec/decision-policy.md',
-  ]) {
+  ];
+  for (const place of places) {
     assert.ok(body.includes(place), `the body names ${place}`);
+  }
+  // A line that names no place states what to do, which the schema or the policy already says.
+  for (const line of lines) {
+    assert.ok(
+      places.some((place) => line.includes(place)),
+      `the line points to a place: ${line}`,
+    );
   }
 });
 
