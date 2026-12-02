@@ -1,0 +1,24 @@
+diff --git a/openspec/schemas/superspec/.superspec-source.yaml b/openspec/schemas/superspec/.superspec-source.yaml
+new file mode 100644
+index 0000000..0a33182
+--- /dev/null
++++ b/openspec/schemas/superspec/.superspec-source.yaml
+@@ -0,0 +1,6 @@
++# Written by superspec-setup: the fork commit this schema copy came from.
++# superspec-setup reads it as the base of a three-way update. Do not edit.
++source: https://github.com/raidenyn/superspec
++ref: main
++commit: 1469308f193bc406487da8403900051df0960652
++installed: 2026-12-01
+diff --git a/tmp/opencode/superspec-migrate-run/.git/superspec-migrate/theirs/schema.yaml b/openspec/schemas/superspec/schema.yaml
+index 32740de..9a1b83e 100644
+--- a/tmp/opencode/superspec-migrate-run/.git/superspec-migrate/theirs/schema.yaml
++++ b/openspec/schemas/superspec/schema.yaml
+@@ -176,6 +176,7 @@ artifacts:
+       - Each task MUST be a checkbox: `- [ ] X.Y Task description`
+       - Tasks should be small enough to complete in one session
+       - Order tasks by dependency (what must be done first?)
++      - Leave a task unticked when it depends on an unmerged change, and name that change in the task line.
+ 
+       Reference specs for what needs to be built and design.md for how to
+       build it.
