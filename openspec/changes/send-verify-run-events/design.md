@@ -93,7 +93,9 @@ a `reports` field in the handler result (changes the validated result shape). Se
   report, `deadlineAt > now` and `readEndpoint(homeFolder())` gives an address, it spawns `process.execPath` on `send.<ext>` next to the entry (extension
   from `import.meta.url`, as `supervisor.mts` does for `worker-entry`) with one JSON argument
   `{records, deadlineAt}`, `detached: true`, `stdio: 'ignore'`, `windowsHide`, and `unref()`; every error
-  is swallowed. The signal and crash paths start nothing. `main()` in process (tests) returns `reports` and
+  is swallowed. The detached payload is capped at 24 KiB: records are dropped from the end until the
+  serialized payload fits, so a large record set cannot exceed the OS command-line limit (the budget
+  rule drops what does not fit silently). The signal and crash paths start nothing. `main()` in process (tests) returns `reports` and
   starts nothing; a delegated call returns the delegate copy's `reports`, so the delegating entry sends
   them (both copies need this version; with an older copy the reports are dropped, which the hook-runtime
   skill notes).
