@@ -104,6 +104,9 @@ a `reports` field in the handler result (changes the validated result shape). Se
   which yields one timer turn (so the result is returned first, as `reportSessionStart` does), reads the
   endpoint, and posts with the remaining time to `deadlineAt`. No process is started, so Bun is not an
   issue. A dispatch that `run` drops because the session turned foreign (`null`) drops its reports too.
+  The send may precede the host effect the result causes (a synthetic turn-end message, a queued
+  system text); it may not precede the dispatch result, and it never delays the hook: waiting for a
+  queued prompt or session text would outlast the 1-second budget and lose the report.
 - `scripts/affected.mts` `RUNTIME_EDGES` gains `['src/hook-runtime/lib/send-start.mts',
   ['src/hook-runtime/send.mts']]`.
 
