@@ -10,9 +10,9 @@
 
 - **Branch**: `fix/project-ready-main-failure`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/agentic-development-skills/pull/121`
+- **Archive**: `openspec/changes/archive/2026-12-02-hold-items-with-unreadable-blockers/`, specs synced: yes
 
 ---
 
