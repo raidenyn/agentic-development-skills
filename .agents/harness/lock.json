@@ -36,9 +36,9 @@
       "version": "0.5.0",
       "files": {
         "cli.mjs": "fccc090761314e53c6eff5850d65ef7929b1df2bce2c0880ec3f09a091324cef",
-        "handler.mjs": "e1ebe0586875e19485001dd3bc9ad2f85ae9137e8fae261221bf892dfc045db8",
+        "handler.mjs": "b7fd8e4cb728af912cf1d7ba9b2dbb92829f6d8432d0aaa3588d30a13a6a92f4",
         "lib/config.mjs": "afcabd0f71591de520665f08798e5456e5abdb6ed95bb4ff6a79f24739270d40",
-        "lib/deliver.mjs": "1fcc86047f76d3c17edf14ad4a4f67b4aaafd6e75c7f5ad646b873aeac50a786",
+        "lib/deliver.mjs": "05015ecca5143b0f2a2344cf3b8ce077f723ebfcd5775786cf9a3094e1b400c4",
         "lib/install.mjs": "525b9bdfe31676c6f409a1adcb1490fc3e42144ade0cfc719c69092c18877222",
         "lib/ledger.mjs": "79d7e56a11c2ebe38bbc5558d0597562ff68d66272fc46d033262ebce0ffb235",
         "lib/pointers.mjs": "64288598685ae514f0b54ff42c6fe6e7f343914137a49b87e5789c0f088aa61d",

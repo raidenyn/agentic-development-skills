@@ -1,7 +1,7 @@
 // Type-only declarations of the hooked-rules handler: its injectable seams. Never emitted.
 import type { LedgerOptions } from './lib/ledger.types.mts';
 import type { RuleLoad, RuleOptions } from './lib/rules.types.mts';
-import type { UseSession } from './lib/session.types.mts';
+import type { SessionState, UseSession } from './lib/session.types.mts';
 
 export type LoadRules = (repoRoot: string, options?: RuleOptions) => RuleLoad;
 
@@ -16,4 +16,12 @@ export interface Env {
 export interface StopBlock {
   block: string;
   release: () => Promise<void>;
+}
+
+// One predicate's contribution to a turn-end block: its text, the records it adds in the same write,
+// and the ids its release removes.
+export interface StopPart {
+  text: string;
+  add(state: SessionState): SessionState;
+  ids: string[];
 }

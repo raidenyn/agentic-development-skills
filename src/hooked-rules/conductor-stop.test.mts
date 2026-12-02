@@ -1,0 +1,320 @@
+// The conductor-phase-open stop predicate (spec "Run mark as the predicate reads it",
+// "Conductor-phase-open predicate", "Conductor stop text", "Run stop records and release"): a
+// conductor rule plus an open run mark blocks the main context's turn end once per phase, the
+// conductor line and that rule's capped text are joined with the finalize part when both predicates
+// fire, and the one release removes exactly the run stop and stop records the block wrote. The
+// predicate does not read the session's apply flag and never depends on a sibling worktree's mark.
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { after, test } from 'node:test';
+import { fakeRepo } from '../../tests/support/temp.mts';
+
+import handlerMod from './handler.mts';
+import { CONDUCTOR_LINE } from './lib/deliver.mts';
+import { holdLock } from './lib/ledger.mts';
+import { sessionDir, SESSION_FILE } from './lib/session.mts';
+import { StopError } from './lib/stops.mts';
+const h = handlerMod;
+
+const CONDUCTOR = 'conductor-phase-open';
+const FINALIZE = 'superspec-finalize-pending';
+const BOTH = { stops: [CONDUCTOR, FINALIZE] };
+const LAUNCH = 'o/r#38 attempt 1';
+const CONDUCTOR_TEXT = 'Hand off before you stop.';
+const FINALIZE_TEXT = 'Finalize before you stop.';
+
+// The spec's exact texts, pinned as literals so a change to the production exports fails the tests
+// rather than moving the expectations with it.
+const conductorLine = (launchKey: any, phase: any) =>
+  `Conductor run \`${launchKey}\` is in phase \`${phase}\` and has not handed it off. Go on by the schema's steps (\`openspec instructions <step> --change <name>\`) and \`openspec/decision-policy.md\`. If the phase is done, record the hand-off in the run mark as \`task-run\` says; if you are waiting for the owner, say so and end the turn. The next stop in this phase is not blocked.`;
+const stopLine = (name: any) =>
+  `Change \`${name}\` has an apply receipt and no finalize receipt. Run verify if it has not run, then finalize now. If a rule requires you to ask the user, or the user told you to stop, say which and end your turn; the next stop is not blocked.`;
+
+const cleanups: any = [];
+after(async () => {
+  for (const cleanup of cleanups.reverse()) await cleanup();
+});
+
+// A rule file: `---` frontmatter with a pointer, then a body.
+const RULE = (frontmatter: any, body = 'Rule body.\n') => `---\npointer: "see AGENTS.md"\n${frontmatter}\n---\n${body}`;
+const CONDUCTOR_RULE = RULE('stops: ["conductor-phase-open"]', `${CONDUCTOR_TEXT}\n`);
+const FINALIZE_RULE = RULE('stops: ["superspec-finalize-pending"]', `${FINALIZE_TEXT}\n`);
+const APPLY = '# Apply\n\n**Iteration**: 1\n';
+const changePath = (...parts: any[]) => join('openspec', 'changes', ...parts);
+
+async function repo(files = {}) {
+  const r = await fakeRepo({ files });
+  cleanups.push(r.cleanup);
+  return r;
+}
+
+const stateDirOf = (r: any, agent = 'main') => join(r.dir, '.state', agent);
+const sessionDirOf = (r: any) => sessionDir({ repoRoot: r.dir, host: 'claude-code', sessionId: 's1' });
+const sessionPath = (r: any) => join(sessionDirOf(r), SESSION_FILE);
+const stored = (r: any) => JSON.parse(readFileSync(sessionPath(r), 'utf8'));
+
+// An armed or unarmed session, as arming and the `openspec --change` calls would have left it.
+function seed(r: any, state: any) {
+  mkdirSync(sessionDirOf(r), { recursive: true });
+  writeFileSync(sessionPath(r), JSON.stringify(state));
+}
+
+// The mark a conductor-started task thread writes in its worktree.
+const markPath = (r: any) => join(r.dir, '.git', 'agent-harness', 'conductor-run.json');
+const openMark = (phase: any = 'plan', launchKey: any = LAUNCH) => ({ launchKey, phase, handoff: null });
+function writeMark(r: any, mark: any) {
+  mkdirSync(dirname(markPath(r)), { recursive: true });
+  writeFileSync(markPath(r), JSON.stringify(mark));
+}
+
+/**
+ * A repo with the conductor rule, and optionally a finalize rule, a pending change and a seeded
+ * session.
+ */
+async function conductorRepo(files: Record<string, string> = {}, state?: any) {
+  const r = await repo({ '.agents/hooked-rules/repo-conductor-run.md': CONDUCTOR_RULE, ...files });
+  if (state !== undefined) seed(r, state);
+  return r;
+}
+
+interface ContextOptions {
+  agentId?: string;
+  config?: Record<string, any>;
+}
+
+function context(r: any, { agentId = 'main', config = BOTH }: ContextOptions = {}) {
+  return {
+    repoRoot: r.dir,
+    host: 'claude-code',
+    sessionId: 's1',
+    agentId,
+    deadline: Date.now() + 20000,
+    signal: new AbortController().signal,
+    stateDir: stateDirOf(r, agentId),
+    config,
+    proof: async () => null,
+    trace: () => {},
+    failClosed: () => {},
+  };
+}
+
+/** @param {any} r @param {any} event @param {ContextOptions} [opts] */
+const call = (r: any, event: any, opts: any = {}): any => h.handle(structuredClone(event), context(r, opts));
+const turnEnd = (background = 0): any => ({ type: 'turn.end', host: 'claude-code', background });
+
+test('the exported conductor line is the spec text', () => {
+  assert.equal(CONDUCTOR_LINE(LAUNCH, 'plan'), conductorLine(LAUNCH, 'plan'));
+});
+
+test('open phase blocks', async () => {
+  const r = await conductorRepo();
+  writeMark(r, openMark());
+  const out = await call(r, turnEnd());
+  assert.ok(out !== null && typeof out.block === 'string', 'the turn end is blocked');
+  assert.equal(out.block, `${conductorLine(LAUNCH, 'plan')}\n\n${CONDUCTOR_TEXT}`);
+  const { runStops } = stored(r);
+  assert.equal(runStops.length, 1, 'one run stop record');
+  assert.equal(runStops[0].launchKey, LAUNCH);
+  assert.equal(runStops[0].phase, 'plan');
+  assert.equal(typeof runStops[0].id, 'string');
+  assert.notEqual(runStops[0].id, '');
+});
+
+test('same phase is released', async () => {
+  const r = await conductorRepo();
+  writeMark(r, openMark());
+  assert.ok((await call(r, turnEnd()))?.block, 'the phase blocks once');
+  assert.equal(await call(r, turnEnd()), null, 'the same phase does not block again');
+  assert.equal(stored(r).runStops.length, 1, 'no second record');
+});
+
+test('implement phase blocks again', async () => {
+  const r = await conductorRepo();
+  writeMark(r, openMark());
+  assert.ok((await call(r, turnEnd()))?.block);
+  writeMark(r, openMark('implement'));
+  const out = await call(r, turnEnd());
+  assert.ok(out !== null, 'a new phase blocks again');
+  assert.ok(out.block.startsWith(conductorLine(LAUNCH, 'implement')));
+  const { runStops } = stored(r);
+  assert.equal(runStops.length, 2, 'the implement phase is its own record');
+  assert.deepEqual(
+    runStops.map(({ launchKey, phase }: any) => ({ launchKey, phase })),
+    [
+      { launchKey: LAUNCH, phase: 'plan' },
+      { launchKey: LAUNCH, phase: 'implement' },
+    ],
+  );
+});
+
+test('handed off passes', async () => {
+  for (const handoff of ['plan-reported', 'waiting', 'pr-armed']) {
+    const r = await conductorRepo();
+    writeMark(r, { ...openMark(), handoff });
+    assert.equal(await call(r, turnEnd()), null, `${handoff} passes`);
+    assert.equal(existsSync(sessionPath(r)), false, `${handoff} records nothing`);
+  }
+});
+
+test('no mark passes', async () => {
+  const r = await conductorRepo();
+  assert.equal(await call(r, turnEnd()), null);
+  assert.equal(existsSync(sessionPath(r)), false, 'nothing is written');
+});
+
+test('subagent passes', async () => {
+  const r = await conductorRepo();
+  writeMark(r, openMark());
+  assert.equal(await call(r, turnEnd(), { agentId: 'sub' }), null, 'only the main agent blocks');
+  assert.equal(existsSync(sessionPath(r)), false, 'a subagent records nothing');
+});
+
+test('background passes', async () => {
+  const r = await conductorRepo();
+  writeMark(r, openMark());
+  assert.equal(await call(r, turnEnd(1)), null, 'running subagents pass');
+  assert.equal(existsSync(sessionPath(r)), false, 'nothing is recorded');
+});
+
+test('switched on without a rule passes', async () => {
+  const r = await repo();
+  assert.equal(await call(r, turnEnd()), null, 'a predicate with no rule blocks nothing');
+  assert.equal(existsSync(sessionPath(r)), false, 'nothing is written');
+});
+
+test('not switched on passes', async () => {
+  const r = await conductorRepo();
+  writeMark(r, openMark());
+  assert.equal(await call(r, turnEnd(), { config: { stops: [FINALIZE] } }), null);
+  assert.equal(existsSync(sessionPath(r)), false, 'nothing is written');
+});
+
+test('malformed mark rejects', async () => {
+  const r = await conductorRepo();
+  writeMark(r, { ...openMark(), handoff: 'done' });
+  await assert.rejects(call(r, turnEnd()), StopError);
+  assert.equal(existsSync(sessionPath(r)), false, 'nothing is written');
+});
+
+test('unarmed session still blocks for the conductor', async () => {
+  const r = await conductorRepo({}, { version: 1, changes: [], applied: false, stops: [] });
+  writeMark(r, openMark());
+  const out = await call(r, turnEnd());
+  assert.ok(out?.block, 'the conductor predicate does not depend on the apply flag');
+  assert.equal(stored(r).runStops.length, 1);
+});
+
+test('release re-arms', async () => {
+  const r = await conductorRepo();
+  writeMark(r, openMark());
+  const out = await call(r, turnEnd());
+  assert.ok(out?.block);
+  assert.equal(stored(r).runStops.length, 1);
+  await out.release();
+  assert.deepEqual(stored(r).runStops ?? [], [], 'the release removes the run stop record');
+  assert.ok((await call(r, turnEnd()))?.block, 'the same phase blocks again');
+});
+
+test('both predicates join', async () => {
+  const r = await conductorRepo(
+    {
+      '.agents/hooked-rules/z-finalize.md': FINALIZE_RULE,
+      [changePath('add-x', 'apply.md')]: APPLY,
+    },
+    { version: 1, changes: ['add-x'], applied: true, stops: [] },
+  );
+  writeMark(r, openMark());
+  const out = await call(r, turnEnd());
+  assert.ok(out?.block);
+  assert.equal(
+    out.block,
+    `${conductorLine(LAUNCH, 'plan')}\n\n${CONDUCTOR_TEXT}\n\n${stopLine('add-x')}\n\n${FINALIZE_TEXT}`,
+    'the conductor part comes first, then the finalize part',
+  );
+  const state = stored(r);
+  assert.equal(state.stops.length, 1, 'one finalize record');
+  assert.equal(state.stops[0].change, 'add-x');
+  assert.equal(state.runStops.length, 1, 'one run stop record');
+  await out.release();
+  assert.deepEqual(stored(r).stops, [], 'the release removes the finalize record');
+  assert.deepEqual(stored(r).runStops ?? [], [], 'and the run stop record');
+});
+
+test('only the unrecorded part blocks', async () => {
+  const seeded = { launchKey: LAUNCH, phase: 'plan', id: 'seed-id' };
+  const r = await conductorRepo(
+    {
+      '.agents/hooked-rules/z-finalize.md': FINALIZE_RULE,
+      [changePath('add-x', 'apply.md')]: APPLY,
+    },
+    { version: 1, changes: ['add-x'], applied: true, stops: [], runStops: [seeded] },
+  );
+  writeMark(r, openMark());
+  const out = await call(r, turnEnd());
+  assert.ok(out?.block);
+  assert.equal(out.block, `${stopLine('add-x')}\n\n${FINALIZE_TEXT}`, 'the recorded phase contributes no part');
+  await out.release();
+  const state = stored(r);
+  assert.deepEqual(state.stops, [], 'the finalize record is released');
+  assert.deepEqual(state.runStops, [seeded], 'the seeded run stop record is left alone');
+});
+
+test('mark in a sibling worktree only', async () => {
+  const r = await conductorRepo();
+  const worktree = join(r.dir, '.git', 'worktrees', 't1');
+  mkdirSync(join(worktree, 'agent-harness'), { recursive: true });
+  writeFileSync(join(worktree, 'gitdir'), `${join(r.dir, 'wt')}/.git\n`);
+  writeFileSync(join(worktree, 'agent-harness', 'conductor-run.json'), JSON.stringify(openMark()));
+  assert.equal(await call(r, turnEnd()), null, "another worktree's mark does not hold this checkout");
+  assert.equal(existsSync(sessionPath(r)), false, 'nothing is written');
+});
+
+test('older session file keeps its fields', async () => {
+  const seeded = { version: 1, changes: ['add-x'], applied: true, stops: [] };
+  const r = await conductorRepo({}, seeded);
+  writeMark(r, openMark());
+  assert.ok((await call(r, turnEnd()))?.block);
+  const after = stored(r);
+  assert.deepEqual(
+    { ...after, runStops: after.runStops.map(({ launchKey, phase }: any) => ({ launchKey, phase })) },
+    { ...seeded, runStops: [{ launchKey: LAUNCH, phase: 'plan' }] },
+  );
+});
+
+test('lock held at turn end', async () => {
+  const r = await conductorRepo();
+  writeMark(r, openMark());
+  const held = await holdLock(sessionDirOf(r));
+  try {
+    await assert.rejects(call(r, turnEnd()), (error: any) => {
+      assert.ok(error instanceof Error);
+      assert.equal(error.message, 'the session lock could not be won in time');
+      return true;
+    });
+  } finally {
+    await held.release();
+  }
+  assert.deepEqual(existsSync(sessionPath(r)) ? (stored(r).runStops ?? []) : [], [], 'no run stop record is written');
+});
+
+test('the 40 newest run records are kept', async () => {
+  const records = Array.from({ length: 40 }, (_, i) => ({
+    launchKey: `other/r#${i} attempt 1`,
+    phase: 'plan',
+    id: `id-${i}`,
+  }));
+  const r = await conductorRepo({}, { version: 1, changes: [], applied: false, stops: [], runStops: records });
+  writeMark(r, openMark());
+  assert.ok((await call(r, turnEnd()))?.block);
+  const { runStops } = stored(r);
+  assert.equal(runStops.length, 40, 'the write keeps 40 records');
+  assert.equal(
+    runStops.some((record: any) => record.id === 'id-0'),
+    false,
+    'the oldest record is dropped',
+  );
+  assert.equal(runStops[0].id, 'id-1', 'the rest keep their order');
+  assert.equal(runStops.at(-1).launchKey, LAUNCH, 'the new record is the newest');
+  assert.equal(runStops.at(-1).phase, 'plan');
+});

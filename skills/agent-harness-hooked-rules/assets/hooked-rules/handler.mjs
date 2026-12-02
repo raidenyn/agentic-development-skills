@@ -5,18 +5,27 @@
 // change names the turn end reads. Outside an applying `requires` gate any failure passes the host's
 // call with the manual text (design D6); a gate arms fail-closed, resolves its proofs in parallel
 // under a cutoff 1.5 s before its deadline, and declares a 20 s `tool.before` budget.
-import { decide, requiredRules, requiresDenial, stopText, PROOF_RESERVE_MS } from './lib/deliver.mjs';
+import {
+  blockText,
+  CONDUCTOR_LINE,
+  decide,
+  requiredRules,
+  requiresDenial,
+  stopText,
+  PROOF_RESERVE_MS,
+} from './lib/deliver.mjs';
 import { bump, holdLock, readLedgerState, withLedger } from './lib/ledger.mjs';
+import { readRunMark } from './lib/run-mark.mjs';
 import { loadRules, ruleText } from './lib/rules.mjs';
 import { readSession, recordSession, SESSION_LOST, sessionDir, withSession, writeSession } from './lib/session.mjs';
 import { changeRoots, finalizePending } from './lib/stops.mjs';
-import { stopsConfig } from './lib/stops-config.mjs';
+import { CONDUCTOR_PHASE_OPEN, stopsConfig } from './lib/stops-config.mjs';
 
 const EVENTS = ['tool.before', 'tool.after', 'prompt', 'turn.end', 'compact', 'session.start'];
 const MANUAL = 'Read the hooked rules listed in AGENTS.md (.agents/hooked-rules/) by hand at the moments they name.';
 const LOST = 'the ledger lock could not be won in time';
 const CONFIG = '.agents/harness.json';
-// The stop predicate this path implements, the newest stop records kept, and the release's own
+// The finalize predicate's name, the newest record kept in each stop list, and the release's own
 // window from the moment it is called.
 const FINALIZE_PENDING = 'superspec-finalize-pending';
 const STOP_CAP = 40;
@@ -209,20 +218,62 @@ async function gatedCommand(env, stateDir, event, ctx, options) {
   }
 }
 
+// The newest stop or run stop records kept, as `STOP_CAP` bounds both lists.
+const keepNewest = (records) => (records.length > STOP_CAP ? records.slice(records.length - STOP_CAP) : records);
+
+// A run stop record's phase: the launch key and phase, NUL-separated so no pair can spell another.
+const runKey = (launchKey, phase) => `${launchKey}\0${phase}`;
+
+// The conductor predicate's part: the open run phase when its key has no run stop record, and the
+// record the same write adds. The mark is the arming, so the session's apply flag is not consulted.
+function conductorPart(state, mark, rules) {
+  if (mark === null || mark.handoff !== null) return null;
+  const key = runKey(mark.launchKey, mark.phase);
+  const recorded = new Set((state.runStops ?? []).map((record) => runKey(record.launchKey, record.phase)));
+  if (recorded.has(key)) return null;
+  const id = newStopId();
+  const record = { launchKey: mark.launchKey, phase: mark.phase, id };
+  return {
+    text: blockText(rules, CONDUCTOR_LINE(mark.launchKey, mark.phase)),
+    add: (current) => ({ ...current, runStops: keepNewest([...(current.runStops ?? []), record]) }),
+    ids: [id],
+  };
+}
+
+// The finalize predicate's part: the next pending change the session has not recorded, and the
+// record the same write adds.
+function finalizePart(state, ctx, rules) {
+  if (!state.applied) return null;
+  const recorded = new Set(state.stops.map((record) => phaseKey(record.change, record.iteration, record.verify)));
+  const target = finalizePending(changeRoots(ctx.repoRoot), state.changes).find(
+    (change) => !recorded.has(phaseKey(change.name, change.iteration, change.verify)),
+  );
+  if (target === undefined) return null;
+  const id = newStopId();
+  const record = { change: target.name, iteration: target.iteration, verify: target.verify, id };
+  return {
+    text: stopText(rules, target.name),
+    add: (current) => ({ ...current, stops: keepNewest([...current.stops, record]) }),
+    ids: [id],
+  };
+}
+
 // OpenCode releases a superseded block after the event has ended, so the release takes its own
 // window from the moment it is called, never the event's deadline or signal. It removes exactly
-// its own record; a lost lock, whether at acquisition or at the write, keeps the record and
-// resolves, which errs toward one missed reminder over a repeated one.
-async function releaseStop(env, session, id, lock) {
+// the records its block wrote, from both lists; a lost lock, whether at acquisition or at the
+// write, keeps them and resolves, which errs toward one missed reminder over a repeated one.
+async function releaseStop(env, session, ids, lock) {
   const until = Date.now() + RELEASE_MS;
+  const remove = new Set(ids);
   try {
     await env.useSession(
       session,
       (current, owned) => {
         if (!owned) return null;
-        const remaining = current.stops.filter((record) => record.id !== id);
-        if (remaining.length === current.stops.length) return null;
-        return { state: { ...current, stops: remaining }, value: undefined };
+        const stops = current.stops.filter((record) => !remove.has(record.id));
+        const runStops = (current.runStops ?? []).filter((record) => !remove.has(record.id));
+        if (stops.length === current.stops.length && runStops.length === (current.runStops ?? []).length) return null;
+        return { state: { ...current, stops, runStops }, value: undefined };
       },
       { live: () => Date.now() < until, lock },
     );
@@ -231,46 +282,55 @@ async function releaseStop(env, session, id, lock) {
   }
 }
 
-// The locked turn-end write: one block and record per pending finalize phase, and the release that
-// removes exactly that record.
-function stopWrite(env, session, ctx, gated) {
+// The locked turn-end write: one part per predicate in predicate-name order, joined with one blank
+// line, every record added in the same write, and the one release that removes exactly those ids.
+function stopWrite(env, session, ctx, finalizeRules, conductorRules, mark) {
   return (state, locked) => {
     // An event that expired while its queue turn was pending passes without a block.
     if (expired(ctx)) return null;
     if (!locked) throw new Error(SESSION_LOST);
-    if (!state.applied) return null;
-    const recorded = new Set(state.stops.map((record) => phaseKey(record.change, record.iteration, record.verify)));
-    const target = finalizePending(changeRoots(ctx.repoRoot), state.changes).find(
-      (change) => !recorded.has(phaseKey(change.name, change.iteration, change.verify)),
+    const parts = [conductorPart(state, mark, conductorRules), finalizePart(state, ctx, finalizeRules)].filter(
+      (part) => part !== null,
     );
-    if (target === undefined) return null;
+    if (parts.length === 0) return null;
     // As for a moment, a result the runtime drops is not recorded as delivered.
     if (expired(ctx)) return null;
-    const id = newStopId();
-    const records = [...state.stops, { change: target.name, iteration: target.iteration, verify: target.verify, id }];
-    const kept = records.length > STOP_CAP ? records.slice(records.length - STOP_CAP) : records;
-    const release = () => releaseStop(env, session, id, ctx.lock);
-    return { state: { ...state, stops: kept }, value: { block: stopText(gated, target.name), release } };
+    const next = parts.reduce((current, part) => part.add(current), state);
+    const ids = parts.flatMap((part) => part.ids);
+    return {
+      state: next,
+      value: {
+        block: parts.map((part) => part.text).join('\n\n'),
+        release: () => releaseStop(env, session, ids, ctx.lock),
+      },
+    };
   };
 }
 
-// The turn-end stop reminder: one block per pending finalize phase, then the phase's record. The
-// cheap checks run unlocked and write nothing, so a turn end that cannot block costs no lock. The
-// decision and the write are made under the session lock alone; the ledger is never touched, so the
-// stop rules stay undelivered and the next matching moment still delivers them. A lost lock throws,
-// so the runtime shows the manual notice and neither a block nor a record is made; an unreadable
-// receipt propagates for the same reason.
+// The turn-end stop reminder: one part per switched-on predicate that has something to say, then
+// the records for both. The cheap checks run unlocked and write nothing, so a turn end that cannot
+// block costs no lock. The decision and the write are made under the session lock alone; the ledger
+// is never touched, so the stop rules stay undelivered and the next matching moment still delivers
+// them. The run mark is read once, outside the lock; a damaged mark propagates as a StopError. A
+// lost lock throws, so the runtime shows the manual notice and neither a block nor a record is
+// made; an unreadable receipt propagates for the same reason.
 async function stop(env, event, ctx, options) {
   if (!isRoot(ctx)) return null;
   if (event.background !== 0) return null;
   const stops = options.stops ?? [];
   if (stops.length === 0) return null;
-  const gated = loadChecked(env.load, ctx, options).rules.filter((rule) => rule.stops.includes(FINALIZE_PENDING));
-  if (gated.length === 0) return null;
+  const rules = loadChecked(env.load, ctx, options).rules;
+  const conductorRules = rules.filter((rule) => rule.stops.includes(CONDUCTOR_PHASE_OPEN));
+  const finalizeRules = rules.filter((rule) => rule.stops.includes(FINALIZE_PENDING));
+  // Only `task-run` writes the mark, and the record decision is made under the lock, so one read
+  // outside it is enough. A damaged mark fails the whole turn end open.
+  const mark = conductorRules.length > 0 ? readRunMark(ctx.repoRoot) : null;
   const session = sessionOf(ctx);
-  // The unlocked peek only decides whether the session was armed; it is read again under the lock.
-  if (!readSession(session).state.applied) return null;
-  return env.useSession(session, stopWrite(env, session, ctx, gated), {
+  // The unlocked peeks only decide whether a lock is needed; both are read again under the lock.
+  const finalizePeek = finalizeRules.length > 0 && readSession(session).state.applied;
+  const conductorPeek = mark !== null && mark.handoff === null;
+  if (!finalizePeek && !conductorPeek) return null;
+  return env.useSession(session, stopWrite(env, session, ctx, finalizeRules, conductorRules, mark), {
     live: () => !expired(ctx),
     lock: ctx.lock,
   });
