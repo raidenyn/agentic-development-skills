@@ -240,10 +240,10 @@ function conductorPart(state, mark, rules) {
   };
 }
 
-// The finalize predicate's part: the next pending change the session has not recorded, and the
-// record the same write adds.
+// The finalize predicate's part: only when a rule names it and the session is armed, the next
+// pending change the session has not recorded, and the record the same write adds.
 function finalizePart(state, ctx, rules) {
-  if (!state.applied) return null;
+  if (rules.length === 0 || !state.applied) return null;
   const recorded = new Set(state.stops.map((record) => phaseKey(record.change, record.iteration, record.verify)));
   const target = finalizePending(changeRoots(ctx.repoRoot), state.changes).find(
     (change) => !recorded.has(phaseKey(change.name, change.iteration, change.verify)),

@@ -241,6 +241,24 @@ test('both predicates join', async () => {
   assert.deepEqual(stored(r).runStops ?? [], [], 'and the run stop record');
 });
 
+test('a finalize part needs a finalize rule', async () => {
+  const r = await conductorRepo(
+    { [changePath('add-x', 'apply.md')]: APPLY },
+    { version: 1, changes: ['add-x'], applied: true, stops: [] },
+  );
+  writeMark(r, openMark());
+  const out = await call(r, turnEnd(), { config: { stops: [CONDUCTOR] } });
+  assert.ok(out?.block);
+  assert.equal(
+    out.block,
+    `${conductorLine(LAUNCH, 'plan')}\n\n${CONDUCTOR_TEXT}`,
+    'the switched-off predicate contributes no part',
+  );
+  const state = stored(r);
+  assert.deepEqual(state.stops, [], 'the switched-off predicate records nothing');
+  assert.equal(state.runStops.length, 1, 'the conductor phase is still recorded');
+});
+
 test('only the unrecorded part blocks', async () => {
   const seeded = { launchKey: LAUNCH, phase: 'plan', id: 'seed-id' };
   const r = await conductorRepo(
