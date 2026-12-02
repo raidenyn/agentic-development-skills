@@ -73,7 +73,7 @@ A launch key without `attempt <n>` makes `jq` fail, so the command exits non-zer
 Record a hand-off with:
 
 ```bash
-jq --arg h <plan-reported|pr-armed> '.handoff = $h' "$mark" > "$mark.tmp" && mv "$mark.tmp" "$mark"
+mark="$(git rev-parse --git-dir)/agent-harness/conductor-run.json"; jq --arg h <plan-reported|pr-armed> '.handoff = $h' "$mark" > "$mark.tmp" && mv "$mark.tmp" "$mark"
 ```
 
 A hand-started session writes no mark. Delete the file to end a run by hand.
