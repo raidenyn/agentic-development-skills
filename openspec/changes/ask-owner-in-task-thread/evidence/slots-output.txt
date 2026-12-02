@@ -21,11 +21,9 @@
 #     echo "filter:"; sed 's/^/  /' filter.txt
 #     echo "candidates:"; grep ' start$' filter.txt | cut -d' ' -f1 | LC_ALL=C sort -t'#' -k1,1f -k2,2n | sed 's/^/  /'
 #   }
-#   echo '## RED: current in-use jq, board-slots.json (expected 1, blocked item still counted)'; slots old.jq board-slots.json
+#   echo '## RED: old jq, board-slots.json (desired value is 1; old jq counts the blocked item)'; slots old.jq board-slots.json
 #   echo; echo '## GREEN: new in-use jq, board-slots.json (expected in use 1, free 1, first candidate a/x#3)'; slots new.jq board-slots.json
-#   echo; echo '## GREEN: new in-use jq, board-slots-overflow.json (expected in use 2, free 0)'; slots new.jq board-slots-overflow.json
-
-## RED: current in-use jq, board-slots.json (expected 1, blocked item still counted)
+#   echo; echo '## GREEN: new in-use jq, board-slots-overflow.json (a/x#2 keeps its Blocked node, labels totalCount 2 over 1 node; expected in use 2, free 0)
 in use: 2  free: 0
 filter:
   a/x#1 skip not-ready
@@ -34,20 +32,5 @@ filter:
 candidates:
   a/x#3
 
-## GREEN: new in-use jq, board-slots.json (expected in use 1, free 1, first candidate a/x#3)
-in use: 1  free: 1
-filter:
-  a/x#1 skip not-ready
-  a/x#2 skip not-ready
-  a/x#3 start
-candidates:
-  a/x#3
-
-## GREEN: new in-use jq, board-slots-overflow.json (expected in use 2, free 0)
-in use: 2  free: 0
-filter:
-  a/x#1 skip not-ready
-  a/x#2 skip not-ready
-  a/x#3 start
-candidates:
-  a/x#3
+## CONTROL: new jq minus the overflow clause (totalCount == length), board-slots-overflow.json (prints 1: the overflow clause is what keeps a/x#2 in use)
+in use: 1

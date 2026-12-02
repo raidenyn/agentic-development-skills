@@ -143,13 +143,13 @@ One thread runs per issue, so a question comment by the agent account on the iss
 
    A failed post is reported in the thread, and the run goes on.
 
-2. **Decide on the label.** When the mark's `question` starts with `(not posted to the issue) ` (this prints `true`), leave the labels alone and go to step 4:
+2. **Decide on the label.** Read the mark. When its `handoff` is not `waiting` (a failed question post and a failed mark write can leave it so), or its `question` starts with `(not posted to the issue) `, this prints `leave`: leave the labels alone, tell the owner that the label was not touched and that `blocked` stays as it is, and go to step 4. It prints `read` otherwise:
 
    ```bash
-   jq -r '(.question // "") | startswith("(not posted to the issue) ")' "$(git rev-parse --git-dir)/agent-harness/conductor-run.json"
+   jq -r '(.handoff == "waiting") as $w | ((.question // "") | startswith("(not posted to the issue) ")) as $np | if $np or ($w | not) then "leave" else "read" end' "$(git rev-parse --git-dir)/agent-harness/conductor-run.json"
    ```
 
-   Otherwise read the agent's comments; `<agent>` is `gh api user --jq .login`. The newest one that starts with `Run stopped by the conductor.` or `Question from the task thread.` decides. It prints `remove`, `keep` or `read failed`:
+   When it printed `read`, read the agent's comments; `<agent>` is `gh api user --jq .login`. The newest one that starts with `Run stopped by the conductor.` or `Question from the task thread.` decides. It prints `remove`, `keep` or `read failed`:
 
    ```bash
    gh api repos/<repo>/issues/<issue>/comments --paginate > <work>/comments.json && jq -rs --arg a '<agent>' '[.[][] | select(.user.login == $a) | (.body | gsub("\r";"")) as $b | select($b | startswith("Run stopped by the conductor.") or startswith("Question from the task thread.")) | {at: .created_at, b: $b}] | sort_by(.at) | (last // {b: ""}).b as $b | if ($b | startswith("Question from the task thread.")) and ($b | split("\n") | index("Label blocked was already set.") == null) then "remove" else "keep" end' <work>/comments.json || echo "read failed"
@@ -165,7 +165,7 @@ One thread runs per issue, so a question comment by the agent account on the iss
    mark="$(git rev-parse --git-dir)/agent-harness/conductor-run.json"; jq '.handoff = null | .question = null' "$mark" > "$mark.tmp" && mv "$mark.tmp" "$mark" || { rm -f "$mark.tmp"; false; }
    ```
 
-   When it fails, run it once more; when that fails too, tell the owner in this thread: a mark left at `waiting` turns off the turn-end hold, so the run must be ended or the mark fixed by hand.
+   When it fails, run it once more; when that fails too, tell the owner in this thread: a mark left at `waiting` turns off the turn-end hold, so the run must be ended or the mark fixed by hand. The run then goes on with the next steps: the brainstorm entry (step 5) and going on (step 6).
 5. **Add the answer** to the question's brainstorm entry. When no change folder exists yet, write the question and the answer together once the change is created.
 6. **Go on at once** in the mark's `phase`, without waiting for a slot.
 
@@ -204,7 +204,7 @@ The first message of the thread starts with "Use the task-run skill to run this 
 
 The message starts with "Use the task-run skill to run the phase implement of this task." It arrives with a fresh context: nothing from the planning turns is available. Spec: Implement from the saved files; One task, one issue, one pull request; Work that does not fit becomes a follow-up task; Run mark; Hand-offs recorded in the mark; Ask the owner in the task thread.
 
-1. **Start from the files.** Rely only on the instruction, the repository and the issue. Never on anything said in earlier turns that is not in a file. If something you need is not written down, find it in the files or ask the owner in this thread.
+1. **Start from the files.** Rely only on the instruction, the repository and the issue. Never on anything said in earlier turns that is not in a file. If something you need is not written down, find it in the files or ask the owner in this thread. A policy ask arising here uses "Ask the owner" only after the mark is written for this phase (step 3); until then, tell the owner plainly, as a stop.
 2. **Check the worktree.** `git branch --show-current` prints `Branch`, and `git merge-base --is-ancestor <Head> HEAD` succeeds: the worktree is at `Head` or later. If not, stop and tell the owner.
 3. **Write the run mark with phase `implement`**, as the section Run mark says.
 4. **Read** the whole `Change folder`, and the issue named in `Issue`.

@@ -208,3 +208,11 @@ $ jq -r '.question | startswith("(not posted to the issue) ")' "$(git rev-parse 
 jq: error (at .git/agent-harness/conductor-run.json:11): startswith() requires string inputs
 exit 5
 
+
+## Answer 2: handoff guard (SKILL.md Answer step 2). Mark with handoff "waiting" and a posted question. Expected: read
+$ jq -r '(.handoff == "waiting") as $w | ((.question // "") | startswith("(not posted to the issue) ")) as $np | if $np or ($w | not) then "leave" else "read" end' "$(git rev-parse --git-dir)/agent-harness/conductor-run.json"
+read
+
+## Answer 2: handoff guard on a mark with handoff null (question post and mark write both failed earlier). Expected: leave
+$ jq -r '(.handoff == "waiting") as $w | ((.question // "") | startswith("(not posted to the issue) ")) as $np | if $np or ($w | not) then "leave" else "read" end' "$(git rev-parse --git-dir)/agent-harness/conductor-run.json"
+leave

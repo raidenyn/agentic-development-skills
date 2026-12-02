@@ -699,7 +699,7 @@ jq -r --arg agent <agent> '[.[] | select(.isArchived != true and .content.__type
 grep ' start$' <work>/filter.txt | cut -d' ' -f1 | LC_ALL=C sort -t'#' -k1,1f -k2,2n   # the candidates, in order
 ```
 
-An issue labelled `blocked` is not in use, whoever added the label: it waits for the owner. An issue whose labels overflow their page stays in use. On `board-slots.json` of the change `ask-owner-in-task-thread` (its evidence), with `--arg agent raidenyn-shadow`, the count is `1`: the item labelled `Blocked` is not in use; on `board-slots-overflow.json` it is `2`.
+An issue labelled `blocked` is not in use, whoever added the label: it waits for the owner. An issue whose labels overflow their page stays in use. On `board-slots.json` of the change `ask-owner-in-task-thread` (its evidence), with `--arg agent raidenyn-shadow`, the count is `1`: the item labelled `Blocked` is not in use; on `board-slots-overflow.json`, where the `Blocked` label sits on an overflowing page (`totalCount` 2, one node), it is `2`.
 
 The candidates are taken in ascending order of repository `nameWithOwner`, compared without case, then issue number: `a/x#7` comes before `b/y#1`, and `a/x#7` before `a/x#12`.
 
