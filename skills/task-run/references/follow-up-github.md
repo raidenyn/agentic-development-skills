@@ -6,6 +6,19 @@ The commands of the rule "Work that does not fit becomes a follow-up task" of `S
 
 Write every file of these steps outside the task's worktree, so that `git add -A` never commits one into the task's pull request. Run `mktemp -d` once, before step 1: the directory it prints is `<tmp>`, used by every later command, since a shell variable does not outlive its command. `<tmp>/keys.tsv` holds the keys, and `<body file>` is `<tmp>/body.md`.
 
+## Order
+
+**Work that does not fit.** When the task's "If it does not fit" rule applies, create the follow-up task before you open the pull request, with the commands below, in this order:
+
+1. Read the keys of the repository, open and closed. The follow-up's key is `<!-- task: <rfc-slug>/<milestone-slug>/<next> -->`, with the current task's prefix and `<next>` one above the highest number under it.
+2. Create the issue in the same repository and milestone. Its body is the task format, written from the remaining work, with the current design constraints.
+3. Add it to the board of `Board`, with Status Backlog. Copy Phase and Area only when the board has that field and the current item holds a value.
+4. Block it by the current task. Block every issue the current task blocks, the milestone's plan issue included, by it. Read each link back.
+5. Read the keys again. If another issue holds the same key, renumber the new issue once. A second collision stops the task.
+6. Name the follow-up in the pull request under "Work discovered", and mark each unmet criterion "moved to #<follow-up>".
+
+A failed write stops the task: tell the owner in this thread and open no pull request.
+
 ## 1. Read the keys
 
 The current task's key is the first line of its body, `<!-- task: <rfc-slug>/<milestone-slug>/<number> -->`. Its prefix is `<rfc-slug>/<milestone-slug>`. Read the first line of every issue of the repository, open and closed, every page, pull requests skipped:
