@@ -23,7 +23,7 @@
 
 ## 4. Decision policy and README
 
-- [ ] 4.1 Add to `openspec/decision-policy.md` and to its template `skills/superspec-setup/references/decision-policy.md` (keep them byte-identical), after the conductor-run Ask row: `| In a conductor run: the task's Start section or a gate in the plan stops for the owner's decision | Ask in the task's T3 thread as \`task-run\` says |`
+- [x] 4.1 Add to `openspec/decision-policy.md` and to its template `skills/superspec-setup/references/decision-policy.md` (keep them byte-identical), after the conductor-run Ask row: `| In a conductor run: the task's Start section or a gate in the plan stops for the owner's decision | Ask in the task's T3 thread as \`task-run\` says |`
 - [ ] 4.2 Update the `task-run` row of `README.md`'s Skills table: "The conductor protocol around the OpenSpec skill a task thread starts with: run mark, hand-offs, phase report, asking the owner, one pull request per task, and follow-up tasks."
 
 ## 5. Checks and tracking
