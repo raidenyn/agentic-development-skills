@@ -191,7 +191,7 @@ Every run ends with this report, a dry run included. (Spec: Report and repeatabi
 ## Onboarding: board <board URL>
 
 Mode: <dry run | written after agreement | written without asking>
-Conductor: <this thread's id>, titled `<board title> Conductor`, launch line <first line as read>
+Conductor: <this thread's id>, titled `<board title> Conductor`, launch line `<first line as read>`
 
 ### Created
 - <what, with its link or id>

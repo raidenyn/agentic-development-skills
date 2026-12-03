@@ -11,6 +11,6 @@
 
 ## 3. Checks
 
-- [ ] 3.1 Run `node scripts/skills.mts validate`, `claude plugin validate .` (or `pnpm dlx @anthropic-ai/claude-code@2.1.330 plugin validate .` as CI does) and `pnpm run check`
+- [x] 3.1 Run `node scripts/skills.mts validate`, `claude plugin validate .` (or `pnpm dlx @anthropic-ai/claude-code@2.1.330 plugin validate .` as CI does) and `pnpm run check`
 
 After the last task: write the receipt and verify as the `apply:` block of `openspec/schemas/superspec/schema.yaml` says.
