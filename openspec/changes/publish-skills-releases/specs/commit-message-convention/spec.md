@@ -71,7 +71,7 @@ The repository SHALL include an executable `.githooks/commit-msg` that runs the 
 - **THEN** git config is not changed
 
 ### Requirement: PR-title CI check runs the checker from main
-`.github/workflows/pr-title.yml` SHALL run on `pull_request_target` (opened, edited, synchronize, reopened) with read-only contents permission. It SHALL check out only the base branch, without persisted credentials, and pass the title to the checker in title mode through an environment variable. It MUST NOT check out or run code from the PR.
+`.github/workflows/pr-title.yml` SHALL run on `pull_request` (opened, edited, synchronize, reopened) with read-only contents permission; GitHub blocks `pull_request_target` on public repositories by default. It SHALL check out only the PR's base commit (`github.event.pull_request.base.sha`), without persisted credentials, and pass the title to the checker in title mode through an environment variable. It MUST NOT check out or run code from the PR.
 
 #### Scenario: Bad PR title
 - **WHEN** a PR is opened with the title `Update stuff`
