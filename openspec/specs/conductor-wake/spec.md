@@ -168,7 +168,7 @@ A taken item MUST NOT be started and MUST be reported. A pull request from a for
 - **THEN** it is not started, and the report names the branch
 
 ### Requirement: Parallel limit
-The conductor SHALL count as in use every open board issue that is assigned to the agent account or has a non-empty "Run thread", whatever its Status and repository. It SHALL start Ready items that pass both start guards only while in use is below `maxParallel`. Items are taken in ascending order of repository `nameWithOwner`, compared without case, then issue number. The items not started MUST stay Ready and be reported.
+The conductor SHALL count as in use every open board issue that is assigned to the agent account or has a non-empty "Run thread", whatever its Status and repository, except an issue labelled `blocked` whoever added it; an issue whose labels overflow their page stays in use. It SHALL start Ready items that pass both start guards only while in use is below `maxParallel`. Items are taken in ascending order of repository `nameWithOwner`, compared without case, then issue number. The items not started MUST stay Ready and be reported.
 
 #### Scenario: Three Ready tasks, limit two
 - **WHEN** three Ready issues pass both guards, none is in use, and `maxParallel` is 2
@@ -177,6 +177,14 @@ The conductor SHALL count as in use every open board issue that is assigned to t
 #### Scenario: Two repositories
 - **WHEN** `b/y#1` and `a/x#7` are Ready, and one slot is free
 - **THEN** `a/x#7` is started and `b/y#1` stays Ready
+
+#### Scenario: A waiting run frees its slot
+- **WHEN** `maxParallel` is 2, two issues are assigned to the agent account with a "Run thread", one of them labelled `blocked`, and one Ready candidate passes both guards
+- **THEN** in use is 1, one slot is free, and the candidate is claimed
+
+#### Scenario: Labels overflow
+- **WHEN** an issue assigned to the agent account has more labels than the board read returned
+- **THEN** it counts as in use
 
 ### Requirement: Look before claiming
 Just before the first claim write, the conductor SHALL read the item again (Status, assignees, run fields, blockers, linked branches and pull requests, task key, body edit history), run the Ready filter on it, and search for a thread titled exactly with its launch key. Labels are not re-read, because they do not decide readiness. It MUST skip and report the item when anything changed, the filter does not print `start`, or such a thread exists, so a new untrusted edit still blocks the claim.

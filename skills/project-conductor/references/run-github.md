@@ -693,9 +693,13 @@ In use is every open board issue that is not archived on the board and is assign
 jq -r --arg agent <agent> '[.[] | select(.isArchived != true and .content.__typename == "Issue" and .content.state == "OPEN")
   | select(any(.content.assignees.nodes[]; .login == $agent)
            or .content.assignees.totalCount > (.content.assignees.nodes | length)
-           or ((.runThread.text // "") != ""))] | length' <work>/board.json      # <in use>
+           or ((.runThread.text // "") != ""))
+  | select((.content.labels.totalCount == (.content.labels.nodes | length) and any(.content.labels.nodes[]; (.name | ascii_downcase) == "blocked")) | not)
+] | length' <work>/board.json      # <in use>
 grep ' start$' <work>/filter.txt | cut -d' ' -f1 | LC_ALL=C sort -t'#' -k1,1f -k2,2n   # the candidates, in order
 ```
+
+An issue labelled `blocked` is not in use, whoever added the label: it waits for the owner. An issue whose labels overflow their page stays in use. On `board-slots.json` of the change `ask-owner-in-task-thread` (its evidence), with `--arg agent raidenyn-shadow`, the count is `1`: the item labelled `Blocked` is not in use; on `board-slots-overflow.json`, where the `Blocked` label sits on an overflowing page (`totalCount` 2, one node), it is `2`.
 
 The candidates are taken in ascending order of repository `nameWithOwner`, compared without case, then issue number: `a/x#7` comes before `b/y#1`, and `a/x#7` before `a/x#12`.
 

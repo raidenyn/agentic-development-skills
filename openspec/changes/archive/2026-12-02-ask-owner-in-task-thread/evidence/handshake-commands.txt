@@ -1,0 +1,231 @@
+# Task 3.4: the jq and shell commands of task-run SKILL.md › Ask the owner, run with placeholders substituted.
+# Repo for the read-only gh calls: raidenyn-shadow/task-run-scratch (issue 34). The gh writes (comment, label create/add/remove)
+# are not run here; the manual run of task 4.2 exercises them. <scratch> is the session scratch folder; <agent> is raidenyn-shadow.
+# Ask step 2's <marker> is substituted as 'Label blocked was already set.' and as '' below.
+
+# Sample comment pages (each a JSON array of {user:{login}, created_at, body}; b.json holds two pages):
+## a.json
+[{"user":{"login":"raidenyn-shadow"},"created_at":"2026-12-01T10:00:00Z","body":"Run stopped by the conductor.\nStep: Repair.\nReason: x."},{"user":{"login":"raidenyn-shadow"},"created_at":"2026-12-01T11:00:00Z","body":"Question from the task thread.\nResume in phase: plan.\n\nAdd the dependency left-pad?"},{"user":{"login":"owner"},"created_at":"2026-12-01T12:00:00Z","body":"Run stopped by the conductor. fake"}]
+## b.json
+[{"user":{"login":"raidenyn-shadow"},"created_at":"2026-12-01T10:00:00Z","body":"Question from the task thread.\nResume in phase: plan.\n\nAdd the dependency left-pad?"}]
+[{"user":{"login":"raidenyn-shadow"},"created_at":"2026-12-01T11:00:00Z","body":"Run stopped by the conductor.\nStep: Repair.\nReason: x."}]
+## c.json
+[{"user":{"login":"raidenyn-shadow"},"created_at":"2026-12-01T10:00:00Z","body":"Run stopped by the conductor.\nStep: Repair.\nReason: x."},{"user":{"login":"raidenyn-shadow"},"created_at":"2026-12-01T11:00:00Z","body":"Question from the task thread.\nResume in phase: plan.\nLabel blocked was already set.\nAdd the dependency left-pad?"}]
+## d.json
+[{"user":{"login":"raidenyn-shadow"},"created_at":"2026-12-01T10:00:00Z","body":"Run stopped by the conductor.\r\nStep: Repair.\r\nReason: x."},{"user":{"login":"raidenyn-shadow"},"created_at":"2026-12-01T11:00:00Z","body":"Question from the task thread.\r\nResume in phase: plan.\r\n\r\nAdd the dependency left-pad?"},{"user":{"login":"owner"},"created_at":"2026-12-01T12:00:00Z","body":"Run stopped by the conductor. fake"}]
+## e.json
+[{"user":{"login":"raidenyn-shadow"},"created_at":"2026-12-01T10:00:00Z","body":"Starting work."},{"user":{"login":"owner"},"created_at":"2026-12-01T11:00:00Z","body":"Question from the task thread.\nfake"}]
+## c-crlf.json
+[{"user":{"login":"raidenyn-shadow"},"created_at":"2026-12-01T10:00:00Z","body":"Run stopped by the conductor.\r\nStep: Repair.\r\nReason: x."},{"user":{"login":"raidenyn-shadow"},"created_at":"2026-12-01T11:00:00Z","body":"Question from the task thread.\r\nResume in phase: plan.\r\nLabel blocked was already set.\r\nAdd the dependency left-pad?"}]
+## labels-blocked.json
+{"labels":[{"name":"Blocked"}]}
+## labels-other.json
+{"labels":[{"name":"bug"}]}
+
+# Expected (Answer step 2):
+a remove
+b keep
+c keep
+d remove
+e keep
+c-crlf keep
+
+# check.sh <jq file>:
+#   # check.sh <verdict jq file>: runs the Answer step 2 jq on each sample page, compares with expected.txt
+#   for c in a b c d e c-crlf; do
+#     got=$(jq -rs --arg a raidenyn-shadow -f "$1" $c.json || echo "read failed")
+#     want=$(grep "^$c " expected.txt | cut -d' ' -f2)
+#     [ "$got" = "$want" ] && r=PASS || r=FAIL; echo "$c: got $got, expected $want: $r"
+#   done
+
+# RED: a first draft without CRLF stripping, sort or a fallback for no marker (naive.jq):
+#   [.[][] | select(.user.login == $a) | select(.body | startswith("Run stopped by the conductor.") or startswith("Question from the task thread."))] | last.body as $b | if ($b | startswith("Question from the task thread.")) and ($b | split("\n") | index("Label blocked was already set.") == null) then "remove" else "keep" end
+a: got remove, expected remove: PASS
+b: got keep, expected keep: PASS
+c: got keep, expected keep: PASS
+d: got remove, expected remove: PASS
+jq: error (at e.json:16): startswith() requires string inputs
+e: got read failed, expected keep: FAIL
+c-crlf: got remove, expected keep: FAIL
+
+# GREEN: the skill's jq (verdict.jq):
+#   [.[][] | select(.user.login == $a) | (.body | gsub("\r";"")) as $b | select($b | startswith("Run stopped by the conductor.") or startswith("Question from the task thread.")) | {at: .created_at, b: $b}] | sort_by(.at) | (last // {b: ""}).b as $b | if ($b | startswith("Question from the task thread.")) and ($b | split("\n") | index("Label blocked was already set.") == null) then "remove" else "keep" end
+a: got remove, expected remove: PASS
+b: got keep, expected keep: PASS
+c: got keep, expected keep: PASS
+d: got remove, expected remove: PASS
+e: got keep, expected keep: PASS
+c-crlf: got keep, expected keep: PASS
+
+# Every command of the section, in order (commands and output):
+
+## Temp mark like #38 (written by the Run mark command)
+$ mark="$(git rev-parse --git-dir)/agent-harness/conductor-run.json"; mkdir -p "$(dirname "$mark")"
+jq -n --arg issue 'https://github.com/raidenyn-shadow/task-run-scratch/issues/34' --arg key 'raidenyn-shadow/task-run-scratch#34 attempt 1' --arg thread 'thread-c' --arg phase plan \
+  --arg model 'a/b#high' --argjson rounds 5 \
+  '{issue: $issue, launchKey: $key,
+    attempt: (($key | capture("attempt (?<n>[0-9]+)$").n | tonumber) // error("launch key has no attempt")),
+    conductorThread: $thread, phase: $phase, reviewModel: (if $model == "none" then null else $model end),
+    reviewRounds: $rounds, handoff: null, question: null}' > "$mark.tmp" && mv "$mark.tmp" "$mark" || { rm -f "$mark.tmp"; false; }; cat "$mark"
+{
+  "issue": "https://github.com/raidenyn-shadow/task-run-scratch/issues/34",
+  "launchKey": "raidenyn-shadow/task-run-scratch#34 attempt 1",
+  "attempt": 1,
+  "conductorThread": "thread-c",
+  "phase": "plan",
+  "reviewModel": "a/b#high",
+  "reviewRounds": 5,
+  "handoff": null,
+  "question": null
+}
+
+## Gate: the mark exists (conductor run)
+$ test -f "$(git rev-parse --git-dir)/agent-harness/conductor-run.json" && echo "conductor run: ask by this section" || echo "no mark: ask in the thread plainly"
+conductor run: ask by this section
+
+## (f) No mark file: the handshake is skipped. Expected: no mark
+$ cd "$(mktemp -d)" && git init -q && test -f "$(git rev-parse --git-dir)/agent-harness/conductor-run.json" && echo "conductor run: ask by this section" || echo "no mark: ask in the thread plainly"
+no mark: ask in the thread plainly
+
+## Ask 1: label read. Sample {"labels":[{"name":"Blocked"}]}, expected true; {"labels":[{"name":"bug"}]}, expected false; failed read, expected true
+$ jq '[.labels[].name | ascii_downcase] | index("blocked") != null' <scratch>/labels-blocked.json || echo true
+true
+
+$ jq '[.labels[].name | ascii_downcase] | index("blocked") != null' <scratch>/labels-other.json || echo true
+false
+
+$ gh issue view 34 --repo raidenyn-shadow/task-run-scratch --json labels --jq '[.labels[].name | ascii_downcase] | index("blocked") != null' || echo true
+false
+
+$ gh issue view 99999 --repo raidenyn-shadow/task-run-scratch --json labels --jq '[.labels[].name | ascii_downcase] | index("blocked") != null' || echo true
+GraphQL: Could not resolve to an issue or pull request with the number of 99999. (repository.issue)
+true
+
+## Ask 2: question comment file (label already set, then not set)
+$ printf 'Question from the task thread.\nResume in phase: %s.\n%s\n%s\n' "$(jq -r .phase "$(git rev-parse --git-dir)/agent-harness/conductor-run.json")" 'Label blocked was already set.' 'Add the dependency left-pad? Options: ...' > <scratch>/question.md; cat -A <scratch>/question.md
+Question from the task thread.$
+Resume in phase: plan.$
+Label blocked was already set.$
+Add the dependency left-pad? Options: ...$
+
+$ printf 'Question from the task thread.\nResume in phase: %s.\n%s\n%s\n' "$(jq -r .phase "$(git rev-parse --git-dir)/agent-harness/conductor-run.json")" '' 'Add the dependency left-pad? Options: ...' > <scratch>/question.md; cat -A <scratch>/question.md
+Question from the task thread.$
+Resume in phase: plan.$
+$
+Add the dependency left-pad? Options: ...$
+
+## Ask 3: label lookup (read-only). Existing label: exit 0. Missing label (name swapped to show the 404 shape): HTTP 404 in .err
+$ w="$(mktemp -d)"; gh api repos/raidenyn-shadow/task-run-scratch/labels/blocked --jq .name > "$w/label.txt" 2> "$w/label.err"; echo "exit $?"; cat "$w/label.txt"; grep -c "HTTP 404" "$w/label.err"
+exit 0
+blocked
+0
+
+$ w="$(mktemp -d)"; gh api repos/raidenyn-shadow/task-run-scratch/labels/no-such-label-t3 --jq .name > "$w/label.txt" 2> "$w/label.err"; echo "exit $?"; grep -c "HTTP 404" "$w/label.err"
+exit 1
+1
+
+## Ask 5: mark write (waiting)
+$ mark="$(git rev-parse --git-dir)/agent-harness/conductor-run.json"; jq --arg q 'Add the dependency left-pad?' '.handoff = "waiting" | .question = $q' "$mark" > "$mark.tmp" && mv "$mark.tmp" "$mark" || { rm -f "$mark.tmp"; false; }; cat "$mark"
+{
+  "issue": "https://github.com/raidenyn-shadow/task-run-scratch/issues/34",
+  "launchKey": "raidenyn-shadow/task-run-scratch#34 attempt 1",
+  "attempt": 1,
+  "conductorThread": "thread-c",
+  "phase": "plan",
+  "reviewModel": "a/b#high",
+  "reviewRounds": 5,
+  "handoff": "waiting",
+  "question": "Add the dependency left-pad?"
+}
+
+## Answer 1: answer comment file
+$ printf '%s\n' 'Yes, add it.
+Pin the version.' | sed 's/^/> /' | { printf 'Answer from the task thread.\n'; cat; } > <scratch>/answer.md; cat <scratch>/answer.md
+Answer from the task thread.
+> Yes, add it.
+> Pin the version.
+
+## Answer 2: agent login and the not-posted check
+$ gh api user --jq .login
+raidenyn-shadow
+
+$ jq -r '(.question // "") | startswith("(not posted to the issue) ")' "$(git rev-parse --git-dir)/agent-harness/conductor-run.json"
+false
+
+## Answer 2: remove-or-keep on the sample pages (a: stop 10:00, question 11:00 -> remove; b: question 10:00, stop 11:00 (two pages) -> keep;
+## c: stop 10:00, question with marker 11:00 -> keep; d: a with CRLF -> remove; e: no marker comments -> keep; c-crlf: c with CRLF -> keep)
+$ cp <scratch>/a.json <scratch>/comments.json; jq -rs --arg a raidenyn-shadow '[.[][] | select(.user.login == $a) | (.body | gsub("\r";"")) as $b | select($b | startswith("Run stopped by the conductor.") or startswith("Question from the task thread.")) | {at: .created_at, b: $b}] | sort_by(.at) | (last // {b: ""}).b as $b | if ($b | startswith("Question from the task thread.")) and ($b | split("\n") | index("Label blocked was already set.") == null) then "remove" else "keep" end' <scratch>/comments.json || echo "read failed"
+remove
+
+$ cp <scratch>/b.json <scratch>/comments.json; jq -rs --arg a raidenyn-shadow '[.[][] | select(.user.login == $a) | (.body | gsub("\r";"")) as $b | select($b | startswith("Run stopped by the conductor.") or startswith("Question from the task thread.")) | {at: .created_at, b: $b}] | sort_by(.at) | (last // {b: ""}).b as $b | if ($b | startswith("Question from the task thread.")) and ($b | split("\n") | index("Label blocked was already set.") == null) then "remove" else "keep" end' <scratch>/comments.json || echo "read failed"
+keep
+
+$ cp <scratch>/c.json <scratch>/comments.json; jq -rs --arg a raidenyn-shadow '[.[][] | select(.user.login == $a) | (.body | gsub("\r";"")) as $b | select($b | startswith("Run stopped by the conductor.") or startswith("Question from the task thread.")) | {at: .created_at, b: $b}] | sort_by(.at) | (last // {b: ""}).b as $b | if ($b | startswith("Question from the task thread.")) and ($b | split("\n") | index("Label blocked was already set.") == null) then "remove" else "keep" end' <scratch>/comments.json || echo "read failed"
+keep
+
+$ cp <scratch>/d.json <scratch>/comments.json; jq -rs --arg a raidenyn-shadow '[.[][] | select(.user.login == $a) | (.body | gsub("\r";"")) as $b | select($b | startswith("Run stopped by the conductor.") or startswith("Question from the task thread.")) | {at: .created_at, b: $b}] | sort_by(.at) | (last // {b: ""}).b as $b | if ($b | startswith("Question from the task thread.")) and ($b | split("\n") | index("Label blocked was already set.") == null) then "remove" else "keep" end' <scratch>/comments.json || echo "read failed"
+remove
+
+$ cp <scratch>/e.json <scratch>/comments.json; jq -rs --arg a raidenyn-shadow '[.[][] | select(.user.login == $a) | (.body | gsub("\r";"")) as $b | select($b | startswith("Run stopped by the conductor.") or startswith("Question from the task thread.")) | {at: .created_at, b: $b}] | sort_by(.at) | (last // {b: ""}).b as $b | if ($b | startswith("Question from the task thread.")) and ($b | split("\n") | index("Label blocked was already set.") == null) then "remove" else "keep" end' <scratch>/comments.json || echo "read failed"
+keep
+
+$ cp <scratch>/c-crlf.json <scratch>/comments.json; jq -rs --arg a raidenyn-shadow '[.[][] | select(.user.login == $a) | (.body | gsub("\r";"")) as $b | select($b | startswith("Run stopped by the conductor.") or startswith("Question from the task thread.")) | {at: .created_at, b: $b}] | sort_by(.at) | (last // {b: ""}).b as $b | if ($b | startswith("Question from the task thread.")) and ($b | split("\n") | index("Label blocked was already set.") == null) then "remove" else "keep" end' <scratch>/comments.json || echo "read failed"
+keep
+
+## Answer 2: failed comments read -> read failed (keep)
+$ gh api repos/raidenyn-shadow/task-run-scratch/issues/99999/comments --paginate > <scratch>/comments.json && jq -rs --arg a raidenyn-shadow 'length' <scratch>/comments.json || echo "read failed"
+gh: Not Found (HTTP 404)
+read failed
+
+## Answer 2: live read-only run on raidenyn-shadow/task-run-scratch#34
+$ gh api repos/raidenyn-shadow/task-run-scratch/issues/34/comments --paginate > <scratch>/comments.json && jq -rs --arg a raidenyn-shadow '[.[][] | select(.user.login == $a) | (.body | gsub("\r";"")) as $b | select($b | startswith("Run stopped by the conductor.") or startswith("Question from the task thread.")) | {at: .created_at, b: $b}] | sort_by(.at) | (last // {b: ""}).b as $b | if ($b | startswith("Question from the task thread.")) and ($b | split("\n") | index("Label blocked was already set.") == null) then "remove" else "keep" end' <scratch>/comments.json || echo "read failed"
+keep
+
+## Answer 4: mark reset
+$ mark="$(git rev-parse --git-dir)/agent-harness/conductor-run.json"; jq '.handoff = null | .question = null' "$mark" > "$mark.tmp" && mv "$mark.tmp" "$mark" || { rm -f "$mark.tmp"; false; }; cat "$mark"
+{
+  "issue": "https://github.com/raidenyn-shadow/task-run-scratch/issues/34",
+  "launchKey": "raidenyn-shadow/task-run-scratch#34 attempt 1",
+  "attempt": 1,
+  "conductorThread": "thread-c",
+  "phase": "plan",
+  "reviewModel": "a/b#high",
+  "reviewRounds": 5,
+  "handoff": null,
+  "question": null
+}
+
+## Answer 2: a mark whose question was not posted. Expected: true (leave the labels alone)
+$ mark="$(git rev-parse --git-dir)/agent-harness/conductor-run.json"; jq --arg q '(not posted to the issue) Add the dependency left-pad?' '.handoff = "waiting" | .question = $q' "$mark" > "$mark.tmp" && mv "$mark.tmp" "$mark" || { rm -f "$mark.tmp"; false; }; jq -r '(.question // "") | startswith("(not posted to the issue) ")' "$mark"
+true
+
+## Answer 2: not-posted check on a null question (after the reset). Expected: false
+$ mark="$(git rev-parse --git-dir)/agent-harness/conductor-run.json"; jq '.handoff = null | .question = null' "$mark" > "$mark.tmp" && mv "$mark.tmp" "$mark" || { rm -f "$mark.tmp"; false; }; jq -r '(.question // "") | startswith("(not posted to the issue) ")' "$(git rev-parse --git-dir)/agent-harness/conductor-run.json"
+false
+
+## Same check with the old filter (.question | startswith), for contrast: jq errors on null
+$ jq -r '.question | startswith("(not posted to the issue) ")' "$(git rev-parse --git-dir)/agent-harness/conductor-run.json"; echo "exit $?"
+jq: error (at .git/agent-harness/conductor-run.json:11): startswith() requires string inputs
+exit 5
+
+## Answer 2: handoff guard (SKILL.md Answer step 2), regenerated with the setup of each mark state shown; <guard> is the jq filter of the skill
+## (1) waiting, posted question. Expected: read
+$ echo '{"handoff":"waiting","question":"Option A or B?"}' > "$mark"
+$ jq -r '<guard>' "$mark" 2>/dev/null | grep -qx read && echo read || echo leave
+read
+## (2) handoff null (Ask step 5 mark write failed). Expected: leave
+$ echo '{"handoff":null,"question":null}' > "$mark"
+$ jq -r '<guard>' "$mark" 2>/dev/null | grep -qx read && echo read || echo leave
+leave
+## (3) waiting, not posted. Expected: leave
+$ echo '{"handoff":"waiting","question":"(not posted to the issue) Option A or B?"}' > "$mark"
+$ jq -r '<guard>' "$mark" 2>/dev/null | grep -qx read && echo read || echo leave
+leave
+## (4) empty mark file. Expected: leave
+$ : > "$mark"
+$ jq -r '<guard>' "$mark" 2>/dev/null | grep -qx read && echo read || echo leave
+leave
+## (5) missing mark file. Expected: leave
+$ rm "$mark"
+$ jq -r '<guard>' "$mark" 2>/dev/null | grep -qx read && echo read || echo leave
+leave
