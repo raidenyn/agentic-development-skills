@@ -232,6 +232,7 @@ The conductor SHALL write the claim in this order, reading each write back:
 - **THEN** it shows the agent as assignee, Status "In progress", "Run phase" plan, "Attempt" 1, the thread id and a linked branch. The thread's title is the launch key, and its project is the repository's T3 project
 
 ### Requirement: Claim order: thread launch and failures
+The conductor SHALL write the claim in this order, reading each write back:
 6. launch one worktree thread on that branch, in the T3 project of the issue's repository. The thread is titled with the launch key, uses the launch key as `clientRequestId`, runs on the plan role's model and effort, and gets the start instruction;
 7. write the thread id to "Run thread".
 
@@ -254,6 +255,7 @@ The start instruction SHALL name:
 - **THEN** its first message names `task-run`, the issue, the launch key, the branch, the board, the conductor thread id, the review model, the review rounds and the report line
 
 ### Requirement: Start instruction: review lines
+The start instruction SHALL name:
 - right after the `Conductor thread:` line, `Review model: <cell>` with the settings block's `model.review` cell as written, or `none` when the block has no such line, and `Review rounds: <n>` with the settings' `reviewRounds`;
 
 The wake MUST NOT resolve the review model.

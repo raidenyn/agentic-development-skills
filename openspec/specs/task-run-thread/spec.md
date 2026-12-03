@@ -202,24 +202,37 @@ The question and, later, the answer MUST also be written to the change's `brains
 ### Requirement: Go on after the owner's answer
 When the owner answers a question asked by "Ask the owner in the task thread", the thread SHALL:
 1. post a comment to the issue whose first line is exactly `Answer from the task thread.`, followed by the answer;
-3. set `handoff` and `question` back to `null`;
-4. go on in the phase it asked in.
 
-A failed removal is reported in the thread, and the thread goes on. One thread runs per issue, so a question comment by the agent account on the issue is the thread's own.
+One thread runs per issue, so a question comment by the agent account on the issue is the thread's own.
 
 #### Scenario: Answer
 - **WHEN** the owner answers in the thread, and the newest stop or question comment on the issue is the thread's question
 - **THEN** the issue has a comment starting `Answer from the task thread.`, `blocked` is gone, the mark has `handoff` null and `question` null, and the thread continues
 
 ### Requirement: Go on after the owner's answer: label removal
+When the owner answers a question asked by "Ask the owner in the task thread", the thread SHALL:
 2. read the agent account's comments on the issue whose body starts with `Run stopped by the conductor.` or `Question from the task thread.`, and remove the label `blocked` only when the newest of them is its own question and that question does not hold `Label blocked was already set.`; a failed read keeps the label;
 
-It MUST NOT remove a `blocked` that a conductor stop added, before or after its question, and MUST NOT wait for a free slot.
+A failed removal is reported in the thread, and the thread goes on.
+
+#### Scenario: Conductor stop before the question
+- **WHEN** a conductor stop labelled the issue `blocked` at 10:00, the thread asked at 11:00 with `Label blocked was already set.`, and the owner answers
+- **THEN** the thread posts the answer comment and keeps `blocked`
+
+### Requirement: Go on after the owner's answer: conductor's label
+It MUST NOT remove a `blocked` that a conductor stop added, before or after its question.
 
 #### Scenario: Conductor's label kept
 - **WHEN** the owner answers, and the newest stop or question comment on the issue starts with `Run stopped by the conductor.`
 - **THEN** the thread posts the answer comment, keeps `blocked`, tells the owner why `blocked` stays, and sets `handoff` back to null
 
-#### Scenario: Conductor stop before the question
-- **WHEN** a conductor stop labelled the issue `blocked` at 10:00, the thread asked at 11:00 with `Label blocked was already set.`, and the owner answers
-- **THEN** the thread posts the answer comment and keeps `blocked`
+### Requirement: Go on after the owner's answer: hand-off and phase
+When the owner answers a question asked by "Ask the owner in the task thread", the thread SHALL:
+3. set `handoff` and `question` back to `null`;
+4. go on in the phase it asked in.
+
+It MUST NOT wait for a free slot.
+
+#### Scenario: No wait for a free slot
+- **WHEN** the owner answers while every slot of the board is in use
+- **THEN** the thread goes on in the phase it asked in without waiting for a free slot
