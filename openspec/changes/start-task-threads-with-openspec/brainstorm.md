@@ -64,3 +64,18 @@ Alternative C, the issue's proposal. The OpenSpec skill is the leading command, 
 
 - Open point 1 (the command character loads the skill on each host, both as a launch `message` and as a `t3_thread_send` message) is checked during implementation by a probe thread on each host; if a host does not load the skill from a leading `<c>name`, the change stops and asks.
 - The end-to-end run (claim to armed pull request with the new instructions) needs the released skills; it is tracked on #134, which stays open until it passes.
+
+## Probe results
+
+Run on 2026-12-03 in the T3 project `agentic-development-skills` (`fbfffea0-e020-4c45-add4-2aa74ebde829`), with the project root checkout and no worktree, so nothing was written. Each probe thread received the same text as a launch `message`, as a second `t3_thread_send` message, and then the `openspec-ff-change` line.
+
+| Host (model) | Form | `openspec-apply-change` | `openspec-ff-change` | `task-run` |
+|---|---|---|---|---|
+| `claudeAgent` (`claude-sonnet-5-5#low`) | launch `/openspec-apply-change no-such-change within /task-run` | loaded, input `no-such-change` | — | loaded with the same text (Skill tool) |
+| `claudeAgent` | `t3_thread_send`, same text | loaded again, input `no-such-change` | — | already loaded, instructions unchanged |
+| `claudeAgent` | `t3_thread_send` `/openspec-ff-change within /task-run: …` | — | loaded, input `within /task-run: …` | loaded with the same text |
+| `opencode` (`ollama-cloud/deepseek-v4.1-flash:1017#high`) | launch `$openspec-apply-change no-such-change within $task-run` | loaded, input `no-such-change` | — | loaded with the same text |
+| `opencode` | `t3_thread_send`, same text | already in context, input `no-such-change` | — | already in context |
+| `opencode` | `t3_thread_send` `$openspec-ff-change within $task-run: …` | — | loaded, input `within $task-run: …` | already in context |
+
+Both hosts loaded the leading OpenSpec skill from the first token in every form, so the change goes on. `task-run` also loaded on both, although it arrived as plain text rather than an invocation. Neither thread wrote a file or ran a command. Both probe threads were archived with `t3_thread_organize`.
