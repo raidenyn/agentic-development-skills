@@ -33,6 +33,7 @@ const BUILD_GUARDS = [
 // must be listed here.
 const RUNTIME_EDGES: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['src/hook-runtime/lib/supervisor.mts', ['src/hook-runtime/lib/worker-entry.mts']],
+  ['src/hook-runtime/lib/send-start.mts', ['src/hook-runtime/send.mts']],
   ['tests/support/source-tool.mts', ['src/hooked-rules/handler.mts', 'src/verify-gate/handler.mts']],
 ];
 

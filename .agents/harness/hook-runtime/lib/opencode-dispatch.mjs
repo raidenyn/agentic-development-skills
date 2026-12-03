@@ -6,6 +6,7 @@ import { capabilityNotice } from './capabilities.mjs';
 import { CALLBACK_MS, errText, eventDeadlines, HOST, JOIN, LOOKUP_MS, unique } from './opencode-event.mjs';
 import { isSettledRoot } from './opencode-identity.mjs';
 import { callBounded, detached } from './opencode-records.mjs';
+import { sendReports } from './opencode-send.mjs';
 import { failureNotice, writeTrace } from './runtime.mjs';
 import { reportSessionStart } from './versions.mjs';
 
@@ -58,6 +59,7 @@ export async function run(host, identity, sid, event, who, startedAt = host.now(
       agentId: who.agentId,
       workDeadline,
       hostDeadline,
+      received,
       onArm: (handler, text) => {
         if (text === null) armed.delete(handler);
         else armed.set(handler, text);
@@ -82,6 +84,10 @@ export async function run(host, identity, sid, event, who, startedAt = host.now(
   };
   if (typeof received.hostCreatedAt === 'number') trace.hostCreatedAt = received.hostCreatedAt;
   writeTrace(host.repoRoot, trace);
+  // The hook's result is ready: the plugin process sends the reports from its own thread, after a
+  // timer turn (design D3a). It does not wait for the host effect this result causes, and a
+  // dispatch dropped as foreign above reports nothing.
+  void sendReports(out.reports);
   return out;
 }
 

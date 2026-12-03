@@ -5,7 +5,16 @@ import { join } from 'node:path';
 import { fakeClock } from '../../../tests/support/clock.mts';
 import { fakeRepo } from '../../../tests/support/temp.mts';
 import { installTool } from '../../shared/lib/install.mts';
-import { createRuntime, declaredKinds, EVENTS, failureNotice, loadHandlers, RESULT_KINDS } from './runtime.mts';
+import {
+  createRuntime,
+  declaredKinds,
+  EVENTS,
+  failureNotice,
+  loadHandlers,
+  recordReport,
+  RESULT_KINDS,
+} from './runtime.mts';
+import type { RunState } from './runtime.types.mts';
 
 const repo = await fakeRepo();
 after(() => repo.cleanup());
@@ -633,6 +642,195 @@ test('an unreadable harness config skips every handler', async () => {
   } finally {
     await repo.write('.agents/harness.json', '{}');
   }
+});
+
+// ---- trigger time and handler reports (design D6, D3a) ------------------------------------------
+
+const record = (name = 'harness.test') => ({
+  name,
+  sessionId: 's1',
+  agentId: 'main',
+  host: 'claude-code',
+  fields: { n: 1 },
+});
+
+test('received times reach the handler', async () => {
+  const clock = fakeClock();
+  const seen: any[] = [];
+  const handler = {
+    name: 'h',
+    events: ['prompt'],
+    handle: (_e: any, c: any) => {
+      seen.push(c);
+      return null;
+    },
+  };
+  const r = rt([handler], clock.timers);
+  await clock.run(r.dispatch({ type: 'prompt' }, { ...ids, received: { receivedAt: 111, hostCreatedAt: 99 } }));
+  const start = clock.now();
+  await clock.run(r.dispatch({ type: 'prompt' }, ids));
+  assert.equal(seen[0].receivedAt, 111);
+  assert.equal(seen[0].hostCreatedAt, 99);
+  assert.equal(seen[1].receivedAt, start, 'the dispatch start is the default receipt time');
+  assert.equal(Object.hasOwn(seen[1], 'hostCreatedAt'), false);
+});
+
+test('hostCreatedAt is only a finite positive integer', async () => {
+  const clock = fakeClock();
+  const seen: any[] = [];
+  const r = rt(
+    [
+      {
+        name: 'h',
+        events: ['prompt'],
+        handle: (_e: any, c: any) => {
+          seen.push(c);
+          return null;
+        },
+      },
+    ],
+    clock.timers,
+  );
+  for (const hostCreatedAt of [Number.NaN, -5, 0, Number.POSITIVE_INFINITY, 1_700_000_000_123.9]) {
+    await clock.run(r.dispatch({ type: 'prompt' }, { ...ids, received: { hostCreatedAt } }));
+  }
+  for (const c of seen.slice(0, 4)) assert.equal(Object.hasOwn(c, 'hostCreatedAt'), false);
+  assert.equal(seen[4].hostCreatedAt, 1_700_000_000_123);
+});
+
+test('reports of every handler are merged', async () => {
+  const clock = fakeClock();
+  const handler = (name: string, budget?: number) => ({
+    name,
+    events: ['prompt'],
+    timeouts: budget ? { prompt: budget } : undefined,
+    handle: (_e: any, c: any) => {
+      c.report([record(name)]);
+      return null;
+    },
+  });
+  const at = clock.now();
+  const out: any = await clock.run(
+    rt([handler('a'), handler('b', 300)], clock.timers).dispatch({ type: 'prompt' }, ids),
+  );
+  assert.equal(out.reports.length, 2);
+  assert.deepEqual(out.reports[0].records, [record('a')]);
+  assert.equal(out.reports[0].deadlineAt, at + 1000, 'min(now + 1000, deadline)');
+  assert.equal(out.reports[1].deadlineAt, at + 300, 'the handler deadline can be earlier than the budget');
+});
+
+test('a report after the run ended is dropped instead of growing it', () => {
+  const defaults = { sessionId: 's1', agentId: 'main', host: 'claude-code' };
+  const run: RunState = { open: true, traced: undefined, armed: null, reports: [] };
+  recordReport(run, [record('kept')], 5000, 9000, defaults);
+  assert.equal(run.reports.length, 1);
+  run.open = false;
+  recordReport(run, [record('late')], 5000, 9000, defaults);
+  assert.deepEqual(
+    run.reports.map((r) => r.records.map((x) => x.name)),
+    [['kept']],
+    'the closed run did not take the late report',
+  );
+});
+
+test('a reported record is normalized to the writer shape', () => {
+  const defaults = { sessionId: 'from-context', agentId: 'main', host: 'claude-code' };
+  const run: RunState = { open: true, traced: undefined, armed: null, reports: [] };
+  recordReport(
+    run,
+    [{ name: 'x', fields: { ok: 'yes', n: 3.9, bad: true, big: 1e21, gone: undefined } }],
+    5000,
+    9000,
+    defaults,
+  );
+  const [rec] = run.reports[0].records;
+  assert.equal(rec.sessionId, 'from-context', 'a missing id is filled from the dispatch');
+  assert.equal(rec.agentId, 'main');
+  assert.equal(rec.host, 'claude-code');
+  assert.deepEqual(rec.fields, { ok: 'yes', n: 3, gone: undefined }, 'unsafe and non-string values are dropped');
+
+  recordReport(
+    run,
+    [{ name: 'y', sessionId: 'given', agentId: 'agent', host: 'host', timeMs: 42 }],
+    5000,
+    9000,
+    defaults,
+  );
+  const given = run.reports[1].records[0];
+  assert.equal(given.sessionId, 'given');
+  assert.equal(given.agentId, 'agent');
+  assert.equal(given.host, 'host');
+  assert.deepEqual(given.fields, {});
+  assert.equal(given.timeMs, 42);
+});
+
+test('a malformed record is dropped and the good ones are kept', () => {
+  const defaults = { sessionId: 's1', agentId: 'main', host: 'claude-code' };
+  const run: RunState = { open: true, traced: undefined, armed: null, reports: [] };
+  recordReport(
+    run,
+    [
+      { sessionId: 's1', fields: {} }, // no name
+      { name: 'bad-fields', fields: [] },
+      { name: 'bad-null', fields: null },
+      { name: 'good', fields: { keep: 'yes' } },
+      { name: 'bad-time', timeMs: Number.NaN },
+    ],
+    5000,
+    9000,
+    defaults,
+  );
+  const kept = run.reports[0].records;
+  assert.deepEqual(
+    kept.map((r) => r.name),
+    ['good', 'bad-time'],
+  );
+  assert.equal(Object.hasOwn(kept[1], 'timeMs'), false, 'an unusable time is left out');
+});
+
+test('invalid records are dropped and at most 32 are kept', async () => {
+  const handler = {
+    name: 'inv',
+    events: ['prompt'],
+    handle: (_e: any, c: any) => {
+      c.report('not an array');
+      c.report([record('a'), { name: 5 }, null, record('b')]);
+      c.report(Array.from({ length: 40 }, (_, i) => record(`r${i}`)));
+      return null;
+    },
+  };
+  const out = await rt([handler]).dispatch({ type: 'prompt' }, ids);
+  assert.equal(out.reports.length, 2);
+  assert.deepEqual(
+    out.reports[0].records.map((r: any) => r.name),
+    ['a', 'b'],
+  );
+  assert.equal(out.reports[1].records.length, 32);
+  assert.equal(out.reports[1].records[31].name, 'r31');
+});
+
+test('a proof cannot report', async () => {
+  const owner = {
+    name: 'owner',
+    events: [],
+    proofs: {
+      p: (c: any) => {
+        c.report([record('proof')]);
+        return null;
+      },
+    },
+    handle: () => null,
+  };
+  const asker = {
+    name: 'asker',
+    events: ['prompt'],
+    handle: async (_e: any, c: any) => {
+      await c.proof('p');
+      return null;
+    },
+  };
+  const out = await rt([owner, asker]).dispatch({ type: 'prompt' }, ids);
+  assert.equal(out.reports, undefined);
 });
 
 test('hook-runtime deadlines set the handler budget', async () => {

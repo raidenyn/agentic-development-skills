@@ -20,6 +20,9 @@ export const DEFAULT_DEADLINE_MS = 5000;
 export const CLEANUP_MS = 6000;
 export const OUTPUT_MS = 1000;
 export const LOAD_BUDGET_MS = 2000;
+// The longest a handler report may wait for its send (design D3a).
+export const REPORT_BUDGET_MS = 1000;
+const MAX_REPORT_RECORDS = 32;
 
 const KINDS = ['deny', 'block', 'context'];
 const TOOL_KINDS = ['shell', 'edit', 'read', 'skill', 'other'];
@@ -29,6 +32,58 @@ const errText = (err) => (err instanceof Error ? err.message : String(err));
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const MAX_TIMER_MS = 2 ** 31 - 1; // setTimeout fires at once above this
 const positive = (v) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.min(v, MAX_TIMER_MS) : undefined);
+// A report carries records only (design D3a): each is normalized to the shape the shared writer
+// reads, so one malformed record can never fail the batch. At most 32 are kept per call.
+
+const text = (value, fallback) => (typeof value === 'string' && value !== '' ? value : (fallback ?? ''));
+
+// A plain object of string and safe-integer values; undefined is kept for the writer to skip.
+function reportFields(value) {
+  if (value === undefined) return {};
+  if (!isObject(value)) return null;
+  const fields = {};
+  for (const [key, v] of Object.entries(value)) {
+    if (v === undefined || typeof v === 'string') fields[key] = v;
+    else if (typeof v === 'number' && Number.isSafeInteger(Math.trunc(v))) fields[key] = Math.trunc(v);
+  }
+  return fields;
+}
+
+function reportRecord(raw, defaults) {
+  if (!isObject(raw) || typeof raw.name !== 'string') return null;
+  const fields = reportFields(raw.fields);
+  if (fields === null) return null;
+  const record = {
+    name: raw.name,
+    sessionId: text(raw.sessionId, defaults.sessionId),
+    agentId: text(raw.agentId, defaults.agentId),
+    host: text(raw.host, defaults.host),
+    fields,
+  };
+  if (typeof raw.timeMs === 'number' && Number.isFinite(raw.timeMs) && raw.timeMs > 0) record.timeMs = raw.timeMs;
+  return record;
+}
+
+const reportedRecords = (records, defaults) => {
+  if (!Array.isArray(records)) return [];
+  const valid = [];
+  for (const raw of records) {
+    if (valid.length === MAX_REPORT_RECORDS) break;
+    const record = reportRecord(raw, defaults);
+    if (record) valid.push(record);
+  }
+  return valid;
+};
+// hostCreatedAt is only a finite positive integer of milliseconds; anything else is left out (D6).
+const hostTime = (v) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.trunc(v) : undefined);
+
+// Appends one report while its run is open; a closed run drops it instead of growing (design D3a).
+export function recordReport(run, records, now, deadline, defaults) {
+  if (!run.open) return;
+  const valid = reportedRecords(records, defaults);
+  if (!valid.length) return;
+  run.reports.push({ records: valid, deadlineAt: Math.min(now + REPORT_BUDGET_MS, deadline) });
+}
 
 // With AGENT_HARNESS_TRACE=1, one JSON line per dispatched event in
 // <hook-runtime state>/trace.jsonl (design D7): {event, processStart, hostCreatedAt?, receivedAt,
@@ -176,6 +231,8 @@ async function runProof(env, name, ctx = {}) {
     config,
     signal: controller.signal,
     trace() {},
+    // A proof never reports on behalf of the requesting event (design D3a).
+    report() {},
     // A proof runs on behalf of the requesting event: it can never arm that event's deny.
     failClosed() {},
   };
@@ -205,11 +262,21 @@ function handlerContext(env, handler, event, opts, run, controller, deadline) {
     agentId: opts.agentId,
     deadline,
     signal: controller.signal,
+    receivedAt:
+      typeof opts.received?.receivedAt === 'number' && Number.isFinite(opts.received.receivedAt)
+        ? opts.received.receivedAt
+        : opts.start,
     stateDir: undefined,
     config: opts.config[toolOf(handler)] ?? {},
     trace: (outcome) => {
       if (run.open) run.traced = String(outcome);
     },
+    report: (records) =>
+      recordReport(run, records, env.now(), deadline, {
+        sessionId: opts.sessionId,
+        agentId: opts.agentId,
+        host: env.host,
+      }),
     failClosed: (text) => {
       if (run.open && event.type === 'tool.before' && typeof text === 'string' && text !== '') {
         run.armed = text;
@@ -217,6 +284,8 @@ function handlerContext(env, handler, event, opts, run, controller, deadline) {
       }
     },
   };
+  const created = hostTime(opts.received?.hostCreatedAt);
+  if (created !== undefined) ctx.hostCreatedAt = created;
   // The finished ctx, like the literal before: a proof sees stateDir and config too.
   ctx.proof = (name) => runProof(env, name, ctx);
   return ctx;
@@ -282,7 +351,7 @@ async function awaitHandler(env, handler, event, opts, ctx, run, controller, tim
   return { result: v.kind ? v : null, outcome: run.traced ?? (v.kind ? 'result' : 'null') };
 }
 
-function runHandler(env, handler, event, opts) {
+async function runHandler(env, handler, event, opts) {
   const { workDeadline, deadlines, hostDeadline } = opts;
   const type = event.type;
   const budget = positive(handler.timeouts?.[type]) ?? positive(deadlines?.[type]) ?? DEFAULT_DEADLINE_MS;
@@ -290,9 +359,14 @@ function runHandler(env, handler, event, opts) {
   const deadline = Math.min(t0 + budget, workDeadline);
   const cleanupDeadline = hostDeadline !== undefined ? hostDeadline - OUTPUT_MS : deadline + CLEANUP_MS - OUTPUT_MS;
   const controller = new AbortController();
-  const run = { open: true, traced: undefined, armed: null };
+  const run = { open: true, traced: undefined, armed: null, reports: [] };
   const ctx = handlerContext(env, handler, event, opts, run, controller, deadline);
-  return awaitHandler(env, handler, event, opts, ctx, run, controller, { deadline, t0, cleanupDeadline });
+  const outcome = await awaitHandler(env, handler, event, opts, ctx, run, controller, {
+    deadline,
+    t0,
+    cleanupDeadline,
+  });
+  return { ...outcome, reports: run.reports };
 }
 
 function loadConfig(env) {
@@ -307,6 +381,7 @@ function collect(acc, handler, outcome) {
   acc.outcomes[handler.name] = outcome.outcome;
   if (outcome.failure) acc.notices.push(outcome.failure);
   if (outcome.spent) acc.spent = true;
+  if (Array.isArray(outcome.reports) && outcome.reports.length) acc.reports.push(...outcome.reports);
   if (outcome.cleanup) {
     acc.cleanups.push(outcome.cleanup);
     acc.cleanupUntil = Math.max(acc.cleanupUntil, outcome.cleanupDeadline);
@@ -338,6 +413,7 @@ function mergeResult(acc) {
     out.settle = async () => {
       for (const fn of acc.settles) await callQuietly(fn);
     };
+  if (acc.reports.length) out.reports = acc.reports;
   return out;
 }
 
@@ -348,7 +424,7 @@ function dispatchWants(handler, type, event) {
   return wantsEvent(declaredKinds(handler), event);
 }
 
-async function dispatch(env, event, { sessionId, agentId, hostDeadline, workDeadline: wd, onArm } = {}) {
+async function dispatch(env, event, { sessionId, agentId, hostDeadline, workDeadline: wd, received, onArm } = {}) {
   const type = event?.type;
   const acc = {
     notices: [...env.problems],
@@ -361,6 +437,7 @@ async function dispatch(env, event, { sessionId, agentId, hostDeadline, workDead
     cleanups: [],
     cleanupUntil: -Infinity,
     spent: false, // a timer can fire a little before now() reaches its moment
+    reports: [],
   };
   if (!EVENTS.includes(type)) {
     acc.notices.push(`hook-runtime: unknown event ${JSON.stringify(type)} was ignored.`);
@@ -386,6 +463,8 @@ async function dispatch(env, event, { sessionId, agentId, hostDeadline, workDead
       hostDeadline,
       sessionId,
       agentId,
+      received,
+      start,
       onArm,
     });
     collect(acc, handler, outcome);

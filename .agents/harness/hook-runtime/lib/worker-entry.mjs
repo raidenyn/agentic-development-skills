@@ -99,6 +99,12 @@ function buildContext(requestId, data) {
     signal: controller.signal,
     proof: (name) => call(requestId, 'proof.request', { name }).then((m) => m.value ?? null),
     trace: (outcome) => post({ type: 'trace', requestId, outcome: String(outcome) }),
+    // A record that cannot be cloned must not fail the handler: reporting is best effort.
+    report: (records) => {
+      try {
+        post({ type: 'report', requestId, records });
+      } catch {}
+    },
     failClosed: (text) => {
       if (typeof text === 'string' && text !== '') post({ type: 'fail-closed', requestId, text });
     },
@@ -157,6 +163,8 @@ async function runEvent({ requestId, event, context }) {
 async function runProof({ requestId, name, context }) {
   const { ctx, done } = buildContext(requestId, context);
   ctx.trace = () => {};
+  // A proof never reports on behalf of the requesting event (design D3a).
+  ctx.report = () => {};
   // A proof cannot arm the requesting event's fail-closed deny.
   ctx.failClosed = () => {};
   try {

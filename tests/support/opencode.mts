@@ -33,7 +33,8 @@ export interface FakeServer {
     dir: string | null,
     opts?: { get?: (sessionID: string, dir: string | null) => Promise<unknown>; worktree?: string },
   ): FakeCtx;
-  emit(type: string, sessionID: string, data?: Record<string, unknown>): void;
+  // `created` overrides the event's creation time; `null` omits it, for a host event without one.
+  emit(type: string, sessionID: string, data?: Record<string, unknown>, created?: number | null): void;
   applied(): boolean;
   sessions: Record<string, unknown>;
   calls: FakeServerCalls;
@@ -123,8 +124,9 @@ export function fakeOpencodeServer({ sessions = {}, synthetic }: FakeServerOptio
   let evtCounter = 0;
 
   // Events go only to subscribers registered now: no buffering and no replay for a later one.
-  const emit = (type: string, sessionID: string, data?: Record<string, unknown>): void => {
-    const evt = { id: `evt_${++evtCounter}`, created: Date.now(), type, data: { sessionID, ...data } };
+  const emit = (type: string, sessionID: string, data?: Record<string, unknown>, created?: number | null): void => {
+    const evt: Record<string, unknown> = { id: `evt_${++evtCounter}`, type, data: { sessionID, ...data } };
+    if (created !== null) evt.created = created ?? Date.now();
     for (const subscriber of subscribers) subscriber.push(evt);
   };
 
@@ -176,17 +178,17 @@ export function fakeOpencodeServer({ sessions = {}, synthetic }: FakeServerOptio
 export function fakeOpencodeCtx(
   dir: string | null,
   { sessions = {}, synthetic }: FakeServerOptions = {},
-): FakeCtx & { emit(type: string, sessionID: string, data?: Record<string, unknown>): void } {
+): FakeCtx & { emit(type: string, sessionID: string, data?: Record<string, unknown>, created?: number | null): void } {
   const server = fakeOpencodeServer({ sessions, synthetic });
   const f = server.ctx(dir);
-  const buffered: [string, string, Record<string, unknown> | undefined][] = [];
+  const buffered: [string, string, Record<string, unknown> | undefined, number | null | undefined][] = [];
   let subscribed = false;
-  const emit = (type: string, sessionID: string, data?: Record<string, unknown>): void => {
+  const emit = (type: string, sessionID: string, data?: Record<string, unknown>, created?: number | null): void => {
     if (subscribed) {
-      server.emit(type, sessionID, data);
+      server.emit(type, sessionID, data, created);
       return;
     }
-    buffered.push([type, sessionID, data]);
+    buffered.push([type, sessionID, data, created]);
   };
   const subscribe = f.ctx.event.subscribe;
   f.ctx.event.subscribe = (opts: { signal?: AbortSignal } = {}): unknown => {

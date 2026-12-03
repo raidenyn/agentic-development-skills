@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { BIOME, TYPECHECK } from '../../../scripts/affected.mts';
+import { PassStore, takeSnapshot } from '../../../scripts/verify-cache.mts';
 import { runNode } from '../../support/process.mts';
+import type { RunResult } from '../../support/process.mts';
 import { tempRepo } from '../../support/temp.mts';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
@@ -16,7 +20,7 @@ test('an invalid .json file fails the edit run', async () => {
   try {
     await writeFile(join(dir, 'bad.json'), '{ nope');
     await writeFile(join(dir, 'good.json'), '{"a": 1}');
-    const env = { VERIFY_TRIGGER: 'edit', VERIFY_CHANGED_FILES: '' };
+    const env = { VERIFY_TRIGGER: 'edit', VERIFY_CHANGED_FILES: '', VERIFY_PHASES_FILE: undefined };
     const bad = await runNode(script, [], { cwd: dir, env: { ...env, VERIFY_FILE: 'bad.json' } });
     assert.notEqual(bad.code, 0);
     assert.match(bad.stderr, /bad\.json/);
@@ -43,6 +47,7 @@ test('a docs-only turn end starts no check', async () => {
         VERIFY_TRIGGER: 'turn-end',
         VERIFY_CHANGED_FILES: changed,
         VERIFY_FILE: '',
+        VERIFY_PHASES_FILE: undefined,
         // The real repo is a git work tree: keep its pass record out of this test.
         VERIFY_CACHE_DIR: join(dir, 'cache'),
         PATH: `${join(dir, 'bin')}:${process.env.PATH}`,
@@ -97,6 +102,7 @@ test('a one-file code turn end runs only the checks that depend on it', async ()
         VERIFY_TRIGGER: 'turn-end',
         VERIFY_CHANGED_FILES: repo.changed,
         VERIFY_FILE: '',
+        VERIFY_PHASES_FILE: undefined,
         VERIFY_LOG: repo.log,
         PATH: `${join(repo.dir, 'bin')}:${process.env.PATH}`,
       },
@@ -137,6 +143,7 @@ async function editRun(stub: string | null) {
         VERIFY_TRIGGER: 'edit',
         VERIFY_FILE: 'scripts/x.mts',
         VERIFY_CHANGED_FILES: '',
+        VERIFY_PHASES_FILE: undefined,
         PATH: `${join(dir, 'bin')}:${process.env.PATH}`,
       },
     });
@@ -250,7 +257,10 @@ async function recordedRepo() {
   await stub(r.dir, 'node_modules/.bin/biome', STUB('biome'));
   const log = join(r.dir, 'commands.log');
   const changed = join(r.dir, 'changed.txt');
-  const turnEnd = async (paths: string[], { fail = '', code = 0 } = {}): Promise<string[]> => {
+  const turnEndRun = async (
+    paths: string[],
+    { fail = '', code = 0, phases }: { fail?: string; code?: number; phases?: string } = {},
+  ): Promise<{ out: RunResult; log: string[] }> => {
     await writeFile(log, '');
     await writeFile(changed, paths.map((path) => `${path}\n`).join(''));
     const out = await runNode(script, [], {
@@ -259,6 +269,7 @@ async function recordedRepo() {
         VERIFY_TRIGGER: 'turn-end',
         VERIFY_CHANGED_FILES: changed,
         VERIFY_FILE: '',
+        VERIFY_PHASES_FILE: phases,
         VERIFY_LOG: log,
         VERIFY_CACHE_DIR: join(r.dir, 'cache'),
         STUB_FAIL: fail,
@@ -266,9 +277,11 @@ async function recordedRepo() {
       },
     });
     assert.equal(out.code, code, out.stderr);
-    return (await readFile(log, 'utf8')).split('\n').filter(Boolean);
+    return { out, log: (await readFile(log, 'utf8')).split('\n').filter(Boolean) };
   };
-  return { ...r, turnEnd };
+  const turnEnd = async (paths: string[], opts: { fail?: string; code?: number; phases?: string } = {}) =>
+    (await turnEndRun(paths, opts)).log;
+  return { ...r, turnEnd, turnEndRun };
 }
 
 test('a turn end skips every check that passed on content that would not select it again', async () => {
@@ -318,6 +331,166 @@ test('a recorded pass is reused only while the paths changed since it would not 
     await r.write('package.json', '{}\n');
     const all = await r.turnEnd(['src/tool/a.mts', 'package.json']);
     assert.ok(all.includes('node scripts/unit-tests.mts src/tool/a.test.mts src/tool/b.test.mts'), all.join('\n'));
+  } finally {
+    await r.cleanup();
+  }
+});
+
+interface PhaseLine {
+  phase: string;
+  ms: number;
+  ok: boolean;
+  cached?: boolean;
+}
+
+async function phaseLines(path: string): Promise<PhaseLine[]> {
+  return (await readFile(path, 'utf8'))
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as PhaseLine);
+}
+
+test('a turn end writes an executed line per check and one cached line per skipped phase', async () => {
+  const r = await recordedRepo();
+  const phases = join(r.dir, 'phases.jsonl');
+  try {
+    await r.write('src/tool/b.mts', 'export const b = 2;\n');
+    const snapshot = takeSnapshot(r.dir);
+    assert.ok(snapshot, 'the temp repo is a git work tree');
+    new PassStore(join(r.dir, 'cache')).record(
+      [
+        `check:${[BIOME, 'check', '--error-on-warnings', 'src', 'scripts', 'tests'].join(' ')}`,
+        `check:${TYPECHECK.join(' ')}`,
+        'test:src/tool/a.test.mts',
+      ],
+      snapshot,
+    );
+    await r.turnEnd(['src/tool/b.mts'], { phases });
+    const lines = await phaseLines(phases);
+    assert.deepEqual(
+      lines.filter((line) => line.cached === true),
+      [
+        { phase: 'lint', ms: 0, ok: true, cached: true },
+        { phase: 'typecheck', ms: 0, ok: true, cached: true },
+        { phase: 'test', ms: 0, ok: true, cached: true },
+      ],
+      'one cached line per phase the record skipped',
+    );
+    const executed = lines.filter((line) => line.cached !== true);
+    assert.deepEqual(
+      executed.map((line) => [line.phase, line.ok]),
+      [
+        ['build', true],
+        ['test', true],
+      ],
+      'the build check and test file B ran, nothing else',
+    );
+    assert.ok(executed.every((line) => line.ms >= 0));
+    assert.ok(!lines.some((line) => line.phase === 'other'), 'no validate, install or pointer check is reported');
+  } finally {
+    await r.cleanup();
+  }
+});
+
+// A `node` stub for the nested-run test: the one check the outer run selects runs
+// scripts/verify.mts again with a changed list that selects several checks. NESTED stops the
+// inner run's checks from recursing.
+const nestedNode = (node: string): string => `#!/bin/sh
+echo "node $*" >> "$VERIFY_LOG"
+if [ "$1" = "scripts/skills.mts" ] && [ "$NESTED" != "1" ]; then
+  NESTED=1 VERIFY_CHANGED_FILES="$NESTED_CHANGED_FILES" "${node}" "${script}"
+fi
+exit 0
+`;
+
+test('a check that runs the verify command again leaves the outer phase file alone', async () => {
+  const r = await tempRepo({
+    files: {
+      '.gitignore': 'bin/\ncache/\ncommands.log\nchanged.txt\nnested-changed.txt\nphases.jsonl\n',
+      'skills/s/SKILL.md': '# s\n',
+      'src/tool/a.mts': 'export const a = 1;\n',
+      'src/tool/a.test.mts': "import { a } from './a.mts';\nexport const x = a;\n",
+    },
+  });
+  const phases = join(r.dir, 'phases.jsonl');
+  try {
+    await stub(r.dir, 'bin/node', nestedNode(process.execPath));
+    await stub(r.dir, 'bin/pnpm', STUB('pnpm'));
+    await stub(r.dir, 'node_modules/.bin/biome', STUB('biome'));
+    await r.write('changed.txt', 'skills/s/SKILL.md\n');
+    await r.write('nested-changed.txt', 'src/tool/a.mts\n');
+    const out = await runNode(script, [], {
+      cwd: r.dir,
+      env: {
+        VERIFY_TRIGGER: 'turn-end',
+        VERIFY_CHANGED_FILES: join(r.dir, 'changed.txt'),
+        VERIFY_FILE: '',
+        VERIFY_PHASES_FILE: phases,
+        VERIFY_LOG: join(r.dir, 'commands.log'),
+        VERIFY_CACHE_DIR: join(r.dir, 'cache'),
+        NESTED_CHANGED_FILES: join(r.dir, 'nested-changed.txt'),
+        PATH: `${join(r.dir, 'bin')}:${process.env.PATH}`,
+      },
+    });
+    assert.equal(out.code, 0, out.stderr);
+    assert.equal(out.stdout + out.stderr, '');
+    const commands = (await readFile(join(r.dir, 'commands.log'), 'utf8')).split('\n').filter(Boolean);
+    assert.ok(commands.includes('node scripts/build.mts --check'), 'the check ran the verify command again');
+    const lines = await phaseLines(phases);
+    assert.deepEqual(
+      lines.map((line) => line.phase),
+      ['other'],
+      'the inner run wrote nothing into the outer file',
+    );
+    assert.equal(lines[0]?.ok, true);
+    assert.notEqual(lines[0]?.cached, true);
+  } finally {
+    await r.cleanup();
+  }
+});
+
+test('a run without VERIFY_PHASES_FILE writes no phase file', async () => {
+  const r = await recordedRepo();
+  const phases = join(r.dir, 'phases.jsonl');
+  const saved = process.env.VERIFY_PHASES_FILE;
+  try {
+    // A value in this test process's environment must not reach the command or its checks.
+    process.env.VERIFY_PHASES_FILE = phases;
+    let commands: string[];
+    try {
+      commands = await r.turnEnd(['src/tool/a.mts'], { phases: undefined });
+    } finally {
+      if (saved === undefined) delete process.env.VERIFY_PHASES_FILE;
+      else process.env.VERIFY_PHASES_FILE = saved;
+    }
+    assert.ok(commands.length > 0, 'the run still started its checks');
+    assert.equal(existsSync(phases), false);
+  } finally {
+    if (saved === undefined) delete process.env.VERIFY_PHASES_FILE;
+    else process.env.VERIFY_PHASES_FILE = saved;
+    await r.cleanup();
+  }
+});
+
+test('an unwritable phase path leaves the exit code and output unchanged', async () => {
+  const r = await recordedRepo();
+  try {
+    // The first check fails, so neither run records a pass and both plan the same way.
+    await r.write('node_modules/.bin/biome', '#!/bin/sh\nexit 1\n');
+    await chmod(join(r.dir, 'node_modules/.bin/biome'), 0o755);
+    const changed = ['src/tool/a.mts'];
+    const unwritable = await r.turnEndRun(changed, {
+      code: 1,
+      phases: join(r.dir, 'missing', 'phases.jsonl'),
+    });
+    const without = await r.turnEndRun(changed, { code: 1, phases: undefined });
+    assert.equal(unwritable.out.code, without.out.code);
+    assert.equal(
+      unwritable.out.stdout + unwritable.out.stderr,
+      without.out.stdout + without.out.stderr,
+      'the failed append changes no output',
+    );
+    assert.equal(existsSync(join(r.dir, 'missing')), false);
   } finally {
     await r.cleanup();
   }

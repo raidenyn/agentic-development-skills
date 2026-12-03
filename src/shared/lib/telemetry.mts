@@ -99,20 +99,45 @@ export function readEndpoint(home: string): string | null {
   return `${url.origin}${withoutTrailingSlashes(url.pathname)}${url.search}`;
 }
 
-const attr = (key: string, value: string) => ({ key, value: { stringValue: value } });
+const attr = (key: string, value: string | number) => ({
+  key,
+  value: typeof value === 'number' ? { intValue: `${Math.trunc(value)}` } : { stringValue: value },
+});
 
-/** The OTLP/HTTP JSON payload for one harness event (design D3). */
-export function logRecord(event: HarnessEventRecord, nowMs: number): object {
-  const attributes = [
+/** The record attributes for fields: no undefined, no non-finite number and no unsafe integer (D5). */
+const fieldAttributes = (fields: HarnessEventRecord['fields']) =>
+  Object.entries(fields).flatMap(([key, value]) => {
+    if (value === undefined) return [];
+    if (typeof value === 'number') {
+      const n = Math.trunc(value);
+      return Number.isSafeInteger(n) ? [attr(key, n)] : [];
+    }
+    return [attr(key, value)];
+  });
+
+// The event time when the runtime gave a usable one, else the send time (design D5).
+const recordTimeMs = (event: HarnessEventRecord, nowMs: number): number => {
+  const timeMs = event.timeMs;
+  const usable =
+    typeof timeMs === 'number' && Number.isFinite(timeMs) && timeMs > 0 && Number.isSafeInteger(Math.trunc(timeMs));
+  return usable ? Math.trunc(timeMs as number) : Math.trunc(nowMs);
+};
+
+const logRecordEntry = (event: HarnessEventRecord, nowMs: number) => ({
+  timeUnixNano: `${recordTimeMs(event, nowMs)}000000`,
+  body: { stringValue: event.name },
+  attributes: [
     attr('event.name', event.name),
     { key: 'event.version', value: { intValue: '1' } },
     attr('session.id', event.sessionId),
     attr('agent.id', event.agentId),
     attr('agent.host', event.host),
-    ...Object.entries(event.fields)
-      .filter(([, value]) => value !== undefined)
-      .map(([key, value]) => attr(key, value as string)),
-  ];
+    ...fieldAttributes(event.fields),
+  ],
+});
+
+/** The OTLP/HTTP JSON payload for several harness events: one resource and one scope (design D5). */
+export function logRecords(events: HarnessEventRecord[], nowMs: number): object {
   return {
     resourceLogs: [
       {
@@ -120,13 +145,7 @@ export function logRecord(event: HarnessEventRecord, nowMs: number): object {
         scopeLogs: [
           {
             scope: { name: SERVICE_NAME },
-            logRecords: [
-              {
-                timeUnixNano: `${nowMs}000000`,
-                body: { stringValue: event.name },
-                attributes,
-              },
-            ],
+            logRecords: events.map((event) => logRecordEntry(event, nowMs)),
           },
         ],
       },
@@ -134,10 +153,15 @@ export function logRecord(event: HarnessEventRecord, nowMs: number): object {
   };
 }
 
-/** Posts one record to `<endpoint>/v1/logs` and swallows every failure, including a slow receiver. */
-export async function postEvent(
+/** The OTLP/HTTP JSON payload for one harness event (design D3). */
+export function logRecord(event: HarnessEventRecord, nowMs: number): object {
+  return logRecords([event], nowMs);
+}
+
+/** Posts records to `<endpoint>/v1/logs` and swallows every failure, including a slow receiver. */
+export async function postRecords(
   endpoint: string,
-  event: HarnessEventRecord,
+  events: HarnessEventRecord[],
   send?: typeof fetch,
   timeoutMs: number = SEND_TIMEOUT_MS,
 ): Promise<void> {
@@ -150,9 +174,19 @@ export async function postEvent(
     await post(target.toString(), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(logRecord(event, Date.now())),
+      body: JSON.stringify(logRecords(events, Date.now())),
       redirect: 'error',
       signal: AbortSignal.timeout(Math.max(1, timeoutMs)),
     });
   } catch {}
+}
+
+/** Posts one record to `<endpoint>/v1/logs` and swallows every failure, including a slow receiver. */
+export async function postEvent(
+  endpoint: string,
+  event: HarnessEventRecord,
+  send?: typeof fetch,
+  timeoutMs: number = SEND_TIMEOUT_MS,
+): Promise<void> {
+  await postRecords(endpoint, [event], send, timeoutMs);
 }

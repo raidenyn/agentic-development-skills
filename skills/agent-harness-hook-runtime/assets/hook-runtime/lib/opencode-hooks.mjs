@@ -56,12 +56,21 @@ async function toolBefore(host, state, records, identity, dispatch, input) {
   let deny;
   const sid = input?.sessionID;
   try {
+    // The hook's entry time, before the ownership gate (design D6). A throwing clock is swallowed
+    // with the rest of this hook, so the tool call is never failed by the timing read.
+    const enteredAt = host.now();
     const id = toolGuard(state, input);
     if (!id) return;
     if (state.disposed) return;
     const gate = await dispatch.begin(id, 'hook');
     if (!gate) return;
-    const merged = await dispatch.run(id, toolEvent(host, state, records, 'tool.before', input, id), gate.who);
+    const merged = await dispatch.run(
+      id,
+      toolEvent(host, state, records, 'tool.before', input, id),
+      gate.who,
+      undefined,
+      { receivedAt: enteredAt },
+    );
     if (!merged) return; // foreign since the handler ran: no deny, no notice
     // A seed can land after `run`'s check and before this caller resumes.
     if (identity.foreignNow(id)) return;
@@ -90,13 +99,22 @@ function appendResult(dispatch, input, merged) {
 
 async function toolAfter(host, state, records, identity, dispatch, input) {
   try {
+    // The hook's entry time, before the ownership gate (design D6); inside the try so a throwing
+    // clock never fails the tool call.
+    const enteredAt = host.now();
     const id = toolGuard(state, input);
     if (!id) return;
     noteLaunch(host, state, input);
     if (state.disposed) return;
     const gate = await dispatch.begin(id, 'hook');
     if (!gate) return;
-    const merged = await dispatch.run(id, toolEvent(host, state, records, 'tool.after', input, id), gate.who);
+    const merged = await dispatch.run(
+      id,
+      toolEvent(host, state, records, 'tool.after', input, id),
+      gate.who,
+      undefined,
+      { receivedAt: enteredAt },
+    );
     if (!merged || state.disposed) return; // foreign since the handler ran: nothing is appended or queued
     // A seed can land after `run`'s check and before this caller resumes: nothing is appended.
     if (identity.foreignNow(id)) return;

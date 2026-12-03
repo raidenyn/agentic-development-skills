@@ -161,6 +161,17 @@ test('run exits 0 on a pass and 1 on a failure', async () => {
   assert.match(bad.stdout + bad.stderr, /E7 broken/);
 });
 
+test('cli run unsets an inherited VERIFY_PHASES_FILE', async () => {
+  const r = await verifyRepo({ files: { 'src/a.js': 'a\n' } });
+  cleanups.push(r.cleanup);
+  const out = await runNode(VG_CLI, ['run', '--repo', r.dir], {
+    cwd: r.dir,
+    env: { VERIFY_PHASES_FILE: '/tmp/agent-harness-inherited-phases.jsonl' },
+  });
+  assert.equal(out.code, 0, out.stderr + out.stdout);
+  assert.equal(r.log()[0].phasesFile, '<unset>');
+});
+
 test('run prints no output of a passing run', async () => {
   const r = await verifyRepo({ files: { 'src/a.js': 'a\n' } });
   cleanups.push(r.cleanup);

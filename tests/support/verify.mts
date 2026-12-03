@@ -14,7 +14,7 @@ import { tempDir, tempRepo, type TempDir, type TempRepo } from './temp.mts';
 export const VERIFY_SH = `#!/bin/sh
 G="$(dirname "$0")"
 if [ -n "$VERIFY_CHANGED_FILES" ] && [ -f "$VERIFY_CHANGED_FILES" ]; then CH="$(tr '\\n' ',' < "$VERIFY_CHANGED_FILES")"; else CH="<none>"; fi
-printf '%s\\t%s\\t%s\\t%s\\t%s\\n' "$VERIFY_TRIGGER" "\${VERIFY_FILE-<unset>}" "$VERIFY_BASE" "$VERIFY_CHANGED_FILES" "$CH" >> "$G/verify.log"
+printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' "$VERIFY_TRIGGER" "\${VERIFY_FILE-<unset>}" "\${VERIFY_PHASES_FILE-<unset>}" "$VERIFY_BASE" "$VERIFY_CHANGED_FILES" "$CH" >> "$G/verify.log"
 [ -f "$G/verify.out" ] && cat "$G/verify.out"
 [ -f "$G/verify.touch" ] && date +%s%N > "$(cat "$G/verify.touch")"
 [ -f "$G/verify.sleep" ] && sleep "$(cat "$G/verify.sleep")"
@@ -24,6 +24,7 @@ exit "$(cat "$G/verify.exit" 2>/dev/null || echo 0)"
 export interface VerifyLogEntry {
   trigger: string;
   file: string;
+  phasesFile: string;
   base: string;
   changedPath: string;
   changed: string[] | null;
@@ -112,10 +113,11 @@ export async function verifyRepo({
         .split('\n')
         .filter(Boolean)
         .map((l) => {
-          const [trigger, file, base, changedPath, changed] = l.split('\t');
+          const [trigger, file, phasesFile, base, changedPath, changed] = l.split('\t');
           return {
             trigger: trigger ?? '',
             file: file ?? '',
+            phasesFile: phasesFile ?? '',
             base: base ?? '',
             changedPath: changedPath ?? '',
             changed: changed === '<none>' || changed === undefined ? null : changed.split(',').filter(Boolean),

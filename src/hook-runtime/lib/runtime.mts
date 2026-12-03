@@ -14,6 +14,7 @@ import type {
   HostName,
   ToolKind,
 } from '../../shared/lib/handler.types.mts';
+import type { HarnessEventRecord } from '../../shared/lib/telemetry.types.mts';
 import type { ToolMeta } from '../../shared/lib/lock.types.mts';
 
 type Validated = {
@@ -34,6 +35,8 @@ export interface DispatchOptions {
   // Epoch ms by which the host stops waiting.
   hostDeadline?: number;
   workDeadline?: number;
+  // The trigger time: when the runtime received the host event, and the host's creation time.
+  received?: { receivedAt?: number; hostCreatedAt?: number };
   // Tracks fail-closed arming: 'arm' when a tool.before handler arms, 'result' when its armed call
   // ends (with the mergeable deny text, or null when the call produced no deny).
   onArm?: (handler: string, text: string | null, phase: 'arm' | 'result') => void;
@@ -77,6 +80,9 @@ export const DEFAULT_DEADLINE_MS = 5000;
 export const CLEANUP_MS = 6000;
 export const OUTPUT_MS = 1000;
 export const LOAD_BUDGET_MS = 2000;
+// The longest a handler report may wait for its send (design D3a).
+export const REPORT_BUDGET_MS = 1000;
+const MAX_REPORT_RECORDS = 32;
 
 const KINDS = ['deny', 'block', 'context'];
 const TOOL_KINDS: readonly ToolKind[] = ['shell', 'edit', 'read', 'skill', 'other'];
@@ -87,6 +93,67 @@ const isObject = (v: unknown): v is Record<string, any> => v !== null && typeof 
 const MAX_TIMER_MS = 2 ** 31 - 1; // setTimeout fires at once above this
 const positive = (v: unknown): number | undefined =>
   typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.min(v, MAX_TIMER_MS) : undefined;
+// A report carries records only (design D3a): each is normalized to the shape the shared writer
+// reads, so one malformed record can never fail the batch. At most 32 are kept per call.
+type ReportDefaults = { sessionId?: string; agentId?: string; host: string };
+
+const text = (value: unknown, fallback: string | undefined): string =>
+  typeof value === 'string' && value !== '' ? value : (fallback ?? '');
+
+// A plain object of string and safe-integer values; undefined is kept for the writer to skip.
+function reportFields(value: unknown): Record<string, string | number | undefined> | null {
+  if (value === undefined) return {};
+  if (!isObject(value)) return null;
+  const fields: Record<string, string | number | undefined> = {};
+  for (const [key, v] of Object.entries(value)) {
+    if (v === undefined || typeof v === 'string') fields[key] = v;
+    else if (typeof v === 'number' && Number.isSafeInteger(Math.trunc(v))) fields[key] = Math.trunc(v);
+  }
+  return fields;
+}
+
+function reportRecord(raw: unknown, defaults: ReportDefaults): HarnessEventRecord | null {
+  if (!isObject(raw) || typeof raw.name !== 'string') return null;
+  const fields = reportFields(raw.fields);
+  if (fields === null) return null;
+  const record: HarnessEventRecord = {
+    name: raw.name,
+    sessionId: text(raw.sessionId, defaults.sessionId),
+    agentId: text(raw.agentId, defaults.agentId),
+    host: text(raw.host, defaults.host),
+    fields,
+  };
+  if (typeof raw.timeMs === 'number' && Number.isFinite(raw.timeMs) && raw.timeMs > 0) record.timeMs = raw.timeMs;
+  return record;
+}
+
+const reportedRecords = (records: unknown, defaults: ReportDefaults): HarnessEventRecord[] => {
+  if (!Array.isArray(records)) return [];
+  const valid: HarnessEventRecord[] = [];
+  for (const raw of records) {
+    if (valid.length === MAX_REPORT_RECORDS) break;
+    const record = reportRecord(raw, defaults);
+    if (record) valid.push(record);
+  }
+  return valid;
+};
+// hostCreatedAt is only a finite positive integer of milliseconds; anything else is left out (D6).
+const hostTime = (v: unknown): number | undefined =>
+  typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.trunc(v) : undefined;
+
+// Appends one report while its run is open; a closed run drops it instead of growing (design D3a).
+export function recordReport(
+  run: RunState,
+  records: unknown,
+  now: number,
+  deadline: number,
+  defaults: ReportDefaults,
+): void {
+  if (!run.open) return;
+  const valid = reportedRecords(records, defaults);
+  if (!valid.length) return;
+  run.reports.push({ records: valid, deadlineAt: Math.min(now + REPORT_BUDGET_MS, deadline) });
+}
 
 // With AGENT_HARNESS_TRACE=1, one JSON line per dispatched event in
 // <hook-runtime state>/trace.jsonl (design D7): {event, processStart, hostCreatedAt?, receivedAt,
@@ -238,6 +305,8 @@ async function runProof(env: Env, name: string, ctx: ProofCtx = {}): Promise<str
     config,
     signal: controller.signal,
     trace() {},
+    // A proof never reports on behalf of the requesting event (design D3a).
+    report() {},
     // A proof runs on behalf of the requesting event: it can never arm that event's deny.
     failClosed() {},
   };
@@ -263,6 +332,8 @@ type RunOptions = DispatchOptions & {
   workDeadline: number;
   deadlines: Record<string, unknown>;
   config: Record<string, any>;
+  // The dispatch's start, the default receipt time of the triggering event.
+  start: number;
 };
 
 function handlerContext(
@@ -281,11 +352,21 @@ function handlerContext(
     agentId: opts.agentId,
     deadline,
     signal: controller.signal,
+    receivedAt:
+      typeof opts.received?.receivedAt === 'number' && Number.isFinite(opts.received.receivedAt)
+        ? opts.received.receivedAt
+        : opts.start,
     stateDir: undefined,
     config: opts.config[toolOf(handler)] ?? {},
     trace: (outcome: unknown) => {
       if (run.open) run.traced = String(outcome);
     },
+    report: (records: HarnessEventRecord[]) =>
+      recordReport(run, records, env.now(), deadline, {
+        sessionId: opts.sessionId,
+        agentId: opts.agentId,
+        host: env.host,
+      }),
     failClosed: (text: string) => {
       if (run.open && event.type === 'tool.before' && typeof text === 'string' && text !== '') {
         run.armed = text;
@@ -293,6 +374,8 @@ function handlerContext(
       }
     },
   } as HandlerContext;
+  const created = hostTime(opts.received?.hostCreatedAt);
+  if (created !== undefined) ctx.hostCreatedAt = created;
   // The finished ctx, like the literal before: a proof sees stateDir and config too.
   ctx.proof = (name: string) => runProof(env, name, ctx as ProofCtx);
   return ctx;
@@ -385,7 +468,7 @@ async function awaitHandler(
   return { result: v.kind ? v : null, outcome: run.traced ?? (v.kind ? 'result' : 'null') };
 }
 
-function runHandler(
+async function runHandler(
   env: Env,
   handler: RuntimeHandler,
   event: EventPayload,
@@ -398,9 +481,14 @@ function runHandler(
   const deadline = Math.min(t0 + budget, workDeadline);
   const cleanupDeadline = hostDeadline !== undefined ? hostDeadline - OUTPUT_MS : deadline + CLEANUP_MS - OUTPUT_MS;
   const controller = new AbortController();
-  const run: RunState = { open: true, traced: undefined, armed: null };
+  const run: RunState = { open: true, traced: undefined, armed: null, reports: [] };
   const ctx = handlerContext(env, handler, event, opts, run, controller, deadline);
-  return awaitHandler(env, handler, event, opts, ctx, run, controller, { deadline, t0, cleanupDeadline });
+  const outcome = await awaitHandler(env, handler, event, opts, ctx, run, controller, {
+    deadline,
+    t0,
+    cleanupDeadline,
+  });
+  return { ...outcome, reports: run.reports };
 }
 
 function loadConfig(env: Env): { config: Record<string, any>; configError?: string } {
@@ -415,6 +503,7 @@ function collect(acc: DispatchAcc, handler: RuntimeHandler, outcome: Record<stri
   acc.outcomes[handler.name] = outcome.outcome;
   if (outcome.failure) acc.notices.push(outcome.failure);
   if (outcome.spent) acc.spent = true;
+  if (Array.isArray(outcome.reports) && outcome.reports.length) acc.reports.push(...outcome.reports);
   if (outcome.cleanup) {
     acc.cleanups.push(outcome.cleanup);
     acc.cleanupUntil = Math.max(acc.cleanupUntil, outcome.cleanupDeadline);
@@ -446,6 +535,7 @@ function mergeResult(acc: DispatchAcc): DispatchResult {
     out.settle = async () => {
       for (const fn of acc.settles) await callQuietly(fn);
     };
+  if (acc.reports.length) out.reports = acc.reports;
   return out;
 }
 
@@ -459,7 +549,7 @@ function dispatchWants(handler: RuntimeHandler, type: HarnessEvent, event: Event
 async function dispatch(
   env: Env,
   event: EventPayload,
-  { sessionId, agentId, hostDeadline, workDeadline: wd, onArm }: DispatchOptions = {},
+  { sessionId, agentId, hostDeadline, workDeadline: wd, received, onArm }: DispatchOptions = {},
 ): Promise<DispatchResult> {
   const type = event?.type;
   const acc: DispatchAcc = {
@@ -473,6 +563,7 @@ async function dispatch(
     cleanups: [],
     cleanupUntil: -Infinity,
     spent: false, // a timer can fire a little before now() reaches its moment
+    reports: [],
   };
   if (!EVENTS.includes(type)) {
     acc.notices.push(`hook-runtime: unknown event ${JSON.stringify(type)} was ignored.`);
@@ -501,6 +592,8 @@ async function dispatch(
       hostDeadline,
       sessionId,
       agentId,
+      received,
+      start,
       onArm,
     });
     collect(acc, handler, outcome);

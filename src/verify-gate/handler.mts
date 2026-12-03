@@ -27,6 +27,8 @@ import {
 } from './lib/gate.mts';
 import { commonSessionDir, writeJsonAtomic } from '../shared/lib/state.mts';
 import { detectTicks, itemCounts, matchesGlob, matchesPathGlob, suppressSeen } from './lib/triggers.mts';
+import { runRecord, withRecords } from './lib/report.mts';
+import type { Charge } from './lib/report.mts';
 import type {
   EventPayload,
   Handler,
@@ -35,6 +37,7 @@ import type {
   HarnessEvent,
   WorkerContext,
 } from '../shared/lib/handler.types.mts';
+import type { HarnessEventRecord } from '../shared/lib/telemetry.types.mts';
 import type { Failure, GateResult } from './lib/gate.mts';
 import type { Counts } from './lib/triggers.mts';
 
@@ -278,6 +281,7 @@ function gateOptions(ctx: Ctx, deps: Deps) {
     signal: ctx.signal,
     deadline: ctx.deadline - RUN_MARGIN_MS,
     cleanupDeadline: ctx.deadline + CLEANUP_MS,
+    phasesFile: join(toolDirOf(ctx), 'phases.jsonl'),
     spawn,
     lock,
     ...deps,
@@ -286,14 +290,21 @@ function gateOptions(ctx: Ctx, deps: Deps) {
 
 const body = (r: GateResult) => `${r.detail}.${r.tail ? `\n\n${r.tail}` : ''}`;
 
+// Push the record of a gate run that started the command; skipped and contended runs add none.
+function note(records: HarnessEventRecord[], record: HarnessEventRecord | null): void {
+  if (record) records.push(record);
+}
+
 async function taskTickResult(
   ticks: Tick[],
   ctx: Ctx,
   deps: Deps,
   trace: Trace,
+  records: HarnessEventRecord[],
   cmd: string,
 ): Promise<HandlerResult | null> {
   const r = await runGate({ ...gateOptions(ctx, deps), trigger: 'task' });
+  note(records, runRecord(r, 'task', ctx));
   trace(r.status === 'skipped' ? 'no-change' : r.status === 'contended' ? 'contended' : 'ran');
   if (r.status === 'contended') return { context: CONTENDED };
   if (r.status !== 'failed') return null;
@@ -325,6 +336,7 @@ async function editResult(
   ctx: Ctx,
   deps: Deps,
   trace: Trace,
+  records: HarnessEventRecord[],
   cmd: string,
   cfg: ReturnType<typeof resolveConfig>,
 ): Promise<HandlerResult | null> {
@@ -334,15 +346,24 @@ async function editResult(
     return null;
   }
   const out: EditOutcome = { ran: false, contended: false, texts: [] };
-  for (const file of files)
-    noteEdit(out, await runGate({ ...gateOptions(ctx, deps), trigger: 'edit', file }), file, cmd);
+  for (const file of files) {
+    const r = await runGate({ ...gateOptions(ctx, deps), trigger: 'edit', file });
+    note(records, runRecord(r, 'edit', ctx));
+    noteEdit(out, r, file, cmd);
+  }
   if (!all.length) return null;
   trace(out.ran ? 'ran' : out.contended ? 'contended' : 'no-change');
   if (out.contended) out.texts.push(CONTENDED);
   return out.texts.length ? { context: out.texts.join('\n\n') } : null;
 }
 
-async function afterTool(event: EventPayload, ctx: Ctx, deps: Deps, trace: Trace): Promise<HandlerResult | null> {
+async function afterTool(
+  event: EventPayload,
+  ctx: Ctx,
+  deps: Deps,
+  trace: Trace,
+  records: HarnessEventRecord[],
+): Promise<HandlerResult | null> {
   const kind = event.tool?.kind;
   if (kind !== 'shell' && kind !== 'edit') return null;
   const cfg = resolveConfig(ctx.config);
@@ -352,12 +373,18 @@ async function afterTool(event: EventPayload, ctx: Ctx, deps: Deps, trace: Trace
     trace('contended');
     return { context: CONTENDED };
   }
-  if (found.ticks!.length) return await taskTickResult(found.ticks!, ctx, deps, trace, cmd);
+  if (found.ticks!.length) return await taskTickResult(found.ticks!, ctx, deps, trace, records, cmd);
   if (kind !== 'edit') return null;
-  return await editResult(event, ctx, deps, trace, cmd, cfg);
+  return await editResult(event, ctx, deps, trace, records, cmd, cfg);
 }
 
-async function turnEnd(event: EventPayload, ctx: Ctx, deps: Deps, trace: Trace): Promise<HandlerResult | null> {
+async function turnEnd(
+  event: EventPayload,
+  ctx: Ctx,
+  deps: Deps,
+  trace: Trace,
+  records: HarnessEventRecord[],
+): Promise<HandlerResult | null> {
   const cfg = resolveConfig(ctx.config);
   const cmd = cfg.command.join(' ');
   const root = (ctx.agentId ?? 'main') === 'main';
@@ -375,6 +402,7 @@ async function turnEnd(event: EventPayload, ctx: Ctx, deps: Deps, trace: Trace):
       })
     : undefined;
   const r = await runGate({ ...gateOptions(ctx, deps), trigger: 'turn-end', onFailure });
+  note(records, runRecord(r, 'turn-end', ctx, r.charge as Charge | undefined));
   trace(r.status === 'skipped' ? 'no-change' : r.status === 'contended' ? 'contended' : 'ran');
   if (r.status === 'contended') return { context: CONTENDED };
   if (r.status !== 'failed' || r.aborted) return null;
@@ -448,9 +476,9 @@ export function createVerifyHandler({
             writeBeforeImage(event, ctx);
           return null;
         case 'tool.after':
-          return afterTool(event, ctx, deps, trace);
+          return withRecords(ctx, (records) => afterTool(event, ctx, deps, trace, records));
         case 'turn.end':
-          return turnEnd(event, ctx, deps, trace);
+          return withRecords(ctx, (records) => turnEnd(event, ctx, deps, trace, records));
         default:
           return null;
       }

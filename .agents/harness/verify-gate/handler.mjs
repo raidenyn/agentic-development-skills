@@ -28,6 +28,7 @@ import {
 } from './lib/gate.mjs';
 import { commonSessionDir, writeJsonAtomic } from './lib/state.mjs';
 import { detectTicks, itemCounts, matchesGlob, matchesPathGlob, suppressSeen } from './lib/triggers.mjs';
+import { runRecord, withRecords } from './lib/report.mjs';
 
 export { CONFIG_KEYS, failureKey, REQUIRED_KEYS, runGate };
 export { normalizeTail } from './lib/gate.mjs';
@@ -257,6 +258,7 @@ function gateOptions(ctx, deps) {
     signal: ctx.signal,
     deadline: ctx.deadline - RUN_MARGIN_MS,
     cleanupDeadline: ctx.deadline + CLEANUP_MS,
+    phasesFile: join(toolDirOf(ctx), 'phases.jsonl'),
     spawn,
     lock,
     ...deps,
@@ -265,8 +267,14 @@ function gateOptions(ctx, deps) {
 
 const body = (r) => `${r.detail}.${r.tail ? `\n\n${r.tail}` : ''}`;
 
-async function taskTickResult(ticks, ctx, deps, trace, cmd) {
+// Push the record of a gate run that started the command; skipped and contended runs add none.
+function note(records, record) {
+  if (record) records.push(record);
+}
+
+async function taskTickResult(ticks, ctx, deps, trace, records, cmd) {
   const r = await runGate({ ...gateOptions(ctx, deps), trigger: 'task' });
+  note(records, runRecord(r, 'task', ctx));
   trace(r.status === 'skipped' ? 'no-change' : r.status === 'contended' ? 'contended' : 'ran');
   if (r.status === 'contended') return { context: CONTENDED };
   if (r.status !== 'failed') return null;
@@ -291,22 +299,25 @@ function noteEdit(out, r, file, cmd) {
   if (r.status === 'failed') out.texts.push(`verify: ${cmd} failed after the edit of ${file}: ${body(r)}`);
 }
 
-async function editResult(event, ctx, deps, trace, cmd, cfg) {
+async function editResult(event, ctx, deps, trace, records, cmd, cfg) {
   const { all, files } = editTargets(event, cfg);
   if (all.length && !files.length) {
     trace('edit-skipped');
     return null;
   }
   const out = { ran: false, contended: false, texts: [] };
-  for (const file of files)
-    noteEdit(out, await runGate({ ...gateOptions(ctx, deps), trigger: 'edit', file }), file, cmd);
+  for (const file of files) {
+    const r = await runGate({ ...gateOptions(ctx, deps), trigger: 'edit', file });
+    note(records, runRecord(r, 'edit', ctx));
+    noteEdit(out, r, file, cmd);
+  }
   if (!all.length) return null;
   trace(out.ran ? 'ran' : out.contended ? 'contended' : 'no-change');
   if (out.contended) out.texts.push(CONTENDED);
   return out.texts.length ? { context: out.texts.join('\n\n') } : null;
 }
 
-async function afterTool(event, ctx, deps, trace) {
+async function afterTool(event, ctx, deps, trace, records) {
   const kind = event.tool?.kind;
   if (kind !== 'shell' && kind !== 'edit') return null;
   const cfg = resolveConfig(ctx.config);
@@ -316,12 +327,12 @@ async function afterTool(event, ctx, deps, trace) {
     trace('contended');
     return { context: CONTENDED };
   }
-  if (found.ticks.length) return await taskTickResult(found.ticks, ctx, deps, trace, cmd);
+  if (found.ticks.length) return await taskTickResult(found.ticks, ctx, deps, trace, records, cmd);
   if (kind !== 'edit') return null;
-  return await editResult(event, ctx, deps, trace, cmd, cfg);
+  return await editResult(event, ctx, deps, trace, records, cmd, cfg);
 }
 
-async function turnEnd(event, ctx, deps, trace) {
+async function turnEnd(event, ctx, deps, trace, records) {
   const cfg = resolveConfig(ctx.config);
   const cmd = cfg.command.join(' ');
   const root = (ctx.agentId ?? 'main') === 'main';
@@ -339,6 +350,7 @@ async function turnEnd(event, ctx, deps, trace) {
       })
     : undefined;
   const r = await runGate({ ...gateOptions(ctx, deps), trigger: 'turn-end', onFailure });
+  note(records, runRecord(r, 'turn-end', ctx, r.charge));
   trace(r.status === 'skipped' ? 'no-change' : r.status === 'contended' ? 'contended' : 'ran');
   if (r.status === 'contended') return { context: CONTENDED };
   if (r.status !== 'failed' || r.aborted) return null;
@@ -402,9 +414,9 @@ export function createVerifyHandler({ runCommand, contentKey, changedFiles, time
             writeBeforeImage(event, ctx);
           return null;
         case 'tool.after':
-          return afterTool(event, ctx, deps, trace);
+          return withRecords(ctx, (records) => afterTool(event, ctx, deps, trace, records));
         case 'turn.end':
-          return turnEnd(event, ctx, deps, trace);
+          return withRecords(ctx, (records) => turnEnd(event, ctx, deps, trace, records));
         default:
           return null;
       }

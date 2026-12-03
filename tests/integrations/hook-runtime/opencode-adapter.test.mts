@@ -136,7 +136,13 @@ function recorder(events: any, fn: any = () => null) {
       name: 'rec',
       events,
       handle: (e: any, c: any) => {
-        seen.push({ e, agentId: c.agentId, sessionId: c.sessionId });
+        seen.push({
+          e,
+          agentId: c.agentId,
+          sessionId: c.sessionId,
+          receivedAt: c.receivedAt,
+          hostCreatedAt: c.hostCreatedAt,
+        });
         return fn(e, c, seen);
       },
     },
@@ -271,6 +277,37 @@ test('patch files come from metadata, edit and write files from input.path or in
   assert.deepEqual(seen[7].e.files, ['src/c.ts']);
   assert.deepEqual(seen[8].e.files, ['src/d.ts']);
   assert.deepEqual(seen[9].e.files, [], 'a path outside the repo is dropped');
+});
+
+test('a tool hook receives its entry time, earlier than the dispatch start', async () => {
+  const r = await repo();
+  const S = 'ses_entrytime000000000000000001';
+  const BASE = Date.now();
+  let offset = 0;
+  let release!: () => void;
+  const gate = new Promise<void>((res) => (release = res));
+  const seen: any[] = [];
+  const handler = {
+    name: 'entry',
+    events: ['tool.before'],
+    handle: (_e: any, c: any) => {
+      seen.push({ receivedAt: c.receivedAt });
+      return null;
+    },
+  };
+  const p = await plugin({
+    dir: r.dir,
+    handlers: [handler],
+    sessions: {},
+    now: () => BASE + offset,
+    get: (id: any) => gate.then(() => ({ id, location: { directory: r.dir } })),
+  });
+  const call = p.hooks['execute.before'](shellInput(S, 'echo hi'));
+  await until(() => p.calls.get.includes(S), 2000, 'the slow lookup');
+  offset = 500; // dispatch.begin is still awaiting the lookup
+  release();
+  await call;
+  assert.equal(seen[0].receivedAt, BASE, "the hook's entry time is recorded before the gate");
 });
 
 test('a child session gets the child id as agentId', async () => {
@@ -564,7 +601,13 @@ function scripted({
     timeouts: budget ? { 'turn.end': budget } : undefined,
     async handle(e: any, c: any) {
       const n = calls.length + 1;
-      const rec: any = { n, room: c.deadline - now(), background: e.background };
+      const rec: any = {
+        n,
+        room: c.deadline - now(),
+        background: e.background,
+        receivedAt: c.receivedAt,
+        hostCreatedAt: c.hostCreatedAt,
+      };
       calls.push(rec);
       log.push(`start ${n}`);
       if (hold.includes(n)) await gate(n).wait;
@@ -720,6 +763,55 @@ test('a backlog of three turn ends behind a run that used almost all its budget:
   );
   // No run timed out: a timeout notice would be part of the delivered text.
   assert.deepEqual(p.calls.synthetic, [{ sessionID: ROOT, text: 'run 4', resume: false }]);
+});
+
+// ---- trigger time (design D6) -------------------------------------------------------------------
+
+test('a queued turn end keeps its completion time', async () => {
+  const s = scripted({ hold: [1], make: (n: any) => ({ context: `run ${n}` }) });
+  const p = await scriptedPlugin(s);
+  const T1 = 1_700_000_000_000;
+  p.emit('session.execution.started', ROOT);
+  const arrival1 = s.clock.now();
+  p.emit('session.execution.succeeded', ROOT, undefined, T1);
+  await until(() => s.calls.length === 1, 2000, 'the first run');
+  const T2 = 1_700_000_500_000;
+  const arrival2 = s.clock.now();
+  p.emit('session.execution.succeeded', ROOT, undefined, T2);
+  await applied(p);
+  await s.clock.advance(700); // the queued completion is delivered later than it arrived
+  s.release(1);
+  await until(() => s.calls.length === 2 && s.calls[1].end, 3000, 'the second run');
+  assert.deepEqual(
+    s.calls.map((c: any) => [c.receivedAt, c.hostCreatedAt]),
+    [
+      [arrival1, T1],
+      [arrival2, T2],
+    ],
+    'the queued turn end keeps the receipt and completion times of its arrival',
+  );
+  p.emit('session.execution.succeeded', ROOT, undefined, null);
+  await applied(p);
+  await until(() => s.calls.length === 3 && s.calls[2].end, 3000, 'the third run');
+  assert.equal(s.calls[2].hostCreatedAt, undefined, 'no created value means no host time');
+});
+
+test('a slow first run does not change a queued turn end completion time', async () => {
+  const s = scripted({ hold: [1] });
+  const p = await scriptedPlugin(s);
+  p.emit('session.execution.started', ROOT);
+  p.emit('session.execution.succeeded', ROOT, undefined, 111);
+  await until(() => s.calls.length === 1, 2000, 'the first run');
+  const arrival = s.clock.now();
+  p.emit('session.execution.succeeded', ROOT, undefined, 222);
+  await applied(p);
+  await s.clock.advance(400); // time passes while the first run is still held
+  const releasedAt = s.clock.now();
+  s.release(1);
+  await until(() => s.calls.length === 2 && s.calls[1].end, 3000, 'the second run');
+  assert.equal(s.calls[1].hostCreatedAt, 222);
+  assert.equal(s.calls[1].receivedAt, arrival, 'the receipt time is recorded at arrival');
+  assert.ok(s.calls[1].receivedAt < releasedAt, 'not read when the queued run was dequeued');
 });
 
 // ---- real workers -------------------------------------------------------------------------------

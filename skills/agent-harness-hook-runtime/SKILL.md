@@ -45,7 +45,7 @@ The second key is `hook-runtime.buildFiles`: a non-empty list of repository-rela
 
 ## Telemetry
 
-The runtime can post one `harness.versions` record when a root session starts, so a team can tell which tool and skill versions run where. It sends nothing unless the machine's settings file gives a receiver.
+The runtime can post a `harness.versions` record when a root session starts, so a team can tell which tool and skill versions run where. It also posts the records a handler reports (see `report` below). It sends nothing unless the machine's settings file gives a receiver.
 
 **Settings.** The address lives in `~/.config/agent-harness/telemetry.json`, under the home folder; `XDG_CONFIG_HOME` is not read. It is a user-level file outside the repository:
 
@@ -95,6 +95,7 @@ result:  { deny: text } | { context: text, stale?: string }        // stale: add
        | { block: text, stale?: string, ack?: () -> void,
            release?: () -> void }        // ack, release, stale: additions
 context: { repoRoot, host, sessionId, agentId, deadline, signal, stateDir, config,
+           receivedAt, hostCreatedAt, report(records),  // additions
            proof(name), trace(outcome), failClosed(text) }  // signal, trace, failClosed: additions
 ```
 
@@ -111,6 +112,9 @@ The names marked as additions are optional and extend the RFC's handler shape wi
 - **`stateDir`** is `<git dir>/agent-harness/<tool>/sessions/<host>-<session>/<agent>`.
 - **`config`** is the handler's own section of `.agents/harness.json`, read fresh for every event.
 - **`deadline`** is the epoch ms after which the result is discarded. **`signal`** aborts at that moment; stop writing state when it does.
+- **`receivedAt`** is the runtime's receipt time of the triggering event in epoch ms. A queued OpenCode turn end keeps its completion's arrival time, not the time its run started. It is the dispatch start when the source gave no time.
+- **`hostCreatedAt`** is the host's creation time of the event in epoch ms, set only when the host gave a finite positive number (truncated to an integer); on OpenCode that is the completion's `created`. It is absent otherwise.
+- **`report(records)`** hands telemetry records to the runtime. A record is an object with a string `name`; optional `sessionId`, `agentId` and `host`, filled from the dispatch context when absent; optional `fields` object of string or integer values; optional finite `timeMs`. Invalid records are dropped and at most 32 are kept per call. The runtime sends one batch per hook call, only after the hook's result exists: on Claude Code from a detached sender started after the output is written, only when the settings give a receiver; on OpenCode from the plugin process after the dispatch result exists. On Claude Code the batch is also capped at 24 KiB and records beyond it are dropped. Sending is bounded by 1 s from the report and is never awaited by the handler. Reports are dropped once the handler's call ends, from a replaced worker, and from a proof, which cannot report. A handler under an older hook-runtime, or a delegated call to an older copy, has its reports dropped.
 - **`proof(name)`** runs another handler's named check, such as `verify-pass`, and returns null or a failure text.
 - **`failClosed(text)`** arms a deny for the current `tool.before` call. Only there, only while the call is open, and only for a non-empty string; elsewhere it does nothing. After arming, any failure of the handler for that event — a throw, a rejection, an invalid result, its deadline or a dead worker — becomes `{deny: text + "\n\n" + failure line}` instead of the fail-open notice. A clean result keeps whatever result the handler returned, and a clean null passes; the arm is never remembered beyond the event.
 - **`trace(outcome)`** names what the handler did, for example `"no-change"`. With `AGENT_HARNESS_TRACE=1`, each event appends a line to `<git dir>/agent-harness/hook-runtime/trace.jsonl` with the timings and every handler's outcome.
