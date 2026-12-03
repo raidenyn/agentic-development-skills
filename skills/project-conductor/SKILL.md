@@ -181,7 +181,7 @@ Write:
 
 Spec: Skills confirmed at account level.
 
-Nothing is read or written. The report asks the owner to confirm that `project-conductor` and `task-run` are installed at account level for every provider instance that the planned block's models name, such as `claudeAgent` and `opencode`.
+Nothing is read or written. The report asks the owner to confirm that `project-conductor` and `task-run` are installed at account level, and `openspec-ff-change` and `openspec-apply-change` at account level or in each repository's project skills, for every provider instance that the planned block's models name, such as `claudeAgent` and `opencode`.
 
 ## Onboarding report
 
@@ -219,7 +219,7 @@ Webhook owner steps: <repo>, <repo>
 - <repo>: T3 project <id | none | several: <ids>>, push <yes | no>, approval rule <yes | no | unknown>, keys <n> identified, <n> keyed in this run, <n> without a key
 
 ### Skills to confirm
-- Confirm that `project-conductor` and `task-run` are installed at account level for <each provider instance of the models>.
+- Confirm that `project-conductor` and `task-run` are installed at account level, and `openspec-ff-change` and `openspec-apply-change` at account level or in each repository's project skills, for <each provider instance of the models>.
 
 <Nothing changed.>
 ```
@@ -372,12 +372,14 @@ Trigger: <webhook | timer | manual wake | report line "<line>">
 
 ### Started
 - <repo>#<issue> <title>: thread <threadId>, branch <branch>
+  - Instance `<id>` has no known command character: sent `/`.
 
 ### Not started
 - <repo>#<issue> <title>: <reason, from the filter's verdict, the slots or the claim's look>
 
 ### Report answers
 - <repo>#<issue> <message id> from <sender id>: <finish-switch | stop | handled | act | not-idle | report-only | recorded | superseded | blocked>, <reason; for act the thread id and the change folder; for stop the reason and the phase to resume in>
+  - Instance `<id>` has no known command character: sent `/`.
 
 ### Half-made claims
 - <repo>#<issue>: <the writes that completed, and the write that failed with its error>
@@ -393,6 +395,7 @@ Trigger: <webhook | timer | manual wake | report line "<line>">
 - The Trigger line names the wake's `Trigger:` line, the phase report line that started it, or a manual wake.
 - Under Repaired and Settled, list every line of `<work>/repair.tsv` and `<work>/settle.tsv`, a `skip blocked` item and every issue labelled for a merge that left it open included. Under Settled, `none` lines (no merged pull request) may be left out; say how many.
 - Under Not started, list every board item the filter did not print `start` for, with the wording of its reason in [Ready filter](references/run-github.md#ready-filter), and every candidate a slot, the look or the thread search held back. At the end of the board, say that Start did not run.
+- The instance line is printed under a started item or an `act` answer only when its model's instance is neither `claudeAgent` nor `opencode`.
 - Under Triggers, give what the end-of-board step or the automatic check did, as [triggers-github.md](references/triggers-github.md) words it. On a manual wake, write only `- not checked.` and no claim that the triggers are enabled or bound: a manual wake never reads them.
 - Under Gaps, list every gap of the steps before, every model that did not resolve, a board read that failed, and every stop that was reported in place of being written.
 - When nothing was repaired or settled, no item was started and no report was answered, say so above the lists: "Nothing to do in this wake."
