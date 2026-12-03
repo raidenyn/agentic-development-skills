@@ -28,8 +28,8 @@
 
 ## 5. Checks and tracking
 
-- [ ] 5.1 Run `openspec validate start-task-threads-with-openspec --strict`, `node scripts/skills.mts validate`, `claude plugin validate .` and `pnpm run check`; all pass
-- [ ] 5.2 Post a comment on #134 with a checklist of the post-merge acceptance: a conductor run on a `claudeAgent` plan model and an `opencode` implement model loads both OpenSpec skills from the new instructions, and one task runs from claim to armed pull request. The pull request body says `Refs #134`, not `Closes`
-- [ ] 5.3 At sync, reword the `task-run-thread` Purpose paragraph: the OpenSpec skill drives each phase; `task-run` is the conductor protocol around it
+- [x] 5.1 Run `openspec validate start-task-threads-with-openspec --strict`, `node scripts/skills.mts validate`, `claude plugin validate .` and `pnpm run check`; all pass
+- [x] 5.2 Post a comment on #134 with a checklist of the post-merge acceptance: a conductor run on a `claudeAgent` plan model and an `opencode` implement model loads both OpenSpec skills from the new instructions, and one task runs from claim to armed pull request. The pull request body says `Refs #134`, not `Closes`
+- [x] 5.3 At sync, reword the `task-run-thread` Purpose paragraph: the OpenSpec skill drives each phase; `task-run` is the conductor protocol around it
 
 After the last task: write the receipt and verify as the `apply:` block of `openspec/schemas/superspec/schema.yaml` says.
