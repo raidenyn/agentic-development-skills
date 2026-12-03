@@ -10,9 +10,9 @@
 
 - **Branch**: `feat/openspec-change-issue-129`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/agentic-development-skills/pull/138`
+- **Archive**: `openspec/changes/archive/2026-12-03-hold-only-task-thread/, specs synced: yes`
 
 ---
 
@@ -36,4 +36,4 @@
 
 ## Next step
 
-Continue the ship flow at step 6 (archive); on a later entry, at the first step not done.
+Continue the ship flow at step 8 (monitor the draft), then step 9 (head review).
