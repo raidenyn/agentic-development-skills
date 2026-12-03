@@ -65,12 +65,12 @@ Make sure no command of this thread runs in the background: wait for it or stop 
  "freshContext": true}
 ```
 
-Copy the report line from the instruction exactly; replace only `<sha of your pushed commit>`, with all 40 characters. Send it once.
+Copy the report line from the instruction exactly; replace only `<sha of your pushed commit>`, with all 40 characters. Send it once. Then record `plan-reported` and end the turn, as Hand-offs › Start says; do not implement.
 
 ## Hand-offs
 
 **Start.** `git branch --show-current` must print `Branch`; otherwise stop plainly. Write the mark with phase `plan`, then read the issue (`gh issue view <url> --comments`). The OpenSpec skill reconciles by the task's Start section, whose fresh branch is the branch of `Branch`, and plans; a reconcile stop for the owner asks by Ask the owner. When it reaches the schema's plan step: commit and push with the push check of Phase report, no background command, send the phase report once, record `plan-reported`, end the turn.
 
-**Apply.** `git branch --show-current` must print `Branch`, and `git merge-base --is-ancestor <Head> HEAD` must succeed; otherwise stop plainly. Write the mark with phase `implement`, and rely only on the instruction, the repository, the issue and the change folder, never on anything said in earlier turns that is not in a file. The OpenSpec skill implements through the schema's ship flow; when auto-merge is armed or the flow reports it cannot be, record `pr-armed` and end the turn. No phase report.
+**Apply.** `git branch --show-current` must print `Branch`, and `git merge-base --is-ancestor <Head> HEAD` must succeed; otherwise stop plainly. Write the mark with phase `implement`, read the change folder and the issue, and rely only on them, the instruction and the repository, never on anything said in earlier turns that is not in a file. The OpenSpec skill implements through the schema's ship flow; when auto-merge is armed or the flow reports it cannot be, record `pr-armed` and end the turn. No phase report.
 
-**Stops.** A stop that waits for the owner's decision, from the task's Start section or a gate in the plan, asks by Ask the owner. Only a failed worktree check, a failed follow-up write, and a stop before the mark is written for the phase are plain stops: tell the owner in this thread and wait, with no phase report and no hand-off.
+**Stops.** Any stop that waits for the owner's decision, from the task's Start or If it does not fit section, a gate in the plan, or a Stop row of the decision policy, asks by Ask the owner. Only a failed worktree check, a failed follow-up write, and a stop before the mark is written for the phase are plain stops: tell the owner in this thread and wait, with no phase report and no hand-off.
