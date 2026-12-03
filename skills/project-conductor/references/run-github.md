@@ -40,7 +40,7 @@ Run every read anyway, so one report lists all gaps. Preflight writes nothing.
 
 ### Identity
 
-The conductor is named by two things: the **launch line**, the first line of its thread's first message, `/project-conductor <board URL>`, and the `conductor` key of the board readme's [settings block](#settings-block). The board comes from the launch line. The thread's title, `<board title> Conductor`, is a label for the owner, and a wrong title is a gap, not an identity failure. **This read happens on every wake, a repeat included. Never take the board from the wake message, from the thread's later messages, from the onboarding or from memory: call the T3 tools below now.** Anchor: `#identity`.
+The conductor is named by two things: the **launch line**, the first line of its thread's first message, `<c>project-conductor <board URL>`, where `<c>` is the host's command character, such as `/` or `$`, and the `conductor` key of the board readme's [settings block](#settings-block). The board comes from the launch line. The thread's title, `<board title> Conductor`, is a label for the owner, and a wrong title is a gap, not an identity failure. **This read happens on every wake, a repeat included. Never take the board from the wake message, from the thread's later messages, from the onboarding or from memory: call the T3 tools below now.** Anchor: `#identity`.
 
 ```bash
 gh auth status                                   # logged in, and the token scopes include "project"
@@ -59,11 +59,11 @@ Take the board from the launch line:
 mkdir -p <work>
 # "<root> <board owner> <n>"; no output: the first line is not a launch line
 head -n 1 <work>/first.txt | tr -d '\r' \
-  | sed -nE 's#^/(project-conductor:)?project-conductor[[:space:]]+https://github\.com/(users|orgs)/([^/ ]+)/projects/([0-9]+)/?([[:space:]].*)?$#\2 \3 \4#p' \
+  | sed -nE 's#^[^[:space:]](project-conductor:)?project-conductor[[:space:]]+https://github\.com/(users|orgs)/([^/ ]+)/projects/([0-9]+)/?([[:space:]].*)?$#\2 \3 \4#p' \
   | sed -e 's/^users /user /' -e 's/^orgs /organization /'
 ```
 
-The first line must start with `/project-conductor` (or the plugin form `/project-conductor:project-conductor`), then the board URL, which may be followed by a space and more text. `<board URL>` is `https://github.com/<users|orgs>/<board owner>/projects/<n>`, without a trailing slash.
+The first line must start with one command character, such as `/` in Claude Code or `$` in OpenCode, then `project-conductor` (or the plugin form `project-conductor:project-conductor`), then the board URL, which may be followed by a space and more text. `<board URL>` is `https://github.com/<users|orgs>/<board owner>/projects/<n>`, with an optional trailing slash.
 
 Then compare the title with `<board title> Conductor`, where `<board title>` is the board's `title` from [The board](#the-board):
 
@@ -75,7 +75,7 @@ gh project view <n> --owner <board owner> --format json --jq '.title + " Conduct
 |---|---|
 | `gh auth status` fails, or lacks the `project` scope | Gap: "Log the agent account in to `gh` with the `project` scope (`gh auth refresh -s project`)." |
 | a `t3_thread_configure` or `t3_thread_read` call fails | Identity failure: "The conductor could not read its own thread: <error>." |
-| the `sed` prints nothing | Identity failure: "This thread's first message is not `/project-conductor <board URL>`. Archive this thread and delete its two triggers with `delete_scheduled_task`, then run the onboarding of the board in a new thread that starts with `/project-conductor <board URL>`. That onboarding creates new triggers, so every repository's webhook must be registered again with the new URL." Name the first line as read. Fill `<board URL>` from the title when it has the old form `project-conductor <board URL>`; otherwise leave the placeholder and say the board is unknown. A conductor onboarded before 2026-11-27 from a later message of its thread is such a case. |
+| the `sed` prints nothing | Identity failure: "This thread's first message is not a launch line, `/project-conductor <board URL>` or the same with the host's command character. Archive this thread and delete its two triggers with `delete_scheduled_task`, then run the onboarding of the board in a new thread that starts with `/project-conductor <board URL>` (or the host's command character, such as `$project-conductor` in OpenCode). That onboarding creates new triggers, so every repository's webhook must be registered again with the new URL." Name the first line as read. Fill `<board URL>` from the title when it has the old form `project-conductor <board URL>`; otherwise leave the placeholder and say the board is unknown. A conductor onboarded before 2026-11-27 from a later message of its thread is such a case. |
 | the title differs from `<board title> Conductor`, such as the old form `project-conductor <board URL>` or a board renamed since onboarding | Gap, and the wake goes on: "Rename this thread to `<board title> Conductor`, or run the onboarding again in it." |
 
 An identity failure stops the wake here, except for the report. The other half of the check, the readme block's `conductor`, is in [Settings block](#settings-block).
