@@ -277,19 +277,22 @@ When `claude.mjs` runs as a script and receives SIGTERM, SIGHUP or SIGINT, it SH
 - **THEN** the group is killed with SIGKILL
 
 ### Requirement: Exit after a signal
-After a signal, the Claude Code entry SHALL exit 0 within 5 seconds. It SHALL write nothing to stdout, except that when a `tool.before` deny is armed and nothing was written yet, it SHALL write that deny. If `main()` has already returned a result that is not yet delivered, the entry SHALL call that result's `release`, bounded by 1 second, before it closes the runtimes, and SHALL NOT call `ack`. A charge made by a handler that is terminated before it returns SHALL stay, as the charge rules already say. A second signal SHALL make it exit at once.
+After a signal, the Claude Code entry SHALL exit 0 within 5 seconds. It SHALL write nothing to stdout, except that when a `tool.before` deny is armed and nothing was written yet, it SHALL write that deny. A second signal SHALL make it exit at once.
 
 #### Scenario: Quiet exit
 - **WHEN** the hook process receives SIGTERM while its verify command runs
 - **THEN** it exits 0 within 5 seconds with empty stdout
 
-#### Scenario: An undelivered block is released first
-- **WHEN** a signal arrives after `main()` returned a block and before it was written
-- **THEN** that block's `release` is called before the runtimes are closed, and `ack` is never called
-
 #### Scenario: Signal after arming
 - **WHEN** the hook process receives SIGTERM while an armed `PreToolUse` handler is still running
 - **THEN** it prints the armed deny and exits 0
+
+### Requirement: Exit after a signal: undelivered result
+If `main()` has already returned a result that is not yet delivered, the entry SHALL call that result's `release`, bounded by 1 second, before it closes the runtimes, and SHALL NOT call `ack`. A charge made by a handler that is terminated before it returns SHALL stay, as the charge rules already say.
+
+#### Scenario: An undelivered block is released first
+- **WHEN** a signal arrives after `main()` returned a block and before it was written
+- **THEN** that block's `release` is called before the runtimes are closed, and `ack` is never called
 
 ### Requirement: Worker messages
 Every message between the supervisor and a worker SHALL carry the worker generation and the request id of its event. Messages from an ended event or a replaced worker SHALL be dropped. A proof request SHALL be answered by the worker of the handler that registered the proof, under the requesting event's deadline. A `fail-closed` message SHALL arm the pending event it names while that event is busy.
@@ -456,11 +459,18 @@ A tool event of kind `skill` SHALL carry `skill`, the invoked skill's name, and 
 - **THEN** handlers receive `skill: "openspec-apply-change"` and `skillVia: "call"`
 
 ### Requirement: Skill file reads
-A call of the `Read` tool (Claude Code) or the `read` tool (OpenCode) SHALL carry `skill: "<name>"` and `skillVia: "read"` when its path, resolved against the payload's `cwd` on Claude Code or the instance's folder on OpenCode (else the repo root) with backslashes read as slashes, has a real path ending in `/skills/<name>/SKILL.md`. Only a path whose text ends in `SKILL.md` SHALL be resolved. A path that cannot be resolved (including a missing file) or resolves elsewhere, and any other `read`-kind tool, SHALL carry no `skill`.
+A call of the `Read` tool (Claude Code) or the `read` tool (OpenCode) SHALL carry `skill: "<name>"` and `skillVia: "read"` when its path, resolved against the payload's `cwd` on Claude Code or the instance's folder on OpenCode (else the repo root) with backslashes read as slashes, has a real path ending in `/skills/<name>/SKILL.md`.
 
 #### Scenario: Read of a skill file through a symlink
 - **WHEN** a read names `.claude/skills/x/SKILL.md`, which is a symlink to `skills/x/SKILL.md`
 - **THEN** the event carries `skill: "x"` and `skillVia: "read"`
+
+#### Scenario: Relative skill read in a subfolder session
+- **WHEN** the OpenCode instance for folder `A/sub` of checkout A receives a `read` whose `filePath` is `../skills/x/SKILL.md` and that file exists in checkout A
+- **THEN** the tool event carries `skill: "x"` and `skillVia: "read"`
+
+### Requirement: Skill file reads: paths without a skill
+Only a path whose text ends in `SKILL.md` SHALL be resolved. A path that cannot be resolved (including a missing file) or resolves elsewhere, and any other `read`-kind tool, SHALL carry no `skill`.
 
 #### Scenario: Lookalike path
 - **WHEN** a read names `docs/skills/x/SKILL.md.bak`, or a `SKILL.md` symlink whose target is `notes/x.md`
@@ -469,10 +479,6 @@ A call of the `Read` tool (Claude Code) or the `read` tool (OpenCode) SHALL carr
 #### Scenario: Grep of a skill file
 - **WHEN** OpenCode's `grep` tool runs with `path: "skills/x/SKILL.md"`
 - **THEN** the event carries no `skill`
-
-#### Scenario: Relative skill read in a subfolder session
-- **WHEN** the OpenCode instance for folder `A/sub` of checkout A receives a `read` whose `filePath` is `../skills/x/SKILL.md` and that file exists in checkout A
-- **THEN** the tool event carries `skill: "x"` and `skillVia: "read"`
 
 ### Requirement: Tool call outcome
 Every `tool.after` SHALL carry `ok`. On Claude Code `ok` SHALL be `true` for `PostToolUse` and `false` for `PostToolUseFailure`. On OpenCode `ok` SHALL be `true` exactly when the call's `status` is `completed` and, for a shell call, its `result.metadata.exit` is `0`.
@@ -554,7 +560,7 @@ On OpenCode, the plugin SHALL resolve a relative `path` or `filePath` of the nat
 - **THEN** the tool event's `files` is `["sub/x.ts"]`
 
 ### Requirement: Fail-closed after arming
-At `tool.before`, a handler SHALL be able to call `context.failClosed(text)` while its call is open. After a call with a non-empty string, when that handler throws, rejects, returns an invalid value, passes its deadline or its worker ends, the runtime SHALL treat its result as `{deny}` whose text is the armed text, a blank line, and the line `hook <name> failed on tool.before: <reason>`, instead of failing open. A later call SHALL replace the text. A valid result, including null, SHALL be used as returned. A call on any other event, after the handler's call ended, or with an empty or non-string text SHALL be ignored. On OpenCode, a call of a session that another folder's instance owns SHALL still be dropped, armed or not, as "OpenCode serves only its own folder's sessions" requires. A handler that never calls `failClosed` SHALL fail open as before.
+At `tool.before`, a handler SHALL be able to call `context.failClosed(text)` while its call is open. After a call with a non-empty string, when that handler throws, rejects, returns an invalid value, passes its deadline or its worker ends, the runtime SHALL treat its result as `{deny}` whose text is the armed text, a blank line, and the line `hook <name> failed on tool.before: <reason>`, instead of failing open. A later call SHALL replace the text.
 
 #### Scenario: Deadline after arming
 - **WHEN** a handler arms at `tool.before` and then never settles
@@ -563,14 +569,6 @@ At `tool.before`, a handler SHALL be able to call `context.failClosed(text)` whi
 #### Scenario: Worker exits after arming
 - **WHEN** a handler arms and its worker then calls `process.exit(1)`
 - **THEN** the command is denied with the armed text
-
-#### Scenario: Null after arming
-- **WHEN** a handler arms and then returns null
-- **THEN** the command runs
-
-#### Scenario: Arming on another event
-- **WHEN** a handler calls `failClosed` during `tool.after` and then throws
-- **THEN** the tool result gets the usual failure notice and nothing is denied
 
 #### Scenario: Runtime process crash after arming
 - **WHEN** a handler armed at `PreToolUse` and the runtime's main thread then hits an unhandled rejection
@@ -588,10 +586,6 @@ At `tool.before`, a handler SHALL be able to call `context.failClosed(text)` whi
 - **WHEN** handlers `a` and `b` run in turn, `a` armed and returned null, then `b` armed, and the runtime then hits an unhandled rejection
 - **THEN** the deny printed holds `b`'s armed text
 
-#### Scenario: Crash after a held proof
-- **WHEN** a handler armed and then returned null, and a later unhandled rejection happens before exit
-- **THEN** no deny is printed
-
 #### Scenario: Crash after the deny was written
 - **WHEN** the merged deny was already written to stdout and an unhandled rejection follows
 - **THEN** nothing more is written
@@ -600,32 +594,53 @@ At `tool.before`, a handler SHALL be able to call `context.failClosed(text)` whi
 - **WHEN** a handler armed in `execute.before` and the plugin is disposed before the call returns
 - **THEN** `execute.before` still throws the deny
 
+### Requirement: Fail-closed after arming: valid results and ignored calls
+A valid result, including null, SHALL be used as returned. A call on any other event, after the handler's call ended, or with an empty or non-string text SHALL be ignored. On OpenCode, a call of a session that another folder's instance owns SHALL still be dropped, armed or not, as "OpenCode serves only its own folder's sessions" requires. A handler that never calls `failClosed` SHALL fail open as before.
+
+#### Scenario: Null after arming
+- **WHEN** a handler arms and then returns null
+- **THEN** the command runs
+
+#### Scenario: Arming on another event
+- **WHEN** a handler calls `failClosed` during `tool.after` and then throws
+- **THEN** the tool result gets the usual failure notice and nothing is denied
+
+#### Scenario: Crash after a held proof
+- **WHEN** a handler armed and then returned null, and a later unhandled rejection happens before exit
+- **THEN** no deny is printed
+
 #### Scenario: Throw without arming
 - **WHEN** a handler throws during `tool.before` without having called `failClosed`
 - **THEN** the command runs with the failure notice
 
 ### Requirement: Host deadline follows the configured hook timeout
-On Claude Code, the host deadline of an event SHALL be the entry's start (or the process start, when run as a script and earlier) plus the smallest of the mapped timeout and the `timeout` of every hook for that event whose command runs `claude.mjs` in the session project's `.claude/settings.json` and `.claude/settings.local.json` (`$CLAUDE_PROJECT_DIR`). Such a hook without a valid positive timeout SHALL count as 10 seconds at `PreToolUse` and as the mapped timeout at every other event. A file without such a hook, a file that does not parse and a missing file SHALL give no value; when no file gives one, the mapped timeout SHALL be used. An entry that delegates to another checkout SHALL pass its host deadline to the delegate. A delegate called without one SHALL use its start plus 10 seconds at `PreToolUse` and its start plus the mapped timeout at every other event.
+On Claude Code, the host deadline of an event SHALL be the entry's start (or the process start, when run as a script and earlier) plus the smallest of the mapped timeout and the `timeout` of every hook for that event whose command runs `claude.mjs` in the session project's `.claude/settings.json` and `.claude/settings.local.json` (`$CLAUDE_PROJECT_DIR`). Such a hook without a valid positive timeout SHALL count as 10 seconds at `PreToolUse` and as the mapped timeout at every other event.
 
 #### Scenario: Stale settings timeout
 - **WHEN** `.claude/settings.json` gives the runtime's `PreToolUse` entry `"timeout": 10` and an armed handler never settles
 - **THEN** `claude.mjs` prints the deny within 10 seconds of starting
 
-#### Scenario: Delegated checkout with a stale session timeout
-- **WHEN** the session project's settings give `PreToolUse` 10 s, the command runs in a linked worktree whose settings give 30 s, and an armed handler there never settles
-- **THEN** the deny is printed within 10 seconds of the entry starting
+### Requirement: Host deadline follows the configured hook timeout: settings files that give no value
+A file without such a hook, a file that does not parse and a missing file SHALL give no value; when no file gives one, the mapped timeout SHALL be used.
 
 #### Scenario: Local settings with permissions only
 - **WHEN** `.claude/settings.local.json` holds only `permissions` and `.claude/settings.json` gives `PreToolUse` 30 s
 - **THEN** the host deadline is 30 seconds after the start
 
-#### Scenario: Older delegator at turn end
-- **WHEN** an entry without a `hostDeadline` argument delegates a `Stop` event to this checkout
-- **THEN** the host deadline is 1800 seconds after the delegate's start
-
 #### Scenario: Unreadable settings
 - **WHEN** `.claude/settings.json` is not valid JSON
 - **THEN** the host deadline uses the mapped timeout
+
+### Requirement: Host deadline follows the configured hook timeout: delegated checkouts
+An entry that delegates to another checkout SHALL pass its host deadline to the delegate. A delegate called without one SHALL use its start plus 10 seconds at `PreToolUse` and its start plus the mapped timeout at every other event.
+
+#### Scenario: Delegated checkout with a stale session timeout
+- **WHEN** the session project's settings give `PreToolUse` 10 s, the command runs in a linked worktree whose settings give 30 s, and an armed handler there never settles
+- **THEN** the deny is printed within 10 seconds of the entry starting
+
+#### Scenario: Older delegator at turn end
+- **WHEN** an entry without a `hostDeadline` argument delegates a `Stop` event to this checkout
+- **THEN** the host deadline is 1800 seconds after the delegate's start
 
 ### Requirement: Telemetry settings decide sending
 The runtime SHALL send a harness event only to the base URL in the `endpoint` key of `.config/agent-harness/telemetry.json` under the user's home folder. A missing file, a file that cannot be read or is not a JSON object, a missing `endpoint`, or an `endpoint` that is not an `http` or `https` URL SHALL mean that no request is made. The address SHALL NOT be read from the repository or from an environment variable.
@@ -779,26 +794,36 @@ A send SHALL wait at most 1 second and SHALL ignore every failure. It SHALL NOT 
 - **THEN** the hook returns its normal result and no second request is made
 
 ### Requirement: Trigger time in the handler context
-Every `handle` call SHALL receive `receivedAt`, the epoch milliseconds at which the runtime received the triggering host event, and `hostCreatedAt` when the host gave the event's creation time, in process and in a worker alike. On Claude Code `receivedAt` SHALL be the runtime's receipt time of the hook input. On OpenCode a queued turn end SHALL keep the `receivedAt` and `hostCreatedAt` recorded when its completion arrived, however late its dispatch runs, and a tool hook SHALL receive the time its hook was entered. `hostCreatedAt` SHALL be given only as a finite positive integer of milliseconds.
-
-#### Scenario: Queued OpenCode turn end
-- **WHEN** an OpenCode completion with `created` = T is queued behind a running turn end
-- **THEN** the handler of the queued turn end receives `hostCreatedAt` = T and the `receivedAt` recorded at its arrival
+Every `handle` call SHALL receive `receivedAt`, the epoch milliseconds at which the runtime received the triggering host event, and `hostCreatedAt` when the host gave the event's creation time, in process and in a worker alike. On Claude Code `receivedAt` SHALL be the runtime's receipt time of the hook input. `hostCreatedAt` SHALL be given only as a finite positive integer of milliseconds.
 
 #### Scenario: Worker handler
 - **WHEN** a handler runs in a worker on Claude Code
 - **THEN** its context has `receivedAt` equal to the runtime's receipt time and no `hostCreatedAt`
 
-### Requirement: Handler reports sent after delivery
-Every `handle` call SHALL receive `report(records)`, which hands harness event records to the runtime while the call is open; records reported after the call ended, or by a replaced worker, SHALL be dropped. The runtime SHALL send the reports of one dispatch to the telemetry settings' receiver only after the dispatch's result exists, and no later than 1 second after the report. On Claude Code it SHALL send only after the hook output was written: the hook process SHALL start one detached sender after writing its output, only when the settings give a receiver address, and SHALL NOT wait for it; the address SHALL NOT appear on the sender's command line. On OpenCode the plugin SHALL send from its own process without starting one, after the dispatch result exists and without waiting for the host effect that result causes (a turn end's synthetic message, a queued context); the send SHALL never delay the hook result. A proof check SHALL NOT report.
+### Requirement: Trigger time in the handler context: OpenCode
+On OpenCode a queued turn end SHALL keep the `receivedAt` and `hostCreatedAt` recorded when its completion arrived, however late its dispatch runs, and a tool hook SHALL receive the time its hook was entered.
 
-#### Scenario: Claude Code report
-- **WHEN** a handler reports one record and a receiver is configured
-- **THEN** the hook writes its output and exits, and the receiver then gets the record
+#### Scenario: Queued OpenCode turn end
+- **WHEN** an OpenCode completion with `created` = T is queued behind a running turn end
+- **THEN** the handler of the queued turn end receives `hostCreatedAt` = T and the `receivedAt` recorded at its arrival
+
+### Requirement: Handler reports sent after delivery
+Every `handle` call SHALL receive `report(records)`, which hands harness event records to the runtime while the call is open; records reported after the call ended, or by a replaced worker, SHALL be dropped. The runtime SHALL send the reports of one dispatch to the telemetry settings' receiver only after the dispatch's result exists, and no later than 1 second after the report. A proof check SHALL NOT report.
 
 #### Scenario: Late report
 - **WHEN** a handler reports after its deadline passed
 - **THEN** nothing is sent
+
+#### Scenario: Proof
+- **WHEN** a proof check calls `report`
+- **THEN** nothing is added to the requesting event's reports
+
+### Requirement: Handler reports sent after delivery: Claude Code sender
+On Claude Code it SHALL send only after the hook output was written: the hook process SHALL start one detached sender after writing its output, only when the settings give a receiver address, and SHALL NOT wait for it; the address SHALL NOT appear on the sender's command line.
+
+#### Scenario: Claude Code report
+- **WHEN** a handler reports one record and a receiver is configured
+- **THEN** the hook writes its output and exits, and the receiver then gets the record
 
 #### Scenario: No receiver
 - **WHEN** a handler reports and the settings file has no `endpoint`
@@ -808,6 +833,9 @@ Every `handle` call SHALL receive `report(records)`, which hands harness event r
 - **WHEN** a Claude Code hook is delegated to the copy of another worktree and that copy's handler reports
 - **THEN** the delegating entry starts the sender after writing the delegate's output
 
-#### Scenario: Proof
-- **WHEN** a proof check calls `report`
-- **THEN** nothing is added to the requesting event's reports
+### Requirement: Handler reports sent after delivery: OpenCode sender
+On OpenCode the plugin SHALL send from its own process without starting one, after the dispatch result exists and without waiting for the host effect that result causes (a turn end's synthetic message, a queued context); the send SHALL never delay the hook result.
+
+#### Scenario: OpenCode report
+- **WHEN** a handler reports on OpenCode
+- **THEN** the plugin sends from its own process without starting one, and the send never delays the hook result

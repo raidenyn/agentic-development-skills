@@ -4,6 +4,8 @@ This file is the single home for when to decide, ask or stop in this repository.
 the repository. When you ask, give the question, the options with their consequences and a
 recommendation, then wait. "List in the PR" means record the call where the schema step says.
 A specific row wins over "An open design choice": that row covers only a choice no other row names.
+A conductor run is a session whose worktree has the run mark `<git dir>/agent-harness/conductor-run.json`;
+the rows that start "In a conductor run" apply only there.
 
 | Situation | Action |
 |---|---|
@@ -16,4 +18,8 @@ A specific row wins over "An open design choice": that row covers only a choice 
 | A contract's logic must change, or a change is not backward compatible | Stop; collect the evidence; propose a brainstorm |
 | A write-access PR comment that reads two ways | Ask in the PR thread; continue with the rest |
 | A procedural question from a framework skill whose every option completes the change | Take the option that continues the ship flow; list in the PR |
+| In a conductor run: work beyond the task's size | Continue; there is no size stop |
+| In a conductor run: a row's action is Ask, other than Ask in the PR thread | Ask in the task's T3 thread as `task-run` says; the question and the answer are copied to the issue and to the change's brainstorm file, the issue carries `blocked` while the run waits, and the waiting run frees its slot |
+| In a conductor run: a criterion needs a real device or account | Try the home devices; if that fails, park the task: ask with the reason "parked" |
+| In a conductor run: a question has no answer yet | Keep waiting; no timeout counts as consent |
 | No row fits | Ask |

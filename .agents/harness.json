@@ -7,5 +7,5 @@
     ],
     "base": "origin/main"
   },
-  "hooked-rules": {"stops": ["superspec-finalize-pending"]}
+  "hooked-rules": {"stops": ["superspec-finalize-pending", "conductor-phase-open"]}
 }

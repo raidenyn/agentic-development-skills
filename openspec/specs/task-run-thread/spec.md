@@ -20,28 +20,32 @@ On the start instruction, the thread SHALL follow steps 1 and 2 of the task's St
 - **THEN** the thread stops and tells the owner in the thread, and sends no phase report
 
 ### Requirement: Run mark
-The thread SHALL write the run mark, `$(git rev-parse --git-dir)/agent-harness/conductor-run.json` in its worktree, when a start or apply instruction arrives, right after the worktree check passes. The mark SHALL be a JSON object with:
+The thread SHALL write the run mark, `$(git rev-parse --git-dir)/agent-harness/conductor-run.json` in its worktree, when a start or apply instruction arrives, right after the worktree check passes. Only `task-run` SHALL write the mark. Fields MAY be added, never renamed. A failed worktree check MUST write no mark.
+
+#### Scenario: Wrong branch
+- **WHEN** `git branch --show-current` does not print the instruction's `Branch`
+- **THEN** the thread tells the owner and writes no mark
+
+### Requirement: Run mark: fields
+The mark SHALL be a JSON object with:
 - `issue`: the issue URL;
 - `launchKey`, `attempt`, `conductorThread`: as in the instruction, the attempt being the number after `attempt` in the launch key;
 - `phase`: `plan` for the start instruction, `implement` for the apply instruction;
 - `reviewModel`: the `Review model` cell as written, `null` for `none`;
 - `reviewRounds`: the `Review rounds` number;
-- `handoff`: `null` when written for a new phase;
-- `question`: `null`, or a short text of the question while `handoff` is `waiting`.
-
-Only `task-run` SHALL write the mark. Fields MAY be added, never renamed. A failed worktree check MUST write no mark.
 
 #### Scenario: Start writes the mark
 - **WHEN** the start instruction for `o/r#38 attempt 1` arrives with `Review model: a/b#high` and `Review rounds: 5`, and the worktree check passes
 - **THEN** the mark holds `phase` `plan`, `launchKey` `o/r#38 attempt 1`, `attempt` 1, `reviewModel` `a/b#high`, `reviewRounds` 5 and `handoff` null
 
+### Requirement: Run mark: hand-off fields
+The mark SHALL be a JSON object with:
+- `handoff`: `null` when written for a new phase;
+- `question`: `null`, or a short text of the question while `handoff` is `waiting`.
+
 #### Scenario: Apply rewrites the mark
 - **WHEN** the apply instruction arrives and the worktree check passes
 - **THEN** the mark holds `phase` `implement` and `handoff` null
-
-#### Scenario: Wrong branch
-- **WHEN** `git branch --show-current` does not print the instruction's `Branch`
-- **THEN** the thread tells the owner and writes no mark
 
 ### Requirement: Hand-offs recorded in the mark
 The thread SHALL set the mark's `handoff`:
@@ -112,18 +116,36 @@ The thread SHALL open exactly one pull request for its task. The body MUST hold 
 When the task's "If it does not fit" rule applies, the thread SHALL create the follow-up task before it opens the pull request. The follow-up is an issue in the same repository:
 - **First line:** `<!-- task: <rfc-slug>/<milestone-slug>/<next> -->`, with the current task's prefix. `<next>` is one above the highest number under that prefix in any issue of the repository, open or closed.
 - **Body:** the task format, written from the remaining work, with the current task's design constraints.
+
+#### Scenario: Oversized task
+- **WHEN** a task with key `scratch-rfc/m1-scratch/4`, which blocks `#9` and the plan issue `#12`, does not fit, and the highest key under the prefix is 6
+- **THEN** a new issue keyed `scratch-rfc/m1-scratch/7` is on the board in Backlog, blocked by the task. `#9` and `#12` are each blocked by it, and the pull request names it
+
+### Requirement: Work that does not fit becomes a follow-up task: placement and links
 - **Placement:** the current task's milestone. It is added to the board named on the instruction's `Board:` line, with Status Backlog. Phase and Area are copied only when the board has that field and the current item holds a value in it.
 - **Links:**
   - it MUST be blocked by the current task;
   - every issue the current task blocks, the milestone's plan issue included, MUST also be blocked by the follow-up;
   - each link MUST be read back.
+
+#### Scenario: Follow-up links
+- **WHEN** the follow-up issue is created
+- **THEN** it is blocked by the current task, every issue the current task blocks is also blocked by it, and each link is read back
+
+### Requirement: Work that does not fit becomes a follow-up task: key check and pull request
 - **Key check:** after creating the issue, the thread MUST read the repository's keys again. When another issue holds the same key, it MUST renumber the new issue's first line once, to the next free number. A second collision MUST stop the task, and the thread asks the owner in its own thread.
 - **The pull request:** it MUST name the follow-up under "Work discovered", and MUST mark the unmet criteria "moved to #<follow-up>".
+
+#### Scenario: Key collision
+- **WHEN** another issue of the repository holds the follow-up's new key
+- **THEN** the thread renumbers the new issue's first line once, to the next free number
+
+### Requirement: Work that does not fit becomes a follow-up task: failed write
 - **A failed write** while creating the follow-up MUST stop the task. The thread asks the owner in its own thread and opens no pull request.
 
-#### Scenario: Oversized task
-- **WHEN** a task with key `scratch-rfc/m1-scratch/4`, which blocks `#9` and the plan issue `#12`, does not fit, and the highest key under the prefix is 6
-- **THEN** a new issue keyed `scratch-rfc/m1-scratch/7` is on the board in Backlog, blocked by the task. `#9` and `#12` are each blocked by it, and the pull request names it
+#### Scenario: Follow-up write fails
+- **WHEN** a write fails while the thread creates the follow-up
+- **THEN** the task stops, the thread asks the owner in its own thread, and no pull request is opened
 
 ### Requirement: Board edits only for the follow-up
 The thread SHALL NOT edit the board, the issue's fields, its labels or its assignees. There are two exceptions: the writes of "Work that does not fit becomes a follow-up task", whose commands are in `skills/task-run/references/follow-up-github.md`, and the label `blocked` that "Ask the owner in the task thread" adds, creates or removes.
@@ -139,16 +161,14 @@ The thread SHALL NOT edit the board, the issue's fields, its labels or its assig
 ### Requirement: Ask the owner in the task thread
 When the decision policy says to ask in a conductor run, the thread SHALL, in this order:
 1. post one comment to the task's issue whose first line is exactly `Question from the task thread.`, whose second line is `Resume in phase: <phase>.` with the mark's phase, followed by the question;
+
+#### Scenario: Question comment cannot be posted
+- **WHEN** posting the question comment fails
+- **THEN** the thread adds no label, says in the thread that the issue has no question, writes the mark and asks in the thread; on the answer it leaves the labels alone
+
+### Requirement: Ask the owner in the task thread: label
+When the decision policy says to ask in a conductor run, the thread SHALL, in this order:
 2. add the label `blocked` to the issue, first creating the label in the issue's repository as the conductor's reference does when the lookup answers 404. The issue's labels are read before step 1: when `blocked` is already set, or the read fails, the comment of step 1 MUST hold the line `Label blocked was already set.`;
-3. set the run mark's `handoff` to `waiting` and `question` to a short text of the question;
-4. ask the owner in its own thread with the options, their consequences and a recommendation;
-5. end its turn, sending no phase report.
-
-The question and, later, the answer MUST also be written to the change's `brainstorm.md` under `## Questions to the owner`; a question asked before the change folder exists is written there once the change is created. No timeout SHALL count as consent.
-
-#### Scenario: Ask
-- **WHEN** a conductor run in phase `plan` meets a new dependency the task does not name, and the policy says ask
-- **THEN** the issue has a comment starting `Question from the task thread.\nResume in phase: plan.`, the issue is labelled `blocked`, the mark has `handoff` `waiting` and a `question`, the question is in the thread with options and a recommendation, and the turn ends without being held
 
 #### Scenario: Label missing
 - **WHEN** the repository has no label `blocked` and the lookup answers 404
@@ -158,13 +178,22 @@ The question and, later, the answer MUST also be written to the change's `brains
 - **WHEN** the label lookup, create or add fails with an error other than 404
 - **THEN** the thread still posts the question comment, writes the mark and asks in the thread, saying that the label could not be added
 
-#### Scenario: Question comment cannot be posted
-- **WHEN** posting the question comment fails
-- **THEN** the thread adds no label, says in the thread that the issue has no question, writes the mark and asks in the thread; on the answer it leaves the labels alone
-
 #### Scenario: Labels cannot be read before asking
 - **WHEN** reading the issue's labels fails just before the question
 - **THEN** the question comment holds `Label blocked was already set.`, so the answer keeps `blocked` and tells the owner to remove it if no conductor stop holds the issue
+
+### Requirement: Ask the owner in the task thread: mark and hand-off
+When the decision policy says to ask in a conductor run, the thread SHALL, in this order:
+3. set the run mark's `handoff` to `waiting` and `question` to a short text of the question;
+4. ask the owner in its own thread with the options, their consequences and a recommendation;
+5. end its turn, sending no phase report.
+
+#### Scenario: Ask
+- **WHEN** a conductor run in phase `plan` meets a new dependency the task does not name, and the policy says ask
+- **THEN** the issue has a comment starting `Question from the task thread.\nResume in phase: plan.`, the issue is labelled `blocked`, the mark has `handoff` `waiting` and a `question`, the question is in the thread with options and a recommendation, and the turn ends without being held
+
+### Requirement: Ask the owner in the task thread: record and no timeout
+The question and, later, the answer MUST also be written to the change's `brainstorm.md` under `## Questions to the owner`; a question asked before the change folder exists is written there once the change is created. No timeout SHALL count as consent.
 
 #### Scenario: No answer yet
 - **WHEN** the owner has not answered
@@ -173,20 +202,37 @@ The question and, later, the answer MUST also be written to the change's `brains
 ### Requirement: Go on after the owner's answer
 When the owner answers a question asked by "Ask the owner in the task thread", the thread SHALL:
 1. post a comment to the issue whose first line is exactly `Answer from the task thread.`, followed by the answer;
-2. read the agent account's comments on the issue whose body starts with `Run stopped by the conductor.` or `Question from the task thread.`, and remove the label `blocked` only when the newest of them is its own question and that question does not hold `Label blocked was already set.`; a failed read keeps the label;
-3. set `handoff` and `question` back to `null`;
-4. go on in the phase it asked in.
 
-It MUST NOT remove a `blocked` that a conductor stop added, before or after its question, and MUST NOT wait for a free slot. A failed removal is reported in the thread, and the thread goes on. One thread runs per issue, so a question comment by the agent account on the issue is the thread's own.
+One thread runs per issue, so a question comment by the agent account on the issue is the thread's own.
 
 #### Scenario: Answer
 - **WHEN** the owner answers in the thread, and the newest stop or question comment on the issue is the thread's question
 - **THEN** the issue has a comment starting `Answer from the task thread.`, `blocked` is gone, the mark has `handoff` null and `question` null, and the thread continues
 
-#### Scenario: Conductor's label kept
-- **WHEN** the owner answers, and the newest stop or question comment on the issue starts with `Run stopped by the conductor.`
-- **THEN** the thread posts the answer comment, keeps `blocked`, tells the owner why `blocked` stays, and sets `handoff` back to null
+### Requirement: Go on after the owner's answer: label removal
+When the owner answers a question asked by "Ask the owner in the task thread", the thread SHALL:
+2. read the agent account's comments on the issue whose body starts with `Run stopped by the conductor.` or `Question from the task thread.`, and remove the label `blocked` only when the newest of them is its own question and that question does not hold `Label blocked was already set.`; a failed read keeps the label;
+
+A failed removal is reported in the thread, and the thread goes on.
 
 #### Scenario: Conductor stop before the question
 - **WHEN** a conductor stop labelled the issue `blocked` at 10:00, the thread asked at 11:00 with `Label blocked was already set.`, and the owner answers
 - **THEN** the thread posts the answer comment and keeps `blocked`
+
+### Requirement: Go on after the owner's answer: conductor's label
+It MUST NOT remove a `blocked` that a conductor stop added, before or after its question.
+
+#### Scenario: Conductor's label kept
+- **WHEN** the owner answers, and the newest stop or question comment on the issue starts with `Run stopped by the conductor.`
+- **THEN** the thread posts the answer comment, keeps `blocked`, tells the owner why `blocked` stays, and sets `handoff` back to null
+
+### Requirement: Go on after the owner's answer: hand-off and phase
+When the owner answers a question asked by "Ask the owner in the task thread", the thread SHALL:
+3. set `handoff` and `question` back to `null`;
+4. go on in the phase it asked in.
+
+It MUST NOT wait for a free slot.
+
+#### Scenario: No wait for a free slot
+- **WHEN** the owner answers while every slot of the board is in use
+- **THEN** the thread goes on in the phase it asked in without waiting for a free slot

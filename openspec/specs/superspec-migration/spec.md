@@ -19,11 +19,10 @@ spec nor the `README.md` Skills row SHALL say that update is missing or comes la
 
 ### Requirement: Update preflight
 Update SHALL write nothing in the repository and stop when the schema folder has no install stamp (pointing to
-migrate), when the folder has uncommitted, untracked or ignored files, when the stamp's `source` cannot be
-cloned or lacks the stamp's `commit` or a `main` branch, when that commit is not an ancestor of `main`, when
-`openspec validate --all` already fails, when the stamp's `commit` is not a 40-character hex SHA, or
-when any version of the folder holds something other than regular files. When the source's `main` is the stamp's
-commit, update SHALL report that the copy is up to date and make no commit.
+migrate), when the folder has uncommitted, untracked or ignored files, when the stamp's `source` cannot be cloned or
+lacks the stamp's `commit` or a `main` branch, when that commit is not an ancestor of `main`, when
+`openspec validate --all` already fails, when the stamp's `commit` is not a 40-character hex SHA, or when any version
+of the folder holds something other than regular files.
 
 #### Scenario: Copy without a stamp
 - **WHEN** update is asked for a schema copy with no `.superspec-source.yaml`
@@ -36,6 +35,9 @@ commit, update SHALL report that the copy is up to date and make no commit.
 #### Scenario: Rewritten fork history
 - **WHEN** the stamp's `commit` is not an ancestor of the source's `main`
 - **THEN** update stops and writes nothing
+
+### Requirement: Update preflight: copy up to date
+When the source's `main` is the stamp's commit, update SHALL report that the copy is up to date and make no commit.
 
 #### Scenario: Fork unchanged
 - **WHEN** the source's `main` equals the stamp's `commit`
@@ -97,11 +99,21 @@ Update SHALL set the stamp's `commit` to the merged fork commit and `installed` 
 
 ### Requirement: Update report
 Before the commit, update SHALL write and show a Markdown report at
-`openspec/superspec-updates/<YYYY-MM-DD>-<first 7 characters of the fork commit>.md` naming the source, the base
-(and that it came from the install stamp), the fork commit and the consistency check result, with one row per change:
-its source file, the change, its kind (`taken from ours`, `taken from the fork`, `same on both sides`,
-`contradiction`, `duplicate` or `placement`), its destination file and the owner's answer where one was asked. Every
-changed file SHALL have at least one row.
+`openspec/superspec-updates/<YYYY-MM-DD>-<first 7 characters of the fork commit>.md` naming the source, the base (and
+that it came from the install stamp), the fork commit and the consistency check result.
+
+#### Scenario: Report header
+- **WHEN** update reaches its commit
+- **THEN** it has written and shown the report at
+  `openspec/superspec-updates/<YYYY-MM-DD>-<first 7 characters of the fork commit>.md`, naming the source, the base,
+  the fork commit and the consistency check result
+
+### Requirement: Update report: rows
+Before the commit, update SHALL write and show a Markdown report at
+`openspec/superspec-updates/<YYYY-MM-DD>-<first 7 characters of the fork commit>.md` with one row per change: its
+source file, the change, its kind (`taken from ours`, `taken from the fork`, `same on both sides`, `contradiction`,
+`duplicate` or `placement`), its destination file and the owner's answer where one was asked. Every changed file SHALL
+have at least one row.
 
 #### Scenario: Report lists every changed file
 - **WHEN** an update changes files and keeps a local edit
@@ -137,12 +149,10 @@ missing or comes later.
 - **THEN** the skill's description matches the request and the skill points to the migrate instructions
 
 ### Requirement: Migrate preflight
-Migrate SHALL write nothing in the repository and stop when the schema folder is missing, when it has an install
-stamp (pointing to update), when it has uncommitted, untracked or ignored files, when a file migrate may change outside
-the folder (`AGENTS.md`, `CLAUDE.md`, `.agents/harness.json`, `.agents/hooked-rules/`, `.agents/rules/`,
-`openspec/config.yaml`, `openspec/decision-policy.md`, `openspec/specs/`) has uncommitted or staged changes, when
-`openspec validate --all` already fails, when the fork cannot be cloned or has no `main`, or when either version of the folder holds something
-other than regular files.
+Migrate SHALL write nothing in the repository and stop when the schema folder is missing, when it has an install stamp
+(pointing to update), when it has uncommitted, untracked or ignored files, when a file migrate may change outside the
+folder (`AGENTS.md`, `CLAUDE.md`, `.agents/harness.json`, `.agents/hooked-rules/`, `.agents/rules/`,
+`openspec/config.yaml`, `openspec/decision-policy.md`, `openspec/specs/`) has uncommitted or staged changes.
 
 #### Scenario: Stamped copy
 - **WHEN** migrate is asked for a copy with `.superspec-source.yaml`
@@ -151,6 +161,14 @@ other than regular files.
 #### Scenario: Uncommitted edit
 - **WHEN** a file in the schema folder or `AGENTS.md` has an uncommitted change
 - **THEN** migrate stops and the file is unchanged
+
+### Requirement: Migrate preflight: failing checks and sources
+Migrate SHALL write nothing in the repository and stop when `openspec validate --all` already fails, when the fork
+cannot be cloned or has no `main`, or when either version of the folder holds something other than regular files.
+
+#### Scenario: Validation already fails
+- **WHEN** `openspec validate --all` already fails when migrate starts
+- **THEN** migrate writes nothing in the repository and stops
 
 ### Requirement: Migration plan
 Before writing anything in the repository, migrate SHALL classify every path of the repository's committed copy and
@@ -182,19 +200,28 @@ reported with its destination file.
 ### Requirement: Superspec rules outside the schema copy
 Migrate SHALL have the agent read `openspec/config.yaml` (`context`, `rules`, `operations`), the files under
 `.agents/hooked-rules/` and `.agents/rules/`, `AGENTS.md`, `openspec/specs/`, every check that pins a rule file's
-path, and every file those point to for a Superspec step, and list each Superspec rule found. A rule also stated in
-the new schema copy or another file SHALL be asked as a duplicate, a rule that contradicts the fork's schema SHALL be
-asked as a contradiction, and any other rule SHALL be asked as a placement (schema copy, decision policy, or stays as
-the single copy where it is), each with a recommendation. Nothing SHALL be moved before the owner answers. Afterwards
-the rule SHALL be stated in exactly one file, the other files SHALL only point to it, and no file SHALL override
-another. A repository rule that fires at a Superspec step but is not a Superspec rule SHALL be reported as kept and
-left unchanged unless the owner says otherwise.
+path, and every file those point to for a Superspec step, and list each Superspec rule found.
+
+#### Scenario: Rule stated only in AGENTS.md
+- **WHEN** a Superspec rule is stated only in `AGENTS.md`
+- **THEN** migrate has the agent read `AGENTS.md` and list that rule
+
+### Requirement: Superspec rules outside the schema copy: questions to the owner
+A rule also stated in the new schema copy or another file SHALL be asked as a duplicate, a rule that contradicts the
+fork's schema SHALL be asked as a contradiction, and any other rule SHALL be asked as a placement (schema copy,
+decision policy, or stays as the single copy where it is), each with a recommendation. Nothing SHALL be moved before
+the owner answers.
 
 #### Scenario: A restated step and a doc rule
 - **WHEN** `config.yaml` restates a schema step, a hooked rule restates the same step, and a doc holds a Superspec
   rule stated nowhere else
 - **THEN** the agent asks about the duplicate and about the doc rule's place, each with a recommendation, writes
   nothing for them before the answers, and afterwards the rule's text appears in exactly one file
+
+### Requirement: Superspec rules outside the schema copy: one home per rule
+Afterwards the rule SHALL be stated in exactly one file, the other files SHALL only point to it, and no file SHALL
+override another. A repository rule that fires at a Superspec step but is not a Superspec rule SHALL be reported as
+kept and left unchanged unless the owner says otherwise.
 
 #### Scenario: A repository rule at a Superspec step
 - **WHEN** a hooked rule fires at a Superspec step but states a repository rule
@@ -204,26 +231,36 @@ left unchanged unless the owner says otherwise.
 A Superspec hooked rule that restates steps SHALL be rewritten to say when to look again and where (the step's
 `openspec instructions`, `finalize` in the schema copy, the decision policy), never what a step does, or deleted when
 the reminder already fires at the same moments (the rule's skills, gates, commands and stops are within the
-reminder's). The reminder text SHALL live in exactly one file: a restating rule SHALL name only its own pointer and
-never repeat it, or be deleted, and the reminder SHALL be its single home.
+reminder's).
 
 #### Scenario: Finalize rule
 - **WHEN** a hooked rule says what to run after apply
 - **THEN** after migrate it names only when to look again and where, or it is deleted because the reminder already
   fires at those moments, and the reminder is the only file that states the reminder text
 
+### Requirement: Restating hooked rule becomes a reminder: single home
+The reminder text SHALL live in exactly one file: a restating rule SHALL name only its own pointer and never repeat
+it, or be deleted, and the reminder SHALL be its single home.
+
+#### Scenario: Restating rule kept
+- **WHEN** a restating rule is kept
+- **THEN** it names only its own pointer and never repeats the reminder text
+
 ### Requirement: Policy and reminder after migrate
 Migrate SHALL add `openspec/decision-policy.md` from the template when it is missing, with any rows the owner's
 answers add, SHALL keep an existing policy file and add those rows to it, and SHALL install the reminder as onboard
-installs it. In a repository with `.agents/hooked-rules/`, no
-`.agents/harness/hooked-rules/cli.mjs` and its own script that renders the pointer block, the reminder SHALL be a rule
-file named by that repository's naming rule and the block SHALL be regenerated with that script; otherwise it gets
-onboard's `AGENTS.md` line. An existing reminder under that name SHALL be kept, not added twice.
+installs it.
 
 #### Scenario: Repository with the harness
 - **WHEN** migrate finishes in a repository with the hooked-rules handler
 - **THEN** `openspec/decision-policy.md` and `.agents/hooked-rules/superspec-reminder.md` exist and the handler's
   `check` and `pointers --check` pass
+
+### Requirement: Policy and reminder after migrate: own pointer script
+In a repository with `.agents/hooked-rules/`, no `.agents/harness/hooked-rules/cli.mjs` and its own script that
+renders the pointer block, the reminder SHALL be a rule file named by that repository's naming rule and the block
+SHALL be regenerated with that script; otherwise it gets onboard's `AGENTS.md` line. An existing reminder under that
+name SHALL be kept, not added twice.
 
 #### Scenario: Own runtime with a reminder already there
 - **WHEN** the repository delivers `.agents/hooked-rules/` with its own script and already has
@@ -231,13 +268,9 @@ onboard's `AGENTS.md` line. An existing reminder under that name SHALL be kept, 
 - **THEN** that file is kept, no second reminder is added, and the pointer block is regenerated with that script
 
 ### Requirement: Migration checks, report and commit
-Migrate SHALL run `openspec schema validate superspec`, the Superpowers-name check and `openspec validate --all`,
-and stop uncommitted when one fails. It SHALL write a report at
-`openspec/superspec-updates/<YYYY-MM-DD>-<first 7 of the fork commit>.md` in the update report's format, with the base
-given as none (unstamped copy, replaced by the fork), one row per non-`unchanged` plan entry and per rule found
-(`taken from the fork`, `duplicate`, `contradiction`, `placement`, or `kept`), the owner's answers, and the diff of
-what the replace dropped. It SHALL show the diff, wait for the owner's approval, and commit only the migration's files in one commit,
-leaving other staged work out; before the commit an undo SHALL restore those files.
+Migrate SHALL run `openspec schema validate superspec`, the Superpowers-name check and `openspec validate --all`, and
+stop uncommitted when one fails. It SHALL show the diff, wait for the owner's approval, and commit only the
+migration's files in one commit, leaving other staged work out; before the commit an undo SHALL restore those files.
 
 #### Scenario: Successful migration
 - **WHEN** the owner approves the diff
@@ -252,3 +285,14 @@ leaving other staged work out; before the commit an undo SHALL restore those fil
 #### Scenario: Owner rejects the result
 - **WHEN** the owner rejects the diff
 - **THEN** the undo restores every migrated file and leaves other staged work staged
+
+### Requirement: Migration checks, report and commit: report
+It SHALL write a report at `openspec/superspec-updates/<YYYY-MM-DD>-<first 7 of the fork commit>.md` in the update
+report's format, with the base given as none (unstamped copy, replaced by the fork), one row per non-`unchanged` plan
+entry and per rule found (`taken from the fork`, `duplicate`, `contradiction`, `placement`, or `kept`), the owner's
+answers, and the diff of what the replace dropped.
+
+#### Scenario: Migration report
+- **WHEN** migrate writes its report
+- **THEN** the report is at `openspec/superspec-updates/<YYYY-MM-DD>-<first 7 of the fork commit>.md` in the update
+  report's format, with the base given as none
