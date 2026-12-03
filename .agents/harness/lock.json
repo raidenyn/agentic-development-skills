@@ -47,7 +47,7 @@
         "lib/ledger.mjs": "79d7e56a11c2ebe38bbc5558d0597562ff68d66272fc46d033262ebce0ffb235",
         "lib/pointers.mjs": "64288598685ae514f0b54ff42c6fe6e7f343914137a49b87e5789c0f088aa61d",
         "lib/rules.mjs": "448d3085c3f9e5143b6e24546e8dfb7d77ef912116e2b47dcf07a92303e8c266",
-        "lib/run-mark.mjs": "468047079ef537a1234b26d7b8850221b1082b523f91308e5b0e9a9e92abb74a",
+        "lib/run-mark.mjs": "3d5953f07ac5284da994446da360b7002cf8146b5ce9aca41fe73f7b82fb3382",
         "lib/session.mjs": "a0746511257d8705c407bab0a34f46d804e80e70ab47b285ee048d1d75737df2",
         "lib/state.mjs": "c025d951d0bfc85d7f5d39ec7bbf818553eb6171f1fd8050583d4b03fdeeea10",
         "lib/stops-config.mjs": "0ef7eb22493df499216f42a483c8b0bdc5cca858116f57f04623fc796250636f",

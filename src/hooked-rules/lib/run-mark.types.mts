@@ -13,8 +13,9 @@ export interface RunMark {
   handoff: Handoff;
 }
 
-// A run mark's text, or absent when there is no file. Type-only: never emitted.
-export type MarkFile = { kind: 'text'; text: string } | { kind: 'absent' };
+// A small file's text with the identity from the same `fstat`, or absent when there is no file.
+// Type-only: never emitted.
+export type MarkFile = { kind: 'text'; text: string; id: MarkId } | { kind: 'absent' };
 
 // A run mark file's identity from `fstat`: a rewrite through `mv` changes the inode, so the triple is
 // how an owner record is bound to the mark it claimed. Type-only: never emitted.

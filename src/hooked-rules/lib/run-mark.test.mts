@@ -269,7 +269,7 @@ test('a failed write removes its temp file and rethrows', async (t) => {
   assert.ok(read !== null);
   mkdirSync(OWNER_PATH(gitDir), { recursive: true });
 
-  assert.throws(() => writeRunOwner(gitDir, ownerOf(read)));
+  assert.throws(() => writeRunOwner(gitDir, ownerOf(read)), { code: 'EISDIR' });
   assert.deepEqual(
     readdirSync(dirname(OWNER_PATH(gitDir))).filter((name) => name.endsWith('.tmp')),
     [],

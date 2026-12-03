@@ -20,7 +20,7 @@ import {
 } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { checkoutRoot, readLayout, StopError } from './stops.mts';
-import type { Handoff, MarkId, MarkRead, RunMark, RunOwner } from './run-mark.types.mts';
+import type { Handoff, MarkFile, MarkId, MarkRead, RunMark, RunOwner } from './run-mark.types.mts';
 
 export const RUN_MARK = ['agent-harness', 'conductor-run.json'];
 export const RUN_OWNER = ['agent-harness', 'conductor-run.owner.json'];
@@ -42,9 +42,7 @@ const failure = (path: string, cause: unknown) =>
 // non-blocking and checked with fstat, so a FIFO or a directory at the path is unreadable state rather
 // than an empty file. One byte past the limit is read, and a fatal decoder is used, so an oversized or
 // non-UTF-8 file is invalid instead of silently truncated or replaced.
-type SmallFile = { kind: 'absent' } | { kind: 'text'; text: string; id: MarkId };
-
-function readSmall(path: string): SmallFile {
+function readSmall(path: string): MarkFile {
   let fd: number;
   try {
     fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);

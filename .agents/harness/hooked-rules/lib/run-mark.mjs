@@ -42,7 +42,6 @@ const failure = (path, cause) =>
 // non-blocking and checked with fstat, so a FIFO or a directory at the path is unreadable state rather
 // than an empty file. One byte past the limit is read, and a fatal decoder is used, so an oversized or
 // non-UTF-8 file is invalid instead of silently truncated or replaced.
-
 function readSmall(path) {
   let fd;
   try {
