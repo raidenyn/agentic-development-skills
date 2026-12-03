@@ -15,7 +15,7 @@ import {
   PROOF_RESERVE_MS,
 } from './lib/deliver.mjs';
 import { bump, holdLock, readLedgerState, withLedger } from './lib/ledger.mjs';
-import { readRunMark } from './lib/run-mark.mjs';
+import { readRunMark, ownerMatches, readRunMarkWithId, readRunOwner, writeRunOwner } from './lib/run-mark.mjs';
 import { loadRules, ruleText } from './lib/rules.mjs';
 import { readSession, recordSession, SESSION_LOST, sessionDir, withSession, writeSession } from './lib/session.mjs';
 import { changeRoots, finalizePending } from './lib/stops.mjs';
@@ -339,6 +339,42 @@ async function stop(env, event, ctx, options) {
   });
 }
 
+// Whether a `tool.after` may claim the run (design D2): a successful shell call of the main context
+// with a session, while the conductor predicate is switched on. `event.ok` is already checked by the
+// event switch. The rule that lists the predicate is checked by the claim itself.
+function claimable(event, ctx, options) {
+  if (!isRoot(ctx)) return false;
+  if (event.tool?.kind !== 'shell') return false;
+  if (typeof ctx.sessionId !== 'string' || ctx.sessionId === '') return false;
+  return (options.stops ?? []).includes(CONDUCTOR_PHASE_OPEN);
+}
+
+// The owner claim (design D2): the session whose shell command wrote the current run mark owns the
+// run. A matching record is never replaced, so a reviewer's shell call cannot take the run the task
+// thread owns; a stale record, or none, is replaced by the event's session. The claim is best effort:
+// the rule load, the mark read and the write all sit in one try, and every failure is dropped, so the
+// result of the `tool.after` is always the one `deliver` gives without the claim.
+function claimRun(env, event, ctx, options) {
+  const sessionId = ctx.sessionId;
+  if (!claimable(event, ctx, options) || sessionId === undefined || sessionId === '') return;
+  try {
+    const listed = loadChecked(env.load, ctx, options).rules.some((rule) => rule.stops.includes(CONDUCTOR_PHASE_OPEN));
+    if (!listed) return;
+    const read = readRunMarkWithId(ctx.repoRoot);
+    if (read === null) return;
+    if (ownerMatches(readRunOwner(read.gitDir), read)) return;
+    if (expired(ctx)) return;
+    const owner = {
+      launchKey: read.mark.launchKey,
+      phase: read.mark.phase,
+      mark: read.id,
+      host: ctx.host,
+      sessionId,
+    };
+    writeRunOwner(read.gitDir, owner);
+  } catch {}
+}
+
 // The startup diagnostic is not a moment: it waits until its keys can be recorded, so a lock
 // timeout cannot show the same report at the next session start.
 function report(env, stateDir, ctx, config) {
@@ -384,6 +420,7 @@ async function handleEvent(env, event, ctx) {
       return gatedCommand(env, stateDir, event, ctx, options);
     case 'tool.after':
       if (event.ok !== true) return null;
+      claimRun(env, event, ctx, options);
       return deliver(env, stateDir, event, ctx, options);
     case 'prompt':
       return deliver(env, stateDir, event, ctx, options);

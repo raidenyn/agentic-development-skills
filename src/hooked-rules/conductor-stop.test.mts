@@ -1,11 +1,13 @@
-// The conductor-phase-open stop predicate (spec "Run mark as the predicate reads it",
-// "Conductor-phase-open predicate", "Conductor stop text", "Run stop records and release"): a
-// conductor rule plus an open run mark blocks the main context's turn end once per phase, the
-// conductor line and that rule's capped text are joined with the finalize part when both predicates
-// fire, and the one release removes exactly the run stop and stop records the block wrote. The
-// predicate does not read the session's apply flag and never depends on a sibling worktree's mark.
+// The conductor-phase-open stop predicate and the run owner claim (spec "Run mark as the predicate
+// reads it", "Conductor-phase-open predicate", "Conductor stop text", "Run stop records and
+// release", "Run owner record", "Run owner claim"): a conductor rule plus an open run mark blocks
+// the main context's turn end once per phase, the conductor line and that rule's capped text are
+// joined with the finalize part when both predicates fire, and the one release removes exactly the
+// run stop and stop records the block wrote. A successful main-context shell `tool.after` claims the
+// mark's identity for its session, and a matching owner record is never replaced. The predicate does
+// not read the session's apply flag and never depends on a sibling worktree's mark.
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
 import { fakeRepo, tempDir } from '../../tests/support/temp.mts';
@@ -50,14 +52,14 @@ async function repo(files = {}) {
 }
 
 const stateDirOf = (r: any, agent = 'main') => join(r.dir, '.state', agent);
-const sessionDirOf = (r: any) => sessionDir({ repoRoot: r.dir, host: 'claude-code', sessionId: 's1' });
-const sessionPath = (r: any) => join(sessionDirOf(r), SESSION_FILE);
-const stored = (r: any) => JSON.parse(readFileSync(sessionPath(r), 'utf8'));
+const sessionDirOf = (r: any, sessionId = 's1') => sessionDir({ repoRoot: r.dir, host: 'claude-code', sessionId });
+const sessionPath = (r: any, sessionId = 's1') => join(sessionDirOf(r, sessionId), SESSION_FILE);
+const stored = (r: any, sessionId = 's1') => JSON.parse(readFileSync(sessionPath(r, sessionId), 'utf8'));
 
 // An armed or unarmed session, as arming and the `openspec --change` calls would have left it.
-function seed(r: any, state: any) {
-  mkdirSync(sessionDirOf(r), { recursive: true });
-  writeFileSync(sessionPath(r), JSON.stringify(state));
+function seed(r: any, state: any, sessionId = 's1') {
+  mkdirSync(sessionDirOf(r, sessionId), { recursive: true });
+  writeFileSync(sessionPath(r, sessionId), JSON.stringify(state));
 }
 
 // The mark a conductor-started task thread writes in its worktree.
@@ -67,6 +69,17 @@ function writeMark(r: any, mark: any) {
   mkdirSync(dirname(markPath(r)), { recursive: true });
   writeFileSync(markPath(r), JSON.stringify(mark));
 }
+
+// `task-run` rewrites the whole mark through a temp file and `mv`, which gives it a new inode.
+function rewriteMark(r: any, mark: any, markFile: any = markPath(r)) {
+  mkdirSync(dirname(markFile), { recursive: true });
+  writeFileSync(`${markFile}.tmp`, JSON.stringify(mark));
+  renameSync(`${markFile}.tmp`, markFile);
+}
+
+// The owner record the handler claims in the event checkout's git directory.
+const ownerPath = (r: any) => join(r.dir, '.git', 'agent-harness', 'conductor-run.owner.json');
+const readOwner = (r: any) => JSON.parse(readFileSync(ownerPath(r), 'utf8'));
 
 /**
  * A repo with the conductor rule, and optionally a finalize rule, a pending change and a seeded
@@ -80,16 +93,30 @@ async function conductorRepo(files: Record<string, string> = {}, state?: any) {
 
 interface ContextOptions {
   agentId?: string;
+  sessionId?: string;
+  host?: string;
+  deadline?: number;
+  repoRoot?: string;
   config?: Record<string, any>;
 }
 
-function context(r: any, { agentId = 'main', config = BOTH }: ContextOptions = {}) {
+function context(
+  r: any,
+  {
+    agentId = 'main',
+    sessionId = 's1',
+    host = 'claude-code',
+    deadline = Date.now() + 20000,
+    repoRoot = r.dir,
+    config = BOTH,
+  }: ContextOptions = {},
+) {
   return {
-    repoRoot: r.dir,
-    host: 'claude-code',
-    sessionId: 's1',
+    repoRoot,
+    host,
+    sessionId,
     agentId,
-    deadline: Date.now() + 20000,
+    deadline,
     signal: new AbortController().signal,
     stateDir: stateDirOf(r, agentId),
     config,
@@ -102,6 +129,13 @@ function context(r: any, { agentId = 'main', config = BOTH }: ContextOptions = {
 /** @param {any} r @param {any} event @param {ContextOptions} [opts] */
 const call = (r: any, event: any, opts: any = {}): any => h.handle(structuredClone(event), context(r, opts));
 const turnEnd = (background = 0): any => ({ type: 'turn.end', host: 'claude-code', background });
+const toolAfter = (command = 'mv a b'): any => ({
+  type: 'tool.after',
+  host: 'claude-code',
+  ok: true,
+  command,
+  tool: { name: 'Bash', kind: 'shell', input: { command } },
+});
 
 test('the exported conductor line is the spec text', () => {
   assert.equal(CONDUCTOR_LINE(LAUNCH, 'plan'), conductorLine(LAUNCH, 'plan'));
@@ -343,4 +377,113 @@ test('the 40 newest run records are kept', async () => {
   assert.equal(runStops[0].id, 'id-1', 'the rest keep their order');
   assert.equal(runStops.at(-1).launchKey, LAUNCH, 'the new record is the newest');
   assert.equal(runStops.at(-1).phase, 'plan');
+});
+
+// ---- the owner claim (spec "Run owner record", "Run owner claim") --------------------------------
+
+// The owner record a claim by `s1` writes for the mark on disk: the mark's fields and identity with
+// the event's host.
+const claimedOwner = (mark: string) => {
+  const info = statSync(mark);
+  return {
+    launchKey: LAUNCH,
+    phase: 'plan',
+    mark: { ino: info.ino, mtimeMs: info.mtimeMs, size: info.size },
+    host: 'claude-code',
+    sessionId: 's1',
+  };
+};
+
+// An event's value, or its rejection text, so a claim that changes the result cannot hide behind it.
+async function settled(promise: Promise<any>) {
+  try {
+    return { value: await promise };
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+test('the task thread claims its mark write', async () => {
+  const r = await conductorRepo();
+  rewriteMark(r, openMark());
+  await call(r, toolAfter());
+  assert.deepEqual(readOwner(r), claimedOwner(markPath(r)));
+});
+
+test('a linked-worktree claim lands beside its mark', async () => {
+  const r = await conductorRepo();
+  const gitdir = join(r.dir, '.git', 'worktrees', 't1');
+  await r.write('wt/.git', `gitdir: ${gitdir}\n`);
+  await r.write('wt/.agents/hooked-rules/repo-conductor-run.md', CONDUCTOR_RULE);
+  const mark = join(gitdir, 'agent-harness', 'conductor-run.json');
+  rewriteMark(r, openMark(), mark);
+  const before = readFileSync(mark);
+  await call(r, toolAfter(), { repoRoot: join(r.dir, 'wt') });
+  const ownerFile = join(gitdir, 'agent-harness', 'conductor-run.owner.json');
+  assert.deepEqual(JSON.parse(readFileSync(ownerFile, 'utf8')), claimedOwner(mark));
+  assert.deepEqual(readFileSync(mark), before, "the mark's bytes are unchanged");
+});
+
+test('a matching record is not replaced by another session', async () => {
+  const r = await conductorRepo();
+  writeMark(r, openMark());
+  await call(r, toolAfter());
+  await call(r, toolAfter(), { sessionId: 'rev' });
+  assert.equal(readOwner(r).sessionId, 's1', "a reviewer's shell call leaves the claim alone");
+});
+
+test('a rewritten mark is claimed by a new session', async () => {
+  const r = await conductorRepo();
+  writeMark(r, openMark());
+  await call(r, toolAfter());
+  assert.equal(readOwner(r).sessionId, 's1');
+  rewriteMark(r, openMark());
+  await call(r, toolAfter(), { sessionId: 's2' });
+  assert.equal(readOwner(r).sessionId, 's2', 'a restarted task thread claims its rewritten mark');
+
+  rewriteMark(r, openMark('implement'));
+  await call(r, toolAfter(), { sessionId: 's3' });
+  assert.equal(readOwner(r).sessionId, 's3', 'the implement phase is claimed again');
+  assert.equal(readOwner(r).phase, 'implement');
+});
+
+test('no claim outside a successful main-context shell call', async () => {
+  const r = await conductorRepo();
+  writeMark(r, openMark());
+  const cases: [string, any, ContextOptions][] = [
+    ['ok false', { ...toolAfter(), ok: false }, {}],
+    ['a subagent', toolAfter(), { agentId: 'sub' }],
+    ['a non-shell tool', { ...toolAfter(), tool: { name: 'Edit', kind: 'edit', input: {} } }, {}],
+    ['an unlisted predicate', toolAfter(), { config: { stops: [FINALIZE] } }],
+    ['an expired event', toolAfter(), { deadline: Date.now() - 1 }],
+  ];
+  for (const [name, event, opts] of cases) {
+    await call(r, event, opts);
+    assert.equal(existsSync(ownerPath(r)), false, name);
+  }
+});
+
+test('claim errors are dropped', async () => {
+  const r = await conductorRepo();
+  mkdirSync(dirname(markPath(r)), { recursive: true });
+  writeFileSync(markPath(r), 'not json');
+  const withoutMark = await conductorRepo();
+  assert.deepEqual(
+    await settled(call(r, toolAfter())),
+    await settled(call(withoutMark, toolAfter())),
+    'a damaged mark leaves the tool.after result as deliver alone gives it',
+  );
+  assert.equal(existsSync(ownerPath(r)), false, 'a damaged mark claims nothing');
+});
+
+test("a rules-folder error is deliver's alone", async () => {
+  const files = { '.agents/hooked-rules': 'x' };
+  const r = await repo(files);
+  writeMark(r, openMark());
+  const plain = await repo(files);
+  writeMark(plain, openMark());
+  const claimed = await settled(call(r, toolAfter()));
+  const delivered = await settled(call(plain, toolAfter(), { config: { stops: [FINALIZE] } }));
+  assert.deepEqual(claimed, delivered, 'the tool.after settles exactly as deliver alone does');
+  assert.equal(existsSync(ownerPath(r)), false, 'a rules-folder error claims nothing');
 });
