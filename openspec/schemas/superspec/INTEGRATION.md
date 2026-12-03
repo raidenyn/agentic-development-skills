@@ -45,6 +45,31 @@ brainstorm   ◄── superpowers:brainstorming
 - `tasks` requires `specs` and `design`, so the artifacts the apply phase depends on include `design`.
 - `apply` is a node so that `verify` can require it; its instruction body is the top-level `apply:` block, which tracks `tasks.md`.
 - The DAG checks only that files exist. Verify outcomes, the apply and verify loop and the ship flow are rules in the instructions.
+- `proposal`, `design`, `specs`, `tasks`, `plan` and the head before ready (finalize step 9) are each reviewed by a separate reviewer, for a capped number of rounds. The rule is in the schema; the next section says how each host starts such a reviewer.
+
+## Reviewer restriction
+
+The schema asks for a separate reviewer that does not edit during the review rounds, and a writable child for the one fix after the cap. How each host starts them from inside a running session, with no restart and no file left in the worktree:
+
+### Claude Code
+
+- **Restriction**: none, trusted. Plan mode (`--permission-mode plan`) and the `Explore` and `Plan` agent types forbid edits but are best effort: Bash is still available to the `Explore` and `Plan` agent types, and a hard block (`--agents` with read-only `tools`) exists only at startup, so it cannot be used from a running session.
+- **Read-only round** on a given model and effort: `claude -p "<review prompt>" --model <full model id> --effort <effort> --permission-mode plan`.
+- **Writable fix**: `claude -p "<fix prompt>" --model <full model id> --effort <effort> --permission-mode acceptEdits --allowedTools "Bash(<needed commands>)"`.
+- **Model and effort**: the nested CLI takes a full model id and `--effort`. The in-session Agent tool takes only the aliases `sonnet`, `opus`, `haiku` and `fable` plus `effort`, so it cannot pin an exact model id: use the nested CLI.
+- **Run mark cell**: the instance is dropped and the rest maps to the flags, e.g. `claudeAgent/claude-sonnet-5-5#low` -> `--model claude-sonnet-5-5 --effort low`.
+- **Needs**: the running session allows `Bash(claude:*)`.
+
+### OpenCode
+
+- **Restriction**: a hard block for a nested standalone child with `edit` and `bash` denied; the child keeps its read tool. The built-in `explore`, `general` and `plan` agents do not restrict writes: none, trusted for them.
+- **Read-only round** on a given model and effort: `OPENCODE_CONFIG_CONTENT='{"agent":{"probe-reviewer":{"mode":"primary","permission":{"edit":"deny","bash":"deny"}}}}' opencode run --standalone --agent probe-reviewer -m <provider/model>#<variant> "<review prompt>"`. `--standalone` is required: without it the shared service ignores the config.
+- **Writable fix**: `opencode run --agent build -m <provider/model>#<variant> "<fix prompt>"`. It runs without `--standalone`, so it writes only if the machine's config allows edit and bash.
+- **Model and effort**: the `provider/model` part is pinned. The CLI accepts `#<variant>`, but its effect as effort is unconfirmed (effort: cannot confirm), so decide by the policy. The in-session subagent tool also takes `provider/model#variant` but cannot restrict.
+- **Run mark cell**: the model id and effort become `-m <provider>/<model id>#<effort>`, the provider being the instance's provider; the trial passed `-m ollama-cloud/<model>#low` and did not exercise the mapping from a mark's instance name to the provider, nor the effect of `#<effort>` (cannot confirm).
+- **Needs**: the running session allows bash to run `opencode`.
+
+Where a host cannot pin the requested model or effort, decide by the policy.
 
 ## Borrowed logic
 
