@@ -265,7 +265,7 @@ directory, or the `gitdir:` target of its `.git` file resolved against the check
   before the session lock.
 
 A repository where `task-run` runs adds a rule such as this one as
-`.agents/hooked-rules/repo-conductor-run.md`; this repository does not install it:
+`.agents/hooked-rules/repo-conductor-run.md`, as this repository does:
 
 ```markdown
 ---

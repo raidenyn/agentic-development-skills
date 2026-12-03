@@ -34,6 +34,7 @@ Agent hooks run `node scripts/verify.mts` on edits, ticked tasks and turn end (`
 ## Hook-delivered rules
 <!-- hooked-rules:begin -->
 - Conventional Commits for commits and PR titles — .agents/hooked-rules/repo-commit-types.md
+- In a conductor run, hand off the phase before you stop; see task-run. — .agents/hooked-rules/repo-conductor-run.md
 - Functions have lint-enforced complexity and length limits: write small single-purpose functions, never suppress or raise a limit — .agents/hooked-rules/repo-function-size.md
 - Harness tools: bump tool.json, never edit assets, run harness:update — .agents/hooked-rules/repo-harness-tools.md
 - Push only after verify passed for the current tree — .agents/hooked-rules/repo-push-verified.md

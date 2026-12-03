@@ -1601,10 +1601,15 @@ test('a missing rules folder means no rules and no error', async () => {
   assert.equal(existsSync(ledgerPath(r)), false);
 });
 
-// This repository onboards its own rules (design D9, "This repository delivers hooked rules").
+function installedStops(repoRoot: string): string[] {
+  const config = JSON.parse(readFileSync(join(repoRoot, '.agents/harness.json'), 'utf8'));
+  return config['hooked-rules'].stops;
+}
+
+// This repository onboards its own rules (design D9, "Hooked rules installed in this repository").
 test("this repository's rules load and its harness command matches build and update", () => {
   const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
-  const { rules, errors } = loadRules(repoRoot, { stops: ['superspec-finalize-pending'] });
+  const { rules, errors } = loadRules(repoRoot, { stops: installedStops(repoRoot) });
   assert.deepEqual(errors, []);
   const tools = rules.find((rule: any) => rule.name === 'repo-harness-tools.md');
   assert.ok(tools, 'repo-harness-tools.md loads');
@@ -1616,13 +1621,17 @@ test("this repository's rules load and its harness command matches build and upd
   assert.ok(finalize, 'repo-superspec-finalize.md loads');
   assert.deepEqual(finalize.stops, ['superspec-finalize-pending']);
   assert.deepEqual(finalize.skills, ['openspec-apply-change', 'openspec-verify-change', 'openspec-archive-change']);
+  const conductor = rules.find((rule: any) => rule.name === 'repo-conductor-run.md');
+  assert.ok(conductor, 'repo-conductor-run.md loads');
+  assert.deepEqual(conductor.stops, ['conductor-phase-open']);
+  assert.deepEqual(conductor.skills, []);
 });
 
 // The repository push rule (design D7): its gate and its exempt pattern decide which commands need
 // the verify-pass proof, before any proof is resolved.
 test('the repository push rule applies only to a real git push', () => {
   const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
-  const { rules, errors } = loadRules(repoRoot, { stops: ['superspec-finalize-pending'] });
+  const { rules, errors } = loadRules(repoRoot, { stops: installedStops(repoRoot) });
   assert.deepEqual(errors, []);
   const push = rules.find((rule: any) => rule.name === 'repo-push-verified.md');
   assert.ok(push, 'repo-push-verified.md loads');
