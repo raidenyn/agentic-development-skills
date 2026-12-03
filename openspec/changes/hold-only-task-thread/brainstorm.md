@@ -66,6 +66,7 @@ The owner claims the run on its own mark write (the owner picked "Claim on mark 
 - Proposal and design review, round 2 (high): the migration claim "its next shell call claims" was wrong for a worktree updated in the middle of a run. Fixed by stating that a run uses its checkout's handler throughout, and not to update a running task's worktree between phases.
 - `task-run` gains the rule that each mark write is its own foreground shell call (from review round 2, low).
 - The version bump is `0.7.0` → `0.7.1`, since this is a fix.
+- Task 4.5's Purpose update was moved from archive into apply. The superspec finalize gate requires every task in `tasks.md` to be `- [x]` before it runs, so an archive-only task could never satisfy it. The Purpose wording and the end state are unchanged; the spec Purpose is already updated in the apply branch.
 
 ## Open Questions
 
