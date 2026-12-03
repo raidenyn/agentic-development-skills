@@ -2,7 +2,7 @@
 
 ## Purpose
 
-TBD - created by archiving change split-node-tests. Update Purpose after archive.
+How this repository's Node tests are placed, typed and run: unit tests next to their source that start no outside program, integration tests under `tests/integrations/`, the commands that run them, and the rules that keep tests out of shipped files and away from the user's home folder.
 
 ## Requirements
 
@@ -18,11 +18,14 @@ A unit test SHALL be a `*.test.mts` file in the same folder as the module it tes
 - **THEN** they are in `scripts/verify.test.mts`
 
 ### Requirement: Unit tests start no outside program
-A unit test MAY use Node itself (the file system, temp folders, `worker_threads`, timers through the fake clock) and in-process fakes of outside tools and APIs. It SHALL NOT start an outside program (git, sh, Biome, semantic-release or a spawned `node`) and SHALL NOT talk to a real T3, MCP, OpenCode or Claude Code. `pnpm run test:unit` SHALL load a preload before any test module, in the main thread and in every file-based worker, that makes every `node:child_process` spawn or exec function and every `eval` worker throw, naming the program, and that answers git location lookups from the file system.
+A unit test MAY use Node itself (the file system, temp folders, `worker_threads`, timers through the fake clock) and in-process fakes of outside tools and APIs. It SHALL NOT start an outside program (git, sh, Biome, semantic-release or a spawned `node`) and SHALL NOT talk to a real T3, MCP, OpenCode or Claude Code.
 
 #### Scenario: A unit test runs git
 - **WHEN** a test under `src/` calls `execFileSync('git', ['status'])` during `pnpm run test:unit`
 - **THEN** the call throws an error naming `git` and the test fails
+
+### Requirement: Unit tests start no outside program: preload
+`pnpm run test:unit` SHALL load a preload before any test module, in the main thread and in every file-based worker, that makes every `node:child_process` spawn or exec function and every `eval` worker throw, naming the program, and that answers git location lookups from the file system.
 
 #### Scenario: A unit test starts a worker thread
 - **WHEN** a unit test starts a `Worker` from `node:worker_threads` on a repository module
@@ -37,11 +40,14 @@ A unit test MAY use Node itself (the file system, temp folders, `worker_threads`
 - **THEN** the constructor throws, because an eval worker would not load the guard
 
 ### Requirement: Integration tests live under tests/integrations
-A test that needs a real outside program or the wall clock SHALL live under `tests/integrations/` as a `*.test.mts` file. Fixtures and helpers only integration tests use SHALL live under `tests/integrations/`; those both suites use SHALL live under `tests/support/`. An integration test SHALL use real programs and SHALL mock only dependencies too heavy to run in a test. It SHALL import `.mts` source and start from `src/` the CLI commands that do not read the tool's own folder. A test that runs `install`, `update` or `check`, or needs a shipped tool's built handler or an installed copy, SHALL read `skills/*/assets/` or `.agents/harness/`.
+A test that needs a real outside program or the wall clock SHALL live under `tests/integrations/` as a `*.test.mts` file. Fixtures and helpers only integration tests use SHALL live under `tests/integrations/`; those both suites use SHALL live under `tests/support/`. An integration test SHALL use real programs and SHALL mock only dependencies too heavy to run in a test.
 
 #### Scenario: The file-tree snapshot tests
 - **WHEN** the tests for `src/verify-gate/lib/tree.mts`, which run `git write-tree` and `git read-tree`, are listed
 - **THEN** they are under `tests/integrations/`
+
+### Requirement: Integration tests live under tests/integrations: sources and built copies
+It SHALL import `.mts` source and start from `src/` the CLI commands that do not read the tool's own folder. A test that runs `install`, `update` or `check`, or needs a shipped tool's built handler or an installed copy, SHALL read `skills/*/assets/` or `.agents/harness/`.
 
 #### Scenario: A CLI end to end
 - **WHEN** an integration test runs the verify gate's `run` command in a fixture repository
@@ -60,7 +66,7 @@ A test that needs a real outside program or the wall clock SHALL live under `tes
 - **THEN** it imports every emitted `.mjs`, installs the built tools into a fixture and dispatches one Claude Code event through the built `claude.mjs`, and passes
 
 ### Requirement: Test commands
-`pnpm run test:unit` SHALL run every `*.test.mts` under `src/`, `scripts/` and `tests/support/` with the preload, through `scripts/unit-tests.mts`: it packs the files into at most one `--test-isolation=none` process per core, longest first by the duration each took last time, and fails when any process fails. `pnpm run test:integration` SHALL run every `*.test.mts` under `tests/integrations/`. `pnpm test` SHALL run both and SHALL fail when either fails. `test:tools` SHALL run the tests of the shipped tools (unit tests under `src/` and `tests/support/`, integration areas `hook-runtime`, `verify-gate`, `hooked-rules` and `build`) using only Node built-ins. None of them SHALL build. All tests SHALL use `node:test` and run on Node without a build step. A test SHALL fail when a test glob in these scripts matches no file.
+`pnpm run test:unit` SHALL run every `*.test.mts` under `src/`, `scripts/` and `tests/support/` with the preload, through `scripts/unit-tests.mts`: it packs the files into at most one `--test-isolation=none` process per core, longest first by the duration each took last time, and fails when any process fails. `pnpm run test:integration` SHALL run every `*.test.mts` under `tests/integrations/`. `pnpm test` SHALL run both and SHALL fail when either fails.
 
 #### Scenario: The unit suite is fast
 - **WHEN** `pnpm run test:unit` runs a second time on a six-core developer machine
@@ -69,6 +75,9 @@ A test that needs a real outside program or the wall clock SHALL live under `tes
 #### Scenario: Both suites
 - **WHEN** an integration test fails and every unit test passes
 - **THEN** `pnpm test` exits non-zero
+
+### Requirement: Test commands: tool tests and globs
+`test:tools` SHALL run the tests of the shipped tools (unit tests under `src/` and `tests/support/`, integration areas `hook-runtime`, `verify-gate`, `hooked-rules` and `build`) using only Node built-ins. None of them SHALL build. All tests SHALL use `node:test` and run on Node without a build step. A test SHALL fail when a test glob in these scripts matches no file.
 
 #### Scenario: A glob that matches nothing
 - **WHEN** a test glob in `package.json` names a folder with no `*.test.mts`

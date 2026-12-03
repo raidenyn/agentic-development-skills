@@ -19,11 +19,14 @@ A wake SHALL be a message to the conductor thread that ends with the sentence "R
 - one `Trigger: webhook.` or `Trigger: timer.` line;
 - one phase report line.
 
-The old sentence "Run one wake of the project-conductor skill for this repository." MUST be accepted the same way. The board MUST come from the conductor thread's launch line, the first line of its first message, `/project-conductor <board URL>`, never from the wake message.
+The board MUST come from the conductor thread's launch line, the first line of its first message, `/project-conductor <board URL>`, never from the wake message.
 
 #### Scenario: Manual wake
 - **WHEN** the owner sends only the wake sentence to the conductor thread
 - **THEN** the conductor runs one wake and ends with its report
+
+### Requirement: Wake message: old sentence
+The old sentence "Run one wake of the project-conductor skill for this repository." MUST be accepted the same way.
 
 #### Scenario: Old sentence from a thread in flight
 - **WHEN** a task thread started before this change sends its report followed by "…for this repository."
@@ -36,9 +39,14 @@ Before the steps, every wake SHALL read:
 - the settings block from the board readme;
 - for each repository of the board, its default branch and the agent's permission.
 
-Field and option names MUST match exactly, case included: Status with "Ready" and "In progress", "Phase", "Run phase" with plan and implement, "Attempt" and "Run thread". The block is defined in `board-onboarding`'s "Settings block in the board readme".
+Field and option names MUST match exactly, case included: Status with "Ready" and "In progress", "Phase", "Run phase" with plan and implement, "Attempt" and "Run thread".
 
-The block is invalid when any of these holds:
+#### Scenario: Board without a Ready option
+- **WHEN** the board's Status field has no option named exactly "Ready"
+- **THEN** no issue is claimed, no thread is started, and the report names the missing option
+
+### Requirement: Settings and board preflight: invalid settings block
+The block is defined in `board-onboarding`'s "Settings block in the board readme". The block is invalid when any of these holds:
 - a key is unknown;
 - a key is repeated;
 - a number is not a positive integer;
@@ -47,11 +55,14 @@ The block is invalid when any of these holds:
 - the fenced block is missing;
 - the marker appears twice.
 
-The parser MUST still yield `conductor` when that key appears exactly once in a block with other gaps, so that the identity check, Repair and Settle can run. When a field or the block is missing or invalid, Advance and Start MUST write nothing, and the report MUST name the gap with the owner's step. A missing number MUST take its default.
+The parser MUST still yield `conductor` when that key appears exactly once in a block with other gaps, so that the identity check, Repair and Settle can run.
 
-#### Scenario: Board without a Ready option
-- **WHEN** the board's Status field has no option named exactly "Ready"
-- **THEN** no issue is claimed, no thread is started, and the report names the missing option
+#### Scenario: Conductor key in a block with gaps
+- **WHEN** a block holds `conductor` exactly once and repeats another key
+- **THEN** the parser still yields `conductor`
+
+### Requirement: Settings and board preflight: gaps
+When a field or the block is missing or invalid, Advance and Start MUST write nothing, and the report MUST name the gap with the owner's step. A missing number MUST take its default.
 
 #### Scenario: Repeated key in the block
 - **WHEN** the readme block holds `maxParallel` twice
@@ -91,11 +102,16 @@ Every wake SHALL read every page of the board in one paginated query that return
 - closing pull requests, with head repository, author and `mergedAt`;
 - the body and the body edit history.
 
-When any nested list holds more entries than it returned, the item MUST NOT be started and MUST be reported.
-
 #### Scenario: Board larger than one page
 - **WHEN** the board holds more items than one page returns
 - **THEN** every page is read before any claim, and items on later pages are judged like the first
+
+### Requirement: Board read in one query: truncated lists
+When any nested list holds more entries than it returned, the item MUST NOT be started and MUST be reported.
+
+#### Scenario: Nested list not complete
+- **WHEN** a nested list of an item holds more entries than the query returned
+- **THEN** the item is not started and is reported
 
 ### Requirement: Ready rule
 An item SHALL be Ready when, and only when, all three of these hold:
@@ -161,22 +177,21 @@ As a start guard, not part of Ready, an item SHALL count as taken when it has an
 - a closing pull request that is not cross-repository, or whose author association is `OWNER`, `MEMBER` or `COLLABORATOR`;
 - a T3 thread in its repository's T3 project whose title is exactly its launch key `<owner>/<repo>#<n> attempt <n>`.
 
-A taken item MUST NOT be started and MUST be reported. A pull request from a fork by an account without write access MUST NOT make an item taken.
+A taken item MUST NOT be started and MUST be reported.
 
 #### Scenario: Linked branch present
 - **WHEN** a Ready keyed issue already has a linked branch
 - **THEN** it is not started, and the report names the branch
 
+### Requirement: Taken items are left alone: fork pull requests
+A pull request from a fork by an account without write access MUST NOT make an item taken.
+
+#### Scenario: Pull request from a fork
+- **WHEN** an item's only closing pull request is from a fork by an account without write access
+- **THEN** that pull request does not make the item taken
+
 ### Requirement: Parallel limit
-The conductor SHALL count as in use every open board issue that is assigned to the agent account or has a non-empty "Run thread", whatever its Status and repository, except an issue labelled `blocked` whoever added it; an issue whose labels overflow their page stays in use. It SHALL start Ready items that pass both start guards only while in use is below `maxParallel`. Items are taken in ascending order of repository `nameWithOwner`, compared without case, then issue number. The items not started MUST stay Ready and be reported.
-
-#### Scenario: Three Ready tasks, limit two
-- **WHEN** three Ready issues pass both guards, none is in use, and `maxParallel` is 2
-- **THEN** one wake starts exactly two threads, and the third issue stays Ready and is reported
-
-#### Scenario: Two repositories
-- **WHEN** `b/y#1` and `a/x#7` are Ready, and one slot is free
-- **THEN** `a/x#7` is started and `b/y#1` stays Ready
+The conductor SHALL count as in use every open board issue that is assigned to the agent account or has a non-empty "Run thread", whatever its Status and repository, except an issue labelled `blocked` whoever added it; an issue whose labels overflow their page stays in use.
 
 #### Scenario: A waiting run frees its slot
 - **WHEN** `maxParallel` is 2, two issues are assigned to the agent account with a "Run thread", one of them labelled `blocked`, and one Ready candidate passes both guards
@@ -185,6 +200,17 @@ The conductor SHALL count as in use every open board issue that is assigned to t
 #### Scenario: Labels overflow
 - **WHEN** an issue assigned to the agent account has more labels than the board read returned
 - **THEN** it counts as in use
+
+### Requirement: Parallel limit: start order
+It SHALL start Ready items that pass both start guards only while in use is below `maxParallel`. Items are taken in ascending order of repository `nameWithOwner`, compared without case, then issue number. The items not started MUST stay Ready and be reported.
+
+#### Scenario: Three Ready tasks, limit two
+- **WHEN** three Ready issues pass both guards, none is in use, and `maxParallel` is 2
+- **THEN** one wake starts exactly two threads, and the third issue stays Ready and is reported
+
+#### Scenario: Two repositories
+- **WHEN** `b/y#1` and `a/x#7` are Ready, and one slot is free
+- **THEN** `a/x#7` is started and `b/y#1` stays Ready
 
 ### Requirement: Look before claiming
 Just before the first claim write, the conductor SHALL read the item again (Status, assignees, run fields, blockers, linked branches and pull requests, task key, body edit history), run the Ready filter on it, and search for a thread titled exactly with its launch key. Labels are not re-read, because they do not decide readiness. It MUST skip and report the item when anything changed, the filter does not print `start`, or such a thread exists, so a new untrusted edit still blocks the claim.
@@ -200,14 +226,20 @@ The conductor SHALL write the claim in this order, reading each write back:
 3. set "Attempt" to 1;
 4. set "Run phase" to plan;
 5. create and link the branch `<type>/<n>-<slug>` with `gh issue develop`. `<type>` is `feat` for Feature, Foundation, Migration or an empty Phase, `refactor` for Refactor, `fix` for Hardening and `chore` for Spike;
+
+#### Scenario: Claimed issue on the board
+- **WHEN** a Ready issue that passes both guards is claimed
+- **THEN** it shows the agent as assignee, Status "In progress", "Run phase" plan, "Attempt" 1, the thread id and a linked branch. The thread's title is the launch key, and its project is the repository's T3 project
+
+### Requirement: Claim order: thread launch and failures
 6. launch one worktree thread on that branch, in the T3 project of the issue's repository. The thread is titled with the launch key, uses the launch key as `clientRequestId`, runs on the plan role's model and effort, and gets the start instruction;
 7. write the thread id to "Run thread".
 
 A failed step MUST stop that item's claim and be reported. Completed writes stay.
 
-#### Scenario: Claimed issue on the board
-- **WHEN** a Ready issue that passes both guards is claimed
-- **THEN** it shows the agent as assignee, Status "In progress", "Run phase" plan, "Attempt" 1, the thread id and a linked branch. The thread's title is the launch key, and its project is the repository's T3 project
+#### Scenario: Failed claim step
+- **WHEN** a step of a claim fails
+- **THEN** that item's claim stops and the failure is reported
 
 ### Requirement: Start instruction
 The start instruction SHALL name:
@@ -215,21 +247,30 @@ The start instruction SHALL name:
 - the issue URL, the launch key, the attempt and the branch;
 - the board URL, on a line `Board:`;
 - the conductor thread id;
-- right after the `Conductor thread:` line, `Review model: <cell>` with the settings block's `model.review` cell as written, or `none` when the block has no such line, and `Review rounds: <n>` with the settings' `reviewRounds`;
 - the exact phase report line to send, with `head` left for the thread to fill, followed by the new wake sentence.
-
-The wake MUST NOT resolve the review model.
 
 #### Scenario: Thread receives the start instruction
 - **WHEN** a thread is launched by a claim
 - **THEN** its first message names `task-run`, the issue, the launch key, the branch, the board, the conductor thread id, the review model, the review rounds and the report line
+
+### Requirement: Start instruction: review lines
+- right after the `Conductor thread:` line, `Review model: <cell>` with the settings block's `model.review` cell as written, or `none` when the block has no such line, and `Review rounds: <n>` with the settings' `reviewRounds`;
+
+The wake MUST NOT resolve the review model.
 
 #### Scenario: Review lines as written
 - **WHEN** the settings block holds `model.review: opencode/openai/gpt-6.2-sol#medium` and no `reviewRounds` line
 - **THEN** the start instruction holds `Review model: opencode/openai/gpt-6.2-sol#medium` and `Review rounds: 5` after `Conductor thread:`
 
 ### Requirement: Which reports are judged
-Advance SHALL treat as reports only incoming messages from another thread, with the sender id from host metadata, holding a line `phase-done <owner>/<repo>#<n> attempt=<n> phase=<phase> seq=<n> head=<sha>`. It SHALL collect the triggering message and the reports since the claim of every open item with a "Run thread", drop those whose stop an agent comment already records (message id, line, sender), keep per item only the newest from the recorded thread for the current attempt, and judge the rest one at a time.
+Advance SHALL treat as reports only incoming messages from another thread, with the sender id from host metadata, holding a line `phase-done <owner>/<repo>#<n> attempt=<n> phase=<phase> seq=<n> head=<sha>`.
+
+#### Scenario: Report from another thread
+- **WHEN** an incoming message from another thread holds a line `phase-done <owner>/<repo>#<n> attempt=<n> phase=<phase> seq=<n> head=<sha>`
+- **THEN** Advance treats it as a report
+
+### Requirement: Which reports are judged: collection
+It SHALL collect the triggering message and the reports since the claim of every open item with a "Run thread", drop those whose stop an agent comment already records (message id, line, sender), keep per item only the newest from the recorded thread for the current attempt, and judge the rest one at a time.
 
 #### Scenario: Superseded report
 - **WHEN** the recorded thread sent two plan reports for attempt 1, with different heads
@@ -268,7 +309,14 @@ A report from the recorded thread for the current attempt whose phase is earlier
 - **THEN** the wake's report acknowledges it, and nothing is written or sent
 
 ### Requirement: Act on a matching plan report
-When a report has phase plan, "Run phase" is plan, the sender is "Run thread", the attempt is "Attempt", `seq` is 1, `head` equals the remote head of the claimed branch (the linked branch, or the head branch of the issue's own closing pull request), and the thread is idle within a wait of 5 minutes, the conductor SHALL find the one change folder the branch adds at `head`, switch the thread to the implement model, send the apply instruction in queue mode with a fresh context, and write "Run phase" implement, in that order. No change folder, or several, MUST stop the task before any switch.
+When a report has phase plan, "Run phase" is plan, the sender is "Run thread", the attempt is "Attempt", `seq` is 1, `head` equals the remote head of the claimed branch (the linked branch, or the head branch of the issue's own closing pull request), and the thread is idle within a wait of 5 minutes, the conductor SHALL find the one change folder the branch adds at `head`, switch the thread to the implement model. No change folder, or several, MUST stop the task before any switch.
+
+#### Scenario: Branch without one change folder
+- **WHEN** a matching plan report arrives and the branch adds no change folder at `head`, or several
+- **THEN** the task stops before any switch
+
+### Requirement: Act on a matching plan report: switch and apply
+When a report has phase plan, "Run phase" is plan, the sender is "Run thread", the attempt is "Attempt", `seq` is 1, `head` equals the remote head of the claimed branch (the linked branch, or the head branch of the issue's own closing pull request), and the thread is idle within a wait of 5 minutes, the conductor SHALL switch the thread to the implement model, send the apply instruction in queue mode with a fresh context, and write "Run phase" implement, in that order.
 
 #### Scenario: Matching report on an idle thread
 - **WHEN** the recorded thread sends a plan report for attempt 1 with seq 1 and the branch's head, and then ends its turn
@@ -352,19 +400,44 @@ Repair SHALL run first in every wake that passes the identity check, even when t
 
 Labelled issues MUST be skipped and listed.
 
+#### Scenario: Labelled issue skipped
+- **WHEN** an open board issue assigned to the agent is labelled `blocked`
+- **THEN** Repair skips it and lists it
+
+### Requirement: Repair half-made claims: how a claim is decided
 The launch key is `<repo>#<n> attempt <Attempt, or 1 when empty>`.
 - **When "Run thread" is set,** `t3_thread_read` on that id MUST decide.
 - **When it is empty,** the issue MUST be decided by `t3_thread_search` in the repository's T3 project with the launch key and limit 50, with titles compared exactly.
 
+#### Scenario: Planning thread that has not pushed
+- **WHEN** "Run thread" holds the id of a live thread whose branch has no commits yet
+- **THEN** Repair leaves the claim alone
+
+### Requirement: Repair half-made claims: results
 Results:
 - A read error, a search error or 50 matches MUST be treated as unknown: skip and report.
 - Only an explicit "not found" counts as missing.
 - **"Run thread" set:** a thread that exists, is not archived and has the launch key as its title needs nothing. A missing or archived thread, or a different title, MUST stop the item.
 - **"Run thread" empty, one exact match:** MUST be recorded in "Run thread" and read back.
+
+#### Scenario: Thread launched, Run thread empty
+- **WHEN** a thread titled with the launch key exists and "Run thread" is empty
+- **THEN** the wake writes that thread's id to "Run thread", and no second thread is started
+
+### Requirement: Repair half-made claims: release and reports
 - **"Run thread" empty, no match:** the claim MUST be released only when there is no claimed branch, or the claimed branch has no commits beyond its base and no pull request. A branch with work MUST stop the item with the reason "work without a thread".
 - **More than one match, or more than one linked branch,** MUST stop the item.
 - **No T3 project, or several, for the issue's repository:** the item MUST be reported only. It MUST NOT be searched without a `projectId`, released or stopped.
 
+#### Scenario: Issue assigned by hand with no thread
+- **WHEN** a keyed issue is assigned to the agent with an empty "Run thread", no thread has its launch key, and it has no branch
+- **THEN** the wake releases the claim and does not launch a second thread for it in Repair
+
+#### Scenario: Repository without a T3 project
+- **WHEN** a claimed issue's repository has no T3 project
+- **THEN** Repair reports it and makes no write
+
+### Requirement: Repair half-made claims: stops
 A stop MUST write the label `blocked` and the agent comment:
 
 ```
@@ -375,21 +448,9 @@ Reason: <reason>.
 
 A failed write MUST stop that item, not the wake.
 
-#### Scenario: Issue assigned by hand with no thread
-- **WHEN** a keyed issue is assigned to the agent with an empty "Run thread", no thread has its launch key, and it has no branch
-- **THEN** the wake releases the claim and does not launch a second thread for it in Repair
-
-#### Scenario: Thread launched, Run thread empty
-- **WHEN** a thread titled with the launch key exists and "Run thread" is empty
-- **THEN** the wake writes that thread's id to "Run thread", and no second thread is started
-
-#### Scenario: Repository without a T3 project
-- **WHEN** a claimed issue's repository has no T3 project
-- **THEN** Repair reports it and makes no write
-
-#### Scenario: Planning thread that has not pushed
-- **WHEN** "Run thread" holds the id of a live thread whose branch has no commits yet
-- **THEN** Repair leaves the claim alone
+#### Scenario: Repair stops an item
+- **WHEN** Repair stops an item
+- **THEN** it writes the label `blocked` and the agent comment with `Step: Repair.`
 
 ### Requirement: Release order
 A release SHALL write in this order, reading each write back:
@@ -406,9 +467,20 @@ A release SHALL write in this order, reading each write back:
 
 ### Requirement: Settle merged work
 Settle SHALL run after Repair, under the same identity check, even when the settings block has a gap. It covers each board item with a non-empty "Run thread" that is open, or that was closed in the last 7 days.
-
 1. The branch MUST be the thread's `branch` from `t3_thread_read`. A thread with no branch MUST be skipped and reported.
+
+#### Scenario: Thread without a branch
+- **WHEN** the thread of an item that Settle covers has no branch
+- **THEN** Settle skips the item and reports it
+
+### Requirement: Settle merged work: merged pull request
 2. A merged pull request MUST be looked for with `gh api "repos/<repo>/pulls?state=closed&head=<owner>:<branch>"` and in the thread's `pullRequests`. It counts only when it merged, its head ref equals that branch and its head repository is `<repo>` itself, and its author is the agent or has the association `OWNER`, `MEMBER` or `COLLABORATOR`. A lookup error MUST be unknown: skip the item.
+
+#### Scenario: Lookup error
+- **WHEN** the lookup of a merged pull request fails
+- **THEN** the item is unknown and Settle skips it
+
+### Requirement: Settle merged work: issue read again
 3. With such a pull request, the issue MUST be read again:
    - **Closed:** settle the thread.
    - **Open, merged less than 5 minutes ago:** leave the item to the next wake.

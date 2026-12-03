@@ -2,7 +2,7 @@
 
 ## Purpose
 
-TBD - created by archiving change ship-a-change-in-scratch. Update Purpose after archive.
+The recorded proof that one change was shipped end to end on a fresh scratch repository onboarded with `superspec-setup`: the owner question from the decision policy, the check failure and draft comment handled, the ready gate and auto-merge, the installed copy at the merge commit, and the findings.
 
 ## Requirements
 

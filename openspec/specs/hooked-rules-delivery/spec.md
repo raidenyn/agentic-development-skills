@@ -34,11 +34,18 @@ The hooked-rules handler SHALL read every `*.md` entry of `.agents/hooked-rules/
 - **THEN** there are no rules and no error
 
 ### Requirement: Rule file format
-A rule file SHALL open with a `---` frontmatter block holding only `pointer` (a required, non-empty, double-quoted scalar) and the lists `skills`, `commands`, `gates`, `stops`, `requires` and `exempt`. A list SHALL be a flow list (`["a"]`) or a block list (`  - "a"`) of double-quoted strings using only the escapes `\"` and `\\`. Each regex in `commands`, `gates` and `exempt` SHALL compile as a JavaScript `u`-flag pattern. `requires` SHALL hold non-empty proof names without duplicates and SHALL need a non-empty `gates`; `exempt` SHALL need a non-empty `requires`. Proof names SHALL NOT be checked against registered proofs at load. The body SHALL have text and be at most 4096 bytes, counted before line endings are normalized.
+A rule file SHALL open with a `---` frontmatter block holding only `pointer` (a required, non-empty, double-quoted scalar) and the lists `skills`, `commands`, `gates`, `stops`, `requires` and `exempt`. A list SHALL be a flow list (`["a"]`) or a block list (`  - "a"`) of double-quoted strings using only the escapes `\"` and `\\`. Each regex in `commands`, `gates` and `exempt` SHALL compile as a JavaScript `u`-flag pattern.
 
 #### Scenario: Frontmatter errors
 - **WHEN** a rule's frontmatter holds a tab, an indented line, a duplicate key or an empty list, or none of `skills`, `commands`, `gates` and `stops` has an entry
 - **THEN** that rule is an error
+
+#### Scenario: Invalid regex
+- **WHEN** a rule has `commands: ["("]`
+- **THEN** that rule is an error naming `commands`
+
+### Requirement: Rule file format: requires, exempt and body
+`requires` SHALL hold non-empty proof names without duplicates and SHALL need a non-empty `gates`; `exempt` SHALL need a non-empty `requires`. Proof names SHALL NOT be checked against registered proofs at load. The body SHALL have text and be at most 4096 bytes, counted before line endings are normalized.
 
 #### Scenario: Body over the limit
 - **WHEN** a rule's body is 4097 bytes
@@ -47,10 +54,6 @@ A rule file SHALL open with a `---` frontmatter block holding only `pointer` (a 
 #### Scenario: CRLF body counted raw
 - **WHEN** a CRLF rule's body is 4000 bytes with LF endings and 4200 bytes as written
 - **THEN** that rule is an error naming the 4096-byte limit
-
-#### Scenario: Invalid regex
-- **WHEN** a rule has `commands: ["("]`
-- **THEN** that rule is an error naming `commands`
 
 #### Scenario: Requires without gates
 - **WHEN** a rule has `skills: ["a"]` and `requires: ["verify-pass"]` but no `gates`
@@ -167,18 +170,21 @@ At `tool.before` of kind `shell`, the handler SHALL check each rule without `req
 - **THEN** no gate is checked
 
 ### Requirement: Joined and capped texts
-When several rules are delivered or denied by one event, the handler SHALL join their texts in rule-name order with one blank line. Each rule SHALL be included whole, up to 9000 UTF-8 bytes in total. A rule that does not fit SHALL be left out, the next one tried, and only included rules recorded. A failing `requires` rule SHALL NOT be left out: it SHALL be chosen before deny-once rules, and when its denial does not fit, its text SHALL be truncated to fit and end with `…`. The chosen texts SHALL still be emitted in rule-name order.
+When several rules are delivered or denied by one event, the handler SHALL join their texts in rule-name order with one blank line. Each rule SHALL be included whole, up to 9000 UTF-8 bytes in total. A rule that does not fit SHALL be left out, the next one tried, and only included rules recorded. The chosen texts SHALL still be emitted in rule-name order.
 
 #### Scenario: Over the cap
 - **WHEN** three matched rules of 4000 bytes each are delivered by one event
 - **THEN** the context holds the first two in name order, and the third is not recorded as delivered
+
+### Requirement: Joined and capped texts: requires rules
+A failing `requires` rule SHALL NOT be left out: it SHALL be chosen before deny-once rules, and when its denial does not fit, its text SHALL be truncated to fit and end with `…`.
 
 #### Scenario: Requires rule kept over the cap
 - **WHEN** a deny-once rule of 4000 bytes and a failing `requires` rule whose denial text (body plus failure) is 8000 bytes match one command
 - **THEN** the denial holds the `requires` rule's text, truncated if needed, and the deny-once rule is left out and not recorded
 
 ### Requirement: Rules handler fails open
-Outside an applying `requires` gate, a failure of the rules handler (an unreadable rules folder, a broken state file, a regex that throws at match time, a lock that cannot be won) SHALL NOT block or deny the host's call. When only the ledger lock cannot be won, a moment SHALL still return its context without recording it; a lost session lock is covered by the stop reminder's Session lock requirement. A broken state file SHALL be replaced. A failure notice SHALL tell the agent to read the hooked rules listed in `AGENTS.md` by hand.
+Outside an applying `requires` gate, a failure of the rules handler (an unreadable rules folder, a broken state file, a regex that throws at match time, a lock that cannot be won) SHALL NOT block or deny the host's call. A broken state file SHALL be replaced. A failure notice SHALL tell the agent to read the hooked rules listed in `AGENTS.md` by hand.
 
 #### Scenario: Broken state file
 - **WHEN** the context's state file is not valid JSON and a gated command arrives
@@ -187,6 +193,9 @@ Outside an applying `requires` gate, a failure of the rules handler (an unreadab
 #### Scenario: Lock held elsewhere
 - **WHEN** another dispatch holds the context's lock for longer than the wait and a gated command of a rule without `requires` arrives
 - **THEN** the command is not denied and the state file is unchanged
+
+### Requirement: Rules handler fails open: ledger lock at a moment
+When only the ledger lock cannot be won, a moment SHALL still return its context without recording it; a lost session lock is covered by the stop reminder's Session lock requirement.
 
 #### Scenario: Session lock held at an apply moment
 - **WHEN** a rule lists `openspec-apply-change`, the session lock is held past the wait, and the skill is invoked
@@ -318,19 +327,7 @@ The session file and its lock SHALL live in the Git-common session directory, `<
 - **THEN** the session file is the one in the Git-common directory, and the turn end is blocked
 
 ### Requirement: Gate that requires a proof
-At `tool.before` of kind `shell`, a rule with `requires` SHALL apply when some segment of the command, split at `;`, `&`, `|` and newlines, matches one of its `gates` and none of its `exempt` patterns. The handler SHALL resolve each named proof through `context.proof(name)`. When every proof holds, the rule SHALL NOT deny and nothing SHALL be recorded for it. When any proof fails, the rule SHALL deny with its text, a blank line, and each failure text in `requires` order separated by blank lines, and SHALL be recorded as delivered. Such a rule SHALL deny on every matching call while a proof fails; it SHALL NOT use the deny-once confirmation.
-
-#### Scenario: Proof holds
-- **WHEN** a rule gates `^\s*git(?:\s+(?:-[Cc]\s+[^-\s]\S*|--?\w[\w-]*(?:=\S+)?))*\s+push\b` with `requires: ["verify-pass"]` and `verify-pass` holds, and `git push` is about to run
-- **THEN** the command is not denied
-
-#### Scenario: Proof fails, then repeats
-- **WHEN** `verify-pass` returns `verify-pass: the content changed since the last pass` and `git push` is about to run twice in the same context
-- **THEN** both calls are denied with the rule's text followed by that failure text
-
-#### Scenario: Pass after the proof holds again
-- **WHEN** a push was denied because the proof failed, the verify command then passes, and `git push` runs again
-- **THEN** the command is not denied
+At `tool.before` of kind `shell`, a rule with `requires` SHALL apply when some segment of the command, split at `;`, `&`, `|` and newlines, matches one of its `gates` and none of its `exempt` patterns. The handler SHALL resolve each named proof through `context.proof(name)`.
 
 #### Scenario: Exempt segment
 - **WHEN** the same rule has `exempt: ["--dry-run"]` and `git push --dry-run` is about to run
@@ -343,6 +340,21 @@ At `tool.before` of kind `shell`, a rule with `requires` SHALL apply when some s
 #### Scenario: Proof not registered
 - **WHEN** a rule requires `verify-pass` and the verify gate is not installed
 - **THEN** the command is denied with the rule's text and `proof verify-pass is not registered`
+
+### Requirement: Gate that requires a proof: denial
+When every proof holds, the rule SHALL NOT deny and nothing SHALL be recorded for it. When any proof fails, the rule SHALL deny with its text, a blank line, and each failure text in `requires` order separated by blank lines, and SHALL be recorded as delivered. Such a rule SHALL deny on every matching call while a proof fails; it SHALL NOT use the deny-once confirmation.
+
+#### Scenario: Proof holds
+- **WHEN** a rule gates `^\s*git(?:\s+(?:-[Cc]\s+[^-\s]\S*|--?\w[\w-]*(?:=\S+)?))*\s+push\b` with `requires: ["verify-pass"]` and `verify-pass` holds, and `git push` is about to run
+- **THEN** the command is not denied
+
+#### Scenario: Proof fails, then repeats
+- **WHEN** `verify-pass` returns `verify-pass: the content changed since the last pass` and `git push` is about to run twice in the same context
+- **THEN** both calls are denied with the rule's text followed by that failure text
+
+#### Scenario: Pass after the proof holds again
+- **WHEN** a push was denied because the proof failed, the verify command then passes, and `git push` runs again
+- **THEN** the command is not denied
 
 ### Requirement: Proofs bounded inside the handler deadline
 The handler SHALL resolve the proofs of every applying `requires` rule before it takes the ledger lock, each distinct name once and in parallel. A proof not answered 1500 ms before the handler's deadline SHALL count as failed with the text `<name>: proof timed out`, and a rejected `context.proof` call as failed with its error. The handler's `tool.before` budget SHALL be 20 seconds.
@@ -360,7 +372,14 @@ The handler SHALL resolve the proofs of every applying `requires` rule before it
 - **THEN** `context.proof("verify-pass")` is called once for the event
 
 ### Requirement: Requires gate fails closed
-Once a `requires` rule applies to a command, the handler SHALL arm fail-closed through `context.failClosed(text)` before resolving any proof, with the applying rules' texts and the line `hooked-rules could not check <names>; retry the command`. The handler SHALL decide a `requires` denial from the proofs alone, before the ledger. When a proof failed, a lock that cannot be won, a lock taken over before the write, an expired call, or a state file that cannot be read or written SHALL NOT pass the command: the denial SHALL be returned without being recorded. This SHALL cover the session lock and session file the handler takes before the ledger, as well as every early return of an expired call. When every proof held, a ledger or session failure SHALL NOT deny: the handler SHALL return no result, and a deny-once rule matched by the same command SHALL stay unrecorded.
+Once a `requires` rule applies to a command, the handler SHALL arm fail-closed through `context.failClosed(text)` before resolving any proof, with the applying rules' texts and the line `hooked-rules could not check <names>; retry the command`. The handler SHALL decide a `requires` denial from the proofs alone, before the ledger.
+
+#### Scenario: Handler crash after arming
+- **WHEN** the rules handler's worker exits after arming at a gated push, before it returns
+- **THEN** the runtime denies the command with the armed text and the failure reason
+
+### Requirement: Requires gate fails closed: failures after a failed proof
+When a proof failed, a lock that cannot be won, a lock taken over before the write, an expired call, or a state file that cannot be read or written SHALL NOT pass the command: the denial SHALL be returned without being recorded. This SHALL cover the session lock and session file the handler takes before the ledger, as well as every early return of an expired call.
 
 #### Scenario: Lock held elsewhere on a requires gate
 - **WHEN** another dispatch holds the context's lock past the wait, `verify-pass` fails, and `git push` is about to run
@@ -370,10 +389,6 @@ Once a `requires` rule applies to a command, the handler SHALL arm fail-closed t
 - **WHEN** `verify-pass` fails and the ledger lock is taken over between the handler's read and its write
 - **THEN** the command is denied with the rule's text and the failure text
 
-#### Scenario: Handler crash after arming
-- **WHEN** the rules handler's worker exits after arming at a gated push, before it returns
-- **THEN** the runtime denies the command with the armed text and the failure reason
-
 #### Scenario: Throw while recording
 - **WHEN** the ledger step throws after a proof failed, for example because the state path is a file
 - **THEN** the handler returns the rule's text and the failure text as a denial
@@ -382,19 +397,36 @@ Once a `requires` rule applies to a command, the handler SHALL arm fail-closed t
 - **WHEN** `session.json` is corrupt, the session lock is held past the wait, `verify-pass` fails, and `git push` is about to run
 - **THEN** the command is denied with the rule's text and the failure text, and the session file is unchanged
 
+### Requirement: Requires gate fails closed: failures after the proofs held
+When every proof held, a ledger or session failure SHALL NOT deny: the handler SHALL return no result, and a deny-once rule matched by the same command SHALL stay unrecorded.
+
 #### Scenario: Ledger failure after the proofs held
 - **WHEN** `verify-pass` holds and the ledger step throws because the state path is a file
 - **THEN** the command runs
 
 ### Requirement: Paths that open before arming
-The hooked-rules skill documentation SHALL list the failures that let a gated command run because the rules handler never armed, and SHALL name CI as the backstop. The list SHALL cover: a runtime crash, a hook killed before it starts, a broken `.agents/harness.json`, an event budget an earlier handler used up, a hooked-rules copy that differs from the lock or loads too slowly, no free worker or a disposed plugin on OpenCode, an unreadable rules folder, an invalid rule file, a `git rev-parse` timeout while resolving the checkout, a command in a linked worktree whose copy has no hook runtime or an older one, a session project runtime older than 0.3.0 delegating to a newer worktree, a settings timeout so low that checkout resolution and loading use the whole budget, a session started before the update whose hook snapshot keeps the old 10-second timeout, a runtime hook registered in user or managed settings with a lower timeout, a state folder the runtime cannot create, an OpenCode session owned by another folder (only that folder's instance gates it), and pushes the gate pattern misses (wrapper options, command substitution, aliases, scripts, pushes by other tools such as `gh`) or checks against the wrong checkout (a push of another worktree).
+The hooked-rules skill documentation SHALL list the failures that let a gated command run because the rules handler never armed, and SHALL name CI as the backstop. The list SHALL cover: a runtime crash, a hook killed before it starts, a broken `.agents/harness.json`, an event budget an earlier handler used up, a hooked-rules copy that differs from the lock or loads too slowly, no free worker or a disposed plugin on OpenCode, an unreadable rules folder, an invalid rule file.
 
 #### Scenario: Documented residual paths
 - **WHEN** a reader opens `skills/agent-harness-hooked-rules/SKILL.md`
 - **THEN** a section lists each of these paths and says CI is the backstop
 
+### Requirement: Paths that open before arming: checkouts and timeouts
+The list SHALL cover: a `git rev-parse` timeout while resolving the checkout, a command in a linked worktree whose copy has no hook runtime or an older one, a session project runtime older than 0.3.0 delegating to a newer worktree, a settings timeout so low that checkout resolution and loading use the whole budget, a session started before the update whose hook snapshot keeps the old 10-second timeout.
+
+#### Scenario: Checkout and timeout paths listed
+- **WHEN** a reader opens the list in `skills/agent-harness-hooked-rules/SKILL.md`
+- **THEN** it covers a `git rev-parse` timeout while resolving the checkout, a command in a linked worktree whose copy has no hook runtime or an older one, a session project runtime older than 0.3.0 delegating to a newer worktree, a settings timeout so low that checkout resolution and loading use the whole budget and a session started before the update whose hook snapshot keeps the old 10-second timeout
+
+### Requirement: Paths that open before arming: settings, sessions and pushes
+The list SHALL cover: a runtime hook registered in user or managed settings with a lower timeout, a state folder the runtime cannot create, an OpenCode session owned by another folder (only that folder's instance gates it), and pushes the gate pattern misses (wrapper options, command substitution, aliases, scripts, pushes by other tools such as `gh`) or checks against the wrong checkout (a push of another worktree).
+
+#### Scenario: Settings, session and push paths listed
+- **WHEN** a reader opens the list in `skills/agent-harness-hooked-rules/SKILL.md`
+- **THEN** it covers a runtime hook registered in user or managed settings with a lower timeout, a state folder the runtime cannot create, an OpenCode session owned by another folder (only that folder's instance gates it) and pushes the gate pattern misses (wrapper options, command substitution, aliases, scripts, pushes by other tools such as `gh`) or checks against the wrong checkout (a push of another worktree)
+
 ### Requirement: Function-size rule in this repository
-This repository SHALL have a rule file `.agents/hooked-rules/repo-function-size.md` that is delivered at the `openspec-apply-change` skill. Its `pointer` SHALL state the instruction, not only the topic: that functions have lint-enforced complexity and length limits, to write small single-purpose functions, and never to suppress or raise a limit. Its body SHALL name the linter config for each linted path, tell the agent to write small functions from the start, forbid suppressing a check or raising a limit, say that a file with its own higher limit is legacy code whose limit is lowered when the file is simplified, and say not to split a file only to shorten it. The body SHALL NOT state a numeric limit.
+This repository SHALL have a rule file `.agents/hooked-rules/repo-function-size.md` that is delivered at the `openspec-apply-change` skill. Its `pointer` SHALL state the instruction, not only the topic: that functions have lint-enforced complexity and length limits, to write small single-purpose functions, and never to suppress or raise a limit.
 
 #### Scenario: Delivered at apply
 - **WHEN** an agent in this repository runs the `openspec-apply-change` skill in a context where the rule was not delivered
@@ -404,12 +436,22 @@ This repository SHALL have a rule file `.agents/hooked-rules/repo-function-size.
 - **WHEN** `node .agents/harness/hooked-rules/cli.mjs pointers --check` runs
 - **THEN** it exits 0, and the `## Hook-delivered rules` block in `AGENTS.md` has a line for `repo-function-size.md` that says to write small single-purpose functions and never to suppress or raise a limit
 
+### Requirement: Function-size rule in this repository: body
+Its body SHALL name the linter config for each linted path, tell the agent to write small functions from the start, forbid suppressing a check or raising a limit, say that a file with its own higher limit is legacy code whose limit is lowered when the file is simplified, and say not to split a file only to shorten it. The body SHALL NOT state a numeric limit.
+
 #### Scenario: No number to drift
 - **WHEN** the body of `repo-function-size.md` is searched for digits
 - **THEN** none is found
 
 ### Requirement: Function-size rule template
-The `agent-harness-hooked-rules` skill SHALL ship `references/function-size-rule.md`, linked from its `SKILL.md`. The file SHALL give a generic part that is copied unchanged into every repository, and SHALL mark the repo part that a repository fills in. It SHALL give two forms and say how to choose: a hooked-rule form, one rule for the repository delivered at `openspec-apply-change` whose repo part is a table of path and linter config; and a path-scoped form, one rule per module scoped to that module's source files whose repo part is one line naming that module's linter config, for a repository that already delivers path-scoped rules on every host it uses. It SHALL say that the limit must already fail the repository's verify command before the rule is added, that both the plain and the plugin-namespaced skill name are listed when the OpenSpec skills come from a plugin, and that the hooked-rule form needs the pointer block regenerated and checked. It SHALL NOT state a numeric limit or name a concrete linter.
+The `agent-harness-hooked-rules` skill SHALL ship `references/function-size-rule.md`, linked from its `SKILL.md`. The file SHALL give a generic part that is copied unchanged into every repository, and SHALL mark the repo part that a repository fills in. It SHALL NOT state a numeric limit or name a concrete linter.
+
+#### Scenario: Linked from the skill
+- **WHEN** `skills/agent-harness-hooked-rules/SKILL.md` is searched for `references/function-size-rule.md`
+- **THEN** a link to it is found
+
+### Requirement: Function-size rule template: forms
+It SHALL give two forms and say how to choose: a hooked-rule form, one rule for the repository delivered at `openspec-apply-change` whose repo part is a table of path and linter config; and a path-scoped form, one rule per module scoped to that module's source files whose repo part is one line naming that module's linter config, for a repository that already delivers path-scoped rules on every host it uses.
 
 #### Scenario: Hooked-rule form is a valid rule
 - **WHEN** the hooked-rule form is copied to `.agents/hooked-rules/` with one table row filled in
@@ -419,6 +461,9 @@ The `agent-harness-hooked-rules` skill SHALL ship `references/function-size-rule
 - **WHEN** the three behaviour bullets of the hooked-rule form and of the path-scoped form are compared
 - **THEN** they are identical, and they are the bullets of this repository's `repo-function-size.md`
 
-#### Scenario: Linked from the skill
-- **WHEN** `skills/agent-harness-hooked-rules/SKILL.md` is searched for `references/function-size-rule.md`
-- **THEN** a link to it is found
+### Requirement: Function-size rule template: before the rule is added
+It SHALL say that the limit must already fail the repository's verify command before the rule is added, that both the plain and the plugin-namespaced skill name are listed when the OpenSpec skills come from a plugin, and that the hooked-rule form needs the pointer block regenerated and checked.
+
+#### Scenario: Verify command fails first
+- **WHEN** a reader opens `references/function-size-rule.md`
+- **THEN** it says that the limit must already fail the repository's verify command before the rule is added
