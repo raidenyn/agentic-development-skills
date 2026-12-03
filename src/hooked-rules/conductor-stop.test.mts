@@ -487,3 +487,85 @@ test("a rules-folder error is deliver's alone", async () => {
   assert.deepEqual(claimed, delivered, 'the tool.after settles exactly as deliver alone does');
   assert.equal(existsSync(ownerPath(r)), false, 'a rules-folder error claims nothing');
 });
+
+// ---- the owner check at turn end (spec "Conductor-phase-open predicate: owned elsewhere",
+// "Conductor-phase-open predicate: turn ends that pass") ------------------------------------------
+
+// An armed session state, as arming and the `openspec --change` calls would have left it.
+const armedState = () => ({ version: 1, changes: ['add-x'], applied: true, stops: [] });
+
+test('a nested reviewer is not held', async () => {
+  const r = await conductorRepo();
+  rewriteMark(r, openMark());
+  await call(r, toolAfter());
+  assert.equal(await call(r, turnEnd(), { sessionId: 'rev' }), null, 'a reviewer ends its turn normally');
+  assert.equal(existsSync(sessionPath(r, 'rev')), false, 'a reviewer records nothing');
+  const held = await holdLock(sessionDirOf(r, 'rev'));
+  try {
+    assert.equal(await call(r, turnEnd(), { sessionId: 'rev' }), null, 'the reviewer takes no session lock');
+  } finally {
+    await held.release();
+  }
+});
+
+test('the owner is held', async () => {
+  const r = await conductorRepo();
+  rewriteMark(r, openMark());
+  await call(r, toolAfter());
+  const out = await call(r, turnEnd());
+  assert.ok(out !== null, 'the owner is held');
+  assert.equal(out.block, `${conductorLine(LAUNCH, 'plan')}\n\n${CONDUCTOR_TEXT}`);
+});
+
+test('implement phase blocks again after its claim', async () => {
+  const r = await conductorRepo();
+  rewriteMark(r, openMark());
+  await call(r, toolAfter());
+  assert.ok((await call(r, turnEnd()))?.block, 'the plan phase blocks');
+  rewriteMark(r, openMark('implement'));
+  await call(r, toolAfter());
+  const out = await call(r, turnEnd());
+  assert.ok(out !== null, 'the implement phase blocks again');
+  assert.equal(out.block, `${conductorLine(LAUNCH, 'implement')}\n\n${CONDUCTOR_TEXT}`);
+});
+
+test('a broken owner record still blocks', async () => {
+  const cases: [string, (mark: string) => string][] = [
+    ['not json', () => 'not json'],
+    ['another phase', (mark) => JSON.stringify({ ...claimedOwner(mark), phase: 'implement' })],
+    [
+      'another mark',
+      (mark) => {
+        const owner = claimedOwner(mark);
+        return JSON.stringify({ ...owner, mark: { ...owner.mark, ino: owner.mark.ino + 1 } });
+      },
+    ],
+  ];
+  for (const [name, record] of cases) {
+    const r = await conductorRepo();
+    rewriteMark(r, openMark());
+    mkdirSync(dirname(ownerPath(r)), { recursive: true });
+    writeFileSync(ownerPath(r), record(markPath(r)));
+    const out = await call(r, turnEnd(), { sessionId: 'rev' });
+    assert.ok(out !== null, name);
+    assert.equal(out.block, `${conductorLine(LAUNCH, 'plan')}\n\n${CONDUCTOR_TEXT}`, name);
+    assert.equal(stored(r, 'rev').runStops.length, 1, name);
+  }
+});
+
+test('finalize still applies to a non-owner', async () => {
+  const r = await conductorRepo(
+    {
+      '.agents/hooked-rules/z-finalize.md': FINALIZE_RULE,
+      [changePath('add-x', 'apply.md')]: APPLY,
+    },
+    armedState(),
+  );
+  rewriteMark(r, openMark());
+  await call(r, toolAfter());
+  seed(r, armedState(), 'rev');
+  const out = await call(r, turnEnd(), { sessionId: 'rev' });
+  assert.ok(out !== null, 'the finalize predicate still blocks');
+  assert.equal(out.block, `${stopLine('add-x')}\n\n${FINALIZE_TEXT}`, 'the finalize part alone');
+  assert.deepEqual(stored(r, 'rev').runStops ?? [], [], 'the non-owner records no run stop');
+});

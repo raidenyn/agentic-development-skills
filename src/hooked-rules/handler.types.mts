@@ -1,6 +1,7 @@
 // Type-only declarations of the hooked-rules handler: its injectable seams. Never emitted.
 import type { LedgerOptions } from './lib/ledger.types.mts';
-import type { RuleLoad, RuleOptions } from './lib/rules.types.mts';
+import type { Rule, RuleLoad, RuleOptions } from './lib/rules.types.mts';
+import type { RunMark } from './lib/run-mark.types.mts';
 import type { SessionState, UseSession } from './lib/session.types.mts';
 
 export type LoadRules = (repoRoot: string, options?: RuleOptions) => RuleLoad;
@@ -24,4 +25,11 @@ export interface StopPart {
   text: string;
   add(state: SessionState): SessionState;
   ids: string[];
+}
+
+// The conductor predicate's inputs: the run mark to hold, null when there is no mark or the run is
+// owned elsewhere, and the rules that list the predicate.
+export interface ConductorInput {
+  mark: RunMark | null;
+  rules: Rule[];
 }
