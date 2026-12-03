@@ -59,6 +59,7 @@ Alternative C, the issue's proposal. The OpenSpec skill is the leading command, 
 - **Unknown provider instance:** falls back to `/` and is named in the wake report, rather than becoming a new preflight gap. Reason: adds no gate on boards that work today. Policy row: open design choice, decide.
 - **Ask the owner moved to a reference file:** keeps `SKILL.md` under the target length without changing behavior. Policy row: internal structure, decide.
 - **Contract change:** the decision policy says a contract whose logic changes stops for a brainstorm. The issue is that brainstorm, written and filed by the owner, so planning goes on from it.
+- **Sync timing (tasks 5.3):** the `task-run-thread` Purpose paragraph is reworded at finalize step 6, during archive/sync; task 5.3 is ticked at apply time because the verify and finalize gates require every task box checked. Policy row: a procedural question whose every option completes the change.
 
 ## Open Questions
 
