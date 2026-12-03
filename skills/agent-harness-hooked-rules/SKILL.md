@@ -252,8 +252,10 @@ directory, or the `gitdir:` target of its `.git` file resolved against the check
   `{launchKey, phase, mark: {ino, mtimeMs, size}, host, sessionId}`, where `mark` is the mark file's
   identity from the `fstat` of the read. A successful main-context shell `tool.after` that sees a new
   mark identity claims the run for its session, and a matching record is never replaced, so a
-  reviewer's shell call cannot take it. Only the handler writes the record. A missing or unmatched
-  record, or an unreadable or invalid one, is no owner, so the predicate holds as before.
+  reviewer's shell call cannot take it. The claim needs a non-empty session id and a rule that lists
+  `conductor-phase-open`, and a session restarted mid-phase without a new mark write is not held until
+  its next mark write. Only the handler writes the record. A missing or unmatched record, or an
+  unreadable or invalid one, is no owner, so the predicate holds as before.
 - **Who blocks.** Only the main agent context, and only when `background` is 0, as for the finalize
   predicate. A subagent's turn end and a turn end with running background work pass and record nothing.
 - **Block and release.** The conductor part is a line naming the `launchKey` and phase, one blank line,

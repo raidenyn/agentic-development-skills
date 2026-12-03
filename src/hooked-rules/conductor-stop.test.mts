@@ -52,8 +52,10 @@ async function repo(files = {}) {
 }
 
 const stateDirOf = (r: any, agent = 'main') => join(r.dir, '.state', agent);
-const sessionDirOf = (r: any, sessionId = 's1') => sessionDir({ repoRoot: r.dir, host: 'claude-code', sessionId });
-const sessionPath = (r: any, sessionId = 's1') => join(sessionDirOf(r, sessionId), SESSION_FILE);
+const sessionDirOf = (r: any, sessionId = 's1', host = 'claude-code') =>
+  sessionDir({ repoRoot: r.dir, host, sessionId });
+const sessionPath = (r: any, sessionId = 's1', host = 'claude-code') =>
+  join(sessionDirOf(r, sessionId, host), SESSION_FILE);
 const stored = (r: any, sessionId = 's1') => JSON.parse(readFileSync(sessionPath(r, sessionId), 'utf8'));
 
 // An armed or unarmed session, as arming and the `openspec --change` calls would have left it.
@@ -432,6 +434,13 @@ test('a matching record is not replaced by another session', async () => {
   assert.equal(readOwner(r).sessionId, 's1', "a reviewer's shell call leaves the claim alone");
 });
 
+test('a mark with no rule listing the predicate claims nothing', async () => {
+  const r = await repo();
+  writeMark(r, openMark());
+  await call(r, toolAfter(), { config: { stops: [CONDUCTOR] } });
+  assert.equal(existsSync(ownerPath(r)), false, 'the predicate is switched on but no rule lists it');
+});
+
 test('a rewritten mark is claimed by a new session', async () => {
   const r = await conductorRepo();
   writeMark(r, openMark());
@@ -455,6 +464,7 @@ test('no claim outside a successful main-context shell call', async () => {
     ['a subagent', toolAfter(), { agentId: 'sub' }],
     ['a non-shell tool', { ...toolAfter(), tool: { name: 'Edit', kind: 'edit', input: {} } }, {}],
     ['an unlisted predicate', toolAfter(), { config: { stops: [FINALIZE] } }],
+    ['a missing session id', toolAfter(), { sessionId: '' }],
     ['an expired event', toolAfter(), { deadline: Date.now() - 1 }],
   ];
   for (const [name, event, opts] of cases) {
@@ -515,6 +525,15 @@ test('the owner is held', async () => {
   const out = await call(r, turnEnd());
   assert.ok(out !== null, 'the owner is held');
   assert.equal(out.block, `${conductorLine(LAUNCH, 'plan')}\n\n${CONDUCTOR_TEXT}`);
+});
+
+test('the same session on another host is not held', async () => {
+  const r = await conductorRepo();
+  rewriteMark(r, openMark());
+  await call(r, toolAfter());
+  const out = await call(r, { ...turnEnd(), host: 'opencode' }, { host: 'opencode' });
+  assert.equal(out, null, 'the run is owned elsewhere');
+  assert.equal(existsSync(sessionPath(r, 's1', 'opencode')), false, 'the other host records nothing');
 });
 
 test('implement phase blocks again after its claim', async () => {
