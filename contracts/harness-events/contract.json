@@ -237,7 +237,7 @@
   },
   "phaseReport": {
     "line": {
-      "phase": { "type": "string", "required": true, "values": ["build", "test", "lint", "typecheck", "other"], "fallback": "other" },
+      "phase": { "type": "string", "required": false, "valuesFrom": "phaseReport.names", "fallback": "other" },
       "ms": { "type": "number", "required": true, "min": 0, "round": true, "max": "maxMs" },
       "ok": { "type": "boolean", "required": true },
       "cached": { "type": "boolean", "required": false }

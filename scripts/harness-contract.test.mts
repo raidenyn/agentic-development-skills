@@ -89,8 +89,8 @@ function contract(): Contract {
       line: {
         phase: {
           type: 'string',
-          required: true,
-          values: ['build', 'test', 'lint', 'typecheck', 'other'],
+          required: false,
+          valuesFrom: 'phaseReport.names',
           fallback: 'other',
         },
         ms: { type: 'number', required: true, min: 0, round: true, max: 'maxMs' },
@@ -208,6 +208,32 @@ test('a removed phase name, changed entry and lowered limits are reported', () =
       `${part}\n${breaks.join('\n')}`,
     );
   }
+});
+
+test('an acknowledged added phase name passes, a removed name still breaks', () => {
+  const base = contract();
+
+  const addedRoot = tempRoot();
+  const added = structuredClone(base);
+  added.phaseReport.names = [...added.phaseReport.names, 'e2e'];
+  writeContractFile(addedRoot, added);
+  acknowledged(addedRoot, 'added a phase name');
+  const addedCheck = capture(() =>
+    main(['check', '--base', 'abc'], { root: addedRoot, git: () => JSON.stringify(base) }),
+  );
+  assert.equal(addedCheck.code, 0, addedCheck.stdout + addedCheck.stderr);
+  assert.equal(addedCheck.stdout, '');
+
+  const removedRoot = tempRoot();
+  const removed = structuredClone(base);
+  removed.phaseReport.names = removed.phaseReport.names.filter((name) => name !== 'test');
+  writeContractFile(removedRoot, removed);
+  acknowledged(removedRoot, 'removed a phase name');
+  const removedCheck = capture(() =>
+    main(['check', '--base', 'abc'], { root: removedRoot, git: () => JSON.stringify(base) }),
+  );
+  assert.equal(removedCheck.code, 1, removedCheck.stdout + removedCheck.stderr);
+  assert.ok(removedCheck.stdout.includes('removed phaseReport.names entry test'), removedCheck.stdout);
 });
 
 test('a lowered phaseReport.maxBytes breaks without a raised eventVersion', () => {
@@ -477,6 +503,18 @@ test('check fails on an acknowledged head whose phaseReport.line.cached was dele
   const root = tempRoot();
   const head = contract();
   delete (head.phaseReport.line as { cached?: unknown }).cached;
+  writeContractFile(root, head);
+  acknowledged(root, 'malformed head');
+  const result = capture(() => main(['check'], { root, git: noGit }));
+  assert.equal(result.code, 1, result.stdout + result.stderr);
+  assert.ok(result.stdout.includes(`harness event contract changed: ${CONTRACT_JSON}.`), result.stdout);
+  assert.ok(result.stdout.includes('Tell the user before going on'), result.stdout);
+});
+
+test('check fails on an acknowledged head whose phase line drops valuesFrom', () => {
+  const root = tempRoot();
+  const head = contract();
+  delete (head.phaseReport.line.phase as { valuesFrom?: string }).valuesFrom;
   writeContractFile(root, head);
   acknowledged(root, 'malformed head');
   const result = capture(() => main(['check'], { root, git: noGit }));

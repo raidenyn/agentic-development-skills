@@ -32,7 +32,7 @@ as well as the attributes. The sender-level tests below pin the parts a real run
 | `resource.attributes` `service.name` | `agent-harness` | U, every example (whole-body comparison); `src/shared/lib/telemetry.test.mts` `harness.versions is unchanged` compares the whole payload, resource included |
 | `scope.name` | `agent-harness` | U, every example; `src/shared/lib/telemetry.test.mts` `harness.versions is unchanged` |
 | `logRecords[].body` | the event name as `stringValue` | U, every example; `src/hook-runtime/lib/versions.test.mts` `reportSessionStart sends one record for a root session` asserts `record.body.stringValue === 'harness.versions'` |
-| `logRecords[].timeUnixNano` | event time in ms + `000000` | U: `harness.versions/all-fields.json` takes the send time (`Date.now` pinned to `FIXED_MS`), `harness.verify_run/default.json` takes the trigger time (`receivedAt`); `src/shared/lib/telemetry.test.mts` `timeMs is used when it is finite and positive` and `an unsafe timeMs falls back to the send time` prove the serializer's representation and fallback |
+| `logRecords[].timeUnixNano` | event time in ms + `000000` | U: `harness.versions/all-fields.json` and `harness.versions/no-optional-fields.json` take the serializer's send time (the reporter's preparation clock is pinned to `FIXED_MS` while `Date.now` is pinned to `FIXED_MS + 5000`, so the posted timestamp proves which clock supplied it), `harness.verify_run/default.json` takes the trigger time (`receivedAt`); `src/shared/lib/telemetry.test.mts` `timeMs is used when it is finite and positive` and `an unsafe timeMs falls back to the send time` prove the serializer's representation and fallback |
 | attribute value encoding | `intValue` as a decimal string for `int`, `stringValue` for `string` | U's `assertWireValue` and the whole-body comparison; `src/shared/lib/telemetry.test.mts` `a number field is an intValue and a string stays stringValue` |
 
 ### `harness.versions`
@@ -76,12 +76,13 @@ as well as the attributes. The sender-level tests below pin the parts a real run
 | phase name `lint` | `lint` | U `harness.verify_run/phases-lint.json` (`lint:7:0`) |
 | phase name `typecheck` | `typecheck` | U `harness.verify_run/phases-typecheck.json` (`typecheck:8:1:0`); V `phases: the phase file lines become the normalized phases field` (`typecheck:6:1:0`) |
 | phase name `other` | `other` (the fallback for a missing or unknown name) | U `harness.verify_run/phases-other.json` (`other:9:1`); V `phases: the phase file lines become the normalized phases field` (`other:7:0`) |
+| `phase` declaration | optional on input, names from `phaseReport.names`, fallback `other` | U's `assertPhaseLine` asserts `required` false, `valuesFrom` `phaseReport.names` and `fallback` `other`, and that `encodePhases('{"ms":5,"ok":true}')` and `encodePhases('{"phase":5,"ms":5,"ok":true}')` both give `other:5:1`; `src/verify-gate/lib/phases.test.mts` `non-object JSON lines are ignored and a non-string phase is other` gives `other:2:1` |
 | `ok` encoding | `1` when true | U `harness.verify_run/phases-build.json` (`build:5:1:0`) and `harness.verify_run/phases-test.json` (`test:6:1:1`) |
 | `ok` encoding | `0` when false | U `harness.verify_run/phases-lint.json` (`lint:7:0`); V `phases: the phase file lines become the normalized phases field` (`other:7:0`) |
 | `cached` flag | `0` and `1` both appear | `0`: U `harness.verify_run/phases-build.json` and `harness.verify_run/phases-typecheck.json`; `1`: U `harness.verify_run/phases-test.json`; V `phases: the phase file lines become the normalized phases field` (`typecheck:6:1:0`); the test's `assertPhaseCoverage` fails if either flag has no index row |
 | `maxEntries` | `32` | U `harness.verify_run/phases-capped.json` (33 input lines, 32 kept); `src/verify-gate/lib/phases.test.mts` `at most 32 entries are kept, later ones dropped` |
 | `maxMs` | `86400000` | U `harness.verify_run/phases-capped.json` (the first line is capped at `86400000`); `src/verify-gate/lib/phases.test.mts` `ms is rounded and capped at one day` |
-| `maxBytes` | `1048576` | U asserts the contract's `phaseReport.maxBytes` equals `PHASE_MAX_BYTES`; `src/verify-gate/lib/phases.test.mts` `the reader stops at one MiB` asserts the constant `PHASE_MAX_BYTES === 1 << 20`, reads a valid line before the boundary, and places a valid `build` line after more than 1 MiB of filler, which `readPhases` must drop. |
+| `maxBytes` | `1048576` | U asserts the contract's `phaseReport.maxBytes` equals `PHASE_MAX_BYTES`; `src/verify-gate/lib/phases.test.mts` `the reader stops at one MiB` asserts the constant `PHASE_MAX_BYTES === 1 << 20`, writes a valid `lint` line, then more than 1 MiB of filler, then a valid `build` line, and requires `readPhases` to return only `lint:7:1`, so the `build` line past the first MiB is never read. |
 | entry shape and `cached` presence | `phase:ms:ok[:cached]` | U `harness.verify_run/phases-lint.json` (`lint:7:0`, no `cached`) and `phases-build.json` (`build:5:1:0`, cached present); `src/verify-gate/lib/phases.test.mts` tests `mixed lines: valid ones in order, unknown names are other, cached is kept` and `cached false keeps the flag as 0` |
 
 ### `notSent` rules
@@ -100,7 +101,8 @@ as well as the attributes. The sender-level tests below pin the parts a real run
 
 ## Coverage gap from attempt 1: the 19 cells
 
-Every producer row now has a test that runs the real sending code. Receiver rows stay with
+Ten of the 19 cells are producer-side and now have a test that runs the real sending code. The
+remaining nine receiver Parsing cells stay with
 [server-config#17](https://github.com/raidenyn/server-config/pull/17), which owns the agent-stats
 parser and therefore the Parsing level.
 
@@ -294,3 +296,4 @@ request). No note changed the wire contract, an example body or a sender.
 2. `Test-only change: the aborted verify-run case now waits for the started command, bounds and reaps the hook, and proves the deadline stopped a sleep 300 group. No wire contract, example or sender changed, so harness events already stored and the agent-stats parser (raidenyn/server-config) are unaffected.`
 3. `Test- and guard-only change: the guard now fails a malformed base and a lowered byte cap, the contract test asserts declared presence and the reader's limits, the byte-limit test places a valid line past the boundary, and CI runs the guard with the base branch fetched. No wire contract, example body or sender changed, so harness events already stored and the agent-stats parser (raidenyn/server-config) are unaffected.`
 4. `Guard- and test-only change after the final review: the guard rejects a malformed phaseReport.maxBytes in the base contract and names the changed files alongside an invalid base. No wire contract, example body or sender changed, so harness events already stored and the agent-stats parser (raidenyn/server-config) are unaffected.`
+5. `Test- and contract-declaration change from head review round 4: the phase name is optional on input and defaults to other, the name list has one authoritative home, the versions examples use a distinct serializer time, and only the two versions example timestamps changed. No wire contract value (other than the example's send timestamp) or sender changed, so harness events already stored and the agent-stats parser (raidenyn/server-config) are unaffected.`

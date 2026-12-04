@@ -312,13 +312,16 @@ function isPhaseLineField(value: unknown): value is Record<string, unknown> {
   return isRecord(value) && PHASE_LINE_TYPES.includes(value.type as string) && typeof value.required === 'boolean';
 }
 
-/** The documented phase-line shape: four typed fields, with the phase names and fallback on phase. */
+/**
+ * The documented phase-line shape: four typed fields, with the phase name list named by
+ * `valuesFrom` (so `phaseReport.names` is its one home) and the fallback on phase.
+ */
 function isPhaseLine(value: unknown): boolean {
   if (!isRecord(value) || !isPhaseLineField(value.phase)) return false;
   const phase = value.phase;
   return (
-    isStringArray(phase.values) &&
-    phase.values.length > 0 &&
+    typeof phase.valuesFrom === 'string' &&
+    phase.valuesFrom.length > 0 &&
     typeof phase.fallback === 'string' &&
     isPhaseLineField(value.ms) &&
     isPhaseLineField(value.ok) &&

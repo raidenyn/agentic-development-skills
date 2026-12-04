@@ -25,6 +25,9 @@ const EXAMPLES = join(REPO, 'contracts', 'harness-events', 'examples');
 const WRITE = process.env.HARNESS_CONTRACT_WRITE === '1';
 
 const FIXED_MS = 1_767_225_600_000;
+// The versions reporter prepares with FIXED_MS but the serializer posts with SENT_MS, so a test that
+// pins both clocks to one value cannot tell which one supplied timeUnixNano.
+const SENT_MS = FIXED_MS + 5000;
 const ENDPOINT = 'http://example.invalid';
 const SESSION = 'ses-example';
 const SETTINGS = ['.config', 'agent-harness', 'telemetry.json'];
@@ -159,6 +162,7 @@ interface PhaseLineField {
   type: string;
   required: boolean;
   values?: string[];
+  valuesFrom?: string;
   fallback?: string;
   min?: number;
   round?: boolean;
@@ -276,7 +280,7 @@ async function versionsBody(c: VersionsCase): Promise<Posted> {
     ...(c.homeFiles ?? {}),
   });
   const cap = capture();
-  const pinned = mock.method(Date, 'now', () => FIXED_MS);
+  const pinned = mock.method(Date, 'now', () => SENT_MS);
   try {
     await reportSessionStart({
       repoRoot: repo.dir,
@@ -285,9 +289,13 @@ async function versionsBody(c: VersionsCase): Promise<Posted> {
       sessionId: SESSION,
       env: { HOME: home.dir },
       send: cap.send,
+      now: () => FIXED_MS,
     });
-    // reportSessionStart passes no timeMs, so postRecords uses Date.now, pinned to FIXED_MS.
-    return { url: cap.url(), body: cap.body(), timeMs: FIXED_MS, source: 'send' };
+    // reportSessionStart prepares at FIXED_MS and passes no timeMs, so postRecords uses Date.now,
+    // pinned to SENT_MS; the example timestamp must be the serializer's time, not the preparation one.
+    const body = cap.body();
+    assert.equal(onlyRecord(body).timeUnixNano, `${SENT_MS}000000`, `${c.file}: the serializer's time`);
+    return { url: cap.url(), body, timeMs: SENT_MS, source: 'send' };
   } finally {
     pinned.mock.restore();
     home.cleanup();
@@ -757,8 +765,8 @@ function assertEnvelope(posted: Map<string, Posted>, contract: Contract): void {
 function assertPhaseLine(contract: Contract): void {
   const line = contract.phaseReport.line;
   assert.equal(line.phase.type, 'string', DUTY);
-  assert.equal(line.phase.required, true, DUTY);
-  assert.deepEqual(line.phase.values, contract.phaseReport.names, DUTY);
+  assert.equal(line.phase.required, false, DUTY);
+  assert.equal(line.phase.valuesFrom, 'phaseReport.names', DUTY);
   assert.equal(line.phase.fallback, 'other', DUTY);
   assert.equal(line.ms.type, 'number', DUTY);
   assert.equal(line.ms.required, true, DUTY);
@@ -769,6 +777,11 @@ function assertPhaseLine(contract: Contract): void {
   assert.equal(line.ok.required, true, DUTY);
   assert.equal(line.cached.type, 'boolean', DUTY);
   assert.equal(line.cached.required, false, DUTY);
+
+  // phase is optional on input: a missing or non-string phase falls back to `other` instead of
+  // rejecting the line, so the declaration must not call it required.
+  assert.equal(encodePhases('{"ms":5,"ok":true}'), 'other:5:1', DUTY);
+  assert.equal(encodePhases('{"phase":5,"ms":5,"ok":true}'), 'other:5:1', DUTY);
 
   const encode = (phaseLine: Record<string, unknown>): string | undefined => encodePhases(JSON.stringify(phaseLine));
   const noCached = encode({ phase: 'build', ms: 5, ok: true });

@@ -1,11 +1,11 @@
 {
-  "fingerprint": "21677fc08bc5ff63700c760edee9a559d6635b177bdb9272d7b9d683fde059da",
+  "fingerprint": "527b80e36b71c6799a1c57afc616cca119c8261868005702e62ab9a59da9d5a9",
   "files": {
-    "contracts/harness-events/contract.json": "9e345ac4f53549485dfd4eb688889f71798885afd24061552317cd27d6599e38",
-    "src/shared/lib/harness-contract.test.mts": "9b9f697a20ed70c458608af3cdfe9c30fc0dd7042c7b97e04980f72f470b04e7",
+    "contracts/harness-events/contract.json": "8b3a9f487da65d106a31f5c2fb9622527a06941bb01ac8e5413525699759ef84",
+    "src/shared/lib/harness-contract.test.mts": "3ff1e7fd5828598e80029e5d8f1a0a82eb738ffc06ac65238b12460a088c1cd9",
     "tests/integrations/verify-gate/contract.test.mts": "14065c79b334f19c435286f548130babddd7bddc4d91d33424a65d0e6cc539e7",
     "tests/integrations/hook-runtime/contract.test.mts": "b9c827dc5ebff8b50979537b9769547b09dbd81e31396fbd9ebd8f7f2e918af3",
-    "scripts/harness-contract.mts": "5c14cfe4342cc80ad2f7d947b3f179f26f9272a87fbd8c1769a9791ea7343043",
+    "scripts/harness-contract.mts": "73a34e5b8c45e30d383e531118a2ae95b665f431488d1e5400eb2fcd00869a6e",
     "tests/support/fixtures/claude/PreToolUse-Write-agent.json": "ddd5e0758dabede20dd87e545be4193875f6f3af06ebf1b6959464cba6c62c69",
     "tests/support/fixtures/claude/PostToolUse-Write-agent.json": "898859dec995f1965d522638e4df1e83f6b79f2f0b3ea5c33481db0280a4dc76",
     "tests/support/fixtures/claude/PreToolUse-Bash.json": "a4c71d0a7a54941cc6dd8db45ea7cb51ee033857a25547b85220ebd0d1d9ccb1",
@@ -33,9 +33,9 @@
     "contracts/harness-events/examples/harness.verify_run/time_source-receipt-late.json": "e14eb302663ee8aa8e0179440dd42ad330c4374639e923f7aa604a0239fbbecf",
     "contracts/harness-events/examples/harness.verify_run/trigger-task.json": "d2952efa9051c43f60a846b9c0a2dd2599df1f5ee74676a73f8ea191062aa244",
     "contracts/harness-events/examples/harness.verify_run/trigger-turn-end.json": "71bb63fd1bb1a007de2598c4c65a42bd98ab8fe7d82bfad4e1b3aae979fe6437",
-    "contracts/harness-events/examples/harness.versions/all-fields.json": "efd5b0466e0938426dfb22289706d66c724f03f11c80aba5f4d306bcd16c401c",
-    "contracts/harness-events/examples/harness.versions/no-optional-fields.json": "9d6d209ee5cc46d2b5902a7402f9535f8d1243c69b0b12f512082f6ba100b548",
+    "contracts/harness-events/examples/harness.versions/all-fields.json": "43e0d1aa5be7088e93468cab346108a9e1b60c0b68d50dd65428917743f170b8",
+    "contracts/harness-events/examples/harness.versions/no-optional-fields.json": "584920d21ac2560735e4d25965456473394bfbb62b3c8db54c1ed5b81a969272",
     "contracts/harness-events/examples/index.json": "65d99d75b9bd8a30003171f0112f705fef960ff6bc99e34df2deb8446991eafe"
   },
-  "note": "Test- and contract-declaration change from head review round 3: the timestamp encoding, per-event clock sources and phase-line types are structured and checked against the real sender and reader, envelope.body is structured in the guard too, and the duration rule names the command-run interval. No wire contract value, example body or sender changed, so harness events already stored and the agent-stats parser (raidenyn/server-config) are unaffected."
+  "note": "Test- and contract-declaration change from head review round 4: the phase name is optional on input and defaults to other, the name list has one authoritative home, the versions examples use a distinct serializer time, and only the two versions example timestamps changed. No wire contract value (other than the example's send timestamp) or sender changed, so harness events already stored and the agent-stats parser (raidenyn/server-config) are unaffected."
 }

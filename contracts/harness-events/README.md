@@ -114,10 +114,14 @@ The gate sets `VERIFY_PHASES_FILE`. The verify command may append one JSON line 
 
   | Field | Type | Required | Rule |
   | --- | --- | --- | --- |
-  | `phase` | string | yes | one of `values` (`build`, `test`, `lint`, `typecheck`, `other`); any other name becomes `fallback` (`other`), and a missing or non-string phase also becomes `other`. |
+  | `phase` | string | no | one of `phaseReport.names` (the single authoritative name list); any other name becomes `fallback` (`other`), and a missing or non-string phase also becomes `other`. |
   | `ms` | number | yes | finite and `>= min` (0); `round`ed and capped at `max` (`maxMs`, 86 400 000). Any other value rejects the whole line. |
   | `ok` | boolean | yes | any other value rejects the whole line. |
   | `cached` | boolean | no | a present non-boolean value rejects the whole line. |
+
+`phaseReport.names` is the one authoritative list of names; `line.phase.valuesFrom` points at it, so
+adding a name changes only `names`. A missing or non-string `phase` is not an error: the reader
+defaults it to `other`.
 
 The gate reads at most the first `maxBytes` (1 MiB) of a regular file. A missing, unreadable or
 non-regular file yields no phases, and valid lines past 1 MiB are ignored. It reads the valid lines
