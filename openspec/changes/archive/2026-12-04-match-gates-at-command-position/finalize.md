@@ -10,9 +10,9 @@
 
 - **Branch**: `feat/apply-openspec-issue-131`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/agentic-development-skills/pull/139`
+- **Archive**: `openspec/changes/archive/2026-12-04-match-gates-at-command-position/, specs synced: yes`
 
 ---
 
