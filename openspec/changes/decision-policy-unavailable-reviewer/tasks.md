@@ -1,16 +1,16 @@
 ## 1. Update the schema copy to fork `749ba1c`
 
-- [ ] 1.1 Run section 1 (Prepare) of `skills/superspec-setup/references/update.md` with `openspec/schemas/superspec/` clean, starting with its `openspec validate --all` check (stop if it fails) before the prepare block. Compare the printed `theirs:` line with `749ba1c482da108572b6cc341ab8a36570e4eaf4`; if it differs, delete `$work` and stop for the owner before the merge block (owner gate: "`main` moved").
-- [ ] 1.2 Run sections 2–4 (Merge, Resolve, Consistency check). Expect `from-fork` for `INTEGRATION.md`, `README.md`, `schema.yaml`, `rules/question-boundary.md`, `rules/review.md`, `rules/stop-check.md` and `templates/brainstorm.md`; `unchanged` for the other 8 templates; no consistency finding. Any clash, `contradiction` or finding is an owner gate: stop and ask, write nothing for it before the answer.
-- [ ] 1.3 Run sections 5–7 (Apply, Checks, Report). When drafting the report, add under its header the line `- Fork PRs: raidenyn/superspec#5 (review-model-unavailable), raidenyn/superspec#6 (contain-opencode-writable-fix), raidenyn/superspec#7 (batch-artifact-review)`, and give each "taken from the fork" row a one-line description of what that file gained, as `openspec/superspec-updates/2026-12-03-d8c3247.md` does. A failed section 6 check or an `unapproved change` is an owner gate.
-- [ ] 1.4 Check the result:
+- [x] 1.1 Run section 1 (Prepare) of `skills/superspec-setup/references/update.md` with `openspec/schemas/superspec/` clean, starting with its `openspec validate --all` check (stop if it fails) before the prepare block. Compare the printed `theirs:` line with `749ba1c482da108572b6cc341ab8a36570e4eaf4`; if it differs, delete `$work` and stop for the owner before the merge block (owner gate: "`main` moved").
+- [x] 1.2 Run sections 2–4 (Merge, Resolve, Consistency check). Expect `from-fork` for `INTEGRATION.md`, `README.md`, `schema.yaml`, `rules/question-boundary.md`, `rules/review.md`, `rules/stop-check.md` and `templates/brainstorm.md`; `unchanged` for the other 8 templates; no consistency finding. Any clash, `contradiction` or finding is an owner gate: stop and ask, write nothing for it before the answer.
+- [x] 1.3 Run sections 5–7 (Apply, Checks, Report). When drafting the report, add under its header the line `- Fork PRs: raidenyn/superspec#5 (review-model-unavailable), raidenyn/superspec#6 (contain-opencode-writable-fix), raidenyn/superspec#7 (batch-artifact-review)`, and give each "taken from the fork" row a one-line description of what that file gained, as `openspec/superspec-updates/2026-12-03-d8c3247.md` does. A failed section 6 check or an `unapproved change` is an owner gate.
+- [x] 1.4 Check the result:
   - the stamp's `commit` is `749ba1c482da108572b6cc341ab8a36570e4eaf4`;
   - the report `openspec/superspec-updates/<date>-749ba1c.md` has the fork-PR line and one "taken from the fork" row for each of the 7 changed files;
   - `git grep -n "decide by the policy" -- openspec/schemas/superspec` prints nothing (exit status 1 is expected);
   - `grep -c "Retry a failed round once" openspec/schemas/superspec/rules/review.md` prints `1`;
   - `grep -q "## Review rule" openspec/schemas/superspec/rules/review.md` passes;
   - `openspec schema validate superspec` passes.
-- [ ] 1.5 Owner gate: show the owner the schema diff and the report, and wait for approval (section 8). The section 7 report block already records the report's hash; if the report changes after it, show it again and rerun that block. Then run the section 8 block, which records the schema folder and the report as one change.
+- [x] 1.5 Owner gate: show the owner the schema diff and the report, and wait for approval (section 8). The section 7 report block already records the report's hash; if the report changes after it, show it again and rerun that block. Then run the section 8 block, which records the schema folder and the report as one change.
 
 ## 2. Add the unavailable-reviewer row (test first)
 
