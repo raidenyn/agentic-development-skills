@@ -8,8 +8,8 @@
     "scope": "agent-harness",
     "body": "the event name as stringValue",
     "timeUnixNano": {
-      "harness.versions": "normally the send time in ms (Date.now when postRecords serializes) + 000000, because reportSessionStart passes no timeMs; a usable record timeMs would be used instead",
-      "harness.verify_run": "the trigger time in ms from timeOf (a positive hostCreatedAt, else a positive receivedAt, else the fallback clock at record build), stored as the record timeMs, + 000000; if that timeMs is not a finite positive safe integer, postRecords substitutes its own send time"
+      "harness.versions": "normally the send time in ms (Date.now when postRecords serializes) + 000000, because reportSessionStart passes no timeMs; a record timeMs that passes the serializer's test would be used instead",
+      "harness.verify_run": "the trigger time in ms from timeOf (a finite and positive hostCreatedAt, else a finite and positive receivedAt, else the fallback clock at record build), stored as the record timeMs, + 000000; if that timeMs is not finite and positive, or its truncation is not a safe integer, postRecords substitutes its own send time"
     },
     "types": {
       "int": "intValue as a decimal string",
@@ -72,7 +72,7 @@
           "type": "string",
           "presence": "optional",
           "values": null,
-          "rule": "The release of the installed skill set. On Claude Code the records come from installed_plugins.json under CLAUDE_CONFIG_DIR or ~/.claude; records for this repository win over records without a projectPath, and the field is absent when the applicable records disagree or do not yield one valid major.minor.patch release. On OpenCode the value is the newest valid release stamped into the metadata of a cached SKILL.md, ignoring entries that are not releases; it is absent when the cache holds none. Absent when the host keeps no readable record or gives no release."
+          "rule": "The release of the installed skill set. On Claude Code the records come from `$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json`, else `~/.claude/plugins/installed_plugins.json`; within each matching `@agentic-development-skills` plugin, records for this repository win over records without a projectPath, and the releases combined from all such plugins must agree on one valid major.minor.patch release, else the field is absent. On OpenCode the value is the newest valid release stamped into the metadata of a cached SKILL.md, ignoring entries that are not releases; it is absent when the cache holds none. Absent when the host keeps no readable record or gives no release."
         },
         "build.config": {
           "type": "string",
@@ -197,7 +197,7 @@
             "receipt",
             "receipt-late"
           ],
-          "rule": "`host` when the hook context carried a positive hostCreatedAt. Otherwise `receipt` or, for an OpenCode turn end without hostCreatedAt, `receipt-late`; the fallback clock at record build does not change the source."
+          "rule": "`host` when the hook context carried a finite and positive hostCreatedAt (an invalid but present value takes the non-host path). Otherwise `receipt` or, for an OpenCode turn end without usable hostCreatedAt, `receipt-late`; the fallback clock at record build does not change the source."
         }
       },
       "notSent": [

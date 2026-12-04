@@ -29,13 +29,14 @@ Every event is one OTLP/HTTP JSON log record posted to `<endpoint>/v1/logs`.
 
 The time is per event:
 
-- `harness.verify_run`: the trigger time `timeOf` recorded, stored as the record's `timeMs`: a positive
-  `hostCreatedAt`, else a positive `receivedAt`, else the fallback clock at record build.
+- `harness.verify_run`: the trigger time `timeOf` recorded, stored as the record's `timeMs`: a finite
+  and positive `hostCreatedAt`, else a finite and positive `receivedAt`, else the fallback clock at
+  record build. An invalid but present `hostCreatedAt` takes the non-host path.
 - `harness.versions`: the send time (`Date.now` when `postRecords` serializes), because
   `reportSessionStart` passes no `timeMs`.
 
-In both cases `postRecords` substitutes its own send time when the record's `timeMs` is not a finite,
-positive, safe integer.
+In both cases `postRecords` truncates the record's `timeMs` and substitutes its own send time when the
+original is not finite and positive or the truncation is not a safe integer.
 
 Several records may share one POST; each record carries its own `body`, time and attributes.
 
@@ -60,7 +61,7 @@ means a free value governed by its rule.
 | --- | --- | --- | --- |
 | `harness.tools` | string | optional | The tools in `.agents/harness/lock.json` as `name@version`, sorted by tool name and joined by `,`. Absent when the lock is missing, has no tools, or a version is not a non-empty string. |
 | `harness.config` | string | optional | The first 12 hex digits of sha256 over the raw bytes of `.agents/harness.json`. Absent when the file is missing or unreadable. |
-| `harness.skills` | string | optional | The release of the installed skill set. On Claude Code the records come from `installed_plugins.json` under `CLAUDE_CONFIG_DIR` or `~/.claude`; records for this repository win over records without a `projectPath`, and the field is absent when the applicable records disagree or do not yield one valid `major.minor.patch` release. On OpenCode the value is the newest valid release stamped into the `metadata` of a cached `SKILL.md`, ignoring entries that are not releases; it is absent when the cache holds none. Absent when the host keeps no readable record or gives no release. |
+| `harness.skills` | string | optional | The release of the installed skill set. On Claude Code the records come from `$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json`, else `~/.claude/plugins/installed_plugins.json`; within each matching `@agentic-development-skills` plugin, records for this repository win over records without a `projectPath`, and the releases combined from all such plugins must agree on one valid `major.minor.patch` release, else the field is absent. On OpenCode the value is the newest valid release stamped into the `metadata` of a cached `SKILL.md`, ignoring entries that are not releases; it is absent when the cache holds none. Absent when the host keeps no readable record or gives no release. |
 | `build.config` | string | optional | The first 12 hex digits of sha256 over the sorted, deduplicated `path\nsha256(file)\n` lines of `hook-runtime.buildFiles` in `.agents/harness.json`. Absent when the list is absent or invalid, a path is missing, outside the repository or not a regular file, or the read fails. |
 
 ### `harness.verify_run`
@@ -74,7 +75,7 @@ means a free value governed by its rule.
 | `block_n` | int | optional | free | Turn end only, when the failure was charged: the number of this block, counting earlier charges with the same failure identity. Absent for other triggers, a busy counter, or a refused block. |
 | `block_limit` | int | optional | free | Turn end only, when the failure was not charged because a limit was reached: either `maxBlocks` or the session backstop. Absent for other triggers, a busy counter, or an accepted block. |
 | `phases` | string | optional | free | The valid phase file entries joined by `,` in file order, at most `maxEntries`, read from at most the first `maxBytes` (1 MiB) of a regular file. Absent when the file is missing, unreadable, not a regular file, or has no valid line; valid lines past 1 MiB are ignored. |
-| `time_source` | string | always | `host`, `receipt`, `receipt-late` | `host` when the hook context carried a positive `hostCreatedAt`. Otherwise `receipt`, or `receipt-late` for an OpenCode turn end without one; the fallback clock does not change the source. |
+| `time_source` | string | always | `host`, `receipt`, `receipt-late` | `host` when the hook context carried a finite and positive `hostCreatedAt` (an invalid but present value takes the non-host path). Otherwise `receipt`, or `receipt-late` for an OpenCode turn end without usable `hostCreatedAt`; the fallback clock does not change the source. |
 
 ## Never sent
 
