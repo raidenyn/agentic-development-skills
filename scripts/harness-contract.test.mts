@@ -63,6 +63,7 @@ function contract(): Contract {
       'harness.verify_run': {
         attributes: {
           'event.name': { type: 'string', presence: 'always', values: ['harness.verify_run'], rule: '' },
+          'session.id': { type: 'string', presence: 'always', values: null, rule: '' },
           exit_kind: {
             type: 'string',
             presence: 'always',
@@ -133,6 +134,23 @@ test('a removed value is reported', () => {
   );
 });
 
+test('restricting a free-form attribute is a break, widening it is not', () => {
+  const narrowedBase = contract();
+  const narrowedHead = structuredClone(narrowedBase);
+  attributes(narrowedHead)['session.id'].values = ['ses-example'];
+  const narrowed = contractBreaks(narrowedBase, narrowedHead);
+  assert.ok(
+    narrowed.some((line) => line.includes('session.id') && line.includes('free-form')),
+    narrowed.join('\n'),
+  );
+
+  const enumBase = contract();
+  attributes(enumBase)['session.id'].values = ['ses-example'];
+  const widest = structuredClone(enumBase);
+  attributes(widest)['session.id'].values = null;
+  assert.deepEqual(contractBreaks(enumBase, widest), []);
+});
+
 test('a changed type is reported', () => {
   const breaks = breaksAfter((head) => {
     attributes(head).duration_ms.type = 'string';
@@ -185,6 +203,14 @@ test('a changed envelope key is reported', () => {
     breaks.some((line) => line.includes('changed envelope.path')),
     breaks.join('\n'),
   );
+});
+
+test('reordering nested keys does not break', () => {
+  const breaks = breaksAfter((head) => {
+    const types = head.envelope.types as Record<string, unknown>;
+    head.envelope.types = Object.fromEntries(Object.entries(types).reverse());
+  });
+  assert.deepEqual(breaks, []);
 });
 
 test('an added attribute or value passes', () => {
@@ -255,9 +281,17 @@ const noGit = () => {
   throw new Error('no git in the unit preload');
 };
 
-function writeContract(root: string): void {
+function writeContractFile(root: string, value: Contract): void {
   mkdirSync(join(root, 'contracts', 'harness-events'), { recursive: true });
-  writeFileSync(join(root, CONTRACT_JSON), `${JSON.stringify(contract(), null, 2)}\n`);
+  writeFileSync(join(root, CONTRACT_JSON), `${JSON.stringify(value, null, 2)}\n`);
+}
+
+function writeContract(root: string): void {
+  writeContractFile(root, contract());
+}
+
+function acknowledged(root: string, note = 'told the user'): void {
+  assert.equal(capture(() => main(['acknowledge', '--note', note], { root, git: noGit })).code, 0);
 }
 
 test('check fails when the acknowledgement is missing', () => {
@@ -309,7 +343,7 @@ test('acknowledge writes the fingerprint, files and note, then check passes', ()
 test('check names a modified file and an added example', () => {
   const root = tempRoot();
   writeContract(root);
-  assert.equal(capture(() => main(['acknowledge', '--note', 'base'], { root, git: noGit })).code, 0);
+  acknowledged(root, 'base');
   writeFileSync(join(root, CONTRACT_JSON), `${JSON.stringify(contract(), null, 2)}\n\n`);
   const example = join(root, 'contracts', 'harness-events', 'examples', 'harness.versions', 'added.json');
   mkdirSync(join(example, '..'), { recursive: true });
@@ -318,4 +352,55 @@ test('check names a modified file and an added example', () => {
   assert.equal(result.code, 1);
   assert.ok(result.stdout.includes(CONTRACT_JSON), result.stdout);
   assert.ok(result.stdout.includes('contracts/harness-events/examples/harness.versions/added.json'), result.stdout);
+});
+
+test('check fails on a deleted contract even when it was acknowledged', () => {
+  const root = tempRoot();
+  writeContract(root);
+  acknowledged(root, 'before deleting');
+  rmSync(join(root, CONTRACT_JSON));
+  acknowledged(root, 'after deleting');
+  const result = capture(() => main(['check'], { root, git: noGit }));
+  assert.equal(result.code, 1);
+  assert.ok(result.stdout.includes(`harness event contract changed: ${CONTRACT_JSON}.`), result.stdout);
+  assert.ok(result.stdout.includes('Tell the user before going on'), result.stdout);
+});
+
+test('check fails on a malformed contract even when it was acknowledged', () => {
+  const root = tempRoot();
+  writeContract(root);
+  writeFileSync(join(root, CONTRACT_JSON), '{ "eventVersion": 1 }\n');
+  acknowledged(root, 'malformed head');
+  const result = capture(() => main(['check'], { root, git: noGit }));
+  assert.equal(result.code, 1);
+  assert.ok(result.stdout.includes(CONTRACT_JSON), result.stdout);
+});
+
+test('a base-only break prints the duty warning and names contract.json', () => {
+  const root = tempRoot();
+  const base = contract();
+  const head = structuredClone(base);
+  delete attributes(head).exit_kind;
+  writeContractFile(root, head);
+  acknowledged(root, 'breaking head');
+  const git = (args: string[]): string => {
+    if (args[0] === 'show') return JSON.stringify(base);
+    throw new Error(`unexpected git ${args.join(' ')}`);
+  };
+  const result = capture(() => main(['check', '--base', 'abc'], { root, git }));
+  assert.equal(result.code, 1);
+  assert.ok(result.stdout.includes(`harness event contract changed: ${CONTRACT_JSON}.`), result.stdout);
+  assert.ok(result.stdout.includes('Tell the user before going on'), result.stdout);
+  assert.ok(result.stdout.includes('removed exit_kind'), result.stdout);
+});
+
+test('a malformed base is skipped rather than thrown', () => {
+  const root = tempRoot();
+  writeContract(root);
+  acknowledged(root);
+  const git = (): string => JSON.stringify({ eventVersion: 1, envelope: {}, events: { broken: {} }, phaseReport: {} });
+  const result = capture(() => main(['check', '--base', 'abc'], { root, git }));
+  assert.equal(result.code, 0, result.stdout + result.stderr);
+  assert.equal(result.stdout, '');
+  assert.ok(result.stderr.includes('harness-contract: base comparison skipped'), result.stderr);
 });

@@ -101,17 +101,25 @@ export function fingerprint(entries: Entry[]): string {
   return hash.digest('hex');
 }
 
-const sameValue = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
-
-function sameMapping(base: Record<string, unknown>, head: Record<string, unknown>): boolean {
-  const keys = Object.keys(base);
-  return (
-    keys.length === Object.keys(head).length && keys.every((key) => key in head && sameValue(base[key], head[key]))
-  );
+/** Structural equality, so reordering object keys never looks like a change. */
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    return a.every((item, index) => sameValue(item, b[index]));
+  }
+  if (isRecord(a) && isRecord(b)) {
+    const keys = Object.keys(a);
+    return keys.length === Object.keys(b).length && keys.every((key) => key in b && sameValue(a[key], b[key]));
+  }
+  return false;
 }
 
 function valueBreaks(event: string, name: string, base: string[] | null, head: string[] | null): string[] {
-  if (base === null || head === null) return [];
+  if (base === null) {
+    return head === null ? [] : [`restricted ${name} (${event}) from free-form to a fixed set`];
+  }
+  if (head === null) return [];
   const kept = new Set(head);
   return base.filter((value) => !kept.has(value)).map((value) => `removed value ${value} (${event}.${name})`);
 }
@@ -138,7 +146,7 @@ function phaseBreaks(base: PhaseReport, head: PhaseReport): string[] {
   const kept = new Set(head.names);
   for (const name of base.names) if (!kept.has(name)) breaks.push(`removed phaseReport.names entry ${name}`);
   if (base.entry !== head.entry) breaks.push('changed phaseReport.entry');
-  if (!sameMapping(base.line, head.line)) breaks.push('changed phaseReport.line');
+  if (!sameValue(base.line, head.line)) breaks.push('changed phaseReport.line');
   if (head.maxEntries < base.maxEntries) {
     breaks.push(`lowered phaseReport.maxEntries: ${base.maxEntries} -> ${head.maxEntries}`);
   }
@@ -256,13 +264,39 @@ function isAcknowledged(value: unknown): value is Acknowledged {
   );
 }
 
+function isAttributeSpec(value: unknown): value is AttributeSpec {
+  return (
+    isRecord(value) &&
+    typeof value.type === 'string' &&
+    typeof value.presence === 'string' &&
+    (value.values === null || (Array.isArray(value.values) && value.values.every((item) => typeof item === 'string')))
+  );
+}
+
+function isEventSpec(value: unknown): value is EventSpec {
+  return isRecord(value) && isRecord(value.attributes) && Object.values(value.attributes).every(isAttributeSpec);
+}
+
+function isPhaseReport(value: unknown): value is PhaseReport {
+  return (
+    isRecord(value) &&
+    isRecord(value.line) &&
+    Array.isArray(value.names) &&
+    value.names.every((name) => typeof name === 'string') &&
+    typeof value.entry === 'string' &&
+    typeof value.maxEntries === 'number' &&
+    typeof value.maxMs === 'number'
+  );
+}
+
 function isContract(value: unknown): value is Contract {
   return (
     isRecord(value) &&
     typeof value.eventVersion === 'number' &&
     isRecord(value.envelope) &&
     isRecord(value.events) &&
-    isRecord(value.phaseReport)
+    Object.values(value.events).every(isEventSpec) &&
+    isPhaseReport(value.phaseReport)
   );
 }
 
@@ -304,22 +338,8 @@ function readBase(base: string | undefined, git: (args: string[]) => string): Ba
   }
 }
 
-function baseWarning(root: string, base: string | undefined, git: (args: string[]) => string): number {
-  const read = readBase(base, git);
-  if ('reason' in read) {
-    console.error(`harness-contract: base comparison skipped (${read.reason})`);
-    return 0;
-  }
-  const head = readContract(root);
-  if (head === null) {
-    console.error(`harness-contract: base comparison skipped (${CONTRACT_JSON} is not a contract)`);
-    return 0;
-  }
-  const breaks = contractBreaks(read.contract, head);
-  if (breaks.length === 0) return 0;
-  console.log('harness event contract breaks the base without a raised eventVersion:');
-  for (const line of breaks) console.log(`- ${line}`);
-  return 1;
+function withContractJson(changed: string[]): string[] {
+  return changed.includes(CONTRACT_JSON) ? changed : [CONTRACT_JSON, ...changed];
 }
 
 function runCheck(root: string, base: string | undefined, injected: ((args: string[]) => string) | undefined): number {
@@ -327,9 +347,30 @@ function runCheck(root: string, base: string | undefined, injected: ((args: stri
   const acknowledged = readAcknowledged(root);
   const changed = changedFiles(acknowledged?.files ?? {}, entries);
   const stale = acknowledged === null || acknowledged.fingerprint !== fingerprint(entries) || changed.length > 0;
-  if (stale) console.log(checkMessage(changed));
-  const baseFailed = baseWarning(root, base, injected ?? gitRunner(root));
-  return stale || baseFailed === 1 ? 1 : 0;
+
+  const head = readContract(root);
+  if (head === null) {
+    console.log(checkMessage(withContractJson(changed)));
+    return 1;
+  }
+
+  const read = readBase(base, injected ?? gitRunner(root));
+  if ('reason' in read) {
+    if (stale) console.log(checkMessage(changed));
+    console.error(`harness-contract: base comparison skipped (${read.reason})`);
+    return stale ? 1 : 0;
+  }
+
+  const breaks = contractBreaks(read.contract, head);
+  if (breaks.length === 0) {
+    if (stale) console.log(checkMessage(changed));
+    return stale ? 1 : 0;
+  }
+
+  console.log(checkMessage(withContractJson(changed)));
+  console.log('harness event contract breaks the base without a raised eventVersion:');
+  for (const line of breaks) console.log(`- ${line}`);
+  return 1;
 }
 
 function runAcknowledge(root: string, note: string | undefined): number {
