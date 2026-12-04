@@ -62,6 +62,23 @@ test('an unquoted heredoc body keeps substitutions', () => {
   check("cat <<'EOF'\n`git commit`\nEOF", `cat <<'EOF'\n${' '.repeat(12)}\nEOF`);
 });
 
+test('a substitution in a heredoc body cannot escape the body', () => {
+  check("cat <<EOF\nuse ` and don't\nEOF\ngit commit", "cat <<EOF\n    ` and don' \nEOF\ngit commit");
+  check('cat <<EOF\n$(echo "\nEOF\ngit commit', 'cat <<EOF\n$(echo "\nEOF\ngit commit');
+  check("cat <<EOF\n$(echo 'a\nb')\nEOF\ngit commit", "cat <<EOF\n$(echo ' \n ')\nEOF\ngit commit");
+});
+
+test('a heredoc body with unclosed substitutions masks quickly', () => {
+  const inputs = [`cat <<EOF\n${'$(\n'.repeat(20000)}EOF\n`, `cat <<EOF\n${'$((\n'.repeat(20000)}EOF\n`];
+  for (const input of inputs) {
+    const started = performance.now();
+    const masked = maskCommand(input);
+    const elapsed = performance.now() - started;
+    assert.equal(masked.length, input.length);
+    assert.ok(elapsed < 100, `masking took ${elapsed.toFixed(1)} ms at ${input.length} bytes`);
+  }
+});
+
 test('arithmetic is not a heredoc', () => {
   check('((x<<2)); git commit', '((x<<2)); git commit');
 });

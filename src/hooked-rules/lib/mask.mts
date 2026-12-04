@@ -29,16 +29,16 @@ function runScanner(
     let next = i + 1;
     switch (mode.kind) {
       case 'plain':
-        next = stepPlain(command, output, i, stack, heredocs);
+        next = stepPlain(command, output, i, stack, heredocs, end);
         break;
       case 'double':
-        next = stepDouble(command, output, i, stack);
+        next = stepDouble(command, output, i, stack, end);
         break;
       case 'single':
         next = stepSingle(command, output, i, stack);
         break;
       case 'ansi':
-        next = stepAnsi(command, output, i, stack);
+        next = stepAnsi(command, output, i, stack, end);
         break;
       case 'comment':
         next = stepComment(command, output, i, stack);
@@ -46,17 +46,24 @@ function runScanner(
     }
     i = next;
     if ((mode.kind === 'plain' || mode.kind === 'comment') && heredocs.length > 0 && command[i - 1] === '\n') {
-      i = maskHeredocBodies(command, output, i, heredocs);
+      i = maskHeredocBodies(command, output, i, heredocs, end);
     }
   }
   return i;
 }
 
-function stepPlain(command: string, output: string[], i: number, stack: Mode[], heredocs: Heredoc[]): number {
+function stepPlain(
+  command: string,
+  output: string[],
+  i: number,
+  stack: Mode[],
+  heredocs: Heredoc[],
+  end: number,
+): number {
   const ch = command[i] as string;
   const mode = stack[stack.length - 1] as PlainMode;
-  if (ch === '\\') return Math.min(i + 2, command.length);
-  if (ch === '$') return stepDollar(command, i, stack);
+  if (ch === '\\') return Math.min(i + 2, end);
+  if (ch === '$') return stepDollar(command, i, stack, end);
   if (ch === '`') return stepBacktick(i, stack, mode);
   if (ch === "'") {
     stack.push({ kind: 'single' });
@@ -72,17 +79,17 @@ function stepPlain(command: string, output: string[], i: number, stack: Mode[], 
     return i + 1;
   }
   if (ch === '<' && command[i + 1] === '<') return stepHeredocStart(command, i, heredocs);
-  return stepParens(command, i, stack, mode);
+  return stepParens(command, i, stack, mode, end);
 }
 
 // `$'…'`, `$((…))` and `$(…)` are checked before a lone `$`, which is plain text.
-function stepDollar(command: string, i: number, stack: Mode[]): number {
+function stepDollar(command: string, i: number, stack: Mode[], end: number): number {
   const next = command[i + 1];
   if (next === "'") {
     stack.push({ kind: 'ansi' });
     return i + 2;
   }
-  if (next === '(' && command[i + 2] === '(') return scanArith(command, i + 1);
+  if (next === '(' && command[i + 2] === '(') return scanArith(command, i + 1, end);
   if (next === '(') {
     stack.push({ kind: 'plain', closer: ')', depth: 0 });
     return i + 2;
@@ -98,9 +105,9 @@ function stepBacktick(i: number, stack: Mode[], mode: PlainMode): number {
 
 // A bare `((` at word start is arithmetic; a `(` and `)` otherwise only matter inside a pushed
 // `$(` substitution, where they count so the frame closes at its own parenthesis.
-function stepParens(command: string, i: number, stack: Mode[], mode: PlainMode): number {
+function stepParens(command: string, i: number, stack: Mode[], mode: PlainMode, end: number): number {
   const ch = command[i];
-  if (ch === '(' && command[i + 1] === '(' && isWordStart(command, i)) return scanArith(command, i);
+  if (ch === '(' && command[i + 1] === '(' && isWordStart(command, i)) return scanArith(command, i, end);
   if (ch === '(' && mode.closer === ')') {
     mode.depth += 1;
     return i + 1;
@@ -113,10 +120,10 @@ function stepParens(command: string, i: number, stack: Mode[], mode: PlainMode):
 }
 
 // Arithmetic keeps every character; it closes on the `))` that brings its count back to zero.
-function scanArith(command: string, start: number): number {
+function scanArith(command: string, start: number, end: number): number {
   let depth = 2;
   let i = start + 2;
-  while (i < command.length) {
+  while (i < end) {
     const ch = command[i];
     if (ch === '(') depth += 1;
     else if (ch === ')') {
@@ -125,20 +132,20 @@ function scanArith(command: string, start: number): number {
     }
     i += 1;
   }
-  return command.length;
+  return end;
 }
 
-function stepDouble(command: string, output: string[], i: number, stack: Mode[]): number {
+function stepDouble(command: string, output: string[], i: number, stack: Mode[], end: number): number {
   const ch = command[i] as string;
   if (ch === '\\') {
-    maskPair(command, output, i);
-    return Math.min(i + 2, command.length);
+    maskPair(command, output, i, end);
+    return Math.min(i + 2, end);
   }
   if (ch === '"') {
     stack.pop();
     return i + 1;
   }
-  if (ch === '$' && command[i + 1] === '(' && command[i + 2] === '(') return scanArith(command, i + 1);
+  if (ch === '$' && command[i + 1] === '(' && command[i + 2] === '(') return scanArith(command, i + 1, end);
   if (ch === '$' && command[i + 1] === '(') {
     stack.push({ kind: 'plain', closer: ')', depth: 0 });
     return i + 2;
@@ -161,11 +168,11 @@ function stepSingle(command: string, output: string[], i: number, stack: Mode[])
   return i + 1;
 }
 
-function stepAnsi(command: string, output: string[], i: number, stack: Mode[]): number {
+function stepAnsi(command: string, output: string[], i: number, stack: Mode[], end: number): number {
   const ch = command[i] as string;
   if (ch === '\\') {
-    maskPair(command, output, i);
-    return Math.min(i + 2, command.length);
+    maskPair(command, output, i, end);
+    return Math.min(i + 2, end);
   }
   if (ch === "'") {
     stack.pop();
@@ -249,28 +256,42 @@ function readDoubleWordPart(command: string, i: number): WordPart {
 
 // Drain every queued heredoc in opening order, then clear the queue. A body that never closes
 // masks to the end, so the later heredocs never start.
-function maskHeredocBodies(command: string, output: string[], start: number, heredocs: Heredoc[]): number {
+function maskHeredocBodies(command: string, output: string[], start: number, heredocs: Heredoc[], end: number): number {
   let i = start;
   for (const heredoc of heredocs) {
-    i = maskHeredocBody(command, output, i, heredoc);
-    if (i >= command.length) break;
+    i = maskHeredocBody(command, output, i, heredoc, end);
+    if (i >= end) break;
   }
   heredocs.length = 0;
   return i;
 }
 
-function maskHeredocBody(command: string, output: string[], start: number, heredoc: Heredoc): number {
+// Find the raw closing delimiter line first, then mask only the body before it. Substitutions are
+// bounded by that body end, so an unterminated one cannot eat the delimiter or the commands after
+// the heredoc.
+function maskHeredocBody(command: string, output: string[], start: number, heredoc: Heredoc, end: number): number {
+  const bodyEnd = findHeredocBodyEnd(command, start, heredoc, end);
+  maskHeredocRegion(command, output, start, bodyEnd, heredoc.literal);
+  if (bodyEnd >= end) return end;
+  const delimiterEnd = lineEndAt(command, bodyEnd, end);
+  return delimiterEnd < end ? delimiterEnd + 1 : delimiterEnd;
+}
+
+function findHeredocBodyEnd(command: string, start: number, heredoc: Heredoc, end: number): number {
   let i = start;
-  while (i < command.length) {
-    const lineEnd = command.indexOf('\n', i);
-    const end = lineEnd === -1 ? command.length : lineEnd;
-    const textEnd = end > i && command[end - 1] === '\r' ? end - 1 : end;
-    if (matchesHeredocDelimiter(command, i, textEnd, heredoc)) return end < command.length ? end + 1 : end;
-    maskHeredocLine(command, output, i, textEnd, heredoc.literal);
-    if (end >= command.length) return command.length;
-    i = end + 1;
+  while (i < end) {
+    const lineEnd = lineEndAt(command, i, end);
+    const textEnd = lineEnd > i && command[lineEnd - 1] === '\r' ? lineEnd - 1 : lineEnd;
+    if (matchesHeredocDelimiter(command, i, textEnd, heredoc)) return i;
+    if (lineEnd >= end) return end;
+    i = lineEnd + 1;
   }
-  return command.length;
+  return end;
+}
+
+function lineEndAt(command: string, start: number, end: number): number {
+  const found = command.indexOf('\n', start);
+  return found === -1 || found >= end ? end : found;
 }
 
 function matchesHeredocDelimiter(command: string, start: number, end: number, heredoc: Heredoc): boolean {
@@ -279,11 +300,11 @@ function matchesHeredocDelimiter(command: string, start: number, end: number, he
   return compared === heredoc.delimiter;
 }
 
-function maskHeredocLine(command: string, output: string[], start: number, end: number, literal: boolean): void {
+function maskHeredocRegion(command: string, output: string[], start: number, end: number, literal: boolean): void {
   let i = start;
   while (i < end) {
     if (literal) {
-      output[i] = ' ';
+      maskBodyChar(command, output, i, end);
       i += 1;
     } else {
       i = stepBody(command, output, i, end);
@@ -296,31 +317,39 @@ function maskHeredocLine(command: string, output: string[], start: number, end: 
 function stepBody(command: string, output: string[], i: number, end: number): number {
   const ch = command[i] as string;
   if (ch === '\\') {
-    output[i] = ' ';
-    if (i + 1 < end) output[i + 1] = ' ';
+    maskBodyChar(command, output, i, end);
+    if (i + 1 < end) maskBodyChar(command, output, i + 1, end);
     return Math.min(i + 2, end);
   }
-  if (ch === '$' && command[i + 1] === '(' && command[i + 2] === '(') return scanArith(command, i + 1);
-  if (ch === '$' && command[i + 1] === '(') return scanSubstitution(command, output, i + 2);
-  if (ch === '`') return scanBacktick(command, output, i + 1);
-  output[i] = ' ';
+  if (ch === '$' && command[i + 1] === '(' && command[i + 2] === '(') return scanArith(command, i + 1, end);
+  if (ch === '$' && command[i + 1] === '(') return scanSubstitution(command, output, i + 2, end);
+  if (ch === '`') return scanBacktick(command, output, i + 1, end);
+  maskBodyChar(command, output, i, end);
   return i + 1;
 }
 
-// A substitution the shell runs keeps its text, with the ordinary masking applied inside it.
-function scanSubstitution(command: string, output: string[], start: number): number {
-  const stack: Mode[] = [{ kind: 'plain', closer: ')', depth: 0 }];
-  return runScanner(command, output, stack, [], start, command.length, true);
-}
-
-function scanBacktick(command: string, output: string[], start: number): number {
-  const stack: Mode[] = [{ kind: 'plain', closer: '`', depth: 0 }];
-  return runScanner(command, output, stack, [], start, command.length, true);
-}
-
-function maskPair(command: string, output: string[], i: number): void {
+// Newlines, and a `\r` that is a line ending, stay so the layout is unchanged.
+function maskBodyChar(command: string, output: string[], i: number, end: number): void {
+  const ch = command[i] as string;
+  if (ch === '\n') return;
+  if (ch === '\r' && (i + 1 === end || command[i + 1] === '\n')) return;
   output[i] = ' ';
-  if (i + 1 < command.length && command[i + 1] !== '\n') output[i + 1] = ' ';
+}
+
+// A substitution the shell runs keeps its text, with the ordinary masking applied inside it.
+function scanSubstitution(command: string, output: string[], start: number, end: number): number {
+  const stack: Mode[] = [{ kind: 'plain', closer: ')', depth: 0 }];
+  return runScanner(command, output, stack, [], start, end, true);
+}
+
+function scanBacktick(command: string, output: string[], start: number, end: number): number {
+  const stack: Mode[] = [{ kind: 'plain', closer: '`', depth: 0 }];
+  return runScanner(command, output, stack, [], start, end, true);
+}
+
+function maskPair(command: string, output: string[], i: number, end: number): void {
+  output[i] = ' ';
+  if (i + 1 < end && command[i + 1] !== '\n') output[i + 1] = ' ';
 }
 
 // "Word start" for `#`: the command start, whitespace, a separator or a parenthesis.
