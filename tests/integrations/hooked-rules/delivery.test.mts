@@ -49,6 +49,14 @@ const ruleOf = (name: any, frontmatter: any, body: any) => parseRule(name, RULE(
 const empty = () => ({ version: 1, generation: 0, entries: {}, reported: [] });
 const clone = (value: any) => structuredClone(value);
 
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+// A rule this repository ships, loaded with its installed stops so the reminder's `stops` parses.
+const repoRule = (name: string) => {
+  const rule = loadRules(ROOT, { stops: installedStops(ROOT) }).rules.find((item: any) => item.name === name);
+  assert.ok(rule, `${name} loads`);
+  return rule;
+};
+
 // The two gate patterns this repository uses, in the rule file's double-backslash form and as the
 // pattern source the ledger records.
 const COMMIT_FILE = String.raw`\\bgit\\b[^;&|\\n]*?\\scommit\\b`;
@@ -481,6 +489,30 @@ test('gate pattern has no backtracking blow-up', () => {
   );
 });
 
+test('shipped patterns have no backtracking blow-up', () => {
+  const texts = [
+    ';a'.repeat(30000),
+    ';a='.repeat(20000),
+    '('.repeat(60000),
+    `git ${'-c a=b '.repeat(26)}status`,
+    `git ${'-c x=" '.repeat(26)}status`,
+    `git ${"-c x=' ".repeat(26)}status`,
+  ];
+  for (const name of ['repo-commit-types.md', 'superspec-reminder.md', 'repo-harness-tools.md']) {
+    const rule = repoRule(name);
+    for (const pattern of [...rule.gates, ...rule.commands]) {
+      for (const text of texts) {
+        const start = performance.now();
+        const matched = pattern.regex.test(text);
+        const elapsed = performance.now() - start;
+        const label = `${name} on ${JSON.stringify(text.slice(0, 24))}`;
+        assert.equal(matched, false, label);
+        assert.ok(elapsed < 100, `${label} took ${elapsed} ms`);
+      }
+    }
+  }
+});
+
 test('requires rule wins the cap over a deny-once rule', () => {
   const body = 'x'.repeat(4096);
   const failure = 'f'.repeat(4000);
@@ -566,6 +598,41 @@ test('a quoted build command delivers nothing', () => {
   const rule = ruleOf('build.md', `commands: ["${BUILD_FILE}"]`, 'Run the build.\n');
   const out = decide([rule], empty(), shellAfter("echo 'pnpm run build'"));
   assert.equal(out.result, null);
+});
+
+// ---- shipped patterns at a command position (design D3) ------------------------------------------
+
+test('the repo commit gate denies at a command position', () => {
+  const rule = repoRule('repo-commit-types.md');
+  for (const command of [
+    'pnpm run check && git commit -m "fix: x"',
+    'git -C sub commit -m "fix: x"',
+    'git -c user.name="A B" commit -m "fix: x"',
+    'if git commit -m "fix: x"; then :; fi',
+    '(git commit -m x)',
+  ]) {
+    const out = decide([rule], empty(), shellBefore(command));
+    assert.equal(typeof out.result?.deny, 'string', command);
+  }
+});
+
+test('the repo commit gate ignores mentions', () => {
+  const rule = repoRule('repo-commit-types.md');
+  const heredoc = ["python3 - <<'EOF'", 'print("run git log -S X to find the commit")', 'EOF'].join('\n');
+  for (const command of ['git log --grep commit', heredoc, 'echo "git log, then pick a commit"']) {
+    assert.equal(decide([rule], empty(), shellBefore(command)).result, null, command);
+  }
+});
+
+test('the repo reminder delivers at a command position only', () => {
+  const rule = repoRule('superspec-reminder.md');
+  for (const command of ['openspec instructions apply --change x', 'npx openspec instructions apply']) {
+    const out = decide([rule], empty(), shellAfter(command));
+    assert.equal(typeof out.result?.context, 'string', command);
+  }
+  for (const command of ["grep -n 'openspec instructions' README.md", 'git log --grep push']) {
+    assert.equal(decide([rule], empty(), shellAfter(command)).result, null, command);
+  }
 });
 
 test('exempt text in a comment does not exempt', async () => {
