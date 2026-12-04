@@ -179,6 +179,11 @@ test('policy template has the required rows', () => {
     'parked',
     'no timeout counts as consent',
     "the task's Start section or a gate in the plan",
+    'a child that cannot start counts as failing',
+    "whose reviewer is already on the session's own model",
+    'is an Ask under this policy',
+    'or that fix makes a stray write',
+    'Review rule',
   ]) {
     assert.ok(text.includes(phrase), `the policy has ${phrase}`);
   }
@@ -186,10 +191,18 @@ test('policy template has the required rows', () => {
     assert.ok(!text.includes(schemaText), `the policy does not restate ${schemaText}`);
   }
   const rows = text.split('\n').filter((line) => line.startsWith('|'));
-  assert.equal(rows.length - 2, 15, 'the fifteen decision rows, plus a header and separator');
+  assert.equal(rows.length - 2, 16, 'the sixteen decision rows, plus a header and separator');
   assert.ok(rows.at(-1)!.includes('No row fits'), 'the last row is "No row fits"');
   const conductorRows = text.split('\n').filter((line) => line.startsWith('| In a conductor run'));
   assert.equal(conductorRows.length, 5, 'five conductor-run rows');
+  const at = (prefix: string) => rows.findIndex((row) => row.startsWith(prefix));
+  const reviewerRow = rows.findIndex((row) => row.includes('a child that cannot start counts as failing'));
+  assert.equal(
+    reviewerRow,
+    at('| A procedural question from a framework skill') + 1,
+    'the reviewer row follows the procedural row',
+  );
+  assert.ok(reviewerRow < at('| In a conductor run'), 'the reviewer row comes before the conductor rows');
 });
 
 // ---- the rule fires at its moments ---------------------------------------------------------------

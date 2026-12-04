@@ -2,5 +2,5 @@
 # superspec-setup reads it as the base of a three-way update. Do not edit.
 source: https://github.com/raidenyn/superspec
 ref: main
-commit: d8c324730ce59f65ec248b004b0e5e521bb71dd4
-installed: 2026-12-03
+commit: 749ba1c482da108572b6cc341ab8a36570e4eaf4
+installed: 2026-12-04
