@@ -14,10 +14,26 @@ files are compared by default.
   `every example is the body the real code posts, and every index row is true`.
 - **U2** — `src/shared/lib/harness-contract.test.mts`, test
   `an unattempted, contended or untimed run builds no record`.
-- **V** — `tests/integrations/verify-gate/contract.test.mts`, the named test.
-- **H** — `tests/integrations/hook-runtime/contract.test.mts`, the named test.
+- **V** — `tests/integrations/verify-gate/contract.test.mts`; every row gives the exact test
+  name after the alias.
+- **H** — `tests/integrations/hook-runtime/contract.test.mts`; every row gives the exact test
+  name after the alias.
 
 ## Coverage: every attribute and fixed value
+
+### Wire envelope (both events)
+
+The unit examples are whole posted bodies, so the test's `deepEqual` compares every envelope field
+as well as the attributes. The sender-level tests below pin the parts a real run chooses.
+
+| Envelope item | Contract value | Proved by |
+| --- | --- | --- |
+| POST path | `/v1/logs` | `src/hook-runtime/lib/versions.test.mts` `reportSessionStart sends one record for a root session` asserts `calls[0].url === 'http://127.0.0.1:4318/v1/logs'`; U posts every example through `postRecords` and compares the whole body |
+| `resource.attributes` `service.name` | `agent-harness` | U, every example (whole-body comparison); `src/shared/lib/telemetry.test.mts` `harness.versions is unchanged` compares the whole payload, resource included |
+| `scope.name` | `agent-harness` | U, every example; `src/shared/lib/telemetry.test.mts` `harness.versions is unchanged` |
+| `logRecords[].body` | the event name as `stringValue` | U, every example; `src/hook-runtime/lib/versions.test.mts` `reportSessionStart sends one record for a root session` asserts `record.body.stringValue === 'harness.versions'` |
+| `logRecords[].timeUnixNano` | event time in ms + `000000` | U: `harness.versions/all-fields.json` takes the send time (`Date.now` pinned to `FIXED_MS`), `harness.verify_run/default.json` takes the trigger time (`receivedAt`); `src/shared/lib/telemetry.test.mts` `timeMs is used when it is finite and positive` and `an unsafe timeMs falls back to the send time` prove the serializer's representation and fallback |
+| attribute value encoding | `intValue` as a decimal string for `int`, `stringValue` for `string` | U's `assertWireValue` and the whole-body comparison; `src/shared/lib/telemetry.test.mts` `a number field is an intValue and a string stays stringValue` |
 
 ### `harness.versions`
 
@@ -38,13 +54,13 @@ files are compared by default.
 | Attribute | Contract value / presence | Proved by |
 | --- | --- | --- |
 | `event.name` | always, `harness.verify_run` | U, case `harness.verify_run/default.json` (and every verify case) |
-| `event.version` | always, `1` | U, `harness.verify_run/default.json` and `assertEventVersion`; H `a real SessionStart-startup sends build.config and harness.config` asserts it through `attributeValues` |
+| `event.version` | always, `1` | U, `harness.verify_run/default.json` and the test's `assertEventVersion` check on every posted record |
 | `session.id` | always, the host's session id | U, `harness.verify_run/default.json` (`ses-example`) |
 | `agent.id` | always, `main` or a subagent id | U, `harness.verify_run/default.json` (`main`) and `harness.verify_run/agent.id-agent-example.json` (`agent-example`); V `subagent agent.id: a subagent's edit reports its own id, not main` |
 | `agent.host` | always, `claude-code` or `opencode` | U, `harness.verify_run/default.json` (`claude-code`) and `harness.verify_run/agent.host-opencode.json` (`opencode`) |
 | `trigger` | always, `edit`, `task` or `turn-end` | U, `harness.verify_run/default.json` (`edit`), `harness.verify_run/trigger-task.json` (`task`), `harness.verify_run/trigger-turn-end.json` (`turn-end`); V `trigger task: a ticked task reports task and a receipt time` |
 | `status` | always, `passed` or `failed` | U, `harness.verify_run/default.json` (`passed`) and `harness.verify_run/status-failed.json` (`failed`); V `exit_kind signal: a command killed by a signal reports signal and failed` and `exit_kind spawn-error: a missing command reports spawn-error and failed` assert `failed`. `skipped` and `contended` are never sent (below). |
-| `exit_kind` | always, `exit`, `timeout`, `signal` or `spawn-error`; `aborted` never sent | U, `harness.verify_run/default.json` (`exit`), `harness.verify_run/exit_kind-timeout.json` (`timeout`), `harness.verify_run/exit_kind-signal.json` (`signal`), `harness.verify_run/exit_kind-spawn-error.json` (`spawn-error`); V `exit_kind timeout: a command past its timeout reports timeout`, `exit_kind signal: a command killed by a signal reports signal and failed`, `exit_kind spawn-error: a missing command reports spawn-error and failed`; `aborted`: V `aborted: a worker retired at the hook deadline sends no record`, U2, and U's never-sent index rows |
+| `exit_kind` | always, `exit`, `timeout`, `signal` or `spawn-error`; `aborted` never sent | U, `harness.verify_run/default.json` (`exit`), `harness.verify_run/exit_kind-timeout.json` (`timeout`), `harness.verify_run/exit_kind-signal.json` (`signal`), `harness.verify_run/exit_kind-spawn-error.json` (`spawn-error`); V `exit_kind timeout: a command past its timeout reports timeout`, `exit_kind signal: a command killed by a signal reports signal and failed`, `exit_kind spawn-error: a missing command reports spawn-error and failed`; `aborted`: V `aborted: a worker retired at the hook deadline sends no record` proves the runtime sends nothing when the hook deadline retires the worker; U's index carries the never-sent declaration |
 | `duration_ms` | always, integer milliseconds | U, `harness.verify_run/default.json` (`1234`); an untimed result is never sent: U2 |
 | `block_n` | optional; present when charged, absent otherwise | present: U `harness.verify_run/block_n-present.json` (`2`); absent: U `harness.verify_run/default.json`; the absent variants in `src/verify-gate/lib/report.test.mts` tests `passed edit: common fields and no block or phase fields`, `a busy counter carries neither block field`, `no charge carries neither block field` |
 | `block_limit` | optional; present when a limit was reached, absent otherwise | present: U `harness.verify_run/block_limit-present.json` (`10`); absent: U `harness.verify_run/default.json`; the charged and absent variants in `src/verify-gate/lib/report.test.mts` tests `charged turn end carries block_n`, `a refusal for a limit carries block_limit`, `a busy counter carries neither block field`, `no charge carries neither block field` |
@@ -58,12 +74,14 @@ files are compared by default.
 | phase name `build` | `build` | U `harness.verify_run/phases-build.json` (`build:5:1:0`); V `phases: the phase file lines become the normalized phases field` |
 | phase name `test` | `test` | U `harness.verify_run/phases-test.json` (`test:6:1:1`) |
 | phase name `lint` | `lint` | U `harness.verify_run/phases-lint.json` (`lint:7:0`) |
-| phase name `typecheck` | `typecheck` | U `harness.verify_run/phases-typecheck.json` (`typecheck:8:1:0`); V `phases: ...` (`typecheck:6:1:0`) |
-| phase name `other` | `other` (the fallback for a missing or unknown name) | U `harness.verify_run/phases-other.json` (`other:9:1`); V `phases: ...` (`other:7:0`) |
-| `cached` flag | `0` and `1` both appear | `0`: U `harness.verify_run/phases-build.json` and `harness.verify_run/phases-typecheck.json`; `1`: U `harness.verify_run/phases-test.json`; V `phases: ...` (`typecheck:6:1:0`); the test's `assertPhaseCoverage` fails if either flag has no index row |
+| phase name `typecheck` | `typecheck` | U `harness.verify_run/phases-typecheck.json` (`typecheck:8:1:0`); V `phases: the phase file lines become the normalized phases field` (`typecheck:6:1:0`) |
+| phase name `other` | `other` (the fallback for a missing or unknown name) | U `harness.verify_run/phases-other.json` (`other:9:1`); V `phases: the phase file lines become the normalized phases field` (`other:7:0`) |
+| `ok` encoding | `1` when true | U `harness.verify_run/phases-build.json` (`build:5:1:0`) and `harness.verify_run/phases-test.json` (`test:6:1:1`) |
+| `ok` encoding | `0` when false | U `harness.verify_run/phases-lint.json` (`lint:7:0`); V `phases: the phase file lines become the normalized phases field` (`other:7:0`) |
+| `cached` flag | `0` and `1` both appear | `0`: U `harness.verify_run/phases-build.json` and `harness.verify_run/phases-typecheck.json`; `1`: U `harness.verify_run/phases-test.json`; V `phases: the phase file lines become the normalized phases field` (`typecheck:6:1:0`); the test's `assertPhaseCoverage` fails if either flag has no index row |
 | `maxEntries` | `32` | U `harness.verify_run/phases-capped.json` (33 input lines, 32 kept); `src/verify-gate/lib/phases.test.mts` `at most 32 entries are kept, later ones dropped` |
 | `maxMs` | `86400000` | U `harness.verify_run/phases-capped.json` (the first line is capped at `86400000`); `src/verify-gate/lib/phases.test.mts` `ms is rounded and capped at one day` |
-| `maxBytes` | `1048576` | `src/verify-gate/lib/phases.test.mts` `the reader stops at one MiB` |
+| `maxBytes` | `1048576` | `src/verify-gate/lib/phases.test.mts` `the reader stops at one MiB` asserts the constant `PHASE_MAX_BYTES === 1 << 20` and reads a valid line before a 2 MiB invalid tail. The test's only valid line sits before the boundary, so the test does **not** prove that the reader enforces the boundary (unverified); it covers a valid line before a large invalid tail. |
 | entry shape and `cached` presence | `phase:ms:ok[:cached]` | U `harness.verify_run/phases-lint.json` (`lint:7:0`, no `cached`) and `phases-build.json` (`build:5:1:0`, cached present); `src/verify-gate/lib/phases.test.mts` tests `mixed lines: valid ones in order, unknown names are other, cached is kept` and `cached false keeps the flag as 0` |
 
 ### `notSent` rules
@@ -72,12 +90,12 @@ files are compared by default.
 | --- | --- | --- |
 | `harness.versions` | a subagent session start sends nothing | H `a SessionStart whose agent is not main sends nothing` |
 | `harness.versions` | a SessionStart after compaction sends nothing | H `a real SessionStart-compact sends no harness.versions record` |
-| `harness.versions` | no usable endpoint sends nothing | `src/hook-runtime/lib/versions.test.mts` `reportSessionStart sends nothing for a child session, a compaction or no address`; `src/shared/lib/telemetry.test.mts` `readEndpoint returns null` and `readEndpoint trims slashes` |
+| `harness.versions` | no usable endpoint sends nothing | `src/hook-runtime/lib/versions.test.mts` `reportSessionStart sends nothing for a child session, a compaction or no address` (sender-level: the fake send is never called with no address) |
 | `harness.versions` | an exhausted send budget sends nothing | `src/hook-runtime/lib/versions.test.mts` `reportSessionStart starts no request when preparation spent the budget` |
 | `harness.verify_run` | `skipped` and `contended` send nothing | U2 (both `runRecord` calls return `null`); U's never-sent index rows for `status` |
 | `harness.verify_run` | an untimed result sends nothing | U2 (`durationMs: Number.NaN` returns `null`) |
 | `harness.verify_run` | an aborted run sends nothing | V `aborted: a worker retired at the hook deadline sends no record`; U's never-sent index row for `exit_kind: aborted` |
-| `harness.verify_run` | no usable endpoint sends nothing | `src/shared/lib/telemetry.test.mts` `readEndpoint returns null` |
+| `harness.verify_run` | no usable endpoint sends nothing | `src/hook-runtime/lib/opencode-send.test.mts` `sendReports posts nothing without a report, a closed deadline or an address` (sender-level: the fake send is never called with no address) |
 | `harness.verify_run` | a sender whose deadline passed sends nothing | `src/hook-runtime/lib/opencode-send.test.mts` `sendReports posts nothing without a report, a closed deadline or an address` |
 
 ## Coverage gap from attempt 1: the 19 cells
@@ -95,17 +113,17 @@ parser and therefore the Parsing level.
 | 5 | `exit_kind` = `timeout` | Parsing | receiver | server-config#17 |
 | 6 | `exit_kind` = `aborted` | Parsing | receiver | server-config#17 |
 | 7 | `time_source` = `receipt-late` | Parsing | receiver | server-config#17 |
-| 8 | `time_source` = `receipt` | Serialization | producer | U, case `harness.verify_run/default.json` (and V `trigger task: ...` on the real hook) |
+| 8 | `time_source` = `receipt` | Serialization | producer | U, case `harness.verify_run/default.json` (and V `trigger task: a ticked task reports task and a receipt time` on the real hook) |
 | 9 | `trigger` = `task` | Parsing | receiver | server-config#17 |
 | 10 | `agent.id` = subagent id | Construction | producer | U, case `harness.verify_run/agent.id-agent-example.json` |
 | 11 | `agent.id` = subagent id | Serialization | producer | U, case `harness.verify_run/agent.id-agent-example.json`; V `subagent agent.id: a subagent's edit reports its own id, not main` |
 | 12 | `build.config` = hash present | Serialization | producer | H `a real SessionStart-startup sends build.config and harness.config` |
 | 13 | phase name `build` | Serialization | producer | U, case `harness.verify_run/phases-build.json`; V `phases: the phase file lines become the normalized phases field` |
 | 14 | phase name `typecheck` | Construction | producer | U, case `harness.verify_run/phases-typecheck.json` (`encodePhases` of a typecheck line) |
-| 15 | phase name `typecheck` | Serialization | producer | U, case `harness.verify_run/phases-typecheck.json`; V `phases: ...` |
+| 15 | phase name `typecheck` | Serialization | producer | U, case `harness.verify_run/phases-typecheck.json`; V `phases: the phase file lines become the normalized phases field` |
 | 16 | phase name `typecheck` | Parsing | receiver | server-config#17 |
 | 17 | phase name `other` | Parsing | receiver | server-config#17 |
-| 18 | `phases` flag `cached` = `0` | Serialization | producer | U, cases `harness.verify_run/phases-build.json` and `harness.verify_run/phases-typecheck.json`; V `phases: ...` (`typecheck:6:1:0`) |
+| 18 | `phases` flag `cached` = `0` | Serialization | producer | U, cases `harness.verify_run/phases-build.json` and `harness.verify_run/phases-typecheck.json`; V `phases: the phase file lines become the normalized phases field` (`typecheck:6:1:0`) |
 | 19 | `phases` flag `cached` = `0` | Parsing | receiver | server-config#17 |
 
 ## Demonstration
@@ -261,3 +279,7 @@ harness-contract: base comparison skipped (Command failed: git show f599df7efa2f
 fatal: path 'contracts/harness-events/contract.json' exists on disk, but not in 'f599df7efa2f7b2cce8f5c40c9a9cd63de564427'
 )
 ```
+
+These three commands were run again after the Fix round 1 corrections to this file and gave the
+same results: `11 skill(s), 0 error(s), 0 warning(s)`, `✔ Validation passed`, and `pnpm run check`
+exit 0 with the integration run at `880` tests, `0` failed.
