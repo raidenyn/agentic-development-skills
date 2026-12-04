@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Install the fork's unavailable-reviewer rule in this repository's Superspec copy and add one decision-policy row that points to it.
+**Goal:** Install the fork's Review rule at `749ba1c` in this repository's Superspec copy and add one decision-policy row that points to it.
 
-**Architecture:** Two independent pieces of work, done in order. First, `superspec-setup` update mode brings `openspec/schemas/superspec/` from fork commit `d8c3247` to `4b5cccd`. Then one pointer row goes into the policy template and, worded the same, into this repository's policy. A test that counts the template's rows changes first.
+**Architecture:** Two independent pieces of work, done in order. First, `superspec-setup` update mode brings `openspec/schemas/superspec/` from fork commit `d8c3247` to `749ba1c`. At that commit the review rule lives in `rules/review.md`; `schema.yaml` delegates to it. Then one pointer row goes into the policy template and, worded the same, into this repository's policy. A test that counts the template's rows changes first.
 
 **Task ticking:** tick each `tasks.md` item when its plan step is done (1.1–1.5 in Task 1, 2.1–2.5 in Task 2, 3.1–3.3 in Task 3), not all at the end.
 
@@ -14,49 +14,50 @@
 
 ## Global Constraints
 
-- Fork commit to install: `4b5cccd6f4d9ff58e0c088aaf53612d8ff7024cb`. Stop if fork `main` differs.
+- Fork commit to install: `749ba1c482da108572b6cc341ab8a36570e4eaf4`. Stop and ask if fork `main` differs.
 - The stamped copy changes only through `superspec-setup` update mode; never edit `openspec/schemas/superspec/` by hand.
 - Row text, used byte for byte in both policy files:
-  `| A review round or the writable fix after the cap fails, or that fix makes a stray write, while its reviewer is not on the session's own model (a child that cannot start counts as failing) | Follow the schema's "Separate review" rule; it decides the retry, the fallback and the listing. Every stop of that rule that waits for the owner, a stray write and the writable fix's "stop as on a stray write" included, is an Ask under this policy. This row does not cover a round or fix whose reviewer is already on the session's own model: follow the schema's rule there too, its stops being Asks the same way |`
+  `| A review round or the writable fix after the cap fails, or that fix makes a stray write, while its reviewer is not on the session's own model (a child that cannot start counts as failing) | Follow the schema's "Review rule"; it decides the retry, the fallback and the listing. Every stop of that rule that waits for the owner, a stray write and the writable fix's "stop as on a stray write" included, is an Ask under this policy. This row does not cover a round or fix whose reviewer is already on the session's own model: follow the schema's rule there too, its stops being Asks the same way |`
 - Row place: right after the row starting `| A procedural question from a framework skill`, before the first row starting `| In a conductor run`. `| No row fits | Ask |` stays last.
 - Owner gates (never procedural; outside a conductor run ask in the session, inside one in the task's T3 thread): `main` moved, a section 3 clash or `contradiction`, a section 4 finding, a section 6 failed check or `unapproved change`, the section 8 approval.
 - Commit messages follow Conventional Commits.
 
 ## Review Focus
 
-- Fork `main` moved past `4b5cccd` between planning and apply → stop before the merge block (Task 1 Step 2).
+- Fork `main` moved past `749ba1c` between planning and apply → stop before the merge block (Task 1 Step 2).
 - A reader meets a reviewer on the session's own model that fails its first round → the row sends them to the schema, not to "No row fits" (the closing clause; checked by the phrase in Task 2 Step 1).
 - The row lands among the conductor rows or after "No row fits" → placement assertion in Task 2 Step 1.
 - The two policy files drift apart → `diff` in Task 2 Step 5.
-- Only some "Separate review:" paragraphs carry the new rule → joined-line count in Task 1 Step 6.
+- The rule moved from `schema.yaml` to `rules/review.md`, and the schema folder gains shared rule files → Task 1 Step 6 checks the rule file and the report's 7 rows.
 
 ---
 
-### Task 1: Update the schema copy to fork `4b5cccd`
+### Task 1: Update the schema copy to fork `749ba1c`
 
 **Files:**
-- Modify (by update mode only): `openspec/schemas/superspec/schema.yaml`, `INTEGRATION.md`, `README.md`, `.superspec-source.yaml`
-- Create (by update mode): `openspec/superspec-updates/<YYYY-MM-DD>-4b5cccd.md`
+- Modify (by update mode only): `openspec/schemas/superspec/schema.yaml`, `INTEGRATION.md`, `README.md`, `templates/brainstorm.md`, `.superspec-source.yaml`
+- Create (by update mode): `openspec/schemas/superspec/rules/question-boundary.md`, `rules/review.md`, `rules/stop-check.md`, `openspec/superspec-updates/<YYYY-MM-DD>-749ba1c.md`
 
 **Interfaces:**
 - Consumes: the stamp `commit: d8c324730ce59f65ec248b004b0e5e521bb71dd4`.
-- Produces: a schema copy whose "Separate review" paragraphs hold the retry-then-fallback rule; Task 2's row points to it.
+- Produces: a schema copy whose `rules/review.md` holds the retry-then-fallback rule; Task 2's row points to it.
 
 - [ ] **Step 1: Confirm the folder is clean.** Run `git status --porcelain --ignored -- openspec/schemas/superspec`. Expected: no output.
-- [ ] **Step 2: Prepare (update.md section 1).** Run section 1's `openspec validate --all` check first (expected `0 failed`; stop if not), then the prepare block as written. Compare its `theirs:` line with `4b5cccd6f4d9ff58e0c088aaf53612d8ff7024cb`. If they differ: delete `$work`, stop, and ask the owner (gate "`main` moved").
-- [ ] **Step 3: Merge, Resolve, Consistency check (sections 2–4).** Expected: `from-fork` for `INTEGRATION.md`, `README.md`, `schema.yaml`; `unchanged` for all 9 templates; no consistency finding. Anything else: stop and ask the owner, writing nothing for it first.
+- [ ] **Step 2: Prepare (update.md section 1).** Run section 1's `openspec validate --all` check first (expected `0 failed`; stop if not), then the prepare block as written. Compare its `theirs:` line with `749ba1c482da108572b6cc341ab8a36570e4eaf4`. If they differ: delete `$work`, stop, and ask the owner (gate "`main` moved").
+- [ ] **Step 3: Merge, Resolve, Consistency check (sections 2–4).** Expected: `from-fork` for `INTEGRATION.md`, `README.md`, `schema.yaml`, `rules/question-boundary.md`, `rules/review.md`, `rules/stop-check.md` and `templates/brainstorm.md`; `unchanged` for the other 8 templates; no consistency finding. Anything else: stop and ask the owner, writing nothing for it first.
 - [ ] **Step 4: Apply and Checks (sections 5–6).** Expected: every check passes. A failed check or an `unapproved change` is an owner gate.
 - [ ] **Step 5: Report (section 7).** In the report draft, add under the header:
-  `- Fork PRs: raidenyn/superspec#5 (review-model-unavailable), raidenyn/superspec#6 (contain-opencode-writable-fix)`
-  (a deliberate addition to the section 7 header, so the report names the fork PRs it installs) and give each "taken from the fork" row a one-line summary of what the file gained (retry/fallback and `Verdict:` line, contained writable fix and stray-write stop; INTEGRATION.md failed-round signals and the OpenCode `--standalone` fixer; README fork notes), in the style of `openspec/superspec-updates/2026-12-03-d8c3247.md`.
+  `- Fork PRs: raidenyn/superspec#5 (review-model-unavailable), raidenyn/superspec#6 (contain-opencode-writable-fix), raidenyn/superspec#7 (batch-artifact-review)`
+  (a deliberate addition to the section 7 header, so the report names the fork PRs it installs) and give each "taken from the fork" row a one-line summary of what the file gained: `rules/review.md` and its retry/fallback, stray-write stop and Review guard; `rules/stop-check.md`; `rules/question-boundary.md`; `schema.yaml`'s delegation to the rule files; `templates/brainstorm.md`'s Review mode; `INTEGRATION.md`'s reviewer references; `README.md`'s review notes, in the style of `openspec/superspec-updates/2026-12-03-d8c3247.md`.
 - [ ] **Step 6: Check the result.**
-  - `sed -n 's/^commit: //p' openspec/schemas/superspec/.superspec-source.yaml` → `4b5cccd6f4d9ff58e0c088aaf53612d8ff7024cb`
-  - the report has the `Fork PRs:` line and three "taken from the fork" rows
-  - `grep -c "decide by the policy" openspec/schemas/superspec/schema.yaml openspec/schemas/superspec/INTEGRATION.md` → `<path>:0` for both (exit 1 expected)
-  - `tr -s ' \n' ' ' < openspec/schemas/superspec/schema.yaml | grep -o 'Retry a failed round once' | wc -l` equals `grep -c "Separate review:" openspec/schemas/superspec/schema.yaml` (6)
+  - `sed -n 's/^commit: //p' openspec/schemas/superspec/.superspec-source.yaml` → `749ba1c482da108572b6cc341ab8a36570e4eaf4`
+  - the report has the `Fork PRs:` line and 7 "taken from the fork" rows
+  - `git grep -n "decide by the policy" -- openspec/schemas/superspec` prints nothing (exit 1 expected)
+  - `grep -c "Retry a failed round once" openspec/schemas/superspec/rules/review.md` prints `1`
+  - `grep -q "## Review rule" openspec/schemas/superspec/rules/review.md` passes
   - `openspec schema validate superspec` passes
 - [ ] **Step 7: Owner gate (section 8).** Run the two section 8 review commands, show the owner their output and the report, and wait for approval. The section 7 report block already records the report's hash; if the report changes after it, show it again and rerun that block before approval.
-- [ ] **Step 8: Commit.** Run the section 8 commit block (it stages only the schema folder and the report; its message is `chore: update the Superspec schema to 4b5cccd`).
+- [ ] **Step 8: Commit.** Run the section 8 commit block (it stages only the schema folder and the report; its message is `chore: update the Superspec schema to 749ba1c`).
 
 ### Task 2: Add the unavailable-reviewer row (test first)
 
@@ -70,7 +71,7 @@
 - Produces: nothing later tasks call.
 
 - [ ] **Step 1: Write the failing test.** In "policy template has the required rows":
-  - add to the phrases list: `'a child that cannot start counts as failing'`, `"whose reviewer is already on the session's own model"`, `'is an Ask under this policy'`, `'or that fix makes a stray write'`;
+  - add to the phrases list: `'a child that cannot start counts as failing'`, `"whose reviewer is already on the session's own model"`, `'is an Ask under this policy'`, `'or that fix makes a stray write'`, `'Review rule'`;
   - change `assert.equal(rows.length - 2, 15, 'the fifteen decision rows, plus a header and separator')` to `16` / `'the sixteen decision rows, plus a header and separator'`;
   - add after the conductor-rows assertion:
 

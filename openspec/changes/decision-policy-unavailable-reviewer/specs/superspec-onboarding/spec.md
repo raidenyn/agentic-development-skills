@@ -5,12 +5,12 @@
 The template SHALL hold one row for a review round or the writable fix after the cap that fails, or a writable fix
 that makes a stray write, while its reviewer is not on the session's own model, a child that cannot start counting as
 failing. Its action SHALL be to follow the
-schema's "Separate review" rule. The row SHALL come after the row for procedural framework questions and before the
+schema's "Review rule". The row SHALL come after the row for procedural framework questions and before the
 first row starting "In a conductor run".
 
 #### Scenario: Unavailable reviewer finds a row
 - **WHEN** a policy reader looks up a review round whose reviewer, not on the session's own model, exited non-zero
-- **THEN** the template has a row for it whose action points to the schema's "Separate review" rule, and "No row fits" does not apply
+- **THEN** the template has a row for it whose action points to the schema's "Review rule", and "No row fits" does not apply
 
 #### Scenario: Every kind of failed round is covered
 - **WHEN** a policy reader looks up a review round whose reviewer, not on the session's own model, gave no `Verdict:` line, or could not be started
@@ -18,7 +18,7 @@ first row starting "In a conductor run".
 
 #### Scenario: Writable fix is covered
 - **WHEN** a policy reader looks up the writable fix after the cap, whose reviewer is not on the session's own model, and that exited non-zero or could not start
-- **THEN** the unavailable-reviewer row covers it and points to the schema's "Separate review" rule
+- **THEN** the unavailable-reviewer row covers it and points to the schema's "Review rule"
 
 #### Scenario: A fix that fails for good is an Ask
 - **WHEN** the writable fix fails for good after the fallback and the schema says to stop as on a stray write

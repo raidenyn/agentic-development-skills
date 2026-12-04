@@ -10,26 +10,32 @@ What exists today:
 - This repository's schema copy (`openspec/schemas/superspec/`) is stamped at fork commit `d8c3247`. Its "Separate
   review" paragraph still says "when the host cannot start a child agent on that instance, model and effort, decide by
   the policy". `openspec/decision-policy.md` has no row for that case, so "No row fits → Ask" applies.
-- The fork `raidenyn/superspec` has since merged two schema changes to `main` (now `4b5cccd`):
+- The fork `raidenyn/superspec` has since merged three schema changes to `main` (now `749ba1c`):
   - PR #5 (`review-model-unavailable`): a round fails on a non-zero exit, a missing `Verdict:` line or a child that
     cannot start. A failed round is retried once. Then the rest of the review runs on the session's own model, and
     the switch is listed under "Decided without you". When a reviewer already on the session's own model fails a
     round and its retry, the run stops and asks in the task thread. The "decide by the policy" sentence is gone.
   - PR #6 (`contain-opencode-writable-fix`): the writable fix after the cap is contained, and a stray write stops the
     step.
-- The issue's precondition ("once the fork change is merged") holds, so the schema update is in scope.
+  - PR #7 (`batch-artifact-review`): the review rule moves to the shared `rules/review.md`, the schema gains
+    `rules/question-boundary.md` and `rules/stop-check.md`, `schema.yaml` delegates to them, and
+    `templates/brainstorm.md` gains the Review mode section. The review rule keeps PR #5/#6's retry, fallback and
+    stray-write text.
+- The issue's precondition ("once the fork change is merged") holds, so the schema update is in scope. The fork's
+  `main` moved from `4b5cccd` to `749ba1c` after planning; the owner chose to retarget to `749ba1c` rather than pin
+  the older commit, so the update installs PR #7 too.
 - The policy template `skills/superspec-setup/references/decision-policy.md` matches this repository's policy line for
   line. The `unattended-run-setup` spec requires the policy to hold every template line, and allows extra rows only
   as the repository's own.
 
 The change:
 
-1. Update the schema copy from `d8c3247` to fork commit `4b5cccd` (the fork's `main` today) through `superspec-setup` update mode. This
-   writes the update report in `openspec/superspec-updates/` and rewrites the stamp.
+1. Update the schema copy from `d8c3247` to fork commit `749ba1c` (the fork's `main` today) through `superspec-setup` update mode. This
+   installs PRs #5, #6 and #7, writes the update report in `openspec/superspec-updates/` and rewrites the stamp.
 2. Add one row to `openspec/decision-policy.md`, placed before the "In a conductor run" rows (it applies in every
    session) and so before "No row fits". The row covers a review round, or the writable fix after the cap, that fails
    while its reviewer is not on the session's own model, from the first failure on (the retry included); a child that
-   cannot start counts as failing, as in the schema. Its action is to follow the schema's "Separate review" rule, with
+   cannot start counts as failing, as in the schema. Its action is to follow the schema's "Review rule", with
    no policy decision. The row names the case it leaves out, a round or fix whose reviewer is already on the
    session's own model (the fallback included): the schema's rule applies there too. Every stop of the rule that
    waits for the owner (the stop-and-ask, and the writable fix's "stop as on a stray write") counts as an Ask under
@@ -62,9 +68,22 @@ The change:
   "decide by the policy", which the row would answer the wrong way.
 - **Why not chosen**: The fork change is merged, so both land together, schema first.
 
+### Alternative D: Pin `4b5cccd`
+- **Approach**: Install only the planned commit, using a temporary local mirror so update mode sees `4b5cccd` as `main`.
+- **Pros**: Keeps the change to PR #5/#6 and the original plan.
+- **Cons**: Needs an exception to update mode's "merge fork main" rule; the copy would be one commit behind main; a
+  later update would install PR #7 anyway.
+- **Why not chosen**: The owner chose current `main` (`749ba1c`) and accepted the larger update.
+
+### Alternative E: Stop and wait
+- **Approach**: Deliver no schema update or policy row until the fork's `main` settles.
+- **Pros**: No scope growth.
+- **Cons**: Issue #135 stays undelivered; the policy gap remains.
+- **Why not chosen**: The owner chose to retarget and finish the change.
+
 ## Agreed Approach
 
-Update the schema copy to fork `main` through `superspec-setup` update mode, then add one pointer row to both the
+Update the schema copy to fork `main` (`749ba1c`) through `superspec-setup` update mode, then add one pointer row to both the
 template and this repository's policy. This follows the issue and uses the template choice from Alternative A's cons.
 The row points to the schema and restates none of the rule. It names the session's-own-model failure as not covered,
 so the schema's stop-and-ask stays the answer there and nobody reads the row as permission to continue.
@@ -72,27 +91,30 @@ so the schema's stop-and-ask stays the answer there and nobody reads the row as 
 ## Key Decisions
 
 - Row text (both files):
-  `| A review round or the writable fix after the cap fails, or that fix makes a stray write, while its reviewer is not on the session's own model (a child that cannot start counts as failing) | Follow the schema's "Separate review" rule; it decides the retry, the fallback and the listing. Every stop of that rule that waits for the owner, a stray write and the writable fix's "stop as on a stray write" included, is an Ask under this policy. This row does not cover a round or fix whose reviewer is already on the session's own model: follow the schema's rule there too, its stops being Asks the same way |`
+  `| A review round or the writable fix after the cap fails, or that fix makes a stray write, while its reviewer is not on the session's own model (a child that cannot start counts as failing) | Follow the schema's "Review rule"; it decides the retry, the fallback and the listing. Every stop of that rule that waits for the owner, a stray write and the writable fix's "stop as on a stray write" included, is an Ask under this policy. This row does not cover a round or fix whose reviewer is already on the session's own model: follow the schema's rule there too, its stops being Asks the same way |`
 - The row goes after "A procedural question from a framework skill…" and before the first "In a conductor run" row.
   It applies in and out of conductor runs.
-- The schema update takes the whole fork `main` (PRs #5 and #6), because update mode installs a fork commit, not a
+- The schema update takes the whole fork `main` (PRs #5, #6 and #7), because update mode installs a fork commit, not a
   single change.
-- The fork commit is pinned at `4b5cccd`. If the fork's `main` has moved past it when the change is built, stop and
-  re-plan rather than install unreviewed commits.
+- The owner chose `749ba1c` after the fork moved past `4b5cccd`; the update therefore installs PR #7 as well, and the
+  policy row points to the new "Review rule" section.
+- The fork commit is `749ba1c`, the fork's `main` when the change was retargeted. If `main` has moved again when the
+  change is built, stop and ask rather than install unreviewed commits.
 - Specs: in `superspec-onboarding`, an ADDED requirement for the template row, and the "conductor run rows"
   requirement MODIFIED to match the template: its text gains the "task's Start section or a gate in the plan" row and
   its scenario says five rows instead of four (the template has five; the count was already wrong). In
   `unattended-run-setup`, an ADDED requirement for this repository's policy row, and "Superspec copy at the fork's
-  main" MODIFIED with a scenario that the copy has the retry-and-fallback rule and no "decide by the policy" sentence.
+  main" MODIFIED with scenarios that `rules/review.md` has the Review rule, retry/fallback and stray-write stop, and
+  the schema folder has no "decide by the policy" sentence.
 
 ## Decided without you
 
 - The row also goes into the `superspec-setup` template, not only this repository's policy (the issue names only the
   repository's policy). Reason: the case comes from the fork schema, which every repository with the template uses.
   This is an additive extension of the template contract.
-- The schema update takes the fork's PR #6 (`contain-opencode-writable-fix`) as well as PR #5, because update mode
-  installs the fork's `main` commit as a whole. PR #6 adds stops: a stray write by the writable fix, or a fix that
-  fails for good, stops the step whatever the policy says.
+- The schema update takes the fork's PRs #5, #6 and #7, because update mode installs the fork's `main` commit as a
+  whole. PR #6 adds stops: a stray write by the writable fix, or a fix that fails for good, stops the step whatever
+  the policy says. PR #7 moves the review rule to `rules/review.md` and adds the shared rule files.
 - The `superspec-onboarding` "conductor run rows" scenario says "four rows starting 'In a conductor run'"; the
   template has five, and the requirement text leaves out the "task's Start section or a gate in the plan" row.
   Both are corrected in this change, since the requirement is touched anyway.
