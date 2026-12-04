@@ -12,5 +12,5 @@
 - **THEN** `pnpm run check` exits 0
 
 #### Scenario: Unacknowledged contract change
-- **WHEN** a file under `contracts/harness-events/` changed and was not acknowledged
+- **WHEN** a fingerprinted contract file (the contract, an example body, a contract test, the guard, or a fixture those tests read) changed and was not acknowledged
 - **THEN** `pnpm run check` fails at the contract check, after the tests
