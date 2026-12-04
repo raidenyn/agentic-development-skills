@@ -141,6 +141,14 @@ Batched review: 5 rounds, clean
   the fingerprint still runs there. No CI workflow change (open choice; policy: decide).
 - Attempt 1's plan (`freeze-harness-event-fields` on branch `fix/108-freeze-the-harness-event-field-names`)
   is not carried over: the owner rewrote the scope; only its coverage matrix is reused as input.
+### Head review (PR #141)
+
+- Reviewer routing: the run mark's cell `claudeAgent/claude-opus-5-5#medium` was not used; the repository's role routing put the review on the `reviewer` child (openai/gpt-6.2-sol, high effort). Cost if wrong: the review ran on a different model than the conductor's cell names.
+- Round 1: 5 high, 2 low — guard shape validation, posted-value and envelope checks, verify cache, the host-time example, and the example inventory; plus the tools rule and README evidence. Fixed.
+- Round 2: 4 high, 2 low — full contract shape, exact wire declarations, recursive inventory, and the docs-only verify path; plus the lock rule and PR evidence. Fixed.
+- Round 3: 1 high, 3 low — structured timestamp/phase-line declarations, the guard's `envelope.body`, the duration wording, and PR evidence. Fixed.
+- Round 4: 3 high, 1 low — optional phase input, an additive phase name, and a distinct serializer clock; plus evidence. Fixed.
+- Round 5 (cap): 1 high, 2 low — compare the phase names with the reader's exported allowlist, require the `valuesFrom` target, and fix the README/evidence timestamps. Fixed after the cap by the controller (small review findings), with the unit, integration and full checks passing; outcome `capped`.
 
 ## Open Questions
 
