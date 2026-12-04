@@ -305,14 +305,24 @@ function isEventSpec(value: unknown): value is EventSpec {
   );
 }
 
-/** The documented phase-line shape: a string entry per documented field, plus an optional cached. */
+/** One documented phase-line field: a type in the reader's set and a required flag. */
+const PHASE_LINE_TYPES = ['string', 'number', 'boolean'];
+
+function isPhaseLineField(value: unknown): value is Record<string, unknown> {
+  return isRecord(value) && PHASE_LINE_TYPES.includes(value.type as string) && typeof value.required === 'boolean';
+}
+
+/** The documented phase-line shape: four typed fields, with the phase names and fallback on phase. */
 function isPhaseLine(value: unknown): boolean {
+  if (!isRecord(value) || !isPhaseLineField(value.phase)) return false;
+  const phase = value.phase;
   return (
-    isRecord(value) &&
-    typeof value.phase === 'string' &&
-    typeof value.ms === 'string' &&
-    typeof value.ok === 'string' &&
-    (value.cached === undefined || typeof value.cached === 'string')
+    isStringArray(phase.values) &&
+    phase.values.length > 0 &&
+    typeof phase.fallback === 'string' &&
+    isPhaseLineField(value.ms) &&
+    isPhaseLineField(value.ok) &&
+    isPhaseLineField(value.cached)
   );
 }
 
@@ -339,9 +349,10 @@ function isEnvelope(value: unknown): boolean {
     isRecord(value.resource) &&
     typeof value.resource['service.name'] === 'string' &&
     typeof value.scope === 'string' &&
-    (typeof value.body === 'string' || (isRecord(value.body) && typeof value.body.from === 'string')) &&
+    isRecord(value.body) &&
+    value.body.from === 'event.name' &&
     isRecord(value.timeUnixNano) &&
-    typeof value.timeUnixNano.encoding === 'string' &&
+    value.timeUnixNano.kind === 'milliseconds-plus-000000' &&
     isRecord(value.timeUnixNano.sources) &&
     typeof value.timeUnixNano.sources['harness.versions'] === 'string' &&
     typeof value.timeUnixNano.sources['harness.verify_run'] === 'string' &&

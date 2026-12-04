@@ -10,10 +10,10 @@
       "from": "event.name"
     },
     "timeUnixNano": {
-      "encoding": "the record timeMs as an integer + 000000, written as a decimal string",
+      "kind": "milliseconds-plus-000000",
       "sources": {
-        "harness.versions": "normally the send time in ms (Date.now when postRecords serializes) + 000000, because reportSessionStart passes no timeMs; a record timeMs that passes the serializer's test would be used instead",
-        "harness.verify_run": "the trigger time in ms from timeOf (a finite and positive hostCreatedAt, else a finite and positive receivedAt, else the fallback clock at record build), stored as the record timeMs, + 000000; if that timeMs is not finite and positive, or its truncation is not a safe integer, postRecords substitutes its own send time"
+        "harness.versions": "send",
+        "harness.verify_run": "record"
       }
     },
     "types": {
@@ -174,7 +174,7 @@
           "type": "int",
           "presence": "always",
           "values": null,
-          "rule": "Wall time of the whole run in integer milliseconds, encoded as intValue, a decimal string. An untimed result is never sent (see notSent)."
+          "rule": "The wall time of the command run only (`runCommand`), from just before it starts to just after it returns, rounded to integer milliseconds and encoded as intValue, a decimal string; it excludes the lock wait, content-key and changed-file work, phase-file reading and pass/block bookkeeping. An untimed result is never sent (see notSent)."
         },
         "block_n": {
           "type": "int",
@@ -237,10 +237,10 @@
   },
   "phaseReport": {
     "line": {
-      "phase": "string; one of the phase names, else other; a missing or non-string phase becomes other",
-      "ms": "number; finite and >= 0, rounded and capped at maxMs; any other value rejects the whole line",
-      "ok": "boolean; any other value rejects the whole line",
-      "cached": "boolean, optional; a present non-boolean value rejects the whole line"
+      "phase": { "type": "string", "required": true, "values": ["build", "test", "lint", "typecheck", "other"], "fallback": "other" },
+      "ms": { "type": "number", "required": true, "min": 0, "round": true, "max": "maxMs" },
+      "ok": { "type": "boolean", "required": true },
+      "cached": { "type": "boolean", "required": false }
     },
     "names": [
       "build",

@@ -24,16 +24,17 @@ Every event is one OTLP/HTTP JSON log record posted to `<endpoint>/v1/logs`.
 | `resource.attributes` | `service.name` = `agent-harness` |
 | `scopeLogs[].scope.name` | `agent-harness` |
 | `logRecords[].body` | the event name as a `stringValue` |
-| `logRecords[].timeUnixNano` | the event time in integer milliseconds + `000000`, as a decimal string |
+| `logRecords[].timeUnixNano` | the event time in integer milliseconds + `000000`, as a decimal string: the declaration is `kind` = `milliseconds-plus-000000` with per-event `sources` below |
 | `logRecords[].attributes` | the attributes below, encoded as `stringValue` or `intValue` (an `intValue` is a decimal string) |
 
-The time is per event:
+The time is per event, and `contract.json` names each event's source:
 
-- `harness.verify_run`: the trigger time `timeOf` recorded, stored as the record's `timeMs`: a finite
-  and positive `hostCreatedAt`, else a finite and positive `receivedAt`, else the fallback clock at
-  record build. An invalid but present `hostCreatedAt` takes the non-host path.
-- `harness.versions`: the send time (`Date.now` when `postRecords` serializes), because
-  `reportSessionStart` passes no `timeMs`.
+- `harness.verify_run` (`sources` `record`): the trigger time `timeOf` recorded, stored as the
+  record's `timeMs`: a finite and positive `hostCreatedAt`, else a finite and positive `receivedAt`,
+  else the fallback clock at record build. An invalid but present `hostCreatedAt` takes the non-host
+  path.
+- `harness.versions` (`sources` `send`): the send time (`Date.now` when `postRecords` serializes),
+  because `reportSessionStart` passes no `timeMs`.
 
 In both cases `postRecords` truncates the record's `timeMs` and substitutes its own send time when the
 original is not finite and positive or the truncation is not a safe integer.
@@ -71,7 +72,7 @@ means a free value governed by its rule.
 | `trigger` | string | always | `edit`, `task`, `turn-end` | What started the gate run. |
 | `status` | string | always | `passed`, `failed` | `passed` only when `exit_kind` is `exit` and the process exited 0; `failed` otherwise, including a command that failed to start (`spawn-error`). A run the gate never attempted (`skipped`, `contended`) sends nothing. |
 | `exit_kind` | string | always | `exit`, `timeout`, `signal`, `spawn-error` | A normal process exit, the run's timeout, a signal, or a command that could not be started. A failed launch is still a sent `failed` run. `aborted` is never sent. |
-| `duration_ms` | int | always | free | Wall time of the whole run in integer milliseconds. |
+| `duration_ms` | int | always | free | The wall time of the command run only (`runCommand`), from just before it starts to just after it returns, rounded to integer milliseconds; it excludes the lock wait, content-key and changed-file work, phase-file reading and pass/block bookkeeping. |
 | `block_n` | int | optional | free | Turn end only, when the failure was charged: the number of this block, counting earlier charges with the same failure identity. Absent for other triggers, a busy counter, or a refused block. |
 | `block_limit` | int | optional | free | Turn end only, when the failure was not charged because a limit was reached: either `maxBlocks` or the session backstop. Absent for other triggers, a busy counter, or an accepted block. |
 | `phases` | string | optional | free | The valid phase file entries joined by `,` in file order, at most `maxEntries`, read from at most the first `maxBytes` (1 MiB) of a regular file. Absent when the file is missing, unreadable, not a regular file, or has no valid line; valid lines past 1 MiB are ignored. |
@@ -109,12 +110,14 @@ The gate sets `VERIFY_PHASES_FILE`. The verify command may append one JSON line 
 {"phase": "build", "ms": 1200, "ok": true, "cached": false}
 ```
 
-- `phase` is one of `build`, `test`, `lint`, `typecheck`, `other`. The contract's `names` lists them;
-  any other name becomes `other`, and a missing or non-string phase also becomes `other`.
-- `ms` is a finite number `>= 0`; it is rounded and capped at `maxMs` (86 400 000, one day). Any other
-  value rejects the whole line.
-- `ok` is a boolean; any other value rejects the whole line.
-- `cached` is an optional boolean; a present non-boolean value rejects the whole line.
+- `line` declares each field:
+
+  | Field | Type | Required | Rule |
+  | --- | --- | --- | --- |
+  | `phase` | string | yes | one of `values` (`build`, `test`, `lint`, `typecheck`, `other`); any other name becomes `fallback` (`other`), and a missing or non-string phase also becomes `other`. |
+  | `ms` | number | yes | finite and `>= min` (0); `round`ed and capped at `max` (`maxMs`, 86 400 000). Any other value rejects the whole line. |
+  | `ok` | boolean | yes | any other value rejects the whole line. |
+  | `cached` | boolean | no | a present non-boolean value rejects the whole line. |
 
 The gate reads at most the first `maxBytes` (1 MiB) of a regular file. A missing, unreadable or
 non-regular file yields no phases, and valid lines past 1 MiB are ignored. It reads the valid lines

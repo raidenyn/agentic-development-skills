@@ -57,8 +57,8 @@ function contract(): Contract {
       scope: 'agent-harness',
       body: { from: 'event.name' },
       timeUnixNano: {
-        encoding: 'milliseconds + 000000, as a decimal string',
-        sources: { 'harness.versions': 'send time', 'harness.verify_run': 'trigger time' },
+        kind: 'milliseconds-plus-000000',
+        sources: { 'harness.versions': 'send', 'harness.verify_run': 'record' },
       },
       types: { int: 'intValue', string: 'stringValue' },
     },
@@ -87,10 +87,15 @@ function contract(): Contract {
     },
     phaseReport: {
       line: {
-        phase: 'string; one of the phase names',
-        ms: 'number; finite and >= 0',
-        ok: 'boolean',
-        cached: 'boolean, optional',
+        phase: {
+          type: 'string',
+          required: true,
+          values: ['build', 'test', 'lint', 'typecheck', 'other'],
+          fallback: 'other',
+        },
+        ms: { type: 'number', required: true, min: 0, round: true, max: 'maxMs' },
+        ok: { type: 'boolean', required: true },
+        cached: { type: 'boolean', required: false },
       },
       names: ['build', 'test', 'lint', 'typecheck', 'other'],
       entry: 'phase:ms:ok[:cached]',
@@ -448,6 +453,30 @@ test('check fails on an acknowledged head whose phaseReport.maxBytes was deleted
   const root = tempRoot();
   const head = contract();
   delete (head.phaseReport as { maxBytes?: number }).maxBytes;
+  writeContractFile(root, head);
+  acknowledged(root, 'malformed head');
+  const result = capture(() => main(['check'], { root, git: noGit }));
+  assert.equal(result.code, 1, result.stdout + result.stderr);
+  assert.ok(result.stdout.includes(`harness event contract changed: ${CONTRACT_JSON}.`), result.stdout);
+  assert.ok(result.stdout.includes('Tell the user before going on'), result.stdout);
+});
+
+test('check fails on an acknowledged head whose envelope.body is a string', () => {
+  const root = tempRoot();
+  const head = contract();
+  head.envelope.body = 'event.name';
+  writeContractFile(root, head);
+  acknowledged(root, 'malformed head');
+  const result = capture(() => main(['check'], { root, git: noGit }));
+  assert.equal(result.code, 1, result.stdout + result.stderr);
+  assert.ok(result.stdout.includes(`harness event contract changed: ${CONTRACT_JSON}.`), result.stdout);
+  assert.ok(result.stdout.includes('Tell the user before going on'), result.stdout);
+});
+
+test('check fails on an acknowledged head whose phaseReport.line.cached was deleted', () => {
+  const root = tempRoot();
+  const head = contract();
+  delete (head.phaseReport.line as { cached?: unknown }).cached;
   writeContractFile(root, head);
   acknowledged(root, 'malformed head');
   const result = capture(() => main(['check'], { root, git: noGit }));

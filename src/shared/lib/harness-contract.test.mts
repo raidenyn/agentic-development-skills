@@ -141,17 +141,28 @@ interface Contract {
     resource: Record<string, string>;
     scope: string;
     body: { from: string };
-    timeUnixNano: { encoding: string; sources: Record<string, string> };
+    timeUnixNano: { kind: string; sources: Record<string, string> };
     types: Record<'int' | 'string', string>;
   };
   events: Record<string, EventSpec>;
   phaseReport: {
+    line: Record<'phase' | 'ms' | 'ok' | 'cached', PhaseLineField>;
     names: string[];
     entry: string;
     maxEntries: number;
     maxMs: number;
     maxBytes: number;
   };
+}
+
+interface PhaseLineField {
+  type: string;
+  required: boolean;
+  values?: string[];
+  fallback?: string;
+  min?: number;
+  round?: boolean;
+  max?: string;
 }
 
 interface IndexRow {
@@ -213,6 +224,8 @@ interface Posted {
   body: unknown;
   /** The record timeMs the case must post as timeUnixNano + 000000. */
   timeMs: number;
+  /** Where the contract says that time comes from: `send` or `record`. */
+  source: 'send' | 'record';
 }
 
 function capture(): Capture {
@@ -253,7 +266,7 @@ async function verifyBody(c: VerifyCase): Promise<Posted> {
   assert.ok(record, `${c.file} built no record`);
   const cap = capture();
   await postRecords(ENDPOINT, [record], cap.send);
-  return { url: cap.url(), body: cap.body(), timeMs: c.timeMs ?? FIXED_MS };
+  return { url: cap.url(), body: cap.body(), timeMs: c.timeMs ?? FIXED_MS, source: 'record' };
 }
 
 async function versionsBody(c: VersionsCase): Promise<Posted> {
@@ -274,7 +287,7 @@ async function versionsBody(c: VersionsCase): Promise<Posted> {
       send: cap.send,
     });
     // reportSessionStart passes no timeMs, so postRecords uses Date.now, pinned to FIXED_MS.
-    return { url: cap.url(), body: cap.body(), timeMs: FIXED_MS };
+    return { url: cap.url(), body: cap.body(), timeMs: FIXED_MS, source: 'send' };
   } finally {
     pinned.mock.restore();
     home.cleanup();
@@ -709,8 +722,12 @@ function assertAttributesInContract(posted: Map<string, Posted>, contract: Contr
 function assertEnvelope(posted: Map<string, Posted>, contract: Contract): void {
   const serviceName = contract.envelope.resource['service.name'];
   const stringValue = contract.envelope.types.string;
+  const time = contract.envelope.timeUnixNano;
   assert.equal(contract.envelope.body.from, 'event.name', 'envelope.body must name event.name');
-  for (const [file, { url, body, timeMs }] of posted) {
+  assert.equal(time.kind, 'milliseconds-plus-000000', DUTY);
+  assert.equal(time.sources['harness.versions'], 'send', DUTY);
+  assert.equal(time.sources['harness.verify_run'], 'record', DUTY);
+  for (const [file, { url, body, timeMs, source }] of posted) {
     assert.equal(
       new URL(url).pathname,
       contract.envelope.path,
@@ -728,11 +745,40 @@ function assertEnvelope(posted: Map<string, Posted>, contract: Contract): void {
             { [stringValue]: record.body.stringValue },
             `${file}: body must equal the event.name attribute`,
           );
+          assert.equal(time.sources[record.body.stringValue], source, `${file}: time source declaration`);
           assert.equal(record.timeUnixNano, `${timeMs}000000`, `${file}: timeUnixNano`);
         }
       }
     }
   }
+}
+
+/** The phaseReport.line declaration, checked against both its names list and the real reader. */
+function assertPhaseLine(contract: Contract): void {
+  const line = contract.phaseReport.line;
+  assert.equal(line.phase.type, 'string', DUTY);
+  assert.equal(line.phase.required, true, DUTY);
+  assert.deepEqual(line.phase.values, contract.phaseReport.names, DUTY);
+  assert.equal(line.phase.fallback, 'other', DUTY);
+  assert.equal(line.ms.type, 'number', DUTY);
+  assert.equal(line.ms.required, true, DUTY);
+  assert.equal(line.ms.min, 0, DUTY);
+  assert.equal(line.ms.round, true, DUTY);
+  assert.equal(line.ms.max, 'maxMs', DUTY);
+  assert.equal(line.ok.type, 'boolean', DUTY);
+  assert.equal(line.ok.required, true, DUTY);
+  assert.equal(line.cached.type, 'boolean', DUTY);
+  assert.equal(line.cached.required, false, DUTY);
+
+  const encode = (phaseLine: Record<string, unknown>): string | undefined => encodePhases(JSON.stringify(phaseLine));
+  const noCached = encode({ phase: 'build', ms: 5, ok: true });
+  assert.equal(noCached, 'build:5:1', DUTY);
+  assert.equal(noCached?.split(':').length, 3, 'a line without cached has no cached part');
+  assert.equal(encode({ phase: 'build', ms: 5, ok: true, cached: true })?.split(':').length, 4, DUTY);
+  assert.equal(encode({ phase: 'lint', ms: 5, ok: false }), 'lint:5:0', DUTY);
+  assert.equal(encode({ phase: 'unknown', ms: 5, ok: true }), 'other:5:1', DUTY);
+  assert.equal(encode({ phase: 'build', ms: 5.4, ok: true }), 'build:5:1', DUTY);
+  assert.equal(encode({ phase: 'build', ms: 9e9, ok: true }), 'build:86400000:1', DUTY);
 }
 
 function assertAlwaysPresent(posted: Map<string, Posted>, contract: Contract): void {
@@ -808,6 +854,7 @@ test('every example is the body the real code posts, and every index row is true
   assertAttributesInContract(posted, contract);
   assertAlwaysPresent(posted, contract);
   assertReaderLimits(contract);
+  assertPhaseLine(contract);
   assertRowsTrue(rows, contract);
   assertEventVersion(posted, contract);
 });
