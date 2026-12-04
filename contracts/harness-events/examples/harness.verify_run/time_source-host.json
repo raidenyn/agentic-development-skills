@@ -18,7 +18,7 @@
           },
           "logRecords": [
             {
-              "timeUnixNano": "1767225600000000000",
+              "timeUnixNano": "1767225600037000000",
               "body": {
                 "stringValue": "harness.verify_run"
               },
@@ -56,7 +56,7 @@
                 {
                   "key": "trigger",
                   "value": {
-                    "stringValue": "edit"
+                    "stringValue": "turn-end"
                   }
                 },
                 {

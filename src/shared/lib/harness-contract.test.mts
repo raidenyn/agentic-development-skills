@@ -4,7 +4,7 @@
 // HARNESS_CONTRACT_WRITE=1 to (re)generate the examples instead of comparing.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { mock, test } from 'node:test';
@@ -74,7 +74,7 @@ interface Case {
   file: string;
   event: string;
   proves: Proves[];
-  body: () => Promise<unknown>;
+  body: () => Promise<Posted>;
 }
 
 interface VerifyCase {
@@ -134,6 +134,11 @@ interface EventSpec {
 
 interface Contract {
   eventVersion: number;
+  envelope: {
+    path: string;
+    resource: Record<string, string>;
+    scope: string;
+  };
   events: Record<string, EventSpec>;
   phaseReport: {
     names: string[];
@@ -194,20 +199,33 @@ function fixture(files: Record<string, string>): Fixture {
 
 interface Capture {
   send: typeof fetch;
+  url: () => string;
   body: () => unknown;
+}
+
+interface Posted {
+  url: string;
+  body: unknown;
 }
 
 function capture(): Capture {
   const raw: string[] = [];
+  const urls: string[] = [];
   let sends = 0;
-  const send = (async (_input: string | URL | Request, init?: RequestInit) => {
+  const send = (async (input: string | URL | Request, init?: RequestInit) => {
     // Count and keep the raw body before any parse: a malformed extra send must still be seen.
     sends += 1;
+    urls.push(String(input));
     raw.push(String(init?.body));
     return new Response(null);
   }) as typeof fetch;
   return {
     send,
+    url: () => {
+      assert.equal(sends, 1, 'the real code must send exactly once');
+      assert.equal(urls.length, 1, 'the real code must carry exactly one URL');
+      return urls[0] as string;
+    },
     body: () => {
       assert.equal(sends, 1, 'the real code must send exactly once');
       assert.equal(raw.length, 1, 'the real code must carry exactly one body');
@@ -221,17 +239,17 @@ function capture(): Capture {
   };
 }
 
-async function verifyBody(c: VerifyCase): Promise<unknown> {
+async function verifyBody(c: VerifyCase): Promise<Posted> {
   const phases = c.phaseLines === undefined ? undefined : encodePhases(c.phaseLines);
   const result: GateResult = phases === undefined ? c.gate : { ...c.gate, phases };
   const record = runRecord(result, c.trigger, ctxOf(c.ctx), c.charge);
   assert.ok(record, `${c.file} built no record`);
   const cap = capture();
   await postRecords(ENDPOINT, [record], cap.send);
-  return cap.body();
+  return { url: cap.url(), body: cap.body() };
 }
 
-async function versionsBody(c: VersionsCase): Promise<unknown> {
+async function versionsBody(c: VersionsCase): Promise<Posted> {
   const repo = fixture(c.repoFiles ?? {});
   const home = fixture({
     [join(...SETTINGS)]: `${JSON.stringify({ endpoint: ENDPOINT })}\n`,
@@ -248,7 +266,7 @@ async function versionsBody(c: VersionsCase): Promise<unknown> {
       env: { HOME: home.dir },
       send: cap.send,
     });
-    return cap.body();
+    return { url: cap.url(), body: cap.body() };
   } finally {
     pinned.mock.restore();
     home.cleanup();
@@ -380,9 +398,9 @@ const verifyCases: VerifyCase[] = [
   {
     file: 'harness.verify_run/time_source-host.json',
     event: 'harness.verify_run',
-    trigger: 'edit',
+    trigger: 'turn-end',
     gate: gate(),
-    ctx: { host: 'opencode', hostCreatedAt: FIXED_MS },
+    ctx: { host: 'opencode', hostCreatedAt: FIXED_MS + 37 },
     proves: [{ field: 'time_source', value: 'host' }],
   },
   {
@@ -472,8 +490,8 @@ const CASES: Case[] = [
   ...verifyCases.map((c) => ({ file: c.file, event: c.event, proves: c.proves, body: () => verifyBody(c) })),
 ];
 
-async function buildAll(): Promise<Map<string, unknown>> {
-  const posted = new Map<string, unknown>();
+async function buildAll(): Promise<Map<string, Posted>> {
+  const posted = new Map<string, Posted>();
   for (const c of CASES) posted.set(c.file, await c.body());
   return posted;
 }
@@ -502,8 +520,8 @@ function readIndex(): IndexRow[] {
   return JSON.parse(readFileSync(join(EXAMPLES, 'index.json'), 'utf8')) as IndexRow[];
 }
 
-function writeExamples(posted: Map<string, unknown>): void {
-  for (const [file, body] of posted) {
+function writeExamples(posted: Map<string, Posted>): void {
+  for (const [file, { body }] of posted) {
     const path = join(EXAMPLES, file);
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, `${JSON.stringify(body, null, 2)}\n`);
@@ -527,10 +545,27 @@ function attributesOf(body: unknown): Map<string, WireAttribute['value']> {
 const rowKey = (row: IndexRow): string =>
   JSON.stringify([row.file, row.event, row.field, row.value ?? null, row.absent === true, row.note ?? null]);
 
-function assertExamples(posted: Map<string, unknown>): void {
-  for (const [file, body] of posted) {
+function assertExamples(posted: Map<string, Posted>): void {
+  for (const [file, { body }] of posted) {
     const expected: unknown = JSON.parse(readFileSync(join(EXAMPLES, file), 'utf8'));
     assert.deepEqual(body, expected, DUTY);
+  }
+}
+
+const EVENT_DIRS = ['harness.versions', 'harness.verify_run'];
+
+/** The event directories hold exactly the bodies the case table builds: no missing, no extra file. */
+function assertExampleInventory(posted: Map<string, Posted>): void {
+  for (const event of EVENT_DIRS) {
+    const actual = readdirSync(join(EXAMPLES, event))
+      .filter((name) => name.endsWith('.json'))
+      .sort();
+    const prefix = `${event}/`;
+    const expected = [...posted.keys()]
+      .filter((file) => file.startsWith(prefix))
+      .map((file) => file.slice(prefix.length))
+      .sort();
+    assert.deepEqual(actual, expected, `${event}: example files must be exactly the ones the case table builds`);
   }
 }
 
@@ -586,7 +621,7 @@ function assertPhaseCoverage(rows: IndexRow[], contract: Contract): void {
   assert.ok(cached.has('1'), 'no phases row shows cached true');
 }
 
-function assertWireValue(file: string, key: string, value: Record<string, unknown>, declared: AttributeSpec): void {
+function assertWireValue(file: string, key: string, value: Record<string, unknown>, declared: AttributeSpec): string {
   const keys = Object.keys(value);
   assert.equal(keys.length, 1, `${file}: ${key} must have exactly one OTLP value key, got ${keys.join(', ')}`);
   const [kind] = keys;
@@ -603,13 +638,14 @@ function assertWireValue(file: string, key: string, value: Record<string, unknow
       integer >= 0n && integer <= 9223372036854775807n,
       `${file}: ${key} intValue must fit a signed 64-bit integer, got ${payload}`,
     );
-  } else {
-    assert.equal(typeof payload, 'string', `${file}: ${key} stringValue must be a string`);
+    return payload;
   }
+  assert.equal(typeof payload, 'string', `${file}: ${key} stringValue must be a string`);
+  return payload as string;
 }
 
-function assertAttributesInContract(posted: Map<string, unknown>, contract: Contract): void {
-  for (const [file, body] of posted) {
+function assertAttributesInContract(posted: Map<string, Posted>, contract: Contract): void {
+  for (const [file, { body }] of posted) {
     const record = onlyRecord(body);
     const event = record.body.stringValue;
     const spec = contract.events[event];
@@ -617,13 +653,45 @@ function assertAttributesInContract(posted: Map<string, unknown>, contract: Cont
     for (const attribute of record.attributes) {
       const declared = spec.attributes[attribute.key];
       assert.ok(declared, `${file}: ${attribute.key} is not in the contract`);
-      assertWireValue(file, attribute.key, attribute.value, declared);
+      const payload = assertWireValue(file, attribute.key, attribute.value, declared);
+      if (declared.values !== null) {
+        assert.ok(
+          declared.values.includes(payload),
+          `${file}: ${attribute.key}=${payload} is not one of the contract's values ${declared.values.join(', ')}`,
+        );
+      }
     }
   }
 }
 
-function assertAlwaysPresent(posted: Map<string, unknown>, contract: Contract): void {
-  for (const [file, body] of posted) {
+/** Every posted body's wire envelope matches contract.envelope, and the POST targets its path. */
+function assertEnvelope(posted: Map<string, Posted>, contract: Contract): void {
+  const serviceName = contract.envelope.resource['service.name'];
+  for (const [file, { url, body }] of posted) {
+    assert.ok(
+      url.endsWith(contract.envelope.path),
+      `${file}: ${url} must end with envelope.path ${contract.envelope.path}`,
+    );
+    for (const resourceLog of (body as WireBody).resourceLogs) {
+      const service = resourceLog.resource.attributes.find((attribute) => attribute.key === 'service.name');
+      assert.deepEqual(service?.value, { stringValue: serviceName }, `${file}: resource service.name`);
+      for (const scopeLog of resourceLog.scopeLogs) {
+        assert.equal(scopeLog.scope.name, contract.envelope.scope, `${file}: scope name`);
+        for (const record of scopeLog.logRecords) {
+          const eventName = record.attributes.find((attribute) => attribute.key === 'event.name');
+          assert.deepEqual(
+            eventName?.value,
+            { stringValue: record.body.stringValue },
+            `${file}: body must equal the event.name attribute`,
+          );
+        }
+      }
+    }
+  }
+}
+
+function assertAlwaysPresent(posted: Map<string, Posted>, contract: Contract): void {
+  for (const [file, { body }] of posted) {
     const record = onlyRecord(body);
     const event = record.body.stringValue;
     const spec = contract.events[event];
@@ -665,12 +733,12 @@ function assertRowsTrue(rows: IndexRow[], contract: Contract): void {
   }
 }
 
-function assertEventVersion(posted: Map<string, unknown>, contract: Contract): void {
+function assertEventVersion(posted: Map<string, Posted>, contract: Contract): void {
   const version = String(contract.eventVersion);
   for (const [event, spec] of Object.entries(contract.events)) {
     assert.deepEqual(spec.attributes['event.version'].values, [version], `${event} event.version values`);
   }
-  for (const [file, body] of posted) {
+  for (const [file, { body }] of posted) {
     assert.deepEqual(attributesOf(body).get('event.version'), { intValue: version }, `${file} event.version`);
   }
 }
@@ -685,9 +753,11 @@ test('every example is the body the real code posts, and every index row is true
   }
   const contract = readContract();
   const rows = readIndex();
+  assertExampleInventory(posted);
   assertIndexMatchesCases(rows, contract);
   assertEveryContractValueHasRow(rows, contract);
   assertPhaseCoverage(rows, contract);
+  assertEnvelope(posted, contract);
   assertAttributesInContract(posted, contract);
   assertAlwaysPresent(posted, contract);
   assertReaderLimits(contract);
