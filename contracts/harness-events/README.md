@@ -1,0 +1,174 @@
+# Harness event contract
+
+This folder is the checked-in wire contract of the two events the harness sends to the telemetry
+receiver, `harness.versions` and `harness.verify_run`, and of the Verify phase report the verify
+command writes for the gate. It is written from the code on `main`, which wins over the RFC: see
+`openspec/changes/prove-harness-event-contract/rfc-differences.md`.
+
+- `contract.json` is the machine-readable source: the OTLP envelope, every attribute of each event
+  with its OTLP type, allowed values (or a value rule), and its presence rule, the records that are
+  never sent, and the phase-file line and `phases` entry formats.
+- `examples/` holds the exact JSON body `postRecords` posts for one record per case, built from fixed
+  inputs, and `examples/index.json` names the field and value each case proves.
+- `acknowledged.json` (written by the guard) is the fingerprint that makes any change here loud.
+
+`contract.json` is authoritative. This README explains the same contract for people; it is prose and
+is not machine-checked.
+
+## Envelope
+
+Every event is one OTLP/HTTP JSON log record posted to `<endpoint>/v1/logs`.
+
+| Part | Value |
+| --- | --- |
+| `resource.attributes` | `service.name` = `agent-harness` |
+| `scopeLogs[].scope.name` | `agent-harness` |
+| `logRecords[].body` | the event name as a `stringValue` |
+| `logRecords[].timeUnixNano` | the event time in integer milliseconds + `000000`, as a decimal string |
+| `logRecords[].attributes` | the attributes below, encoded as `stringValue` or `intValue` (an `intValue` is a decimal string) |
+
+The time is per event:
+
+- `harness.verify_run`: the trigger time the gate recorded (`timeOf`), stored as the record's
+  `timeMs`.
+- `harness.versions`: the send time (`Date.now` when `postRecords` serializes), because
+  `reportSessionStart` passes no `timeMs`.
+
+Several records may share one POST; each record carries its own `body`, time and attributes.
+
+## Attributes
+
+All attributes are strings except the `int` ones. `values` in `contract.json` is a fixed set; `null`
+means a free value governed by its rule.
+
+### Both events
+
+| Attribute | Type | Presence | Values | Rule |
+| --- | --- | --- | --- | --- |
+| `event.name` | string | always | the event's own name | The record name. |
+| `event.version` | int | always | `1` | The wire event version; it must equal `contract.json` `eventVersion`. |
+| `session.id` | string | always | free | The root session id as the host reports it. |
+| `agent.id` | string | always | free | `main` for a root agent, else the subagent id. |
+| `agent.host` | string | always | `claude-code`, `opencode` | The host that ran the hook. |
+
+### `harness.versions`
+
+| Attribute | Type | Presence | Rule |
+| --- | --- | --- | --- |
+| `harness.tools` | string | optional | The tools in `.agents/harness/lock.json` as `name@version`, sorted by tool name and joined by `,`. Absent when the lock is missing, has no tools, or a version is not a non-empty string. |
+| `harness.config` | string | optional | The first 12 hex digits of sha256 over the raw bytes of `.agents/harness.json`. Absent when the file is missing or unreadable. |
+| `harness.skills` | string | optional | The release of the installed skill set: on Claude Code from `~/.claude/plugins/installed_plugins.json`, on OpenCode from the `metadata` release stamp of a cached skill. Absent when the host keeps no readable record or gives no release. |
+| `build.config` | string | optional | The first 12 hex digits of sha256 over the sorted, deduplicated `path\nsha256(file)\n` lines of `hook-runtime.buildFiles` in `.agents/harness.json`. Absent when the list is absent or invalid, a path is missing, outside the repository or not a regular file, or the read fails. |
+
+### `harness.verify_run`
+
+| Attribute | Type | Presence | Values | Rule |
+| --- | --- | --- | --- | --- |
+| `trigger` | string | always | `edit`, `task`, `turn-end` | What started the gate run. |
+| `status` | string | always | `passed`, `failed` | `passed` when the command exited 0, `failed` otherwise. A run that never started the command sends nothing. |
+| `exit_kind` | string | always | `exit`, `timeout`, `signal`, `spawn-error` | A normal process exit, the run's timeout, a signal, or a command that could not be started. `aborted` is never sent. |
+| `duration_ms` | int | always | free | Wall time of the whole run in integer milliseconds. |
+| `block_n` | int | optional | free | Turn end only: the number of this block for the failure when the charge was accepted. Absent for other triggers, a busy counter, or a refused block. |
+| `block_limit` | int | optional | free | Turn end only: the block limit when a failure was not charged because the limit was reached. Absent for other triggers, a busy counter, or an accepted block. |
+| `phases` | string | optional | free | The valid phase file entries joined by `,` in file order. Absent when the phase file had no valid line. |
+| `time_source` | string | always | `host`, `receipt`, `receipt-late` | `host` when the hook context carried a positive `hostCreatedAt`; `receipt-late` for an OpenCode turn end without one; `receipt` otherwise. |
+
+## Never sent
+
+The `notSent` array of each event lists records the code builds or decides not to build but never
+posts. Each entry is `{rule, values?}`.
+
+`harness.versions`:
+
+- a `SessionStart` whose agent id is not `main` (a subagent);
+- a `SessionStart` after compaction (`afterCompact`);
+- no readable `endpoint` in `~/.config/agent-harness/telemetry.json`.
+
+`harness.verify_run`:
+
+- `status` `skipped` (the pass record proves the tree unchanged) or `contended` (the gate lock never
+  came free): the command did not start;
+- an untimed result (`durationMs` is not a finite number);
+- `exit_kind` `aborted`: the hook deadline cut the run off and the runtime drops the record.
+
+## Phase report
+
+The gate sets `VERIFY_PHASES_FILE`. The verify command may append one JSON line per phase:
+
+```json
+{"phase": "build", "ms": 1200, "ok": true, "cached": false}
+```
+
+- `phase` is one of `build`, `test`, `lint`, `typecheck`, `other`. The contract's `names` lists them;
+  any other name (or a non-string) is normalised to `other`.
+- `ms` is a finite number `>= 0`; it is rounded and capped at `maxMs` (86 400 000, one day).
+- `ok` is a boolean.
+- `cached` is an optional boolean; only a boolean is accepted.
+
+The gate reads the valid lines in file order, keeps at most `maxEntries` (32), and joins them into
+the `phases` attribute as `phase:ms:ok[:cached]`, where `ok` and `cached` are `1` for true and `0`
+for false. The `:cached` part appears only when the line had a boolean `cached`. The complete
+`phaseReport` object (`line`, `names`, `entry`, `entryRule`, `maxEntries`, `maxMs`) is in
+`contract.json`.
+
+## Examples
+
+```text
+examples/
+  index.json
+  harness.verify_run/<case>.json
+  harness.versions/<case>.json
+```
+
+Each file is the exact body `postRecords` posts for one record, pretty-printed with two spaces and a
+final newline. Inputs are fixed so the bytes are stable: time `1767225600000` ms, session
+`ses-example`, agent `main` (the subagent case uses `agent-example`), host `claude-code` (`opencode`
+for the host and `time_source` cases and `harness.versions/all-fields`), `duration_ms` `1234`, and
+verify-run time from `receivedAt` (`time_source` `receipt`, what Claude Code produces).
+
+`examples/index.json` is a list of rows:
+
+```json
+[
+  {"file": "harness.verify_run/default.json", "event": "harness.verify_run", "field": "agent.id", "value": "main"},
+  {"file": "harness.verify_run/phases-absent.json", "event": "harness.verify_run", "field": "phases", "absent": true},
+  {"file": null, "event": "harness.verify_run", "field": "status", "value": "skipped", "note": "never sent"}
+]
+```
+
+- `file` is relative to `examples/`.
+- `value` is omitted when `absent` is true; `absent` proves an optional attribute is left out.
+- One body may prove several values, so several rows may name the same file.
+- `file: null` with `note: "never sent"` names a value of a `notSent` entry that has `values`.
+  `notSent` entries without `values` are proved by tests, not by index rows.
+- A `phases` row's `value` is the whole posted string, for example `build:5:1`.
+
+## Consuming the examples from server-config
+
+`raidenyn/server-config#17` consumes these bodies: copy the `.json` files under
+`contracts/harness-events/examples/` into the receiver's test fixtures and run the agent-stats parser
+over each body. The files are byte-stable (fixed inputs, two-space JSON, final newline), so a copy is
+a plain file copy, not a re-serialization. Re-copy after an acknowledged contract change and rerun
+the receiver tests; `index.json` says what each body proves.
+
+## Changing the contract
+
+`contracts/harness-events/acknowledged.json` holds the guard's fingerprint of `contract.json`, every
+example, the contract tests, the guard script and the Claude fixtures those tests read.
+`node scripts/harness-contract.mts check` fails when any of them changed without a new
+acknowledgement, and when a comparison with the base removes an event, attribute or value, changes a
+type, makes an always-present attribute optional, or changes the phase report or envelope, unless
+`eventVersion` was raised.
+
+The compatibility rule is additive only: a new field or value needs no version change; a removed or
+renamed field or value, a changed type, or a changed meaning needs a raised `event.version`.
+
+Before acknowledging, tell the user what the change may break: comparison with harness events already
+stored and the agent-stats parser in `raidenyn/server-config`. Then run:
+
+```sh
+node scripts/harness-contract.mts acknowledge --note "<what you told the user>"
+```
+
+The note is required and lands in `acknowledged.json`, so the diff shows what the user was told. A
+hooked rule delivers this duty before the first `acknowledge` call in a session.
