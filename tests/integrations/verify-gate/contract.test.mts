@@ -285,7 +285,7 @@ test('aborted: a worker retired at the hook deadline sends no record', async () 
   const r = await installed();
   const pidFile = join(r.gitDir, 'retire.pids');
   const script = join(r.gitDir, 'retire.sh');
-  writeFileSync(script, `#!/bin/sh\necho $$ >> "${pidFile}"\ntrap '' TERM\nsleep 30\n`);
+  writeFileSync(script, `#!/bin/sh\necho $$ >> "${pidFile}"\ntrap '' TERM\nsleep 300\n`);
   chmodSync(script, 0o755);
   await r.setConfig({ command: ['sh', script] });
   await r.write(
@@ -314,11 +314,16 @@ test('aborted: a worker retired at the hook deadline sends no record', async () 
   const started = Date.now();
   const run = claude(r, home, stopPayload(r));
   run.catch(() => {}); // a spawn error waits for the `await` below instead of an unhandled rejection
-  await until(() => pidsOf(pidFile).length > 0, 8000, 'the verify command to start');
+  try {
+    await until(() => pidsOf(pidFile).length > 0, 8000, 'the verify command to start');
+  } catch (error) {
+    await run; // a spawn error rejects here first, so the test reports it instead of the timeout
+    throw error;
+  }
   const res = await run;
   const elapsed = Date.now() - started;
   assert.equal(res.code, 0, res.stderr);
-  assert.ok(elapsed < 25000, `the hook returned after ${elapsed} ms, before the 30 s command could finish`);
+  assert.ok(elapsed < 25000, `the hook returned after ${elapsed} ms, before the 300 s command could finish`);
   // The fallback cleanup runs only in `after`, so this proves the deadline retirement stopped the run.
   const alive = await groupsAliveAfter(pidsOf(pidFile));
   assert.deepEqual(alive, [], `verify process groups still running after the hook returned: ${alive.join(', ')}`);
