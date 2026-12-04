@@ -3,7 +3,7 @@
 This folder is the checked-in wire contract of the two events the harness sends to the telemetry
 receiver, `harness.versions` and `harness.verify_run`, and of the Verify phase report the verify
 command writes for the gate. It is written from the code on `main`, which wins over the RFC: see
-`openspec/changes/prove-harness-event-contract/rfc-differences.md`.
+`openspec/changes/archive/2026-12-04-prove-harness-event-contract/rfc-differences.md`.
 
 - `contract.json` is the machine-readable source: the OTLP envelope, every attribute of each event
   with its OTLP type, allowed values (or a value rule), and its presence rule, the records that are
@@ -59,7 +59,7 @@ means a free value governed by its rule.
 
 | Attribute | Type | Presence | Rule |
 | --- | --- | --- | --- |
-| `harness.tools` | string | optional | The tools in `.agents/harness/lock.json` as `name@version`, sorted by tool name and joined by `,`. Absent when the lock is missing, has no tools, or a version is not a non-empty string. |
+| `harness.tools` | string | optional | The tools in `.agents/harness/lock.json` as `name@version`, sorted by tool name and joined by `,`. Absent when the lock is missing, unreadable, not a regular file, has no tools, or a tool version is not a string or is empty. `src/hook-runtime/lib/versions.test.mts` proves the broken-lock case (`a broken lock leaves out harness.tools ...`). |
 | `harness.config` | string | optional | The first 12 hex digits of sha256 over the raw bytes of `.agents/harness.json`. Absent when the file is missing or unreadable. |
 | `harness.skills` | string | optional | The release of the installed skill set. On Claude Code the records come from `$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json`, else `~/.claude/plugins/installed_plugins.json`; within each matching `@agentic-development-skills` plugin, records for this repository win over records without a `projectPath`, and the releases combined from all such plugins must agree on one valid `major.minor.patch` release, else the field is absent. On OpenCode the value is the newest valid release stamped into the `metadata` of a cached `SKILL.md`, ignoring entries that are not releases; it is absent when the cache holds none. Absent when the host keeps no readable record or gives no release. |
 | `build.config` | string | optional | The first 12 hex digits of sha256 over the sorted, deduplicated `path\nsha256(file)\n` lines of `hook-runtime.buildFiles` in `.agents/harness.json`. Absent when the list is absent or invalid, a path is missing, outside the repository or not a regular file, or the read fails. |
@@ -157,11 +157,13 @@ verify-run time from `receivedAt` (`time_source` `receipt`, what Claude Code pro
 
 ## Consuming the examples from server-config
 
-`raidenyn/server-config#17` consumes these bodies: copy the `.json` files under
-`contracts/harness-events/examples/` into the receiver's test fixtures and run the agent-stats parser
-over each body. The files are byte-stable (fixed inputs, two-space JSON, final newline), so a copy is
-a plain file copy, not a re-serialization. Re-copy after an acknowledged contract change and rerun
-the receiver tests; `index.json` says what each body proves.
+`raidenyn/server-config#17` consumes these bodies: copy the `.json` files the index names under
+`contracts/harness-events/examples/harness.verify_run/` and `.../harness.versions/` into the
+receiver's test fixtures and run the agent-stats parser over each body. Copy only those indexed body
+files, never `examples/index.json` itself: it is the manifest, not a wire body. The files are
+byte-stable (fixed inputs, two-space JSON, final newline), so a copy is a plain file copy, not a
+re-serialization. Re-copy after an acknowledged contract change and rerun the receiver tests;
+`index.json` says what each body proves.
 
 ## Changing the contract
 
@@ -169,10 +171,10 @@ the receiver tests; `index.json` says what each body proves.
 example, the contract tests, the guard script and the Claude fixtures those tests read.
 `node scripts/harness-contract.mts check` fails when any of them changed without a new
 acknowledgement, and when a comparison with the base removes an event, attribute or value, changes a
-type, makes an always-present attribute optional, removes a phase name, changes `phaseReport.entry`
-or `phaseReport.line`, lowers `maxEntries` or `maxMs`, or changes an envelope key, unless
-`eventVersion` was raised. Additions, including a phase name or a raised cap, pass after an
-acknowledgement.
+type, makes an always-present attribute optional, restricts a free-form attribute to a fixed set,
+removes a phase name, changes `phaseReport.entry` or `phaseReport.line`, lowers `maxEntries`, `maxMs`
+or `maxBytes`, or changes an envelope key, unless `eventVersion` was raised. Additions, including a
+phase name or a raised cap, pass after an acknowledgement.
 
 The compatibility rule is additive only: a new field or value needs no version change; a removed or
 renamed field or value, a changed type, or a changed meaning needs a raised `event.version`.

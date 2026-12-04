@@ -1,11 +1,11 @@
 {
-  "fingerprint": "501933c95142779afff2cf35b3bbb6cfe641356d985a7b7ef673c0d0df2afa56",
+  "fingerprint": "50b41f9f59858ff31fe5bf3d54db6a656763867be4ae5709fe3e919cab1a8924",
   "files": {
-    "contracts/harness-events/contract.json": "ba2f0815a80987bfd35a47f289c34acbb9f165987061a3389796cc08c739c9c3",
-    "src/shared/lib/harness-contract.test.mts": "3e64fcf76184ba410588afff784dd70688368a072a08f6924d6a380695fcdcb1",
+    "contracts/harness-events/contract.json": "151f0b97727d1915416bc5c759e12c3fca8691a228e3b6cc6c7a081baaaa9be1",
+    "src/shared/lib/harness-contract.test.mts": "f2924ced6fc8158738b128b24be477215159fdfa293929d4c8f6cb4e7f8e913c",
     "tests/integrations/verify-gate/contract.test.mts": "14065c79b334f19c435286f548130babddd7bddc4d91d33424a65d0e6cc539e7",
     "tests/integrations/hook-runtime/contract.test.mts": "b9c827dc5ebff8b50979537b9769547b09dbd81e31396fbd9ebd8f7f2e918af3",
-    "scripts/harness-contract.mts": "e36e84863916cf713ed98275115ce082773bf2f0eb66f618d041e5060f95584b",
+    "scripts/harness-contract.mts": "353cf7f85372bbc299372c0ec1f0257448063b797ad84c5a071a7f49c56aa55b",
     "tests/support/fixtures/claude/PreToolUse-Write-agent.json": "ddd5e0758dabede20dd87e545be4193875f6f3af06ebf1b6959464cba6c62c69",
     "tests/support/fixtures/claude/PostToolUse-Write-agent.json": "898859dec995f1965d522638e4df1e83f6b79f2f0b3ea5c33481db0280a4dc76",
     "tests/support/fixtures/claude/PreToolUse-Bash.json": "a4c71d0a7a54941cc6dd8db45ea7cb51ee033857a25547b85220ebd0d1d9ccb1",
@@ -29,7 +29,7 @@
     "contracts/harness-events/examples/harness.verify_run/phases-test.json": "122e0b2fc61b1d3128e9017527d4c962b68abcd96ef4bec4ecea1e23ae5fc07b",
     "contracts/harness-events/examples/harness.verify_run/phases-typecheck.json": "b85748a6704800cad7d92260f7ed09783909051af0fb6c60830088fa95b26b79",
     "contracts/harness-events/examples/harness.verify_run/status-failed.json": "02756b4f8507d75ae058dfbe10af146ebfe6f90bc8821be319837351619eb29c",
-    "contracts/harness-events/examples/harness.verify_run/time_source-host.json": "0e48a79aae87f45997e73ce81753ec009587bb1e86953a63f972c812d520a0be",
+    "contracts/harness-events/examples/harness.verify_run/time_source-host.json": "cbed095e8d3ddc86dbb627faad7f91b89943af6a730715ee3815778981d6f163",
     "contracts/harness-events/examples/harness.verify_run/time_source-receipt-late.json": "e14eb302663ee8aa8e0179440dd42ad330c4374639e923f7aa604a0239fbbecf",
     "contracts/harness-events/examples/harness.verify_run/trigger-task.json": "d2952efa9051c43f60a846b9c0a2dd2599df1f5ee74676a73f8ea191062aa244",
     "contracts/harness-events/examples/harness.verify_run/trigger-turn-end.json": "71bb63fd1bb1a007de2598c4c65a42bd98ab8fe7d82bfad4e1b3aae979fe6437",
@@ -37,5 +37,5 @@
     "contracts/harness-events/examples/harness.versions/no-optional-fields.json": "9d6d209ee5cc46d2b5902a7402f9535f8d1243c69b0b12f512082f6ba100b548",
     "contracts/harness-events/examples/index.json": "65d99d75b9bd8a30003171f0112f705fef960ff6bc99e34df2deb8446991eafe"
   },
-  "note": "Guard- and test-only change after the final review: the guard rejects a malformed phaseReport.maxBytes in the base contract and names the changed files alongside an invalid base. No wire contract, example body or sender changed, so harness events already stored and the agent-stats parser (raidenyn/server-config) are unaffected."
+  "note": "Test- and guard-only change from the head review: the guard validates notSent, attribute enums and numeric bounds, the contract test checks every posted fixed-set value and the wire envelope, the time_source host example is a real turn end with distinct clocks, the example inventory must match the case table, and the verify cache never caches the guard. No wire contract value, example body (except the host-time time value) or sender changed, so harness events already stored and the agent-stats parser (raidenyn/server-config) are unaffected."
 }

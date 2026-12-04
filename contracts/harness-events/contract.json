@@ -60,7 +60,7 @@
           "type": "string",
           "presence": "optional",
           "values": null,
-          "rule": "The tools in .agents/harness/lock.json as `name@version`, sorted by tool name and joined by `,`. Absent when the lock is missing, has no tools, or a version is not a non-empty string."
+          "rule": "The tools in .agents/harness/lock.json as `name@version`, sorted by tool name and joined by `,`. Absent when the lock is missing, unreadable, not a regular file, has no tools, or a tool version is not a string or is empty (proved by src/hook-runtime/lib/versions.test.mts, 'a broken lock leaves out harness.tools ...')."
         },
         "harness.config": {
           "type": "string",
