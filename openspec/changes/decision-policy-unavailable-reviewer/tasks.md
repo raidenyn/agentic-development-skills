@@ -23,8 +23,8 @@
 
 ## 3. Checks
 
-- [ ] 3.1 `openspec validate decision-policy-unavailable-reviewer --strict` and `openspec validate --all` pass. `--all --strict` already fails on `spec/board-onboarding` before this change; report it in the PR as an unrelated failing check.
-- [ ] 3.2 `node scripts/skills.mts validate` and `claude plugin validate .` pass.
-- [ ] 3.3 `pnpm install --frozen-lockfile` then `pnpm run check` pass.
+- [x] 3.1 `openspec validate decision-policy-unavailable-reviewer --strict` and `openspec validate --all` pass. `--all --strict` already fails on `spec/board-onboarding` before this change; report it in the PR as an unrelated failing check.
+- [x] 3.2 `node scripts/skills.mts validate` and `claude plugin validate .` pass.
+- [x] 3.3 `pnpm install --frozen-lockfile` then `pnpm run check` pass.
 
 After the last task: write the receipt and verify as the `apply:` block of `openspec/schemas/superspec/schema.yaml` says.
