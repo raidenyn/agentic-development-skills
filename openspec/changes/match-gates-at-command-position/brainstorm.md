@@ -71,6 +71,18 @@ anchoring removes the unquoted false matches in the rules this repository ships.
   `\S*` still backtracked exponentially; an unterminated substitution stays unmasked so its gate fires;
   a bare `((…))` is arithmetic.
 - `session.mts` still reads `--change` names from the raw command; left out of scope as harmless.
+- Task 1: the installed copy was synced with `pnpm run harness:update` at 0.7.1 before the release, so
+  every commit keeps the vendored-copy check green; Task 5 still owns the 0.8.0 bump.
+- Task 4: the example rule's `commands` pattern was anchored as well as its `gates`, because the spec
+  binds "the example rule" and names both fields.
+- Task 5: a fifth, regex-escaped `0.7.1` in the CLI test was updated with the bump; the brief counted
+  four.
+- Final review (fixed): a line continuation after a heredoc opener no longer starts the body early,
+  and a `#` straight after a `$(` or arithmetic closer is part of the word, not a comment.
+- Final review (documented, not fixed): the command-position prefix does not match a quoted assignment
+  whose value contains spaces, `xargs` before the program, or a `-C` value with nested quotes. The
+  guide lists them as known misses; widening the prefix across every shipped rule and the design was
+  judged too broad for the fix wave, and the quoted-assignment push miss was already accepted.
 
 ## Open Questions
 
