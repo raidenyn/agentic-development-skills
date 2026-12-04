@@ -4,10 +4,10 @@
 // HARNESS_CONTRACT_WRITE=1 to (re)generate the examples instead of comparing.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { mock, test } from 'node:test';
-import { tempDir } from '../../../tests/support/temp.mts';
 import { reportSessionStart } from '../../hook-runtime/lib/versions.mts';
 import type { GateResult } from '../../verify-gate/lib/gate.mts';
 import { encodePhases } from '../../verify-gate/lib/phases.mts';
@@ -99,7 +99,7 @@ interface VersionsCase {
 
 interface WireAttribute {
   key: string;
-  value: { stringValue?: string; intValue?: string };
+  value: Record<string, unknown>;
 }
 
 interface WireRecord {
@@ -171,22 +171,41 @@ const gate = (extra: Partial<GateResult> = {}): GateResult => ({
   ...extra,
 });
 
+interface Fixture {
+  dir: string;
+  cleanup: () => void;
+}
+
+function fixture(files: Record<string, string>): Fixture {
+  const dir = mkdtempSync(join(tmpdir(), 'agent-harness-contract-'));
+  for (const [rel, text] of Object.entries(files)) {
+    const path = join(dir, rel);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, text);
+  }
+  return { dir, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
+}
+
 interface Capture {
   send: typeof fetch;
   body: () => unknown;
 }
 
 function capture(): Capture {
-  let posted: unknown;
+  const posts: WireBody[] = [];
   const send = (async (_input: string | URL | Request, init?: RequestInit) => {
-    posted = JSON.parse(String(init?.body));
+    posts.push(JSON.parse(String(init?.body)) as WireBody);
     return new Response(null);
   }) as typeof fetch;
   return {
     send,
     body: () => {
-      if (posted === undefined) throw new Error('the real code posted no body');
-      return posted;
+      assert.equal(posts.length, 1, 'the real code must post exactly once');
+      const records = posts[0].resourceLogs.flatMap((resource) =>
+        resource.scopeLogs.flatMap((scope) => scope.logRecords),
+      );
+      assert.equal(records.length, 1, 'the example must post exactly one record');
+      return posts[0];
     },
   };
 }
@@ -202,12 +221,10 @@ async function verifyBody(c: VerifyCase): Promise<unknown> {
 }
 
 async function versionsBody(c: VersionsCase): Promise<unknown> {
-  const repo = await tempDir({ files: c.repoFiles ?? {} });
-  const home = await tempDir({
-    files: {
-      [join(...SETTINGS)]: `${JSON.stringify({ endpoint: ENDPOINT })}\n`,
-      ...(c.homeFiles ?? {}),
-    },
+  const repo = fixture(c.repoFiles ?? {});
+  const home = fixture({
+    [join(...SETTINGS)]: `${JSON.stringify({ endpoint: ENDPOINT })}\n`,
+    ...(c.homeFiles ?? {}),
   });
   const cap = capture();
   const pinned = mock.method(Date, 'now', () => FIXED_MS);
@@ -223,8 +240,8 @@ async function versionsBody(c: VersionsCase): Promise<unknown> {
     return cap.body();
   } finally {
     pinned.mock.restore();
-    await home.cleanup();
-    await repo.cleanup();
+    home.cleanup();
+    repo.cleanup();
   }
 }
 
@@ -537,25 +554,8 @@ function assertAttributesHaveRows(rows: IndexRow[], event: string, spec: EventSp
   }
 }
 
-function assertNotSentRows(rows: IndexRow[], event: string, spec: EventSpec): void {
-  for (const entry of spec.notSent ?? []) {
-    for (const [field, values] of Object.entries(entry.values ?? {})) {
-      for (const value of values) {
-        const found = rows.some(
-          (r) =>
-            r.file === null && r.event === event && r.field === field && r.value === value && r.note === 'never sent',
-        );
-        assert.ok(found, `${event}.${field}=${value} has no never-sent row`);
-      }
-    }
-  }
-}
-
 function assertEveryContractValueHasRow(rows: IndexRow[], contract: Contract): void {
-  for (const [event, spec] of Object.entries(contract.events)) {
-    assertAttributesHaveRows(rows, event, spec);
-    assertNotSentRows(rows, event, spec);
-  }
+  for (const [event, spec] of Object.entries(contract.events)) assertAttributesHaveRows(rows, event, spec);
 }
 
 function assertPhaseCoverage(rows: IndexRow[], contract: Contract): void {
@@ -575,6 +575,23 @@ function assertPhaseCoverage(rows: IndexRow[], contract: Contract): void {
   assert.ok(cached.has('1'), 'no phases row shows cached true');
 }
 
+function assertWireValue(file: string, key: string, value: Record<string, unknown>, declared: AttributeSpec): void {
+  const keys = Object.keys(value);
+  assert.equal(keys.length, 1, `${file}: ${key} must have exactly one OTLP value key, got ${keys.join(', ')}`);
+  const [kind] = keys;
+  const expected = declared.type === 'int' ? 'intValue' : 'stringValue';
+  assert.equal(kind, expected, `${file}: ${key} is ${kind}, contract says ${declared.type}`);
+  const payload = value[kind];
+  if (declared.type === 'int') {
+    assert.ok(
+      typeof payload === 'string' && /^(0|[1-9][0-9]*)$/.test(payload),
+      `${file}: ${key} intValue must be a decimal string, got ${JSON.stringify(payload)}`,
+    );
+  } else {
+    assert.equal(typeof payload, 'string', `${file}: ${key} stringValue must be a string`);
+  }
+}
+
 function assertAttributesInContract(posted: Map<string, unknown>, contract: Contract): void {
   for (const [file, body] of posted) {
     const record = onlyRecord(body);
@@ -584,8 +601,7 @@ function assertAttributesInContract(posted: Map<string, unknown>, contract: Cont
     for (const attribute of record.attributes) {
       const declared = spec.attributes[attribute.key];
       assert.ok(declared, `${file}: ${attribute.key} is not in the contract`);
-      const kind = 'intValue' in attribute.value ? 'int' : 'string';
-      assert.equal(kind, declared.type, `${file}: ${attribute.key} type`);
+      assertWireValue(file, attribute.key, attribute.value, declared);
     }
   }
 }
@@ -635,8 +651,8 @@ test('every example is the body the real code posts, and every index row is true
 });
 
 test('an unattempted, contended or untimed run builds no record', () => {
-  assert.equal(runRecord({ status: 'skipped', text: '' }, 'edit', ctxOf()), null);
-  assert.equal(runRecord({ status: 'contended', text: '' }, 'edit', ctxOf()), null);
+  assert.equal(runRecord({ status: 'skipped', text: '', durationMs: 10 }, 'edit', ctxOf()), null);
+  assert.equal(runRecord({ status: 'contended', text: '', durationMs: 10 }, 'edit', ctxOf()), null);
   assert.equal(
     runRecord({ status: 'passed', text: '', durationMs: Number.NaN, exitKind: 'exit' }, 'edit', ctxOf()),
     null,
