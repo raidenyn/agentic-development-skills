@@ -319,12 +319,17 @@ It matches the command start or a position after `;`, `&`, `|`, a newline, `(` o
 assignments, the leading words it lists and a path, so append the program to it. The assignment value
 and the path stop at the next separator instead of using `\S*`, so a long command stays fast.
 
-Masking leaves these commands unseen:
+These commands stay unseen:
 
 - a command inside a quoted argument such as `bash -c`, `eval` or `ssh`, which the shell runs from a
   string;
-- a `-C` or `-c` value with a quote mid-word, such as `git -C a"b" commit`, which the git global-option
-  group does not match.
+- a `-C` or `-c` value with a quote mid-word, such as `git -C a"b" commit`, which the shipped `git`
+  patterns' global-option group (see the example rule) does not match;
+- a quoted assignment value, such as `GIT_AUTHOR_DATE="2024-01-01 00:00" git commit`, because the
+  prefix's assignment value excludes quotes;
+- `xargs git commit`, because `xargs` is not one of the prefix's leading words;
+- a nested quoted `-C` value, such as `git -C "$(dirname "$f")" commit`, which the global-option group
+  reads as one quoted value.
 
 Aliases, functions and scripts stay unseen too.
 
