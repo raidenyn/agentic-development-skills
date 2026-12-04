@@ -320,8 +320,7 @@ function isPhaseLine(value: unknown): boolean {
   if (!isRecord(value) || !isPhaseLineField(value.phase)) return false;
   const phase = value.phase;
   return (
-    typeof phase.valuesFrom === 'string' &&
-    phase.valuesFrom.length > 0 &&
+    phase.valuesFrom === 'phaseReport.names' &&
     typeof phase.fallback === 'string' &&
     isPhaseLineField(value.ms) &&
     isPhaseLineField(value.ok) &&

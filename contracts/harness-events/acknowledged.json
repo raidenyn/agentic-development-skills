@@ -1,11 +1,11 @@
 {
-  "fingerprint": "527b80e36b71c6799a1c57afc616cca119c8261868005702e62ab9a59da9d5a9",
+  "fingerprint": "67ed3b7f2f1d2911fa7000440198ef1c98bc46fd7b624e9ec4228787af548b95",
   "files": {
     "contracts/harness-events/contract.json": "8b3a9f487da65d106a31f5c2fb9622527a06941bb01ac8e5413525699759ef84",
-    "src/shared/lib/harness-contract.test.mts": "3ff1e7fd5828598e80029e5d8f1a0a82eb738ffc06ac65238b12460a088c1cd9",
+    "src/shared/lib/harness-contract.test.mts": "aa744a77909bf0dd29f5caca6a7ded9393feaf56a319d1848c24ba030a61943e",
     "tests/integrations/verify-gate/contract.test.mts": "14065c79b334f19c435286f548130babddd7bddc4d91d33424a65d0e6cc539e7",
     "tests/integrations/hook-runtime/contract.test.mts": "b9c827dc5ebff8b50979537b9769547b09dbd81e31396fbd9ebd8f7f2e918af3",
-    "scripts/harness-contract.mts": "73a34e5b8c45e30d383e531118a2ae95b665f431488d1e5400eb2fcd00869a6e",
+    "scripts/harness-contract.mts": "14db2d1ad9920f2b3f1bda9e67555f31a8f9e92dba68a1de70cc77fd87aa9011",
     "tests/support/fixtures/claude/PreToolUse-Write-agent.json": "ddd5e0758dabede20dd87e545be4193875f6f3af06ebf1b6959464cba6c62c69",
     "tests/support/fixtures/claude/PostToolUse-Write-agent.json": "898859dec995f1965d522638e4df1e83f6b79f2f0b3ea5c33481db0280a4dc76",
     "tests/support/fixtures/claude/PreToolUse-Bash.json": "a4c71d0a7a54941cc6dd8db45ea7cb51ee033857a25547b85220ebd0d1d9ccb1",
@@ -37,5 +37,5 @@
     "contracts/harness-events/examples/harness.versions/no-optional-fields.json": "584920d21ac2560735e4d25965456473394bfbb62b3c8db54c1ed5b81a969272",
     "contracts/harness-events/examples/index.json": "65d99d75b9bd8a30003171f0112f705fef960ff6bc99e34df2deb8446991eafe"
   },
-  "note": "Test- and contract-declaration change from head review round 4: the phase name is optional on input and defaults to other, the name list has one authoritative home, the versions examples use a distinct serializer time, and only the two versions example timestamps changed. No wire contract value (other than the example's send timestamp) or sender changed, so harness events already stored and the agent-stats parser (raidenyn/server-config) are unaffected."
+  "note": "Test- and guard-only change from head review round 5: the contract test compares the phase names with the reader's exported allowlist in both directions, and the guard requires the phase name list reference to be phaseReport.names. No wire contract value, example body or sender changed, so harness events already stored and the agent-stats parser (raidenyn/server-config) are unaffected."
 }

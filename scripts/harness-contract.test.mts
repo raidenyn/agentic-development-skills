@@ -523,6 +523,18 @@ test('check fails on an acknowledged head whose phase line drops valuesFrom', ()
   assert.ok(result.stdout.includes('Tell the user before going on'), result.stdout);
 });
 
+test('check fails on an acknowledged head whose phase line names a missing list', () => {
+  const root = tempRoot();
+  const head = contract();
+  (head.phaseReport.line.phase as { valuesFrom: string }).valuesFrom = 'phaseReport.missing';
+  writeContractFile(root, head);
+  acknowledged(root, 'malformed head');
+  const result = capture(() => main(['check'], { root, git: noGit }));
+  assert.equal(result.code, 1, result.stdout + result.stderr);
+  assert.ok(result.stdout.includes(`harness event contract changed: ${CONTRACT_JSON}.`), result.stdout);
+  assert.ok(result.stdout.includes('Tell the user before going on'), result.stdout);
+});
+
 test('check fails on an acknowledged head whose phaseReport.line is an array', () => {
   const root = tempRoot();
   const head = contract();

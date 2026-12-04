@@ -10,7 +10,13 @@ import { dirname, join } from 'node:path';
 import { mock, test } from 'node:test';
 import { reportSessionStart } from '../../hook-runtime/lib/versions.mts';
 import type { GateResult } from '../../verify-gate/lib/gate.mts';
-import { encodePhases, PHASE_MAX_BYTES, PHASE_MAX_ENTRIES, PHASE_MAX_MS } from '../../verify-gate/lib/phases.mts';
+import {
+  encodePhases,
+  PHASE_MAX_BYTES,
+  PHASE_MAX_ENTRIES,
+  PHASE_MAX_MS,
+  PHASE_NAMES,
+} from '../../verify-gate/lib/phases.mts';
 import { runRecord } from '../../verify-gate/lib/report.mts';
 import type { Charge } from '../../verify-gate/lib/report.mts';
 import type { HandlerContext } from './handler.types.mts';
@@ -807,9 +813,9 @@ function assertAlwaysPresent(posted: Map<string, Posted>, contract: Contract): v
   }
 }
 
-// phases.mts does not export its NAMES set; this is that set, and encodePhases proves the reader
-// keeps each name rather than folding it into other.
-const READER_NAMES = ['build', 'test', 'lint', 'typecheck', 'other'];
+// The reader's own allowlist, so a name added to the reader and not to the contract (or the
+// reverse) fails here instead of shipping a value no example or index row declares.
+const READER_NAMES = [...PHASE_NAMES];
 
 function assertReaderLimits(contract: Contract): void {
   assert.equal(contract.phaseReport.maxEntries, PHASE_MAX_ENTRIES, DUTY);

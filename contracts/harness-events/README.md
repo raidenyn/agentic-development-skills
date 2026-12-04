@@ -140,10 +140,13 @@ examples/
 ```
 
 Each file is the exact body `postRecords` posts for one record, pretty-printed with two spaces and a
-final newline. Inputs are fixed so the bytes are stable: time `1767225600000` ms, session
-`ses-example`, agent `main` (the subagent case uses `agent-example`), host `claude-code` (`opencode`
-for the host and `time_source` cases and `harness.versions/all-fields`), `duration_ms` `1234`, and
-verify-run time from `receivedAt` (`time_source` `receipt`, what Claude Code produces).
+final newline. Inputs are fixed so the bytes are stable: session `ses-example`, agent `main` (the
+subagent case uses `agent-example`), host `claude-code` (`opencode` for the host and `time_source`
+cases and `harness.versions/all-fields`), `duration_ms` `1234`. Times are distinct so the source is
+visible: the `harness.versions` cases take the serializer's send time `1767225605000` ms while the
+reporter's preparation clock is `1767225600000`; the verify cases take the trigger time from
+`receivedAt` `1767225600000` (`time_source` `receipt`, what Claude Code produces), except the
+`time_source` `host` case, whose host clock is `1767225600037` ms.
 
 `examples/index.json` is a list of rows:
 
