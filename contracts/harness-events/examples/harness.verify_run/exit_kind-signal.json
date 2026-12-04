@@ -1,0 +1,93 @@
+{
+  "resourceLogs": [
+    {
+      "resource": {
+        "attributes": [
+          {
+            "key": "service.name",
+            "value": {
+              "stringValue": "agent-harness"
+            }
+          }
+        ]
+      },
+      "scopeLogs": [
+        {
+          "scope": {
+            "name": "agent-harness"
+          },
+          "logRecords": [
+            {
+              "timeUnixNano": "1767225600000000000",
+              "body": {
+                "stringValue": "harness.verify_run"
+              },
+              "attributes": [
+                {
+                  "key": "event.name",
+                  "value": {
+                    "stringValue": "harness.verify_run"
+                  }
+                },
+                {
+                  "key": "event.version",
+                  "value": {
+                    "intValue": "1"
+                  }
+                },
+                {
+                  "key": "session.id",
+                  "value": {
+                    "stringValue": "ses-example"
+                  }
+                },
+                {
+                  "key": "agent.id",
+                  "value": {
+                    "stringValue": "main"
+                  }
+                },
+                {
+                  "key": "agent.host",
+                  "value": {
+                    "stringValue": "claude-code"
+                  }
+                },
+                {
+                  "key": "trigger",
+                  "value": {
+                    "stringValue": "edit"
+                  }
+                },
+                {
+                  "key": "status",
+                  "value": {
+                    "stringValue": "failed"
+                  }
+                },
+                {
+                  "key": "exit_kind",
+                  "value": {
+                    "stringValue": "signal"
+                  }
+                },
+                {
+                  "key": "duration_ms",
+                  "value": {
+                    "intValue": "1234"
+                  }
+                },
+                {
+                  "key": "time_source",
+                  "value": {
+                    "stringValue": "receipt"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

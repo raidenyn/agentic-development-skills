@@ -1,0 +1,644 @@
+// The harness event contract (design D2, D3): every example body under
+// contracts/harness-events/examples/ is produced by the real record builders and postRecords, and
+// every row of examples/index.json names a field and value that body really holds. Run with
+// HARNESS_CONTRACT_WRITE=1 to (re)generate the examples instead of comparing.
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { mock, test } from 'node:test';
+import { tempDir } from '../../../tests/support/temp.mts';
+import { reportSessionStart } from '../../hook-runtime/lib/versions.mts';
+import type { GateResult } from '../../verify-gate/lib/gate.mts';
+import { encodePhases } from '../../verify-gate/lib/phases.mts';
+import { runRecord } from '../../verify-gate/lib/report.mts';
+import type { Charge } from '../../verify-gate/lib/report.mts';
+import type { HandlerContext } from './handler.types.mts';
+import { postRecords } from './telemetry.mts';
+
+export const DUTY =
+  'Tell the user before going on: this change may break comparison with harness events already stored and the agent-stats parser (raidenyn/server-config).';
+
+const REPO = join(import.meta.dirname, '..', '..', '..');
+const CONTRACT_PATH = join(REPO, 'contracts', 'harness-events', 'contract.json');
+const EXAMPLES = join(REPO, 'contracts', 'harness-events', 'examples');
+const WRITE = process.env.HARNESS_CONTRACT_WRITE === '1';
+
+const FIXED_MS = 1_767_225_600_000;
+const ENDPOINT = 'http://example.invalid';
+const SESSION = 'ses-example';
+const SETTINGS = ['.config', 'agent-harness', 'telemetry.json'];
+const CACHE_SKILL = ['.cache', 'opencode', 'skills', 'c1', 'demo', 'SKILL.md'];
+
+// The fixture tree `harness.versions/all-fields.json` is built from, and the hashes the contract's
+// rules give for it. The bytes are fixed, so the example bodies are byte-stable.
+const HARNESS_JSON = '{"hook-runtime":{"buildFiles":["build.txt"]}}\n';
+const BUILD_FILE = 'build\n';
+const LOCK_JSON = `${JSON.stringify(
+  {
+    version: 1,
+    tools: {
+      'hook-runtime': { version: '0.7.0', files: {} },
+      'hooked-rules': { version: '0.8.0', files: {} },
+    },
+  },
+  null,
+  2,
+)}\n`;
+const STAMPED_SKILL =
+  '---\nname: demo-skill\ndescription: A demo skill.\nmetadata:\n  agentic-development-skills-release: "0.9.0"\n---\n# Demo\n';
+
+const sha = (data: string): string => createHash('sha256').update(data).digest('hex');
+const short = (data: string): string => sha(data).slice(0, 12);
+const HARNESS_CONFIG = short(HARNESS_JSON);
+const BUILD_CONFIG = short(`build.txt\n${sha(BUILD_FILE)}\n`);
+const TOOLS = 'hook-runtime@0.7.0,hooked-rules@0.8.0';
+
+// 33 lines: the first crosses maxMs, the rest fill maxEntries. The posted value keeps 32 entries
+// (the first one capped) and drops the last line.
+const CAPPED_PHASE_LINES = [
+  '{"phase":"build","ms":90000000,"ok":true}',
+  ...Array.from({ length: 32 }, () => '{"phase":"test","ms":1,"ok":true}'),
+].join('\n');
+const CAPPED_PHASES = ['build:86400000:1', ...Array.from({ length: 31 }, () => 'test:1:1')].join(',');
+
+type Trigger = 'edit' | 'task' | 'turn-end';
+
+interface Proves {
+  field: string;
+  value?: string;
+  absent?: true;
+}
+
+interface Case {
+  file: string;
+  event: string;
+  proves: Proves[];
+  body: () => Promise<unknown>;
+}
+
+interface VerifyCase {
+  file: string;
+  event: 'harness.verify_run';
+  proves: Proves[];
+  trigger: Trigger;
+  gate: GateResult;
+  ctx?: Partial<HandlerContext>;
+  charge?: Charge;
+  phaseLines?: string;
+}
+
+interface VersionsCase {
+  file: string;
+  event: 'harness.versions';
+  proves: Proves[];
+  host: string;
+  repoFiles?: Record<string, string>;
+  homeFiles?: Record<string, string>;
+}
+
+interface WireAttribute {
+  key: string;
+  value: { stringValue?: string; intValue?: string };
+}
+
+interface WireRecord {
+  timeUnixNano: string;
+  body: { stringValue: string };
+  attributes: WireAttribute[];
+}
+
+interface WireBody {
+  resourceLogs: Array<{
+    resource: { attributes: WireAttribute[] };
+    scopeLogs: Array<{ scope: { name: string }; logRecords: WireRecord[] }>;
+  }>;
+}
+
+interface AttributeSpec {
+  type: 'string' | 'int';
+  presence: 'always' | 'optional';
+  values: string[] | null;
+  rule: string;
+}
+
+interface NotSentSpec {
+  rule: string;
+  values?: Record<string, string[]>;
+}
+
+interface EventSpec {
+  attributes: Record<string, AttributeSpec>;
+  notSent: NotSentSpec[];
+}
+
+interface Contract {
+  eventVersion: number;
+  events: Record<string, EventSpec>;
+  phaseReport: { names: string[]; entry: string };
+}
+
+interface IndexRow {
+  file: string | null;
+  event: string;
+  field: string;
+  value?: string;
+  absent?: true;
+  note?: string;
+}
+
+const ctxOf = (extra: Partial<HandlerContext> = {}): HandlerContext =>
+  ({
+    repoRoot: '/repo',
+    host: 'claude-code',
+    sessionId: SESSION,
+    agentId: 'main',
+    deadline: FIXED_MS + 10_000,
+    signal: new AbortController().signal,
+    receivedAt: FIXED_MS,
+    config: {},
+    proof: async () => null,
+    trace: () => {},
+    failClosed: () => {},
+    ...extra,
+  }) as HandlerContext;
+
+const gate = (extra: Partial<GateResult> = {}): GateResult => ({
+  status: 'passed',
+  text: '',
+  durationMs: 1234,
+  exitKind: 'exit',
+  ...extra,
+});
+
+interface Capture {
+  send: typeof fetch;
+  body: () => unknown;
+}
+
+function capture(): Capture {
+  let posted: unknown;
+  const send = (async (_input: string | URL | Request, init?: RequestInit) => {
+    posted = JSON.parse(String(init?.body));
+    return new Response(null);
+  }) as typeof fetch;
+  return {
+    send,
+    body: () => {
+      if (posted === undefined) throw new Error('the real code posted no body');
+      return posted;
+    },
+  };
+}
+
+async function verifyBody(c: VerifyCase): Promise<unknown> {
+  const phases = c.phaseLines === undefined ? undefined : encodePhases(c.phaseLines);
+  const result: GateResult = phases === undefined ? c.gate : { ...c.gate, phases };
+  const record = runRecord(result, c.trigger, ctxOf(c.ctx), c.charge);
+  assert.ok(record, `${c.file} built no record`);
+  const cap = capture();
+  await postRecords(ENDPOINT, [record], cap.send);
+  return cap.body();
+}
+
+async function versionsBody(c: VersionsCase): Promise<unknown> {
+  const repo = await tempDir({ files: c.repoFiles ?? {} });
+  const home = await tempDir({
+    files: {
+      [join(...SETTINGS)]: `${JSON.stringify({ endpoint: ENDPOINT })}\n`,
+      ...(c.homeFiles ?? {}),
+    },
+  });
+  const cap = capture();
+  const pinned = mock.method(Date, 'now', () => FIXED_MS);
+  try {
+    await reportSessionStart({
+      repoRoot: repo.dir,
+      host: c.host,
+      agentId: 'main',
+      sessionId: SESSION,
+      env: { HOME: home.dir },
+      send: cap.send,
+    });
+    return cap.body();
+  } finally {
+    pinned.mock.restore();
+    await home.cleanup();
+    await repo.cleanup();
+  }
+}
+
+const versionsCases: VersionsCase[] = [
+  {
+    file: 'harness.versions/all-fields.json',
+    event: 'harness.versions',
+    host: 'opencode',
+    repoFiles: {
+      '.agents/harness.json': HARNESS_JSON,
+      'build.txt': BUILD_FILE,
+      '.agents/harness/lock.json': LOCK_JSON,
+    },
+    homeFiles: { [join(...CACHE_SKILL)]: STAMPED_SKILL },
+    proves: [
+      { field: 'event.name', value: 'harness.versions' },
+      { field: 'event.version', value: '1' },
+      { field: 'session.id', value: SESSION },
+      { field: 'agent.id', value: 'main' },
+      { field: 'agent.host', value: 'opencode' },
+      { field: 'harness.tools', value: TOOLS },
+      { field: 'harness.config', value: HARNESS_CONFIG },
+      { field: 'harness.skills', value: '0.9.0' },
+      { field: 'build.config', value: BUILD_CONFIG },
+    ],
+  },
+  {
+    file: 'harness.versions/no-optional-fields.json',
+    event: 'harness.versions',
+    host: 'claude-code',
+    proves: [
+      { field: 'event.name', value: 'harness.versions' },
+      { field: 'event.version', value: '1' },
+      { field: 'session.id', value: SESSION },
+      { field: 'agent.id', value: 'main' },
+      { field: 'agent.host', value: 'claude-code' },
+      { field: 'harness.tools', absent: true },
+      { field: 'harness.config', absent: true },
+      { field: 'harness.skills', absent: true },
+      { field: 'build.config', absent: true },
+    ],
+  },
+];
+
+const verifyCases: VerifyCase[] = [
+  {
+    file: 'harness.verify_run/default.json',
+    event: 'harness.verify_run',
+    trigger: 'edit',
+    gate: gate(),
+    proves: [
+      { field: 'event.name', value: 'harness.verify_run' },
+      { field: 'event.version', value: '1' },
+      { field: 'session.id', value: SESSION },
+      { field: 'agent.id', value: 'main' },
+      { field: 'agent.host', value: 'claude-code' },
+      { field: 'trigger', value: 'edit' },
+      { field: 'status', value: 'passed' },
+      { field: 'exit_kind', value: 'exit' },
+      { field: 'duration_ms', value: '1234' },
+      { field: 'time_source', value: 'receipt' },
+      { field: 'block_n', absent: true },
+      { field: 'block_limit', absent: true },
+      { field: 'phases', absent: true },
+    ],
+  },
+  {
+    file: 'harness.verify_run/trigger-task.json',
+    event: 'harness.verify_run',
+    trigger: 'task',
+    gate: gate(),
+    proves: [{ field: 'trigger', value: 'task' }],
+  },
+  {
+    file: 'harness.verify_run/trigger-turn-end.json',
+    event: 'harness.verify_run',
+    trigger: 'turn-end',
+    gate: gate(),
+    proves: [{ field: 'trigger', value: 'turn-end' }],
+  },
+  {
+    file: 'harness.verify_run/status-failed.json',
+    event: 'harness.verify_run',
+    trigger: 'edit',
+    gate: gate({ status: 'failed' }),
+    proves: [{ field: 'status', value: 'failed' }],
+  },
+  {
+    file: 'harness.verify_run/exit_kind-timeout.json',
+    event: 'harness.verify_run',
+    trigger: 'edit',
+    gate: gate({ status: 'failed', exitKind: 'timeout' }),
+    proves: [{ field: 'exit_kind', value: 'timeout' }],
+  },
+  {
+    file: 'harness.verify_run/exit_kind-signal.json',
+    event: 'harness.verify_run',
+    trigger: 'edit',
+    gate: gate({ status: 'failed', exitKind: 'signal' }),
+    proves: [{ field: 'exit_kind', value: 'signal' }],
+  },
+  {
+    file: 'harness.verify_run/exit_kind-spawn-error.json',
+    event: 'harness.verify_run',
+    trigger: 'edit',
+    gate: gate({ status: 'failed', exitKind: 'spawn-error' }),
+    proves: [{ field: 'exit_kind', value: 'spawn-error' }],
+  },
+  {
+    file: 'harness.verify_run/agent.host-opencode.json',
+    event: 'harness.verify_run',
+    trigger: 'edit',
+    gate: gate(),
+    ctx: { host: 'opencode' },
+    proves: [{ field: 'agent.host', value: 'opencode' }],
+  },
+  {
+    file: 'harness.verify_run/agent.id-agent-example.json',
+    event: 'harness.verify_run',
+    trigger: 'edit',
+    gate: gate(),
+    ctx: { agentId: 'agent-example' },
+    proves: [{ field: 'agent.id', value: 'agent-example' }],
+  },
+  {
+    file: 'harness.verify_run/time_source-host.json',
+    event: 'harness.verify_run',
+    trigger: 'edit',
+    gate: gate(),
+    ctx: { host: 'opencode', hostCreatedAt: FIXED_MS },
+    proves: [{ field: 'time_source', value: 'host' }],
+  },
+  {
+    file: 'harness.verify_run/time_source-receipt-late.json',
+    event: 'harness.verify_run',
+    trigger: 'turn-end',
+    gate: gate(),
+    ctx: { host: 'opencode' },
+    proves: [{ field: 'time_source', value: 'receipt-late' }],
+  },
+  {
+    file: 'harness.verify_run/block_n-present.json',
+    event: 'harness.verify_run',
+    trigger: 'turn-end',
+    gate: gate({ status: 'failed' }),
+    charge: { charged: true, n: 2 },
+    proves: [{ field: 'block_n', value: '2' }],
+  },
+  {
+    file: 'harness.verify_run/block_limit-present.json',
+    event: 'harness.verify_run',
+    trigger: 'turn-end',
+    gate: gate({ status: 'failed' }),
+    charge: { charged: false, limit: 10 },
+    proves: [{ field: 'block_limit', value: '10' }],
+  },
+  {
+    file: 'harness.verify_run/phases-absent.json',
+    event: 'harness.verify_run',
+    trigger: 'edit',
+    gate: gate(),
+    phaseLines: 'not a phase line\n',
+    proves: [{ field: 'phases', absent: true }],
+  },
+  {
+    file: 'harness.verify_run/phases-build.json',
+    event: 'harness.verify_run',
+    trigger: 'edit',
+    gate: gate(),
+    phaseLines: '{"phase":"build","ms":5,"ok":true,"cached":false}',
+    proves: [{ field: 'phases', value: 'build:5:1:0' }],
+  },
+  {
+    file: 'harness.verify_run/phases-test.json',
+    event: 'harness.verify_run',
+    trigger: 'edit',
+    gate: gate(),
+    phaseLines: '{"phase":"test","ms":6,"ok":true,"cached":true}',
+    proves: [{ field: 'phases', value: 'test:6:1:1' }],
+  },
+  {
+    file: 'harness.verify_run/phases-lint.json',
+    event: 'harness.verify_run',
+    trigger: 'edit',
+    gate: gate(),
+    phaseLines: '{"phase":"lint","ms":7,"ok":false}',
+    proves: [{ field: 'phases', value: 'lint:7:0' }],
+  },
+  {
+    file: 'harness.verify_run/phases-typecheck.json',
+    event: 'harness.verify_run',
+    trigger: 'edit',
+    gate: gate(),
+    phaseLines: '{"phase":"typecheck","ms":8,"ok":true,"cached":false}',
+    proves: [{ field: 'phases', value: 'typecheck:8:1:0' }],
+  },
+  {
+    file: 'harness.verify_run/phases-other.json',
+    event: 'harness.verify_run',
+    trigger: 'edit',
+    gate: gate(),
+    phaseLines: '{"phase":"unknown","ms":9,"ok":true}',
+    proves: [{ field: 'phases', value: 'other:9:1' }],
+  },
+  {
+    file: 'harness.verify_run/phases-capped.json',
+    event: 'harness.verify_run',
+    trigger: 'edit',
+    gate: gate(),
+    phaseLines: CAPPED_PHASE_LINES,
+    proves: [{ field: 'phases', value: CAPPED_PHASES }],
+  },
+];
+
+const CASES: Case[] = [
+  ...versionsCases.map((c) => ({ file: c.file, event: c.event, proves: c.proves, body: () => versionsBody(c) })),
+  ...verifyCases.map((c) => ({ file: c.file, event: c.event, proves: c.proves, body: () => verifyBody(c) })),
+];
+
+async function buildAll(): Promise<Map<string, unknown>> {
+  const posted = new Map<string, unknown>();
+  for (const c of CASES) posted.set(c.file, await c.body());
+  return posted;
+}
+
+function readContract(): Contract {
+  return JSON.parse(readFileSync(CONTRACT_PATH, 'utf8')) as Contract;
+}
+
+function indexRows(): IndexRow[] {
+  return CASES.flatMap((c) => c.proves.map((p) => ({ file: c.file, event: c.event, ...p })));
+}
+
+function neverRows(contract: Contract): IndexRow[] {
+  const rows: IndexRow[] = [];
+  for (const [event, spec] of Object.entries(contract.events)) {
+    for (const entry of spec.notSent ?? []) {
+      for (const [field, values] of Object.entries(entry.values ?? {})) {
+        for (const value of values) rows.push({ file: null, event, field, value, note: 'never sent' });
+      }
+    }
+  }
+  return rows;
+}
+
+function readIndex(): IndexRow[] {
+  return JSON.parse(readFileSync(join(EXAMPLES, 'index.json'), 'utf8')) as IndexRow[];
+}
+
+function writeExamples(posted: Map<string, unknown>): void {
+  for (const [file, body] of posted) {
+    const path = join(EXAMPLES, file);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, `${JSON.stringify(body, null, 2)}\n`);
+  }
+}
+
+function writeIndex(): void {
+  const rows = [...indexRows(), ...neverRows(readContract())];
+  mkdirSync(EXAMPLES, { recursive: true });
+  writeFileSync(join(EXAMPLES, 'index.json'), `${JSON.stringify(rows, null, 2)}\n`);
+}
+
+function onlyRecord(body: unknown): WireRecord {
+  return (body as WireBody).resourceLogs[0].scopeLogs[0].logRecords[0];
+}
+
+function attributesOf(body: unknown): Map<string, WireAttribute['value']> {
+  return new Map(onlyRecord(body).attributes.map((a) => [a.key, a.value]));
+}
+
+const rowKey = (row: IndexRow): string =>
+  JSON.stringify([row.file, row.event, row.field, row.value ?? null, row.absent === true, row.note ?? null]);
+
+function assertExamples(posted: Map<string, unknown>): void {
+  for (const [file, body] of posted) {
+    const expected: unknown = JSON.parse(readFileSync(join(EXAMPLES, file), 'utf8'));
+    assert.deepEqual(body, expected, DUTY);
+  }
+}
+
+function assertIndexMatchesCases(rows: IndexRow[], contract: Contract): void {
+  const actualFile = rows
+    .filter((r) => r.file !== null)
+    .map(rowKey)
+    .sort();
+  const expectedFile = indexRows().map(rowKey).sort();
+  assert.deepEqual(actualFile, expectedFile, DUTY);
+
+  const actualNever = rows
+    .filter((r) => r.file === null)
+    .map(rowKey)
+    .sort();
+  const expectedNever = neverRows(contract).map(rowKey).sort();
+  assert.deepEqual(actualNever, expectedNever, DUTY);
+}
+
+function assertAttributesHaveRows(rows: IndexRow[], event: string, spec: EventSpec): void {
+  for (const [field, attribute] of Object.entries(spec.attributes)) {
+    assert.ok(
+      rows.some((r) => r.event === event && r.field === field),
+      `${event}.${field} has no index row`,
+    );
+    for (const value of attribute.values ?? []) {
+      assert.ok(
+        rows.some((r) => r.event === event && r.field === field && r.value === value),
+        `${event}.${field}=${value} has no index row`,
+      );
+    }
+  }
+}
+
+function assertNotSentRows(rows: IndexRow[], event: string, spec: EventSpec): void {
+  for (const entry of spec.notSent ?? []) {
+    for (const [field, values] of Object.entries(entry.values ?? {})) {
+      for (const value of values) {
+        const found = rows.some(
+          (r) =>
+            r.file === null && r.event === event && r.field === field && r.value === value && r.note === 'never sent',
+        );
+        assert.ok(found, `${event}.${field}=${value} has no never-sent row`);
+      }
+    }
+  }
+}
+
+function assertEveryContractValueHasRow(rows: IndexRow[], contract: Contract): void {
+  for (const [event, spec] of Object.entries(contract.events)) {
+    assertAttributesHaveRows(rows, event, spec);
+    assertNotSentRows(rows, event, spec);
+  }
+}
+
+function assertPhaseCoverage(rows: IndexRow[], contract: Contract): void {
+  const names = new Set<string>();
+  const cached = new Set<string>();
+  const values = rows.filter((r) => r.field === 'phases' && typeof r.value === 'string').map((r) => r.value as string);
+  for (const value of values) {
+    for (const entry of value.split(',')) {
+      const parts = entry.split(':');
+      if (parts.length < 3) continue;
+      names.add(parts[0]);
+      if (parts.length === 4) cached.add(parts[3]);
+    }
+  }
+  for (const name of contract.phaseReport.names) assert.ok(names.has(name), `phase name ${name} has no row`);
+  assert.ok(cached.has('0'), 'no phases row shows cached false');
+  assert.ok(cached.has('1'), 'no phases row shows cached true');
+}
+
+function assertAttributesInContract(posted: Map<string, unknown>, contract: Contract): void {
+  for (const [file, body] of posted) {
+    const record = onlyRecord(body);
+    const event = record.body.stringValue;
+    const spec = contract.events[event];
+    assert.ok(spec, `${file}: event ${event} is not in the contract`);
+    for (const attribute of record.attributes) {
+      const declared = spec.attributes[attribute.key];
+      assert.ok(declared, `${file}: ${attribute.key} is not in the contract`);
+      const kind = 'intValue' in attribute.value ? 'int' : 'string';
+      assert.equal(kind, declared.type, `${file}: ${attribute.key} type`);
+    }
+  }
+}
+
+function assertRowsTrue(rows: IndexRow[], contract: Contract): void {
+  for (const row of rows) {
+    if (row.file === null) continue;
+    const body: unknown = JSON.parse(readFileSync(join(EXAMPLES, row.file), 'utf8'));
+    const attribute = attributesOf(body).get(row.field);
+    if (row.absent) {
+      assert.equal(attribute, undefined, `${row.file}: ${row.field} should be absent`);
+      continue;
+    }
+    assert.ok(row.value !== undefined, `${row.file}: ${row.field} row needs a value`);
+    const declared = contract.events[row.event].attributes[row.field];
+    const expected = declared.type === 'int' ? { intValue: row.value } : { stringValue: row.value };
+    assert.deepEqual(attribute, expected, `${row.file}: ${row.field}`);
+  }
+}
+
+function assertEventVersion(posted: Map<string, unknown>, contract: Contract): void {
+  const version = String(contract.eventVersion);
+  for (const [event, spec] of Object.entries(contract.events)) {
+    assert.deepEqual(spec.attributes['event.version'].values, [version], `${event} event.version values`);
+  }
+  for (const [file, body] of posted) {
+    assert.deepEqual(attributesOf(body).get('event.version'), { intValue: version }, `${file} event.version`);
+  }
+}
+
+test('every example is the body the real code posts, and every index row is true', async () => {
+  const posted = await buildAll();
+  if (WRITE) {
+    writeExamples(posted);
+    writeIndex();
+  } else {
+    assertExamples(posted);
+  }
+  const contract = readContract();
+  const rows = readIndex();
+  assertIndexMatchesCases(rows, contract);
+  assertEveryContractValueHasRow(rows, contract);
+  assertPhaseCoverage(rows, contract);
+  assertAttributesInContract(posted, contract);
+  assertRowsTrue(rows, contract);
+  assertEventVersion(posted, contract);
+});
+
+test('an unattempted, contended or untimed run builds no record', () => {
+  assert.equal(runRecord({ status: 'skipped', text: '' }, 'edit', ctxOf()), null);
+  assert.equal(runRecord({ status: 'contended', text: '' }, 'edit', ctxOf()), null);
+  assert.equal(
+    runRecord({ status: 'passed', text: '', durationMs: Number.NaN, exitKind: 'exit' }, 'edit', ctxOf()),
+    null,
+  );
+});
