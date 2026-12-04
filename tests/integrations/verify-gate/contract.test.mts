@@ -291,8 +291,13 @@ test('aborted: a worker retired at the hook deadline sends no record', async () 
   cleanups.push(receiver.close);
   await withAddress(home, receiver.url);
 
-  const res = await claude(r, home, stopPayload(r));
+  const started = Date.now();
+  const run = claude(r, home, stopPayload(r));
+  await until(() => pidsOf(pidFile).length > 0, 8000, 'the verify command to start');
+  const res = await run;
+  const elapsed = Date.now() - started;
   assert.equal(res.code, 0, res.stderr);
+  assert.ok(elapsed < 25000, `the hook returned after ${elapsed} ms, before the 30 s command could finish`);
   await sleep(2000);
   assert.equal(verifyRecords(receiver).length, 0, 'the retired worker sent no record');
 });
