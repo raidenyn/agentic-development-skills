@@ -313,14 +313,26 @@ test('aborted: a worker retired at the hook deadline sends no record', async () 
 
   const started = Date.now();
   const run = claude(r, home, stopPayload(r));
-  run.catch(() => {}); // a spawn error waits for the `await` below instead of an unhandled rejection
-  try {
-    await until(() => pidsOf(pidFile).length > 0, 8000, 'the verify command to start');
-  } catch (error) {
-    await run; // a spawn error rejects here first, so the test reports it instead of the timeout
-    throw error;
+  // This handler is attached before the poll starts, so a spawn error surfaces as an outcome
+  // instead of an unhandled rejection. Racing the settled hook against the PID wait means no
+  // await below can wait forever on a hook that hung before starting the command.
+  const settled = run.then(
+    (res) => ({ ok: true as const, res }),
+    (error: unknown) => ({ ok: false as const, error }),
+  );
+  const first = await Promise.race([
+    until(() => pidsOf(pidFile).length > 0, 8000, 'the verify command to start').then(
+      () => ({ kind: 'started' as const }),
+      (error: unknown) => ({ kind: 'timeout' as const, error }),
+    ),
+    settled.then((outcome) => ({ kind: 'settled' as const, outcome })),
+  ]);
+  if (first.kind === 'timeout') throw first.error; // the hook hung: do not await it
+  if (first.kind === 'settled') {
+    if (!first.outcome.ok) throw first.outcome.error; // a spawn error is reported directly
+    assert.ok(pidsOf(pidFile).length > 0, 'the hook returned before the verify command started');
   }
-  const res = await run;
+  const res = await run; // the hook has started; its own timeout bounds the rest
   const elapsed = Date.now() - started;
   assert.equal(res.code, 0, res.stderr);
   assert.ok(elapsed < 25000, `the hook returned after ${elapsed} ms, before the 300 s command could finish`);
