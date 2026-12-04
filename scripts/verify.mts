@@ -12,6 +12,7 @@ import {
   BIOME,
   BUILD,
   BUILD_CHECK,
+  CONTRACT_CHECK,
   createPlanner,
   editChecks,
   INSTALL_CHECKS,
@@ -144,6 +145,7 @@ export function fullUnits(planner: Planner): string[][] {
     ...INSTALL_CHECKS,
     POINTERS,
     ...tests,
+    CONTRACT_CHECK,
   ];
 }
 
@@ -154,8 +156,15 @@ interface Recorder {
   snapshot: Snapshot;
 }
 
-// The build writes files, so it runs whenever an edit plans it and is never recorded.
-const UNRECORDED = new Set([BUILD.join(' ')]);
+// The build writes files, so it runs whenever an edit plans it, bypassing the pass record, and is
+// never recorded.
+export const UNRECORDED = new Set([BUILD.join(' ')]);
+
+// The contract check compares contract.json against the resolved Git base and that base's
+// availability, which the file snapshot does not cover: a base that was unavailable when the check
+// passed can appear later, so a cached pass could hide a compatibility break. It is never recorded,
+// but path selection still decides whether it runs at all.
+export const NEVER_RECORDED = new Set([...UNRECORDED, CONTRACT_CHECK.join(' ')]);
 
 /** A test run that lists the files that passed in `results`, next to the usual output. */
 function withReporter(argv: string[], results: string): string[] {
@@ -200,7 +209,7 @@ function runTests(argv: string[], quiet: boolean, recorder: Recorder, log: Phase
 }
 
 function runRecorded(argv: string[], quiet: boolean, recorder: Recorder | null, log: PhaseLog): boolean {
-  if (recorder === null || UNRECORDED.has(argv.join(' '))) return run(argv, quiet, log);
+  if (recorder === null || NEVER_RECORDED.has(argv.join(' '))) return run(argv, quiet, log);
   if (isTestArgv(argv)) return runTests(argv, quiet, recorder, log);
   const ok = run(argv, quiet, log);
   if (ok)
@@ -246,7 +255,13 @@ function recordedPlan(trigger: string, recorder: Recorder, log: PhaseLog): Plan 
     fallback = (unit) => gate === null || unit.selectedBy(gate);
   }
   const checks = candidates
-    .map((argv) => (UNRECORDED.has(argv.join(' ')) ? argv : narrow(argv, keepFor(argv, filter, fallback, log))))
+    .map((argv) => {
+      const key = argv.join(' ');
+      if (UNRECORDED.has(key)) return argv;
+      // A never-recorded check follows path selection rather than the pass record.
+      if (NEVER_RECORDED.has(key)) return narrow(argv, fallback) ? argv : null;
+      return narrow(argv, keepFor(argv, filter, fallback, log));
+    })
     .filter((argv): argv is string[] => argv !== null);
   return { checks, recorder };
 }

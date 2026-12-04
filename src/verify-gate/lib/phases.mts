@@ -8,7 +8,10 @@ export const PHASE_MAX_ENTRIES = 32;
 export const PHASE_MAX_MS = 86_400_000;
 export const PHASE_MAX_BYTES = 1 << 20;
 
-const NAMES = new Set(['build', 'test', 'lint', 'typecheck', 'other']);
+/** The phase names the reader accepts; any other name becomes `other`. */
+export const PHASE_NAMES = ['build', 'test', 'lint', 'typecheck', 'other'] as const;
+
+const NAMES = new Set<string>(PHASE_NAMES);
 
 const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 

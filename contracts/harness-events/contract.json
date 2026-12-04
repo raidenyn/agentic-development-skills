@@ -1,0 +1,259 @@
+{
+  "eventVersion": 1,
+  "envelope": {
+    "path": "/v1/logs",
+    "resource": {
+      "service.name": "agent-harness"
+    },
+    "scope": "agent-harness",
+    "body": {
+      "from": "event.name"
+    },
+    "timeUnixNano": {
+      "kind": "milliseconds-plus-000000",
+      "sources": {
+        "harness.versions": "send",
+        "harness.verify_run": "record"
+      }
+    },
+    "types": {
+      "int": "intValue",
+      "string": "stringValue"
+    }
+  },
+  "events": {
+    "harness.versions": {
+      "attributes": {
+        "event.name": {
+          "type": "string",
+          "presence": "always",
+          "values": [
+            "harness.versions"
+          ],
+          "rule": "The record name, always this event's own name."
+        },
+        "event.version": {
+          "type": "int",
+          "presence": "always",
+          "values": [
+            "1"
+          ],
+          "rule": "The wire event version; it must equal the top-level eventVersion. Encoded as intValue, a decimal string."
+        },
+        "session.id": {
+          "type": "string",
+          "presence": "always",
+          "values": null,
+          "rule": "The root session id as the host reports it."
+        },
+        "agent.id": {
+          "type": "string",
+          "presence": "always",
+          "values": null,
+          "rule": "`main` for a root session, else the subagent id the host reports. A versions record is sent only when this is `main`."
+        },
+        "agent.host": {
+          "type": "string",
+          "presence": "always",
+          "values": [
+            "claude-code",
+            "opencode"
+          ],
+          "rule": "The host that ran the SessionStart hook."
+        },
+        "harness.tools": {
+          "type": "string",
+          "presence": "optional",
+          "values": null,
+          "rule": "The tools in .agents/harness/lock.json as `name@version`, sorted by tool name and joined by `,`. Absent when the lock is missing, unreadable, not a regular file, holds unparseable JSON or a malformed `tools` map (not an object), has no tools, or a tool version is not a string or is empty (proved by src/hook-runtime/lib/versions.test.mts, 'a broken lock leaves out harness.tools ...')."
+        },
+        "harness.config": {
+          "type": "string",
+          "presence": "optional",
+          "values": null,
+          "rule": "The first 12 hex digits of sha256 over the raw bytes of .agents/harness.json. Absent when the file is missing or unreadable."
+        },
+        "harness.skills": {
+          "type": "string",
+          "presence": "optional",
+          "values": null,
+          "rule": "The release of the installed skill set. On Claude Code the records come from `$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json`, else `~/.claude/plugins/installed_plugins.json`; within each matching `@agentic-development-skills` plugin, records for this repository win over records without a projectPath, and the releases combined from all such plugins must agree on one valid major.minor.patch release, else the field is absent. On OpenCode the value is the newest valid release stamped into the metadata of a cached SKILL.md, ignoring entries that are not releases; it is absent when the cache holds none. Absent when the host keeps no readable record or gives no release."
+        },
+        "build.config": {
+          "type": "string",
+          "presence": "optional",
+          "values": null,
+          "rule": "The first 12 hex digits of sha256 over the sorted, deduplicated `path\\nsha256(file)\\n` lines of hook-runtime.buildFiles in .agents/harness.json. Absent when the list is absent or invalid, a path is missing, outside the repository or not a regular file, or the read fails."
+        }
+      },
+      "notSent": [
+        {
+          "rule": "A SessionStart whose agent id is not `main` (a subagent) sends no versions record."
+        },
+        {
+          "rule": "A SessionStart after compaction (afterCompact) sends no versions record."
+        },
+        {
+          "rule": "With no usable endpoint in ~/.config/agent-harness/telemetry.json nothing is sent. The endpoint is usable only when that path is a regular file, parses as an object with a string endpoint, and the value is an http(s) URL without embedded credentials."
+        },
+        {
+          "rule": "When preparing a versions record uses up the 900 ms send budget (no time is left before the request), nothing is sent."
+        }
+      ]
+    },
+    "harness.verify_run": {
+      "attributes": {
+        "event.name": {
+          "type": "string",
+          "presence": "always",
+          "values": [
+            "harness.verify_run"
+          ],
+          "rule": "The record name, always this event's own name."
+        },
+        "event.version": {
+          "type": "int",
+          "presence": "always",
+          "values": [
+            "1"
+          ],
+          "rule": "The wire event version; it must equal the top-level eventVersion. Encoded as intValue, a decimal string."
+        },
+        "session.id": {
+          "type": "string",
+          "presence": "always",
+          "values": null,
+          "rule": "The root session id as the host reports it."
+        },
+        "agent.id": {
+          "type": "string",
+          "presence": "always",
+          "values": null,
+          "rule": "`main` for a root run, else the subagent id that started the run."
+        },
+        "agent.host": {
+          "type": "string",
+          "presence": "always",
+          "values": [
+            "claude-code",
+            "opencode"
+          ],
+          "rule": "The host that ran the verify hook."
+        },
+        "trigger": {
+          "type": "string",
+          "presence": "always",
+          "values": [
+            "edit",
+            "task",
+            "turn-end"
+          ],
+          "rule": "What started the gate run: an edit, a ticked task, or a turn end."
+        },
+        "status": {
+          "type": "string",
+          "presence": "always",
+          "values": [
+            "passed",
+            "failed"
+          ],
+          "rule": "`passed` only when exit_kind is `exit` and the process exited 0; `failed` for every other attempt, including a command that could not be started (exit_kind `spawn-error`). A run the gate never attempted (`skipped`, `contended`) sends nothing (see notSent)."
+        },
+        "exit_kind": {
+          "type": "string",
+          "presence": "always",
+          "values": [
+            "exit",
+            "timeout",
+            "signal",
+            "spawn-error"
+          ],
+          "rule": "How the attempt ended: a normal process exit, the run's timeout, a signal, or a command that could not be started (a failed launch is still a sent `failed` run). `aborted` is never sent (see notSent)."
+        },
+        "duration_ms": {
+          "type": "int",
+          "presence": "always",
+          "values": null,
+          "rule": "The wall time of the command run only (`runCommand`), from just before it starts to just after it returns, rounded to integer milliseconds and encoded as intValue, a decimal string; it excludes the lock wait, content-key and changed-file work, phase-file reading and pass/block bookkeeping. An untimed result is never sent (see notSent)."
+        },
+        "block_n": {
+          "type": "int",
+          "presence": "optional",
+          "values": null,
+          "rule": "Turn end only, when the failure was charged (charged === true): the number of this block, counting earlier charges with the same failure identity, encoded as intValue, a decimal string. Absent for other triggers, a busy counter (busy true), or a refused block (charged === false)."
+        },
+        "block_limit": {
+          "type": "int",
+          "presence": "optional",
+          "values": null,
+          "rule": "Turn end only, when the failure was not charged because a limit was reached (charged === false): the limit, either maxBlocks or the session backstop, encoded as intValue, a decimal string. Absent for other triggers, a busy counter (busy true), or an accepted block (charged === true)."
+        },
+        "phases": {
+          "type": "string",
+          "presence": "optional",
+          "values": null,
+          "rule": "The valid phase file entries joined by `,` in file order: at most maxEntries, read from at most the first maxBytes of a regular phase file. Absent when the file is missing, unreadable, not a regular file, or has no valid line; valid lines past maxBytes are ignored."
+        },
+        "time_source": {
+          "type": "string",
+          "presence": "always",
+          "values": [
+            "host",
+            "receipt",
+            "receipt-late"
+          ],
+          "rule": "`host` when the hook context carried a finite and positive hostCreatedAt (an invalid but present value takes the non-host path). Otherwise `receipt` or, for an OpenCode turn end without usable hostCreatedAt, `receipt-late`; the fallback clock at record build does not change the source."
+        }
+      },
+      "notSent": [
+        {
+          "rule": "A run the gate never attempted sends nothing: `skipped` when the pass record proves the tree unchanged, `contended` when the gate lock never came free. A command that failed to start is a `failed` run with exit_kind `spawn-error` and is sent.",
+          "values": {
+            "status": [
+              "skipped",
+              "contended"
+            ]
+          }
+        },
+        {
+          "rule": "An untimed result sends nothing: durationMs is not a finite number."
+        },
+        {
+          "rule": "An aborted run sends nothing: the hook deadline cut it off and the runtime drops the record.",
+          "values": {
+            "exit_kind": [
+              "aborted"
+            ]
+          }
+        },
+        {
+          "rule": "With no usable endpoint in ~/.config/agent-harness/telemetry.json nothing is sent. The endpoint is usable only when that path is a regular file, parses as an object with a string endpoint, and the value is an http(s) URL without embedded credentials."
+        },
+        {
+          "rule": "A sender that finds its report deadline already passed sends nothing."
+        }
+      ]
+    }
+  },
+  "phaseReport": {
+    "line": {
+      "phase": { "type": "string", "required": false, "valuesFrom": "phaseReport.names", "fallback": "other" },
+      "ms": { "type": "number", "required": true, "min": 0, "round": true, "max": "maxMs" },
+      "ok": { "type": "boolean", "required": true },
+      "cached": { "type": "boolean", "required": false }
+    },
+    "names": [
+      "build",
+      "test",
+      "lint",
+      "typecheck",
+      "other"
+    ],
+    "entry": "phase:ms:ok[:cached]",
+    "entryRule": "Entries are joined by `,` in file order and at most maxEntries are kept. ok and cached are 1 for true and 0 for false; the :cached part appears only when the line had a boolean cached.",
+    "maxEntries": 32,
+    "maxMs": 86400000,
+    "maxBytes": 1048576,
+    "readRule": "Only a regular file is read, and only its first maxBytes bytes. A missing, unreadable or non-regular file yields no phases; valid lines past maxBytes are ignored."
+  }
+}

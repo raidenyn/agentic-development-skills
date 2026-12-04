@@ -4,8 +4,16 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
-import { BIOME, BUILD, BUILD_CHECK, VALIDATE } from './affected.mts';
-import { editChecks, FULL_CHECKS, functionLimitHint, FUNCTION_LIMIT_HINT } from './verify.mts';
+import { BIOME, BUILD, BUILD_CHECK, CONTRACT_CHECK, VALIDATE } from './affected.mts';
+import {
+  editChecks,
+  FULL_CHECKS,
+  fullUnits,
+  functionLimitHint,
+  FUNCTION_LIMIT_HINT,
+  NEVER_RECORDED,
+  UNRECORDED,
+} from './verify.mts';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const POINTER_CHECK = ['node', '.agents/harness/hooked-rules/cli.mjs', 'pointers', '--check'];
@@ -30,7 +38,11 @@ test('edit of a source file lints it, builds, and runs the tests that reach it',
   assert.deepEqual(editChecks('src/verify-gate/lib/run.mts'), [
     [BIOME, 'check', 'src/verify-gate/lib/run.mts'],
     BUILD,
-    UNIT(['src/verify-gate/lib/report.test.mts', 'tests/support/source-tool.test.mts']),
+    UNIT([
+      'src/shared/lib/harness-contract.test.mts',
+      'src/verify-gate/lib/report.test.mts',
+      'tests/support/source-tool.test.mts',
+    ]),
   ]);
 });
 
@@ -103,6 +115,25 @@ test('FULL_CHECKS is the full list and contains the full check', () => {
 test('edit of a rule file or AGENTS.md runs the pointer check', () => {
   assert.deepEqual(editChecks('.agents/hooked-rules/repo-commit-types.md'), [POINTER_CHECK]);
   assert.deepEqual(editChecks('AGENTS.md'), [POINTER_CHECK]);
+});
+
+test('fullUnits runs the contract check after the tests', () => {
+  const planner = { plan: () => null, unitTests: () => ['src/x.test.mts'], integrationTests: () => [] };
+  const units = fullUnits(planner);
+  const contract = units.findIndex((argv) => argv.join(' ') === CONTRACT_CHECK.join(' '));
+  const tests = units.findIndex((argv) => argv.join(' ') === UNIT(['src/x.test.mts']).join(' '));
+  assert.ok(contract >= 0);
+  assert.ok(tests >= 0);
+  assert.ok(contract > tests);
+});
+
+test('the contract check is never recorded, so a later Git base cannot be hidden', () => {
+  const planner = { plan: () => null, unitTests: () => [], integrationTests: () => [] };
+  assert.ok(fullUnits(planner).some((argv) => argv.join(' ') === CONTRACT_CHECK.join(' ')));
+  assert.ok(!UNRECORDED.has(CONTRACT_CHECK.join(' ')), 'path selection must still decide whether the guard runs');
+  assert.ok(NEVER_RECORDED.has(CONTRACT_CHECK.join(' ')));
+  assert.ok(NEVER_RECORDED.has(BUILD.join(' ')), 'the build writes files and is never recorded either');
+  assert.ok(!NEVER_RECORDED.has(['node', 'scripts/unit-tests.mts', 'src/x.test.mts'].join(' ')));
 });
 
 test('functionLimitHint matches only the two rule names', () => {

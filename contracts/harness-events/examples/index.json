@@ -1,0 +1,323 @@
+[
+  {
+    "file": "harness.versions/all-fields.json",
+    "event": "harness.versions",
+    "field": "event.name",
+    "value": "harness.versions"
+  },
+  {
+    "file": "harness.versions/all-fields.json",
+    "event": "harness.versions",
+    "field": "event.version",
+    "value": "1"
+  },
+  {
+    "file": "harness.versions/all-fields.json",
+    "event": "harness.versions",
+    "field": "session.id",
+    "value": "ses-example"
+  },
+  {
+    "file": "harness.versions/all-fields.json",
+    "event": "harness.versions",
+    "field": "agent.id",
+    "value": "main"
+  },
+  {
+    "file": "harness.versions/all-fields.json",
+    "event": "harness.versions",
+    "field": "agent.host",
+    "value": "opencode"
+  },
+  {
+    "file": "harness.versions/all-fields.json",
+    "event": "harness.versions",
+    "field": "harness.tools",
+    "value": "hook-runtime@0.7.0,hooked-rules@0.8.0"
+  },
+  {
+    "file": "harness.versions/all-fields.json",
+    "event": "harness.versions",
+    "field": "harness.config",
+    "value": "2bf17254cf61"
+  },
+  {
+    "file": "harness.versions/all-fields.json",
+    "event": "harness.versions",
+    "field": "harness.skills",
+    "value": "0.9.0"
+  },
+  {
+    "file": "harness.versions/all-fields.json",
+    "event": "harness.versions",
+    "field": "build.config",
+    "value": "63e6c56f6ecd"
+  },
+  {
+    "file": "harness.versions/no-optional-fields.json",
+    "event": "harness.versions",
+    "field": "event.name",
+    "value": "harness.versions"
+  },
+  {
+    "file": "harness.versions/no-optional-fields.json",
+    "event": "harness.versions",
+    "field": "event.version",
+    "value": "1"
+  },
+  {
+    "file": "harness.versions/no-optional-fields.json",
+    "event": "harness.versions",
+    "field": "session.id",
+    "value": "ses-example"
+  },
+  {
+    "file": "harness.versions/no-optional-fields.json",
+    "event": "harness.versions",
+    "field": "agent.id",
+    "value": "main"
+  },
+  {
+    "file": "harness.versions/no-optional-fields.json",
+    "event": "harness.versions",
+    "field": "agent.host",
+    "value": "claude-code"
+  },
+  {
+    "file": "harness.versions/no-optional-fields.json",
+    "event": "harness.versions",
+    "field": "harness.tools",
+    "absent": true
+  },
+  {
+    "file": "harness.versions/no-optional-fields.json",
+    "event": "harness.versions",
+    "field": "harness.config",
+    "absent": true
+  },
+  {
+    "file": "harness.versions/no-optional-fields.json",
+    "event": "harness.versions",
+    "field": "harness.skills",
+    "absent": true
+  },
+  {
+    "file": "harness.versions/no-optional-fields.json",
+    "event": "harness.versions",
+    "field": "build.config",
+    "absent": true
+  },
+  {
+    "file": "harness.verify_run/default.json",
+    "event": "harness.verify_run",
+    "field": "event.name",
+    "value": "harness.verify_run"
+  },
+  {
+    "file": "harness.verify_run/default.json",
+    "event": "harness.verify_run",
+    "field": "event.version",
+    "value": "1"
+  },
+  {
+    "file": "harness.verify_run/default.json",
+    "event": "harness.verify_run",
+    "field": "session.id",
+    "value": "ses-example"
+  },
+  {
+    "file": "harness.verify_run/default.json",
+    "event": "harness.verify_run",
+    "field": "agent.id",
+    "value": "main"
+  },
+  {
+    "file": "harness.verify_run/default.json",
+    "event": "harness.verify_run",
+    "field": "agent.host",
+    "value": "claude-code"
+  },
+  {
+    "file": "harness.verify_run/default.json",
+    "event": "harness.verify_run",
+    "field": "trigger",
+    "value": "edit"
+  },
+  {
+    "file": "harness.verify_run/default.json",
+    "event": "harness.verify_run",
+    "field": "status",
+    "value": "passed"
+  },
+  {
+    "file": "harness.verify_run/default.json",
+    "event": "harness.verify_run",
+    "field": "exit_kind",
+    "value": "exit"
+  },
+  {
+    "file": "harness.verify_run/default.json",
+    "event": "harness.verify_run",
+    "field": "duration_ms",
+    "value": "1234"
+  },
+  {
+    "file": "harness.verify_run/default.json",
+    "event": "harness.verify_run",
+    "field": "time_source",
+    "value": "receipt"
+  },
+  {
+    "file": "harness.verify_run/default.json",
+    "event": "harness.verify_run",
+    "field": "block_n",
+    "absent": true
+  },
+  {
+    "file": "harness.verify_run/default.json",
+    "event": "harness.verify_run",
+    "field": "block_limit",
+    "absent": true
+  },
+  {
+    "file": "harness.verify_run/default.json",
+    "event": "harness.verify_run",
+    "field": "phases",
+    "absent": true
+  },
+  {
+    "file": "harness.verify_run/trigger-task.json",
+    "event": "harness.verify_run",
+    "field": "trigger",
+    "value": "task"
+  },
+  {
+    "file": "harness.verify_run/trigger-turn-end.json",
+    "event": "harness.verify_run",
+    "field": "trigger",
+    "value": "turn-end"
+  },
+  {
+    "file": "harness.verify_run/status-failed.json",
+    "event": "harness.verify_run",
+    "field": "status",
+    "value": "failed"
+  },
+  {
+    "file": "harness.verify_run/exit_kind-timeout.json",
+    "event": "harness.verify_run",
+    "field": "exit_kind",
+    "value": "timeout"
+  },
+  {
+    "file": "harness.verify_run/exit_kind-signal.json",
+    "event": "harness.verify_run",
+    "field": "exit_kind",
+    "value": "signal"
+  },
+  {
+    "file": "harness.verify_run/exit_kind-spawn-error.json",
+    "event": "harness.verify_run",
+    "field": "exit_kind",
+    "value": "spawn-error"
+  },
+  {
+    "file": "harness.verify_run/agent.host-opencode.json",
+    "event": "harness.verify_run",
+    "field": "agent.host",
+    "value": "opencode"
+  },
+  {
+    "file": "harness.verify_run/agent.id-agent-example.json",
+    "event": "harness.verify_run",
+    "field": "agent.id",
+    "value": "agent-example"
+  },
+  {
+    "file": "harness.verify_run/time_source-host.json",
+    "event": "harness.verify_run",
+    "field": "time_source",
+    "value": "host"
+  },
+  {
+    "file": "harness.verify_run/time_source-receipt-late.json",
+    "event": "harness.verify_run",
+    "field": "time_source",
+    "value": "receipt-late"
+  },
+  {
+    "file": "harness.verify_run/block_n-present.json",
+    "event": "harness.verify_run",
+    "field": "block_n",
+    "value": "2"
+  },
+  {
+    "file": "harness.verify_run/block_limit-present.json",
+    "event": "harness.verify_run",
+    "field": "block_limit",
+    "value": "10"
+  },
+  {
+    "file": "harness.verify_run/phases-absent.json",
+    "event": "harness.verify_run",
+    "field": "phases",
+    "absent": true
+  },
+  {
+    "file": "harness.verify_run/phases-build.json",
+    "event": "harness.verify_run",
+    "field": "phases",
+    "value": "build:5:1:0"
+  },
+  {
+    "file": "harness.verify_run/phases-test.json",
+    "event": "harness.verify_run",
+    "field": "phases",
+    "value": "test:6:1:1"
+  },
+  {
+    "file": "harness.verify_run/phases-lint.json",
+    "event": "harness.verify_run",
+    "field": "phases",
+    "value": "lint:7:0"
+  },
+  {
+    "file": "harness.verify_run/phases-typecheck.json",
+    "event": "harness.verify_run",
+    "field": "phases",
+    "value": "typecheck:8:1:0"
+  },
+  {
+    "file": "harness.verify_run/phases-other.json",
+    "event": "harness.verify_run",
+    "field": "phases",
+    "value": "other:9:1"
+  },
+  {
+    "file": "harness.verify_run/phases-capped.json",
+    "event": "harness.verify_run",
+    "field": "phases",
+    "value": "build:86400000:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1,test:1:1"
+  },
+  {
+    "file": null,
+    "event": "harness.verify_run",
+    "field": "status",
+    "value": "skipped",
+    "note": "never sent"
+  },
+  {
+    "file": null,
+    "event": "harness.verify_run",
+    "field": "status",
+    "value": "contended",
+    "note": "never sent"
+  },
+  {
+    "file": null,
+    "event": "harness.verify_run",
+    "field": "exit_kind",
+    "value": "aborted",
+    "note": "never sent"
+  }
+]

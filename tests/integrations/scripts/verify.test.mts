@@ -31,11 +31,12 @@ test('an invalid .json file fails the edit run', async () => {
   }
 });
 
-test('a docs-only turn end starts no check', async () => {
+test('a docs-only turn end runs no check', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'repo-verify-'));
   try {
+    const log = join(dir, 'commands.log');
     await mkdir(join(dir, 'bin'));
-    await writeFile(join(dir, 'bin', 'node'), '#!/bin/sh\nexit 1\n');
+    await writeFile(join(dir, 'bin', 'node'), `#!/bin/sh\nprintf 'node %s\\n' "$*" >> "${log}"\nexit 0\n`);
     await chmod(join(dir, 'bin', 'node'), 0o755);
     await writeFile(join(dir, 'bin', 'pnpm'), '#!/bin/sh\nexit 1\n');
     await chmod(join(dir, 'bin', 'pnpm'), 0o755);
@@ -55,6 +56,7 @@ test('a docs-only turn end starts no check', async () => {
     });
     assert.equal(out.code, 0, out.stderr);
     assert.equal(out.stdout + out.stderr, '');
+    assert.equal(existsSync(log), false, 'no check may run for a docs-only change');
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -294,7 +296,11 @@ test('a turn end skips every check that passed on content that would not select 
       'node scripts/unit-tests.mts src/tool/a.test.mts',
       'node --disable-warning=ExperimentalWarning --import ./tests/support/isolate-home.mts --test tests/integrations/tool/a.test.mts',
     ]);
-    assert.deepEqual(await r.turnEnd(['src/tool/a.mts']), [], 'nothing changed since every check passed');
+    assert.deepEqual(
+      await r.turnEnd(['src/tool/a.mts']),
+      [],
+      'every selected check passed on this content, and the guard is not selected',
+    );
     await r.write('src/tool/b.mts', 'export const b = 2;\n');
     assert.deepEqual(await r.turnEnd(['src/tool/a.mts', 'src/tool/b.mts']), [
       'biome check --error-on-warnings src scripts tests',
@@ -327,10 +333,27 @@ test('a recorded pass is reused only while the paths changed since it would not 
   try {
     await r.turnEnd(['src/tool/a.mts']);
     await r.write('README.md', '# changed\n');
-    assert.deepEqual(await r.turnEnd(['src/tool/a.mts', 'README.md']), [], 'a docs change selects nothing');
+    assert.deepEqual(
+      await r.turnEnd(['src/tool/a.mts', 'README.md']),
+      [],
+      'a docs change selects nothing and the guard is not selected',
+    );
     await r.write('package.json', '{}\n');
     const all = await r.turnEnd(['src/tool/a.mts', 'package.json']);
     assert.ok(all.includes('node scripts/unit-tests.mts src/tool/a.test.mts src/tool/b.test.mts'), all.join('\n'));
+  } finally {
+    await r.cleanup();
+  }
+});
+
+test('a contract change runs the guard, and a repeated full run re-runs it', async () => {
+  const r = await recordedRepo();
+  try {
+    const changed = ['src/shared/lib/harness-contract.test.mts'];
+    const first = await r.turnEnd(changed);
+    assert.ok(first.includes('node scripts/harness-contract.mts check'), first.join('\n'));
+    const again = await r.turnEnd(changed);
+    assert.deepEqual(again, ['node scripts/harness-contract.mts check'], 'the guard is never recorded');
   } finally {
     await r.cleanup();
   }
@@ -383,10 +406,10 @@ test('a turn end writes an executed line per check and one cached line per skipp
         ['build', true],
         ['test', true],
       ],
-      'the build check and test file B ran, nothing else',
+      'the build check and test file B ran, and the guard is not selected',
     );
     assert.ok(executed.every((line) => line.ms >= 0));
-    assert.ok(!lines.some((line) => line.phase === 'other'), 'no validate, install or pointer check is reported');
+    assert.equal(lines.filter((line) => line.phase === 'other').length, 0, 'no always-run check is reported as other');
   } finally {
     await r.cleanup();
   }
@@ -436,14 +459,17 @@ test('a check that runs the verify command again leaves the outer phase file alo
     assert.equal(out.stdout + out.stderr, '');
     const commands = (await readFile(join(r.dir, 'commands.log'), 'utf8')).split('\n').filter(Boolean);
     assert.ok(commands.includes('node scripts/build.mts --check'), 'the check ran the verify command again');
+    assert.ok(
+      !commands.includes('node scripts/harness-contract.mts check'),
+      'neither run selected the guard, so it did not run',
+    );
     const lines = await phaseLines(phases);
     assert.deepEqual(
       lines.map((line) => line.phase),
       ['other'],
-      'the inner run wrote nothing into the outer file',
+      'only the outer validate check wrote a line; the inner run wrote nothing',
     );
-    assert.equal(lines[0]?.ok, true);
-    assert.notEqual(lines[0]?.cached, true);
+    assert.ok(lines.every((line) => line.ok === true && line.cached !== true));
   } finally {
     await r.cleanup();
   }

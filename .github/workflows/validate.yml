@@ -13,6 +13,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The contract guard compares against origin/main, which needs the base commit.
+          fetch-depth: 0
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
@@ -39,6 +42,14 @@ jobs:
       # The pnpm dlx-based marketplace test needs the Node version from .nvmrc.
       - name: Run Node tests
         run: pnpm test
+
+      # Fetch the base branch so the guard can enforce compatibility as well as the fingerprint,
+      # even when the checkout only has the pull request's merge commit.
+      - name: Fetch the base branch for the contract guard
+        run: git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+
+      - name: Check the harness event contract
+        run: pnpm run contract:check
 
       - name: Check the hook runtime install
         run: node .agents/harness/hook-runtime/cli.mjs check
