@@ -67,8 +67,12 @@ test('the reader stops at one MiB', () => {
   const dir = scratch();
   try {
     const file = join(dir, 'phases.jsonl');
-    writeFileSync(file, `${line({ phase: 'lint', ms: 7, ok: true })}\n${'x'.repeat(2 * 1024 * 1024)}`);
-    assert.equal(readPhases(file), 'lint:7:1');
+    // A valid line before the boundary, more than one MiB of filler, then a valid line past it.
+    writeFileSync(
+      file,
+      `${line({ phase: 'lint', ms: 7, ok: true })}\n${'x'.repeat(PHASE_MAX_BYTES + 1)}\n${line({ phase: 'build', ms: 5, ok: true })}\n`,
+    );
+    assert.equal(readPhases(file), 'lint:7:1', 'the valid line past the boundary must be ignored');
     assert.equal(PHASE_MAX_BYTES, 1 << 20);
   } finally {
     rmSync(dir, { recursive: true, force: true });
