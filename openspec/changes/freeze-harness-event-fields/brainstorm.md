@@ -144,3 +144,11 @@ One decision record at the path the task names, written on the data agent-stats 
 **Question:** "Ready to start when" asks for at least 7 days of `harness.verify_run` records stored after server-config#16 was deployed; it closed on 2026-12-03, so the earliest is 2026-12-10. Wait, plan now and implement later, or shorten the window?
 
 **Answer (owner, in the task thread):** "Plan and execute on existing data" — plan now and implement on the data agent-stats holds, without waiting for the full week.
+
+### 2026-12-04: Contract coverage blocks the freeze
+
+**Question:** The coverage gate (tasks 1.4, design D2) is confirmed failing on both pinned `main` revisions. Nineteen required assertion cells are missing: receiver parsing of `exit_kind` `timeout`, `signal`, `aborted` and `spawn-error`; producer serialization of `exit_kind` `signal` and `spawn-error`; producer serialization of `time_source` `receipt` and receiver parsing of `receipt-late`; receiver parsing of `trigger` `task`; construction and producer serialization of a subagent `agent.id`; producer serialization of `build.config`; producer serialization of the phase `build`; construction, serialization and receiver parsing of `typecheck`; receiver parsing of `other`; and serialization and parsing of `cached` = `0`. The tests themselves pass (producer 708 unit and 870 integration, receiver 612, no failures or skips); it is the coverage that is missing. The full matrix is `<git dir>/agent-harness/evidence-108/matrix.md`, sha256 `d403615e8bf892146d7f943cc21ba21de4671c87387801757a0b262c89c52a71`.
+
+**Proposed follow-ups, each its own task:** producer wire assertions in this repository; receiver parsing tests in server-config; then resume this task and re-run the matrix. The options put to the owner: create the two follow-ups and park the run (recommended), widen this task to add the producer tests, or accept the gap. See the issue comment for the full question.
+
+**Answer:** pending.
