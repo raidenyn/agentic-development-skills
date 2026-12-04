@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
-import { BIOME, BUILD, BUILD_CHECK, VALIDATE } from './affected.mts';
-import { editChecks, FULL_CHECKS, functionLimitHint, FUNCTION_LIMIT_HINT } from './verify.mts';
+import { BIOME, BUILD, BUILD_CHECK, CONTRACT_CHECK, VALIDATE } from './affected.mts';
+import { editChecks, FULL_CHECKS, fullUnits, functionLimitHint, FUNCTION_LIMIT_HINT } from './verify.mts';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const POINTER_CHECK = ['node', '.agents/harness/hooked-rules/cli.mjs', 'pointers', '--check'];
@@ -107,6 +107,16 @@ test('FULL_CHECKS is the full list and contains the full check', () => {
 test('edit of a rule file or AGENTS.md runs the pointer check', () => {
   assert.deepEqual(editChecks('.agents/hooked-rules/repo-commit-types.md'), [POINTER_CHECK]);
   assert.deepEqual(editChecks('AGENTS.md'), [POINTER_CHECK]);
+});
+
+test('fullUnits runs the contract check after the tests', () => {
+  const planner = { plan: () => null, unitTests: () => ['src/x.test.mts'], integrationTests: () => [] };
+  const units = fullUnits(planner);
+  const contract = units.findIndex((argv) => argv.join(' ') === CONTRACT_CHECK.join(' '));
+  const tests = units.findIndex((argv) => argv.join(' ') === UNIT(['src/x.test.mts']).join(' '));
+  assert.ok(contract >= 0);
+  assert.ok(tests >= 0);
+  assert.ok(contract > tests);
 });
 
 test('functionLimitHint matches only the two rule names', () => {

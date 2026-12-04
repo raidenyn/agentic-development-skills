@@ -8,6 +8,7 @@ export const VALIDATE: string[] = ['node', 'scripts/skills.mts', 'validate'];
 export const BIOME = 'node_modules/.bin/biome';
 export const BUILD: string[] = ['node', 'scripts/build.mts'];
 export const BUILD_CHECK: string[] = ['node', 'scripts/build.mts', '--check'];
+export const CONTRACT_CHECK: string[] = ['node', 'scripts/harness-contract.mts', 'check'];
 export const TYPECHECK: string[] = ['pnpm', 'run', 'typecheck'];
 export const POINTERS: string[] = ['node', '.agents/harness/hooked-rules/cli.mjs', 'pointers', '--check'];
 export const INSTALL_CHECKS: string[][] = [
@@ -448,6 +449,18 @@ function add(checks: string[][], argv: string[]): void {
   if (!checks.some((existing) => existing.join('\0') === argv.join('\0'))) checks.push(argv);
 }
 
+// The contract guard and the files whose tests prove it; a change to any of them runs the guard.
+const CONTRACT_FILES = [
+  'scripts/harness-contract.mts',
+  'src/shared/lib/harness-contract.test.mts',
+  'tests/integrations/verify-gate/contract.test.mts',
+  'tests/integrations/hook-runtime/contract.test.mts',
+];
+// The contract folder stays unknown to isKnown, so a full run falls back to every check.
+const CONTRACT_DIR = 'contracts/harness-events/';
+const isContractFile = (file: string): boolean => CONTRACT_FILES.includes(file);
+const isContractEdit = (file: string, mode: Mode): boolean => mode === 'edit' && file.startsWith(CONTRACT_DIR);
+
 function staticChecks(paths: string[], mode: Mode, root: string): string[][] {
   const checks: string[][] = [];
   if (paths.some((file) => file.startsWith('skills/') || file === '.claude-plugin/marketplace.json'))
@@ -462,6 +475,9 @@ function staticChecks(paths: string[], mode: Mode, root: string): string[][] {
     for (const check of INSTALL_CHECKS) add(checks, check);
   }
   if (paths.some((file) => file === 'AGENTS.md' || isRuleDoc(file))) add(checks, POINTERS);
+  const contractEdit = paths.some((file) => isContractEdit(file, mode));
+  if (paths.some(isContractFile) || contractEdit) add(checks, CONTRACT_CHECK);
+  if (contractEdit) add(checks, [...UNIT_RUNNER, 'src/shared/lib/harness-contract.test.mts']);
   return checks;
 }
 

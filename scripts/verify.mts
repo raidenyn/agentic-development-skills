@@ -12,6 +12,7 @@ import {
   BIOME,
   BUILD,
   BUILD_CHECK,
+  CONTRACT_CHECK,
   createPlanner,
   editChecks,
   INSTALL_CHECKS,
@@ -144,6 +145,7 @@ export function fullUnits(planner: Planner): string[][] {
     ...INSTALL_CHECKS,
     POINTERS,
     ...tests,
+    CONTRACT_CHECK,
   ];
 }
 

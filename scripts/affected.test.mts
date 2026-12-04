@@ -6,7 +6,17 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test, { after } from 'node:test';
 
-import { BIOME, BUILD, BUILD_CHECK, editChecks, POINTERS, planChecks, TYPECHECK, VALIDATE } from './affected.mts';
+import {
+  BIOME,
+  BUILD,
+  BUILD_CHECK,
+  CONTRACT_CHECK,
+  editChecks,
+  POINTERS,
+  planChecks,
+  TYPECHECK,
+  VALIDATE,
+} from './affected.mts';
 
 const root = await mkdtemp(join(tmpdir(), 'affected-'));
 
@@ -64,6 +74,8 @@ const fixture: Record<string, string> = {
   'scripts/verify.mts': "import { affected } from './affected.mts';\nexport const verify = affected;\n",
   'scripts/build.mts': 'export const build = 1;\n',
   'scripts/build.test.mts': "import { build } from './build.mts';\nexport const x = build;\n",
+  'scripts/harness-contract.mts': 'export const contract = 1;\n',
+  'contracts/harness-events/contract.json': '{"eventVersion":1}\n',
   'scripts/skills.mts': "import { pages } from './skills/pages.mts';\nexport const skills = pages;\n",
   'scripts/skills.test.mts': "import { skills } from './skills.mts';\nexport const y = skills;\n",
   'scripts/skills/pages.mts': 'export const pages = 1;\n',
@@ -268,4 +280,23 @@ test('a skill tooling module selects its unit tests and the skills integration t
 
 test('a .py path runs the full checks', () => {
   assert.equal(planChecks(['scripts/x.py'], 'full', root), null);
+});
+
+const hasCheck = (plan: string[][] | null, argv: string[]): boolean =>
+  (plan ?? []).some((check) => check.join(' ') === argv.join(' '));
+
+test('a contract guard or contract test change runs the contract check', () => {
+  assert.ok(hasCheck(planChecks(['scripts/harness-contract.mts'], 'edit', root), CONTRACT_CHECK));
+  assert.ok(hasCheck(planChecks(['tests/integrations/verify-gate/contract.test.mts'], 'edit', root), CONTRACT_CHECK));
+});
+
+test('an edit under contracts/harness-events runs the guard and its unit test', () => {
+  const plan = planChecks(['contracts/harness-events/contract.json'], 'edit', root);
+  assert.ok(hasCheck(plan, CONTRACT_CHECK));
+  assert.ok(hasCheck(plan, UNIT(['src/shared/lib/harness-contract.test.mts'])));
+  assert.equal(planChecks(['contracts/harness-events/contract.json'], 'full', root), null);
+});
+
+test('a README edit does not run the contract check', () => {
+  assert.ok(!hasCheck(planChecks(['README.md'], 'edit', root), CONTRACT_CHECK));
 });
