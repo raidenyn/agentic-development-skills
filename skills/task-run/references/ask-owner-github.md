@@ -1,0 +1,84 @@
+# Ask the owner on GitHub
+
+Without a mark, ask in the thread plainly and wait. `<repo>` and `<issue>` are the `owner/name` and number of `Issue`; `<work>` is a folder made by `mktemp -d`. Write a `'` inside a quoted value as `'\''`.
+
+## Ask
+
+1. **Read the labels.** It prints `true` when `blocked` is already set. A failed read prints `true` too, the safe side:
+
+   ```bash
+   gh issue view <issue> --repo <repo> --json labels --jq '[.labels[].name | ascii_downcase] | index("blocked") != null' || echo true
+   ```
+
+2. **Post the question comment.** The third line is the marker: `<marker>` is `'Label blocked was already set.'` when step 1 printed `true`, and `''` otherwise. Then the question:
+
+   ```bash
+   printf 'Question from the task thread.\nResume in phase: %s.\n%s\n%s\n' "$(jq -r .phase "$(git rev-parse --git-dir)/agent-harness/conductor-run.json")" <marker> '<question>' > <work>/question.md
+   gh issue comment <issue> --repo <repo> --body-file <work>/question.md
+   ```
+
+   When the post fails, say in the thread that the issue has no question, and skip steps 3 and 4: no label without the question. Still write the mark, starting its `question` with `(not posted to the issue) `, and ask.
+3. **Make sure the label exists**, as the conductor does in [The label `blocked`](../../project-conductor/references/run-github.md#the-label-blocked):
+
+   ```bash
+   gh api repos/<repo>/labels/blocked --jq .name > <work>/label.txt 2> <work>/label.err; echo "exit $?"
+   ```
+
+   `exit 0`: it exists. Another exit with `HTTP 404` in `<work>/label.err`: it is missing. Create it, then run the lookup again, which must print `exit 0`:
+
+   ```bash
+   gh label create blocked --repo <repo> --color B60205 --description "Waiting for the owner"
+   ```
+
+   Any other failure, or a failed create: say in the thread that the label could not be added, with the error, and skip step 4.
+4. **Add the label:** `gh issue edit <issue> --repo <repo> --add-label blocked`. A failed add is reported in the thread, and the run goes on.
+5. **Write the mark** with the short question:
+
+   ```bash
+   mark="$(git rev-parse --git-dir)/agent-harness/conductor-run.json"; jq --arg q '<short question>' '.handoff = "waiting" | .question = $q' "$mark" > "$mark.tmp" && mv "$mark.tmp" "$mark" || { rm -f "$mark.tmp"; false; }
+   ```
+
+   A failed write is reported in the thread; still ask.
+
+6. **Write the brainstorm entry.** Append `### <YYYY-MM-DD>: <title>` with the question under `## Questions to the owner` at the end of the change's `brainstorm.md`; add the heading when it is missing. When no change folder exists yet (a reconcile question), write the entry right after the change is created.
+7. **Ask in this thread** with the options, the consequences of each and a recommendation.
+8. **End the turn.** Send no phase report. Do not go on until the owner answers, however long it takes: no timeout is consent.
+
+## Answer
+
+One thread runs per issue, so a question comment by the agent account on the issue is this thread's own. When the owner answers:
+
+1. **Post the answer comment**, the answer quoted:
+
+   ```bash
+   printf '%s\n' '<answer>' | sed 's/^/> /' | { printf 'Answer from the task thread.\n'; cat; } > <work>/answer.md
+   gh issue comment <issue> --repo <repo> --body-file <work>/answer.md
+   ```
+
+   A failed post is reported in the thread, and the run goes on.
+
+2. **Decide on the label.** Read the mark. When its `handoff` is not `waiting` (a failed mark write in Ask step 5 leaves it so), its `question` starts with `(not posted to the issue) `, or the mark cannot be read, this prints `leave`: leave the labels alone, tell the owner that the label was not touched, so `blocked` stays as it is, and to remove it themselves if no conductor stop holds the issue, then go to step 4. It prints `read` otherwise:
+
+   ```bash
+   jq -r '(.handoff == "waiting") as $w | ((.question // "") | startswith("(not posted to the issue) ")) as $np | if $np or ($w | not) then "leave" else "read" end' "$(git rev-parse --git-dir)/agent-harness/conductor-run.json" 2>/dev/null | grep -qx read && echo read || echo leave
+   ```
+
+   When it printed `read`, read the agent's comments; `<agent>` is `gh api user --jq .login`. The newest one that starts with `Run stopped by the conductor.` or `Question from the task thread.` decides. It prints `remove`, `keep` or `read failed`:
+
+   ```bash
+   gh api repos/<repo>/issues/<issue>/comments --paginate > <work>/comments.json && jq -rs --arg a '<agent>' '[.[][] | select(.user.login == $a) | (.body | gsub("\r";"")) as $b | select($b | startswith("Run stopped by the conductor.") or startswith("Question from the task thread.")) | {at: .created_at, b: $b}] | sort_by(.at) | (last // {b: ""}).b as $b | if ($b | startswith("Question from the task thread.")) and ($b | split("\n") | index("Label blocked was already set.") == null) then "remove" else "keep" end' <work>/comments.json || echo "read failed"
+   ```
+
+3. **Remove or keep `blocked`.**
+   - `remove`: `gh issue edit <issue> --repo <repo> --remove-label blocked`. A failed removal is reported in the thread, and the run goes on.
+   - `keep`: leave the label and tell the owner: "`blocked` was already set, or could not be read, when the question was asked, or a conductor stop came later; remove it yourself if no conductor stop holds the issue."
+   - `read failed`: leave the label and tell the owner that the issue's comments could not be read; remove it yourself if no conductor stop holds the issue.
+4. **Reset the mark:**
+
+   ```bash
+   mark="$(git rev-parse --git-dir)/agent-harness/conductor-run.json"; jq '.handoff = null | .question = null' "$mark" > "$mark.tmp" && mv "$mark.tmp" "$mark" || { rm -f "$mark.tmp"; false; }
+   ```
+
+   When it fails, run it once more; when that fails too, tell the owner in this thread: a mark left at `waiting` turns off the turn-end hold, so the run must be ended or the mark fixed by hand. The run then goes on with the next steps: the brainstorm entry (step 5) and going on (step 6).
+5. **Add the answer** to the question's brainstorm entry. When no change folder exists yet, write the question and the answer together once the change is created.
+6. **Go on at once** in the mark's `phase`, without waiting for a slot.

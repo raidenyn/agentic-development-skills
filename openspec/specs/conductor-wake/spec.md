@@ -242,9 +242,20 @@ A failed step MUST stop that item's claim and be reported. Completed writes stay
 - **WHEN** a step of a claim fails
 - **THEN** that item's claim stops and the failure is reported
 
+### Requirement: Instruction command character
+The start and apply instructions SHALL begin with `<c>`, the command character of the host the receiving turn runs on. `<c>` MUST be taken from the provider instance of the model that turn runs on: the plan model's instance for the start instruction, the implement model's instance for the apply instruction. `claudeAgent` SHALL map to `/` and `opencode` to `$`; any other instance SHALL map to `/`, and the wake report MUST name that instance and the `/` it used.
+
+#### Scenario: Plan on Claude Code, implement on OpenCode
+- **WHEN** the settings block holds `model.plan: claudeAgent/claude-opus-5-5#medium` and `model.implement: opencode/ollama-cloud/deepseek-v4.1-flash:1017#high`
+- **THEN** the start instruction's first line starts with `/openspec-ff-change` and the apply instruction's first line starts with `$openspec-apply-change`
+
+#### Scenario: Unknown provider instance
+- **WHEN** the plan model's instance is `antigravity`
+- **THEN** the start instruction's first line starts with `/openspec-ff-change`, and the wake report names `antigravity` and the `/`
+
 ### Requirement: Start instruction
 The start instruction SHALL name:
-- the skill `task-run`;
+- on its first line, `<c>openspec-ff-change within <c>task-run: plan the task of the issue below; follow its Start section; its task file is the design approval.`;
 - the issue URL, the launch key, the attempt and the branch;
 - the board URL, on a line `Board:`;
 - the conductor thread id;
@@ -252,7 +263,7 @@ The start instruction SHALL name:
 
 #### Scenario: Thread receives the start instruction
 - **WHEN** a thread is launched by a claim
-- **THEN** its first message names `task-run`, the issue, the launch key, the branch, the board, the conductor thread id, the review model, the review rounds and the report line
+- **THEN** its first message starts with `<c>openspec-ff-change within <c>task-run`, and names the issue, the launch key, the branch, the board, the conductor thread id, the review model, the review rounds and the report line
 
 ### Requirement: Start instruction: review lines
 The start instruction SHALL name:
@@ -263,6 +274,14 @@ The wake MUST NOT resolve the review model.
 #### Scenario: Review lines as written
 - **WHEN** the settings block holds `model.review: opencode/openai/gpt-6.2-sol#medium` and no `reviewRounds` line
 - **THEN** the start instruction holds `Review model: opencode/openai/gpt-6.2-sol#medium` and `Review rounds: 5` after `Conductor thread:`
+
+
+### Requirement: Instructions load task-run first
+The body of the start and of the apply instruction SHALL each hold the sentence "Load the task-run skill before the first write: it checks the worktree and writes the run mark." The apply instruction's body MUST say to implement the change folder with the skill on its first line through to its pull request.
+
+#### Scenario: Body sentence
+- **WHEN** a start or apply instruction is sent
+- **THEN** its body holds "Load the task-run skill before the first write: it checks the worktree and writes the run mark."
 
 ### Requirement: Which reports are judged
 Advance SHALL treat as reports only incoming messages from another thread, with the sender id from host metadata, holding a line `phase-done <owner>/<repo>#<n> attempt=<n> phase=<phase> seq=<n> head=<sha>`.
@@ -338,9 +357,16 @@ A report from the recorded thread for the current attempt whose `seq` or head do
 - **WHEN** the recorded thread's newest plan report names a head that is not the remote head of the claimed branch (the linked branch, or the head branch of the issue's own closing pull request)
 - **THEN** the task is stopped and reported
 
+### Requirement: Apply instruction: leading command
+The apply instruction's first line SHALL be `<c>openspec-apply-change <change> within <c>task-run`, with `<change>` the name of the change folder found at the reported head. Its `Launch key:` and `Head:` lines MUST keep the exact form that Switch looks up.
+
+#### Scenario: Apply instruction's first line
+- **WHEN** the change folder at the reported head is `openspec/changes/add-widget/` and the implement model's instance is `opencode`
+- **THEN** the apply instruction's first line is `$openspec-apply-change add-widget within $task-run`, and Switch's half-done check still finds it by its `Launch key:` and `Head:` lines
+
 ### Requirement: Apply instruction
 The apply instruction SHALL name:
-- the skill `task-run` and the phase implement;
+- the leading command of "Apply instruction: leading command", and the phase implement;
 - the issue URL, the launch key, the branch and the head sha;
 - the board URL, on a line `Board:`;
 - the conductor thread id;
@@ -372,6 +398,14 @@ Every wake SHALL end with a report that lists:
 #### Scenario: Wake with nothing to do
 - **WHEN** nothing needs repair or settling, no item is startable, and no report is pending
 - **THEN** the report says so and lists every skipped item with its reason
+
+
+### Requirement: Wake report: command character
+The wake report SHALL list each instruction sent to a provider instance other than `claudeAgent` and `opencode`, as "Instance `<id>` has no known command character: sent `/`.".
+
+#### Scenario: Instance with no known character
+- **WHEN** a claim launches a thread on a plan model of instance `antigravity`
+- **THEN** the wake report holds "Instance `antigravity` has no known command character: sent `/`."
 
 ### Requirement: The wake checks its own identity
 Every wake SHALL write nothing, and SHALL report the fix, when either of these fails:

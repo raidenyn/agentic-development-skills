@@ -822,7 +822,7 @@ jq -r '.[0] | "assignees=\([.content.assignees.nodes[].login] | join(",")) statu
     "clientRequestId": "<repo>#<issue> attempt 1"}
    ```
 
-   The start instruction is in [Instructions](#instructions). `clientRequestId` is the launch key as is: a repeated launch with the same key returns the same thread, so after an error or a lost answer, launch again with the same arguments. The answer holds `threadId`. Read back with `t3_thread_read` on that id: `title` is the launch key and `branch` is `<branch>`.
+   The start instruction is in [Instructions](#instructions). `<c>` is the plan model's command character. `clientRequestId` is the launch key as is: a repeated launch with the same key returns the same thread, so after an error or a lost answer, launch again with the same arguments. The answer holds `threadId`. Read back with `t3_thread_read` on that id: `title` is the launch key and `branch` is `<branch>`.
 
 7. "Run thread". Read back: `run-thread=<threadId>`.
 
@@ -1090,7 +1090,7 @@ Do these in order. A failure stops the item here: report it with the steps that 
    {"threadId": "<run thread>", "message": "<the apply instruction>", "mode": "queue", "freshContext": true}
    ```
 
-   The apply instruction is in [Instructions](#instructions), with the change folder `openspec/changes/<change>/`. Read back with the check of [step 1](#1-a-half-done-switch), which must print `true`.
+   The apply instruction is in [Instructions](#instructions), with the change folder `openspec/changes/<change>/`. `<c>` is the implement model's command character. Read back with the check of [step 1](#1-a-half-done-switch), which must print `true`.
 
 4. **"Run phase" implement.** The ids come from `<work>/fields.json`:
 
@@ -1194,14 +1194,22 @@ Read the label again: the lookup must now print `exit 0`. When the create fails,
 
 ## Instructions
 
-The texts sent to a task thread, verbatim. Replace only the placeholders; `<repo>` is the item's own repository and `<board URL>` the board of [Identity](#identity). `<sha of your pushed commit>` in the start instruction is not a placeholder of the conductor: leave it as written, for the thread to fill. `<model.review cell, or none>` is the `Review model` line: `.model.review` of `<work>/settings.json`, as written, or `none` when it is null. `<reviewRounds>` is the `Review rounds` line: `.reviewRounds`. The wake copies both and resolves nothing; never resolve review. Anchor: `#instructions`.
+The texts sent to a task thread, verbatim. Replace only the placeholders; `<repo>` is the item's own repository and `<board URL>` the board of [Identity](#identity). `<sha of your pushed commit>` in the start instruction is not a placeholder of the conductor: leave it as written, for the thread to fill. `<model.review cell, or none>` is the `Review model` line: `.model.review` of `<work>/settings.json`, as written, or `none` when it is null. `<reviewRounds>` is the `Review rounds` line: `.reviewRounds`. The wake copies both and resolves nothing; never resolve review. `<c>` is the command character of the receiving turn, below; `<change>` is the change folder found at the reported head, as [Apply](#apply) says. Anchor: `#instructions`.
+
+Command character: `<c>` comes from the provider instance of the model the receiving turn runs on, `.model.plan` for Start and `.model.implement` for Apply, split as in [Models](#models) step 1. An instance other than `claudeAgent` and `opencode` adds the wake report line "Instance `<id>` has no known command character: sent `/`.".
+
+| Instance | `<c>` |
+|---|---|
+| `claudeAgent` | `/` |
+| `opencode` | `$` |
+| any other instance | `/` |
 
 ### Start
 
 Sent as the `message` of the launch in [Claim](#claim):
 
 ```text
-Use the task-run skill to run this task.
+<c>openspec-ff-change within <c>task-run: plan the task of the issue below; follow its Start section; its task file is the design approval.
 
 Issue: https://github.com/<repo>/issues/<issue>
 Launch key: <repo>#<issue> attempt 1
@@ -1211,6 +1219,8 @@ Board: <board URL>
 Conductor thread: <conductor id>
 Review model: <model.review cell, or none>
 Review rounds: <reviewRounds>
+
+Load the task-run skill before the first write: it checks the worktree and writes the run mark.
 
 This worktree is on the branch <branch>. Work only on it, and push with `git push -u origin HEAD`. When the planning files are pushed, send these two lines to the conductor thread, in queue mode with a fresh context, with head set to the sha of your pushed commit:
 
@@ -1223,7 +1233,7 @@ Run one wake of the project-conductor skill for this board.
 Sent with `t3_thread_send` in [Switch](#switch), in queue mode with a fresh context. `<branch>` is the claimed branch of [Judge](#judge), `<attempt>` the item's "Attempt", `<head>` the report's `head`, and `<change>` the change folder found at that head:
 
 ```text
-Use the task-run skill to run the phase implement of this task.
+<c>openspec-apply-change <change> within <c>task-run
 
 Issue: https://github.com/<repo>/issues/<issue>
 Launch key: <repo>#<issue> attempt <attempt>
@@ -1236,8 +1246,10 @@ Review model: <model.review cell, or none>
 Review rounds: <reviewRounds>
 Change folder: openspec/changes/<change>/
 
+Load the task-run skill before the first write: it checks the worktree and writes the run mark.
+
 Start from these files; nothing from earlier turns is available.
-This worktree is on the branch <branch>, at <head> or later. Read the change folder, implement it by the repository's own process through to its pull request, and push with `git push -u origin HEAD`.
+This worktree is on the branch <branch>, at <head> or later. Read the change folder, implement it with the skill on the first line through to its pull request, and push with `git push -u origin HEAD`.
 ```
 
 [Switch](#switch) finds this message again by its lines `Launch key:` and `Head:`, so send them exactly as written.
