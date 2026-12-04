@@ -38,6 +38,10 @@ test('a comment is masked but a hash inside a word is not', () => {
   check('echo a#b $' + '{#x} $#', 'echo a#b $' + '{#x} $#');
 });
 
+test('a hash after an escaped space is not a comment', () => {
+  check('echo a\\ #b; git commit -m x', 'echo a\\ #b; git commit -m x');
+});
+
 test('a hash right after a substitution or arithmetic closer is part of the word', () => {
   check('echo $(git rev-parse HEAD)#; git push', 'echo $(git rev-parse HEAD)#; git push');
   check('echo $((1))#; git push', 'echo $((1))#; git push');
@@ -76,6 +80,24 @@ test('a substitution in a heredoc body cannot escape the body', () => {
   check("cat <<EOF\nuse ` and don't\nEOF\ngit commit", "cat <<EOF\n    ` and don' \nEOF\ngit commit");
   check('cat <<EOF\n$(echo "\nEOF\ngit commit', 'cat <<EOF\n$(echo "\nEOF\ngit commit');
   check("cat <<EOF\n$(echo 'a\nb')\nEOF\ngit commit", "cat <<EOF\n$(echo ' \n ')\nEOF\ngit commit");
+});
+
+test('a heredoc closed by the substitution it opened in leaves the closer to the scanner', () => {
+  check(
+    'MSG=$(cat <<\'EOF\'\nfeat: x\nEOF)\ngit commit -m "$MSG"',
+    'MSG=$(cat <<\'EOF\'\n       \nEOF)\ngit commit -m "    "',
+  );
+  check("MSG=$(cat <<'EOF'\nfeat: x\nEOF )\ngit commit -m x", "MSG=$(cat <<'EOF'\n       \nEOF )\ngit commit -m x");
+  check('BODY="$(cat <<\'EOF\'\nsummary\nEOF)"\ngit push', 'BODY="$(cat <<\'EOF\'\n       \nEOF)"\ngit push');
+  check("MSG=`cat <<'EOF'\nsummary\nEOF`\ngit push", "MSG=`cat <<'EOF'\n       \nEOF`\ngit push");
+  check('MSG=$(cat <<-EOF\n\tx\n\tEOF)\ngit push', 'MSG=$(cat <<-EOF\n  \n\tEOF)\ngit push');
+});
+
+test('a deeply nested heredoc substitution never throws and keeps the length', () => {
+  const input = '$(cat <<EOF\n'.repeat(2000);
+  const masked = maskCommand(input);
+  assert.equal(masked.length, input.length);
+  assert.equal(masked.split('\n').length, input.split('\n').length);
 });
 
 test('a heredoc body with unclosed substitutions masks quickly', () => {

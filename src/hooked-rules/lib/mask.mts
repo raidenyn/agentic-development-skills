@@ -2,13 +2,19 @@
 // command where every character that does not run becomes a space. Newlines, quotes, a heredoc's
 // delimiter word and its closing delimiter line keep their place, so `segments()`, `^` and
 // `\n`-anchored patterns see the same layout. Substitutions the shell runs stay unmasked.
-import type { Heredoc, HeredocWord, Mode, PlainMode, WordPart } from './mask.types.mts';
+import type { Heredoc, HeredocBodyEnd, HeredocWord, Mode, PlainMode, WordPart } from './mask.types.mts';
 
 /** The command with every character that does not run replaced by a space; same length. */
 export function maskCommand(command: string): string {
   const output = command.split('');
-  const stack: Mode[] = [{ kind: 'plain', closer: null, depth: 0 }];
-  runScanner(command, output, stack, [], 0, command.length, false);
+  try {
+    const stack: Mode[] = [{ kind: 'plain', closer: null, depth: 0 }];
+    runScanner(command, output, stack, [], 0, command.length, false);
+  } catch {
+    // Masking never fails (design D1): a pathological nesting returns the raw command, which errs
+    // toward gating and keeps the length and newlines.
+    return command;
+  }
   return output.join('');
 }
 
@@ -79,7 +85,7 @@ function stepPlain(
     stack.push({ kind: 'comment' });
     return i + 1;
   }
-  if (ch === '<' && command[i + 1] === '<') return stepHeredocStart(command, i, heredocs);
+  if (ch === '<' && command[i + 1] === '<') return stepHeredocStart(command, i, heredocs, mode);
   return stepParens(command, i, stack, mode, end);
 }
 
@@ -203,8 +209,10 @@ function stepComment(command: string, output: string[], i: number, stack: Mode[]
   return i + 1;
 }
 
-// `<<'X'`, `<<"X"` and `<<\X` mark the body literal; `<<<` is a here-string, not a heredoc.
-function stepHeredocStart(command: string, i: number, heredocs: Heredoc[]): number {
+// `<<'X'`, `<<"X"` and `<<\X` mark the body literal; `<<<` is a here-string, not a heredoc. A
+// heredoc that opens in a substitution frame records its closer, because bash 5.3 also ends the
+// body on a delimiter line that closes the substitution (`EOF)`, `EOF )`, the backtick form).
+function stepHeredocStart(command: string, i: number, heredocs: Heredoc[], mode: PlainMode): number {
   if (command[i + 2] === '<') return i + 3;
   let next = i + 2;
   let stripTabs = false;
@@ -214,7 +222,7 @@ function stepHeredocStart(command: string, i: number, heredocs: Heredoc[]): numb
   }
   const word = readHeredocWord(command, next);
   if (word === null) return next;
-  heredocs.push({ delimiter: word.delimiter, literal: word.literal, stripTabs });
+  heredocs.push({ delimiter: word.delimiter, literal: word.literal, stripTabs, substitutionCloser: mode.closer });
   return word.next;
 }
 
@@ -280,36 +288,65 @@ function maskHeredocBodies(command: string, output: string[], start: number, her
 
 // Find the raw closing delimiter line first, then mask only the body before it. Substitutions are
 // bounded by that body end, so an unterminated one cannot eat the delimiter or the commands after
-// the heredoc.
+// the heredoc. A delimiter line that closes the substitution the heredoc opened in resumes at that
+// closer, which the plain scanner pops.
 function maskHeredocBody(command: string, output: string[], start: number, heredoc: Heredoc, end: number): number {
-  const bodyEnd = findHeredocBodyEnd(command, start, heredoc, end);
+  const { bodyEnd, resume } = findHeredocBodyEnd(command, start, heredoc, end);
   maskHeredocRegion(command, output, start, bodyEnd, heredoc.literal);
-  if (bodyEnd >= end) return end;
-  const delimiterEnd = lineEndAt(command, bodyEnd, end);
-  return delimiterEnd < end ? delimiterEnd + 1 : delimiterEnd;
+  return resume;
 }
 
-function findHeredocBodyEnd(command: string, start: number, heredoc: Heredoc, end: number): number {
+function findHeredocBodyEnd(command: string, start: number, heredoc: Heredoc, end: number): HeredocBodyEnd {
   let i = start;
   while (i < end) {
     const lineEnd = lineEndAt(command, i, end);
     const textEnd = lineEnd > i && command[lineEnd - 1] === '\r' ? lineEnd - 1 : lineEnd;
-    if (matchesHeredocDelimiter(command, i, textEnd, heredoc)) return i;
-    if (lineEnd >= end) return end;
+    const resume = heredocDelimiterEnd(command, i, lineEnd, textEnd, heredoc, end);
+    if (resume !== null) return { bodyEnd: i, resume };
+    if (lineEnd >= end) break;
     i = lineEnd + 1;
   }
-  return end;
+  return { bodyEnd: end, resume: end };
+}
+
+// A body line ends the heredoc when it equals the delimiter, or, in a substitution, when it starts
+// with the delimiter, optional blanks, and the closer of the substitution it opened in.
+function heredocDelimiterEnd(
+  command: string,
+  start: number,
+  lineEnd: number,
+  textEnd: number,
+  heredoc: Heredoc,
+  end: number,
+): number | null {
+  const line = command.slice(start, textEnd);
+  const compared = heredoc.stripTabs ? line.replace(/^\t+/, '') : line;
+  if (compared === heredoc.delimiter) return lineEnd < end ? lineEnd + 1 : lineEnd;
+  const closer = heredoc.substitutionCloser;
+  if (closer === null) return null;
+  return substitutionCloserEnd(command, start, textEnd, heredoc, closer);
+}
+
+// The index of the closer that ends the body: the delimiter, optional horizontal blanks, then the
+// closer. `<<-` strips leading tabs before the delimiter, as the delimiter match does.
+function substitutionCloserEnd(
+  command: string,
+  start: number,
+  textEnd: number,
+  heredoc: Heredoc,
+  closer: ')' | '`',
+): number | null {
+  let i = start;
+  if (heredoc.stripTabs) while (i < textEnd && command[i] === '\t') i += 1;
+  if (!command.startsWith(heredoc.delimiter, i)) return null;
+  i += heredoc.delimiter.length;
+  while (i < textEnd && isHorizontalBlank(command[i] as string)) i += 1;
+  return i < textEnd && command[i] === closer ? i : null;
 }
 
 function lineEndAt(command: string, start: number, end: number): number {
   const found = command.indexOf('\n', start);
   return found === -1 || found >= end ? end : found;
-}
-
-function matchesHeredocDelimiter(command: string, start: number, end: number, heredoc: Heredoc): boolean {
-  const line = command.slice(start, end);
-  const compared = heredoc.stripTabs ? line.replace(/^\t+/, '') : line;
-  return compared === heredoc.delimiter;
 }
 
 function maskHeredocRegion(command: string, output: string[], start: number, end: number, literal: boolean): void {
@@ -364,11 +401,24 @@ function maskPair(command: string, output: string[], i: number, end: number): vo
   if (i + 1 < end && command[i + 1] !== '\n') output[i + 1] = ' ';
 }
 
-// "Word start" for `#`: the command start, whitespace, a separator or a parenthesis.
+// "Word start" for `#`: the command start, whitespace, a separator or a parenthesis, unless an
+// unescaped backslash escaped that previous character (`echo a\ #b` keeps its `#`).
 function isWordStart(command: string, i: number): boolean {
   if (i === 0) return true;
   const previous = command[i - 1] as string;
-  return isBlank(previous) || ';&|()<>'.includes(previous);
+  if (!isBlank(previous) && !';&|()<>'.includes(previous)) return false;
+  return !isEscaped(command, i - 1);
+}
+
+// Whether the character at an index is escaped by an odd run of backslashes before it.
+function isEscaped(command: string, i: number): boolean {
+  let count = 0;
+  let j = i - 1;
+  while (j >= 0 && command[j] === '\\') {
+    count += 1;
+    j -= 1;
+  }
+  return count % 2 === 1;
 }
 
 function isHeredocWordEnd(ch: string): boolean {

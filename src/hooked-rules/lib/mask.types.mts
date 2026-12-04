@@ -35,6 +35,14 @@ export interface Heredoc {
   stripTabs: boolean;
   /** A quoted or escaped delimiter word: no substitution runs in the body. */
   literal: boolean;
+  /** The closer of the substitution the heredoc opened in, or null at the command root. */
+  substitutionCloser: ')' | '`' | null;
+}
+
+/** Where a heredoc body ends: the start of its delimiter line and the index the scanner resumes at. */
+export interface HeredocBodyEnd {
+  bodyEnd: number;
+  resume: number;
 }
 
 /** The parsed delimiter word of a `<<` / `<<-`: its value, whether it was quoted, and its end. */

@@ -608,6 +608,26 @@ test('a push on a heredoc opener continuation line still applies', () => {
   );
 });
 
+test('a heredoc that closes inside a substitution still gates the commit after it', () => {
+  const rule = repoRule('repo-commit-types.md');
+  const command = ["MSG=$(cat <<'EOF'", 'feat: x', 'EOF)', 'git commit -m "$MSG"'].join('\n');
+  assert.equal(typeof decide([rule], empty(), shellBefore(command)).result?.deny, 'string');
+});
+
+test('a heredoc that closes inside a substitution still applies the push rule', () => {
+  const command = ["BODY=\"$(cat <<'EOF'", 'summary', 'EOF)"', 'git push'].join('\n');
+  assert.deepEqual(
+    requiredRules([pushRule()], command).map((item: any) => item.name),
+    ['p.md'],
+  );
+});
+
+test('a hash after an escaped space does not hide a commit', () => {
+  const rule = repoRule('repo-commit-types.md');
+  const out = decide([rule], empty(), shellBefore('echo a\\ #b; git commit -m x'));
+  assert.equal(typeof out.result?.deny, 'string');
+});
+
 test('a hash right after a substitution or arithmetic closer does not hide a push', () => {
   for (const command of ['echo $(git rev-parse HEAD)#; git push', 'echo $((1))#; git push']) {
     assert.deepEqual(
