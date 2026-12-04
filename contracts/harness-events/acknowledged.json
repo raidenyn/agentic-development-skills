@@ -1,11 +1,11 @@
 {
-  "fingerprint": "9e02fb274e169e17dca80869424c714f54f7e687a08f89bb7b466d93e2ba7925",
+  "fingerprint": "501933c95142779afff2cf35b3bbb6cfe641356d985a7b7ef673c0d0df2afa56",
   "files": {
     "contracts/harness-events/contract.json": "ba2f0815a80987bfd35a47f289c34acbb9f165987061a3389796cc08c739c9c3",
     "src/shared/lib/harness-contract.test.mts": "3e64fcf76184ba410588afff784dd70688368a072a08f6924d6a380695fcdcb1",
     "tests/integrations/verify-gate/contract.test.mts": "14065c79b334f19c435286f548130babddd7bddc4d91d33424a65d0e6cc539e7",
     "tests/integrations/hook-runtime/contract.test.mts": "b9c827dc5ebff8b50979537b9769547b09dbd81e31396fbd9ebd8f7f2e918af3",
-    "scripts/harness-contract.mts": "71afb2570f4e5b87046035cc3a7d0f0db69dcce914816050097f39576748020f",
+    "scripts/harness-contract.mts": "e36e84863916cf713ed98275115ce082773bf2f0eb66f618d041e5060f95584b",
     "tests/support/fixtures/claude/PreToolUse-Write-agent.json": "ddd5e0758dabede20dd87e545be4193875f6f3af06ebf1b6959464cba6c62c69",
     "tests/support/fixtures/claude/PostToolUse-Write-agent.json": "898859dec995f1965d522638e4df1e83f6b79f2f0b3ea5c33481db0280a4dc76",
     "tests/support/fixtures/claude/PreToolUse-Bash.json": "a4c71d0a7a54941cc6dd8db45ea7cb51ee033857a25547b85220ebd0d1d9ccb1",
@@ -37,5 +37,5 @@
     "contracts/harness-events/examples/harness.versions/no-optional-fields.json": "9d6d209ee5cc46d2b5902a7402f9535f8d1243c69b0b12f512082f6ba100b548",
     "contracts/harness-events/examples/index.json": "65d99d75b9bd8a30003171f0112f705fef960ff6bc99e34df2deb8446991eafe"
   },
-  "note": "Test- and guard-only change: the guard now fails a malformed base and a lowered byte cap, the contract test asserts declared presence and the reader's limits, the byte-limit test places a valid line past the boundary, and CI runs the guard with the base branch fetched. No wire contract, example body or sender changed, so harness events already stored and the agent-stats parser (raidenyn/server-config) are unaffected."
+  "note": "Guard- and test-only change after the final review: the guard rejects a malformed phaseReport.maxBytes in the base contract and names the changed files alongside an invalid base. No wire contract, example body or sender changed, so harness events already stored and the agent-stats parser (raidenyn/server-config) are unaffected."
 }

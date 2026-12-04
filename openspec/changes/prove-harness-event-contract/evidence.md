@@ -81,7 +81,7 @@ as well as the attributes. The sender-level tests below pin the parts a real run
 | `cached` flag | `0` and `1` both appear | `0`: U `harness.verify_run/phases-build.json` and `harness.verify_run/phases-typecheck.json`; `1`: U `harness.verify_run/phases-test.json`; V `phases: the phase file lines become the normalized phases field` (`typecheck:6:1:0`); the test's `assertPhaseCoverage` fails if either flag has no index row |
 | `maxEntries` | `32` | U `harness.verify_run/phases-capped.json` (33 input lines, 32 kept); `src/verify-gate/lib/phases.test.mts` `at most 32 entries are kept, later ones dropped` |
 | `maxMs` | `86400000` | U `harness.verify_run/phases-capped.json` (the first line is capped at `86400000`); `src/verify-gate/lib/phases.test.mts` `ms is rounded and capped at one day` |
-| `maxBytes` | `1048576` | `src/verify-gate/lib/phases.test.mts` `the reader stops at one MiB` asserts the constant `PHASE_MAX_BYTES === 1 << 20` and reads a valid line before a 2 MiB invalid tail. The test's only valid line sits before the boundary, so the test does **not** prove that the reader enforces the boundary (unverified); it covers a valid line before a large invalid tail. |
+| `maxBytes` | `1048576` | U asserts the contract's `phaseReport.maxBytes` equals `PHASE_MAX_BYTES`; `src/verify-gate/lib/phases.test.mts` `the reader stops at one MiB` asserts the constant `PHASE_MAX_BYTES === 1 << 20`, reads a valid line before the boundary, and places a valid `build` line after more than 1 MiB of filler, which `readPhases` must drop. |
 | entry shape and `cached` presence | `phase:ms:ok[:cached]` | U `harness.verify_run/phases-lint.json` (`lint:7:0`, no `cached`) and `phases-build.json` (`build:5:1:0`, cached present); `src/verify-gate/lib/phases.test.mts` tests `mixed lines: valid ones in order, unknown names are other, cached is kept` and `cached false keeps the flag as 0` |
 
 ### `notSent` rules
@@ -283,3 +283,14 @@ fatal: path 'contracts/harness-events/contract.json' exists on disk, but not in 
 These three commands were run again after the Fix round 1 corrections to this file and gave the
 same results: `11 skill(s), 0 error(s), 0 warning(s)`, `✔ Validation passed`, and `pnpm run check`
 exit 0 with the integration run at `880` tests, `0` failed.
+
+## Acknowledgements: what the user was told
+
+Each `acknowledge` note is what the agent told the user before acknowledging a fingerprint change
+(`acknowledged.json` records each note; `plan.md` requires them to be listed here and in the pull
+request). No note changed the wire contract, an example body or a sender.
+
+1. `Initial contract written from main at f599df7e; no change to what is sent.`
+2. `Test-only change: the aborted verify-run case now waits for the started command, bounds and reaps the hook, and proves the deadline stopped a sleep 300 group. No wire contract, example or sender changed, so harness events already stored and the agent-stats parser (raidenyn/server-config) are unaffected.`
+3. `Test- and guard-only change: the guard now fails a malformed base and a lowered byte cap, the contract test asserts declared presence and the reader's limits, the byte-limit test places a valid line past the boundary, and CI runs the guard with the base branch fetched. No wire contract, example body or sender changed, so harness events already stored and the agent-stats parser (raidenyn/server-config) are unaffected.`
+4. `Guard- and test-only change after the final review: the guard rejects a malformed phaseReport.maxBytes in the base contract and names the changed files alongside an invalid base. No wire contract, example body or sender changed, so harness events already stored and the agent-stats parser (raidenyn/server-config) are unaffected.`

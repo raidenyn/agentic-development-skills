@@ -11,6 +11,6 @@ Before `acknowledge`, tell the user what the change may break: for harness event
 node scripts/harness-contract.mts acknowledge --note "<what you told the user>"
 ```
 
-A new event attribute or a new allowed attribute value is additive and needs only the acknowledgement, as does a raised phase cap. A change to the envelope, the phase line, a field's meaning or a lowered phase cap needs a raised `eventVersion` and the matching `event.version` on the wire.
+A new event attribute or a new allowed attribute value is additive and needs only the acknowledgement, as does a raised phase cap. A removed or renamed field or value, a changed OTLP type, an attribute that becomes optional, a free-form attribute narrowed to a fixed set, a change to the envelope or the phase line, a field's changed meaning, or a lowered phase cap needs a raised `eventVersion` and the matching `event.version` on the wire. `check` refuses a removal or narrowing mechanically, but it cannot see a change of meaning: that call is yours, and you must tell the user.
 
 `check` runs in `pnpm run check`, in PR CI and in the verify command, so an unacknowledged change fails all three.

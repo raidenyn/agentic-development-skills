@@ -450,6 +450,19 @@ test('a base that is not a contract fails instead of being skipped', () => {
   assert.ok(result.stderr.includes('is invalid (is not a contract)'), result.stderr);
 });
 
+test('a base with a malformed maxBytes fails instead of being skipped', () => {
+  const root = tempRoot();
+  writeContract(root);
+  acknowledged(root);
+  const base = contract();
+  const git = (): string =>
+    JSON.stringify({ ...base, phaseReport: { ...base.phaseReport, maxBytes: String(base.phaseReport.maxBytes) } });
+  const result = capture(() => main(['check', '--base', 'abc'], { root, git }));
+  assert.equal(result.code, 1, result.stdout + result.stderr);
+  assert.ok(result.stdout.includes(`harness event contract changed: ${CONTRACT_JSON}.`), result.stdout);
+  assert.ok(result.stderr.includes('is invalid (is not a contract)'), result.stderr);
+});
+
 test('a Git failure still skips the base comparison', () => {
   const root = tempRoot();
   writeContract(root);

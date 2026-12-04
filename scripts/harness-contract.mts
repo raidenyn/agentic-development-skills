@@ -286,7 +286,8 @@ function isPhaseReport(value: unknown): value is PhaseReport {
     value.names.every((name) => typeof name === 'string') &&
     typeof value.entry === 'string' &&
     typeof value.maxEntries === 'number' &&
-    typeof value.maxMs === 'number'
+    typeof value.maxMs === 'number' &&
+    (value.maxBytes === undefined || typeof value.maxBytes === 'number')
   );
 }
 
@@ -370,7 +371,7 @@ function checkAgainstBase(read: BaseRead, head: Contract, stale: boolean, change
     return stale ? 1 : 0;
   }
   if (read.kind === 'invalid') {
-    console.log(checkMessage([CONTRACT_JSON]));
+    console.log(checkMessage(withContractJson(changed)));
     console.error(`harness-contract: base ${read.ref}:${CONTRACT_JSON} is invalid (${read.reason})`);
     return 1;
   }
