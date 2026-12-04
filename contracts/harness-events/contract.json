@@ -8,8 +8,8 @@
     "scope": "agent-harness",
     "body": "the event name as stringValue",
     "timeUnixNano": {
-      "harness.versions": "the send time in ms (Date.now in postRecords) + 000000; reportSessionStart passes no timeMs",
-      "harness.verify_run": "the trigger time in ms (timeOf, stored as the record timeMs) + 000000"
+      "harness.versions": "normally the send time in ms (Date.now when postRecords serializes) + 000000, because reportSessionStart passes no timeMs; a usable record timeMs would be used instead",
+      "harness.verify_run": "the trigger time in ms from timeOf (a positive hostCreatedAt, else a positive receivedAt, else the fallback clock at record build), stored as the record timeMs, + 000000; if that timeMs is not a finite positive safe integer, postRecords substitutes its own send time"
     },
     "types": {
       "int": "intValue as a decimal string",
@@ -72,7 +72,7 @@
           "type": "string",
           "presence": "optional",
           "values": null,
-          "rule": "The release of the installed skill set: on Claude Code from ~/.claude/plugins/installed_plugins.json, on OpenCode from the metadata release stamp of a cached skill. Absent when the host keeps no readable record or gives no release."
+          "rule": "The release of the installed skill set. On Claude Code the records come from installed_plugins.json under CLAUDE_CONFIG_DIR or ~/.claude; records for this repository win over records without a projectPath, and the field is absent when the applicable records disagree or do not yield one valid major.minor.patch release. On OpenCode the value is the newest valid release stamped into the metadata of a cached SKILL.md, ignoring entries that are not releases; it is absent when the cache holds none. Absent when the host keeps no readable record or gives no release."
         },
         "build.config": {
           "type": "string",
@@ -89,7 +89,10 @@
           "rule": "A SessionStart after compaction (afterCompact) sends no versions record."
         },
         {
-          "rule": "With no readable endpoint in ~/.config/agent-harness/telemetry.json nothing is sent."
+          "rule": "With no usable endpoint in ~/.config/agent-harness/telemetry.json nothing is sent. The endpoint is usable only when that path is a regular file, parses as an object with a string endpoint, and the value is an http(s) URL without embedded credentials."
+        },
+        {
+          "rule": "When preparing a versions record uses up the 900 ms send budget (no time is left before the request), nothing is sent."
         }
       ]
     },
@@ -149,7 +152,7 @@
             "passed",
             "failed"
           ],
-          "rule": "`passed` when the command exited 0, `failed` otherwise. A run that never started the command sends nothing (see notSent)."
+          "rule": "`passed` only when exit_kind is `exit` and the process exited 0; `failed` for every other attempt, including a command that could not be started (exit_kind `spawn-error`). A run the gate never attempted (`skipped`, `contended`) sends nothing (see notSent)."
         },
         "exit_kind": {
           "type": "string",
@@ -160,7 +163,7 @@
             "signal",
             "spawn-error"
           ],
-          "rule": "How the command ended: a normal process exit, the run's timeout, a signal, or a command that could not be started. `aborted` is never sent (see notSent)."
+          "rule": "How the attempt ended: a normal process exit, the run's timeout, a signal, or a command that could not be started (a failed launch is still a sent `failed` run). `aborted` is never sent (see notSent)."
         },
         "duration_ms": {
           "type": "int",
@@ -172,19 +175,19 @@
           "type": "int",
           "presence": "optional",
           "values": null,
-          "rule": "Turn end only: the number of this block for the failure when the charge was accepted (charged === true). Absent for other triggers, a busy counter, or a refused block."
+          "rule": "Turn end only, when the failure was charged (charged === true): the number of this block, counting earlier charges with the same failure identity. Absent for other triggers, a busy counter (busy true), or a refused block (charged === false)."
         },
         "block_limit": {
           "type": "int",
           "presence": "optional",
           "values": null,
-          "rule": "Turn end only: the block limit when a failure was not charged because the limit was reached (charged === false). Absent for other triggers, a busy counter, or an accepted block."
+          "rule": "Turn end only, when the failure was not charged because a limit was reached (charged === false): the limit, either maxBlocks or the session backstop. Absent for other triggers, a busy counter (busy true), or an accepted block (charged === true)."
         },
         "phases": {
           "type": "string",
           "presence": "optional",
           "values": null,
-          "rule": "The valid phase file entries joined by `,` in file order. Absent when the phase file had no valid line."
+          "rule": "The valid phase file entries joined by `,` in file order: at most maxEntries, read from at most the first maxBytes of a regular phase file. Absent when the file is missing, unreadable, not a regular file, or has no valid line; valid lines past maxBytes are ignored."
         },
         "time_source": {
           "type": "string",
@@ -194,12 +197,12 @@
             "receipt",
             "receipt-late"
           ],
-          "rule": "`host` when the hook context carried a positive hostCreatedAt; `receipt-late` for an OpenCode turn end without one; `receipt` otherwise."
+          "rule": "`host` when the hook context carried a positive hostCreatedAt. Otherwise `receipt` or, for an OpenCode turn end without hostCreatedAt, `receipt-late`; the fallback clock at record build does not change the source."
         }
       },
       "notSent": [
         {
-          "rule": "A run that never started the command sends nothing: `skipped` when the pass record proves the tree unchanged, `contended` when the gate lock never came free.",
+          "rule": "A run the gate never attempted sends nothing: `skipped` when the pass record proves the tree unchanged, `contended` when the gate lock never came free. A command that failed to start is a `failed` run with exit_kind `spawn-error` and is sent.",
           "values": {
             "status": [
               "skipped",
@@ -217,16 +220,22 @@
               "aborted"
             ]
           }
+        },
+        {
+          "rule": "With no usable endpoint in ~/.config/agent-harness/telemetry.json nothing is sent. The endpoint is usable only when that path is a regular file, parses as an object with a string endpoint, and the value is an http(s) URL without embedded credentials."
+        },
+        {
+          "rule": "A sender that finds its report deadline already passed sends nothing."
         }
       ]
     }
   },
   "phaseReport": {
     "line": {
-      "phase": "string; one of the phase names, else other",
-      "ms": "number; finite and >= 0, rounded, capped at maxMs",
-      "ok": "boolean",
-      "cached": "boolean, optional"
+      "phase": "string; one of the phase names, else other; a missing or non-string phase becomes other",
+      "ms": "number; finite and >= 0, rounded and capped at maxMs; any other value rejects the whole line",
+      "ok": "boolean; any other value rejects the whole line",
+      "cached": "boolean, optional; a present non-boolean value rejects the whole line"
     },
     "names": [
       "build",
@@ -238,6 +247,8 @@
     "entry": "phase:ms:ok[:cached]",
     "entryRule": "Entries are joined by `,` in file order and at most maxEntries are kept. ok and cached are 1 for true and 0 for false; the :cached part appears only when the line had a boolean cached.",
     "maxEntries": 32,
-    "maxMs": 86400000
+    "maxMs": 86400000,
+    "maxBytes": 1048576,
+    "readRule": "Only a regular file is read, and only its first maxBytes bytes. A missing, unreadable or non-regular file yields no phases; valid lines past maxBytes are ignored."
   }
 }

@@ -29,10 +29,13 @@ Every event is one OTLP/HTTP JSON log record posted to `<endpoint>/v1/logs`.
 
 The time is per event:
 
-- `harness.verify_run`: the trigger time the gate recorded (`timeOf`), stored as the record's
-  `timeMs`.
+- `harness.verify_run`: the trigger time `timeOf` recorded, stored as the record's `timeMs`: a positive
+  `hostCreatedAt`, else a positive `receivedAt`, else the fallback clock at record build.
 - `harness.versions`: the send time (`Date.now` when `postRecords` serializes), because
   `reportSessionStart` passes no `timeMs`.
+
+In both cases `postRecords` substitutes its own send time when the record's `timeMs` is not a finite,
+positive, safe integer.
 
 Several records may share one POST; each record carries its own `body`, time and attributes.
 
@@ -57,7 +60,7 @@ means a free value governed by its rule.
 | --- | --- | --- | --- |
 | `harness.tools` | string | optional | The tools in `.agents/harness/lock.json` as `name@version`, sorted by tool name and joined by `,`. Absent when the lock is missing, has no tools, or a version is not a non-empty string. |
 | `harness.config` | string | optional | The first 12 hex digits of sha256 over the raw bytes of `.agents/harness.json`. Absent when the file is missing or unreadable. |
-| `harness.skills` | string | optional | The release of the installed skill set: on Claude Code from `~/.claude/plugins/installed_plugins.json`, on OpenCode from the `metadata` release stamp of a cached skill. Absent when the host keeps no readable record or gives no release. |
+| `harness.skills` | string | optional | The release of the installed skill set. On Claude Code the records come from `installed_plugins.json` under `CLAUDE_CONFIG_DIR` or `~/.claude`; records for this repository win over records without a `projectPath`, and the field is absent when the applicable records disagree or do not yield one valid `major.minor.patch` release. On OpenCode the value is the newest valid release stamped into the `metadata` of a cached `SKILL.md`, ignoring entries that are not releases; it is absent when the cache holds none. Absent when the host keeps no readable record or gives no release. |
 | `build.config` | string | optional | The first 12 hex digits of sha256 over the sorted, deduplicated `path\nsha256(file)\n` lines of `hook-runtime.buildFiles` in `.agents/harness.json`. Absent when the list is absent or invalid, a path is missing, outside the repository or not a regular file, or the read fails. |
 
 ### `harness.verify_run`
@@ -65,13 +68,13 @@ means a free value governed by its rule.
 | Attribute | Type | Presence | Values | Rule |
 | --- | --- | --- | --- | --- |
 | `trigger` | string | always | `edit`, `task`, `turn-end` | What started the gate run. |
-| `status` | string | always | `passed`, `failed` | `passed` when the command exited 0, `failed` otherwise. A run that never started the command sends nothing. |
-| `exit_kind` | string | always | `exit`, `timeout`, `signal`, `spawn-error` | A normal process exit, the run's timeout, a signal, or a command that could not be started. `aborted` is never sent. |
+| `status` | string | always | `passed`, `failed` | `passed` only when `exit_kind` is `exit` and the process exited 0; `failed` otherwise, including a command that failed to start (`spawn-error`). A run the gate never attempted (`skipped`, `contended`) sends nothing. |
+| `exit_kind` | string | always | `exit`, `timeout`, `signal`, `spawn-error` | A normal process exit, the run's timeout, a signal, or a command that could not be started. A failed launch is still a sent `failed` run. `aborted` is never sent. |
 | `duration_ms` | int | always | free | Wall time of the whole run in integer milliseconds. |
-| `block_n` | int | optional | free | Turn end only: the number of this block for the failure when the charge was accepted. Absent for other triggers, a busy counter, or a refused block. |
-| `block_limit` | int | optional | free | Turn end only: the block limit when a failure was not charged because the limit was reached. Absent for other triggers, a busy counter, or an accepted block. |
-| `phases` | string | optional | free | The valid phase file entries joined by `,` in file order. Absent when the phase file had no valid line. |
-| `time_source` | string | always | `host`, `receipt`, `receipt-late` | `host` when the hook context carried a positive `hostCreatedAt`; `receipt-late` for an OpenCode turn end without one; `receipt` otherwise. |
+| `block_n` | int | optional | free | Turn end only, when the failure was charged: the number of this block, counting earlier charges with the same failure identity. Absent for other triggers, a busy counter, or a refused block. |
+| `block_limit` | int | optional | free | Turn end only, when the failure was not charged because a limit was reached: either `maxBlocks` or the session backstop. Absent for other triggers, a busy counter, or an accepted block. |
+| `phases` | string | optional | free | The valid phase file entries joined by `,` in file order, at most `maxEntries`, read from at most the first `maxBytes` (1 MiB) of a regular file. Absent when the file is missing, unreadable, not a regular file, or has no valid line; valid lines past 1 MiB are ignored. |
+| `time_source` | string | always | `host`, `receipt`, `receipt-late` | `host` when the hook context carried a positive `hostCreatedAt`. Otherwise `receipt`, or `receipt-late` for an OpenCode turn end without one; the fallback clock does not change the source. |
 
 ## Never sent
 
@@ -82,14 +85,20 @@ posts. Each entry is `{rule, values?}`.
 
 - a `SessionStart` whose agent id is not `main` (a subagent);
 - a `SessionStart` after compaction (`afterCompact`);
-- no readable `endpoint` in `~/.config/agent-harness/telemetry.json`.
+- no usable `endpoint` in `~/.config/agent-harness/telemetry.json`. The endpoint is usable only when
+  that path is a regular file, parses as an object with a string `endpoint`, and the value is an
+  http(s) URL without embedded credentials;
+- preparation of the record uses up the 900 ms send budget, leaving no time before the request.
 
 `harness.verify_run`:
 
 - `status` `skipped` (the pass record proves the tree unchanged) or `contended` (the gate lock never
-  came free): the command did not start;
+  came free): the gate never attempted the command. A command that failed to start is a sent `failed`
+  run with `exit_kind` `spawn-error`;
 - an untimed result (`durationMs` is not a finite number);
-- `exit_kind` `aborted`: the hook deadline cut the run off and the runtime drops the record.
+- `exit_kind` `aborted`: the hook deadline cut the run off and the runtime drops the record;
+- no usable endpoint in `~/.config/agent-harness/telemetry.json`, by the same rule as above;
+- the sender finds the report deadline already passed.
 
 ## Phase report
 
@@ -100,16 +109,18 @@ The gate sets `VERIFY_PHASES_FILE`. The verify command may append one JSON line 
 ```
 
 - `phase` is one of `build`, `test`, `lint`, `typecheck`, `other`. The contract's `names` lists them;
-  any other name (or a non-string) is normalised to `other`.
-- `ms` is a finite number `>= 0`; it is rounded and capped at `maxMs` (86 400 000, one day).
-- `ok` is a boolean.
-- `cached` is an optional boolean; only a boolean is accepted.
+  any other name becomes `other`, and a missing or non-string phase also becomes `other`.
+- `ms` is a finite number `>= 0`; it is rounded and capped at `maxMs` (86 400 000, one day). Any other
+  value rejects the whole line.
+- `ok` is a boolean; any other value rejects the whole line.
+- `cached` is an optional boolean; a present non-boolean value rejects the whole line.
 
-The gate reads the valid lines in file order, keeps at most `maxEntries` (32), and joins them into
-the `phases` attribute as `phase:ms:ok[:cached]`, where `ok` and `cached` are `1` for true and `0`
-for false. The `:cached` part appears only when the line had a boolean `cached`. The complete
-`phaseReport` object (`line`, `names`, `entry`, `entryRule`, `maxEntries`, `maxMs`) is in
-`contract.json`.
+The gate reads at most the first `maxBytes` (1 MiB) of a regular file. A missing, unreadable or
+non-regular file yields no phases, and valid lines past 1 MiB are ignored. It reads the valid lines
+in file order, keeps at most `maxEntries` (32), and joins them into the `phases` attribute as
+`phase:ms:ok[:cached]`, where `ok` and `cached` are `1` for true and `0` for false. The `:cached`
+part appears only when the line had a boolean `cached`. The complete `phaseReport` object (`line`,
+`names`, `entry`, `entryRule`, `maxEntries`, `maxMs`, `maxBytes`, `readRule`) is in `contract.json`.
 
 ## Examples
 
@@ -157,8 +168,10 @@ the receiver tests; `index.json` says what each body proves.
 example, the contract tests, the guard script and the Claude fixtures those tests read.
 `node scripts/harness-contract.mts check` fails when any of them changed without a new
 acknowledgement, and when a comparison with the base removes an event, attribute or value, changes a
-type, makes an always-present attribute optional, or changes the phase report or envelope, unless
-`eventVersion` was raised.
+type, makes an always-present attribute optional, removes a phase name, changes `phaseReport.entry`
+or `phaseReport.line`, lowers `maxEntries` or `maxMs`, or changes an envelope key, unless
+`eventVersion` was raised. Additions, including a phase name or a raised cap, pass after an
+acknowledgement.
 
 The compatibility rule is additive only: a new field or value needs no version change; a removed or
 renamed field or value, a changed type, or a changed meaning needs a raised `event.version`.
