@@ -42,7 +42,7 @@
         "cli.mjs": "fccc090761314e53c6eff5850d65ef7929b1df2bce2c0880ec3f09a091324cef",
         "handler.mjs": "28f98504bced35f2cced20a52745844e691de48aeeef6d4fce25d06f6ad1dcb6",
         "lib/config.mjs": "afcabd0f71591de520665f08798e5456e5abdb6ed95bb4ff6a79f24739270d40",
-        "lib/deliver.mjs": "05015ecca5143b0f2a2344cf3b8ce077f723ebfcd5775786cf9a3094e1b400c4",
+        "lib/deliver.mjs": "76f0c2935e499dd1f161ff8476e157c677d28a879622c5cd1565fec31242c93a",
         "lib/install.mjs": "525b9bdfe31676c6f409a1adcb1490fc3e42144ade0cfc719c69092c18877222",
         "lib/ledger.mjs": "79d7e56a11c2ebe38bbc5558d0597562ff68d66272fc46d033262ebce0ffb235",
         "lib/mask.mjs": "ee0a72a1d3fc133cb2fe4a959c9a61ef59d39e275a52950226fc06820f3d2044",

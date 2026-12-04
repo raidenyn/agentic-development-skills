@@ -57,6 +57,7 @@ const PR_FILE = String.raw`\\bgh\\s+pr\\s+create\\b`;
 const PR = String.raw`\bgh\s+pr\s+create\b`;
 const BUILD_FILE = String.raw`\\bpnpm\\s+run\\s+build\\b`;
 const BUILD = String.raw`\bpnpm\s+run\s+build\b`;
+const INSTRUCTIONS_FILE = String.raw`\\bopenspec\\s+instructions\\b`;
 const PUSH_FILE = String.raw`\\bgit\\s+push\\b`;
 // The proof-gated push rule of the requires cases (design D2): an anchored gate, one proof and a
 // simple exemption.
@@ -504,6 +505,98 @@ async function control(r: any, opts = {}) {
   assert.deepEqual(out, { deny: 'Deny once.' });
   assert.equal(storedLedger(r).entries['a-push.md'].state, 'pending');
 }
+
+// ---- the masked command (design D1, D2) ---------------------------------------------------------
+
+test('a gate in a heredoc body is not denied', () => {
+  const rule = ruleOf('commit.md', `gates: ["${COMMIT_FILE}"]`, 'Commit types.\n');
+  const command = ["python3 - <<'EOF'", 'print("run git log -S X to find the commit")', 'EOF'].join('\n');
+  const out = decide([rule], empty(), shellBefore(command));
+  assert.equal(out.result, null);
+  assert.deepEqual(out.ledger.entries, {});
+});
+
+test('a gate in a quoted argument is not denied', () => {
+  const rule = ruleOf('commit.md', `gates: ["${COMMIT_FILE}"]`, 'Commit types.\n');
+  const out = decide([rule], empty(), shellBefore('echo "git log, then pick a commit"'));
+  assert.equal(out.result, null);
+  assert.deepEqual(out.ledger.entries, {});
+});
+
+test('a gate in a comment is not denied', () => {
+  const rule = ruleOf('commit.md', `gates: ["${COMMIT_FILE}"]`, 'Commit types.\n');
+  const out = decide([rule], empty(), shellBefore('ls # then git commit'));
+  assert.equal(out.result, null);
+  assert.deepEqual(out.ledger.entries, {});
+});
+
+test('a substitution in double quotes is still gated', () => {
+  const rule = ruleOf('commit.md', `gates: ["${COMMIT_FILE}"]`, 'Commit types.\n');
+  const out = decide([rule], empty(), shellBefore('echo "$(git commit -m x)"'));
+  assert.deepEqual(out.result, { deny: 'Commit types.' });
+});
+
+test('an unquoted heredoc substitution is still gated', () => {
+  const rule = ruleOf('commit.md', `gates: ["${COMMIT_FILE}"]`, 'Commit types.\n');
+  const command = ['cat <<EOF', '$(git commit -m x)', 'EOF'].join('\n');
+  const out = decide([rule], empty(), shellBefore(command));
+  assert.deepEqual(out.result, { deny: 'Commit types.' });
+});
+
+test('an arithmetic shift opens no heredoc', () => {
+  const rule = ruleOf('commit.md', `gates: ["${COMMIT_FILE}"]`, 'Commit types.\n');
+  for (const command of ['echo $((1<<2)); git commit -m x', 'echo "$((1<<2))"; git commit -m x']) {
+    assert.deepEqual(decide([rule], empty(), shellBefore(command)).result, { deny: 'Commit types.' }, command);
+  }
+});
+
+test('an unterminated quote does not throw', () => {
+  const rule = ruleOf('commit.md', `gates: ["${COMMIT_FILE}"]`, 'Commit types.\n');
+  const out = decide([rule], empty(), shellBefore('echo "git commit'));
+  assert.equal(out.result, null);
+});
+
+test('a commands pattern in a grep pattern delivers nothing', () => {
+  const rule = ruleOf('reminder.md', `commands: ["${INSTRUCTIONS_FILE}"]`, 'Read the instructions.\n');
+  const out = decide([rule], empty(), shellAfter("grep -n 'openspec instructions' README.md"));
+  assert.equal(out.result, null);
+});
+
+test('a quoted build command delivers nothing', () => {
+  const rule = ruleOf('build.md', `commands: ["${BUILD_FILE}"]`, 'Run the build.\n');
+  const out = decide([rule], empty(), shellAfter("echo 'pnpm run build'"));
+  assert.equal(out.result, null);
+});
+
+test('exempt text in a comment does not exempt', async () => {
+  const rule = pushRule();
+  assert.deepEqual(requiredRules([rule], 'git push # --dry-run'), [rule]);
+  const r = await repo();
+  const calls: any = [];
+  const out = await call(gatedHandler([rule]), r, shellBefore('git push # --dry-run'), {
+    proof: async (name: any) => {
+      calls.push(name);
+      return null;
+    },
+  });
+  assert.equal(out, null);
+  assert.deepEqual(calls, ['verify-pass'], 'the comment is masked, so the proof is resolved');
+});
+
+test('a push only inside a heredoc resolves no proof', async () => {
+  const r = await repo();
+  const calls: any = [];
+  const command = ["cat <<'EOF'", 'git push', 'EOF'].join('\n');
+  const out = await call(gatedHandler([pushRule()]), r, shellBefore(command), {
+    failClosed: (text: any) => calls.push(['arm', text]),
+    proof: async (name: any) => {
+      calls.push(['proof', name]);
+      return null;
+    },
+  });
+  assert.equal(out, null);
+  assert.deepEqual(calls, [], 'no proof is resolved and fail-closed is not armed');
+});
 
 test('a requires gate arms fail-closed before resolving a proof', async () => {
   const r = await repo();
