@@ -123,6 +123,11 @@ so the schema's stop-and-ask stays the answer there and nobody reads the row as 
 - Follow-up, out of scope: in a conductor run, `task-run`'s Ask flow copies the owner's answer under "Questions to
   the owner", not onto a `Stopped:` line, so a stray-write stop clears only when the owner appends `, cleared`
   themselves. Letting the run clear it belongs to the fork or `task-run` (found by the whole-change review).
+- Head review (1 round, Opus): L1 fixed — the finalize receipt's next step now names the head review and ready step;
+  the archive is complete. L2 deferred — the `superspec-setup` Superpowers-name check scans `schema.yaml` and
+  `templates/` but not the new `rules/` folder; today the rules name no `superpowers:` skill, so this is a follow-up.
+  L3 deferred — the new test phrases use `text.includes` rather than the reviewer row; the phrases are unique to the
+  row today.
 
 ## Open Questions
 

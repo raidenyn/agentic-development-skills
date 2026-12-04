@@ -40,4 +40,4 @@
 
 ## Next step
 
-Continue the ship flow at step 6 (archive); on a later entry, at the first step not done.
+Continue the ship flow at step 9 (head review), then mark the PR ready for review; the archive is complete.
