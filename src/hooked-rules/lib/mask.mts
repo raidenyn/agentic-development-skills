@@ -26,6 +26,7 @@ function runScanner(
   let i = start;
   while (i < end && (!stopWhenEmpty || stack.length > 0)) {
     const mode = stack[stack.length - 1] as Mode;
+    const at = i;
     let next = i + 1;
     switch (mode.kind) {
       case 'plain':
@@ -45,7 +46,7 @@ function runScanner(
         break;
     }
     i = next;
-    if ((mode.kind === 'plain' || mode.kind === 'comment') && heredocs.length > 0 && command[i - 1] === '\n') {
+    if ((mode.kind === 'plain' || mode.kind === 'comment') && heredocs.length > 0 && command[at] === '\n') {
       i = maskHeredocBodies(command, output, i, heredocs, end);
     }
   }
@@ -89,7 +90,7 @@ function stepDollar(command: string, i: number, stack: Mode[], end: number): num
     stack.push({ kind: 'ansi' });
     return i + 2;
   }
-  if (next === '(' && command[i + 2] === '(') return scanArith(command, i + 1, end);
+  if (next === '(' && command[i + 2] === '(') return skipJoinedHash(command, scanArith(command, i + 1, end));
   if (next === '(') {
     stack.push({ kind: 'plain', closer: ')', depth: 0 });
     return i + 2;
@@ -107,16 +108,27 @@ function stepBacktick(i: number, stack: Mode[], mode: PlainMode): number {
 // `$(` substitution, where they count so the frame closes at its own parenthesis.
 function stepParens(command: string, i: number, stack: Mode[], mode: PlainMode, end: number): number {
   const ch = command[i];
-  if (ch === '(' && command[i + 1] === '(' && isWordStart(command, i)) return scanArith(command, i, end);
+  if (ch === '(' && command[i + 1] === '(' && isWordStart(command, i)) {
+    return skipJoinedHash(command, scanArith(command, i, end));
+  }
   if (ch === '(' && mode.closer === ')') {
     mode.depth += 1;
     return i + 1;
   }
   if (ch === ')' && mode.closer === ')') {
-    if (mode.depth === 0) stack.pop();
-    else mode.depth -= 1;
+    if (mode.depth === 0) {
+      stack.pop();
+      return skipJoinedHash(command, i + 1);
+    }
+    mode.depth -= 1;
   }
   return i + 1;
+}
+
+// A `#` immediately after a closed `$(` or arithmetic is part of the same word (`$(a)#` is `a#`), so
+// step over it instead of reading it as a comment.
+function skipJoinedHash(command: string, i: number): number {
+  return command[i] === '#' ? i + 1 : i;
 }
 
 // Arithmetic keeps every character; it closes on the `))` that brings its count back to zero.

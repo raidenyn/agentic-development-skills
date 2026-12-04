@@ -38,11 +38,21 @@ test('a comment is masked but a hash inside a word is not', () => {
   check('echo a#b $' + '{#x} $#', 'echo a#b $' + '{#x} $#');
 });
 
+test('a hash right after a substitution or arithmetic closer is part of the word', () => {
+  check('echo $(git rev-parse HEAD)#; git push', 'echo $(git rev-parse HEAD)#; git push');
+  check('echo $((1))#; git push', 'echo $((1))#; git push');
+  check('echo $(echo a)#; echo RAN', 'echo $(echo a)#; echo RAN');
+});
+
 test('a heredoc body is masked and the delimiter is kept', () => {
   check("cat <<'EOF'\ngit commit\nEOF\ngit push", "cat <<'EOF'\n          \nEOF\ngit push");
   check('cat <<EOF\n$(git commit) x\nEOF', 'cat <<EOF\n$(git commit)  \nEOF');
   check('cat <<"EOF"\n$(git commit)\nEOF', `cat <<"EOF"\n${' '.repeat(13)}\nEOF`);
   check('cat <<\\EOF\nx\nEOF', 'cat <<\\EOF\n \nEOF');
+});
+
+test('a line continuation after a heredoc opener does not start the body', () => {
+  check("cat <<'EOF' > f \\\n  && git push\nbody\nEOF", "cat <<'EOF' > f \\\n  && git push\n    \nEOF");
 });
 
 test('a strip-tabs heredoc keeps the tabbed delimiter', () => {

@@ -49,7 +49,9 @@ inside the Biome complexity limit:
 | heredoc body | `$(…)`, `` `…` `` when the delimiter was unquoted | every other line content, the closing delimiter line kept | a line equal to the delimiter (`<<-`: after leading tabs) |
 
 - "Word start" for `#` means the command start, whitespace, one of `;&|()<>` or a newline before it, so
-  `${#x}`, `$#` and `a#b` are not comments. The `#` itself is masked, which keeps masking idempotent.
+  `${#x}`, `$#` and `a#b` are not comments. A `#` immediately after a closed `$(` or arithmetic closer is
+  part of the same word, not a comment, because the closer and the `#` are one word (`` `$(a)#` `` prints
+  `a#`). The `#` of a comment itself is masked, which keeps masking idempotent.
 - A pushed `$(` substitution counts the parentheses it opens, so `"$( (a) ; git commit )"` closes at
   its own `)`. A `)` or `` ` `` with no matching pushed substitution is plain text and pops nothing.
 - A backslash in plain or double mode escapes the next character (`\"`, `\'`, `\$`); the pair is kept

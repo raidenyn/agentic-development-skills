@@ -57,8 +57,8 @@ const repoRule = (name: string) => {
   return rule;
 };
 
-// The two gate patterns this repository uses, in the rule file's double-backslash form and as the
-// pattern source the ledger records.
+// Fixture gate patterns for the engine tests below, in the rule file's double-backslash form and as
+// the pattern source the ledger records; the shipped gates are anchored in the rule files.
 const COMMIT_FILE = String.raw`\\bgit\\b[^;&|\\n]*?\\scommit\\b`;
 const COMMIT = String.raw`\bgit\b[^;&|\n]*?\scommit\b`;
 const PR_FILE = String.raw`\\bgh\\s+pr\\s+create\\b`;
@@ -600,6 +600,24 @@ test('a quoted build command delivers nothing', () => {
   assert.equal(out.result, null);
 });
 
+test('a push on a heredoc opener continuation line still applies', () => {
+  const command = "cat <<'EOF' > f \\\n  && git push\nbody\nEOF";
+  assert.deepEqual(
+    requiredRules([pushRule()], command).map((item: any) => item.name),
+    ['p.md'],
+  );
+});
+
+test('a hash right after a substitution or arithmetic closer does not hide a push', () => {
+  for (const command of ['echo $(git rev-parse HEAD)#; git push', 'echo $((1))#; git push']) {
+    assert.deepEqual(
+      requiredRules([pushRule()], command).map((item: any) => item.name),
+      ['p.md'],
+      command,
+    );
+  }
+});
+
 // ---- shipped patterns at a command position (design D3) ------------------------------------------
 
 test('the repo commit gate denies at a command position', () => {
@@ -610,7 +628,19 @@ test('the repo commit gate denies at a command position', () => {
     'git -c user.name="A B" commit -m "fix: x"',
     'if git commit -m "fix: x"; then :; fi',
     '(git commit -m x)',
+    '`git commit -m x`',
+    'sleep 1 & git commit -m x',
+    'x | git commit -m x',
+    '/usr/bin/git commit -m x',
   ]) {
+    const out = decide([rule], empty(), shellBefore(command));
+    assert.equal(typeof out.result?.deny, 'string', command);
+  }
+});
+
+test('the repo commit gate denies a PR create or edit', () => {
+  const rule = repoRule('repo-commit-types.md');
+  for (const command of ['gh pr create --title x', 'gh pr edit']) {
     const out = decide([rule], empty(), shellBefore(command));
     assert.equal(typeof out.result?.deny, 'string', command);
   }
@@ -626,7 +656,11 @@ test('the repo commit gate ignores mentions', () => {
 
 test('the repo reminder delivers at a command position only', () => {
   const rule = repoRule('superspec-reminder.md');
-  for (const command of ['openspec instructions apply --change x', 'npx openspec instructions apply']) {
+  for (const command of [
+    'openspec instructions apply --change x',
+    'npx openspec instructions apply',
+    'pnpm exec openspec instructions apply',
+  ]) {
     const out = decide([rule], empty(), shellAfter(command));
     assert.equal(typeof out.result?.context, 'string', command);
   }

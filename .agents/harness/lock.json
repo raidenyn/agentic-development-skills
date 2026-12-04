@@ -45,7 +45,7 @@
         "lib/deliver.mjs": "76f0c2935e499dd1f161ff8476e157c677d28a879622c5cd1565fec31242c93a",
         "lib/install.mjs": "525b9bdfe31676c6f409a1adcb1490fc3e42144ade0cfc719c69092c18877222",
         "lib/ledger.mjs": "79d7e56a11c2ebe38bbc5558d0597562ff68d66272fc46d033262ebce0ffb235",
-        "lib/mask.mjs": "ee0a72a1d3fc133cb2fe4a959c9a61ef59d39e275a52950226fc06820f3d2044",
+        "lib/mask.mjs": "906301f70176d4a8f8ac7b7146459d55ad5cc9c67e908cd66ec1e7f997f8f1f5",
         "lib/pointers.mjs": "64288598685ae514f0b54ff42c6fe6e7f343914137a49b87e5789c0f088aa61d",
         "lib/rules.mjs": "448d3085c3f9e5143b6e24546e8dfb7d77ef912116e2b47dcf07a92303e8c266",
         "lib/run-mark.mjs": "3d5953f07ac5284da994446da360b7002cf8146b5ce9aca41fe73f7b82fb3382",
