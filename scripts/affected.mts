@@ -418,6 +418,10 @@ function selectTests(graph: Graph, paths: string[]): { unit: string[]; integrati
 }
 
 const isRuleDoc = (file: string): boolean => /^\.agents\/hooked-rules\/[^/]+\.md$/.test(file);
+// The contract folder stays unknown to isKnown, ahead of the generic Markdown rule, so that a
+// full run falls back to every check.
+const CONTRACT_DIR = 'contracts/harness-events/';
+const isContractDir = (file: string): boolean => file.startsWith(CONTRACT_DIR);
 const isPlainDoc = (file: string): boolean =>
   (file.endsWith('.md') && !file.startsWith('skills/') && file !== 'AGENTS.md' && !isRuleDoc(file)) ||
   file.startsWith('openspec/');
@@ -431,6 +435,7 @@ const isGlobal = (file: string): boolean =>
   (file.startsWith('.claude-plugin/') && file !== '.claude-plugin/marketplace.json') ||
   isFixture(file);
 const isKnown = (file: string): boolean =>
+  !isContractDir(file) &&
   !file.endsWith('.py') &&
   (isPlainDoc(file) ||
     file === 'AGENTS.md' ||
@@ -450,16 +455,15 @@ function add(checks: string[][], argv: string[]): void {
 }
 
 // The contract guard and the files whose tests prove it; a change to any of them runs the guard.
+const CONTRACT_TEST = 'src/shared/lib/harness-contract.test.mts';
 const CONTRACT_FILES = [
   'scripts/harness-contract.mts',
-  'src/shared/lib/harness-contract.test.mts',
+  CONTRACT_TEST,
   'tests/integrations/verify-gate/contract.test.mts',
   'tests/integrations/hook-runtime/contract.test.mts',
 ];
-// The contract folder stays unknown to isKnown, so a full run falls back to every check.
-const CONTRACT_DIR = 'contracts/harness-events/';
 const isContractFile = (file: string): boolean => CONTRACT_FILES.includes(file);
-const isContractEdit = (file: string, mode: Mode): boolean => mode === 'edit' && file.startsWith(CONTRACT_DIR);
+const isContractEdit = (file: string, mode: Mode): boolean => mode === 'edit' && isContractDir(file);
 
 function staticChecks(paths: string[], mode: Mode, root: string): string[][] {
   const checks: string[][] = [];
@@ -477,7 +481,7 @@ function staticChecks(paths: string[], mode: Mode, root: string): string[][] {
   if (paths.some((file) => file === 'AGENTS.md' || isRuleDoc(file))) add(checks, POINTERS);
   const contractEdit = paths.some((file) => isContractEdit(file, mode));
   if (paths.some(isContractFile) || contractEdit) add(checks, CONTRACT_CHECK);
-  if (contractEdit) add(checks, [...UNIT_RUNNER, 'src/shared/lib/harness-contract.test.mts']);
+  if (contractEdit) add(checks, [...UNIT_RUNNER, CONTRACT_TEST]);
   return checks;
 }
 
