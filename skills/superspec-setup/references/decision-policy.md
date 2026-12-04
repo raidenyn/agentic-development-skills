@@ -18,6 +18,7 @@ the rows that start "In a conductor run" apply only there.
 | A contract's logic must change, or a change is not backward compatible | Stop; collect the evidence; propose a brainstorm |
 | A write-access PR comment that reads two ways | Ask in the PR thread; continue with the rest |
 | A procedural question from a framework skill whose every option completes the change | Take the option that continues the ship flow; list in the PR |
+| A review round or the writable fix after the cap fails, or that fix makes a stray write, while its reviewer is not on the session's own model (a child that cannot start counts as failing) | Follow the schema's "Review rule"; it decides the retry, the fallback and the listing. Every stop of that rule that waits for the owner, a stray write and the writable fix's "stop as on a stray write" included, is an Ask under this policy. This row does not cover a round or fix whose reviewer is already on the session's own model: follow the schema's rule there too, its stops being Asks the same way |
 | In a conductor run: work beyond the task's size | Continue; there is no size stop |
 | In a conductor run: a row's action is Ask, other than Ask in the PR thread | Ask in the task's T3 thread as `task-run` says; the question and the answer are copied to the issue and to the change's brainstorm file, the issue carries `blocked` while the run waits, and the waiting run frees its slot |
 | In a conductor run: the task's Start section or a gate in the plan stops for the owner's decision | Ask in the task's T3 thread as `task-run` says |
