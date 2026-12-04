@@ -1,17 +1,15 @@
 {
-  "fingerprint": "65047b8a988a2fdca167874ca34a8202c6439b8e58fffb741099165f614ad72b",
+  "fingerprint": "9e02fb274e169e17dca80869424c714f54f7e687a08f89bb7b466d93e2ba7925",
   "files": {
     "contracts/harness-events/contract.json": "ba2f0815a80987bfd35a47f289c34acbb9f165987061a3389796cc08c739c9c3",
-    "src/shared/lib/harness-contract.test.mts": "05421a5cba4d5dac343cdb658da7ef47a08a6358e4d81a3756d02b5adb9623e3",
+    "src/shared/lib/harness-contract.test.mts": "3e64fcf76184ba410588afff784dd70688368a072a08f6924d6a380695fcdcb1",
     "tests/integrations/verify-gate/contract.test.mts": "14065c79b334f19c435286f548130babddd7bddc4d91d33424a65d0e6cc539e7",
     "tests/integrations/hook-runtime/contract.test.mts": "b9c827dc5ebff8b50979537b9769547b09dbd81e31396fbd9ebd8f7f2e918af3",
-    "scripts/harness-contract.mts": "cd62ea47cd328f9fa07e35010fde5aa700a00a00447126bef557cfe0cb7d4dd1",
+    "scripts/harness-contract.mts": "71afb2570f4e5b87046035cc3a7d0f0db69dcce914816050097f39576748020f",
     "tests/support/fixtures/claude/PreToolUse-Write-agent.json": "ddd5e0758dabede20dd87e545be4193875f6f3af06ebf1b6959464cba6c62c69",
     "tests/support/fixtures/claude/PostToolUse-Write-agent.json": "898859dec995f1965d522638e4df1e83f6b79f2f0b3ea5c33481db0280a4dc76",
     "tests/support/fixtures/claude/PreToolUse-Bash.json": "a4c71d0a7a54941cc6dd8db45ea7cb51ee033857a25547b85220ebd0d1d9ccb1",
     "tests/support/fixtures/claude/PostToolUse-Bash.json": "a33d1ba59ce6495d6160844a307c0b2aa805d792e3acfdbc007b06e0e19569a8",
-    "tests/support/fixtures/claude/PreToolUse-Edit.json": "4ba92b6658bbc14c22e2a164cbb7e489fb0f1c2f13fac77a49696a2718bfba6d",
-    "tests/support/fixtures/claude/PostToolUse-Edit.json": "6520fe33baf078fcb8322d62715a79055d70c5c23802fe61f8ad2c0b805f0c6a",
     "tests/support/fixtures/claude/SessionStart-compact.json": "065a0681c8ee23b702d1b7ae6e0485ae44ac3db126bd9a9a9054955f7cf8c3b7",
     "tests/support/fixtures/claude/SessionStart-startup.json": "017cdd0ffca991a1866e6be60af994ad04424f9ab7de1e4f9c0a421cfa8c590d",
     "tests/support/fixtures/claude/Stop.json": "ba7c719b912ce6fe33281c5a879e1766a0eec1e0badb68b8b379c1c0a58e9c82",
@@ -39,5 +37,5 @@
     "contracts/harness-events/examples/harness.versions/no-optional-fields.json": "9d6d209ee5cc46d2b5902a7402f9535f8d1243c69b0b12f512082f6ba100b548",
     "contracts/harness-events/examples/index.json": "65d99d75b9bd8a30003171f0112f705fef960ff6bc99e34df2deb8446991eafe"
   },
-  "note": "Test-only change: the aborted verify-run case now waits for the started command, bounds and reaps the hook, and proves the deadline stopped a sleep 300 group. No wire contract, example or sender changed, so harness events already stored and the agent-stats parser (raidenyn/server-config) are unaffected."
+  "note": "Test- and guard-only change: the guard now fails a malformed base and a lowered byte cap, the contract test asserts declared presence and the reader's limits, the byte-limit test places a valid line past the boundary, and CI runs the guard with the base branch fetched. No wire contract, example body or sender changed, so harness events already stored and the agent-stats parser (raidenyn/server-config) are unaffected."
 }
