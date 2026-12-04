@@ -325,11 +325,13 @@ These commands stay unseen:
   string;
 - a `-C` or `-c` value with a quote mid-word, such as `git -C a"b" commit`, which the shipped `git`
   patterns' global-option group (see the example rule) does not match;
-- a quoted assignment value, such as `GIT_AUTHOR_DATE="2024-01-01 00:00" git commit`, because the
-  prefix's assignment value excludes quotes;
+- a quoted assignment value, such as `GIT_AUTHOR_DATE="2024-01-01 00:00" git commit`, because masking
+  replaces the quoted value with spaces, so the prefix's assignment no longer reaches the program;
 - `xargs git commit`, because `xargs` is not one of the prefix's leading words;
-- a nested quoted `-C` value, such as `git -C "$(dirname "$f")" commit`, which the global-option group
-  reads as one quoted value.
+- a nested quoted `-C` value, such as `git -C "$(dirname "$f")" commit`, where the inner quote ends
+  the global-option group's quoted value early;
+- a `case` pattern's `)`, such as `echo "$(case $x in a) cmd ;; esac)"`, which the scanner reads as
+  the substitution's closer and masks the rest of the command.
 
 Aliases, functions and scripts stay unseen too.
 
