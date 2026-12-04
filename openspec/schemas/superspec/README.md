@@ -2,7 +2,7 @@
 
 Version 6. An OpenSpec schema that runs OpenSpec's artifact workflow with Superpowers' execution skills as one workflow.
 
-[schema.yaml](./schema.yaml) holds the rules. This document and [INTEGRATION.md](./INTEGRATION.md) only describe them; where they differ, the schema wins.
+The rules are in [schema.yaml](./schema.yaml) and the rule files in [rules/](./rules/). This document and [INTEGRATION.md](./INTEGRATION.md) only describe them; where they differ from the schema or its rule files, those win.
 
 ## Purpose
 
@@ -60,14 +60,15 @@ The repository supplies the decision policy, `openspec/decision-policy.md`, whic
 Forked from [danielhanold/superspec](https://github.com/danielhanold/superspec) at commit `e1c8f41`. Differences in this schema folder:
 
 - **Skill names**: instructions and templates name skills instead of slash commands.
-- **Question boundary**: every step after brainstorm decides by the repository's policy file, `openspec/decision-policy.md`, records the calls under "Decided without you", and goes on to the next step without asking.
+- **Question boundary**: every step after brainstorm decides by the repository's policy file, `openspec/decision-policy.md`, records the calls under "Decided without you", and goes on to the next step without asking; the text is in `rules/question-boundary.md`.
 - **RFC approval**: a task file from an accepted feature RFC counts as brainstorming's design approval.
 - **Skill overrides**: each step that runs a skill overrides its conflicting stops and handoffs (no design doc under `docs/superpowers/`, no plan review or execution choice, worktree consent, path and branch fixed, no branch finishing after apply, no archiving after verify, fixed archive answers); `plan` hands off to `task-run`'s phase report in conductor-started runs.
 - **Design**: `tasks` requires `design` as well as `specs`, and `design.md` is always written.
 - **Verify**: fixed rules map the report to PASS, PASS_WITH_WARNINGS or FAIL; the receipts and `tasks.md` are committed after `verify.md` and exempt from the clean-worktree check; pushed commits are no longer checked; unchecked tasks block finalize.
 - **Hidden instructions**: the CLI stops showing the `apply:` block once every task is ticked, so the closing line of `tasks.md` and the `verify` instruction point to it in the schema file.
 - **Executors**: the apply notes follow Superpowers 7.0.2. Every plan task is told to use test-driven development, and apply requests no extra review; the planning and head reviews are separate (Reviews).
-- **Reviews**: a separate reviewer reviews proposal, design, specs, tasks, plan and the head before ready, for at most the run mark's `reviewRounds` (else 5) rounds on its `reviewModel` (else the session's model); a critical or high finding left after that is fixed once by the reviewer and listed under "Decided without you".
+- **Reviews**: a separate reviewer reviews the planning artifacts and the head before ready. By the review mode, the planning artifacts are reviewed one by one or, in batch mode, once together at `plan`; when the re-check at `tasks` switches a change to per-artifact, those written so far get one catch-up review together. The head is reviewed in every mode. Each review runs for at most the run mark's `reviewRounds` (else 5) rounds on its `reviewModel` (else the session's model); a critical or high finding left after that is fixed once by the reviewer and listed under "Decided without you". The fix after the cap runs contained (on OpenCode nothing it starts outlives the CLI; on Claude Code that holds after a normal return or SIGTERM only) and is checked for stray writes; a stray write stops the step until the owner appends `, cleared`. A round whose reviewer exits non-zero or ends without a `Verdict:` line does not count; after one retry the rest of that review falls back to the session's model and is listed, and if the session's model fails too the run stops and asks. The rule, the review mode and the guard are in `rules/review.md`; the check for a stopped step is in `rules/stop-check.md`.
+- **Rule files**: shared instruction text lives in `rules/`, and each step carries a short stub naming the file.
 - **Verify failures**: the findings are fixed directly or as new tasks, without re-running the whole plan.
 - **Session checkout**: the checkout the session started in replaces the assumed main checkout; `apply.md` records it, and a session already in its own worktree creates no second one.
 - **No cleanup**: no worktree or branch is removed, and the local integration branch is left alone except for a local merge the owner asks for.
@@ -75,6 +76,6 @@ Forked from [danielhanold/superspec](https://github.com/danielhanold/superspec) 
 - **No onboarding comment**: the comment subroutine and its marker are gone.
 - **Branch and worktree fallbacks**: finalize has its own handling for the integration branch, a missing worktree and a detached HEAD.
 - **Apply step 0**: records the session checkout and branch, and commits modified as well as untracked change files.
-- **Templates**: `brainstorm.md` gains "Decided without you"; `apply.md` records the session checkout and branch; `verify.md` and `finalize.md` follow the rules above, with the cleanup and comment fields replaced.
+- **Templates**: `brainstorm.md` gains "Decided without you" and a Review mode section; `apply.md` records the session checkout and branch; `verify.md` and `finalize.md` follow the rules above, with the cleanup and comment fields replaced.
 - **Version**: 6 (upstream 4).
 - **Documents**: this file and `INTEGRATION.md` are trimmed; version history, lifecycle walkthrough, cheat sheet, migration notes and references to files outside the schema are gone.
