@@ -60,6 +60,13 @@ function contract(): Contract {
       types: { int: 'intValue as a decimal string', string: 'stringValue' },
     },
     events: {
+      'harness.versions': {
+        attributes: {
+          'event.name': { type: 'string', presence: 'always', values: ['harness.versions'], rule: '' },
+          'agent.host': { type: 'string', presence: 'always', values: ['claude-code', 'opencode'], rule: '' },
+        },
+        notSent: [{ rule: 'a subagent session start sends nothing' }],
+      },
       'harness.verify_run': {
         attributes: {
           'event.name': { type: 'string', presence: 'always', values: ['harness.verify_run'], rule: '' },
@@ -410,6 +417,39 @@ test('check fails on a malformed contract even when it was acknowledged', () => 
   assert.ok(result.stdout.includes(CONTRACT_JSON), result.stdout);
 });
 
+test('check fails on an acknowledged head whose harness.versions.notSent was deleted', () => {
+  const root = tempRoot();
+  const head = contract();
+  delete (head.events['harness.versions'] as { notSent?: unknown }).notSent;
+  writeContractFile(root, head);
+  acknowledged(root, 'malformed head');
+  const result = capture(() => main(['check'], { root, git: noGit }));
+  assert.equal(result.code, 1, result.stdout + result.stderr);
+  assert.ok(result.stdout.includes(`harness event contract changed: ${CONTRACT_JSON}.`), result.stdout);
+  assert.ok(result.stdout.includes('Tell the user before going on'), result.stdout);
+});
+
+test('check fails on an acknowledged head with an unknown presence', () => {
+  const root = tempRoot();
+  const head = contract();
+  attributes(head).duration_ms.presence = 'sometimes' as 'always';
+  writeContractFile(root, head);
+  acknowledged(root, 'malformed head');
+  const result = capture(() => main(['check'], { root, git: noGit }));
+  assert.equal(result.code, 1, result.stdout + result.stderr);
+  assert.ok(result.stdout.includes(`harness event contract changed: ${CONTRACT_JSON}.`), result.stdout);
+  assert.ok(result.stdout.includes('Tell the user before going on'), result.stdout);
+});
+
+test('the valid fixtures still pass the stricter shape', () => {
+  const root = tempRoot();
+  writeContract(root);
+  acknowledged(root);
+  const result = capture(() => main(['check'], { root, git: noGit }));
+  assert.equal(result.code, 0, result.stdout + result.stderr);
+  assert.equal(result.stdout, '');
+});
+
 test('a base-only break prints the duty warning and names contract.json', () => {
   const root = tempRoot();
   const base = contract();
@@ -460,6 +500,32 @@ test('a base with a malformed maxBytes fails instead of being skipped', () => {
   const result = capture(() => main(['check', '--base', 'abc'], { root, git }));
   assert.equal(result.code, 1, result.stdout + result.stderr);
   assert.ok(result.stdout.includes(`harness event contract changed: ${CONTRACT_JSON}.`), result.stdout);
+  assert.ok(result.stderr.includes('is invalid (is not a contract)'), result.stderr);
+});
+
+test('a base whose harness.versions.notSent was deleted fails instead of being skipped', () => {
+  const root = tempRoot();
+  writeContract(root);
+  acknowledged(root);
+  const base = contract();
+  delete (base.events['harness.versions'] as { notSent?: unknown }).notSent;
+  const result = capture(() => main(['check', '--base', 'abc'], { root, git: () => JSON.stringify(base) }));
+  assert.equal(result.code, 1, result.stdout + result.stderr);
+  assert.ok(result.stdout.includes(`harness event contract changed: ${CONTRACT_JSON}.`), result.stdout);
+  assert.ok(result.stdout.includes('Tell the user before going on'), result.stdout);
+  assert.ok(result.stderr.includes('is invalid (is not a contract)'), result.stderr);
+});
+
+test('a base with an unknown presence fails instead of being skipped', () => {
+  const root = tempRoot();
+  writeContract(root);
+  acknowledged(root);
+  const base = contract();
+  attributes(base).duration_ms.presence = 'sometimes' as 'always';
+  const result = capture(() => main(['check', '--base', 'abc'], { root, git: () => JSON.stringify(base) }));
+  assert.equal(result.code, 1, result.stdout + result.stderr);
+  assert.ok(result.stdout.includes(`harness event contract changed: ${CONTRACT_JSON}.`), result.stdout);
+  assert.ok(result.stdout.includes('Tell the user before going on'), result.stdout);
   assert.ok(result.stderr.includes('is invalid (is not a contract)'), result.stderr);
 });
 

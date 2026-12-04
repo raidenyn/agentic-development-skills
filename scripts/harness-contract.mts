@@ -43,15 +43,20 @@ export interface Entry {
 }
 
 export interface AttributeSpec {
-  type: string;
-  presence: string;
+  type: 'string' | 'int';
+  presence: 'always' | 'optional';
   values: string[] | null;
   rule: string;
 }
 
+export interface NotSentSpec {
+  rule: string;
+  values?: Record<string, string[]>;
+}
+
 export interface EventSpec {
   attributes: Record<string, AttributeSpec>;
-  notSent: unknown[];
+  notSent: NotSentSpec[];
 }
 
 export interface PhaseReport {
@@ -256,6 +261,17 @@ function isStringMap(value: unknown): value is Record<string, string> {
   return isRecord(value) && Object.values(value).every((item) => typeof item === 'string');
 }
 
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string');
+}
+
+function isValueMap(value: unknown): value is Record<string, string[]> {
+  return isRecord(value) && Object.values(value).every(isStringArray);
+}
+
+const isPositiveInteger = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isInteger(value) && value > 0;
+
 function isAcknowledged(value: unknown): value is Acknowledged {
   return (
     isRecord(value) &&
@@ -265,36 +281,49 @@ function isAcknowledged(value: unknown): value is Acknowledged {
   );
 }
 
+function isNotSentSpec(value: unknown): value is NotSentSpec {
+  return isRecord(value) && typeof value.rule === 'string' && (value.values === undefined || isValueMap(value.values));
+}
+
 function isAttributeSpec(value: unknown): value is AttributeSpec {
   return (
     isRecord(value) &&
-    typeof value.type === 'string' &&
-    typeof value.presence === 'string' &&
-    (value.values === null || (Array.isArray(value.values) && value.values.every((item) => typeof item === 'string')))
+    (value.type === 'string' || value.type === 'int') &&
+    (value.presence === 'always' || value.presence === 'optional') &&
+    typeof value.rule === 'string' &&
+    (value.values === null || isStringArray(value.values))
   );
 }
 
 function isEventSpec(value: unknown): value is EventSpec {
-  return isRecord(value) && isRecord(value.attributes) && Object.values(value.attributes).every(isAttributeSpec);
+  return (
+    isRecord(value) &&
+    isRecord(value.attributes) &&
+    Object.values(value.attributes).every(isAttributeSpec) &&
+    Array.isArray(value.notSent) &&
+    value.notSent.every(isNotSentSpec)
+  );
 }
 
 function isPhaseReport(value: unknown): value is PhaseReport {
   return (
     isRecord(value) &&
     isRecord(value.line) &&
-    Array.isArray(value.names) &&
-    value.names.every((name) => typeof name === 'string') &&
+    isStringArray(value.names) &&
+    value.names.length > 0 &&
     typeof value.entry === 'string' &&
-    typeof value.maxEntries === 'number' &&
-    typeof value.maxMs === 'number' &&
-    (value.maxBytes === undefined || typeof value.maxBytes === 'number')
+    isPositiveInteger(value.maxEntries) &&
+    isPositiveInteger(value.maxMs) &&
+    (value.maxBytes === undefined || isPositiveInteger(value.maxBytes)) &&
+    (value.entryRule === undefined || typeof value.entryRule === 'string') &&
+    (value.readRule === undefined || typeof value.readRule === 'string')
   );
 }
 
 function isContract(value: unknown): value is Contract {
   return (
     isRecord(value) &&
-    typeof value.eventVersion === 'number' &&
+    isPositiveInteger(value.eventVersion) &&
     isRecord(value.envelope) &&
     isRecord(value.events) &&
     Object.values(value.events).every(isEventSpec) &&

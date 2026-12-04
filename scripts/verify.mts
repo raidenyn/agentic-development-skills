@@ -156,8 +156,11 @@ interface Recorder {
   snapshot: Snapshot;
 }
 
-// The build writes files, so it runs whenever an edit plans it and is never recorded.
-const UNRECORDED = new Set([BUILD.join(' ')]);
+// The build writes files, so it runs whenever an edit plans it and is never recorded. The contract
+// check compares contract.json against the resolved Git base and that base's availability, which
+// the file snapshot does not cover: a base that was unavailable when the check passed can appear
+// later, so a cached pass could hide a compatibility break.
+export const UNRECORDED = new Set([BUILD.join(' '), CONTRACT_CHECK.join(' ')]);
 
 /** A test run that lists the files that passed in `results`, next to the usual output. */
 function withReporter(argv: string[], results: string): string[] {
