@@ -46,12 +46,15 @@ inside the Biome complexity limit:
 | double `"…"` | the quotes, `$(…)`, `` `…` `` (pushed as plain) | other contents; `\"` does not end the string and is masked | unescaped `"` |
 | arithmetic `$((…))` | everything | — (`<<` here is a shift, not a heredoc) | the `))` that brings its own parenthesis count back to zero, so `$(( (1+2)*3 ))` closes at the end |
 | comment | — | to end of line | newline |
-| heredoc body | `$(…)`, `` `…` `` when the delimiter was unquoted | every other line content, the closing delimiter line kept | a line equal to the delimiter (`<<-`: after leading tabs) |
+| heredoc body | `$(…)`, `` `…` `` when the delimiter was unquoted | every other line content, the closing delimiter line kept | a line equal to the delimiter (`<<-`: after leading tabs), or, in a `$(…)` / backtick substitution, a line of the delimiter, optional blanks and that substitution's closer (`EOF)`, `EOF )`, the backtick form); that closer stays for the plain scanner |
 
-- "Word start" for `#` means the command start, whitespace, one of `;&|()<>` or a newline before it, so
-  `${#x}`, `$#` and `a#b` are not comments. A `#` immediately after a closed `$(` or arithmetic closer is
-  part of the same word, not a comment, because the closer and the `#` are one word (`` `$(a)#` `` prints
-  `a#`). The `#` of a comment itself is masked, which keeps masking idempotent.
+- "Word start" for `#` means the command start, whitespace, one of `;&|()<>` or a newline before it, unless
+  that character was escaped by an unescaped backslash (`echo a\ #b` keeps its `#`), so `${#x}`, `$#` and
+  `a#b` are not comments. A `#` immediately after a closed `$(` or `$((…))` closer is part of the same
+  word, not a comment, because the closer and the `#` are one word (`` `$(a)#` `` prints `a#`,
+  `$((1))#` prints `1#`). A bare `((…))#` is kept too, deliberately: bash reads that `#` as a comment
+  there, and keeping it can only cause a false deny. The `#` of a comment itself is masked, which keeps
+  masking idempotent.
 - A pushed `$(` substitution counts the parentheses it opens, so `"$( (a) ; git commit )"` closes at
   its own `)`. A `)` or `` ` `` with no matching pushed substitution is plain text and pops nothing.
 - A backslash in plain or double mode escapes the next character (`\"`, `\'`, `\$`); the pair is kept
@@ -63,7 +66,10 @@ inside the Biome complexity limit:
   Several heredocs opened on one line are read in order after that line's newline.
 - Inside a pushed substitution the plain-mode rules apply again, so `"$(echo 'x')"` masks `x`.
 - An unterminated quote or heredoc masks to the end of the command; an unterminated `$(…)`, backtick or
-  arithmetic stays unmasked, which keeps a gate firing. The scanner never throws.
+  arithmetic stays unmasked, which keeps a gate firing. A heredoc whose delimiter line closes the
+  substitution it opened in (`EOF)`, `EOF )`, the backtick form) leaves that closer to the plain
+  scanner, so the frame pops and the commands after the substitution stay matched. The scanner never
+  throws: a pathological nesting returns the raw command, which errs toward gating.
 - `((` at word start in plain mode (a bare arithmetic command, `((x<<2))`) is arithmetic like `$((`. A
   nested subshell written without a space, `((cd a); x)`, then reads as unterminated arithmetic and stays
   unmasked, which errs toward gating.

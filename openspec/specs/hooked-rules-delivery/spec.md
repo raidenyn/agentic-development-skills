@@ -79,7 +79,7 @@ In this version, no frontmatter key of the rule file format SHALL be rejected as
 - **THEN** the rule is not an error
 
 ### Requirement: Command text a rule sees
-Before any `gates`, `exempt` or `commands` regex is tested, the handler SHALL mask the shell command: every character inside a heredoc body, inside a single-quoted, `$'…'` or double-quoted string, or in a `#` comment SHALL become a space. Newlines, quote characters, a heredoc's delimiter word and closing delimiter line, and the command's length SHALL stay, so masking a masked command changes nothing. An unterminated quote or heredoc SHALL mask to the end of the command, an unterminated substitution SHALL stay unmasked, and masking SHALL NOT fail.
+Before any `gates`, `exempt` or `commands` regex is tested, the handler SHALL mask the shell command: every character inside a heredoc body, inside a single-quoted, `$'…'` or double-quoted string, or in a `#` comment SHALL become a space. Newlines, quote characters, a heredoc's delimiter word and closing delimiter line, and the command's length SHALL stay, so masking a masked command changes nothing. An unterminated quote or heredoc SHALL mask to the end of the command, an unterminated substitution SHALL stay unmasked, and masking SHALL NOT fail. A heredoc whose delimiter line closes the `$(…)` or backtick substitution it opened in SHALL leave that closer unmasked, so the commands after the substitution stay matched.
 
 #### Scenario: Command named inside a heredoc is not gated
 - **WHEN** a rule gates `\bgit\b[^;&|\n]*?\scommit\b` and was not delivered, and `python3 - <<'EOF'` with a body line `print("run git log -S X to find the commit")` and a closing `EOF` line is about to run
@@ -96,6 +96,10 @@ Before any `gates`, `exempt` or `commands` regex is tested, the handler SHALL ma
 #### Scenario: Comment is not a command
 - **WHEN** the same rule was not delivered and `ls # then git commit` is about to run
 - **THEN** the command is not denied
+
+#### Scenario: Heredoc that closes inside a substitution
+- **WHEN** the same rule was not delivered, and `MSG=$(cat <<'EOF'` with a body line `feat: x`, a closing `EOF)` line and a following `git commit -m "$MSG"` line is about to run
+- **THEN** the command is denied with the rule's text
 
 #### Scenario: Arithmetic shift is not a heredoc
 - **WHEN** the same rule was not delivered and `echo $((1<<2)); git commit -m x` is about to run

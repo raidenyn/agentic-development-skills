@@ -83,6 +83,13 @@ anchoring removes the unquoted false matches in the rules this repository ships.
   whose value contains spaces, `xargs` before the program, or a `-C` value with nested quotes. The
   guide lists them as known misses; widening the prefix across every shipped rule and the design was
   judged too broad for the fix wave, and the quoted-assignment push miss was already accepted.
+- Head review (fixed): H1, a heredoc that bash ends on the delimiter line closing its `$(…)` or backtick
+  substitution (`EOF)`, `EOF )`, `EOF)"`, the backtick form) now ends its body there and leaves the
+  closer to the plain scanner, so later commands stay matched. L1, `maskCommand` catches a pathological
+  nesting instead of throwing and returns the raw command. L2, a `#` after an escaped space is no longer
+  a comment, and the guide lists a `case` pattern's `)` inside a quoted `$(…)` as unseen. L3, the guide's
+  quoted-assignment and nested-`-C` reasons are corrected, and D1 names the `$((…))` closer and the
+  deliberate bare `((…))#` fail-closed choice.
 
 ## Open Questions
 
