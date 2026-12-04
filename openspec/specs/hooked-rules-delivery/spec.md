@@ -78,6 +78,52 @@ In this version, no frontmatter key of the rule file format SHALL be rejected as
 - **WHEN** a rule has `stops: ["superspec-finalize-pending"]` and the config switches that predicate on
 - **THEN** the rule is not an error
 
+### Requirement: Command text a rule sees
+Before any `gates`, `exempt` or `commands` regex is tested, the handler SHALL mask the shell command: every character inside a heredoc body, inside a single-quoted, `$'…'` or double-quoted string, or in a `#` comment SHALL become a space. Newlines, quote characters, a heredoc's delimiter word and closing delimiter line, and the command's length SHALL stay, so masking a masked command changes nothing. An unterminated quote or heredoc SHALL mask to the end of the command, an unterminated substitution SHALL stay unmasked, and masking SHALL NOT fail. A heredoc whose delimiter line closes the `$(…)` or backtick substitution it opened in SHALL leave that closer unmasked, so the commands after the substitution stay matched.
+
+#### Scenario: Command named inside a heredoc is not gated
+- **WHEN** a rule gates `\bgit\b[^;&|\n]*?\scommit\b` and was not delivered, and `python3 - <<'EOF'` with a body line `print("run git log -S X to find the commit")` and a closing `EOF` line is about to run
+- **THEN** the command is not denied
+
+#### Scenario: Command named inside a quoted argument is not gated
+- **WHEN** the same rule was not delivered and `echo "git log, then pick a commit"` is about to run
+- **THEN** the command is not denied
+
+#### Scenario: Command named inside a grep pattern delivers nothing
+- **WHEN** a rule lists `commands: ["\\bopenspec\\s+instructions\\b"]` and `grep -n 'openspec instructions' README.md` succeeds
+- **THEN** that rule is not delivered
+
+#### Scenario: Comment is not a command
+- **WHEN** the same rule was not delivered and `ls # then git commit` is about to run
+- **THEN** the command is not denied
+
+#### Scenario: Heredoc that closes inside a substitution
+- **WHEN** the same rule was not delivered, and `MSG=$(cat <<'EOF'` with a body line `feat: x`, a closing `EOF)` line and a following `git commit -m "$MSG"` line is about to run
+- **THEN** the command is denied with the rule's text
+
+#### Scenario: Arithmetic shift is not a heredoc
+- **WHEN** the same rule was not delivered and `echo $((1<<2)); git commit -m x` is about to run
+- **THEN** the command is denied with the rule's text
+
+#### Scenario: Arithmetic inside double quotes
+- **WHEN** the same rule was not delivered and `echo "$((1<<2))"; git commit -m x` is about to run
+- **THEN** the command is denied with the rule's text
+
+#### Scenario: Unterminated quote
+- **WHEN** `echo "git commit` is about to run
+- **THEN** the handler returns without an error and the command is not denied
+
+### Requirement: Command text a rule sees: substitutions
+A `$(…)` or backtick substitution inside double quotes, or inside the body of a heredoc whose delimiter is unquoted, SHALL stay unmasked, with the same masking applied inside it. Every other part of such a string or body SHALL be masked.
+
+#### Scenario: Substitution inside double quotes still runs
+- **WHEN** a rule gates `\bgit\b[^;&|\n]*?\scommit\b` and was not delivered, and `echo "$(git commit -m x)"` is about to run
+- **THEN** the command is denied with the rule's text
+
+#### Scenario: Unquoted heredoc substitution still runs
+- **WHEN** the same rule was not delivered and `cat <<EOF` with a body line `$(git commit -m x)` and a closing `EOF` line is about to run
+- **THEN** the command is denied with the rule's text
+
 ### Requirement: Delivery at a skill
 At `tool.after` with `ok: true` and a `skill` field, and at a `prompt` whose first whitespace-separated word is `/<name>`, the handler SHALL return as `context` the text of every rule whose `skills` list contains the name exactly. A rule's text is its body without leading and trailing blank lines. For a skill file read (`skillVia: "read"`), a listed name SHALL also match by its part after the last `:`.
 
@@ -102,7 +148,7 @@ At `tool.after` with `ok: true` and a `skill` field, and at a `prompt` whose fir
 - **THEN** no rule is delivered
 
 ### Requirement: Delivery after a command
-At `tool.after` of kind `shell` with `ok: true`, the handler SHALL return as `context` the text of every rule with a `commands` regex that matches anywhere in the command.
+At `tool.after` of kind `shell` with `ok: true`, the handler SHALL return as `context` the text of every rule with a `commands` regex that matches anywhere in the masked command (see "Command text a rule sees").
 
 #### Scenario: Successful matching command
 - **WHEN** a rule lists `commands: ["\\bpnpm\\s+run\\s+build\\b"]` and `pnpm run build` succeeds
@@ -111,6 +157,10 @@ At `tool.after` of kind `shell` with `ok: true`, the handler SHALL return as `co
 #### Scenario: Failed command
 - **WHEN** the same command arrives at `tool.after` with `ok: false`
 - **THEN** no rule is delivered and the rule is not recorded as delivered
+
+#### Scenario: Command only quoted
+- **WHEN** the same rule exists and `echo 'pnpm run build'` succeeds
+- **THEN** no rule is delivered
 
 ### Requirement: Once per context
 A rule delivered at a moment SHALL NOT be delivered again in the same agent context for an event whose triggers it has already been delivered for. A trigger is `skill:<name>` or `command:<pattern>`. A new trigger SHALL deliver the rule again. Bookkeeping SHALL be separate per agent context: the root agent and each subagent keep their own.
@@ -147,7 +197,7 @@ An entry SHALL stop counting as delivered when the rule file's content changes, 
 - **THEN** the root agent's delivered rules stay delivered
 
 ### Requirement: Denial before a gated command
-At `tool.before` of kind `shell`, the handler SHALL check each rule without `requires` whose `gates` regexes match anywhere in the command. A rule not delivered in this agent context SHALL be denied with its text and recorded as pending with the matched patterns. A pending rule SHALL count as delivered, without a deny, when a matched pattern is one of its pending patterns; otherwise it SHALL be denied again and the matched patterns added. A delivered rule SHALL NOT deny.
+At `tool.before` of kind `shell`, the handler SHALL check each rule without `requires` whose `gates` regexes match anywhere in the masked command (see "Command text a rule sees"). A rule not delivered in this agent context SHALL be denied with its text and recorded as pending with the matched patterns. A pending rule SHALL count as delivered, without a deny, when a matched pattern is one of its pending patterns; otherwise it SHALL be denied again and the matched patterns added. A delivered rule SHALL NOT deny.
 
 #### Scenario: First gated command
 - **WHEN** a rule gates `\bgit\b[^;&|\n]*?\scommit\b` and was not delivered, and `git commit -m "x"` is about to run
@@ -168,6 +218,10 @@ At `tool.before` of kind `shell`, the handler SHALL check each rule without `req
 #### Scenario: Non-shell tool
 - **WHEN** a `tool.before` of kind `edit` arrives
 - **THEN** no gate is checked
+
+#### Scenario: Gate text only in a quoted argument
+- **WHEN** the rule was not delivered and `echo "git log, then pick a commit"` is about to run
+- **THEN** the command is not denied and nothing is recorded for the rule
 
 ### Requirement: Joined and capped texts
 When several rules are delivered or denied by one event, the handler SHALL join their texts in rule-name order with one blank line. Each rule SHALL be included whole, up to 9000 UTF-8 bytes in total. A rule that does not fit SHALL be left out, the next one tried, and only included rules recorded. The chosen texts SHALL still be emitted in rule-name order.
@@ -304,7 +358,7 @@ The session file and its lock SHALL live in the Git-common session directory, `<
 - **THEN** the session file is the one in the Git-common directory, and the turn end is blocked
 
 ### Requirement: Gate that requires a proof
-At `tool.before` of kind `shell`, a rule with `requires` SHALL apply when some segment of the command, split at `;`, `&`, `|` and newlines, matches one of its `gates` and none of its `exempt` patterns. The handler SHALL resolve each named proof through `context.proof(name)`.
+At `tool.before` of kind `shell`, a rule with `requires` SHALL apply when some segment of the masked command (see "Command text a rule sees"), split at `;`, `&`, `|` and newlines, matches one of its `gates` and none of its `exempt` patterns. The handler SHALL resolve each named proof through `context.proof(name)`.
 
 #### Scenario: Exempt segment
 - **WHEN** the same rule has `exempt: ["--dry-run"]` and `git push --dry-run` is about to run
@@ -317,6 +371,14 @@ At `tool.before` of kind `shell`, a rule with `requires` SHALL apply when some s
 #### Scenario: Proof not registered
 - **WHEN** a rule requires `verify-pass` and the verify gate is not installed
 - **THEN** the command is denied with the rule's text and `proof verify-pass is not registered`
+
+#### Scenario: Exempt text in a comment
+- **WHEN** a rule gates `git push` with `exempt: ["--dry-run"]` and `git push # --dry-run` is about to run
+- **THEN** the proof is resolved, because the comment is masked
+
+#### Scenario: Push only inside a heredoc
+- **WHEN** a rule gates `git push` per segment with `requires: ["verify-pass"]`, `verify-pass` fails, and `cat <<'EOF'` with a body line `git push` and a closing `EOF` line is about to run
+- **THEN** no proof is resolved, fail-closed is not armed and the command is not denied
 
 ### Requirement: Gate that requires a proof: denial
 When every proof holds, the rule SHALL NOT deny and nothing SHALL be recorded for it. When any proof fails, the rule SHALL deny with its text, a blank line, and each failure text in `requires` order separated by blank lines, and SHALL be recorded as delivered. Such a rule SHALL deny on every matching call while a proof fails; it SHALL NOT use the deny-once confirmation.
@@ -396,11 +458,49 @@ The list SHALL cover: a `git rev-parse` timeout while resolving the checkout, a 
 - **THEN** it covers a `git rev-parse` timeout while resolving the checkout, a command in a linked worktree whose copy has no hook runtime or an older one, a session project runtime older than 0.3.0 delegating to a newer worktree, a settings timeout so low that checkout resolution and loading use the whole budget and a session started before the update whose hook snapshot keeps the old 10-second timeout
 
 ### Requirement: Paths that open before arming: settings, sessions and pushes
-The list SHALL cover: a runtime hook registered in user or managed settings with a lower timeout, a state folder the runtime cannot create, an OpenCode session owned by another folder (only that folder's instance gates it), and pushes the gate pattern misses (wrapper options, command substitution, aliases, scripts, pushes by other tools such as `gh`) or checks against the wrong checkout (a push of another worktree).
+The list SHALL cover: a runtime hook registered in user or managed settings with a lower timeout, a state folder the runtime cannot create, an OpenCode session owned by another folder (only that folder's instance gates it), and pushes the gate pattern misses (wrapper options, command substitution, commands inside a quoted argument such as `bash -c`, `eval` or `ssh`, aliases, scripts, pushes by other tools such as `gh`) or checks against the wrong checkout (a push of another worktree).
 
 #### Scenario: Settings, session and push paths listed
 - **WHEN** a reader opens the list in `skills/agent-harness-hooked-rules/SKILL.md`
-- **THEN** it covers a runtime hook registered in user or managed settings with a lower timeout, a state folder the runtime cannot create, an OpenCode session owned by another folder (only that folder's instance gates it) and pushes the gate pattern misses (wrapper options, command substitution, aliases, scripts, pushes by other tools such as `gh`) or checks against the wrong checkout (a push of another worktree)
+- **THEN** it covers a runtime hook registered in user or managed settings with a lower timeout, a state folder the runtime cannot create, an OpenCode session owned by another folder (only that folder's instance gates it) and pushes the gate pattern misses (wrapper options, command substitution, commands inside a quoted argument such as `bash -c`, `eval` or `ssh`, aliases, scripts, pushes by other tools such as `gh`) or checks against the wrong checkout (a push of another worktree)
+
+### Requirement: Shipped patterns at a command position
+The `gates` and `commands` patterns of `repo-commit-types.md`, `superspec-reminder.md` and `repo-harness-tools.md` in this repository, of `skills/superspec-setup/references/superspec-reminder.md`, and the example rule in `skills/agent-harness-hooked-rules/SKILL.md` SHALL match their program only at a command position: the start of the command, or after `;`, `&`, `|`, a newline, `(` or a backtick, optionally past the assignments and leading words `repo-search-first.md`'s gate allows plus `if`, `elif`, `while` and `until`, and a path before the program name. The `git` patterns SHALL allow git's global options before the subcommand.
+
+#### Scenario: Commit after `&&` is gated
+- **WHEN** `repo-commit-types.md` was not delivered and `pnpm run check && git commit -m "fix: x"` is about to run
+- **THEN** the command is denied with that rule's text
+
+#### Scenario: Commit inside `if` is gated
+- **WHEN** `repo-commit-types.md` was not delivered and `if git commit -m "fix: x"; then :; fi` is about to run
+- **THEN** the command is denied with that rule's text
+
+#### Scenario: Quoted config value before the subcommand
+- **WHEN** `repo-commit-types.md` was not delivered and `git -c user.name="A B" commit -m "fix: x"` is about to run
+- **THEN** the command is denied with that rule's text
+
+#### Scenario: Long command stays fast
+- **WHEN** a shipped pattern is tested against `";a"` repeated 30000 times, `"("` repeated 60000 times, or `git ` followed by `-c a=b `, `-c x=" ` or `-c x=' ` repeated 26 times
+- **THEN** the test finishes within the existing no-blow-up bound
+
+#### Scenario: Unquoted mention is not gated
+- **WHEN** `repo-commit-types.md` was not delivered and `git log --grep commit` is about to run
+- **THEN** the command is not denied
+
+#### Scenario: Global options before the subcommand
+- **WHEN** `repo-commit-types.md` was not delivered and `git -C sub commit -m "fix: x"` is about to run
+- **THEN** the command is denied with that rule's text
+
+### Requirement: Shipped patterns at a command position: copies and guide
+The two reminder copies SHALL stay byte-identical. `skills/agent-harness-hooked-rules/SKILL.md` SHALL describe the masking, the command-position prefix for rule authors and the commands masking leaves unseen.
+
+#### Scenario: Reminder copies match
+- **WHEN** `.agents/hooked-rules/superspec-reminder.md` and `skills/superspec-setup/references/superspec-reminder.md` are compared
+- **THEN** they are byte-identical
+
+#### Scenario: Authoring guide
+- **WHEN** a reader opens `skills/agent-harness-hooked-rules/SKILL.md`
+- **THEN** it names what the handler masks, gives the command-position prefix and lists `bash -c`, `eval` and `ssh` arguments as unseen
 
 ### Requirement: Function-size rule in this repository
 This repository SHALL have a rule file `.agents/hooked-rules/repo-function-size.md` that is delivered at the `openspec-apply-change` skill. Its `pointer` SHALL state the instruction, not only the topic: that functions have lint-enforced complexity and length limits, to write small single-purpose functions, and never to suppress or raise a limit.

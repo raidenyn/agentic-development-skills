@@ -37,14 +37,15 @@
       }
     },
     "hooked-rules": {
-      "version": "0.7.1",
+      "version": "0.8.0",
       "files": {
         "cli.mjs": "fccc090761314e53c6eff5850d65ef7929b1df2bce2c0880ec3f09a091324cef",
         "handler.mjs": "28f98504bced35f2cced20a52745844e691de48aeeef6d4fce25d06f6ad1dcb6",
         "lib/config.mjs": "afcabd0f71591de520665f08798e5456e5abdb6ed95bb4ff6a79f24739270d40",
-        "lib/deliver.mjs": "05015ecca5143b0f2a2344cf3b8ce077f723ebfcd5775786cf9a3094e1b400c4",
+        "lib/deliver.mjs": "76f0c2935e499dd1f161ff8476e157c677d28a879622c5cd1565fec31242c93a",
         "lib/install.mjs": "525b9bdfe31676c6f409a1adcb1490fc3e42144ade0cfc719c69092c18877222",
         "lib/ledger.mjs": "79d7e56a11c2ebe38bbc5558d0597562ff68d66272fc46d033262ebce0ffb235",
+        "lib/mask.mjs": "4ecedc753bcf4cc70ee6e40ce85c7fb2dfb58930b5ac6c83ec29b6798d3b7006",
         "lib/pointers.mjs": "64288598685ae514f0b54ff42c6fe6e7f343914137a49b87e5789c0f088aa61d",
         "lib/rules.mjs": "448d3085c3f9e5143b6e24546e8dfb7d77ef912116e2b47dcf07a92303e8c266",
         "lib/run-mark.mjs": "3d5953f07ac5284da994446da360b7002cf8146b5ce9aca41fe73f7b82fb3382",
@@ -53,7 +54,7 @@
         "lib/stops-config.mjs": "0ef7eb22493df499216f42a483c8b0bdc5cca858116f57f04623fc796250636f",
         "lib/stops.mjs": "5a3125ef526ae3da877b591ae970d78c104dbf5b077d007f452323f8aecb06f9",
         "lib/telemetry.mjs": "048a6185db44c1cd34d099b7856df1018dcbcbb03bd5347571c623769caf9c64",
-        "tool.json": "5b9d6ffe7b55b89e22a1ebd81340c11d262f37e582788debf9ce2c3d831deefb"
+        "tool.json": "44902008d38c1a28485f7f02975f9cb51ea5cb168bdf985e141d195cad41b017"
       }
     },
     "verify-gate": {
