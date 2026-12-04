@@ -10,7 +10,7 @@ import { dirname, join } from 'node:path';
 import { mock, test } from 'node:test';
 import { reportSessionStart } from '../../hook-runtime/lib/versions.mts';
 import type { GateResult } from '../../verify-gate/lib/gate.mts';
-import { encodePhases } from '../../verify-gate/lib/phases.mts';
+import { encodePhases, PHASE_MAX_BYTES, PHASE_MAX_ENTRIES, PHASE_MAX_MS } from '../../verify-gate/lib/phases.mts';
 import { runRecord } from '../../verify-gate/lib/report.mts';
 import type { Charge } from '../../verify-gate/lib/report.mts';
 import type { HandlerContext } from './handler.types.mts';
@@ -135,7 +135,13 @@ interface EventSpec {
 interface Contract {
   eventVersion: number;
   events: Record<string, EventSpec>;
-  phaseReport: { names: string[]; entry: string };
+  phaseReport: {
+    names: string[];
+    entry: string;
+    maxEntries: number;
+    maxMs: number;
+    maxBytes: number;
+  };
 }
 
 interface IndexRow {
@@ -616,6 +622,33 @@ function assertAttributesInContract(posted: Map<string, unknown>, contract: Cont
   }
 }
 
+function assertAlwaysPresent(posted: Map<string, unknown>, contract: Contract): void {
+  for (const [file, body] of posted) {
+    const record = onlyRecord(body);
+    const event = record.body.stringValue;
+    const spec = contract.events[event];
+    const present = new Set(record.attributes.map((attribute) => attribute.key));
+    for (const [key, declared] of Object.entries(spec.attributes)) {
+      if (declared.presence !== 'always') continue;
+      assert.ok(present.has(key), `${file}: ${event}.${key} is always present in the contract but missing`);
+    }
+  }
+}
+
+// phases.mts does not export its NAMES set; this is that set, and encodePhases proves the reader
+// keeps each name rather than folding it into other.
+const READER_NAMES = ['build', 'test', 'lint', 'typecheck', 'other'];
+
+function assertReaderLimits(contract: Contract): void {
+  assert.equal(contract.phaseReport.maxEntries, PHASE_MAX_ENTRIES, DUTY);
+  assert.equal(contract.phaseReport.maxMs, PHASE_MAX_MS, DUTY);
+  assert.equal(contract.phaseReport.maxBytes, PHASE_MAX_BYTES, DUTY);
+  assert.deepEqual(contract.phaseReport.names, READER_NAMES, DUTY);
+  for (const name of READER_NAMES) {
+    assert.equal(encodePhases(JSON.stringify({ phase: name, ms: 1, ok: true })), `${name}:1:1`, DUTY);
+  }
+}
+
 function assertRowsTrue(rows: IndexRow[], contract: Contract): void {
   for (const row of rows) {
     if (row.file === null) continue;
@@ -656,6 +689,8 @@ test('every example is the body the real code posts, and every index row is true
   assertEveryContractValueHasRow(rows, contract);
   assertPhaseCoverage(rows, contract);
   assertAttributesInContract(posted, contract);
+  assertAlwaysPresent(posted, contract);
+  assertReaderLimits(contract);
   assertRowsTrue(rows, contract);
   assertEventVersion(posted, contract);
 });
