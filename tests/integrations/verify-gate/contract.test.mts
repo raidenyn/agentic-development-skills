@@ -1,0 +1,298 @@
+// The values only a real run produces (contracts/harness-events/contract.json): the built hook entries
+// run the gate against a local OTLP receiver, and the verify_run record carries the raw attribute
+// values for each exit kind, the task trigger, a subagent's agent id, the phase lines and the retired
+// worker that sends nothing. Helpers are local copies of telemetry.test.mts's, so this file stands on
+// its own; integration only, it runs the built tools.
+import assert from 'node:assert/strict';
+import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { Server } from 'node:http';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
+import { ASSETS } from '../../support/assets.mts';
+import { runNode, until } from '../../support/process.mts';
+import { tempDir } from '../../support/temp.mts';
+import { installBoth, verifyRepo } from '../../support/verify.mts';
+import type { TempDir } from '../../support/temp.mts';
+
+const FIXTURES = join(import.meta.dirname, '..', '..', 'support', 'fixtures');
+const SETTINGS = ['.config', 'agent-harness', 'telemetry.json'];
+const CLAUDE_MJS = join(ASSETS.hookRuntime, 'claude.mjs');
+
+const cleanups: (() => unknown)[] = [];
+after(async () => {
+  for (const cleanup of cleanups.reverse()) await cleanup();
+});
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function fixture(host: string, name: string, root: string): any {
+  return JSON.parse(readFileSync(join(FIXTURES, host, `${name}.json`), 'utf8').replaceAll('/REPO', root));
+}
+
+async function homeDir(): Promise<TempDir> {
+  const home = await tempDir();
+  cleanups.push(home.cleanup);
+  return home;
+}
+
+function withAddress(home: TempDir, endpoint: string) {
+  return home.write(join(...SETTINGS), JSON.stringify({ endpoint }));
+}
+
+async function installed(): Promise<any> {
+  const r = await verifyRepo({ files: { 'src/a.js': 'a\n' } });
+  cleanups.push(r.cleanup);
+  await installBoth(r);
+  return r;
+}
+
+function stopPayload(r: any): any {
+  return { ...fixture('claude', 'Stop', r.dir), background_tasks: [] };
+}
+
+function claude(r: any, home: TempDir, payload: unknown) {
+  return runNode(CLAUDE_MJS, [], {
+    cwd: r.dir,
+    input: JSON.stringify(payload),
+    env: { CLAUDE_PROJECT_DIR: r.dir, HOME: home.dir },
+  });
+}
+
+// ---- receiver ------------------------------------------------------------------------------------
+
+interface Received {
+  path: string;
+  body: any;
+  at: number;
+}
+
+function listen(server: Server): Promise<string> {
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      if (typeof address === 'object' && address) resolve(`http://127.0.0.1:${address.port}`);
+      else reject(new Error('the receiver has no port'));
+    });
+  });
+}
+
+function closeServer(server: Server): Promise<void> {
+  server.closeAllConnections();
+  return new Promise((resolve) => server.close(() => resolve()));
+}
+
+function readBody(req: any, done: (text: string) => void): void {
+  let text = '';
+  req.setEncoding('utf8');
+  req.on('data', (chunk: string) => (text += chunk));
+  req.on('end', () => done(text));
+}
+
+/** Answers every request with `status` and records its raw body. */
+async function recordingReceiver(status = 200) {
+  const requests: Received[] = [];
+  const server = createServer((req, res) => {
+    readBody(req, (text) => {
+      requests.push({ path: req.url ?? '', body: JSON.parse(text), at: Date.now() });
+      res.statusCode = status;
+      res.end();
+    });
+  });
+  const url = await listen(server);
+  return { url, requests, close: () => closeServer(server) };
+}
+
+// ---- record helpers ------------------------------------------------------------------------------
+
+const recordsOf = (body: any): any[] =>
+  body.resourceLogs.flatMap((resourceLog: any) =>
+    resourceLog.scopeLogs.flatMap((scopeLog: any) => scopeLog.logRecords),
+  );
+
+const valuesOf = (record: any): Record<string, any> =>
+  Object.fromEntries(record.attributes.map((attribute: any) => [attribute.key, attribute.value]));
+
+const valueText = (record: any, key: string): any => {
+  const value = valuesOf(record)[key];
+  return value?.stringValue ?? value?.intValue;
+};
+
+const named = (receiver: { requests: Received[] }, name: string): any[] =>
+  receiver.requests.flatMap((request) =>
+    recordsOf(request.body).filter((record: any) => valueText(record, 'event.name') === name),
+  );
+
+const verifyRecords = (receiver: { requests: Received[] }) => named(receiver, 'harness.verify_run');
+
+async function waitForRecords(receiver: { requests: Received[] }, count: number, ms = 8000): Promise<void> {
+  await until(() => verifyRecords(receiver).length >= count, ms, `${count} verify_run records`);
+}
+
+// ---- triggers ------------------------------------------------------------------------------------
+
+async function taskTrigger(r: any, home: TempDir): Promise<void> {
+  await r.setConfig({ taskFiles: ['tasks.md'] });
+  await r.write('tasks.md', '- [ ] 1.1 x\n');
+  const pre = { ...fixture('claude', 'PreToolUse-Bash', r.dir), tool_use_id: 'toolu_task' };
+  await claude(r, home, pre);
+  await r.write('tasks.md', '- [x] 1.1 x\n');
+  const post = { ...fixture('claude', 'PostToolUse-Bash', r.dir), tool_use_id: 'toolu_task' };
+  const res = await claude(r, home, post);
+  assert.equal(res.code, 0, res.stderr);
+}
+
+// ---- cases ---------------------------------------------------------------------------------------
+
+test('exit_kind signal: a command killed by a signal reports signal and failed', async () => {
+  const r = await installed();
+  await r.setConfig({ command: ['sh', '-c', 'kill -KILL $$'] });
+  const home = await homeDir();
+  const receiver = await recordingReceiver();
+  cleanups.push(receiver.close);
+  await withAddress(home, receiver.url);
+
+  const res = await claude(r, home, stopPayload(r));
+  assert.equal(res.code, 0, res.stderr);
+  await waitForRecords(receiver, 1);
+  const values = valuesOf(verifyRecords(receiver)[0]);
+  assert.deepEqual(values.exit_kind, { stringValue: 'signal' });
+  assert.deepEqual(values.status, { stringValue: 'failed' });
+});
+
+test('exit_kind spawn-error: a missing command reports spawn-error and failed', async () => {
+  const r = await installed();
+  await r.setConfig({ command: [join(r.dir, 'missing-command')] });
+  const home = await homeDir();
+  const receiver = await recordingReceiver();
+  cleanups.push(receiver.close);
+  await withAddress(home, receiver.url);
+
+  const res = await claude(r, home, stopPayload(r));
+  assert.equal(res.code, 0, res.stderr);
+  await waitForRecords(receiver, 1);
+  const values = valuesOf(verifyRecords(receiver)[0]);
+  assert.deepEqual(values.exit_kind, { stringValue: 'spawn-error' });
+  assert.deepEqual(values.status, { stringValue: 'failed' });
+});
+
+test('exit_kind timeout: a command past its timeout reports timeout', async () => {
+  const r = await installed();
+  const script = join(r.gitDir, 'slow.sh');
+  writeFileSync(script, '#!/bin/sh\nsleep 3\nexit 0\n');
+  chmodSync(script, 0o755);
+  await r.setConfig({ command: ['sh', script], timeoutSeconds: 1 });
+  const home = await homeDir();
+  const receiver = await recordingReceiver();
+  cleanups.push(receiver.close);
+  await withAddress(home, receiver.url);
+
+  const res = await claude(r, home, stopPayload(r));
+  assert.equal(res.code, 0, res.stderr);
+  await waitForRecords(receiver, 1);
+  assert.deepEqual(valuesOf(verifyRecords(receiver)[0]).exit_kind, { stringValue: 'timeout' });
+});
+
+test('trigger task: a ticked task reports task and a receipt time', async () => {
+  const r = await installed();
+  const home = await homeDir();
+  const receiver = await recordingReceiver();
+  cleanups.push(receiver.close);
+  await withAddress(home, receiver.url);
+
+  await taskTrigger(r, home);
+  await waitForRecords(receiver, 1);
+  const values = valuesOf(verifyRecords(receiver)[0]);
+  assert.deepEqual(values.trigger, { stringValue: 'task' });
+  assert.deepEqual(values.time_source, { stringValue: 'receipt' });
+});
+
+test("subagent agent.id: a subagent's edit reports its own id, not main", async () => {
+  const r = await installed();
+  const fixtureAgent = fixture('claude', 'PreToolUse-Write-agent', r.dir).agent_id;
+  const home = await homeDir();
+  const receiver = await recordingReceiver();
+  cleanups.push(receiver.close);
+  await withAddress(home, receiver.url);
+
+  await claude(r, home, fixture('claude', 'PreToolUse-Write-agent', r.dir));
+  await r.write('notes2.md', 'from-subagent\n');
+  const res = await claude(r, home, fixture('claude', 'PostToolUse-Write-agent', r.dir));
+  assert.equal(res.code, 0, res.stderr);
+  await waitForRecords(receiver, 1);
+  const agentId = valuesOf(verifyRecords(receiver)[0])['agent.id'];
+  assert.deepEqual(agentId, { stringValue: fixtureAgent });
+  assert.notEqual(agentId?.stringValue, 'main');
+});
+
+test('phases: the phase file lines become the normalized phases field', async () => {
+  const r = await installed();
+  const script = join(r.gitDir, 'phases.sh');
+  writeFileSync(
+    script,
+    `#!/bin/sh
+printf '%s\\n' '{"phase":"build","ms":5,"ok":true}' '{"phase":"typecheck","ms":6,"ok":true,"cached":false}' '{"phase":"weird","ms":7,"ok":false}' >> "$VERIFY_PHASES_FILE"
+exit 0
+`,
+  );
+  chmodSync(script, 0o755);
+  await r.setConfig({ command: ['sh', script] });
+  const home = await homeDir();
+  const receiver = await recordingReceiver();
+  cleanups.push(receiver.close);
+  await withAddress(home, receiver.url);
+
+  const res = await claude(r, home, stopPayload(r));
+  assert.equal(res.code, 0, res.stderr);
+  await waitForRecords(receiver, 1);
+  assert.deepEqual(valuesOf(verifyRecords(receiver)[0]).phases, { stringValue: 'build:5:1,typecheck:6:1:0,other:7:0' });
+});
+
+function pidsOf(file: string): number[] {
+  try {
+    return readFileSync(file, 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map(Number)
+      .filter((pid) => pid > 0);
+  } catch {
+    return [];
+  }
+}
+
+test('aborted: a worker retired at the hook deadline sends no record', async () => {
+  const r = await installed();
+  const pidFile = join(r.gitDir, 'retire.pids');
+  const script = join(r.gitDir, 'retire.sh');
+  writeFileSync(script, `#!/bin/sh\necho $$ >> "${pidFile}"\ntrap '' TERM\nsleep 30\n`);
+  chmodSync(script, 0o755);
+  await r.setConfig({ command: ['sh', script] });
+  await r.write(
+    '.claude/settings.json',
+    JSON.stringify({
+      hooks: {
+        Stop: [{ hooks: [{ type: 'command', command: 'node .agents/harness/hook-runtime/claude.mjs', timeout: 12 }] }],
+      },
+    }),
+  );
+  cleanups.push(() => {
+    for (const pid of pidsOf(pidFile)) {
+      try {
+        process.kill(-pid, 'SIGKILL');
+      } catch {}
+      try {
+        process.kill(pid, 'SIGKILL');
+      } catch {}
+    }
+  });
+  const home = await homeDir();
+  const receiver = await recordingReceiver();
+  cleanups.push(receiver.close);
+  await withAddress(home, receiver.url);
+
+  const res = await claude(r, home, stopPayload(r));
+  assert.equal(res.code, 0, res.stderr);
+  await sleep(2000);
+  assert.equal(verifyRecords(receiver).length, 0, 'the retired worker sent no record');
+});
