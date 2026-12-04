@@ -37,7 +37,7 @@ The type check, lint and format checks for this repository's Node code, and wher
 - **THEN** no file under `skills/*/assets/` or `.agents/harness/` changes
 
 ### Requirement: One command runs every Node check
-`pnpm run check` SHALL run, in order, the build check, the type check, lint and the tests, and SHALL stop at the first failure. `pnpm test` SHALL NOT build.
+`pnpm run check` SHALL run, in order, the build check, the type check, lint, the tests and the harness event contract check (`node scripts/harness-contract.mts check`), and SHALL stop at the first failure. `pnpm test` SHALL NOT build.
 
 #### Scenario: Stale build output
 - **WHEN** a file under `src/` was edited and the build was not run
@@ -46,6 +46,10 @@ The type check, lint and format checks for this repository's Node code, and wher
 #### Scenario: Everything is clean
 - **WHEN** the tree is freshly built and has no findings
 - **THEN** `pnpm run check` exits 0
+
+#### Scenario: Unacknowledged contract change
+- **WHEN** a fingerprinted contract file (the contract, an example body, a contract test, the guard, or a fixture those tests read) changed and was not acknowledged
+- **THEN** `pnpm run check` fails at the contract check, after the tests
 
 ### Requirement: The verify gate runs the checks
 `scripts/verify.mts` SHALL read `VERIFY_CHANGED_FILES` for `task` and `turn-end` and `VERIFY_FILE` for `edit`, and run only the checks those paths select (Requirement: The verify gate runs related tests). `pnpm run check` SHALL remain the full local check.
