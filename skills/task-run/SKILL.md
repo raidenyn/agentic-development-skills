@@ -46,7 +46,7 @@ Both instructions name the fields below, one per line, as `<Field>: <value>`:
 
 ## Run mark
 
-When a start or apply instruction arrives and the worktree check passes, this skill writes the run mark, `$(git rev-parse --git-dir)/agent-harness/conductor-run.json` in the thread's worktree. Only this skill writes it. The mark is a JSON object:
+When a start or apply instruction arrives and the worktree check passes, this skill writes the run mark, `$(git rev-parse --git-dir)/agent-harness/conductor-run.json` in the thread's worktree. Only this skill writes it. The session that writes the mark owns the run, so reviewers and fixers it starts in that worktree are not held. The mark is a JSON object:
 
 - `issue`: the issue URL.
 - `launchKey`, `attempt`, `conductorThread`: as in the instruction, the attempt being the number after `attempt` in the launch key.
@@ -55,6 +55,8 @@ When a start or apply instruction arrives and the worktree check passes, this sk
 - `reviewRounds`: the `Review rounds` number.
 - `handoff`: `null` when the mark is written for a new phase; `plan-reported` or `pr-armed` after a hand-off; `waiting` while asking the owner by [Ask the owner](#ask-the-owner).
 - `question`: the short question while `handoff` is `waiting`, otherwise `null`.
+
+Write each mark in its own foreground shell call, never alongside another call or while a reviewer runs in the background: the owner claim lands on the first shell call that sees the new mark identity, and it must be this session's.
 
 Write the whole mark with:
 

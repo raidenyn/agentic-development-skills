@@ -5,17 +5,31 @@
 // never held by it. The layout and the mark are read from disk, never by running git, because the
 // handler may not spawn a process. An absent mark is no mark; anything damaged or invalid is a
 // `StopError`, which the turn end treats as a handler failure and fails open.
-import { closeSync, constants, fstatSync, openSync, readSync, statSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  mkdirSync,
+  openSync,
+  readSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { join, resolve } from 'node:path';
 import { checkoutRoot, readLayout, StopError } from './stops.mts';
-import type { Handoff, MarkFile, RunMark } from './run-mark.types.mts';
+import type { Handoff, MarkFile, MarkId, MarkRead, RunMark, RunOwner } from './run-mark.types.mts';
 
 export const RUN_MARK = ['agent-harness', 'conductor-run.json'];
-const MARK_LIMIT = 65536; // bytes read from the mark; JSON of this contract is far smaller
+export const RUN_OWNER = ['agent-harness', 'conductor-run.owner.json'];
+const MARK_LIMIT = 65536; // bytes read from the mark or owner record; JSON of this contract is far smaller
 const GITDIR = /^gitdir:\s*(.+?)\s*$/m;
 const HANDOFFS: readonly string[] = ['plan-reported', 'waiting', 'pr-armed'];
 const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 const hasOwn = (v: object, key: string): boolean => Object.hasOwn(v, key);
+const nonEmpty = (v: unknown): v is string => typeof v === 'string' && v !== '';
 const absent = (error: unknown) => {
   const code = (error as NodeJS.ErrnoException).code;
   return code === 'ENOENT' || code === 'ENOTDIR';
@@ -24,11 +38,11 @@ const invalid = (path: string, why: string) => new StopError(`invalid run mark $
 const failure = (path: string, cause: unknown) =>
   new StopError(`cannot read ${path}: ${cause instanceof Error ? cause.message : String(cause)}`);
 
-// A mark's text, or absent when there is no file. Opened non-blocking and checked with fstat, so a
-// FIFO or a directory at the path is unreadable state rather than an empty mark. One byte past the
-// limit is read, and a fatal decoder is used, so an oversized or non-UTF-8 mark is invalid instead of
-// silently truncated or replaced.
-function readMark(path: string): MarkFile {
+// A small file's text and its identity from the same `fstat`, or absent when there is no file. Opened
+// non-blocking and checked with fstat, so a FIFO or a directory at the path is unreadable state rather
+// than an empty file. One byte past the limit is read, and a fatal decoder is used, so an oversized or
+// non-UTF-8 file is invalid instead of silently truncated or replaced.
+function readSmall(path: string): MarkFile {
   let fd: number;
   try {
     fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
@@ -39,14 +53,16 @@ function readMark(path: string): MarkFile {
   let size = 0;
   try {
     const buffer = Buffer.allocUnsafe(MARK_LIMIT + 1);
-    if (!fstatSync(fd).isFile()) throw new StopError(`cannot read ${path}: not a regular file`);
+    const info = fstatSync(fd);
+    if (!info.isFile()) throw new StopError(`cannot read ${path}: not a regular file`);
+    const id: MarkId = { ino: info.ino, mtimeMs: info.mtimeMs, size: info.size };
     for (;;) {
       const read = readSync(fd, buffer, size, MARK_LIMIT + 1 - size, null);
       if (read === 0) break;
       size += read;
     }
     if (size > MARK_LIMIT) throw new StopError(`cannot read ${path}: larger than ${MARK_LIMIT} bytes`);
-    return { kind: 'text', text: new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(0, size)) };
+    return { kind: 'text', text: new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(0, size)), id };
   } catch (error) {
     throw error instanceof StopError ? error : failure(path, error);
   } finally {
@@ -114,15 +130,91 @@ export function checkoutGitDir(repoRoot: string): string | null {
 }
 
 /**
- * The run mark of the checkout that holds `repoRoot`, or null when there is no checkout or no mark.
- * The mark must be an object with a non-empty string `launchKey`, a `phase` of `plan` or `implement`
- * and a present `handoff` of null or one of `plan-reported`, `waiting`, `pr-armed`; any other JSON, a
- * damaged file or an unreadable path is a `StopError`, so the turn end fails open.
+ * The run mark of the checkout that holds `repoRoot`, with its file identity and git directory; null
+ * when there is no checkout or no mark. The mark must be an object with a non-empty string
+ * `launchKey`, a `phase` of `plan` or `implement` and a present `handoff` of null or one of
+ * `plan-reported`, `waiting`, `pr-armed`; any other JSON, a damaged file or an unreadable path is a
+ * `StopError`, so the turn end fails open.
  */
-export function readRunMark(repoRoot: string): RunMark | null {
+export function readRunMarkWithId(repoRoot: string): MarkRead | null {
   const gitDir = checkoutGitDir(repoRoot);
   if (gitDir === null) return null;
   const path = join(gitDir, ...RUN_MARK);
-  const file = readMark(path);
-  return file.kind === 'absent' ? null : parseMark(path, file.text);
+  const file = readSmall(path);
+  return file.kind === 'absent' ? null : { mark: parseMark(path, file.text), id: file.id, gitDir };
+}
+
+/**
+ * The run mark of the checkout that holds `repoRoot`, or null when there is no checkout or no mark.
+ * Behaves exactly as `readRunMarkWithId`, whose mark it returns.
+ */
+export function readRunMark(repoRoot: string): RunMark | null {
+  return readRunMarkWithId(repoRoot)?.mark ?? null;
+}
+
+// Whether `value` is a mark identity: an object of three finite numbers.
+function isMarkId(value: unknown): value is MarkId {
+  if (!isObject(value)) return false;
+  return [value.ino, value.mtimeMs, value.size].every(
+    (number) => typeof number === 'number' && Number.isFinite(number),
+  );
+}
+
+// Whether `value` is a valid owner record: non-empty `launchKey`, `host` and `sessionId`, a `phase` of
+// `plan` or `implement`, and a mark identity of three finite numbers.
+function isOwner(value: unknown): value is RunOwner {
+  if (!isObject(value)) return false;
+  if (!nonEmpty(value.launchKey) || !nonEmpty(value.host) || !nonEmpty(value.sessionId)) return false;
+  if (value.phase !== 'plan' && value.phase !== 'implement') return false;
+  return isMarkId(value.mark);
+}
+
+/**
+ * The run owner record in `gitDir`, or null when it is absent, unreadable, not a JSON object, or not a
+ * valid record. It never throws: an unreadable or invalid record counts as no owner.
+ */
+export function readRunOwner(gitDir: string): RunOwner | null {
+  try {
+    const file = readSmall(join(gitDir, ...RUN_OWNER));
+    if (file.kind === 'absent') return null;
+    const value: unknown = JSON.parse(file.text);
+    return isOwner(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether `owner` names the exact run mark `read`: its `launchKey`, its `phase` and all three of the
+ * mark's identity numbers. A null owner matches nothing.
+ */
+export function ownerMatches(owner: RunOwner | null, read: MarkRead): boolean {
+  if (owner === null) return false;
+  return (
+    owner.launchKey === read.mark.launchKey &&
+    owner.phase === read.mark.phase &&
+    owner.mark.ino === read.id.ino &&
+    owner.mark.mtimeMs === read.id.mtimeMs &&
+    owner.mark.size === read.id.size
+  );
+}
+
+/**
+ * Write `owner` as the run owner record in `gitDir`, through a temp file in the same directory and a
+ * rename, so a reader never sees a partial record. Throws on failure, after removing the temp file.
+ */
+export function writeRunOwner(gitDir: string, owner: RunOwner): void {
+  const directory = join(gitDir, ...RUN_OWNER.slice(0, -1));
+  const path = join(gitDir, ...RUN_OWNER);
+  const tmp = join(directory, `${RUN_OWNER[RUN_OWNER.length - 1]}.${process.pid}-${randomUUID()}.tmp`);
+  try {
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(tmp, JSON.stringify(owner));
+    renameSync(tmp, path);
+  } catch (error) {
+    try {
+      rmSync(tmp, { force: true });
+    } catch {}
+    throw error;
+  }
 }
