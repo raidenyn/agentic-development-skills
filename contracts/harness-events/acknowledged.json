@@ -1,9 +1,9 @@
 {
-  "fingerprint": "96a76237b20bfb732e0e14bee1c308f22dd01b42334875600c08417c289ced93",
+  "fingerprint": "65047b8a988a2fdca167874ca34a8202c6439b8e58fffb741099165f614ad72b",
   "files": {
     "contracts/harness-events/contract.json": "ba2f0815a80987bfd35a47f289c34acbb9f165987061a3389796cc08c739c9c3",
     "src/shared/lib/harness-contract.test.mts": "05421a5cba4d5dac343cdb658da7ef47a08a6358e4d81a3756d02b5adb9623e3",
-    "tests/integrations/verify-gate/contract.test.mts": "da14d25431a305622bda6e6b3daff441bfe9ad8ee31a10ef88beb481e17e64f3",
+    "tests/integrations/verify-gate/contract.test.mts": "14065c79b334f19c435286f548130babddd7bddc4d91d33424a65d0e6cc539e7",
     "tests/integrations/hook-runtime/contract.test.mts": "b9c827dc5ebff8b50979537b9769547b09dbd81e31396fbd9ebd8f7f2e918af3",
     "scripts/harness-contract.mts": "cd62ea47cd328f9fa07e35010fde5aa700a00a00447126bef557cfe0cb7d4dd1",
     "tests/support/fixtures/claude/PreToolUse-Write-agent.json": "ddd5e0758dabede20dd87e545be4193875f6f3af06ebf1b6959464cba6c62c69",
@@ -39,5 +39,5 @@
     "contracts/harness-events/examples/harness.versions/no-optional-fields.json": "9d6d209ee5cc46d2b5902a7402f9535f8d1243c69b0b12f512082f6ba100b548",
     "contracts/harness-events/examples/index.json": "65d99d75b9bd8a30003171f0112f705fef960ff6bc99e34df2deb8446991eafe"
   },
-  "note": "Test-only change: the aborted case now proves the deadline stopped a sleep 300 command, and the guard now fails a deleted contract and warns on a base-only break; no wire contract, example or sender changed, so stored events and the agent-stats parser are unaffected."
+  "note": "Test-only change: the aborted verify-run case now waits for the started command, bounds and reaps the hook, and proves the deadline stopped a sleep 300 group. No wire contract, example or sender changed, so harness events already stored and the agent-stats parser (raidenyn/server-config) are unaffected."
 }
