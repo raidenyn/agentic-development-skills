@@ -192,20 +192,25 @@ interface Capture {
 }
 
 function capture(): Capture {
-  const posts: WireBody[] = [];
+  const raw: string[] = [];
+  let sends = 0;
   const send = (async (_input: string | URL | Request, init?: RequestInit) => {
-    posts.push(JSON.parse(String(init?.body)) as WireBody);
+    // Count and keep the raw body before any parse: a malformed extra send must still be seen.
+    sends += 1;
+    raw.push(String(init?.body));
     return new Response(null);
   }) as typeof fetch;
   return {
     send,
     body: () => {
-      assert.equal(posts.length, 1, 'the real code must post exactly once');
-      const records = posts[0].resourceLogs.flatMap((resource) =>
+      assert.equal(sends, 1, 'the real code must send exactly once');
+      assert.equal(raw.length, 1, 'the real code must carry exactly one body');
+      const posted = JSON.parse(raw[0]) as WireBody;
+      const records = posted.resourceLogs.flatMap((resource) =>
         resource.scopeLogs.flatMap((scope) => scope.logRecords),
       );
       assert.equal(records.length, 1, 'the example must post exactly one record');
-      return posts[0];
+      return posted;
     },
   };
 }
@@ -583,9 +588,14 @@ function assertWireValue(file: string, key: string, value: Record<string, unknow
   assert.equal(kind, expected, `${file}: ${key} is ${kind}, contract says ${declared.type}`);
   const payload = value[kind];
   if (declared.type === 'int') {
+    if (typeof payload !== 'string' || !/^(0|[1-9][0-9]*)$/.test(payload)) {
+      assert.fail(`${file}: ${key} intValue must be a decimal string, got ${JSON.stringify(payload)}`);
+    }
+    // OTLP intValue is a signed 64-bit integer; the harness only sends non-negative ones.
+    const integer = BigInt(payload);
     assert.ok(
-      typeof payload === 'string' && /^(0|[1-9][0-9]*)$/.test(payload),
-      `${file}: ${key} intValue must be a decimal string, got ${JSON.stringify(payload)}`,
+      integer >= 0n && integer <= 9223372036854775807n,
+      `${file}: ${key} intValue must fit a signed 64-bit integer, got ${payload}`,
     );
   } else {
     assert.equal(typeof payload, 'string', `${file}: ${key} stringValue must be a string`);
