@@ -4,13 +4,14 @@
 // worker that sends nothing. Helpers are local copies of telemetry.test.mts's, so this file stands on
 // its own; integration only, it runs the built tools.
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { Server } from 'node:http';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { ASSETS } from '../../support/assets.mts';
-import { runNode, until } from '../../support/process.mts';
+import { until } from '../../support/process.mts';
 import { tempDir } from '../../support/temp.mts';
 import { installBoth, verifyRepo } from '../../support/verify.mts';
 import type { TempDir } from '../../support/temp.mts';
@@ -51,11 +52,56 @@ function stopPayload(r: any): any {
   return { ...fixture('claude', 'Stop', r.dir), background_tasks: [] };
 }
 
-function claude(r: any, home: TempDir, payload: unknown) {
-  return runNode(CLAUDE_MJS, [], {
-    cwd: r.dir,
-    input: JSON.stringify(payload),
-    env: { CLAUDE_PROJECT_DIR: r.dir, HOME: home.dir },
+interface HookRun {
+  code: number | null;
+  stdout: string;
+  stderr: string;
+  timedOut: boolean;
+}
+
+/**
+ * Starts the built hook the way `runNode` does, but kills and reaps it at `timeoutMs` or when
+ * `signal` aborts, so a hook that hangs cannot keep `node --test` alive.
+ */
+function claudeBounded(
+  r: any,
+  home: TempDir,
+  payload: unknown,
+  timeoutMs = 60000,
+  signal?: AbortSignal,
+): Promise<HookRun> {
+  return new Promise<HookRun>((resolve, reject) => {
+    const child = spawn(process.execPath, [CLAUDE_MJS], {
+      cwd: r.dir,
+      env: { ...process.env, CLAUDE_PROJECT_DIR: r.dir, HOME: home.dir },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    let stdout = '';
+    let stderr = '';
+    let timedOut = false;
+    const stop = (): void => {
+      timedOut = true;
+      child.kill('SIGKILL');
+    };
+    const timer = setTimeout(stop, timeoutMs);
+    if (signal?.aborted) stop();
+    else signal?.addEventListener('abort', stop, { once: true });
+    child.stdout.on('data', (d: Buffer) => (stdout += d));
+    child.stderr.on('data', (d: Buffer) => (stderr += d));
+    const finish = (): void => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', stop);
+    };
+    child.on('error', (error) => {
+      finish();
+      reject(error);
+    });
+    child.on('close', (code) => {
+      finish();
+      resolve({ code, stdout, stderr, timedOut });
+    });
+    child.stdin.on('error', () => {});
+    child.stdin.end(JSON.stringify(payload));
   });
 }
 
@@ -136,10 +182,10 @@ async function taskTrigger(r: any, home: TempDir): Promise<void> {
   await r.setConfig({ taskFiles: ['tasks.md'] });
   await r.write('tasks.md', '- [ ] 1.1 x\n');
   const pre = { ...fixture('claude', 'PreToolUse-Bash', r.dir), tool_use_id: 'toolu_task' };
-  await claude(r, home, pre);
+  await claudeBounded(r, home, pre);
   await r.write('tasks.md', '- [x] 1.1 x\n');
   const post = { ...fixture('claude', 'PostToolUse-Bash', r.dir), tool_use_id: 'toolu_task' };
-  const res = await claude(r, home, post);
+  const res = await claudeBounded(r, home, post);
   assert.equal(res.code, 0, res.stderr);
 }
 
@@ -153,7 +199,7 @@ test('exit_kind signal: a command killed by a signal reports signal and failed',
   cleanups.push(receiver.close);
   await withAddress(home, receiver.url);
 
-  const res = await claude(r, home, stopPayload(r));
+  const res = await claudeBounded(r, home, stopPayload(r));
   assert.equal(res.code, 0, res.stderr);
   await waitForRecords(receiver, 1);
   const values = valuesOf(verifyRecords(receiver)[0]);
@@ -169,7 +215,7 @@ test('exit_kind spawn-error: a missing command reports spawn-error and failed', 
   cleanups.push(receiver.close);
   await withAddress(home, receiver.url);
 
-  const res = await claude(r, home, stopPayload(r));
+  const res = await claudeBounded(r, home, stopPayload(r));
   assert.equal(res.code, 0, res.stderr);
   await waitForRecords(receiver, 1);
   const values = valuesOf(verifyRecords(receiver)[0]);
@@ -188,7 +234,7 @@ test('exit_kind timeout: a command past its timeout reports timeout', async () =
   cleanups.push(receiver.close);
   await withAddress(home, receiver.url);
 
-  const res = await claude(r, home, stopPayload(r));
+  const res = await claudeBounded(r, home, stopPayload(r));
   assert.equal(res.code, 0, res.stderr);
   await waitForRecords(receiver, 1);
   assert.deepEqual(valuesOf(verifyRecords(receiver)[0]).exit_kind, { stringValue: 'timeout' });
@@ -216,9 +262,9 @@ test("subagent agent.id: a subagent's edit reports its own id, not main", async 
   cleanups.push(receiver.close);
   await withAddress(home, receiver.url);
 
-  await claude(r, home, fixture('claude', 'PreToolUse-Write-agent', r.dir));
+  await claudeBounded(r, home, fixture('claude', 'PreToolUse-Write-agent', r.dir));
   await r.write('notes2.md', 'from-subagent\n');
-  const res = await claude(r, home, fixture('claude', 'PostToolUse-Write-agent', r.dir));
+  const res = await claudeBounded(r, home, fixture('claude', 'PostToolUse-Write-agent', r.dir));
   assert.equal(res.code, 0, res.stderr);
   await waitForRecords(receiver, 1);
   const agentId = valuesOf(verifyRecords(receiver)[0])['agent.id'];
@@ -243,7 +289,7 @@ exit 0
   cleanups.push(receiver.close);
   await withAddress(home, receiver.url);
 
-  const res = await claude(r, home, stopPayload(r));
+  const res = await claudeBounded(r, home, stopPayload(r));
   assert.equal(res.code, 0, res.stderr);
   await waitForRecords(receiver, 1);
   assert.deepEqual(valuesOf(verifyRecords(receiver)[0]).phases, { stringValue: 'build:5:1,typecheck:6:1:0,other:7:0' });
@@ -312,7 +358,8 @@ test('aborted: a worker retired at the hook deadline sends no record', async () 
   await withAddress(home, receiver.url);
 
   const started = Date.now();
-  const run = claude(r, home, stopPayload(r));
+  const abort = new AbortController();
+  const run = claudeBounded(r, home, stopPayload(r), 60000, abort.signal);
   // This handler is attached before the poll starts, so a spawn error surfaces as an outcome
   // instead of an unhandled rejection. Racing the settled hook against the PID wait means no
   // await below can wait forever on a hook that hung before starting the command.
@@ -327,7 +374,11 @@ test('aborted: a worker retired at the hook deadline sends no record', async () 
     ),
     settled.then((outcome) => ({ kind: 'settled' as const, outcome })),
   ]);
-  if (first.kind === 'timeout') throw first.error; // the hook hung: do not await it
+  if (first.kind === 'timeout') {
+    abort.abort(); // SIGKILL the hung hook and await its close, so node --test cannot wait on it
+    await run.catch(() => {});
+    throw first.error;
+  }
   if (first.kind === 'settled') {
     if (!first.outcome.ok) throw first.outcome.error; // a spawn error is reported directly
     assert.ok(pidsOf(pidFile).length > 0, 'the hook returned before the verify command started');
