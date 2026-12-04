@@ -195,6 +195,26 @@ test('a removed phase name, changed entry and lowered limits are reported', () =
   }
 });
 
+test('a lowered phaseReport.maxBytes breaks without a raised eventVersion', () => {
+  const breaks = breaksAfter((head) => {
+    head.phaseReport.maxBytes = 512;
+  });
+  assert.ok(
+    breaks.some((line) => line.includes('lowered phaseReport.maxBytes: 1048576 -> 512')),
+    breaks.join('\n'),
+  );
+});
+
+test('a lowered phaseReport.maxBytes passes when eventVersion rose', () => {
+  assert.deepEqual(
+    breaksAfter((head) => {
+      head.eventVersion = 2;
+      head.phaseReport.maxBytes = 512;
+    }),
+    [],
+  );
+});
+
 test('a changed envelope key is reported', () => {
   const breaks = breaksAfter((head) => {
     head.envelope.path = '/v2/logs';
@@ -255,19 +275,33 @@ test('checkMessage contains the contract test DUTY sentence verbatim', () => {
   assert.ok(checkMessage(['a']).includes(duty), 'the guard repeats the duty verbatim');
 });
 
-test('every Claude fixture the integration contract tests read is in CONTRACT_FILES', () => {
-  const tests = [
-    'tests/integrations/verify-gate/contract.test.mts',
-    'tests/integrations/hook-runtime/contract.test.mts',
-  ];
+const CONTRACT_TESTS = [
+  'tests/integrations/verify-gate/contract.test.mts',
+  'tests/integrations/hook-runtime/contract.test.mts',
+];
+
+function integrationFixtureNames(): Set<string> {
   const names = new Set<string>();
-  for (const file of tests) {
+  for (const file of CONTRACT_TESTS) {
     const source = readFileSync(join(REPO, file), 'utf8');
     for (const match of source.matchAll(/fixture\('claude',\s*'([^']+)'/g)) names.add(match[1]);
   }
+  return names;
+}
+
+const fixturePath = (name: string): string => `tests/support/fixtures/claude/${name}.json`;
+
+test('the Claude fixtures the integration contract tests read and the fingerprinted fixtures agree', () => {
+  const names = integrationFixtureNames();
   assert.ok(names.size >= 7, `found ${names.size} fixture names`);
+  const listed = CONTRACT_FILES.filter((path) => path.startsWith('tests/support/fixtures/claude/')).map((path) =>
+    path.slice('tests/support/fixtures/claude/'.length, -'.json'.length),
+  );
   for (const name of names) {
-    assert.ok(CONTRACT_FILES.includes(`tests/support/fixtures/claude/${name}.json`), name);
+    assert.ok(CONTRACT_FILES.includes(fixturePath(name)), `${name} is read by a contract test but not fingerprinted`);
+  }
+  for (const name of listed) {
+    assert.ok(names.has(name), `${name} is fingerprinted but no contract test reads it`);
   }
 });
 
@@ -394,13 +428,51 @@ test('a base-only break prints the duty warning and names contract.json', () => 
   assert.ok(result.stdout.includes('removed exit_kind'), result.stdout);
 });
 
-test('a malformed base is skipped rather than thrown', () => {
+test('an invalid JSON base fails instead of being skipped', () => {
+  const root = tempRoot();
+  writeContract(root);
+  acknowledged(root);
+  const result = capture(() => main(['check', '--base', 'abc'], { root, git: () => '{not json' }));
+  assert.equal(result.code, 1, result.stdout + result.stderr);
+  assert.ok(result.stdout.includes(`harness event contract changed: ${CONTRACT_JSON}.`), result.stdout);
+  assert.ok(result.stdout.includes('Tell the user before going on'), result.stdout);
+  assert.ok(result.stderr.includes(`abc:${CONTRACT_JSON} is invalid`), result.stderr);
+});
+
+test('a base that is not a contract fails instead of being skipped', () => {
   const root = tempRoot();
   writeContract(root);
   acknowledged(root);
   const git = (): string => JSON.stringify({ eventVersion: 1, envelope: {}, events: { broken: {} }, phaseReport: {} });
   const result = capture(() => main(['check', '--base', 'abc'], { root, git }));
+  assert.equal(result.code, 1, result.stdout + result.stderr);
+  assert.ok(result.stdout.includes(`harness event contract changed: ${CONTRACT_JSON}.`), result.stdout);
+  assert.ok(result.stderr.includes('is invalid (is not a contract)'), result.stderr);
+});
+
+test('a Git failure still skips the base comparison', () => {
+  const root = tempRoot();
+  writeContract(root);
+  acknowledged(root);
+  const git = (): string => {
+    throw new Error('git could not read the ref');
+  };
+  const result = capture(() => main(['check', '--base', 'abc'], { root, git }));
   assert.equal(result.code, 0, result.stdout + result.stderr);
   assert.equal(result.stdout, '');
-  assert.ok(result.stderr.includes('harness-contract: base comparison skipped'), result.stderr);
+  assert.ok(result.stderr.includes('base comparison skipped'), result.stderr);
+});
+
+test('a base without the contract file still skips the base comparison', () => {
+  const root = tempRoot();
+  writeContract(root);
+  acknowledged(root);
+  const git = (): string => {
+    throw new Error(`fatal: path '${CONTRACT_JSON}' does not exist in 'abc'`);
+  };
+  const result = capture(() => main(['check', '--base', 'abc'], { root, git }));
+  assert.equal(result.code, 0, result.stdout + result.stderr);
+  assert.equal(result.stdout, '');
+  assert.ok(result.stderr.includes('base comparison skipped'), result.stderr);
+  assert.ok(result.stderr.includes('does not exist'), result.stderr);
 });

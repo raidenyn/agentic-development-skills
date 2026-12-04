@@ -22,8 +22,6 @@ const FIXTURES = [
   'PostToolUse-Write-agent',
   'PreToolUse-Bash',
   'PostToolUse-Bash',
-  'PreToolUse-Edit',
-  'PostToolUse-Edit',
   'SessionStart-compact',
   'SessionStart-startup',
   'Stop',
@@ -151,6 +149,9 @@ function phaseBreaks(base: PhaseReport, head: PhaseReport): string[] {
     breaks.push(`lowered phaseReport.maxEntries: ${base.maxEntries} -> ${head.maxEntries}`);
   }
   if (head.maxMs < base.maxMs) breaks.push(`lowered phaseReport.maxMs: ${base.maxMs} -> ${head.maxMs}`);
+  if (typeof base.maxBytes === 'number' && typeof head.maxBytes === 'number' && head.maxBytes < base.maxBytes) {
+    breaks.push(`lowered phaseReport.maxBytes: ${base.maxBytes} -> ${head.maxBytes}`);
+  }
   return breaks;
 }
 
@@ -325,21 +326,65 @@ const gitRunner =
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
-type BaseRead = { contract: Contract } | { reason: string };
+type BaseRead =
+  | { kind: 'contract'; contract: Contract }
+  | { kind: 'skip'; reason: string }
+  | { kind: 'invalid'; ref: string; reason: string };
 
 function readBase(base: string | undefined, git: (args: string[]) => string): BaseRead {
+  let ref: string;
   try {
-    const ref = base ?? git(['merge-base', 'HEAD', 'origin/main']).trim();
-    if (ref === '') return { reason: 'git merge-base returned no commit' };
-    const value: unknown = JSON.parse(git(['show', `${ref}:${CONTRACT_JSON}`]));
-    return isContract(value) ? { contract: value } : { reason: `${ref}:${CONTRACT_JSON} is not a contract` };
+    ref = base ?? git(['merge-base', 'HEAD', 'origin/main']).trim();
   } catch (error) {
-    return { reason: errorText(error) };
+    return { kind: 'skip', reason: errorText(error) };
   }
+  if (ref === '') return { kind: 'skip', reason: 'git merge-base returned no commit' };
+
+  let text: string;
+  try {
+    text = git(['show', `${ref}:${CONTRACT_JSON}`]);
+  } catch (error) {
+    // A Git failure, including the base not having the contract file at all, is not content we can diff.
+    return { kind: 'skip', reason: errorText(error) };
+  }
+
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch (error) {
+    return { kind: 'invalid', ref, reason: errorText(error) };
+  }
+  return isContract(value)
+    ? { kind: 'contract', contract: value }
+    : { kind: 'invalid', ref, reason: 'is not a contract' };
 }
 
 function withContractJson(changed: string[]): string[] {
   return changed.includes(CONTRACT_JSON) ? changed : [CONTRACT_JSON, ...changed];
+}
+
+function checkAgainstBase(read: BaseRead, head: Contract, stale: boolean, changed: string[]): number {
+  if (read.kind === 'skip') {
+    if (stale) console.log(checkMessage(changed));
+    console.error(`harness-contract: base comparison skipped (${read.reason})`);
+    return stale ? 1 : 0;
+  }
+  if (read.kind === 'invalid') {
+    console.log(checkMessage([CONTRACT_JSON]));
+    console.error(`harness-contract: base ${read.ref}:${CONTRACT_JSON} is invalid (${read.reason})`);
+    return 1;
+  }
+
+  const breaks = contractBreaks(read.contract, head);
+  if (breaks.length === 0) {
+    if (stale) console.log(checkMessage(changed));
+    return stale ? 1 : 0;
+  }
+
+  console.log(checkMessage(withContractJson(changed)));
+  console.log('harness event contract breaks the base without a raised eventVersion:');
+  for (const line of breaks) console.log(`- ${line}`);
+  return 1;
 }
 
 function runCheck(root: string, base: string | undefined, injected: ((args: string[]) => string) | undefined): number {
@@ -354,23 +399,7 @@ function runCheck(root: string, base: string | undefined, injected: ((args: stri
     return 1;
   }
 
-  const read = readBase(base, injected ?? gitRunner(root));
-  if ('reason' in read) {
-    if (stale) console.log(checkMessage(changed));
-    console.error(`harness-contract: base comparison skipped (${read.reason})`);
-    return stale ? 1 : 0;
-  }
-
-  const breaks = contractBreaks(read.contract, head);
-  if (breaks.length === 0) {
-    if (stale) console.log(checkMessage(changed));
-    return stale ? 1 : 0;
-  }
-
-  console.log(checkMessage(withContractJson(changed)));
-  console.log('harness event contract breaks the base without a raised eventVersion:');
-  for (const line of breaks) console.log(`- ${line}`);
-  return 1;
+  return checkAgainstBase(readBase(base, injected ?? gitRunner(root)), head, stale, changed);
 }
 
 function runAcknowledge(root: string, note: string | undefined): number {
