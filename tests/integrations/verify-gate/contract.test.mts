@@ -261,6 +261,26 @@ function pidsOf(file: string): number[] {
   }
 }
 
+function groupStopped(pid: number): boolean {
+  try {
+    process.kill(-pid, 0);
+    return false;
+  } catch (error: any) {
+    return error?.code === 'ESRCH';
+  }
+}
+
+/** Waits until every recorded process group is gone, and returns the ones still alive. */
+async function groupsAliveAfter(pids: number[], ms = 8000): Promise<number[]> {
+  const end = Date.now() + ms;
+  let alive = pids.filter((pid) => !groupStopped(pid));
+  while (alive.length > 0 && Date.now() < end) {
+    await sleep(50);
+    alive = alive.filter((pid) => !groupStopped(pid));
+  }
+  return alive;
+}
+
 test('aborted: a worker retired at the hook deadline sends no record', async () => {
   const r = await installed();
   const pidFile = join(r.gitDir, 'retire.pids');
@@ -293,11 +313,15 @@ test('aborted: a worker retired at the hook deadline sends no record', async () 
 
   const started = Date.now();
   const run = claude(r, home, stopPayload(r));
+  run.catch(() => {}); // a spawn error waits for the `await` below instead of an unhandled rejection
   await until(() => pidsOf(pidFile).length > 0, 8000, 'the verify command to start');
   const res = await run;
   const elapsed = Date.now() - started;
   assert.equal(res.code, 0, res.stderr);
   assert.ok(elapsed < 25000, `the hook returned after ${elapsed} ms, before the 30 s command could finish`);
+  // The fallback cleanup runs only in `after`, so this proves the deadline retirement stopped the run.
+  const alive = await groupsAliveAfter(pidsOf(pidFile));
+  assert.deepEqual(alive, [], `verify process groups still running after the hook returned: ${alive.join(', ')}`);
   await sleep(2000);
   assert.equal(verifyRecords(receiver).length, 0, 'the retired worker sent no record');
 });
