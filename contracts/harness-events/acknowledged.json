@@ -1,11 +1,11 @@
 {
-  "fingerprint": "50b41f9f59858ff31fe5bf3d54db6a656763867be4ae5709fe3e919cab1a8924",
+  "fingerprint": "751da7c701b682e91a9d95dffb460d58d3b97080db03936c9ec587a5a5b19b4b",
   "files": {
-    "contracts/harness-events/contract.json": "151f0b97727d1915416bc5c759e12c3fca8691a228e3b6cc6c7a081baaaa9be1",
-    "src/shared/lib/harness-contract.test.mts": "f2924ced6fc8158738b128b24be477215159fdfa293929d4c8f6cb4e7f8e913c",
+    "contracts/harness-events/contract.json": "05a07cd36eae0300b59e7d41a6ec2a8abdc680f00a10365259c1848a7b1f750e",
+    "src/shared/lib/harness-contract.test.mts": "93bdba5eda96fc8a8a36bcd835945d89d1b3dff315273cedcb4ba50e55f53a1b",
     "tests/integrations/verify-gate/contract.test.mts": "14065c79b334f19c435286f548130babddd7bddc4d91d33424a65d0e6cc539e7",
     "tests/integrations/hook-runtime/contract.test.mts": "b9c827dc5ebff8b50979537b9769547b09dbd81e31396fbd9ebd8f7f2e918af3",
-    "scripts/harness-contract.mts": "353cf7f85372bbc299372c0ec1f0257448063b797ad84c5a071a7f49c56aa55b",
+    "scripts/harness-contract.mts": "2831e8483c50aef33917754402dd918942e9643a0ccbfcbc9348f67ee5c3c52f",
     "tests/support/fixtures/claude/PreToolUse-Write-agent.json": "ddd5e0758dabede20dd87e545be4193875f6f3af06ebf1b6959464cba6c62c69",
     "tests/support/fixtures/claude/PostToolUse-Write-agent.json": "898859dec995f1965d522638e4df1e83f6b79f2f0b3ea5c33481db0280a4dc76",
     "tests/support/fixtures/claude/PreToolUse-Bash.json": "a4c71d0a7a54941cc6dd8db45ea7cb51ee033857a25547b85220ebd0d1d9ccb1",
@@ -37,5 +37,5 @@
     "contracts/harness-events/examples/harness.versions/no-optional-fields.json": "9d6d209ee5cc46d2b5902a7402f9535f8d1243c69b0b12f512082f6ba100b548",
     "contracts/harness-events/examples/index.json": "65d99d75b9bd8a30003171f0112f705fef960ff6bc99e34df2deb8446991eafe"
   },
-  "note": "Test- and guard-only change from the head review: the guard validates notSent, attribute enums and numeric bounds, the contract test checks every posted fixed-set value and the wire envelope, the time_source host example is a real turn end with distinct clocks, the example inventory must match the case table, and the verify cache never caches the guard. No wire contract value, example body (except the host-time time value) or sender changed, so harness events already stored and the agent-stats parser (raidenyn/server-config) are unaffected."
+  "note": "Test- and guard-only change from head review round 2: the guard requires maxBytes and validates the phase line and envelope shape, the contract test checks the exact request path, body, wrapper types and timestamps, the example inventory is recursive, the verify guard is never cached but is only selected by path, and the tools and envelope declarations are complete. No wire contract value, example body or sender changed, so harness events already stored and the agent-stats parser (raidenyn/server-config) are unaffected."
 }

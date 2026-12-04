@@ -6,13 +6,18 @@
       "service.name": "agent-harness"
     },
     "scope": "agent-harness",
-    "body": "the event name as stringValue",
+    "body": {
+      "from": "event.name"
+    },
     "timeUnixNano": {
-      "harness.versions": "normally the send time in ms (Date.now when postRecords serializes) + 000000, because reportSessionStart passes no timeMs; a record timeMs that passes the serializer's test would be used instead",
-      "harness.verify_run": "the trigger time in ms from timeOf (a finite and positive hostCreatedAt, else a finite and positive receivedAt, else the fallback clock at record build), stored as the record timeMs, + 000000; if that timeMs is not finite and positive, or its truncation is not a safe integer, postRecords substitutes its own send time"
+      "encoding": "the record timeMs as an integer + 000000, written as a decimal string",
+      "sources": {
+        "harness.versions": "normally the send time in ms (Date.now when postRecords serializes) + 000000, because reportSessionStart passes no timeMs; a record timeMs that passes the serializer's test would be used instead",
+        "harness.verify_run": "the trigger time in ms from timeOf (a finite and positive hostCreatedAt, else a finite and positive receivedAt, else the fallback clock at record build), stored as the record timeMs, + 000000; if that timeMs is not finite and positive, or its truncation is not a safe integer, postRecords substitutes its own send time"
+      }
     },
     "types": {
-      "int": "intValue as a decimal string",
+      "int": "intValue",
       "string": "stringValue"
     }
   },
@@ -33,7 +38,7 @@
           "values": [
             "1"
           ],
-          "rule": "The wire event version; it must equal the top-level eventVersion."
+          "rule": "The wire event version; it must equal the top-level eventVersion. Encoded as intValue, a decimal string."
         },
         "session.id": {
           "type": "string",
@@ -60,7 +65,7 @@
           "type": "string",
           "presence": "optional",
           "values": null,
-          "rule": "The tools in .agents/harness/lock.json as `name@version`, sorted by tool name and joined by `,`. Absent when the lock is missing, unreadable, not a regular file, has no tools, or a tool version is not a string or is empty (proved by src/hook-runtime/lib/versions.test.mts, 'a broken lock leaves out harness.tools ...')."
+          "rule": "The tools in .agents/harness/lock.json as `name@version`, sorted by tool name and joined by `,`. Absent when the lock is missing, unreadable, not a regular file, holds unparseable JSON or a malformed `tools` map (not an object), has no tools, or a tool version is not a string or is empty (proved by src/hook-runtime/lib/versions.test.mts, 'a broken lock leaves out harness.tools ...')."
         },
         "harness.config": {
           "type": "string",
@@ -112,7 +117,7 @@
           "values": [
             "1"
           ],
-          "rule": "The wire event version; it must equal the top-level eventVersion."
+          "rule": "The wire event version; it must equal the top-level eventVersion. Encoded as intValue, a decimal string."
         },
         "session.id": {
           "type": "string",
@@ -169,19 +174,19 @@
           "type": "int",
           "presence": "always",
           "values": null,
-          "rule": "Wall time of the whole run in integer milliseconds. An untimed result is never sent (see notSent)."
+          "rule": "Wall time of the whole run in integer milliseconds, encoded as intValue, a decimal string. An untimed result is never sent (see notSent)."
         },
         "block_n": {
           "type": "int",
           "presence": "optional",
           "values": null,
-          "rule": "Turn end only, when the failure was charged (charged === true): the number of this block, counting earlier charges with the same failure identity. Absent for other triggers, a busy counter (busy true), or a refused block (charged === false)."
+          "rule": "Turn end only, when the failure was charged (charged === true): the number of this block, counting earlier charges with the same failure identity, encoded as intValue, a decimal string. Absent for other triggers, a busy counter (busy true), or a refused block (charged === false)."
         },
         "block_limit": {
           "type": "int",
           "presence": "optional",
           "values": null,
-          "rule": "Turn end only, when the failure was not charged because a limit was reached (charged === false): the limit, either maxBlocks or the session backstop. Absent for other triggers, a busy counter (busy true), or an accepted block (charged === true)."
+          "rule": "Turn end only, when the failure was not charged because a limit was reached (charged === false): the limit, either maxBlocks or the session backstop, encoded as intValue, a decimal string. Absent for other triggers, a busy counter (busy true), or an accepted block (charged === true)."
         },
         "phases": {
           "type": "string",

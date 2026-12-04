@@ -5,7 +5,15 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { BIOME, BUILD, BUILD_CHECK, CONTRACT_CHECK, VALIDATE } from './affected.mts';
-import { editChecks, FULL_CHECKS, fullUnits, functionLimitHint, FUNCTION_LIMIT_HINT, UNRECORDED } from './verify.mts';
+import {
+  editChecks,
+  FULL_CHECKS,
+  fullUnits,
+  functionLimitHint,
+  FUNCTION_LIMIT_HINT,
+  NEVER_RECORDED,
+  UNRECORDED,
+} from './verify.mts';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const POINTER_CHECK = ['node', '.agents/harness/hooked-rules/cli.mjs', 'pointers', '--check'];
@@ -119,11 +127,13 @@ test('fullUnits runs the contract check after the tests', () => {
   assert.ok(contract > tests);
 });
 
-test('the contract check is never cached, so a later Git base cannot be hidden', () => {
+test('the contract check is never recorded, so a later Git base cannot be hidden', () => {
   const planner = { plan: () => null, unitTests: () => [], integrationTests: () => [] };
   assert.ok(fullUnits(planner).some((argv) => argv.join(' ') === CONTRACT_CHECK.join(' ')));
-  assert.ok(UNRECORDED.has(CONTRACT_CHECK.join(' ')));
-  assert.ok(!UNRECORDED.has(['node', 'scripts/unit-tests.mts', 'src/x.test.mts'].join(' ')));
+  assert.ok(!UNRECORDED.has(CONTRACT_CHECK.join(' ')), 'path selection must still decide whether the guard runs');
+  assert.ok(NEVER_RECORDED.has(CONTRACT_CHECK.join(' ')));
+  assert.ok(NEVER_RECORDED.has(BUILD.join(' ')), 'the build writes files and is never recorded either');
+  assert.ok(!NEVER_RECORDED.has(['node', 'scripts/unit-tests.mts', 'src/x.test.mts'].join(' ')));
 });
 
 test('functionLimitHint matches only the two rule names', () => {

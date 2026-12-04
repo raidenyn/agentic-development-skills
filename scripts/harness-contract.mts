@@ -66,7 +66,7 @@ export interface PhaseReport {
   entryRule?: string;
   maxEntries: number;
   maxMs: number;
-  maxBytes?: number;
+  maxBytes: number;
   readRule?: string;
 }
 
@@ -154,7 +154,7 @@ function phaseBreaks(base: PhaseReport, head: PhaseReport): string[] {
     breaks.push(`lowered phaseReport.maxEntries: ${base.maxEntries} -> ${head.maxEntries}`);
   }
   if (head.maxMs < base.maxMs) breaks.push(`lowered phaseReport.maxMs: ${base.maxMs} -> ${head.maxMs}`);
-  if (typeof base.maxBytes === 'number' && typeof head.maxBytes === 'number' && head.maxBytes < base.maxBytes) {
+  if (head.maxBytes < base.maxBytes) {
     breaks.push(`lowered phaseReport.maxBytes: ${base.maxBytes} -> ${head.maxBytes}`);
   }
   return breaks;
@@ -305,18 +305,49 @@ function isEventSpec(value: unknown): value is EventSpec {
   );
 }
 
+/** The documented phase-line shape: a string entry per documented field, plus an optional cached. */
+function isPhaseLine(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    typeof value.phase === 'string' &&
+    typeof value.ms === 'string' &&
+    typeof value.ok === 'string' &&
+    (value.cached === undefined || typeof value.cached === 'string')
+  );
+}
+
 function isPhaseReport(value: unknown): value is PhaseReport {
   return (
     isRecord(value) &&
-    isRecord(value.line) &&
+    isPhaseLine(value.line) &&
     isStringArray(value.names) &&
     value.names.length > 0 &&
     typeof value.entry === 'string' &&
     isPositiveInteger(value.maxEntries) &&
     isPositiveInteger(value.maxMs) &&
-    (value.maxBytes === undefined || isPositiveInteger(value.maxBytes)) &&
+    isPositiveInteger(value.maxBytes) &&
     (value.entryRule === undefined || typeof value.entryRule === 'string') &&
     (value.readRule === undefined || typeof value.readRule === 'string')
+  );
+}
+
+/** The documented envelope shape: path, resource, scope, body, time source and wrapper names. */
+function isEnvelope(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    typeof value.path === 'string' &&
+    isRecord(value.resource) &&
+    typeof value.resource['service.name'] === 'string' &&
+    typeof value.scope === 'string' &&
+    (typeof value.body === 'string' || (isRecord(value.body) && typeof value.body.from === 'string')) &&
+    isRecord(value.timeUnixNano) &&
+    typeof value.timeUnixNano.encoding === 'string' &&
+    isRecord(value.timeUnixNano.sources) &&
+    typeof value.timeUnixNano.sources['harness.versions'] === 'string' &&
+    typeof value.timeUnixNano.sources['harness.verify_run'] === 'string' &&
+    isRecord(value.types) &&
+    typeof value.types.int === 'string' &&
+    typeof value.types.string === 'string'
   );
 }
 
@@ -324,7 +355,7 @@ function isContract(value: unknown): value is Contract {
   return (
     isRecord(value) &&
     isPositiveInteger(value.eventVersion) &&
-    isRecord(value.envelope) &&
+    isEnvelope(value.envelope) &&
     isRecord(value.events) &&
     Object.values(value.events).every(isEventSpec) &&
     isPhaseReport(value.phaseReport)

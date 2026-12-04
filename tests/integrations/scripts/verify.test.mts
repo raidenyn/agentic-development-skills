@@ -31,7 +31,7 @@ test('an invalid .json file fails the edit run', async () => {
   }
 });
 
-test('a docs-only turn end runs only the contract check, which is never cached', async () => {
+test('a docs-only turn end runs no check', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'repo-verify-'));
   try {
     const log = join(dir, 'commands.log');
@@ -56,8 +56,7 @@ test('a docs-only turn end runs only the contract check, which is never cached',
     });
     assert.equal(out.code, 0, out.stderr);
     assert.equal(out.stdout + out.stderr, '');
-    const ran = (await readFile(log, 'utf8')).trim().split('\n');
-    assert.deepEqual(ran, ['node scripts/harness-contract.mts check']);
+    assert.equal(existsSync(log), false, 'no check may run for a docs-only change');
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -296,12 +295,11 @@ test('a turn end skips every check that passed on content that would not select 
       'node scripts/build.mts --check',
       'node scripts/unit-tests.mts src/tool/a.test.mts',
       'node --disable-warning=ExperimentalWarning --import ./tests/support/isolate-home.mts --test tests/integrations/tool/a.test.mts',
-      'node scripts/harness-contract.mts check',
     ]);
     assert.deepEqual(
       await r.turnEnd(['src/tool/a.mts']),
-      ['node scripts/harness-contract.mts check'],
-      'only the uncached contract check runs',
+      [],
+      'every selected check passed on this content, and the guard is not selected',
     );
     await r.write('src/tool/b.mts', 'export const b = 2;\n');
     assert.deepEqual(await r.turnEnd(['src/tool/a.mts', 'src/tool/b.mts']), [
@@ -309,7 +307,6 @@ test('a turn end skips every check that passed on content that would not select 
       'pnpm run typecheck',
       'node scripts/build.mts --check',
       'node scripts/unit-tests.mts src/tool/b.test.mts',
-      'node scripts/harness-contract.mts check',
     ]);
   } finally {
     await r.cleanup();
@@ -338,12 +335,25 @@ test('a recorded pass is reused only while the paths changed since it would not 
     await r.write('README.md', '# changed\n');
     assert.deepEqual(
       await r.turnEnd(['src/tool/a.mts', 'README.md']),
-      ['node scripts/harness-contract.mts check'],
-      'a docs change selects nothing beyond the uncached contract check',
+      [],
+      'a docs change selects nothing and the guard is not selected',
     );
     await r.write('package.json', '{}\n');
     const all = await r.turnEnd(['src/tool/a.mts', 'package.json']);
     assert.ok(all.includes('node scripts/unit-tests.mts src/tool/a.test.mts src/tool/b.test.mts'), all.join('\n'));
+  } finally {
+    await r.cleanup();
+  }
+});
+
+test('a contract change runs the guard, and a repeated full run re-runs it', async () => {
+  const r = await recordedRepo();
+  try {
+    const changed = ['src/shared/lib/harness-contract.test.mts'];
+    const first = await r.turnEnd(changed);
+    assert.ok(first.includes('node scripts/harness-contract.mts check'), first.join('\n'));
+    const again = await r.turnEnd(changed);
+    assert.deepEqual(again, ['node scripts/harness-contract.mts check'], 'the guard is never recorded');
   } finally {
     await r.cleanup();
   }
@@ -395,16 +405,11 @@ test('a turn end writes an executed line per check and one cached line per skipp
       [
         ['build', true],
         ['test', true],
-        ['other', true],
       ],
-      'the build check, test file B and the always-run contract check ran, nothing else',
+      'the build check and test file B ran, and the guard is not selected',
     );
     assert.ok(executed.every((line) => line.ms >= 0));
-    assert.equal(
-      lines.filter((line) => line.phase === 'other').length,
-      1,
-      'only the always-run contract check is reported as other',
-    );
+    assert.equal(lines.filter((line) => line.phase === 'other').length, 0, 'no always-run check is reported as other');
   } finally {
     await r.cleanup();
   }
@@ -454,12 +459,15 @@ test('a check that runs the verify command again leaves the outer phase file alo
     assert.equal(out.stdout + out.stderr, '');
     const commands = (await readFile(join(r.dir, 'commands.log'), 'utf8')).split('\n').filter(Boolean);
     assert.ok(commands.includes('node scripts/build.mts --check'), 'the check ran the verify command again');
-    assert.ok(commands.includes('node scripts/harness-contract.mts check'), 'the uncached contract check ran');
+    assert.ok(
+      !commands.includes('node scripts/harness-contract.mts check'),
+      'neither run selected the guard, so it did not run',
+    );
     const lines = await phaseLines(phases);
     assert.deepEqual(
       lines.map((line) => line.phase),
-      ['other', 'other'],
-      'only the outer validate and contract checks wrote lines; the inner run wrote nothing',
+      ['other'],
+      'only the outer validate check wrote a line; the inner run wrote nothing',
     );
     assert.ok(lines.every((line) => line.ok === true && line.cached !== true));
   } finally {

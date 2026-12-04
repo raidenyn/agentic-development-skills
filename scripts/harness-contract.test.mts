@@ -55,9 +55,12 @@ function contract(): Contract {
       path: '/v1/logs',
       resource: { 'service.name': 'agent-harness' },
       scope: 'agent-harness',
-      body: 'the event name as stringValue',
-      timeUnixNano: { 'harness.versions': 'send time', 'harness.verify_run': 'trigger time' },
-      types: { int: 'intValue as a decimal string', string: 'stringValue' },
+      body: { from: 'event.name' },
+      timeUnixNano: {
+        encoding: 'milliseconds + 000000, as a decimal string',
+        sources: { 'harness.versions': 'send time', 'harness.verify_run': 'trigger time' },
+      },
+      types: { int: 'intValue', string: 'stringValue' },
     },
     events: {
       'harness.versions': {
@@ -441,6 +444,42 @@ test('check fails on an acknowledged head with an unknown presence', () => {
   assert.ok(result.stdout.includes('Tell the user before going on'), result.stdout);
 });
 
+test('check fails on an acknowledged head whose phaseReport.maxBytes was deleted', () => {
+  const root = tempRoot();
+  const head = contract();
+  delete (head.phaseReport as { maxBytes?: number }).maxBytes;
+  writeContractFile(root, head);
+  acknowledged(root, 'malformed head');
+  const result = capture(() => main(['check'], { root, git: noGit }));
+  assert.equal(result.code, 1, result.stdout + result.stderr);
+  assert.ok(result.stdout.includes(`harness event contract changed: ${CONTRACT_JSON}.`), result.stdout);
+  assert.ok(result.stdout.includes('Tell the user before going on'), result.stdout);
+});
+
+test('check fails on an acknowledged head whose phaseReport.line is an array', () => {
+  const root = tempRoot();
+  const head = contract();
+  (head.phaseReport as { line: unknown }).line = [];
+  writeContractFile(root, head);
+  acknowledged(root, 'malformed head');
+  const result = capture(() => main(['check'], { root, git: noGit }));
+  assert.equal(result.code, 1, result.stdout + result.stderr);
+  assert.ok(result.stdout.includes(`harness event contract changed: ${CONTRACT_JSON}.`), result.stdout);
+  assert.ok(result.stdout.includes('Tell the user before going on'), result.stdout);
+});
+
+test('check fails on an acknowledged head whose envelope is malformed', () => {
+  const root = tempRoot();
+  const head = contract();
+  head.envelope = {};
+  writeContractFile(root, head);
+  acknowledged(root, 'malformed head');
+  const result = capture(() => main(['check'], { root, git: noGit }));
+  assert.equal(result.code, 1, result.stdout + result.stderr);
+  assert.ok(result.stdout.includes(`harness event contract changed: ${CONTRACT_JSON}.`), result.stdout);
+  assert.ok(result.stdout.includes('Tell the user before going on'), result.stdout);
+});
+
 test('the valid fixtures still pass the stricter shape', () => {
   const root = tempRoot();
   writeContract(root);
@@ -498,6 +537,42 @@ test('a base with a malformed maxBytes fails instead of being skipped', () => {
   const git = (): string =>
     JSON.stringify({ ...base, phaseReport: { ...base.phaseReport, maxBytes: String(base.phaseReport.maxBytes) } });
   const result = capture(() => main(['check', '--base', 'abc'], { root, git }));
+  assert.equal(result.code, 1, result.stdout + result.stderr);
+  assert.ok(result.stdout.includes(`harness event contract changed: ${CONTRACT_JSON}.`), result.stdout);
+  assert.ok(result.stderr.includes('is invalid (is not a contract)'), result.stderr);
+});
+
+test('a base whose phaseReport.maxBytes was deleted fails instead of being skipped', () => {
+  const root = tempRoot();
+  writeContract(root);
+  acknowledged(root);
+  const base = contract();
+  delete (base.phaseReport as { maxBytes?: number }).maxBytes;
+  const result = capture(() => main(['check', '--base', 'abc'], { root, git: () => JSON.stringify(base) }));
+  assert.equal(result.code, 1, result.stdout + result.stderr);
+  assert.ok(result.stdout.includes(`harness event contract changed: ${CONTRACT_JSON}.`), result.stdout);
+  assert.ok(result.stderr.includes('is invalid (is not a contract)'), result.stderr);
+});
+
+test('a base whose phaseReport.line is an array fails instead of being skipped', () => {
+  const root = tempRoot();
+  writeContract(root);
+  acknowledged(root);
+  const base = contract();
+  (base.phaseReport as { line: unknown }).line = [];
+  const result = capture(() => main(['check', '--base', 'abc'], { root, git: () => JSON.stringify(base) }));
+  assert.equal(result.code, 1, result.stdout + result.stderr);
+  assert.ok(result.stdout.includes(`harness event contract changed: ${CONTRACT_JSON}.`), result.stdout);
+  assert.ok(result.stderr.includes('is invalid (is not a contract)'), result.stderr);
+});
+
+test('a base whose envelope is malformed fails instead of being skipped', () => {
+  const root = tempRoot();
+  writeContract(root);
+  acknowledged(root);
+  const base = contract();
+  base.envelope = {};
+  const result = capture(() => main(['check', '--base', 'abc'], { root, git: () => JSON.stringify(base) }));
   assert.equal(result.code, 1, result.stdout + result.stderr);
   assert.ok(result.stdout.includes(`harness event contract changed: ${CONTRACT_JSON}.`), result.stdout);
   assert.ok(result.stderr.includes('is invalid (is not a contract)'), result.stderr);
