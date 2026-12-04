@@ -10,9 +10,9 @@
 
 - **Branch**: `fix/108-prove-the-harness-event-contract-with-te`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/agentic-development-skills/pull/141`
+- **Archive**: `openspec/changes/archive/2026-12-04-prove-harness-event-contract/, specs synced: yes`
 
 ---
 
