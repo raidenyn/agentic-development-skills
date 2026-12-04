@@ -49,14 +49,23 @@ const ruleOf = (name: any, frontmatter: any, body: any) => parseRule(name, RULE(
 const empty = () => ({ version: 1, generation: 0, entries: {}, reported: [] });
 const clone = (value: any) => structuredClone(value);
 
-// The two gate patterns this repository uses, in the rule file's double-backslash form and as the
-// pattern source the ledger records.
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+// A rule this repository ships, loaded with its installed stops so the reminder's `stops` parses.
+const repoRule = (name: string) => {
+  const rule = loadRules(ROOT, { stops: installedStops(ROOT) }).rules.find((item: any) => item.name === name);
+  assert.ok(rule, `${name} loads`);
+  return rule;
+};
+
+// Fixture gate patterns for the engine tests below, in the rule file's double-backslash form and as
+// the pattern source the ledger records; the shipped gates are anchored in the rule files.
 const COMMIT_FILE = String.raw`\\bgit\\b[^;&|\\n]*?\\scommit\\b`;
 const COMMIT = String.raw`\bgit\b[^;&|\n]*?\scommit\b`;
 const PR_FILE = String.raw`\\bgh\\s+pr\\s+create\\b`;
 const PR = String.raw`\bgh\s+pr\s+create\b`;
 const BUILD_FILE = String.raw`\\bpnpm\\s+run\\s+build\\b`;
 const BUILD = String.raw`\bpnpm\s+run\s+build\b`;
+const INSTRUCTIONS_FILE = String.raw`\\bopenspec\\s+instructions\\b`;
 const PUSH_FILE = String.raw`\\bgit\\s+push\\b`;
 // The proof-gated push rule of the requires cases (design D2): an anchored gate, one proof and a
 // simple exemption.
@@ -480,6 +489,30 @@ test('gate pattern has no backtracking blow-up', () => {
   );
 });
 
+test('shipped patterns have no backtracking blow-up', () => {
+  const texts = [
+    ';a'.repeat(30000),
+    ';a='.repeat(20000),
+    '('.repeat(60000),
+    `git ${'-c a=b '.repeat(26)}status`,
+    `git ${'-c x=" '.repeat(26)}status`,
+    `git ${"-c x=' ".repeat(26)}status`,
+  ];
+  for (const name of ['repo-commit-types.md', 'superspec-reminder.md', 'repo-harness-tools.md']) {
+    const rule = repoRule(name);
+    for (const pattern of [...rule.gates, ...rule.commands]) {
+      for (const text of texts) {
+        const start = performance.now();
+        const matched = pattern.regex.test(text);
+        const elapsed = performance.now() - start;
+        const label = `${name} on ${JSON.stringify(text.slice(0, 24))}`;
+        assert.equal(matched, false, label);
+        assert.ok(elapsed < 100, `${label} took ${elapsed} ms`);
+      }
+    }
+  }
+});
+
 test('requires rule wins the cap over a deny-once rule', () => {
   const body = 'x'.repeat(4096);
   const failure = 'f'.repeat(4000);
@@ -504,6 +537,187 @@ async function control(r: any, opts = {}) {
   assert.deepEqual(out, { deny: 'Deny once.' });
   assert.equal(storedLedger(r).entries['a-push.md'].state, 'pending');
 }
+
+// ---- the masked command (design D1, D2) ---------------------------------------------------------
+
+test('a gate in a heredoc body is not denied', () => {
+  const rule = ruleOf('commit.md', `gates: ["${COMMIT_FILE}"]`, 'Commit types.\n');
+  const command = ["python3 - <<'EOF'", 'print("run git log -S X to find the commit")', 'EOF'].join('\n');
+  const out = decide([rule], empty(), shellBefore(command));
+  assert.equal(out.result, null);
+  assert.deepEqual(out.ledger.entries, {});
+});
+
+test('a gate in a quoted argument is not denied', () => {
+  const rule = ruleOf('commit.md', `gates: ["${COMMIT_FILE}"]`, 'Commit types.\n');
+  const out = decide([rule], empty(), shellBefore('echo "git log, then pick a commit"'));
+  assert.equal(out.result, null);
+  assert.deepEqual(out.ledger.entries, {});
+});
+
+test('a gate in a comment is not denied', () => {
+  const rule = ruleOf('commit.md', `gates: ["${COMMIT_FILE}"]`, 'Commit types.\n');
+  const out = decide([rule], empty(), shellBefore('ls # then git commit'));
+  assert.equal(out.result, null);
+  assert.deepEqual(out.ledger.entries, {});
+});
+
+test('a substitution in double quotes is still gated', () => {
+  const rule = ruleOf('commit.md', `gates: ["${COMMIT_FILE}"]`, 'Commit types.\n');
+  const out = decide([rule], empty(), shellBefore('echo "$(git commit -m x)"'));
+  assert.deepEqual(out.result, { deny: 'Commit types.' });
+});
+
+test('an unquoted heredoc substitution is still gated', () => {
+  const rule = ruleOf('commit.md', `gates: ["${COMMIT_FILE}"]`, 'Commit types.\n');
+  const command = ['cat <<EOF', '$(git commit -m x)', 'EOF'].join('\n');
+  const out = decide([rule], empty(), shellBefore(command));
+  assert.deepEqual(out.result, { deny: 'Commit types.' });
+});
+
+test('an arithmetic shift opens no heredoc', () => {
+  const rule = ruleOf('commit.md', `gates: ["${COMMIT_FILE}"]`, 'Commit types.\n');
+  for (const command of ['echo $((1<<2)); git commit -m x', 'echo "$((1<<2))"; git commit -m x']) {
+    assert.deepEqual(decide([rule], empty(), shellBefore(command)).result, { deny: 'Commit types.' }, command);
+  }
+});
+
+test('an unterminated quote does not throw', () => {
+  const rule = ruleOf('commit.md', `gates: ["${COMMIT_FILE}"]`, 'Commit types.\n');
+  const out = decide([rule], empty(), shellBefore('echo "git commit'));
+  assert.equal(out.result, null);
+});
+
+test('a commands pattern in a grep pattern delivers nothing', () => {
+  const rule = ruleOf('reminder.md', `commands: ["${INSTRUCTIONS_FILE}"]`, 'Read the instructions.\n');
+  const out = decide([rule], empty(), shellAfter("grep -n 'openspec instructions' README.md"));
+  assert.equal(out.result, null);
+});
+
+test('a quoted build command delivers nothing', () => {
+  const rule = ruleOf('build.md', `commands: ["${BUILD_FILE}"]`, 'Run the build.\n');
+  const out = decide([rule], empty(), shellAfter("echo 'pnpm run build'"));
+  assert.equal(out.result, null);
+});
+
+test('a push on a heredoc opener continuation line still applies', () => {
+  const command = "cat <<'EOF' > f \\\n  && git push\nbody\nEOF";
+  assert.deepEqual(
+    requiredRules([pushRule()], command).map((item: any) => item.name),
+    ['p.md'],
+  );
+});
+
+test('a heredoc that closes inside a substitution still gates the commit after it', () => {
+  const rule = repoRule('repo-commit-types.md');
+  const command = ["MSG=$(cat <<'EOF'", 'feat: x', 'EOF)', 'git commit -m "$MSG"'].join('\n');
+  assert.equal(typeof decide([rule], empty(), shellBefore(command)).result?.deny, 'string');
+});
+
+test('a heredoc that closes inside a substitution still applies the push rule', () => {
+  const command = ["BODY=\"$(cat <<'EOF'", 'summary', 'EOF)"', 'git push'].join('\n');
+  assert.deepEqual(
+    requiredRules([pushRule()], command).map((item: any) => item.name),
+    ['p.md'],
+  );
+});
+
+test('a hash after an escaped space does not hide a commit', () => {
+  const rule = repoRule('repo-commit-types.md');
+  const out = decide([rule], empty(), shellBefore('echo a\\ #b; git commit -m x'));
+  assert.equal(typeof out.result?.deny, 'string');
+});
+
+test('a hash right after a substitution or arithmetic closer does not hide a push', () => {
+  for (const command of ['echo $(git rev-parse HEAD)#; git push', 'echo $((1))#; git push']) {
+    assert.deepEqual(
+      requiredRules([pushRule()], command).map((item: any) => item.name),
+      ['p.md'],
+      command,
+    );
+  }
+});
+
+// ---- shipped patterns at a command position (design D3) ------------------------------------------
+
+test('the repo commit gate denies at a command position', () => {
+  const rule = repoRule('repo-commit-types.md');
+  for (const command of [
+    'pnpm run check && git commit -m "fix: x"',
+    'git -C sub commit -m "fix: x"',
+    'git -c user.name="A B" commit -m "fix: x"',
+    'if git commit -m "fix: x"; then :; fi',
+    '(git commit -m x)',
+    '`git commit -m x`',
+    'sleep 1 & git commit -m x',
+    'x | git commit -m x',
+    '/usr/bin/git commit -m x',
+  ]) {
+    const out = decide([rule], empty(), shellBefore(command));
+    assert.equal(typeof out.result?.deny, 'string', command);
+  }
+});
+
+test('the repo commit gate denies a PR create or edit', () => {
+  const rule = repoRule('repo-commit-types.md');
+  for (const command of ['gh pr create --title x', 'gh pr edit']) {
+    const out = decide([rule], empty(), shellBefore(command));
+    assert.equal(typeof out.result?.deny, 'string', command);
+  }
+});
+
+test('the repo commit gate ignores mentions', () => {
+  const rule = repoRule('repo-commit-types.md');
+  const heredoc = ["python3 - <<'EOF'", 'print("run git log -S X to find the commit")', 'EOF'].join('\n');
+  for (const command of ['git log --grep commit', heredoc, 'echo "git log, then pick a commit"']) {
+    assert.equal(decide([rule], empty(), shellBefore(command)).result, null, command);
+  }
+});
+
+test('the repo reminder delivers at a command position only', () => {
+  const rule = repoRule('superspec-reminder.md');
+  for (const command of [
+    'openspec instructions apply --change x',
+    'npx openspec instructions apply',
+    'pnpm exec openspec instructions apply',
+  ]) {
+    const out = decide([rule], empty(), shellAfter(command));
+    assert.equal(typeof out.result?.context, 'string', command);
+  }
+  for (const command of ["grep -n 'openspec instructions' README.md", 'git log --grep push']) {
+    assert.equal(decide([rule], empty(), shellAfter(command)).result, null, command);
+  }
+});
+
+test('exempt text in a comment does not exempt', async () => {
+  const rule = pushRule();
+  assert.deepEqual(requiredRules([rule], 'git push # --dry-run'), [rule]);
+  const r = await repo();
+  const calls: any = [];
+  const out = await call(gatedHandler([rule]), r, shellBefore('git push # --dry-run'), {
+    proof: async (name: any) => {
+      calls.push(name);
+      return null;
+    },
+  });
+  assert.equal(out, null);
+  assert.deepEqual(calls, ['verify-pass'], 'the comment is masked, so the proof is resolved');
+});
+
+test('a push only inside a heredoc resolves no proof', async () => {
+  const r = await repo();
+  const calls: any = [];
+  const command = ["cat <<'EOF'", 'git push', 'EOF'].join('\n');
+  const out = await call(gatedHandler([pushRule()]), r, shellBefore(command), {
+    failClosed: (text: any) => calls.push(['arm', text]),
+    proof: async (name: any) => {
+      calls.push(['proof', name]);
+      return null;
+    },
+  });
+  assert.equal(out, null);
+  assert.deepEqual(calls, [], 'no proof is resolved and fail-closed is not armed');
+});
 
 test('a requires gate arms fail-closed before resolving a proof', async () => {
   const r = await repo();

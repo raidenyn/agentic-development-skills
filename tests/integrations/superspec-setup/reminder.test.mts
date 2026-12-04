@@ -92,6 +92,10 @@ test('stop merge adds no duplicate', async () => {
   assert.equal(check.code, 0, check.stderr);
 });
 
+test("reminder template matches this repository's copy", () => {
+  assert.equal(readFileSync(REMINDER, 'utf8'), readFileSync(join(ROOT, RULE), 'utf8'));
+});
+
 test('reminder only points', () => {
   const { fm, body } = splitRule(readFileSync(REMINDER, 'utf8'));
   const pointer = fm.split('\n').find((line) => line.startsWith('pointer: '));

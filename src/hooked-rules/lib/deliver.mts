@@ -1,6 +1,7 @@
 // Delivery at a skill, a `/<skill>` prompt or a successful command, the deny-once and proof gates, and
 // the capped join (design D2, D4, ported from veles's scripts/agent_rules.py: _moment_rules,
 // _capped_texts, _gate, _live). Pure: `decide` returns the next ledger and never mutates its arguments.
+import { maskCommand } from './mask.mts';
 import { ruleText } from './rules.mts';
 import type { Decision, Denied, Entry, Ledger } from './deliver.types.mts';
 import type { EventPayload } from '../../shared/lib/handler.types.mts';
@@ -76,7 +77,7 @@ export function stopText(rules: Rule[], change: string): string {
 
 const byName = (a: Rule, b: Rule): number => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 
-/** The command split at the shell separators a gate is matched per segment with. */
+/** The masked command split at the shell separators a gate is matched per segment with. */
 export function segments(command: string): string[] {
   return command.split(/[;&|\n]/);
 }
@@ -87,7 +88,7 @@ export function segments(command: string): string[] {
  */
 export function requiredRules(rules: Rule[], command: string): Rule[] {
   if (rules.length === 0) return [];
-  const parts = segments(command);
+  const parts = segments(maskCommand(command));
   return rules
     .filter(
       (rule) =>
@@ -150,7 +151,7 @@ export function requiresDenial(rules: Rule[], proofs: ReadonlyMap<string, string
 
 // The gate patterns a requires rule matched, per segment, as the ledger records them.
 function gatePatterns(rule: Rule, command: string): string[] {
-  const parts = segments(command);
+  const parts = segments(maskCommand(command));
   return sorted(
     rule.gates.filter((pattern) => parts.some((part) => pattern.regex.test(part))).map((pattern) => pattern.source),
   );
@@ -223,7 +224,7 @@ function toolMatches(rules: Rule[], event: EventPayload, command: string | null)
 function momentMatches(rules: Rule[], event: EventPayload): [Rule, string[]][] {
   if (event.type === 'prompt') return promptMatches(rules, event);
   if (event.type !== 'tool.after' || event.ok !== true) return [];
-  const command = event.tool?.kind === 'shell' && typeof event.command === 'string' ? event.command : null;
+  const command = event.tool?.kind === 'shell' && typeof event.command === 'string' ? maskCommand(event.command) : null;
   return toolMatches(rules, event, command);
 }
 
@@ -248,11 +249,12 @@ function moment(rules: Rule[], ledger: Ledger, event: EventPayload): Decision {
 // The deny-once rules the command matched, and the ledger after an already-confirmed rule was recorded.
 function gateRules(rules: Rule[], ledger: Ledger, command: string): { denied: Map<string, Denied>; ledger: Ledger } {
   const denied = new Map<string, Denied>();
+  const masked = maskCommand(command);
   let next = ledger;
   for (const rule of rules) {
     if (rule.requires.length > 0) continue; // follows the requires branch through requiredRules
     const patterns = sorted(
-      rule.gates.filter((pattern) => pattern.regex.test(command)).map((pattern) => pattern.source),
+      rule.gates.filter((pattern) => pattern.regex.test(masked)).map((pattern) => pattern.source),
     );
     if (patterns.length === 0) continue;
     const entry = liveEntry(next, rule);

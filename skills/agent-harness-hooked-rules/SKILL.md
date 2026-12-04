@@ -44,8 +44,8 @@ body.
 ---
 pointer: "Conventional Commits: type(scope): summary, PR titles at most 92 characters"
 skills: ["openspec-apply-change"]
-commands: ["\\bpnpm\\s+run\\s+build\\b"]
-gates: ["\\bgit\\b[^;&|\\n]*?\\scommit\\b"]
+commands: ["(?:^|[;&|\\n(`])\\s*(?:(?:[A-Za-z_]\\w*=[^\\s;&|()`]*|env|command|sudo|time|nohup|exec|nice(?:\\s+-n\\s*[^-\\s]\\S*|\\s+-\\d+)?|if|elif|while|until|then|do|else|\\{|!|timeout\\s+\\S+)\\s+)*(?:[^\\s;&|()`]*/)?pnpm\\s+run\\s+build\\b"]
+gates: ["(?:^|[;&|\\n(`])\\s*(?:(?:[A-Za-z_]\\w*=[^\\s;&|()`]*|env|command|sudo|time|nohup|exec|nice(?:\\s+-n\\s*[^-\\s]\\S*|\\s+-\\d+)?|if|elif|while|until|then|do|else|\\{|!|timeout\\s+\\S+)\\s+)*(?:[^\\s;&|()`]*/)?git(?:\\s+(?:-[Cc]\\s+(?:\"[^\"]*\"|'[^']*'|[^-\\s\"'=][^\\s\"'=]*(?:=(?:\"[^\"]*\"|'[^']*'|[^\\s\"']*))?)|--(?:git-dir|work-tree|namespace)\\s+[^-\\s]\\S*|--?\\w[\\w-]*(?:=\\S+)?))*\\s+commit\\b"]
 ---
 
 Before committing, write `type(scope): summary` with one of `feat`, `fix`, `perf`, `docs`, `chore`,
@@ -98,8 +98,8 @@ change, apply iteration and verify state, or by launch key and phase for a condu
   read also answers to each listed name's part after the last `:`, so a read of
   `skills/brainstorming/SKILL.md` matches `superpowers:brainstorming`. A prompt only matches when
   `/<name>` is its first whitespace-separated word; a mention later in the prompt does not.
-- **Command.** A command regex matches anywhere in the whole command, after a successful call only. A
-  failed command delivers nothing and records nothing.
+- **Command.** A command regex matches anywhere in the masked command (see "Match where the command
+  runs"), after a successful call only. A failed command delivers nothing and records nothing.
 - **Gate.** A fresh rule has no ledger entry, so it is undelivered, not pending. The first time a
   command matches a rule's `gates`, the call is denied with the rule's text and the rule is recorded as
   pending with the matched patterns. A retry that matches one of those pending patterns clears that
@@ -135,8 +135,8 @@ its config has not changed since. An unknown name fails as `proof <name> is not 
   passes.
 - **`exempt`.** A command segment matching any `exempt` pattern needs no proof, so `git push --dry-run`
   and `git push -n` pass. Exemption is per segment: `git push --dry-run && git push` still needs the
-  proof for the second segment. The patterns are plain regexes over the command text, so shell quoting,
-  expansion and comments are not parsed: `git push # --dry-run` is exempt.
+  proof for the second segment. Masking removes comments and quoted text first, so
+  `git push # --dry-run` is not exempt.
 - **Paths that open before arming.** These let a gated command run unchecked; CI is the backstop for all
   of them:
   - the runtime crashes, or the host kills the hook before `claude.mjs` starts;
@@ -153,10 +153,10 @@ its config has not changed since. An unknown name fails as `proof <name> is not 
   - a session started before the update whose hook snapshot keeps the old 10 s timeout;
   - a runtime hook in user or managed settings with a lower timeout, which `claude.mjs` does not read;
   - a state folder the runtime cannot create, which throws before `handle` runs;
-  - command forms the gate pattern misses: `sudo -E git push`, `$(git push)`, git aliases, `sh -c`,
-    scripts that push, `if git push; then …; fi`, `while ! git push; do …; done`, `elif`/`until`
-    forms, a quoted assignment such as `GIT_SSH_COMMAND="ssh -i k" git push`, and `gh` or MCP
-    pull-request tools;
+  - command forms the gate pattern misses: `sudo -E git push`, `$(git push)`, git aliases, commands
+    inside a quoted argument such as `bash -c`, `eval` or `ssh`, scripts that push,
+    `if git push; then …; fi`, `while ! git push; do …; done`, `elif`/`until` forms, a quoted assignment
+    such as `GIT_SSH_COMMAND="ssh -i k" git push`, and `gh` or MCP pull-request tools;
   - a push of another checkout, whose tree the proof does not check;
   - an OpenCode session owned by another folder, where only that folder's instance gates the call.
 - **A lower settings timeout denies.** A `.claude/settings.json` timeout below the mapped 30 s shrinks
@@ -289,11 +289,51 @@ This worktree is a conductor run. Before you end the turn, finish the phase by t
 Patterns are JavaScript regular expressions compiled with the `u` flag. Lookbehind is available.
 
 - With `u`, `\b` and `\w` are ASCII-only, unlike Python's `re`.
-- A pattern matches anywhere in the command; there is no implicit anchor.
+- A pattern matches anywhere in the masked command; there is no implicit anchor.
 - A pattern that does not compile is an error for its file.
 - JavaScript never throws while matching, so a pathological regex cannot cooperate with the handler's
   cancellation: the runtime's timer cannot preempt a synchronous match. The supervisor terminates the
   worker at the deadline, so the host's call still settles. Treat rule files as reviewed repo content.
+
+## Match where the command runs
+
+Before testing a rule regex, the handler masks the command: every character the shell does not run
+becomes a space. The masked text keeps the command's length, its newlines and its quote characters, so
+`^`, `\n` and segment splits see the same layout.
+
+- **Masked.** A heredoc body, the contents of a quoted string from its opening quote, including a `$'…'`
+  string, and a `#` comment from a word start.
+- **Kept.** `$(…)` and backticks inside double quotes and unquoted-delimiter heredoc bodies, because the
+  shell runs them; a heredoc's delimiter word and its closing delimiter line; newlines, quote characters
+  and the command's length.
+
+A pattern matches anywhere in this masked text, so it also matches an argument: `git log --grep commit`
+matches an unanchored `commit` gate. Start a pattern at a command position with this prefix, in a rule
+file's doubled backslashes:
+
+```text
+(?:^|[;&|\\n(`])\\s*(?:(?:[A-Za-z_]\\w*=[^\\s;&|()`]*|env|command|sudo|time|nohup|exec|nice(?:\\s+-n\\s*[^-\\s]\\S*|\\s+-\\d+)?|if|elif|while|until|then|do|else|\\{|!|timeout\\s+\\S+)\\s+)*(?:[^\\s;&|()`]*/)?
+```
+
+It matches the command start or a position after `;`, `&`, `|`, a newline, `(` or a backtick, past
+assignments, the leading words it lists and a path, so append the program to it. The assignment value
+and the path stop at the next separator instead of using `\S*`, so a long command stays fast.
+
+These commands stay unseen:
+
+- a command inside a quoted argument such as `bash -c`, `eval` or `ssh`, which the shell runs from a
+  string;
+- a `-C` or `-c` value with a quote mid-word, such as `git -C a"b" commit`, which the shipped `git`
+  patterns' global-option group (see the example rule) does not match;
+- a quoted assignment value, such as `GIT_AUTHOR_DATE="2024-01-01 00:00" git commit`, because masking
+  replaces the quoted value with spaces, so the prefix's assignment no longer reaches the program;
+- `xargs git commit`, because `xargs` is not one of the prefix's leading words;
+- a nested quoted `-C` value, such as `git -C "$(dirname "$f")" commit`, where the inner quote ends
+  the global-option group's quoted value early;
+- a `case` pattern's `)`, such as `echo "$(case $x in a) cmd ;; esac)"`, which the scanner reads as
+  the substitution's closer and masks the rest of the command.
+
+Aliases, functions and scripts stay unseen too.
 
 ## Pointer block
 

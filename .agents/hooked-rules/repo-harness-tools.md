@@ -1,7 +1,7 @@
 ---
 pointer: "Harness tools: bump tool.json, never edit assets, run harness:update"
 skills: ["agent-harness-hook-runtime", "agent-harness-verify-gate", "agent-harness-hooked-rules", "agent-harness-hook-runtime:agent-harness-hook-runtime", "agent-harness-verify-gate:agent-harness-verify-gate", "agent-harness-hooked-rules:agent-harness-hooked-rules"]
-commands: ["\\bpnpm\\s+(run\\s+)?(build|harness:update)(?=\\s|$)"]
+commands: ["(?:^|[;&|\\n(`])\\s*(?:(?:[A-Za-z_]\\w*=[^\\s;&|()`]*|env|command|sudo|time|nohup|exec|nice(?:\\s+-n\\s*[^-\\s]\\S*|\\s+-\\d+)?|if|elif|while|until|then|do|else|\\{|!|timeout\\s+\\S+)\\s+)*(?:[^\\s;&|()`]*/)?pnpm\\s+(?:run\\s+)?(?:build|harness:update)(?=\\s|$)"]
 ---
 
 This repo ships its harness tools from `src/<tool>/` as committed `.mjs` under `skills/<skill>/assets/<tool>/`.
