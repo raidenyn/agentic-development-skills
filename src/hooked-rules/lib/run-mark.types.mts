@@ -13,5 +13,37 @@ export interface RunMark {
   handoff: Handoff;
 }
 
-// A run mark's text, or absent when there is no file. Type-only: never emitted.
-export type MarkFile = { kind: 'text'; text: string } | { kind: 'absent' };
+// A small file's text with the identity from the same `fstat`, or absent when there is no file.
+// Type-only: never emitted.
+export type MarkFile = { kind: 'text'; text: string; id: MarkId } | { kind: 'absent' };
+
+// A run mark file's identity from `fstat`: a rewrite through `mv` changes the inode, so the triple is
+// how an owner record is bound to the mark it claimed. Type-only: never emitted.
+export interface MarkId {
+  ino: number;
+  mtimeMs: number;
+  size: number;
+}
+
+// The run's owner at `<git dir>/agent-harness/conductor-run.owner.json`: the session that wrote the
+// current mark, and the mark's identity at that moment. Type-only: never emitted.
+export interface RunOwner {
+  /** The launch key of the claimed mark. */
+  launchKey: string;
+  /** The phase of the claimed mark. */
+  phase: 'plan' | 'implement';
+  /** The mark's file identity when it was claimed. */
+  mark: MarkId;
+  /** The host that claimed the run, e.g. `claude-code` or `opencode`. */
+  host: string;
+  /** The session that claimed the run. */
+  sessionId: string;
+}
+
+// A run mark together with its file identity and the git directory it was read from. Type-only: never
+// emitted.
+export interface MarkRead {
+  mark: RunMark;
+  id: MarkId;
+  gitDir: string;
+}

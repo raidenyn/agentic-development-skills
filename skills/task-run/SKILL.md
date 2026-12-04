@@ -34,7 +34,7 @@ Both instructions name the fields below, one per line, as `<Field>: <value>`:
 
 ## Run mark
 
-After the worktree check of each instruction, this skill writes the mark `$(git rev-parse --git-dir)/agent-harness/conductor-run.json` in the thread's worktree; only this skill writes it, and a hand-started session writes none. Its `handoff` is `null` for a new phase, `plan-reported` or `pr-armed` after a hand-off, and `waiting` while it asks the owner. The fields and the commands are in [run-mark.md](references/run-mark.md).
+After the worktree check of each instruction, this skill writes the mark `$(git rev-parse --git-dir)/agent-harness/conductor-run.json` in the thread's worktree; only this skill writes it, and a hand-started session writes none. The session that writes the mark owns the run, so reviewers and fixers it starts in that worktree are not held. Its `handoff` is `null` for a new phase, `plan-reported` or `pr-armed` after a hand-off, and `waiting` while it asks the owner. The fields and the commands are in [run-mark.md](references/run-mark.md).
 
 ## Ask the owner
 

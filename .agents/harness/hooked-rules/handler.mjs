@@ -15,7 +15,7 @@ import {
   PROOF_RESERVE_MS,
 } from './lib/deliver.mjs';
 import { bump, holdLock, readLedgerState, withLedger } from './lib/ledger.mjs';
-import { readRunMark } from './lib/run-mark.mjs';
+import { ownerMatches, readRunMarkWithId, readRunOwner, writeRunOwner } from './lib/run-mark.mjs';
 import { loadRules, ruleText } from './lib/rules.mjs';
 import { readSession, recordSession, SESSION_LOST, sessionDir, withSession, writeSession } from './lib/session.mjs';
 import { changeRoots, finalizePending } from './lib/stops.mjs';
@@ -224,9 +224,20 @@ const keepNewest = (records) => (records.length > STOP_CAP ? records.slice(recor
 // A run stop record's phase: the launch key and phase, NUL-separated so no pair can spell another.
 const runKey = (launchKey, phase) => `${launchKey}\0${phase}`;
 
+// Whether the run is owned elsewhere: the owner record matches this mark and names another host or
+// session. The record is read only for an open phase, and a missing, unreadable, invalid or stale
+// record is no owner, so the predicate holds as before. It never throws.
+function ownedElsewhere(read, ctx) {
+  if (read.mark.handoff !== null) return false;
+  const owner = readRunOwner(read.gitDir);
+  if (owner === null || !ownerMatches(owner, read)) return false;
+  return owner.host !== ctx.host || owner.sessionId !== ctx.sessionId;
+}
+
 // The conductor predicate's part: the open run phase when its key has no run stop record, and the
 // record the same write adds. The mark is the arming, so the session's apply flag is not consulted.
-function conductorPart(state, mark, rules) {
+function conductorPart(state, conductor) {
+  const { mark, rules } = conductor;
   if (mark === null || mark.handoff !== null) return null;
   const key = runKey(mark.launchKey, mark.phase);
   const recorded = new Set((state.runStops ?? []).map((record) => runKey(record.launchKey, record.phase)));
@@ -284,12 +295,12 @@ async function releaseStop(env, session, ids, lock) {
 
 // The locked turn-end write: one part per predicate in predicate-name order, joined with one blank
 // line, every record added in the same write, and the one release that removes exactly those ids.
-function stopWrite(env, session, ctx, finalizeRules, conductorRules, mark) {
+function stopWrite(env, session, ctx, finalizeRules, conductor) {
   return (state, locked) => {
     // An event that expired while its queue turn was pending passes without a block.
     if (expired(ctx)) return null;
     if (!locked) throw new Error(SESSION_LOST);
-    const parts = [conductorPart(state, mark, conductorRules), finalizePart(state, ctx, finalizeRules)].filter(
+    const parts = [conductorPart(state, conductor), finalizePart(state, ctx, finalizeRules)].filter(
       (part) => part !== null,
     );
     if (parts.length === 0) return null;
@@ -311,7 +322,9 @@ function stopWrite(env, session, ctx, finalizeRules, conductorRules, mark) {
 // the records for both. The cheap checks run unlocked and write nothing, so a turn end that cannot
 // block costs no lock. The decision and the write are made under the session lock alone; the ledger
 // is never touched, so the stop rules stay undelivered and the next matching moment still delivers
-// them. The run mark is read once, outside the lock; a damaged mark propagates as a StopError. A
+// them. The run mark is read once with its identity, outside the lock, and for an open phase its
+// owner record: a damaged mark propagates as a StopError, while a damaged owner record is no owner
+// and a run owned elsewhere passes as no mark, so a non-owner takes no lock for the conductor. A
 // lost lock throws, so the runtime shows the manual notice and neither a block nor a record is
 // made; an unreadable receipt propagates for the same reason.
 async function stop(env, event, ctx, options) {
@@ -325,18 +338,57 @@ async function stop(env, event, ctx, options) {
   // No rule lists either switched-on predicate: nothing can block, so the turn end must not need the
   // git common dir just to find a session it will not write.
   if (conductorRules.length === 0 && finalizeRules.length === 0) return null;
-  // Only `task-run` writes the mark, and the record decision is made under the lock, so one read
-  // outside it is enough. A damaged mark fails the whole turn end open.
-  const mark = conductorRules.length > 0 ? readRunMark(ctx.repoRoot) : null;
+  // Only `task-run` writes the mark and only the claim writes the owner record, so one read outside
+  // the lock is enough. A damaged mark fails the whole turn end open; a run owned elsewhere is held
+  // by no session and records nothing in `runStops`.
+  const read = conductorRules.length > 0 ? readRunMarkWithId(ctx.repoRoot) : null;
+  const mark = read !== null && !ownedElsewhere(read, ctx) ? read.mark : null;
   const session = sessionOf(ctx);
   // The unlocked peeks only decide whether a lock is needed; both are read again under the lock.
   const finalizePeek = finalizeRules.length > 0 && readSession(session).state.applied;
   const conductorPeek = mark !== null && mark.handoff === null;
   if (!finalizePeek && !conductorPeek) return null;
-  return env.useSession(session, stopWrite(env, session, ctx, finalizeRules, conductorRules, mark), {
+  const conductor = { mark, rules: conductorRules };
+  return env.useSession(session, stopWrite(env, session, ctx, finalizeRules, conductor), {
     live: () => !expired(ctx),
     lock: ctx.lock,
   });
+}
+
+// Whether a `tool.after` may claim the run (design D2): a successful shell call of the main context
+// with a session, while the conductor predicate is switched on. `event.ok` is already checked by the
+// event switch. The rule that lists the predicate is checked by the claim itself.
+function claimable(event, ctx, options) {
+  if (!isRoot(ctx)) return false;
+  if (event.tool?.kind !== 'shell') return false;
+  if (typeof ctx.sessionId !== 'string' || ctx.sessionId === '') return false;
+  return (options.stops ?? []).includes(CONDUCTOR_PHASE_OPEN);
+}
+
+// The owner claim (design D2): the session whose shell command wrote the current run mark owns the
+// run. A matching record is never replaced, so a reviewer's shell call cannot take the run the task
+// thread owns; a stale record, or none, is replaced by the event's session. The claim is best effort:
+// the rule load, the mark read and the write all sit in one try, and every failure is dropped, so the
+// result of the `tool.after` is always the one `deliver` gives without the claim.
+function claimRun(env, event, ctx, options) {
+  const sessionId = ctx.sessionId;
+  if (!claimable(event, ctx, options) || sessionId === undefined || sessionId === '') return;
+  try {
+    const listed = loadChecked(env.load, ctx, options).rules.some((rule) => rule.stops.includes(CONDUCTOR_PHASE_OPEN));
+    if (!listed) return;
+    const read = readRunMarkWithId(ctx.repoRoot);
+    if (read === null) return;
+    if (ownerMatches(readRunOwner(read.gitDir), read)) return;
+    if (expired(ctx)) return;
+    const owner = {
+      launchKey: read.mark.launchKey,
+      phase: read.mark.phase,
+      mark: read.id,
+      host: ctx.host,
+      sessionId,
+    };
+    writeRunOwner(read.gitDir, owner);
+  } catch {}
 }
 
 // The startup diagnostic is not a moment: it waits until its keys can be recorded, so a lock
@@ -384,6 +436,7 @@ async function handleEvent(env, event, ctx) {
       return gatedCommand(env, stateDir, event, ctx, options);
     case 'tool.after':
       if (event.ok !== true) return null;
+      claimRun(env, event, ctx, options);
       return deliver(env, stateDir, event, ctx, options);
     case 'prompt':
       return deliver(env, stateDir, event, ctx, options);
