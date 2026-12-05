@@ -1,0 +1,4 @@
+// The gate regex source of the head-review rule (design D7), the exact text Task 5 writes into
+// `.agents/hooked-rules/` JSON-escaped. Test-only: outside `src/`, so the build never ships it.
+export const GATE_SOURCE =
+  '(?:^|[;&|\\n(`])\\s*(?:(?:[A-Za-z_]\\w*=[^\\s;&|()`]*|env|command|sudo|time|nohup|exec|nice(?:\\s+-n\\s*[^-\\s]\\S*|\\s+-\\d+)?|if|elif|while|until|then|do|else|\\{|!|timeout\\s+\\S+)\\s+)*(?:[^\\s;&|()`]*/)?gh(?:\\s+(?:-R|--repo)(?:=|\\s+|(?=[^\\s=]))(?:"[^"]*"|\'[^\']*\'|\\S+))*\\s+pr(?:\\s+(?:-R|--repo)(?:=|\\s+|(?=[^\\s=]))(?:"[^"]*"|\'[^\']*\'|\\S+))*\\s+(?:ready|merge)\\b';

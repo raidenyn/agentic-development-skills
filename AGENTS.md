@@ -38,6 +38,7 @@ Agent hooks run `node scripts/verify.mts` on edits, ticked tasks and turn end (`
 - Functions have lint-enforced complexity and length limits: write small single-purpose functions, never suppress or raise a limit — .agents/hooked-rules/repo-function-size.md
 - Harness event contract: tell the user what a change may break before acknowledging; non-additive changes raise event.version — .agents/hooked-rules/repo-harness-event-contract.md
 - Harness tools: bump tool.json, never edit assets, run harness:update — .agents/hooked-rules/repo-harness-tools.md
+- Ready and merge need a Head review line that covers the PR head — .agents/hooked-rules/repo-head-review-ready.md
 - Push only after verify passed for the current tree — .agents/hooked-rules/repo-push-verified.md
 - Search: repo-search first for where/why; grep for exact strings, YAML and extensionless files — .agents/hooked-rules/repo-search-first.md
 - After apply and at a stop before finalize, reread openspec instructions apply; read this file then if it was not. — .agents/hooked-rules/repo-superspec-finalize.md
