@@ -1,0 +1,76 @@
+# Head review gate
+
+A Superspec finalize step writes one line into the PR body's orientation section:
+`Head review: <rounds> rounds, reviewer <model>, <outcome>, head <sha>`. The `head-review` check reads
+that line and denies a ready or merge command while a later commit is not covered by it.
+
+## What it checks
+
+- It applies to a PR that changes a path under `openspec/changes/`. Any other PR passes with a notice. In
+  CI a draft PR also passes with a notice, because it cannot merge.
+- The PR body needs a `Head review:` line (any outcome; a `Head review stopped` line never counts) whose
+  `<sha>` is an ancestor of the PR head (`headRefOid` on GitHub, not local `HEAD`).
+- Every commit between that sha and the head, outside the base branch, must be exempt: a one-parent
+  commit that changes only paths under `openspec/changes/`, or a merge of the base branch whose tree
+  equals the automatic merge of its parents (no hand-resolved conflict).
+- Otherwise it fails, names the oldest commit not covered and says what to do. It needs Git 2.38 or
+  newer (`git merge-tree --write-tree`); an older Git, a missing `gh`, no login, offline and a timeout
+  each have their own failure text. A missing `git` ends with the PR's recovery line.
+
+## The agent gate
+
+Copy `.agents/hooked-rules/repo-head-review-ready.md` from this repository into the target's
+`.agents/hooked-rules/`. It gates `gh pr ready` and `gh pr merge` (with `-R`/`--repo` before or after
+`pr`), exempts `gh pr ready --undo` and `gh pr merge --disable-auto`, and has `requires: ["head-review"]`.
+The handler resolves `head-review` itself, with the gated command in hand, so it checks the PR the
+command names (number, URL or branch), else the current branch's PR. Then regenerate the pointer block
+(`pointers`).
+
+A denial ends with the recovery: run the finalize head review (step 9) on the current head (first
+`gh pr ready <n> --undo` if the PR is ready), then `gh pr ready <n>` and `gh pr merge <n> --auto` again.
+The owner can run the command by hand.
+
+## The CLI command
+
+    node .agents/harness/hooked-rules/cli.mjs head-review [--pr X] [--ci] [--repo DIR]
+
+`--pr` takes a number, URL or branch (default: the current branch's PR); `--ci` lets a draft pass;
+`--repo DIR` picks the checkout. Exit code 0 passes (a notice may print), 1 fails with the text on
+stderr; an unknown command exits 2. The check ends about 17 s before the proof's cutoff, deletes its
+private refs under `refs/agent-harness/head-review/` and sweeps stale ones.
+
+## The workflow
+
+Copy `.github/workflows/head-review.yml`. It runs on `pull_request` (`opened`, `edited`, `synchronize`,
+`reopened`, `ready_for_review`) with a read-only token and a per-PR `concurrency` group, checks out the
+base commit with full history and runs the base commit's copy of the CLI with `gh auth setup-git`, so a
+PR cannot weaken the check. A base without `lib/head-review.mjs` passes with a notice (the PR that adds
+the check). The finalize step pushes before it edits the body, so that push's run fails until the body
+edit's run passes.
+
+## Owner settings
+
+- Add `head-review` to the required status checks of the `main` ruleset. Without it a push after
+  auto-merge is armed merges unreviewed.
+- Guard `.github/workflows/`: a PR can edit the workflow itself; only the check's code comes from the
+  base commit.
+
+## Open paths
+
+The gate and the check do not stop:
+
+- `gh api` merges and the web UI; CI is the backstop only where `head-review` is a required check.
+- A push after auto-merge is armed, unless `head-review` is required.
+- An option value that spells an exempt word (`gh pr merge 5 --auto --subject --undo`, `--disable-auto`):
+  exemption is decided on the segment text, so the rule does not apply (CI still does).
+- A `GH_REPO=` or `GH_HOST=` assignment before `gh`: denied, not checked. An `export GH_REPO=x/y` in an
+  earlier segment is not seen. A fork clone whose `origin` is the fork, or a renamed repository whose
+  `origin` has the old name, fails.
+- A continuation before the subcommand (`gh pr \` then `merge 5`) is not matched; one after it is denied.
+- A second call inside an exempt segment (`gh pr merge 5 --auto $(gh pr ready 5 --undo)`).
+- A multi-line quoted `--body` splits the segment and is denied; use `--body-file`.
+- Prefix forms the gate pattern misses: `X=$(cmd) gh …`, quoted assignments (`GH_REPO="x/y" gh …`),
+  `time -p`, `env -u X`, `sudo -E`, `xargs gh …`, `bash -c "gh …"`.
+- The Superspec schema has no step that returns from step 11 to the head review (a fork follow-up).
+- The record is self-attested: whoever can edit the PR body can write a `Head review:` line, so the
+  check stops an accidental merge of an unreviewed head, not a deliberate bypass.

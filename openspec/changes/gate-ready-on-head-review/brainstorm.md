@@ -92,6 +92,11 @@ Source: criteria
 
 ## Decided without you
 
+- Owner settings (listed in the PR, not done here): add `head-review` to the `main` ruleset's required checks; guard `.github/workflows/`.
+- Open paths (named in `references/head-review.md`): `gh api` and the web UI; a push after auto-merge is armed without a required check; an option value that spells `--undo` or `--disable-auto` makes the segment exempt; a `GH_REPO`/`GH_HOST` assignment is denied rather than checked; a continuation before the subcommand; an `export GH_REPO` in an earlier segment; a fork clone whose `origin` is the fork; a second call inside an exempt segment; a multi-line `--body` (use `--body-file`); prefix forms (`X=$(cmd) gh`, quoted assignments, `time -p`, `env -u`, `sudo -E`, `xargs`, `bash -c`); the record is self-attested.
+- Superspec fork follow-up: a step that returns from step 11 to the step 9 head review.
+- After `harness:update`, an OpenCode session must be restarted to load the 0.9.0 handler (Claude Code loads the handler per hook call).
+- A missing `git` ends with the PR's recovery line, not the no-PR line, since it is found after the PR is read.
 - Review mode: per-artifact (criteria: scope, small work and sensitive area fail)
 - Record read by the gate: the PR body's `Head review:` line, since #145 closed without a separate review record (assumption in the issue contradicted by the code; the line is what schema step 10 already reads).
 - Gate also covers plain `gh pr merge` (it merges at once, which is worse than auto-merge); `--disable-auto` is exempt.
