@@ -19,12 +19,21 @@ that line and denies a ready or merge command while a later commit is not covere
 
 ## The agent gate
 
-Copy `.agents/hooked-rules/repo-head-review-ready.md` from this repository into the target's
-`.agents/hooked-rules/`. It gates `gh pr ready` and `gh pr merge` (with `-R`/`--repo` before or after
+Save this as `.agents/hooked-rules/repo-head-review-ready.md` in the target repository. It gates `gh pr ready` and `gh pr merge` (with `-R`/`--repo` before or after
 `pr`), exempts `gh pr ready --undo` and `gh pr merge --disable-auto`, and has `requires: ["head-review"]`.
 The handler resolves `head-review` itself, with the gated command in hand, so it checks the PR the
 command names (number, URL or branch), else the current branch's PR. Then regenerate the pointer block
 (`pointers`).
+
+````markdown
+---
+pointer: "Ready and merge need a Head review line that covers the PR head"
+gates: ["(?:^|[;&|\\n(`])\\s*(?:(?:[A-Za-z_]\\w*=[^\\s;&|()`]*|env|command|sudo|time|nohup|exec|nice(?:\\s+-n\\s*[^-\\s]\\S*|\\s+-\\d+)?|if|elif|while|until|then|do|else|\\{|!|timeout\\s+\\S+)\\s+)*(?:[^\\s;&|()`]*/)?gh(?:\\s+(?:-R|--repo)(?:=|\\s+|(?=[^\\s=]))(?:\"[^\"]*\"|'[^']*'|\\S+))*\\s+pr(?:\\s+(?:-R|--repo)(?:=|\\s+|(?=[^\\s=]))(?:\"[^\"]*\"|'[^']*'|\\S+))*\\s+(?:ready|merge)\\b"]
+requires: ["head-review"]
+exempt: ["\\bready\\b.*\\s--undo(?=[\\s)`]|$)", "\\bmerge\\b.*\\s--disable-auto(?=[\\s)`]|$)"]
+---
+Mark a PR ready or merge it only when its description has a `Head review:` line that covers the PR head commit. Add or update that line after a review of the current head, then run the command again. The owner can run the command by hand.
+````
 
 A denial ends with the recovery: run the finalize head review (step 9) on the current head (first
 `gh pr ready <n> --undo` if the PR is ready), then `gh pr ready <n>` and `gh pr merge <n> --auto` again.
@@ -36,17 +45,64 @@ The owner can run the command by hand.
 
 `--pr` takes a number, URL or branch (default: the current branch's PR); `--ci` lets a draft pass;
 `--repo DIR` picks the checkout. Exit code 0 passes (a notice may print), 1 fails with the text on
-stderr; an unknown command exits 2. The check ends about 17 s before the proof's cutoff, deletes its
+stderr; an unknown command exits 2. A usage error (an unknown argument, `--pr` without a value,
+`--pr` or `--ci` on another command) exits 1 with the usage text. The CLI gives the check 60 s; in the
+gate it ends at the handler's deadline minus 2.6 s, 1.1 s before the proof's cutoff. It deletes its
 private refs under `refs/agent-harness/head-review/` and sweeps stale ones.
 
 ## The workflow
 
-Copy `.github/workflows/head-review.yml`. It runs on `pull_request` (`opened`, `edited`, `synchronize`,
+Save this as `.github/workflows/head-review.yml`. It runs on `pull_request` (`opened`, `edited`, `synchronize`,
 `reopened`, `ready_for_review`) with a read-only token and a per-PR `concurrency` group, checks out the
 base commit with full history and runs the base commit's copy of the CLI with `gh auth setup-git`, so a
 PR cannot weaken the check. A base without `lib/head-review.mjs` passes with a notice (the PR that adds
 the check). The finalize step pushes before it edits the body, so that push's run fails until the body
 edit's run passes.
+
+```yaml
+name: Head review
+
+# pull_request, not pull_request_target: the job needs no secrets, only a read-only token.
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: head-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  head-review:
+    runs-on: ubuntu-latest
+    steps:
+      # Run the check from the base commit, never from the PR, so a PR cannot weaken it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Check that the head review covers the PR head
+        run: |
+          if [ ! -f .agents/harness/hooked-rules/lib/head-review.mjs ]; then
+            echo "::notice::The base commit has no head-review check yet; skipping."
+            exit 0
+          fi
+          gh auth setup-git
+          node .agents/harness/hooked-rules/cli.mjs head-review --pr "$PR" --ci
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+```
 
 ## Owner settings
 

@@ -16,8 +16,8 @@
 
 ## 4. Docs, version and install
 
-- [ ] 4.1 Add item `C16. Review covers the merged head` after C15 in `skills/harness-audit/SKILL.md` (design D10, `harness-audit-checklist` delta), with no concrete tool named and every earlier ID, title and priority unchanged.
-- [ ] 4.2 Document in `skills/agent-harness-hooked-rules/SKILL.md` the built-in `head-review` proof, the rule, the CLI command, the workflow to copy, and the open paths, the exempt-word case and the self-attested record (specs "Head-review known open paths", "Head-review exempt words in option values", "Head-review record is self-attested"), the details in a new `references/head-review.md` linked from the skill; list the same open paths, and the owner settings (`head-review` as a required check of the `main` ruleset, guarding `.github/workflows/`, the superspec fork follow-up), under "Decided without you" in `brainstorm.md`, so finalize copies them into the PR body.
-- [ ] 4.3 Bump `version` in `src/hooked-rules/tool.json` to `0.9.0`, run `pnpm run harness:update`, then `node scripts/skills.mts validate`, `claude plugin validate .` and `pnpm run check`, all passing.
+- [x] 4.1 Add item `C16. Review covers the merged head` after C15 in `skills/harness-audit/SKILL.md` (design D10, `harness-audit-checklist` delta), with no concrete tool named and every earlier ID, title and priority unchanged.
+- [x] 4.2 Document in `skills/agent-harness-hooked-rules/SKILL.md` the built-in `head-review` proof, the rule, the CLI command, the workflow to copy, and the open paths, the exempt-word case and the self-attested record (specs "Head-review known open paths", "Head-review exempt words in option values", "Head-review record is self-attested"), the details in a new `references/head-review.md` linked from the skill; list the same open paths, and the owner settings (`head-review` as a required check of the `main` ruleset, guarding `.github/workflows/`, the superspec fork follow-up), under "Decided without you" in `brainstorm.md`, so finalize copies them into the PR body.
+- [x] 4.3 Bump `version` in `src/hooked-rules/tool.json` to `0.9.0`, run `pnpm run harness:update`, then `node scripts/skills.mts validate`, `claude plugin validate .` and `pnpm run check`, all passing.
 
 After the last task: write the receipt and verify as the `apply:` block of `openspec/schemas/superspec/schema.yaml` says.
