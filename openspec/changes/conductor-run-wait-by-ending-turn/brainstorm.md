@@ -1,0 +1,101 @@
+## Design Summary
+
+Issue #152: in #126's run of #108 the task thread would not end its turn while a subagent ran. It
+filled about 3.3 hours with 76 `sleep` calls, polling subagents with `git log` and CI with
+`gh pr checks`, and that waiting led to two more bugs (#145, #148). The only text this repository
+controls on that path is the conductor rule, which says "hand off the phase before you stop"; nothing
+says that ending the turn is how a run waits.
+
+The fix is text only, in the two places a task thread reads:
+
+- `skills/task-run/SKILL.md` gets a **Waiting** rule: end the turn to wait for work whose end the host
+  reports to the thread (a subagent, a background command on Claude Code, a pull request T3's
+  `watch_pull_request` watches), and run other work in the foreground with the host's longest timeout.
+  The stop hook does not hold a turn while host subagents run; other waits meet the phase's one
+  conductor stop, after which the thread ends the turn again. Wait on checks with `watch_pull_request`,
+  else `gh pr checks --watch` once the Ready gate's required checks are reported. Never poll; the Ready
+  gate's own waits are not polling.
+- `.agents/hooked-rules/repo-conductor-run.md`, which the conductor stop block carries, says the same in
+  short. The copy of this rule in
+  `skills/agent-harness-hooked-rules/SKILL.md` is updated to match.
+
+Observed behaviour backing the claim: `turn.end` carries `background`, the number of the ending agent's
+subagents still running (`openspec/specs/agent-hook-runtime/spec.md`, from Claude Code's
+`background_tasks` and OpenCode's child lifecycle), and `conductor-phase-open` lets a turn end with
+`background` above 0 pass with nothing recorded (`openspec/specs/conductor-phase-stop/spec.md`, "turn ends
+that pass"). No code changes.
+
+## Alternatives Considered
+
+### Alternative A: Text in task-run and the conductor rule (chosen)
+- **Approach**: Say in `task-run` and in the conductor rule that ending the turn is how a run waits, and
+  how to wait on the pull request.
+- **Pros**: Exactly what the issue expects; no contract change; the hook already behaves this way.
+- **Cons**: Cannot override a host's own tool text ("don't sit idle"), whose source was not found.
+- **Why chosen**: It fixes the only line the repository controls and states the hook's real behaviour.
+
+### Alternative B: A new hand-off value for waiting on the pull request
+- **Approach**: Add `handoff: "pr-watching"` (or similar) to the run mark so a turn that ends while
+  watching the pull request is never held.
+- **Pros**: The implement phase would not see the one-time conductor block while it waits on checks.
+- **Cons**: Changes the run mark contract and the predicate's validity rule; a current predicate fails
+  open on an unknown value; much larger than the issue.
+- **Why not chosen**: The block happens at most once per phase and its text already tells the agent to
+  say it is waiting and end the turn; not worth a contract change.
+
+### Alternative C: Make the stop hook detect polling
+- **Approach**: A hooked rule that warns on `sleep` or repeated `gh pr checks` in a conductor run.
+- **Pros**: Catches the behaviour directly.
+- **Cons**: Pattern matching on commands is brittle, and a warning still does not tell the agent the
+  right way to wait.
+- **Why not chosen**: The missing piece is the instruction, not detection.
+
+## Agreed Approach
+
+Alternative A. Issue #152's "Expected" list is the approved design: the change implements exactly
+those three points and adds the matching sentence to the conductor rule's copy in
+`agent-harness-hooked-rules`.
+
+## Key Decisions
+
+- The conductor rule also names the watched pull request, not only subagents: in the implement phase a
+  turn that ends while T3 watches the pull request has `background` 0 and is blocked once; the rule's
+  text then tells the agent that waiting is a correct reason to end the turn again.
+- `gh pr checks --watch` is the fallback because it blocks in the foreground and ends by itself; it is
+  not a polling loop the agent writes.
+- `task-run` stays under its 85-line limit: the Waiting rule is one bullet under Rules.
+- No change to the phase report's "no background command" step: by the plan step the subagents have
+  finished.
+
+## Review mode
+
+Mode: batch
+Source: criteria
+- Scope (2 or fewer capabilities): holds — `task-run-thread` and `hooked-rules-delivery`, both modified
+- No breaking spec change: holds — six ADDED requirements, nothing MODIFIED, REMOVED or RENAMED
+- No migration: holds — text only; no data, config or install change
+- Small work (8 or fewer checkboxes): holds — about 5 checkboxes expected
+- No sensitive area: holds — no security, permissions, money or data loss; no Ask or Stop row of the decision policy applies
+Re-check: holds
+Batched review: 2 rounds, clean (Fable re-review: 2 rounds, clean)
+
+## Decided without you
+
+- Review mode: batch (Source: criteria).
+- Re-check: holds
+- Batched review: 2 rounds, clean (Fable re-review: 2 rounds, clean)
+- Reviewer: separate child agent on the session's own model (no run mark, no owner instruction); cap 5.
+- Reviewer: fable for planning reviews (owner instruction: "Review with Fable. Max 5 times."); run as `claude -p --model fable --permission-mode plan`, without an effort flag; owner-requested re-review of the batched review, cap 5.
+- Reviewer: opus for all reviews (owner instruction: "Use Opus for review"); run as `claude -p --model opus --permission-mode plan`, without an effort flag.
+- Batched review round 1 low finding not taken: no clause for a wake after `pr-armed`, since "Implement from the saved files" already says the thread does nothing with the pull request after that point; round 2 agreed.
+- Batched review low findings fixed: proposal wording brought in line with design and deltas; plan's test assertion formatted for Biome's 120-column width.
+- Fable review round 1 (0 critical, 2 high, 5 low), all fixed: end the turn only for waits whose end the host reports (subagent, background command on Claude Code, pull request T3 watches), else foreground; "delegate" dropped; the Ready gate's bounded waits are not polling and `gh pr checks --watch` runs only once required checks are reported; "and reviews" dropped; evidence for each wake kind and for `watch_pull_request` cited in design.md; Review Focus reason corrected; why waiting belongs in `task-run` and two new risks added to design.md.
+- Fable review round 2 (0 critical, 0 high, 4 low), ended clean; lows fixed: "bounded" dropped for the Ready gate's waits; `watch_pull_request` once per wait, with `gh pr checks --watch` after a wake that leaves a check unfinished or with no required check, plus a scenario and a risk; the once-per-phase clause added to the conductor rule requirement and pinned in the test; the Waiting rule marked as part of the conductor protocol, not a phase step.
+- Treated issue #152's "Expected" list as the approved design (the change was fast-forwarded from the issue); decided the rest by `openspec/decision-policy.md`.
+- The conductor rule's text also covers waiting on a watched pull request, so the one-time conductor block in the implement phase reads as a reason to end the turn again.
+- Updated the example copy of the conductor rule in `skills/agent-harness-hooked-rules/SKILL.md` to match the repository's rule.
+
+## Open Questions
+
+- Where "don't sit idle" comes from (probably OpenCode's own tool text) is still unknown; this change
+  does not depend on it.
