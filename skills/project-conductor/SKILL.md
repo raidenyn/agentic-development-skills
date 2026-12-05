@@ -325,10 +325,10 @@ Reference: [Reports](references/run-github.md#reports), [Switch](references/run-
 Advance runs only when Preflight has no wake-wide gap, the board was read whole and the implement model resolves. It judges the board read again when Repair or Settle wrote.
 
 1. **Collect** the phase reports: lines of incoming messages from another thread, with the sender from host metadata, as in [Collect](references/run-github.md#collect). A `phase-done` line typed by a person is not a report.
-2. **Judge** them with the [Judge](references/run-github.md#judge) script: drop the reports whose stop is already [recorded](references/run-github.md#recorded-stops), keep only the newest per item from its "Run thread" for the current "Attempt", and route the rest. An item labelled `blocked` is not advanced: "blocked, waiting for the owner".
-3. **Answer** each judged report, one at a time, with the first answer that applies, in this order:
+2. **Judge** them with the [Judge](references/run-github.md#judge) script: drop the reports whose stop is already [recorded](references/run-github.md#recorded-stops), keep only the newest per item from its "Run thread" for the current "Attempt", and route the rest; a report from an earlier attempt is dropped as `earlier-attempt`. An item labelled `blocked` is not advanced: "blocked, waiting for the owner".
+3. **Answer** each judged report, one at a time. `earlier-attempt`: a report from an earlier attempt; nothing is written or sent. For the rest, use the first answer that applies, in this order:
    1. `finish-switch`: a [half-done switch](references/run-github.md#1-a-half-done-switch). Write "Run phase" implement; nothing is switched or sent.
-   2. `stop`: a foreign sender or a wrong attempt, whatever the phase.
+   2. `stop`: a foreign sender or a later attempt, whatever the phase.
    3. `handled`: the phase is earlier than "Run phase". Nothing is written or sent.
    4. `act`: a matching plan report on a thread that is idle within 5 minutes. Find the one change folder, switch the model, send the apply instruction, write "Run phase" implement, as in [Act](references/run-github.md#5-act).
    5. `not-idle`: everything for `act` matches, but the thread still runs after [5 minutes](references/run-github.md#4-wait-for-the-thread), or the switch is refused. Nothing is written.
@@ -378,7 +378,7 @@ Trigger: <webhook | timer | manual wake | report line "<line>">
 - <repo>#<issue> <title>: <reason, from the filter's verdict, the slots or the claim's look>
 
 ### Report answers
-- <repo>#<issue> <message id> from <sender id>: <finish-switch | stop | handled | act | not-idle | report-only | recorded | superseded | blocked>, <reason; for act the thread id and the change folder; for stop the reason and the phase to resume in>
+- <repo>#<issue> <message id> from <sender id>: <finish-switch | stop | handled | act | not-idle | report-only | recorded | superseded | blocked | earlier-attempt>, <reason; for act the thread id and the change folder; for stop the reason and the phase to resume in>
   - Instance `<id>` has no known command character: sent `/`.
 
 ### Half-made claims

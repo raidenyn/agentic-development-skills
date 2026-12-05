@@ -929,7 +929,9 @@ The script keeps, drops and routes the reports, in this order:
 1. **Collect.** It keeps the reports of the triggering message, and every well-formed report that names an item in a run and is not older than that item's claim time. Every other report is left out, without a line.
 2. **Drop recorded stops.** A report whose stop an agent comment records, by its message id, sender and line, is `recorded`, whether or not the label is still there. It is not judged again.
 3. **Newest per item.** Of the reports from an item's "Run thread" whose attempt equals its "Attempt", only the newest (the highest `position`, then the latest line) is judged. The others are `superseded`: reported, never stopped. This holds for the triggering message too. When the newest is `recorded`, the next older one becomes the newest and is judged; this is intended: the stop comment names only the report it stopped, and the owner removing `blocked` is the decision to resume, so that report may act at the next wake.
-4. **Judge the rest, one at a time.** That includes the reports from other senders, and the reports from the "Run thread" with another attempt.
+4. **Judge the rest, one at a time.** That includes the reports from other senders, and the reports from the "Run thread" with a later attempt.
+
+   A report for an earlier attempt than "Attempt" is `earlier-attempt`, whatever its sender and labels: it is never kept, superseded or stopped.
 
 ```bash
 cat > <work>/judge.jq <<'EOF'
@@ -992,7 +994,8 @@ The claimed branch is the item's one linked branch. GitHub unlinks that branch a
 | `recorded` | Its stop is already recorded. One report line, nothing else. |
 | `superseded` | A newer report from the "Run thread" for this attempt exists. One report line, nothing else. |
 | `report-only malformed`, `report-only unreadable`, `report-only not-a-task`, `report-only incomplete-claim` | Answer `report-only`, with that reason. `unreadable`: the issue's timeline or comments could not be read; the report is judged again at the next wake. |
-| `blocked`, `blocked overflow:labels` | The item is labelled `blocked`, or its labels overflow their page. Advance does not act on it: "blocked, waiting for the owner". The report stays kept, and is judged at the first wake after the label is gone. |
+| `earlier-attempt` | A report for an earlier attempt than "Attempt". One report line, nothing else. |
+| `blocked`, `blocked overflow:labels` | The item is labelled `blocked`, or its labels overflow their page. Advance does not act on it: "blocked, waiting for the owner". The report stays kept, and is judged at the first wake after the label is gone. An earlier-attempt report is never kept. |
 | `stop foreign-sender`, `stop wrong-attempt` | Answer `stop` by [Stop](#stop). |
 | `handled` | Answer `handled`. |
 | `check` | Go on in [Switch](#switch). |
@@ -1006,7 +1009,7 @@ Answer each judged report with the first answer that applies, in this order. Anc
 | # | Answer | Applies when |
 |---|---|---|
 | 1 | `finish-switch` | The report is from the "Run thread" for the current "Attempt", "Run phase" is plan, and the thread already holds the apply message for this launch key and the report's `head`. |
-| 2 | `stop` | The report names a complete claim, and its sender is not the "Run thread", or its attempt is not "Attempt", whatever the phase. |
+| 2 | `stop` | The report names a complete claim, and its sender is not the "Run thread", or its attempt is later than "Attempt", whatever the phase. |
 | 3 | `handled` | The report is from the "Run thread" for the current "Attempt", and its phase is earlier than "Run phase". |
 | 4 | `act` | Only a plan report while "Run phase" is plan, from the "Run thread" for the current "Attempt", with `seq` 1 and `head` equal to the remote head of the claimed branch, on a thread that is idle within 5 minutes. |
 | 5 | `not-idle` | Everything for `act` matches, but the thread still runs after 5 minutes, or the switch is refused. |
@@ -1113,7 +1116,7 @@ A stop puts the label `blocked` on the issue and an agent comment that records t
 | Case | Reason |
 |---|---|
 | foreign sender | sent by thread <sender id>, not by the Run thread <run thread> |
-| wrong attempt | attempt=<attempt of the report>, but Attempt is <Attempt> |
+| later attempt | attempt=<attempt of the report>, but Attempt is <Attempt> |
 | later phase | phase <phase> is later than Run phase <Run phase> |
 | `seq` | seq=<seq>, but phase <phase> expects seq=<place> |
 | head | head <head> is not the remote head <remote head> of <branch>; or <branch> has no remote head |
@@ -1195,7 +1198,13 @@ Read the label again: the lookup must now print `exit 0`. When the create fails,
 
 ## Instructions
 
-The texts sent to a task thread, verbatim. Replace only the placeholders; `<repo>` is the item's own repository and `<board URL>` the board of [Identity](#identity). `<sha of your pushed commit>` in the start instruction is not a placeholder of the conductor: leave it as written, for the thread to fill. `<model.review cell, or none>` is the `Review model` line: `.model.review` of `<work>/settings.json`, as written, or `none` when it is null. `<reviewRounds>` is the `Review rounds` line: `.reviewRounds`. `<start review sentence>` is ` Use <cell> for review.` (with its leading space) and `<apply review sentence>` is `. Use <cell> for review.`, `<cell>` being `.model.review` as written; when `.model.review` is null or `none`, both are empty, so each line ends as written before it. The wake copies the review cell and the rounds as written and resolves nothing; never resolve review. `<c>` is the command character of the receiving turn, below; `<change>` is the change folder found at the reported head, as [Apply](#apply) says. Anchor: `#instructions`.
+The texts sent to a task thread, verbatim. Replace only the placeholders; `<repo>` is the item's own repository and `<board URL>` the board of [Identity](#identity). `<sha of your pushed commit>` in the start instruction is not a placeholder of the conductor: leave it as written, for the thread to fill. `<attempt>` in the start instruction is 1 from [Claim](#claim) and `<n>` from [Restart](#restart). `<restart sentences>` is empty for attempt 1. For attempt 2 or more it is this paragraph, then a blank line:
+
+```text
+This is attempt <attempt>; the branch keeps the earlier attempts' work. When it already adds a folder under openspec/changes/, continue in that folder and never add a second one. When it already has an open pull request for this issue, that is the task's pull request: update it and open no other.
+```
+
+`<model.review cell, or none>` is the `Review model` line: `.model.review` of `<work>/settings.json`, as written, or `none` when it is null. `<reviewRounds>` is the `Review rounds` line: `.reviewRounds`. `<start review sentence>` is ` Use <cell> for review.` (with its leading space) and `<apply review sentence>` is `. Use <cell> for review.`, `<cell>` being `.model.review` as written; when `.model.review` is null or `none`, both are empty, so each line ends as written before it. The wake copies the review cell and the rounds as written and resolves nothing; never resolve review. `<c>` is the command character of the receiving turn, below; `<change>` is the change folder found at the reported head, as [Apply](#apply) says. Anchor: `#instructions`.
 
 Command character: `<c>` comes from the provider instance of the model the receiving turn runs on, `.model.plan` for Start and `.model.implement` for Apply, split as in [Models](#models) step 1. An instance other than `claudeAgent` and `opencode` adds the wake report line "Instance `<id>` has no known command character: sent `/`.".
 
@@ -1207,25 +1216,25 @@ Command character: `<c>` comes from the provider instance of the model the recei
 
 ### Start
 
-Sent as the `message` of the launch in [Claim](#claim):
+Sent as the `message` of the launch in [Claim](#claim) and [Restart](#restart):
 
 ```text
 <c>openspec-ff-change within <c>task-run: plan the task of the issue below; follow its Start section; its task file is the design approval.<start review sentence>
 
 Issue: https://github.com/<repo>/issues/<issue>
-Launch key: <repo>#<issue> attempt 1
-Attempt: 1
+Launch key: <repo>#<issue> attempt <attempt>
+Attempt: <attempt>
 Branch: <branch>
 Board: <board URL>
 Conductor thread: <conductor id>
 Review model: <model.review cell, or none>
 Review rounds: <reviewRounds>
 
-Load the task-run skill before the first write: it checks the worktree and writes the run mark.
+<restart sentences>Load the task-run skill before the first write: it checks the worktree and writes the run mark.
 
 This worktree is on the branch <branch>. Work only on it, and push with `git push -u origin HEAD`. When the planning files are pushed, send these two lines to the conductor thread, in queue mode with a fresh context, with head set to the sha of your pushed commit:
 
-phase-done <repo>#<issue> attempt=1 phase=plan seq=1 head=<sha of your pushed commit>
+phase-done <repo>#<issue> attempt=<attempt> phase=plan seq=1 head=<sha of your pushed commit>
 Run one wake of the project-conductor skill for this board.
 ```
 
