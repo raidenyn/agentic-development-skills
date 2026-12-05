@@ -33,6 +33,13 @@ function read(command: string): ReturnType<typeof readTarget> {
   return readTarget(GATES, segment.masked, segment.original);
 }
 
+test('the earliest match in the text wins over the first gate in list order', () => {
+  const gates = [/gh pr merge\b/, /gh pr ready\b/];
+  const text = 'gh pr ready 5; gh pr merge 6';
+  const target = readTarget(gates, text, text);
+  assert.ok('error' in target, JSON.stringify(target));
+});
+
 const selector = (command: string): string | null => {
   const target = read(command);
   assert.ok(!('error' in target), `unexpected error for ${command}: ${JSON.stringify(target)}`);

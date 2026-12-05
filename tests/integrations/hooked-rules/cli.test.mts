@@ -711,6 +711,7 @@ test('arguments that do not fit the command exit 1 with the usage text', async (
   for (const args of [
     ['install', '--pr', '5'],
     ['head-review', '--pr'],
+    ['head-review', '--pr', '--ci'],
     ['head-review', '--check'],
   ]) {
     const out = await f.run(...args);
@@ -732,6 +733,9 @@ test('execRunner reports a missing program, a timeout and truncated output', asy
   assert.equal(slow.timedOut, true);
   const big = await run([process.execPath, '-e', 'process.stdout.write("x".repeat(2097152))'], 5000);
   assert.equal(big.truncated, true);
-  const ok = await run([process.execPath, '-e', 'process.stdout.write(process.env.GIT_TERMINAL_PROMPT)'], 5000);
-  assert.deepEqual([ok.code, ok.stdout, ok.truncated], [0, '0', false]);
+  const ok = await run(
+    [process.execPath, '-e', 'process.stdout.write(process.env.GIT_TERMINAL_PROMPT + process.env.GH_PROMPT_DISABLED)'],
+    5000,
+  );
+  assert.deepEqual([ok.code, ok.stdout, ok.truncated], [0, '01', false]);
 });

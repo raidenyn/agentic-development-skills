@@ -27,7 +27,7 @@ const FIELDS = 'number,url,body,headRefOid,baseRefName,isDraft';
 const MARKER = '<!-- superspec:orientation -->';
 const DECIDED = '## Decided without you';
 const CANDIDATE = /^(?:- )?Head review: /;
-const RECORD = /^(?:- )?Head review: .*, head ([0-9a-f]{7,40})\s*$/;
+const RECORD = /^(?:- )?Head review: .*, head ([0-9a-f]{7,40})\s*$/i;
 const CHANGES = 'openspec/changes/';
 const REF_ROOT = 'refs/agent-harness/head-review/';
 const STALE_REF = /^refs\/agent-harness\/head-review\/\d+-(\d+)-[^/]+\//;
@@ -63,7 +63,7 @@ export function parseRecord(body) {
   if (candidates.length === 0) return { error: 'no Head review line' };
   if (candidates.length > 1) return { error: 'several Head review lines' };
   const match = RECORD.exec(candidates[0]);
-  return match === null ? { error: 'the Head review line names no head sha' } : { sha: match[1] };
+  return match === null ? { error: 'the Head review line names no head sha' } : { sha: match[1].toLowerCase() };
 }
 
 /**

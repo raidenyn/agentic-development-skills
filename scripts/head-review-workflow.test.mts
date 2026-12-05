@@ -10,6 +10,7 @@ const LINES: Array<[string, RegExp]> = [
   ['contents permission', /^\s+contents: read$/m],
   ['pull-requests permission', /^\s+pull-requests: read$/m],
   ['job name', /^ {2}head-review:$/m],
+  ['job timeout', /^ {4}timeout-minutes: 5$/m],
   ['concurrency group', /group: head-review-\$\{\{ github\.event\.pull_request\.number \}\}/],
   ['cancel in progress', /cancel-in-progress: true/],
   ['checkout of the base commit', /ref: \$\{\{ github\.event\.pull_request\.base\.sha \}\}/],

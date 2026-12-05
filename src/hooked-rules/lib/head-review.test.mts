@@ -102,6 +102,10 @@ test('parseRecord: a valid line gives its sha', () => {
   assert.deepEqual(parseRecord(body(`- Head review: 1 round, reviewer fable, clean, head ${R}`)), { sha: R });
 });
 
+test('parseRecord: an upper-case sha parses, lower-cased for git', () => {
+  assert.deepEqual(parseRecord(body('Head review: 1 round, clean, head ABC1234')), { sha: 'abc1234' });
+});
+
 test('parseRecord: no line, several lines, no sha', () => {
   assert.deepEqual(parseRecord(body('nothing')), { error: 'no Head review line' });
   assert.deepEqual(parseRecord(body(RECORD, `- ${RECORD}`)), { error: 'several Head review lines' });

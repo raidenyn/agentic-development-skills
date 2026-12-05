@@ -84,11 +84,12 @@ function continued(original) {
 const once = (re, extra = '') => new RegExp(re.source, re.flags.replace(/[gy]/g, '') + extra);
 
 function firstMatch(gates, masked) {
+  let best = null;
   for (const gate of gates) {
     const match = once(gate).exec(masked);
-    if (match !== null) return match;
+    if (match !== null && (best === null || match.index < best.index)) best = match;
   }
-  return null;
+  return best;
 }
 
 // Whether any gate matches again at or after the end of the first match: a second call.

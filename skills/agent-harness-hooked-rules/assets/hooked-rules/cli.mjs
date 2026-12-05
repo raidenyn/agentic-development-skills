@@ -215,7 +215,8 @@ function parseArgs(command, rest) {
     const arg = rest[i];
     const value = rest[i + 1];
     if (arg === '--repo' && value !== undefined) parsed.dir = resolve(rest[++i]);
-    else if (arg === '--pr' && command === 'head-review' && value !== undefined) parsed.pr = rest[++i];
+    else if (arg === '--pr' && command === 'head-review' && value !== undefined && !value.startsWith('-'))
+      parsed.pr = rest[++i];
     else if (flags.includes(arg)) {
       if (arg === '--check') parsed.checkOnly = true;
       else parsed.ci = true;
