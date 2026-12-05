@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url';
 import { ASSETS } from '../../support/assets.mts';
 import { fakeOpencodeCtx, fakeOpencodeServer } from '../../support/opencode.mts';
 import { runNode, until } from '../../support/process.mts';
-import { installBoth, toolStateDir, verifyRepo } from '../../support/verify.mts';
+import { installBoth, markAgentEdited, toolStateDir, verifyRepo } from '../../support/verify.mts';
 
 const { createOpencodePlugin } = await import(
   pathToFileURL(join(ASSETS.hookRuntime, 'lib', 'opencode-adapter.mjs')).href
@@ -44,6 +44,7 @@ const out = (res: any) => (res.stdout ? JSON.parse(res.stdout) : null);
 
 test('through spawned claude.mjs, three identical Stop failures leave three committed blocks; the fourth passes with the notice', async () => {
   const r = await installed();
+  markAgentEdited(r, { sessionId: SID });
   r.fail();
   for (let i = 1; i <= 3; i++) {
     const res = await stop(r);
@@ -67,6 +68,7 @@ test('through spawned claude.mjs, three identical Stop failures leave three comm
 
 test('two simultaneous failures at count two (two spawned claude.mjs): exactly one block, one notice', async () => {
   const r = await installed();
+  for (const agentId of ['main', 'sub-1', 'sub-2']) markAgentEdited(r, { sessionId: SID, agentId });
   r.fail();
   assert.equal(out(await stop(r)).decision, 'block');
   assert.equal(out(await stop(r, { agent: 'sub-1' })).decision, 'block');
@@ -218,6 +220,7 @@ const opencodeSession = (r: any, tool: any, sid: any) => join(toolStateDir(r.dir
 
 test('two simultaneous failures at count two (two OpenCode sessions sharing a root): exactly one block, one notice', async () => {
   const r = await installed();
+  for (const agentId of [CH1, CH2]) markAgentEdited(r, { host: 'opencode', sessionId: ROOT, agentId });
   r.fail();
   const p = await opencode(r);
   turn(p.emit, CH1);
@@ -248,6 +251,7 @@ test("OpenCode: one server, two checkouts: a failing B never blocks A's session"
   const SB = 'ses_checkoutB0000000000000001';
   const a = await installed();
   const b = await installed();
+  markAgentEdited(b, { host: 'opencode', sessionId: SB });
   b.fail();
   const server = fakeOpencodeServer({
     sessions: {
@@ -328,6 +332,7 @@ test('OpenCode: a checkout used from two folders runs verify once per turn end',
   // A root-owned session whose start proves the root's stream advanced past SS's turn end (finding 2).
   const CANARY = 'ses_rootstart0000000000000001';
   const a = await installed();
+  markAgentEdited(a, { host: 'opencode', sessionId: SS });
   a.fail();
   const subDir = join(a.dir, 'sub');
   mkdirSync(subDir);

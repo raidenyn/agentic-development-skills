@@ -12,7 +12,7 @@ import { ASSETS } from '../../support/assets.mts';
 import { fakeOpencodeServer } from '../../support/opencode.mts';
 import { runNode, until } from '../../support/process.mts';
 import { tempDir } from '../../support/temp.mts';
-import { installBoth, verifyRepo } from '../../support/verify.mts';
+import { installBoth, markAgentEdited, verifyRepo } from '../../support/verify.mts';
 import type { TempDir } from '../../support/temp.mts';
 
 const FIXTURES = join(import.meta.dirname, '..', '..', 'support', 'fixtures');
@@ -316,6 +316,7 @@ test('a machine without an endpoint sends nothing', async () => {
 
 test('block fields: a charged block, then the per-failure limit', async () => {
   const r = await installed();
+  markAgentEdited(r, { sessionId: SID });
   r.fail();
   const home = await homeDir();
   const receiver = await recordingReceiver();
@@ -338,6 +339,7 @@ test('block fields: a charged block, then the per-failure limit', async () => {
 
 test('block fields: the session cap gives block_limit 10', async () => {
   const r = await installed();
+  markAgentEdited(r, { sessionId: SID });
   r.fail();
   const home = await homeDir();
   const receiver = await recordingReceiver();
@@ -399,6 +401,7 @@ test('block fields: a root turn end with running subagents gives neither', async
 
 test('raw request body: the OTLP envelope and typed attributes', async () => {
   const r = await installed();
+  markAgentEdited(r, { sessionId: SID });
   r.fail();
   const home = await homeDir();
   const receiver = await recordingReceiver();

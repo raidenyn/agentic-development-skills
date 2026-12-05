@@ -28,7 +28,14 @@ import {
 } from './lib/gate.mjs';
 import { commonSessionDir, writeJsonAtomic } from './lib/state.mjs';
 import { detectTicks, itemCounts, matchesGlob, matchesPathGlob, suppressSeen } from './lib/triggers.mjs';
-import { fingerprintFile, isEdited, markEdited, worktreeFingerprint } from './lib/edits.mjs';
+import {
+  fingerprintFile,
+  isEdited,
+  markEdited,
+  pendingFingerprints,
+  sessionEdited,
+  worktreeFingerprint,
+} from './lib/edits.mjs';
 import { runRecord, withRecords } from './lib/report.mjs';
 
 export { CONFIG_KEYS, failureKey, REQUIRED_KEYS, runGate };
@@ -191,6 +198,20 @@ async function settleShellAfter(event, ctx) {
     if (typeof before !== 'string' || now !== before) markEdited(ctx.stateDir);
   } finally {
     rmSync(file, { force: true });
+  }
+}
+
+// Shell calls whose tool.after never came (an interrupted turn): one fresh fingerprint settles all of
+// them, and the agent counts as editing when any differs, was not taken or cannot be read.
+async function settlePending(ctx) {
+  const files = pendingFingerprints(ctx.stateDir);
+  if (!files.length) return;
+  try {
+    if (isEdited(ctx.stateDir)) return;
+    const now = await worktreeFingerprint({ repoRoot: ctx.repoRoot, spawn: services(ctx).spawn, signal: ctx.signal });
+    if (files.some((f) => now === null || readJson(f)?.fp !== now)) markEdited(ctx.stateDir);
+  } finally {
+    for (const f of files) rmSync(f, { force: true });
   }
 }
 
@@ -358,35 +379,18 @@ async function afterTool(event, ctx, deps, trace, records) {
   return await editResult(event, ctx, deps, trace, records, cmd, cfg);
 }
 
-async function turnEnd(event, ctx, deps, trace, records) {
-  const cfg = resolveConfig(ctx.config);
-  const cmd = cfg.command.join(' ');
-  const root = (ctx.agentId ?? 'main') === 'main';
-  const background = Number.isInteger(event.background) ? event.background : 0;
-  const { lock } = services(ctx);
-  // Looked up only when a charge is made or settled: it costs a git call.
-  let ledger;
-  const sessionDir = () => (ledger ??= ledgerDirOf(ctx));
-  const max = cfg.maxBlocks;
-  // A root turn end with running subagents is a notice and is never charged.
-  const charging = !(root && background > 0);
-  const onFailure = charging
-    ? async (failure) => ({
-        charge: await chargeBlock({ lock, sessionDir: sessionDir(), key: failureKey(failure, ctx.repoRoot), max }),
-      })
-    : undefined;
-  const r = await runGate({ ...gateOptions(ctx, deps), trigger: 'turn-end', onFailure });
-  note(records, runRecord(r, 'turn-end', ctx, r.charge));
-  trace(r.status === 'skipped' ? 'no-change' : r.status === 'contended' ? 'contended' : 'ran');
-  if (r.status === 'contended') return { context: CONTENDED };
-  if (r.status !== 'failed' || r.aborted) return null;
-  // Shown if a newer turn supersedes this result; it names no attempt and asks for no fix.
-  const stale = `verify: the check at the end of the previous turn failed and was not counted; the next turn end checks again. ${cmd} failed: ${body(r)}`;
-  if (!charging) {
+function uncharged(cmd, background, r) {
+  if (background > 0) {
     return {
       context: `verify: ${cmd} fails while ${background} subagent(s) still run; verification runs again at the next turn end. ${body(r)}`,
     };
   }
+  return {
+    context: `verify: ${cmd} fails, but this agent edited no files, so this turn end is not blocked. ${body(r)}`,
+  };
+}
+
+function chargedResult(r, { cmd, max, stale, lock, sessionDir }) {
   const c = r.charge;
   if (c?.busy) {
     return {
@@ -406,6 +410,36 @@ async function turnEnd(event, ctx, deps, trace, records) {
     ack: () => confirmCharge({ lock, sessionDir: sessionDir(), id: c.id }),
     release: () => refundCharge({ lock, sessionDir: sessionDir(), id: c.id }),
   };
+}
+
+async function turnEnd(event, ctx, deps, trace, records) {
+  const cfg = resolveConfig(ctx.config);
+  const cmd = cfg.command.join(' ');
+  const root = (ctx.agentId ?? 'main') === 'main';
+  const background = Number.isInteger(event.background) ? event.background : 0;
+  const { lock } = services(ctx);
+  // Looked up only when a charge is made or settled: it costs a git call.
+  let ledger;
+  const sessionDir = () => (ledger ??= ledgerDirOf(ctx));
+  const max = cfg.maxBlocks;
+  // A root turn end with running subagents, or an agent that edited nothing, is a notice and is never charged.
+  await settlePending(ctx);
+  const edits = root ? sessionEdited(ctx.stateDir) : isEdited(ctx.stateDir);
+  const charging = !(root && background > 0) && edits;
+  const onFailure = charging
+    ? async (failure) => ({
+        charge: await chargeBlock({ lock, sessionDir: sessionDir(), key: failureKey(failure, ctx.repoRoot), max }),
+      })
+    : undefined;
+  const r = await runGate({ ...gateOptions(ctx, deps), trigger: 'turn-end', onFailure });
+  note(records, runRecord(r, 'turn-end', ctx, r.charge));
+  trace(r.status === 'skipped' ? 'no-change' : r.status === 'contended' ? 'contended' : 'ran');
+  if (r.status === 'contended') return { context: CONTENDED };
+  if (r.status !== 'failed' || r.aborted) return null;
+  // Shown if a newer turn supersedes this result; it names no attempt and asks for no fix.
+  const stale = `verify: the check at the end of the previous turn failed and was not counted; the next turn end checks again. ${cmd} failed: ${body(r)}`;
+  if (!charging) return uncharged(cmd, root && background > 0 ? background : 0, r);
+  return chargedResult(r, { cmd, max, stale, lock, sessionDir });
 }
 
 export function createVerifyHandler({ runCommand, contentKey, changedFiles, timeoutSeconds } = {}) {

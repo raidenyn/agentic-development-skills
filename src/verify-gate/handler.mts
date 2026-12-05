@@ -27,7 +27,14 @@ import {
 } from './lib/gate.mts';
 import { commonSessionDir, writeJsonAtomic } from '../shared/lib/state.mts';
 import { detectTicks, itemCounts, matchesGlob, matchesPathGlob, suppressSeen } from './lib/triggers.mts';
-import { fingerprintFile, isEdited, markEdited, worktreeFingerprint } from './lib/edits.mts';
+import {
+  fingerprintFile,
+  isEdited,
+  markEdited,
+  pendingFingerprints,
+  sessionEdited,
+  worktreeFingerprint,
+} from './lib/edits.mts';
 import { runRecord, withRecords } from './lib/report.mts';
 import type { Charge } from './lib/report.mts';
 import type {
@@ -210,6 +217,20 @@ async function settleShellAfter(event: EventPayload, ctx: Ctx): Promise<void> {
     if (typeof before !== 'string' || now !== before) markEdited(ctx.stateDir);
   } finally {
     rmSync(file, { force: true });
+  }
+}
+
+// Shell calls whose tool.after never came (an interrupted turn): one fresh fingerprint settles all of
+// them, and the agent counts as editing when any differs, was not taken or cannot be read.
+async function settlePending(ctx: Ctx): Promise<void> {
+  const files = pendingFingerprints(ctx.stateDir);
+  if (!files.length) return;
+  try {
+    if (isEdited(ctx.stateDir)) return;
+    const now = await worktreeFingerprint({ repoRoot: ctx.repoRoot, spawn: services(ctx).spawn, signal: ctx.signal });
+    if (files.some((f) => now === null || readJson(f)?.fp !== now)) markEdited(ctx.stateDir);
+  } finally {
+    for (const f of files) rmSync(f, { force: true });
   }
 }
 
@@ -404,41 +425,26 @@ async function afterTool(
   return await editResult(event, ctx, deps, trace, records, cmd, cfg);
 }
 
-async function turnEnd(
-  event: EventPayload,
-  ctx: Ctx,
-  deps: Deps,
-  trace: Trace,
-  records: HarnessEventRecord[],
-): Promise<HandlerResult | null> {
-  const cfg = resolveConfig(ctx.config);
-  const cmd = cfg.command.join(' ');
-  const root = (ctx.agentId ?? 'main') === 'main';
-  const background = Number.isInteger(event.background) ? (event.background as number) : 0;
-  const { lock } = services(ctx);
-  // Looked up only when a charge is made or settled: it costs a git call.
-  let ledger: string | undefined;
-  const sessionDir = () => (ledger ??= ledgerDirOf(ctx));
-  const max = cfg.maxBlocks;
-  // A root turn end with running subagents is a notice and is never charged.
-  const charging = !(root && background > 0);
-  const onFailure = charging
-    ? async (failure: Failure) => ({
-        charge: await chargeBlock({ lock, sessionDir: sessionDir(), key: failureKey(failure, ctx.repoRoot), max }),
-      })
-    : undefined;
-  const r = await runGate({ ...gateOptions(ctx, deps), trigger: 'turn-end', onFailure });
-  note(records, runRecord(r, 'turn-end', ctx, r.charge as Charge | undefined));
-  trace(r.status === 'skipped' ? 'no-change' : r.status === 'contended' ? 'contended' : 'ran');
-  if (r.status === 'contended') return { context: CONTENDED };
-  if (r.status !== 'failed' || r.aborted) return null;
-  // Shown if a newer turn supersedes this result; it names no attempt and asks for no fix.
-  const stale = `verify: the check at the end of the previous turn failed and was not counted; the next turn end checks again. ${cmd} failed: ${body(r)}`;
-  if (!charging) {
+function uncharged(cmd: string, background: number, r: GateResult): HandlerResult {
+  if (background > 0) {
     return {
       context: `verify: ${cmd} fails while ${background} subagent(s) still run; verification runs again at the next turn end. ${body(r)}`,
     };
   }
+  return {
+    context: `verify: ${cmd} fails, but this agent edited no files, so this turn end is not blocked. ${body(r)}`,
+  };
+}
+
+type ChargedEnv = {
+  cmd: string;
+  max: number;
+  stale: string;
+  lock: ReturnType<typeof services>['lock'];
+  sessionDir: () => string;
+};
+
+function chargedResult(r: GateResult, { cmd, max, stale, lock, sessionDir }: ChargedEnv): HandlerResult {
   const c = r.charge as { charged?: boolean; busy?: boolean; limit?: number; n?: number; id: string } | undefined;
   if (c?.busy) {
     return {
@@ -458,6 +464,42 @@ async function turnEnd(
     ack: () => confirmCharge({ lock, sessionDir: sessionDir(), id: c!.id }),
     release: () => refundCharge({ lock, sessionDir: sessionDir(), id: c!.id }),
   };
+}
+
+async function turnEnd(
+  event: EventPayload,
+  ctx: Ctx,
+  deps: Deps,
+  trace: Trace,
+  records: HarnessEventRecord[],
+): Promise<HandlerResult | null> {
+  const cfg = resolveConfig(ctx.config);
+  const cmd = cfg.command.join(' ');
+  const root = (ctx.agentId ?? 'main') === 'main';
+  const background = Number.isInteger(event.background) ? (event.background as number) : 0;
+  const { lock } = services(ctx);
+  // Looked up only when a charge is made or settled: it costs a git call.
+  let ledger: string | undefined;
+  const sessionDir = () => (ledger ??= ledgerDirOf(ctx));
+  const max = cfg.maxBlocks;
+  // A root turn end with running subagents, or an agent that edited nothing, is a notice and is never charged.
+  await settlePending(ctx);
+  const edits = root ? sessionEdited(ctx.stateDir) : isEdited(ctx.stateDir);
+  const charging = !(root && background > 0) && edits;
+  const onFailure = charging
+    ? async (failure: Failure) => ({
+        charge: await chargeBlock({ lock, sessionDir: sessionDir(), key: failureKey(failure, ctx.repoRoot), max }),
+      })
+    : undefined;
+  const r = await runGate({ ...gateOptions(ctx, deps), trigger: 'turn-end', onFailure });
+  note(records, runRecord(r, 'turn-end', ctx, r.charge as Charge | undefined));
+  trace(r.status === 'skipped' ? 'no-change' : r.status === 'contended' ? 'contended' : 'ran');
+  if (r.status === 'contended') return { context: CONTENDED };
+  if (r.status !== 'failed' || r.aborted) return null;
+  // Shown if a newer turn supersedes this result; it names no attempt and asks for no fix.
+  const stale = `verify: the check at the end of the previous turn failed and was not counted; the next turn end checks again. ${cmd} failed: ${body(r)}`;
+  if (!charging) return uncharged(cmd, root && background > 0 ? background : 0, r);
+  return chargedResult(r, { cmd, max, stale, lock, sessionDir });
 }
 
 export function createVerifyHandler({
