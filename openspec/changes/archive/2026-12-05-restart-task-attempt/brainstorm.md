@@ -121,6 +121,10 @@ Source: criteria
   e.g. "gate pattern has no backtracking blow-up", a supervisor fresh-worker test, a telemetry budget test; each
   passes alone; load average 15–22). Retried; reported here for the PR.
 
+- Head review (Opus, owner instruction "Use Opus for review"): 1 round, clean (0 critical, 0 high, 1 low). The low
+  (the `## Restart` report always printed "Resume with" the same command, wrong for an already restarted or completed
+  item) was fixed: "Resume with", "Next attempt" or "none".
+
 ## Open Questions
 
 None blocking. Whether a restart should ever start in a phase other than plan is left for a later change.

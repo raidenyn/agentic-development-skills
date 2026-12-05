@@ -1081,11 +1081,11 @@ Branch: <branch | none>, worktree <path | none>
 
 ### Stop
 - <none | the reason, with the owner step>
-- Resume with: restart <repo>#<issue> attempt <n>
+- <Resume with: restart <repo>#<issue> attempt <n> | Next attempt: restart <repo>#<issue> attempt <n + 1> | none>
 ```
 
 - Under Writes, list every write that ran or was skipped, in order; a restart that stopped before any write says "none".
-- Under Stop, name the stop with its reason, its owner step and the resume command, the same command. A precondition stop and a not restartable item add "Nothing was written."
+- Under Stop, name the stop with its reason and its owner step. "Resume with" (the same command) only when the restart stopped at a write or a precondition it can pass later; "Next attempt" for an already restarted item held by a stop; "none" after a completed restart. A precondition stop and a not restartable item add "Nothing was written."
 - When write 14 kept the label, Stop says "The new thread waits for the owner" with its owner step.
 - An already restarted item names the stop or question comment that holds `blocked`, and the command for the next attempt when it is a stop.
 
