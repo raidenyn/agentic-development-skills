@@ -142,6 +142,7 @@ Source: criteria
 - Apply, whole-branch review round 1 (opus): 0 critical, 0 high, 4 low; fixed in 27f0fb61 (`--pr` with a flag value is a usage error, case-insensitive record sha, earliest gate match, workflow `timeout-minutes: 5`, the no-prompt env test).
 - Apply, whole-branch review round 2 (opus): 0 critical, 0 high, 0 low.
 - Unrelated failing check: timing tests (`gate pattern has no backtracking blow-up`, `a long command masks quickly`, a hook-runtime supervisor test) failed under machine load (load average 15-19) and passed on rerun.
+- CI (git 2.56.1): `private refs removed` failed because the test pushed to the origin path, which newer git also records in the clone's `origin/main`; the test now has the bare origin fetch the commit itself. The validate job's `telemetry.test.mts` timing test (stalled receiver) is unrelated and was left to the rerun.
 
 ## Open Questions
 

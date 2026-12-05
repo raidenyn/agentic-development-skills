@@ -227,11 +227,13 @@ test('private refs removed', async () => {
   publish(f, 5, reviewed);
   git(f.clone, 'fetch', '-q', 'origin');
   const before = git(f.clone, 'rev-parse', 'origin/main');
-  git(f.clone, 'checkout', '-q', 'main');
+  git(f.clone, 'checkout', '-q', '-b', 'later', 'main');
   commit(f, 'later.txt', 'later\n');
-  // Pushing to the path, not the remote name, leaves the clone's `origin/main` behind.
-  git(f.clone, 'push', '-q', f.origin, 'main');
+  // The bare origin fetches the commit itself, so no push from the clone can update the clone's
+  // `origin/main` (newer git does that even for a push to the remote's path).
+  git(f.origin, 'fetch', '-q', f.clone, 'refs/heads/later:refs/heads/main');
   git(f.clone, 'checkout', '-q', 'feature');
+  assert.notEqual(git(f.origin, 'rev-parse', 'main'), before, 'origin main moved ahead');
   assert.deepEqual(await check(f, 5), { ok: true });
   assert.equal(git(f.clone, 'for-each-ref', 'refs/agent-harness/head-review'), '');
   assert.equal(git(f.clone, 'rev-parse', 'origin/main'), before);
