@@ -124,6 +124,7 @@ Batched review: 3 rounds, clean
 - Apply, whole-branch review round 1 (fable): 0 critical, 0 high, 2 low; both fixed (task-run tells a conductor sentence from the owner's own line, a newer conductor sentence replaces an older one, and a fallback for a schema without the owner's-instruction step), with a new task-run-thread requirement for the replacement.
 - Apply, whole-branch review round 2 (fable): 0 critical, 0 high, 2 low, left as found: (a) a conductor line and an owner line share the schema's `(owner instruction: …)` label, kept because the schema fixes that listing form; (b) the older-schema fallback in `skills/task-run/SKILL.md` has no scenario in the delta.
 - Unrelated failing check: `pnpm run check` failed once on the timing test `tests/integrations/verify-gate/telemetry.test.mts` ("claude, stalled receiver", sender ended 1005 ms after the hook); both retries passed.
+- Head review round 1 (fable, head 0c6df443): 0 critical, 0 high, 4 low; review clean. Low findings, left as found and already recorded above: a conductor line and an owner line typed in the same `Use <model> for review.` form are told apart only by scope; the older-schema fallback has no requirement; the `Start instruction` requirement keeps its narrower text; the `$task-run.` separator on OpenCode is untested (owner check after merge).
 
 ## Open Questions
 
