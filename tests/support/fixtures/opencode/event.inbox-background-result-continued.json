@@ -1,0 +1,28 @@
+{
+  "id": "evt_24748ceac001V35mY2OQx0iJCy",
+  "created": 1796492283564,
+  "type": "session.inbox.enqueued",
+  "durable": {
+    "aggregateID": "ses_db8b7be46ffed4PsFvLgFrO038",
+    "seq": 61,
+    "version": 1
+  },
+  "data": {
+    "sessionID": "ses_db8b7be46ffed4PsFvLgFrO038",
+    "inboxID": "msg_24748a8e800182nIl4dNu5gLco",
+    "item": {
+      "type": "synthetic",
+      "payload": {
+        "text": "<background-result kind=\"subagent\" sessionID=\"ses_db8b78875ffex0BCMT8hAcouTH\" state=\"completed\" description=\"Append second test line\">\nA-TWO\n</background-result>",
+        "description": "Append second test line",
+        "metadata": {
+          "source": "subagent",
+          "childID": "ses_db8b78875ffex0BCMT8hAcouTH",
+          "agent": "General",
+          "state": "completed"
+        }
+      },
+      "delivery": "steer"
+    }
+  }
+}

@@ -1,0 +1,47 @@
+{
+  "session_id": "e921fb4a-ce7e-4572-a3f8-06d23a222361",
+  "transcript_path": "/HOME/.claude/projects/SESSION.jsonl",
+  "cwd": "/REPO",
+  "prompt_id": "ae162fd5-dbd4-4d12-bddb-4b734165a450",
+  "permission_mode": "bypassPermissions",
+  "agent_id": "ac2d57ac4de919e69",
+  "agent_type": "general-purpose",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "SubagentStop",
+  "stop_hook_active": true,
+  "agent_transcript_path": "/HOME/.claude/projects/SESSION.jsonl",
+  "last_assistant_message": "BLOCKSEEN",
+  "background_tasks": [
+    {
+      "id": "bt2g1arkv",
+      "type": "shell",
+      "status": "running",
+      "description": "sleep 45; echo KEEPER",
+      "command": "sleep 45; echo KEEPER"
+    },
+    {
+      "id": "aa8bbfe3005c4e612",
+      "type": "subagent",
+      "status": "running",
+      "description": "eps",
+      "agent_type": "general-purpose"
+    },
+    {
+      "id": "ac2d57ac4de919e69",
+      "type": "subagent",
+      "status": "running",
+      "description": "theta",
+      "agent_type": "general-purpose"
+    },
+    {
+      "id": "b11w4tup7",
+      "type": "shell",
+      "status": "running",
+      "description": "Sleep 10 seconds then echo z",
+      "command": "sleep 10; echo z"
+    }
+  ],
+  "session_crons": []
+}

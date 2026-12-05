@@ -1,0 +1,12 @@
+{
+  "ctx": {
+    "sessionId": "ses_db8b5b621ffeOTQBTisyrvHvg2",
+    "agentId": "ses_db8b598c2ffeaQcF2heDCyw03Y",
+    "host": "opencode"
+  },
+  "event": {
+    "type": "turn.end",
+    "host": "opencode",
+    "background": 0
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "session_id": "e0115639-49df-464a-bd53-83e88606b472",
+  "transcript_path": "/HOME/.claude/projects/SESSION.jsonl",
+  "cwd": "/REPO",
+  "prompt_id": "2b597feb-9c8c-4acd-a86e-56d3f58e364f",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "Stop",
+  "stop_hook_active": false,
+  "last_assistant_message": "REFUSED. The `touch refused.txt` command was declined: the sandbox asked for approval before creating a file in the working directory, and I didn't retry.",
+  "background_tasks": [],
+  "session_crons": []
+}

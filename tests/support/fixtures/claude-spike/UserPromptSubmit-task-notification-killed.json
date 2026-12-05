@@ -1,0 +1,9 @@
+{
+  "session_id": "e921fb4a-ce7e-4572-a3f8-06d23a222361",
+  "transcript_path": "/HOME/.claude/projects/SESSION.jsonl",
+  "cwd": "/REPO",
+  "prompt_id": "ae162fd5-dbd4-4d12-bddb-4b734165a450",
+  "permission_mode": "bypassPermissions",
+  "hook_event_name": "UserPromptSubmit",
+  "prompt": "<task-notification>\n<task-id>aa8bbfe3005c4e612</task-id>\n<tool-use-id>toolu_015ivTxT42cu3ne25XePvycG</tool-use-id>\n<output-file>/SCRATCH/tasks/aa8bbfe3005c4e612.output</output-file>\n<status>killed</status>\n<summary>Agent \"eps\" was stopped by Claude</summary>\n<note>A task-notification fires each time this agent stops with no live background children of its own. The user can send it another message and resume it, so the same task-id may notify more than once.</note>\n</task-notification>"
+}

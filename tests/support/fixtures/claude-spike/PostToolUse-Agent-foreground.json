@@ -1,0 +1,93 @@
+{
+  "session_id": "a3bcf6e8-d6be-4ac8-a660-1a4a0075fc4c",
+  "transcript_path": "/HOME/.claude/projects/SESSION.jsonl",
+  "cwd": "/REPO",
+  "prompt_id": "cb8186b8-098c-4f48-ac2b-95f543e5306b",
+  "permission_mode": "bypassPermissions",
+  "agent_id": "a6b4fb2e49f4b803d",
+  "agent_type": "general-purpose",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Agent",
+  "tool_input": {
+    "description": "Run echo grandchild check",
+    "prompt": "Run Bash echo grandchild and reply OK.",
+    "subagent_type": "general-purpose",
+    "model": "haiku",
+    "run_in_background": false
+  },
+  "tool_response": {
+    "status": "completed",
+    "prompt": "Run Bash echo grandchild and reply OK.",
+    "agentId": "a926e16c0cc273729",
+    "agentType": "general-purpose",
+    "toolsUsed": [
+      "Bash"
+    ],
+    "harnessNoteCount": 1,
+    "harnessTailCount": 0,
+    "harnessSectionHash": "c787e272610a4661",
+    "content": [
+      {
+        "type": "text",
+        "text": "<tools-used-before-summary>Bash</tools-used-before-summary>\n"
+      },
+      {
+        "type": "text",
+        "text": "OK. The Bash command `echo grandchild` ran and printed `grandchild`."
+      }
+    ],
+    "resolvedModel": "claude-haiku-5-5",
+    "totalDurationMs": 3190,
+    "totalTokens": 25074,
+    "totalToolUseCount": 1,
+    "usage": {
+      "output_tokens_details": {
+        "thinking_tokens": 94
+      },
+      "input_tokens": 2,
+      "cache_creation_input_tokens": 2466,
+      "cache_read_input_tokens": 22482,
+      "output_tokens": 124,
+      "server_tool_use": {
+        "web_search_requests": 0,
+        "web_fetch_requests": 0
+      },
+      "service_tier": "standard",
+      "cache_creation": {
+        "ephemeral_1h_input_tokens": 0,
+        "ephemeral_5m_input_tokens": 2466
+      },
+      "inference_geo": "global",
+      "iterations": [
+        {
+          "input_tokens": 2,
+          "output_tokens": 124,
+          "cache_read_input_tokens": 22482,
+          "cache_creation_input_tokens": 2466,
+          "cache_creation": {
+            "ephemeral_5m_input_tokens": 2466,
+            "ephemeral_1h_input_tokens": 0
+          },
+          "type": "message"
+        }
+      ],
+      "speed": "standard",
+      "fallback_credit": null
+    },
+    "toolStats": {
+      "readCount": 0,
+      "searchCount": 0,
+      "bashCount": 1,
+      "editFileCount": 0,
+      "linesAdded": 0,
+      "linesRemoved": 0,
+      "otherToolCount": 0
+    },
+    "canContinueAgent": true
+  },
+  "tool_use_id": "toolu_013KdvYBQqo6tNoSZJLDmrD8",
+  "duration_ms": 3192
+}
