@@ -313,12 +313,29 @@ artifacts:
       `openspec/schemas/superspec/rules/stop-check.md`. If that file is
       missing, stop and report it.
 
+      Checked tree: before anything below, in the apply worktree
+      (`apply.md`'s `Worktree`, or the checkout holding `apply.md` when it
+      no longer exists), record `git rev-parse HEAD` as `Checked head`
+      and the checked tree of
+      `openspec/schemas/superspec/rules/checked-tree.md`
+      as `Checked tree`. If that file is missing, stop and report it.
+      Commit nothing
+      first: uncommitted code is a check 5 FAIL, never committed here.
+      Invoke the skill and run the five checks below in the apply
+      worktree only after this record, each from a command you run or a
+      file you read now: a result from an earlier step, iteration or
+      session does not count, the skill's report included, even when
+      nothing seems to have changed. After the checks, compute the
+      checked tree again; if it differs, the checks did not run on one
+      tree and the Overall Decision is FAIL.
+
       Use the Skill tool to invoke **openspec-verify-change**. Where its
       report says "Ready for archive", go on to `finalize` instead; do not
       archive here. Decide the Overall Decision from its report and the
       checks below:
       - Any CRITICAL issue, a failed `openspec validate` (check 1) or
-        uncommitted code (check 5) → FAIL.
+        uncommitted code (check 5) or a checked tree that changed during
+        the checks → FAIL.
       - Otherwise, any warnings or checks reported as not verified
         → PASS_WITH_WARNINGS; record them in verify.md.
       - Otherwise → PASS.
@@ -339,9 +356,10 @@ artifacts:
       results in verify.md using the template:
 
       1. **Structural validation**: Run `openspec validate --all --json`
-         in the repository root and confirm every item returns
-         `"valid": true`. If any item fails, record the issues and
-         return to fix the underlying artifact before proceeding.
+         at the apply worktree's top level and confirm every item returns
+         `"valid": true`. Record the summary of this run. If any item
+         fails, record the issues: the Overall Decision is FAIL and the
+         apply loop fixes them.
 
       2. **Task completion**: Confirm every checkbox in tasks.md is
          `- [x]`. For any `- [ ]` remaining, document the reason
@@ -362,12 +380,12 @@ artifacts:
 
       5. **Implementation signal**: Confirm all code changes are
          committed (no unstaged files in the worktree). This change's
-         `apply.md`, `verify.md` and `tasks.md` are exempt: they are
-         committed after verify.md is written. Cite the commit range if
-         known.
+         `apply.md`, `verify.md`, `tasks.md` and `brainstorm.md` are
+         exempt: they are committed after verify.md is written. Cite the
+         commit range if known.
 
-      After writing verify.md, commit `verify.md`, `apply.md` and
-      `tasks.md` in the worktree.
+      After writing verify.md, commit `verify.md`, `apply.md`,
+      `tasks.md` and, when it changed, `brainstorm.md` in the worktree.
 
       Recommended convergence loop:
       - PASS → go on to the `finalize` artifact.
@@ -379,10 +397,14 @@ artifacts:
       - FAIL with artifact-level items (e.g. spec drift) → fix the
         offending artifact, then fix what that leaves to do in the code,
         write the receipt and verify again the same way.
+      - FAIL because the checked tree changed during the checks → find
+        and commit or revert what changed it, write the receipt (next
+        iteration), verify again.
       - Iteration > 5 → stop and report to the user.
 
       If `openspec-verify-change` skill is unavailable, fall back to
-      running the 5 checks manually and recording results in verify.md.
+      running the 5 checks manually after the record and recording
+      results in verify.md.
     requires:
       - apply
 
@@ -441,22 +463,43 @@ artifacts:
         is `MERGED` or `CLOSED`, the flow is over: report and stop.
       - Head review stopped: when the feature branch's open PR body holds a
         `Head review stopped` line without `, cleared`, report it and stop
-        on every entry, before any step; the fix it left uncommitted stays
-        untouched. With a cleared one, first confirm the session checkout is
+        on every entry, before any step; any uncommitted change, the fixer's
+        or the owner's, stays untouched. With a cleared one, first confirm the session checkout is
         on the feature branch (the receipt's `Branch`); if not, that is a
         failed step: do not switch. Then go straight to step 9's guard: no
         other earlier step is run or rechecked, and the guard itself commits,
         pushes and monitors.
 
       Run steps 3 to 11 in the session checkout (`cd` there for `openspec`
-      and `gh`, or `git -C`). Stage only the paths a step names.
+      and `gh`, or `git -C`). Stage only the paths a step names. Until
+      step 4 is done, note calls under "Decided without you" in the
+      apply worktree's `brainstorm.md`, steps 1 to 3 included; later
+      calls go into the session checkout's copy, which step 5 commits.
 
       1. **Gate.** `verify.md`'s Overall Decision is PASS or
          PASS_WITH_WARNINGS, every task in `tasks.md` is `- [x]`, and, while
          no `finalize.md` exists here or archived,
-         `git -C <apply worktree> status --porcelain` prints nothing (when
-         the apply worktree exists) except an uncommitted
-         `openspec/changes/<change-name>/retrospective.md`. From step 5 on, the flow's own
+         `git -C <apply worktree> status --porcelain` prints nothing
+         except an uncommitted
+         `openspec/changes/<change-name>/retrospective.md` or
+         `openspec/changes/<change-name>/brainstorm.md`; the checked tree of
+         `openspec/schemas/superspec/rules/checked-tree.md`, computed in the
+         apply worktree (in the checkout holding `apply.md` when there is
+         none), equals `verify.md`'s `Checked tree`; and, when the session
+         checkout is not the apply worktree and
+         `git -C <session checkout> merge-base --is-ancestor <worktree branch> HEAD`
+         succeeds, `git -C <session checkout> rev-parse HEAD` equals
+         `git -C <apply worktree> rev-parse HEAD`. In every clause of this
+         step, the checkout holding `apply.md` stands in for a missing apply
+         worktree; name each file the clean-worktree clause finds. The checked
+         tree is defined in `openspec/schemas/superspec/rules/checked-tree.md`.
+         If that file is missing, stop and report it. A missing or different
+         `Checked tree`, or a different head, means the tree being shipped is
+         not the one verify checked: the report gives both values and says to
+         write the receipt (next iteration) and run verify again, after
+         bringing the session checkout's commits, and any uncommitted notes in
+         its `brainstorm.md`, into the apply worktree for a different head.
+         From step 5 on, the flow's own
          uncommitted files (a receipt, a moved archive, a monitoring fix)
          may be present and are not checked. Otherwise this is a failed
          step.
@@ -481,13 +524,27 @@ artifacts:
          step. Never pull any other upstream the branch may track.
          Done when: the session checkout is on the feature branch.
 
-      4. **Merge back.** When the session checkout is the apply worktree,
-         there is nothing to merge. Otherwise run the tests in the apply
-         worktree, then in the session checkout
+      4. **Merge back.** While no `finalize.md` exists here or archived, in this order,
+         before any test or merge, first check the tree again, since step
+         3 may have switched or pulled. When the
+         session checkout is the apply worktree, its checked tree must
+         still equal `Checked tree`; otherwise, when
+         `git -C <session checkout> merge-base --is-ancestor <worktree branch> HEAD`
+         succeeds and the two heads differ, the session checkout is ahead.
+         Either is a failed step, reported as the Gate reports a mismatch.
+         Then commit a changed `openspec/changes/<change-name>/brainstorm.md`
+         in the apply worktree (`docs(openspec): note finalize calls for <change-name>`);
+         it is outside the checked tree. After that, when the session checkout
+         is the apply worktree, there is nothing to merge. Otherwise run the
+         tests in the apply worktree, then in the session checkout
          `git merge --ff-only <worktree branch>`, then the tests there. A
          failing test or a refused fast-forward is a failed step.
-         Done when: `git -C <session checkout> merge-base --is-ancestor <worktree branch> HEAD`
-         succeeds, or `finalize.md` exists.
+         Done when: `finalize.md` exists here or archived, or
+         `git -C <session checkout> merge-base --is-ancestor <worktree branch> HEAD`
+         succeeds and, when the session checkout is not the apply worktree,
+         `git -C <session checkout> rev-parse HEAD` equals
+         `git -C <apply worktree> rev-parse HEAD`, and, when it is the apply
+         worktree, its checked tree equals `Checked tree`.
 
       5. **Receipt.** Recommended first, skippable for a trivial fix: a short
          `retrospective.md` in the change folder with Wins, Misses, Plan
@@ -504,7 +561,7 @@ artifacts:
            a failing run is a failed step
          - Next step: the template's line for the Outcome
          Commit: `git add openspec/changes/<change-name>/finalize.md` (and
-         `retrospective.md` if written), then
+         `retrospective.md` if written, and `brainstorm.md` if changed), then
          `git commit -m "docs(openspec): finalize receipt for <change-name>"`.
          Done when: `finalize.md` exists, here or archived.
 
@@ -557,27 +614,78 @@ artifacts:
 
       9. **Head review.** First read the orientation section of the PR body.
          A `Head review stopped` line without `, cleared`: report it again and stop; start no
-         round. One ending in `, cleared`: start no round; take `<rounds>`,
-         `<model>` and `<stopped sha>` from it. The review's own commits may
+         round. One ending in `, cleared`: start no review round (the check
+         round of the Review rule runs after a cleared stray-write or
+         `fix failed` line, below); take `<rounds>`, `<model>`, the reason and
+         `<stopped sha>` from it, `<stopped sha>` from the last `, head ` of
+         the line. The review's own commits may
          not be pushed yet, so
          `git merge-base --is-ancestor <stopped sha> HEAD` must succeed; if it
          does not, the commit unknown here included, that is a failed step:
          change nothing, leave the line and report that this checkout lacks
-         `<stopped sha>`. Take the findings and the fixer's
-         files from the PR body's entries marked as awaiting the owner; check
-         the fix once against the worktree and the commits since
-         `<stopped sha>`; list the finding, the fix, the stray files and the
-         owner's call under "Decided without you" in the archived
-         `brainstorm.md`; commit the fix's remaining changes (the fixer's listed
-         files, the files the findings name and the stray files the owner keeps,
-         less any stray file the owner drops) and the archived `brainstorm.md`; run the tests,
-         push once (Push rule) and monitor until the ready gate holds; then
-         replace the line with `Head review: <rounds> rounds, reviewer <model>,
-         fixed after cap, head <sha>`, or `owner cleared` in place of `fixed
-         after cap` when neither the worktree nor those commits hold the fix,
-         the finding then listed as left open by the owner; list the same in the
-         PR body, the outcome replacing the "awaiting the owner" mark. The step
-         is then done.
+         `<stopped sha>`. The PR body's entries under "Decided without you"
+         marked as awaiting the owner are the stop list; the stop has one when
+         they name the reviewer in use. Listings this guard writes, in the
+         archived `brainstorm.md` and the PR body, are replaced or added, never
+         added twice, so a re-run does not repeat them. Then:
+         - A stray-write or `fix failed` line with a stop list: take the
+           findings from its `open` and `fixed by the reviewer` entries and
+           the fixer's files from it, never the files of findings you already
+           fixed and committed; check the fix once against the worktree and
+           the commits since `<stopped sha>`; list the finding, the fix, the
+           stray files and the owner's call under "Decided without you" in the
+           archived `brainstorm.md`; commit the fix's remaining changes (the
+           fixer's listed files, the files those findings name and the stray
+           files the owner keeps, less any stray file the owner drops) and the
+           archived `brainstorm.md`. The commit before the check round leaves the stop list's "awaiting the owner" marks in place. If the archived `brainstorm.md` committed since `<stopped sha>` already has `check round: clean` in place of those marks, the check round ran clean before an interruption: do not run it again; go on with the tests and push below, `<model>` being the reviewer of a committed `Reviewer for head:` listing of that check round, else the reviewer the stop list records. Otherwise run the check round of the Review rule on that HEAD, on the reviewer the stop list records as in use,
+           with the inputs and question below plus the stop list and the
+           owner's call: what of the reviewer's fix the owner kept and which
+           findings the owner left open. With no critical or high finding,
+           commit its listings, with `check round: clean` in place of the "awaiting the owner" marks in the archived `brainstorm.md`, run the tests, push
+           once (Push rule) and monitor until the ready gate holds; then
+           replace the line with `Head review: <rounds> rounds, reviewer
+           <model>, fixed after cap, head <sha>`, `<model>` being the check
+           round's reviewer, or `owner cleared` in place of `fixed after cap`
+           when neither the worktree nor those commits hold the fix, the
+           finding then listed as left open by the owner; list the same in the
+           PR body, the outcome replacing the "awaiting the owner" marks. With
+           a critical or high finding, commit and push nothing further, and in
+           one `gh pr edit <n> --body-file <file>` replace the cleared line
+           with `Head review stopped: <rounds> rounds, reviewer <model>, open after check <findings>, head <HEAD>`,
+           `<model>` being the check round's reviewer,
+           give the resolved entries the owner's call in place of their
+           "awaiting the owner" mark and add the new stop's list (the check
+           round's critical and high findings and the reviewer in use) as
+           awaiting the owner; change the archived `brainstorm.md` the same
+           way, report it to the owner in the task thread and end the turn. If
+           the check round fails for good, leave the line as it is; on resume
+           commit nothing already committed and run the check round again.
+         - An `open after check` line: run no check round. List the findings,
+           the owner's changes since `<stopped sha>`, the owner's call and any
+           uncommitted non-ignored file outside the files below (left
+           uncommitted) under "Decided without you" in the archived
+           `brainstorm.md`, with `owner cleared` in place of the "awaiting the
+           owner" marks; then commit the uncommitted changes to the files
+           named by the check round's critical and high findings and by the
+           stop list's `open` entries, and the files the owner names in their
+           call, with the archived `brainstorm.md`, and no other file (commits
+           the owner made since `<stopped sha>` stay as they are). Run the
+           tests, push once (Push rule) and monitor until the ready gate holds;
+           then replace the line with `Head review: <rounds> rounds, reviewer
+           <model>, owner cleared, head <sha>` and list the same in the PR
+           body, the outcome replacing the "awaiting the owner" marks.
+         - A stray-write or `fix failed` line without a stop list, written
+           before the check round was added: clear it as before, with no check
+           round: check the fix once, list and commit as in the first case,
+           run the tests, push once (Push rule), monitor until the ready gate
+           holds and replace the line with `Head review: <rounds> rounds,
+           reviewer <model>, fixed after cap, head <sha>`, or `owner cleared`
+           when neither the worktree nor those commits hold the fix; list
+           `Cleared stop without a stop list: no check round` under "Decided
+           without you" in the archived `brainstorm.md` (committed with the
+           fix) and in the PR body, the outcome replacing the "awaiting the
+           owner" marks.
+         The step is then done.
          With the ready gate holding, review the head: have a separate
          reviewer review it by the Review rule of
          `openspec/schemas/superspec/rules/review.md`. If that file is missing,
@@ -590,27 +698,41 @@ artifacts:
          findings name, the test directories you name, chosen from where the
          repository keeps its tests, and the non-ignored files a test run
          creates, which you name after running the tests once before the first
-         record. Stop record: commit nothing further,
+         record. Stop record: commit and push nothing further,
          keep the PR a draft, write
-         `Head review stopped: <rounds> rounds, reviewer <model>, stray write <files>, head <stopped sha>`
-         (`<stopped sha>`: the HEAD of the record taken before the fixer
-         started, so a commit by the fixer comes after it) into the
+         `Head review stopped: <rounds> rounds, reviewer <model>, <reason>, head <stopped sha>`
+         (`<reason>`: `stray write <files>`, `fix failed (<reason>)` or `open after check <findings>`;
+         `<model>`: the reviewer of the last completed round, the check
+         round included, as for the `Head review:` line;
+         `<stopped sha>`: the HEAD of the record taken before the fixer
+         started, so a commit by the fixer comes after it, or for
+         `open after check` HEAD at the check round) into the
          orientation section of the PR body, replacing any `Head review:`
-         line, and list each open finding and the files the fixer reported
-         under "Decided without you" there, marked as awaiting the owner, both
-         with one `gh pr edit <n> --body-file <file>`; once the owner has
+         line, and write the Review rule's stop list (for `open after check`
+         with the check round's critical and high findings) under "Decided
+         without you" there, marked as awaiting the owner, both
+         with one `gh pr edit <n> --body-file <file>`, then the same list in
+         the archived `brainstorm.md`; once the owner has
          appended `, cleared`, the guard at the start of this step goes on.
          Listing: under "Decided without you" in the archived `brainstorm.md`
          (commit it with the fixes) and in the PR body.
          Commit each round's fixes and listings, a fallback listing included,
-         even when there are no fixes; after the last
-         round or the reviewer's fix, run the tests and push once (Push rule),
-         then monitor until the ready gate holds again. Then write the line
+         even when there are no fixes. At the cap, commit your fixes of the
+         last round before the fixer's record is taken, and commit the fixes
+         after the cap, yours and the reviewer's once checked, with their
+         listings before the check round, so that its
+         `git diff origin/<base>...HEAD` shows them; after the check round,
+         commit its listings (its low findings, a fallback). When the review
+         ends without a stop (after a round with no critical or high finding,
+         or after the check round), run the tests and push once (Push rule),
+         then monitor until the ready gate holds again; on a stop nothing
+         further is committed or pushed. Then write the line
          `Head review: <rounds> rounds, reviewer <model>, <outcome>, head <sha>`
-         (`<rounds>`: completed rounds only; `<model>`: the reviewer of the
-         last completed round, written
+         (`<rounds>`: completed rounds only, the check round excluded;
+         `<model>`: the reviewer of the last completed round, the check round
+         included, written
          `<session model> (fallback from <cell>)` when that round ran on the
-         fallback; a fallback used only by the fix does not change it)
+         fallback; a fallback used only by a fix with no check round after it does not change it)
          (`<outcome>`: an outcome value of the Review rule in
          `rules/review.md`; `<sha>` the PR head) into the orientation
          section of the PR body, replacing an older one, with `gh pr edit <n> --body-file <file>`.
@@ -827,16 +949,22 @@ apply:
          handed to an implementer, because implementers follow it only
          when the task says to
 
-       The skill reviews each task and then the whole branch itself, so
-       request no extra review.
+       Reviews: the executor's task reviews, its whole-branch review and
+       every re-review follow the Apply reviews section of
+       `openspec/schemas/superspec/rules/review.md`. Tell the executor so.
+       If that file is missing, stop and report it.
 
        **2b. Fallback — executing-plans** (use ONLY when subagent
        support is unavailable; on Claude Code subagents are available):
 
        Use the Skill tool to invoke
-       **superpowers:executing-plans**, with the first three points above.
+       **superpowers:executing-plans**, with the first three points above
+       and the Reviews point of 2a (Apply reviews section of
+       `openspec/schemas/superspec/rules/review.md`. If that file is
+       missing, stop and report it.)
        It loads **superpowers:test-driven-development** for every task and
-       ends with a whole-branch review itself.
+       ends with a whole-branch review, run as the Apply reviews section
+       says.
 
        Override for 2a and 2b: when the executor finishes, do not run
        **superpowers:finishing-a-development-branch**; write the receipt
@@ -848,7 +976,7 @@ apply:
        iteration to `1`. Overwrite the file with current state:
        worktree path, branch, `Session checkout` and `Session branch`
        (step 0), commit range, tasks completed X of Y, remaining tasks,
-       executor identity, and an ISO timestamp.
+       and executor identity.
        The receipt is the artifact that satisfies the DAG so
        `verify` becomes reachable.
 
@@ -868,8 +996,13 @@ apply:
          offending artifact (specs / design / tasks / plan), then fix
          what that leaves to do in the code, write the receipt and re-run
          verify the same way.
+       - FAIL because the checked tree changed during the checks → find
+         and commit or revert what changed it, write the receipt (step 3,
+         iteration N+1), then re-run verify.
        - Iteration > 5 → stop the loop and report to the user instead
          of continuing automatically.
 
     If any skill is unavailable, fall back to manual implementation
-    using the standard task-by-task loop from tasks.md.
+    using the standard task-by-task loop from tasks.md; its whole-branch
+    review follows the Apply reviews section of
+    `openspec/schemas/superspec/rules/review.md`.

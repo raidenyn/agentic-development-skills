@@ -3,9 +3,9 @@
 > Receipt of the finalize ship flow or its escape hatch. After the draft pull
 > request is created, it is updated once, at its archived path, with the PR URL,
 > final state and archive.
+> Its times are those of the commits that changed it (`git log --follow --format=%cI -- <file>`).
 
 **Change**: `<change-name>`
-**Finalized at**: `YYYY-MM-DD HH:mm`
 **Outcome**: `merge-locally` | `pr-created` | `pr-updated` | `kept-as-is` | `discarded`
 
 ---
