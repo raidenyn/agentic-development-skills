@@ -14,9 +14,9 @@
 
 - **Branch**: `feat/openspec-ff-issue-145`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/agentic-development-skills/pull/153`
+- **Archive**: `openspec/changes/archive/2026-12-05-name-reviewer-in-conductor-instructions/`, specs synced: yes
 
 ---
 
