@@ -14,9 +14,9 @@
 
 - **Branch**: `feat/issue-151-openspec-change`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/agentic-development-skills/pull/157`
+- **Archive**: `openspec/changes/archive/2026-12-05-restart-task-attempt/`, specs synced: yes
 
 ---
 
