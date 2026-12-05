@@ -1841,6 +1841,8 @@ test("this repository's rules load and its harness command matches build and upd
   assert.deepEqual(conductor.skills, []);
   assert.match(conductor.body, /Ending the turn is the correct way to wait for work whose end the host reports/);
   assert.ok(conductor.body.includes('a background command on Claude Code'));
+  assert.ok(conductor.body.includes('a pull request T3 watches'));
+  assert.match(conductor.body, /the schema's own waits are not polling/);
   assert.match(conductor.body, /this stop comes once per phase/);
   assert.match(conductor.body, /does not hold a turn while host subagents run/);
   for (const poll of ['`sleep`', '`git log`', '`gh pr checks`']) assert.ok(conductor.body.includes(poll), poll);
