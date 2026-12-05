@@ -299,6 +299,7 @@ test('an edit of the guard or a contract test does not run the contract check', 
 test('a full run for the guard or a contract test runs the contract check', () => {
   assert.ok(hasCheck(planChecks(['scripts/harness-contract.mts'], 'full', root), CONTRACT_CHECK));
   assert.ok(hasCheck(planChecks(['tests/integrations/verify-gate/contract.test.mts'], 'full', root), CONTRACT_CHECK));
+  assert.ok(hasCheck(planChecks(['src/shared/lib/harness-contract.test.mts'], 'full', root), CONTRACT_CHECK));
 });
 
 test('an edit under contracts/harness-events runs the contract unit test but not the guard', () => {
