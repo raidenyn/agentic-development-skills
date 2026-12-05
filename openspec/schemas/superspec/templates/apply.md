@@ -3,10 +3,10 @@
 > Generated at the end of the apply phase to mark code-implementation
 > complete and provide verify with the state it needs.
 > Overwritten on each apply iteration; iteration counter grows.
+> Its times are those of the commits that changed it (`git log --follow --format=%cI -- <file>`).
 
 **Change**: `<change-name>`
 **Iteration**: `1`
-**Applied at**: `YYYY-MM-DD HH:mm`
 **Executor**: `subagent-driven-development` | `executing-plans`
 
 ---

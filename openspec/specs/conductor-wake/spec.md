@@ -275,7 +275,6 @@ The wake MUST NOT resolve the review model.
 - **WHEN** the settings block holds `model.review: opencode/openai/gpt-6.2-sol#medium` and no `reviewRounds` line
 - **THEN** the start instruction holds `Review model: opencode/openai/gpt-6.2-sol#medium` and `Review rounds: 5` after `Conductor thread:`
 
-
 ### Requirement: Instructions load task-run first
 The body of the start and of the apply instruction SHALL each hold the sentence "Load the task-run skill before the first write: it checks the worktree and writes the run mark." The apply instruction's body MUST say to implement the change folder with the skill on its first line through to its pull request.
 
@@ -358,11 +357,15 @@ A report from the recorded thread for the current attempt whose `seq` or head do
 - **THEN** the task is stopped and reported
 
 ### Requirement: Apply instruction: leading command
-The apply instruction's first line SHALL be `<c>openspec-apply-change <change> within <c>task-run`, with `<change>` the name of the change folder found at the reported head. Its `Launch key:` and `Head:` lines MUST keep the exact form that Switch looks up.
+The apply instruction's first line SHALL be `<c>openspec-apply-change <change> within <c>task-run`, with `<change>` the name of the change folder found at the reported head, followed by `. Use <cell> for review.` when the board has a review cell as "Instruction reviewer sentence" defines it, and by nothing when it has none. Its `Launch key:` and `Head:` lines MUST keep the exact form that Switch looks up.
 
 #### Scenario: Apply instruction's first line
-- **WHEN** the change folder at the reported head is `openspec/changes/add-widget/` and the implement model's instance is `opencode`
+- **WHEN** the change folder at the reported head is `openspec/changes/add-widget/`, the implement model's instance is `opencode`, and the settings block has no `model.review` line or it is `none`
 - **THEN** the apply instruction's first line is `$openspec-apply-change add-widget within $task-run`, and Switch's half-done check still finds it by its `Launch key:` and `Head:` lines
+
+#### Scenario: Apply instruction names the reviewer
+- **WHEN** the change folder at the reported head is `openspec/changes/add-widget/`, the implement model's instance is `opencode`, and the settings block holds `model.review: opencode/openai/gpt-6.2-sol#medium`
+- **THEN** the apply instruction's first line is `$openspec-apply-change add-widget within $task-run. Use opencode/openai/gpt-6.2-sol#medium for review.`, and Switch's half-done check still finds it by its `Launch key:` and `Head:` lines
 
 ### Requirement: Apply instruction
 The apply instruction SHALL name:
@@ -398,7 +401,6 @@ Every wake SHALL end with a report that lists:
 #### Scenario: Wake with nothing to do
 - **WHEN** nothing needs repair or settling, no item is startable, and no report is pending
 - **THEN** the report says so and lists every skipped item with its reason
-
 
 ### Requirement: Wake report: command character
 The wake report SHALL list each instruction sent to a provider instance other than `claudeAgent` and `opencode`, as "Instance `<id>` has no known command character: sent `/`.".
@@ -558,3 +560,14 @@ A wake SHALL run in this order:
 #### Scenario: End found in a wake
 - **WHEN** the end-of-board check holds
 - **THEN** Start does not run, Advance does, and the triggers are disabled after Advance
+
+### Requirement: Instruction reviewer sentence
+The start instruction's first line SHALL end, after one space, with the reviewer sentence `Use <cell> for review.` when the board has a review cell. The review cell is the settings block's `model.review` value as written. A block with no `model.review` line, or with the value `none`, has no review cell, and the sentence MUST then be left out. The wake MUST NOT resolve the cell.
+
+#### Scenario: Start instruction names the reviewer
+- **WHEN** the settings block holds `model.review: opencode/openai/gpt-6.2-sol#medium`
+- **THEN** the start instruction's first line ends with `its task file is the design approval. Use opencode/openai/gpt-6.2-sol#medium for review.`, and its `Review model:` line holds the same cell
+
+#### Scenario: No review cell
+- **WHEN** the settings block has no `model.review` line, or holds `model.review: none`
+- **THEN** the start instruction's first line ends with `its task file is the design approval.` with no reviewer sentence, and it holds `Review model: none`

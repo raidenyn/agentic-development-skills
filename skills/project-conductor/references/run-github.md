@@ -1194,7 +1194,7 @@ Read the label again: the lookup must now print `exit 0`. When the create fails,
 
 ## Instructions
 
-The texts sent to a task thread, verbatim. Replace only the placeholders; `<repo>` is the item's own repository and `<board URL>` the board of [Identity](#identity). `<sha of your pushed commit>` in the start instruction is not a placeholder of the conductor: leave it as written, for the thread to fill. `<model.review cell, or none>` is the `Review model` line: `.model.review` of `<work>/settings.json`, as written, or `none` when it is null. `<reviewRounds>` is the `Review rounds` line: `.reviewRounds`. The wake copies both and resolves nothing; never resolve review. `<c>` is the command character of the receiving turn, below; `<change>` is the change folder found at the reported head, as [Apply](#apply) says. Anchor: `#instructions`.
+The texts sent to a task thread, verbatim. Replace only the placeholders; `<repo>` is the item's own repository and `<board URL>` the board of [Identity](#identity). `<sha of your pushed commit>` in the start instruction is not a placeholder of the conductor: leave it as written, for the thread to fill. `<model.review cell, or none>` is the `Review model` line: `.model.review` of `<work>/settings.json`, as written, or `none` when it is null. `<reviewRounds>` is the `Review rounds` line: `.reviewRounds`. `<start review sentence>` is ` Use <cell> for review.` (with its leading space) and `<apply review sentence>` is `. Use <cell> for review.`, `<cell>` being `.model.review` as written; when `.model.review` is null or `none`, both are empty, so each line ends as written before it. The wake copies the review cell and the rounds as written and resolves nothing; never resolve review. `<c>` is the command character of the receiving turn, below; `<change>` is the change folder found at the reported head, as [Apply](#apply) says. Anchor: `#instructions`.
 
 Command character: `<c>` comes from the provider instance of the model the receiving turn runs on, `.model.plan` for Start and `.model.implement` for Apply, split as in [Models](#models) step 1. An instance other than `claudeAgent` and `opencode` adds the wake report line "Instance `<id>` has no known command character: sent `/`.".
 
@@ -1209,7 +1209,7 @@ Command character: `<c>` comes from the provider instance of the model the recei
 Sent as the `message` of the launch in [Claim](#claim):
 
 ```text
-<c>openspec-ff-change within <c>task-run: plan the task of the issue below; follow its Start section; its task file is the design approval.
+<c>openspec-ff-change within <c>task-run: plan the task of the issue below; follow its Start section; its task file is the design approval.<start review sentence>
 
 Issue: https://github.com/<repo>/issues/<issue>
 Launch key: <repo>#<issue> attempt 1
@@ -1233,7 +1233,7 @@ Run one wake of the project-conductor skill for this board.
 Sent with `t3_thread_send` in [Switch](#switch), in queue mode with a fresh context. `<branch>` is the claimed branch of [Judge](#judge), `<attempt>` the item's "Attempt", `<head>` the report's `head`, and `<change>` the change folder found at that head:
 
 ```text
-<c>openspec-apply-change <change> within <c>task-run
+<c>openspec-apply-change <change> within <c>task-run<apply review sentence>
 
 Issue: https://github.com/<repo>/issues/<issue>
 Launch key: <repo>#<issue> attempt <attempt>
