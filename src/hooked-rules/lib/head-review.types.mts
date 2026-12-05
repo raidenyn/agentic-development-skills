@@ -1,3 +1,5 @@
+import type { HandlerContext, WorkerContext } from '../../shared/lib/handler.types.mts';
+
 // What one process run gives back to the head-review check: the exit code (null when it did not
 // start or was killed), its output, and whether it ran out of time, was cut at the output limit, or
 // failed to start (`error`, e.g. `spawn gh ENOENT`). Type-only: never emitted.
@@ -48,3 +50,11 @@ export type LoggedCommit = { sha: string; parents: string[]; subject: string; fi
 // and the private ref prefix once the fetch is about to run (it decides the cleanup). Type-only:
 // never emitted.
 export type CheckState = { input: HeadReviewInput; number: number | null; prefix: string | null };
+
+// What the built-in proof reads of the handler context: the checkout, the deadline, the signal and,
+// inside a worker, the supervisor's spawn. Type-only: never emitted.
+export type ProofContext = Pick<HandlerContext, 'repoRoot' | 'deadline' | 'signal'> &
+  Partial<Pick<WorkerContext, 'spawn'>>;
+
+// The context a runner made from the supervisor's spawn is bound to. Type-only: never emitted.
+export type SpawnContext = Pick<HandlerContext, 'repoRoot' | 'signal'> & Pick<WorkerContext, 'spawn'>;
