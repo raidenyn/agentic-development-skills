@@ -16,7 +16,14 @@ import {
 } from './edits.mts';
 
 const tmp = (): string => mkdtempSync(join(tmpdir(), 'edits-test-'));
-const result = (code: number, stdout = ''): SpawnResult => ({ code, stdout, stderr: '', signal: null }) as SpawnResult;
+const result = (code: number, stdout = ''): SpawnResult => ({
+  code,
+  signal: null,
+  timedOut: false,
+  truncated: false,
+  stdout,
+  stderr: '',
+});
 
 interface Call {
   argv: readonly unknown[];
@@ -152,4 +159,9 @@ test('pendingFingerprints lists leftover .fp files and ignores other call files'
   writeFileSync(join(dir, 'calls', 'c.json'), '');
   assert.deepEqual(pendingFingerprints(dir), [join(dir, 'calls', 'a.fp'), join(dir, 'calls', 'b.fp')]);
   assert.deepEqual(pendingFingerprints(join(dir, 'nowhere')), []);
+});
+
+test('a rev-parse failure other than an unborn HEAD returns null', async () => {
+  const spawn = fakeSpawn([result(128)], [result(0, '')]).spawn;
+  assert.equal(await worktreeFingerprint({ repoRoot: tmp(), spawn }), null);
 });

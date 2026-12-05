@@ -71,7 +71,8 @@ export async function worktreeFingerprint(o: {
       ['git', 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--no-renames'],
       opts,
     );
-    if (o.signal?.aborted || status.code !== 0) return null;
+    const unborn = head.code === 1 && head.stdout === '';
+    if (o.signal?.aborted || status.code !== 0 || (head.code !== 0 && !unborn)) return null;
     const hash = createHash('sha256').update(head.stdout).update('\n').update(status.stdout).update('\n');
     for (const path of statusPaths(status.stdout)) hash.update(`${statLine(o.repoRoot, path)}\n`);
     return hash.digest('hex');
