@@ -125,6 +125,7 @@ Owner-requested review (Fable): 3 rounds, clean
 - Fable round 1 (fixed): H1 a shell merge/reset/checkout on a clean tree was not seen → HEAD added to the fingerprint, with a scenario and tests. Lows fixed: the stale-text requirement modified; run-events wording; leftover `.fp` handling; version bump and harness:update moved into Task 2 with `.agents/harness` in each commit; limits aligned; delivery wording; installed-hook tests mark directly; ledger-across-worktrees scenario modified; ignored-file writes listed as a limit.
 - Fable round 2 (fixed): H1 a call denied by another hook left a `.fp` and blocked a read-only agent → leftovers are settled at the agent's own turn end by comparing with a fresh fingerprint, with the "Denied shell call does not mark" scenario. Lows fixed: tasks/plan alignment, plan drift, Task 3 file list, two fail-closed limits.
 - Fable round 3 low findings (fixed): unsettled and late-settled `.fp` listed as limits; `blocks()?.charges` null-safe in the plan test; tasks 1.1/1.2 test placement; proposal lists all requirements.
+- Reviewer: opus (Claude Code alias `--model opus`, session effort low) for all reviews (owner instruction: "Use Opus for review")
 
 ## Open Questions
 
