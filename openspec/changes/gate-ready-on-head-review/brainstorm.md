@@ -136,6 +136,12 @@ Source: criteria
 - Fable review round 4 (fable): 0 critical, 0 high, 9 low; review clean. Low findings fixed: shell keywords no longer stop the read and a redirection before the selector fails closed; a selector starting with `-` fails; early timeouts use `RECOVERY_NO_PR` and the stale sweep's place in D0 is stated; a fork clone, a second call inside an exempt segment and a multi-line `--body` are named open paths; `-c diff.ignoreSubmodules=none` and `--no-recurse-submodules`; one test ties the rule's gate to `GATE_SOURCE` (moved to `tests/support/head-review-gate.mts`); "about 17 s"; the brainstorm's range uses the private base ref; a tasks-to-plan map. Left as found: the main spec's C15 walk-order scenario still holds but skips C16.
 - Fable review: 4 rounds, clean.
 - Reviewer: opus for apply reviews (owner instruction: "Use Opus for review")
+- Apply: executor subagent-driven-development; implementers on Opus (tasks 1, 3, 4) and Sonnet (2, 5, 6, 7, 8); reviews on opus via `claude -p --model opus --permission-mode plan` (Apply reviews).
+- Apply, task reviews (opus): tasks 1-7 clean on round 1 (lows only, ledgered); task 8 round 1 had 1 high (the reference told readers to copy two files "from this repository"), fixed by embedding the rule and workflow in `references/head-review.md`, re-review clean.
+- Apply ruling: the 0.9.0 version bump and `harness:update` were brought forward from task 8 to task 1, because the verify gate needs the installed copy to match the assets; the version was bumped once, and later tasks ran `harness:update` at 0.9.0.
+- Apply, whole-branch review round 1 (opus): 0 critical, 0 high, 4 low; fixed in 27f0fb61 (`--pr` with a flag value is a usage error, case-insensitive record sha, earliest gate match, workflow `timeout-minutes: 5`, the no-prompt env test).
+- Apply, whole-branch review round 2 (opus): 0 critical, 0 high, 0 low.
+- Unrelated failing check: timing tests (`gate pattern has no backtracking blow-up`, `a long command masks quickly`, a hook-runtime supervisor test) failed under machine load (load average 15-19) and passed on rerun.
 
 ## Open Questions
 
