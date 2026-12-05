@@ -1,13 +1,13 @@
 ---
 name: project-conductor
-description: "Use when a GitHub Project board and its repositories must be prepared for unattended task runs, for example \"/project-conductor\" with a board URL, \"onboard this board\", \"set up the conductor for this board\" or \"check that the board is ready for the loop\", or when a message asks to run one wake of the conductor: a webhook or timer trigger (Trigger: webhook. or Trigger: timer.), a phase report from a task thread, or a manual wake, for example \"Run one wake of the project-conductor skill for this board.\" Onboarding makes its thread the conductor, creates the run fields, writes the settings block into the board readme, keys open issues, checks each repository and creates the triggers, with a dry-run form. A wake repairs half-made claims, settles the threads of merged work, answers phase reports and switches a planned thread to the implement model, then claims Ready tasks and launches their threads on the plan model. Also \"check the triggers\" and \"register the webhook for owner/name\". Not for publishing tasks."
+description: "Use when a GitHub Project board and its repositories must be prepared for unattended task runs, for example \"/project-conductor\" with a board URL, \"onboard this board\", \"set up the conductor for this board\" or \"check that the board is ready for the loop\", or when a message asks to run one wake of the conductor: a webhook or timer trigger (Trigger: webhook. or Trigger: timer.), a phase report from a task thread, or a manual wake, for example \"Run one wake of the project-conductor skill for this board.\" Onboarding makes its thread the conductor, creates the run fields, settings block and triggers, keys issues and checks repositories, with a dry run. A wake repairs half-made claims, settles merged work, answers phase reports, switches a planned thread to the implement model, then claims Ready tasks and launches them on the plan model. Also \"check the triggers\", \"register the webhook for owner/name\", and restart a claimed task as a new attempt, such as \"restart owner/name#7 attempt 2\". Not for publishing tasks."
 ---
 
 # Project conductor
 
 The conductor runs the tasks of a GitHub Project board unattended, from Ready to merged. Before it can run a board, the board and the repositories of its issues must be prepared, from the thread that becomes the board's conductor.
 
-This skill holds four procedures: **Onboard a board** prepares the board, its repositories and the conductor thread, **Run one wake** repairs half-made claims, settles merged work, answers phase reports, switches a task thread's model and starts Ready tasks, **Check the triggers** keeps the conductor's webhook trigger and timer as they should be, and **Register the webhook** adds the webhook trigger's URL to one repository. The names below are frozen: the wake reads them.
+This skill holds five procedures: **Onboard a board** prepares the board, its repositories and the conductor thread, **Run one wake** repairs half-made claims, settles merged work, answers phase reports, switches a task thread's model and starts Ready tasks, **Check the triggers** keeps the conductor's webhook trigger and timer as they should be, **Restart a task** restarts a claimed task as a new attempt, and **Register the webhook** adds the webhook trigger's URL to one repository. The names below are frozen: the wake reads them.
 
 The onboarding commands are in [references/onboarding-github.md](references/onboarding-github.md), the wake's commands are in [references/run-github.md](references/run-github.md), and the commands of the triggers, the webhooks and the end of the board are in [references/triggers-github.md](references/triggers-github.md). Every step below names the section that holds its commands and the requirement of the spec it meets.
 
@@ -413,6 +413,20 @@ The owner runs it in the conductor thread with "check the triggers", for example
 5. **Register the webhook** for each repository the owner names.
 
 It ends with the `## Trigger check` report, whose last line is `Webhook owner steps: <repo>, <repo>` (or `none`), the full list.
+
+## Restart a task
+
+Reference: [Restart](references/run-github.md#restart). Spec: Restart a task, and its preconditions, branch, write order, claim reset, thread launch, resume, stops and report.
+
+The owner runs it in the conductor thread with `restart <repo>#<issue> attempt <n>`, such as `restart owner/name#7 attempt 2`, to restart a claimed task as a new attempt. Naming `<n>` makes the same command resume after a failure. It never runs as part of a wake.
+
+1. **Preflight** as "Check the triggers" does, plus the plan model. An identity failure or a wake-wide gap stops it before any write, with the owner step.
+2. **Preconditions,** else stop with the reason and write nothing: an open board issue the Ready filter counts as a task, in a repository with one T3 project, a default branch and push; `<n>` from 2 to `maxAttempts`; one claimed branch by the Judge's rule. **Fresh:** "Attempt" `<n>` − 1, the agent assigned. **Resume:** the agent's restart comment for `<n>`, "Attempt" `<n>` − 1 or `<n>`. **Finish:** the completion comment for `<n>`, which only removes `blocked`; any other completion comment answers "already restarted".
+3. **The lock.** The first write adds `blocked`, the last removes it, so no wake touches the item halfway. A failed write or read-back stops with `blocked` kept and the same command to resume.
+4. **Writes,** each read back: the label `blocked`; the restart comment, once per `<n>`; find the branch's worktree, stop and archive the old thread, check the worktree is clean; unassign the agent, clear "Run thread", "Attempt" `<n>`, "Run phase" plan, Status "In progress", assign the agent (the new claim time); keep the branch; launch `<repo>#<issue> attempt <n>` on the plan model in the old worktree, with the start instruction for attempt `<n>`; "Run thread"; the completion comment; remove `blocked`, unless the new thread asks the owner a question still unanswered.
+5. **Resume** decides by "Attempt": at `<n>` − 1 it runs as fresh, skipping what holds; at `<n>` it never checks the worktree or unassigns, and never stops the new thread.
+
+It ends with the `## Restart` report: the item, the attempt, the old and new threads, the branch, the writes, and any stop with its owner step and resume command.
 
 ## Register the webhook
 
