@@ -9,8 +9,8 @@
 
 ## 3. Docs and release
 
-- [ ] 3.1 Update the Turn end section and Limits of `skills/agent-harness-verify-gate/SKILL.md` (read-only notice and its delivery, what counts as an edit, and the limits in design.md Risks: concurrent writer, other tool kinds, background writer, ignored files, same-bytes rewrite of a modified file, failed edit call, no call id, pending fingerprint settled late or never, agents running at install)
-- [ ] 3.2 Run `pnpm run harness:update` and confirm `.agents/harness` has no uncommitted change
-- [ ] 3.3 Run `node scripts/skills.mts validate`, `claude plugin validate .` and `pnpm run check`
+- [x] 3.1 Update the Turn end section and Limits of `skills/agent-harness-verify-gate/SKILL.md` (read-only notice and its delivery, what counts as an edit, and the limits in design.md Risks: concurrent writer, other tool kinds, background writer, ignored files, same-bytes rewrite of a modified file, failed edit call, no call id, pending fingerprint settled late or never, agents running at install)
+- [x] 3.2 Run `pnpm run harness:update` and confirm `.agents/harness` has no uncommitted change
+- [x] 3.3 Run `node scripts/skills.mts validate`, `claude plugin validate .` and `pnpm run check`
 
 After the last task: write the receipt and verify as the `apply:` block of `openspec/schemas/superspec/schema.yaml` says.
