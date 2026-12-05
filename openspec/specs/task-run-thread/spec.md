@@ -304,7 +304,7 @@ A conductor reviewer sentence for a phase SHALL replace an earlier conductor sen
 - **THEN** it says to end the turn while a subagent runs, says that the stop hook does not hold a turn while host subagents run, forbids polling with `sleep`, and `wc -l` prints at most 85 lines
 
 ### Requirement: Wait by ending the turn: no polling
-The thread MUST NOT wait by polling: no `sleep` loop and no repeated `git log`, `gh pr checks` or status calls. The Ready gate's own waits SHALL NOT count as polling; while the thread waits for the required checks to be reported, it SHALL re-read them at most once a minute. The Waiting rule is part of the conductor protocol, not a phase step.
+The thread MUST NOT wait by polling: no `sleep` loop and no repeated `git log`, `gh pr checks` or status calls. The Ready gate's own waits SHALL NOT count as polling; only while the thread waits for the required checks to be reported MAY it run a foreground `sleep 60` between reads, and it SHALL NOT read them more often. The Waiting rule is part of the conductor protocol, not a phase step.
 
 #### Scenario: No sleep loop
 - **WHEN** the thread has nothing to do until a subagent, a command or the pull request's checks finish

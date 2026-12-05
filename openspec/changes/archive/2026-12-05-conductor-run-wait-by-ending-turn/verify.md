@@ -65,7 +65,7 @@ Implementation evidence: `skills/task-run/SKILL.md:34` (the **Waiting.** bullet,
 **Drift warnings** (non-blocking):
 
 - `design.md` (Goals, Decisions) and `proposal.md` (What Changes) do not mention the "re-read at most once a minute" pace that the whole-branch review's fix wave added to `skills/task-run/SKILL.md:34` and to the task-run-thread delta spec's "no polling" requirement.
-- `pnpm run check` did not pass in this environment: under a load average of 19-28 on 6 cores, different timing-bound integration tests failed on each of three runs (listed in `brainstorm.md`); each failing file passes run alone, and build, typecheck, lint, unit tests and `contract:check` pass. CI on the PR decides.
+- `pnpm run check` did not pass in this environment: under a load average of 19-28 on 6 cores, different timing-bound integration tests failed on each of three runs (listed in `brainstorm.md`); each failing file passes run alone, and build, typecheck, lint, unit tests and `contract:check` pass. CI on the PR decides. Superseded after this report: on the owner's rerun at a load average of about 9, `pnpm run check` and the verify gate passed, and CI on PR #154 passed.
 
 ---
 

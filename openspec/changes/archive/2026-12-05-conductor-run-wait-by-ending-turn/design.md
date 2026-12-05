@@ -35,7 +35,8 @@ Which waits wake an idle thread, by evidence:
   `gh pr checks --watch` once the Ready gate's required checks are reported.
 - Forbid polling loops (`sleep`, `git log`, repeated `gh pr checks`), while keeping the schema's Ready
   gate's own waits (required checks reported, two minutes after a push, `mergeable` re-read while
-  `UNKNOWN`), which the schema requires and which are not polling.
+  `UNKNOWN`), which the schema requires and which are not polling; while it waits for the required checks
+  to be reported, the thread may run a foreground `sleep 60` between reads and no faster.
 
 **Non-Goals:**
 - No change to the hook, the predicate, the run mark or its `handoff` values.

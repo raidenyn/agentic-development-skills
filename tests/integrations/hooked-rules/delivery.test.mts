@@ -1846,6 +1846,17 @@ test("this repository's rules load and its harness command matches build and upd
   assert.match(conductor.body, /this stop comes once per phase/);
   assert.match(conductor.body, /does not hold a turn while host subagents run/);
   for (const poll of ['`sleep`', '`git log`', '`gh pr checks`']) assert.ok(conductor.body.includes(poll), poll);
+  assert.match(conductor.body, /say what you wait for and end the turn again/);
+  const taskRun = readFileSync(join(repoRoot, 'skills/task-run/SKILL.md'), 'utf8');
+  const waiting = [
+    '**Waiting.**',
+    '`watch_pull_request`',
+    '`gh pr checks --watch`',
+    'host subagents run',
+    '`sleep 60`',
+  ];
+  for (const phrase of waiting) assert.ok(taskRun.includes(phrase), phrase);
+  assert.ok(taskRun.trimEnd().split('\n').length <= 85, 'task-run stays at most 85 lines');
   const file = readFileSync(join(repoRoot, '.agents/hooked-rules/repo-conductor-run.md'), 'utf8');
   const skill = readFileSync(join(repoRoot, 'skills/agent-harness-hooked-rules/SKILL.md'), 'utf8');
   const lead = '`.agents/hooked-rules/repo-conductor-run.md`, as this repository does:\n\n```markdown\n';

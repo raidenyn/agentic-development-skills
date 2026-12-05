@@ -15,7 +15,7 @@ conductor rule only says "hand off the phase before you stop", which reads as "n
   while host subagents run; for other waits the phase's one conductor stop may come, and the thread ends
   the turn again. To wait on checks, call `watch_pull_request` once with `until: "checks"`, else run
   `gh pr checks --watch` in the foreground once the Ready gate's required checks are reported. Never
-  poll with `sleep`, `git log` or repeated status calls; the Ready gate's own waits are not polling.
+  poll with `sleep`, `git log` or repeated status calls; the Ready gate's own waits are not polling, and while it waits for the required checks to be reported a foreground `sleep 60` between reads is allowed.
 - Impact: non-breaking; text only.
 
 **Conductor rule text (`.agents/hooked-rules/repo-conductor-run.md`)**
