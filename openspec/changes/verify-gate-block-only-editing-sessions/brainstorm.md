@@ -126,6 +126,10 @@ Owner-requested review (Fable): 3 rounds, clean
 - Fable round 2 (fixed): H1 a call denied by another hook left a `.fp` and blocked a read-only agent → leftovers are settled at the agent's own turn end by comparing with a fresh fingerprint, with the "Denied shell call does not mark" scenario. Lows fixed: tasks/plan alignment, plan drift, Task 3 file list, two fail-closed limits.
 - Fable round 3 low findings (fixed): unsettled and late-settled `.fp` listed as limits; `blocks()?.charges` null-safe in the plan test; tasks 1.1/1.2 test placement; proposal lists all requirements.
 - Reviewer: opus (Claude Code alias `--model opus`, session effort low) for all reviews (owner instruction: "Use Opus for review")
+- Apply: tool.json bump and harness:update moved from Task 2 into Task 1 (the repo verify gate needed the installed edits module); one bump in total (assumption contradicted by the code; policy: Decide).
+- Apply task reviews (opus): tasks 1-4 each clean in one round (3, 4, 2 and 2 low findings).
+- Apply, whole-branch review (opus): round 1 0 critical, 0 high, 3 low; one fix wave (root skips fingerprints once its session edited, `.fp` version check, docs and test lows); round 2 clean.
+- Unrelated failing checks: timing tests `hooked-rules/delivery.test.mts` ("gate pattern has no backtracking blow-up") and `verify-gate/telemetry.test.mts` failed under load and passed alone (policy: unrelated failing check, report in PR).
 
 ## Open Questions
 
