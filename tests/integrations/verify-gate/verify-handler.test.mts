@@ -25,6 +25,7 @@ const vg = (f: any) => import(pathToFileURL(join(ASSETS.verifyGate, f)).href);
 const handlerMod = await vg('handler.mjs');
 const { createVerifyHandler, failureKey, normalizeTail, runGate } = handlerMod;
 const { acquireGateLock } = await vg('lib/state.mjs');
+const { isEdited } = await vg('lib/edits.mjs');
 const { localLock } = await vg('lib/gate.mjs');
 const { toEvent } = await import(pathToFileURL(join(ASSETS.hookRuntime, 'lib', 'claude-adapter.mjs')).href);
 const { toToolEvent } = await import(pathToFileURL(join(ASSETS.hookRuntime, 'lib', 'opencode-adapter.mjs')).href);
@@ -1075,11 +1076,36 @@ test('a marked agent takes no fingerprint', async () => {
     return directSpawn(argv, opts);
   }) as typeof directSpawn;
   const { ctx } = await fire(h, r, shellBefore('c6'), { spawn });
-  assert.equal(
-    argvs.some((a) => a.includes('status')),
-    false,
-  );
+  assert.deepEqual(argvs, [], 'no git call at all');
   assert.deepEqual(fpFiles(ctx), []);
+});
+
+test('a root takes no fingerprint once a subagent edited', async () => {
+  const r = await repo();
+  await fire(h, r, edit(['src/a.js']), { agentId: 'a1' });
+  const { ctx } = await fire(h, r, shellBefore('c8'));
+  assert.deepEqual(fpFiles(ctx), []);
+});
+
+test('a fingerprint of an unknown version counts as a change', async () => {
+  const r = await repo();
+  const { ctx } = await fire(h, r, shellBefore('c9'));
+  const file = join(ctx.stateDir!, 'calls', fpFiles(ctx)[0]!);
+  const fp = JSON.parse(readFileSync(file, 'utf8')).fp;
+  writeFileSync(file, JSON.stringify({ version: 2, fp }));
+  await fire(h, r, shellAfter('c9'));
+  assert.ok(existsSync(markerOf(ctx)));
+});
+
+test('a pending fingerprint of an unknown version counts as a change', async () => {
+  const r = await repo();
+  const { ctx } = await fire(h, r, shellBefore('c10'));
+  const file = join(ctx.stateDir!, 'calls', fpFiles(ctx)[0]!);
+  const fp = JSON.parse(readFileSync(file, 'utf8')).fp;
+  writeFileSync(file, JSON.stringify({ version: 2, fp }));
+  r.fail();
+  await fire(h, r, turnEnd());
+  assert.ok(existsSync(markerOf(ctx)));
 });
 
 test('marks are per agent', async () => {
@@ -1087,7 +1113,8 @@ test('marks are per agent', async () => {
   const sub = await fire(h, r, edit(['src/a.js']), { agentId: 'a1' });
   assert.ok(existsSync(markerOf(sub.ctx)));
   const main = await fire(h, r, turnEnd());
-  assert.equal(existsSync(markerOf(main.ctx)), false);
+  assert.equal(isEdited(main.ctx.stateDir), false);
+  assert.equal(isEdited(sub.ctx.stateDir), true);
 });
 
 test("another agent's write during a shell call marks the agent", async () => {

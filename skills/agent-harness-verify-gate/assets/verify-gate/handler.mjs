@@ -180,8 +180,17 @@ function writeBeforeImage(event, ctx) {
 
 // Edit tracking: a shell call may change files without saying which, so a fingerprint of the worktree
 // before and after tells whether this agent edited. An agent already marked takes none.
+const countsAsEditing = (ctx) =>
+  (ctx.agentId ?? 'main') === 'main' ? sessionEdited(ctx.stateDir) : isEdited(ctx.stateDir);
+
+// A fingerprint file that is unreadable or of another version yields undefined.
+const readFingerprint = (file) => {
+  const rec = readJson(file);
+  return rec?.version === 1 ? rec.fp : undefined;
+};
+
 async function recordShellBefore(event, ctx) {
-  if (isEdited(ctx.stateDir)) return;
+  if (countsAsEditing(ctx)) return;
   const fp = await worktreeFingerprint({ repoRoot: ctx.repoRoot, spawn: services(ctx).spawn, signal: ctx.signal });
   writeJsonAtomic(fingerprintFile(ctx.stateDir, event.tool.callId), { version: 1, fp });
 }
@@ -189,8 +198,8 @@ async function recordShellBefore(event, ctx) {
 async function settleShellAfter(event, ctx) {
   const file = fingerprintFile(ctx.stateDir, event.tool?.callId);
   try {
-    if (isEdited(ctx.stateDir)) return;
-    const before = readJson(file)?.fp;
+    if (countsAsEditing(ctx)) return;
+    const before = readFingerprint(file);
     const now =
       typeof before === 'string'
         ? await worktreeFingerprint({ repoRoot: ctx.repoRoot, spawn: services(ctx).spawn, signal: ctx.signal })
@@ -207,9 +216,9 @@ async function settlePending(ctx) {
   const files = pendingFingerprints(ctx.stateDir);
   if (!files.length) return;
   try {
-    if (isEdited(ctx.stateDir)) return;
+    if (countsAsEditing(ctx)) return;
     const now = await worktreeFingerprint({ repoRoot: ctx.repoRoot, spawn: services(ctx).spawn, signal: ctx.signal });
-    if (files.some((f) => now === null || readJson(f)?.fp !== now)) markEdited(ctx.stateDir);
+    if (files.some((f) => now === null || readFingerprint(f) !== now)) markEdited(ctx.stateDir);
   } finally {
     for (const f of files) rmSync(f, { force: true });
   }
@@ -422,10 +431,10 @@ async function turnEnd(event, ctx, deps, trace, records) {
   let ledger;
   const sessionDir = () => (ledger ??= ledgerDirOf(ctx));
   const max = cfg.maxBlocks;
-  // A root turn end with running subagents, or an agent that edited nothing, is a notice and is never charged.
+  const bgNotice = root && background > 0;
   await settlePending(ctx);
-  const edits = root ? sessionEdited(ctx.stateDir) : isEdited(ctx.stateDir);
-  const charging = !(root && background > 0) && edits;
+  // A root turn end with running subagents, or an agent that edited nothing, is a notice and is never charged.
+  const charging = !bgNotice && countsAsEditing(ctx);
   const onFailure = charging
     ? async (failure) => ({
         charge: await chargeBlock({ lock, sessionDir: sessionDir(), key: failureKey(failure, ctx.repoRoot), max }),
@@ -438,7 +447,7 @@ async function turnEnd(event, ctx, deps, trace, records) {
   if (r.status !== 'failed' || r.aborted) return null;
   // Shown if a newer turn supersedes this result; it names no attempt and asks for no fix.
   const stale = `verify: the check at the end of the previous turn failed and was not counted; the next turn end checks again. ${cmd} failed: ${body(r)}`;
-  if (!charging) return uncharged(cmd, root && background > 0 ? background : 0, r);
+  if (!charging) return uncharged(cmd, bgNotice ? background : 0, r);
   return chargedResult(r, { cmd, max, stale, lock, sessionDir });
 }
 
