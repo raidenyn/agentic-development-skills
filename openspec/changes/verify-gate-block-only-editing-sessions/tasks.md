@@ -1,7 +1,7 @@
 ## 1. Edit tracking
 
 - [x] 1.1 Add `src/verify-gate/lib/edits.mts` (fingerprint over HEAD, `git status` and `lstat`, pending `.fp` lookup, `edited` marker read/write, session-wide marker lookup) with unit tests in `edits.test.mts` for the fingerprint and marker helpers
-- [ ] 1.2 Wire it into `src/verify-gate/handler.mts`: fingerprint at shell `tool.before` for an unmarked agent, compare and mark at shell `tool.after`, mark on edit-kind `tool.after` with files (before the edit-run logic); with integration tests in `verify-handler.test.mts` for the "Edits of an agent" and "Shell call fingerprint" scenarios; then bump `src/verify-gate/tool.json` to `0.6.0` and run `pnpm run harness:update`
+- [x] 1.2 Wire it into `src/verify-gate/handler.mts`: fingerprint at shell `tool.before` for an unmarked agent, compare and mark at shell `tool.after`, mark on edit-kind `tool.after` with files (before the edit-run logic); with integration tests in `verify-handler.test.mts` for the "Edits of an agent" and "Shell call fingerprint" scenarios; then bump `src/verify-gate/tool.json` to `0.6.0` and run `pnpm run harness:update`
 
 ## 2. Turn-end outcome
 
