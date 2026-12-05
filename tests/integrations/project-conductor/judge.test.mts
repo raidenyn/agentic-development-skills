@@ -12,6 +12,7 @@ const DOC = path.join(ROOT, 'skills', 'project-conductor', 'references', 'run-gi
 interface Case {
   sender: string;
   attempt: number;
+  board?: number;
   blocked: boolean;
   at?: string;
 }
@@ -24,12 +25,12 @@ function fenceStartingWith(doc: string, first: string): string {
 }
 
 /** The whole Judge fence: the `judge.jq` heredoc and the `jq` command that writes `judged.tsv`. */
-export function judgeBlock(doc: string): string {
+function judgeBlock(doc: string): string {
   return fenceStartingWith(doc, 'cat > <work>/judge\\.jq');
 }
 
 /** The whole Collect fence: the `reports.jq` heredoc, the inbox merge and the `jq` that writes `reports.json`. */
-export function reportsJq(doc: string): string {
+function reportsJq(doc: string): string {
   return fenceStartingWith(doc, 'cat > <work>/reports\\.jq');
 }
 
@@ -38,7 +39,7 @@ function item(c: Case) {
     id: 'item-1',
     isArchived: false,
     status: { name: 'In progress' },
-    attempt: { number: 2 },
+    attempt: { number: c.board ?? 2 },
     runThread: { text: 'thread-new' },
     runPhase: { name: 'plan' },
     content: {
@@ -116,6 +117,7 @@ const cases: Array<[string, Case, string]> = [
   ['earlier attempt from the old thread', { sender: 'thread-old', attempt: 1, blocked: false }, 'earlier-attempt'],
   ['earlier attempt while blocked', { sender: 'thread-old', attempt: 1, blocked: true }, 'earlier-attempt'],
   ['earlier attempt from the Run thread', { sender: 'thread-new', attempt: 1, blocked: false }, 'earlier-attempt'],
+  ['first attempt from the Run thread', { sender: 'thread-new', attempt: 1, board: 1, blocked: false }, 'check'],
   ['later attempt', { sender: 'thread-new', attempt: 3, blocked: false }, 'stop wrong-attempt'],
   ['current attempt from another thread', { sender: 'thread-old', attempt: 2, blocked: false }, 'stop foreign-sender'],
   ['current attempt from the Run thread', { sender: 'thread-new', attempt: 2, blocked: false }, 'check'],

@@ -949,7 +949,7 @@ A resume decides by the board, not by the thread search, which is not exhaustive
 3. **The old thread, then its worktree.** Three steps, in order:
    1. **Find the worktree** of `<branch>`, only when there is a branch. Call `t3_worktree_list` with `threadId` `<old thread>`, `refKind` `"local"` and `query` `<branch>`. The ref in `refs[]` whose `name` equals `<branch>` and has a `worktreePath` gives `<worktree path>`. T3 keeps a thread's worktree after the thread is archived, so this also answers on a resume. Any other error than `thread_not_found` stops the restart with the error.
 
-      With no old thread, `thread_not_found`, or no ref equal to `<branch>` with a `worktreePath`, fall back to git. Call `t3_project_read` with `projectId` `<project of repo>`; the project's workspace root path in the answer is `<root>`. Then:
+      With no old thread, `thread_not_found`, or no ref equal to `<branch>` with a `worktreePath`, fall back to git. Call `t3_project_read` with `projectId` `<project of repo>`; the project's `workspaceRoot` in the answer is `<root>`. Then:
 
       ```bash
       git -C <root> worktree list --porcelain > <work>/worktrees-<f>.txt
@@ -1011,7 +1011,7 @@ A resume decides by the board, not by the thread search, which is not exhaustive
     gh api repos/<repo>/git/ref/heads/<branch> --jq .object.sha 2> <work>/err     # the remote head
     ```
 
-    Exit 0: done. A failure with `HTTP 404` in `<work>/err` and no `<worktree path>` from write 3 stops before the launch, with the owner step "Restore or push the branch `<branch>`, then run the same command"; with a `<worktree path>`, the new thread works there and pushes the branch itself. Any other failure stops with the error. With no claimed branch, create and link one exactly as write 5 of [Writes](#writes) does, with the branch name of [Writes](#writes) computed on `restart-<f>.json`.
+    Exit 0: done. A failure with `HTTP 404` in `<work>/err` and no `<worktree path>` from write 3 stops before the launch, with the owner step "Restore or push the branch `<branch>`, then run the same command"; with a `<worktree path>`, the new thread works there and pushes the branch itself. On a resume at "Attempt" `<n>` where "Run thread" names the new thread (write 11 reuses it), write 3 step 1 was skipped, so a 404 does not stop the restart: skip this stop, since the new thread works in its own worktree. Any other failure stops with the error. With no claimed branch, create and link one exactly as write 5 of [Writes](#writes) does, with the branch name of [Writes](#writes) computed on `restart-<f>.json`.
 
 11. **Thread.** When "Run thread" names a thread that `t3_thread_read` shows not archived and titled `<new key>`, it is found: reuse it. Otherwise search the repository's T3 project as [Look before claiming](#look-before-claiming) does: `t3_thread_search` with `query` `<new key>`, `projectId` `<project of repo>` and `limit` 50, titles compared exactly. One exact match is reused. A failed search, 50 matches, or several exact matches stop the restart with `blocked` kept and launch nothing. With none, launch it with `t3_thread_launch`, as write 6 of [Writes](#writes) does except for the attempt and the workspace:
 
@@ -1043,7 +1043,7 @@ A resume decides by the board, not by the thread search, which is not exhaustive
 
     Read back: read the comments; the third command prints the comment.
 
-14. **Remove `blocked`,** unless the new thread is already asking the owner. Read the comments again, then, with the `<claim time>` read last (by write 9 when it ran, else by [Restart preflight](#restart-preflight)):
+14. **Remove `blocked`,** unless the new thread is already asking the owner. Read the comments again, then, with the `<claim time>` read last (by write 9 when it ran, else by [Restart preflight](#restart-preflight)). It is the newest `assigned` event read after write 9; a resume that skips write 9 keeps the earlier one, which is still after the old thread stopped:
 
     ```bash
     jq -r --arg since "<claim time>" 'def epoch: sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601;
@@ -1253,7 +1253,7 @@ The claimed branch is the item's one linked branch. GitHub unlinks that branch a
 | `report-only malformed`, `report-only unreadable`, `report-only not-a-task`, `report-only incomplete-claim` | Answer `report-only`, with that reason. `unreadable`: the issue's timeline or comments could not be read; the report is judged again at the next wake. |
 | `earlier-attempt` | A report for an earlier attempt than "Attempt". One report line, nothing else. |
 | `blocked`, `blocked overflow:labels` | The item is labelled `blocked`, or its labels overflow their page. Advance does not act on it: "blocked, waiting for the owner". The report stays kept, and is judged at the first wake after the label is gone. An earlier-attempt report is never kept. |
-| `stop foreign-sender`, `stop wrong-attempt` | Answer `stop` by [Stop](#stop). |
+| `stop foreign-sender`, `stop wrong-attempt` | Answer `stop` by [Stop](#stop). `stop wrong-attempt` is the route of a report for a later attempt than "Attempt"; the token keeps its name. |
 | `handled` | Answer `handled`. |
 | `check` | Go on in [Switch](#switch). |
 
