@@ -5,7 +5,7 @@
 
 ## 2. Turn-end outcome
 
-- [ ] 2.1 In `turnEnd`, settle the agent's own pending shell fingerprints, skip the charge for an agent that does not edit (subagent: own marker; root: any marker in the session folder) and return the "edited no files" notice, keeping the background notice first; add handler tests for every scenario of "Every turn end runs the gate", "Turn-end block only for an editing agent", "Interrupted shell call", the modified "Stale text of a failing turn end" and "Block ledger shared across worktrees", and the verify-run-events "Agent with no edits" record; mark the agent in every existing test that expects a block
+- [x] 2.1 In `turnEnd`, settle the agent's own pending shell fingerprints, skip the charge for an agent that does not edit (subagent: own marker; root: any marker in the session folder) and return the "edited no files" notice, keeping the background notice first; add handler tests for every scenario of "Every turn end runs the gate", "Turn-end block only for an editing agent", "Interrupted shell call", the modified "Stale text of a failing turn end" and "Block ledger shared across worktrees", and the verify-run-events "Agent with no edits" record; mark the agent in every existing test that expects a block
 
 ## 3. Docs and release
 
