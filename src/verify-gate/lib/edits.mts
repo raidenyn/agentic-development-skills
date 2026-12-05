@@ -4,7 +4,9 @@
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { Spawn } from './gate.mts';
+import type { WorkerContext } from '../../shared/lib/handler.types.mts';
+
+type Spawn = WorkerContext['spawn'];
 
 export const EDITED_FILE = 'edited';
 
