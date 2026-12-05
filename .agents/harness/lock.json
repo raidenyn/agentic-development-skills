@@ -61,7 +61,7 @@
       "version": "0.6.0",
       "files": {
         "cli.mjs": "e7bc00f5a7444b5a4b3c54ccaed4b6dde54fcdbc27b869f53d53af50c137b29d",
-        "handler.mjs": "84c5e55ee60c4548c0bb20500edb80b3d61bc7a94f2d40ec47277909ea5ad88e",
+        "handler.mjs": "eb357a6bb66d3604385311b3eb06ddd9aed185295e394fec80ce74d5ea4a4def",
         "lib/config.mjs": "afcabd0f71591de520665f08798e5456e5abdb6ed95bb4ff6a79f24739270d40",
         "lib/edits.mjs": "db040c2b4304ad74ec78d587219a014e94c7de7bddf25a11edae0f705a938fb4",
         "lib/gate.mjs": "d66a3018771fce6eb38e7c209ff73982a9bc0906b6a0adb612b5a72f0e11caaa",

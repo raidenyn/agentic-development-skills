@@ -593,13 +593,13 @@ test('an Edit that ticks a task still runs the task trigger', async () => {
   assert.equal(r.log().at(-1)!.trigger, 'task');
 });
 
-test('a PreToolUse-Bash writes a before-image', async () => {
+test('a PreToolUse-Bash writes a before-image and a fingerprint', async () => {
   const r = await installed();
   const pre = JSON.parse(fxClaude('PreToolUse-Bash', r.dir));
   const res = await claudeRun(r, JSON.stringify(pre));
   assert.equal(res.code, 0, res.stderr);
   const calls = join(toolStateDir(r.dir, 'verify-gate'), 'sessions', `claude-code-${pre.session_id}`, 'main', 'calls');
-  assert.deepEqual(readdirSync(calls), [`${pre.tool_use_id}.json`]);
+  assert.deepEqual(readdirSync(calls).sort(), [`${pre.tool_use_id}.fp`, `${pre.tool_use_id}.json`]);
 });
 
 test('an unreadable tool.json falls back to the full load', async () => {

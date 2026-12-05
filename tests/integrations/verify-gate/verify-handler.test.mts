@@ -3,7 +3,7 @@
 // pass record rules and contention.
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
-import { existsSync, readFileSync, readdirSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -993,4 +993,114 @@ test('a busy block ledger says so instead of claiming the limit was reached', as
 test('the gate declares exactly the kinds it acts on', () => {
   const meta = JSON.parse(readFileSync(join(ASSETS.verifyGate, 'tool.json'), 'utf8'));
   assert.deepEqual(meta.tools, ['shell', 'edit']);
+});
+
+// ---- edit tracking ------------------------------------------------------------------------------
+
+const markerOf = (ctx: any) => join(ctx.stateDir, 'edited');
+const fpFiles = (ctx: any) => {
+  const dir = join(ctx.stateDir, 'calls');
+  return existsSync(dir) ? readdirSync(dir).filter((n) => n.endsWith('.fp')) : [];
+};
+
+test('an edit with files marks the agent', async () => {
+  const r = await repo();
+  await r.write('src/a.js', 'b\n');
+  const { ctx } = await fire(h, r, edit(['src/a.js']));
+  assert.ok(existsSync(markerOf(ctx)));
+});
+
+test('an edit outside editFiles still marks the agent', async () => {
+  const r = await repo({ config: { editFiles: ['**/*.ts'] } });
+  const { ctx, traced } = await fire(h, r, edit(['docs/notes.md']));
+  assert.deepEqual(traced, ['edit-skipped']);
+  assert.ok(existsSync(markerOf(ctx)));
+});
+
+test('an edit with no files does not mark', async () => {
+  const r = await repo();
+  const { ctx } = await fire(h, r, edit([]));
+  assert.equal(existsSync(markerOf(ctx)), false);
+});
+
+test('a shell call that writes a dirty file marks the agent', async () => {
+  const r = await repo();
+  await r.write('src/a.js', 'dirty\n');
+  await fire(h, r, shellBefore('c9'));
+  await r.write('src/a.js', 'dirty again, longer\n');
+  const { ctx } = await fire(h, r, shellAfter('c9'));
+  assert.ok(existsSync(markerOf(ctx)));
+  assert.deepEqual(fpFiles(ctx), []);
+});
+
+test('a read-only shell call does not mark', async () => {
+  const r = await repo();
+  await fire(h, r, shellBefore('c8', 'ls'));
+  const { ctx } = await fire(h, r, shellAfter('c8', 'ls'));
+  assert.equal(existsSync(markerOf(ctx)), false);
+  assert.deepEqual(fpFiles(ctx), []);
+});
+
+test('a shell after without a before-file marks the agent', async () => {
+  const r = await repo();
+  const { ctx } = await fire(h, r, shellAfter('c-none'));
+  assert.ok(existsSync(markerOf(ctx)));
+});
+
+test('a marked agent takes no fingerprint', async () => {
+  const r = await repo();
+  await fire(h, r, edit(['src/a.js']));
+  const argvs: string[][] = [];
+  const spawn = ((argv: string[], opts: any) => {
+    argvs.push(argv);
+    return directSpawn(argv, opts);
+  }) as typeof directSpawn;
+  const { ctx } = await fire(h, r, shellBefore('c6'), { spawn });
+  assert.equal(
+    argvs.some((a) => a.includes('status')),
+    false,
+  );
+  assert.deepEqual(fpFiles(ctx), []);
+});
+
+test('marks are per agent', async () => {
+  const r = await repo();
+  const sub = await fire(h, r, edit(['src/a.js']), { agentId: 'a1' });
+  assert.ok(existsSync(markerOf(sub.ctx)));
+  const main = await fire(h, r, turnEnd());
+  assert.equal(existsSync(markerOf(main.ctx)), false);
+});
+
+test("another agent's write during a shell call marks the agent", async () => {
+  const r = await repo();
+  await fire(h, r, shellBefore('c7'), { agentId: 'rev' });
+  await r.write('src/a.js', 'written by someone else\n');
+  const { ctx } = await fire(h, r, shellAfter('c7'), { agentId: 'rev' });
+  assert.ok(existsSync(markerOf(ctx)));
+});
+
+test('a shell merge on a clean tree marks the agent', async () => {
+  const r = await repo();
+  r.git('checkout', '-q', '-b', 'side');
+  await r.write('src/b.js', 'b\n');
+  r.git('add', '-A');
+  r.git('commit', '-q', '-m', 'side');
+  r.git('checkout', '-q', 'main');
+  await fire(h, r, shellBefore('c5', 'git merge side'));
+  r.git('merge', '-q', '--ff-only', 'side');
+  const { ctx } = await fire(h, r, shellAfter('c5', 'git merge side'));
+  assert.ok(existsSync(markerOf(ctx)));
+});
+
+test('a fingerprint leaves the real index untouched', async () => {
+  const r = await repo();
+  const index = join(r.gitDir, 'index');
+  const snap = () => ({ mtime: statSync(index).mtimeMs, bytes: readFileSync(index) });
+  const before = snap();
+  await sleep(20);
+  await fire(h, r, shellBefore('c4', 'ls'));
+  await fire(h, r, shellAfter('c4', 'ls'));
+  const now = snap();
+  assert.equal(now.mtime, before.mtime);
+  assert.ok(now.bytes.equals(before.bytes));
 });

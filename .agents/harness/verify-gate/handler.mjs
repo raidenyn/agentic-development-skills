@@ -28,6 +28,7 @@ import {
 } from './lib/gate.mjs';
 import { commonSessionDir, writeJsonAtomic } from './lib/state.mjs';
 import { detectTicks, itemCounts, matchesGlob, matchesPathGlob, suppressSeen } from './lib/triggers.mjs';
+import { fingerprintFile, isEdited, markEdited, worktreeFingerprint } from './lib/edits.mjs';
 import { runRecord, withRecords } from './lib/report.mjs';
 
 export { CONFIG_KEYS, failureKey, REQUIRED_KEYS, runGate };
@@ -168,6 +169,29 @@ function writeBeforeImage(event, ctx) {
   const files = {};
   for (const rel of listTaskFiles(ctx.repoRoot, cfg.taskFiles)) files[rel] = countsOf(ctx.repoRoot, rel);
   writeJsonAtomic(callFile(ctx, event.tool.callId), { version: 1, at, files });
+}
+
+// Edit tracking: a shell call may change files without saying which, so a fingerprint of the worktree
+// before and after tells whether this agent edited. An agent already marked takes none.
+async function recordShellBefore(event, ctx) {
+  if (isEdited(ctx.stateDir)) return;
+  const fp = await worktreeFingerprint({ repoRoot: ctx.repoRoot, spawn: services(ctx).spawn, signal: ctx.signal });
+  writeJsonAtomic(fingerprintFile(ctx.stateDir, event.tool.callId), { version: 1, fp });
+}
+
+async function settleShellAfter(event, ctx) {
+  const file = fingerprintFile(ctx.stateDir, event.tool?.callId);
+  try {
+    if (isEdited(ctx.stateDir)) return;
+    const before = readJson(file)?.fp;
+    const now =
+      typeof before === 'string'
+        ? await worktreeFingerprint({ repoRoot: ctx.repoRoot, spawn: services(ctx).spawn, signal: ctx.signal })
+        : null;
+    if (typeof before !== 'string' || now !== before) markEdited(ctx.stateDir);
+  } finally {
+    rmSync(file, { force: true });
+  }
 }
 
 const emptySnapshot = () => ({ version: 1, files: {} });
@@ -322,6 +346,8 @@ async function afterTool(event, ctx, deps, trace, records) {
   if (kind !== 'shell' && kind !== 'edit') return null;
   const cfg = resolveConfig(ctx.config);
   const cmd = cfg.command.join(' ');
+  if (kind === 'edit' && event.files?.length) markEdited(ctx.stateDir);
+  if (kind === 'shell') await settleShellAfter(event, ctx);
   const found = await detect(event, ctx, ctx.deadline - RUN_MARGIN_MS);
   if (found.contended) {
     trace('contended');
@@ -410,8 +436,10 @@ export function createVerifyHandler({ runCommand, contentKey, changedFiles, time
           await ensureSnapshot(ctx);
           return null;
         case 'tool.before':
-          if ((event.tool?.kind === 'shell' || event.tool?.kind === 'edit') && event.tool.callId != null)
+          if ((event.tool?.kind === 'shell' || event.tool?.kind === 'edit') && event.tool.callId != null) {
             writeBeforeImage(event, ctx);
+            if (event.tool.kind === 'shell') await recordShellBefore(event, ctx);
+          }
           return null;
         case 'tool.after':
           return withRecords(ctx, (records) => afterTool(event, ctx, deps, trace, records));
