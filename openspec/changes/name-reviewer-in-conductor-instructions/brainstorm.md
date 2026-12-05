@@ -119,6 +119,11 @@ Batched review: 3 rounds, clean
 - Batched review: 3 rounds, clean
 - Pull request: closes #145 and #147 (this branch installs the schema at `80a310b`).
 - Scope narrowed by the owner on 2026-12-05: no review launcher, record or Preflight probe; #145 rewritten to match.
+- Apply: tasks 1-3 ran as one batch (small same-shape text edits plus checks), implementer on Sonnet; reviews on fable via `claude -p --permission-mode plan`, not the in-session subagent tool (Apply reviews).
+- Apply, task 1-3 review (fable): 0 critical, 0 high, 1 low; the low (an ambiguous "both" in run-github.md's placeholder paragraph) was fixed in 833ed01f.
+- Apply, whole-branch review round 1 (fable): 0 critical, 0 high, 2 low; both fixed (task-run tells a conductor sentence from the owner's own line, a newer conductor sentence replaces an older one, and a fallback for a schema without the owner's-instruction step), with a new task-run-thread requirement for the replacement.
+- Apply, whole-branch review round 2 (fable): 0 critical, 0 high, 2 low, left as found: (a) a conductor line and an owner line share the schema's `(owner instruction: …)` label, kept because the schema fixes that listing form; (b) the older-schema fallback in `skills/task-run/SKILL.md` has no scenario in the delta.
+- Unrelated failing check: `pnpm run check` failed once on the timing test `tests/integrations/verify-gate/telemetry.test.mts` ("claude, stalled receiver", sender ended 1005 ms after the hook); both retries passed.
 
 ## Open Questions
 
