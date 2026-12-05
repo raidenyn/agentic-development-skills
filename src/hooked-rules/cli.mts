@@ -3,12 +3,15 @@
 //   node <skill>/assets/hooked-rules/cli.mjs update [--repo DIR]
 //   node .agents/harness/hooked-rules/cli.mjs check [--repo DIR]
 //   node .agents/harness/hooked-rules/cli.mjs pointers [--check] [--repo DIR]
+//   node .agents/harness/hooked-rules/cli.mjs head-review [--pr X] [--ci] [--repo DIR]
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readHarnessConfig } from '../shared/lib/config.mts';
 import { checkTool, ensureSection, installTool, readLock, requireNode24 } from '../shared/lib/install.mts';
 import { applyBlock, locateBlock, normalizeLineEndings, POINTER_HEADING, renderBlock } from './lib/pointers.mts';
+import { execRunner } from './lib/exec-runner.mts';
+import { checkHeadReview } from './lib/head-review.mts';
 import { loadRules, RULES_DIR } from './lib/rules.mts';
 import { stopsConfig } from './lib/stops-config.mts';
 import type { Io } from './cli.types.mts';
@@ -20,7 +23,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const TOOL = 'hooked-rules';
 const RUNTIME = 'hook-runtime';
 const MIN_RUNTIME = '0.3.0';
-const USAGE = 'usage: node cli.mjs install|update|check|pointers [--check] [--repo DIR]\n';
+const USAGE = 'usage: node cli.mjs install|update|check|pointers [--check]|head-review [--pr X] [--ci] [--repo DIR]\n';
 const RUNTIME_OLD = `${TOOL} needs agent-harness-hook-runtime ${MIN_RUNTIME} or newer; update it first.`;
 const NO_RUNTIME =
   'hook-runtime is not installed in this repo (no entry in .agents/harness/lock.json); install agent-harness-hook-runtime first.';
@@ -203,6 +206,43 @@ function pointers(repoRoot: string, checkOnly: boolean, io: Io): number {
   return io.ok([`${TOOL}: pointers written`]);
 }
 
+type Parsed = { dir?: string; checkOnly: boolean; pr: string | null; ci: boolean } | { error: string };
+
+// Which options each command takes, besides `--repo DIR`.
+const FLAGS: Record<string, readonly string[]> = { pointers: ['--check'], 'head-review': ['--ci'] };
+
+// The options of one command; an option the command does not take, or a value that is missing, is an error.
+function parseArgs(command: string | undefined, rest: string[]): Parsed {
+  const parsed: Extract<Parsed, { checkOnly: boolean }> = { checkOnly: false, pr: null, ci: false };
+  const flags = FLAGS[command ?? ''] ?? [];
+  for (let i = 0; i < rest.length; i++) {
+    const arg = rest[i] as string;
+    const value = rest[i + 1];
+    if (arg === '--repo' && value !== undefined) parsed.dir = resolve(rest[++i] as string);
+    else if (arg === '--pr' && command === 'head-review' && value !== undefined) parsed.pr = rest[++i] as string;
+    else if (flags.includes(arg)) {
+      if (arg === '--check') parsed.checkOnly = true;
+      else parsed.ci = true;
+    } else return { error: `unknown argument ${arg}` };
+  }
+  return parsed;
+}
+
+const HEAD_REVIEW_MS = 60000;
+
+// The head-review check of one PR (the current branch's when `pr` is null); `gh` reads GH_REPO itself.
+async function headReview(repoRoot: string, pr: string | null, ci: boolean, io: Io): Promise<number> {
+  const result = await checkHeadReview({
+    selector: pr,
+    ghRepo: null,
+    runner: execRunner(repoRoot),
+    deadline: Date.now() + HEAD_REVIEW_MS,
+    ciDraftPass: ci,
+  });
+  if (!result.ok) return io.fail([result.text]);
+  return io.ok(result.notice === undefined ? [] : [result.notice]);
+}
+
 // main(argv, {out, err}) -> exit code
 export async function main(
   argv: string[],
@@ -223,14 +263,10 @@ export async function main(
     },
   };
   const [command, ...rest] = argv;
-  let repo: string | undefined;
-  let checkOnly = false;
-  for (let i = 0; i < rest.length; i++) {
-    if (rest[i] === '--repo' && rest[i + 1] !== undefined) repo = resolve(rest[++i] as string);
-    else if (command === 'pointers' && rest[i] === '--check') checkOnly = true;
-    else return io.fail([`unknown argument ${rest[i]}`, USAGE.trim()]);
-  }
-  const repoRoot = repo ?? defaultRepo();
+  const parsed = parseArgs(command, rest);
+  if ('error' in parsed) return io.fail([parsed.error, USAGE.trim()]);
+  const { checkOnly } = parsed;
+  const repoRoot = parsed.dir ?? defaultRepo();
   switch (command) {
     case 'install':
     case 'update':
@@ -239,6 +275,8 @@ export async function main(
       return check(repoRoot, io);
     case 'pointers':
       return pointers(repoRoot, checkOnly, io);
+    case 'head-review':
+      return headReview(repoRoot, parsed.pr, parsed.ci, io);
     default:
       err(USAGE);
       return 2;
