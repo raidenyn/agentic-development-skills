@@ -961,6 +961,7 @@ def epoch: sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601;
       or ($verdict["\(.repo)#\(.issue)"] // "not-task" | IN("not-task", "closed", "plan-item", "planning", "outline"))
       then "report-only not-a-task"
     elif ($i | complete | not) then "report-only incomplete-claim"
+    elif .attempt < ($i.attempt | val) then "earlier-attempt"
     elif $i.content.labels.totalCount > ($i.content.labels.nodes | length) then "blocked overflow:labels"
     elif any($i.content.labels.nodes[]; (.name | ascii_downcase) == "blocked") then "blocked"
     elif .sender != ($i.runThread | val) then "stop foreign-sender"
