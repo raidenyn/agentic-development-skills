@@ -12,7 +12,7 @@ When the start or apply instruction's first line ends with `Use <cell> for revie
 - **THEN** the planning reviews run on that cell, listed as `Reviewer: opencode/openai/gpt-6.2-sol#medium for planning reviews (owner instruction: "Use opencode/openai/gpt-6.2-sol#medium for review.")`, so the line does not cover the apply reviews of a later session
 
 ### Requirement: Owner's words win over the reviewer sentence
-A reviewer instruction the owner writes in the thread SHALL win over the conductor's reviewer sentence for the reviews it covers, whether written after the sentence or earlier and listed as a `Reviewer:` line that quotes no conductor sentence; the sentence is then listed only for the reviews no owner line covers. A newer conductor sentence for the same phase replaces an older one. An instruction without the sentence MUST add no reviewer instruction; the Review rule's step 1 still applies to what the owner writes in the thread.
+A reviewer instruction the owner writes in the thread SHALL win over the conductor's reviewer sentence for the reviews it covers, whether written after the sentence or earlier and listed as a `Reviewer:` line that quotes no conductor sentence; the sentence is then listed only for the reviews no owner line covers. An instruction without the sentence MUST add no reviewer instruction; the Review rule's step 1 still applies to what the owner writes in the thread.
 
 #### Scenario: The owner names a reviewer in the thread
 - **WHEN** the apply instruction's first line ends with `Use opencode/openai/gpt-6.2-sol#medium for review.` and the owner later writes "Use Fable for review" in the thread
@@ -25,3 +25,10 @@ A reviewer instruction the owner writes in the thread SHALL win over the conduct
 #### Scenario: No reviewer sentence
 - **WHEN** the instruction's first line has no reviewer sentence and its `Review model:` is `none`
 - **THEN** the thread lists no reviewer instruction for the phase, its reviews run on the session's own model unless the owner names a reviewer in the thread, and the run mark's `reviewModel` is null
+
+### Requirement: A newer conductor sentence replaces an older one
+A conductor reviewer sentence for a phase SHALL replace an earlier conductor sentence listed for the same phase. A `Reviewer:` line that quotes a conductor sentence MUST NOT be taken as the owner's own words.
+
+#### Scenario: Apply instruction sent again with another cell
+- **WHEN** "Decided without you" lists `Reviewer: a/b#high for apply reviews, head review (owner instruction: "Use a/b#high for review.")` and a newer apply instruction ends with `Use c/d#low for review.`
+- **THEN** the apply reviews and head review run on `c/d#low`, listed with the newer sentence
