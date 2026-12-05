@@ -115,6 +115,12 @@ Source: criteria
 
 - Reviewer: claude-opus-5-5 (`--model opus`) for apply reviews (owner instruction: "Use Opus for review").
 
+- Apply reviews (Opus, `claude -p --model opus`): task reviews of tasks 1–4 clean (0 critical, 0 high); whole-branch
+  review 2 rounds of 5: round 1 0/0/4 low, fixed in one fix wave; round 2 0/0/1 low (style, left).
+- Unrelated failing check: `pnpm run check` fails only on load-dependent timing tests (a different set each run,
+  e.g. "gate pattern has no backtracking blow-up", a supervisor fresh-worker test, a telemetry budget test; each
+  passes alone; load average 15–22). Retried; reported here for the PR.
+
 ## Open Questions
 
 None blocking. Whether a restart should ever start in a phase other than plan is left for a later change.
