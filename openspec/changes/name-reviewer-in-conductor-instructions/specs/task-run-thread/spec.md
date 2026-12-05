@@ -12,7 +12,7 @@ When the start or apply instruction's first line ends with `Use <cell> for revie
 - **THEN** the planning reviews run on that cell, listed as `Reviewer: opencode/openai/gpt-6.2-sol#medium for planning reviews (owner instruction: "Use opencode/openai/gpt-6.2-sol#medium for review.")`, so the line does not cover the apply reviews of a later session
 
 ### Requirement: Owner's words win over the reviewer sentence
-A reviewer instruction the owner writes in the thread SHALL win over the conductor's reviewer sentence for the reviews it covers, whether written after the sentence or earlier and listed as a `Reviewer:` line under "Decided without you"; the sentence is then listed only for the reviews no owner line covers. An instruction without the sentence MUST add no reviewer instruction; the Review rule's step 1 still applies to what the owner writes in the thread.
+A reviewer instruction the owner writes in the thread SHALL win over the conductor's reviewer sentence for the reviews it covers, whether written after the sentence or earlier and listed as a `Reviewer:` line that quotes no conductor sentence; the sentence is then listed only for the reviews no owner line covers. A newer conductor sentence for the same phase replaces an older one. An instruction without the sentence MUST add no reviewer instruction; the Review rule's step 1 still applies to what the owner writes in the thread.
 
 #### Scenario: The owner names a reviewer in the thread
 - **WHEN** the apply instruction's first line ends with `Use opencode/openai/gpt-6.2-sol#medium for review.` and the owner later writes "Use Fable for review" in the thread
