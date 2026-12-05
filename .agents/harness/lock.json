@@ -58,11 +58,12 @@
       }
     },
     "verify-gate": {
-      "version": "0.5.1",
+      "version": "0.6.0",
       "files": {
         "cli.mjs": "e7bc00f5a7444b5a4b3c54ccaed4b6dde54fcdbc27b869f53d53af50c137b29d",
         "handler.mjs": "84c5e55ee60c4548c0bb20500edb80b3d61bc7a94f2d40ec47277909ea5ad88e",
         "lib/config.mjs": "afcabd0f71591de520665f08798e5456e5abdb6ed95bb4ff6a79f24739270d40",
+        "lib/edits.mjs": "96d6462740a21fe29451ee77bc0578d8b5d507e4f905840fed35e6e9612f9b8d",
         "lib/gate.mjs": "d66a3018771fce6eb38e7c209ff73982a9bc0906b6a0adb612b5a72f0e11caaa",
         "lib/install.mjs": "525b9bdfe31676c6f409a1adcb1490fc3e42144ade0cfc719c69092c18877222",
         "lib/phases.mjs": "ce00bf77f9b3deab4c494a3524cb1a21875843a78c4e29df6f27e2b7e7024974",
@@ -72,7 +73,7 @@
         "lib/telemetry.mjs": "048a6185db44c1cd34d099b7856df1018dcbcbb03bd5347571c623769caf9c64",
         "lib/tree.mjs": "563ad861cd89398f2423edccacae18d0706945d00ddd3de769abdf23d9b96cd7",
         "lib/triggers.mjs": "f513429acf9d6df30cf291bbe42b781e8f1450a395dcfc8e26cf7eae2ee4fd42",
-        "tool.json": "95354f42f775cb6136ff02fa4f7909450b0b1d508ef34ff796e593606552db58"
+        "tool.json": "1f304f424ad86577f7c7c89cf71a13668bf23dfdc372d07e12442c7e7fea0680"
       }
     }
   }
