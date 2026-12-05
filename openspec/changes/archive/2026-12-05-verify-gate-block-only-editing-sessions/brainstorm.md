@@ -130,6 +130,7 @@ Owner-requested review (Fable): 3 rounds, clean
 - Apply task reviews (opus): tasks 1-4 each clean in one round (3, 4, 2 and 2 low findings).
 - Apply, whole-branch review (opus): round 1 0 critical, 0 high, 3 low; one fix wave (root skips fingerprints once its session edited, `.fp` version check, docs and test lows); round 2 clean.
 - Unrelated failing checks: timing tests `hooked-rules/delivery.test.mts` ("gate pattern has no backtracking blow-up") and `verify-gate/telemetry.test.mts` failed under load and passed alone (policy: unrelated failing check, report in PR).
+- Head review (opus, owner instruction): round 1 on 189479f, 0 critical, 0 high, 0 low; clean.
 
 ## Open Questions
 
