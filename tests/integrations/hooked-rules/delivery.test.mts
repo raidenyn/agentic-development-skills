@@ -1839,6 +1839,18 @@ test("this repository's rules load and its harness command matches build and upd
   assert.ok(conductor, 'repo-conductor-run.md loads');
   assert.deepEqual(conductor.stops, ['conductor-phase-open']);
   assert.deepEqual(conductor.skills, []);
+  assert.match(conductor.body, /Ending the turn is the correct way to wait for work whose end the host reports/);
+  assert.ok(conductor.body.includes('a background command on Claude Code'));
+  assert.match(conductor.body, /this stop comes once per phase/);
+  assert.match(conductor.body, /does not hold a turn while host subagents run/);
+  for (const poll of ['`sleep`', '`git log`', '`gh pr checks`']) assert.ok(conductor.body.includes(poll), poll);
+  const file = readFileSync(join(repoRoot, '.agents/hooked-rules/repo-conductor-run.md'), 'utf8');
+  const skill = readFileSync(join(repoRoot, 'skills/agent-harness-hooked-rules/SKILL.md'), 'utf8');
+  const lead = '`.agents/hooked-rules/repo-conductor-run.md`, as this repository does:\n\n```markdown\n';
+  const start = skill.indexOf(lead);
+  assert.ok(start >= 0, 'the example block is found');
+  const example = skill.slice(start + lead.length, skill.indexOf('\n```', start + lead.length));
+  assert.equal(example, file.trimEnd());
 });
 
 // The repository push rule (design D7): its gate and its exempt pattern decide which commands need
