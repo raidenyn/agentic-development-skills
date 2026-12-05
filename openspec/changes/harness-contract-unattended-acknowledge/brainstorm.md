@@ -85,6 +85,8 @@ Batched review: 2 rounds, clean
 - Ticked tasks keep running the guard (they plan a full run); the rule says to acknowledge when a full run
   blocks, not after each edit. Taking it off the `task` trigger would need trigger-aware planning in
   `verify.mts` (batched review round 1, H1).
+- Apply: executor subagent-driven-development in the session worktree; task and whole-branch reviews on opus via `claude -p --model opus --permission-mode plan`. Task 1 clean; Task 2 one high ("or" for "and" in the rule) fixed in round 1; whole-branch review 2 rounds, round 1 three lows fixed (ticks committed, MODIFIED "Agents are told the duty" delta, one more full-run assertion), round 2 clean.
+- Unrelated failing check: under load average about 23, `pnpm run check` failed on different timing tests each run (`supervisor.test.mts` sync-loop deadline, `delivery.test.mts` backtracking budget, `telemetry.test.mts` block fields and phases end to end, `verify-handler.test.mts` timed-out handler). Each was retried twice in isolation; all passed but `a timed-out handler (signal aborted) writes no pass record`, which failed one of two retries. None touches `scripts/affected.mts` or the rule; left unchanged and reported here. `node scripts/harness-contract.mts check`, `node scripts/skills.mts validate` and `claude plugin validate .` pass.
 
 ## Open Questions
 

@@ -10,6 +10,6 @@
 
 ## 3. Checks
 
-- [ ] 3.1 Run `node scripts/skills.mts validate`, `claude plugin validate .` and `pnpm run check`; confirm `node scripts/harness-contract.mts check` passes without a new acknowledgement
+- [x] 3.1 Run `node scripts/skills.mts validate`, `claude plugin validate .` and `pnpm run check`; confirm `node scripts/harness-contract.mts check` passes without a new acknowledgement
 
 After the last task: write the receipt and verify as the `apply:` block of `openspec/schemas/superspec/schema.yaml` says.
