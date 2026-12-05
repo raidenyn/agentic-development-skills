@@ -143,6 +143,8 @@ Source: criteria
 - Apply, whole-branch review round 2 (opus): 0 critical, 0 high, 0 low.
 - Unrelated failing check: timing tests (`gate pattern has no backtracking blow-up`, `a long command masks quickly`, a hook-runtime supervisor test) failed under machine load (load average 15-19) and passed on rerun.
 - CI (git 2.56.1): `private refs removed` failed because the test pushed to the origin path, which newer git also records in the clone's `origin/main`; the test now has the bare origin fetch the commit itself. The validate job's `telemetry.test.mts` timing test (stalled receiver) is unrelated and was left to the rerun.
+- Reviewer for head: claude-opus-5-5, the session's own model (no owner instruction covers the head review, no run mark).
+- Head review round 1 (claude-opus-5-5, head 45467ff6): 0 critical, 0 high, 2 low; review clean. Lows left as found: the stale-ref sweep runs first and fails the check on a timeout (design D0/D11 text drift, already in verify.md); `repoSlug` compares `owner/name` only, not the host, as the spec asks.
 
 ## Open Questions
 
