@@ -3,7 +3,7 @@
 // pass record rules and contention.
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
-import { existsSync, readFileSync, readdirSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -13,6 +13,7 @@ import {
   edit,
   editBefore,
   fire,
+  markAgentEdited,
   proofCtx,
   shellAfter,
   shellBefore,
@@ -24,6 +25,7 @@ const vg = (f: any) => import(pathToFileURL(join(ASSETS.verifyGate, f)).href);
 const handlerMod = await vg('handler.mjs');
 const { createVerifyHandler, failureKey, normalizeTail, runGate } = handlerMod;
 const { acquireGateLock } = await vg('lib/state.mjs');
+const { isEdited } = await vg('lib/edits.mjs');
 const { localLock } = await vg('lib/gate.mjs');
 const { toEvent } = await import(pathToFileURL(join(ASSETS.hookRuntime, 'lib', 'claude-adapter.mjs')).href);
 const { toToolEvent } = await import(pathToFileURL(join(ASSETS.hookRuntime, 'lib', 'opencode-adapter.mjs')).href);
@@ -548,6 +550,7 @@ test('a before-image with no tool.after is deleted after one hour', async () => 
 
 test('turn end failure blocks with attempt 1 of 3', async () => {
   const r = await repo();
+  markAgentEdited(r);
   r.fail();
   const { result, traced } = await fire(h, r, turnEnd());
   assert.match(result.block, /^verify: sh .*verify\.sh failed \(attempt 1 of 3\)/);
@@ -563,6 +566,7 @@ test('turn end failure blocks with attempt 1 of 3', async () => {
 
 test('release refunds the charge', async () => {
   const r = await repo();
+  markAgentEdited(r);
   r.fail();
   const { result } = await fire(h, r, turnEnd());
   await result.release();
@@ -571,6 +575,7 @@ test('release refunds the charge', async () => {
 
 test('a failing turn end carries the stale text', async () => {
   const r = await repo();
+  markAgentEdited(r);
   r.fail();
   const { result } = await fire(h, r, turnEnd());
   assert.match(
@@ -583,6 +588,7 @@ test('a failing turn end carries the stale text', async () => {
 
 test('the limit notice carries the stale text', async () => {
   const r = await repo();
+  markAgentEdited(r);
   r.fail();
   r.setTouch('src/generated.txt');
   for (let i = 1; i <= 3; i++)
@@ -597,6 +603,7 @@ test('the limit notice carries the stale text', async () => {
 
 test('the busy-ledger notice carries the stale text', async () => {
   const r = await repo();
+  markAgentEdited(r);
   r.fail();
   const busyLedger = {
     acquire: async (dir: any) => (dir.endsWith('ledger') ? null : localLock.acquire(dir)),
@@ -643,6 +650,7 @@ test('(guard) a skipped or contended turn end carries no stale', async () => {
 
 test('(guard) a changed count in the tail is a new failure', async () => {
   const r = await repo();
+  markAgentEdited(r);
   r.fail('3 failed\n');
   r.setTouch('src/generated.txt');
   for (let i = 1; i <= 3; i++)
@@ -653,6 +661,7 @@ test('(guard) a changed count in the tail is a new failure', async () => {
 
 test('(guard) a pass does not reset the count', async () => {
   const r = await repo();
+  markAgentEdited(r);
   r.fail();
   for (let i = 1; i <= 3; i++)
     assert.match((await fire(h, r, turnEnd())).result.block, new RegExp(`attempt ${i} of 3`));
@@ -680,6 +689,7 @@ test('a root turn end with background 1 runs and returns the background notice, 
 
 test("a subagent's failing turn end is blocked", async () => {
   const r = await repo();
+  markAgentEdited(r, { agentId: 'agent-7' });
   r.fail();
   const { result } = await fire(h, r, turnEnd(0), { agentId: 'agent-7' });
   assert.match(result.block, /attempt 1 of 3/);
@@ -687,6 +697,7 @@ test("a subagent's failing turn end is blocked", async () => {
 
 test('the fourth turn end with the same failure passes with the notice, even with an unrelated edit before each', async () => {
   const r = await repo();
+  markAgentEdited(r);
   r.fail();
   for (let i = 1; i <= 3; i++) {
     await r.write('src/a.js', `edit ${i}\n`);
@@ -703,6 +714,7 @@ test('the fourth turn end with the same failure passes with the notice, even wit
 
 test('a different failure gets its own three blocks; E101 then E202 are two failures', async () => {
   const r = await repo();
+  markAgentEdited(r);
   r.fail('E101 broke\n');
   for (let i = 1; i <= 3; i++)
     assert.match((await fire(h, r, turnEnd())).result.block, new RegExp(`attempt ${i} of 3`));
@@ -712,6 +724,7 @@ test('a different failure gets its own three blocks; E101 then E202 are two fail
 
 test('a changing temp path in the output is one failure', async () => {
   const r = await repo();
+  markAgentEdited(r);
   for (let i = 1; i <= 4; i++) {
     r.fail(`cannot open ${join(tmpdir(), `run-${i}-x`, 'out.json')}: missing\n`);
     const { result } = await fire(h, r, turnEnd());
@@ -722,6 +735,7 @@ test('a changing temp path in the output is one failure', async () => {
 
 test('after 10 blocks in total the gate only notifies', async () => {
   const r = await repo();
+  markAgentEdited(r);
   for (let i = 0; i < 10; i++) {
     r.fail(`failure ${'abcdefghij'[i]}\n`);
     assert.match((await fire(h, r, turnEnd())).result.block, /attempt 1 of 3/);
@@ -734,11 +748,13 @@ test('after 10 blocks in total the gate only notifies', async () => {
 
 test('maxBlocks 9 in config still blocks at most 3 times; maxBlocks 1 blocks once', async () => {
   const r = await repo({ config: { maxBlocks: 9 } });
+  markAgentEdited(r);
   r.fail();
   for (let i = 1; i <= 3; i++)
     assert.match((await fire(h, r, turnEnd())).result.block, new RegExp(`attempt ${i} of 3`));
   assert.match((await fire(h, r, turnEnd())).result.context, /still failing after 3 blocks/);
   const r1 = await repo({ config: { maxBlocks: 1 } });
+  markAgentEdited(r1);
   r1.fail();
   assert.match((await fire(h, r1, turnEnd())).result.block, /attempt 1 of 1/);
   assert.match((await fire(h, r1, turnEnd())).result.context, /still failing after 1 blocks/);
@@ -746,6 +762,8 @@ test('maxBlocks 9 in config still blocks at most 3 times; maxBlocks 1 blocks onc
 
 test("a subagent's two blocks and the root's one block on the same failure exhaust the session's limit", async () => {
   const r = await repo();
+  markAgentEdited(r, { agentId: 'sub' });
+  markAgentEdited(r, { sessionId: 's2' });
   r.fail();
   assert.match((await fire(h, r, turnEnd(), { agentId: 'sub' })).result.block, /attempt 1 of 3/);
   assert.match((await fire(h, r, turnEnd(), { agentId: 'sub' })).result.block, /attempt 2 of 3/);
@@ -758,6 +776,7 @@ test("a subagent's two blocks and the root's one block on the same failure exhau
 
 test('a missing command binary blocks with a text naming it', async () => {
   const r = await repo({ config: { command: ['no-such-verify-bin-xyz', '--all'] } });
+  markAgentEdited(r);
   const { result } = await fire(h, r, turnEnd());
   assert.match(result.block, /^verify: no-such-verify-bin-xyz --all failed \(attempt 1 of 3\)/);
   assert.match(result.block, /could not start no-such-verify-bin-xyz/);
@@ -981,6 +1000,7 @@ test('the edit, run and key functions are injectable', async () => {
 
 test('a busy block ledger says so instead of claiming the limit was reached', async () => {
   const r = await repo();
+  markAgentEdited(r);
   r.fail();
   const busyLedger = {
     acquire: async (dir: any) => (dir.endsWith('ledger') ? null : localLock.acquire(dir)),
@@ -993,4 +1013,224 @@ test('a busy block ledger says so instead of claiming the limit was reached', as
 test('the gate declares exactly the kinds it acts on', () => {
   const meta = JSON.parse(readFileSync(join(ASSETS.verifyGate, 'tool.json'), 'utf8'));
   assert.deepEqual(meta.tools, ['shell', 'edit']);
+});
+
+// ---- edit tracking ------------------------------------------------------------------------------
+
+const markerOf = (ctx: any) => join(ctx.stateDir, 'edited');
+const fpFiles = (ctx: any) => {
+  const dir = join(ctx.stateDir, 'calls');
+  return existsSync(dir) ? readdirSync(dir).filter((n) => n.endsWith('.fp')) : [];
+};
+
+test('an edit with files marks the agent', async () => {
+  const r = await repo();
+  await r.write('src/a.js', 'b\n');
+  const { ctx } = await fire(h, r, edit(['src/a.js']));
+  assert.ok(existsSync(markerOf(ctx)));
+});
+
+test('an edit outside editFiles still marks the agent', async () => {
+  const r = await repo({ config: { editFiles: ['**/*.ts'] } });
+  const { ctx, traced } = await fire(h, r, edit(['docs/notes.md']));
+  assert.deepEqual(traced, ['edit-skipped']);
+  assert.ok(existsSync(markerOf(ctx)));
+});
+
+test('an edit with no files does not mark', async () => {
+  const r = await repo();
+  const { ctx } = await fire(h, r, edit([]));
+  assert.equal(existsSync(markerOf(ctx)), false);
+});
+
+test('a shell call that writes a dirty file marks the agent', async () => {
+  const r = await repo();
+  await r.write('src/a.js', 'dirty\n');
+  await fire(h, r, shellBefore('c9'));
+  await r.write('src/a.js', 'dirty again, longer\n');
+  const { ctx } = await fire(h, r, shellAfter('c9'));
+  assert.ok(existsSync(markerOf(ctx)));
+  assert.deepEqual(fpFiles(ctx), []);
+});
+
+test('a read-only shell call does not mark', async () => {
+  const r = await repo();
+  await fire(h, r, shellBefore('c8', 'ls'));
+  const { ctx } = await fire(h, r, shellAfter('c8', 'ls'));
+  assert.equal(existsSync(markerOf(ctx)), false);
+  assert.deepEqual(fpFiles(ctx), []);
+});
+
+test('a shell after without a before-file marks the agent', async () => {
+  const r = await repo();
+  const { ctx } = await fire(h, r, shellAfter('c-none'));
+  assert.ok(existsSync(markerOf(ctx)));
+});
+
+test('a marked agent takes no fingerprint', async () => {
+  const r = await repo();
+  await fire(h, r, edit(['src/a.js']));
+  const argvs: string[][] = [];
+  const spawn = ((argv: string[], opts: any) => {
+    argvs.push(argv);
+    return directSpawn(argv, opts);
+  }) as typeof directSpawn;
+  const { ctx } = await fire(h, r, shellBefore('c6'), { spawn });
+  assert.deepEqual(argvs, [], 'no git call at all');
+  assert.deepEqual(fpFiles(ctx), []);
+});
+
+test('a root takes no fingerprint once a subagent edited', async () => {
+  const r = await repo();
+  await fire(h, r, edit(['src/a.js']), { agentId: 'a1' });
+  const { ctx } = await fire(h, r, shellBefore('c8'));
+  assert.deepEqual(fpFiles(ctx), []);
+});
+
+test('a fingerprint of an unknown version counts as a change', async () => {
+  const r = await repo();
+  const { ctx } = await fire(h, r, shellBefore('c9'));
+  const file = join(ctx.stateDir!, 'calls', fpFiles(ctx)[0]!);
+  const fp = JSON.parse(readFileSync(file, 'utf8')).fp;
+  writeFileSync(file, JSON.stringify({ version: 2, fp }));
+  await fire(h, r, shellAfter('c9'));
+  assert.ok(existsSync(markerOf(ctx)));
+});
+
+test('a pending fingerprint of an unknown version counts as a change', async () => {
+  const r = await repo();
+  const { ctx } = await fire(h, r, shellBefore('c10'));
+  const file = join(ctx.stateDir!, 'calls', fpFiles(ctx)[0]!);
+  const fp = JSON.parse(readFileSync(file, 'utf8')).fp;
+  writeFileSync(file, JSON.stringify({ version: 2, fp }));
+  r.fail();
+  await fire(h, r, turnEnd());
+  assert.ok(existsSync(markerOf(ctx)));
+});
+
+test('marks are per agent', async () => {
+  const r = await repo();
+  const sub = await fire(h, r, edit(['src/a.js']), { agentId: 'a1' });
+  assert.ok(existsSync(markerOf(sub.ctx)));
+  const main = await fire(h, r, turnEnd());
+  assert.equal(isEdited(main.ctx.stateDir), false);
+  assert.equal(isEdited(sub.ctx.stateDir), true);
+});
+
+test("another agent's write during a shell call marks the agent", async () => {
+  const r = await repo();
+  await fire(h, r, shellBefore('c7'), { agentId: 'rev' });
+  await r.write('src/a.js', 'written by someone else\n');
+  const { ctx } = await fire(h, r, shellAfter('c7'), { agentId: 'rev' });
+  assert.ok(existsSync(markerOf(ctx)));
+});
+
+test('a shell merge on a clean tree marks the agent', async () => {
+  const r = await repo();
+  r.git('checkout', '-q', '-b', 'side');
+  await r.write('src/b.js', 'b\n');
+  r.git('add', '-A');
+  r.git('commit', '-q', '-m', 'side');
+  r.git('checkout', '-q', 'main');
+  await fire(h, r, shellBefore('c5', 'git merge side'));
+  r.git('merge', '-q', '--ff-only', 'side');
+  const { ctx } = await fire(h, r, shellAfter('c5', 'git merge side'));
+  assert.ok(existsSync(markerOf(ctx)));
+});
+
+test('a fingerprint leaves the real index untouched', async () => {
+  const r = await repo();
+  const index = join(r.gitDir, 'index');
+  const snap = () => ({ mtime: statSync(index).mtimeMs, bytes: readFileSync(index) });
+  const before = snap();
+  await sleep(20);
+  await fire(h, r, shellBefore('c4', 'ls'));
+  await fire(h, r, shellAfter('c4', 'ls'));
+  const now = snap();
+  assert.equal(now.mtime, before.mtime);
+  assert.ok(now.bytes.equals(before.bytes));
+});
+
+// ---- the turn end blocks only an agent that edited ----------------------------------------------
+
+const READ_ONLY = /^verify: sh .*verify\.sh fails, but this agent edited no files, so this turn end is not blocked\. /;
+
+test('read-only session is not blocked', async () => {
+  const r = await repo();
+  r.fail();
+  const { result } = await fire(h, r, turnEnd());
+  assert.match(result.context, READ_ONLY);
+  assert.match(result.context, /E101 something broke/);
+  assert.equal(result.block, undefined);
+  assert.equal(result.stale, undefined);
+  assert.deepEqual(r.blocks()?.charges ?? [], []);
+  assert.equal(r.log().filter((e) => e.trigger === 'turn-end').length, 1);
+  assert.match(await h.proofs['verify-pass'](proofCtx(r)), /^verify-pass: /);
+});
+
+test('read-only subagent is not blocked', async () => {
+  const r = await repo();
+  markAgentEdited(r, { agentId: 'impl' });
+  r.fail();
+  const { result } = await fire(h, r, turnEnd(), { agentId: 'rev' });
+  assert.match(result.context, READ_ONLY);
+  assert.equal(result.block, undefined);
+});
+
+test('root answers for its subagent edits', async () => {
+  const r = await repo();
+  markAgentEdited(r, { agentId: 'impl' });
+  r.fail();
+  const { result } = await fire(h, r, turnEnd());
+  assert.match(result.block, /attempt 1 of 3/);
+});
+
+test('an editing subagent is blocked', async () => {
+  const r = await repo();
+  markAgentEdited(r, { agentId: 'a1' });
+  r.fail();
+  const { result } = await fire(h, r, turnEnd(), { agentId: 'a1' });
+  assert.match(result.block, /attempt 1 of 3/);
+});
+
+test('background notice wins over the read-only notice', async () => {
+  const r = await repo();
+  r.fail();
+  const { result } = await fire(h, r, turnEnd(1));
+  assert.match(result.context, /subagent\(s\) still run/);
+  assert.equal(result.block, undefined);
+});
+
+test('an interrupted shell call that wrote counts as an edit', async () => {
+  const r = await repo();
+  const { ctx } = await fire(h, r, shellBefore('c5'));
+  await r.write('src/a.js', 'written\n');
+  r.fail();
+  const { result } = await fire(h, r, turnEnd());
+  assert.match(result.block, /attempt 1 of 3/);
+  assert.ok(existsSync(markerOf(ctx)));
+  assert.deepEqual(fpFiles(ctx), []);
+});
+
+test('a denied shell call does not mark', async () => {
+  const r = await repo();
+  const { ctx } = await fire(h, r, shellBefore('c6'));
+  r.fail();
+  const { result } = await fire(h, r, turnEnd());
+  assert.match(result.context, READ_ONLY);
+  assert.equal(existsSync(markerOf(ctx)), false);
+  assert.deepEqual(fpFiles(ctx), []);
+});
+
+test('a read-only notice adds no block fields to the run record', async () => {
+  const r = await repo();
+  r.fail();
+  const records: any[] = [];
+  const ctx = { ...proofCtx(r), report: (batch: any[]) => records.push(...batch) } as any;
+  const result = await h.handle(turnEnd(), ctx);
+  assert.match(result.context, READ_ONLY);
+  assert.equal(records.length, 1);
+  assert.equal(records[0].fields.trigger, 'turn-end');
+  assert.equal(records[0].fields.block_n, undefined);
+  assert.equal(records[0].fields.block_limit, undefined);
 });
