@@ -317,6 +317,13 @@ Source: criteria
   branches untested and unreachable; docs number the close rules 1-6 unlike the spec's 1-6 with
   3a/3b/4b; the outer OpenCode pending map keeps one entry per root session.
 
+- Head review: round 1 by a separate read-only `claude -p --model claude-opus-5-5 --effort low
+  --permission-mode plan` child, 0 critical, 0 high, 2 low, outcome clean. Low findings not fixed:
+  `applyFinished` returns early with no open entries and so records no `ended` item (safe because a
+  start is recorded at `tool.before` before any notice); the interim-notice check matches the host's
+  summary wording exactly (pinned by the adapter test on the recorded fixture; a host rewording would
+  close a waiting entry early).
+
 ## Open Questions
 
 - None: the spike answered both (spike.md); the owner decided A and B (Decided without you).
