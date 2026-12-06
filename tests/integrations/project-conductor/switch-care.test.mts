@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import assert from 'node:assert/strict';
-import { chmod, readFile, rm } from 'node:fs/promises';
+import { chmod, readFile, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -53,8 +53,8 @@ function bash(script: string, cwd: string, bin: string): Promise<{ code: number;
 
 /**
  * Run one documented fence in its own temp folder. `files` are written there, `<work>` is that folder,
- * and each other `fill` key is replaced in `script`. A stub `gh` is first on `PATH`. `dir` stays for
- * the caller to remove.
+ * and each other `fill` key is replaced in `script`, literally. A stub `gh` is first on `PATH`. `dir`
+ * stays for the caller to remove, also when an unfilled placeholder is thrown with `dir` in the message.
  */
 async function runFence(
   script: string,
@@ -63,14 +63,11 @@ async function runFence(
 ): Promise<FenceRun> {
   const tmp = await tempDir();
   const filled = Object.entries({ '<work>': tmp.dir, ...fill }).reduce(
-    (text, [key, value]) => text.replaceAll(key, value),
+    (text, [key, value]) => text.replaceAll(key, () => value),
     script,
   );
   const left = PLACEHOLDER.exec(filled);
-  if (left) {
-    await tmp.cleanup();
-    throw new Error(`unfilled placeholder ${left[0]}`);
-  }
+  if (left) throw new Error(`unfilled placeholder ${left[0]} in ${tmp.dir}`);
   for (const [rel, text] of Object.entries(files)) await tmp.write(rel, text);
   const bin = path.join(tmp.dir, 'bin');
   await tmp.write('bin/gh', ghStub(tmp.dir));
@@ -186,3 +183,26 @@ for (const c of [...halfDoneCases, ...crlfCases]) {
     }
   });
 }
+
+test('runFence inserts a fill value literally', async () => {
+  const run = await runFence("printf %s '<value>'", { '<value>': '$&' }, {});
+  try {
+    assert.equal(run.out, '$&');
+  } finally {
+    await rm(run.dir, { recursive: true, force: true });
+  }
+});
+
+test('runFence keeps the dir when a placeholder is unfilled', async () => {
+  let dir: string | undefined;
+  await assert.rejects(runFence("printf %s '<missing>'", {}, {}), (error: Error) => {
+    dir = /in (\S+)$/.exec(error.message)?.[1];
+    return dir !== undefined;
+  });
+  try {
+    assert.ok(dir, 'the error names the dir');
+    await stat(dir);
+  } finally {
+    if (dir !== undefined) await rm(dir, { recursive: true, force: true });
+  }
+});
