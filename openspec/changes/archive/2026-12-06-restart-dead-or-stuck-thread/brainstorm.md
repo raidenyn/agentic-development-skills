@@ -100,6 +100,7 @@ Source: criteria
 - Ruling: Settle step 1 uses "(Repair handles an open item for it)" rather than tasks.md's "stops", because Repair now restarts a dead item when attempts remain. Cost if wrong: one wording edit.
 - Deferred low: `tests/support/doc-fence.mts` does not escape a fence language used as a RegExp; current callers use `bash` and `text`.
 - Deferred unrelated: `skills/harness-audit/SKILL.md` is 509 lines and keeps a pre-existing validator warning; trim it in a separate change.
+- Head review stopped after 5 rounds at head `692a0547`, reviewer `deepseek-v4.1-flash:1017 (fallback from opencode/openai/gpt-6.2-sol#medium)`, with two open high findings on early-replacement reuse: the synced spec still states the resume-phase model and launch conditions unconditionally, and the top-level SKILL still lists the launch-only preconditions. Awaiting the owner.
 
 ## Open Questions
 
