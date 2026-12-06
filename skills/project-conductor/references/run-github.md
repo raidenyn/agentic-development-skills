@@ -482,7 +482,7 @@ The fixtures in `openspec/changes/conductor-owns-the-board/evidence/fixtures/` p
 
 Repair finds claims that a wake left half-made, and finishes or undoes them. It runs first, in every wake that passes the identity check of [Preflight](#preflight), also when the [settings block](#settings-block) or a board field has a gap: Repair's other items need no setting, but a dead item needs the settings block and is only reported when the block has a gap. It needs the board read whole, so a failed board read skips it. Anchor: `#repair`.
 
-Every line of Repair goes to `<work>/repair.tsv`, one per item, as `<repo>#<issue>\t<action>\t<detail>`. Every write that succeeds also runs `touch <work>/wrote`. Save the re-read query and `reread` of [Look before claiming](#look-before-claiming) first: Repair uses them too.
+Every line of Repair goes to `<work>/repair.tsv`, one per item, as `<repo>#<issue>\t<action>\t<detail>`. `<f>` is `<owner>-<name>-<issue>`. Every write that succeeds also runs `touch <work>/wrote`. Save the re-read query and `reread` of [Look before claiming](#look-before-claiming) first: Repair uses them too.
 
 ### Repair scope
 
@@ -539,7 +539,7 @@ jq -r --arg id '<run thread>' --arg key '<launch key>' '
   else "ok" end' <work>/run-thread-<f>.json
 ```
 
-`ok` needs nothing. A `dead` item, from this fence or from row 10 or 12, goes through [Automatic restart](#automatic-restart) with its why, the reason `dead` and Step `Repair`; its action is `restarted` when the gate starts it. A `stopped` line of this fence is [Stop without a report](#stop-without-a-report), and an `unknown` line is `unknown`, with the error.
+`ok` needs nothing. A `dead` item, from this fence or from row 10 or 12, goes through [Automatic restart](#automatic-restart) with its why, the reason `dead` and Step `Repair`; its action is `restarted` when the gate starts it. A `stopped` line of this fence is [Stop without a report](#stop-without-a-report), with its `<title>` normalized as that section says, and an `unknown` line is `unknown`, with the error.
 
 | # | Found | Action in `repair.tsv` |
 |---|---|---|
@@ -1226,14 +1226,14 @@ jq -r --arg agent <agent> --arg why '<why>' --argjson max <maxAttempts> --slurpf
   --slurpfile prs <work>/prs-<f>.json -f <work>/gate.jq <work>/restart-<f>.json
 ```
 
-The fence prints one line. `owner`: a stuck item is `ok`, and a dead one is `stopped`, with the why and "the owner took the pull request over". A `stop` line: `stopped`, with the rest of the line as the reason. A `restart` line: step 7.
+The fence prints one line. `owner`: a stuck item is `ok`, and a dead one is `stopped`, with the why and "the owner took the pull request over". A `stop` line: `stopped`, with the rest of the line as the reason. A `restart` line: go on with step 4; step 7 starts the restart only after steps 4 and 5 pass, and, for `stuck` and `error`, step 6 too.
 
 4. **The facts.** A `branch-stop` line, an item the [Ready filter](#ready-filter) does not count as a task, or a `stop` of [Resume phase](#resume-phase): `stopped`, with the reason `<why>; <that reason>`.
 5. **The model.** The model of the resume phase does not resolve: `report-only`, with the why and the model's owner step.
 6. **The thread again.** For `stuck` and `error`, make the two T3 reads of Stuck and its decision again. An answer other than the same reason is `ok`, "the thread works again": nothing is written.
 7. **The restart.** `restart <n>`: run the [Restart writes](#restart-writes) as a fresh restart to `<n>`, in the wake's `<work>`. In Repair every successful write also runs `touch <work>/wrote`, so the board is read again.
 
-A `stopped` item gets [Stop without a report](#stop-without-a-report) with its Step, its reason starting with the why. An `ok`, an `unknown` or a `report-only` writes nothing.
+A `stopped` item gets [Stop without a report](#stop-without-a-report) with its Step, its reason starting with the why and normalized as that section says. An `ok`, an `unknown` or a `report-only` writes nothing.
 
 **Once per attempt.** The restart comment for `<n>` is the guard: once it exists, no wake starts attempt `<n>` again, and the gate stops the item as "attempt `<n>` was already started" before any write. A wake never resumes a restart.
 
@@ -1613,7 +1613,11 @@ The report lists every stop with the issue, the reason and the phase to resume i
 
 Repair and Settle stop an item that needs the owner, and so does an [Automatic restart](#automatic-restart); they answer no report, so their comment names the step instead. Anchor: `#stop-without-a-report`.
 
-`<Step>` is `Repair`, `Settle` or `Restart`, and `<reason>` is the reason of [Repair](#decide), [Settle](#per-item) or [Automatic restart](#automatic-restart), with no full stop at its end. Make sure the label exists in `<repo>`, as in [The label `blocked`](#the-label-blocked). Then add the label first, then the comment:
+`<Step>` is `Repair`, `Settle` or `Restart`, and `<reason>` is the reason of [Repair](#decide), [Settle](#per-item) or [Automatic restart](#automatic-restart), with no full stop at its end.
+
+**A dynamic reason.** A reason may hold text read from the item, such as a thread title or a branch name. Normalize it before the stop, so the fences below stay as written: replace every ASCII single quote `'` with the typographic apostrophe `’`, and remove one full stop at its end. Fill `<reason>` with the normalized text: the single-quoted `printf` argument breaks on an original `'`. The report shows the normalized text too.
+
+Make sure the label exists in `<repo>`, as in [The label `blocked`](#the-label-blocked). Then add the label first, then the comment:
 
 ```bash
 gh issue edit <issue> --repo <repo> --add-label blocked

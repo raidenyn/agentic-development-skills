@@ -363,7 +363,7 @@ const gateCases: GateCase[] = [
     name: 'the owner ended care of attempt 1, not attempt 2',
     attempt: '2',
     max: 3,
-    comments: [restartBody(2), completionBody(2)],
+    comments: [completionBody(2)],
     body: 'Care: attempt 1; ended by the owner.',
     out: 'restart 3',
   },
