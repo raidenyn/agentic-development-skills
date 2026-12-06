@@ -3,20 +3,20 @@
 ## Wins
 
 - The dead and stuck restarts share the existing Restart writes, so only the trigger, reason and resume phase changed.
-- The restart, stuck, gate, verdict and Slots decision fences are run by table-driven integration cases. The harness gives per-call `gh` answers; the suite covers the remote-head and tree read, a two-wake replay and a two-wake success where wake two's live-thread fence is `ok` and no gate is reached, a legacy three-line restart comment, the stop-path recheck turning a stuck verdict into `ok` for an archived thread, branch overflow and several branches before any dead classification, the stuck liveness guard, the stop reservation in Slots, and the main-checkout and snapshot-eligibility checks. The resume cleanliness check is asserted to live on the write 11 launch path, after the search finds no live replacement.
+- The restart, stuck, gate, verdict and Slots decision fences are run by table-driven integration cases. The harness gives per-call `gh` answers; the suite covers the remote-head and tree read, a two-wake replay and a two-wake success where wake two reads the live attempt-2 thread, the fence returns `ok`, and no gate or write is reached, a legacy three-line restart comment, the stop-path gate `stop` followed by a recheck `ok` for an archived thread, branch overflow and several branches before any dead classification with branch names read inside jq, the stuck liveness guard, the stop reservation in Slots, and the main-checkout and snapshot-eligibility checks. The resume cleanliness check is asserted to live on the write 11 launch path after the search finds no live replacement.
 - The whole-branch review found four real recovery edge cases that the task reviews did not, before any PR was opened.
 
 ## Misses
 
 - The first apply review rounds missed stale-snapshot and archived-thread paths; the whole-branch review caught them.
-- The head review found six high and two low findings across two rounds, mostly decision paths that only had wording assertions. The executable coverage above addresses the fence-level paths; the archived care hand-off, its finalize guard and the write-11 ordering remain prose-only and are asserted by text, not executed.
+- The head review found six high and two low findings across two rounds, mostly decision paths that only had wording assertions. The executable coverage above addresses the fence-level paths; the care route (including the arming line written before asking, the draft/finalize split, and the cleared-stop handling) and the stop-write ordering remain prose, asserted by text and the fence verdicts, not executed.
 
 ## Plan deviations
 
 - Task 4 used the plan's Settle wording "Repair handles an open item for it" over tasks.md's "stops", because Repair now restarts when attempts remain.
 - Task 3 also fixed the existing-worktree lookup for a non-reusable replacement thread, which the Task 2 review surfaced.
 - Final whole-branch fixes added the live-thread predicate at every restart step, the stop-path Stuck recheck, and care entry for an already armed pull request.
-- The head-review fixes moved the resume cleanliness check to the write 11 launch path after the search, added branch overflow and several-branch checks before dead classification, routed the archived care guard to the care reference, and extended the fence harness and fixtures for the two-wake success, the stop-path recheck and the branch-overflow path.
+- The head-review fixes moved the resume cleanliness check to the write 11 launch path after the search, added branch overflow and several-branch checks before dead classification, read branch names inside the Repair jq fence, restricted the archived care route to ready PRs and wrote the arming line before asking on an uncleared stop, and extended the fence harness and fixtures for the two-wake success, the stop-path recheck and the branch-overflow path.
 
 ## Skill/workflow compliance
 
