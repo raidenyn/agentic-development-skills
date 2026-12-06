@@ -90,7 +90,9 @@ event:   { type: tool.before | tool.after | prompt | turn.end | compact | sessio
            tool?: { name, kind: shell|edit|read|skill|other, input, callId },  // callId: addition
            command?, files?, prompt?, afterCompact?,
            skill?, skillVia?: "call"|"read", ok?,  // additions, tool events
-           background? }                        // addition, turn.end: running subagents of this agent
+           background?,                         // addition, turn.end: running subagents of this agent
+           launch?, backgroundIds?,             // additions: tool.after / root turn.end
+           finishedIds?, waitingIds? }          // additions: root events
 result:  { deny: text } | { context: text, stale?: string }        // stale: addition
        | { block: text, stale?: string, ack?: () -> void,
            release?: () -> void }        // ack, release, stale: additions
@@ -107,6 +109,10 @@ The names marked as additions are optional and extend the RFC's handler shape wi
 - **`skill`, `skillVia` and `ok`** are additions on tool events. `skill` names the invoked skill: on a `skill`-kind call it is Claude Code's `Skill` tool input `skill`, or on OpenCode the tool argument `id`, falling back to `name` (never the hook input's call id). On a plain `Read` or `read` whose real path ends in `/skills/<name>/SKILL.md` it is `<name>`, and the call keeps kind `read`. `skillVia` says which, `"call"` or `"read"`. A path that cannot be resolved has no `skill`. `ok` is set on `tool.after` and is `true` when the call completed: Claude Code `PostToolUse`, or OpenCode status `completed` and, for a shell call, exit `0`. It is `false` otherwise, for example on `PostToolUseFailure` or an OpenCode call that did not complete.
 - **`afterCompact: true`** on `session.start` means the context was compacted. Re-deliver whatever the model must not forget.
 - **`background`** is set at `turn.end`: the number of this agent's subagents still running. It is always 0 at a Claude Code subagent's turn end. A subagent's own turn end is a `turn.end` too, with `agentId` set to the subagent.
+- **`launch`** is set on a `tool.after` of the in-session subagent tool (Claude Code `Agent` or `Task`, OpenCode `subagent` or `task`) and of a Claude Code `Bash` call with `run_in_background: true`: `{ background, id? }`. `background` is true for an `async_launched` result, a backgrounded `Bash`, and an OpenCode child still running or settling; false on a failed call. `id` is the agent id, background task id or OpenCode child session id, left out when the result has none. Other tools carry no `launch`.
+- **`backgroundIds`** is set on a root `turn.end` only when the host gave the list: the ids of the background tasks still running (Claude Code: every `running` entry of the `Stop` payload's `background_tasks`; OpenCode: always, including a child that is still settling). It is never filled in as an empty list when the host gave none.
+- **`finishedIds`** is set on a root event that delivers a background completion notice: a Claude Code `<task-notification>` prompt carries its `<task-id>`; on OpenCode a settled child's id is carried on every root event up to and including the next root `turn.end`.
+- **`waitingIds`** is set on a root `prompt` for a `<task-notification>` whose summary ends with `is waiting on its own background work`; that id is not in `finishedIds`.
 - **`repoRoot`** is the checkout the agent is in. On Claude Code, when the event's `cwd` is in another worktree of the session's repository (same git common directory), that is the worktree's top level, and the event runs from the worktree's own copy of the runtime, so its tools and `.agents/harness.json` apply. A worktree reached through a symlink keeps that spelling. Otherwise it is `$CLAUDE_PROJECT_DIR`, as given, or the git top level of `cwd` when `CLAUDE_PROJECT_DIR` is unset. On OpenCode, it is the git top level of the folder OpenCode set the plugin up for.
 - **`sessionId`** is the root session. **`agentId`** is `"main"` for the root agent and the subagent's id otherwise. An identity that cannot be resolved is treated as a root.
 - **`stateDir`** is `<git dir>/agent-harness/<tool>/sessions/<host>-<session>/<agent>`.
