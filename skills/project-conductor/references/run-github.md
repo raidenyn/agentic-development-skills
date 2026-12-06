@@ -1267,7 +1267,7 @@ Answer each judged report with the first answer that applies, in this order. Anc
 
 | # | Answer | Applies when |
 |---|---|---|
-| 1 | `finish-switch` | The report is from the "Run thread" for the current "Attempt", "Run phase" is plan, and the thread already holds the apply message for this launch key and the report's `head`. |
+| 1 | `finish-switch` | The report is from the "Run thread" for the current "Attempt", "Run phase" is plan, and the thread already holds the apply message for this launch key: for an implement report, one whose lines hold `Launch key:` and `Phase: implement`, with any `Head:`; for a plan report, one whose lines hold `Launch key:` and the report's `Head:`. |
 | 2 | `stop` | The report names a complete claim, and its sender is not the "Run thread", or its attempt is later than "Attempt", whatever the phase. |
 | 3 | `handled` | The report is from the "Run thread" for the current "Attempt", and its phase is earlier than "Run phase". |
 | 4 | `act` | Only a plan report while "Run phase" is plan, from the "Run thread" for the current "Attempt", with `seq` 1 and `head` equal to the remote head of the claimed branch, on a thread that is idle within 5 minutes. |
@@ -1290,13 +1290,15 @@ Only when "Run phase" is plan. Read the run thread's activity, as in [Collect](#
 
 ```bash
 jq -s 'add' <work>/thread-<owner>-<name>-<issue>-*.json > <work>/thread-<owner>-<name>-<issue>.json
-jq -e --arg me <conductor id> --arg key "<repo>#<issue> attempt <attempt>" --arg head <head> '
+jq -e --arg me <conductor id> --arg key "<repo>#<issue> attempt <attempt>" --arg head <head> --arg phase <phase> '
   any(.[]; .type == "user_message" and .senderThreadId == $me
       and ((.text // "") | split("\n") | map(rtrimstr("\r"))
-           | index("Launch key: \($key)") != null and index("Head: \($head)") != null))' <work>/thread-<owner>-<name>-<issue>.json
+           | index("Launch key: \($key)") != null
+             and (if $phase == "implement" then index("Phase: implement") != null
+                  else index("Head: \($head)") != null end)))' <work>/thread-<owner>-<name>-<issue>.json
 ```
 
-`true`: an earlier wake sent the apply message and stopped before its last write. Answer `finish-switch`: write "Run phase" implement and read it back, as in [Act](#5-act), step 4. Nothing is waited for, switched or sent.
+`true`: an earlier wake sent the apply message and stopped before its last write. Answer `finish-switch`: write "Run phase" implement and read it back, as in [Act](#5-act), step 4. Nothing is waited for, switched or sent. When that write or its read-back fails, append `<item id>` to `<work>/phase-unknown.txt` and end the item for this wake: nothing more is written for it. A plan report's `finish-switch` ends there, as today. For an implement report, a successful read-back goes on: judge the same report again from step 2 against "Run phase" implement, so its care report can still be answered `care` in this wake. `<phase>` is the report's phase; Act step 3's read-back passes `plan`.
 
 ### 2. The phase and `seq`
 
@@ -1360,7 +1362,7 @@ Do these in order. A failure stops the item here: report it with the steps that 
    {"threadId": "<run thread>", "message": "<the apply instruction>", "mode": "queue", "freshContext": true}
    ```
 
-   The apply instruction is in [Instructions](#instructions), with the change folder `openspec/changes/<change>/`. `<c>` is the implement model's command character. Read back with the check of [step 1](#1-a-half-done-switch), which must print `true`.
+   The apply instruction is in [Instructions](#instructions), with the change folder `openspec/changes/<change>/`. `<c>` is the implement model's command character. Read back with the check of [step 1](#1-a-half-done-switch), passing `--arg phase plan`, which must print `true`.
 
 4. **"Run phase" implement.** The ids come from `<work>/fields.json`:
 
@@ -1528,4 +1530,4 @@ Start from these files; nothing from earlier turns is available.
 This worktree is on the branch <branch>, at <head> or later. Read the change folder, implement it with the skill on the first line through to its pull request, and push with `git push -u origin HEAD`.
 ```
 
-[Switch](#switch) finds this message again by its lines `Launch key:` and `Head:`, so send them exactly as written.
+[Switch](#switch) finds this message again by its lines `Launch key:` and `Phase: implement` for an implement report, or `Launch key:` and `Head:` for a plan report, so send them exactly as written.
