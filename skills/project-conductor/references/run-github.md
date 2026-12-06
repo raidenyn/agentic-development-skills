@@ -29,10 +29,10 @@ Always pass `--repo <repo>` to `gh issue`, `gh pr` and `gh label`, with the item
 
 ## Preflight
 
-Read all of this before Repair, Settle, Advance and Start. Run the parts in this order: [Identity](#identity), [The board](#the-board) (its fields), the [Board](#board) read, the [Settings block](#settings-block) with the second half of the identity check, then [Repositories](#repositories). The [Ready filter](#ready-filter) runs last, on the board read and `<work>/repos.json`. Anchor: `#preflight`.
+Read all of this before Repair, Settle, Advance, Stuck and Start. Run the parts in this order: [Identity](#identity), [The board](#the-board) (its fields), the [Board](#board) read, the [Settings block](#settings-block) with the second half of the identity check, then [Repositories](#repositories). The [Ready filter](#ready-filter) runs last, on the board read and `<work>/repos.json`. Anchor: `#preflight`.
 
-- **An identity failure** means the wake writes nothing at all: no Repair, no Settle, no Advance, no Start. The report names the fix.
-- **A wake-wide gap** means Advance and Start write nothing in this wake, and the report names the gap and its owner step. The wake-wide gaps are: `gh` not logged in or without the `project` scope, a missing or misnamed board field or option, a failed board read, and any `gap` line of the [settings block](#settings-block).
+- **An identity failure** means the wake writes nothing at all: no Repair, no Settle, no Advance, no Stuck, no Start. The report names the fix.
+- **A wake-wide gap** means Advance, Stuck and Start write nothing in this wake, and the report names the gap and its owner step. The wake-wide gaps are: `gh` not logged in or without the `project` scope, a missing or misnamed board field or option, a failed board read, and any `gap` line of the [settings block](#settings-block).
 - **A repository finding** of [Repositories](#repositories) (a repository that cannot be read, no push permission, no T3 project or several) is not wake-wide. It stops only the starts of that repository's items: they are reported, and the items of other repositories go on. Advance, Repair and Settle follow their own rules for them.
 - **A failed `t3_project_list`** is a gap for Start only: no task can be launched without a project, so Start writes nothing in this wake. Advance needs no project and goes on.
 
