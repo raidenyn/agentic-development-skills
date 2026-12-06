@@ -196,5 +196,13 @@ stored and the agent-stats parser in `raidenyn/server-config`. Then run:
 node scripts/harness-contract.mts acknowledge --note "<what you told the user>"
 ```
 
-The note is required and lands in `acknowledged.json`, so the diff shows what the user was told. A
-hooked rule delivers this duty before the first `acknowledge` call in a session.
+The note is required and lands in `acknowledged.json`, so the diff shows what the user was told, or in a
+conductor run what the pull request tells the owner. A hooked rule delivers this duty before the first
+`acknowledge` call in a session.
+
+In a conductor run nobody is there to tell: the note goes under "Decided without you" in the change's
+`brainstorm.md` and into `--note`. The rest is in `.agents/hooked-rules/repo-harness-event-contract.md`.
+
+`check` runs in the verify command at turn end and on ticked tasks (so before a push), in
+`pnpm run check` and in PR CI; edits do not run it, so an unacknowledged change fails at the next
+ticked task or turn end.

@@ -75,6 +75,7 @@ const fixture: Record<string, string> = {
   'scripts/build.mts': 'export const build = 1;\n',
   'scripts/build.test.mts': "import { build } from './build.mts';\nexport const x = build;\n",
   'scripts/harness-contract.mts': 'export const contract = 1;\n',
+  'src/shared/lib/harness-contract.test.mts': 'export const x = 1;\n',
   'contracts/harness-events/contract.json': '{"eventVersion":1}\n',
   'contracts/harness-events/README.md': '# contract\n',
   'scripts/skills.mts': "import { pages } from './skills/pages.mts';\nexport const skills = pages;\n",
@@ -104,6 +105,7 @@ const ALL_UNIT = [
   'scripts/skills.test.mts',
   'scripts/skills/pages.test.mts',
   'src/hook-runtime/lib/supervisor.test.mts',
+  'src/shared/lib/harness-contract.test.mts',
   'src/tool/a.test.mts',
   'src/tool/b.test.mts',
   'tests/support/source-tool.test.mts',
@@ -286,23 +288,27 @@ test('a .py path runs the full checks', () => {
 const hasCheck = (plan: string[][] | null, argv: string[]): boolean =>
   (plan ?? []).some((check) => check.join(' ') === argv.join(' '));
 
-test('a contract guard or contract test change runs the contract check', () => {
-  assert.ok(hasCheck(planChecks(['scripts/harness-contract.mts'], 'edit', root), CONTRACT_CHECK));
-  assert.ok(hasCheck(planChecks(['tests/integrations/verify-gate/contract.test.mts'], 'edit', root), CONTRACT_CHECK));
+test('an edit of the guard or a contract test does not run the contract check', () => {
+  assert.ok(!hasCheck(planChecks(['scripts/harness-contract.mts'], 'edit', root), CONTRACT_CHECK));
+  assert.ok(!hasCheck(planChecks(['tests/integrations/verify-gate/contract.test.mts'], 'edit', root), CONTRACT_CHECK));
+  const unit = planChecks(['src/shared/lib/harness-contract.test.mts'], 'edit', root);
+  assert.ok(!hasCheck(unit, CONTRACT_CHECK));
+  assert.ok(hasCheck(unit, UNIT(['src/shared/lib/harness-contract.test.mts'])));
 });
 
-test('an edit under contracts/harness-events runs the guard and its unit test', () => {
-  const plan = planChecks(['contracts/harness-events/contract.json'], 'edit', root);
-  assert.ok(hasCheck(plan, CONTRACT_CHECK));
-  assert.ok(hasCheck(plan, UNIT(['src/shared/lib/harness-contract.test.mts'])));
-  assert.equal(planChecks(['contracts/harness-events/contract.json'], 'full', root), null);
+test('a full run for the guard or a contract test runs the contract check', () => {
+  assert.ok(hasCheck(planChecks(['scripts/harness-contract.mts'], 'full', root), CONTRACT_CHECK));
+  assert.ok(hasCheck(planChecks(['tests/integrations/verify-gate/contract.test.mts'], 'full', root), CONTRACT_CHECK));
+  assert.ok(hasCheck(planChecks(['src/shared/lib/harness-contract.test.mts'], 'full', root), CONTRACT_CHECK));
 });
 
-test('a contract README is unknown in full mode and runs the guard on edit', () => {
-  assert.equal(planChecks(['contracts/harness-events/README.md'], 'full', root), null);
-  const plan = planChecks(['contracts/harness-events/README.md'], 'edit', root);
-  assert.ok(hasCheck(plan, CONTRACT_CHECK));
-  assert.ok(hasCheck(plan, UNIT(['src/shared/lib/harness-contract.test.mts'])));
+test('an edit under contracts/harness-events runs the contract unit test but not the guard', () => {
+  for (const file of ['contracts/harness-events/contract.json', 'contracts/harness-events/README.md']) {
+    const plan = planChecks([file], 'edit', root);
+    assert.ok(!hasCheck(plan, CONTRACT_CHECK), file);
+    assert.ok(hasCheck(plan, UNIT(['src/shared/lib/harness-contract.test.mts'])), file);
+    assert.equal(planChecks([file], 'full', root), null, file);
+  }
 });
 
 test('a README edit does not run the contract check', () => {
