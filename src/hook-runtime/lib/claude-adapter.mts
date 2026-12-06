@@ -92,6 +92,24 @@ function skillReadFields(input: Record<string, unknown>, event: EventPayload, ba
   }
 }
 
+const AGENT_TOOLS = new Set(['Agent', 'Task']);
+const stringId = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined);
+
+// tool.after of a subagent call or a backgrounded Bash call: whether the child runs on in the
+// background, and its id from the result fields the spike recorded (a foreground agent's too).
+function launchFields(payload: Payload, event: EventPayload, toolName: string, input: Record<string, unknown>): void {
+  const agent = AGENT_TOOLS.has(toolName);
+  if (!agent && !(toolName === 'Bash' && input.run_in_background === true)) return;
+  const response = isObject(payload.tool_response) ? payload.tool_response : {};
+  if (!event.ok) {
+    event.launch = { background: false };
+    return;
+  }
+  const id = stringId(agent ? response.agentId : response.backgroundTaskId);
+  event.launch = { background: !agent || response.status === 'async_launched' };
+  if (id) event.launch.id = id;
+}
+
 function toolFields(payload: Payload, event: EventPayload, repoRoot: string): void {
   const toolName = String(payload.tool_name ?? '');
   const input = isObject(payload.tool_input) ? payload.tool_input : {};
@@ -103,11 +121,33 @@ function toolFields(payload: Payload, event: EventPayload, repoRoot: string): vo
   if (kind === 'skill') skillCallFields(input, event);
   // Only the Read tool can read a skill file: Glob and Grep share the kind but never resolve one.
   if (toolName === 'Read') skillReadFields(input, event, base);
-  if (event.type === 'tool.after') event.ok = payload.hook_event_name === 'PostToolUse';
+  if (event.type === 'tool.after') {
+    event.ok = payload.hook_event_name === 'PostToolUse';
+    launchFields(payload, event, toolName, input);
+  }
 }
 
-function promptFields(payload: Payload, event: EventPayload): void {
+const NOTICE = /<task-notification>\s*<task-id>([^<]+)<\/task-id>([\s\S]*?)<\/task-notification>/g;
+const SUMMARY = /<summary>([\s\S]*?)<\/summary>/;
+const INTERIM = 'is waiting on its own background work';
+
+// A prompt that is the host's background-completion notice: each notice's task id goes to
+// finishedIds, or to waitingIds when its summary says the agent waits on its own background work.
+function noticeFields(prompt: string, event: EventPayload): void {
+  if (!prompt.trimStart().startsWith('<task-notification>')) return;
+  const finished: string[] = [];
+  const waiting: string[] = [];
+  for (const [, id, body] of prompt.matchAll(NOTICE)) {
+    const summary = SUMMARY.exec(body!)?.[1]?.trim() ?? '';
+    (summary.endsWith(INTERIM) ? waiting : finished).push(id!.trim());
+  }
+  if (finished.length) event.finishedIds = finished;
+  if (waiting.length) event.waitingIds = waiting;
+}
+
+function promptFields(payload: Payload, event: EventPayload, root: boolean): void {
   event.prompt = typeof payload.prompt === 'string' ? payload.prompt : '';
+  if (root) noticeFields(event.prompt, event);
 }
 
 function sessionFields(payload: Payload, event: EventPayload): void {
@@ -118,9 +158,11 @@ function turnEndFields(payload: Payload, event: EventPayload, name: string): voi
   // Only Stop reads background_tasks; on SubagentStop the list can include the stopping agent.
   // stop_hook_active is ignored: block counting is the handler's job.
   const tasks = name === 'Stop' && Array.isArray(payload.background_tasks) ? payload.background_tasks : [];
-  event.background = tasks.filter(
-    (t: unknown) => isObject(t) && t.type === 'subagent' && t.status === 'running',
-  ).length;
+  const running = tasks.filter((t: unknown) => isObject(t) && t.status === 'running');
+  event.background = running.filter((t: Record<string, unknown>) => t.type === 'subagent').length;
+  // The ids of every running task, of any type, only when Stop gave the list.
+  if (name === 'Stop' && Array.isArray(payload.background_tasks))
+    event.backgroundIds = running.map((t: Record<string, unknown>) => stringId(t.id)).filter((id) => id !== undefined);
 }
 
 export function toEvent(payload: unknown, repoRoot: string): AdaptedEvent | null {
@@ -131,7 +173,7 @@ export function toEvent(payload: unknown, repoRoot: string): AdaptedEvent | null
   const body = payload as Payload;
 
   if (type === 'tool.before' || type === 'tool.after') toolFields(body, event, repoRoot);
-  else if (type === 'prompt') promptFields(body, event);
+  else if (type === 'prompt') promptFields(body, event, agentId === 'main');
   else if (type === 'session.start') sessionFields(body, event);
   else if (type === 'turn.end') turnEndFields(body, event, name);
   return { event, sessionId, agentId };

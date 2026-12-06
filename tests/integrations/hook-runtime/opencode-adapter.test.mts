@@ -3823,3 +3823,388 @@ test('a delivery timeout neither acks nor releases the charge', async () => {
   assert.deepEqual(order, [], 'the second timed-out delivery also leaves its charge');
   assert.deepEqual(p.calls.synthetic, [], 'the host call never returned');
 });
+
+// ---- child launches, running children and completion notices -----------------------------------
+
+const C1 = 'ses_settlechild00000000000001';
+const C2 = 'ses_settlechild00000000000002';
+const KID_SESSIONS = { ...SESSIONS, [C1]: { id: C1, parentID: ROOT2 }, [C2]: { id: C2, parentID: ROOT2 } };
+
+// Records every event; a child's turn end can be held until `release(child)` and can block.
+function kids() {
+  const seen: any[] = [];
+  const done: string[] = [];
+  const held = new Map<string, () => void>();
+  const hold = new Set<string>();
+  const block = new Set<string>();
+  const handler = {
+    name: 'kids',
+    events: ['tool.before', 'tool.after', 'prompt', 'turn.end'],
+    async handle(e: any, c: any) {
+      seen.push({ e, agentId: c.agentId });
+      if (e.type !== 'turn.end' || c.agentId === 'main') return null;
+      if (hold.delete(c.agentId)) await new Promise<void>((r) => held.set(c.agentId, r));
+      done.push(c.agentId);
+      return block.has(c.agentId) ? { block: 'fix it' } : null;
+    },
+  };
+  const release = (child: string) => {
+    held.get(child)!();
+    held.delete(child);
+  };
+  const root = (type: string) => seen.filter((s) => s.agentId === 'main' && s.e.type === type).map((s) => s.e);
+  return { seen, done, held, hold, block, handler, release, root };
+}
+
+// The recorded `<background-result>` inbox item, naming `child`, on the root's inbox.
+function notice(p: any, child: string, root = ROOT2) {
+  const { data } = fx('event.inbox-background-result', p.dir);
+  data.item.payload.metadata.childID = child;
+  p.emit('session.inbox.enqueued', root, { inboxID: data.inboxID, item: data.item });
+}
+// The recorded subagent launch result, for `child`.
+function launchResult(p: any, child = CHILD) {
+  const input = fx('execute.after-subagent-completed', p.dir);
+  input.result.metadata.sessionID = child;
+  input.result.output.sessionID = child;
+  return input;
+}
+// A root prompt; returns the event its handlers received.
+async function rootPrompt(p: any, k: any, root = ROOT2) {
+  await p.hooks['session.prompt']({ sessionID: root, prompt: { text: 'x' } });
+  return k.root('prompt').at(-1);
+}
+// A root turn end; returns the event its handlers received.
+async function rootTurnEnd(p: any, k: any, root = ROOT2) {
+  const n = k.root('turn.end').length;
+  turn(p.emit, root);
+  await until(() => k.root('turn.end').length === n + 1, 4000, 'the root turn end');
+  return k.root('turn.end').at(-1);
+}
+// The child's turn-end dispatch returned (`n`-th time) and its delivery finished.
+async function childSettled(k: any, child: string, n = 1) {
+  await until(() => k.done.filter((id: string) => id === child).length >= n, 4000, `${child} turn end`);
+  await sleep(50);
+}
+// Starts and ends a child round whose turn end is held; resolves once it is in flight.
+async function heldRound(p: any, k: any, child: string) {
+  k.hold.add(child);
+  turn(p.emit, child);
+  await until(() => k.held.has(child), 4000, `${child} held turn end`);
+}
+
+test('OpenCode running child: launch carries background true and its id, and a root turn end lists it', async () => {
+  const k = kids();
+  const p = await plugin({ handlers: [k.handler] });
+  await p.hooks['execute.after'](fx('execute.after-subagent-completed', p.dir));
+  const after = k.root('tool.after')[0];
+  assert.deepEqual(after.launch, { background: true, id: CHILD });
+  assert.equal('finishedIds' in after, false);
+  const end = await rootTurnEnd(p, k);
+  assert.deepEqual(end.backgroundIds, [CHILD]);
+  assert.equal(end.background, 1);
+});
+
+test('OpenCode child already settled: launch background false; a child turn end has no backgroundIds', async () => {
+  const k = kids();
+  const p = await plugin({ handlers: [k.handler] });
+  turn(p.emit, CHILD);
+  await childSettled(k, CHILD);
+  await p.hooks['execute.after'](fx('execute.after-subagent-completed', p.dir));
+  assert.deepEqual(k.root('tool.after')[0].launch, { background: false, id: CHILD });
+  const childEnd = k.seen.find((s) => s.agentId === CHILD && s.e.type === 'turn.end').e;
+  assert.equal('backgroundIds' in childEnd, false);
+  assert.equal('finishedIds' in (await rootPrompt(p, k)), false, 'a settled launch queues nothing');
+});
+
+test('OpenCode child still settling: launch background true, and the id comes once it settles', async () => {
+  const k = kids();
+  const p = await plugin({ handlers: [k.handler] });
+  await heldRound(p, k, CHILD);
+  await p.hooks['execute.after'](fx('execute.after-subagent-completed', p.dir));
+  const after = k.root('tool.after')[0];
+  assert.deepEqual(after.launch, { background: true, id: CHILD });
+  assert.equal('finishedIds' in after, false, 'withheld while settling');
+  assert.equal('finishedIds' in (await rootPrompt(p, k)), false);
+  k.release(CHILD);
+  await childSettled(k, CHILD);
+  assert.deepEqual((await rootPrompt(p, k)).finishedIds, [CHILD], 'no notice needed');
+});
+
+test('OpenCode child idle with a pending block stays listed', async () => {
+  const k = kids();
+  const p = await plugin({ handlers: [k.handler] });
+  await p.hooks['execute.after'](fx('execute.after-subagent-completed', p.dir));
+  await heldRound(p, k, CHILD);
+  const end = await rootTurnEnd(p, k);
+  assert.equal(end.background, 0);
+  assert.deepEqual(end.backgroundIds, [CHILD]);
+  k.release(CHILD);
+  await childSettled(k, CHILD);
+  assert.deepEqual((await rootTurnEnd(p, k)).backgroundIds, []);
+});
+
+test('OpenCode notice during settling: delivered from settling up to and including the next root turn end', async () => {
+  const k = kids();
+  const p = await plugin({ handlers: [k.handler], sessions: KID_SESSIONS });
+  p.emit('session.created', C1, { parentID: ROOT2 });
+  await heldRound(p, k, C1);
+  notice(p, C1);
+  await applied(p);
+  assert.equal('finishedIds' in (await rootPrompt(p, k)), false, 'withheld while settling');
+  await p.hooks['execute.before'](shellInput(ROOT2, 'echo before'));
+  assert.equal('finishedIds' in k.root('tool.before').at(-1), false);
+  k.release(C1);
+  await childSettled(k, C1);
+  assert.deepEqual((await rootPrompt(p, k)).finishedIds, [C1]);
+  await p.hooks['execute.before'](shellInput(ROOT2, 'echo after'));
+  assert.deepEqual(k.root('tool.before').at(-1).finishedIds, [C1]);
+  const end = await rootTurnEnd(p, k);
+  assert.deepEqual(end.finishedIds, [C1]);
+  assert.deepEqual(end.backgroundIds, []);
+  assert.equal('finishedIds' in (await rootPrompt(p, k)), false, 'dropped after the root turn end');
+});
+
+test('OpenCode notice after the child settled: the root next event carries it', async () => {
+  const k = kids();
+  const p = await plugin({ handlers: [k.handler], sessions: KID_SESSIONS });
+  p.emit('session.created', C1, { parentID: ROOT2 });
+  turn(p.emit, C1);
+  await childSettled(k, C1);
+  notice(p, C1);
+  await applied(p);
+  assert.deepEqual((await rootPrompt(p, k)).finishedIds, [C1]);
+});
+
+test('an inbox item that is not a subagent result queues nothing', async () => {
+  const k = kids();
+  const p = await plugin({ handlers: [k.handler], sessions: KID_SESSIONS });
+  const { data } = fx('event.inbox-background-result', p.dir);
+  data.item.payload.metadata.source = 'user';
+  p.emit('session.inbox.enqueued', ROOT2, { item: data.item });
+  p.emit('session.inbox.enqueued', ROOT2, { item: { type: 'user', payload: { metadata: { childID: C1 } } } });
+  p.emit('session.inbox.enqueued', ROOT2);
+  await applied(p);
+  assert.equal('finishedIds' in (await rootPrompt(p, k)), false);
+});
+
+test('a child turn end skipped by the ownership gate settles the child', async () => {
+  const k = kids();
+  const p = await plugin({
+    handlers: [k.handler],
+    get: async (sid: string) => {
+      if (sid === C1) throw new Error('nope');
+      return (KID_SESSIONS as any)[sid];
+    },
+  });
+  p.emit('session.execution.started', C1);
+  notice(p, C1); // the child is running: withheld
+  await applied(p);
+  assert.equal('finishedIds' in (await rootPrompt(p, k)), false);
+  p.emit('session.execution.succeeded', C1);
+  await applied(p);
+  await sleep(200);
+  assert.equal(k.done.includes(C1), false, 'no child turn end was dispatched');
+  assert.deepEqual((await rootPrompt(p, k)).finishedIds, [C1]);
+});
+
+test('a child turn end that turns foreign mid-dispatch settles the child', async () => {
+  const r = await repo();
+  const other = await repo();
+  const k = kids();
+  const p = await plugin({
+    dir: r.dir,
+    handlers: [k.handler],
+    sessions: {
+      [ROOT2]: { id: ROOT2, location: { directory: r.dir } },
+      [C1]: { id: C1, parentID: ROOT2 },
+    },
+  });
+  p.emit('session.created', ROOT2, { location: { directory: r.dir } });
+  p.emit('session.created', C1, { parentID: ROOT2 });
+  await sleep(20);
+  await heldRound(p, k, C1);
+  notice(p, C1);
+  p.emit('session.created', C1, { parentID: ROOT2, location: { directory: other.dir } });
+  await applied(p);
+  k.release(C1);
+  await childSettled(k, C1);
+  assert.deepEqual((await rootPrompt(p, k)).finishedIds, [C1]);
+});
+
+test('Resume that cannot be sent: the child settles', async () => {
+  const k = kids();
+  const p = await plugin({
+    handlers: [k.handler],
+    sessions: KID_SESSIONS,
+    synthetic: async (args: any) => {
+      if (args.sessionID === C1) throw new Error('rejected');
+    },
+  });
+  p.emit('session.created', C1, { parentID: ROOT2 });
+  k.block.add(C1);
+  await heldRound(p, k, C1);
+  notice(p, C1);
+  await applied(p);
+  k.release(C1);
+  await childSettled(k, C1);
+  assert.deepEqual((await rootPrompt(p, k)).finishedIds, [C1]);
+});
+
+test('a resume that times out settles the child', async () => {
+  const clock = fakeClock();
+  const k = kids();
+  const p = await plugin({
+    handlers: [k.handler],
+    sessions: KID_SESSIONS,
+    synthetic: async (args: any) => {
+      if (args.sessionID === C1) await new Promise(() => {});
+    },
+    clock: clock.timers,
+    now: clock.now,
+    runtimeClock: clock.timers,
+  });
+  p.emit('session.created', C1, { parentID: ROOT2 });
+  k.block.add(C1);
+  p.emit('session.execution.started', C1);
+  notice(p, C1); // the child is running: withheld
+  p.emit('session.execution.succeeded', C1);
+  await childSettled(k, C1);
+  assert.equal('finishedIds' in (await rootPrompt(p, k)), false, 'still settling while the resume is in flight');
+  await clock.advance(6000); // CALLBACK_MS: the resume times out
+  await sleep(50);
+  assert.deepEqual((await rootPrompt(p, k)).finishedIds, [C1]);
+});
+
+test('Blocked child resumes: a sent resume keeps it settling and its restart keeps the id withheld', async () => {
+  const k = kids();
+  const p = await plugin({ handlers: [k.handler], sessions: KID_SESSIONS });
+  p.emit('session.created', C1, { parentID: ROOT2 });
+  k.block.add(C1);
+  p.emit('session.execution.started', C1);
+  notice(p, C1); // the child is running: withheld
+  p.emit('session.execution.succeeded', C1);
+  await childSettled(k, C1);
+  assert.deepEqual(
+    p.calls.synthetic.filter((m: any) => m.sessionID === C1),
+    [{ sessionID: C1, text: 'fix it', resume: true }],
+  );
+  assert.equal('finishedIds' in (await rootPrompt(p, k)), false, 'a sent resume keeps it settling');
+  p.emit('session.execution.started', C1);
+  await applied(p);
+  assert.equal('finishedIds' in (await rootPrompt(p, k)), false);
+  const end = await rootTurnEnd(p, k);
+  assert.deepEqual(end.backgroundIds, [C1]);
+  assert.equal('finishedIds' in end, false);
+  // The withheld id is delivered once the resumed round settles.
+  k.block.delete(C1);
+  p.emit('session.execution.succeeded', C1);
+  await childSettled(k, C1, 2);
+  assert.deepEqual((await rootPrompt(p, k)).finishedIds, [C1]);
+});
+
+test("a child's restart drops an id being delivered", async () => {
+  const k = kids();
+  const p = await plugin({ handlers: [k.handler], sessions: KID_SESSIONS });
+  p.emit('session.created', C1, { parentID: ROOT2 });
+  turn(p.emit, C1);
+  await childSettled(k, C1);
+  notice(p, C1);
+  await applied(p);
+  assert.deepEqual((await rootPrompt(p, k)).finishedIds, [C1]);
+  p.emit('session.execution.started', C1);
+  await applied(p);
+  assert.equal('finishedIds' in (await rootPrompt(p, k)), false);
+  assert.deepEqual((await rootTurnEnd(p, k)).backgroundIds, [C1]);
+});
+
+test("a launch-queued id stays withheld across the child's restart", async () => {
+  const k = kids();
+  const p = await plugin({ handlers: [k.handler], sessions: KID_SESSIONS });
+  p.emit('session.created', C2, { parentID: ROOT2 });
+  k.block.add(C2);
+  await heldRound(p, k, C2);
+  await p.hooks['execute.after'](launchResult(p, C2));
+  assert.deepEqual(k.root('tool.after').at(-1).launch, { background: true, id: C2 });
+  k.release(C2);
+  await childSettled(k, C2);
+  p.emit('session.execution.started', C2);
+  await applied(p);
+  assert.equal('finishedIds' in (await rootPrompt(p, k)), false);
+  k.block.delete(C2);
+  p.emit('session.execution.succeeded', C2);
+  await childSettled(k, C2, 2);
+  assert.deepEqual((await rootPrompt(p, k)).finishedIds, [C2]);
+});
+
+test('Child fails while its id is withheld: delivered, and no longer listed', async () => {
+  const k = kids();
+  const p = await plugin({ handlers: [k.handler], sessions: KID_SESSIONS });
+  p.emit('session.created', C1, { parentID: ROOT2 });
+  await heldRound(p, k, C1);
+  notice(p, C1);
+  p.emit('session.execution.failed', C1);
+  await applied(p);
+  assert.deepEqual((await rootPrompt(p, k)).finishedIds, [C1]);
+  const end = await rootTurnEnd(p, k);
+  assert.deepEqual(end.backgroundIds, []);
+  k.release(C1);
+});
+
+test('an interrupted running child delivers its withheld id', async () => {
+  const k = kids();
+  const p = await plugin({ handlers: [k.handler], sessions: KID_SESSIONS });
+  p.emit('session.created', C1, { parentID: ROOT2 });
+  p.emit('session.execution.started', C1);
+  notice(p, C1);
+  await applied(p);
+  assert.equal('finishedIds' in (await rootPrompt(p, k)), false);
+  p.emit('session.execution.interrupted', C1);
+  await applied(p);
+  assert.deepEqual((await rootPrompt(p, k)).finishedIds, [C1]);
+});
+
+test('Continued child stops the repeat: the continuing tool.before is the last event with its id', async () => {
+  const k = kids();
+  const p = await plugin({ handlers: [k.handler], sessions: KID_SESSIONS });
+  p.emit('session.created', C1, { parentID: ROOT2 });
+  turn(p.emit, C1);
+  await childSettled(k, C1);
+  notice(p, C1);
+  await applied(p);
+  const cont = fx('execute.before-subagent-continue', p.dir);
+  cont.sessionID = ROOT2;
+  cont.input.sessionID = C1;
+  await p.hooks['execute.before'](cont);
+  assert.deepEqual(k.root('tool.before').at(-1).finishedIds, [C1]);
+  assert.equal('finishedIds' in (await rootPrompt(p, k)), false);
+});
+
+test('a non-completed subagent result has launch background false without id; other tools have none', async () => {
+  const k = kids();
+  const p = await plugin({ handlers: [k.handler] });
+  const failed = fx('execute.after-subagent-completed', p.dir);
+  failed.status = 'error';
+  await p.hooks['execute.after'](failed);
+  assert.deepEqual(k.root('tool.after').at(-1).launch, { background: false });
+  const task = fx('execute.after-subagent-completed', p.dir);
+  task.tool = 'task';
+  await p.hooks['execute.after'](task);
+  assert.deepEqual(k.root('tool.after').at(-1).launch, { background: true, id: CHILD });
+  const missing = fx('execute.after-subagent-completed', p.dir);
+  delete missing.result.metadata.sessionID;
+  await p.hooks['execute.after'](missing);
+  assert.deepEqual(k.root('tool.after').at(-1).launch, { background: false });
+  await p.hooks['execute.after'](fx('execute.after-shell-completed', p.dir));
+  assert.equal('launch' in k.seen.at(-1).e, false);
+  await p.hooks['execute.before'](fx('execute.before-subagent-continue', p.dir));
+  assert.equal('launch' in k.seen.at(-1).e, false);
+});
+
+test('the OpenCode call id is the same at tool.before and tool.after', () => {
+  const dir = '/tmp/x';
+  const before = toToolEvent('tool.before', fx('execute.before-subagent-continue', dir), dir);
+  const after = toToolEvent('tool.after', fx('execute.after-subagent-continue', dir), dir);
+  assert.equal(typeof before.tool?.callId, 'string');
+  assert.equal(after.tool?.callId, before.tool?.callId);
+});

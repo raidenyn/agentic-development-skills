@@ -48,6 +48,10 @@ export type Host = {
   now: () => number;
 };
 
+// A queued finished child id: withheld while the child runs or settles, then delivering on every
+// root event up to and including the root's next turn end.
+export type Finished = 'withheld' | 'delivering';
+
 // One shared mutable store; every module reads and writes it directly, synchronously.
 export type State = {
   identities: Map<string, Promise<Who>>;
@@ -56,6 +60,8 @@ export type State = {
   provisional: Map<string, string>;
   parents: Map<string, string | null>;
   lifecycle: Map<string, 'running' | 'idle'>;
+  settling: Set<string>;
+  pendingFinished: Map<string, Map<string, Finished>>;
   generations: Map<string, number>;
   slots: Map<string, Slot>;
   started: Map<string, Promise<void>>;

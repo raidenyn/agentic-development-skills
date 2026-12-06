@@ -4,6 +4,7 @@
 // behaviour: every helper awaits where the original inline code did.
 import { capabilityNotice } from './capabilities.mjs';
 import { CALLBACK_MS, errText, eventDeadlines, HOST, JOIN, LOOKUP_MS, unique } from './opencode-event.mjs';
+import { afterRootEvent, attachFinished, settle } from './opencode-children.mjs';
 import { isSettledRoot } from './opencode-identity.mjs';
 import { callBounded, detached } from './opencode-records.mjs';
 import { sendReports } from './opencode-send.mjs';
@@ -14,6 +15,17 @@ function background(state, sid) {
   let n = 0;
   for (const [child, parent] of state.parents) if (parent === sid && state.lifecycle.get(child) === 'running') n++;
   return n;
+}
+
+// The direct children a root turn end lists in `backgroundIds`: running ones, and settling ones
+// whose own turn-end dispatch has not finished without a block (design D3). `background()` keeps
+// counting running ones only.
+export function listedChildren(state, sid) {
+  const ids = [];
+  for (const [child, parent] of state.parents) {
+    if (parent === sid && (state.lifecycle.get(child) === 'running' || state.settling.has(child))) ids.push(child);
+  }
+  return ids;
 }
 
 export function queueSystem(state, sid, ...texts) {
@@ -47,11 +59,14 @@ async function sendSynthetic(host, records, identity, sid, text, resume) {
 // `received` is {receivedAt, hostCreatedAt?} for the trace line; receipt defaults to the start.
 // The trace is a visible effect like any other: a session that turned foreign while the handler
 // ran drops the dispatch silently (`null`), so every caller must return early on it. A dispose is
-// not a drop: a superseded turn end still has to release its result.
-export async function run(host, identity, sid, event, who, startedAt = host.now(), received = {}) {
+// not a drop: a superseded turn end still has to release its result. A root event carries the ids of
+// its settled children (`finishedIds`).
+export async function run(host, state, identity, sid, event, who, startedAt = host.now(), received = {}) {
   const { workDeadline, hostDeadline } = eventDeadlines(host.handlers, event, startedAt, host.deadlines);
   // The arms of this event: a dispatch-level crash after an arm still denies instead of failing open.
   const armed = new Map();
+  const root = who.agentId === 'main';
+  const carried = root ? attachFinished(state, who.sessionId, event) : [];
   let out;
   try {
     const merged = await host.runtime.dispatch(event, {
@@ -73,6 +88,7 @@ export async function run(host, identity, sid, event, who, startedAt = host.now(
       ? { notices: [], deny: `${text}${JOIN}hook-runtime failed on ${event.type}: ${errText(err)}` }
       : { notices: [failureNotice('hook-runtime', event.type, errText(err))] };
   }
+  if (root) afterRootEvent(state, who.sessionId, event, carried);
   if (identity.foreignNow(sid)) return null;
   const trace = {
     event: event.type,
@@ -92,7 +108,7 @@ export async function run(host, identity, sid, event, who, startedAt = host.now(
 }
 
 export async function sessionStart(host, state, identity, sid, who, afterCompact) {
-  const merged = await run(host, identity, sid, { type: 'session.start', host: HOST, afterCompact }, who);
+  const merged = await run(host, state, identity, sid, { type: 'session.start', host: HOST, afterCompact }, who);
   if (!merged) return; // the session turned foreign during the dispatch: nothing is queued
   // A seed can land after `run`'s check and before this caller resumes: queue nothing for a
   // session another instance owns.
@@ -231,48 +247,68 @@ function deliverSuperseded(host, state, records, identity, sid, merged, slot) {
 
 async function deliverCurrent(host, state, records, identity, sid, merged, event) {
   const text = unique([merged.block, merged.context, merged.notices]).join(JOIN);
-  if (!text) return;
+  if (!text) return false;
   let resume = typeof merged.block === 'string';
-  // The root's background is checked again just before delivery.
+  // The root's background is checked again just before delivery. A block held back for running
+  // children keeps the session settling: it has not finished (design D3).
   if (resume && event.background === 0 && background(state, sid) > 0) resume = false;
+  const held = typeof merged.block === 'string' && !resume;
   // Ownership is checked again immediately before the delivery, and once more inside the deferred
   // host call itself: a seed can land after `run`'s check and before the caller resumes.
-  if (identity.foreignNow(sid)) return;
+  if (identity.foreignNow(sid)) return false;
   const { r, sent } = await sendSynthetic(host, records, identity, sid, text, resume);
-  if (!sent) return; // the session turned foreign at the host call: no ack and no release
+  if (!sent) return false; // the session turned foreign at the host call: no ack and no release
   if ('value' in r && resume) {
     await callBounded(merged.ack, records.within);
     // A release-only block has no ack: settle discards its worker callback without releasing it.
     await callBounded(merged.settle, records.within);
-  } else if ('error' in r || !resume) await callBounded(merged.release, records.within); // a timeout leaves the charge
+    return true;
+  }
+  if ('error' in r || !resume) await callBounded(merged.release, records.within); // a timeout leaves the charge
+  return held;
 }
 
-async function turnEnd(host, state, records, identity, marks, sid, entry, slot) {
+// Dispatches one queued turn end; true when the session keeps settling (a resume was sent, or a
+// block was held back for its running children).
+async function dispatchTurnEnd(host, state, records, identity, marks, sid, entry, slot) {
   const gate = await begin(host, state, records, identity, marks, sid, 'event');
-  if (!gate || state.disposed) return;
+  if (!gate || state.disposed) return false;
   // A session that turned foreign while `begin` awaited must not dispatch its turn end: no trace
   // line, no state write, no synthetic message.
-  if (identity.foreignNow(sid)) return;
+  if (identity.foreignNow(sid)) return false;
   const who = gate.who;
   const event = { type: 'turn.end', host: HOST, background: background(state, sid) };
+  // A root lists its running and settling children; a child's turn end lists none.
+  if (who.agentId === 'main') event.backgroundIds = listedChildren(state, sid);
   // The run owns the post-dispatch ownership check: the session can also turn foreign while the
   // handler runs, and then its result is dropped with no trace line and no delivery at all.
-  const merged = await run(host, identity, sid, event, who, host.now(), entry.received); // the budget starts at dequeue
-  if (!merged) return;
+  const merged = await run(host, state, identity, sid, event, who, host.now(), entry.received); // the budget starts at dequeue
+  if (!merged) return false;
   // A newer session.execution.started supersedes this result: not delivered as a block, its
   // release is called, and its stale text may still be shown as a notice.
   if (state.disposed || (state.generations.get(sid) ?? 0) !== entry.generation) {
     await deliverSuperseded(host, state, records, identity, sid, merged, slot);
-    return;
+    return false;
   }
-  await deliverCurrent(host, state, records, identity, sid, merged, event);
+  return await deliverCurrent(host, state, records, identity, sid, merged, event);
+}
+
+// Settling ends when the dispatch finishes without keeping it, on every return and throw; a newer
+// execution round owns its own settling.
+async function turnEnd(host, state, records, identity, marks, sid, entry, slot) {
+  let keep = false;
+  try {
+    keep = await dispatchTurnEnd(host, state, records, identity, marks, sid, entry, slot);
+  } finally {
+    if (!keep && (state.generations.get(sid) ?? 0) === entry.generation) settle(state, sid);
+  }
 }
 
 export async function compact(host, state, records, identity, marks, sid) {
   const gate = await begin(host, state, records, identity, marks, sid, 'event');
   if (!gate || state.disposed) return;
   if (identity.foreignNow(sid)) return;
-  const merged = await run(host, identity, sid, { type: 'compact', host: HOST }, gate.who);
+  const merged = await run(host, state, identity, sid, { type: 'compact', host: HOST }, gate.who);
   if (!merged || state.disposed) return;
   // A seed can land after `run`'s check and before this caller resumes: queue nothing then.
   if (identity.foreignNow(sid)) return;
@@ -282,7 +318,7 @@ export async function compact(host, state, records, identity, marks, sid) {
 export function createDispatch(host, state, records, identity, marks) {
   return {
     begin: (sid, from) => begin(host, state, records, identity, marks, sid, from),
-    run: (sid, event, who, startedAt, received) => run(host, identity, sid, event, who, startedAt, received),
+    run: (sid, event, who, startedAt, received) => run(host, state, identity, sid, event, who, startedAt, received),
     sessionStart: (sid, who, afterCompact) => sessionStart(host, state, identity, sid, who, afterCompact),
     ensureStarted: (sid, who, gen) => ensureStarted(host, state, identity, marks, sid, who, gen),
     enqueueTurnEnd: (sid, received) => enqueueTurnEnd(host, state, records, identity, marks, sid, received),

@@ -14,6 +14,8 @@ export function createState() {
     provisional: new Map(), // provisional session -> the session whose miss decided it
     parents: new Map(), // session id -> direct parent id, or null for a known root
     lifecycle: new Map(), // session id -> 'running' | 'idle'
+    settling: new Set(), // idle sessions whose own turn-end dispatch has not finished without a block
+    pendingFinished: new Map(), // root session id -> finished child id -> withheld | delivering
     generations: new Map(), // session id -> count of session.execution.started
     slots: new Map(), // session id -> {busy, queue: [{generation}]}
     started: new Map(), // session id -> Promise of its first session.start
