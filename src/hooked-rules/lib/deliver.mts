@@ -3,7 +3,7 @@
 // _capped_texts, _gate, _live). Pure: `decide` returns the next ledger and never mutates its arguments.
 import { maskCommand } from './mask.mts';
 import { ruleText } from './rules.mts';
-import type { Decision, Denied, Entry, Ledger } from './deliver.types.mts';
+import type { Decision, Denied, Entry, Ledger, SegmentText, Span } from './deliver.types.mts';
 import type { EventPayload } from '../../shared/lib/handler.types.mts';
 import type { Rule } from './rules.types.mts';
 
@@ -82,6 +82,25 @@ export function segments(command: string): string[] {
   return command.split(/[;&|\n]/);
 }
 
+/** The start and end offsets of each segment `segments` returns, split at the same characters. */
+export function segmentSpans(masked: string): Span[] {
+  const spans: Span[] = [];
+  let start = 0;
+  for (const match of masked.matchAll(/[;&|\n]/g)) {
+    spans.push({ start, end: match.index });
+    start = match.index + 1;
+  }
+  spans.push({ start, end: masked.length });
+  return spans;
+}
+
+// Whether one masked segment is gated by the rule: some gate matches it and no exempt pattern does.
+function segmentGated(rule: Rule, part: string): boolean {
+  return (
+    rule.gates.some((pattern) => pattern.regex.test(part)) && !rule.exempt.some((pattern) => pattern.regex.test(part))
+  );
+}
+
 /**
  * The rules with `requires` whose gate matches one segment that none of their exempt patterns match,
  * in name order. This is the set whose proofs the handler resolves (design D2).
@@ -90,16 +109,19 @@ export function requiredRules(rules: Rule[], command: string): Rule[] {
   if (rules.length === 0) return [];
   const parts = segments(maskCommand(command));
   return rules
-    .filter(
-      (rule) =>
-        rule.requires.length > 0 &&
-        parts.some(
-          (part) =>
-            rule.gates.some((pattern) => pattern.regex.test(part)) &&
-            !rule.exempt.some((pattern) => pattern.regex.test(part)),
-        ),
-    )
+    .filter((rule) => rule.requires.length > 0 && parts.some((part) => segmentGated(rule, part)))
     .sort(byName);
+}
+
+/**
+ * The segments of the command the rule gates, as `requiredRules` tests them, each as its masked and
+ * its original text sliced by one span (design D6), in command order.
+ */
+export function headReviewSegments(rule: Rule, command: string): SegmentText[] {
+  const masked = maskCommand(command);
+  return segmentSpans(masked)
+    .filter(({ start, end }) => segmentGated(rule, masked.slice(start, end)))
+    .map(({ start, end }) => ({ masked: masked.slice(start, end), original: command.slice(start, end) }));
 }
 
 // veles's proof check: only `null` holds. A missing answer is unresolved, and an empty failure text
