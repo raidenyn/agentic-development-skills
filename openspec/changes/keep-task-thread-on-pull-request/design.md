@@ -99,7 +99,8 @@ in no contract), so the conductor writes `care` only for a thread that holds a w
 
 - **The body write** is retried once; a second failure asks the owner by `task-run`'s ask handshake.
   The answers offered depend on the step that failed: for the arming line, "retry the write and go on
-  in finalize" (nothing was called yet) or "end care"; for `; handed off.` or `; watched.`, "retry the
+  in finalize" (nothing was called yet) or "end care", whose line is then
+  `Care: attempt <n>; ended by the owner.`; for `; handed off.` or `; watched.`, "retry the
   write and go on"; for the completion after a confirmed report, only "retry the write".
 - **The watch call** is idempotent (above): a failed call is retried once; a second failure asks the
   owner ("call the watch again and go on", or "end care"). A report is never sent without a
@@ -109,10 +110,17 @@ in no contract), so the conductor writes `care` only for a thread that holds a w
   `view: "activity"`, `limit` 100, `runLimit` 50, paging with `beforePosition` set to
   `earlierPosition` until it is null or the page's oldest item is older than the arming line's
   `<UTC time>`) for a `user_message` whose `senderThreadId` is this thread and whose text holds the
-  exact report line; found means sent. Not found asks the owner ("send it", or "end care").
-- **Ending care** is offered only while the report is not confirmed sent, and the answer turn looks
-  the report up again before it ends care: found, it completes the line instead and tells the owner.
-  A report that lands even later is the owner's choice to have ended care; the question says so.
+  exact report line; found means sent. Not found asks the owner ("send it again" or "look it up
+  again"). A second send is safe: once "Run phase" is `care` the Judge answers a repeated report
+  `handled`, and two queued copies get `care` once and `handled` once.
+- **Ending care** is offered only while no send call was made in the attempt (the question's record
+  says whether one was). After a send call, however unclear, care cannot be ended from the entry:
+  the report may still reach the conductor, which would move the board to `care` for a thread that no
+  longer cares.
+- **Writing the end.** The answer turn writes `; ended by the owner.` (or the whole line above when
+  there is no line) before its answer handshake, while the mark still reads `waiting`; a failed write
+  is retried once and then asks again with only "retry the write", so the mark never leaves
+  `waiting` before the end is on the PR body.
 - Every entry question records what the turn did and saw, and the answer turn acts on that record and
   on the line, not on memory.
 
@@ -154,8 +162,8 @@ resets it to `null` in every phase):
      step 4. When the turn is a PR wake, it then also handles that wake as a care turn (below), so a
      failed check that woke it is not dropped.
    - **`; watched.` without completion:** the watch was made. Look up the report as in "Failures in
-     the entry turn": found, complete the line; not found, ask the owner (send the report, or end
-     care). When the turn is a PR wake and the line is then complete, it also handles that wake as a
+     the entry turn": found, complete the line; not found, ask the owner as for a send not found
+     (end care only when the question records that no send call was made). When the turn is a PR wake and the line is then complete, it also handles that wake as a
      care turn.
    - **`; ended by the owner.`:** the owner took the PR over: every turn of this attempt changes
      nothing.
@@ -286,7 +294,8 @@ Every earlier row stays unchanged. `superspec-onboarding`'s conductor-row requir
   `finish-switch` (write "Run phase" implement and read it back), then, for an implement report only,
   goes on with steps 2 and 3 for the same report in the same wake, now against "Run phase" implement, so a matching care report also
   gets `care`; a stop in that continuation records "Resume in phase: implement", the phase read back,
-  not the board read's `plan`. The half-done check's fence gains a `<phase>` argument; its plan behaviour is
+  not the board read's `plan`. Every later stop for that item in the same wake records the "Run
+  phase" last read back for it, never the board read's snapshot. The half-done check's fence gains a `<phase>` argument; its plan behaviour is
   unchanged.
 - **Answer order** (Advance step 3 and the Switch table): `care` goes right after `act`, before
   `not-idle`. `report-only` names "a matching report for a phase after implement".

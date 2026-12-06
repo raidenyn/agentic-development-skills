@@ -15,8 +15,10 @@ relies on. Task #43 is its first part.
   `watch_pull_request` with `until: "merged"` once, sends one care report
   (`phase-done <repo>#<issue> attempt=<n> phase=implement seq=2 head=<sha>` with the wake sentence,
   queue mode, fresh context), completes the line and ends the turn. A step whose outcome is unclear is
-  looked up or asked of the owner, never repeated blind. On each later PR wake it follows the
-  schema's finalize step 11 and its rules and never calls the watch again; a head that no
+  looked up or asked of the owner, never repeated blind; care can be ended by the owner only
+  before any send. On each later PR wake it follows the
+  schema's finalize step 11 and its rules and does not call the watch again, except to repair a
+  watch whose record was lost (the call with `until: "merged"` is idempotent); a head that no
   `Head review:` line names gets step 9's head review before auto-merge is re-armed for it, with the
   PR kept ready. A PR wake while the thread waits for the owner, or while a conductor stop holds the
   issue, changes nothing. A merge or close wake ends the run's work. `task-run`'s description gains a
