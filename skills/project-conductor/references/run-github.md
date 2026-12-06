@@ -1375,12 +1375,12 @@ Answer `act`. The report lists the item with its thread id and the change folder
 
 A stop puts the label `blocked` on the issue and an agent comment that records the report. A stop of Repair or Settle has no report: it uses [Stop without a report](#stop-without-a-report). Anchor: `#stop`.
 
-`<message id>`, `<sender id>` and `<report line>` are the report's message id, sender and trimmed line, as in `judged.tsv`. `<Run phase>` is the item's "Run phase": the phase to resume in. `<reason>` is the answer's reason, with no full stop at its end:
+`<message id>`, `<sender id>` and `<report line>` are the report's message id, sender and trimmed line, as in `judged.tsv`. `<Run phase>` is the item's "Run phase": the phase to resume in. `<Attempt>` is the item's "Attempt" as a whole number, such as `1`, never `1.0`. `<reason>` is the answer's reason, with no full stop at its end:
 
 | Case | Reason |
 |---|---|
 | foreign sender | sent by thread <sender id>, not by the Run thread <run thread> |
-| later attempt | attempt=<attempt of the report>, but Attempt is <Attempt>, the item's "Attempt" as [Switch](#switch) prints it (a whole number) |
+| later attempt | attempt=<attempt of the report>, but Attempt is <Attempt> |
 | later phase | phase <phase> is later than Run phase <Run phase> |
 | `seq` | seq=<seq>, but phase <phase> expects seq=<place> |
 | head | head <head> is not the remote head <remote head> of <branch>; or <branch> has no remote head |
