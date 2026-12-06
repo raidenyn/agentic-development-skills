@@ -2,25 +2,26 @@
   "version": 1,
   "tools": {
     "hook-runtime": {
-      "version": "0.7.0",
+      "version": "0.8.0",
       "files": {
         "claude.mjs": "bc02e31750b97dd54beb87ac8abb77a6da2783f56ae1c0eb29201bc9a7bd48ed",
         "cli.mjs": "2e35193211be412f1280082ed831ae3d8bf2cf8c7c7e59dbca3445bc0dd7c9e4",
         "lib/capabilities.mjs": "554bb968549ed7292ff4c5501f655fe218627b23db11d2539ce919259b0b9e93",
-        "lib/claude-adapter.mjs": "f5bfb014909696e0a192d99fd8b31adf39f2ee20b062fd09c4eb771b5fa3b30f",
+        "lib/claude-adapter.mjs": "f4f2c644ecdffc6901854175e5a36d8e0d463f6d3cc41d2e105e8200b2b1c3e5",
         "lib/claude-release.mjs": "b6bb83d8dbf16c4ad21d3e8f48d32d1a4d8dddc00b6b85abfb81c54bad6a4d37",
         "lib/config.mjs": "afcabd0f71591de520665f08798e5456e5abdb6ed95bb4ff6a79f24739270d40",
         "lib/install.mjs": "525b9bdfe31676c6f409a1adcb1490fc3e42144ade0cfc719c69092c18877222",
         "lib/opencode-adapter.mjs": "6c97ef305eff7cbf1a2c3445b9fdb891844ab23e5dcc37278abc9e56ba4ed90e",
-        "lib/opencode-dispatch.mjs": "3df7bb3619577563cf7bc85e8b900e577aa841eba2c24754a1a7e2c4782f6819",
+        "lib/opencode-children.mjs": "7939001afd4c508d6e6ad7a2177eb8a0467e646ddc12c4aa371fde6b6c53267f",
+        "lib/opencode-dispatch.mjs": "d49824e6d88ca5e2f3db60df1d018b8f14016dab3a259fe0fa05ec8136408b4e",
         "lib/opencode-event.mjs": "d00eca72c67f3ba3341fcda85a4456529ee59992b2f30c1d4b8d77c23a34dab9",
-        "lib/opencode-hooks.mjs": "a569692d8292c3f38ca4d6f5347245184c14305cabcd90a738e0e011745ca22b",
+        "lib/opencode-hooks.mjs": "b381ebe9b79fe7c7aceb6289dbe41833b47ec05e8c83334121228d445a282043",
         "lib/opencode-identity.mjs": "e5f0003fd0d3e6efb5250b36308841096a1d1dddaa8b4e9b7e4a6c53ff45a20b",
         "lib/opencode-marks.mjs": "84c246394362b02ecf01379268111da0e9e879327718fe5406ed0058e92f0afd",
         "lib/opencode-records.mjs": "99adfc215039ae1c93e6adf8440b4a415e70dd9ad52ee12dced9cbc8da6e4f6d",
         "lib/opencode-release.mjs": "12e1f8846943788647c2ef9518b07400d365eb848199b72593f7833623c665b0",
         "lib/opencode-send.mjs": "19664c7c53144e706f304a8ba4b616612ec09af9ebe2311dd5f1e609ab8a464f",
-        "lib/opencode-state.mjs": "f1e71fc2f0494bbdcc1f6b59935155c3051feeaaa4762f9af048cca49cc590ae",
+        "lib/opencode-state.mjs": "a1c0b884be1e8197752c543221450d75a19f6a668168491da43b96b194587f74",
         "lib/release.mjs": "c70f28873512626e8d753b1be88b6c9b9497582bebe43d244d902670062f17b9",
         "lib/reports.mjs": "2a5443cbec157b557af6f337356f296ded5289b1b56b36bc13ca9eeac1bdf8fd",
         "lib/runtime.mjs": "850f2a651d400e97b619080d71cb183386666b16acaffd22407766479ee0dd9e",
@@ -33,7 +34,7 @@
         "lib/worker-entry.mjs": "fe6cd87e04ad01214023dbc390946ab05b4fc84bbb8c1e44273f293cd6a3debb",
         "opencode/index.mjs": "ea7c4c9b355fede5f2544f28e0e380a8b77b2ccea938858e984382a302faab16",
         "send.mjs": "0ee5c1e1002488c5a84a0a93bdde9eaa14548fd11c2cf10c6e22760ff4d36fcb",
-        "tool.json": "56a851457b496777c0f2b146059bf92641af27eb860753574af4b22fddfb3995"
+        "tool.json": "c9074c848b0bb7499cf90f79a5b0e92c7b2823497ccc77a6ffb637f66801b69f"
       }
     },
     "hooked-rules": {
