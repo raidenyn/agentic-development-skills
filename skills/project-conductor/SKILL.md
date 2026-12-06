@@ -320,20 +320,21 @@ Reference: [Read again](references/run-github.md#read-again) and [End of the boa
 
 ### 3. Advance
 
-Reference: [Reports](references/run-github.md#reports), [Switch](references/run-github.md#switch) and [Stop](references/run-github.md#stop). Spec: Which reports are judged; Blocked items are not advanced; Answer order; and the requirements of each answer.
+Reference: [Reports](references/run-github.md#reports), [Switch](references/run-github.md#switch), [Care](references/run-github.md#6-care) and [Stop](references/run-github.md#stop). Spec: Which reports are judged; Blocked items are not advanced; Answer order; and the requirements of each answer.
 
 Advance runs only when Preflight has no wake-wide gap, the board was read whole and the implement model resolves. It judges the board read again when Repair or Settle wrote.
 
 1. **Collect** the phase reports: lines of incoming messages from another thread, with the sender from host metadata, as in [Collect](references/run-github.md#collect). A `phase-done` line typed by a person is not a report.
 2. **Judge** them with the [Judge](references/run-github.md#judge) script: drop the reports whose stop is already [recorded](references/run-github.md#recorded-stops), keep only the newest per item from its "Run thread" for the current "Attempt", and route the rest; a report from an earlier attempt is dropped as `earlier-attempt`. An item labelled `blocked` is not advanced: "blocked, waiting for the owner".
-3. **Answer** each judged report, one at a time. `earlier-attempt`: a report from an earlier attempt; nothing is written or sent. For the rest, use the first answer that applies, in this order:
-   1. `finish-switch`: a [half-done switch](references/run-github.md#1-a-half-done-switch). Write "Run phase" implement; nothing is switched or sent.
+3. **Answer** each judged report, one at a time. Before every answer, `earlier-attempt` included, run the [`phase-unknown` check](references/run-github.md#6-care) for the report's item: a listed item gets no continuation and no stop in this wake, and its report is answered `phase-unknown`, which wins over `earlier-attempt`. `earlier-attempt`: a report from an earlier attempt; nothing is written or sent. For the rest, use the first answer that applies, in this order:
+   1. `finish-switch`: a [half-done switch](references/run-github.md#1-a-half-done-switch). Write "Run phase" implement; nothing is switched or sent. For an implement report, the same report is then judged again in this wake against "Run phase" implement.
    2. `stop`: a foreign sender or a later attempt, whatever the phase.
    3. `handled`: the phase is earlier than "Run phase". Nothing is written or sent.
    4. `act`: a matching plan report on a thread that is idle within 5 minutes. Find the one change folder, switch the model, send the apply instruction, write "Run phase" implement, as in [Act](references/run-github.md#5-act).
-   5. `not-idle`: everything for `act` matches, but the thread still runs after [5 minutes](references/run-github.md#4-wait-for-the-thread), or the switch is refused. Nothing is written.
-   6. `stop`: another mismatch: `seq`, `head`, a later phase, or no or several change folders.
-   7. `report-only`: a malformed line, an issue that is not a task on this board or whose claim is incomplete, or a matching report for a phase other than plan ("not handled in M1"). Nothing is written.
+   5. `care`: a matching implement report. Write "Run phase" care and read it back, as in [Care](references/run-github.md#6-care). Nothing is waited for, switched or sent.
+   6. `not-idle`: everything for `act` matches, but the thread still runs after [5 minutes](references/run-github.md#4-wait-for-the-thread), or the switch is refused. Nothing is written.
+   7. `stop`: another mismatch: `seq`, `head`, a later phase, or no or several change folders.
+   8. `report-only`: a malformed line, an issue that is not a task on this board or whose claim is incomplete, or a matching report for a phase after implement ("not handled in M1"). Nothing is written.
 
    Every `stop` adds the label `blocked` and the agent comment of [Stop](references/run-github.md#stop). An item that an answer of this wake stopped is not advanced by a later line of the same wake.
 
@@ -378,7 +379,7 @@ Trigger: <webhook | timer | manual wake | report line "<line>">
 - <repo>#<issue> <title>: <reason, from the filter's verdict, the slots or the claim's look>
 
 ### Report answers
-- <repo>#<issue> <message id> from <sender id>: <finish-switch | stop | handled | act | not-idle | report-only | recorded | superseded | blocked | earlier-attempt>, <reason; for act the thread id and the change folder; for stop the reason and the phase to resume in>
+- <repo>#<issue> <message id> from <sender id>: <finish-switch | stop | handled | act | care | not-idle | report-only | phase-unknown | recorded | superseded | blocked | earlier-attempt>, <reason; for act the thread id and the change folder; for care the thread id; for phase-unknown the failed answer; for stop the reason and the phase to resume in>
   - Instance `<id>` has no known command character: sent `/`.
 
 ### Half-made claims
@@ -396,6 +397,7 @@ Trigger: <webhook | timer | manual wake | report line "<line>">
 - Under Repaired and Settled, list every line of `<work>/repair.tsv` and `<work>/settle.tsv`, a `skip blocked` item and every issue labelled for a merge that left it open included. Under Settled, `none` lines (no merged pull request) may be left out; say how many.
 - Under Not started, list every board item the filter did not print `start` for, with the wording of its reason in [Ready filter](references/run-github.md#ready-filter), and every candidate a slot, the look or the thread search held back. At the end of the board, say that Start did not run.
 - The instance line is printed under a started item or an `act` answer only when its model's instance is neither `claudeAgent` nor `opencode`.
+- A report that gets `finish-switch` and then `care` in the same wake lists both answers, in that order.
 - Under Triggers, give what the end-of-board step or the automatic check did, as [triggers-github.md](references/triggers-github.md) words it. On a manual wake, write only `- not checked.` and no claim that the triggers are enabled or bound: a manual wake never reads them.
 - Under Gaps, list every gap of the steps before, every model that did not resolve, a board read that failed, and every stop that was reported in place of being written.
 - When nothing was repaired or settled, no item was started and no report was answered, say so above the lists: "Nothing to do in this wake."

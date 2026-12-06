@@ -1118,6 +1118,7 @@ An item in a run is an open board issue that is not archived on the board and ha
 ```bash
 set -o pipefail
 : > <work>/unreadable.txt
+: > <work>/phase-unknown.txt
 jq -r '.[] | select(.isArchived != true and .content.__typename == "Issue" and .content.state == "OPEN"
   and ((.runThread.text // "") != "")) | "\(.content.repository.nameWithOwner) \(.content.number)"' <work>/board.json > <work>/running.txt
 while read -r r i; do
@@ -1259,23 +1260,24 @@ The claimed branch is the item's one linked branch. GitHub unlinks that branch a
 | `handled` | Answer `handled`. |
 | `check` | Go on in [Switch](#switch). |
 
-Answer the lines one at a time, in the order of `judged.tsv`. An item that an answer of this wake stopped is not advanced by a later line of the same wake.
+Answer the lines one at a time, in the order of `judged.tsv`. Before every answer, `earlier-attempt` included, run the `phase-unknown` check of [Care](#6-care) for the line's item. A listed item gets no continuation and no stop in this wake, and its report is answered `phase-unknown`; `phase-unknown` wins when `earlier-attempt` would also apply. An item that an answer of this wake stopped is not advanced by a later line of the same wake.
 
 ## Switch
 
-Answer each judged report with the first answer that applies, in this order. Anchor: `#switch`.
+Answer each judged report with the first answer that applies, in this order. A report of an item that the `phase-unknown` check of [Care](#6-care) lists is answered `phase-unknown` before this order. Anchor: `#switch`.
 
 | # | Answer | Applies when |
 |---|---|---|
-| 1 | `finish-switch` | The report is from the "Run thread" for the current "Attempt", "Run phase" is plan, and the thread already holds the apply message for this launch key and the report's `head`. |
+| 1 | `finish-switch` | The report is from the "Run thread" for the current "Attempt", "Run phase" is plan, and the thread already holds the apply message for this launch key: for an implement report, one whose lines hold `Launch key:` and `Phase: implement`, with any `Head:`; for a plan report, one whose lines hold `Launch key:` and the report's `Head:`. |
 | 2 | `stop` | The report names a complete claim, and its sender is not the "Run thread", or its attempt is later than "Attempt", whatever the phase. |
 | 3 | `handled` | The report is from the "Run thread" for the current "Attempt", and its phase is earlier than "Run phase". |
 | 4 | `act` | Only a plan report while "Run phase" is plan, from the "Run thread" for the current "Attempt", with `seq` 1 and `head` equal to the remote head of the claimed branch, on a thread that is idle within 5 minutes. |
-| 5 | `not-idle` | Everything for `act` matches, but the thread still runs after 5 minutes, or the switch is refused. |
-| 6 | `stop` | The report is from the "Run thread" for the current "Attempt", and its `seq` or `head` does not match, or its phase is later than "Run phase". |
-| 7 | `report-only` | The line is malformed; it names an issue that is not a task on this board, or whose claim is incomplete; or it matches but its phase is not plan: "not handled in M1". |
+| 5 | `care` | Only an implement report while "Run phase" is implement, from the "Run thread" for the current "Attempt", with `seq` 2 and `head` equal to the remote head of the claimed branch. Answer `care`, as [Care](#6-care) writes it. |
+| 6 | `not-idle` | Everything for `act` matches, but the thread still runs after 5 minutes, or the switch is refused. |
+| 7 | `stop` | The report is from the "Run thread" for the current "Attempt", and its `seq` or `head` does not match, or its phase is later than "Run phase". |
+| 8 | `report-only` | The line is malformed; it names an issue that is not a task on this board, or whose claim is incomplete; or a matching report for a phase after implement: "not handled in M1". |
 
-`judged.tsv` already gives answers 2, 3 and 7 where the board read decides them. Answer 1 cannot apply to those routes: it needs the "Run thread", the current "Attempt" and a "Run phase" of plan, so no report is earlier than "Run phase". A `check` report is from the "Run thread" for the current "Attempt", and its phase is not earlier than "Run phase". For it, take these steps in order. `<run thread>`, `<attempt>` and `<item id>` are the `run-thread=`, `attempt=` and `item=` values this prints for the item (`attempt=` is the whole number):
+`judged.tsv` already gives answers 2, 3 and 8 where the board read decides them. Answer 1 cannot apply to those routes: it needs the "Run thread", the current "Attempt" and a "Run phase" of plan, so no report is earlier than "Run phase". A `check` report is from the "Run thread" for the current "Attempt", and its phase is not earlier than "Run phase". For it, take these steps in order. `<run thread>`, `<attempt>` and `<item id>` are the `run-thread=`, `attempt=` and `item=` values this prints for the item (`attempt=` is the whole number):
 
 ```bash
 jq -r --arg r <repo> --argjson n <issue> '.[] | select(.content.repository.nameWithOwner == $r and .content.number == $n)
@@ -1290,18 +1292,36 @@ Only when "Run phase" is plan. Read the run thread's activity, as in [Collect](#
 
 ```bash
 jq -s 'add' <work>/thread-<owner>-<name>-<issue>-*.json > <work>/thread-<owner>-<name>-<issue>.json
-jq -e --arg me <conductor id> --arg key "<repo>#<issue> attempt <attempt>" --arg head <head> '
+jq -e --arg me <conductor id> --arg key "<repo>#<issue> attempt <attempt>" --arg head <head> --arg phase <phase> '
   any(.[]; .type == "user_message" and .senderThreadId == $me
       and ((.text // "") | split("\n") | map(rtrimstr("\r"))
-           | index("Launch key: \($key)") != null and index("Head: \($head)") != null))' <work>/thread-<owner>-<name>-<issue>.json
+           | index("Launch key: \($key)") != null
+             and (if $phase == "implement" then index("Phase: implement") != null
+                  else index("Head: \($head)") != null end)))' <work>/thread-<owner>-<name>-<issue>.json
 ```
 
-`true`: an earlier wake sent the apply message and stopped before its last write. Answer `finish-switch`: write "Run phase" implement and read it back, as in [Act](#5-act), step 4. Nothing is waited for, switched or sent.
+`true`: an earlier wake sent the apply message and stopped before its last write. Answer `finish-switch`: write "Run phase" implement and read it back, as in [Act](#5-act), step 4. Nothing is waited for, switched or sent. When that write or its read-back fails, append `<item id>` to `<work>/phase-unknown.txt` and end the item for this wake: nothing more is written for it. A plan report's `finish-switch` ends there, as today. For an implement report, a successful read-back goes on: judge the same report again from step 2 against "Run phase" implement, so its care report can still be answered `care` in this wake. `<phase>` is the report's phase; Act step 3's read-back passes `plan`.
 
 ### 2. The phase and `seq`
 
-- The phase is later than "Run phase": answer `stop`, with the reason "phase <phase> is later than Run phase <Run phase>".
-- The phase equals "Run phase", and `seq` is not the phase's place in `plan, implement, closeout, care` (plan 1, implement 2, closeout 3, care 4): answer `stop`, with the reason "seq=<seq>, but phase <phase> expects seq=<place>".
+One decision fence answers steps 2 and 3, run twice: first without a remote head, then again with one. `<phase>`, `<seq>` and `<head>` are the report's; `<Run phase>` is the item's "Run phase" last read back in this wake, the board read's value only when none was read back; `<branch>` is the claimed branch. Run it with `<remote head or empty>` empty, before the claimed branch's remote head is read in step 3:
+
+```bash
+cat > <work>/next.jq <<'EOF'
+def place: {"plan": 1, "implement": 2, "closeout": 3, "care": 4}[.];
+if ($phase | place) > ($run_phase | place) then "stop phase \($phase) is later than Run phase \($run_phase)"
+elif $seq != ($phase | place) then "stop seq=\($seq), but phase \($phase) expects seq=\($phase | place)"
+elif $remote == "" then "read-head"
+elif $head != $remote then "stop head \($head) is not the remote head \($remote) of \($branch)"
+elif $phase == "plan" then "wait"
+elif $phase == "implement" then "care"
+else "report-only not handled in M1" end
+EOF
+jq -nr --arg phase <phase> --arg run_phase '<Run phase>' --argjson seq <seq> --arg head <head> \
+  --arg remote '<remote head or empty>' --arg branch <branch> -f <work>/next.jq
+```
+
+`read-head`: the phase is not later than "Run phase", and `seq` is the phase's place in `plan, implement, closeout, care` (plan 1, implement 2, closeout 3, care 4); go on to step 3. Any other line begins `stop ` and is a stop whose reason is the rest of the line, as the [Stop](#stop) table gives it.
 
 ### 3. The head
 
@@ -1311,9 +1331,9 @@ Read the remote head of the claimed branch:
 gh api repos/<repo>/git/ref/heads/<branch> --jq .object.sha 2> <work>/err      # <remote head>
 ```
 
-`gh api` exits 1 for a 404 and for every other failure alike, so tell them apart by its error output. Exit 0: the output must equal `<head>`; otherwise answer `stop`, with the reason "head <head> is not the remote head <remote head> of <branch>". A failure whose `<work>/err` holds `HTTP 404` (`grep -q 'HTTP 404' <work>/err`): answer `stop`, with the reason "<branch> has no remote head". Any other failure (a 5xx, a rate limit, the network) is never a stop: answer `report-only`, with the reason "the head could not be read", write nothing, and judge the report again at the next wake.
+`gh api` exits 1 for a 404 and for every other failure alike, so tell them apart by its error output. A failure whose `<work>/err` holds `HTTP 404` (`grep -q 'HTTP 404' <work>/err`): answer `stop`, with the reason "<branch> has no remote head". Any other failure (a 5xx, a rate limit, the network) is never a stop: answer `report-only`, with the reason "the head could not be read", write nothing, and judge the report again at the next wake.
 
-Then, when the phase is not plan (it equals a "Run phase" of implement or later), answer `report-only`, "not handled in M1". Nothing is written.
+Only after `gh api` printed the remote head, run the fence of [step 2](#2-the-phase-and-seq) again with `<remote head or empty>` that head. The head `gh api` printed must equal `<head>`: the fence's `stop head …` answers `stop`, with the reason "head <head> is not the remote head <remote head> of <branch>". `wait`: go on to step 4. `care`: answer `care`, as [Care](#6-care) writes it. `report-only not handled in M1`: answer `report-only`, with the reason "not handled in M1", and write nothing.
 
 ### 4. Wait for the thread
 
@@ -1360,7 +1380,7 @@ Do these in order. A failure stops the item here: report it with the steps that 
    {"threadId": "<run thread>", "message": "<the apply instruction>", "mode": "queue", "freshContext": true}
    ```
 
-   The apply instruction is in [Instructions](#instructions), with the change folder `openspec/changes/<change>/`. `<c>` is the implement model's command character. Read back with the check of [step 1](#1-a-half-done-switch), which must print `true`.
+   The apply instruction is in [Instructions](#instructions), with the change folder `openspec/changes/<change>/`. `<c>` is the implement model's command character. Read back with the check of [step 1](#1-a-half-done-switch), passing `--arg phase plan`, which must print `true`.
 
 4. **"Run phase" implement.** The ids come from `<work>/fields.json`:
 
@@ -1373,11 +1393,40 @@ Do these in order. A failure stops the item here: report it with the steps that 
 
 Answer `act`. The report lists the item with its thread id and the change folder.
 
+### 6. Care
+
+A matching implement report moves "Run phase" from `implement` to `care`. Nothing else happens: no idle wait, no change folder, no model switch and no message. The field and option ids come from `<work>/fields.json`, as in [Act](#5-act) step 4, and the read-back is the one of [Claim](#claim):
+
+```bash
+field=$(jq -r '.fields[] | select(.name == "Run phase") | .id' <work>/fields.json)
+care=$(jq -r '.fields[] | select(.name == "Run phase") | .options[] | select(.name == "care") | .id' <work>/fields.json)
+if gh project item-edit --id <item id> --project-id <project id> --field-id "$field" --single-select-option-id "$care" \
+  && reread <owner> <name> <issue> <work>/after-<owner>-<name>-<issue>.json \
+  && jq -e '.[0].runPhase.name == "care"' <work>/after-<owner>-<name>-<issue>.json > /dev/null; then
+  echo care-written
+else
+  echo <item id> >> <work>/phase-unknown.txt
+  echo care-failed
+fi
+```
+
+`care-written`: print the state of the read-back with the state print of [Claim](#claim), which must read `run-phase=care`, and answer `care`. The report lists the item with its thread id.
+
+`care-failed`: the write or its read-back failed, so the item's "Run phase" is unknown and its read-back file is neither printed nor trusted. Go straight to reporting the failed `care` answer: report it like a failed [Act](#5-act) step, with the answer `care` and the failed command as its detail. Nothing is printed and nothing more is written for the item, and the report is judged again at the next wake, still its newest kept one.
+
+**`phase-unknown`.** The item id goes to `<work>/phase-unknown.txt`, one per line, at a failed write or read-back of this step, and at a failed `finish-switch` write of `implement` or its read-back ([step 1](#1-a-half-done-switch)). Act step 4's write of `implement` appends nothing. [The items in a run](#the-items-in-a-run) resets the file at the start of every wake, so a reused `<work>` folder carries none over. Before Advance answers any report of an item, whatever its route, it runs this check:
+
+```bash
+grep -qxF '<item id>' <work>/phase-unknown.txt 2>/dev/null && echo phase-unknown || echo answer
+```
+
+`phase-unknown`: the item gets no continuation and no stop in this wake, and its report is answered `phase-unknown`, before the answer order and before `earlier-attempt`. A missing file means no item is listed. `answer`: answer the report as usual.
+
 ## Stop
 
 A stop puts the label `blocked` on the issue and an agent comment that records the report. A stop of Repair or Settle has no report: it uses [Stop without a report](#stop-without-a-report). Anchor: `#stop`.
 
-`<message id>`, `<sender id>` and `<report line>` are the report's message id, sender and trimmed line, as in `judged.tsv`. `<Run phase>` is the item's "Run phase": the phase to resume in. `<Attempt>` is the `attempt=` value that the jq of [Switch](#switch) prints for the item, run on `<work>/board.json` for any route: a whole number, such as `1`, never `1.0`. `<reason>` is the answer's reason, with no full stop at its end:
+`<message id>`, `<sender id>` and `<report line>` are the report's message id, sender and trimmed line, as in `judged.tsv`. `<Run phase>` is the item's "Run phase" last read back for it in this wake: the phase to resume in. The board read's value is used only when no "Run phase" was read back in the wake, so a stop after a same-wake `finish-switch` records `implement`. `<Attempt>` is the `attempt=` value that the jq of [Switch](#switch) prints for the item, run on `<work>/board.json` for any route: a whole number, such as `1`, never `1.0`. `<reason>` is the answer's reason, with no full stop at its end:
 
 | Case | Reason |
 |---|---|
@@ -1528,4 +1577,4 @@ Start from these files; nothing from earlier turns is available.
 This worktree is on the branch <branch>, at <head> or later. Read the change folder, implement it with the skill on the first line through to its pull request, and push with `git push -u origin HEAD`.
 ```
 
-[Switch](#switch) finds this message again by its lines `Launch key:` and `Head:`, so send them exactly as written.
+[Switch](#switch) finds this message again by its lines `Launch key:` and `Phase: implement` for an implement report, or `Launch key:` and `Head:` for a plan report, so send its `Launch key:`, `Phase:` and `Head:` lines exactly as written.

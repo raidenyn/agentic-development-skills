@@ -13,6 +13,7 @@ import { tempRepo } from '../../support/temp.mts';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const REMINDER = join(ROOT, 'skills', 'superspec-setup', 'references', 'superspec-reminder.md');
 const POLICY = join(ROOT, 'skills', 'superspec-setup', 'references', 'decision-policy.md');
+const REPO_POLICY = join(ROOT, 'openspec', 'decision-policy.md');
 const INSTALLED = '.agents/harness/hooked-rules/cli.mjs';
 const CONFIG = '.agents/harness.json';
 const RULE = '.agents/hooked-rules/superspec-reminder.md';
@@ -184,6 +185,7 @@ test('policy template has the required rows', () => {
     'is an Ask under this policy',
     'or that fix makes a stray write',
     'Review rule',
+    'a required check still fails after 5 fix attempts for the same root cause, counted across pushes for the run',
   ]) {
     assert.ok(text.includes(phrase), `the policy has ${phrase}`);
   }
@@ -191,10 +193,10 @@ test('policy template has the required rows', () => {
     assert.ok(!text.includes(schemaText), `the policy does not restate ${schemaText}`);
   }
   const rows = text.split('\n').filter((line) => line.startsWith('|'));
-  assert.equal(rows.length - 2, 16, 'the sixteen decision rows, plus a header and separator');
+  assert.equal(rows.length - 2, 17, 'the seventeen decision rows, plus a header and separator');
   assert.ok(rows.at(-1)!.includes('No row fits'), 'the last row is "No row fits"');
   const conductorRows = text.split('\n').filter((line) => line.startsWith('| In a conductor run'));
-  assert.equal(conductorRows.length, 5, 'five conductor-run rows');
+  assert.equal(conductorRows.length, 6, 'six conductor-run rows');
   const at = (prefix: string) => rows.findIndex((row) => row.startsWith(prefix));
   const reviewerRow = rows.findIndex((row) => row.includes('a child that cannot start counts as failing'));
   assert.equal(
@@ -203,6 +205,17 @@ test('policy template has the required rows', () => {
     'the reviewer row follows the procedural row',
   );
   assert.ok(reviewerRow < at('| In a conductor run'), 'the reviewer row comes before the conductor rows');
+
+  const repoRows = readFileSync(REPO_POLICY, 'utf8')
+    .split('\n')
+    .filter((line) => line.startsWith('|'));
+  assert.deepEqual(rows, repoRows, "the template's rows are this repository's policy rows");
+  for (const [name, table] of [
+    ['template', rows],
+    ['repository copy', repoRows],
+  ] as const) {
+    assert.ok(!table.join('\n').includes('\\`'), `${name} uses plain backticks, not escaped ones`);
+  }
 });
 
 // ---- the rule fires at its moments ---------------------------------------------------------------
