@@ -511,8 +511,8 @@ The fixture `openspec/changes/conductor-owns-the-board/evidence/fixtures/board-r
 
 ```bash
 jq -r --arg r <repo> --argjson n <issue> '.[] | select(.content.repository.nameWithOwner == $r and .content.number == $n)
-  | "item=\(.id) run-thread=\(.runThread.text // "") attempt=\(.attempt.number // "") status=\(.status.name // "")",
-    "launch-key=\($r)#\($n) attempt \(.attempt.number // 1)",
+  | "item=\(.id) run-thread=\(.runThread.text // "") attempt=\(.attempt.number | if . == null then "" else floor end) status=\(.status.name // "")",
+    "launch-key=\($r)#\($n) attempt \(.attempt.number // 1 | floor)",
     "branches=\(.content.linkedBranches.totalCount) \([.content.linkedBranches.nodes[].ref.name] | join(" "))",
     "pull-requests=\([.content.closedByPullRequestsReferences.nodes[] | select(.isCrossRepository == false) | "#\(.number)"] | join(" "))"' <work>/board.json
 ```
@@ -776,7 +776,7 @@ Each read-back runs `reread <owner> <name> <issue> <work>/after-<owner>-<name>-<
 
 ```bash
 jq -r '.[0] | "assignees=\([.content.assignees.nodes[].login] | join(",")) status=\(.status.name)",
-  "attempt=\(.attempt.number) run-phase=\(.runPhase.name) run-thread=\(.runThread.text)",
+  "attempt=\(.attempt.number | if . == null then . else floor end) run-phase=\(.runPhase.name) run-thread=\(.runThread.text)",
   "branches=\([.content.linkedBranches.nodes[].ref.name] | join(","))"' <work>/after-<owner>-<name>-<issue>.json
 ```
 
@@ -868,7 +868,7 @@ Print the item's facts and its claimed branch, by the Judge's rule (the one link
 
 ```bash
 jq -r --arg agent <agent> '.[0] | .content as $c
-  | "attempt=\(.attempt.number // "") run-thread=\(.runThread.text // "") run-phase=\(.runPhase.name // "") status=\(.status.name // "")",
+  | "attempt=\(.attempt.number | if . == null then "" else floor end) run-thread=\(.runThread.text // "") run-phase=\(.runPhase.name // "") status=\(.status.name // "")",
     "state=\($c.state) assigned=\(any($c.assignees.nodes[]; .login == $agent))",
     "blocked=\(any($c.labels.nodes[]; (.name | ascii_downcase) == "blocked"))",
     (if $c.linkedBranches.totalCount > ($c.linkedBranches.nodes | length)
