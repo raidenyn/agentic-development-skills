@@ -81,6 +81,9 @@ Batched review: 2 rounds, clean
 - Batched review: 2 rounds, clean
 - Batched review round 1 (reviewer: claude-opus-5-5, the session's model, as a separate read-only child; no run mark): high — the Claim read-back fix would break Release write 3's `attempt=null` check; fixed by keeping `null` there (`if . == null then . else floor end`) and adding a spec scenario. Lows fixed: plan Step 2 contradiction, placeholder order, line-position asserts.
 - Batched review round 2 low, fixed: restart write 6 reads back through the Claim read-back, not the Restart facts; spec scenario, design and plan corrected, and a `2.0` Claim read-back test added.
+- Apply: the whole-branch review found a fifth place that printed the raw Attempt, the Switch step's launch key in the apply message (`attempt 1.0` would break `task-run`'s run mark). Fixed in scope by a Switch facts fence and a spec scenario (decision policy: an assumption contradicted by the code, with an obvious fix inside scope).
+- Apply: the restart and Switch fences are found in the test by markers other than the plan's, since the plan's markers matched two fences each.
+- Apply, whole-branch review: 3 rounds; round 1 one high (Switch launch key) and lows, round 2 one low (a note inside the Stop reason template), round 3 clean.
 
 ## Open Questions
 
