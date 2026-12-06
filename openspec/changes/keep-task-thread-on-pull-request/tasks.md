@@ -45,8 +45,8 @@
 
 ## 3. Decision policy row
 
-- [ ] 3.1 Update `tests/integrations/superspec-setup/reminder.test.mts` first: 17 decision rows (16 today), six conductor rows, the new row's phrase, and the template's table rows equal to those of `openspec/decision-policy.md`. Confirm it fails.
-- [ ] 3.2 Copy the bounded-fixing row exactly as design §5 gives it into `skills/superspec-setup/references/decision-policy.md` and `openspec/decision-policy.md`, after the existing conductor rows. Keep every earlier row unchanged. Then run the test of 3.1; it passes.
+- [x] 3.1 Update `tests/integrations/superspec-setup/reminder.test.mts` first: 17 decision rows (16 today), six conductor rows, the new row's phrase, and the template's table rows equal to those of `openspec/decision-policy.md`. Confirm it fails.
+- [x] 3.2 Copy the bounded-fixing row exactly as design §5 gives it into `skills/superspec-setup/references/decision-policy.md` and `openspec/decision-policy.md`, after the existing conductor rows. Keep every earlier row unchanged. Then run the test of 3.1; it passes.
 
 ## 4. task-run
 
