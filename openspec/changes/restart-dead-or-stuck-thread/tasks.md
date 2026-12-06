@@ -17,7 +17,7 @@
 
 ## 4. Stuck threads
 
-- [ ] 4.1 Add the section `## Stuck` right after `## Switch` (its steps 1 to 6), with the skip fence and the stuck fence (design D3), and tests: running, pending request, care, 59 and 61 minutes, failed, background work, open report, unreadable reports
+- [x] 4.1 Add the section `## Stuck` right after `## Switch` (its steps 1 to 6), with the skip fence and the stuck fence (design D3), and tests: running, pending request, care, 59 and 61 minutes, failed, background work, open report, unreadable reports
 
 ## 5. Skills and documents
 
