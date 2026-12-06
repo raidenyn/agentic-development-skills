@@ -486,3 +486,192 @@ for (const c of slotsCases) {
     }
   });
 }
+
+/** One line of `judged.tsv`: route, issue, message id, sender, report line and claimed branch. */
+function judged(route: string, issue = 'o/r#7'): string {
+  return `${route}\t${issue}\tm1\ts1\tphase-done o/r#7 attempt=1 phase=plan seq=1 head=x\t-`;
+}
+
+/** The Stuck skip fence, on `judged.tsv` holding `lines` and `unreadable.txt` holding `unreadable`. */
+async function stuckSkip(lines: string[], unreadable = ''): Promise<FenceRun> {
+  const script = fenceStartingWith(await readFile(DOC, 'utf8'), "grep -qxF '<repo>#<issue>' <work>/unreadable.txt");
+  const judgedText = lines.map((line) => `${line}\n`).join('');
+  return runFence(
+    script,
+    { '<repo>': 'o/r', '<issue>': '7' },
+    { 'judged.tsv': judgedText, 'unreadable.txt': unreadable },
+  );
+}
+
+interface SkipCase {
+  name: string;
+  lines: string[];
+  unreadable?: string;
+  out: string;
+}
+
+const skipCases: SkipCase[] = [
+  { name: 'no line prints judge', lines: [judged('handled'), judged('check')], out: 'skip report check' },
+  { name: 'a check line', lines: [judged('check')], out: 'skip report check' },
+  {
+    name: 'a report-only unreadable line',
+    lines: [judged('report-only unreadable')],
+    out: 'skip report report-only unreadable',
+  },
+  { name: 'a handled line', lines: [judged('handled')], out: 'judge' },
+  { name: 'a recorded line', lines: [judged('recorded')], out: 'judge' },
+  { name: 'a superseded line', lines: [judged('superseded')], out: 'judge' },
+  { name: 'an earlier-attempt line', lines: [judged('earlier-attempt')], out: 'judge' },
+  { name: 'a check line of another issue', lines: [judged('check', 'o/r#77')], out: 'judge' },
+  { name: 'an unreadable item', lines: [], unreadable: 'o/r#7\n', out: 'skip unreadable' },
+];
+
+for (const c of skipCases) {
+  test(`stuck skip fence: ${c.name}`, async () => {
+    const run = await stuckSkip(c.lines, c.unreadable);
+    try {
+      assert.equal(run.code, 0, run.out);
+      assert.equal(run.out.trim(), c.out);
+    } finally {
+      await rm(run.dir, { recursive: true, force: true });
+    }
+  });
+}
+
+const S = 'o-r-7';
+
+/** The UTC time `minutes` ago, without fractional seconds, as T3 and GitHub print it. */
+function ago(minutes: number): string {
+  return new Date(Date.now() - minutes * 60_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+}
+
+interface StuckCase {
+  name: string;
+  phase: 'plan' | 'implement' | 'care';
+  minutes: number;
+  thread?: Record<string, unknown>;
+  items?: unknown[];
+  recentRuns?: unknown[];
+  pending?: string[];
+  out: string;
+}
+
+/** The stuck fence, on one saved T3 read and one saved pending-request answer, for 30 minutes. */
+async function stuck(c: StuckCase): Promise<FenceRun> {
+  const script = fenceStartingWith(await readFile(DOC, 'utf8'), "cat > <work>/stuck.jq <<'EOF'");
+  const thread = {
+    threadId: 'thread-1',
+    activeRunId: null,
+    status: 'idle',
+    pendingRequestCount: 0,
+    pendingBackgroundTasks: [],
+    createdAt: ago(300),
+    ...c.thread,
+  };
+  const items = c.items ?? [{ updatedAt: ago(c.minutes) }];
+  const recentRuns = c.recentRuns ?? [
+    { requestedAt: ago(c.minutes), startedAt: ago(c.minutes), completedAt: ago(c.minutes), status: 'completed' },
+  ];
+  return runFence(
+    script,
+    { '<f>': S, '<Run phase>': c.phase, '<reconcileMinutes>': '30' },
+    {
+      [`stuck-${S}.json`]: JSON.stringify({ thread, items, recentRuns }),
+      [`pending-${S}.json`]: JSON.stringify({ requestIds: c.pending ?? [] }),
+    },
+  );
+}
+
+const stuckCases: StuckCase[] = [
+  {
+    name: 'a running thread',
+    phase: 'implement',
+    minutes: 300,
+    thread: { activeRunId: 'run-1', status: 'running' },
+    out: 'ok running',
+  },
+  {
+    name: 'an idle thread with a pending request count',
+    phase: 'implement',
+    minutes: 300,
+    thread: { pendingRequestCount: 1 },
+    out: 'ok pending request',
+  },
+  {
+    name: 'an idle thread with a pending request id',
+    phase: 'implement',
+    minutes: 300,
+    pending: ['pr-1'],
+    out: 'ok pending request',
+  },
+  { name: 'an item in care', phase: 'care', minutes: 300, out: 'ok Run phase care' },
+  { name: 'idle for 59 minutes', phase: 'implement', minutes: 59, out: 'ok idle since' },
+  {
+    name: 'idle for 61 minutes in implement',
+    phase: 'implement',
+    minutes: 61,
+    out: 'stuck Run thread thread-1 is unchanged since',
+  },
+  {
+    name: 'idle for 61 minutes in plan',
+    phase: 'plan',
+    minutes: 61,
+    out: 'stuck Run thread thread-1 is unchanged since',
+  },
+  {
+    name: 'idle for 61 minutes with thread.updatedAt now',
+    phase: 'implement',
+    minutes: 61,
+    thread: { updatedAt: ago(0) },
+    out: 'stuck',
+  },
+  {
+    name: 'an old activity item under a run completed 10 minutes ago',
+    phase: 'implement',
+    minutes: 61,
+    items: [{ updatedAt: ago(61) }],
+    recentRuns: [{ requestedAt: ago(61), startedAt: ago(61), completedAt: ago(10), status: 'completed' }],
+    out: 'ok idle since',
+  },
+  {
+    name: 'a newest run failed a minute ago',
+    phase: 'plan',
+    minutes: 1,
+    recentRuns: [{ requestedAt: ago(1), startedAt: ago(1), completedAt: ago(1), status: 'failed' }],
+    out: 'error the newest turn of Run thread thread-1 failed',
+  },
+  {
+    name: 'a newest run failed with one pending request',
+    phase: 'plan',
+    minutes: 1,
+    thread: { pendingRequestCount: 1 },
+    recentRuns: [{ requestedAt: ago(1), startedAt: ago(1), completedAt: ago(1), status: 'failed' }],
+    out: 'ok pending request',
+  },
+  {
+    name: 'a newest run interrupted 10 minutes ago',
+    phase: 'implement',
+    minutes: 10,
+    recentRuns: [{ requestedAt: ago(10), startedAt: ago(10), completedAt: ago(10), status: 'interrupted' }],
+    out: 'ok idle since',
+  },
+  {
+    name: 'an idle thread with one background task',
+    phase: 'implement',
+    minutes: 300,
+    thread: { pendingBackgroundTasks: ['task-1'] },
+    out: 'ok background work',
+  },
+];
+
+for (const c of stuckCases) {
+  test(`stuck fence: ${c.name}`, async () => {
+    const run = await stuck(c);
+    try {
+      assert.equal(run.code, 0, run.out);
+      assert.ok(run.out.trim().startsWith(c.out), run.out);
+    } finally {
+      await rm(run.dir, { recursive: true, force: true });
+    }
+  });
+}

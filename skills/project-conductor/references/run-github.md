@@ -1579,6 +1579,54 @@ grep -qxF '<item id>' <work>/phase-unknown.txt 2>/dev/null && echo phase-unknown
 
 `phase-unknown`: the item gets no continuation and no stop in this wake, and its report is answered `phase-unknown`, before the answer order and before `earlier-attempt`. A missing file means no item is listed. `answer`: answer the report as usual.
 
+## Stuck
+
+Stuck restarts a task whose live thread stopped working. It runs after Advance and before Start, on each item whose line in `<work>/repair.tsv` is `ok` or `recorded`, in "Run phase" `plan` or `implement` (the value last read back in this wake). Advance goes first because a planned thread that waits for its switch is idle, and looks stuck until its kept report is answered. Anchor: `#stuck`.
+
+Stuck does not run in a wake whose Advance did not run: a [wake-wide gap](#preflight), a board read that failed, an implement model that does not resolve, or conductor activity that could not be read. The wake's report says why, and no thread is judged. An item in `care` is never judged: its watch wakes it. A `blocked` item is not in the [Repair scope](#repair-scope), so it is never restarted. When the owner removes the label from a long idle item, they should tell its thread to go on first, or the next wake judges it stuck.
+
+Every line of Stuck goes to `<work>/stuck.tsv`, one per item, as `<repo>#<issue>\t<action>\t<detail>`, with the actions `ok`, `restarted`, `stopped`, `skip`, `unknown`, `report-only` and `failed`. `<f>` is `<owner>-<name>-<issue>`. Take the items of the scope one at a time.
+
+**Reports come first.** An item is skipped in this wake when Advance still had, or could not read, a report of it:
+
+```bash
+grep -qxF '<repo>#<issue>' <work>/unreadable.txt && echo "skip unreadable" ||
+  awk -F'\t' -v k='<repo>#<issue>' '$2 == k && $1 !~ /^(recorded|superseded|earlier-attempt|handled)$/ {print "skip report " $1; f = 1; exit}
+    END {if (!f) print "judge"}' <work>/judged.tsv
+```
+
+`skip unreadable`: the item's timeline or comments could not be read this wake; the item is `skip`, with "unreadable reports". `skip report <route>`: a judged report of the item still holds that route; the item is `skip`, with "report <route>". `judge`: go on. The routes `recorded`, `superseded`, `earlier-attempt` and `handled` need no action of Advance, so a line with one of them does not hold the item back.
+
+**The look.** Run [Look before the first write](#repair) for the item, as Repair does: `reread <owner> <name> <issue> <work>/stuck-<owner>-<name>-<issue>.json` must print no difference, and the scope must still print `<repo>#<issue> repair`. A failed read, a difference or another line is `unknown`, "changed during the wake". Nothing is written.
+
+**The thread, last.** Right before the decision, read the thread twice and save both answers whole: `t3_thread_read` with `threadId` the "Run thread", `view` `"activity"`, `limit` 1 and `runLimit` 1 into `<work>/stuck-<f>.json`; and `t3_pending_request` with `action` `"list"` and the same `threadId` into `<work>/pending-<f>.json`. A failed read is `unknown`, with the error.
+
+**The decision.** `<Run phase>` is the item's "Run phase" last read back in this wake; `<reconcileMinutes>` is the settings block's. The fence prints one line:
+
+```bash
+cat > <work>/stuck.jq <<'EOF'
+def epoch: sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601;
+.thread as $t | (.recentRuns // [] | max_by(.requestedAt)) as $run
+| ([.items[]?.updatedAt, $run.requestedAt, $run.startedAt, $run.completedAt, $t.createdAt]
+   | map(select(. != null) | epoch) | max) as $last
+| if ($phase | IN("plan", "implement") | not) then "ok Run phase \($phase)"
+  elif $t.activeRunId != null or ($t.status | IN("preparing", "queued", "starting", "running", "waiting")) then "ok \($t.status)"
+  elif $t.pendingRequestCount > 0 or ($pending[0].requestIds | length) > 0 then "ok pending request"
+  elif $run.status == "failed" then "error the newest turn of Run thread \($t.threadId) failed"
+  elif ($t.pendingBackgroundTasks | length) > 0 or $t.blockedOnThreadWait == true then "ok background work"
+  elif $now - $last > 2 * $minutes * 60 then "stuck Run thread \($t.threadId) is unchanged since \($last | todateiso8601)"
+  else "ok idle since \($last | todateiso8601)" end
+EOF
+jq -r --arg phase '<Run phase>' --argjson now "$(date -u +%s)" --argjson minutes <reconcileMinutes> \
+  --slurpfile pending <work>/pending-<f>.json -f <work>/stuck.jq <work>/stuck-<f>.json
+```
+
+The newest activity is the latest of the newest activity item's `updatedAt` and the newest run's `requestedAt`, `startedAt` and `completedAt`, plus `thread.createdAt`; `thread.updatedAt` is not used, because it also moves when a thread is settled or renamed. `failed` is checked before background work, since a failed turn's leftovers do not make it work again. A pending request beats `failed`; `interrupted` and `cancelled` follow the time rule.
+
+A `stuck ...` line or an `error ...` line is the reason `stuck` or `error`, with the rest of the line as the why, and the item goes through [Automatic restart](#automatic-restart) with Step `Restart`. Its action is `restarted` when the gate starts it; otherwise it is `stopped`, `report-only`, `unknown` or `failed`, with the gate's detail. A stuck item the gate finds the owner has taken the pull request over is `ok`. Every other line is `ok`, with the line as its detail.
+
+The wake's report lists every line of `stuck.tsv`, or why the step did not run.
+
 ## Stop
 
 A stop puts the label `blocked` on the issue and an agent comment that records the report. A stop of Repair or Settle, and the [Automatic restart](#automatic-restart)'s stop, has no report: it uses [Stop without a report](#stop-without-a-report). Anchor: `#stop`.
