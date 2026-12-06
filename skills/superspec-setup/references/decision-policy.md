@@ -24,4 +24,5 @@ the rows that start "In a conductor run" apply only there.
 | In a conductor run: the task's Start section or a gate in the plan stops for the owner's decision | Ask in the task's T3 thread as `task-run` says |
 | In a conductor run: a criterion needs a real device or account | Try the home devices; if that fails, park the task: ask with the reason "parked" |
 | In a conductor run: a question has no answer yet | Keep waiting; no timeout counts as consent |
+| In a conductor run: a required check still fails after 5 fix attempts for the same root cause, counted across pushes for the run | Ask in the task's T3 thread as `task-run` says; `task-run` keeps the count |
 | No row fits | Ask |
