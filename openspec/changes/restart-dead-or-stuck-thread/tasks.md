@@ -26,6 +26,6 @@
 
 ## 6. Checks
 
-- [ ] 6.1 `pnpm run check`, `node scripts/skills.mts validate` and `claude plugin validate .` pass, and every link in the three changed skill files resolves
+- [x] 6.1 `pnpm run check`, `node scripts/skills.mts validate` and `claude plugin validate .` pass, and every link in the three changed skill files resolves
 
 After the last task: write the receipt and verify as the `apply:` block of `openspec/schemas/superspec/schema.yaml` says.
