@@ -13,6 +13,6 @@
 
 ## 3. Checks and evidence
 
-- [ ] 3.1 Run `node scripts/skills.mts validate`, `claude plugin validate .` and `pnpm run check`; prove the removed-field criterion on a copy of `references/events.md` (a comparison run that exits 1); record for the PR body the metric-to-section table with `agent-stats report --section versions`/`--section verify` and `agent-stats check` output on the dev server, and the comparison of each host wiring key with server-config `dev/.claude/settings.json` and `dev/.config/opencode/opencode.jsonc` (`gh api repos/raidenyn/server-config/contents/...`)
+- [x] 3.1 Run `node scripts/skills.mts validate`, `claude plugin validate .` and `pnpm run check`; prove the removed-field criterion on a copy of `references/events.md` (a comparison run that exits 1); record for the PR body the metric-to-section table with `agent-stats report --section versions`/`--section verify` and `agent-stats check` output on the dev server, and the comparison of each host wiring key with server-config `dev/.claude/settings.json` and `dev/.config/opencode/opencode.jsonc` (`gh api repos/raidenyn/server-config/contents/...`)
 
 After the last task: write the receipt and verify as the `apply:` block of `openspec/schemas/superspec/schema.yaml` says.
