@@ -86,6 +86,9 @@ Batched review: 2 rounds, clean
 - Re-check: holds
 - Batched review: 2 rounds, clean. Round 1: 1 high (the read-back trusted only the array form, not checked against a real switch), fixed by accepting both forms and adding a live check (tasks 3.2). 3 low fixed (anchor, grep quoting, plan ending). Round 2: 4 low fixed (live-check arguments, effort chosen by Models, receipt order, the "Advance step 2" name).
 - Reviewer: claude-opus-5-5, a separate child on the session's own model (no run mark, no owner instruction).
+- Apply reviews: task review and whole-branch review on claude-opus-5-5 via `claude -p --permission-mode plan` (session's own model; no run mark, no owner instruction). Whole-branch review: 1 round, 0 critical, 0 high, 3 low; one low deferred (Act step 2 sentence length, plan-prescribed wording).
+- Unrelated failing check: `pnpm run check` failed once on a timing test in `tests/integrations/verify-gate/telemetry.test.mts`; it passed on retry and the full rerun passed.
+- Live check at apply: the object form launched and switched on the first call; the read-back after a switch returned the array form and passed.
 - No skill version field to bump. The `fix:` commit type drives the release version (an assumption in
   the issue that the code contradicts, with an obvious fix inside scope).
 - The read-back compares option id and value in either form that `t3_thread_configure` may return
