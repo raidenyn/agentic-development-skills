@@ -432,3 +432,137 @@ describe('session lock windows', { concurrency: true }, () => {
     assert.ok((await call(r, turnEnd()))?.block, 'the retry blocks once the lock is free');
   });
 });
+
+// ---- the writable-child guard in the handler (design D6b; spec "Calls that start a child: other
+// calls", "Undo after a gate deny", "Guard fails open") ---------------------------------------------
+
+const WRITER_CMD = 'claude -p f --permission-mode acceptEdits';
+const REVIEW_CMD = 'claude -p r --permission-mode plan';
+const GATE_TEXT = 'Gate body.';
+const GATE_RULE = RULE('gates: ["claude", "git status"]', `${GATE_TEXT}\n`);
+const REQUIRES_RULE = RULE('gates: ["claude"]\nrequires: ["verify-pass"]', `${GATE_TEXT}\n`);
+const STILL_RUNNING =
+  /^hooked-rules: writer Agent started \d\d:\d\d:\d\d \(\dm\d\ds ago\) is still running in this session/;
+
+const child = (over: Record<string, any> = {}) => ({
+  callId: 'c0',
+  role: 'writer',
+  tool: 'Agent',
+  starter: 'main',
+  startedAt: Date.now() - 1000,
+  ...over,
+});
+const childrenIn = (r: any) => stored(r).children ?? [];
+
+// A handler over the real session lock that counts its calls.
+function spied() {
+  let count = 0;
+  const handler = createHookedRulesHandler({
+    withSession: (dir: any, fn: any, options: any) => {
+      count++;
+      return withSession(dir, fn, options);
+    },
+  });
+  return {
+    run: (r: any, event: any, ctx: any = context(r)) => handler.handle(structuredClone(event), ctx),
+    calls: () => count,
+  };
+}
+
+const toolCall = (type: string, name: string, kind: string, input: any, callId: string, extra: any = {}): any => ({
+  type,
+  host: 'claude-code',
+  tool: { name, kind, input, callId },
+  ...(kind === 'shell' ? { command: input.command } : {}),
+  ...extra,
+});
+const agent = (type: string, callId: string, extra: any = {}) =>
+  toolCall(type, 'Agent', 'other', { subagent_type: 'general-purpose', prompt: 'p' }, callId, extra);
+const bash = (type: string, command: string, callId: string, extra: any = {}) =>
+  toolCall(type, 'Bash', 'shell', { command }, callId, extra);
+
+describe('writable-child guard', () => {
+  test('an unrelated other call returns null and takes no lock', async () => {
+    const r = await repo();
+    seed(r, { ...empty(), children: [child()] });
+    const { run, calls } = spied();
+    for (const type of ['tool.before', 'tool.after']) {
+      const event = toolCall(type, 'mcp__x__y', 'other', {}, 'm1', type === 'tool.after' ? { ok: true } : {});
+      assert.equal(await run(r, event), null, type);
+    }
+    assert.equal(calls(), 0, 'the session lock is never taken');
+  });
+
+  test('a writer Agent while a writer is open is denied', async () => {
+    const r = await repo();
+    seed(r, { ...empty(), children: [child()] });
+    const out = await call(r, agent('tool.before', 'c1'));
+    assert.match(out?.deny ?? '', STILL_RUNNING);
+    assert.equal(childrenIn(r).length, 1, 'the denied start is not recorded');
+  });
+
+  test('a guard deny on a gated shell call is returned and the gates are never reached', async () => {
+    const r = await repo({ '.agents/hooked-rules/gate.md': REQUIRES_RULE });
+    seed(r, { ...empty(), children: [child()] });
+    let proofs = 0;
+    const ctx = {
+      ...context(r),
+      proof: async () => {
+        proofs++;
+        return 'verify failed';
+      },
+    };
+    const out = await h.handle(structuredClone(bash('tool.before', WRITER_CMD, 'c1')), ctx);
+    assert.match((out as any)?.deny ?? '', /^hooked-rules: writer Agent started .* another writable child\./);
+    assert.equal(proofs, 0, 'no proof is resolved');
+    assert.equal(existsSync(ledgerPath(r)), false, 'the gates do not run');
+  });
+
+  test("a writer's failed tool.after closes its entry", async () => {
+    const r = await repo();
+    seed(r, { ...empty(), children: [child({ callId: 'c1' })] });
+    const out = await call(r, agent('tool.after', 'c1', { ok: false, launch: { background: false } }));
+    assert.equal(out, null);
+    assert.deepEqual(childrenIn(r), []);
+  });
+
+  test('a recorded review that a requires gate denies leaves no entry', async () => {
+    const r = await repo({ '.agents/hooked-rules/gate.md': REQUIRES_RULE });
+    seed(r, empty());
+    const ctx = { ...context(r), proof: async () => 'verify failed' };
+    const out = await h.handle(structuredClone(bash('tool.before', REVIEW_CMD, 'c1')), ctx);
+    assert.ok(out !== null && 'deny' in (out as any), 'the gate denies');
+    assert.ok((out as any).deny.includes(GATE_TEXT), "the gate's deny is returned");
+    assert.deepEqual(childrenIn(r), [], 'the entry is undone');
+  });
+
+  test('a root prompt with finishedIds closes the named entry', async () => {
+    const r = await repo();
+    seed(r, { ...empty(), children: [child({ id: 'a1', background: true })] });
+    assert.equal(await call(r, { ...prompt('next'), host: 'claude-code', finishedIds: ['a1'] }), null);
+    assert.deepEqual(childrenIn(r), []);
+  });
+
+  test('a git status carrying finishedIds closes the entry and still reaches the gates', async () => {
+    const r = await repo({ '.agents/hooked-rules/gate.md': GATE_RULE });
+    seed(r, { ...empty(), children: [child({ id: 'a1', background: true })] });
+    const out = await call(r, bash('tool.before', 'git status', 'g1', { finishedIds: ['a1'] }));
+    assert.ok((out as any)?.deny?.includes(GATE_TEXT), 'the deny-once gate denies');
+    assert.deepEqual(childrenIn(r), []);
+  });
+
+  test('a root session start clears the entries and returns the report unchanged', async () => {
+    const r = await repo({ '.agents/hooked-rules/bad.md': 'no frontmatter\n' });
+    seed(r, { ...empty(), children: [child()] });
+    const out = await call(r, { type: 'session.start', host: 'claude-code', afterCompact: false });
+    assert.match(out?.context ?? '', /^hooked-rules: 1 issue found; fix it so the rules deliver again:/);
+    assert.deepEqual(childrenIn(r), []);
+  });
+
+  test('a root turn end closes a foreground entry and still blocks', async () => {
+    const r = await stopRepo({ state: { ...empty(), changes: ['add-x'], applied: true, children: [child()] } });
+    const out = await call(r, turnEnd());
+    assert.ok(out?.block?.startsWith(stopLine('add-x')), 'the stop block is returned');
+    assert.deepEqual(childrenIn(r), []);
+  });
+});

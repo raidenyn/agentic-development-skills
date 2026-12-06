@@ -655,6 +655,35 @@ test('a plain Read and a missing SKILL.md with a rules-style handler installed a
   }
 });
 
+// The hooked-rules declaration since the writable-child guard: an Agent call reaches the handler.
+async function agentStub(r: any) {
+  const src = join(r.gitDir, 'src-agent-stub');
+  mkdirSync(src, { recursive: true });
+  writeFileSync(
+    join(src, 'tool.json'),
+    JSON.stringify({ name: 'agent-stub', version: '0.1.0', handler: true, tools: ['shell', 'skill', 'other'] }),
+  );
+  writeFileSync(
+    join(src, 'handler.mjs'),
+    "export default { name: 'agent-stub', events: ['tool.before'],\n" +
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: the string is source text that holds ${...} on purpose
+      '  handle: (e) => ({ deny: `stub ${e.tool.name}|${e.tool.kind}` }) };\n',
+  );
+  const install = installTool({ sourceDir: src, repoRoot: r.dir });
+  assert.equal(install.code, 0, install.messages.join('\n'));
+}
+
+test('an Agent call with the rules handler declaration loads the handlers and reaches it as kind other', async () => {
+  const r = await installed();
+  await agentStub(r);
+  const res = await claudeRun(r, fxClaude('PreToolUse-Agent', r.dir), { AGENT_HARNESS_TRACE: '1' });
+  assert.equal(res.code, 0, res.stderr);
+  assert.match(res.stdout, /stub Agent\|other/);
+  const t = traceLines(r).at(-1)!;
+  assert.equal(typeof t.handlersLoadedAt, 'number');
+  assert.equal(t.outcomes['agent-stub'], 'result');
+});
+
 test('a Read of a skill file loads the handlers and the rules-style stub sees the skill', async () => {
   const r = await installed();
   await rulesStyleStub(r);

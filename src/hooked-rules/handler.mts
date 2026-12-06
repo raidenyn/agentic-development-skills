@@ -13,6 +13,8 @@ import {
   stopText,
   PROOF_RESERVE_MS,
 } from './lib/deliver.mts';
+import { shellChildRole } from './lib/children.mts';
+import { childAfter, childBefore, childClose, childUndo } from './lib/children-state.mts';
 import { HEAD_REVIEW } from './lib/head-review.mts';
 import { proofRunner, resolveHeadReview } from './lib/head-review-proof.mts';
 import { bump, holdLock, readLedgerState, withLedger } from './lib/ledger.mts';
@@ -490,7 +492,73 @@ function report(
   ).then(resultOf);
 }
 
-// The event switch: each event reaches its one delivery path, in the order the host sends them.
+// A guard notice merged into a result: context texts joined with one blank line, and a block or a deny
+// keeps its kind with the notice appended to its text.
+function withNotice(result: HandlerResult | null, notice: HandlerResult | null): HandlerResult | null {
+  if (notice === null || !('context' in notice)) return result;
+  if (result === null) return notice;
+  if ('deny' in result) return { deny: `${result.deny}\n\n${notice.context}` };
+  if ('block' in result) return { ...result, block: `${result.block}\n\n${notice.context}` };
+  return { ...result, context: `${result.context}\n\n${notice.context}` };
+}
+
+// `tool.before`: the writable-child guard first, whose deny is returned as is; then the gates of a
+// shell command. A start the guard recorded and a gate then denied is removed again (spec "Undo after
+// a gate deny"); only a shell call with a child segment can have been recorded on this path.
+async function toolBefore(
+  env: Env,
+  stateDir: string,
+  event: EventPayload,
+  ctx: Ctx,
+  options: RuleOptions,
+): Promise<HandlerResult | null> {
+  const guard = await childBefore(env, event, ctx);
+  if (guard !== null) return guard;
+  // A gate is checked on a shell command only; an edit or read call never denies.
+  if (event.tool?.kind !== 'shell') return null;
+  const result = await gatedCommand(env, stateDir, event, ctx, options);
+  const callId = event.tool.callId;
+  if (result !== null && 'deny' in result && typeof callId === 'string' && shellChildRole(event.command ?? '') !== null)
+    await childUndo(env, ctx, callId);
+  return result;
+}
+
+// `tool.after`: the guard closes or updates the call's entry whatever the call's outcome, then a
+// successful call claims the run and delivers.
+async function toolAfter(
+  env: Env,
+  stateDir: string,
+  event: EventPayload,
+  ctx: Ctx,
+  options: RuleOptions,
+): Promise<HandlerResult | null> {
+  const notice = await childAfter(env, event, ctx);
+  if (event.ok !== true) return notice;
+  claimRun(env, event, ctx, options);
+  return withNotice(await deliver(env, stateDir, event, ctx, options), notice);
+}
+
+// `session.start`: the guard's close first, then the compaction bump or the main context's report.
+// OpenCode emits session.start for each child session too; only the main context reports.
+async function sessionStart(
+  env: Env,
+  stateDir: string,
+  event: EventPayload,
+  ctx: Ctx,
+  config: ReturnType<typeof stopsConfig>,
+): Promise<HandlerResult | null> {
+  await childClose(env, event, ctx);
+  if (event.afterCompact) {
+    await bump(stateDir, { signal: ctx.signal, deadline: ctx.deadline });
+    return null;
+  }
+  if (!isRoot(ctx)) return null;
+  return report(env, stateDir, ctx, config);
+}
+
+// The event switch: each event reaches its one delivery path, in the order the host sends them. The
+// writable-child guard runs first on every event but `compact`, whose repeated delivery reaches a
+// later event; `childClose` never returns a result of its own.
 async function handleEvent(env: Env, event: EventPayload, ctx: Ctx): Promise<HandlerResult | null> {
   const stateDir = ctx?.stateDir;
   if (typeof stateDir !== 'string' || stateDir === '') return null;
@@ -503,24 +571,16 @@ async function handleEvent(env: Env, event: EventPayload, ctx: Ctx): Promise<Han
       await bump(stateDir, { signal: ctx.signal, deadline: ctx.deadline });
       return null;
     case 'session.start':
-      // OpenCode emits session.start for each child session too; only the main context reports.
-      if (event.afterCompact) {
-        await bump(stateDir, { signal: ctx.signal, deadline: ctx.deadline });
-        return null;
-      }
-      if (!isRoot(ctx)) return null;
-      return report(env, stateDir, ctx, config);
+      return sessionStart(env, stateDir, event, ctx, config);
     case 'tool.before':
-      // A gate is checked on a shell command only; an edit or read call never denies.
-      if (event.tool?.kind !== 'shell') return null;
-      return gatedCommand(env, stateDir, event, ctx, options);
+      return toolBefore(env, stateDir, event, ctx, options);
     case 'tool.after':
-      if (event.ok !== true) return null;
-      claimRun(env, event, ctx, options);
-      return deliver(env, stateDir, event, ctx, options);
+      return toolAfter(env, stateDir, event, ctx, options);
     case 'prompt':
+      await childClose(env, event, ctx);
       return deliver(env, stateDir, event, ctx, options);
     case 'turn.end':
+      await childClose(env, event, ctx);
       return stop(env, event, ctx, options);
     default:
       return null;

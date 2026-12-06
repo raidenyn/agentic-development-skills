@@ -22,7 +22,7 @@ import type { RuleOptions } from './lib/rules.types.mts';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const TOOL = 'hooked-rules';
 const RUNTIME = 'hook-runtime';
-const MIN_RUNTIME = '0.3.0';
+const MIN_RUNTIME = '0.8.0';
 const USAGE = 'usage: node cli.mjs install|update|check|pointers [--check]|head-review [--pr X] [--ci] [--repo DIR]\n';
 const RUNTIME_OLD = `${TOOL} needs agent-harness-hook-runtime ${MIN_RUNTIME} or newer; update it first.`;
 const NO_RUNTIME =
