@@ -99,8 +99,8 @@
 
 ## 5. Checks
 
-- [ ] 5.1 Run `node scripts/skills.mts validate`, `claude plugin validate .` and `pnpm run check`; fix what fails without changing existing tests to pass.
-- [ ] 5.2 Note for the PR body:
+- [x] 5.1 Run `node scripts/skills.mts validate`, `claude plugin validate .` and `pnpm run check`; fix what fails without changing existing tests to pass.
+- [x] 5.2 Note for the PR body:
   - each acceptance criterion with its evidence;
   - the risks listed for #44: the stale head after a same-turn fix push, `care` after take-over, care ended before the report, and the old thread's watch after a restart;
   - real-run evidence left to #165.
