@@ -1623,7 +1623,7 @@ jq -r --arg phase '<Run phase>' --argjson now "$(date -u +%s)" --argjson minutes
 
 The newest activity is the latest of the newest activity item's `updatedAt` and the newest run's `requestedAt`, `startedAt` and `completedAt`, plus `thread.createdAt`; `thread.updatedAt` is not used, because it also moves when a thread is settled or renamed. `failed` is checked before background work, since a failed turn's leftovers do not make it work again. A pending request beats `failed`; `interrupted` and `cancelled` follow the time rule.
 
-A `stuck ...` line or an `error ...` line is the reason `stuck` or `error`, with the rest of the line as the why, and the item goes through [Automatic restart](#automatic-restart) with Step `Restart`. Its action is `restarted` when the gate starts it; otherwise it is `stopped`, `report-only`, `unknown` or `failed`, with the gate's detail. A stuck item the gate finds the owner has taken the pull request over is `ok`. Every other line is `ok`, with the line as its detail.
+A `stuck ...` line or an `error ...` line is the reason `stuck` or `error`, with the rest of the line as the why, and the item goes through [Automatic restart](#automatic-restart) with Step `Restart`. Its action is `restarted` when the gate starts it. Otherwise the action is the gate's: `stopped`, `report-only`, `unknown` or `failed`, with its detail. The gate's `ok` is `ok` too: with "the thread works again" when its second read no longer finds the same reason, and with its detail when it finds the owner has taken the pull request over. Every other line is `ok`, with the line as its detail.
 
 The wake's report lists every line of `stuck.tsv`, or why the step did not run.
 

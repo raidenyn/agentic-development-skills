@@ -511,13 +511,14 @@ interface SkipCase {
 }
 
 const skipCases: SkipCase[] = [
-  { name: 'no line prints judge', lines: [judged('handled'), judged('check')], out: 'skip report check' },
+  { name: 'a handled line before a check line', lines: [judged('handled'), judged('check')], out: 'skip report check' },
   { name: 'a check line', lines: [judged('check')], out: 'skip report check' },
   {
     name: 'a report-only unreadable line',
     lines: [judged('report-only unreadable')],
     out: 'skip report report-only unreadable',
   },
+  { name: 'an empty judged list', lines: [], out: 'judge' },
   { name: 'a handled line', lines: [judged('handled')], out: 'judge' },
   { name: 'a recorded line', lines: [judged('recorded')], out: 'judge' },
   { name: 'a superseded line', lines: [judged('superseded')], out: 'judge' },
