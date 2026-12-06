@@ -21,7 +21,14 @@
 - Never edit `skills/*/assets/` or `.agents/harness/` by hand. No `tool.json` bump: no shipped tool changes.
 - Biome: a function has a cognitive complexity of at most 15 and at most 80 lines. Never suppress or raise a limit.
 - Do not change existing tests to make them pass. `attempt-print.test.mts` needs exactly one bash fence each to contain `"assignees=`, `"launch-key=` and `end)"' <work>/board.json`; new fences must not repeat them.
-- Use Conventional Commits; every commit ends with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+- Use Conventional Commits; every commit ends with the session's attribution line.
+- Tasks map to `tasks.md` ids, which the `apply:` block ticks:
+  - Task 1 → 1.1;
+  - Tasks 2–4 → 1.2 and 2.1–2.6;
+  - Task 5 → 3.1–3.2;
+  - Task 6 → 4.1–4.5;
+  - Task 7 → 4.6–4.8;
+  - Task 8 → 5.1–5.2.
 - `care-github.md` points to the schema's finalize rules and restates none of them (SF single source).
 - Verbatim values:
   - care report: `phase-done <repo>#<issue> attempt=<n> phase=implement seq=2 head=<sha>`;
@@ -63,7 +70,9 @@
 - Modify: `skills/project-conductor/references/run-github.md` (Switch table row 1, Switch step 1's fence, Act step 3's read-back)
 
 **Interfaces:**
-- Produces: in `switch-care.test.mts`, `fenceStartingWith(doc: string, first: string): string`, copied from `judge.test.mts`, and `runJq(script: string, files: Record<string,string>): Promise<{code: number, out: string}>`, which writes the files to a `tempDir()` and runs the fence with `<work>` replaced. Later tasks add their cases to this file.
+- Produces in `switch-care.test.mts`, for the later tasks that add their cases to this file:
+  - `fenceStartingWith(doc: string, first: string): string`, copied from `judge.test.mts`. `first` is a regex source, so callers escape `.`, `[`, `]`, `(`, `)` and `|`.
+  - `runFence(script: string, fill: Record<string,string>, files: Record<string,string>): Promise<{code: number, out: string, ghCalls: string[]}>`. It makes a `tempDir()`, writes `files` into it, and replaces each placeholder key of `fill` (`<work>` included) in `script`. It puts a stub `gh` first on `PATH`, so no test can reach the real `gh`. The stub logs its arguments to `gh.log`, which becomes `ghCalls`, and answers from `files['gh-answer.json']` when present. Then it runs the script with `bash -e`.
 - Produces in `run-github.md`: the step 1 fence now takes `--arg phase <phase>`.
   - `implement`: it matches a `user_message` from `$me` whose lines hold `Launch key: <key>` and `Phase: implement`, with any `Head:`.
   - Any other phase: it matches `Launch key: <key>` and `Head: <head>`, as today.
@@ -73,8 +82,9 @@
   - The start message alone (`Launch key:` with no `Phase:` line) → `false`.
   - A plan report against `Head: <other>` → `false`; against its own head → `true`.
   - The same matches with `\r\n` line ends (Review Focus 1).
+  Fill `<conductor id>`, `<repo>`, `<issue>`, `<attempt>`, `<head>`, `<phase>`, `<owner>`, `<name>` and `<work>`. The thread JSON goes in as `thread-<owner>-<name>-<issue>-1.json`.
 - [ ] **Step 2:** Run the file. Expected: FAIL, because the fence has no `$phase`.
-- [ ] **Step 3:** Edit step 1's fence to add `--arg phase <phase>` with the two branches above. Do the same for row 1 of the Switch table. Act step 3's read-back passes `--arg phase plan`. After `true` for an implement report, the text says: write "Run phase" implement and read it back. If that fails, append `<item id>` to `<work>/phase-unknown.txt` and end the item for this wake. Otherwise judge the same report again from step 2 against "Run phase" implement.
+- [ ] **Step 3:** Edit step 1's fence to add `--arg phase <phase>` with the two branches above. Do the same for row 1 of the Switch table. Act step 3's read-back passes `--arg phase plan`. After `true`, write "Run phase" implement and read it back, for a plan report and for an implement report alike. If either fails, append `<item id>` to `<work>/phase-unknown.txt` and end the item for this wake. Only for an implement report, a successful read-back goes on: the same report is judged again from step 2 against "Run phase" implement.
 - [ ] **Step 4:** Run the file. Expected: PASS.
 - [ ] **Step 5:** Commit: `feat(project-conductor): find the apply message for an implement report`.
 
@@ -86,36 +96,45 @@
 
 **Interfaces:**
 - Consumes: `fenceStartingWith`, `runJq` (Task 2).
-- Produces: the bash fence that starts with `jq -nr --arg run_phase`. Its arguments are `--arg run_phase <Run phase> --arg phase <phase> --argjson seq <seq> --arg head <head> --arg remote '<remote head or empty>'`. It prints one line:
+- Produces the decision fence in Switch steps 2–3. It is design §6's `jq -n` fence in `<work>/next.jq`, and its reasons are the Stop table's. Write it as:
+
+  ```bash
+  cat > <work>/next.jq <<'EOF'
+  def place: {"plan": 1, "implement": 2, "closeout": 3, "care": 4}[.];
+  if ($phase | place) > ($run_phase | place) then "stop phase \($phase) is later than Run phase \($run_phase)"
+  elif $seq != ($phase | place) then "stop seq=\($seq), but phase \($phase) expects seq=\($phase | place)"
+  elif $remote == "" then "read-head"
+  elif $head != $remote then "stop head \($head) is not the remote head \($remote) of \($branch)"
+  elif $phase == "plan" then "wait"
+  elif $phase == "implement" then "care"
+  else "report-only not handled in M1" end
+  EOF
+  jq -nr --arg phase <phase> --arg run_phase '<Run phase>' --argjson seq <seq> --arg head <head> \
+    --arg remote '<remote head or empty>' --arg branch <branch> -f <work>/next.jq
+  ```
+
+  Step 2 runs it with `remote` empty. Step 3 runs it again only after `gh api` printed the remote head. The 404 stop ("<branch> has no remote head") and the other-failure `report-only` stay in step 3's prose, before the second run.
+- The Stop section defines `<Run phase>` as the item's "Run phase" last read back in this wake, else the board read's value.
+
+- [ ] **Step 1:** Write the tests `decision fence first run`, `decision fence second run` and `stop records the read-back phase`. Extract the fence with `fenceStartingWith(doc, 'cat > <work>/next\\.jq')`.
   - First run (`remote` empty):
-    - `stop later-phase` when the phase is after "Run phase";
-    - `stop seq` when `seq` is not the place of `phase` (plan 1, implement 2);
-    - `report-only not handled in M1` for a matching phase after implement;
-    - else `read-head`.
-  - Second run:
-    - `stop head` when `head != remote`;
-    - `stop no-remote-head` when `remote` is `none`;
-    - `wait` for plan;
-    - `care` for implement on "Run phase" implement.
-
-  The Stop section defines `<Run phase>` as the item's "Run phase" last read back in this wake, else the board read's value.
-
-- [ ] **Step 1:** Write the tests `decision fence first run`, `decision fence second run` and `stop records the read-back phase`.
-  - First run:
-    - implement, `seq` 1, on implement → `stop seq`;
-    - a report of phase `care` on "Run phase" implement → `stop later-phase` (design §7; an implement report on `care` never reaches the fence, the Judge gives it `handled`);
+    - implement, `seq` 1, on implement → `stop seq=1, but phase implement expects seq=2`;
+    - a report of phase `care` on "Run phase" implement → `stop phase care is later than Run phase implement` (an implement report on `care` never reaches the fence; the Judge gives it `handled`);
     - implement, `seq` 2, on implement → `read-head`;
-    - closeout, `seq` 3, on closeout → `report-only not handled in M1` (Review Focus 2).
+    - closeout, `seq` 3, on closeout → `read-head`.
   - Second run:
-    - moved head → `stop head`;
-    - match → `care`;
+    - implement with a moved head → `stop head <head> is not the remote head <remote> of <branch>`;
+    - implement match → `care`;
     - plan match → `wait`;
-    - plan head mismatch → `stop head`.
-  - Stop: run Stop's `printf` fence with `<Run phase>` filled as `implement` (read back after `finish-switch`) → the comment holds `Resume in phase: implement.`; filled from the board read (`plan`) when nothing was read back → `Resume in phase: plan.` (Review Focus 4).
+    - plan head mismatch → the head stop;
+    - closeout, `seq` 3, on closeout, head matching → `report-only not handled in M1` (Review Focus 2).
+  - Stop: run Stop's fence with `runFence`, so the stub `gh` takes the label and comment calls.
+    - With `<Run phase>` filled as `implement` (read back after `finish-switch`), the comment file holds `Resume in phase: implement.`
+    - With nothing read back, `<Run phase>` is filled from the board read (`plan`), and the comment file holds `Resume in phase: plan.` (Review Focus 4).
 - [ ] **Step 2:** Run the file. Expected: FAIL: the decision fence is not found.
 - [ ] **Step 3:** Write the fence in steps 2–3 and route the Switch table to it:
-  - `care` becomes answer 5, after `act`, then `not-idle`, stop and `report-only`;
-  - renumber the intro's "answers 2, 3 and 7";
+  - `care` becomes answer 5, after `act`; `not-idle` is 6, the mismatch `stop` 7, and `report-only` 8;
+  - the intro's "answers 2, 3 and 7" becomes "answers 2, 3 and 8";
   - row `report-only` reads "a matching report for a phase after implement".
 
   Change Stop's `<Run phase>` definition as above.
@@ -131,16 +150,27 @@
 **Interfaces:**
 - Consumes: `runJq`, `fenceStartingWith`; `reread()` and Claim's state print in `run-github.md`.
 - Produces:
-  - **The Care fence**, which starts with `jq -r '.fields[] | select(.name == "Run phase") | .id, (.options[] | select(.name == "care")`. It writes with `gh project item-edit … --single-select-option-id <care>`, then reads back with `reread` and the state print. Success prints `run-phase=care`; a failure appends `<item id>` to `<work>/phase-unknown.txt`.
+  - **The Care fence**, which starts with `care_ids=$(jq -r '.fields[]`. It captures `<run phase field>` and `<care>` from `<work>/fields.json` into shell variables, as Act step 4 does with `implement`. It writes with `gh project item-edit --id <item id> --project-id <project id> --field-id "$field" --single-select-option-id "$care"`, then calls `reread <owner> <name> <issue> <work>/after-<owner>-<name>-<issue>.json`. It does not inline Claim's state print: the text says to read the result with that print. Success prints `run-phase=care`; a failure appends `<item id>` to `<work>/phase-unknown.txt`.
   - **The `phase-unknown` fence**: `grep -qxF '<item id>' <work>/phase-unknown.txt 2>/dev/null && echo phase-unknown || echo answer`.
 
 - [ ] **Step 1:** Write the tests:
-  - `care write sends item-edit and reads care back`: a stub `gh` on `PATH` records its arguments. For `api graphql` it answers `reread()` as `{"data":{"repository":{"issue":{"projectItems":{"totalCount":1,"nodes":[{"project":{"id":"<project id>"},…"Run phase":"care"}]}}}}}`, shaped as `reread.graphql` expects. A `fields.json` fixture has a `care` option. Assert the `item-edit` arguments name the `care` option id, and that the output holds `run-phase=care`.
-  - `phase-unknown answers a listed item`: a listed item → `phase-unknown`; another item → `answer`; no file → `answer` (Review Focus 3).
+  - `care write sends item-edit and reads care back`:
+    - the script is the existing fences that start `cat > <work>/fragments\\.graphql`, `cat > <work>/reread\\.graphql` and `reread()`, then the Care fence, then Claim's state print;
+    - `gh-answer.json` is `{"data":{"repository":{"issue":{"projectItems":{"totalCount":1,"nodes":[{"project":{"id":"P1"},"runPhase":{"name":"care"}, …}]}}}}}`, with no `errors`;
+    - `fields.json` has a "Run phase" field with a `care` option `OPT_CARE`;
+    - assert that `ghCalls` holds `project item-edit` with `--single-select-option-id OPT_CARE`, and that the output holds `run-phase=care`.
+  - `phase-unknown answers a listed item`:
+    - a listed item → `phase-unknown`;
+    - another item → `answer`;
+    - no file → `answer` (Review Focus 3).
+
+    The "no stop comment" half is proved by Advance's text, which runs this check before any answer. The fence test does not cover it.
 - [ ] **Step 2:** Run. Expected: FAIL: the fences are not found.
 - [ ] **Step 3:** Write the Care step with both fences. A failed write or read-back is reported with the answer `care` and the failed write, and the report is judged again next wake. In Advance's one-at-a-time rule, run the `phase-unknown` fence before every answer, before `earlier-attempt`. Act step 4's write appends nothing. In Instructions, the apply instruction's `Launch key:`, `Phase:` and `Head:` lines keep the exact form Switch looks up: `Head:` for a plan report, `Phase: implement` for an implement report.
 - [ ] **Step 4:** Edit `skills/project-conductor/SKILL.md`:
-  - Advance step 3's order: finish-switch; stop; handled; act; care; not idle; stop; report only. Add the `phase-unknown` pre-check, and item 7 "a phase after implement".
+  - Advance step 3's order: 1 finish-switch, 2 stop, 3 handled, 4 act, 5 care, 6 not-idle, 7 stop, 8 report-only.
+  - Add the `phase-unknown` pre-check beside `earlier-attempt`.
+  - Item 8 (today's item 7) reads "a matching report for a phase after implement".
   - Wake report answers: `care` with the thread id; `phase-unknown` with the failed answer; both answers for `finish-switch` then `care`.
 - [ ] **Step 5:** Run `pnpm run test:integration`. Expected: PASS.
 - [ ] **Step 6:** Commit: `feat(project-conductor): answer a matching care report with care`.
@@ -168,7 +198,12 @@
 
 - [ ] **Step 1:** Write **Care entry** from design §2:
   - the line forms (Global Constraints);
-  - the PR lookup: `gh pr list --repo <repo> --head <branch> --state all --json number,state,isDraft,isCrossRepository,closingIssuesReferences,body`. The open match comes first. A merged or closed PR counts only with `Care: attempt <n>,` or `Care: attempt <n>;`. A failure is retried once, then Ask;
+  - the PR lookup: `gh pr list --repo <repo> --head <branch> --state all --json number,state,isDraft,isCrossRepository,closingIssuesReferences,body`.
+    - Keep only the PRs that are not cross-repository and whose closing references hold the task's issue.
+    - The one open match is the task's PR.
+    - A merged or closed PR counts only with `Care: attempt <n>,` or `Care: attempt <n>;`.
+    - A failure is retried once; a second failure, or several open matches, asks the owner.
+  - the `## Conductor run` section, created at the end of the body when missing, written with `gh pr view <n> --json body` and `gh pr edit <n> --body-file`;
   - the arming sha from `gh pr view <n> --json headRefOid`, with the line written right before the arming call;
   - hand-off, watch, report (the `t3_thread_send` JSON of the Phase report with the care line), completion.
 - [ ] **Step 2:** Write **Failures in the entry turn** from design §2:
@@ -188,6 +223,9 @@
   - a re-sent apply instruction follows the line.
 - [ ] **Step 4:** Write **A care turn** from design §3:
   - items 1–4 as pointers to schema step 9 and the step 11 rules by name;
+  - the care-only rules from design §3 item 3:
+    - the `Head review:` line is written right after a plain fast-forward push;
+    - after a pull-and-merge push, no line is written, a cleared `Head review stopped` line that the push resumed is removed, and the turn goes back to item 2 for the merged head;
   - the `head-review` check exception;
   - the no-op wake;
   - rereading `finalize` in `openspec/schemas/superspec/schema.yaml`;
