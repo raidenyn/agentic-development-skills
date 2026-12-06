@@ -13,7 +13,7 @@
 
 ## 4. Hooked-rules: entries, deny and close
 
-- [ ] 4.1 Session file: `children` (entries with `waiting?`), `known` and `ended` in `SessionState` (`lib/session.types.mts`), read and validated in `parseSession` like `runStops`, at most 32, dropped by `writeSession` when empty; tests that a corrupt list takes the repair path and that a `deliver` write keeps an open entry.
+- [x] 4.1 Session file: `children` (entries with `waiting?`), `known` and `ended` in `SessionState` (`lib/session.types.mts`), read and validated in `parseSession` like `runStops`, at most 32, dropped by `writeSession` when empty; tests that a corrupt list takes the repair path and that a `deliver` write keeps an open entry.
 - [ ] 4.2 `src/hooked-rules/lib/children-state.mts` (design D4–D6c, D8), one function per item, unit tests for every scenario of the requirements "Denial of a second child", "Deny text", "Open child entries", "Closing open children", "Continuing a child", "Undo after a gate deny" and "Guard fails open" and of each of their `: <part>` requirements:
   - `applyFinished`: closes entries named by `finishedIds` on any event, non-child calls included, with the cascade (repeated until nothing closes), and marks entries named by `waitingIds` waiting; unlocked peek, lock only with open entries.
   - `childBefore`: `applyFinished` first; expiry; starter scope; writer/review deny; lone-`&` and group-`&` deny; continuations (known target wins, no start when the target has an open entry, by id; recorded as background); record under `withSession` before allowing; a start without a string call id allowed unrecorded; exact deny texts with local `hh:mm:ss`, `4m12s` / `1h05m` ages; never a notice.
