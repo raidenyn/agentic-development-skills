@@ -71,15 +71,18 @@
 
 **Interfaces:**
 - Produces in `switch-care.test.mts`, for the later tasks that add their cases to this file:
-  - `fenceStartingWith(doc: string, first: string): string`, copied from `judge.test.mts`. `first` is a regex source, so callers escape `.`, `[`, `]`, `(`, `)` and `|`.
-  - `runFence(script: string, fill: Record<string,string>, files: Record<string,string>): Promise<{code: number, out: string, ghCalls: string[]}>`. It makes a `tempDir()`, writes `files` into it, and replaces each placeholder key of `fill` (`<work>` included) in `script`. It puts a stub `gh` first on `PATH`, so no test can reach the real `gh`. The stub logs its arguments to `gh.log`, which becomes `ghCalls`, and answers from `files['gh-answer.json']` when present. Then it runs the script with `bash -e` and returns, besides the fields above, `dir`, the temp folder, so a test can read files the script wrote, such as `<work>/stop-<owner>-<name>-<issue>.md`.
+  - `fenceStartingWith(doc: string, first: string): string`, copied from `judge.test.mts`. `first` is a regex source, so callers escape `.`, `[`, `]`, `(`, `)`, `|` and `$`.
+  - `runFence(script: string, fill: Record<string,string>, files: Record<string,string>): Promise<{code: number, out: string, ghCalls: string[], dir: string}>`. It makes a `tempDir()`, writes `files` into it, and replaces each placeholder key of `fill` (`<work>` included) in `script`. It puts a stub `gh` first on `PATH`, so no test can reach the real `gh`. The stub logs its arguments to `gh.log`, which becomes `ghCalls`, and answers from `files['gh-answer.json']` when present. Then it runs the script with `bash -e`. `dir` is the temp folder, so a test can read files the script wrote, such as `<work>/stop-<owner>-<name>-<issue>.md`; `runFence` does not remove it, and each test removes it in its own `finally`. Any placeholder left unfilled throws before the run.
   - Fence starts that later tasks use, escaped:
     - half-done: `jq -s 'add' <work>/thread-`;
     - fragments: `cat > <work>/fragments\\.graphql`;
     - reread: `cat > <work>/reread\\.graphql`, which also defines `reread()`;
     - Claim's state print: `jq -r '\\.\\[0\\] \\| "assignees=`;
     - Stop: `gh issue edit <issue> --repo <repo> --add-label blocked\\nprintf 'Run stopped`, whose first match is Stop's own fence, ahead of Stop without a report's.
-  - The returned type becomes `Promise<{code: number, out: string, ghCalls: string[], dir: string}>`.
+    - Care: `field=\\$\\(jq -r '\\.fields\\[\\]`;
+    - phase-unknown: `grep -qxF '<item id>' <work>/phase-unknown\\.txt`;
+    - The items in a run: `set -o pipefail\\n: > <work>/unreadable\\.txt`.
+  - The decision fence, the Care fence and the `phase-unknown` fence are unindented fences in `run-github.md` (the decision fence under `### 2.`), with `EOF` at column 0, so `fenceStartingWith` finds them.
 - Produces in `run-github.md`: the step 1 fence now takes `--arg phase <phase>`.
   - `implement`: it matches a `user_message` from `$me` whose lines hold `Launch key: <key>` and `Phase: implement`, with any `Head:`.
   - Any other phase: it matches `Launch key: <key>` and `Head: <head>`, as today.
@@ -155,7 +158,7 @@
 - Test: `tests/integrations/project-conductor/switch-care.test.mts`
 
 **Interfaces:**
-- Consumes: `runJq`, `fenceStartingWith`; `reread()` and Claim's state print in `run-github.md`.
+- Consumes: `runFence`, `fenceStartingWith`; `reread()` and Claim's state print in `run-github.md`.
 - Produces:
   - **The Care fence**, an unindented fence under `### 6. Care`, which starts with `field=$(jq -r '.fields[]`.
     - It reads `<run phase field>` and `<care>` from `<work>/fields.json` into the shell variables `field` and `care` (Act step 4 prints them for placeholders; this fence captures them instead).
@@ -163,18 +166,18 @@
     - It calls `reread <owner> <name> <issue> <work>/after-<owner>-<name>-<issue>.json`.
     - It checks the value itself with `jq -e '.[0].runPhase.name == "care"' <work>/after-<owner>-<name>-<issue>.json`.
     - Any failure of those three commands appends `<item id>` to `<work>/phase-unknown.txt` and prints `care-failed`; success prints `care-written`. Claim's state print stays where it is and is not repeated.
-  - **The `phase-unknown` fence**, unindented under `### 6. Care`, as above.
   - **The reset:** `: > <work>/phase-unknown.txt`, added on the line after `: > <work>/unreadable.txt` in "The items in a run". So every wake starts with an empty list, and a reused `<work>` folder carries none over.
-  - **The `phase-unknown` fence**: `grep -qxF '<item id>' <work>/phase-unknown.txt 2>/dev/null && echo phase-unknown || echo answer`.
+  - **The `phase-unknown` fence**, unindented under `### 6. Care`: `grep -qxF '<item id>' <work>/phase-unknown.txt 2>/dev/null && echo phase-unknown || echo answer`.
 
 - [ ] **Step 1:** Write the tests:
   - `care write sends item-edit and reads care back`:
-    - the script is the fragments fence and the reread fence, then the Care fence;
+    - the script is the fragments fence and the reread fence, then the Care fence, then Claim's state print;
+    - the fills are `<work>`, `<item id>` `I1`, `<project id>` `P1`, `<owner>` `o`, `<name>` `n` and `<issue>` `7`;
     - `gh-answer.json` is `{"data":{"repository":{"issue":{"assignees":{"nodes":[]},"linkedBranches":{"nodes":[]},"projectItems":{"totalCount":1,"nodes":[{"id":"I1","project":{"id":"P1"},"runPhase":{"name":"care"}}]}}}}}`, with no `errors`;
     - `fields.json` has a "Run phase" field with a `care` option `OPT_CARE`;
-    - assert that `ghCalls` holds `project item-edit` with `--single-select-option-id OPT_CARE`, and that the output holds `care-written`. A second case has the stub answer `runPhase` `implement`: the output is `care-failed`, and `phase-unknown.txt` lists the item.
+    - assert that `ghCalls` holds `project item-edit` with `--single-select-option-id OPT_CARE`, and that the output holds `care-written` and `run-phase=care`. A second case has the stub answer `runPhase` `implement`: the output is `care-failed`, and `phase-unknown.txt` lists the item.
   - `phase-unknown answers a listed item`:
-    - a listed item → `phase-unknown`;
+    - a listed item → `phase-unknown`, and `ghCalls` is empty (no stop comment);
     - another item → `answer`;
     - no file → `answer` (Review Focus 3);
     - a stale file: "The items in a run" fence holds `: > <work>/phase-unknown.txt` right after `: > <work>/unreadable.txt`, a text check on the extracted fence.
