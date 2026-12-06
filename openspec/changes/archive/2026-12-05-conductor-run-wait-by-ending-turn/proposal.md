@@ -14,8 +14,9 @@ conductor rule only says "hand off the phase before you stop", which reads as "n
   run other work in the foreground with the host's longest timeout. The stop hook does not hold a turn
   while host subagents run; for other waits the phase's one conductor stop may come, and the thread ends
   the turn again. To wait on checks, call `watch_pull_request` once with `until: "checks"`, else run
-  `gh pr checks --watch` in the foreground once the Ready gate's required checks are reported, or two minutes after the last push when none is required. Never
-  poll with `sleep`, `git log` or repeated status calls; the Ready gate's own waits are not polling, and while it waits for the required checks to be reported a foreground `sleep 60` between reads is allowed, and with no required check one foreground `sleep 120` after the last push.
+  `gh pr checks --watch --required` in the foreground once the Ready gate's required checks are reported; only required checks are waited for. Never
+  poll with `sleep`, `git log` or repeated status calls; the Ready gate's own waits are not polling, and while it waits for the required checks to be reported a foreground `sleep 60` between reads is allowed.
+- The schema's Ready gate (`openspec/schemas/superspec/schema.yaml`) gates on required checks only: it reads `gh pr checks <n> --required`, reads no checks when none is required (no two-minute wait), and does not wait for checks that are not required.
 - Impact: non-breaking; text only.
 
 **Conductor rule text (`.agents/hooked-rules/repo-conductor-run.md`)**

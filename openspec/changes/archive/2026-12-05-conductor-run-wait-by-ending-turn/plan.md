@@ -24,7 +24,7 @@
 - A background command or a T3 pull request watch is not a host subagent, so `background` is 0 and the phase's one stop comes; the rule and bullet say so and tell the agent to end the turn again.
 - A wait whose end the host does not report (a background command on OpenCode) would leave an unattended run asleep for good; the bullet sends it to the foreground.
 - An agent reading "end the turn" as permission to skip the hand-off — the rule keeps its first sentence (finish the phase or record the hand-off) first.
-- `gh pr checks --watch` right after a push, before checks are reported — the bullet runs it only once the Ready gate's required checks are reported; it returns by itself, so nothing needs to wake the thread.
+- `gh pr checks --watch --required` right after a push, before checks are reported — the bullet runs it only once the Ready gate's required checks are reported; it returns by itself, so nothing needs to wake the thread.
 
 ---
 
@@ -88,7 +88,7 @@ git commit -m "fix(hooked-rules): say a conductor run waits by ending the turn"
 - [ ] **Step 1: Add the bullet**, exactly:
 
 ```markdown
-- **Waiting.** End the turn to wait for work whose end the host reports to this thread: a subagent, a background command on Claude Code, or a pull request T3's `watch_pull_request` watches; run other work, such as a reviewer command on OpenCode, in the foreground with the host's longest timeout. The stop hook does not hold a turn while host subagents run; for other waits the phase's one conductor stop may come, so say what you wait for and end the turn again. To wait on the pull request's checks, call `watch_pull_request` once per wait with `until: "checks"` and end the turn where the tool exists; where it does not exist, after a wake that leaves a check unfinished, or when no check is required, run `gh pr checks --watch` in the foreground with the host's longest timeout once the Ready gate's required checks are reported, or two minutes after the last push when none is required. Never poll with `sleep`, `git log`, or repeated `gh pr checks` or other status calls; the Ready gate's own waits are not polling: only while it waits for the required checks to be reported, a foreground `sleep 60` between reads is allowed, and with no required check one foreground `sleep 120` after the last push.
+- **Waiting.** End the turn to wait for work whose end the host reports to this thread: a subagent, a background command on Claude Code, or a pull request T3's `watch_pull_request` watches; run other work, such as a reviewer command on OpenCode, in the foreground with the host's longest timeout. The stop hook does not hold a turn while host subagents run; for other waits the phase's one conductor stop may come, so say what you wait for and end the turn again. To wait on the pull request's checks, call `watch_pull_request` once per wait with `until: "checks"` and end the turn where the tool exists; where it does not exist, run `gh pr checks --watch --required` in the foreground with the host's longest timeout once the Ready gate's required checks are reported; checks that are not required are not waited for, and with none required there is no check to wait for. Never poll with `sleep`, `git log`, or repeated `gh pr checks` or other status calls; the Ready gate's own waits are not polling: only while it waits for the required checks to be reported, a foreground `sleep 60` between reads is allowed.
 ```
 
 - [ ] **Step 2: Check the text and length**

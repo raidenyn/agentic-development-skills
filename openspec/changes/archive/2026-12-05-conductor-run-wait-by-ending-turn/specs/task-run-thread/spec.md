@@ -20,7 +20,7 @@ The thread MUST NOT wait by polling: no `sleep` loop and no repeated `git log`, 
 
 #### Scenario: No sleep loop
 - **WHEN** the thread has nothing to do until a subagent, a command or the pull request's checks finish
-- **THEN** it runs no `sleep` and no repeated `git log` or `gh pr checks` call while it waits
+- **THEN** it runs no `sleep` loop and no repeated `git log` or `gh pr checks` call while it waits, beyond the Ready gate's own waits
 
 ### Requirement: Wait by ending the turn: the conductor stop
 `skills/task-run/SKILL.md` SHALL say that the stop hook does not hold a turn while host subagents run, and that for other waits (a background command, a watched pull request) the phase's one conductor stop may come, after which the thread SHALL end the turn again.
@@ -37,20 +37,20 @@ To wait on the pull request's checks, the thread SHALL call T3's `watch_pull_req
 - **THEN** it calls `watch_pull_request` once for the pull request and ends its turn
 
 ### Requirement: Wait by ending the turn: pull request without the watch
-Where `watch_pull_request` does not exist, after a wake that leaves a check unfinished, or when no check is required, the thread SHALL run `gh pr checks --watch` in the foreground with the host's longest timeout once the Ready gate's required checks are reported for the head, or, when no check is required, two minutes after the last push. `skills/task-run/SKILL.md` SHALL name it.
+Where `watch_pull_request` does not exist, the thread SHALL run `gh pr checks --watch --required` in the foreground with the host's longest timeout once the Ready gate's required checks are reported for the head. It SHALL NOT wait for a check that is not required, and with no required check it SHALL NOT wait on checks. `skills/task-run/SKILL.md` SHALL name it.
 
 #### Scenario: Waiting on checks without T3
 - **WHEN** the thread must wait for the pull request's checks, `watch_pull_request` does not exist, and the required checks are reported for the head
-- **THEN** it runs `gh pr checks --watch` in the foreground, not a loop of `gh pr checks` calls
+- **THEN** it runs `gh pr checks --watch --required` in the foreground, not a loop of `gh pr checks` calls
 
-#### Scenario: Wake with a check still unfinished
-- **WHEN** the watch wakes the thread on the required checks while a check that is not required is still running
-- **THEN** the thread runs `gh pr checks --watch` in the foreground, and does not poll
+#### Scenario: Check that is not required still running
+- **WHEN** the required checks have passed for the head while a check that is not required is still running
+- **THEN** the thread goes on without waiting for that check, and does not poll
 
 #### Scenario: Checks not reported yet
 - **WHEN** the thread has just pushed and the required checks are not yet reported for the head
-- **THEN** it waits as the schema's Ready gate says before running `gh pr checks --watch`, and that wait is not polling
+- **THEN** it waits as the schema's Ready gate says before running `gh pr checks --watch --required`, and that wait is not polling
 
 #### Scenario: No check required
-- **WHEN** the thread has just pushed, `watch_pull_request` does not exist, and the base branch requires no check
-- **THEN** it runs one foreground `sleep 120`, then `gh pr checks --watch` in the foreground, and does not poll
+- **WHEN** the thread has just pushed and the base branch requires no check
+- **THEN** it does not wait on checks: it runs no `sleep` and no `gh pr checks`, and goes on

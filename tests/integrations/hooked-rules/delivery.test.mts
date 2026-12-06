@@ -1895,10 +1895,10 @@ test("this repository's rules load and its harness command matches build and upd
   const waiting = [
     '**Waiting.**',
     '`watch_pull_request`',
-    '`gh pr checks --watch`',
+    '`gh pr checks --watch --required`',
     'host subagents run',
     '`sleep 60`',
-    '`sleep 120` after the last push',
+    'not required are not waited for',
   ];
   for (const phrase of waiting) assert.ok(taskRun.includes(phrase), phrase);
   assert.ok(taskRun.trimEnd().split('\n').length <= 85, 'task-run stays at most 85 lines');

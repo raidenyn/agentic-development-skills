@@ -32,13 +32,12 @@ Which waits wake an idle thread, by evidence:
   subagents run, and that for other waits it ends the turn again after the phase's one stop.
 - Send any other wait to the foreground with the host's longest timeout.
 - Tell it how to wait on the pull request: T3's `watch_pull_request` where it exists, else a foreground
-  `gh pr checks --watch` once the Ready gate's required checks are reported, or two minutes after the last
-  push when none is required.
+  `gh pr checks --watch --required` once the Ready gate's required checks are reported; only required
+  checks are waited for, and with none required there is nothing to wait for.
 - Forbid polling loops (`sleep`, `git log`, repeated `gh pr checks`), while keeping the schema's Ready
-  gate's own waits (required checks reported, two minutes after a push, `mergeable` re-read while
+  gate's own waits (required checks reported, `mergeable` re-read while
   `UNKNOWN`), which the schema requires and which are not polling; while it waits for the required checks
-  to be reported, the thread may run a foreground `sleep 60` between reads and no faster, and with no
-  required check the two-minute wait after the last push may be one foreground `sleep 120`.
+  to be reported, the thread may run a foreground `sleep 60` between reads and no faster.
 
 **Non-Goals:**
 - No change to the hook, the predicate, the run mark or its `handoff` values.
@@ -57,7 +56,7 @@ Which waits wake an idle thread, by evidence:
   `background` 0 and is blocked once; the rule text says that is a correct reason to end the turn, so
   the agent ends it again instead of polling. The predicate's own line ("The next stop in this phase is not blocked.") already guarantees the
   second end passes.
-- **`gh pr checks --watch` as the fallback.** It blocks in the foreground and returns by itself when the
+- **`gh pr checks --watch --required` as the fallback.** It blocks in the foreground and returns by itself when the
   checks finish; it is one command, not a loop the agent writes. It runs with the host's longest timeout,
   and only once the Ready gate's required checks are reported for the head, since it exits at once with
   `no checks reported` before then. `watch_pull_request` is called once with `until: "checks"`.
@@ -87,9 +86,10 @@ Which waits wake an idle thread, by evidence:
   per phase; the rule asks the agent to say what it waits for, which leaves a trace in the thread.
 - [At such a wait the verify gate or the finalize stop may block as well] → Those blocks carry their own
   text and are unchanged; the conductor rule speaks only for the conductor stop ("this stop").
-- [The watch wakes only on required checks, or never when none is required] → After a wake that leaves
-  a check unfinished, or with no required check, the thread runs `gh pr checks --watch` in the
-  foreground; `watch_pull_request` is called once per wait.
+- [The watch wakes only on required checks, or never when none is required] → Only required checks
+  gate the PR (owner's decision at the head review): the schema's Ready gate reads
+  `gh pr checks <n> --required` and, with none required, reads no checks; a check that is not required
+  is not waited for. `watch_pull_request` is called once per wait.
 
 ## Migration Plan
 
