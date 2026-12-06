@@ -1,6 +1,6 @@
 ## 1. Conductor: tests first
 
-- [ ] 1.1 In `tests/integrations/project-conductor/judge.test.mts`, add cases with "Run phase" and the report's phase and `seq` as parameters: an implement report from the "Run thread" for the current "Attempt" on `implement` → `check`; on `care` → `handled`; a wrong `seq` on `implement` still → `check` (design §6 `handled`, §7). Run `pnpm run test:integration` and confirm they pass against the unchanged Judge (they pin today's ranks).
+- [x] 1.1 In `tests/integrations/project-conductor/judge.test.mts`, add cases with "Run phase" and the report's phase and `seq` as parameters: an implement report from the "Run thread" for the current "Attempt" on `implement` → `check`; on `care` → `handled`; a wrong `seq` on `implement` still → `check` (design §6 `handled`, §7). Run `pnpm run test:integration` and confirm they pass against the unchanged Judge (they pin today's ranks).
 - [ ] 1.2 Add `tests/integrations/project-conductor/switch-care.test.mts` with the fence cases below. It is written to fail until group 2 lands, and it extracts the documented fences from `skills/project-conductor/references/run-github.md` with a copy of `fenceStartingWith` from `judge.test.mts` (a private function there), as that test does. New fences of group 2 must not repeat the strings `attempt-print.test.mts` requires once each (`"assignees=`, `"launch-key=`, `end)"' <work>/board.json`), since existing tests are not changed.
   - **Half-done fence with `<phase>`:**
     - an implement report finds an apply message with another `Head:` (→ `true`);
