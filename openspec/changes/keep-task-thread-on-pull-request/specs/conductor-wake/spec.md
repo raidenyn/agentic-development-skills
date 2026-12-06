@@ -44,7 +44,7 @@ Every wake SHALL end with a report that lists:
 - the threads settled, and every issue labelled for a merge that left it open;
 - the items started, with their thread ids;
 - the items not started, each with its reason;
-- the answer given to each report, `earlier-attempt` and `care` included;
+- the answer given to each report, `earlier-attempt`, `care` and `phase-unknown` included;
 - half-made claims;
 - the state of the triggers when this wake changed them or checked them;
 - gaps with their owner steps.
@@ -82,11 +82,11 @@ When a report has phase implement, "Run phase" is implement, the sender is "Run 
 - **THEN** it prints the `seq` stop, and no head is read
 
 ### Requirement: Half-done switch found for an implement report
-When "Run phase" is plan and the "Run thread"'s report for the current "Attempt" has phase implement, Switch's half-done check SHALL match the apply message by its `Launch key:` and `Phase: implement` lines, with any `Head:`; for a plan report it SHALL match both the `Launch key:` and `Head:` lines. On a match the conductor SHALL answer `finish-switch` and write "Run phase" implement and read it back; for an implement report only, it SHALL then judge the same report in the same wake against "Run phase" implement, a stop there recording "Resume in phase: implement". Every stop written later in the same wake for that item SHALL record the "Run phase" last read back for it in the wake, not the board read's value; when a "Run phase" write of the wake for the item (the `finish-switch` write of implement or the `care` write) or its read-back fails, the item SHALL get no continuation and no later stop in that wake. A plan report's `finish-switch` SHALL end there, as today.
+When "Run phase" is plan and the "Run thread"'s report for the current "Attempt" has phase implement, Switch's half-done check SHALL match the apply message by its `Launch key:` and `Phase: implement` lines, with any `Head:`; for a plan report it SHALL match both the `Launch key:` and `Head:` lines. On a match the conductor SHALL answer `finish-switch` and write "Run phase" implement and read it back; for an implement report only, it SHALL then judge the same report in the same wake against "Run phase" implement, a stop there recording "Resume in phase: implement". Every stop written later in the same wake for that item SHALL record the "Run phase" last read back for it in the wake, not the board read's value; when a "Run phase" write of the wake for the item (the `finish-switch` write of implement or the `care` write) or its read-back fails, the item SHALL get no continuation and no later stop in that wake, whatever the later report's route (foreign sender and later attempt included), each such report being answered `phase-unknown`. A plan report's `finish-switch` SHALL end there, as today.
 
 #### Scenario: Finish-switch read-back fails
 - **WHEN** the half-done check matches an implement report, the write of "Run phase" implement succeeds but its read-back fails, and a later report in the same wake would stop the same item
-- **THEN** the report is not judged again in that wake and no stop is written for the item; the next wake judges its reports again
+- **THEN** the report is not judged again in that wake, the later report is answered `phase-unknown` and no stop is written for the item; the next wake judges its reports again
 
 #### Scenario: Care report after a lost implement write
 - **WHEN** the apply instruction was sent for head A, the "Run phase" write failed, and the thread's care report names head B, the remote head

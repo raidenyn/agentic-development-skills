@@ -53,11 +53,11 @@ The entry line in the PR body's `## Conductor run` section (created at the end o
 missing) moves through these states, each written by reading the body (`gh pr view <n> --json body`),
 editing that line and `gh pr edit <n> --body-file`, keeping the rest of the body. The thread finds its
 PR by its branch (`git branch --show-current`, which the worktree check pins to `Branch`):
-`gh pr list --repo <repo> --head <branch> --state all --json number,state,isDraft,isCrossRepository,closingIssuesReferences`,
+`gh pr list --repo <repo> --head <branch> --state all --json number,state,isDraft,isCrossRepository,closingIssuesReferences,body`,
 keeping the PRs that are not cross-repository and whose closing references hold the task's issue. The
 one open PR among them is the task's PR (one task, one pull request; a restarted attempt reuses the
 branch, and finalize counts only an open PR). With none open, a merged or closed PR is the task's PR
-only when its body holds a line of the current attempt (`Care: attempt <n>,`); a PR of an earlier
+only when its body holds a line of the current attempt (`Care: attempt <n>,` or `Care: attempt <n>;`); a PR of an earlier
 attempt never is. Otherwise there is no PR yet. A failed lookup is retried once; a second failure, or
 several open matching PRs, asks the owner by `task-run`'s ask handshake ("look it up
 again"), so a wake that needed a fix is never dropped silently: the question holds the issue as
@@ -150,14 +150,23 @@ conductor's instruction texts (and their tests) for no gain; the line's form is 
 
 ### Routing a turn in a conductor run
 
-A PR wake or an owner's message arrives as a plain message, so `task-run` routes such a turn, in this
-order, by the PR, the issue, the mark and the PR body, never by `handoff` alone (the answer handshake
-resets it to `null` in every phase). Routing applies only to a PR wake, and to an owner's message in a
-thread whose mark is its own run's: the mark's `launchKey` equals the thread's title (read with
-`t3_thread_configure` with no arguments). A start or apply instruction follows Hand-offs as today,
-and the owner's reply to a plain stop (a stop before the phase's mark is written, as on a dirty
-worktree of attempt 2) is not routed: the plain stop waits in the thread as today.
+A PR wake or an owner's message arrives as a plain message, so `task-run` routes such a turn by the
+issue, the mark, the PR and the PR body, never by `handoff` alone (the answer handshake resets it to
+`null` in every phase). Every routed turn, a PR wake or an owner's message alike, first checks that
+the mark is its own run's: the mark's `launchKey` equals the thread's title (`t3_thread_read` with
+`threadId` from `t3_thread_configure` with no arguments and `limit` 1, `thread.title`, as the
+conductor's Identity step reads it). When it does not, the turn is not routed: a PR wake changes
+nothing and ends the turn. A start or apply instruction follows Hand-offs as today. In phase `plan`
+routing adds nothing: the turn follows Hand-offs as today, so an owner's reply to a plain stop there
+(a failed worktree check, a stop before the mark) is handled as today. In `implement`, an owner's
+reply to a plain stop (a failed follow-up write) routes by the entry line like any message; with no
+line it resumes the implement phase, which retries the follow-up write.
 
+0. **Before the PR lookup.** A PR wake while `handoff` is `waiting` changes nothing, the mark
+   included, and asks nothing; the thread ends the turn. An owner's message that answers a question
+   of this thread runs the answer handshake first (`ask-owner-github.md` Answer already handles a
+   mark that Ask step 5 failed to set to `waiting`), so a lookup failure asked about after it never
+   lands on top of a pending question. Then the routes below, with the PR lookup.
 1. **The task's PR is merged or closed** (the PR lookup of Care entry, which counts a merged or closed
    PR only when it holds this attempt's line; with no PR yet this route does not apply), a wake or an
    owner's message alike: the run's work ends: nothing more is written, sent or called after the
@@ -166,12 +175,10 @@ worktree of attempt 2) is not routed: the plain stop waits in the thread as toda
    arming turn itself, whose arming merged the PR at once, still makes steps 2 to 5 of the entry
    within that turn; a later turn that finds the PR merged ends here even when the entry was not
    finished, and the conductor's Settle step handles the merged work.
-2. **An owner's answer or a PR wake while waiting.** An owner's message that answers a question of
-   this thread runs the answer handshake (`ask-owner-github.md` Answer already handles a mark that
-   Ask step 5 failed to set to `waiting`), then goes on at once by route 4, as the requirement "Go on
-   after the owner's answer" says: route 3 never holds an owner's message. A PR wake while `handoff`
-   is `waiting` changes nothing, the mark included; the thread ends the turn.
-3. **A PR wake while `blocked` is on the issue** (labels read with `gh issue view <n> --json labels`)
+2. **After an owner's answer:** it goes on at once by route 4, as the requirement "Go on after the
+   owner's answer" says: route 3 never holds an owner's message.
+3. **A PR wake while `blocked` is on the issue** (labels read with `gh issue view <n> --json labels`; a failed read counts as `blocked`, the safe
+   side, as Ask step 1 takes it)
    and the mark is not `waiting`: a conductor stop (its label may come without its comment) or the
    owner holds the issue, so the wake changes nothing on GitHub; the thread says in its thread "This
    pull request wake was not handled because `blocked` holds the issue; tell this thread to go on once
@@ -206,6 +213,8 @@ worktree of attempt 2) is not routed: the plain stop waits in the thread as toda
 everything below. Otherwise, after an answer handshake on an open PR (route 1 leaves the mark as the handshake leaves
 it), when the entry line is complete, the thread
 records `pr-armed` again, also when the turn then changes nothing on GitHub (the mark is local). A
+turn that writes `; ended by the owner.` also records `pr-armed`: the thread's work for the attempt
+is handed off, and the conductor-run stop hook does not hold it. A
 turn of routes 1 to 3 that ran no handshake leaves the mark as it is.
 
 A thread that died mid-turn (no turn ends, no wake comes) is a dead thread: restarting it is #44's.
@@ -224,7 +233,7 @@ back to item 4, after the head review):
 
 1. **Step 9's guard.** A `Head review stopped` line without `, cleared` stops for the owner (Ask)
    before any write; a cleared one resumes by step 9's own clear rules first.
-2. **Step 11's Monitoring, Push and Ready gate rules only**; fixes are counted as in 4. The Review
+2. **Step 11's Monitoring, Push and Ready gate rules only**; fixes are counted as in Decision 4 (Fix attempts). The Review
    and Auto-merge rules wait for item 4.
 3. **Head review.** When the ready gate holds and no `Head review: ` line names the PR's current head,
    step 9's review of that head. The repository's `head-review` check (the hooked-rules check, which
@@ -289,9 +298,12 @@ push would reach: the distinct listed shas for that root cause that are ancestor
 `HEAD` about to be pushed (the landed ones plus the fixes in this push). When it would exceed 5, the
 thread pushes nothing: it is the Ask of the new policy row. The same count is checked before a fix is
 made: when the root cause already has 5 landed fixes and its check fails again, the thread makes no
-sixth fix and asks at once; a fix commit made but not pushed (a lost turn) is removed from the ledger
-and reset away before the Ask (`git reset --keep origin/<branch>`), so it never rides along with a
-later push. So when a required check fails again
+sixth fix and asks at once. A fix commit made but not pushed (a lost turn) stays local and listed; the
+push check above keeps it from landing, and the owner's answer decides it. The Ask offers: "go on",
+which writes a new ledger line for the same root cause, `- attempt <n>, <root cause> (go-on <k>):`,
+whose count starts at 0 (the earlier line stays as the record), so up to 5 more fixes may land; or
+"take over", which writes `; ended by the owner.` on the entry line, so the thread changes nothing
+for the rest of the attempt. So when a required check fails again
 after five landed fixes, no sixth lands. A restarted attempt reuses the pull request but writes its own lines. The count
 covers every fix of a failing required check in a conductor run from the draft pull request on
 (finalize steps 8–11, before and after arming), as the policy row's "counted across pushes for the
@@ -325,7 +337,7 @@ Every earlier row stays unchanged. `superspec-onboarding`'s conductor-row requir
   write or read-back is reported like a failed Act step: nothing more is written, and the report is
   judged again at the next wake (it is still the newest kept report).
 - **Wake report.** The Report answers line's answer list gains `care`, with the item's thread id as
-  its detail.
+  its detail, and `phase-unknown`, with the failed write as its detail.
 - **Half-done switch with an implement report.** If Act sent the apply instruction but its "Run phase"
   write failed, the thread can ship and send its care report while "Run phase" still reads `plan`.
   The Judge routes that report `check` (implement ranks above plan), and today's half-done check
@@ -340,9 +352,11 @@ Every earlier row stays unchanged. `superspec-onboarding`'s conductor-row requir
   not the board read's `plan`. Every later stop for that item in the same wake records the "Run
   phase" last read back for it, never the board read's snapshot. When a "Run phase" write of that wake for the item,
   the `finish-switch` write of `implement` or the `care` write, or its read-back fails, the phase is
-  unknown: the wake appends the item's id to `<work>/phase-unknown.txt`, and the decision fence's first
-  run, given that file, prints `skip` for a listed item before any other answer, so the item gets no
-  continuation and no later stop in that wake; the next wake judges its reports again. The half-done check's fence gains a `<phase>` argument; its plan behaviour is
+  unknown: the wake appends the item's id to `<work>/phase-unknown.txt`. Advance's one-at-a-time rule
+  checks that file before it answers any further report of a listed item, whatever its route
+  (`stop foreign-sender` and `stop wrong-attempt` from `judged.tsv` included, not only the decision
+  fence's stops): a listed item gets no continuation and no stop in that wake, and its report is
+  answered `phase-unknown`; the next wake judges its reports again. The half-done check's fence gains a `<phase>` argument; its plan behaviour is
   unchanged.
 - **Answer order** (Advance step 3 and the Switch table): `care` goes right after `act`, before
   `not-idle`. `report-only` names "a matching report for a phase after implement".
@@ -372,9 +386,11 @@ Every earlier row stays unchanged. `superspec-onboarding`'s conductor-row requir
   `stop`, match → `read-head`; second run: moved head → `stop`, match → `care`) and for a plan report
   (match → `wait`); runs the Care write fence with a stub
   `gh` on `PATH` that records its arguments and returns an item with `runPhase` `care` for `reread`,
-  checking the `item-edit` arguments and the `run-phase=care` read-back; and a wake where the stub
-  fails the `care` read-back and a later report (a foreign sender) would stop the same item: no stop
-  comment is written for it.
+  checking the `item-edit` arguments and the `run-phase=care` read-back. The `phase-unknown.txt`
+  check is a small fence of its own (`<work>/phase-unknown.txt`, item id → `answer` or
+  `phase-unknown`), run before every answer of Advance: its test lists an item whose `care` read-back
+  failed and checks that a later `stop foreign-sender` report of that item gets `phase-unknown` and
+  no stop comment.
 - `tests/integrations/superspec-setup/reminder.test.mts`: 17 decision rows in all (16 today), six
   conductor rows, the new row's phrase,
   and the template's table rows equal to those of `openspec/decision-policy.md`.
