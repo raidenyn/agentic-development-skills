@@ -55,8 +55,10 @@ editing that line and `gh pr edit <n> --body-file`, keeping the rest of the body
 PR by its branch (`git branch --show-current`, which the worktree check pins to `Branch`):
 `gh pr list --repo <repo> --head <branch> --state all --json number,state,isDraft,isCrossRepository,closingIssuesReferences`,
 keeping the PRs that are not cross-repository and whose closing references hold the task's issue. One
-is the task's PR (one task, one pull request); none means no PR yet; several, or a failed lookup,
-change nothing in that turn and are said in the thread.
+is the task's PR (one task, one pull request); none means no PR yet. A failed lookup is retried once;
+a second failure, or several matching PRs, asks the owner by `task-run`'s ask handshake ("look it up
+again"), so a wake that needed a fix is never dropped silently: the question holds the issue as
+`blocked` and the owner's answer starts a turn that looks the PR up again.
 
 1. **Arming.** When finalize first reaches its arming point in this attempt (step 10's or step 11's
    Auto-merge rule, whether it then makes the `gh pr merge --auto` call or finds auto-merge already on)
@@ -125,12 +127,13 @@ in no contract), so the conductor writes `care` only for a thread that holds a w
   longer cares.
 - **Writing the end.** The answer turn writes `; ended by the owner.` (or the whole line above when
   there is no line) before its answer handshake, while the mark still reads `waiting`; a failed write
-  is retried once and then asks again with only "retry the write", so the mark never leaves
-  `waiting` before the end is on the PR body. That second question is asked in the thread only: it
-  posts no issue comment and touches no label, and it updates the mark's `question` (still
-  `waiting`). The issue's newest agent comment stays the first question, or a conductor stop that
-  came after it, so the one answer handshake, run once the end is written, decides on `blocked` from
-  it as it would have for the first question.
+  is retried once; a second failure tells the owner in the thread that the end could not be written
+  and that their next answer retries it, and ends the turn. It is no new question: it posts no issue
+  comment, touches no label and leaves the mark exactly as it is (`waiting`, the first question's
+  `question` with any `(not posted to the issue) ` prefix). So the one answer handshake, run once the
+  end is written, decides on `blocked` from the same mark and the same comments as it would have for
+  the first question; a conductor stop whose label came without its comment is the handshake's
+  existing case, unchanged by this design.
 - Every entry question records what the turn did and saw, and the answer turn acts on that record and
   on the line, not on memory.
 
@@ -150,7 +153,8 @@ resets it to `null` in every phase):
 1. **The PR is merged or closed** (the PR lookup of Care entry; with no PR yet this route does not
    apply), on any turn after the arming turn,
    a wake or an owner's answer alike: the run's work ends: nothing more is written, sent or called
-   after the answer handshake (when there is one), and the mark is left as it is. The arming turn
+   after the answer handshake (when there is one), and the mark is left as that handshake leaves it
+   (`handoff` null); `pr-armed` is not restored, since this route wins over the hand-off rule below. The arming turn
    itself, whose arming merged the PR at once, still makes steps 2 to 5 of the entry.
 2. **`handoff` `waiting`:** a PR wake changes nothing, the mark included; the thread ends the turn. An
    owner's answer runs the answer handshake, then goes on by the routes below.
@@ -182,7 +186,8 @@ resets it to `null` in every phase):
    order, records each on the line, and completes it only when both are confirmed.
 
 **Hand-off at the end of a turn.** A turn that asks the owner ends with `waiting`, which wins over
-everything below. Otherwise, after an answer handshake, when the entry line is complete, the thread
+everything below. Otherwise, after an answer handshake on an open PR (route 1 leaves the mark as the handshake leaves
+it), when the entry line is complete, the thread
 records `pr-armed` again, also when the turn then changes nothing on GitHub (the mark is local). A
 turn of routes 1 to 3 that ran no handshake leaves the mark as it is.
 
@@ -305,8 +310,9 @@ Every earlier row stays unchanged. `superspec-onboarding`'s conductor-row requir
   goes on with steps 2 and 3 for the same report in the same wake, now against "Run phase" implement, so a matching care report also
   gets `care`; a stop in that continuation records "Resume in phase: implement", the phase read back,
   not the board read's `plan`. Every later stop for that item in the same wake records the "Run
-  phase" last read back for it, never the board read's snapshot. When the `care` write or its read-back
-  fails, the phase is unknown: the item gets no later stop in that wake, and the next wake judges its
+  phase" last read back for it, never the board read's snapshot. When a "Run phase" write of that wake for the item,
+  the `finish-switch` write of `implement` or the `care` write, or its read-back fails, the phase is
+  unknown: the item gets no continuation and no later stop in that wake, and the next wake judges its
   reports again. The half-done check's fence gains a `<phase>` argument; its plan behaviour is
   unchanged.
 - **Answer order** (Advance step 3 and the Switch table): `care` goes right after `act`, before
