@@ -647,6 +647,11 @@ test('a cleared-stop recovery writes one body edit and watches before the report
   assert.match(route, /bare arming line whose.*Head review:.*line names.*items 2 and 3/is);
   assert.match(route, /even when no `Head review stopped` line remains/);
   assert.ok(route.indexOf('items 2 and 3') < route.indexOf('Do not send the report'), route);
+  assert.match(
+    route,
+    /when the ready gate already holds and no required checks are pending, review that head now, write the `Head review:` line/i,
+  );
+  assert.ok(route.indexOf('review that head now') < route.indexOf('only when required checks are pending'), route);
   assert.match(route, /until: "merged"`? watch.*without entry step 4's report/is);
   assert.match(route, /Do not send the report until a `Head review:` line names the reviewed head/);
   const careTurn = writeSection(care, '## A care turn', '## Fix attempts');
@@ -662,6 +667,15 @@ test('a cleared-stop recovery writes one body edit and watches before the report
   assert.match(
     apply,
     /bare arming line whose current head no `Head review:` line names goes on through Monitoring\/Push\/Ready gate and Head review/,
+  );
+  assert.match(
+    apply,
+    /Before resuming either an uncleared or an already cleared stop, write or reconcile this attempt's bare arming line/,
+  );
+  assert.match(apply, /earlier-attempt shortcut is not taken while that line is absent or names another head/);
+  assert.match(
+    apply,
+    /when a merge push leaves no required checks pending, review the merged head and write the `Head review:` line in the same turn/,
   );
   assert.match(apply, /until: "merged"`? watch and end without the care report/);
   assert.ok(apply.indexOf('processes the same stop guard') < apply.indexOf('then hand off'), apply);
