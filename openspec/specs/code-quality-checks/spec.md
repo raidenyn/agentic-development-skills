@@ -178,11 +178,15 @@ A runtime module load the static scanner cannot see SHALL be listed as an explic
 - **THEN** the plan includes `tests/support/source-tool.test.mts`
 
 ### Requirement: The verify gate runs related tests: Markdown and skill files
-A changed `skills/**` path or `.claude-plugin/marketplace.json` SHALL run `node scripts/skills.mts validate`; `AGENTS.md` and `.agents/hooked-rules/*.md` SHALL run the pointer check; other Markdown and `openspec/**` SHALL run no check.
+A changed `skills/**` path or `.claude-plugin/marketplace.json` SHALL run `node scripts/skills.mts validate`; a changed path under `skills/<name>/` other than `skills/<name>/assets/` SHALL also run the unit test `scripts/skill-tests/<name>.test.mts` when that file exists; `AGENTS.md` and `.agents/hooked-rules/*.md` SHALL run the pointer check; other Markdown and `openspec/**` SHALL run no check.
 
 #### Scenario: Docs-only change
 - **WHEN** the changed list contains `skills/feature-rfc/SKILL.md`, or `AGENTS.md`, or only `README.md`
 - **THEN** the plan contains `node scripts/skills.mts validate`, or the pointer check, or nothing, respectively, and no test
+
+#### Scenario: A skill with a content test
+- **WHEN** the changed list contains `skills/agent-harness-telemetry/references/events.md` and `scripts/skill-tests/agent-harness-telemetry.test.mts` exists
+- **THEN** the plan contains `node scripts/skills.mts validate` and the unit runner with `scripts/skill-tests/agent-harness-telemetry.test.mts`
 
 ### Requirement: The verify gate runs related tests: preload, deleted and unknown paths
 A change to `tests/support/unit-preload.mts` or any path in its import closure SHALL run every unit test. A deleted path SHALL NOT become a Biome argument; the build check and type check still run. A changed path the mapping does not know, a fixture, and a full run with no changed list SHALL run `FULL_CHECKS`.
