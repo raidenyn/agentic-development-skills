@@ -647,11 +647,9 @@ test('a cleared-stop recovery writes one body edit and watches before the report
   assert.match(route, /bare arming line whose.*Head review:.*line names.*items 2 and 3/is);
   assert.match(route, /even when no `Head review stopped` line remains/);
   assert.ok(route.indexOf('items 2 and 3') < route.indexOf('Do not send the report'), route);
-  assert.match(
-    route,
-    /when the ready gate already holds and no required checks are pending, review that head now, write the `Head review:` line/i,
-  );
-  assert.ok(route.indexOf('review that head now') < route.indexOf('only when required checks are pending'), route);
+  assert.match(route, /when the ready gate already holds, review that head now, write the `Head review:` line/i);
+  assert.ok(route.indexOf('review that head now') < route.indexOf('only when the gate does not hold'), route);
+  assert.match(route, /An entry already past arming .*never rewritten as bare/is);
   assert.match(route, /until: "merged"`? watch.*without entry step 4's report/is);
   assert.match(route, /Do not send the report until a `Head review:` line names the reviewed head/);
   const careTurn = writeSection(care, '## A care turn', '## Fix attempts');
@@ -659,6 +657,7 @@ test('a cleared-stop recovery writes one body edit and watches before the report
     careTurn,
     /cleared stop's resume that pushes a new head writes the `Head review:` line and the attempt's bare arming line.*in one PR-body edit/is,
   );
+  assert.match(careTurn, /only when the entry is absent or bare/);
   assert.match(careTurn, /call the standing `until: "merged"` watch/);
   const apply = writeSection(await readFile(TASK_RUN, 'utf8'), '**Apply.**', '**Care.**');
   assert.match(apply, /reply processes the same stop guard before the hand-off, watch and report/i);
@@ -670,12 +669,14 @@ test('a cleared-stop recovery writes one body edit and watches before the report
   );
   assert.match(
     apply,
-    /Before resuming either an uncleared or an already cleared stop, write or reconcile this attempt's bare arming line/,
+    /Before resuming either an uncleared or an already cleared stop, when this attempt has no `Care:` line or only a bare `arming <sha>` line, write or reconcile/,
   );
-  assert.match(apply, /earlier-attempt shortcut is not taken while that line is absent or names another head/);
+  assert.match(apply, /an entry already past arming .*never rewritten/is);
+  assert.match(apply, /or this attempt's entry is only a bare `arming <sha>` line that names another head/);
+  assert.match(apply, /earlier-attempt shortcut is not taken while the line is absent or names another head/);
   assert.match(
     apply,
-    /when a merge push leaves no required checks pending, review the merged head and write the `Head review:` line in the same turn/,
+    /when a merge push leaves the Ready gate holding \(no failing or unfinished required check, no conflict, no unaddressed write-access comment\), review the merged head and write the `Head review:` line in the same turn/,
   );
   assert.match(apply, /until: "merged"`? watch and end without the care report/);
   assert.ok(apply.indexOf('processes the same stop guard') < apply.indexOf('then hand off'), apply);
