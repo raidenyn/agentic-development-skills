@@ -25,6 +25,16 @@ export interface EventPayload {
   afterCompact?: boolean;
   // turn.end: running background subagents.
   background?: number;
+  // tool.after of a call that starts a child (a subagent tool call, a backgrounded shell call):
+  // whether it runs on in the background, and its agent, task or child session id when known.
+  launch?: { background: boolean; id?: string };
+  // root turn.end: the ids of the session's background tasks still running, only when the host
+  // gave the list (on OpenCode always, settling children included).
+  backgroundIds?: string[];
+  // root events: ids of background children whose completion notice arrived.
+  finishedIds?: string[];
+  // Claude Code root prompt: ids of agents whose interim notice says they wait on their own work.
+  waitingIds?: string[];
   [field: string]: unknown;
 }
 

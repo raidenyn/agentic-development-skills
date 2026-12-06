@@ -1,0 +1,30 @@
+{
+  "session_id": "31666a56-1d4d-4d18-a1ff-abd985bf1288",
+  "transcript_path": "/HOME/.claude/projects/SESSION.jsonl",
+  "cwd": "/REPO",
+  "prompt_id": "343b8bd6-a99a-40e7-8d7c-665030bf608d",
+  "permission_mode": "bypassPermissions",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "SendMessage",
+  "tool_input": {
+    "to": "a652a96a7b1e196ff",
+    "summary": "Ask eta to reply ETA-3",
+    "message": "Reply ETA-3."
+  },
+  "tool_response": {
+    "success": true,
+    "message": "Resuming agent a652a96",
+    "resumedAgentId": "a652a96a7b1e196ff",
+    "revivedAgentId": "a652a96a7b1e196ff",
+    "pin": {
+      "id": "a652a96a7b1e196ff",
+      "name": "a652a96a7b1e196ff",
+      "ref": "b52a2a"
+    }
+  },
+  "tool_use_id": "toolu_014ThM5AhNvDRYkHxAVxSi9D",
+  "duration_ms": 93
+}

@@ -1,0 +1,20 @@
+{
+  "session_id": "a3bcf6e8-d6be-4ac8-a660-1a4a0075fc4c",
+  "transcript_path": "/HOME/.claude/projects/SESSION.jsonl",
+  "cwd": "/REPO",
+  "prompt_id": "cb8186b8-098c-4f48-ac2b-95f543e5306b",
+  "permission_mode": "bypassPermissions",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PreToolUse",
+  "tool_name": "Agent",
+  "tool_input": {
+    "description": "beta",
+    "prompt": "Run Bash `sleep 5; echo beta` and reply BETA-OK.",
+    "subagent_type": "general-purpose",
+    "model": "haiku",
+    "run_in_background": true
+  },
+  "tool_use_id": "toolu_01XF3UP9U9cM6m5Sb9ugjh3c"
+}

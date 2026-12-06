@@ -1,0 +1,37 @@
+{
+  "session_id": "a3bcf6e8-d6be-4ac8-a660-1a4a0075fc4c",
+  "transcript_path": "/HOME/.claude/projects/SESSION.jsonl",
+  "cwd": "/REPO",
+  "prompt_id": "cb8186b8-098c-4f48-ac2b-95f543e5306b",
+  "permission_mode": "bypassPermissions",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "Stop",
+  "stop_hook_active": false,
+  "last_assistant_message": "WAITING",
+  "background_tasks": [
+    {
+      "id": "bhrt5ppwy",
+      "type": "shell",
+      "status": "running",
+      "description": "sleep 20; echo BGDONE",
+      "command": "sleep 20; echo BGDONE"
+    },
+    {
+      "id": "a6b4fb2e49f4b803d",
+      "type": "subagent",
+      "status": "running",
+      "description": "alpha",
+      "agent_type": "general-purpose"
+    },
+    {
+      "id": "abc1c465adf2e3df8",
+      "type": "subagent",
+      "status": "running",
+      "description": "beta",
+      "agent_type": "general-purpose"
+    }
+  ],
+  "session_crons": []
+}

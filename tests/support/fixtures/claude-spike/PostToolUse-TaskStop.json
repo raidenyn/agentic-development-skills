@@ -1,0 +1,23 @@
+{
+  "session_id": "e921fb4a-ce7e-4572-a3f8-06d23a222361",
+  "transcript_path": "/HOME/.claude/projects/SESSION.jsonl",
+  "cwd": "/REPO",
+  "prompt_id": "ae162fd5-dbd4-4d12-bddb-4b734165a450",
+  "permission_mode": "bypassPermissions",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "TaskStop",
+  "tool_input": {
+    "task_id": "aa8bbfe3005c4e612"
+  },
+  "tool_response": {
+    "message": "Successfully stopped task: aa8bbfe3005c4e612 (eps)",
+    "task_id": "aa8bbfe3005c4e612",
+    "task_type": "local_agent",
+    "command": "eps"
+  },
+  "tool_use_id": "toolu_01GH2vbxd7HZqvTkN7ifofjv",
+  "duration_ms": 9
+}

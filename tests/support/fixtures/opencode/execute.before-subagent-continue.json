@@ -1,0 +1,14 @@
+{
+  "tool": "subagent",
+  "codemode": false,
+  "sessionID": "ses_db8b7be46ffed4PsFvLgFrO038",
+  "agent": "build",
+  "messageID": "msg_247489fc3001PMKxMBt3hIRLGY",
+  "id": "call_6dd1f518c5b640c08c86e50c72fdfa76",
+  "input": {
+    "agent": "general",
+    "description": "Append second test line",
+    "sessionID": "ses_db8b78875ffex0BCMT8hAcouTH",
+    "prompt": "Append the line two to a.md, then reply A-TWO."
+  }
+}

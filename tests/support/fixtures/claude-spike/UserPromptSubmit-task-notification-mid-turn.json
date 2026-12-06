@@ -1,0 +1,9 @@
+{
+  "session_id": "7bb07313-90c0-451c-81fd-35eabd253677",
+  "transcript_path": "/HOME/.claude/projects/SESSION.jsonl",
+  "cwd": "/REPO",
+  "prompt_id": "931b9bfd-eeff-4318-9d29-ad59264329de",
+  "permission_mode": "bypassPermissions",
+  "hook_event_name": "UserPromptSubmit",
+  "prompt": "<task-notification>\n<task-id>bt1vfvvk8</task-id>\n<tool-use-id>toolu_01LqRs15x8AqjTCMZ9cqa5fH</tool-use-id>\n<output-file>/SCRATCH/tasks/bt1vfvvk8.output</output-file>\n<status>completed</status>\n<summary>Background command \"Run background review command\" completed (exit code 0)</summary>\n</task-notification>"
+}

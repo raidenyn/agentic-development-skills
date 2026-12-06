@@ -1,0 +1,9 @@
+{
+  "session_id": "a3bcf6e8-d6be-4ac8-a660-1a4a0075fc4c",
+  "transcript_path": "/HOME/.claude/projects/SESSION.jsonl",
+  "cwd": "/REPO",
+  "prompt_id": "cb8186b8-098c-4f48-ac2b-95f543e5306b",
+  "agent_id": "abc1c465adf2e3df8",
+  "agent_type": "general-purpose",
+  "hook_event_name": "SubagentStart"
+}

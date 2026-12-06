@@ -1,0 +1,28 @@
+{
+  "id": "evt_247489f7a001HpOX7sw3nsCi30",
+  "created": 1796492271482,
+  "type": "session.inbox.enqueued",
+  "durable": {
+    "aggregateID": "ses_db8b7be46ffed4PsFvLgFrO038",
+    "seq": 43,
+    "version": 1
+  },
+  "data": {
+    "sessionID": "ses_db8b7be46ffed4PsFvLgFrO038",
+    "inboxID": "msg_2474877cf001ilYRDRPgKRQ9h0",
+    "item": {
+      "type": "synthetic",
+      "payload": {
+        "text": "<background-result kind=\"subagent\" sessionID=\"ses_db8b78875ffex0BCMT8hAcouTH\" state=\"completed\" description=\"Write first test line\">\nA-OK\n</background-result>",
+        "description": "Write first test line",
+        "metadata": {
+          "source": "subagent",
+          "childID": "ses_db8b78875ffex0BCMT8hAcouTH",
+          "agent": "General",
+          "state": "completed"
+        }
+      },
+      "delivery": "steer"
+    }
+  }
+}

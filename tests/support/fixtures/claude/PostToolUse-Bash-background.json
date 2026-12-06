@@ -1,0 +1,26 @@
+{
+  "session_id": "a3bcf6e8-d6be-4ac8-a660-1a4a0075fc4c",
+  "transcript_path": "/HOME/.claude/projects/SESSION.jsonl",
+  "cwd": "/REPO",
+  "prompt_id": "cb8186b8-098c-4f48-ac2b-95f543e5306b",
+  "permission_mode": "bypassPermissions",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "sleep 20; echo BGDONE",
+    "run_in_background": true
+  },
+  "tool_response": {
+    "stdout": "",
+    "stderr": "",
+    "interrupted": false,
+    "isImage": false,
+    "noOutputExpected": false,
+    "backgroundTaskId": "bhrt5ppwy"
+  },
+  "tool_use_id": "toolu_013vZbNSjw1yQ2Mwa6E6jHoZ",
+  "duration_ms": 69
+}

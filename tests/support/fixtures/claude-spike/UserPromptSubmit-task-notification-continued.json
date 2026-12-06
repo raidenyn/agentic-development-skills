@@ -1,0 +1,9 @@
+{
+  "session_id": "31666a56-1d4d-4d18-a1ff-abd985bf1288",
+  "transcript_path": "/HOME/.claude/projects/SESSION.jsonl",
+  "cwd": "/REPO",
+  "prompt_id": "343b8bd6-a99a-40e7-8d7c-665030bf608d",
+  "permission_mode": "bypassPermissions",
+  "hook_event_name": "UserPromptSubmit",
+  "prompt": "<task-notification>\n<task-id>a652a96a7b1e196ff</task-id>\n<tool-use-id>toolu_014ThM5AhNvDRYkHxAVxSi9D</tool-use-id>\n<output-file>/SCRATCH/tasks/a652a96a7b1e196ff.output</output-file>\n<status>completed</status>\n<summary>Agent \"eta\" finished</summary>\n<note>A task-notification fires each time this agent stops with no live background children of its own. The user can send it another message and resume it, so the same task-id may notify more than once.</note>\n<result>ETA-3</result>\n<usage><subagent_tokens>22616</subagent_tokens><tool_uses>0</tool_uses><duration_ms>1158</duration_ms></usage>\n</task-notification>"
+}

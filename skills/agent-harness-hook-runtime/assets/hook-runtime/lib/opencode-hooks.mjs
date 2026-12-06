@@ -4,6 +4,7 @@
 import { realpathSync } from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { HOST, isId, isObject, STREAMED, toToolEvent, unique } from './opencode-event.mjs';
+import { isSubagentTool, launchFields, noteNotice, restart, settle } from './opencode-children.mjs';
 import { detached } from './opencode-records.mjs';
 import { supplyParent } from './opencode-state.mjs';
 
@@ -30,15 +31,24 @@ function prefixOf(host, state, folder) {
 
 // Native paths are relative to the session's folder: the instance's own folder, or (on a
 // worktree-only host) the folder from the session's record, also via a known parent. `patch`
-// metadata keeps resolving against the repo root inside `toToolEvent`.
+// metadata keeps resolving against the repo root inside `toToolEvent`. A subagent result's
+// tool.after carries `launch`, from the lifecycle state `noteLaunch` just updated.
 function toolEvent(host, state, records, type, input, sid) {
   const folder = records.sessionFolder(sid);
-  return toToolEvent(type, input, host.repoRoot, folder ? prefixOf(host, state, folder) : '', folder ?? host.repoRoot);
+  const event = toToolEvent(
+    type,
+    input,
+    host.repoRoot,
+    folder ? prefixOf(host, state, folder) : '',
+    folder ?? host.repoRoot,
+  );
+  if (type === 'tool.after') launchFields(state, input, sid, event);
+  return event;
 }
 
 // A subagent launch result marks the child running only if none of its own events was seen.
 function noteLaunch(host, state, input) {
-  if (input.tool !== 'subagent' || input.status !== 'completed') return;
+  if (!isSubagentTool(input.tool) || input.status !== 'completed') return;
   const meta = input.result?.metadata;
   if (!isId(meta?.sessionID) || meta.status !== 'running') return;
   if (isId(input.sessionID)) supplyParent(host, state, meta.sessionID, input.sessionID);
@@ -177,9 +187,12 @@ function applyLifecycle(host, state, marks, dispatch, sid, type, ev) {
     case 'session.execution.started':
       state.generations.set(sid, (state.generations.get(sid) ?? 0) + 1);
       state.lifecycle.set(sid, 'running');
+      restart(state, sid);
       break;
     case 'session.execution.succeeded':
       state.lifecycle.set(sid, 'idle');
+      // Settling until its own turn-end dispatch finishes without a block (design D3).
+      state.settling.add(sid);
       dispatch.enqueueTurnEnd(sid, {
         receivedAt: host.now(),
         hostCreatedAt: typeof ev.created === 'number' ? ev.created : undefined,
@@ -188,6 +201,10 @@ function applyLifecycle(host, state, marks, dispatch, sid, type, ev) {
     case 'session.execution.failed':
     case 'session.execution.interrupted':
       state.lifecycle.set(sid, 'idle');
+      settle(state, sid);
+      break;
+    case 'session.inbox.enqueued':
+      noteNotice(state, sid, ev.data);
       break;
     case 'session.compaction.started':
       detached(dispatch.compact(sid));

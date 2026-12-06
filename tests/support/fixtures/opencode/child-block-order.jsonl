@@ -1,0 +1,33 @@
+{"ms":0,"kind":"handler session.start","session":"root","id":"ses_db8b5b621ffeOTQBTisyrvHvg2"}
+{"ms":7,"kind":"handler prompt","session":"root","id":"ses_db8b5b621ffeOTQBTisyrvHvg2"}
+{"ms":21,"kind":"session.hook prompt","session":"root","id":"ses_db8b5b621ffeOTQBTisyrvHvg2"}
+{"ms":48,"kind":"session.inbox.enqueued user","session":"root","id":"ses_db8b5b621ffeOTQBTisyrvHvg2"}
+{"ms":88,"kind":"session.execution.started","session":"root","id":"ses_db8b5b621ffeOTQBTisyrvHvg2"}
+{"ms":3560,"kind":"handler tool.before subagent","session":"root","id":"ses_db8b5b621ffeOTQBTisyrvHvg2"}
+{"ms":3646,"kind":"handler session.start","session":"child","id":"ses_db8b598c2ffeaQcF2heDCyw03Y"}
+{"ms":3650,"kind":"session.hook prompt","session":"child","id":"ses_db8b598c2ffeaQcF2heDCyw03Y"}
+{"ms":3650,"kind":"handler prompt","session":"child","id":"ses_db8b598c2ffeaQcF2heDCyw03Y"}
+{"ms":3662,"kind":"session.inbox.enqueued user","session":"child","id":"ses_db8b598c2ffeaQcF2heDCyw03Y"}
+{"ms":3669,"kind":"handler tool.after subagent","session":"root","id":"ses_db8b5b621ffeOTQBTisyrvHvg2"}
+{"ms":3734,"kind":"session.execution.started","session":"child","id":"ses_db8b598c2ffeaQcF2heDCyw03Y"}
+{"ms":4965,"kind":"handler tool.before skill","session":"child","id":"ses_db8b598c2ffeaQcF2heDCyw03Y"}
+{"ms":5015,"kind":"handler tool.after skill","session":"child","id":"ses_db8b598c2ffeaQcF2heDCyw03Y"}
+{"ms":5364,"kind":"session.execution.succeeded","session":"root","id":"ses_db8b5b621ffeOTQBTisyrvHvg2"}
+{"ms":5388,"kind":"handler turn.end","background":1,"session":"root","id":"ses_db8b5b621ffeOTQBTisyrvHvg2"}
+{"ms":6460,"kind":"handler tool.before read","session":"child","id":"ses_db8b598c2ffeaQcF2heDCyw03Y"}
+{"ms":6473,"kind":"handler tool.after read","session":"child","id":"ses_db8b598c2ffeaQcF2heDCyw03Y"}
+{"ms":8031,"kind":"handler tool.before patch","session":"child","id":"ses_db8b598c2ffeaQcF2heDCyw03Y"}
+{"ms":8042,"kind":"handler tool.after patch","session":"child","id":"ses_db8b598c2ffeaQcF2heDCyw03Y"}
+{"ms":9454,"kind":"handler tool.before read","session":"child","id":"ses_db8b598c2ffeaQcF2heDCyw03Y"}
+{"ms":9485,"kind":"handler tool.after read","session":"child","id":"ses_db8b598c2ffeaQcF2heDCyw03Y"}
+{"ms":11033,"kind":"session.execution.succeeded","session":"child","id":"ses_db8b598c2ffeaQcF2heDCyw03Y"}
+{"ms":11043,"kind":"session.inbox.enqueued synthetic","session":"root","id":"ses_db8b5b621ffeOTQBTisyrvHvg2"}
+{"ms":11044,"kind":"handler turn.end","background":0,"session":"child","id":"ses_db8b598c2ffeaQcF2heDCyw03Y"}
+{"ms":11114,"kind":"session.execution.started","session":"root","id":"ses_db8b5b621ffeOTQBTisyrvHvg2"}
+{"ms":12631,"kind":"handler tool.before shell","session":"root","id":"ses_db8b5b621ffeOTQBTisyrvHvg2"}
+{"ms":12757,"kind":"handler tool.after shell","session":"root","id":"ses_db8b5b621ffeOTQBTisyrvHvg2"}
+{"ms":13995,"kind":"session.execution.succeeded","session":"root","id":"ses_db8b5b621ffeOTQBTisyrvHvg2"}
+{"ms":14004,"kind":"handler turn.end","background":0,"session":"root","id":"ses_db8b5b621ffeOTQBTisyrvHvg2"}
+{"ms":14037,"kind":"child-block-sent (resume, synthetic resume:true)","session":"child","id":"ses_db8b598c2ffeaQcF2heDCyw03Y"}
+{"ms":14038,"kind":"session.inbox.enqueued synthetic","session":"child","id":"ses_db8b598c2ffeaQcF2heDCyw03Y"}
+{"ms":14085,"kind":"session.execution.started","session":"child","id":"ses_db8b598c2ffeaQcF2heDCyw03Y"}

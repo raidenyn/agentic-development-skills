@@ -28,8 +28,10 @@ text is injected into the model's context.
 - `pointers --check` fails, or the `## Hook-delivered rules` block in `AGENTS.md` is missing or stale.
 - The handler should be installed, updated or removed.
 
-The hook runtime must be installed first, at 0.3.0 or newer. The handler's `install`, `update` and
-`check` refuse an older runtime, because only 0.3.0 arms a gate fail-closed and resolves a proof.
+The hook runtime must be installed first, at 0.8.0 or newer. The handler's `install`, `update` and
+`check` refuse an older runtime, because only 0.3.0 and later arm a gate fail-closed and resolve a
+proof, and 0.8.0 adds the event fields the writable-child guard reads. Update the runtime before the
+handler.
 
 ## Rule files
 
@@ -341,6 +343,13 @@ These commands stay unseen:
 
 Aliases, functions and scripts stay unseen too.
 
+## Writable-child guard
+
+The handler denies a second writable child (a `writer` subagent or `claude -p` run) while another
+writer or a review is still running in the session; a search such as an `Explore` agent is never
+denied. It is always on and has no config key. Roles, deny texts, close rules and the known limits are
+in [references/writable-child-guard.md](references/writable-child-guard.md).
+
 ## Pointer block
 
 `node .agents/harness/hooked-rules/cli.mjs pointers` writes one line per rule, in name order, under a
@@ -379,7 +388,7 @@ so elsewhere it never blocks.
 
 ## Onboard
 
-1. **Install the hook runtime first**, by its skill's Onboard, at 0.3.0 or newer.
+1. **Install the hook runtime first**, by its skill's Onboard, at 0.8.0 or newer (on an installed runtime, its Update first).
 2. **Install the handler.** From the installed skill folder, run
    `node <skill>/assets/hooked-rules/cli.mjs install --repo <repo>`. Without `--repo` it uses the git
    checkout around the current directory. It copies the tool to `.agents/harness/hooked-rules/`, writes

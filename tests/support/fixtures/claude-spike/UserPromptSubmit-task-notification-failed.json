@@ -1,0 +1,9 @@
+{
+  "session_id": "c64297f9-e86d-4f8d-bc14-ef02aa21d4d0",
+  "transcript_path": "/HOME/.claude/projects/SESSION.jsonl",
+  "cwd": "/REPO",
+  "prompt_id": "3b0ed2fe-e1ef-4a95-ad39-e8b521ac19ee",
+  "permission_mode": "bypassPermissions",
+  "hook_event_name": "UserPromptSubmit",
+  "prompt": "<task-notification>\n<task-id>bbg47se3m</task-id>\n<tool-use-id>toolu_01FmxzzvdxGR19WFSo6ZHDjr</tool-use-id>\n<output-file>/SCRATCH/tasks/bbg47se3m.output</output-file>\n<status>failed</status>\n<summary>Background command \"Run a 2-second sleep that exits with status 3\" failed with exit code 3</summary>\n</task-notification>"
+}

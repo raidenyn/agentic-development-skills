@@ -1,0 +1,40 @@
+{
+  "session_id": "7bb07313-90c0-451c-81fd-35eabd253677",
+  "transcript_path": "/HOME/.claude/projects/SESSION.jsonl",
+  "cwd": "/REPO",
+  "prompt_id": "931b9bfd-eeff-4318-9d29-ad59264329de",
+  "permission_mode": "bypassPermissions",
+  "agent_id": "a5363fbf2924c9a63",
+  "agent_type": "general-purpose",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "SubagentStop",
+  "stop_hook_active": false,
+  "agent_transcript_path": "/HOME/.claude/projects/SESSION.jsonl",
+  "last_assistant_message": "The subagent is running in the background, and the 90-second sleep is also running in the background. I'll report once both finish.\n\nPending results:\n- The nested-bg subagent (haiku) was asked to run `sleep 40` and reply NESTED-OK. It has not reported yet.\n- The `sleep 90` command was blocked as a foreground command, so I started it in the background. When it completes I will reply DELTA-OK.",
+  "background_tasks": [
+    {
+      "id": "a5363fbf2924c9a63",
+      "type": "subagent",
+      "status": "running",
+      "description": "delta",
+      "agent_type": "general-purpose"
+    },
+    {
+      "id": "a55c77447c71d2d84",
+      "type": "subagent",
+      "status": "running",
+      "description": "nested-bg",
+      "agent_type": "general-purpose"
+    },
+    {
+      "id": "b27og9p80",
+      "type": "shell",
+      "status": "running",
+      "description": "Sleep 90 seconds in background",
+      "command": "sleep 90"
+    }
+  ],
+  "session_crons": []
+}

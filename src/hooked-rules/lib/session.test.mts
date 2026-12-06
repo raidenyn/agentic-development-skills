@@ -9,7 +9,15 @@ import { after, describe, test } from 'node:test';
 import { fakeRepo } from '../../../tests/support/temp.mts';
 
 import { holdLock } from './ledger.mts';
-import { readSession, recordSession, sessionDir, SESSION_FILE, withSession, writeSession } from './session.mts';
+import {
+  CHILD_CAP,
+  readSession,
+  recordSession,
+  sessionDir,
+  SESSION_FILE,
+  withSession,
+  writeSession,
+} from './session.mts';
 import h from '../handler.mts';
 
 const cleanups: any = [];
@@ -396,6 +404,84 @@ test('an empty runStops is not written', async () => {
   mkdirSync(sessionDirOf(r), { recursive: true });
   writeSession(sessionDirOf(r), { ...empty(), runStops: [] });
   assert.equal(Object.hasOwn(stored(r), 'runStops'), false);
+});
+
+// ---- open child entries -------------------------------------------------------------------------
+
+const child = (extra: any = {}) => ({
+  callId: 'c1',
+  role: 'writer',
+  tool: 'Agent',
+  starter: 'main',
+  startedAt: 1,
+  ...extra,
+});
+
+test('valid children, known and ended round-trip through the session file', async () => {
+  const r = await repo();
+  mkdirSync(sessionDirOf(r), { recursive: true });
+  const lists = {
+    children: [child({ background: true, id: 'a1', shell: false, continued: true, waiting: true })],
+    known: [{ callId: 'c1', id: 'a1', role: 'writer' }, { role: 'review' }],
+    ended: [
+      { id: 'a1', by: 'turn' },
+      { id: 'a2', by: 'notice' },
+    ],
+  };
+  writeSession(sessionDirOf(r), { ...empty(), ...lists });
+  const { state, corrupt } = readSession(sessionDirOf(r));
+  assert.equal(corrupt, false);
+  assert.deepEqual({ children: state.children, known: state.known, ended: state.ended }, lists);
+});
+
+test('an invalid children, known or ended list is corrupt', async () => {
+  const r = await repo();
+  mkdirSync(sessionDirOf(r), { recursive: true });
+  const many = (item: any) => Array.from({ length: CHILD_CAP + 1 }, () => item);
+  const malformed = [
+    { children: 'x' },
+    { children: [child({ callId: 7 })] },
+    { children: [child({ role: 'other' })] },
+    { children: [child({ startedAt: 'now' })] },
+    { children: [child({ waiting: 'yes' })] },
+    { children: many(child()) },
+    { known: {} },
+    { known: [{ role: 'x' }] },
+    { known: [{ role: 'writer', id: 3 }] },
+    { known: many({ role: 'writer' }) },
+    { ended: 'x' },
+    { ended: [{ id: 'a', by: 'other' }] },
+    { ended: [{ by: 'turn' }] },
+    { ended: many({ id: 'a', by: 'turn' }) },
+  ];
+  for (const extra of malformed) {
+    writeFileSync(sessionPath(r), JSON.stringify({ ...empty(), ...extra }));
+    assert.equal(readSession(sessionDirOf(r)).corrupt, true, `${JSON.stringify(extra).slice(0, 60)} is corrupt`);
+  }
+});
+
+test('lists at the cap are valid', async () => {
+  const r = await repo();
+  mkdirSync(sessionDirOf(r), { recursive: true });
+  const children = Array.from({ length: CHILD_CAP }, () => child());
+  writeFileSync(sessionPath(r), JSON.stringify({ ...empty(), children }));
+  assert.equal(readSession(sessionDirOf(r)).corrupt, false);
+});
+
+test('empty children, known and ended are not written', async () => {
+  const r = await repo();
+  mkdirSync(sessionDirOf(r), { recursive: true });
+  writeSession(sessionDirOf(r), { ...empty(), children: [], known: [], ended: [] });
+  for (const key of ['children', 'known', 'ended']) assert.equal(Object.hasOwn(stored(r), key), false, key);
+});
+
+test('recording a change name keeps open child entries', () => {
+  const state: any = { ...empty(), children: [child()], known: [{ role: 'writer' }], ended: [{ id: 'a', by: 'turn' }] };
+  const next = recordSession(state, shellAfter('openspec status --change add-x'));
+  assert.deepEqual(next.changes, ['add-x']);
+  assert.deepEqual(next.children, state.children);
+  assert.deepEqual(next.known, state.known);
+  assert.deepEqual(next.ended, state.ended);
 });
 
 test('a compaction leaves the session file byte-identical', async () => {

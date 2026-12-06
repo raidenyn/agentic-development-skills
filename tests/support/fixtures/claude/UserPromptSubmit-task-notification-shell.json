@@ -1,0 +1,9 @@
+{
+  "session_id": "a3bcf6e8-d6be-4ac8-a660-1a4a0075fc4c",
+  "transcript_path": "/HOME/.claude/projects/SESSION.jsonl",
+  "cwd": "/REPO",
+  "prompt_id": "c0f5b1a6-a566-4d6d-8b5a-065318231f64",
+  "permission_mode": "bypassPermissions",
+  "hook_event_name": "UserPromptSubmit",
+  "prompt": "<task-notification>\n<task-id>bhrt5ppwy</task-id>\n<tool-use-id>toolu_013vZbNSjw1yQ2Mwa6E6jHoZ</tool-use-id>\n<output-file>/SCRATCH/tasks/bhrt5ppwy.output</output-file>\n<status>completed</status>\n<summary>Background command \"sleep 20; echo BGDONE\" completed (exit code 0)</summary>\n</task-notification>"
+}

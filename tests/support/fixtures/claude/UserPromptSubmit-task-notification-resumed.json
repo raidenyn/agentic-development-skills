@@ -1,0 +1,9 @@
+{
+  "session_id": "e921fb4a-ce7e-4572-a3f8-06d23a222361",
+  "transcript_path": "/HOME/.claude/projects/SESSION.jsonl",
+  "cwd": "/REPO",
+  "prompt_id": "988999b8-063e-49d4-b072-9478ab9c889b",
+  "permission_mode": "bypassPermissions",
+  "hook_event_name": "UserPromptSubmit",
+  "prompt": "<task-notification>\n<task-id>a963540ea4ccb765e</task-id>\n<output-file>/SCRATCH/tasks/a963540ea4ccb765e.output</output-file>\n<status>completed</status>\n<summary>Agent \"zeta\" finished</summary>\n<note>A task-notification fires each time this agent stops with no live background children of its own. The user can send it another message and resume it, so the same task-id may notify more than once.</note>\n<result>ZETA-OK</result>\n<usage><subagent_tokens>24047</subagent_tokens><tool_uses>1</tool_uses><duration_ms>16107</duration_ms></usage>\n</task-notification>"
+}

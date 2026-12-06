@@ -13,10 +13,20 @@ import { writeJsonAtomic } from '../../shared/lib/state.mts';
 import { commonGitDir } from './stops.mts';
 import type { EventPayload } from '../../shared/lib/handler.types.mts';
 import type { HoldLockOptions } from './ledger.types.mts';
-import type { RunStopRecord, SessionKey, SessionOperation, SessionState, StopRecord } from './session.types.mts';
+import type {
+  ChildEntry,
+  EndedChild,
+  KnownChild,
+  RunStopRecord,
+  SessionKey,
+  SessionOperation,
+  SessionState,
+  StopRecord,
+} from './session.types.mts';
 
 export const SESSION_FILE = 'session.json';
 const CHANGE_CAP = 20; // the newest change names kept
+export const CHILD_CAP = 32; // each of `children`, `known` and `ended`
 const APPLY = 'openspec-apply-change';
 // A change name: `[a-z0-9][a-z0-9-]{0,63}`. The `--change` argument carries one in either spelling
 // and with or without a quote, and a name ends before any further name character, so a longer name
@@ -138,6 +148,63 @@ function readRunStops(value: unknown): RunStopRecord[] | null | undefined {
   return runStops;
 }
 
+const isRole = (v: unknown): v is 'writer' | 'review' => v === 'writer' || v === 'review';
+const isText = (v: unknown): v is string => typeof v === 'string' && v !== '';
+const optionalOf = (v: unknown, type: 'string' | 'boolean') => v === undefined || typeof v === type;
+
+// An open child entry, or null when the stored value is not one.
+function readChild(value: unknown): ChildEntry | null {
+  if (!isObject(value)) return null;
+  const { callId, role, tool, starter, startedAt, id } = value;
+  if (!isText(callId) || !isRole(role) || !isText(tool) || !isText(starter)) return null;
+  if (typeof startedAt !== 'number' || !Number.isFinite(startedAt) || !optionalOf(id, 'string')) return null;
+  for (const flag of ['background', 'shell', 'continued', 'waiting'])
+    if (!optionalOf(value[flag], 'boolean')) return null;
+  return value as unknown as ChildEntry;
+}
+
+// A known child: a role, with an optional call id and id.
+function readKnown(value: unknown): KnownChild | null {
+  if (!isObject(value) || !isRole(value.role)) return null;
+  if (!optionalOf(value.callId, 'string') || !optionalOf(value.id, 'string')) return null;
+  return value as unknown as KnownChild;
+}
+
+// An ended child: a non-empty id and how its end was seen.
+function readEnded(value: unknown): EndedChild | null {
+  if (!isObject(value) || !isText(value.id)) return null;
+  return value.by === 'turn' || value.by === 'notice' ? (value as unknown as EndedChild) : null;
+}
+
+// One optional child list of a session value, like `readRunStops`: undefined when the key is absent,
+// null when it is not a list of at most CHILD_CAP valid items.
+function readList<T>(value: unknown, key: string, read: (item: unknown) => T | null): T[] | null | undefined {
+  if (!isObject(value) || !Object.hasOwn(value, key)) return undefined;
+  const list = value[key];
+  if (!Array.isArray(list) || list.length > CHILD_CAP) return null;
+  const items: T[] = [];
+  for (const item of list) {
+    const parsed = read(item);
+    if (parsed === null) return null;
+    items.push(parsed);
+  }
+  return items;
+}
+
+// The three child lists of a session value, as the keys to add to the state, or null when one is
+// invalid. An absent list adds no key.
+function readChildLists(value: unknown): Pick<SessionState, 'children' | 'known' | 'ended'> | null {
+  const children = readList(value, 'children', readChild);
+  const known = readList(value, 'known', readKnown);
+  const ended = readList(value, 'ended', readEnded);
+  if (children === null || known === null || ended === null) return null;
+  return {
+    ...(children === undefined ? {} : { children }),
+    ...(known === undefined ? {} : { known }),
+    ...(ended === undefined ? {} : { ended }),
+  };
+}
+
 // The session text, or null when it is not this version's JSON with this version's shape. The change
 // set is held to the invariants a write produces — valid names, no duplicates, at most 20 — so a file
 // hand-edited or written by another version takes the corrupt-file repair path rather than being
@@ -162,7 +229,9 @@ function parseSession(text: string): SessionState | null {
   if (stops === null) return null;
   const runStops = readRunStops(value);
   if (runStops === null) return null;
-  const state: SessionState = { version: 1, changes, applied: value.applied, stops };
+  const lists = readChildLists(value);
+  if (lists === null) return null;
+  const state: SessionState = { version: 1, changes, applied: value.applied, stops, ...lists };
   return runStops === undefined ? state : { ...state, runStops };
 }
 
@@ -183,12 +252,15 @@ export function readSession(dir: string): { state: SessionState; corrupt: boolea
 }
 
 /**
- * Write the session atomically. Only a caller that owns the session lock may call it. The `runStops`
- * key is omitted when its list is empty, so a state that never met a run keeps the older file shape.
+ * Write the session atomically. Only a caller that owns the session lock may call it. The `runStops`,
+ * `children`, `known` and `ended` keys are omitted when their list is empty, so a state that never met a run keeps the older file shape.
  */
 export function writeSession(dir: string, state: SessionState): void {
   const value: SessionState = { ...state };
   if (value.runStops?.length === 0) delete value.runStops;
+  if (value.children?.length === 0) delete value.children;
+  if (value.known?.length === 0) delete value.known;
+  if (value.ended?.length === 0) delete value.ended;
   writeJsonAtomic(join(dir, SESSION_FILE), value);
 }
 

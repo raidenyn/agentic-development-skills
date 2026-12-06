@@ -1,0 +1,580 @@
+// Child classification (spec "Calls that start a child", "Child roles", "Continuing a child"; design
+// D2, D6c): a pure function of the event, the repo root, the agent definitions on disk and the
+// session's known children. It says whether a tool call starts a child and with which role; the
+// guard records and denies elsewhere.
+import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+
+import type { EventPayload } from '../../shared/lib/handler.types.mts';
+import type {
+  ChildRole,
+  ChildStart,
+  Segment,
+  Separator,
+  ShellChild,
+  SourceRead,
+  SplitFrame,
+  Word,
+} from './children.types.mts';
+import { maskCommand } from './mask.mts';
+import type { KnownChild } from './session.types.mts';
+
+const SUBAGENT_TOOLS: Record<string, readonly string[]> = {
+  'claude-code': ['Agent', 'Task'],
+  opencode: ['subagent', 'task'],
+};
+const CLAUDE_SEARCH_TYPES = new Set(['Explore', 'Plan', 'claude-code-guide', 'web-fetch']);
+const EDIT_TOOLS = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'];
+// An agent name that is a plain file name: no path, no plugin prefix (`plug:agent`), no leading dot.
+const SAFE_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/;
+// The leading words the shipped gate patterns step over before the program.
+const PREFIX_WORDS = new Set([
+  'env',
+  'command',
+  'sudo',
+  'time',
+  'nohup',
+  'exec',
+  'if',
+  'elif',
+  'while',
+  'until',
+  'then',
+  'do',
+  'else',
+  '!',
+]);
+const ASSIGNMENT = /^[A-Za-z_]\w*=/;
+const CONFIG_ASSIGNMENT = 'OPENCODE_CONFIG_CONTENT=';
+
+/** Whether the call is the host's in-session subagent tool, not isolated in a worktree or remotely. */
+export function isChildTool(event: EventPayload): boolean {
+  const tool = event.tool;
+  if (tool === undefined || tool.kind !== 'other') return false;
+  if (!(SUBAGENT_TOOLS[event.host] ?? []).includes(tool.name)) return false;
+  const isolation = tool.input?.isolation;
+  return isolation !== 'worktree' && isolation !== 'remote';
+}
+
+/** The child a call starts, with `target` for a continuation of a known child; null for none. */
+export function classifyChild(
+  event: EventPayload,
+  repoRoot: string,
+  known: KnownChild[],
+  home: string = homedir(),
+): (ChildStart & { target?: string }) | null {
+  const tool = event.tool;
+  if (tool === undefined) return null;
+  if (tool.kind === 'shell') return shellStart(event, tool.name);
+  const continued = continuation(event, known);
+  if (continued !== undefined) return continued;
+  if (!isChildTool(event)) return null;
+  const input = tool.input ?? {};
+  const role =
+    event.host === 'opencode' ? opencodeAgentRole(input, repoRoot, home) : claudeAgentRole(input, repoRoot, home);
+  return { role, tool: tool.name, ampersand: false };
+}
+
+function shellStart(event: EventPayload, tool: string): ChildStart | null {
+  if (typeof event.command !== 'string') return null;
+  const child = shellChildRole(event.command);
+  return child === null ? null : { role: child.role, tool, ampersand: child.ampersand };
+}
+
+// A continuation addresses a child by id: Claude Code `SendMessage` input `to`, OpenCode the subagent
+// tool's input `sessionID`. A known target wins; a `SendMessage` to anything else is no child start,
+// and an OpenCode call naming an unknown session falls through to its agent (undefined).
+function continuation(event: EventPayload, known: KnownChild[]): (ChildStart & { target: string }) | null | undefined {
+  const tool = event.tool!;
+  if (event.host === 'claude-code' && tool.kind === 'other' && tool.name === 'SendMessage') {
+    return knownStart(known, tool.input?.to, tool.name) ?? null;
+  }
+  if (event.host === 'opencode' && isChildTool(event)) {
+    return knownStart(known, tool.input?.sessionID, tool.name) ?? undefined;
+  }
+  return undefined;
+}
+
+function knownStart(known: KnownChild[], target: unknown, tool: string): (ChildStart & { target: string }) | null {
+  if (typeof target !== 'string' || target === '') return null;
+  const match = known.find((child) => child.id === target);
+  return match === undefined ? null : { role: match.role, tool, ampersand: false, target };
+}
+
+// --- Shell children ---
+
+/** The strongest child role of a shell command's segments, from the command text alone. */
+export function shellChildRole(command: string): ShellChild | null {
+  return shellRoleAt(command, false);
+}
+
+function shellRoleAt(command: string, nested: boolean): ShellChild | null {
+  const masked = maskCommand(command);
+  const closers = closerIndexes(masked);
+  let result: ShellChild | null = null;
+  for (const segment of splitSegments(masked)) {
+    result = strongest(result, segmentChild(command, masked, closers, segment, nested));
+  }
+  return result;
+}
+
+function strongest(a: ShellChild | null, b: ShellChild | null): ShellChild | null {
+  if (a === null || b === null) return a ?? b;
+  return {
+    role: a.role === 'writer' || b.role === 'writer' ? 'writer' : 'review',
+    ampersand: a.ampersand || b.ampersand,
+  };
+}
+
+/**
+ * Split the masked command into segments at every nesting depth, keeping each segment's offsets. A
+ * segment runs to the next separator at its own depth or the close of its group, so an outer segment
+ * contains the segments of the groups inside it.
+ */
+export function splitSegments(masked: string): Segment[] {
+  const segments: Segment[] = [];
+  const stack: SplitFrame[] = [{ closer: null, segStart: 0, firstIndex: 0 }];
+  let i = 0;
+  while (i < masked.length) i = splitStep(masked, i, stack, segments);
+  while (stack.length > 0) finishSegment(masked, stack.pop()!, masked.length, segments, false);
+  return segments;
+}
+
+function splitStep(masked: string, i: number, stack: SplitFrame[], segments: Segment[]): number {
+  const frame = stack[stack.length - 1]!;
+  if (isEscaped(masked, i)) return i + 1;
+  if (frame.closer !== null && closesGroup(masked, i, frame.closer)) {
+    stack.pop();
+    finishSegment(masked, frame, i, segments, false);
+    return i + 1;
+  }
+  const closer = groupOpener(masked, i);
+  if (closer !== null) {
+    stack.push({ closer, segStart: i + 1, firstIndex: segments.length });
+    return i + 1;
+  }
+  const separator = separatorAt(masked, i);
+  if (separator === null) return i + 1;
+  finishSegment(masked, frame, i, segments, separator.lone);
+  frame.segStart = i + separator.length;
+  frame.firstIndex = segments.length;
+  return i + separator.length;
+}
+
+// A lone `&` backgrounds the segment before it and every segment found inside it (a group's).
+function finishSegment(masked: string, frame: SplitFrame, end: number, segments: Segment[], lone: boolean): void {
+  const text = masked.slice(frame.segStart, end);
+  if (text.trim() === '') return;
+  segments.push({ text, start: frame.segStart, end, backgrounded: false });
+  if (!lone) return;
+  for (let k = frame.firstIndex; k < segments.length; k += 1) segments[k]!.backgrounded = true;
+}
+
+function closesGroup(masked: string, i: number, closer: ')' | '`' | '}'): boolean {
+  if (masked[i] !== closer) return false;
+  return closer !== '}' || isStandalone(masked, i);
+}
+
+function groupOpener(masked: string, i: number): ')' | '`' | '}' | null {
+  const ch = masked[i];
+  if (ch === '(') return ')';
+  if (ch === '`') return '`';
+  if (ch === '{' && isStandalone(masked, i)) return '}';
+  return null;
+}
+
+// A reserved `{` or `}` is a word of its own: a blank or a separator on both sides.
+function isStandalone(masked: string, i: number): boolean {
+  const before = i === 0 ? ' ' : masked[i - 1]!;
+  const after = masked[i + 1] ?? ' ';
+  return ' \t\n;&|(`'.includes(before) && ' \t\n;&|)'.includes(after);
+}
+
+function separatorAt(masked: string, i: number): Separator | null {
+  const ch = masked[i];
+  const next = masked[i + 1];
+  if (ch === ';' || ch === '\n') return { length: 1, lone: false };
+  if (ch === '|') return { length: next === '|' || next === '&' ? 2 : 1, lone: false };
+  if (ch !== '&') return null;
+  if (next === '&') return { length: 2, lone: false };
+  const previous = masked[i - 1];
+  if (previous === '>' || previous === '<' || next === '>') return null;
+  return { length: 1, lone: true };
+}
+
+function isEscaped(text: string, i: number): boolean {
+  let count = 0;
+  for (let j = i - 1; j >= 0 && text[j] === '\\'; j -= 1) count += 1;
+  return count % 2 === 1;
+}
+
+function segmentChild(
+  command: string,
+  masked: string,
+  closers: Int32Array,
+  segment: Segment,
+  nested: boolean,
+): ShellChild | null {
+  const words = readWords(masked, closers, segment.start, segment.end);
+  const index = programIndex(words);
+  if (index < 0) return null;
+  const word = words[index]!.text;
+  const program = word.slice(word.lastIndexOf('/') + 1);
+  const args = (): string[] => words.slice(index + 1).map((w) => unquote(command.slice(w.start, w.end)));
+  let child: ShellChild | null = null;
+  if (program === 'claude') child = cliChild(claudeRole(args()));
+  else if (program === 'opencode') child = cliChild(opencodeRunRole(args(), command, words.slice(0, index)));
+  else if ((program === 'bash' || program === 'sh') && !nested) child = heredocChild(command, masked, words, index);
+  if (child === null) return null;
+  return { role: child.role, ampersand: child.ampersand || segment.backgrounded };
+}
+
+function cliChild(role: 'review' | 'writer' | null): ShellChild | null {
+  return role === null ? null : { role, ampersand: false };
+}
+
+// Words of the masked text; a quoted region, `$(…)` or backticks stay inside one word. A word jumps
+// over a group to its closer, so the enclosing segments do not read a nested group again.
+function readWords(masked: string, closers: Int32Array, start: number, end: number): Word[] {
+  const words: Word[] = [];
+  let i = start;
+  while (i < end) {
+    if (isBlank(masked[i]!)) {
+      i += 1;
+      continue;
+    }
+    let wordEnd = i;
+    while (wordEnd < end && !isBlank(masked[wordEnd]!)) {
+      wordEnd = closers[wordEnd]! >= 0 ? Math.min(closers[wordEnd]! + 1, end) : wordEnd + 1;
+    }
+    words.push({ text: masked.slice(i, wordEnd), start: i, end: wordEnd });
+    i = wordEnd;
+  }
+  return words;
+}
+
+// For each opener of a quoted region, `(` or backtick, the index of its closer (the command length
+// when it never closes); -1 elsewhere. Masking leaves only spaces inside quotes, so a quote
+// character closes the region it opened, and a substitution inside double quotes nests its own.
+function closerIndexes(masked: string): Int32Array {
+  const closers = new Int32Array(masked.length).fill(-1);
+  const open: number[] = [];
+  for (let i = 0; i < masked.length; i += 1) {
+    const ch = masked[i]!;
+    const top = open[open.length - 1];
+    const topChar = top === undefined ? undefined : masked[top];
+    if ((ch === ')' && topChar === '(') || (isQuoteOrTick(ch) && topChar === ch)) closers[open.pop()!] = i;
+    else if (ch === '(' || isQuoteOrTick(ch)) open.push(i);
+  }
+  for (const index of open) closers[index] = masked.length;
+  return closers;
+}
+
+function isQuoteOrTick(ch: string): boolean {
+  return ch === '`' || ch === "'" || ch === '"';
+}
+
+// The program is the first word at a command position as the gate patterns define it; a segment that
+// opens a group has its program found by the group's own segments.
+function programIndex(words: Word[]): number {
+  let k = 0;
+  for (let next = skipPrefix(words, k); next !== k; next = skipPrefix(words, k)) k = next;
+  const first = words[k]?.text;
+  if (first === undefined || first.startsWith('(') || first === '{') return -1;
+  return k;
+}
+
+function skipPrefix(words: Word[], k: number): number {
+  const word = words[k]?.text;
+  if (word === undefined) return k;
+  if (PREFIX_WORDS.has(word) || ASSIGNMENT.test(word)) return k + 1;
+  if (word === 'timeout') return Math.min(k + 2, words.length);
+  if (word === 'nice') return k + 1 + niceOptionWords(words[k + 1]?.text);
+  return k;
+}
+
+function niceOptionWords(option: string | undefined): number {
+  if (option === '-n') return 2;
+  if (option !== undefined && /^-(?:n[^-\s]\S*|\d+)$/.test(option)) return 1;
+  return 0;
+}
+
+function claudeRole(args: string[]): 'review' | 'writer' | null {
+  if (!args.some((arg) => arg === '-p' || arg === '--print')) return null;
+  return flagValue(args, '--permission-mode') === 'plan' ? 'review' : 'writer';
+}
+
+// A review only when the segment's own OPENCODE_CONFIG_CONTENT denies edits to the agent `--agent` names.
+function opencodeRunRole(args: string[], command: string, prefix: Word[]): 'review' | 'writer' | null {
+  if (!args.includes('run')) return null;
+  const agent = flagValue(args, '--agent');
+  const assignment = prefix.findLast((w) => w.text.startsWith(CONFIG_ASSIGNMENT));
+  if (agent === undefined || assignment === undefined) return 'writer';
+  const value = unquote(command.slice(assignment.start + CONFIG_ASSIGNMENT.length, assignment.end));
+  try {
+    const config: any = JSON.parse(value);
+    const definition = ownValue(config?.agent, agent);
+    return definition?.permission?.edit === 'deny' ? 'review' : 'writer';
+  } catch {
+    return 'writer';
+  }
+}
+
+// The last value of a flag, in either `--flag value` or `--flag=value` form.
+function flagValue(args: string[], flag: string): string | undefined {
+  let value: string | undefined;
+  args.forEach((arg, k) => {
+    if (arg === flag) value = args[k + 1];
+    else if (arg.startsWith(`${flag}=`)) value = arg.slice(flag.length + 1);
+  });
+  return value;
+}
+
+// A `bash` or `sh` segment fed a heredoc: its unmasked body is classified as a command, one level deep.
+function heredocChild(command: string, masked: string, words: Word[], index: number): ShellChild | null {
+  const operator = words.slice(index + 1).find((w) => w.text.startsWith('<<') && !w.text.startsWith('<<<'));
+  if (operator === undefined) return null;
+  let raw = command.slice(operator.start + 2, operator.end);
+  const stripTabs = raw.startsWith('-');
+  if (stripTabs) raw = raw.slice(1);
+  if (raw === '') {
+    const next = words[words.indexOf(operator) + 1];
+    raw = next === undefined ? '' : command.slice(next.start, next.end);
+  }
+  const delimiter = unquote(raw);
+  const bodyStart = masked.indexOf('\n', operator.end) + 1;
+  if (delimiter === '' || bodyStart === 0) return null;
+  return shellRoleAt(command.slice(bodyStart, heredocBodyEnd(command, bodyStart, delimiter, stripTabs)), true);
+}
+
+function heredocBodyEnd(command: string, start: number, delimiter: string, stripTabs: boolean): number {
+  let i = start;
+  while (i < command.length) {
+    const found = command.indexOf('\n', i);
+    const lineEnd = found === -1 ? command.length : found;
+    let line = command.slice(i, lineEnd).replace(/\r$/, '');
+    if (stripTabs) line = line.replace(/^\t+/, '');
+    if (line === delimiter) return i;
+    i = lineEnd + 1;
+  }
+  return command.length;
+}
+
+// Shell quote removal for one word: single quotes literal, double quotes with their escapes, a bare
+// backslash escaping the next character.
+function unquote(raw: string): string {
+  let out = '';
+  let i = 0;
+  while (i < raw.length) {
+    const ch = raw[i]!;
+    if (ch === "'") {
+      const close = raw.indexOf("'", i + 1);
+      const end = close === -1 ? raw.length : close;
+      out += raw.slice(i + 1, end);
+      i = end + 1;
+    } else if (ch === '"') {
+      i = readDoubleQuoted(raw, i + 1, (text) => {
+        out += text;
+      });
+    } else {
+      out += ch === '\\' && i + 1 < raw.length ? raw[++i] : ch;
+      i += 1;
+    }
+  }
+  return out;
+}
+
+function readDoubleQuoted(raw: string, start: number, emit: (text: string) => void): number {
+  let i = start;
+  while (i < raw.length && raw[i] !== '"') {
+    if (raw[i] === '\\' && '"\\$`\n'.includes(raw[i + 1] ?? 'x')) {
+      emit(raw[i + 1]!);
+      i += 2;
+    } else {
+      emit(raw[i]!);
+      i += 1;
+    }
+  }
+  return i + 1;
+}
+
+function isBlank(ch: string): boolean {
+  return ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r';
+}
+
+// --- Subagent definitions ---
+
+// A Claude Code subagent type is a search when built in as one, or when its agent file (project, else
+// user) lists tools without an edit tool or disallows all four; anything else, or unreadable, is a writer.
+function claudeAgentRole(input: Record<string, unknown>, repoRoot: string, home: string): ChildRole {
+  const type = input.subagent_type;
+  if (typeof type !== 'string' || !SAFE_NAME.test(type)) return 'writer';
+  if (CLAUDE_SEARCH_TYPES.has(type)) return 'search';
+  for (const dir of [repoRoot, home]) {
+    const source = readSource(join(dir, '.claude', 'agents', `${type}.md`));
+    if (source === 'error') return 'writer';
+    if (source !== 'absent') return claudeFileDeniesEdits(source.text) ? 'search' : 'writer';
+  }
+  return 'writer';
+}
+
+function claudeFileDeniesEdits(text: string): boolean {
+  const lines = frontmatterLines(text);
+  const tools = frontmatterList(lines, 'tools');
+  if (tools !== null && tools.length > 0 && !tools.includes('*')) {
+    if (!tools.some((tool) => EDIT_TOOLS.includes(tool.replace(/\(.*$/s, '').trim()))) return true;
+  }
+  const disallowed = frontmatterList(lines, 'disallowedTools');
+  return disallowed !== null && EDIT_TOOLS.every((tool) => disallowed.includes(tool));
+}
+
+// An OpenCode agent is a search when it is `explore` or its first definition (project, else user)
+// denies edits; a definition that cannot be read or parsed counts as one that allows them.
+function opencodeAgentRole(input: Record<string, unknown>, repoRoot: string, home: string): ChildRole {
+  const agent = typeof input.agent === 'string' ? input.agent : input.subagent_type;
+  if (typeof agent !== 'string' || !SAFE_NAME.test(agent)) return 'writer';
+  if (agent === 'explore') return 'search';
+  const places = [
+    { config: repoRoot, agents: join(repoRoot, '.opencode') },
+    { config: join(home, '.config', 'opencode'), agents: join(home, '.config', 'opencode') },
+  ];
+  for (const place of places) {
+    const denies = opencodeDefinition(place.config, place.agents, agent);
+    if (denies !== undefined) return denies ? 'search' : 'writer';
+  }
+  return 'writer';
+}
+
+// Whether the first definition found in one place denies edits; undefined when it defines none.
+function opencodeDefinition(configDir: string, agentsDir: string, agent: string): boolean | undefined {
+  for (const name of ['opencode.json', 'opencode.jsonc']) {
+    const denies = jsonDefinition(join(configDir, name), agent);
+    if (denies !== undefined) return denies;
+  }
+  for (const folder of ['agent', 'agents']) {
+    const source = readSource(join(agentsDir, folder, `${agent}.md`));
+    if (source === 'error') return false;
+    if (source !== 'absent') return markdownDeniesEdits(source.text);
+  }
+  return undefined;
+}
+
+function jsonDefinition(path: string, agent: string): boolean | undefined {
+  const source = readSource(path);
+  if (source === 'absent') return undefined;
+  if (source === 'error') return false;
+  try {
+    const config: any = JSON.parse(stripJsonComments(source.text));
+    const definition = ownValue(config?.agent, agent);
+    if (definition === undefined) return undefined;
+    return definitionDeniesEdits(definition?.permission?.edit, definition?.tools);
+  } catch {
+    return false;
+  }
+}
+
+function markdownDeniesEdits(text: string): boolean {
+  const lines = frontmatterLines(text);
+  return definitionDeniesEdits(frontmatterMapping(lines, 'permission')?.edit, frontmatterMapping(lines, 'tools'));
+}
+
+function definitionDeniesEdits(edit: unknown, tools: any): boolean {
+  if (edit === 'deny') return true;
+  return ['edit', 'write', 'patch'].every((tool) => tools?.[tool] === false || tools?.[tool] === 'false');
+}
+
+function ownValue(object: any, key: string): any {
+  return object !== null && typeof object === 'object' && Object.hasOwn(object, key) ? object[key] : undefined;
+}
+
+function readSource(path: string): SourceRead {
+  try {
+    return { text: readFileSync(path, 'utf8') };
+  } catch (error: any) {
+    return error?.code === 'ENOENT' || error?.code === 'ENOTDIR' ? 'absent' : 'error';
+  }
+}
+
+// --- Small readers: frontmatter keys and JSONC comments ---
+
+function frontmatterLines(text: string): string[] {
+  const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/);
+  if (lines[0]?.trim() !== '---') return [];
+  const end = lines.findIndex((line, k) => k > 0 && line.trim() === '---');
+  return end === -1 ? [] : lines.slice(1, end);
+}
+
+// A top-level key's inline value and the indented (or `- item`) lines under it; null when absent.
+function frontmatterKey(lines: string[], key: string): { inline: string; block: string[] } | null {
+  const index = lines.findIndex((line) => line.startsWith(`${key}:`));
+  if (index === -1) return null;
+  const block: string[] = [];
+  for (let k = index + 1; k < lines.length && /^(?:\s|-|$)/.test(lines[k]!); k += 1) block.push(lines[k]!);
+  return { inline: lines[index]!.slice(key.length + 1).trim(), block };
+}
+
+// A comma list, a flow `[a, b]` list or a YAML `- item` list.
+function frontmatterList(lines: string[], key: string): string[] | null {
+  const entry = frontmatterKey(lines, key);
+  if (entry === null) return null;
+  const items =
+    entry.inline === ''
+      ? entry.block.map((line) => /^\s*-\s*(.*)$/.exec(line)?.[1] ?? '')
+      : entry.inline.replace(/^\[|\]$/g, '').split(',');
+  return items.map(cleanScalar).filter((item) => item !== '');
+}
+
+// A flow `{ a: b }` mapping or a block mapping at the first indentation under the key.
+function frontmatterMapping(lines: string[], key: string): Record<string, string> | null {
+  const entry = frontmatterKey(lines, key);
+  if (entry === null) return null;
+  const pairs = entry.inline.startsWith('{')
+    ? entry.inline.replace(/^\{|\}$/g, '').split(',')
+    : blockPairs(entry.block);
+  const mapping: Record<string, string> = {};
+  for (const pair of pairs) {
+    const colon = pair.indexOf(':');
+    if (colon !== -1) mapping[cleanScalar(pair.slice(0, colon))] = cleanScalar(pair.slice(colon + 1));
+  }
+  return mapping;
+}
+
+function blockPairs(block: string[]): string[] {
+  const indent = /^\s*/.exec(block.find((line) => line.trim() !== '') ?? '')?.[0] ?? '';
+  return block.filter((line) => line.startsWith(indent) && !/^\s/.test(line.slice(indent.length)));
+}
+
+function cleanScalar(value: string): string {
+  return value.trim().replace(/^(['"])(.*)\1$/, '$2');
+}
+
+function stripJsonComments(text: string): string {
+  let out = '';
+  let i = 0;
+  while (i < text.length) {
+    const end = text[i] === '"' ? jsonStringEnd(text, i) : i + 1;
+    const skip = commentEnd(text, i);
+    if (skip === i) out += text.slice(i, end);
+    i = skip === i ? end : skip;
+  }
+  return out;
+}
+
+// The index after a `//` or `/* */` comment that starts at i, or i when none starts there.
+function commentEnd(text: string, i: number): number {
+  if (text[i] !== '/') return i;
+  if (text[i + 1] === '/') {
+    const newline = text.indexOf('\n', i);
+    return newline === -1 ? text.length : newline;
+  }
+  if (text[i + 1] !== '*') return i;
+  const close = text.indexOf('*/', i + 2);
+  return close === -1 ? text.length : close + 2;
+}
+
+function jsonStringEnd(text: string, start: number): number {
+  let i = start + 1;
+  while (i < text.length && text[i] !== '"') i += text[i] === '\\' ? 2 : 1;
+  return Math.min(i + 1, text.length);
+}
