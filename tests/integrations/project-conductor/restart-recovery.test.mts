@@ -159,10 +159,29 @@ for (const [folderLine, out] of nameCases) {
   });
 }
 
-test('the apply instruction names the change folder', async () => {
-  const fence = fenceStartingWith(await readFile(DOC, 'utf8'), '<c>openspec-apply-change', 'text');
-  assert.ok(fence.split('\n').includes('Change folder: <change folder>'), fence);
-});
+/** The Apply template, with `fill` replaced literally. */
+function render(template: string, fill: Record<string, string>): string {
+  return Object.entries(fill).reduce((text, [key, value]) => text.replaceAll(key, () => value), template);
+}
+
+const applyCases: Array<[string, string, string]> = [
+  ['add-widget', 'add-widget', 'openspec/changes/add-widget/'],
+  ['archive/2026-12-06-add-widget', 'add-widget', 'openspec/changes/archive/2026-12-06-add-widget/'],
+];
+
+for (const [folderLine, change, changeFolder] of applyCases) {
+  test(`the apply instruction names the filled change folder: ${folderLine}`, async () => {
+    const template = fenceStartingWith(await readFile(DOC, 'utf8'), '<c>openspec-apply-change', 'text');
+    const lines = render(template, {
+      '<c>': '$',
+      '<change>': change,
+      '<change folder>': changeFolder,
+      '<apply review sentence>': '',
+    }).split('\n');
+    assert.equal(lines[0], `$openspec-apply-change ${change} within $task-run`);
+    assert.ok(lines.includes(`Change folder: ${changeFolder}`), lines.join('\n'));
+  });
+}
 
 /** The restart comment of attempt 2, old thread `thread-1`, reason `stuck`, with its fourth line. */
 const RESTART_BODY = 'Run restarted by the conductor.\nAttempt: 2\nPrevious thread: thread-1\nReason: stuck\n';
@@ -322,6 +341,21 @@ async function gate(c: GateCase): Promise<FenceRun> {
 const gateCases: GateCase[] = [
   { name: 'attempt 1.0 with no comment', attempt: '1.0', out: 'restart 2' },
   {
+    name: 'attempt 0 is not restartable',
+    attempt: '0',
+    out: 'stop W; not restartable: Attempt is not a positive whole number',
+  },
+  {
+    name: 'a fractional attempt is not restartable',
+    attempt: '1.5',
+    out: 'stop W; not restartable: Attempt is not a positive whole number',
+  },
+  {
+    name: 'a negative attempt is not restartable',
+    attempt: '-1',
+    out: 'stop W; not restartable: Attempt is not a positive whole number',
+  },
+  {
     name: 'attempts used up',
     attempt: '2',
     comments: [restartBody(2), completionBody(2)],
@@ -381,6 +415,130 @@ for (const c of gateCases) {
   });
 }
 
+interface SnapshotFields {
+  attempt: number;
+  runThread?: string;
+  state?: string;
+  labels?: string[];
+  assigned?: boolean;
+}
+
+/** One item of `board.json` or `restart-<f>.json`, in the fields the verdict fence compares. */
+function snapshotItem(o: SnapshotFields): unknown {
+  const labels = o.labels ?? [];
+  const assignees = o.assigned === false ? [] : [{ login: 'bot' }];
+  return [
+    {
+      attempt: { number: o.attempt },
+      runThread: { text: o.runThread ?? '' },
+      runPhase: { name: 'plan' },
+      status: { name: 'In progress' },
+      content: {
+        __typename: 'Issue',
+        number: 7,
+        state: o.state ?? 'OPEN',
+        repository: { nameWithOwner: 'o/r' },
+        assignees: { nodes: assignees },
+        labels: { totalCount: labels.length, nodes: labels.map((name) => ({ name })) },
+        linkedBranches: { nodes: [] },
+      },
+    },
+  ];
+}
+
+/** The verdict fence, with `board` as the snapshot that produced the verdict and `restart` the second read. */
+async function verdict(board: unknown, restart: unknown): Promise<FenceRun> {
+  const script = fenceStartingWith(await readFile(DOC, 'utf8'), "verdict='map");
+  return runFence(
+    script,
+    { '<f>': G, '<repo>': 'o/r', '<issue>': '7' },
+    { 'board.json': JSON.stringify(board), [`restart-${G}.json`]: JSON.stringify(restart) },
+  );
+}
+
+interface VerdictCase {
+  name: string;
+  board: SnapshotFields;
+  restart: SnapshotFields;
+  out: string;
+}
+
+const verdictCases: VerdictCase[] = [
+  { name: 'the same snapshot', board: { attempt: 1 }, restart: { attempt: 1 }, out: 'same' },
+  {
+    name: 'the owner replaced the missing thread',
+    board: { attempt: 1, runThread: 'old' },
+    restart: { attempt: 1, runThread: 'new' },
+    out: 'unknown',
+  },
+  { name: 'the attempt changed', board: { attempt: 1 }, restart: { attempt: 2 }, out: 'unknown' },
+  {
+    name: 'the issue was closed',
+    board: { attempt: 1 },
+    restart: { attempt: 1, state: 'CLOSED' },
+    out: 'unknown',
+  },
+  {
+    name: 'the issue was labelled blocked',
+    board: { attempt: 1 },
+    restart: { attempt: 1, labels: ['Blocked'] },
+    out: 'unknown',
+  },
+];
+
+for (const c of verdictCases) {
+  test(`verdict fence: ${c.name}`, async () => {
+    const run = await verdict(snapshotItem(c.board), snapshotItem(c.restart));
+    try {
+      assert.equal(run.code, 0, run.out);
+      assert.ok(run.out.trim().startsWith(c.out), run.out);
+    } finally {
+      await rm(run.dir, { recursive: true, force: true });
+    }
+  });
+}
+
+test('the stuck recheck guards the stop path too', async () => {
+  const section = writeSection(await readFile(DOC, 'utf8'), '## Automatic restart', '## Reports');
+  assert.match(section, /stop path/);
+  assert.match(section, /failed read is `unknown`/i);
+  assert.match(section, /after step 6/);
+});
+
+test('a restart reuses only a live thread and keeps blocked for an archived launch', async () => {
+  const doc = await readFile(DOC, 'utf8');
+  const writes = writeSection(doc, '### Restart writes', '### Restart report');
+  assert.match(
+    writes,
+    /write 5 is skipped when "Run thread" names a thread that `t3_thread_read` shows not archived under `<new key>`/i,
+  );
+  const write5 = writeSection(doc, '5. **Clear "Run thread".**', '6. **"Attempt"');
+  assert.match(write5, /live thread/);
+  assert.match(write5, /not archived/);
+  const write11 = writeSection(doc, '11. **Thread.**', '12. **"Run thread"**');
+  assert.match(write11, /thread\.archived` is false/);
+  assert.match(write11, /keeps? `blocked`/);
+  assert.match(write11, /attempt <n \+ 1>/);
+});
+
+test('Slots counts a restarted item only while the refreshed board holds it', async () => {
+  const section = writeSection(await readFile(DOC, 'utf8'), '### Slots', 'The candidates are taken');
+  assert.match(section, /open, non-archived board issue/);
+  assert.match(section, /count is by item, so an item in both counts once/);
+});
+
+/** The task-run skill, whose Apply hand-off the restart relies on. */
+const TASK_RUN = path.join(path.dirname(DOC), '..', '..', 'task-run', 'SKILL.md');
+
+test('the apply hand-off enters care for an already armed pull request', async () => {
+  const apply = writeSection(await readFile(TASK_RUN, 'utf8'), '**Apply.**', '**Care.**');
+  assert.match(apply, /already open, ready and armed/);
+  assert.match(apply, /care entry at once/);
+  assert.match(apply, /watch/);
+  assert.match(apply, /care report/);
+  assert.match(apply, /without waiting for a new arming call/);
+});
+
 /** The dead check of Advance, on `<work>/dead.txt` holding one entry per line of `lines`. */
 async function deadCheck(lines: string[]): Promise<FenceRun> {
   const script = fenceStartingWith(await readFile(DOC, 'utf8'), "grep -qxF '<repo>#<issue>' <work>/dead.txt");
@@ -407,10 +565,16 @@ for (const [name, lines, out] of deadCases) {
 }
 
 /** One open board issue of the Slots fence's board, assigned to `bot` when the case says so. */
-function slotItem(o: { number: number; assigned?: boolean; runThread?: string; labels?: string[] }): unknown {
+function slotItem(o: {
+  number: number;
+  assigned?: boolean;
+  runThread?: string;
+  labels?: string[];
+  archived?: boolean;
+}): unknown {
   const labels = o.labels ?? [];
   return {
-    isArchived: false,
+    isArchived: o.archived ?? false,
     runThread: { text: o.runThread ?? '' },
     content: {
       __typename: 'Issue',
@@ -436,7 +600,7 @@ async function slots(items: unknown[], restarted: string[]): Promise<FenceRun> {
 
 interface SlotsCase {
   name: string;
-  item7: { assigned?: boolean; runThread?: string; labels?: string[] };
+  item7: { assigned?: boolean; runThread?: string; labels?: string[]; archived?: boolean };
   restarted: string[];
   count: string;
 }
@@ -470,6 +634,12 @@ const slotsCases: SlotsCase[] = [
     name: 'a restarted item of another issue number adds nothing',
     item7: { labels: ['blocked'] },
     restarted: ['o/r#77'],
+    count: '0',
+  },
+  {
+    name: 'an archived restarted item adds nothing',
+    item7: { archived: true, labels: ['blocked'] },
+    restarted: ['o/r#7'],
     count: '0',
   },
 ];
