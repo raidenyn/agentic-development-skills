@@ -55,6 +55,12 @@ Every trigger that reaches the gate first compares the working-tree content key 
   - **Failure.** A failure returns a block: `verify: <command> failed (attempt n of m). Fix the failure before ending the turn: ...`. The agent continues and fixes it.
   - **The background notice.** When the root agent's turn ends while its subagents still run, a failure is only a notice: `verify: <command> fails while <n> subagent(s) still run; verification runs again at the next turn end.` A subagent may still be changing the tree, so it does not block and is not counted. Both hosts start a new root turn when a subagent finishes, and that turn's end verifies again.
   - **OpenCode one-shot.** `opencode run --standalone` does not get turn-end checks or blocks: the process exits when the session goes idle and kills the detached check. Use the long-lived server (`opencode serve` or the TUI), or run `node .agents/harness/verify-gate/cli.mjs run` afterwards.
+  - **The read-only notice.** An agent that edited no files is never blocked; a failure is only the notice `verify: <command> fails, but this agent edited no files, so this turn end is not blocked. <output>`.
+    - An agent edited when it made an edit tool call on a repo file, or a shell call that changed `git status` or the size or times of the listed files. A subagent counts its own edits; the root agent counts its whole session, including its subagents.
+    - The notice is not counted against `maxBlocks` and carries no stale text.
+    - For a root agent whose subagents still run, the background notice takes precedence over this one.
+    - On Claude Code, a root agent's notice is a `systemMessage`, which the user sees and the model does not, as for the background notice.
+    - A shell call that never reached `tool.after` (interrupted or denied) is settled at the agent's turn end. It counts as an edit only when the worktree changed since it started.
   - **The limit.** At most `maxBlocks` blocks (3 at most) are given per failure and per session. The count is shared by the root agent and its subagents. A failure is identified by the exact argv, the exit status and the output tail, with paths, times, durations and hex ids normalized. A different failure gets its own count. The count is kept per session in `<git common dir>/agent-harness/verify-gate/`, so it carries over when the agent moves into another worktree of the same repository.
   - **The backstop.** No session gets more than 10 turn-end blocks in total.
   - **After a limit.** Each later turn end passes with `verify: still failing after <n> blocks; continuing. Run node .agents/harness/verify-gate/cli.mjs run by hand.` and the tail. `<n>` is the limit that was reached: `maxBlocks` for one failure, or 10 at the backstop.
@@ -77,6 +83,15 @@ Every trigger that reaches the gate first compares the working-tree content key 
 - **Manual runs.** A killed `verify-gate run` is not reaped, and a manual run that takes over a dead hook's lock does not reap that hook's recorded groups.
 - **Signals.** A signal that arrives before a charged result is delivered can drop the result without refunding its charge. The charge counts toward the limit, and the next turn end checks again.
 - **Pid reuse.** A dead hook's recorded group could, within 24 h, belong to an unrelated process of the same user.
+- **Concurrent writers.** Another agent writing during a read-only agent's shell call marks the read-only agent too.
+- **Background writes.** A background process started by a shell call and writing after the call returns is not seen.
+- **Other tools.** Writes by a tool that is neither the edit nor the shell kind are not seen.
+- **No call id.** A shell event without a call id marks the agent.
+- **Ignored files.** Writes to ignored files (`node_modules` after `pnpm install`) are not seen.
+- **Same-byte rewrites.** A command that rewrites an already-modified file with the same bytes marks the agent.
+- **Failed edits.** A failed edit call that reports a repo path marks the agent.
+- **Unfinished calls.** An unfinished call is compared at the turn end, so writes until then mark the agent. One never settled (a subagent that died, or a file pruned after an hour) is not seen.
+- **Upgrade.** An agent that edited before this version was installed counts as read-only until its next edit.
 
 ## Telemetry
 
@@ -84,7 +99,7 @@ Each hook-started run that ran the verify command can send one `harness.verify_r
 
 - **Which runs send.** Each `edit`, `task` and `turn-end` run that started the command sends one record. A run skipped by the no-change shortcut, a contended run, a run started with `cli.mjs run`, the `verify-pass` proof and every run on a machine without a receiver send nothing.
 - **The fields.** `trigger` (`edit`, `task`, `turn-end`), `status` (`passed`, `failed`), `exit_kind` (`exit`, `timeout`, `signal`, `aborted`, `spawn-error`; `aborted` is not sent through a host today: a hook-deadline overrun arrives as `timeout`), `duration_ms` (the command's wall time only: the lock wait, the content key and the changed list are excluded), `time_source` (`host`, `receipt` or `receipt-late`, from the runtime's `hostCreatedAt` and `receivedAt`), and `phases` when the command wrote valid phase lines, as `<phase>:<ms>:<ok>[:<cached>]` entries joined by `,`, with `1` or `0` for the flags. No command, file name or output is sent.
-- **Block fields.** On a failing turn end, `block_n` is the number of the block charged for this failure. It marks a charged block, not a delivered one: a later refund, such as a newer turn starting first or the block becoming a notice, is invisible in the record. `block_limit` is the per-failure limit or the session cap that stopped a block. Neither is set when the block counter was busy, when the root turn end had running subagents, on a pass, on an aborted run, or on another trigger.
+- **Block fields.** On a failing turn end, `block_n` is the number of the block charged for this failure. It marks a charged block, not a delivered one: a later refund, such as a newer turn starting first or the block becoming a notice, is invisible in the record. `block_limit` is the per-failure limit or the session cap that stopped a block. Neither is set when the block counter was busy, when the root turn end had running subagents, when the agent edited no files (the read-only notice), on a pass, on an aborted run, or on another trigger.
 
 ## Making it fast
 
