@@ -83,7 +83,7 @@
   - the count per root cause on the newest line;
   - the bound before a fix and before a push;
   - the "go on" and "take over" answers.
-- [ ] 4.6 `skills/task-run/SKILL.md`:
+- [x] 4.6 `skills/task-run/SKILL.md`:
   - **Description:** add the trigger "a pull request wake or an owner's answer in a task thread whose worktree has the conductor run mark", still starting with "Use when" and under 1024 characters. Make the same change to the `task-run` entry's description in `.claude-plugin/marketplace.json`, and to its line in `README.md` if that line names the triggers.
   - **Rules › "Only the report line…":** widen it to the two report lines.
   - **Rules › Waiting:** add the care exception (no `until: "checks"` watch in care).
@@ -91,11 +91,11 @@
   - **Hand-offs › Care:** a short paragraph covering the entry after `pr-armed`, `pr-armed` restored after an answer on an open PR, route 1, and ending care.
 
   Then run `tests/integrations/hooked-rules/delivery.test.mts` with the single-file command of 2.6: at most 85 lines, Waiting phrases kept.
-- [ ] 4.7 `skills/task-run/references/ask-owner-github.md` (spec "Questions in care recorded in the archived brainstorm"):
+- [x] 4.7 `skills/task-run/references/ask-owner-github.md` (spec "Questions in care recorded in the archived brainstorm"):
   - **Ask step 6 and Answer step 5:** write to "the change's `brainstorm.md`, the archived one once archived". From the arming line on, that entry is committed locally and pushed only with the next fix.
   - A question asked in the entry or in care records the PR number in its issue comment and its brainstorm entry, so the answer turn reads it before the PR lookup.
   - **Answer step 6:** for a run in care, go on by `care-github.md` › Routing (route 1 or the entry line decides), not by the mark's phase alone.
-- [ ] 4.8 Read the changed task-run files against every ADDED and MODIFIED scenario of `specs/task-run-thread/spec.md`, including "Hand-started sessions do not report care" (without a mark, nothing changes). Fix the text where a scenario is not covered, then read again.
+- [x] 4.8 Read the changed task-run files against every ADDED and MODIFIED scenario of `specs/task-run-thread/spec.md`, including "Hand-started sessions do not report care" (without a mark, nothing changes). Fix the text where a scenario is not covered, then read again.
 
 ## 5. Checks
 
