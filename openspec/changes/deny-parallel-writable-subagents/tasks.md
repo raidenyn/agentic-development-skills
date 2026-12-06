@@ -24,6 +24,6 @@
 
 ## 5. Docs, build and checks
 
-- [ ] 5.1 Describe the guard (roles, deny texts, close rules, waiting agents, known limits including the OpenCode resume after the root's turn end) in `skills/agent-harness-hooked-rules/SKILL.md` or a linked `references/` page, and the new event fields in `skills/agent-harness-hook-runtime/SKILL.md` where the event fields are listed; run `pnpm run harness:update`, then `node scripts/skills.mts validate`, `claude plugin validate .` and `pnpm run check`, all passing.
+- [x] 5.1 Describe the guard (roles, deny texts, close rules, waiting agents, known limits including the OpenCode resume after the root's turn end) in `skills/agent-harness-hooked-rules/SKILL.md` or a linked `references/` page, and the new event fields in `skills/agent-harness-hook-runtime/SKILL.md` where the event fields are listed; run `pnpm run harness:update`, then `node scripts/skills.mts validate`, `claude plugin validate .` and `pnpm run check`, all passing.
 
 After the last task: write the receipt and verify as the `apply:` block of `openspec/schemas/superspec/schema.yaml` says.
