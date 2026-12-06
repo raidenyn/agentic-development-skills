@@ -675,6 +675,20 @@ test('a cleared-stop recovery writes one body edit and watches before the report
   assert.match(apply, /a completed or owner-ended entry is never rewritten/);
   assert.match(apply, /whether or not auto-merge is armed/);
   assert.match(apply, /when it is unarmed resumes finalize's Auto-merge after the review, then hands off/);
+  assert.match(
+    apply,
+    /there is no arming line of the current attempt, and the pull request is not armed, do not fall through to finalize/,
+  );
+  assert.match(
+    route,
+    /No line:\*\* when the change is archived and the pull request is open and ready, do not go back to finalize's step 9/,
+  );
+  assert.match(
+    careTurn,
+    /A replacement attempt with no line .* runs items 2 to 4 here rather than finalize's step 9/is,
+  );
+  assert.match(apply, /enter .*items 2 to 4 \(Monitoring\/Push\/Ready gate, Head review, then Auto-merge\)/);
+  assert.match(apply, /only then hand off, watch and report/);
   assert.match(apply, /reconciles the bare arming head before the hand-off, watch and report/);
   assert.match(
     apply,
