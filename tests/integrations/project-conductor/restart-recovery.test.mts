@@ -668,9 +668,10 @@ test('a cleared-stop recovery writes one body edit and watches before the report
   assert.match(careTurn, /call the standing `until: "merged"` watch/);
   assert.match(
     route,
-    /No line:\*\* when the change is archived and the pull request is open and ready, do not go back to finalize's step 9/,
+    /No line:\*\* when the change is archived and the pull request is open and ready, whatever auto-merge shows, do not go back to finalize's step 9/,
   );
   const noLine = route.slice(route.indexOf('- **No line:**'), route.indexOf('- **`arming <sha>` only:**'));
+  assert.match(noLine, /whatever auto-merge shows/);
   assert.match(noLine, /Head review stopped/);
   assert.match(noLine, /before any push or Ready-gate wait/i);
   assert.ok(noLine.indexOf('Head review stopped') < noLine.indexOf('items 2 to 4'), noLine);
@@ -692,7 +693,7 @@ test('the unarmed apply hand-off runs the stop guard before items 2 to 4', async
   assert.match(apply, /when it is unarmed resumes finalize's Auto-merge after the review, then hands off/);
   assert.match(
     apply,
-    /there is no arming line of the current attempt, and the pull request is not armed, do not fall through to finalize/,
+    /there is no arming line of the current attempt, whatever auto-merge shows, do not fall through to finalize/,
   );
   assert.match(apply, /enter .*items 2 to 4 \(Monitoring\/Push\/Ready gate, Head review, then Auto-merge\)/);
   assert.match(apply, /first run care item 1's `Head review stopped` guard, as the bare-arming route does/);
