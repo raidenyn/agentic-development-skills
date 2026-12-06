@@ -14,9 +14,9 @@
 
 - **Branch**: `feat/openspec-ff-issue-148`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/agentic-development-skills/pull/159`
+- **Archive**: `openspec/changes/archive/2026-12-06-deny-parallel-writable-subagents/`, specs synced: yes
 
 ---
 
