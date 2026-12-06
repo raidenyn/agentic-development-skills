@@ -12,7 +12,7 @@
         "lib/config.mjs": "afcabd0f71591de520665f08798e5456e5abdb6ed95bb4ff6a79f24739270d40",
         "lib/install.mjs": "525b9bdfe31676c6f409a1adcb1490fc3e42144ade0cfc719c69092c18877222",
         "lib/opencode-adapter.mjs": "6c97ef305eff7cbf1a2c3445b9fdb891844ab23e5dcc37278abc9e56ba4ed90e",
-        "lib/opencode-children.mjs": "7939001afd4c508d6e6ad7a2177eb8a0467e646ddc12c4aa371fde6b6c53267f",
+        "lib/opencode-children.mjs": "c1ba558c3ce03ade3e69b715835abc24d42851697cda62d8d9ff095e796a3565",
         "lib/opencode-dispatch.mjs": "d49824e6d88ca5e2f3db60df1d018b8f14016dab3a259fe0fa05ec8136408b4e",
         "lib/opencode-event.mjs": "d00eca72c67f3ba3341fcda85a4456529ee59992b2f30c1d4b8d77c23a34dab9",
         "lib/opencode-hooks.mjs": "b381ebe9b79fe7c7aceb6289dbe41833b47ec05e8c83334121228d445a282043",

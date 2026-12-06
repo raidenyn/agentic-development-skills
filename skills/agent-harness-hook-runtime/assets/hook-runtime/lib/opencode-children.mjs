@@ -6,6 +6,9 @@
 // including the root's next turn end. Plain synchronous functions of the shared state.
 import { isId, isObject } from './opencode-event.mjs';
 
+// The most ids queued per root; a 33rd drops the oldest (the guard's session lists use the same cap).
+const FINISHED_CAP = 32;
+
 const SUBAGENT_TOOLS = new Set(['subagent', 'task']);
 
 export const isSubagentTool = (name) => typeof name === 'string' && SUBAGENT_TOOLS.has(name);
@@ -23,6 +26,7 @@ export function queueFinished(state, root, child) {
     state.pendingFinished.set(root, ids);
   }
   ids.set(child, isActive(state, child) ? 'withheld' : 'delivering');
+  while (ids.size > FINISHED_CAP) ids.delete(ids.keys().next().value);
 }
 
 // The child id a `<background-result>` inbox item names, or null for any other item.
