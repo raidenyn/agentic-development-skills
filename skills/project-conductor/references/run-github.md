@@ -1118,6 +1118,7 @@ An item in a run is an open board issue that is not archived on the board and ha
 ```bash
 set -o pipefail
 : > <work>/unreadable.txt
+: > <work>/phase-unknown.txt
 jq -r '.[] | select(.isArchived != true and .content.__typename == "Issue" and .content.state == "OPEN"
   and ((.runThread.text // "") != "")) | "\(.content.repository.nameWithOwner) \(.content.number)"' <work>/board.json > <work>/running.txt
 while read -r r i; do
@@ -1259,11 +1260,11 @@ The claimed branch is the item's one linked branch. GitHub unlinks that branch a
 | `handled` | Answer `handled`. |
 | `check` | Go on in [Switch](#switch). |
 
-Answer the lines one at a time, in the order of `judged.tsv`. An item that an answer of this wake stopped is not advanced by a later line of the same wake.
+Answer the lines one at a time, in the order of `judged.tsv`. Before every answer, `earlier-attempt` included, run the `phase-unknown` check of [Care](#6-care) for the line's item. A listed item gets no continuation and no stop in this wake, and its report is answered `phase-unknown`; `phase-unknown` wins when `earlier-attempt` would also apply. An item that an answer of this wake stopped is not advanced by a later line of the same wake.
 
 ## Switch
 
-Answer each judged report with the first answer that applies, in this order. Anchor: `#switch`.
+Answer each judged report with the first answer that applies, in this order. A report of an item that the `phase-unknown` check of [Care](#6-care) lists is answered `phase-unknown` before this order. Anchor: `#switch`.
 
 | # | Answer | Applies when |
 |---|---|---|
@@ -1391,6 +1392,35 @@ Do these in order. A failure stops the item here: report it with the steps that 
    Read back with `reread <owner> <name> <issue> <work>/after-<owner>-<name>-<issue>.json` and the state print of [Claim](#claim): `run-phase=implement`.
 
 Answer `act`. The report lists the item with its thread id and the change folder.
+
+### 6. Care
+
+A matching implement report moves "Run phase" from `implement` to `care`. Nothing else happens: no idle wait, no change folder, no model switch and no message. The field and option ids come from `<work>/fields.json`, as in [Act](#5-act) step 4, and the read-back is the one of [Claim](#claim):
+
+```bash
+field=$(jq -r '.fields[] | select(.name == "Run phase") | .id' <work>/fields.json)
+care=$(jq -r '.fields[] | select(.name == "Run phase") | .options[] | select(.name == "care") | .id' <work>/fields.json)
+if gh project item-edit --id <item id> --project-id <project id> --field-id "$field" --single-select-option-id "$care" \
+  && reread <owner> <name> <issue> <work>/after-<owner>-<name>-<issue>.json \
+  && jq -e '.[0].runPhase.name == "care"' <work>/after-<owner>-<name>-<issue>.json > /dev/null; then
+  echo care-written
+else
+  echo <item id> >> <work>/phase-unknown.txt
+  echo care-failed
+fi
+```
+
+Then print the state of the read-back with the state print of [Claim](#claim): `run-phase=care`.
+
+`care-written`: answer `care`, and the report lists the item with its thread id. `care-failed`: the write or its read-back failed, so the item's "Run phase" is unknown. Report it like a failed [Act](#5-act) step, with the answer `care` and the failed command as its detail. Nothing more is written for the item, and the report is judged again at the next wake, still its newest kept one.
+
+**`phase-unknown`.** The item id goes to `<work>/phase-unknown.txt`, one per line, at a failed write or read-back of this step, and at a failed `finish-switch` write of `implement` or its read-back ([step 1](#1-a-half-done-switch)). Act step 4's write of `implement` appends nothing. [The items in a run](#the-items-in-a-run) resets the file at the start of every wake, so a reused `<work>` folder carries none over. Before Advance answers any report of an item, whatever its route, it runs this check:
+
+```bash
+grep -qxF '<item id>' <work>/phase-unknown.txt 2>/dev/null && echo phase-unknown || echo answer
+```
+
+`phase-unknown`: the item gets no continuation and no stop in this wake, and its report is answered `phase-unknown`, before the answer order and before `earlier-attempt`. A missing file means no item is listed. `answer`: answer the report as usual.
 
 ## Stop
 
@@ -1547,4 +1577,4 @@ Start from these files; nothing from earlier turns is available.
 This worktree is on the branch <branch>, at <head> or later. Read the change folder, implement it with the skill on the first line through to its pull request, and push with `git push -u origin HEAD`.
 ```
 
-[Switch](#switch) finds this message again by its lines `Launch key:` and `Phase: implement` for an implement report, or `Launch key:` and `Head:` for a plan report, so send them exactly as written.
+[Switch](#switch) finds this message again by its lines `Launch key:` and `Phase: implement` for an implement report, or `Launch key:` and `Head:` for a plan report, so send its `Launch key:`, `Phase:` and `Head:` lines exactly as written.
