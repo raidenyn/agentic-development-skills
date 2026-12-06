@@ -72,7 +72,14 @@
 **Interfaces:**
 - Produces in `switch-care.test.mts`, for the later tasks that add their cases to this file:
   - `fenceStartingWith(doc: string, first: string): string`, copied from `judge.test.mts`. `first` is a regex source, so callers escape `.`, `[`, `]`, `(`, `)` and `|`.
-  - `runFence(script: string, fill: Record<string,string>, files: Record<string,string>): Promise<{code: number, out: string, ghCalls: string[]}>`. It makes a `tempDir()`, writes `files` into it, and replaces each placeholder key of `fill` (`<work>` included) in `script`. It puts a stub `gh` first on `PATH`, so no test can reach the real `gh`. The stub logs its arguments to `gh.log`, which becomes `ghCalls`, and answers from `files['gh-answer.json']` when present. Then it runs the script with `bash -e`.
+  - `runFence(script: string, fill: Record<string,string>, files: Record<string,string>): Promise<{code: number, out: string, ghCalls: string[]}>`. It makes a `tempDir()`, writes `files` into it, and replaces each placeholder key of `fill` (`<work>` included) in `script`. It puts a stub `gh` first on `PATH`, so no test can reach the real `gh`. The stub logs its arguments to `gh.log`, which becomes `ghCalls`, and answers from `files['gh-answer.json']` when present. Then it runs the script with `bash -e` and returns, besides the fields above, `dir`, the temp folder, so a test can read files the script wrote, such as `<work>/stop-<owner>-<name>-<issue>.md`.
+  - Fence starts that later tasks use, escaped:
+    - half-done: `jq -s 'add' <work>/thread-`;
+    - fragments: `cat > <work>/fragments\\.graphql`;
+    - reread: `cat > <work>/reread\\.graphql`, which also defines `reread()`;
+    - Claim's state print: `jq -r '\\.\\[0\\] \\| "assignees=`;
+    - Stop: `gh issue edit <issue> --repo <repo> --add-label blocked\\nprintf 'Run stopped`, whose first match is Stop's own fence, ahead of Stop without a report's.
+  - The returned type becomes `Promise<{code: number, out: string, ghCalls: string[], dir: string}>`.
 - Produces in `run-github.md`: the step 1 fence now takes `--arg phase <phase>`.
   - `implement`: it matches a `user_message` from `$me` whose lines hold `Launch key: <key>` and `Phase: implement`, with any `Head:`.
   - Any other phase: it matches `Launch key: <key>` and `Head: <head>`, as today.
@@ -95,7 +102,7 @@
 - Test: `tests/integrations/project-conductor/switch-care.test.mts`
 
 **Interfaces:**
-- Consumes: `fenceStartingWith`, `runJq` (Task 2).
+- Consumes: `fenceStartingWith`, `runFence` (Task 2).
 - Produces the decision fence in Switch steps 2–3. It is design §6's `jq -n` fence in `<work>/next.jq`, and its reasons are the Stop table's. Write it as:
 
   ```bash
@@ -129,7 +136,7 @@
     - plan head mismatch → the head stop;
     - closeout, `seq` 3, on closeout, head matching → `report-only not handled in M1` (Review Focus 2).
   - Stop: run Stop's fence with `runFence`, so the stub `gh` takes the label and comment calls.
-    - With `<Run phase>` filled as `implement` (read back after `finish-switch`), the comment file holds `Resume in phase: implement.`
+    - With `<Run phase>` filled as `implement` (read back after `finish-switch`), the comment file `path.join(dir, 'stop-o-n-7.md')` holds `Resume in phase: implement.`
     - With nothing read back, `<Run phase>` is filled from the board read (`plan`), and the comment file holds `Resume in phase: plan.` (Review Focus 4).
 - [ ] **Step 2:** Run the file. Expected: FAIL: the decision fence is not found.
 - [ ] **Step 3:** Write the fence in steps 2–3 and route the Switch table to it:
@@ -150,19 +157,27 @@
 **Interfaces:**
 - Consumes: `runJq`, `fenceStartingWith`; `reread()` and Claim's state print in `run-github.md`.
 - Produces:
-  - **The Care fence**, which starts with `care_ids=$(jq -r '.fields[]`. It captures `<run phase field>` and `<care>` from `<work>/fields.json` into shell variables, as Act step 4 does with `implement`. It writes with `gh project item-edit --id <item id> --project-id <project id> --field-id "$field" --single-select-option-id "$care"`, then calls `reread <owner> <name> <issue> <work>/after-<owner>-<name>-<issue>.json`. It does not inline Claim's state print: the text says to read the result with that print. Success prints `run-phase=care`; a failure appends `<item id>` to `<work>/phase-unknown.txt`.
+  - **The Care fence**, an unindented fence under `### 6. Care`, which starts with `field=$(jq -r '.fields[]`.
+    - It reads `<run phase field>` and `<care>` from `<work>/fields.json` into the shell variables `field` and `care` (Act step 4 prints them for placeholders; this fence captures them instead).
+    - It writes with `gh project item-edit --id <item id> --project-id <project id> --field-id "$field" --single-select-option-id "$care"`.
+    - It calls `reread <owner> <name> <issue> <work>/after-<owner>-<name>-<issue>.json`.
+    - It checks the value itself with `jq -e '.[0].runPhase.name == "care"' <work>/after-<owner>-<name>-<issue>.json`.
+    - Any failure of those three commands appends `<item id>` to `<work>/phase-unknown.txt` and prints `care-failed`; success prints `care-written`. Claim's state print stays where it is and is not repeated.
+  - **The `phase-unknown` fence**, unindented under `### 6. Care`, as above.
+  - **The reset:** `: > <work>/phase-unknown.txt`, added on the line after `: > <work>/unreadable.txt` in "The items in a run". So every wake starts with an empty list, and a reused `<work>` folder carries none over.
   - **The `phase-unknown` fence**: `grep -qxF '<item id>' <work>/phase-unknown.txt 2>/dev/null && echo phase-unknown || echo answer`.
 
 - [ ] **Step 1:** Write the tests:
   - `care write sends item-edit and reads care back`:
-    - the script is the existing fences that start `cat > <work>/fragments\\.graphql`, `cat > <work>/reread\\.graphql` and `reread()`, then the Care fence, then Claim's state print;
-    - `gh-answer.json` is `{"data":{"repository":{"issue":{"projectItems":{"totalCount":1,"nodes":[{"project":{"id":"P1"},"runPhase":{"name":"care"}, …}]}}}}}`, with no `errors`;
+    - the script is the fragments fence and the reread fence, then the Care fence;
+    - `gh-answer.json` is `{"data":{"repository":{"issue":{"assignees":{"nodes":[]},"linkedBranches":{"nodes":[]},"projectItems":{"totalCount":1,"nodes":[{"id":"I1","project":{"id":"P1"},"runPhase":{"name":"care"}}]}}}}}`, with no `errors`;
     - `fields.json` has a "Run phase" field with a `care` option `OPT_CARE`;
-    - assert that `ghCalls` holds `project item-edit` with `--single-select-option-id OPT_CARE`, and that the output holds `run-phase=care`.
+    - assert that `ghCalls` holds `project item-edit` with `--single-select-option-id OPT_CARE`, and that the output holds `care-written`. A second case has the stub answer `runPhase` `implement`: the output is `care-failed`, and `phase-unknown.txt` lists the item.
   - `phase-unknown answers a listed item`:
     - a listed item → `phase-unknown`;
     - another item → `answer`;
-    - no file → `answer` (Review Focus 3).
+    - no file → `answer` (Review Focus 3);
+    - a stale file: "The items in a run" fence holds `: > <work>/phase-unknown.txt` right after `: > <work>/unreadable.txt`, a text check on the extracted fence.
 
     The "no stop comment" half is proved by Advance's text, which runs this check before any answer. The fence test does not cover it.
 - [ ] **Step 2:** Run. Expected: FAIL: the fences are not found.
@@ -170,6 +185,7 @@
 - [ ] **Step 4:** Edit `skills/project-conductor/SKILL.md`:
   - Advance step 3's order: 1 finish-switch, 2 stop, 3 handled, 4 act, 5 care, 6 not-idle, 7 stop, 8 report-only.
   - Add the `phase-unknown` pre-check beside `earlier-attempt`.
+  - Item 1 gains: "for an implement report, the same report is then judged again in this wake against "Run phase" implement".
   - Item 8 (today's item 7) reads "a matching report for a phase after implement".
   - Wake report answers: `care` with the thread id; `phase-unknown` with the failed answer; both answers for `finish-switch` then `care`.
 - [ ] **Step 5:** Run `pnpm run test:integration`. Expected: PASS.
