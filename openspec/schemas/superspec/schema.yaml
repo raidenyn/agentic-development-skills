@@ -756,7 +756,8 @@ artifacts:
         is rejected because the remote moved,
         `git pull --no-rebase origin <feature branch>` (conflicts are
         resolved as under Monitoring), run the tests, push again.
-      - **Monitoring**: fix failed checks; resolve conflicts by merging the
+      - **Monitoring**: fix failed required checks (a failed check that is
+        not required goes in the report); resolve conflicts by merging the
         base in (`git fetch origin <base>`, `git merge origin/<base>`) and
         resolving them in the merge commit; address comments and reviews
         (`gh pr view <n> --json comments,reviews`, inline ones via
@@ -773,7 +774,7 @@ artifacts:
         tests, push. A new call goes under "Decided without you" in the
         archived `brainstorm.md` (commit, push) and in the PR body. How to
         watch is the host's business.
-      - **Ready gate**: no failing or unfinished check, no conflict
+      - **Ready gate**: no failing or unfinished required check, no conflict
         (`gh pr view <n> --json mergeable` is not `CONFLICTING`; while it is
         `UNKNOWN`, as it often is right after a push, read it again), no
         unaddressed write-access comment. Before reading checks, wait until
@@ -782,10 +783,9 @@ artifacts:
         `gh api repos/<owner>/<repo>/rules/branches/<base>` (rules of type
         `required_status_checks`) and
         `gh api repos/<owner>/<repo>/branches/<base> --jq '.protection.required_status_checks.contexts'`.
-        With none required, wait two minutes after the last push. Then read
-        `gh pr checks <n>`: exit 0 is green, exit 8 is pending, exit 1 is
-        failing, except when it prints `no checks reported`, which means no
-        checks at all and counts as green.
+        With none required, no check gates the PR: read none. Otherwise read
+        `gh pr checks <n> --required`: exit 0 is green, exit 8 is pending,
+        exit 1 is failing. A check that is not required is not waited for.
       - **Review**: GitHub requests code owners. If
         `gh pr view <n> --json reviewRequests,reviews` shows no request and
         no review, `gh pr edit <n> --add-reviewer <owner>` with the
