@@ -15,6 +15,9 @@ interface Case {
   board?: number;
   blocked: boolean;
   at?: string;
+  runPhase?: string;
+  phase?: string;
+  seq?: number;
 }
 
 /** The body of the bash fence that starts with the given line, unchanged. */
@@ -41,7 +44,7 @@ function item(c: Case) {
     status: { name: 'In progress' },
     attempt: { number: c.board ?? 2 },
     runThread: { text: 'thread-new' },
-    runPhase: { name: 'plan' },
+    runPhase: { name: c.runPhase ?? 'plan' },
     content: {
       __typename: 'Issue',
       number: 1,
@@ -62,7 +65,7 @@ function inbox(c: Case) {
       messageId: 'm1',
       position: 1,
       updatedAt: c.at ?? '2026-12-02T00:00:00Z',
-      text: `phase-done o/r#1 attempt=${c.attempt} phase=plan seq=1 head=${'a'.repeat(40)}`,
+      text: `phase-done o/r#1 attempt=${c.attempt} phase=${c.phase ?? 'plan'} seq=${c.seq ?? 1} head=${'a'.repeat(40)}`,
     },
   ];
 }
@@ -122,6 +125,21 @@ const cases: Array<[string, Case, string]> = [
   ['current attempt from another thread', { sender: 'thread-old', attempt: 2, blocked: false }, 'stop foreign-sender'],
   ['current attempt from the Run thread', { sender: 'thread-new', attempt: 2, blocked: false }, 'check'],
   ['report older than a restart', { sender: 'thread-old', attempt: 1, blocked: false, at: '2026-11-30T00:00:00Z' }, ''],
+  [
+    'implement report at Run phase implement, seq 2',
+    { sender: 'thread-new', attempt: 2, blocked: false, runPhase: 'implement', phase: 'implement', seq: 2 },
+    'check',
+  ],
+  [
+    'implement report at Run phase care, seq 2',
+    { sender: 'thread-new', attempt: 2, blocked: false, runPhase: 'care', phase: 'implement', seq: 2 },
+    'handled',
+  ],
+  [
+    'implement report at Run phase implement, seq 1',
+    { sender: 'thread-new', attempt: 2, blocked: false, runPhase: 'implement', phase: 'implement', seq: 1 },
+    'check',
+  ],
 ];
 
 for (const [name, c, expected] of cases) {
