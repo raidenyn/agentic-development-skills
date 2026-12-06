@@ -13,7 +13,7 @@
 
 - [x] 3.1 Add the "Run thread" fence and change Repair's rows 6, 10 and 12 (design D2), with tests: live, missing, archived, another title, another error; and the remark "Repair stops an open item for it" in Settle step 1
 - [x] 3.2 Add the section "Automatic restart" with the gate fence and its order (design D5), with tests: attempts left, attempts used up, restart comment present, unfinished restart, "Attempt" empty, agent not assigned, owner took over; and the Step `Restart` in Stop without a report
-- [ ] 3.3 Add `dead.txt` and `restarted.txt` (design D1): Advance's `report-only` answer for a dead item, and the Slots count by item, with tests: a listed and an unlisted item; a restarted item already in use, and one left `blocked` and unassigned
+- [x] 3.3 Add `dead.txt` and `restarted.txt` (design D1): Advance's `report-only` answer for a dead item, and the Slots count by item, with tests: a listed and an unlisted item; a restarted item already in use, and one left `blocked` and unassigned
 
 ## 4. Stuck threads
 
