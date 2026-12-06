@@ -42,6 +42,8 @@
       "files": {
         "cli.mjs": "b6df6e880058acfa53654e0a965e89897cea50187fcbce84e6605269d4ac52b6",
         "handler.mjs": "8b0defd3d1fd198a706d9e82cfaf1245d24b35b9ff3fe647e241ca2e060d7b51",
+        "lib/children-close.mjs": "2a14e43c76f641255b9bd909137259e4beefa07937ea7c516c8a002c319df102",
+        "lib/children-state.mjs": "ce98da5115c06c517d6d389bfc957862f261173cfc4ac663e6c3bf708621019e",
         "lib/children.mjs": "b77bb28e9f868f4589a818101267e25698f31be3d9321f0badb1e199cc971524",
         "lib/config.mjs": "afcabd0f71591de520665f08798e5456e5abdb6ed95bb4ff6a79f24739270d40",
         "lib/deliver.mjs": "9c1e4d37f5f22724103b97a2b4e31e43bffdeda583e62fd66ac76c4db92b2e8a",
