@@ -20,7 +20,7 @@ import { after, test } from 'node:test';
 import { ASSETS } from '../../support/assets.mts';
 import { linkedWorktree, tempRepo } from '../../support/temp.mts';
 import { runNode } from '../../support/process.mts';
-import { installBoth, verifyRepo } from '../../support/verify.mts';
+import { installBoth, markAgentEdited, verifyRepo } from '../../support/verify.mts';
 
 const { installTool } = await import(pathToFileURL(join(ASSETS.hookRuntime, 'lib', 'install.mjs')).href);
 
@@ -371,6 +371,7 @@ test('Stop in a linked worktree with a failing verify command blocks there', asy
   await wt.write('.agents/harness.json', `${JSON.stringify(cfg, null, 2)}\n`);
   wt.git('commit', '-q', '-am', 'failing verify');
   const p = { ...fixture('Stop', wt.dir), background_tasks: [] };
+  markAgentEdited(wt, { sessionId: p.session_id });
   const out = await runNode(CLAUDE_MJS, [], { cwd: '/', input: JSON.stringify(p), env: { CLAUDE_PROJECT_DIR: r.dir } });
   assert.equal(out.code, 0, out.stderr);
   const res = JSON.parse(out.stdout);
