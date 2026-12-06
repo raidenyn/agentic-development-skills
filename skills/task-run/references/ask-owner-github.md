@@ -18,6 +18,8 @@ Without a mark, ask in the thread plainly and wait. `<repo>` and `<issue>` are t
    ```
 
    When the post fails, say in the thread that the issue has no question, and skip steps 3 and 4: no label without the question. Still write the mark, starting its `question` with `(not posted to the issue) `, and ask.
+
+   A question asked in the entry or in care records the pull request number in its issue comment and in its brainstorm entry, so the answer turn reads it before the pull request lookup.
 3. **Make sure the label exists**, as the conductor does in [The label `blocked`](../../project-conductor/references/run-github.md#the-label-blocked):
 
    ```bash
@@ -40,7 +42,7 @@ Without a mark, ask in the thread plainly and wait. `<repo>` and `<issue>` are t
 
    A failed write is reported in the thread; still ask.
 
-6. **Write the brainstorm entry.** Append `### <YYYY-MM-DD>: <title>` with the question under `## Questions to the owner` at the end of the change's `brainstorm.md`; add the heading when it is missing. When no change folder exists yet (a reconcile question), write the entry right after the change is created.
+6. **Write the brainstorm entry.** Append `### <YYYY-MM-DD>: <title>` with the question under `## Questions to the owner` at the end of the change's `brainstorm.md`, the archived one once archived; add the heading when it is missing. From the arming line on, that entry is committed locally and pushed only with the next fix, never on its own. When no change folder exists yet (a reconcile question), write the entry right after the change is created.
 7. **Ask in this thread** with the options, the consequences of each and a recommendation.
 8. **End the turn.** Send no phase report. Do not go on until the owner answers, however long it takes: no timeout is consent.
 
@@ -80,5 +82,5 @@ One thread runs per issue, so a question comment by the agent account on the iss
    ```
 
    When it fails, run it once more; when that fails too, tell the owner in this thread: a mark left at `waiting` turns off the turn-end hold, so the run must be ended or the mark fixed by hand. The run then goes on with the next steps: the brainstorm entry (step 5) and going on (step 6).
-5. **Add the answer** to the question's brainstorm entry. When no change folder exists yet, write the question and the answer together once the change is created.
-6. **Go on at once** in the mark's `phase`, without waiting for a slot.
+5. **Add the answer** to the question's brainstorm entry at the end of the change's `brainstorm.md`, the archived one once archived; from the arming line on, that entry is committed locally and pushed only with the next fix, never on its own. When no change folder exists yet, write the question and the answer together once the change is created.
+6. **Go on at once** in the mark's `phase`, without waiting for a slot. For a run in care, go on by [care-github.md#routing](care-github.md#routing): route 1 or the entry line decides, not the mark's phase alone.
