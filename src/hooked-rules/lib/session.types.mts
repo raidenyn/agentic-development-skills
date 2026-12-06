@@ -32,6 +32,10 @@ export interface RunStopRecord {
   id: string;
 }
 
+// A child the session recorded (design D6c): its start's call id, its id once a launch result gives
+// it, and its role, so a continuation addressed to that id is checked as a start with the same role.
+export type KnownChild = { callId?: string; id?: string; role: 'writer' | 'review' };
+
 export interface SessionState {
   version: 1;
   /** The `--change` names of successful `openspec` calls, newest last, at most 20. */
