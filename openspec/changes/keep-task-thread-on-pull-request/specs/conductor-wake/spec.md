@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Answer order
-Advance SHALL answer each judged report with the first that applies, in this order: finish a half-done switch; stop for a foreign sender or a later attempt; already handled; act; care; not idle yet; stop for another mismatch; report only. A report from an earlier attempt is answered `earlier-attempt` before this order applies.
+Advance SHALL answer each judged report with the first that applies, in this order: finish a half-done switch; stop for a foreign sender or a later attempt; already handled; act; care; not idle yet; stop for another mismatch; report only. A report of an item whose "Run phase" write failed earlier in the wake is answered `phase-unknown`, and a report from an earlier attempt is answered `earlier-attempt` before this order applies.
 
 #### Scenario: Half-done switch
 - **WHEN** the recorded thread's report for the current attempt is judged, the thread holds the apply message for this launch key and head, and "Run phase" is plan

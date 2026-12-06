@@ -138,7 +138,7 @@ in no contract), so the conductor writes `care` only for a thread that holds a w
   end is written, decides on `blocked` from the same mark and the same comments as it would have for
   the first question; a conductor stop whose label came without its comment is the handshake's
   existing case, unchanged by this design.
-- Every entry question records what the turn did and saw, and the answer turn acts on that record and
+- Every entry question records the PR number and what the turn did and saw, and the answer turn acts on that record and
   on the line, not on memory.
 
 So the thread sends the report once per attempt, a second send only on the owner's answer, and
@@ -166,7 +166,18 @@ line it resumes the implement phase, which retries the follow-up write.
    included, and asks nothing; the thread ends the turn. An owner's message that answers a question
    of this thread runs the answer handshake first (`ask-owner-github.md` Answer already handles a
    mark that Ask step 5 failed to set to `waiting`), so a lookup failure asked about after it never
-   lands on top of a pending question. Then the routes below, with the PR lookup.
+   lands on top of a pending question. Then the routes below, with the PR lookup. One exception: an
+   answer that ends care ("end care" of an entry question, "take over" of the bounded-fixing Ask)
+   first writes the end, on the PR whose number the question records (every question asked in the
+   entry or in care records it), then runs the handshake; a failed write, or a failed read of that PR,
+   is retried once and then told to the owner as in "Writing the end", the mark left `waiting`.
+   An owner's go-on after a route-3 hold answers no recorded question (the mark is not `waiting`), so
+   no handshake runs for it.
+
+   A PR wake is the host's watch notice (T3's message for the watched pull request, sent by no thread
+   and no user); a message from another thread is neither a wake nor the owner's; every other
+   message is the owner's. An owner's message in a thread whose title does not match the mark follows
+   Hand-offs as today.
 1. **The task's PR is merged or closed** (the PR lookup of Care entry, which counts a merged or closed
    PR only when it holds this attempt's line; with no PR yet this route does not apply), a wake or an
    owner's message alike: the run's work ends: nothing more is written, sent or called after the
@@ -177,7 +188,7 @@ line it resumes the implement phase, which retries the follow-up write.
    finished, and the conductor's Settle step handles the merged work.
 2. **After an owner's answer:** it goes on at once by route 4, as the requirement "Go on after the
    owner's answer" says: route 3 never holds an owner's message.
-3. **A PR wake while `blocked` is on the issue** (labels read with `gh issue view <n> --json labels`; a failed read counts as `blocked`, the safe
+3. **A PR wake while `blocked` is on the issue** (labels read with `gh issue view <n> --repo <repo> --json labels`; a failed read counts as `blocked`, the safe
    side, as Ask step 1 takes it)
    and the mark is not `waiting`: a conductor stop (its label may come without its comment) or the
    owner holds the issue, so the wake changes nothing on GitHub; the thread says in its thread "This
@@ -274,7 +285,10 @@ conductor instruction, so `task-run`'s description gains a trigger: a pull reque
 answer in a task thread whose worktree has the conductor run mark. `SKILL.md`'s Hand-offs › Care then
 points to `references/care-github.md`. Questions and answers asked in care are written to the archived
 `brainstorm.md` (the change is archived by then); `ask-owner-github.md` step 6 says "the change's
-`brainstorm.md`, the archived one once archived".
+`brainstorm.md`, the archived one once archived". In care, the entry is committed locally and rides
+with the next fix push; it is never pushed on its own (that would move the head the report or the
+`Head review:` line names); a PR that merges with no later fix keeps the question and the answer in
+the issue's comments.
 
 ### 4. Fix attempts counted in the pull request body
 
@@ -287,7 +301,12 @@ only at care entry.
 The ledger counts fix attempts, not the commits that land them. Under the `## Conductor run`
 section, one line per attempt and root cause lists one sha per fix:
 `- attempt <n>, <root cause>: <sha> <sha> …`. A fix is the commit that changes the code for a failing
-required check's root cause, or the merge of the base when that is the fix (a conflict). Before its
+required check's root cause, or a merge of the base that is that fix; a merge made only to resolve
+a conflict is not a fix for this bound (the policy row is about a failing required check) and is
+never listed. Before
+opening a line the thread reads the lines of its attempt and reuses the one whose root cause is the
+same failure (the same check and the same failing test or error), so a reworded cause opens no
+fresh count. Before its
 first push the thread lists the fix's full sha, unless already listed; a failed body write means no
 push (retry the write). A merge commit that the Push rule makes only to land a rejected push is not a
 fix and is never listed. After `git fetch origin <branch>`, the count is the number of distinct listed
@@ -301,9 +320,14 @@ made: when the root cause already has 5 landed fixes and its check fails again, 
 sixth fix and asks at once. A fix commit made but not pushed (a lost turn) stays local and listed; the
 push check above keeps it from landing, and the owner's answer decides it. The Ask offers: "go on",
 which writes a new ledger line for the same root cause, `- attempt <n>, <root cause> (go-on <k>):`,
-whose count starts at 0 (the earlier line stays as the record), so up to 5 more fixes may land; or
-"take over", which writes `; ended by the owner.` on the entry line, so the thread changes nothing
-for the rest of the attempt. So when a required check fails again
+whose count starts at 0 (the earlier line stays as the record), so up to 5 more fixes may land.
+The bound reads only the newest line of a root cause; shas listed on the earlier line that have not
+landed move to the new line when it is written; or
+"take over", which writes `; ended by the owner.` on the entry line, or the whole line
+`Care: attempt <n>; ended by the owner.` when there is none yet (the Ask may come before arming), so
+the thread changes nothing for the rest of the attempt (the answer order of Routing › step 0). After
+the care report, "Run phase" stays `care` for a thread that no longer acts: the owner chose to take
+the PR over, which the bounded Ask exists for; listed in the PR as input for #44, which reads `care`. So when a required check fails again
 after five landed fixes, no sixth lands. A restarted attempt reuses the pull request but writes its own lines. The count
 covers every fix of a failing required check in a conductor run from the draft pull request on
 (finalize steps 8–11, before and after arming), as the policy row's "counted across pushes for the
@@ -343,7 +367,8 @@ Every earlier row stays unchanged. `superspec-onboarding`'s conductor-row requir
   The Judge routes that report `check` (implement ranks above plan), and today's half-done check
   looks for an apply message holding the report's `head`, which is the care head, not the plan head
   the apply message names, so it would fail and step 2 would stop the report as a later phase. Switch
-  step 1 therefore matches, for an implement report, the apply message by its `Launch key:` line and
+  step 1 (`run-github.md`'s Switch text, which today names `Launch key:` and `Head:`, gains `Phase:`)
+  therefore matches, for an implement report, the apply message by its `Launch key:` line and
   its `Phase: implement` line (the start instruction holds the same `Launch key:` but no `Phase:`
   line), with any `Head:`; for a plan report it keeps matching `Launch key:` and `Head:`. On `true` it answers
   `finish-switch` (write "Run phase" implement and read it back), then, for an implement report only,
@@ -356,10 +381,12 @@ Every earlier row stays unchanged. `superspec-onboarding`'s conductor-row requir
   checks that file before it answers any further report of a listed item, whatever its route
   (`stop foreign-sender` and `stop wrong-attempt` from `judged.tsv` included, not only the decision
   fence's stops): a listed item gets no continuation and no stop in that wake, and its report is
-  answered `phase-unknown`; the next wake judges its reports again. The half-done check's fence gains a `<phase>` argument; its plan behaviour is
+  answered `phase-unknown`; the next wake judges its reports again. Act step 4's write of
+  `implement` is left out on purpose: its failure keeps today's handling. The half-done check's fence gains a `<phase>` argument; its plan behaviour is
   unchanged.
 - **Answer order** (Advance step 3 and the Switch table): `care` goes right after `act`, before
-  `not-idle`. `report-only` names "a matching report for a phase after implement".
+  `not-idle`. `phase-unknown` is a pre-check, worded as `earlier-attempt` is: a report of an item
+  listed in `phase-unknown.txt` is answered `phase-unknown` before this order applies. `report-only` names "a matching report for a phase after implement".
 - **`handled`**: nothing to change. The Judge ranks `implement` (2) below `care` (4), so an implement
   report from the "Run thread" for the current "Attempt" on an item in `care` is routed `handled`
   before Switch reads its `seq` or head. The `seq` and head checks govern only the move from

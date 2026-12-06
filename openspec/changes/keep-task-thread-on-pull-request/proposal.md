@@ -65,6 +65,7 @@ None.
   `references/care-github.md`, and the archived `brainstorm.md` for questions asked in care), and
   the Waiting rule's care exception.
 - `conductor-wake`: the answer `care` for a matching implement report and in the wake report, its place in the answer order,
+  the pre-check answer `phase-unknown` for an item whose "Run phase" write failed earlier in the wake,
   and the `report-only` fallback for a matching report narrowed to phases after implement (malformed,
   unreadable, non-task and incomplete-claim reports keep their routes).
 - `superspec-onboarding`: the template's conductor-run rows include the bounded-fixing row (six rows).
