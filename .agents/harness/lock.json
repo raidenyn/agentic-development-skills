@@ -55,7 +55,7 @@
         "lib/rules.mjs": "448d3085c3f9e5143b6e24546e8dfb7d77ef912116e2b47dcf07a92303e8c266",
         "lib/run-mark.mjs": "3d5953f07ac5284da994446da360b7002cf8146b5ce9aca41fe73f7b82fb3382",
         "lib/selector.mjs": "1ae9b4b6b9c2f4b414828b02a054fa086ebc46236344fe0c7a4480774f2122d8",
-        "lib/session.mjs": "a0746511257d8705c407bab0a34f46d804e80e70ab47b285ee048d1d75737df2",
+        "lib/session.mjs": "36f4dece50fc244b6eaeeae08bc2763e2b3700d22c14f1ca9557bcd14e2140aa",
         "lib/state.mjs": "c025d951d0bfc85d7f5d39ec7bbf818553eb6171f1fd8050583d4b03fdeeea10",
         "lib/stops-config.mjs": "0ef7eb22493df499216f42a483c8b0bdc5cca858116f57f04623fc796250636f",
         "lib/stops.mjs": "5a3125ef526ae3da877b591ae970d78c104dbf5b077d007f452323f8aecb06f9",
