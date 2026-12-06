@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Answer order
-Advance SHALL answer each judged report with the first that applies, in this order: finish a half-done switch; stop for a foreign sender or a later attempt; already handled; act; care; not idle yet; stop for another mismatch; report only. A report of an item whose "Run phase" write failed earlier in the wake is answered `phase-unknown`, and a report from an earlier attempt is answered `earlier-attempt` before this order applies.
+Advance SHALL answer each judged report with the first that applies, in this order: finish a half-done switch; stop for a foreign sender or a later attempt; already handled; act; care; not idle yet; stop for another mismatch; report only. Before this order applies, a report of an item whose `finish-switch` write of implement or `care` write failed earlier in the wake (Act's write excluded) is answered `phase-unknown`, and otherwise a report from an earlier attempt is answered `earlier-attempt`; `phase-unknown` wins when both apply.
 
 #### Scenario: Half-done switch
 - **WHEN** the recorded thread's report for the current attempt is judged, the thread holds the apply message for this launch key and head (for an implement report: this launch key and a `Phase: implement` line, with any head), and "Run phase" is plan
@@ -44,7 +44,7 @@ Every wake SHALL end with a report that lists:
 - the threads settled, and every issue labelled for a merge that left it open;
 - the items started, with their thread ids;
 - the items not started, each with its reason;
-- the answer given to each report, `earlier-attempt`, `care` and `phase-unknown` included;
+- the answer given to each report, `earlier-attempt`, `care` and `phase-unknown` included, both answers when a report gets `finish-switch` and then `care`;
 - half-made claims;
 - the state of the triggers when this wake changed them or checked them;
 - gaps with their owner steps.
@@ -86,7 +86,7 @@ When a report has phase implement, "Run phase" is implement, the sender is "Run 
 - **THEN** "Run phase" reads care, the wake's report lists R1 as `care`, and the thread receives no message and no model switch
 
 ### Requirement: Switch decision fence
-`skills/project-conductor/references/run-github.md` SHALL hold one documented `jq` fence, in Switch, run twice in the existing order. Without a remote head it prints `stop` with the Stop reason for a later phase or a `seq` mismatch, else `read-head`; the remote head SHALL NOT be read before that. After a successful head read, with the head and the remote head, it prints `stop` for a head mismatch, `wait` for a plan report, `care` for an implement report, else `report-only` "not handled in M1". The integration tests SHALL run that fence.
+`skills/project-conductor/references/run-github.md` SHALL hold one documented `jq` decision fence for Switch steps 2 and 3, run twice in the existing order. Without a remote head it prints `stop` with the Stop reason for a later phase or a `seq` mismatch, else `read-head`; the remote head SHALL NOT be read before that. After a successful head read, with the head and the remote head, it prints `stop` for a head mismatch, `wait` for a plan report, `care` for an implement report, else `report-only` "not handled in M1". The integration tests SHALL run that fence. The half-done check's fence (with its `<phase>` argument), the `phase-unknown.txt` check and the Care write fence SHALL also be documented fences that the tests run.
 
 #### Scenario: Fence routes an implement report
 - **WHEN** the fence runs with phase implement, "Run phase" implement, `seq` 2 and a head equal to the remote head
