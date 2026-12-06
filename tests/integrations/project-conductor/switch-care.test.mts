@@ -206,3 +206,135 @@ test('runFence keeps the dir when a placeholder is unfilled', async () => {
     if (dir !== undefined) await rm(dir, { recursive: true, force: true });
   }
 });
+
+/** The decision fence of Switch steps 2 and 3: the `next.jq` heredoc and the `jq` run it. */
+async function decide(fill: Record<string, string>): Promise<FenceRun> {
+  const script = fenceStartingWith(await readFile(DOC, 'utf8'), 'cat > <work>/next\\.jq');
+  return runFence(script, { ...FILL, '<branch>': 'feat/widget', ...fill }, {});
+}
+
+/** An implement report on implement, `seq` 2, before the remote head is read. */
+const DECIDE = {
+  '<phase>': 'implement',
+  '<Run phase>': 'implement',
+  '<seq>': '2',
+  '<remote head or empty>': '',
+};
+
+const planMatch = {
+  '<phase>': 'plan',
+  '<Run phase>': 'plan',
+  '<seq>': '1',
+  '<remote head or empty>': HEAD,
+};
+
+const movedHead = `stop head ${HEAD} is not the remote head ${OTHER} of feat/widget`;
+
+const firstRunCases: Array<[string, Record<string, string>, string]> = [
+  [
+    'a wrong seq stops before the head is read',
+    { ...DECIDE, '<seq>': '1' },
+    'stop seq=1, but phase implement expects seq=2',
+  ],
+  [
+    'a phase later than Run phase stops',
+    { ...DECIDE, '<phase>': 'care', '<seq>': '4' },
+    'stop phase care is later than Run phase implement',
+  ],
+  ['an implement report on implement reads the head', DECIDE, 'read-head'],
+  [
+    'a closeout report on closeout reads the head',
+    { ...DECIDE, '<phase>': 'closeout', '<Run phase>': 'closeout', '<seq>': '3' },
+    'read-head',
+  ],
+];
+
+const secondRunCases: Array<[string, Record<string, string>, string]> = [
+  ['a moved head stops', { ...DECIDE, '<remote head or empty>': OTHER }, movedHead],
+  ['an implement match is care', { ...DECIDE, '<remote head or empty>': HEAD }, 'care'],
+  ['a plan match waits', planMatch, 'wait'],
+  ['a plan head mismatch stops', { ...planMatch, '<remote head or empty>': OTHER }, movedHead],
+  [
+    'a closeout match is not handled in M1',
+    { ...DECIDE, '<phase>': 'closeout', '<Run phase>': 'closeout', '<seq>': '3', '<remote head or empty>': HEAD },
+    'report-only not handled in M1',
+  ],
+];
+
+for (const [name, fill, out] of firstRunCases) {
+  test(`decision fence first run: ${name}`, async () => {
+    const run = await decide(fill);
+    try {
+      assert.equal(run.code, 0, run.out);
+      assert.equal(run.out.trim(), out);
+    } finally {
+      await rm(run.dir, { recursive: true, force: true });
+    }
+  });
+}
+
+for (const [name, fill, out] of secondRunCases) {
+  test(`decision fence second run: ${name}`, async () => {
+    const run = await decide(fill);
+    try {
+      assert.equal(run.code, 0, run.out);
+      assert.equal(run.out.trim(), out);
+    } finally {
+      await rm(run.dir, { recursive: true, force: true });
+    }
+  });
+}
+
+/** Stop's report fence, after the two fences of Stop that start with the same `gh issue edit` line. */
+const STOP_FIRST = "gh issue edit <issue> --repo <repo> --add-label blocked\nprintf 'Run stopped by the conductor";
+const REPORT_LINE = `phase-done o/r#7 attempt=1 phase=implement seq=2 head=${HEAD}`;
+const STOP_REASON = 'sent by thread thread-old, not by the Run thread thread-1';
+
+/** Stop's fence for issue 7, with `<Run phase>` filled as the phase the wake last read back. */
+async function stopFence(runPhase: string): Promise<FenceRun> {
+  const script = fenceStartingWith(await readFile(DOC, 'utf8'), STOP_FIRST);
+  return runFence(
+    script,
+    {
+      ...FILL,
+      '<issue>': '7',
+      '<message id>': 'm1',
+      '<sender id>': 'conductor',
+      '<report line>': REPORT_LINE,
+      '<reason>': STOP_REASON,
+      '<Run phase>': runPhase,
+    },
+    {},
+  );
+}
+
+/** The comment Stop's fence writes for issue 7. */
+function stopComment(runPhase: string): string {
+  return [
+    'Run stopped by the conductor.',
+    'Report: m1 from conductor',
+    `> ${REPORT_LINE}`,
+    `Reason: ${STOP_REASON}. Resume in phase: ${runPhase}.`,
+    '',
+  ].join('\n');
+}
+
+test('stop records the read-back phase', async () => {
+  const cases: Array<[string, string]> = [
+    ['the phase read back after finish-switch', 'implement'],
+    ['the board read when no phase was read back', 'plan'],
+  ];
+  for (const [name, runPhase] of cases) {
+    const run = await stopFence(runPhase);
+    try {
+      assert.equal(run.code, 0, run.out);
+      assert.deepEqual(run.ghCalls, [
+        'issue edit 7 --repo o/r --add-label blocked',
+        `issue comment 7 --repo o/r --body-file ${path.join(run.dir, 'stop-o-n-7.md')}`,
+      ]);
+      assert.equal(await readFile(path.join(run.dir, 'stop-o-n-7.md'), 'utf8'), stopComment(runPhase), name);
+    } finally {
+      await rm(run.dir, { recursive: true, force: true });
+    }
+  }
+});

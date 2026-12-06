@@ -1271,11 +1271,12 @@ Answer each judged report with the first answer that applies, in this order. Anc
 | 2 | `stop` | The report names a complete claim, and its sender is not the "Run thread", or its attempt is later than "Attempt", whatever the phase. |
 | 3 | `handled` | The report is from the "Run thread" for the current "Attempt", and its phase is earlier than "Run phase". |
 | 4 | `act` | Only a plan report while "Run phase" is plan, from the "Run thread" for the current "Attempt", with `seq` 1 and `head` equal to the remote head of the claimed branch, on a thread that is idle within 5 minutes. |
-| 5 | `not-idle` | Everything for `act` matches, but the thread still runs after 5 minutes, or the switch is refused. |
-| 6 | `stop` | The report is from the "Run thread" for the current "Attempt", and its `seq` or `head` does not match, or its phase is later than "Run phase". |
-| 7 | `report-only` | The line is malformed; it names an issue that is not a task on this board, or whose claim is incomplete; or it matches but its phase is not plan: "not handled in M1". |
+| 5 | `care` | Only an implement report while "Run phase" is implement, from the "Run thread" for the current "Attempt", with `seq` 2 and `head` equal to the remote head of the claimed branch. Answer `care`, as [Care](#6-care) writes it. |
+| 6 | `not-idle` | Everything for `act` matches, but the thread still runs after 5 minutes, or the switch is refused. |
+| 7 | `stop` | The report is from the "Run thread" for the current "Attempt", and its `seq` or `head` does not match, or its phase is later than "Run phase". |
+| 8 | `report-only` | The line is malformed; it names an issue that is not a task on this board, or whose claim is incomplete; or a matching report for a phase after implement: "not handled in M1". |
 
-`judged.tsv` already gives answers 2, 3 and 7 where the board read decides them. Answer 1 cannot apply to those routes: it needs the "Run thread", the current "Attempt" and a "Run phase" of plan, so no report is earlier than "Run phase". A `check` report is from the "Run thread" for the current "Attempt", and its phase is not earlier than "Run phase". For it, take these steps in order. `<run thread>`, `<attempt>` and `<item id>` are the `run-thread=`, `attempt=` and `item=` values this prints for the item (`attempt=` is the whole number):
+`judged.tsv` already gives answers 2, 3 and 8 where the board read decides them. Answer 1 cannot apply to those routes: it needs the "Run thread", the current "Attempt" and a "Run phase" of plan, so no report is earlier than "Run phase". A `check` report is from the "Run thread" for the current "Attempt", and its phase is not earlier than "Run phase". For it, take these steps in order. `<run thread>`, `<attempt>` and `<item id>` are the `run-thread=`, `attempt=` and `item=` values this prints for the item (`attempt=` is the whole number):
 
 ```bash
 jq -r --arg r <repo> --argjson n <issue> '.[] | select(.content.repository.nameWithOwner == $r and .content.number == $n)
@@ -1302,8 +1303,24 @@ jq -e --arg me <conductor id> --arg key "<repo>#<issue> attempt <attempt>" --arg
 
 ### 2. The phase and `seq`
 
-- The phase is later than "Run phase": answer `stop`, with the reason "phase <phase> is later than Run phase <Run phase>".
-- The phase equals "Run phase", and `seq` is not the phase's place in `plan, implement, closeout, care` (plan 1, implement 2, closeout 3, care 4): answer `stop`, with the reason "seq=<seq>, but phase <phase> expects seq=<place>".
+One decision fence answers steps 2 and 3, run twice: first without a remote head, then again with one. `<phase>`, `<seq>` and `<head>` are the report's; `<Run phase>` is the item's "Run phase" last read back in this wake, the board read's value only when none was read back; `<branch>` is the claimed branch. Run it with `<remote head or empty>` empty, before anything is read from GitHub:
+
+```bash
+cat > <work>/next.jq <<'EOF'
+def place: {"plan": 1, "implement": 2, "closeout": 3, "care": 4}[.];
+if ($phase | place) > ($run_phase | place) then "stop phase \($phase) is later than Run phase \($run_phase)"
+elif $seq != ($phase | place) then "stop seq=\($seq), but phase \($phase) expects seq=\($phase | place)"
+elif $remote == "" then "read-head"
+elif $head != $remote then "stop head \($head) is not the remote head \($remote) of \($branch)"
+elif $phase == "plan" then "wait"
+elif $phase == "implement" then "care"
+else "report-only not handled in M1" end
+EOF
+jq -nr --arg phase <phase> --arg run_phase '<Run phase>' --argjson seq <seq> --arg head <head> \
+  --arg remote '<remote head or empty>' --arg branch <branch> -f <work>/next.jq
+```
+
+`read-head`: the phase is not later than "Run phase", and `seq` is the phase's place in `plan, implement, closeout, care` (plan 1, implement 2, closeout 3, care 4); go on to step 3. Any other line begins `stop ` and is a stop whose reason is the rest of the line, as the [Stop](#stop) table gives it.
 
 ### 3. The head
 
@@ -1313,9 +1330,9 @@ Read the remote head of the claimed branch:
 gh api repos/<repo>/git/ref/heads/<branch> --jq .object.sha 2> <work>/err      # <remote head>
 ```
 
-`gh api` exits 1 for a 404 and for every other failure alike, so tell them apart by its error output. Exit 0: the output must equal `<head>`; otherwise answer `stop`, with the reason "head <head> is not the remote head <remote head> of <branch>". A failure whose `<work>/err` holds `HTTP 404` (`grep -q 'HTTP 404' <work>/err`): answer `stop`, with the reason "<branch> has no remote head". Any other failure (a 5xx, a rate limit, the network) is never a stop: answer `report-only`, with the reason "the head could not be read", write nothing, and judge the report again at the next wake.
+`gh api` exits 1 for a 404 and for every other failure alike, so tell them apart by its error output. A failure whose `<work>/err` holds `HTTP 404` (`grep -q 'HTTP 404' <work>/err`): answer `stop`, with the reason "<branch> has no remote head". Any other failure (a 5xx, a rate limit, the network) is never a stop: answer `report-only`, with the reason "the head could not be read", write nothing, and judge the report again at the next wake.
 
-Then, when the phase is not plan (it equals a "Run phase" of implement or later), answer `report-only`, "not handled in M1". Nothing is written.
+Only after `gh api` printed the remote head, run the fence of [step 2](#2-the-phase-and-seq) again with `<remote head or empty>` that head. The head `gh api` printed must equal `<head>`: the fence's `stop head …` answers `stop`, with the reason "head <head> is not the remote head <remote head> of <branch>". `wait`: go on to step 4. `care`: answer `care`, as [Care](#6-care) writes it. `report-only not handled in M1`: answer `report-only`, with the reason "not handled in M1", and write nothing.
 
 ### 4. Wait for the thread
 
@@ -1379,7 +1396,7 @@ Answer `act`. The report lists the item with its thread id and the change folder
 
 A stop puts the label `blocked` on the issue and an agent comment that records the report. A stop of Repair or Settle has no report: it uses [Stop without a report](#stop-without-a-report). Anchor: `#stop`.
 
-`<message id>`, `<sender id>` and `<report line>` are the report's message id, sender and trimmed line, as in `judged.tsv`. `<Run phase>` is the item's "Run phase": the phase to resume in. `<Attempt>` is the `attempt=` value that the jq of [Switch](#switch) prints for the item, run on `<work>/board.json` for any route: a whole number, such as `1`, never `1.0`. `<reason>` is the answer's reason, with no full stop at its end:
+`<message id>`, `<sender id>` and `<report line>` are the report's message id, sender and trimmed line, as in `judged.tsv`. `<Run phase>` is the item's "Run phase" last read back for it in this wake: the phase to resume in. The board read's value is used only when no "Run phase" was read back in the wake, so a stop after a same-wake `finish-switch` records `implement`. `<Attempt>` is the `attempt=` value that the jq of [Switch](#switch) prints for the item, run on `<work>/board.json` for any route: a whole number, such as `1`, never `1.0`. `<reason>` is the answer's reason, with no full stop at its end:
 
 | Case | Reason |
 |---|---|
