@@ -1,9 +1,22 @@
 // Inline-fixture tests for the comparison between the harness event reference and the contract.
-// The real-files cases are added by the task that writes references/events.md.
+// The real-files cases read the checked-in contract and the skill's event reference.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import test from 'node:test';
 
 import { compareEvents, contractView, parseEvents } from './telemetry-events.mts';
+
+const ROOT = join(import.meta.dirname, '..', '..');
+const CONTRACT_FILE = join(ROOT, 'contracts', 'harness-events', 'contract.json');
+const EVENTS_FILE = join(ROOT, 'skills', 'agent-harness-telemetry', 'references', 'events.md');
+
+function readRealFiles(): { contract: unknown; markdown: string } {
+  return {
+    contract: JSON.parse(readFileSync(CONTRACT_FILE, 'utf8')),
+    markdown: readFileSync(EVENTS_FILE, 'utf8'),
+  };
+}
 
 const CONTRACT = {
   events: {
@@ -94,5 +107,21 @@ test('never-sent values are compared', () => {
   const withoutContended = SAMPLE.replace('`skipped`, `contended`', '`skipped`');
   assert.deepEqual(compareEvents(contractView(CONTRACT), parseEvents(withoutContended)), [
     'harness.verify_run status never sent: expected contended,skipped, found skipped',
+  ]);
+});
+
+test('the skill names the events as contract.json has them', () => {
+  const { contract, markdown } = readRealFiles();
+  assert.deepEqual(compareEvents(contractView(contract), parseEvents(markdown)), []);
+});
+
+test('removing trigger from the real reference fails the comparison', () => {
+  const { contract, markdown } = readRealFiles();
+  const withoutTrigger = markdown
+    .split('\n')
+    .filter((line) => !line.startsWith('| `trigger`'))
+    .join('\n');
+  assert.deepEqual(compareEvents(contractView(contract), parseEvents(withoutTrigger)), [
+    'missing field harness.verify_run trigger',
   ]);
 });
