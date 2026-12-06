@@ -269,18 +269,20 @@ The cell of a role is `.model.<role>` in `<work>/settings.json`: the value of th
 5. **Build.** The result is:
 
    ```json
-   {"instanceId": "<providerInstanceId>", "model": "<model id>", "options": [{"id": "<option id>", "value": "<effort>"}]}
+   {"instanceId": "<providerInstanceId>", "model": "<model id>", "options": {"<option id>": "<effort>"}}
    ```
 
    Nothing else is put in `options`.
+
+   `t3_thread_launch` and `t3_thread_configure` both take `options` as an object keyed by option id and reject the array form (`modelSelection.options: Expected object`). A `t3_thread_configure` read lists `options` as an array of `{id, value}` entries, which the switch read-back accepts along with the object form (see [Act](#5-act), step 2).
 
 The three model lines of the scratch board resolve like this:
 
 | Cell | `modelSelection` |
 |---|---|
-| `claudeAgent/claude-opus-5-5#medium` | `{"instanceId": "claudeAgent", "model": "claude-opus-5-5", "options": [{"id": "effort", "value": "medium"}]}` |
-| `opencode/openai/gpt-6.2-sol#medium` | `{"instanceId": "opencode", "model": "openai/gpt-6.2-sol", "options": [{"id": "variant", "value": "medium"}]}` |
-| `opencode/ollama-cloud/deepseek-v4.1-flash:1017#high` | `{"instanceId": "opencode", "model": "ollama-cloud/deepseek-v4.1-flash:1017", "options": [{"id": "variant", "value": "high"}]}` |
+| `claudeAgent/claude-opus-5-5#medium` | `{"instanceId": "claudeAgent", "model": "claude-opus-5-5", "options": {"effort": "medium"}}` |
+| `opencode/openai/gpt-6.2-sol#medium` | `{"instanceId": "opencode", "model": "openai/gpt-6.2-sol", "options": {"variant": "medium"}}` |
+| `opencode/ollama-cloud/deepseek-v4.1-flash:1017#high` | `{"instanceId": "opencode", "model": "ollama-cloud/deepseek-v4.1-flash:1017", "options": {"variant": "high"}}` |
 
 The model `ollama-cloud/deepseek-v4.1-flash:1017` offers `variant` with `low`, `high` and `max`, so the effort `xhigh` would be an unsupported effort.
 
@@ -1350,7 +1352,7 @@ Do these in order. A failure stops the item here: report it with the steps that 
 
    It must print exactly one `<change>`. No line: answer `stop`, with the reason "the branch adds no change folder under openspec/changes/ at <head>". Several: answer `stop`, with the reason "the branch adds several change folders at <head>: <names>". Either stop comes before any switch.
 
-2. **Switch the model.** Call `t3_thread_configure` with `threadId` `<run thread>` and `modelSelection` `<implement model>`. T3 refuses while a turn is active or a background command runs: a refusal answers `not-idle`, and nothing is written. Read back with `t3_thread_configure` with only `threadId`: its `modelSelection` has the `instanceId`, `model` and `options` of `<implement model>`.
+2. **Switch the model.** Call `t3_thread_configure` with `threadId` `<run thread>` and `modelSelection` `<implement model>`. T3 refuses while a turn is active or a background command runs: a refusal answers `not-idle`, and nothing is written. Read back with `t3_thread_configure` with only `threadId`: its `modelSelection` has the `instanceId` and `model` of `<implement model>`, and its `options` hold the option id of `<implement model>` with its effort as value: an entry `{id, value}` when the read returns an array (the form seen so far), or that key when it returns an object; other entries, such as `fastMode`, are ignored.
 
 3. **Send the apply instruction.** Call `t3_thread_send`:
 
