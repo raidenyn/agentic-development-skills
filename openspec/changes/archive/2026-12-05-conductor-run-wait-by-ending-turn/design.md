@@ -58,8 +58,8 @@ Which waits wake an idle thread, by evidence:
   second end passes.
 - **`gh pr checks --watch --required` as the fallback.** It blocks in the foreground and returns by itself when the
   checks finish; it is one command, not a loop the agent writes. It runs with the host's longest timeout,
-  and only once the Ready gate's required checks are reported for the head, since it exits at once with
-  `no checks reported` before then. `watch_pull_request` is called once with `until: "checks"`.
+  and only once the Ready gate's required checks are reported for the head, since it fails at once with
+  `no required checks reported on the '<branch>' branch` before then. `watch_pull_request` is called once with `until: "checks"`.
 - **Waiting belongs in `task-run`.** The schema leaves it to the host ("How to watch is the host's
   business"), and `task-run` is the protocol for a conductor run on T3. The **Waiting.** bullet is a rule
   of the protocol, like **One branch.**, not a phase walkthrough; it adds no hand-off point, so the

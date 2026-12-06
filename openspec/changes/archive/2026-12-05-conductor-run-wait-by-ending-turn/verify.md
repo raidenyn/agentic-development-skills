@@ -56,7 +56,7 @@ Progress from `openspec instructions apply`: 4 of 4 complete, no unavailable tra
 |---|---|---|---|
 | End the turn only for waits the host reports | Decisions: subagent, background command on Claude Code, T3-watched PR; others foreground | task-run-thread "Wait by ending the turn" + "Reviewer command on OpenCode" | none |
 | `background` 0 meets the phase's one stop | Context, Decisions, Risks | "Wait by ending the turn: the conductor stop"; hooked-rules-delivery "Conductor rule text: waiting" | none |
-| `gh pr checks --watch` fallback after required checks are reported | Decisions | "Wait by ending the turn: pull request without the watch" (3 scenarios) | none |
+| `gh pr checks --watch --required` fallback after required checks are reported (`--required` added at the head review) | Decisions | "Wait by ending the turn: pull request without the watch" (3 scenarios) | none |
 | Ready gate's waits are not polling | Goals | "Wait by ending the turn: no polling" | the spec now also paces the wait (re-read at most once a minute); design.md does not mention the pace |
 | Example copy kept in step, pinned by a test | Decisions | "Example copy matches" | none |
 

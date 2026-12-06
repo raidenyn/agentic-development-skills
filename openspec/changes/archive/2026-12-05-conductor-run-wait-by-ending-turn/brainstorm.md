@@ -13,7 +13,7 @@ The fix is text only, in the two places a task thread reads:
   `watch_pull_request` watches), and run other work in the foreground with the host's longest timeout.
   The stop hook does not hold a turn while host subagents run; other waits meet the phase's one
   conductor stop, after which the thread ends the turn again. Wait on checks with `watch_pull_request`,
-  else `gh pr checks --watch` once the Ready gate's required checks are reported. Never poll; the Ready
+  else `gh pr checks --watch --required` once the Ready gate's required checks are reported. Never poll; the Ready
   gate's own waits are not polling.
 - `.agents/hooked-rules/repo-conductor-run.md`, which the conductor stop block carries, says the same in
   short. The copy of this rule in
@@ -61,7 +61,7 @@ those three points and adds the matching sentence to the conductor rule's copy i
 - The conductor rule also names the watched pull request, not only subagents: in the implement phase a
   turn that ends while T3 watches the pull request has `background` 0 and is blocked once; the rule's
   text then tells the agent that waiting is a correct reason to end the turn again.
-- `gh pr checks --watch` is the fallback because it blocks in the foreground and ends by itself; it is
+- `gh pr checks --watch --required` is the fallback because it blocks in the foreground and ends by itself; it is
   not a polling loop the agent writes.
 - `task-run` stays under its 85-line limit: the Waiting rule is one bullet under Rules.
 - No change to the phase report's "no background command" step: by the plan step the subagents have
@@ -102,6 +102,8 @@ Batched review: 2 rounds, clean (Fable re-review: 2 rounds, clean)
 - Head review round 1 at 2b053aca (opus): 0 critical, 1 high, 2 low. High fixed: with no required check, the Ready gate's two-minute wait after a push had no allowed form; the task-run bullet, the synced and delta task-run-thread spec (plus a "No check required" scenario), plan, design and proposal now allow one foreground `sleep 120` after the last push before `gh pr checks --watch`. Low fixed: `verify.md`'s drift warning notes design and proposal now mention the pace. Low not taken: "Skill holds only the protocol" says "under about 80 lines" while the new scenario allows at most 85; that requirement predates this change and "about 80" holds the 78-line file, so it is left as is.
 - Head review round 2 at 5c6130da (opus): 0 critical, 0 high, 1 low, ended clean. Low fixed: the "No sleep loop" scenario now excepts the Ready gate's own waits.
 - Owner's decision after round 2 ("Can you check only required checks and wait for them?", answered "Required only, change rule"): only required checks gate the PR. The task-run Waiting bullet and the task-run-thread spec use `gh pr checks --watch --required`, drop the `sleep 120` and the case of a wake with a check that is not required still running; the schema's Ready gate reads `gh pr checks <n> --required`, reads no checks when none is required (the two-minute wait after a push is gone), and Monitoring fixes failed required checks and reports others. The same change belongs in the raidenyn/superspec fork, or the next superspec-setup update will show it as a local edit.
+- Head review round 3 at 0babca5d (opus): 0 critical, 0 high, 3 low, ended clean. Lows fixed: tasks 2.1, the brainstorm summary and rationale and the verify coverage row now say `gh pr checks --watch --required`; design quotes gh's `no required checks reported` error; the watched-PR requirement says that with no required check the thread does not end the turn to wait on checks.
+- Filed raidenyn/superspec#14 to make the same Ready gate change in the fork (owner's request).
 - Treated issue #152's "Expected" list as the approved design (the change was fast-forwarded from the issue); decided the rest by `openspec/decision-policy.md`.
 - The conductor rule's text also covers waiting on a watched pull request, so the one-time conductor block in the implement phase reads as a reason to end the turn again.
 - Updated the example copy of the conductor rule in `skills/agent-harness-hooked-rules/SKILL.md` to match the repository's rule.

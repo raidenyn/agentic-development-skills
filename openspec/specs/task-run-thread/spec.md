@@ -322,7 +322,7 @@ The thread MUST NOT wait by polling: no `sleep` loop and no repeated `git log`, 
 - **THEN** the thread says it waits for the reviewer and ends the turn again, without polling
 
 ### Requirement: Wait by ending the turn: pull request
-To wait on the pull request's checks, the thread SHALL call T3's `watch_pull_request` once per wait with `until: "checks"` and end the turn where that tool exists. `skills/task-run/SKILL.md` SHALL name it.
+To wait on the pull request's checks, the thread SHALL call T3's `watch_pull_request` once per wait with `until: "checks"` and end the turn where that tool exists; with no required check there is no check to wait for, and it SHALL NOT end the turn to wait on checks. `skills/task-run/SKILL.md` SHALL name it.
 
 #### Scenario: Waiting on checks with T3
 - **WHEN** the thread must wait for the pull request's checks and T3's `watch_pull_request` tool exists

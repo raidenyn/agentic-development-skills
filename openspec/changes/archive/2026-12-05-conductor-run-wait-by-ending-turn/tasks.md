@@ -5,7 +5,7 @@
 
 ## 2. task-run
 
-- [x] 2.1 Add one **Waiting.** bullet under Rules in `skills/task-run/SKILL.md` (exact text in plan.md Task 2): end the turn to wait for work whose end the host reports (a subagent, a background command on Claude Code, a pull request T3's `watch_pull_request` watches), else run in the foreground with the host's longest timeout; the stop hook does not hold a turn while host subagents run, and for other waits the phase's one stop may come, so end the turn again; wait on checks with `watch_pull_request` once with `until: "checks"`, else `gh pr checks --watch` once the Ready gate's required checks are reported, also after a wake that leaves a check unfinished or when no check is required; never poll, the Ready gate's own waits excepted. `wc -l skills/task-run/SKILL.md` prints at most 85.
+- [x] 2.1 Add one **Waiting.** bullet under Rules in `skills/task-run/SKILL.md` (exact text in plan.md Task 2): end the turn to wait for work whose end the host reports (a subagent, a background command on Claude Code, a pull request T3's `watch_pull_request` watches), else run in the foreground with the host's longest timeout; the stop hook does not hold a turn while host subagents run, and for other waits the phase's one stop may come, so end the turn again; wait on checks with `watch_pull_request` once with `until: "checks"`, else `gh pr checks --watch --required` once the Ready gate's required checks are reported, not waiting for checks that are not required, nor at all when none is required (owner's decision at the head review); never poll, the Ready gate's own waits excepted. `wc -l skills/task-run/SKILL.md` prints at most 85.
 
 ## 3. Checks
 
