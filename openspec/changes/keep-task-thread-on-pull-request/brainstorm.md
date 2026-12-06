@@ -208,6 +208,17 @@ Source: criteria
     4. (H) Restoring `pr-armed` after an answer overwrites a new `waiting` when the same turn asks again.
 - Design review record: open after check (arming proof; partial answer; closed PR on later turns; pr-armed vs new Ask) in design, cleared by the owner on 2026-12-06 ("Make 5 more rounds"). Resolutions: an `arming <sha>` line written right before `gh pr merge --auto` proves this attempt's arming and its head; an entry question offers only "make the missing calls, watch first" or "end care", so no report goes without a watch; every turn reads the PR state first and a merged or closed PR ends the run's work on any later turn; a new Ask in a turn wins over restoring `pr-armed`.
 - Design review (first): 5 rounds, owner cleared
+- Design review (second) stop list (round 5, the cap):
+  - (H) Arming rewrite guard omitted the `; handed off; watched.` state — fixed by you: design.md, specs/task-run-thread/spec.md (commit b6418f37: the line is rewritten only while absent or bare; four exact forms; a scenario keeps `; handed off; watched.`). Awaiting the owner.
+  - (H) A retry question after a failed end write could lose an intervening conductor stop — fixed by you: design.md, specs/task-run-thread/spec.md (commit b6418f37: the retry is asked in the thread only, no issue comment, no label change). Awaiting the owner.
+  - Low fixed after the cap, as context: a test for a failed `care` read-back followed by a stop on the same item; the brainstorm's skipped-watch wording marked superseded.
+  - Reviewer in use: opencode/openai/gpt-6.2-sol#medium.
+  - Check round, critical and high findings (awaiting the owner):
+    1. (H) The thread-only retry replaces the mark's `question` without keeping a `(not posted to the issue) ` prefix, so an older question can authorize removing `blocked`; it also cannot tell its own label from a conductor stop whose label write succeeded but whose comment failed.
+    2. (H) A failed PR lookup consumes the wake without a retry or a question, so a failed required check can stay unattended while the board shows `care`.
+    3. (H) The same-wake stop guard covers an uncertain `care` write but not an uncertain `finish-switch` write: a later stop can record `Resume in phase: plan` while the board is in `implement`.
+  - Check round low (listed, not awaiting the owner): the terminal-PR route leaves the mark as it is after the answer handshake, while the hand-off rule restores `pr-armed` after it; which wins is unstated.
+- Stopped: open after check retry question loses the not-posted prefix; failed PR lookup drops a wake; uncertain finish-switch read-back in design
 
 ## Open Questions
 
@@ -222,3 +233,6 @@ Answer (2026-12-06): A — clear the stop and resolve all six findings in the de
 ### 2026-12-06: Design review stopped after the check round
 The design review hit its 5-round cap, and the check round left four high findings open (listed above under "Decided without you"), all in recovery after a failure or a crash. How should the run go on?
 Answer (2026-12-06): "Make 5 more rounds" — the stop is cleared; the four findings are fixed and the design is reviewed again for up to 5 rounds.
+
+### 2026-12-06: Second design review stopped after the check round
+The second design review hit its 5-round cap, and the check round left three high findings open (listed above under "Decided without you"): the thread-only retry question and the `blocked` label, a failed PR lookup dropping a wake, and an uncertain `finish-switch` read-back. How should the run go on?
