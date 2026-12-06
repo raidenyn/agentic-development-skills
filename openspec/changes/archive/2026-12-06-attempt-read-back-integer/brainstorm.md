@@ -84,6 +84,7 @@ Batched review: 2 rounds, clean
 - Apply: the whole-branch review found a fifth place that printed the raw Attempt, the Switch step's launch key in the apply message (`attempt 1.0` would break `task-run`'s run mark). Fixed in scope by a Switch facts fence and a spec scenario (decision policy: an assumption contradicted by the code, with an obvious fix inside scope).
 - Apply: the restart and Switch fences are found in the test by markers other than the plan's, since the plan's markers matched two fences each.
 - Apply, whole-branch review: 3 rounds; round 1 one high (Switch launch key) and lows, round 2 one low (a note inside the Stop reason template), round 3 clean.
+- Head review: 1 round, reviewer claude-opus-5-5, clean. Its two lows fixed: the archived tasks.md lists the Switch fence task (2.4), and Stop's `<Attempt>` is taken from the Switch facts jq.
 
 ## Open Questions
 

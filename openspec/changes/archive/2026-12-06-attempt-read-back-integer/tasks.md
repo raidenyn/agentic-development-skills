@@ -6,6 +6,7 @@
 
 - [x] 2.1 In "The facts of one item", print `attempt=` with `(.attempt.number | if . == null then "" else floor end)` and the launch key with `(.attempt.number // 1 | floor)`
 - [x] 2.2 In the Restart facts, print `attempt=` with the same whole-number form; in the Claim read-back use `(.attempt.number | if . == null then . else floor end)` so Release write 3 still reads `attempt=null`
+- [x] 2.4 Added in apply (whole-branch review): a Switch facts fence that prints `attempt=` as a whole number; the Apply message's `<attempt>` and Stop's `<Attempt>` are taken from it, with the test `switch facts print attempt=1 for 1.0`
 - [x] 2.3 Confirm no other jq in `skills/` prints `.attempt.number` raw (`grep -rn 'attempt.number' skills/`), and the new test passes
 
 ## 3. Checks
