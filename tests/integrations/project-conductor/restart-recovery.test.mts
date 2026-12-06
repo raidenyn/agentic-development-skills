@@ -324,6 +324,12 @@ const runThreadCases: Array<[string, unknown, string, RunThreadOptions?]> = [
     'stopped several linked branches: a b',
     { linked: 2, linkedCount: 2, names: ['a', 'b'] },
   ],
+  [
+    'several linked branches with an apostrophe stop safely',
+    { thread: { title: LAUNCH_KEY, archived: true } },
+    "stopped several linked branches: feat/it's feat/x",
+    { linked: 2, linkedCount: 2, names: ["feat/it's", 'feat/x'] },
+  ],
 ];
 
 for (const [name, answer, out, options] of runThreadCases) {
@@ -624,6 +630,20 @@ test('Slots counts a restarted item only while the refreshed board holds it', as
 
 /** The task-run skill, whose Apply hand-off the restart relies on. */
 const TASK_RUN = path.join(path.dirname(DOC), '..', '..', 'task-run', 'SKILL.md');
+/** The task-run care reference, whose routing the bare-arming reply follows. */
+const CARE = path.join(path.dirname(DOC), '..', '..', 'task-run', 'references', 'care-github.md');
+
+test('the bare-arming reply processes the head-review stop before the hand-off', async () => {
+  const care = await readFile(CARE, 'utf8');
+  const route = writeSection(care, "**Route 4: the mark's phase.**", "An owner's answer to an entry question");
+  const guard = route.indexOf('Head review stopped');
+  const handoff = route.indexOf('go on from entry step 2');
+  assert.ok(guard >= 0, route);
+  assert.ok(handoff > guard, route);
+  const apply = writeSection(await readFile(TASK_RUN, 'utf8'), '**Apply.**', '**Care.**');
+  assert.match(apply, /reply processes the same stop guard before the hand-off, watch and report/i);
+  assert.ok(apply.indexOf('processes the same stop guard') < apply.indexOf('then hand off'), apply);
+});
 
 test('the apply hand-off enters care for an already armed pull request', async () => {
   const apply = writeSection(await readFile(TASK_RUN, 'utf8'), '**Apply.**', '**Care.**');
@@ -855,6 +875,7 @@ interface StuckCase {
   name: string;
   phase: 'plan' | 'implement' | 'care';
   minutes: number;
+  key?: string;
   thread?: Record<string, unknown>;
   items?: unknown[];
   recentRuns?: unknown[];
@@ -865,9 +886,10 @@ interface StuckCase {
 /** The stuck fence, on one saved T3 read and one saved pending-request answer, for 30 minutes. */
 async function stuck(c: StuckCase): Promise<FenceRun> {
   const script = fenceStartingWith(await readFile(DOC, 'utf8'), "cat > <work>/stuck.jq <<'EOF'");
+  const key = c.key ?? 'o/r#7 attempt 1';
   const thread = {
     threadId: 'thread-1',
-    title: 'o/r#7 attempt 1',
+    title: key,
     archived: false,
     activeRunId: null,
     status: 'idle',
@@ -882,7 +904,7 @@ async function stuck(c: StuckCase): Promise<FenceRun> {
   ];
   return runFence(
     script,
-    { '<f>': S, '<Run phase>': c.phase, '<reconcileMinutes>': '30', '<launch key>': 'o/r#7 attempt 1' },
+    { '<f>': S, '<Run phase>': c.phase, '<reconcileMinutes>': '30', '<launch key>': key },
     {
       [`stuck-${S}.json`]: JSON.stringify({ thread, items, recentRuns }),
       [`pending-${S}.json`]: JSON.stringify({ requestIds: c.pending ?? [] }),
@@ -1100,20 +1122,22 @@ test('a two-wake replay never starts one attempt twice', async () => {
   }
 });
 
-test('a two-wake success finds the launched replacement and reaches no gate', async () => {
+test('a two-wake success derives the replacement attempt and reaches no gate', async () => {
   const first = await gate({ name: 'success wake 1', attempt: '1', out: 'restart 2' });
+  let attempt = '';
   try {
     assert.equal(first.code, 0, first.out);
-    assert.equal(first.out.trim(), 'restart 2');
+    const verdict = first.out.trim();
+    assert.equal(verdict, 'restart 2');
+    attempt = verdict.split(' ')[1] ?? '';
   } finally {
     await rm(first.dir, { recursive: true, force: true });
   }
-  // Wake two reads the attempt-2 replacement from "Run thread". The fence returns ok, so Repair
-  // writes nothing and Automatic restart, with its gate, is never reached.
-  const replacement = await runThreadFence(
-    { thread: { title: 'o/r#7 attempt 2', archived: false } },
-    { key: 'o/r#7 attempt 2' },
-  );
+  // Wake two derives its fixture from wake one's "restart 2": the same attempt-2 thread is read
+  // by Repair's live-thread fence and by Stuck. Both return ok with no gh call, so neither the
+  // gate nor a stop write is reached.
+  const key = `o/r#7 attempt ${attempt}`;
+  const replacement = await runThreadFence({ thread: { title: key, archived: false } }, { key });
   try {
     assert.equal(replacement.code, 0, replacement.out);
     assert.equal(replacement.out.trim(), 'ok');
@@ -1122,12 +1146,29 @@ test('a two-wake success finds the launched replacement and reaches no gate', as
   } finally {
     await rm(replacement.dir, { recursive: true, force: true });
   }
+  const running = await stuck({
+    name: 'success wake 2 stuck',
+    phase: 'implement',
+    minutes: 300,
+    key,
+    thread: { activeRunId: 'run-2', status: 'running' },
+    out: 'ok running',
+  });
+  try {
+    assert.equal(running.code, 0, running.out);
+    assert.equal(running.out.trim(), 'ok running');
+    assert.equal(running.ghCalls.length, 0, running.ghCalls.join('\n'));
+  } finally {
+    await rm(running.dir, { recursive: true, force: true });
+  }
 });
 
-test('the stop-path recheck returns ok for an archived thread before any stop write', async () => {
+test('the stop-path recheck returns ok for the same attempt after its thread is archived', async () => {
+  const attempt = '2';
+  const key = `o/r#7 attempt ${attempt}`;
   const exhausted = await gate({
     name: 'stop recheck gate',
-    attempt: '2',
+    attempt,
     max: 2,
     comments: [restartBody(2), completionBody(2)],
     out: 'stop W; attempts used up: 2 of 2',
@@ -1138,21 +1179,30 @@ test('the stop-path recheck returns ok for an archived thread before any stop wr
   } finally {
     await rm(exhausted.dir, { recursive: true, force: true });
   }
-  // The gate's stop is written only after the recheck. The recheck returns ok for an archived
-  // thread, so the prose stop write is never reached; this fence proves the verdict, not the write.
-  const recheck = await stuck({
+  // The same attempt-2 thread is idle at the verdict and archived at the recheck. The gate's
+  // stop is written only after the recheck; the recheck returns ok, so the prose stop write is
+  // never reached.
+  const before = await stuck({ name: 'recheck before', phase: 'implement', minutes: 61, key, out: 'stuck' });
+  try {
+    assert.equal(before.code, 0, before.out);
+    assert.ok(before.out.trim().startsWith('stuck'), before.out);
+  } finally {
+    await rm(before.dir, { recursive: true, force: true });
+  }
+  const after = await stuck({
     name: 'recheck after',
     phase: 'implement',
     minutes: 61,
+    key,
     thread: { archived: true },
     out: 'ok Run thread thread-1 is archived',
   });
   try {
-    assert.equal(recheck.code, 0, recheck.out);
-    assert.equal(recheck.out.trim(), 'ok Run thread thread-1 is archived');
-    assert.equal(recheck.ghCalls.length, 0, recheck.ghCalls.join('\n'));
+    assert.equal(after.code, 0, after.out);
+    assert.equal(after.out.trim(), 'ok Run thread thread-1 is archived');
+    assert.equal(after.ghCalls.length, 0, after.ghCalls.join('\n'));
   } finally {
-    await rm(recheck.dir, { recursive: true, force: true });
+    await rm(after.dir, { recursive: true, force: true });
   }
 });
 
