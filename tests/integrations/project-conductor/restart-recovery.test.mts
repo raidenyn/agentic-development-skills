@@ -634,22 +634,31 @@ const TASK_RUN = path.join(path.dirname(DOC), '..', '..', 'task-run', 'SKILL.md'
 /** The task-run care reference, whose routing the bare-arming reply follows. */
 const CARE = path.join(path.dirname(DOC), '..', '..', 'task-run', 'references', 'care-github.md');
 
-test('the bare-arming reply processes the head-review stop before the hand-off', async () => {
+test('a cleared-stop recovery writes one body edit and watches before the report', async () => {
   const care = await readFile(CARE, 'utf8');
   const route = writeSection(care, "**Route 4: the mark's phase.**", "An owner's answer to an entry question");
   const guard = route.indexOf('Head review stopped');
   const handoff = route.indexOf('go on from entry step 2');
   assert.ok(guard >= 0, route);
   assert.ok(handoff > guard, route);
-  const rewrite = route.indexOf("rewrite this attempt's bare arming line");
-  assert.ok(rewrite > guard && rewrite < handoff, route);
+  const reconcile = route.indexOf('reconcile this attempt');
+  assert.ok(reconcile >= 0 && reconcile < handoff, route);
+  assert.match(route, /one PR-body edit/);
+  assert.match(route, /until: "merged"`? watch.*without entry step 4's report/is);
+  assert.match(route, /Do not send the report until a `Head review:` line names the reviewed head/);
   const careTurn = writeSection(care, '## A care turn', '## Fix attempts');
-  assert.match(careTurn, /cleared stop's resume that pushes a new head also rewrites the attempt's bare arming line/);
+  assert.match(
+    careTurn,
+    /cleared stop's resume that pushes a new head writes the `Head review:` line and the attempt's bare arming line.*in one PR-body edit/is,
+  );
+  assert.match(careTurn, /call the standing `until: "merged"` watch/);
   const apply = writeSection(await readFile(TASK_RUN, 'utf8'), '**Apply.**', '**Care.**');
   assert.match(apply, /reply processes the same stop guard before the hand-off, watch and report/i);
-  assert.match(apply, /cleared review that pushes a new head rewrites this attempt's bare arming line/);
+  assert.match(apply, /writes the `Head review:` line and this attempt's bare arming line.*in one PR-body edit/is);
+  assert.match(apply, /reconciles the bare arming head before the hand-off, watch and report/);
+  assert.match(apply, /until: "merged"`? watch and end without the care report/);
   assert.ok(apply.indexOf('processes the same stop guard') < apply.indexOf('then hand off'), apply);
-  assert.ok(apply.indexOf('rewrites this attempt') < apply.indexOf('then hand off'), apply);
+  assert.ok(apply.indexOf('reconciles the bare arming head') < apply.indexOf('then hand off'), apply);
 });
 
 test('the apply hand-off enters care for an already armed pull request', async () => {
