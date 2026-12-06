@@ -40,8 +40,9 @@ The procedure documents the array form for input. The host rejects it.
    and that `options` holds the option id with the effort as value: an entry
    `{"id": "<option id>", "value": "<effort>"}` in the array form, or the key `<option id>` with the
    value `<effort>` in the object form. Entries the host adds, such as `fastMode`, are ignored. A
-   literal comparison of object to array always fails (Alternative C). The array form was seen only on
-   a thread that had not been switched, so the check takes both forms rather than trusting one.
+   literal comparison of object to array always fails (Alternative C). At planning the array form had been
+   seen only on a thread that had not been switched, so the check takes both forms rather than
+   trusting one. The live check at apply then saw the array form after a switch too.
 3. **One place states the forms.** Models carries a short note: both tools take the object form, and a
    `t3_thread_configure` read lists options as `{id, value}` entries. Claim and Restart keep their JSON
    templates, which use `<plan model>`, and the variable table at the top keeps
@@ -56,8 +57,8 @@ The procedure documents the array form for input. The host rejects it.
   one edit there plus the example table.
 - [The configure read after a switch returns another form, or leaves out the effort] → The read-back
   takes both forms. A missing effort counts as a failed read-back, which stops visibly rather than
-  passing silently. Task 3.2 checks a real launch and switch when a board is available. Otherwise the
-  receipt says this was not checked.
+  passing silently. Task 3.2 observed the array form after a real switch on 2026-12-06, with the
+  effort present.
 
 ## Migration Plan
 

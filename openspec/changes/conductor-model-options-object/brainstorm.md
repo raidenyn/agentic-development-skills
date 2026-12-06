@@ -93,7 +93,6 @@ Batched review: 2 rounds, clean
 
 ## Open Questions
 
-- None blocking. The form of the configure read after a switch is not observed here: the session's
-  own thread cannot be switched mid-turn. Task 3.2 checks it against a real launch and switch when a
-  board is available. Otherwise the receipt records it as not checked. The read-back accepts both
-  forms either way.
+- None. Resolved at apply (task 3.2, 2026-12-06): a live launch with `options` `{"effort": "medium"}`
+  and a switch to `{"effort": "low"}` both passed on the first call. The read after the switch returned
+  `"options": [{"id": "effort", "value": "low"}]`, the array form, and the new read-back rule passed.
