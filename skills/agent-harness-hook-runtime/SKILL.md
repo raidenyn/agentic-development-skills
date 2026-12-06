@@ -46,6 +46,7 @@ The second key is `hook-runtime.buildFiles`: a non-empty list of repository-rela
 ## Telemetry
 
 The runtime can post a `harness.versions` record when a root session starts, so a team can tell which tool and skill versions run where. It also posts the records a handler reports (see `report` below). It sends nothing unless the machine's settings file gives a receiver.
+For host wiring, onboarding a repository and what each harness metric means, see the `agent-harness-telemetry` skill.
 
 **Settings.** The address lives in `~/.config/agent-harness/telemetry.json`, under the home folder; `XDG_CONFIG_HOME` is not read. It is a user-level file outside the repository:
 
