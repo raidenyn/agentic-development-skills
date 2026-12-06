@@ -14,9 +14,9 @@
 
 - **Branch**: `feat/44-restart-a-dead-or-stuck-thread-in-its-ph`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/agentic-development-skills/pull/167`
+- **Archive**: `openspec/changes/archive/2026-12-06-restart-dead-or-stuck-thread/, specs synced: yes`
 
 ---
 
