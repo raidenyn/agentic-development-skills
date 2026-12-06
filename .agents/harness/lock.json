@@ -42,6 +42,7 @@
       "files": {
         "cli.mjs": "fccc090761314e53c6eff5850d65ef7929b1df2bce2c0880ec3f09a091324cef",
         "handler.mjs": "28f98504bced35f2cced20a52745844e691de48aeeef6d4fce25d06f6ad1dcb6",
+        "lib/children.mjs": "b77bb28e9f868f4589a818101267e25698f31be3d9321f0badb1e199cc971524",
         "lib/config.mjs": "afcabd0f71591de520665f08798e5456e5abdb6ed95bb4ff6a79f24739270d40",
         "lib/deliver.mjs": "76f0c2935e499dd1f161ff8476e157c677d28a879622c5cd1565fec31242c93a",
         "lib/install.mjs": "525b9bdfe31676c6f409a1adcb1490fc3e42144ade0cfc719c69092c18877222",
