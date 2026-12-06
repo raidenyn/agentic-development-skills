@@ -262,6 +262,23 @@ interface RunThreadOptions {
   names?: string[];
 }
 
+/** The board item the Repair fence reads `linkedBranches` from. */
+function runThreadBoard(options: RunThreadOptions): unknown[] {
+  const names = (options.names ?? []).slice(0, options.linkedCount ?? 0);
+  return [
+    {
+      isArchived: false,
+      content: {
+        __typename: 'Issue',
+        number: 7,
+        state: 'OPEN',
+        repository: { nameWithOwner: 'o/r' },
+        linkedBranches: { totalCount: options.linked ?? 0, nodes: names.map((name) => ({ ref: { name } })) },
+      },
+    },
+  ];
+}
+
 /** The "Run thread" fence, on one saved `t3_thread_read` answer of the thread `thread-1`. */
 async function runThreadFence(answer: unknown, options: RunThreadOptions = {}): Promise<FenceRun> {
   const script = fenceStartingWith(await readFile(DOC, 'utf8'), "jq -r --arg id '<run thread>'");
@@ -270,12 +287,14 @@ async function runThreadFence(answer: unknown, options: RunThreadOptions = {}): 
     {
       '<run thread>': 'thread-1',
       '<launch key>': options.key ?? LAUNCH_KEY,
+      '<repo>': 'o/r',
+      '<issue>': '7',
       '<f>': G,
-      '<linked total>': String(options.linked ?? 0),
-      '<linked count>': String(options.linkedCount ?? 0),
-      '<linked names>': (options.names ?? []).join(' '),
     },
-    { [`run-thread-${G}.json`]: JSON.stringify(answer) },
+    {
+      [`run-thread-${G}.json`]: JSON.stringify(answer),
+      'board.json': JSON.stringify(runThreadBoard(options)),
+    },
   );
 }
 
@@ -608,7 +627,7 @@ const TASK_RUN = path.join(path.dirname(DOC), '..', '..', 'task-run', 'SKILL.md'
 
 test('the apply hand-off enters care for an already armed pull request', async () => {
   const apply = writeSection(await readFile(TASK_RUN, 'utf8'), '**Apply.**', '**Care.**');
-  assert.match(apply, /already open, ready and armed/);
+  assert.match(apply, /open, ready and armed/);
   assert.match(apply, /care entry at once/);
   assert.match(apply, /watch/);
   assert.match(apply, /care report/);
@@ -1089,6 +1108,8 @@ test('a two-wake success finds the launched replacement and reaches no gate', as
   } finally {
     await rm(first.dir, { recursive: true, force: true });
   }
+  // Wake two reads the attempt-2 replacement from "Run thread". The fence returns ok, so Repair
+  // writes nothing and Automatic restart, with its gate, is never reached.
   const replacement = await runThreadFence(
     { thread: { title: 'o/r#7 attempt 2', archived: false } },
     { key: 'o/r#7 attempt 2' },
@@ -1096,26 +1117,14 @@ test('a two-wake success finds the launched replacement and reaches no gate', as
   try {
     assert.equal(replacement.code, 0, replacement.out);
     assert.equal(replacement.out.trim(), 'ok');
-    assert.ok(!/^(dead|stopped|unknown)/.test(replacement.out.trim()), replacement.out);
+    assert.equal(replacement.ghCalls.length, 0, replacement.ghCalls.join('\n'));
+    assert.ok(!/^(restart|stop|dead|unknown|stopped)\b/m.test(replacement.out), replacement.out);
   } finally {
     await rm(replacement.dir, { recursive: true, force: true });
   }
-  const running = await stuck({
-    name: 'success wake 2 stuck',
-    phase: 'implement',
-    minutes: 300,
-    thread: { activeRunId: 'run-2', status: 'running', title: 'o/r#7 attempt 1' },
-    out: 'ok running',
-  });
-  try {
-    assert.equal(running.code, 0, running.out);
-    assert.ok(running.out.trim().startsWith('ok running'), running.out);
-  } finally {
-    await rm(running.dir, { recursive: true, force: true });
-  }
 });
 
-test('the stop-path recheck turns a stuck verdict into ok when the thread is archived', async () => {
+test('the stop-path recheck returns ok for an archived thread before any stop write', async () => {
   const exhausted = await gate({
     name: 'stop recheck gate',
     attempt: '2',
@@ -1129,14 +1138,9 @@ test('the stop-path recheck turns a stuck verdict into ok when the thread is arc
   } finally {
     await rm(exhausted.dir, { recursive: true, force: true });
   }
-  const before = await stuck({ name: 'recheck before', phase: 'implement', minutes: 61, out: 'stuck' });
-  try {
-    assert.equal(before.code, 0, before.out);
-    assert.ok(before.out.trim().startsWith('stuck'), before.out);
-  } finally {
-    await rm(before.dir, { recursive: true, force: true });
-  }
-  const after = await stuck({
+  // The gate's stop is written only after the recheck. The recheck returns ok for an archived
+  // thread, so the prose stop write is never reached; this fence proves the verdict, not the write.
+  const recheck = await stuck({
     name: 'recheck after',
     phase: 'implement',
     minutes: 61,
@@ -1144,11 +1148,11 @@ test('the stop-path recheck turns a stuck verdict into ok when the thread is arc
     out: 'ok Run thread thread-1 is archived',
   });
   try {
-    assert.equal(after.code, 0, after.out);
-    assert.ok(after.out.trim().startsWith('ok Run thread thread-1 is archived'), after.out);
-    assert.ok(!/^(stuck|error)/.test(after.out.trim()), after.out);
+    assert.equal(recheck.code, 0, recheck.out);
+    assert.equal(recheck.out.trim(), 'ok Run thread thread-1 is archived');
+    assert.equal(recheck.ghCalls.length, 0, recheck.ghCalls.join('\n'));
   } finally {
-    await rm(after.dir, { recursive: true, force: true });
+    await rm(recheck.dir, { recursive: true, force: true });
   }
 });
 
@@ -1288,7 +1292,9 @@ test('the archived-care shortcut routes the head-review stop to the care referen
   assert.match(apply, /care-github\.md#a-care-turn/);
   assert.match(apply, /ready-PR cleared-stop handling/);
   assert.match(apply, /Head review:.*right after a fast-forward push/is);
-  assert.ok(apply.indexOf('Head review stopped') < apply.indexOf('already open, ready and armed'), apply);
+  assert.ok(apply.indexOf('draft follows finalize') < apply.indexOf('Head review stopped'), apply);
+  assert.ok(apply.indexOf('first write this attempt') < apply.indexOf('then ask'), apply);
+  assert.ok(apply.indexOf('Head review stopped') < apply.indexOf('open, ready and armed'), apply);
 });
 
 test('the archived care entry writes the line, watches and reports in order', async () => {

@@ -528,13 +528,16 @@ Take the first row that applies. The thread lookups:
 - **"Run thread" set.** Call `t3_thread_read` with `threadId` the "Run thread" and `limit` 1. Only the error code `thread_not_found` means the thread is missing. Any other error is unknown. On an answer, read `thread.archived` and `thread.title`.
 - **"Run thread" empty.** Call `t3_thread_search` with `query` the launch key, `projectId` `<project of repo>` and `limit` 50. An error is unknown. An answer with 50 `matches` is unknown too, because more may exist. The exact matches are the `matches[]` whose `title` equals the launch key, character for character.
 
-When "Run thread" is set, save the answer of `t3_thread_read` as `<work>/run-thread-<f>.json`, or, for an error, `{"error": "<code>"}`, and one fence decides rows 2, 3 and 4 to 6a. Take `<linked total>`, `<linked count>` and `<linked names>` from the item in `<work>/board.json` (`content.linkedBranches`):
+When "Run thread" is set, save the answer of `t3_thread_read` as `<work>/run-thread-<f>.json`, or, for an error, `{"error": "<code>"}`, and one fence decides rows 2, 3 and 4 to 6a, reading the item's `linkedBranches` from `<work>/board.json`:
 
 ```bash
-jq -r --arg id '<run thread>' --arg key '<launch key>' \
-  --argjson linkedTotal <linked total> --argjson linkedCount '<linked count>' --arg linkedNames '<linked names>' '
-  if $linkedTotal > $linkedCount then "unknown linked branches overflow"
-  elif $linkedTotal > 1 then "stopped several linked branches: \($linkedNames)"
+jq -r --arg id '<run thread>' --arg key '<launch key>' --arg repo '<repo>' --argjson issue <issue> \
+  --slurpfile board <work>/board.json '
+  ([$board[0][] | select(.content.repository.nameWithOwner == $repo and .content.number == $issue)][0]
+    // {content: {linkedBranches: {totalCount: 0, nodes: []}}}) as $item
+  | $item.content.linkedBranches as $b
+  | if $b.totalCount > ($b.nodes | length) then "unknown linked branches overflow"
+  elif $b.totalCount > 1 then "stopped several linked branches: \([ $b.nodes[].ref.name ] | join(" "))"
   elif .error == "thread_not_found" then "dead Run thread \($id) is missing"
   elif .error != null then "unknown \(.error)"
   elif .thread.title != $key then "stopped Run thread \($id) is titled \(.thread.title), not \($key)"
