@@ -995,7 +995,7 @@ Which writes run:
 
 - **Fresh:** all, in order. Writes 4 and 9 always run.
 - **Resume, "Attempt" still `<n>` − 1:** as fresh; writes 3, 4, 5 and 9 run as on a fresh restart, each skipped by its read-back, and write 2 is skipped. No new thread can exist yet, because the launch (write 11) comes after write 6.
-- **Resume, "Attempt" already `<n>`:** the claim was reset after the old thread stopped. Write 3 runs its step 2, and its step 1 only when "Run thread" is empty, since a launch may still be needed; never its step 3, so the new thread's own uncommitted work is never checked. Write 4 is skipped. Write 5 is skipped when "Run thread" names a thread that `t3_thread_read` titles `<new key>`. Write 9 runs only when the agent is not assigned. Writes 6 to 8 and 10 are skipped by their read-backs.
+- **Resume, "Attempt" already `<n>`:** the claim was reset after the old thread stopped. Write 3 runs its step 1 whenever a launch may follow, its step 2, and its step 3 only when step 2 stopped the old thread now. A resume that reuses the new thread launches nothing: it runs only step 2 and never step 3, so the new thread's own uncommitted work is never checked. Write 4 is skipped. Write 5 is skipped when "Run thread" names a thread that `t3_thread_read` titles `<new key>`. Write 9 runs only when the agent is not assigned. Writes 6 to 8 are skipped by their read-backs; write 10 keeps the branch and, in `implement` and `care`, reads the head and the change folder whenever a launch may follow.
 - **Finish:** only write 14.
 
 A resume decides by the board, not by the thread search, which is not exhaustive (see [Decide](#decide)). The claim time is thus reset exactly once, always after the old thread stopped, and a plan report the new thread already sent stays collected.
@@ -1011,15 +1011,15 @@ A resume decides by the board, not by the thread search, which is not exhaustive
 
 2. **Restart comment,** once per `<n>`; skipped on a resume. Written with `--body-file`, as [Stop](#stop) does:
 
-   ```bash
-   printf 'Run restarted by the conductor.\nAttempt: %s\nPrevious thread: %s\n' '<n>' '<old thread, or none>' > <work>/restart-<f>.md
-   gh issue comment <issue> --repo <repo> --body-file <work>/restart-<f>.md
-   ```
+```bash
+printf 'Run restarted by the conductor.\nAttempt: %s\nPrevious thread: %s\nReason: %s\n' '<n>' '<old thread, or none>' '<reason>' > <work>/restart-<f>.md
+gh issue comment <issue> --repo <repo> --body-file <work>/restart-<f>.md
+```
 
-   Read back: read the comments; the second command prints the comment.
+   `<reason>` is `dead`, `stuck`, `error` or `owner`: the owner's command writes `owner`, and an [automatic restart](#automatic-restart) the reason it found. The first three lines stay as they were, so an older comment without the fourth is still read. Read back: read the comments; the second command prints the comment.
 
 3. **The old thread, then its worktree.** Three steps, in order:
-   1. **Find the worktree** of `<branch>`, only when there is a branch. Call `t3_worktree_list` with `threadId` `<old thread>`, `refKind` `"local"` and `query` `<branch>`. The ref in `refs[]` whose `name` equals `<branch>` and has a `worktreePath` gives `<worktree path>`. T3 keeps a thread's worktree after the thread is archived, so this also answers on a resume. Any other error than `thread_not_found` stops the restart with the error.
+   1. **Find the worktree** of `<branch>`, when a launch may follow and there is a branch. Call `t3_worktree_list` with `threadId` `<old thread>`, `refKind` `"local"` and `query` `<branch>`. The ref in `refs[]` whose `name` equals `<branch>` and has a `worktreePath` gives `<worktree path>`. T3 keeps a thread's worktree after the thread is archived, so this also answers on a resume, and a resume whose "Run thread" is not reusable needs it too. Any other error than `thread_not_found` stops the restart with the error.
 
       With no old thread, `thread_not_found`, or no ref equal to `<branch>` with a `worktreePath`, fall back to git. Call `t3_project_read` with `projectId` `<project of repo>`; the project's `workspaceRoot` in the answer is `<root>`. Then:
 
@@ -1030,7 +1030,7 @@ A resume decides by the board, not by the thread search, which is not exhaustive
 
       It prints `<k> <worktree path>`. No line: no worktree. `<k>` 1 is the first entry, the project's main checkout: stop with the owner step "Check out another branch in `<root>`, then run the same command." A failed call or command stops the restart with the error.
    2. **Stop the old thread,** when there is one. Call `t3_thread_read` with `threadId` `<old thread>` and `limit` 1. `thread_not_found` counts as done; any other error stops the restart with it. Then by `thread.title`:
-      - **An earlier launch key of this issue,** `<repo>#<issue> attempt <k>` with `<k>` from 1 to `<n>` − 1: when `thread.archived` is true, it is done. Otherwise call `t3_thread_interrupt` with `threadId` `<old thread>` and `stop` `true` (no effect when idle). Read it back by the loop of [Switch step 4](#4-wait-for-the-thread): `t3_thread_read` until `thread.activeRunId` is null, `thread.pendingBackgroundTasks` is empty and `thread.pendingRequestCount` is 0, with `t3_thread_wait` between reads, waiting at most 5 minutes in total. A thread still busy then stops the restart, unarchived, with `blocked` kept and the same command to resume. Idle: call `t3_thread_organize` with `action` `"archive"` and `threadId` `<old thread>`, and read back with `t3_thread_read`: `thread.archived` is true. `thread_not_found` from either call counts as done. Archiving also hides the thread from the launch-key search of Repair and [Look before claiming](#look-before-claiming).
+      - **An earlier launch key of this issue,** `<repo>#<issue> attempt <k>` with `<k>` from 1 to `<n>` − 1: when `thread.archived` is true, it is done. Otherwise call `t3_thread_interrupt` with `threadId` `<old thread>` and `stop` `true` (no effect when idle). Read it back by the loop of [Switch step 4](#4-wait-for-the-thread): `t3_thread_read` until `thread.activeRunId` is null, `thread.pendingBackgroundTasks` is empty and `thread.pendingRequestCount` is 0, with `t3_thread_wait` between reads, waiting at most 5 minutes in total. A thread still busy then stops the restart, unarchived, with `blocked` kept and the same command to resume. Idle: release its watch on each open pull request of `prs-<f>.json` that is not cross-repository with the T3 tool `unwatch_pull_request`, `threadId` `<old thread>` and `url` its `url`; a failure is only reported and does not stop the restart. Then call `t3_thread_organize` with `action` `"archive"` and `threadId` `<old thread>`, and read back with `t3_thread_read`: `thread.archived` is true. `thread_not_found` from either call counts as done. Archiving also hides the thread from the launch-key search of Repair and [Look before claiming](#look-before-claiming).
       - **`<new key>`:** left alone; never stopped or archived.
       - **Any other title** (Repair's "another title" stop): left alone. When `thread.archived` is false, the restart stops here, before the clean check, with the owner step "Archive thread `<old thread>` or clear Run thread, then run the same command", so no new thread shares its worktree.
    3. **Check the worktree** found in step 1, now that its thread is stopped:
@@ -1040,6 +1040,14 @@ A resume decides by the board, not by the thread search, which is not exhaustive
       ```
 
       Any output stops the restart with "the worktree <worktree path> holds uncommitted changes of an earlier attempt": the owner cleans or commits them and runs the same command, which resumes. A failed command stops it with the error.
+
+      In `implement` and `care`, the worktree must also hold the remote head, read again here as [Resume phase](#resume-phase) reads it:
+
+      ```bash
+      git -C <worktree path> fetch origin <branch> && git -C <worktree path> merge-base --is-ancestor <head> HEAD
+      ```
+
+      A failure stops the restart with the owner step "Run `git -C <worktree path> pull --ff-only origin <branch>`, then run the same command."
 
 4. **Remove the agent from the assignees.** Read back: `assignees=` no longer holds `<agent>`.
 
@@ -1059,7 +1067,7 @@ A resume decides by the board, not by the thread search, which is not exhaustive
    gh project item-edit --id <item id> --project-id <project id> --field-id <attempt field> --number <n>
    ```
 
-7. **"Run phase" plan.** Read back: `run-phase=plan`.
+7. **"Run phase".** Kept; set to `plan` only when it is empty. Read back: the [resume phase](#resume-phase) prints the phase this restart resumes in.
 
    ```bash
    gh project item-edit --id <item id> --project-id <project id> --field-id <run phase field> --single-select-option-id <plan>
@@ -1083,20 +1091,20 @@ A resume decides by the board, not by the thread search, which is not exhaustive
     gh api repos/<repo>/git/ref/heads/<branch> --jq .object.sha 2> <work>/err     # the remote head
     ```
 
-    Exit 0: done. A failure with `HTTP 404` in `<work>/err` and no `<worktree path>` from write 3 stops before the launch, with the owner step "Restore or push the branch `<branch>`, then run the same command"; with a `<worktree path>`, the new thread works there and pushes the branch itself. On a resume at "Attempt" `<n>` where "Run thread" names the new thread (write 11 reuses it), write 3 step 1 was skipped, so a 404 does not stop the restart: skip this stop, since the new thread works in its own worktree. Any other failure stops with the error. With no claimed branch, create and link one exactly as write 5 of [Writes](#writes) does, with the branch name of [Writes](#writes) computed on `restart-<f>.json`.
+    Exit 0: the branch is kept. In `implement` and `care`, whenever a launch may follow, take the head from this read and the change folder again as [Resume phase](#resume-phase) does, and put that answer into the instruction. A failure with `HTTP 404` in `<work>/err` then stops before the launch in `implement` and `care`, worktree or not, since `Head:` needs a remote head, with the owner step "Restore or push the branch `<branch>`, then run the same command". In `plan`, a 404 stops with that owner step only when write 3 found no `<worktree path>`; with one, the new thread works there and pushes the branch itself. When "Run thread" already names the new thread (write 11 reuses it), the head and folder are not read for an instruction, and a 404 from this read-back does not stop. Any other failure stops with the error. With no claimed branch, create and link one exactly as write 5 of [Writes](#writes) does, with the branch name of [Writes](#writes) computed on `restart-<f>.json`.
 
-11. **Thread.** When "Run thread" names a thread that `t3_thread_read` shows not archived and titled `<new key>`, it is found: reuse it. Otherwise search the repository's T3 project as [Look before claiming](#look-before-claiming) does: `t3_thread_search` with `query` `<new key>`, `projectId` `<project of repo>` and `limit` 50, titles compared exactly. One exact match is reused. A failed search, 50 matches, or several exact matches stop the restart with `blocked` kept and launch nothing. With none, launch it with `t3_thread_launch`, as write 6 of [Writes](#writes) does except for the attempt and the workspace:
+11. **Thread.** When "Run thread" names a thread that `t3_thread_read` shows not archived and titled `<new key>`, it is found: reuse it. Otherwise search the repository's T3 project as [Look before claiming](#look-before-claiming) does: `t3_thread_search` with `query` `<new key>`, `projectId` `<project of repo>` and `limit` 50, titles compared exactly. One exact match is reused. A failed search, 50 matches, or several exact matches stop the restart with `blocked` kept and launch nothing. With none, launch it with `t3_thread_launch`, as write 6 of [Writes](#writes) does except for the attempt, the model and instruction, and the workspace:
 
     ```json
     {"title": "<repo>#<issue> attempt <n>",
-     "message": "<the start instruction>",
+     "message": "<the resume phase's instruction>",
      "projectId": "<project of repo>",
-     "modelSelection": <plan model>,
+     "modelSelection": <the resume phase's model>,
      "workspaceStrategy": {"type": "existing_worktree", "worktreePath": "<worktree path>"},
      "clientRequestId": "<repo>#<issue> attempt <n>"}
     ```
 
-    With no `<worktree path>` from write 3, `workspaceStrategy` is Claim's `{"type": "worktree", "baseRef": "origin/<branch>", "branch": "<branch>", "startFromOrigin": true}`. The `existing_worktree` form is needed because git refuses a second worktree on a branch that is checked out. The start instruction is [Start](#start) with `<attempt>` `<n>` and `<restart sentences>` the attempt paragraph of [Instructions](#instructions). `clientRequestId` is `<new key>`, so after an error or a lost answer the same launch returns the same thread. Read back with `t3_thread_read` on the answer's `threadId`: `title` is `<new key>` and `branch` is `<branch>`.
+    With no `<worktree path>` from write 3, `workspaceStrategy` is Claim's `{"type": "worktree", "baseRef": "origin/<branch>", "branch": "<branch>", "startFromOrigin": true}`. The `existing_worktree` form is needed because git refuses a second worktree on a branch that is checked out. `modelSelection` and `message` are the resume phase's: in `plan`, the plan model and [Start](#start) with `<attempt>` `<n>` and `<restart sentences>` the attempt paragraph of [Instructions](#instructions); in `implement` and `care`, the implement model and [Apply](#apply) with `<attempt>` `<n>`, and `<head>` and `<change folder>` taken at write 10. `clientRequestId` is `<new key>`, so after an error or a lost answer the same launch returns the same thread. Read back with `t3_thread_read` on the answer's `threadId`: `title` is `<new key>` and `branch` is `<branch>`.
 
     A launch that fails because the branch is checked out elsewhere stops with the owner step "Remove that worktree (`git worktree remove <path>`) or end the session that holds it, then run the same command." Any other failure stops with the error and the same command.
 
@@ -1144,6 +1152,8 @@ The restart ends with this report in the conductor thread:
 ## Restart: <repo>#<issue> attempt <n>
 
 Mode: <fresh | resume | finish | not restartable>
+Reason: <dead | stuck | error | owner>
+Phase: <plan | implement | care>
 Old thread: <id | none>
 New thread: <id | none>
 Branch: <branch | none>, worktree <path | none>
@@ -1155,6 +1165,8 @@ Branch: <branch | none>, worktree <path | none>
 - <none | the reason, with the owner step>
 - <Resume with: restart <repo>#<issue> attempt <n> | Next attempt: restart <repo>#<issue> attempt <n + 1> | none>
 ```
+
+A restart in a wake prints no such report: the wake report lists it.
 
 - Under Writes, list every write that ran or was skipped, in order; a restart that stopped before any write says "none".
 - Under Stop, name the stop with its reason and its owner step. "Resume with" (the same command) only when the restart stopped at a write or a precondition it can pass later; "Next attempt" for an already restarted item held by a stop; "none" after a completed restart. A precondition stop and a not restartable item add "Nothing was written."

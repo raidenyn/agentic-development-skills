@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile, rm } from 'node:fs/promises';
+import path from 'node:path';
 import test from 'node:test';
 import { DOC, type FenceRun, fenceStartingWith, runFence } from '../../support/doc-fence.mts';
 
@@ -161,4 +162,50 @@ for (const [folderLine, out] of nameCases) {
 test('the apply instruction names the change folder', async () => {
   const fence = fenceStartingWith(await readFile(DOC, 'utf8'), '<c>openspec-apply-change', 'text');
   assert.ok(fence.split('\n').includes('Change folder: <change folder>'), fence);
+});
+
+/** The restart comment of attempt 2, old thread `thread-1`, reason `stuck`, with its fourth line. */
+const RESTART_BODY = 'Run restarted by the conductor.\nAttempt: 2\nPrevious thread: thread-1\nReason: stuck\n';
+
+/** The restart comment fence, filled for `<f>`, attempt 2, old thread `thread-1` and reason `stuck`. */
+async function restartComment(): Promise<FenceRun> {
+  const script = fenceStartingWith(await readFile(DOC, 'utf8'), "printf 'Run restarted by the conductor.");
+  return runFence(
+    script,
+    {
+      '<f>': F,
+      '<n>': '2',
+      '<old thread, or none>': 'thread-1',
+      '<reason>': 'stuck',
+      '<repo>': 'o/r',
+      '<issue>': '1',
+    },
+    {},
+  );
+}
+
+test('the restart comment holds its reason', async () => {
+  const run = await restartComment();
+  try {
+    assert.equal(run.code, 0, run.out);
+    assert.equal(await readFile(path.join(run.dir, `restart-${F}.md`), 'utf8'), RESTART_BODY);
+    assert.deepEqual(run.ghCalls, [`issue comment 1 --repo o/r --body-file ${path.join(run.dir, `restart-${F}.md`)}`]);
+  } finally {
+    await rm(run.dir, { recursive: true, force: true });
+  }
+});
+
+test('the old thread fence reads the restart comment with its reason', async () => {
+  const script = fenceStartingWith(await readFile(DOC, 'utf8'), `jq -r --arg n "<n>" 'first`);
+  const run = await runFence(
+    script,
+    { '<n>': '2', '<old thread>': 'thread-1' },
+    { 'restart-comments.json': JSON.stringify([{ body: RESTART_BODY }]) },
+  );
+  try {
+    assert.equal(run.code, 0, run.out);
+    assert.equal(run.out.trim(), 'thread-1');
+  } finally {
+    await rm(run.dir, { recursive: true, force: true });
+  }
 });
