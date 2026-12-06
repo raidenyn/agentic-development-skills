@@ -21,8 +21,8 @@
 
 ## 5. Skills and documents
 
-- [ ] 5.1 Update `skills/project-conductor/SKILL.md`: the description (at most 1024 characters), the wake order, Repair, the new step Stuck, Advance, Start, Restart a task and the wake report (design D8)
-- [ ] 5.2 Update `skills/task-run/SKILL.md` (design D7; at most 85 lines) and the `project-conductor` row of `README.md`
+- [x] 5.1 Update `skills/project-conductor/SKILL.md`: the description (at most 1024 characters), the wake order, Repair, the new step Stuck, Advance, Start, Restart a task and the wake report (design D8)
+- [x] 5.2 Update `skills/task-run/SKILL.md` (design D7; at most 85 lines) and the `project-conductor` row of `README.md`
 
 ## 6. Checks
 
