@@ -2,7 +2,7 @@
 
 The care steps that `../SKILL.md` › Hand-offs › Care points to, for a GitHub pull request in a conductor run: the entry after finalize arms auto-merge, the routing of a woken turn, a care turn, and the count of fixes. Without the run mark, none of this applies: a hand-started session sends no care report, writes no `## Conductor run` section and waits on the pull request as before.
 
-The fixes, the ready gate, the head review and auto-merge are the schema's: reread `finalize` in `openspec/schemas/superspec/schema.yaml`, steps 8 to 11 and "Rules for steps 7 to 11". This file names those rules and adds only what a conductor run adds. `<repo>` is the `owner/name` and `<issue>` the number of `Issue`; `<branch>` is the branch of `Branch`; `<n>` is the pull request's number, and in a `Care:` line the attempt's number; `<work>` is a folder made by `mktemp -d`; `<sha>` is 40 characters.
+The fixes, the ready gate, the head review and auto-merge are the schema's: reread `finalize` in `openspec/schemas/superspec/schema.yaml`, steps 8 to 11 and "Rules for steps 7 to 11". This file names those rules and adds only what a conductor run adds. `<repo>` is the `owner/name` and `<issue>` the number of `Issue`; `<branch>` is the branch of `Branch`; `<n>` is the pull request's number, and the attempt's number in a `Care:` line, a ledger line, the care report and the `Launch key`; `<work>` is a folder made by `mktemp -d`; `<sha>` is 40 characters.
 
 ## Care entry
 
@@ -47,7 +47,7 @@ Keep the pull requests that are not cross-repository and whose `closingIssuesRef
    ```
 
    `<repo>#<issue>` and the attempt come from the `Launch key` (`<repo>#<issue> attempt <n>`), the apply instruction having no `Attempt` field. `<sha>` is the arming line's head, never looked up again, so a branch GitHub deleted on an immediate merge does not matter. Send it also when arming merged the pull request at once: the conductor answers `report-only`, the issue being closed. The plan report and this one are the only messages the thread sends to the conductor.
-5. **Complete.** Replace the line with `Care: attempt <n>, arming <sha> on <UTC time>; handed off; watched and reported.`
+5. **Complete.** Replace the line with `Care: attempt <n>, arming <sha> on <UTC time>; handed off; watched and reported.` Then end the turn; the exception is a PR wake that finished a recovered entry at [Routing](#routing)'s route 4, which handles itself as a care turn after completing the line.
 
 The watch comes before the report, so `care` on the board implies a thread that holds a watch.
 
@@ -57,17 +57,17 @@ A failed body write is retried once; a second failure asks the owner by the ask 
 
 - **The arming line:** "retry the write and go on in finalize" (nothing was called yet) or "end care".
 - **`; handed off.` or `; watched.`:** "retry the write and go on".
-- **The completion after a confirmed report:** only "retry the write".
+- **The completion after a confirmed report:** only "retry the write", the body write alone, with no lookup and no send.
 
 **The watch call** is idempotent: a failed call is retried once; a second failure asks the owner, "call the watch again and go on" or "end care". A report is never sent without a confirmed watch call.
 
 **The send** is never repeated without a lookup. A failed or unanswered send is looked up in the conductor thread's activity with `t3_thread_read`: `threadId` `<Conductor thread>`, `view: "activity"`, `limit` 100, `runLimit` 50, `maxCharsPerItem` 20000, and the next page with `beforePosition` set to the answer's `earlierPosition`, until it is null or the page's oldest item is older than the arming line's `<UTC time>`. The report is found when a `user_message` whose `senderThreadId` is this thread's own id — from `t3_thread_configure` with no arguments — holds the exact report line. Found means sent: complete the line. Not found asks the owner, "send it again" or "look it up again". A second send is safe: once "Run phase" is `care` the Judge answers a repeated report `handled`, and two copies queued for one wake get `superseded` (the older) and `care`.
 
-**Ending care** is offered only while no send call was made in the attempt; the question's record says whether one was. After a send call, however unclear its outcome, care cannot be ended from the entry: the report may still reach the conductor, which would move the board to `care` for a thread that no longer cares. The answers offered after a send call are "send it again" and "look it up again", never "end care".
+**Ending care** is offered only while no send call was made in the attempt; the question's record says whether one was. After a send call, however unclear its outcome, care cannot be ended from the entry: the report may still reach the conductor, which would move the board to `care` for a thread that no longer cares. The answers offered after a send call whose report the lookup did not find are "send it again" and "look it up again", never "end care"; when the lookup found the report and only the completion failed, the only answer is to retry that body write.
 
 **Writing the end.** The answer turn writes `; ended by the owner.` on the line, or the whole line `Care: attempt <n>; ended by the owner.` when there is none, before its answer handshake and while the mark still reads `waiting`. A failed write is retried once; a second failure tells the owner in the thread that the end could not be written and that their next answer retries it, and ends the turn. It is no new question: it posts no issue comment, touches no label and leaves the mark exactly as it is, `waiting`, the first question's `question` with any `(not posted to the issue) ` prefix. So the one answer handshake, run once the end is written, decides on `blocked` from the same mark and comments as it would have for the first question.
 
-**The record.** Every entry question records the pull request number and what the turn did and saw, including whether a send call was made. The answer turn acts on that record and on the line, not on memory: it makes exactly the calls the answer allows, in the entry's order, records each on the line, and completes the line only when both the watch and the report are confirmed.
+**The record.** Every entry question records the pull request number and what the turn did and saw, including whether a send call was made and whether the lookup confirmed the report. The answer turn acts on that record and on the line, not on memory: it makes exactly the calls the answer allows, in the entry's order, records each on the line, and completes the line only when both the watch and the report are confirmed. A record that says the report was confirmed makes the answer turn perform only the completion's body write for the entry; it looks no report up and sends nothing.
 
 ## Routing
 
@@ -86,16 +86,16 @@ A PR wake or an owner's message arrives as a plain message, so a turn is routed 
 
 **Route 1: the task's pull request is merged or closed.** A wake or an owner's message alike: the run's work ends. After the answer handshake when there is one, nothing more is written, sent or called, and the mark is left as that handshake leaves it (`handoff` `null`); `pr-armed` is not restored, since this route wins over the hand-off below. Only the arming turn itself, whose arming merged the pull request at once, still makes entry steps 2 to 5 within that turn; a later turn that finds it merged ends here even when the entry was not finished, and the conductor's Settle step handles the merged work. When the conductor-run stop hook then holds such a turn once for a missing hand-off, say in the thread that the run's work has ended and end the turn again.
 
-**Route 2: after an owner's answer** the turn goes on at once by route 4; route 3 never holds an owner's message.
+**Route 2: after an owner's message** the turn goes on at once by route 4, a go-on after a route-3 hold included; route 3 never holds an owner's message.
 
-**Route 3: a PR wake while `blocked` is on the issue**, with the mark not `waiting`. Read the labels with `gh issue view <n> --repo <repo> --json labels`; a failed read is retried once, and a second failure counts as `blocked`, the safe side, the note then saying the labels could not be read. A conductor stop (its label may come without its comment) or the owner holds the issue, so the wake changes nothing on GitHub, before any other GitHub write of a care turn. Say in the thread: "This pull request wake was not handled because `blocked` holds the issue; tell this thread to go on once the hold is lifted." Then end the turn. The owner's go-on is an owner's message, so route 4 handles it as a care turn on the pull request's state then.
+**Route 3: a PR wake while `blocked` is on the issue**, with the mark not `waiting`. Read the labels with `gh issue view <issue> --repo <repo> --json labels`; a failed read is retried once, and a second failure counts as `blocked`, the safe side, the note then saying the labels could not be read. A conductor stop (its label may come without its comment) or the owner holds the issue, so the wake changes nothing on GitHub, before any other GitHub write of a care turn. Say in the thread: "This pull request wake was not handled because `blocked` holds the issue; tell this thread to go on once the hold is lifted." Then end the turn. The owner's go-on is an owner's message, so route 4 handles it as a care turn on the pull request's state then.
 
 **Route 4: the mark's phase.** `plan`: go on in planning as today. `implement`, by the entry line of the current attempt:
 
 - **No line:** go on in the implement phase as today, at the first step that is not done; finalize writes the arming line at its arming point.
-- **`arming <sha>` only:** the hand-off was not recorded. Armed on GitHub (the pull request still open, route 1 having taken a merged one): the hand-off is due, so go on from entry step 2. Open and unarmed: the arming call's outcome is unknown, so go on in finalize, whose Auto-merge rule decides whether to try again (a fresh context has tried no head); the hand-off follows when the flow arms or reports it cannot.
+- **`arming <sha>` only:** the hand-off was not recorded. Armed on GitHub (the pull request still open, route 1 having taken a merged one): the hand-off is due, so go on from entry step 2. Open and unarmed: the arming call's outcome is unknown, so go on in finalize, whose Auto-merge rule decides whether to try again; the hand-off follows when the flow arms or reports it cannot.
 - **`; handed off.` without `; watched.`:** the watch may or may not have been called; calling it again changes nothing, so call it, write `; watched.` and go on from entry step 4. When the turn is a PR wake, it then also handles that wake as a care turn, so a failed check that woke it is not dropped.
-- **`; watched.` without completion:** the watch was made. Look the report up as [Failures in the entry turn](#failures-in-the-entry-turn) says: found, complete the line; not found, ask the owner as for a send not found. When the turn is a PR wake and the line is then complete, it also handles that wake as a care turn.
+- **`; watched.` without completion:** the watch was made. Look the report up as [Failures in the entry turn](#failures-in-the-entry-turn) says: found, complete the line; when the turn is an answer and its record says the report was confirmed, only that body write is made; not found, ask the owner as for a send not found. When the turn is a PR wake and the line is then complete, it also handles that wake as a care turn.
 - **`; ended by the owner.`:** the owner took the pull request over; every turn of this attempt changes nothing.
 - **Complete:** a care turn.
 
@@ -107,14 +107,14 @@ An owner's answer to an entry question makes exactly the calls the answer allows
 
 ## A care turn
 
-The thread is in care when the pull request body holds the completed entry line of its current attempt and the pull request is open. A care turn is a PR wake or the go-on after an answer handshake; it sends no care report and calls no watch, and never calls `watch_pull_request` with `until: "checks"`, which would lower the standing `until: "merged"` watch (the exception to [Waiting](../SKILL.md#rules)).
+The thread is in care when the pull request body holds the completed entry line of its current attempt and the pull request is open. A care turn is a PR wake or an owner's go-on, after an answer handshake or after a route-3 hold with none; it sends no care report and calls no watch, and never calls `watch_pull_request` with `until: "checks"`, which would lower the standing `until: "merged"` watch (the exception to [Waiting](../SKILL.md#rules)).
 
-The change is archived by now, so `openspec instructions finalize --change <name>` no longer resolves it: reread `finalize` in `openspec/schemas/superspec/schema.yaml` and run the items below in this order. Step 11 says to apply the Review and Auto-merge rules whenever the ready gate holds; in care they are held back to item 4, after the head review.
+The change is archived by now, so `openspec instructions finalize --change <name>` no longer resolves it: reread `finalize` in `openspec/schemas/superspec/schema.yaml` and run the items below in this order, with the Review and Auto-merge rules after the head review (item 4), not with the other step 11 rules.
 
-1. **Step 9's guard.** A `Head review stopped` line without `, cleared` stops for the owner (Ask) before any write; a cleared one resumes by step 9's own clear rules first.
+1. **Step 9's guard.** A `Head review stopped` line without `, cleared` stops for the owner (Ask) before any care write; a cleared one resumes by step 9's own clear rules first.
 2. **Step 11's Monitoring, Push and Ready gate rules only.** Fixes are counted as [Fix attempts](#fix-attempts) says. The Review and Auto-merge rules wait for item 4.
 3. **Head review.** When the ready gate holds and no `Head review: ` line names the pull request's current head, step 9's review of that head. The repository's `head-review` check (the hooked-rules check its guidance asks owners to make required) is not counted for this gate while no `Head review: ` line names the head: its failure there is the expected state before this item, not a fix to make in item 2 and not a fix attempt; writing the line re-runs it (`edited`).
-4. **Review and Auto-merge rules.** Auto-merge is armed for a head only after a `Head review: ` line names it and the ready gate holds; retries of a head that failed to arm are the Auto-merge rule's (a fresh context has tried no head).
+4. **Review and Auto-merge rules, after the head review.** Auto-merge is armed for a head only after a `Head review: ` line names it and the ready gate holds; retries of a head that failed to arm are the Auto-merge rule's.
 
 **The `Head review:` line in care.** Every step 9 path that ends with a push (a review that ends, or a cleared stop's resume in item 1) writes its `Head review:` line right after that push, naming the pushed head, not after the ready gate holds again, so the checks wake for that push finds the line and repeats no work. This holds only when the push was a plain fast-forward of the reviewed commits. When the Push rule had to pull and merge a remote change first, no line is written, a cleared `Head review stopped` line that this push resumed is removed from the body (its resume is done), and the same turn goes back to item 2 for the merged head: when the ready gate holds, item 3 reviews it now; otherwise the standing watch wakes the thread when its checks finish. A turn that dies between the push and the line runs the review again on the next wake: costly, never wrong.
 
@@ -128,15 +128,15 @@ Trusted input is as today ([Rules](../SKILL.md#rules)). A wake for the merge or 
 
 From the draft pull request on, finalize steps 8 to 11, in a conductor run, check the bound before every push of a fix (a push the schema's Push rule retries included) and before a fix is made. The bound is 5 fix attempts per root cause; the sixth is the Ask.
 
-**The ledger.** Under the `## Conductor run` section, one line per attempt and root cause lists one sha per fix, written by the body read and edit of [Care entry](#care-entry):
+**The ledger.** Under the `## Conductor run` section, one line per attempt and root cause lists one sha per fix, written by the body read and edit of [Care entry](#care-entry); in the ledger, `<n>` is the attempt's number:
 
 ```text
-- attempt <n>, <root cause>: <sha> <sha> …
+- attempt <n>, <root cause>: <sha> …
 ```
 
 After the owner says go on, the new line is `- attempt <n>, <root cause> (go-on <k>): …`.
 
-**What is listed.** A fix is the commit that changes the code for a failing required check's root cause, or a merge of the base that is that fix. Before its first push, list the fix's full sha, unless already listed; a failed body write means no push. Never list a merge made only to resolve a conflict (the policy row is about a failing required check), nor a merge commit the Push rule makes only to land a rejected push. A wake that pushes nothing counts nothing. Before opening a line, read the lines of the attempt and reuse the newest one whose root cause is the same failure (the same check and the same failing test or error), so a reworded cause opens no fresh count.
+**What is listed.** A fix is the commit that changes the code for a failing required check's root cause, or a merge of the base that is that fix. Before its first push, list the fix's full sha, unless already listed; a failed body write means no push, so retry the write once, and a second failure asks the owner and pushes nothing. Never list a merge made only to resolve a conflict (the policy row is about a failing required check), nor a merge commit the Push rule makes only to land a rejected push. A wake that pushes nothing counts nothing. Before opening a line, read the lines of the attempt and reuse the newest one whose root cause is the same failure (the same check and the same failing test or error), so a reworded cause opens no fresh count.
 
 **The count.** After `git fetch origin <branch>`, the count for a root cause on the newest line for it is the number of its distinct listed shas that are ancestors of `origin/<branch>`, read with `git merge-base --is-ancestor <sha> origin/<branch>`. Read it from the body and the remote branch, never from memory. A fix whose push was rejected counts nothing until a retry lands it, then counts once; a landed push is never lost. The count covers every fix of a failing required check from the draft pull request on; a restarted attempt reuses the pull request but writes its own lines.
 
