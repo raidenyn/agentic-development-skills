@@ -2,7 +2,7 @@
 // git dir (outside the hashed tree). The script logs its handover env to `verify.log` and exits per
 // control files, all in the git dir: `verify.exit` (exit code), `verify.out` (printed),
 // `verify.sleep` (seconds), `verify.touch` (a repo-relative path the command writes).
-import { chmodSync, existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { readHarnessConfig } from '../../src/shared/lib/config.mts';
 import { ASSETS } from './assets.mts';
@@ -206,6 +206,16 @@ export function proofCtx(
     config: (readHarnessConfig(r.dir)['verify-gate'] as Record<string, unknown> | undefined) ?? {},
     spawn: directSpawn,
   } as unknown as WorkerContext;
+}
+
+// Marks an agent as having edited, as the handler does, without an edit run.
+export function markAgentEdited(
+  r: { dir: string },
+  { host = 'claude-code', sessionId = 's1', agentId = 'main' } = {},
+): void {
+  const dir = sessionStateDir({ repoRoot: r.dir, tool: 'verify-gate', host, sessionId, agentId });
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'edited'), '');
 }
 
 export const edit = (files: string[], callId = 'c-edit'): EventPayload => ({

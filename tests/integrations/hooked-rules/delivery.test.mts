@@ -22,6 +22,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ASSETS } from '../../support/assets.mts';
 import { tempRepo } from '../../support/temp.mts';
 import { until } from '../../support/process.mts';
+import { GATE_SOURCE } from '../../support/head-review-gate.mts';
 
 const lib = (file: any) => import(pathToFileURL(join(ASSETS.hookedRules, 'lib', file)).href);
 const { decide, capped, promptSkill, CONTEXT_CAP, requiredRules, requiresDenial, PROOF_RESERVE_MS } =
@@ -29,6 +30,7 @@ const { decide, capped, promptSkill, CONTEXT_CAP, requiredRules, requiresDenial,
 const { acquireLedgerLock, withLedger, readLedger, bump, COMPACTIONS_FILE, LOCK_FILE } = await lib('ledger.mjs');
 const { loadRules, parseRule, RULES_DIR } = await lib('rules.mjs');
 const { sessionDir, SESSION_FILE } = await lib('session.mjs');
+const { readTarget } = await lib('selector.mjs');
 const { createRuntime } = await import(pathToFileURL(join(ASSETS.hookRuntime, 'lib', 'runtime.mjs')).href);
 const { sessionStateDir } = await import(pathToFileURL(join(ASSETS.hookRuntime, 'lib', 'state.mjs')).href);
 const { startWorker, terminateWorker } = await import(
@@ -498,7 +500,14 @@ test('shipped patterns have no backtracking blow-up', () => {
     `git ${'-c x=" '.repeat(26)}status`,
     `git ${"-c x=' ".repeat(26)}status`,
   ];
-  for (const name of ['repo-commit-types.md', 'superspec-reminder.md', 'repo-harness-tools.md']) {
+  const nested = [`gh pr ${'-R x '.repeat(26)}`, `gh ${'-R x '.repeat(26)}`];
+  texts.push(...nested, ';a'.repeat(30000), '('.repeat(60000));
+  for (const name of [
+    'repo-commit-types.md',
+    'superspec-reminder.md',
+    'repo-harness-tools.md',
+    'repo-head-review-ready.md',
+  ]) {
     const rule = repoRule(name);
     for (const pattern of [...rule.gates, ...rule.commands]) {
       for (const text of texts) {
@@ -511,6 +520,41 @@ test('shipped patterns have no backtracking blow-up', () => {
       }
     }
   }
+});
+
+test('head-review rule gates ready and merge, in every segment shape', () => {
+  const rule = repoRule('repo-head-review-ready.md');
+  assert.deepEqual(rule.requires, ['head-review']);
+  assert.equal(rule.gates.length, 1);
+  assert.equal(rule.gates[0].source, GATE_SOURCE);
+  const names = (command: string) => requiredRules([rule], command).map((item: any) => item.name);
+  for (const command of [
+    'gh pr ready 5',
+    'if gh pr ready 5; then :; fi',
+    '`gh pr ready 5`',
+    'x=$(gh pr merge 5 --auto)',
+    "gh pr -R 'a/b' merge 5 --auto",
+    'gh -R a/b pr merge 5 --auto',
+    'gh -Ra/b pr merge 5',
+    'echo --undo $(gh pr merge 5 --auto)',
+  ]) {
+    assert.deepEqual(names(command), ['repo-head-review-ready.md'], command);
+  }
+  for (const command of [
+    'gh pr ready 5 --undo',
+    '$(gh pr ready 5 --undo)',
+    'gh pr merge 5 --disable-auto',
+    'git commit -m "gh pr ready"',
+    'grep "gh pr merge" notes.md',
+  ]) {
+    assert.deepEqual(names(command), [], command);
+  }
+  const read = readTarget(
+    rule.gates.map((gate: any) => gate.regex),
+    'gh -R a/b pr merge 5 --auto',
+    'gh -R a/b pr merge 5 --auto',
+  );
+  assert.deepEqual(read, { selector: '5', ghRepo: 'a/b' });
 });
 
 test('requires rule wins the cap over a deny-once rule', () => {

@@ -277,6 +277,16 @@ Audit the current repository against a validated checklist of agentic-coding har
 - **Backed by:** own research, Nov 2026; not in the four reports · **Confidence:** Med (longitudinal studies of repositories that adopted agents report rising cognitive complexity and a later loss of velocity; the effect of enforcing a limit is not measured).
 - **Not part of this item:** a cap on file length (C10's caution about over-tightening applies).
 
+### C16. Review covers the merged head
+- **What:** A review records the commit it covered, and nothing merges a later commit without a new review, except commits that touch only OpenSpec change folders and clean merges of the base branch; enforced when an agent marks a PR ready or arms auto-merge, and in CI.
+- **Detect:** A hook that denies the agent's ready and merge commands while the review record does not cover the PR head; a CI job doing the same check; whether the forge requires that job.
+- **Add:** One task, holding only the steps that are missing:
+  1. **The agent-side gate:** where the hooked-rules handler is installed, the `head-review` proof of the `agent-harness-hooked-rules` skill; else a hook with the same check.
+  2. **A CI job** that runs the check from the base commit, so a PR cannot weaken it.
+  3. **Make that job a required status check** in the forge's branch rules.
+- **Applies when:** agents open and merge PRs after a review step. P1.
+- **Backed by:** own research, Dec 2026 (unreviewed fixes merged after the last review round) · **Confidence:** Med.
+
 ---
 
 ## D. Policy: permissions and hooks
