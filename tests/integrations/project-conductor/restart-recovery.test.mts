@@ -371,6 +371,7 @@ interface GateCase {
   assigned?: boolean;
   comments?: string[];
   body?: string;
+  why?: string;
   out: string;
 }
 
@@ -381,7 +382,7 @@ async function gate(c: GateCase): Promise<FenceRun> {
   const prs = c.body === undefined ? [] : [{ number: 5, state: 'OPEN', isCrossRepository: false, body: c.body }];
   return runFence(
     script,
-    { '<f>': G, '<agent>': 'bot', '<why>': 'W', '<maxAttempts>': String(c.max ?? 2) },
+    { '<f>': G, '<agent>': 'bot', '<why>': c.why ?? 'W', '<maxAttempts>': String(c.max ?? 2) },
     {
       [`restart-${G}.json`]: gateItem(c.attempt, c.assigned ?? true),
       'restart-comments.json': JSON.stringify(comments),
@@ -640,9 +641,15 @@ test('the bare-arming reply processes the head-review stop before the hand-off',
   const handoff = route.indexOf('go on from entry step 2');
   assert.ok(guard >= 0, route);
   assert.ok(handoff > guard, route);
+  const rewrite = route.indexOf("rewrite this attempt's bare arming line");
+  assert.ok(rewrite > guard && rewrite < handoff, route);
+  const careTurn = writeSection(care, '## A care turn', '## Fix attempts');
+  assert.match(careTurn, /cleared stop's resume that pushes a new head also rewrites the attempt's bare arming line/);
   const apply = writeSection(await readFile(TASK_RUN, 'utf8'), '**Apply.**', '**Care.**');
   assert.match(apply, /reply processes the same stop guard before the hand-off, watch and report/i);
+  assert.match(apply, /cleared review that pushes a new head rewrites this attempt's bare arming line/);
   assert.ok(apply.indexOf('processes the same stop guard') < apply.indexOf('then hand off'), apply);
+  assert.ok(apply.indexOf('rewrites this attempt') < apply.indexOf('then hand off'), apply);
 });
 
 test('the apply hand-off enters care for an already armed pull request', async () => {
@@ -1163,34 +1170,37 @@ test('a two-wake success derives the replacement attempt and reaches no gate', a
   }
 });
 
-test('the stop-path recheck returns ok for the same attempt after its thread is archived', async () => {
+test('the stop-path recheck suppresses the gate stop from the same stuck verdict', async () => {
   const attempt = '2';
   const key = `o/r#7 attempt ${attempt}`;
+  const verdict = await stuck({ name: 'stop-path verdict', phase: 'implement', minutes: 61, key, out: 'stuck' });
+  let why = '';
+  try {
+    assert.equal(verdict.code, 0, verdict.out);
+    assert.ok(verdict.out.trim().startsWith('stuck '), verdict.out);
+    why = verdict.out.trim().slice('stuck '.length);
+  } finally {
+    await rm(verdict.dir, { recursive: true, force: true });
+  }
+  // The same attempt-2 thread and the Stuck verdict's own why go into the gate; no hard-coded
+  // reason. The gate's stop is written only after the recheck, and the recheck sees the same
+  // thread archived and returns ok, so the pending stop is suppressed.
   const exhausted = await gate({
-    name: 'stop recheck gate',
+    name: 'stop-path gate',
     attempt,
     max: 2,
     comments: [restartBody(2), completionBody(2)],
-    out: 'stop W; attempts used up: 2 of 2',
+    why,
+    out: `stop ${why}; attempts used up: 2 of 2`,
   });
   try {
     assert.equal(exhausted.code, 0, exhausted.out);
-    assert.equal(exhausted.out.trim(), 'stop W; attempts used up: 2 of 2');
+    assert.equal(exhausted.out.trim(), `stop ${why}; attempts used up: 2 of 2`);
   } finally {
     await rm(exhausted.dir, { recursive: true, force: true });
   }
-  // The same attempt-2 thread is idle at the verdict and archived at the recheck. The gate's
-  // stop is written only after the recheck; the recheck returns ok, so the prose stop write is
-  // never reached.
-  const before = await stuck({ name: 'recheck before', phase: 'implement', minutes: 61, key, out: 'stuck' });
-  try {
-    assert.equal(before.code, 0, before.out);
-    assert.ok(before.out.trim().startsWith('stuck'), before.out);
-  } finally {
-    await rm(before.dir, { recursive: true, force: true });
-  }
-  const after = await stuck({
-    name: 'recheck after',
+  const recheck = await stuck({
+    name: 'stop-path recheck',
     phase: 'implement',
     minutes: 61,
     key,
@@ -1198,11 +1208,11 @@ test('the stop-path recheck returns ok for the same attempt after its thread is 
     out: 'ok Run thread thread-1 is archived',
   });
   try {
-    assert.equal(after.code, 0, after.out);
-    assert.equal(after.out.trim(), 'ok Run thread thread-1 is archived');
-    assert.equal(after.ghCalls.length, 0, after.ghCalls.join('\n'));
+    assert.equal(recheck.code, 0, recheck.out);
+    assert.equal(recheck.out.trim(), 'ok Run thread thread-1 is archived');
+    assert.equal(recheck.ghCalls.length, 0, recheck.ghCalls.join('\n'));
   } finally {
-    await rm(after.dir, { recursive: true, force: true });
+    await rm(recheck.dir, { recursive: true, force: true });
   }
 });
 
