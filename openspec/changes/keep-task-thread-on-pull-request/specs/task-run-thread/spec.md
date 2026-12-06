@@ -17,7 +17,7 @@ The thread SHALL set the mark's `handoff`:
 - to `pr-armed` once the ship flow has marked the pull request ready and armed auto-merge, or has reported that auto-merge cannot be armed;
 - to `waiting` when it asks the owner by "Ask the owner in the task thread", and back to `null` when the answer arrives.
 
-A thread in care ("Care report sent exactly once") SHALL end every turn with `handoff` `pr-armed`, except a turn that asks the owner, which ends with `waiting`; after the answer handshake, it SHALL record `pr-armed` again before it ends the turn. No other `handoff` value is used.
+A turn that asks the owner SHALL end with `waiting`, which wins over every rule below. A thread in care (the care entry line of its attempt is complete) SHALL otherwise end every turn with `handoff` `pr-armed`: after an answer handshake it SHALL record `pr-armed` again, also when the turn then changes nothing on GitHub; a turn of routes 1 to 3 of "Routing a turn in a conductor run" that ran no handshake SHALL leave the mark as it is. No other `handoff` value is used.
 
 A plain stop (a failed worktree check, a failed follow-up write, a stop before the run mark is written for the phase) SHALL record no hand-off.
 
@@ -62,60 +62,79 @@ To wait on the pull request's checks, the thread SHALL call T3's `watch_pull_req
 ## ADDED Requirements
 
 ### Requirement: Care entry after arming
-In a conductor run, in the turn that records `pr-armed`, the thread SHALL, in this order: write the entry line `Care: attempt <a>, entered at <sha> on <UTC time>.` in a `## Conductor run` section of the pull request body, keeping the rest of the body, `<sha>` being the head the ready gate held for; call T3's `watch_pull_request` once with `until: "merged"`, a refusal for a pull request that is already merged or closed counting as done; send the care report; complete the line with `; watched and reported.`. The watch SHALL come before the report, so the conductor writes `care` only for a thread that holds a watch.
+In a conductor run, the thread SHALL write `Care: attempt <a>, arming <sha> on <UTC time>.` in a `## Conductor run` section of the pull request body, keeping the rest of the body, right before the Auto-merge rule's arming call, `<sha>` being that call's `--match-head-commit` sha; it SHALL NOT make the arming call while that write fails. When the flow has armed auto-merge or reports that it cannot, the thread SHALL, in this order: record `pr-armed`; call T3's `watch_pull_request` once with `until: "merged"` (a refusal for a pull request already merged or closed counts as the call) and add `; watched.` to the line; send the care report once; complete the line with `; watched and reported.`.
 
 #### Scenario: Entry after arming
 - **WHEN** the ship flow arms auto-merge for an open pull request
-- **THEN** the thread records `pr-armed`, writes the entry line, calls `watch_pull_request` with `until: "merged"`, sends the care report, completes the line and ends its turn
+- **THEN** the arming line was written before the arming call, and the thread records `pr-armed`, calls `watch_pull_request` with `until: "merged"`, sends the care report, completes the line and ends its turn
 
 #### Scenario: Auto-merge cannot be armed
 - **WHEN** the ship flow reports that auto-merge cannot be armed
-- **THEN** the thread records `pr-armed` and makes the same entry
+- **THEN** the thread makes the same entry
 
 #### Scenario: Merged at once
 - **WHEN** arming merges the pull request at once and GitHub deletes its branch
-- **THEN** the thread calls the watch once (a refusal counts as done), sends the care report with the head the ready gate held for, without reading the branch again, and completes the line
+- **THEN** the thread calls the watch once (a refusal counts as the call), sends the care report with the arming line's head, without reading the branch again, and completes the line
 
 ### Requirement: Care report line
-The care report SHALL be the line `phase-done <repo>#<issue> attempt=<a> phase=implement seq=2 head=<sha>`, with `<repo>#<issue>` and `<a>` from the `Launch key` (`<repo>#<issue> attempt <a>`) and `<sha>` the 40-character head of the entry line, followed by the wake sentence "Run one wake of the project-conductor skill for this board.", sent in queue mode with a fresh context while no command of the thread runs in the background. It and the plan report SHALL be the only messages the thread sends to the conductor.
+The care report SHALL be the line `phase-done <repo>#<issue> attempt=<a> phase=implement seq=2 head=<sha>`, with `<repo>#<issue>` and `<a>` from the `Launch key` (`<repo>#<issue> attempt <a>`) and `<sha>` the 40-character head of the arming line, followed by the wake sentence "Run one wake of the project-conductor skill for this board.", sent in queue mode with a fresh context while no command of the thread runs in the background. It and the plan report SHALL be the only messages the thread sends to the conductor.
 
 #### Scenario: Care report sent
-- **WHEN** the apply instruction's launch key is `o/r#43 attempt 1` and the pushed head is `<sha>`
+- **WHEN** the apply instruction's launch key is `o/r#43 attempt 1` and the arming line's head is `<sha>`
 - **THEN** the conductor receives `phase-done o/r#43 attempt=1 phase=implement seq=2 head=<sha>` followed by the wake sentence
 
-### Requirement: Care report sent exactly once
-A turn that finds the completed entry line for its attempt SHALL send no care report and call no watch; the thread is then in care. A turn whose mark reads `pr-armed`, or that goes on after the answer handshake, and that finds the entry line without its completion, or none, SHALL finish the entry: call the watch; read the conductor thread's activity with `runLimit` 50, paging back until the page's oldest item is older than the entry line's time, for a `user_message` from this thread holding the exact report line; send the report only when none is there; complete the line. A failed send SHALL NOT be retried without that check. A step that still fails after one retry SHALL ask the owner by "Ask the owner in the task thread".
+### Requirement: Care calls made once by the thread
+The thread SHALL retry a failed body write once and ask the owner on a second failure. It SHALL NOT retry the watch call or the send on its own: a failed or unanswered send SHALL first be looked up in the conductor thread's activity (`runLimit` 50, paging back to the arming line's time), found meaning sent; a failed watch call, or a send not found, SHALL ask the owner by "Ask the owner in the task thread". A question about the entry SHALL record what the turn did and saw, and SHALL offer only two answers: make the missing calls in the entry's order (the watch first, then the report), or end the run's care. The answer turn SHALL make exactly the calls the answer allows and SHALL complete the line only when both the watch and the report are confirmed; ending care SHALL write `; ended by the owner.`. A report SHALL NOT be sent without a watch.
 
 #### Scenario: Send answer lost
 - **WHEN** `t3_thread_send` returns an error but the conductor thread holds the report from this thread
-- **THEN** the thread does not send it again, calls the watch and completes the line
+- **THEN** the thread does not send it again and completes the line
+
+#### Scenario: Send not found
+- **WHEN** `t3_thread_send` returns an error and the conductor thread holds no report from this thread
+- **THEN** the thread asks the owner whether to send it, and sends it only on the owner's answer
 
 #### Scenario: Watch call failed
-- **WHEN** `watch_pull_request` fails twice for an open pull request
-- **THEN** no report is sent, the line stays uncompleted, and the thread asks the owner; after the answer it calls the watch, sends the report and completes the line
+- **WHEN** `watch_pull_request` fails for an open pull request
+- **THEN** the thread does not call it again on its own, sends no report, and asks the owner to make the watch and the report, or to end care
 
-#### Scenario: Report not visible yet
-- **WHEN** a send that T3 accepted is not yet in the conductor thread's activity and the thread sends again
-- **THEN** the conductor answers one of the two `superseded` or `handled`, and writes "Run phase" `care` once
+#### Scenario: Owner ends care
+- **WHEN** the owner answers an entry question by ending care
+- **THEN** the thread writes `; ended by the owner.` on the line, sends no report, and every later turn of the attempt changes nothing
 
-#### Scenario: Wake after the entry
-- **WHEN** the watch wakes the thread and the body holds the completed entry line for its attempt
-- **THEN** it sends no care report and calls no watch
+### Requirement: Routing a turn in a conductor run
+Each turn SHALL be routed, in this order: (1) on any turn after the arming turn, a merged or closed pull request ends the run's work: after the answer handshake when there is one, nothing is written, sent or called; (2) while `handoff` is `waiting`, a pull request wake changes nothing; (3) while the issue carries `blocked` and the mark is not `waiting`, the turn changes nothing on GitHub, before any other GitHub write; (4) by the mark's phase: `plan` goes on in planning; in `implement`, by the entry line of the current attempt: no line resumes the implement phase at its first step that is not done; an `arming <sha>` line alone means the hand-off is due (armed, merged at once, or arming failed) and the entry goes on from the watch; `; watched.` without completion looks up the report and completes the line or asks; `; ended by the owner.` changes nothing; a complete line makes a care turn. `autoMergeRequest` alone SHALL NOT count as this attempt's arming.
+
+#### Scenario: Answer before arming
+- **WHEN** the owner answers a question asked during apply, and the body holds no arming line for the attempt
+- **THEN** the thread goes on in the implement phase at its first step that is not done
+
+#### Scenario: Arming line left by an earlier turn
+- **WHEN** a turn finds `Care: attempt 1, arming <sha> on <time>.` alone and auto-merge is armed
+- **THEN** it records `pr-armed`, calls the watch, sends the care report with `<sha>` and completes the line
 
 #### Scenario: Restarted attempt on a ready pull request
-- **WHEN** attempt 2 starts on a branch whose pull request is ready and whose body holds only attempt 1's completed entry line
-- **THEN** attempt 2 is not in care until its own entry completes `Care: attempt 2, entered at <sha>; reported and watched.`
+- **WHEN** attempt 2 starts on a branch whose pull request is ready and armed, and whose body holds only attempt 1's lines
+- **THEN** attempt 2 follows the implement phase and is not in care until its own arming line is completed
+
+#### Scenario: Closed while waiting
+- **WHEN** the pull request is closed while the thread waits for the owner, and the owner then answers
+- **THEN** the thread runs the answer handshake and then writes, sends and calls nothing
 
 #### Scenario: PR wake while waiting for the owner
 - **WHEN** the mark's `handoff` is `waiting` and the watch wakes the thread for a new comment
 - **THEN** the thread changes nothing and ends the turn, still waiting for the owner's answer
 
-#### Scenario: Go on after an answer in care
-- **WHEN** the owner answers a question the thread asked in care
-- **THEN** the thread sends no care report and calls no watch, and ends the turn with `handoff` `pr-armed`
+#### Scenario: Conductor stop holds the issue
+- **WHEN** the conductor stopped the care report as a head mismatch, wrote `blocked` but failed to post its comment, and a checks wake arrives
+- **THEN** the thread pushes nothing and ends the turn
 
-### Requirement: Care on a pull request wake
-While the mark's `handoff` is `waiting`, a pull request wake SHALL change nothing. Otherwise a care turn SHALL run, in this order: the schema's step 9 guard for a `Head review stopped` line (uncleared: ask the owner before any write; cleared: resume by step 9's clear rules); finalize step 11 with its Monitoring, Push and Ready gate rules; step 9's review of the PR's current head when the ready gate holds and no `Head review: ` line names that head; the Review and Auto-merge rules, arming auto-merge for a head only after a `Head review: ` line names it. Every step 9 path that ends with a push (a review that ends, or a cleared stop's resume) SHALL write its `Head review:` line right after that push, naming the pushed head. The thread SHALL reread `finalize` in `openspec/schemas/superspec/schema.yaml`, since the change is archived. `skills/task-run/references/care-github.md` SHALL point to those rules and SHALL NOT restate them. A wake for the merge or the close SHALL end the run's work: the thread sends and calls nothing more.
+#### Scenario: Wake after the entry
+- **WHEN** the watch wakes the thread and the body holds the completed entry line for its attempt
+- **THEN** it sends no care report and calls no watch
+
+### Requirement: Care turn
+A care turn SHALL send no care report and SHALL NOT call `watch_pull_request`. It SHALL reread `finalize` in `openspec/schemas/superspec/schema.yaml`, since the change is archived, and run, in this order: the schema's step 9 guard for a `Head review stopped` line (uncleared: ask the owner before any write; cleared: resume by step 9's clear rules); finalize step 11's Monitoring, Push and Ready gate rules only, its Review and Auto-merge rules held back to the last item; step 9's review of the PR's current head when the ready gate holds and no `Head review: ` line names that head; the Review and Auto-merge rules, arming auto-merge for a head only after a `Head review: ` line names it. Every step 9 path that ends with a push (a review that ends, or a cleared stop's resume) SHALL write its `Head review:` line right after that push, naming the pushed head, unless the Push rule had to pull and merge a remote change first; then no line is written, a cleared `Head review stopped` line that the push resumed is removed, and the same turn goes on with the merged head, reviewing it at once when the ready gate holds. `skills/task-run/references/care-github.md` SHALL point to those rules and SHALL NOT restate them.
 
 #### Scenario: Conflict after arming
 - **WHEN** the base branch moves, the pull request has a conflict, and the watch wakes the thread
@@ -126,12 +145,12 @@ While the mark's `handoff` is `waiting`, a pull request wake SHALL change nothin
 - **THEN** the thread runs the head review for that head before it arms auto-merge
 
 #### Scenario: Checks wake after the review's push
-- **WHEN** the head review ended, its listings were pushed, and the checks wake for that push arrives
+- **WHEN** the head review ended, its listings were pushed as a fast-forward, and the checks wake for that push arrives
 - **THEN** the `Head review:` line already names the pushed head, and no new review starts
 
-#### Scenario: Cleared stop resumes with a push
-- **WHEN** the owner cleared a `Head review stopped` line and its resume pushes
-- **THEN** the `Head review:` line naming the pushed head is written right after that push, and the checks wake for it repeats no work
+#### Scenario: Push merged a remote change
+- **WHEN** the head review ends and its push is rejected, so the Push rule pulls and merges a remote commit before pushing, in a repository with no required checks
+- **THEN** no `Head review:` line is written for the pushed head, and the same turn reviews the merged head
 
 #### Scenario: Merged
 - **WHEN** the watch wakes the thread because the pull request merged
@@ -145,7 +164,7 @@ In care the thread SHALL keep the pull request ready and SHALL NOT disarm auto-m
 - **THEN** the pull request stays ready, auto-merge is not disarmed, and no `until: "checks"` watch is called
 
 ### Requirement: Fix attempts counted in the pull request body
-In a conductor run, from the draft pull request on (finalize steps 8 to 11), before it pushes a fix (a commit or a merge of the base) for a failed required check, the thread SHALL add the fix's full sha, unless already listed, to the line `- attempt <a>, <root cause>: <sha> …` in the `## Conductor run` section; a failed body write SHALL mean no push. The count SHALL be the number of distinct listed shas that are ancestors of the remote branch. A wake that pushes nothing SHALL count nothing.
+In a conductor run, from the draft pull request on (finalize steps 8 to 11), `skills/task-run/SKILL.md`'s Hand-offs › Apply SHALL point to this count, and before every push of a fix, a push retried by the schema's Push rule included, the thread SHALL check the bound. Before the first push of a fix (the commit that fixes a failed required check's root cause, or a merge of the base that is the fix) the thread SHALL add its full sha, unless already listed, to the line `- attempt <a>, <root cause>: <sha> …` in the `## Conductor run` section; a failed body write SHALL mean no push. A merge commit made only to land a rejected push SHALL NOT be listed. The count SHALL be the number of distinct listed shas that are ancestors of the remote branch. The bound SHALL be checked on the count the push would reach (the listed shas for that root cause that are ancestors of the local head being pushed); when it would exceed 5, the thread SHALL push nothing. A wake that pushes nothing SHALL count nothing.
 
 #### Scenario: Fixes before arming count
 - **WHEN** three fixes for the same root cause were pushed while the pull request was a draft, and after arming the check fails again for it
@@ -157,7 +176,7 @@ In a conductor run, from the draft pull request on (finalize steps 8 to 11), bef
 
 #### Scenario: Rejected push
 - **WHEN** a fix's sha is listed and its push is rejected because the remote moved
-- **THEN** that sha does not count
+- **THEN** it counts nothing until the Push rule's retry lands it, then counts once, and the landing merge commit is not listed
 
 #### Scenario: Count survives a new context
 - **WHEN** the thread's context is compacted between two fixes of the same root cause
@@ -169,6 +188,14 @@ In a conductor run, from the draft pull request on (finalize steps 8 to 11), bef
 
 ### Requirement: Bounded fixing in care
 When a required check fails for a root cause whose count for the current attempt is already 5, the thread SHALL push no further fix for it and SHALL ask the owner by the decision policy's bounded-fixing row. A failure that looks unrelated to the change SHALL keep the policy's existing row.
+
+#### Scenario: Two fixes in one push
+- **WHEN** four fixes for a root cause have landed and the thread holds two new fix commits for it
+- **THEN** it does not push them, and asks the owner by the bounded-fixing row
+
+#### Scenario: Owner declines the watch
+- **WHEN** the owner answers an entry question by allowing the report but not the watch
+- **THEN** the thread sends the report, writes `; ended by the owner.` on the line, and changes nothing on later turns
 
 #### Scenario: Sixth attempt
 - **WHEN** five listed shas for `lint: unused import in src/x.mts` are on the remote branch and that check fails again

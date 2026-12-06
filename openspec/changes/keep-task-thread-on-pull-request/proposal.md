@@ -10,17 +10,18 @@ relies on. Task #43 is its first part.
 
 **`task-run` after arming**
 - From: the thread records `pr-armed` and ends its turn; it does nothing more with the pull request.
-- To: in a conductor run, whether auto-merge was armed or the flow reported it cannot be, it then
-  writes a care entry line in the PR body, calls `watch_pull_request` with `until: "merged"` once,
-  sends one care report (`phase-done <repo>#<issue> attempt=<n> phase=implement seq=2 head=<sha>`
-  with the wake sentence, queue mode, fresh context), completes the entry line and ends the turn.
-  `task-run`'s description gains a trigger for a PR wake in a conductor run. An unfinished entry checks the conductor thread
-  for the report before sending, so the report goes out exactly once. On each PR wake it follows the schema's finalize step 11 and its rules (Monitoring, Ready
-  gate, Review, Auto-merge) and never calls the watch again; a head that no `Head review:` line
-  names gets step 9's head review before auto-merge is re-armed for it, with the PR kept ready. The
-  care entry line is written per attempt before the report, so no later turn repeats the report or
-  the watch. A PR wake while the thread waits for the owner changes nothing. A merge or close wake ends the run's work. A turn that ends in care leaves `handoff` `pr-armed`, also after an owner's
-  answer.
+- To: in a conductor run, whether auto-merge was armed or the flow reported it cannot be, the thread,
+  having written an arming line with the head in the PR body right before arming, records `pr-armed`, calls
+  `watch_pull_request` with `until: "merged"` once, sends one care report
+  (`phase-done <repo>#<issue> attempt=<n> phase=implement seq=2 head=<sha>` with the wake sentence,
+  queue mode, fresh context), completes the line and ends the turn. A step whose outcome is unclear is
+  looked up or asked of the owner, never repeated blind. On each later PR wake it follows the
+  schema's finalize step 11 and its rules and never calls the watch again; a head that no
+  `Head review:` line names gets step 9's head review before auto-merge is re-armed for it, with the
+  PR kept ready. A PR wake while the thread waits for the owner, or while a conductor stop holds the
+  issue, changes nothing. A merge or close wake ends the run's work. `task-run`'s description gains a
+  trigger for a PR wake in a conductor run. A turn that ends in care leaves `handoff` `pr-armed`,
+  unless it asks the owner.
 - Reason: PR care until merge (RFC PR flow; ADR "the thread holds the watch").
 - Impact: non-breaking; hand-started sessions are unchanged.
 
@@ -41,7 +42,7 @@ relies on. Task #43 is its first part.
   `care`: "Run phase" is written `care` and read back; nothing is switched or sent. While "Run
   phase" is `implement`, a wrong `seq`, a wrong head, a later phase and a foreign sender stop as
   today. A care report that arrives while "Run phase" still reads `plan` because an earlier
-  wake's write failed after the apply instruction finds that instruction by its launch key, finishes
+  wake's write failed after the apply instruction finds that instruction by its launch key and its `Phase: implement` line, finishes
   the switch, and is then judged as above. Once it is `care`, an implement report from the "Run thread" for the current "Attempt" is
   `handled` before `seq` or head are read, as the existing Judge already ranks it. Plan reports are
   unchanged.

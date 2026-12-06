@@ -82,11 +82,15 @@ When a report has phase implement, "Run phase" is implement, the sender is "Run 
 - **THEN** it prints the `seq` stop, and no head is read
 
 ### Requirement: Half-done switch found for an implement report
-When "Run phase" is plan and the "Run thread"'s report for the current "Attempt" has phase implement, Switch's half-done check SHALL match the apply message by its `Launch key:` line alone; for a plan report it SHALL match both the `Launch key:` and `Head:` lines. On a match the conductor SHALL answer `finish-switch`, write "Run phase" implement and read it back, then judge the same report in the same wake against "Run phase" implement.
+When "Run phase" is plan and the "Run thread"'s report for the current "Attempt" has phase implement, Switch's half-done check SHALL match the apply message by its `Launch key:` and `Phase: implement` lines, with any `Head:`; for a plan report it SHALL match both the `Launch key:` and `Head:` lines. On a match the conductor SHALL answer `finish-switch` and write "Run phase" implement and read it back; for an implement report only, it SHALL then judge the same report in the same wake against "Run phase" implement. A plan report's `finish-switch` SHALL end there, as today.
 
 #### Scenario: Care report after a lost implement write
 - **WHEN** the apply instruction was sent for head A, the "Run phase" write failed, and the thread's care report names head B, the remote head
 - **THEN** the wake answers `finish-switch`, writes "Run phase" implement, then answers the report `care` and writes "Run phase" care
+
+#### Scenario: Start message alone
+- **WHEN** "Run phase" is plan, an implement report arrives, and the thread holds only the start instruction for the launch key
+- **THEN** the half-done check does not match
 
 #### Scenario: Plan report keeps the head match
 - **WHEN** "Run phase" is plan and the thread holds an apply message for another head than the plan report's

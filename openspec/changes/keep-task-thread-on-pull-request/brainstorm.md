@@ -7,22 +7,23 @@ nothing it settles is asked again; what it leaves open is decided by `openspec/d
 In a conductor run, the task thread stays on its pull request from the moment the ship flow arms
 auto-merge (or reports it cannot be armed) until the pull request merges or closes:
 
-1. **Care report.** After recording `pr-armed` and writing a care entry line in the PR body, `task-run` sends one report to the conductor thread,
-   in queue mode with a fresh context, like the plan report:
-   `phase-done <repo>#<issue> attempt=<attempt> phase=implement seq=2 head=<sha>` and the wake
-   sentence. `<attempt>` is the number in the `Launch key`; `<sha>` is the pushed head the ready gate
-   held for, checked against `git ls-remote` as the plan report is.
-2. **Watch.** It then calls T3's `watch_pull_request` once with `until: "merged"` and ends the turn.
-   On a wake it never calls the watch again.
+1. **Care entry.** When the ship flow has armed auto-merge (or reports it cannot), `task-run` (which wrote
+   an arming line with the head in the PR body right before arming) records `pr-armed`, calls T3's
+   `watch_pull_request` once with `until: "merged"`, sends one care report
+   `phase-done <repo>#<issue> attempt=<attempt> phase=implement seq=2 head=<sha>` with the wake
+   sentence (queue mode, fresh context, like the plan report) and completes the line. The exact
+   sequence, its recovery and the routing of later turns are in design.md (Care entry, Failures in the entry
+   turn, Routing a turn), which supersede earlier wording in this file.
+2. **Watch.** On a wake the thread never calls the watch again.
 3. **On a PR wake** it follows the schema's finalize step 11 and its Monitoring, Ready gate, Review
    and Auto-merge rules (fix failed required checks, merge the base in for a conflict, address
    write-access comments and reviews, re-arm for a new head). Step 11 has no head review of its
    own, and step 9 ends once the PR is ready, so `task-run` adds one pointer: a head that no
    `Head review:` line names gets step 9's head review before auto-merge is re-armed for it (order
-   and resume in Key decisions, "A care turn"). The PR stays ready and an armed auto-merge stays armed
-   (the ADR accepts that the owner's approval may merge a fix before that review ends); no
-   back-to-draft and no disarming. `task-run` names those rules; it does not restate them. A wake
-   for the merge or the close ends the run's work: nothing is sent.
+   in design.md, "A care turn"). The PR stays ready and an armed auto-merge stays armed (the ADR
+   accepts that the owner's approval may merge a fix before that review ends); no back-to-draft and
+   no disarming. `task-run` names those rules; it does not restate them. A wake for the merge or the
+   close ends the run's work: nothing is sent.
 4. **Bounded fixing.** A new conductor-run row in the decision policy (template and this
    repository's copy): a required check that still fails after 5 fix attempts for the same root
    cause, counted across pushes for the run, is an Ask. The thread keeps the count in the pull
@@ -77,7 +78,7 @@ Reconcile findings (facts filled in, no scope change):
 ### Alternative C (chosen): Count fix attempts in the pull request body
 - **Approach**: a `## Conductor run` section in the pull request body. It holds one line per
   attempt and root cause listing the full fix shas, `- attempt <a>, <root cause>: <sha> <sha> …`, and
-  the care entry line `Care: attempt <a>, entered at <sha>.` A sha is listed before its push, so a
+  the care entry line (its format in design.md, Care entry). A sha is listed before its push, so a
   push that lands is never lost by a failed body write (a failed write means no push); the count is
   the number of distinct listed shas that are ancestors of the remote branch, so a rejected or
   interrupted push counts nothing and a retried commit counts once. Edited with `gh pr edit --body-file`. A restarted attempt reuses the pull request
@@ -107,48 +108,14 @@ its count of 5, the conductor's answers).
   (`<repo>#<issue> attempt <n>`), because the apply instruction has no `Attempt` field; the mark's
   `attempt` holds the same number. The report line is built by `task-run`; the conductor's apply
   instruction is unchanged.
-- **Care entry, in this order.** In the turn that records `pr-armed`: (1) write the entry line
-  `Care: attempt <a>, entered at <sha> on <UTC time>.` in the PR body's `## Conductor run` section;
-  (2) call `watch_pull_request` with `until: "merged"` (see Check-round resolutions: the watch now
-  comes before the report); (3) send the care report, also when arming merged the PR at once (the schema counts that as auto-merge; the
-  conductor then answers it `report-only`, the issue being closed); (3) call `watch_pull_request`
-  with `until: "merged"` while the PR is open (the tool watches only an open PR; a PR already merged
-  or closed needs no watch and ends the run's work, listed in the PR); (4) complete the line as
-  `Care: attempt <a>, entered at <sha>; reported and watched.` (`reported` alone when no watch was
-  needed). The completed line means the entry is done; a turn that finds it sends and calls
-  nothing. A turn that finds the line without its completion finishes the entry: it reads the
-  conductor thread's activity (`t3_thread_read`, `view: "activity"`) for a `user_message` from this
-  thread holding the exact report line, sends the report only when none is there, calls the watch
-  (a repeated call keeps the same watch) and completes the line. The send is never retried blind:
-  after a failed send the same check decides. So the report goes out exactly once per attempt. A
-  step that still fails after one retry (the body write, the send, the watch) asks the owner by
-  `task-run`'s ask handshake: the owner's answer wakes the thread, which then finishes the entry. A
-  ready PR alone is not the signal: a restarted attempt reuses a ready PR, and `gh pr ready` runs
-  before the hand-off. The order matches the task: report, then watch. A turn that dies before
-  `pr-armed` is recovery's case (#44).
-- **When the thread is in care.** The PR body's `## Conductor run` section holds the completed entry
-  line for the current attempt. A turn in care sends no report and calls no watch. The Waiting
-  rule's `until: "checks"` watch is not called in care: the standing `until: "merged"` watch covers
-  every wait. While the mark's `handoff` is `waiting`, a PR wake changes nothing: the thread ends the
-  turn and keeps waiting for the owner's answer. After the answer handshake, the thread goes on
-  (finishing the entry first when its line is not completed) and records `pr-armed` again before
-  ending the turn; every other care turn ends with `pr-armed`.
-- **A care turn, in this order.** The thread rereads `finalize` in
-  `openspec/schemas/superspec/schema.yaml` (the change is archived by then, so
-  `openspec instructions finalize` no longer resolves it). (1) Step 9's guard: a `Head review stopped`
-  line without `, cleared` stops for the owner (Ask) before any write; a cleared one resumes by step
-  9's own clear rules first. (2) Step 11 with its Monitoring, Push and Ready gate rules. (3) When the
-  ready gate holds and no `Head review: ` line names the PR's current head, step 9's review of that
-  head. (4) The Review and Auto-merge rules; auto-merge is armed for a head only after a
-  `Head review: ` line names it. Step 11 has no head review of its own and step 9 counts as done once
-  the PR is ready, so this order is the one pointer `task-run` adds (the task says "head review
-  before ready again"); listed as an assumption corrected inside scope. In care, every step 9 path
-  that ends with a push (a review that ends, or a cleared stop's resume) writes its `Head review:`
-  line right after that push, naming the pushed head, not after the ready gate holds again: a checks
-  wake for that push then finds the line and repeats no work, while arming still waits for the ready
-  gate. Step 9's draft-only clauses read in care as "the PR stays ready and auto-merge stays as it
-  is": the ADR puts disarming and back-to-draft out of scope and accepts that the owner's approval
-  may merge a fix first.
+- **Care entry, routing and care turns.** Decided in design.md (Care entry, Failures in the entry
+  turn, Routing a turn in a conductor run, A care turn), which is the single source; earlier wording
+  of these decisions in this file was dropped. In short: an arming line with the head is written
+  in the PR body right before the arming call, then one watch call (`until: "merged"`) and one care report, then
+  the line is completed; the thread never repeats the watch or the send on its own; turns are routed
+  by the wake, `blocked`, the mark and the entry line; a care turn runs step 9's guard, step 11's
+  Monitoring, Push and Ready gate rules, step 9's review of an unreviewed head, then the Review and
+  Auto-merge rules, with the PR kept ready.
 - **Re-arming a head that failed to arm.** Kept as the schema's Auto-merge rule says (a fresh context
   has tried no head); `task-run` does not add a record of tried heads. The task keeps the rule in the
   schema.
@@ -170,11 +137,9 @@ its count of 5, the conductor's answers).
   Tested with a stub `gh` on `PATH`.
 - **Answer order.** `care` goes right after `act` (4b), before `not-idle`. The `report-only` reason
   "not handled in M1" stays for a matching report of a later phase than implement.
-- **Policy row wording.** "In a conductor run: a required check that still fails after 5 fix attempts
-  for the same root cause, counted across pushes for the run | Ask in the task's T3 thread as
-  `task-run` says; the count is kept as `task-run` says". It goes after the other conductor rows,
-  before "No row fits"; every earlier row stays unchanged, in the template and in this repository's
-  copy alike.
+- **Policy row wording.** The exact row is in design.md › The policy row (single source); it goes
+  after the other conductor rows, before "No row fits"; every earlier row stays unchanged, in the
+  template and in this repository's copy alike.
 - **Risks accepted (not changed here).** A fix pushed before the conductor's wake reads the head makes
   the care report's head stale, and the task file routes that as a head stop; a branch deleted
   after a fast merge, while the issue is still open, reads as "no remote head". Both are rare
@@ -197,9 +162,9 @@ Source: criteria
 - Reviewer: opencode/openai/gpt-6.2-sol#medium for planning reviews (owner instruction: "Use opencode/openai/gpt-6.2-sol#medium for review.")
 - Fix-attempt count kept in the pull request body (`## Conductor run`, per attempt, as the distinct full fix shas that reached the remote, from the draft PR on), not in `brainstorm.md` or the run mark (task's open choice); the same section's entry line marks care for the attempt.
 - In care, step 9's head review runs for every head no `Head review: ` line names, before re-arming; the PR stays ready and no auto-merge is disarmed (schema step 11 has no head review of its own; assumption corrected inside scope).
-- The care report is sent also when arming merged the PR at once; the watch is called only for an open PR (the tool watches open PRs), so a PR merged at once gets no watch — listed in the PR as a narrowing of the "calls the watch once" criterion.
-- Care entry in two writes of one line (entered, then completed); an unfinished entry checks the conductor thread for the report before sending, so the report goes out exactly once; a step failing after one retry asks the owner.
-- In care, every step 9 path that ends with a push writes its `Head review:` line right after the push, so a checks wake repeats no work; arming still waits for the ready gate.
+- The care report is sent also when arming merged the PR at once, and the watch is called once there too (a refusal counts as the call); superseded wording that skipped the watch was dropped.
+- Care entry recorded in one PR-body line written before `pr-armed` and completed after the watch and the report; the body write is retried once, the watch and the send never on the thread's own, an unclear send is looked up and anything else unclear is asked of the owner (design.md, Failures in the entry turn).
+- In care, every step 9 path that ends with a fast-forward push writes its `Head review:` line right after the push, so a checks wake repeats no work; a push that merged a remote change writes none and the merged head is reviewed afresh; arming still waits for the ready gate.
 - Care turns reread `finalize` in `openspec/schemas/superspec/schema.yaml`, since the change is archived.
 - A PR wake while `handoff` is `waiting` changes nothing; `pr-armed` is restored only after the answer handshake.
 - The care steps live in `skills/task-run/references/care-github.md`, so `SKILL.md` stays within its 85-line cap.
@@ -227,7 +192,22 @@ Source: criteria
   - Check round low: the ask handshake after archive should name the archived `brainstorm.md`.
 - Proposal review record: open after check (send verification; care without a watch; immediate merge; half-done switch; waiting rules; PR wake trigger) in proposal, cleared by the owner on 2026-12-06 with option A; the findings are resolved in design.md and the specs (see "Check-round resolutions").
 - Proposal review: 5 rounds, owner cleared
-- Check-round resolutions (owner's option A): (1) the activity check pages with `runLimit` 50 back to the entry line's time; a send still invisible there may repeat, which the Judge answers `superseded`/`handled`, so `care` is written once; (2) the watch is called before the report, so `care` on the board implies a watch, and a failed watch asks the owner (`blocked`); (3) the report's head is the entry line's (the head the ready gate held for), never looked up after the merge, and the watch is always called once, a refusal for a merged PR counting as done; (4) Switch's half-done check matches an implement report's apply message by `Launch key:` alone, then judges the report again in the same wake; (5) the Waiting rule gains the care exception, and an Ask in care ends with `waiting`; (6) `task-run`'s description gains the PR-wake trigger. Low: `ask-owner-github.md` names the archived `brainstorm.md`.
+- Design review round 1, finding "a fix before the conductor's wake stops the care report" (high): rejected; the task routes a head mismatch to a stop as today, and changing it is a Phase report logic change; listed as a risk for #44.
+- Check-round resolutions (owner's option A): (1) the activity check pages with `runLimit` 50 back to the entry line's time; an unclear send is asked of the owner, never repeated blind (as revised in design review round 1); (2) the watch is called before the report, so `care` on the board implies a watch, and a failed watch asks the owner (`blocked`); (3) the report's head is the entry line's (the head the ready gate held for), never looked up after the merge, and the watch is always called once, a refusal for a merged PR counting as done; (4) Switch's half-done check matches an implement report's apply message by `Launch key:` and `Phase: implement` (design review round 1), then judges the report again in the same wake; (5) the Waiting rule gains the care exception, and an Ask in care ends with `waiting`; (6) `task-run`'s description gains the PR-wake trigger. Low: `ask-owner-github.md` names the archived `brainstorm.md`.
+- Reviewer: opencode/openai/gpt-6.2-sol#medium for design review — 5 rounds and a check round.
+- Design review stop list (round 5, the cap):
+  - (H) Recovery could not tell this attempt reached arming — fixed by you: design.md, specs/task-run-thread/spec.md (no entry line resumes the implement phase; `autoMergeRequest` alone never counts). Owner's call (2026-12-06): kept; "Make 5 more rounds".
+  - (H) A partial owner answer could complete the entry without a watch — fixed by you: same files (completion needs both; a declined call ends the run's care). Owner's call (2026-12-06): kept; "Make 5 more rounds".
+  - (H) A sixth fix could land in one push — fixed by you: same files (bound checked on the count the push would reach). Owner's call (2026-12-06): kept; "Make 5 more rounds".
+  - Low fixed after the cap, as context: `pr-armed` restored after an answer; same-wake continuation only for implement reports.
+  - Reviewer in use: opencode/openai/gpt-6.2-sol#medium.
+  - Check round, critical and high findings (owner's call, 2026-12-06: "Make 5 more rounds" — fixed by you, then a second design review of up to 5 rounds):
+    1. (H) If arming succeeds but both entry-line writes fail, the resumed finalize skips arming (`autoMergeRequest` set) and no route finishes the entry; a resume after ready but before arming may arm a changed head, so the newest `Head review:` sha is not a reliable report head.
+    2. (H) An owner allowing the report but declining the watch still puts the board in `care` without a watch.
+    3. (H) A close wake while `waiting` leaves later turns free to resume entry or monitoring on a closed PR.
+    4. (H) Restoring `pr-armed` after an answer overwrites a new `waiting` when the same turn asks again.
+- Design review record: open after check (arming proof; partial answer; closed PR on later turns; pr-armed vs new Ask) in design, cleared by the owner on 2026-12-06 ("Make 5 more rounds"). Resolutions: an `arming <sha>` line written right before `gh pr merge --auto` proves this attempt's arming and its head; an entry question offers only "make the missing calls, watch first" or "end care", so no report goes without a watch; every turn reads the PR state first and a merged or closed PR ends the run's work on any later turn; a new Ask in a turn wins over restoring `pr-armed`.
+- Design review (first): 5 rounds, owner cleared
 
 ## Open Questions
 
@@ -238,3 +218,7 @@ None.
 ### 2026-12-06: Proposal review stopped after the check round
 The proposal review hit its 5-round cap, and the check round left six high findings open (listed above under "Decided without you"). How should the run go on?
 Answer (2026-12-06): A — clear the stop and resolve all six findings in the design, specs and tasks.
+
+### 2026-12-06: Design review stopped after the check round
+The design review hit its 5-round cap, and the check round left four high findings open (listed above under "Decided without you"), all in recovery after a failure or a crash. How should the run go on?
+Answer (2026-12-06): "Make 5 more rounds" — the stop is cleared; the four findings are fixed and the design is reviewed again for up to 5 rounds.
