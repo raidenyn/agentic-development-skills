@@ -38,10 +38,10 @@
       }
     },
     "hooked-rules": {
-      "version": "0.9.0",
+      "version": "0.10.0",
       "files": {
-        "cli.mjs": "b6df6e880058acfa53654e0a965e89897cea50187fcbce84e6605269d4ac52b6",
-        "handler.mjs": "8b0defd3d1fd198a706d9e82cfaf1245d24b35b9ff3fe647e241ca2e060d7b51",
+        "cli.mjs": "929c135fb6e71f28c51991018b20352bb7292f57262dd515d8eecc6872fe35fc",
+        "handler.mjs": "9949e3b0e0a23937021f360bc209104cdc575d5ae51f7ae7a720d5d86843559b",
         "lib/children-close.mjs": "2a14e43c76f641255b9bd909137259e4beefa07937ea7c516c8a002c319df102",
         "lib/children-state.mjs": "ce98da5115c06c517d6d389bfc957862f261173cfc4ac663e6c3bf708621019e",
         "lib/children.mjs": "b77bb28e9f868f4589a818101267e25698f31be3d9321f0badb1e199cc971524",
@@ -62,7 +62,7 @@
         "lib/stops-config.mjs": "0ef7eb22493df499216f42a483c8b0bdc5cca858116f57f04623fc796250636f",
         "lib/stops.mjs": "5a3125ef526ae3da877b591ae970d78c104dbf5b077d007f452323f8aecb06f9",
         "lib/telemetry.mjs": "048a6185db44c1cd34d099b7856df1018dcbcbb03bd5347571c623769caf9c64",
-        "tool.json": "4ba46ab7cf3cd34dd446a11b0a5fdfa4b1c36a75082cd09db101bb81f41b13e9"
+        "tool.json": "343a3e0d8fe3cdd24dbe273dd6aac4d442eaa08c280a7b562f0325e1de32023b"
       }
     },
     "verify-gate": {
