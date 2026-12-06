@@ -26,12 +26,14 @@ interface FenceRun {
 /** A placeholder such as `<work>` or `<item id>`; jq's `$h < $s` never matches. */
 const PLACEHOLDER = /<[A-Za-z][A-Za-z0-9 _-]*>/;
 
-/** Log every call's arguments, then print the fixture answer when `gh-answer.json` exists. */
+/** Log every call's arguments, print the fixture answer when `gh-answer.json` exists, and fail a call whose first two words are `gh-fail`'s. */
 function ghStub(dir: string): string {
   const log = JSON.stringify(path.join(dir, 'gh.log'));
   const answer = JSON.stringify(path.join(dir, 'gh-answer.json'));
+  const fail = JSON.stringify(path.join(dir, 'gh-fail'));
   return `#!/bin/sh
 printf '%s\\n' "$*" >> ${log}
+if [ -f ${fail} ] && [ "$1 $2" = "$(cat ${fail})" ]; then exit 1; fi
 if [ -f ${answer} ]; then cat ${answer}; fi
 `;
 }
@@ -396,8 +398,11 @@ test('care write sends item-edit and reads care back', async () => {
   const written = await careRun('care');
   try {
     const edits = written.ghCalls.filter((call) => call.startsWith('project item-edit'));
-    assert.equal(edits.length, 1, written.ghCalls.join('\n'));
-    assert.ok(edits[0].includes('--single-select-option-id OPT_CARE'), edits[0]);
+    assert.deepEqual(
+      edits,
+      ['project item-edit --id I1 --project-id P1 --field-id F1 --single-select-option-id OPT_CARE'],
+      written.ghCalls.join('\n'),
+    );
     assert.ok(written.out.includes('care-written'), written.out);
     assert.match(written.out, /run-phase=care/);
   } finally {
@@ -413,20 +418,35 @@ test('care write sends item-edit and reads care back', async () => {
   }
 });
 
+test('a failed care write answers care-failed', async () => {
+  const failed = await runFence(await careScript(), CARE_FILL, {
+    'gh-answer.json': careAnswer('care'),
+    'fields.json': FIELDS,
+    'gh-fail': 'project item-edit',
+  });
+  try {
+    assert.ok(failed.out.includes('care-failed'), failed.out);
+    assert.equal(await readFile(path.join(failed.dir, 'phase-unknown.txt'), 'utf8'), 'I1\n');
+  } finally {
+    await rm(failed.dir, { recursive: true, force: true });
+  }
+});
+
 test('phase-unknown answers a listed item', async () => {
   const doc = await readFile(DOC, 'utf8');
   const script = fenceStartingWith(doc, PHASE_UNKNOWN_FIRST);
-  const cases: Array<[string, Record<string, string>, string]> = [
-    ['an item in the list', { 'phase-unknown.txt': 'I1\n' }, 'phase-unknown'],
-    ['another item', { 'phase-unknown.txt': 'I2\n' }, 'answer'],
-    ['no list', {}, 'answer'],
+  const cases: Array<[string, Record<string, string>, string, string | null]> = [
+    ['an item in the list', { 'phase-unknown.txt': 'I1\n' }, 'phase-unknown', 'I1\n'],
+    ['another item', { 'phase-unknown.txt': 'I2\n' }, 'answer', 'I2\n'],
+    ['no list', {}, 'answer', null],
   ];
-  for (const [name, files, out] of cases) {
+  for (const [name, files, out, kept] of cases) {
     const run = await runFence(script, { '<item id>': 'I1' }, files);
     try {
       assert.equal(run.code, 0, run.out);
       assert.equal(run.out.trim(), out, name);
-      assert.deepEqual(run.ghCalls, [], 'no stop comment is written');
+      // The check only reads the list, so it leaves it as it found it, and an absent file stays absent.
+      assert.equal(await readFile(path.join(run.dir, 'phase-unknown.txt'), 'utf8').catch(() => null), kept, name);
     } finally {
       await rm(run.dir, { recursive: true, force: true });
     }

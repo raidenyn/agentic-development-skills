@@ -2,7 +2,7 @@
 
 The care steps that `../SKILL.md` › Hand-offs › Care points to, for a GitHub pull request in a conductor run: the entry after finalize arms auto-merge, the routing of a woken turn, a care turn, and the count of fixes. Without the run mark, none of this applies: a hand-started session sends no care report, writes no `## Conductor run` section and waits on the pull request as before.
 
-The fixes, the ready gate, the head review and auto-merge are the schema's: reread `finalize` in `openspec/schemas/superspec/schema.yaml`, steps 8 to 11 and "Rules for steps 7 to 11". This file names those rules and adds only what a conductor run adds. `<repo>` is the `owner/name` and `<issue>` the number of `Issue`; `<branch>` is the branch of `Branch`; `<n>` is the pull request's number, and the attempt's number in a `Care:` line, a ledger line, the care report and the `Launch key`; `<work>` is a folder made by `mktemp -d`; `<sha>` is 40 characters.
+The fixes, the ready gate, the head review and auto-merge are the schema's: reread `finalize` in `openspec/schemas/superspec/schema.yaml`, steps 8 to 11 and "Rules for steps 7 to 11". This file names those rules and adds only what a conductor run adds. `<repo>` is the `owner/name` and `<issue>` the number of `Issue`; `<branch>` is the branch of `Branch`; `<n>` is the pull request's number, and the attempt's number in a `Care:` line, a ledger line, the care report and the `Launch key`; `<work>` is a folder made by `mktemp -d`; `<sha>` is 40 characters. Read `<Conductor thread>`, `Issue`, `Launch key` and `Attempt` from the run mark, which already holds them as `conductorThread`, `issue`, `launchKey` and `attempt`, so a recovered entry in a compacted context takes them from there.
 
 ## Care entry
 
@@ -103,7 +103,7 @@ An owner's answer to an entry question makes exactly the calls the answer allows
 
 **The hand-off at the end of a turn.** A turn that asks the owner ends with `waiting`, which wins over everything below. Otherwise, after an answer handshake on an open pull request, a turn whose entry line is complete records `pr-armed` again, also when it then changes nothing on GitHub (the mark is local). A turn that writes `; ended by the owner.` also records `pr-armed`, since the attempt's work is handed off and the conductor-run stop hook does not hold it. A turn of routes 1 to 3 that ran no handshake leaves the mark as it is; route 1 leaves it as the handshake leaves it.
 
-**A re-sent apply instruction.** It is not routed; it follows Hand-offs › Apply. When it finds the attempt's line already past the arming part, it follows that line's route above instead of resuming finalize's arming points.
+**A re-sent apply instruction.** It is not routed; it follows Hand-offs › Apply, and it checks route 1 first: a merged or closed pull request ends the run's work right there, nothing written, sent or called. When the pull request is open and it finds the attempt's line already past the arming part, it follows that line's route above instead of resuming finalize's arming points, and ends by the hand-off rule above: `pr-armed` when the line is complete or reads `; ended by the owner.`, `waiting` when it asks the owner.
 
 ## A care turn
 
@@ -111,7 +111,7 @@ The thread is in care when the pull request body holds the completed entry line 
 
 The change is archived by now, so `openspec instructions finalize --change <name>` no longer resolves it: reread `finalize` in `openspec/schemas/superspec/schema.yaml` and run the items below in this order, with the Review and Auto-merge rules after the head review (item 4), not with the other step 11 rules.
 
-1. **Step 9's guard.** A `Head review stopped` line without `, cleared` stops for the owner (Ask) before any care write; a cleared one resumes by step 9's own clear rules first.
+1. **Step 9's guard.** A `Head review stopped` line without `, cleared` stops for the owner (Ask) before any care write; a cleared one resumes by step 9's own clear rules first. The Ask tells the owner to append `, cleared` to that line in the pull request body and then reply in the thread: the edit's own wake is ignored while the mark reads `waiting`, so the reply is what runs the answer handshake and goes on.
 2. **Step 11's Monitoring, Push and Ready gate rules only.** Fixes are counted as [Fix attempts](#fix-attempts) says. The Review and Auto-merge rules wait for item 4.
 3. **Head review.** When the ready gate holds and no `Head review: ` line names the pull request's current head, step 9's review of that head. The repository's `head-review` check (the hooked-rules check its guidance asks owners to make required) is not counted for this gate while no `Head review: ` line names the head: its failure there is the expected state before this item, not a fix to make in item 2 and not a fix attempt; writing the line re-runs it (`edited`).
 4. **Review and Auto-merge rules, after the head review.** Auto-merge is armed for a head only after a `Head review: ` line names it and the ready gate holds; retries of a head that failed to arm are the Auto-merge rule's.

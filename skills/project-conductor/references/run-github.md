@@ -1304,7 +1304,7 @@ jq -e --arg me <conductor id> --arg key "<repo>#<issue> attempt <attempt>" --arg
 
 ### 2. The phase and `seq`
 
-One decision fence answers steps 2 and 3, run twice: first without a remote head, then again with one. `<phase>`, `<seq>` and `<head>` are the report's; `<Run phase>` is the item's "Run phase" last read back in this wake, the board read's value only when none was read back; `<branch>` is the claimed branch. Run it with `<remote head or empty>` empty, before anything is read from GitHub:
+One decision fence answers steps 2 and 3, run twice: first without a remote head, then again with one. `<phase>`, `<seq>` and `<head>` are the report's; `<Run phase>` is the item's "Run phase" last read back in this wake, the board read's value only when none was read back; `<branch>` is the claimed branch. Run it with `<remote head or empty>` empty, before the claimed branch's remote head is read in step 3:
 
 ```bash
 cat > <work>/next.jq <<'EOF'
