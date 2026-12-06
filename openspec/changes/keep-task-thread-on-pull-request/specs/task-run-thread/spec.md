@@ -62,7 +62,7 @@ To wait on the pull request's checks, the thread SHALL call T3's `watch_pull_req
 ## ADDED Requirements
 
 ### Requirement: Care entry after arming
-In a conductor run, the thread SHALL write `Care: attempt <a>, arming <sha> on <UTC time>.` in a `## Conductor run` section of the pull request body, keeping the rest of the body, right before the Auto-merge rule's arming call, `<sha>` being that call's `--match-head-commit` sha; it SHALL NOT make the arming call while that write fails. When the flow has armed auto-merge or reports that it cannot, the thread SHALL, in this order: record `pr-armed`; call T3's `watch_pull_request` once with `until: "merged"` (a refusal for a pull request already merged or closed counts as the call) and add `; watched.` to the line; send the care report once; complete the line with `; watched and reported.`.
+In a conductor run, when finalize first reaches its arming point in the attempt and the body holds no line for it, the thread SHALL write `Care: attempt <a>, arming <sha> on <UTC time>.` in a `## Conductor run` section of the pull request body, keeping the rest of the body, `<sha>` being the head the ready gate held for; it SHALL NOT make the arming call while that write fails, and later arming points of the attempt SHALL NOT touch the line. When the flow has armed auto-merge or reports that it cannot, the thread SHALL, in this order: record `pr-armed` and add `; handed off.`; call T3's `watch_pull_request` once with `until: "merged"` (a refusal for a pull request already merged or closed counts as the call) and add `; watched.` to the line; send the care report once; complete the line with `; watched and reported.`.
 
 #### Scenario: Entry after arming
 - **WHEN** the ship flow arms auto-merge for an open pull request
@@ -84,7 +84,11 @@ The care report SHALL be the line `phase-done <repo>#<issue> attempt=<a> phase=i
 - **THEN** the conductor receives `phase-done o/r#43 attempt=1 phase=implement seq=2 head=<sha>` followed by the wake sentence
 
 ### Requirement: Care calls made once by the thread
-The thread SHALL retry a failed body write once and ask the owner on a second failure. It SHALL NOT retry the watch call or the send on its own: a failed or unanswered send SHALL first be looked up in the conductor thread's activity (`runLimit` 50, paging back to the arming line's time), found meaning sent; a failed watch call, or a send not found, SHALL ask the owner by "Ask the owner in the task thread". A question about the entry SHALL record what the turn did and saw, and SHALL offer only two answers: make the missing calls in the entry's order (the watch first, then the report), or end the run's care. The answer turn SHALL make exactly the calls the answer allows and SHALL complete the line only when both the watch and the report are confirmed; ending care SHALL write `; ended by the owner.`. A report SHALL NOT be sent without a watch.
+The thread SHALL retry a failed body write once and then ask the owner, offering for the arming line "retry and go on in finalize" or "end care", for `; handed off.` or `; watched.` "retry and go on", and for the completion after a confirmed report only "retry the write". It SHALL treat the watch call with `until: "merged"` as idempotent: a failed call is retried once and then asks the owner ("call again and go on", or "end care"), and a lost record of a call may be repaired by calling again. It SHALL NOT repeat a send without first looking it up in the conductor thread's activity (`runLimit` 50, paging back to the arming line's time), found meaning sent; a send not found SHALL ask the owner ("send it", or "end care"). A report SHALL NOT be sent without a confirmed watch call. "End care" SHALL be offered only while the report is not confirmed sent, and the answer turn SHALL look the report up again before ending care, completing the line instead when it is found; ending care SHALL write `; ended by the owner.`. Every entry question SHALL record what the turn did and saw, and the answer turn SHALL act on that record and the line.
+
+#### Scenario: Report already sent, line not written
+- **WHEN** the lookup finds the report but completing the line fails twice
+- **THEN** the thread asks the owner only to retry the write, and does not offer to end care
 
 #### Scenario: Send answer lost
 - **WHEN** `t3_thread_send` returns an error but the conductor thread holds the report from this thread
@@ -95,15 +99,19 @@ The thread SHALL retry a failed body write once and ask the owner on a second fa
 - **THEN** the thread asks the owner whether to send it, and sends it only on the owner's answer
 
 #### Scenario: Watch call failed
-- **WHEN** `watch_pull_request` fails for an open pull request
-- **THEN** the thread does not call it again on its own, sends no report, and asks the owner to make the watch and the report, or to end care
+- **WHEN** `watch_pull_request` fails twice for an open pull request
+- **THEN** the thread sends no report and asks the owner to call the watch again and go on, or to end care
+
+#### Scenario: Arming line cannot be written
+- **WHEN** the arming line's write fails twice
+- **THEN** the thread makes no arming call and asks the owner to retry the write and go on in finalize, or to end care
 
 #### Scenario: Owner ends care
 - **WHEN** the owner answers an entry question by ending care
 - **THEN** the thread writes `; ended by the owner.` on the line, sends no report, and every later turn of the attempt changes nothing
 
 ### Requirement: Routing a turn in a conductor run
-Each turn SHALL be routed, in this order: (1) on any turn after the arming turn, a merged or closed pull request ends the run's work: after the answer handshake when there is one, nothing is written, sent or called; (2) while `handoff` is `waiting`, a pull request wake changes nothing; (3) while the issue carries `blocked` and the mark is not `waiting`, the turn changes nothing on GitHub, before any other GitHub write; (4) by the mark's phase: `plan` goes on in planning; in `implement`, by the entry line of the current attempt: no line resumes the implement phase at its first step that is not done; an `arming <sha>` line alone means the hand-off is due (armed, merged at once, or arming failed) and the entry goes on from the watch; `; watched.` without completion looks up the report and completes the line or asks; `; ended by the owner.` changes nothing; a complete line makes a care turn. `autoMergeRequest` alone SHALL NOT count as this attempt's arming.
+Each turn SHALL be routed, in this order: (1) on any turn after the arming turn, a merged or closed pull request ends the run's work: after the answer handshake when there is one, nothing is written, sent or called; (2) while `handoff` is `waiting`, a pull request wake changes nothing; (3) while the issue carries `blocked` and the mark is not `waiting`, the turn changes nothing on GitHub, before any other GitHub write; (4) by the mark's phase: `plan` goes on in planning; in `implement`, by the entry line of the current attempt: no line resumes the implement phase at its first step that is not done; an `arming <sha>` line alone (rewritten with the current head at each arming point until the hand-off) goes on from the hand-off when GitHub shows auto-merge armed or the PR merged, and otherwise resumes finalize, whose Auto-merge rule decides a retry; `; handed off.` without `; watched.` calls the watch again (idempotent), writes `; watched.` and goes on, a PR wake then also being handled as a care turn; `; watched.` without completion looks up the report and completes the line or asks; `; ended by the owner.` changes nothing; a complete line makes a care turn. `autoMergeRequest` alone SHALL NOT count as this attempt's arming.
 
 #### Scenario: Answer before arming
 - **WHEN** the owner answers a question asked during apply, and the body holds no arming line for the attempt
@@ -111,7 +119,23 @@ Each turn SHALL be routed, in this order: (1) on any turn after the arming turn,
 
 #### Scenario: Arming line left by an earlier turn
 - **WHEN** a turn finds `Care: attempt 1, arming <sha> on <time>.` alone and auto-merge is armed
-- **THEN** it records `pr-armed`, calls the watch, sends the care report with `<sha>` and completes the line
+- **THEN** it records `pr-armed`, adds `; handed off.`, calls the watch, sends the care report with `<sha>` and completes the line
+
+#### Scenario: Arming call may not have run
+- **WHEN** a turn finds the arming line alone and the PR is open with no auto-merge
+- **THEN** it goes on in finalize, and the schema's Auto-merge rule decides whether to arm again
+
+#### Scenario: Watch record lost
+- **WHEN** the line reads `; handed off.` and a PR wake for a failed required check arrives
+- **THEN** the thread calls the watch with `until: "merged"`, writes `; watched.`, sends the care report, completes the line, and then handles the failed check as a care turn
+
+#### Scenario: Resumed finalize arms another head
+- **WHEN** the arming line names head A, the turn stopped before arming, and the resumed finalize arms head B
+- **THEN** the line names B before the arming call, and the care report names B
+
+#### Scenario: Care re-arms a new head
+- **WHEN** a care turn arms auto-merge for a new head
+- **THEN** the completed entry line is not changed
 
 #### Scenario: Restarted attempt on a ready pull request
 - **WHEN** attempt 2 starts on a branch whose pull request is ready and armed, and whose body holds only attempt 1's lines
@@ -192,10 +216,6 @@ When a required check fails for a root cause whose count for the current attempt
 #### Scenario: Two fixes in one push
 - **WHEN** four fixes for a root cause have landed and the thread holds two new fix commits for it
 - **THEN** it does not push them, and asks the owner by the bounded-fixing row
-
-#### Scenario: Owner declines the watch
-- **WHEN** the owner answers an entry question by allowing the report but not the watch
-- **THEN** the thread sends the report, writes `; ended by the owner.` on the line, and changes nothing on later turns
 
 #### Scenario: Sixth attempt
 - **WHEN** five listed shas for `lint: unused import in src/x.mts` are on the remote branch and that check fails again

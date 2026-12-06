@@ -51,19 +51,31 @@ short Hand-offs › Care paragraph, the widened rules, and a pointer; the steps 
 
 The entry line in the PR body's `## Conductor run` section (created at the end of the body when
 missing) moves through these states, each written by reading the body (`gh pr view <n> --json body`),
-editing that line and `gh pr edit <n> --body-file`, keeping the rest of the body:
+editing that line and `gh pr edit <n> --body-file`, keeping the rest of the body. The thread finds its
+PR by its branch (`git branch --show-current`, which the worktree check pins to `Branch`):
+`gh pr list --repo <repo> --head <branch> --state all --json number,state,isDraft,isCrossRepository,closingIssuesReferences`,
+keeping the PRs that are not cross-repository and whose closing references hold the task's issue. One
+is the task's PR (one task, one pull request); none means no PR yet; several, or a failed lookup,
+change nothing in that turn and are said in the thread.
 
-1. **Arming.** Right before the Auto-merge rule's `gh pr merge <n> --auto … --match-head-commit <sha>`
-   (finalize step 10 or 11), `task-run` writes `Care: attempt <n>, arming <sha> on <UTC time>.`
-   (`<sha>` the full `--match-head-commit` sha; `<UTC time>` from `date -u +%Y-%m-%dT%H:%M:%SZ`). A
-   failed write means no arming call yet (retry the write as below). This line is the proof that this
-   attempt reached arming, and with which head; GitHub's `autoMergeRequest` alone never counts (it may
-   be an earlier attempt's on a reused PR).
-2. **`pr-armed`.** When the flow has armed auto-merge or reports it cannot (the PR merged at once
-   counts as armed), record the hand-off in the run mark, as today. No body write.
+1. **Arming.** When finalize first reaches its arming point in this attempt (step 10's or step 11's
+   Auto-merge rule, whether it then makes the `gh pr merge --auto` call or finds auto-merge already on)
+   and the line of this attempt has no `; handed off.` yet, `task-run` writes (or rewrites)
+   `Care: attempt <n>, arming <sha> on <UTC time>.` (`<sha>` the full head the ready gate holds for at
+   this arming point, the `--match-head-commit` sha; `<UTC time>` from `date -u +%Y-%m-%dT%H:%M:%SZ`).
+   So when a resumed finalize arms another head, the line names the head actually armed. A failed
+   write means no arming call yet (retry the write as below). Once `; handed off.` is on the line,
+   later arming points of the attempt (a care turn re-arming for a new head) never touch it. GitHub's `autoMergeRequest` alone never counts as
+   this attempt's arming (it may be an earlier attempt's on a reused PR).
+2. **Hand-off.** When the flow has armed auto-merge or reports it cannot (the PR merged at once counts
+   as armed), record `pr-armed` in the run mark, as today, then add `; handed off.` to the line.
 3. **Watch.** `watch_pull_request` once with `until: "merged"`. In a conductor run T3 is the host, so
    the tool exists. For a PR that arming already merged or closed, a refusal by the tool is not a
-   failure: the call was made once. Then the line gets `; watched.`
+   failure: the call was made once. Then the line gets `; watched.` The call sets the thread's one
+   watch of that PR to `until: "merged"` (the tool keeps one watch per thread and PR, and its `until`
+   is "how long this thread stays working"), so a second call with the same value changes nothing:
+   recovery may repeat it when the record of the first is lost. The criterion's "once" holds for every
+   entry that keeps its records.
 4. **Care report.** No background command, then one `t3_thread_send` to `Conductor thread`, queue
    mode, fresh context:
 
@@ -77,31 +89,35 @@ editing that line and `gh pr edit <n> --body-file`, keeping the rest of the body
    arming line's head, never looked up again, so a branch GitHub deleted on an immediate merge does
    not matter. It is sent also when arming merged the PR at once (the schema counts that as
    auto-merge); the conductor then answers `report-only`, the issue being closed.
-5. **Complete:** the line becomes `Care: attempt <n>, arming <sha> on <UTC time>; watched and reported.`
+5. **Complete:** the line becomes
+   `Care: attempt <n>, arming <sha> on <UTC time>; handed off; watched and reported.`
 
 The watch comes before the report (the task lists report, then watch; the order of the two calls is
 in no contract), so the conductor writes `care` only for a thread that holds a watch.
 
-**Failures in the entry turn.** Two separate rules:
+**Failures in the entry turn.** Separate rules:
 
-- **The body write** (the entry line, `; watched.`, the completion) is retried once; a second failure
-  asks the owner by `task-run`'s ask handshake.
-- **A question about the entry** offers the owner only two answers: make the missing calls, in the
-  entry's order (the watch first, then the report), or end the run's care (`; ended by the owner.`).
-  A report is never sent without a watch. The question also records what the turn did and saw (for
-  example "the watch was called; the line could not be updated"), so the answer turn acts on that
-  record, not on memory.
-- **The watch call and the send** are never retried by the thread on its own. A failed or unanswered
-  send is first looked up: the conductor thread's activity (`t3_thread_read` with `threadId`
-  `<Conductor thread>`, `view: "activity"`, `limit` 100, `runLimit` 50, paging with `beforePosition`
-  set to `earlierPosition` until it is null or the page's oldest item is older than the entry line's
-  `<UTC time>`) holding a `user_message` whose `senderThreadId` is this thread and whose text holds the
-  exact report line means it was sent, and the entry goes on. A failed watch call, or a send not found,
-  asks the owner, saying what was found; the thread makes the call again only on the owner's answer
-  (the owner can see the report in the conductor thread and the PR watch on the task thread in T3).
+- **The body write** is retried once; a second failure asks the owner by `task-run`'s ask handshake.
+  The answers offered depend on the step that failed: for the arming line, "retry the write and go on
+  in finalize" (nothing was called yet) or "end care"; for `; handed off.` or `; watched.`, "retry the
+  write and go on"; for the completion after a confirmed report, only "retry the write".
+- **The watch call** is idempotent (above): a failed call is retried once; a second failure asks the
+  owner ("call the watch again and go on", or "end care"). A report is never sent without a
+  confirmed watch call.
+- **The send** is never repeated without a lookup: a failed or unanswered send is looked up in the
+  conductor thread's activity (`t3_thread_read` with `threadId` `<Conductor thread>`,
+  `view: "activity"`, `limit` 100, `runLimit` 50, paging with `beforePosition` set to
+  `earlierPosition` until it is null or the page's oldest item is older than the arming line's
+  `<UTC time>`) for a `user_message` whose `senderThreadId` is this thread and whose text holds the
+  exact report line; found means sent. Not found asks the owner ("send it", or "end care").
+- **Ending care** is offered only while the report is not confirmed sent, and the answer turn looks
+  the report up again before it ends care: found, it completes the line instead and tells the owner.
+  A report that lands even later is the owner's choice to have ended care; the question says so.
+- Every entry question records what the turn did and saw, and the answer turn acts on that record and
+  on the line, not on memory.
 
-So the thread itself makes the watch call and the send once each per attempt; a second one happens
-only when the owner asks for it. A repeated report is answered `superseded` or `handled` by the Judge,
+So the thread sends the report once per attempt, a second send only on the owner's answer, and
+calls the watch once except when the record of a call was lost. A repeated report is answered `superseded` or `handled` by the Judge,
 so "Run phase" is written `care` once either way.
 
 *Alternative:* a care line in the apply instruction for the thread to copy. Rejected: it changes the
@@ -113,7 +129,8 @@ A PR wake or an owner's answer arrives as a plain message, so `task-run` routes 
 order, by the PR, the issue, the mark and the PR body, never by `handoff` alone (the answer handshake
 resets it to `null` in every phase):
 
-1. **The PR is merged or closed** (`gh pr view <n> --json state`), on any turn after the arming turn,
+1. **The PR is merged or closed** (the PR lookup of Care entry; with no PR yet this route does not
+   apply), on any turn after the arming turn,
    a wake or an owner's answer alike: the run's work ends: nothing more is written, sent or called
    after the answer handshake (when there is one), and the mark is left as it is. The arming turn
    itself, whose arming merged the PR at once, still makes steps 2 to 5 of the entry.
@@ -125,16 +142,21 @@ resets it to `null` in every phase):
 4. **The mark's phase.** `plan`: go on in planning, as today. `implement`, by the entry line of the
    current attempt:
    - **No line:** go on in the implement phase as today: the OpenSpec skill resumes at its first step
-     that is not done (tasks, verify or finalize), by the schema's own Done checks; finalize writes the
-     arming line before it arms.
-   - **`arming <sha>` only:** arming was reached with `<sha>`. When the line was written by an earlier
-     turn that did not finish (no question records more), read `autoMergeRequest` and `state`: armed,
-     merged at once, or open and unarmed (arming failed, which the hand-off also covers) all mean the
-     hand-off is due: record `pr-armed` and go on from entry step 3. The watch was not called yet, since
-     `; watched.` is written right after it, unless a question of this attempt records otherwise.
+     that is not done (tasks, verify, or finalize from the archived change's files), by the schema's
+     own Done checks; finalize writes the arming line at its arming point.
+   - **`arming <sha>` only:** the hand-off was not recorded. Armed or merged on GitHub: the hand-off
+     is due, go on from entry step 2. Open and unarmed: the arming call's outcome is unknown (it may
+     not have run), so go on in finalize: the schema's Auto-merge rule decides whether to try again
+     (a fresh context has tried no head), and the hand-off follows when the flow arms or reports it
+     cannot.
+   - **`; handed off.` without `; watched.`:** the watch may or may not have been called; calling it
+     again changes nothing (above), so the turn calls it, writes `; watched.` and goes on from entry
+     step 4. When the turn is a PR wake, it then also handles that wake as a care turn (below), so a
+     failed check that woke it is not dropped.
    - **`; watched.` without completion:** the watch was made. Look up the report as in "Failures in
      the entry turn": found, complete the line; not found, ask the owner (send the report, or end
-     care).
+     care). When the turn is a PR wake and the line is then complete, it also handles that wake as a
+     care turn.
    - **`; ended by the owner.`:** the owner took the PR over: every turn of this attempt changes
      nothing.
    - **Complete:** a care turn (below).
@@ -263,7 +285,8 @@ Every earlier row stays unchanged. `superspec-onboarding`'s conductor-row requir
   line), with any `Head:`; for a plan report it keeps matching `Launch key:` and `Head:`. On `true` it answers
   `finish-switch` (write "Run phase" implement and read it back), then, for an implement report only,
   goes on with steps 2 and 3 for the same report in the same wake, now against "Run phase" implement, so a matching care report also
-  gets `care`. The half-done check's fence gains a `<phase>` argument; its plan behaviour is
+  gets `care`; a stop in that continuation records "Resume in phase: implement", the phase read back,
+  not the board read's `plan`. The half-done check's fence gains a `<phase>` argument; its plan behaviour is
   unchanged.
 - **Answer order** (Advance step 3 and the Switch table): `care` goes right after `act`, before
   `not-idle`. `report-only` names "a matching report for a phase after implement".
