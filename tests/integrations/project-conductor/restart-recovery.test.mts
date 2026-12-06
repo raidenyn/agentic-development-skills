@@ -593,9 +593,18 @@ test('the immediate care entry leaves a re-sent attempt to routing', async () =>
   assert.match(apply, /no arming line of the current attempt/);
   assert.match(
     apply,
-    /re-sent apply instruction whose body already holds this attempt's arming line follows \[care-github\.md#routing\]/i,
+    /re-sent apply instruction whose body already holds this attempt's arming line or owner-ended record follows \[care-github\.md#routing\]/i,
   );
   assert.match(apply, /owner-ended entry is preserved/);
+});
+
+test('the immediate care entry leaves an owner-ended attempt to routing', async () => {
+  // An earlier attempt's arming line is present and auto-merge is armed; the current attempt's
+  // record is `Care: attempt <n>; ended by the owner.`, which has no arming part.
+  const apply = writeSection(await readFile(TASK_RUN, 'utf8'), '**Apply.**', '**Care.**');
+  assert.match(apply, /no arming line of the current attempt and no owner-ended record/);
+  assert.match(apply, /Care: attempt <n>; ended by the owner\./);
+  assert.match(apply, /already holds this attempt's arming line or owner-ended record follows/i);
 });
 
 /** The dead check of Advance, on `<work>/dead.txt` holding one entry per line of `lines`. */
