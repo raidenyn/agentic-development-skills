@@ -96,6 +96,10 @@ Source: criteria
 - Tasks review: 1 round, clean (3 low, fixed).
 - Reviewer for plan: opencode/openai/gpt-6.2-sol#medium failed (exit 1: Error: ChatGPT usage limit reached. Check ChatGPT Settings → Usage for details.); used claude-opus-5-5
 - Plan review: 1 round, clean (2 low, fixed).
+- Apply reviews: every task review and the whole-branch review ran on opencode/openai/gpt-6.2-sol#medium. The whole-branch review took 1 round plus 3 fix rounds: 4 high and 3 low findings, then 2 new highs and 1 residual high, all fixed; final re-review clean (0 critical, 0 high, 0 low).
+- Ruling: Settle step 1 uses "(Repair handles an open item for it)" rather than tasks.md's "stops", because Repair now restarts a dead item when attempts remain. Cost if wrong: one wording edit.
+- Deferred low: `tests/support/doc-fence.mts` does not escape a fence language used as a RegExp; current callers use `bash` and `text`.
+- Deferred unrelated: `skills/harness-audit/SKILL.md` is 509 lines and keeps a pre-existing validator warning; trim it in a separate change.
 
 ## Open Questions
 
