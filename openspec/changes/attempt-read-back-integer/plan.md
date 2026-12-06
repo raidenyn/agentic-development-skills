@@ -70,7 +70,7 @@ Replace `<owner>-<name>-<issue>` as one token before any other placeholder; repl
 - [ ] **Step 2: Run it and see it fail**
 
   Run: `node --disable-warning=ExperimentalWarning --import ./tests/support/isolate-home.mts --test tests/integrations/project-conductor/attempt-print.test.mts`
-  Expected: 5 tests FAIL — `attempt=1.0`, `attempt 1.0`, `attempt=2.0` in the outputs. The two no-attempt cases (item facts, claim read-back) already pass: they pin today's unset behaviour, which the fix must keep.
+  Expected: 4 tests FAIL — `attempt=1.0`, `attempt 1.0`, `attempt=2.0` in the outputs. The two no-attempt cases (item facts, claim read-back) already pass: they pin today's unset behaviour, which the fix must keep.
 
 - [ ] **Step 3: Fix the three fences in `run-github.md`**
 
