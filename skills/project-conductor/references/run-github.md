@@ -1615,7 +1615,7 @@ Repair and Settle stop an item that needs the owner, and so does an [Automatic r
 
 `<Step>` is `Repair`, `Settle` or `Restart`, and `<reason>` is the reason of [Repair](#decide), [Settle](#per-item) or [Automatic restart](#automatic-restart), with no full stop at its end.
 
-**A dynamic reason.** A reason may hold text read from the item, such as a thread title or a branch name. Normalize it before the stop, so the fences below stay as written: replace every ASCII single quote `'` with the typographic apostrophe `’`, and remove one full stop at its end. Fill `<reason>` with the normalized text: the single-quoted `printf` argument breaks on an original `'`. The report shows the normalized text too.
+**A dynamic reason.** A reason may hold text read from the item, such as a thread title, a branch name or a folder name. Normalize it before the stop, so the fences below stay as written: replace every ASCII single quote `'` with the typographic apostrophe `’`, then remove every `.` at its end, not one, since a reason can end in a folder name such as `draft...`. Fill `<reason>` with the normalized text: the single-quoted `printf` argument breaks on an original `'`. The report shows the normalized text too.
 
 Make sure the label exists in `<repo>`, as in [The label `blocked`](#the-label-blocked). Then add the label first, then the comment:
 
