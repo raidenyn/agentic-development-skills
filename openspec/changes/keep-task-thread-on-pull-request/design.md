@@ -60,15 +60,21 @@ change nothing in that turn and are said in the thread.
 
 1. **Arming.** When finalize first reaches its arming point in this attempt (step 10's or step 11's
    Auto-merge rule, whether it then makes the `gh pr merge --auto` call or finds auto-merge already on)
-   and the line of this attempt does not yet hold the hand-off (`handed off` in either form, `; handed off.` or the completed `; handed off; watched and reported.`), `task-run` writes (or rewrites)
+   and the line of this attempt is absent or is the bare arming line (anything after `on <UTC time>` (`; handed off.`, `; handed off; watched.`, the completed line or `; ended by the owner.`) protects it), `task-run` writes (or rewrites)
    `Care: attempt <n>, arming <sha> on <UTC time>.` (`<sha>` the full head the ready gate holds for at
    this arming point, the `--match-head-commit` sha; `<UTC time>` from `date -u +%Y-%m-%dT%H:%M:%SZ`).
    So when a resumed finalize arms another head, the line names the head actually armed. A failed
-   write means no arming call yet (retry the write as below). Once the hand-off is on the line in either form,
+   write means no arming call yet (retry the write as below). Once the line holds anything after the arming part,
    later arming points of the attempt (a care turn re-arming for a new head) never touch it. GitHub's `autoMergeRequest` alone never counts as
    this attempt's arming (it may be an earlier attempt's on a reused PR).
 2. **Hand-off.** When the flow has armed auto-merge or reports it cannot (the PR merged at once counts
-   as armed), record `pr-armed` in the run mark, as today, then add `; handed off.` to the line.
+   as armed), record `pr-armed` in the run mark, as today, then add `; handed off.` to the line. The line has
+   exactly four forms, each replacing the one before:
+   `Care: attempt <n>, arming <sha> on <UTC time>.`,
+   `Care: attempt <n>, arming <sha> on <UTC time>; handed off.`,
+   `Care: attempt <n>, arming <sha> on <UTC time>; handed off; watched.` and
+   `Care: attempt <n>, arming <sha> on <UTC time>; handed off; watched and reported.`; or it ends in
+   `; ended by the owner.`.
 3. **Watch.** `watch_pull_request` once with `until: "merged"`. In a conductor run T3 is the host, so
    the tool exists. For a PR that arming already merged or closed, a refusal by the tool is not a
    failure: the call was made once. Then the line gets `; watched.` The call sets the thread's one
@@ -120,10 +126,11 @@ in no contract), so the conductor writes `care` only for a thread that holds a w
 - **Writing the end.** The answer turn writes `; ended by the owner.` (or the whole line above when
   there is no line) before its answer handshake, while the mark still reads `waiting`; a failed write
   is retried once and then asks again with only "retry the write", so the mark never leaves
-  `waiting` before the end is on the PR body. That second question is posted while the first one's
-  `blocked` may still be on the issue, so it does not read the labels (Ask step 1): its comment
-  copies the marker line of the question it follows, empty or `Label blocked was already set.`, and
-  adds no label. The answer handshake then decides on `blocked` as it would have for the first.
+  `waiting` before the end is on the PR body. That second question is asked in the thread only: it
+  posts no issue comment and touches no label, and it updates the mark's `question` (still
+  `waiting`). The issue's newest agent comment stays the first question, or a conductor stop that
+  came after it, so the one answer handshake, run once the end is written, decides on `blocked` from
+  it as it would have for the first question.
 - Every entry question records what the turn did and saw, and the answer turn acts on that record and
   on the line, not on memory.
 
@@ -330,7 +337,9 @@ Every earlier row stays unchanged. `superspec-onboarding`'s conductor-row requir
   `stop`, match → `read-head`; second run: moved head → `stop`, match → `care`) and for a plan report
   (match → `wait`); runs the Care write fence with a stub
   `gh` on `PATH` that records its arguments and returns an item with `runPhase` `care` for `reread`,
-  checking the `item-edit` arguments and the `run-phase=care` read-back.
+  checking the `item-edit` arguments and the `run-phase=care` read-back; and a wake where the stub
+  fails the `care` read-back and a later report (a foreign sender) would stop the same item: no stop
+  comment is written for it.
 - `tests/integrations/superspec-setup/reminder.test.mts`: 17 decision rows in all (16 today), six
   conductor rows, the new row's phrase,
   and the template's table rows equal to those of `openspec/decision-policy.md`.

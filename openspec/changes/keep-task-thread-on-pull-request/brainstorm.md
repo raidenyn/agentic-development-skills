@@ -177,7 +177,7 @@ Source: criteria
 - Proposal review stop list (round 5, the cap):
   - (H) Same-turn send retry could duplicate a report — fixed by you: brainstorm.md, proposal.md, design.md, specs/task-run-thread/spec.md (activity check before a resend). Owner's call (2026-12-06): kept (option A).
   - (H) Entry line meant care before the watch existed; failed steps had no waker — fixed by you: same files (two-part entry line; a step failing after one retry asks the owner). Owner's call (2026-12-06): kept (option A).
-  - (H) Immediate-merge shortcut narrowed the criterion — fixed by you: same files (report sent on an immediate merge; watch skipped only for a PR no longer open, listed). Owner's call (2026-12-06): kept (option A).
+  - (H) Immediate-merge shortcut narrowed the criterion — fixed by you: same files (report sent on an immediate merge; watch skipped only for a PR no longer open, listed; superseded since: the watch is called there too, a refusal counting as the call). Owner's call (2026-12-06): kept (option A).
   - (H) Cleared-stop path re-entry in care — fixed by you: same files (every step 9 path that ends with a push writes its `Head review:` line right after the push). Owner's call (2026-12-06): kept (option A).
   - (H) `openspec instructions finalize` after archive — fixed by you: same files (reread finalize in the schema file). Owner's call (2026-12-06): kept (option A).
   - Low fixed after the cap, as context: the wake report lists `care`.
