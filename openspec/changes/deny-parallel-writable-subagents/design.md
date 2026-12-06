@@ -139,11 +139,16 @@ The handler interface (`EventPayload`) gains three optional fields, filled by bo
   array; OpenCode always, from its own tracking); it never fills in `[]` for a missing list.
 
 - `finishedIds?: string[]` on root events: on Claude Code a `prompt` whose text is the host's
-  background-completion notice; on OpenCode the notice's own `prompt` when the child had already
-  settled, else every root event from its settling until the root's next `turn.end` (above). Its
-  sources:
-  Claude Code `<task-notification>` (its task id), OpenCode `<background-result kind="subagent">` (its
-  child session id), in the forms the spike records; absent on every other prompt.
+  background-completion notice `<task-notification>` (the id of its `<task-id>` element; spike.md);
+  on OpenCode every root event from the named child's settling (at once if it already settled) until
+  the root's next `turn.end` (below). The OpenCode notice never reaches the prompt hook (spike.md): it
+  is the root's `session.inbox.enqueued` event with a synthetic item, `metadata.source: "subagent"`
+  and `metadata.childID` (the `sessionID` of its `<background-result kind="subagent">` text); the
+  adapter queues that id from the event and delivers it as below. Absent on every other event.
+- `waitingIds?: string[]` on a Claude Code root `prompt`: a `<task-notification>` whose `<summary>`
+  ends with `is waiting on its own background work` is interim (spike.md): the agent stopped while
+  its own background work runs, leaves `background_tasks`, and resumes itself when that work ends,
+  with a second notice. Its id goes to `waitingIds`, never to `finishedIds` (owner's decision B).
 
 **Settling on OpenCode.** OpenCode marks a child `idle` at `session.execution.succeeded`
 (`applyLifecycle` in `opencode-hooks.mts`) before the child's own turn end is dispatched, and its
@@ -208,15 +213,17 @@ older handler reading it drops the key, which only loses entries):
 
 ```
 ChildEntry = { callId: string; role: 'writer' | 'review'; tool: string; starter: string;
-               startedAt: number; background?: boolean; id?: string; shell?: boolean }
+               startedAt: number; background?: boolean; id?: string; shell?: boolean;
+               continued?: boolean; waiting?: boolean }
 ```
 
 Two more optional keys, each at most 32 items, newest last, validated the same way: `known`
-(`{ callId?: string; id?: string; role: 'writer' | 'review'; name?: string }[]`, every child the
+(`{ callId?: string; id?: string; role: 'writer' | 'review' }[]`, every child the
 session recorded, added at its start with its call id and filled with its id when a `launch.id`
-arrives, for D6c and the cascade; `ChildEntry` also gains `continued?: boolean` and `name?: string`) and `ended`
+arrives, for D6c and the cascade; neither host lets a call address an agent by a launch name, so no
+name is kept) and `ended`
 (`{ id: string; by: 'turn' | 'notice' }[]`, child ids whose `turn.end` (`turn`) or `finishedIds` or
-terminal (or task-stop) task-output result (`notice`) was seen, for the late-`tool.after` case of D6: a `notice`
+task-stop result (`notice`) was seen, for the late-`tool.after` case of D6: a `notice`
 closes any entry, a `turn` only a subagent-started one).
 
 `parseSession` (`lib/session.mts`) reads and validates `children` the way `readRunStops` does (absent,
@@ -235,9 +242,9 @@ of the key is a corrupt file (the existing repair path). Entries are read and wr
 `withSession`, and only for a call D2 classifies as `writer` or `review`, or for a close event that can
 match an entry; every other call returns before the lock. Concretely: `tool.before` takes the lock only for a
 call D2 classifies as `writer` or `review` (never for a search); every subagent
-`turn.end`, every root `turn.end`, any event with `finishedIds`, a Claude Code root
+`turn.end`, every root `turn.end`, any event with `finishedIds` or `waitingIds`, a Claude Code root
 `session.start`, and the `tool.after` of a subagent-tool call, a child shell call, a continuation
-call and the task-output tool first read the file without the lock (`readSession`, as `stop()` and `deliver()` peek)
+call and the task-stop tool first read the file without the lock (`readSession`, as `stop()` and `deliver()` peek)
 and take `withSession` only when `children` is non-empty, writing only when an entry closes or `ended`
 changes. A failure on these close paths (including `sessionOf` throwing) is silent: no notice on every
 turn end; only `tool.after` adds the fail-open notice (D8).
@@ -256,10 +263,9 @@ At `tool.before`, for a `writer` or `review` start, under the session lock:
 
 The deny text is one paragraph:
 `hooked-rules: <role> <tool> started <hh:mm:ss> (<age> ago) is still running in this session; wait until it finishes before starting another <writable child|review>.`
-For a denied writer it adds `A search (an Explore agent) may still start.` When the named entry is a
-background entry with an id on Claude Code and rule 4b applies (the spike found the task-output
-tool), it adds `If <id> has already finished, read its result with <task-output tool> and retry.`,
-so a root whose completion notice reached no hook has a way out inside its turn. The deny applies on the
+For a denied writer it adds `A search (an Explore agent) may still start.` Claude Code 2.1.332 has no
+task-output tool (spike.md), so no way-out sentence is added: the mid-turn completion notice (rule 4)
+reaches a hook before the root's next call. The deny applies on the
 shell `tool.before` before the gate check, so a denied start never reaches the gates. When the guard
 allowed and recorded a shell start and the gates then deny the same `tool.before`, the handler calls
 `childUndo(callId)`, which removes that entry under the lock, so the retry the deny-once gates expect
@@ -278,7 +284,7 @@ An entry closes at the first of:
    its child's own `turn.end`: the verify gate can block that turn end and the child then keeps
    working (`verify-gate-triggers`; OpenCode resumes the child, Claude Code continues the agent), so
    root-started background entries close only by the host's own reports, rules 3, 4 and 4b;
-3. for a background entry the root started (`starter` `main`), a root `turn.end` that carries
+3. for a background entry the root started (`starter` `main`) that is not waiting (below), a root `turn.end` that carries
    `backgroundIds` and does not list its id
    (an entry without an id: whose `backgroundIds` is empty). A root `turn.end` without the field (an
    older runtime, a host payload without the list) closes nothing by this rule;
@@ -289,16 +295,17 @@ Rules 3 and 3b close only entries whose `startedAt` is earlier than the turn end
 (always set by the runtime): OpenCode dispatches a root turn end detached and builds it before its
 handlers run, so the next turn may already have started a child the stale event does not know.
 
-3a. for every entry a subagent context started, the `turn.end` of that starting context (its
-   children end with it), unless the spike shows a subagent's background children outlive it, in which
-   case only its shell and id-less entries close here and the others by rule 2;
+3a. for every shell entry and every id-less entry a subagent context started, the `turn.end` of that
+   starting context; the spike showed a subagent's background children outlive it, so its agent
+   entries with an id close by rule 2 (its shells keep running too; closing them here is a known
+   limit, as their end reaches no hook of that context);
 4. for any background entry with an id, a root event whose `finishedIds` (D3) lists that id: the
    host's background-completion notice, which the host sends only when the child has really ended
-   (the spike confirms this for a child whose turn end was blocked);
-4b. for a background entry with an id (shell or agent), the `tool.after` of the host's task-output
-   tool for that id that reports any terminal status (completed, failed, killed, stopped: no longer
-   running), or of the host's task-stop tool for that id (Claude Code's tool and fields as the spike records them), so a
-   review that ends while the root is still in its turn closes when the root reads its result;
+   (the spike confirmed this for a child whose turn end was blocked; an interim notice goes to
+   `waitingIds` instead);
+4b. for a background entry with an id (shell or agent), the `tool.after` of the host's task-stop tool
+   for that id (Claude Code `TaskStop`, input `task_id`, whatever its result: on a task that already
+   ended it fails with "is not running"). There is no task-output tool (spike.md);
 5. age over a fixed maximum of 10 800 000 ms (3 hours, above the 2-hour longest host timeout so a
    child at its timeout is not dropped first). It is a constant,
    not a config key: `stopsConfig` (`lib/stops-config.mts`) rejects every key but `stops` and an error
@@ -308,6 +315,11 @@ handlers run, so the next turn may already have started a child the stale event 
    clear runs a new host process, whose earlier children no longer run, so all entries of the session
    are dropped. On OpenCode one plugin process serves many sessions and a root `session.start` is only
    the first event seen for a session, so it clears nothing there.
+
+**Waiting agents.** A root event whose `waitingIds` names an open entry's id marks that entry
+`waiting: true` (under the lock, with the unlocked peek first; silent on failure). Rule 3 skips a
+waiting entry, since the agent left `background_tasks` but may resume and write; it closes by rule 4
+(the agent's final notice), 4b, the cascade, 5 or 6. A waiting id adds nothing to `ended`.
 
 **Cascade.** When an entry with id X closes by rule 1, 3, 4 or 4b, every entry whose `starter` is X
 closes with it, and the cascade repeats until no entry closes (a helper's helpers close too): a child
@@ -328,21 +340,18 @@ pins, so that case needs a hand-copied handler.
 
 ### D6c. Continuing a child
 
-A finished child can be given more work: Claude Code `SendMessage` to an agent, OpenCode a new
-prompt to a child session (the tool and input are recorded by the spike). The session keeps `known`,
-the last 32 children it recorded: `{ id, role, name? }`, the id once a `launch.id` gives it (the
-adapter sets `launch.id` on foreground results too when the result carries it, so a foreground child
-is known after it ends), and `name` from the start's input when the host lets a call address an agent
-by name (Claude Code `Agent` input `name`, per the spike). A continuation call whose target matches
-a `known` id or name (a known target wins over the D2 agent row when OpenCode continues a child with
-the same `subagent` tool and a session id), and that has no open entry of its own (matched by id, or
-by `name` for an id-less entry) (a message to a child still running is
-not a new start), is a start with that role, checked and recorded like any other start, with the
-target's id as `id` (none when the `known` item has no id yet; then its `name`) and `continued` true. How it closes follows the spike: when the continuation's
-result returns after the agent finished (synchronous), its own `tool.after` closes it (rule 1); when it
-returns at once (asynchronous), it is a background entry closed by rules 3, 3a, 4, 4b and 5, provided
-the spike shows the resumed agent reappears in `background_tasks` or gets a new completion notice;
-if neither, continuations are not recorded at all and become a listed limit. Recording it
+A finished child can be given more work: Claude Code `SendMessage` (target: input `to`, an agent
+id; a launch name is not reachable, spike.md), OpenCode the same `subagent` tool with input
+`sessionID` naming the child session. The session keeps `known`, the last 32 children it recorded:
+`{ callId?, id?, role }`, the id once a `launch.id` gives it (the adapter sets `launch.id` on
+foreground results too, since they carry `agentId`, so a foreground child is known after it ends). A
+continuation call whose target matches a `known` id (a known target wins over the D2 agent row when
+OpenCode continues a child with the `subagent` tool), and that has no open entry with that id (a
+message to a child still running is not a new start), is a start with that role, checked and
+recorded like any other start, with the target's id as `id`, `background: true` and `continued`
+true. Both hosts return a continuation at once and report its end again (the resumed agent reappears
+in `background_tasks` with a second notice; OpenCode sends a second `<background-result>`), so it is
+a background entry closed by rules 3, 3a, 4, 4b and 5, never at its own `tool.after`. Recording it
 removes the target's id from `ended`. A target in neither (another session, a teammate) is not a
 child. Classifying a continuation reads `known` from the session file without the lock, and only for
 the continuation tool names; every other call still reads no file.
@@ -365,13 +374,13 @@ the guard runs before the existing early returns:
 - `tool.before`: `childBefore(env, event, ctx)` before the `kind !== 'shell'` return; a deny result is
   returned as is, otherwise the existing gate path continues for shell calls.
 - `tool.after`: `childAfter(env, event, ctx)` before the `ok !== true` return (for a subagent-tool
-  call, a continuation call and the task-output tool, besides child shell calls); it never returns a
+  call, a continuation call and the task-stop tool, besides child shell calls); it never returns a
   result of its own except a fail-open notice, which is merged with the delivery result.
 - `turn.end` and `session.start`: `childClose(env, event, ctx)` at the top of each case, before the
   existing `afterCompact` and `isRoot` returns, same merge; at `session.start` it closes nothing when
   `afterCompact` is true or the host is OpenCode.
 
-- `prompt`: `childClose(env, event, ctx)` before `deliver`; on every other event `finishedIds` is
+- `prompt`: `childClose(env, event, ctx)` before `deliver` (it also applies `waitingIds`); on every other event `finishedIds` is
   applied inside `childBefore`, `childAfter` and `childClose`, and an event of a kind the handler
   does not subscribe (`read`, `edit`) is covered by the repeat delivery up to the next root turn end.
 
@@ -428,6 +437,9 @@ Task 1 records real payloads on Claude Code and OpenCode (installed versions), i
 - whether the `PreToolUse` hooks of two `Agent` calls in one message both run before either child
   starts, and that the session lock orders them.
 
+The recorded outcomes and their branches are in `spike.md`; the decisions they led to are folded into
+D3, D5, D6 and D6c above.
+
 Outcomes: a field found is used by D3; a field not found leaves `id` out and D6's id-less rules apply;
 a completion notice found fills `finishedIds` (D3) and D6 rule 4; a task-output result found fills
 rule 4b. On OpenCode, if no hook sees a settled child's withheld id inside the root's turn (no event
@@ -467,14 +479,21 @@ missing; an allowed start is always recorded before its `tool.after`, and a deni
 
 ## Risks / Trade-offs
 
-- [No hook sees a background completion mid-turn] → the spike stops and reports (D7); the guard is not
-  built on the next-turn-end fallback.
-- [A permission-refused start with no `tool.after`] → it closes at the root's (3b) or its starter's
-  (3a) turn end; listed in the PR if the spike confirms no `PostToolUse` comes.
+- [No hook sees a background completion mid-turn] → the spike saw mid-turn `UserPromptSubmit`
+  notices on Claude Code (D7 passed).
+- [OpenCode: a blocked child's resume can reach it after the root's next turn end] → the spike saw it;
+  settling keeps the child listed at that turn end, so rule 3 does not close it, and it closes once it
+  settles and a later root event carries its id. A headless run that exits first leaves the entry in a
+  session file no later run reads. Known limit, accepted by the owner (decision A), listed in the PR.
+- [Claude Code interim notice for an agent waiting on its own background work] → `waitingIds` keeps
+  the entry open (decision B); if its final notice never comes it stays until the maximum age.
+- [A permission-refused start with no `tool.after`] → the spike confirmed no `PostToolUse` comes; it
+  closes at the root's (3b) or its starter's (3a) turn end; listed in the PR.
 - [A read-only subagent that keeps Bash starts a `claude -p` writer while the root's writer runs] →
   starter scoping lets it through; listed as a known limit.
 - [Rules 2 and 3a close at a subagent `turn.end` a hook may block] → a helper started by a subagent,
-  or a subagent's own children, can be closed while the blocked context continues; known limit,
+  or a subagent's own children, can be closed while the blocked context continues, and a subagent's
+  background shell child closes at that subagent's turn end though it keeps running; known limit,
   listed in the PR (root-started children, the common case, close only by host reports).
 - [A start refused by a permission rule or another handler, with no `tool.after`, or denied by a
   gate through the armed fail-closed path (a handler timeout after `ctx.failClosed`, which skips
@@ -511,4 +530,4 @@ Rollback is reverting the change; an older handler drops the `children` key on i
 
 ## Open Questions
 
-- The spike outcomes of D7; each has a decided fallback.
+- None: the spike outcomes are recorded in `spike.md`; the owner decided A and B (Risks).

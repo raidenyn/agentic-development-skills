@@ -60,7 +60,7 @@ On OpenCode `backgroundIds` SHALL list the direct children that "Running subagen
 - **THEN** handlers receive `turn.end` with `backgroundIds` holding that child's session id
 
 ### Requirement: Background completion notices
-On Claude Code a root `prompt` whose text is a `<task-notification>` SHALL carry `finishedIds`, the task ids it names, in the text form the change's `spike.md` records. No other event SHALL carry `finishedIds`, except as the OpenCode delivery below requires.
+On Claude Code a root `prompt` whose text is a `<task-notification>` SHALL carry `finishedIds`, the task id of its `<task-id>` element, unless the notice is interim (below). No other event SHALL carry `finishedIds`, except as the OpenCode delivery below requires.
 
 #### Scenario: Claude Code task notification
 - **WHEN** a `UserPromptSubmit` prompt is a `<task-notification>` naming task id `t1`
@@ -70,12 +70,30 @@ On Claude Code a root `prompt` whose text is a `<task-notification>` SHALL carry
 - **WHEN** a `UserPromptSubmit` prompt is plain user text
 - **THEN** the `prompt` event has no `finishedIds` field
 
+### Requirement: Background completion notices: interim notices
+A Claude Code `<task-notification>` whose `<summary>` ends with `is waiting on its own background work` SHALL NOT put its task id in `finishedIds`; that root `prompt` SHALL carry it in `waitingIds` instead. No other event SHALL carry `waitingIds`.
+
+#### Scenario: Agent waiting on its own background work
+- **WHEN** a `UserPromptSubmit` prompt is a `<task-notification>` for task id `a1` with `<status>completed</status>` and a `<summary>` ending in `is waiting on its own background work`
+- **THEN** handlers receive `prompt` with `waitingIds: ["a1"]` and no `finishedIds`
+
 ### Requirement: Background completion notices: OpenCode delivery
-On OpenCode the child session id named by a `<background-result kind="subagent">` SHALL be carried as `finishedIds` on that `prompt` when the child has settled, and otherwise withheld. A withheld id SHALL be carried on every root event from the moment the child settles (its turn-end dispatch returned with no block, the turn end returned early for any reason, or a resume failed to send or timed out) up to and including the root's next `turn.end`.
+On OpenCode the notice is the root's `session.inbox.enqueued` event whose item is synthetic with `metadata.source: "subagent"`; the child session id it names (`metadata.childID`) SHALL be queued, not carried by that event. A queued id SHALL be carried as `finishedIds` on every root event from the moment the child has settled up to and including the root's next `turn.end`.
 
 #### Scenario: OpenCode notice during settling
-- **WHEN** a `<background-result>` for child `c1` arrives while `c1`'s turn end is still being dispatched, and the dispatch then returns with no block
-- **THEN** the `prompt` carries no `c1`, and every root event after that, up to and including the root's next `turn.end`, carries `finishedIds: ["c1"]`
+- **WHEN** a `<background-result>` inbox item for child `c1` arrives while `c1`'s turn end is still being dispatched, and the dispatch then returns with no block
+- **THEN** no root event before that carries `c1`, and every root event after it, up to and including the root's next `turn.end`, carries `finishedIds: ["c1"]`
+
+#### Scenario: OpenCode notice after the child settled
+- **WHEN** a `<background-result>` inbox item for child `c1` arrives after `c1` settled
+- **THEN** the root's next event carries `finishedIds: ["c1"]`
+
+### Requirement: Background completion notices: settled
+A child SHALL count as settled at once when its notice arrives after its settling ended, and otherwise when its turn-end dispatch returns with no block, the turn end returns early for any reason, or a resume fails to send or times out.
+
+#### Scenario: Resume that cannot be sent
+- **WHEN** `c1`'s id is queued, its turn end is blocked, and the resume fails to send
+- **THEN** the root's next event carries `finishedIds: ["c1"]`
 
 ### Requirement: Background completion notices: launch while settling
 An OpenCode launch result built while the child settles SHALL queue the child's id for delivery as a withheld id, with or without a `<background-result>` notice.
@@ -88,7 +106,7 @@ An OpenCode launch result built while the child settles SHALL queue the child's 
 A child's `session.execution.failed` or `interrupted` SHALL end its settling and deliver a withheld or queued id as on settling. A child's next `session.execution.started` SHALL drop its id if it is being delivered and keep it withheld if it is still withheld. A root `tool.before` of a subagent-tool call naming that child session SHALL be the last event to carry its id.
 
 #### Scenario: Blocked child resumes
-- **WHEN** a `<background-result>` for `c1` is withheld, `c1`'s turn end is blocked, and `c1`'s next `session.execution.started` arrives
+- **WHEN** a `<background-result>` for `c1` is queued, `c1`'s turn end is blocked, and `c1`'s next `session.execution.started` arrives
 - **THEN** the root's next event carries no `finishedIds`, and the next root `turn.end` lists `c1` in `backgroundIds`
 
 #### Scenario: Child fails while its id is withheld

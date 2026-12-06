@@ -8,7 +8,7 @@ At `tool.before`, the hooked-rules handler SHALL treat as a child start: a call 
 - **THEN** it is not a child start
 
 ### Requirement: Calls that start a child: other calls
-Every call that does not start a child SHALL be left to the handler's existing paths without reading or locking the session file, except that an event carrying `finishedIds` SHALL apply them, the `tool.after` of the task-output and task-stop tools SHALL be looked up, and a continuation call SHALL read `known` (each an unlocked read, the lock only when entries are open).
+Every call that does not start a child SHALL be left to the handler's existing paths without reading or locking the session file, except that an event carrying `finishedIds` or `waitingIds` SHALL apply them, the `tool.after` of the task-stop tool SHALL be looked up, and a continuation call SHALL read `known` (each an unlocked read, the lock only when entries are open).
 
 #### Scenario: Ordinary MCP call
 - **WHEN** an `other` tool call that is not a subagent tool reaches `tool.before`
@@ -155,15 +155,11 @@ In the deny text `<hh:mm:ss>` SHALL be the entry's start in local time and `<age
 - **THEN** the text gives `(1h05m ago)`
 
 ### Requirement: Deny text: added sentences
-For a denied `writer` the deny text SHALL add `A search (an Explore agent) may still start.` When the named entry is a Claude Code background entry with an id and the build closes such entries by a task-output read, it SHALL add `If <id> has already finished, read its result with <task-output tool> and retry.`, `<task-output tool>` being the tool the change's `spike.md` records.
+For a denied `writer` the deny text SHALL add `A search (an Explore agent) may still start.` and nothing else.
 
 #### Scenario: Writer denied by a writer
 - **WHEN** a `writer` start is denied by an open `writer` `Agent` entry
-- **THEN** the text names `writer Agent`, says to wait, and adds that a search may still start
-
-#### Scenario: Background child named with a way out
-- **WHEN** a `writer` start is denied by a root background `review` entry with id `t1` on Claude Code
-- **THEN** the text ends with `If t1 has already finished, read its result with <task-output tool> and retry.`
+- **THEN** the text names `writer Agent`, says to wait, and ends with `A search (an Explore agent) may still start.`
 
 ### Requirement: Open child entries
 Each allowed `writer` or `review` start SHALL be recorded in the hooked-rules session file under `children`, with the call id, role, tool name, starter `agentId` (`main` for the root), start time, and, once its `tool.after` gives them, `background` and `id`. The list SHALL hold at most 32 entries and SHALL be omitted from the file when empty.
@@ -180,7 +176,7 @@ Each allowed `writer` or `review` start SHALL be recorded in the hooked-rules se
 - **THEN** the entry is still in the session file
 
 ### Requirement: Open child entries: known and ended
-The session SHALL keep `known` (the children it recorded, with role, id and name) and `ended` (`{ id, by }`, `by` being `turn` for a seen `turn.end` and `notice` for a seen `finishedIds`, terminal task-output result or task-stop result; a `turn` item closes only a subagent-started entry), each at most 32 items, newest last.
+The session SHALL keep `known` (the children it recorded, with call id, role and id) and `ended` (`{ id, by }`, `by` being `turn` for a seen `turn.end` and `notice` for a seen `finishedIds` or task-stop result; a `turn` item closes only a subagent-started entry), each at most 32 items, newest last.
 
 #### Scenario: A child's turn end is remembered
 - **WHEN** a `turn.end` from agent context `a1` arrives while an entry without an id is open
@@ -220,7 +216,7 @@ At `tool.after` the guard SHALL match entries by call id only. A subagent-tool c
 - **THEN** the guard reads no session file
 
 ### Requirement: Closing open children: subagent turn ends
-A background entry with an id that a subagent started SHALL close at the `turn.end` of the agent context with that id. Every entry a subagent context started SHALL close at that context's `turn.end` (narrowed to its shell and id-less entries only if the change's `spike.md` records that a subagent's background children outlive it). A subagent `turn.end` SHALL never close an entry without an id that a different context started.
+A background entry with an id that a subagent started SHALL close at the `turn.end` of the agent context with that id. Every shell entry and every entry without an id that a subagent context started SHALL close at that context's `turn.end`; its other entries outlive it (a subagent's background agents keep running) and close by the first rule. A subagent `turn.end` SHALL never close an entry without an id that a different context started.
 
 #### Scenario: Background helper ends
 - **WHEN** an entry started by subagent `w1` has `launch.id` `a1` and a `turn.end` arrives from agent context `a1`
@@ -234,6 +230,10 @@ A background entry with an id that a subagent started SHALL close at the `turn.e
 - **WHEN** subagent context `w1` started a background shell `review` and `w1`'s own `turn.end` arrives
 - **THEN** the entry closes, and a `writer` start from the root is then allowed
 
+#### Scenario: A writer's background agent outlives the writer's turn end
+- **WHEN** subagent context `w1` started a background `Agent` entry with id `h1` and `w1`'s own `turn.end` arrives
+- **THEN** the entry stays open until a `turn.end` from agent context `h1`
+
 #### Scenario: A writer's id-less helper closes with the writer
 - **WHEN** subagent context `w1` started a background `Agent` entry that has no id and `w1`'s own `turn.end` arrives
 - **THEN** the entry closes
@@ -243,17 +243,13 @@ A root-started background entry SHALL NOT close at its child's own `turn.end`, s
 
 #### Scenario: Blocked child turn end keeps the entry
 - **WHEN** a root-started background `writer` entry has id `a1` and a `turn.end` arrives from agent context `a1`
-- **THEN** the entry stays open until a `finishedIds` naming `a1`, a root `backgroundIds` without `a1`, or the maximum age
+- **THEN** the entry stays open until a `finishedIds` naming `a1`, a root `backgroundIds` without `a1`, a task-stop of `a1`, or the maximum age
 
 ### Requirement: Closing open children: host reports
-A background entry with an id SHALL close at a root event whose `finishedIds` lists that id, applied before any check that event makes, and at the `tool.after` of the host's task-output tool for that id reporting any terminal status (completed, failed, killed or stopped) or of the host's task-stop tool for that id, as the change's `spike.md` records the tools.
+A background entry with an id SHALL close at a root event whose `finishedIds` lists that id, applied before any check that event makes, and at the `tool.after` of the host's task-stop tool for that id (Claude Code `TaskStop`, input `task_id`), whatever its result.
 
-#### Scenario: Review result read mid-turn
-- **WHEN** a root-started background shell `review` entry has id `t1` and the root's task-output call for `t1` reports it completed
-- **THEN** the entry closes
-
-#### Scenario: Failed review read mid-turn
-- **WHEN** a root-started background shell `review` entry has id `t1` and the root's task-output call for `t1` reports it failed
+#### Scenario: Stopped review
+- **WHEN** a root-started background shell `review` entry has id `t1` and the root's `TaskStop` call with `task_id: "t1"` reaches `tool.after`
 - **THEN** the entry closes
 
 #### Scenario: Finished child seen on an unrelated call
@@ -269,11 +265,7 @@ A background entry with an id SHALL close at a root event whose `finishedIds` li
 - **THEN** the entry closes, and a `writer` start in the same turn is allowed
 
 ### Requirement: Closing open children: root turn ends
-A background entry the root started SHALL close at a root `turn.end` that carries `backgroundIds` not listing its id (an entry without an id: an empty `backgroundIds`). An entry the root started that never recorded `background` SHALL close at any root `turn.end`. Both rules SHALL close only entries started before the runtime received that turn end. A root `turn.end` without `backgroundIds` SHALL close nothing by the first rule, and neither rule SHALL close an entry a subagent started.
-
-#### Scenario: Late root turn end leaves a newer entry open
-- **WHEN** a root `writer` entry was started after the runtime received a root `turn.end`, and that `turn.end` reaches the handler later
-- **THEN** the entry stays open
+A background entry the root started, unless it is waiting, SHALL close at a root `turn.end` that carries `backgroundIds` not listing its id (an entry without an id: an empty `backgroundIds`). An entry the root started that never recorded `background` SHALL close at any root `turn.end`. A root `turn.end` without `backgroundIds` SHALL close nothing by the first rule, and neither rule SHALL close an entry a subagent started.
 
 #### Scenario: Root turn end without the list
 - **WHEN** a background entry is open and a root `turn.end` without `backgroundIds` arrives
@@ -291,8 +283,22 @@ A background entry the root started SHALL close at a root `turn.end` that carrie
 - **WHEN** a background entry with id `h1` was started by subagent context `w1` and a root `turn.end` carries `backgroundIds: []`
 - **THEN** the entry stays open
 
+### Requirement: Closing open children: root turn end timing
+The root turn end rules SHALL close only entries started before the runtime received that turn end.
+
+#### Scenario: Late root turn end leaves a newer entry open
+- **WHEN** a root `writer` entry was started after the runtime received a root `turn.end`, and that `turn.end` reaches the handler later
+- **THEN** the entry stays open
+
+### Requirement: Closing open children: waiting agents
+An open entry whose id a root event's `waitingIds` lists SHALL be marked waiting and stay open. A waiting entry SHALL NOT close by a root `turn.end`'s `backgroundIds`; it closes by `finishedIds`, a task-stop result, the cascade, the maximum age or a Claude Code session start.
+
+#### Scenario: Agent waiting on its own background work stays open
+- **WHEN** a root background `writer` entry has id `a1`, a root `prompt` carries `waitingIds: ["a1"]`, and a root `turn.end` then carries `backgroundIds: []`
+- **THEN** the entry stays open, and a later root event with `finishedIds: ["a1"]` closes it
+
 ### Requirement: Closing open children: cascade
-When an entry with id X closes by its own `tool.after`, a root `turn.end`'s `backgroundIds`, `finishedIds`, or a task-output or task-stop result, every entry whose starter is X SHALL close with it, repeating until no entry closes.
+When an entry with id X closes by its own `tool.after`, a root `turn.end`'s `backgroundIds`, `finishedIds`, or a task-stop result, every entry whose starter is X SHALL close with it, repeating until no entry closes.
 
 #### Scenario: Dead writer's helpers close with it
 - **WHEN** a root background `writer` entry `w1` has an open helper entry started by `w1`, and a `finishedIds` naming `w1` arrives without any `turn.end` from `w1`
@@ -317,7 +323,7 @@ When the guard has recorded a shell start at `tool.before` and the handler's com
 - **THEN** the gate's deny is returned and the session has no entry for that call
 
 ### Requirement: Continuing a child
-A Claude Code `SendMessage` call, or the OpenCode call that continues a child session (as the change's `spike.md` records it), whose target matches a `known` id or name and has no open entry SHALL be a start with that recorded role, checked and recorded like any other start with the target's id as its id and `continued` true; recording it SHALL remove that id from `ended`. A message to a target that has an open entry, or to a target not in `known`, SHALL NOT be a child start.
+A Claude Code `SendMessage` call (target: input `to`), or an OpenCode subagent-tool call that names a child session (target: input `sessionID`), whose target matches a `known` id and has no open entry SHALL be a start with that recorded role, checked and recorded like any other start with the target's id as its id and `continued` true; recording it SHALL remove that id from `ended`. A message to a target that has an open entry, or to a target not in `known`, SHALL NOT be a child start.
 
 #### Scenario: Fix round sent to a finished implementer
 - **WHEN** the root's `writer` child `a1` has ended, a review is open, and the root sends `SendMessage` to `a1`
@@ -328,25 +334,25 @@ A Claude Code `SendMessage` call, or the OpenCode call that continues a child se
 - **THEN** it is not a child start
 
 #### Scenario: Message to another session
-- **WHEN** the root sends `SendMessage` to a name not in `known`
+- **WHEN** the root sends `SendMessage` to a target not in `known`
 - **THEN** it is not a child start
 
 ### Requirement: Continuing a child: closing
-A continued entry SHALL close at its own `tool.after` when that result returns after the agent finished, and otherwise as a background entry, as the change's `spike.md` records the continuation's behaviour. If the spike finds no end report for an asynchronous continuation, continuations SHALL NOT be recorded.
+A continued entry SHALL be a background entry with the target's id (both hosts return a continuation at once and report its end again), so it SHALL NOT close at its own `tool.after` and SHALL close like any background entry.
 
 #### Scenario: Continued round closes at its notice
 - **WHEN** a continued asynchronous entry has id `a1` and a root `prompt` arrives with `finishedIds: ["a1"]`
 - **THEN** the entry closes
 
 ### Requirement: Continuing a child: known children
-`known` SHALL hold the last 32 children the session recorded, each with its role, its id once a `launch.id` gives it (foreground results included), and the name its start gave it if any. Classifying a continuation MAY read `known` from the session file without the lock; no other classification SHALL read the session file.
+`known` SHALL hold the last 32 children the session recorded, each with its call id, its role and its id once a `launch.id` gives it (foreground results included). Classifying a continuation MAY read `known` from the session file without the lock; no other classification SHALL read the session file.
 
-#### Scenario: Continuation by launch name
-- **WHEN** `known` holds `{ id: "a2", role: "writer", name: "fixer" }`, a review is open, and the root sends `SendMessage` to `fixer`
+#### Scenario: OpenCode continuation
+- **WHEN** `known` holds `{ id: "c1", role: "writer" }`, a review is open, and the root's `subagent` call has `sessionID: "c1"`
 - **THEN** the call is denied as a `writer` start
 
 ### Requirement: Guard fails open
-A failure of the guard itself (session file unreadable, session lock lost, deadline passed, an unexpected error) SHALL NOT deny the call, and the guard SHALL NOT arm fail-closed. On the close paths (`turn.end`, `prompt`, `session.start`) a failure SHALL be silent. An agent definition that cannot be read SHALL NOT count as a failure: it makes the start a `writer`.
+A failure of the guard itself (session file unreadable, session lock lost, deadline passed, an unexpected error) SHALL NOT deny the call, and the guard SHALL NOT arm fail-closed. On the close paths (`turn.end`, `prompt`, `session.start`, `waitingIds`) a failure SHALL be silent. An agent definition that cannot be read SHALL NOT count as a failure: it makes the start a `writer`.
 
 #### Scenario: Unreadable session file at a turn end
 - **WHEN** the session file cannot be read at a root `turn.end`

@@ -278,9 +278,25 @@ Source: criteria
   `applyFinished` failures silent with the notice's reason texts listed, stale "completed" and extra
   session reads aligned.
 
+- Apply, spike stop (D7): asked the owner after Task 1. Question A: on OpenCode a blocked child's
+  resume reached it after the root's next turn end. Owner: "Accept, list limit" — no design change; a
+  headless run that exits first leaves the entry unused; listed in design Risks and the docs. Question
+  B: Claude Code sends an interim `<task-notification>` (`<status>completed</status>`, summary "is
+  waiting on its own background work") for an agent that later resumes. Owner: "Keep entry open" — the
+  adapter puts that id in a new additive `waitingIds` field, the guard marks the entry waiting, rule 3
+  skips it, it closes at the final notice, `TaskStop`, the cascade or the age limit.
+- Apply, spike outcomes folded into the artifacts (decided by the D7 branches; policy: assumption
+  contradicted, obvious fix inside scope; additive contract extension for `waitingIds`): Claude Code
+  2.1.332 has no task-output tool, so rule 4b is `TaskStop` only and the deny text's way-out sentence
+  is dropped; `Agent` has no `name` input and `SendMessage` cannot reach a launch name, so `known`
+  keeps no name and continuations match by id; OpenCode continues a child with the `subagent` tool
+  and input `sessionID`; continuations are asynchronous on both hosts, so a continued entry is a
+  background entry; OpenCode's `<background-result>` never reaches the prompt hook, so the adapter
+  reads the root's `session.inbox.enqueued` subagent item; a subagent's background children outlive
+  it, so rule 3a closes only its shell and id-less entries (its background shells closing early is a
+  listed limit); Claude Code spike fixtures live in `tests/support/fixtures/claude-spike/` until Task 2
+  moves the ones it tests.
+
 ## Open Questions
 
-- Background end signal per host (Claude Code `run_in_background` Agent and Bash; OpenCode background
-  task, if any): confirmed by the spike task before the close path is written.
-- Whether parallel `Agent` calls in one Claude Code message reach `PreToolUse` one at a time with the
-  session lock enough to order them: confirmed by the same spike.
+- None: the spike answered both (spike.md); the owner decided A and B (Decided without you).
