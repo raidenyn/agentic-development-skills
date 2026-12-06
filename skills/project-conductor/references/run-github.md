@@ -480,7 +480,7 @@ The fixtures in `openspec/changes/conductor-owns-the-board/evidence/fixtures/` p
 
 ## Repair
 
-Repair finds claims that a wake left half-made, and finishes or undoes them. It runs first, in every wake that passes the identity check of [Preflight](#preflight), also when the [settings block](#settings-block) or a board field has a gap: Repair's other items need no setting, but a dead item needs the settings block and is only reported when the block has a gap. It needs the board read whole, so a failed board read skips it. Anchor: `#repair`.
+Repair finds claims that a wake left half-made, and finishes or undoes them. It runs first, in every wake that passes the identity check of [Preflight](#preflight), also when the [settings block](#settings-block) or a board field has a gap: Repair's other items need no setting, but a dead item needs the settings block and is only reported when the block has a gap. It needs the board read whole, so a failed board read skips it. It starts by emptying the two lists that [Advance](#reports) and [Slots](#slots) read by item, `<work>/dead.txt` and `<work>/restarted.txt`, one `<repo>#<issue>` per line: `: > <work>/dead.txt; : > <work>/restarted.txt`. Anchor: `#repair`.
 
 Every line of Repair goes to `<work>/repair.tsv`, one per item, as `<repo>#<issue>\t<action>\t<detail>`. `<f>` is `<owner>-<name>-<issue>`. Every write that succeeds also runs `touch <work>/wrote`. Save the re-read query and `reread` of [Look before claiming](#look-before-claiming) first: Repair uses them too.
 
@@ -539,7 +539,7 @@ jq -r --arg id '<run thread>' --arg key '<launch key>' '
   else "ok" end' <work>/run-thread-<f>.json
 ```
 
-`ok` needs nothing. A `dead` item, from this fence or from row 10 or 12, goes through [Automatic restart](#automatic-restart) with its why, the reason `dead` and Step `Repair`; its action is `restarted` when the gate starts it. A `stopped` line of this fence is [Stop without a report](#stop-without-a-report), with its `<title>` normalized as that section says, and an `unknown` line is `unknown`, with the error.
+`ok` needs nothing. A `dead` item, from this fence or from row 10 or 12, is appended to `<work>/dead.txt` before the gate, then goes through [Automatic restart](#automatic-restart) with its why, the reason `dead` and Step `Repair`; its action is `restarted` when the gate starts it. A `stopped` line of this fence is [Stop without a report](#stop-without-a-report), with its `<title>` normalized as that section says, and an `unknown` line is `unknown`, with the error.
 
 | # | Found | Action in `repair.tsv` |
 |---|---|---|
@@ -703,19 +703,22 @@ Claim the `start` lines of the filter in the order of [Slots](#slots), while a s
 
 ### Slots
 
-In use is every open board issue that is not archived on the board and is assigned to `<agent>` or has a non-empty "Run thread", whatever its Status and repository. An issue whose assignees overflow their page counts as in use:
+In use is every open board issue that is not archived on the board and is assigned to `<agent>` or has a non-empty "Run thread", whatever its Status and repository, and every item in `<work>/restarted.txt`, whatever its labels, assignees and "Run thread": a restart takes no new slot, and its item stays in use also when the restart failed and left `blocked`. The count is by item, so an item in both counts once. An issue whose assignees overflow their page counts as in use:
 
 ```bash
-jq -r --arg agent <agent> '[.[] | select(.isArchived != true and .content.__typename == "Issue" and .content.state == "OPEN")
-  | select(any(.content.assignees.nodes[]; .login == $agent)
+jq -r --arg agent <agent> --rawfile restarted <work>/restarted.txt '[.[]
+  | select(.isArchived != true and .content.__typename == "Issue" and .content.state == "OPEN")
+  | select(("\(.content.repository.nameWithOwner)#\(.content.number)" | IN($restarted | split("\n")[]))
+      or ((any(.content.assignees.nodes[]; .login == $agent)
            or .content.assignees.totalCount > (.content.assignees.nodes | length)
            or ((.runThread.text // "") != ""))
-  | select((.content.labels.totalCount == (.content.labels.nodes | length) and any(.content.labels.nodes[]; (.name | ascii_downcase) == "blocked")) | not)
+          and ((.content.labels.totalCount == (.content.labels.nodes | length)
+                and any(.content.labels.nodes[]; (.name | ascii_downcase) == "blocked")) | not)))
 ] | length' <work>/board.json      # <in use>
 grep ' start$' <work>/filter.txt | cut -d' ' -f1 | LC_ALL=C sort -t'#' -k1,1f -k2,2n   # the candidates, in order
 ```
 
-An issue labelled `blocked` is not in use, whoever added the label: it waits for the owner. An issue whose labels overflow their page stays in use. On `board-slots.json` of the change `ask-owner-in-task-thread` (its evidence), with `--arg agent raidenyn-shadow`, the count is `1`: the item labelled `Blocked` is not in use; on `board-slots-overflow.json`, where the `Blocked` label sits on an overflowing page (`totalCount` 2, one node), it is `2`.
+An issue labelled `blocked` is not in use, whoever added the label: it waits for the owner, unless its restart reached write 1. An issue whose labels overflow their page stays in use. On `board-slots.json` of the change `ask-owner-in-task-thread` (its evidence), with `--arg agent raidenyn-shadow` and an empty `restarted.txt`, the count is `1`: the item labelled `Blocked` is not in use; on `board-slots-overflow.json`, where the `Blocked` label sits on an overflowing page (`totalCount` 2, one node), it is `2`.
 
 The candidates are taken in ascending order of repository `nameWithOwner`, compared without case, then issue number: `a/x#7` comes before `b/y#1`, and `a/x#7` before `a/x#12`.
 
@@ -1231,7 +1234,7 @@ The fence prints one line. `owner`: a stuck item is `ok`, and a dead one is `sto
 4. **The facts.** A `branch-stop` line, an item the [Ready filter](#ready-filter) does not count as a task, or a `stop` of [Resume phase](#resume-phase): `stopped`, with the reason `<why>; <that reason>`.
 5. **The model.** The model of the resume phase does not resolve: `report-only`, with the why and the model's owner step.
 6. **The thread again.** For `stuck` and `error`, make the two T3 reads of Stuck and its decision again. An answer other than the same reason is `ok`, "the thread works again": nothing is written.
-7. **The restart.** `restart <n>`: run the [Restart writes](#restart-writes) as a fresh restart to `<n>`, in the wake's `<work>`. In Repair every successful write also runs `touch <work>/wrote`, so the board is read again.
+7. **The restart.** `restart <n>`: append `<repo>#<issue>` to `<work>/restarted.txt` before its first write, then run the [Restart writes](#restart-writes) as a fresh restart to `<n>`, in the wake's `<work>`. In Repair every successful write also runs `touch <work>/wrote`, so the board is read again.
 
 A `stopped` item gets [Stop without a report](#stop-without-a-report) with its Step, its reason starting with the why and normalized as that section says. An `ok`, an `unknown` or a `report-only` writes nothing.
 
@@ -1408,11 +1411,17 @@ The claimed branch is the item's one linked branch. GitHub unlinks that branch a
 | `handled` | Answer `handled`. |
 | `check` | Go on in [Switch](#switch). |
 
-Answer the lines one at a time, in the order of `judged.tsv`. Before every answer, `earlier-attempt` included, run the `phase-unknown` check of [Care](#6-care) for the line's item. A listed item gets no continuation and no stop in this wake, and its report is answered `phase-unknown`; `phase-unknown` wins when `earlier-attempt` would also apply. An item that an answer of this wake stopped is not advanced by a later line of the same wake.
+Answer the lines one at a time, in the order of `judged.tsv`. Before every answer, `earlier-attempt` included, check whether the line's item is in `<work>/dead.txt`:
+
+```bash
+grep -qxF '<repo>#<issue>' <work>/dead.txt && echo dead || echo answer
+```
+
+`dead`: answer `report-only`, with the reason "its thread is gone", and write nothing for it in this wake. Otherwise run the `phase-unknown` check of [Care](#6-care) for the line's item. A listed item gets no continuation and no stop in this wake, and its report is answered `phase-unknown`; `phase-unknown` wins when `earlier-attempt` would also apply. An item that an answer of this wake stopped is not advanced by a later line of the same wake.
 
 ## Switch
 
-Answer each judged report with the first answer that applies, in this order. A report of an item that the `phase-unknown` check of [Care](#6-care) lists is answered `phase-unknown` before this order. Anchor: `#switch`.
+Answer each judged report with the first answer that applies, in this order. A report of an item in `<work>/dead.txt` is answered `report-only`, with the reason "its thread is gone", before this order; so is a report of an item that the `phase-unknown` check of [Care](#6-care) lists, answered `phase-unknown`. Anchor: `#switch`.
 
 | # | Answer | Applies when |
 |---|---|---|

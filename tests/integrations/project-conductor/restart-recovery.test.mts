@@ -380,3 +380,109 @@ for (const c of gateCases) {
     }
   });
 }
+
+/** The dead check of Advance, on `<work>/dead.txt` holding one entry per line of `lines`. */
+async function deadCheck(lines: string[]): Promise<FenceRun> {
+  const script = fenceStartingWith(await readFile(DOC, 'utf8'), "grep -qxF '<repo>#<issue>' <work>/dead.txt");
+  const text = lines.map((line) => `${line}\n`).join('');
+  return runFence(script, { '<repo>': 'o/r', '<issue>': '7' }, { 'dead.txt': text });
+}
+
+const deadCases: Array<[string, string[], string]> = [
+  ['the item itself', ['o/r#7'], 'dead'],
+  ['another issue number and another repository', ['o/r#77', 'p/r#7'], 'answer'],
+  ['an empty list', [], 'answer'],
+];
+
+for (const [name, lines, out] of deadCases) {
+  test(`dead check: ${name}`, async () => {
+    const run = await deadCheck(lines);
+    try {
+      assert.equal(run.code, 0, run.out);
+      assert.equal(run.out.trim(), out);
+    } finally {
+      await rm(run.dir, { recursive: true, force: true });
+    }
+  });
+}
+
+/** One open board issue of the Slots fence's board, assigned to `bot` when the case says so. */
+function slotItem(o: { number: number; assigned?: boolean; runThread?: string; labels?: string[] }): unknown {
+  const labels = o.labels ?? [];
+  return {
+    isArchived: false,
+    runThread: { text: o.runThread ?? '' },
+    content: {
+      __typename: 'Issue',
+      number: o.number,
+      state: 'OPEN',
+      repository: { nameWithOwner: 'o/r' },
+      assignees: { totalCount: o.assigned ? 1 : 0, nodes: o.assigned ? [{ login: 'bot' }] : [] },
+      labels: { totalCount: labels.length, nodes: labels.map((name) => ({ name })) },
+    },
+  };
+}
+
+/** The Slots fence, on a board of `items` with `<work>/restarted.txt` holding `restarted`. */
+async function slots(items: unknown[], restarted: string[]): Promise<FenceRun> {
+  const script = fenceStartingWith(await readFile(DOC, 'utf8'), 'jq -r --arg agent <agent> --rawfile restarted');
+  const lines = restarted.map((line) => `${line}\n`).join('');
+  return runFence(
+    script,
+    { '<agent>': 'bot', '<in use>': '0' },
+    { 'board.json': JSON.stringify(items), 'restarted.txt': lines, 'filter.txt': 'o/r#9 start\n' },
+  );
+}
+
+interface SlotsCase {
+  name: string;
+  item7: { assigned?: boolean; runThread?: string; labels?: string[] };
+  restarted: string[];
+  count: string;
+}
+
+const slotsCases: SlotsCase[] = [
+  {
+    name: 'a restarted item that is still assigned counts once',
+    item7: { assigned: true },
+    restarted: ['o/r#7'],
+    count: '1',
+  },
+  {
+    name: 'a restarted blocked item without a thread is in use',
+    item7: { labels: ['blocked'] },
+    restarted: ['o/r#7'],
+    count: '1',
+  },
+  {
+    name: 'the same blocked item not restarted is not in use',
+    item7: { labels: ['blocked'] },
+    restarted: [],
+    count: '0',
+  },
+  {
+    name: 'a blocked item stays out of use even when assigned',
+    item7: { assigned: true, labels: ['blocked'] },
+    restarted: [],
+    count: '0',
+  },
+  {
+    name: 'a restarted item of another issue number adds nothing',
+    item7: { labels: ['blocked'] },
+    restarted: ['o/r#77'],
+    count: '0',
+  },
+];
+
+for (const c of slotsCases) {
+  test(`slots fence: ${c.name}`, async () => {
+    const items = [slotItem({ number: 7, ...c.item7 }), slotItem({ number: 9 })];
+    const run = await slots(items, c.restarted);
+    try {
+      assert.equal(run.code, 0, run.out);
+      assert.equal(run.out.split('\n')[0], c.count);
+    } finally {
+      await rm(run.dir, { recursive: true, force: true });
+    }
+  });
+}
