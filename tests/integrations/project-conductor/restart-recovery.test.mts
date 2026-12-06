@@ -666,6 +666,21 @@ test('a cleared-stop recovery writes one body edit and watches before the report
   assert.match(careTurn, /a completed or owner-ended entry is never rewritten/);
   assert.match(careTurn, /only when the entry is absent or bare/);
   assert.match(careTurn, /call the standing `until: "merged"` watch/);
+  assert.match(
+    route,
+    /No line:\*\* when the change is archived and the pull request is open and ready, do not go back to finalize's step 9/,
+  );
+  const noLine = route.slice(route.indexOf('- **No line:**'), route.indexOf('- **`arming <sha>` only:**'));
+  assert.match(noLine, /Head review stopped/);
+  assert.match(noLine, /before any push or Ready-gate wait/i);
+  assert.ok(noLine.indexOf('Head review stopped') < noLine.indexOf('items 2 to 4'), noLine);
+  assert.match(
+    careTurn,
+    /A replacement attempt with no line .* runs items 2 to 4 here rather than finalize's step 9/is,
+  );
+});
+
+test('the unarmed apply hand-off runs the stop guard before items 2 to 4', async () => {
   const apply = writeSection(await readFile(TASK_RUN, 'utf8'), '**Apply.**', '**Care.**');
   assert.match(apply, /reply processes the same stop guard before the hand-off, watch and report/i);
   assert.match(
@@ -679,15 +694,9 @@ test('a cleared-stop recovery writes one body edit and watches before the report
     apply,
     /there is no arming line of the current attempt, and the pull request is not armed, do not fall through to finalize/,
   );
-  assert.match(
-    route,
-    /No line:\*\* when the change is archived and the pull request is open and ready, do not go back to finalize's step 9/,
-  );
-  assert.match(
-    careTurn,
-    /A replacement attempt with no line .* runs items 2 to 4 here rather than finalize's step 9/is,
-  );
   assert.match(apply, /enter .*items 2 to 4 \(Monitoring\/Push\/Ready gate, Head review, then Auto-merge\)/);
+  assert.match(apply, /first run care item 1's `Head review stopped` guard, as the bare-arming route does/);
+  assert.ok(apply.indexOf("first run care item 1's") < apply.indexOf('items 2 to 4'), apply);
   assert.match(apply, /only then hand off, watch and report/);
   assert.match(apply, /reconciles the bare arming head before the hand-off, watch and report/);
   assert.match(
