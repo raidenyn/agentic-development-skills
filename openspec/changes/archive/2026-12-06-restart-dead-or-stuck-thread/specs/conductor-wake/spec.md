@@ -5,7 +5,7 @@ Every restart, the owner's command and the wake's alike, SHALL resume in the ite
 - `plan` or empty: the plan model and the start instruction for attempt `<n>`;
 - `implement` or `care`: the implement model and the apply instruction, with `Launch key:` for attempt `<n>`, `Head:` the remote head of the claimed branch, and the branch's one change folder.
 
-In `implement` and `care` the restart MUST stop before any write when the item has no claimed branch, the branch has no remote head, it has pull requests of the same repository and none is open, or "Run phase" is care and it has none. Any other "Run phase" MUST stop it too. These conditions SHALL NOT be checked when "Run thread" already names the new thread.
+In `implement` and `care` the restart MUST stop before any write when the item has no claimed branch, the branch has no remote head, it has pull requests of the same repository and none is open, or "Run phase" is care and it has none. Any other "Run phase" MUST stop it too. These conditions SHALL NOT be checked when "Run thread" already names the new thread or the launch-key search finds one.
 
 #### Scenario: Restart in plan
 - **WHEN** an item in "Run phase" plan is restarted as attempt 2
@@ -23,9 +23,13 @@ In `implement` and `care` the restart MUST stop before any write when the item h
 - **WHEN** the owner writes `restart o/r#108 attempt 2` for an item in "Run phase" implement
 - **THEN** the thread is launched as a wake would launch it, and "Run phase" stays implement
 
+#### Scenario: Search-found replacement skips the resume phase
+- **WHEN** a resume at attempt 2 finds one live thread titled `o/r#108 attempt 2` by the launch-key search rather than in "Run thread"
+- **THEN** the restart resolves no resume-phase model, reads no head or change folder, and records that thread in "Run thread"
+
 
 ### Requirement: Restart a task: resume change folder
-In `implement` and `care` the branch's change folder SHALL be the one folder directly under `openspec/changes/` or `openspec/changes/archive/` that the tree of the remote head holds and the tree of its merge base with the default branch does not. None or several MUST stop the restart with Switch's reasons. The apply instruction's `Change folder:` line SHALL name that folder, and its first line the change's name, without `archive/` and the date prefix. The folder MUST be read before any write, and again after the old thread stopped. Neither read is made when "Run thread" already names the new thread.
+In `implement` and `care` the branch's change folder SHALL be the one folder directly under `openspec/changes/` or `openspec/changes/archive/` that the tree of the remote head holds and the tree of its merge base with the default branch does not. None or several MUST stop the restart with Switch's reasons. The apply instruction's `Change folder:` line SHALL name that folder, and its first line the change's name, without `archive/` and the date prefix. The folder MUST be read before any write, and again after the old thread stopped. Neither read is made when "Run thread" already names the new thread or the launch-key search finds one.
 
 #### Scenario: Archived change
 - **WHEN** the branch adds only `openspec/changes/archive/2026-12-06-add-widget/`
@@ -371,11 +375,15 @@ After the claim writes, the restart SHALL, reading each write back, and a failur
 
 
 ### Requirement: Restart a task: stops
-A launch-key search that fails, returns a full page or finds several threads MUST stop the restart with `blocked` kept. So MUST a worktree that is the project's main checkout, and a kept branch with no remote ref, in `plan` only when no worktree holds it, each with its owner step.
+A launch-key search that fails, returns a full page or finds several threads MUST stop the restart with `blocked` on the issue and nothing else written. So MUST a worktree that is the project's main checkout, and a kept branch with no remote ref, in `plan` only when no worktree holds it, each with its owner step. A launch-key search that finds exactly one live thread titled with the new launch key SHALL make the restart reuse it and record it, and it MUST NOT run the launch-only resume-phase, head or change-folder checks.
 
 #### Scenario: Several threads with the new launch key
 - **WHEN** a resume's search finds two live threads titled `o/r#108 attempt 2`
 - **THEN** the restart stops with `blocked` kept and launches nothing
+
+#### Scenario: Replacement found by the search
+- **WHEN** a resume at attempt 2 has no live "Run thread" but the launch-key search finds one live thread titled `o/r#108 attempt 2`
+- **THEN** the restart reuses it, writes it to "Run thread", resolves no resume-phase model, reads no head or change folder, and removes `blocked` last
 
 
 ### Requirement: Start instruction

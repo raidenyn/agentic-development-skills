@@ -806,11 +806,15 @@ Step 14 MUST keep `blocked` when the agent's newest comment starting with `Quest
 - **THEN** `blocked` stays and the report says the new thread waits for the owner
 
 ### Requirement: Restart a task: stops
-A launch-key search that fails, returns a full page or finds several threads MUST stop the restart with `blocked` kept. So MUST a worktree that is the project's main checkout, and a kept branch with no remote ref, in `plan` only when no worktree holds it, each with its owner step.
+A launch-key search that fails, returns a full page or finds several threads MUST stop the restart with `blocked` on the issue and nothing else written. So MUST a worktree that is the project's main checkout, and a kept branch with no remote ref, in `plan` only when no worktree holds it, each with its owner step. A launch-key search that finds exactly one live thread titled with the new launch key SHALL make the restart reuse it and record it, and it MUST NOT run the launch-only resume-phase, head or change-folder checks.
 
 #### Scenario: Several threads with the new launch key
 - **WHEN** a resume's search finds two live threads titled `o/r#108 attempt 2`
 - **THEN** the restart stops with `blocked` kept and launches nothing
+
+#### Scenario: Replacement found by the search
+- **WHEN** a resume at attempt 2 has no live "Run thread" but the launch-key search finds one live thread titled `o/r#108 attempt 2`
+- **THEN** the restart reuses it, writes it to "Run thread", resolves no resume-phase model, reads no head or change folder, and removes `blocked` last
 
 ### Requirement: Restart a task: resume
 A resume SHALL skip each write whose state already holds, MUST NOT write a second restart comment, and SHALL reuse a live thread titled exactly with the new launch key. It MUST take the old thread only from the comment's `Previous thread:` line and MUST NOT stop or archive a thread titled with the new launch key.
@@ -832,11 +836,15 @@ A resume SHALL skip each write whose state already holds, MUST NOT write a secon
 - **THEN** no second comment is written, "Attempt" stays 2, one thread titled `o/r#108 attempt 2` is launched, and `blocked` is removed last
 
 ### Requirement: Restart a task: resume by attempt
-A resume SHALL decide by "Attempt", never by the thread search: at `<n>` − 1 it runs steps 3, 4, 5 and 9 as a fresh restart; at `<n>` it skips the worktree check and step 4, skips step 5 when "Run thread" names the new thread, and runs step 9 only when the agent is not assigned.
+A resume SHALL decide by "Attempt", never by the thread search: at `<n>` − 1 it runs steps 3, 4, 5 and 9 as a fresh restart; at `<n>` it skips the worktree check and step 4, skips step 5 when "Run thread" names the new thread or the launch-key search finds one, and runs step 9 only when the agent is not assigned.
 
 #### Scenario: Search misses the recorded new thread
 - **WHEN** "Attempt" is 2, "Run thread" names the attempt-2 thread, the launch-key search does not return it, and the owner runs the same command
 - **THEN** "Run thread" is not cleared, the agent is not unassigned, and no second thread is launched
+
+#### Scenario: Search finds the replacement
+- **WHEN** "Attempt" is 2, "Run thread" does not name the attempt-2 thread, and the launch-key search finds one live thread titled `o/r#108 attempt 2`
+- **THEN** "Run thread" is not cleared, the agent is neither unassigned nor assigned, and the search-found thread is written to "Run thread"
 
 ### Requirement: Restart a task: old thread already gone
 An old thread that is already archived or gone SHALL count as stopped at step 3, and the branch's worktree MUST still be looked up, through git when T3 does not give it. A "Run thread" whose title is not a launch key of this issue MUST NOT be stopped or archived.
@@ -959,7 +967,7 @@ Every restart, the owner's command and the wake's alike, SHALL resume in the ite
 - `plan` or empty: the plan model and the start instruction for attempt `<n>`;
 - `implement` or `care`: the implement model and the apply instruction, with `Launch key:` for attempt `<n>`, `Head:` the remote head of the claimed branch, and the branch's one change folder.
 
-In `implement` and `care` the restart MUST stop before any write when the item has no claimed branch, the branch has no remote head, it has pull requests of the same repository and none is open, or "Run phase" is care and it has none. Any other "Run phase" MUST stop it too. These conditions SHALL NOT be checked when "Run thread" already names the new thread.
+In `implement` and `care` the restart MUST stop before any write when the item has no claimed branch, the branch has no remote head, it has pull requests of the same repository and none is open, or "Run phase" is care and it has none. Any other "Run phase" MUST stop it too. These conditions SHALL NOT be checked when "Run thread" already names the new thread or the launch-key search finds one.
 
 #### Scenario: Restart in plan
 - **WHEN** an item in "Run phase" plan is restarted as attempt 2
@@ -977,8 +985,12 @@ In `implement` and `care` the restart MUST stop before any write when the item h
 - **WHEN** the owner writes `restart o/r#108 attempt 2` for an item in "Run phase" implement
 - **THEN** the thread is launched as a wake would launch it, and "Run phase" stays implement
 
+#### Scenario: Search-found replacement skips the resume phase
+- **WHEN** a resume at attempt 2 finds one live thread titled `o/r#108 attempt 2` by the launch-key search rather than in "Run thread"
+- **THEN** the restart resolves no resume-phase model, reads no head or change folder, and records that thread in "Run thread"
+
 ### Requirement: Restart a task: resume change folder
-In `implement` and `care` the branch's change folder SHALL be the one folder directly under `openspec/changes/` or `openspec/changes/archive/` that the tree of the remote head holds and the tree of its merge base with the default branch does not. None or several MUST stop the restart with Switch's reasons. The apply instruction's `Change folder:` line SHALL name that folder, and its first line the change's name, without `archive/` and the date prefix. The folder MUST be read before any write, and again after the old thread stopped. Neither read is made when "Run thread" already names the new thread.
+In `implement` and `care` the branch's change folder SHALL be the one folder directly under `openspec/changes/` or `openspec/changes/archive/` that the tree of the remote head holds and the tree of its merge base with the default branch does not. None or several MUST stop the restart with Switch's reasons. The apply instruction's `Change folder:` line SHALL name that folder, and its first line the change's name, without `archive/` and the date prefix. The folder MUST be read before any write, and again after the old thread stopped. Neither read is made when "Run thread" already names the new thread or the launch-key search finds one.
 
 #### Scenario: Archived change
 - **WHEN** the branch adds only `openspec/changes/archive/2026-12-06-add-widget/`

@@ -941,7 +941,7 @@ It is never a thread whose title is `<new key>`, so a resume never stops the new
 
 ### Find the replacement
 
-A resume at "Attempt" `<n>` whose "Run thread" does not name a live thread titled `<new key>` searches for one before the [Resume phase](#resume-phase) and before any launch-only precondition. Use [Look before claiming](#look-before-claiming)'s search: `t3_thread_search` with `query` `<new key>`, `projectId` `<project of repo>` and `limit` 50, titles compared exactly, saved as `<work>/replacement-<f>.json`. A failed search, 50 matches, or several exact matches stop the restart with the reason and write nothing. One exact match is the replacement: reuse it, record it in "Run thread" (write 12), and run no [Resume phase](#resume-phase) read and no model check. None means no live replacement: a launch may follow, and only then do the [Resume phase](#resume-phase) and its model resolve. The search skips archived threads, so an archived launch is never reused; write 11's archived-thread read-back still applies.
+A resume at "Attempt" `<n>` whose "Run thread" does not name a live thread titled `<new key>` searches for one before the [Resume phase](#resume-phase) and before any launch-only precondition. Use [Look before claiming](#look-before-claiming)'s search: `t3_thread_search` with `query` `<new key>`, `projectId` `<project of repo>` and `limit` 50, titles compared exactly, saved as `<work>/replacement-<f>.json`. A failed search, 50 matches, or several exact matches stop the restart: add `blocked` as write 1 does, then stop with the reason and write nothing else. One exact match is the replacement: reuse it, record it in "Run thread" (write 12), and run no [Resume phase](#resume-phase) read and no model check. None means no live replacement: a launch may follow, and only then do the [Resume phase](#resume-phase) and its model resolve. The search skips archived threads, so an archived launch is never reused; write 11's archived-thread read-back still applies.
 
 ### Resume phase
 
@@ -1028,7 +1028,7 @@ Which writes run:
 
 - **Fresh:** all, in order. Writes 4 and 9 always run.
 - **Resume, "Attempt" still `<n>` − 1:** as fresh; writes 3, 4, 5 and 9 run as on a fresh restart, each skipped by its read-back, and write 2 is skipped. No new thread can exist yet, because the launch (write 11) comes after write 6.
-- **Resume, "Attempt" already `<n>`:** the claim was reset after the old thread stopped. Write 3 runs its step 1 whenever a launch may follow and its step 2. It does not run step 3: a launch may follow only if the write 11 search finds no live replacement, and write 11 checks the worktree then. A resume that reuses the new thread launches nothing: it runs only step 2, so the new thread's own uncommitted work is never checked. Write 4 is skipped. Write 5 is skipped when "Run thread" names a thread that `t3_thread_read` shows not archived under `<new key>` or [Find the replacement](#find-the-replacement) finds one. Write 9 runs only when the agent is not assigned. Writes 6 to 8 are skipped by their read-backs. Write 10 is skipped when write 11 reuses the new thread ([Find the replacement](#find-the-replacement) found it or "Run thread" named it); otherwise it keeps the branch and, in `implement` and `care`, reads the head and the change folder whenever a launch may follow.
+- **Resume, "Attempt" already `<n>`:** the claim was reset after the old thread stopped. Write 3 runs its step 1 whenever a launch may follow and its step 2. It does not run step 3: a launch may follow only if [Find the replacement](#find-the-replacement) finds no live replacement, and write 11 checks the worktree then. A resume that reuses the new thread launches nothing: it runs only step 2, so the new thread's own uncommitted work is never checked. Write 4 is skipped. Write 5 is skipped when "Run thread" names a thread that `t3_thread_read` shows not archived under `<new key>` or [Find the replacement](#find-the-replacement) finds one. Write 9 runs only when the agent is not assigned. Writes 6 to 8 are skipped by their read-backs. Write 10 is skipped when write 11 reuses the new thread ([Find the replacement](#find-the-replacement) found it or "Run thread" named it); otherwise it keeps the branch and, in `implement` and `care`, reads the head and the change folder whenever a launch may follow.
 - **Finish:** only write 14.
 
 A resume decides by the board, not by the thread search, which is not exhaustive (see [Decide](#decide)). The claim time is thus reset exactly once, always after the old thread stopped, and a plan report the new thread already sent stays collected.
@@ -1100,7 +1100,7 @@ gh issue comment <issue> --repo <repo> --body-file <work>/restart-<f>.md
    gh issue edit <issue> --repo <repo> --remove-assignee <agent>
    ```
 
-5. **Clear "Run thread".** Only after write 4 is read back. A resume skips this write only when "Run thread" names a live thread, not archived and titled `<new key>`, as [Restart mode](#restart-mode) says. Read back: `run-thread=null`.
+5. **Clear "Run thread".** Only after write 4 is read back. A resume skips this write only when "Run thread" names a live thread, not archived and titled `<new key>`, or [Find the replacement](#find-the-replacement) found one, as [Restart mode](#restart-mode) says. Read back: `run-thread=null`.
 
    ```bash
    gh project item-edit --id <item id> --project-id <project id> --field-id <run thread field> --clear
@@ -1130,7 +1130,7 @@ gh issue comment <issue> --repo <repo> --body-file <work>/restart-<f>.md
    gh issue edit <issue> --repo <repo> --add-assignee <agent>
    ```
 
-10. **Branch.** When "Run thread" names a thread that `t3_thread_read` shows not archived and titled `<new key>`, write 11 reuses it: skip this write, and read neither the head nor the change folder. Otherwise a `<branch>` from the facts is kept, with its commits and pull request:
+10. **Branch.** When "Run thread" names a thread that `t3_thread_read` shows not archived and titled `<new key>`, or [Find the replacement](#find-the-replacement) found one, write 11 reuses it: skip this write, and read neither the head nor the change folder. Otherwise a `<branch>` from the facts is kept, with its commits and pull request:
 
     ```bash
     gh api repos/<repo>/git/ref/heads/<branch> --jq .object.sha 2> <work>/err     # the remote head

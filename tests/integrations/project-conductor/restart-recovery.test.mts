@@ -1463,3 +1463,18 @@ test('a resume searches for the replacement before the resume model', async () =
   const thread = writeSection(doc, '11. **Thread.**', '12. **"Run thread"**');
   assert.match(thread, /Find the replacement.*answer/is);
 });
+
+test('writes 5 and 10 skip launch-only reads for a search-found replacement', async () => {
+  const doc = await readFile(DOC, 'utf8');
+  const write5 = writeSection(doc, '5. **Clear "Run thread".**', '6. **"Attempt"');
+  assert.match(write5, /Find the replacement/);
+  assert.match(write5, /found one/);
+  const write10 = writeSection(doc, '10. **Branch.**', '11. **Thread.**');
+  const skip = write10.slice(0, write10.indexOf('Otherwise'));
+  assert.match(skip, /Find the replacement/);
+  assert.match(skip, /found one/);
+  assert.match(skip, /skip this write/);
+  const writes = writeSection(doc, 'Which writes run:', 'A resume decides by the board');
+  assert.match(writes, /Find the replacement/);
+  assert.doesNotMatch(writes, /write 11 search/);
+});
