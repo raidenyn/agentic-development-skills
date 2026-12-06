@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { after, test } from 'node:test';
 import { ASSETS } from '../../support/assets.mts';
 import { linkedWorktree, tempRepo } from '../../support/temp.mts';
-import { fire, turnEnd, verifyRepo } from '../../support/verify.mts';
+import { fire, markAgentEdited, turnEnd, verifyRepo } from '../../support/verify.mts';
 
 const { createVerifyHandler } = await import(pathToFileURL(join(ASSETS.verifyGate, 'handler.mjs')).href);
 const { commonSessionDir, rootSessionStateDir } = await import(
@@ -23,12 +23,15 @@ after(async () => {
 test('the block limit follows the session into a linked worktree', async () => {
   const r = await verifyRepo({ config: { maxBlocks: 2 } });
   cleanups.push(r.cleanup);
+  markAgentEdited(r);
   r.fail();
   assert.match((await fire(h, r, turnEnd())).result.block, /attempt 1 of 2/);
   assert.match((await fire(h, r, turnEnd())).result.block, /attempt 2 of 2/);
   const wt = await linkedWorktree(r);
   cleanups.push(wt.cleanup);
   const inWt = { ...r, dir: wt.dir };
+  markAgentEdited(inWt);
+  markAgentEdited(inWt, { sessionId: 's2' });
   const { result } = await fire(h, inWt, turnEnd());
   assert.equal(result.block, undefined);
   assert.match(result.context, /still failing after 2 blocks/);
