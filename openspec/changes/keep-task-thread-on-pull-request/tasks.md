@@ -50,34 +50,34 @@
 
 ## 4. task-run
 
-- [ ] 4.1 Create `skills/task-run/references/care-github.md` with its title and the section **Care entry**:
+- [x] 4.1 Create `skills/task-run/references/care-github.md` with its title and the section **Care entry**:
   - the four line forms and the ended form;
   - the PR lookup: open first, a merged or closed PR only with this attempt's line, `body` in `--json`;
   - the arming sha from `headRefOid`, written right before finalize's arming call;
   - the hand-off, the watch with `until: "merged"`, the report and the completion.
 
   Keep the file a pointer document that restates no schema rule (design §2; spec "Care entry after arming", "Care report line").
-- [ ] 4.2 `care-github.md` › **Failures in the entry turn:**
+- [x] 4.2 `care-github.md` › **Failures in the entry turn:**
   - retries;
   - the send lookup, with its `t3_thread_read` arguments and the thread's own id;
   - when "end care" may be offered;
   - writing the end before the handshake;
   - every entry question records the PR number and what the turn did and saw, including whether a send call was made;
   - the answer turn makes exactly the calls allowed, in order (design §2; spec "Care calls made once by the thread").
-- [ ] 4.3 `care-github.md` › **Routing** (design "Routing a turn in a conductor run"; specs "Messages told apart in a conductor run", "Routing a turn in a conductor run", "Turn routed by the entry line", "Hand-offs recorded in the mark"):
+- [x] 4.3 `care-github.md` › **Routing** (design "Routing a turn in a conductor run"; specs "Messages told apart in a conductor run", "Routing a turn in a conductor run", "Turn routed by the entry line", "Hand-offs recorded in the mark"):
   - the message classes, host notices included;
   - the `launchKey` title check;
   - step 0, routes 1–4 and the route-3 note;
   - the hand-off at the end of a turn;
   - a route-1 turn held once by the stop hook says the run's work has ended and ends again;
   - a re-sent apply instruction that finds the line past the arming part follows the line's route.
-- [ ] 4.4 `care-github.md` › **A care turn:**
+- [x] 4.4 `care-github.md` › **A care turn:**
   - items 1–4;
   - the `head-review` check exception;
   - the no-op wake;
   - rereading `finalize` in `openspec/schemas/superspec/schema.yaml`;
   - step 9's draft clauses read as "the PR stays ready and auto-merge stays as it is" (design §3; specs "Care turn", "Pull request kept ready in care").
-- [ ] 4.5 `care-github.md` › **Fix attempts** (design §4; specs "Fix attempts counted in the pull request body", "Bounded fixing in a conductor run"):
+- [x] 4.5 `care-github.md` › **Fix attempts** (design §4; specs "Fix attempts counted in the pull request body", "Bounded fixing in a conductor run"):
   - the ledger line form;
   - what is listed, and that a merge made only for a conflict is not;
   - the count per root cause on the newest line;
