@@ -93,6 +93,7 @@ Batched review: 2 rounds, clean
   the issue that the code contradicts, with an obvious fix inside scope).
 - The read-back compares option id and value in either form that `t3_thread_configure` may return
   and ignores other entries.
+- Head review: 1 round on claude-opus-5-5 (`claude -p --permission-mode plan`, the session's own model), 0 critical, 0 high, 1 low, not fixed: the Act step 2 read-back sentence in `run-github.md:1348` is long, and "(the form seen so far)" may go out of date (the same low as the whole-branch review).
 
 ## Open Questions
 
