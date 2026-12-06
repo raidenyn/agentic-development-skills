@@ -9,9 +9,9 @@
 
 - **Branch**: `feat/43-keep-the-task-thread-on-its-pull-request`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/agentic-development-skills/pull/166`
+- **Archive**: `openspec/changes/archive/2026-12-06-keep-task-thread-on-pull-request/, specs synced: yes`
 
 ---
 
