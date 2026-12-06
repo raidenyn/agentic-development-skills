@@ -231,3 +231,152 @@ test('write 11 checks the existing worktree holds the launch head', async () => 
   assert.match(section, /git -C <worktree path> merge-base --is-ancestor <head> HEAD/);
   assert.ok(section.includes('git -C <worktree path> pull --ff-only origin <branch>'), section);
 });
+
+const G = 'o-r-7';
+const LAUNCH_KEY = 'o/r#7 attempt 1';
+
+/** The "Run thread" fence, on one saved `t3_thread_read` answer of the thread `thread-1`. */
+async function runThreadFence(answer: unknown): Promise<FenceRun> {
+  const script = fenceStartingWith(await readFile(DOC, 'utf8'), "jq -r --arg id '<run thread>'");
+  return runFence(
+    script,
+    { '<run thread>': 'thread-1', '<launch key>': LAUNCH_KEY, '<f>': G },
+    { [`run-thread-${G}.json`]: JSON.stringify(answer) },
+  );
+}
+
+const runThreadCases: Array<[string, unknown, string]> = [
+  ['live, its title is the launch key', { thread: { title: LAUNCH_KEY, archived: false } }, 'ok'],
+  ['missing', { error: 'thread_not_found' }, 'dead Run thread thread-1 is missing'],
+  [
+    'archived, its title is the launch key',
+    { thread: { title: LAUNCH_KEY, archived: true } },
+    'dead Run thread thread-1 is archived',
+  ],
+  [
+    'archived with another title',
+    { thread: { title: 'x', archived: true } },
+    `stopped Run thread thread-1 is titled x, not ${LAUNCH_KEY}`,
+  ],
+  ['another error', { error: 'timeout' }, 'unknown timeout'],
+];
+
+for (const [name, answer, out] of runThreadCases) {
+  test(`run thread fence: ${name}`, async () => {
+    const run = await runThreadFence(answer);
+    try {
+      assert.equal(run.code, 0, run.out);
+      assert.equal(run.out.trim(), out);
+    } finally {
+      await rm(run.dir, { recursive: true, force: true });
+    }
+  });
+}
+
+/** The agent's restart comment of attempt `n`. */
+function restartBody(n: number): string {
+  return `Run restarted by the conductor.\nAttempt: ${n}\nPrevious thread: none\nReason: dead\n`;
+}
+
+/** The agent's completion comment of attempt `n`. */
+function completionBody(n: number): string {
+  return `Run restart complete.\nAttempt: ${n}\nThread: thread-1\n`;
+}
+
+/** The gate's `restart-<f>.json`, as text, with the "Attempt" number spliced in unchanged. */
+function gateItem(attempt: string | null, assigned: boolean): string {
+  const number = attempt ?? 'null';
+  const assignees = assigned ? '[{"login": "bot"}]' : '[]';
+  return `[{"attempt": {"number": ${number}}, "content": {
+    "__typename": "Issue", "number": 7, "state": "OPEN",
+    "repository": {"nameWithOwner": "o/r"},
+    "assignees": {"nodes": ${assignees}}}}]`;
+}
+
+interface GateCase {
+  name: string;
+  attempt: string | null;
+  max?: number;
+  assigned?: boolean;
+  comments?: string[];
+  body?: string;
+  out: string;
+}
+
+/** The gate fence, with why `W`, agent `bot`, `maxAttempts` 2 and attempt `n` unless the case says otherwise. */
+async function gate(c: GateCase): Promise<FenceRun> {
+  const script = fenceStartingWith(await readFile(DOC, 'utf8'), "cat > <work>/gate.jq <<'EOF'");
+  const comments = (c.comments ?? []).map((body, i) => ({ at: `2026-12-06T00:00:0${i}Z`, body }));
+  const prs = c.body === undefined ? [] : [{ number: 5, state: 'OPEN', isCrossRepository: false, body: c.body }];
+  return runFence(
+    script,
+    { '<f>': G, '<agent>': 'bot', '<why>': 'W', '<maxAttempts>': String(c.max ?? 2) },
+    {
+      [`restart-${G}.json`]: gateItem(c.attempt, c.assigned ?? true),
+      'restart-comments.json': JSON.stringify(comments),
+      [`prs-${G}.json`]: JSON.stringify(prs),
+    },
+  );
+}
+
+const gateCases: GateCase[] = [
+  { name: 'attempt 1.0 with no comment', attempt: '1.0', out: 'restart 2' },
+  {
+    name: 'attempts used up',
+    attempt: '2',
+    comments: [restartBody(2), completionBody(2)],
+    out: 'stop W; attempts used up: 2 of 2',
+  },
+  {
+    name: 'attempts left for a third',
+    attempt: '2',
+    max: 3,
+    comments: [restartBody(2), completionBody(2)],
+    out: 'restart 3',
+  },
+  {
+    name: 'attempt 2 was already started',
+    attempt: '1',
+    comments: [restartBody(2)],
+    out: 'stop W; attempt 2 was already started, run: restart o/r#7 attempt 2',
+  },
+  {
+    name: 'the restart to attempt 2 did not finish',
+    attempt: '2',
+    comments: [restartBody(2)],
+    out: 'stop W; the restart to attempt 2 did not finish, run: restart o/r#7 attempt 2',
+  },
+  { name: 'Attempt is empty', attempt: null, out: 'stop W; not restartable: Attempt is empty' },
+  {
+    name: 'the agent is not assigned',
+    attempt: '1',
+    assigned: false,
+    out: 'stop W; not restartable: bot is not assigned',
+  },
+  {
+    name: 'the owner ended care of attempt 1, with CRLF line ends',
+    attempt: '1',
+    body: 'Note\r\nCare: attempt 1; ended by the owner.\r\n',
+    out: 'owner the owner took the pull request over',
+  },
+  {
+    name: 'the owner ended care of attempt 1, not attempt 2',
+    attempt: '2',
+    max: 3,
+    comments: [restartBody(2), completionBody(2)],
+    body: 'Care: attempt 1; ended by the owner.',
+    out: 'restart 3',
+  },
+];
+
+for (const c of gateCases) {
+  test(`gate fence: ${c.name}`, async () => {
+    const run = await gate(c);
+    try {
+      assert.equal(run.code, 0, run.out);
+      assert.equal(run.out.trim(), c.out);
+    } finally {
+      await rm(run.dir, { recursive: true, force: true });
+    }
+  });
+}
