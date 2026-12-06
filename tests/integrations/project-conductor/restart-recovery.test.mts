@@ -644,6 +644,9 @@ test('a cleared-stop recovery writes one body edit and watches before the report
   const reconcile = route.indexOf('reconcile this attempt');
   assert.ok(reconcile >= 0 && reconcile < handoff, route);
   assert.match(route, /one PR-body edit/);
+  assert.match(route, /bare arming line whose.*Head review:.*line names.*items 2 and 3/is);
+  assert.match(route, /even when no `Head review stopped` line remains/);
+  assert.ok(route.indexOf('items 2 and 3') < route.indexOf('Do not send the report'), route);
   assert.match(route, /until: "merged"`? watch.*without entry step 4's report/is);
   assert.match(route, /Do not send the report until a `Head review:` line names the reviewed head/);
   const careTurn = writeSection(care, '## A care turn', '## Fix attempts');
@@ -656,6 +659,10 @@ test('a cleared-stop recovery writes one body edit and watches before the report
   assert.match(apply, /reply processes the same stop guard before the hand-off, watch and report/i);
   assert.match(apply, /writes the `Head review:` line and this attempt's bare arming line.*in one PR-body edit/is);
   assert.match(apply, /reconciles the bare arming head before the hand-off, watch and report/);
+  assert.match(
+    apply,
+    /bare arming line whose current head no `Head review:` line names goes on through Monitoring\/Push\/Ready gate and Head review/,
+  );
   assert.match(apply, /until: "merged"`? watch and end without the care report/);
   assert.ok(apply.indexOf('processes the same stop guard') < apply.indexOf('then hand off'), apply);
   assert.ok(apply.indexOf('reconciles the bare arming head') < apply.indexOf('then hand off'), apply);
