@@ -3,13 +3,13 @@
 ## Wins
 
 - The dead and stuck restarts share the existing Restart writes, so only the trigger, reason and resume phase changed.
-- The restart, stuck, gate, verdict and Slots decision fences are run by table-driven integration cases. The harness gives per-call `gh` answers; the suite covers the remote-head and tree read, a two-wake replay and a two-wake success where wake two reads the live attempt-2 thread, the fence returns `ok`, and no gate or write is reached, a legacy three-line restart comment, the stop-path gate `stop` followed by a recheck `ok` for an archived thread, branch overflow and several branches before any dead classification with branch names read inside jq, the stuck liveness guard, the stop reservation in Slots, and the main-checkout and snapshot-eligibility checks. The resume cleanliness check is asserted to live on the write 11 launch path after the search finds no live replacement.
+- The restart, stuck, gate, verdict and Slots decision fences are run by table-driven integration cases. The harness gives per-call `gh` answers; the suite covers the remote-head and tree read, a two-wake replay and a two-wake success where wake two derives the attempt from wake one's `restart 2`, both the live-thread and Stuck fences return `ok` on that same attempt-2 thread, and no gate or write is reached, a legacy three-line restart comment, the stop-path gate `stop` followed by the same attempt's thread archived at the recheck, which returns `ok`, branch overflow and several branches before any dead classification with branch names read inside jq, the stuck liveness guard, the stop reservation in Slots, and the main-checkout and snapshot-eligibility checks. The resume cleanliness check is asserted to live on the write 11 launch path after the search finds no live replacement. The bare-arming reply is asserted to run the `Head review stopped` guard before the hand-off, watch and report.
 - The whole-branch review found four real recovery edge cases that the task reviews did not, before any PR was opened.
 
 ## Misses
 
 - The first apply review rounds missed stale-snapshot and archived-thread paths; the whole-branch review caught them.
-- The head review found six high and two low findings across two rounds, mostly decision paths that only had wording assertions. The executable coverage above addresses the fence-level paths; the care route (including the arming line written before asking, the draft/finalize split, and the cleared-stop handling) and the stop-write ordering remain prose, asserted by text and the fence verdicts, not executed.
+- The head review found six high and two low findings across two rounds, mostly decision paths that only had wording assertions. The executable coverage above addresses the fence-level paths; the care route (including the arming line written before asking, the draft/finalize split, the cleared-stop handling and the bare-arming guard) and the stop-write ordering remain prose, asserted by text and the fence verdicts, not executed.
 
 ## Plan deviations
 
