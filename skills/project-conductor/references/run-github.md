@@ -1410,9 +1410,9 @@ else
 fi
 ```
 
-Then print the state of the read-back with the state print of [Claim](#claim): `run-phase=care`.
+`care-written`: print the state of the read-back with the state print of [Claim](#claim), which must read `run-phase=care`, and answer `care`. The report lists the item with its thread id.
 
-`care-written`: answer `care`, and the report lists the item with its thread id. `care-failed`: the write or its read-back failed, so the item's "Run phase" is unknown. Report it like a failed [Act](#5-act) step, with the answer `care` and the failed command as its detail. Nothing more is written for the item, and the report is judged again at the next wake, still its newest kept one.
+`care-failed`: the write or its read-back failed, so the item's "Run phase" is unknown and its read-back file is neither printed nor trusted. Go straight to reporting the failed `care` answer: report it like a failed [Act](#5-act) step, with the answer `care` and the failed command as its detail. Nothing is printed and nothing more is written for the item, and the report is judged again at the next wake, still its newest kept one.
 
 **`phase-unknown`.** The item id goes to `<work>/phase-unknown.txt`, one per line, at a failed write or read-back of this step, and at a failed `finish-switch` write of `implement` or its read-back ([step 1](#1-a-half-done-switch)). Act step 4's write of `implement` appends nothing. [The items in a run](#the-items-in-a-run) resets the file at the start of every wake, so a reused `<work>` folder carries none over. Before Advance answers any report of an item, whatever its route, it runs this check:
 
