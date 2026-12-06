@@ -247,7 +247,7 @@ The label `blocked` is not read here. It is created per repository, the first ti
 
 ## Models
 
-Resolve a model line of the [settings block](#settings-block) into the `modelSelection` that `t3_thread_launch` and `t3_thread_configure` take. Resolve only the roles the step uses: plan for Start, implement for Advance. Never resolve review in a wake. Anchor: `#models`.
+Resolve a model line of the [settings block](#settings-block) into the `modelSelection` that `t3_thread_launch` and `t3_thread_configure` take. Resolve only the roles the step uses: plan for Start, implement for Advance, and for a restart the role of its [resume phase](#resume-phase). Never resolve review in a wake. Anchor: `#models`.
 
 The cell of a role is `.model.<role>` in `<work>/settings.json`: the value of the line `model.<role>` of the board readme block. It is `<providerInstanceId>/<model id>#<effort>`.
 
@@ -836,13 +836,13 @@ jq -r '.[0] | "assignees=\([.content.assignees.nodes[].login] | join(",")) statu
 
 ## Restart
 
-The owner restarts a claimed task as a new attempt by writing `restart <repo>#<issue> attempt <n>` in the conductor thread, such as `restart raidenyn-shadow/task-run-scratch#15 attempt 2`. The restart stops the old thread, resets the claim, so its claim time is new, and launches a thread titled `<repo>#<issue> attempt <n>` on the claimed branch. Naming `<n>` makes the command idempotent: the same command after a failure resumes, and a typo cannot jump two attempts. It runs only on this command, never as part of a wake. Anchor: `#restart`.
+The owner's command `restart <repo>#<issue> attempt <n>` in the conductor thread, such as `restart raidenyn-shadow/task-run-scratch#15 attempt 2`, or [Automatic restart](#automatic-restart) in a wake, starts a restart of a claimed task as a new attempt. The restart stops the old thread, resets the claim, so its claim time is new, and launches a thread titled `<repo>#<issue> attempt <n>` on the claimed branch. Naming `<n>` makes the command idempotent: the same command after a failure resumes, and a typo cannot jump two attempts. Every restart resumes in the item's "Run phase". To plan again, the owner sets "Run phase" to `plan` first, while the change is not archived. Anchor: `#restart`.
 
 `<n>` is the attempt of the command, and `<new key>` is `<repo>#<issue> attempt <n>`. `<work>` is a folder of this restart in the scratchpad, such as `<scratchpad>/restart`. `<f>` is `<owner>-<name>-<issue>`.
 
 ### Restart preflight
 
-Run [Identity](#identity), [The board](#the-board), the [Board](#board) read, the [Settings block](#settings-block) with the second half of the identity check, [Repositories](#repositories) and [Models](#models) for the plan role only, as "Check the triggers" does. An identity failure or a [wake-wide gap](#preflight) stops the restart before any write: the report names the gap with its owner step. Nothing else of a wake runs. Then run the [Ready filter](#ready-filter) on `<work>/board.json` into `<work>/filter.txt`.
+Run [Identity](#identity), [The board](#the-board), the [Board](#board) read, the [Settings block](#settings-block) with the second half of the identity check, [Repositories](#repositories) and [Models](#models) for the role of the [resume phase](#resume-phase), as "Check the triggers" does. An identity failure or a [wake-wide gap](#preflight) stops the restart before any write: the report names the gap with its owner step. Nothing else of a wake runs. Then run the [Ready filter](#ready-filter) on `<work>/board.json` into `<work>/filter.txt`.
 
 Read the item again with `reread <owner> <name> <issue> <work>/restart-<f>.json`, saving `reread` first as in [Look before claiming](#look-before-claiming). A failed read stops the restart. Read the agent's comments on the issue:
 
@@ -885,6 +885,66 @@ jq -r --arg agent <agent> '.[0] | .content as $c
 
 `branch=` with a name is `<branch>`, the branch write 3 and write 10 use; `branch=` alone means the item has no claimed branch, so write 3 looks up no worktree and write 10 creates one. A `branch-stop` line stops the restart.
 
+### Resume phase
+
+The resume phase decides what this restart is: `plan` plans the task again, while `implement` and `care` resume the change the branch holds. Restart preflight resolves the model of this phase, not always plan. Nothing here is read when "Run thread" already names the new thread `<new key>`: the launch is there, so write 11 reuses it.
+
+Read the branch's pull requests, when there is a claimed branch; with no claimed branch, write `[]`:
+
+```bash
+gh pr list --repo <repo> --head <branch> --state all --limit 100 --json number,state,isCrossRepository,body,url > <work>/prs-<f>.json
+```
+
+A failed read stops an owner's restart, with the error and the same command; in a wake it is `unknown`, and the restart writes nothing.
+
+Then, with `<branch>` empty when there is no claimed branch:
+
+```bash
+jq -r --arg branch '<branch>' --slurpfile prs <work>/prs-<f>.json '(.[0].runPhase.name // "") as $p
+  | [$prs[0][] | select(.isCrossRepository == false)] as $own
+  | if $p == "" or $p == "plan" then "plan"
+    elif ($p | IN("implement", "care") | not) then "stop Run phase \($p) cannot be resumed"
+    elif $branch == "" then "stop Run phase is \($p), but the item has no claimed branch"
+    elif any($own[]; .state == "OPEN") then $p
+    elif ($own | length) > 0 then "stop no pull request of \($branch) is open: \([$own[] | "#\(.number) \(.state | ascii_downcase)"] | join(", "))"
+    elif $p == "care" then "stop Run phase is care, but \($branch) has no pull request"
+    else $p end' <work>/restart-<f>.json
+```
+
+`plan` uses the plan model and the [Start](#start) instruction. `implement` and `care` use the implement model and the [Apply](#apply) instruction, and they need the **head** and the **change folder**:
+
+```bash
+gh api repos/<repo>/git/ref/heads/<branch> --jq .object.sha 2> <work>/err       # <head>
+base=$(gh api repos/<repo>/compare/<default>...<head> --jq .merge_base_commit.sha) &&
+for s in "base $base" "head <head>"; do
+  gh api "repos/<repo>/git/trees/${s#* }?recursive=1" \
+    --jq 'if .truncated then error("truncated tree") else .tree[] | select(.type == "tree") | .path end' \
+    > "<work>/tree-${s%% *}-<f>.txt" || { echo unreadable; break; }
+done || echo unreadable
+```
+
+Failures of the head are told apart as [Switch](#switch) does: a 404 is the stop "`<branch>` has no remote head". Any other failed read, and `unreadable`, stops an owner's restart with the error and the same command, and is `unknown` in a wake.
+
+The folders come from the two trees and not from the compare's file list, which GitHub cuts at 300 files: late in `implement` the branch holds the whole implementation. Exactly one line is `<folder line>`, the change folder:
+
+```bash
+for s in base head; do
+  sed -nE 's#^openspec/changes/(archive/[^/]+|[^/]+)$#\1#p' <work>/tree-$s-<f>.txt | grep -vx archive | LC_ALL=C sort -u > <work>/folders-$s-<f>.txt
+done
+LC_ALL=C comm -13 <work>/folders-base-<f>.txt <work>/folders-head-<f>.txt
+```
+
+None or several lines stop with Switch's reasons, "the branch adds no change folder under openspec/changes/ at <head>" or "the branch adds several change folders at <head>: <names>". The [Apply](#apply) instruction's `<change>` and `<change folder>` are:
+
+```bash
+printf '%s\n' '<folder line>' | sed -E 's#^archive/[0-9]{4}-[0-9]{2}-[0-9]{2}-##; s#^archive/##'    # <change>
+printf 'openspec/changes/%s/\n' '<folder line>'                                                    # <change folder>
+```
+
+Switch's own lookup does not change: at a plan report the change is not archived.
+
+These reads run with the preconditions, before any write. The head and the folder are read again at write 10, after the old thread stopped, and that answer goes into the instruction. The owner step of the two pull request stops and of the `closeout` stop is "Reopen the pull request, or set Run phase to plan to plan again, then run the same command."
+
 ### Restart preconditions
 
 Each of these must hold, else the restart stops with the reason and writes nothing:
@@ -892,9 +952,12 @@ Each of these must hold, else the restart stops with the reason and writes nothi
 - `restart-<f>.json` holds one item, and its issue is open.
 - The item's line in `<work>/filter.txt` is a task: its third word, else its second, as the [Judge](#judge) reads it, is not `not-task`, `closed`, `plan-item`, `planning` or `outline`. A Status of "In progress" prints `skip not-ready`, which is a task.
 - Its entry in `<work>/repos.json` has a `projectId` (exactly one T3 project), a `default` and `push` `true`. Otherwise the owner step of [Repositories](#repositories).
-- The plan model resolves by [Models](#models). Otherwise its owner step.
+- The model of the [resume phase](#resume-phase) resolves by [Models](#models). Otherwise its owner step.
 - `<n>` is an integer, 2 or more, and at most `maxAttempts`. Above it, the owner step is "Raise `maxAttempts` in the board readme block, then run the same command."
 - The facts print no `branch-stop` line. Several linked branches or pull request heads are named.
+- The [resume phase](#resume-phase) prints no `stop`, and in `implement` and `care` there is a head and exactly one change folder. Otherwise the restart stops with its reason.
+
+The model and resume-phase conditions apply to a fresh restart and to a resume that may still launch a thread, not to a resume whose "Run thread" already names the new thread.
 
 Then decide the mode, by the first row that applies:
 
@@ -1380,7 +1443,7 @@ Do these in order. A failure stops the item here: report it with the steps that 
    {"threadId": "<run thread>", "message": "<the apply instruction>", "mode": "queue", "freshContext": true}
    ```
 
-   The apply instruction is in [Instructions](#instructions), with the change folder `openspec/changes/<change>/`. `<c>` is the implement model's command character. Read back with the check of [step 1](#1-a-half-done-switch), passing `--arg phase plan`, which must print `true`.
+   The apply instruction is in [Instructions](#instructions), with `<change folder>` set to `openspec/changes/<change>/`. `<c>` is the implement model's command character. Read back with the check of [step 1](#1-a-half-done-switch), passing `--arg phase plan`, which must print `true`.
 
 4. **"Run phase" implement.** The ids come from `<work>/fields.json`:
 
@@ -1519,7 +1582,7 @@ The texts sent to a task thread, verbatim. Replace only the placeholders; `<repo
 This is attempt <attempt>; the branch keeps the earlier attempts' work. When it already adds a folder under openspec/changes/, continue in that folder and never add a second one. When it already has an open pull request for this issue, that is the task's pull request: update it and open no other.
 ```
 
-`<model.review cell, or none>` is the `Review model` line: `.model.review` of `<work>/settings.json`, as written, or `none` when it is null. `<reviewRounds>` is the `Review rounds` line: `.reviewRounds`. `<start review sentence>` is ` Use <cell> for review.` (with its leading space) and `<apply review sentence>` is `. Use <cell> for review.`, `<cell>` being `.model.review` as written; when `.model.review` is null or `none`, both are empty, so each line ends as written before it. The wake copies the review cell and the rounds as written and resolves nothing; never resolve review. `<c>` is the command character of the receiving turn, below; `<change>` is the change folder found at the reported head, as [Apply](#apply) says. Anchor: `#instructions`.
+`<model.review cell, or none>` is the `Review model` line: `.model.review` of `<work>/settings.json`, as written, or `none` when it is null. `<reviewRounds>` is the `Review rounds` line: `.reviewRounds`. `<start review sentence>` is ` Use <cell> for review.` (with its leading space) and `<apply review sentence>` is `. Use <cell> for review.`, `<cell>` being `.model.review` as written; when `.model.review` is null or `none`, both are empty, so each line ends as written before it. The wake copies the review cell and the rounds as written and resolves nothing; never resolve review. `<c>` is the command character of the receiving turn, below; `<change>` is the change folder found at the reported head, and `<change folder>` is that folder's path under `openspec/changes/`, as [Apply](#apply) says. Anchor: `#instructions`.
 
 Command character: `<c>` comes from the provider instance of the model the receiving turn runs on, `.model.plan` for Start and `.model.implement` for Apply, split as in [Models](#models) step 1. An instance other than `claudeAgent` and `opencode` adds the wake report line "Instance `<id>` has no known command character: sent `/`.".
 
@@ -1555,7 +1618,7 @@ Run one wake of the project-conductor skill for this board.
 
 ### Apply
 
-Sent with `t3_thread_send` in [Switch](#switch), in queue mode with a fresh context. `<branch>` is the claimed branch of [Judge](#judge), `<attempt>` the `attempt=` value [Switch](#switch) printed, `<head>` the report's `head`, and `<change>` the change folder found at that head:
+Sent with `t3_thread_send` in [Switch](#switch), in queue mode with a fresh context, and by [Restart](#restart) to resume in `implement` or `care`. In Switch, `<branch>` is the claimed branch of [Judge](#judge), `<attempt>` the `attempt=` value [Switch](#switch) printed, `<head>` the report's `head`, `<change>` the change folder found at that head, and `<change folder>` `openspec/changes/<change>/`. In Restart, `<attempt>` is `<n>`, and `<head>` and `<change folder>` come from its [Resume phase](#resume-phase):
 
 ```text
 <c>openspec-apply-change <change> within <c>task-run<apply review sentence>
@@ -1569,7 +1632,7 @@ Board: <board URL>
 Conductor thread: <conductor id>
 Review model: <model.review cell, or none>
 Review rounds: <reviewRounds>
-Change folder: openspec/changes/<change>/
+Change folder: <change folder>
 
 Load the task-run skill before the first write: it checks the worktree and writes the run mark.
 
