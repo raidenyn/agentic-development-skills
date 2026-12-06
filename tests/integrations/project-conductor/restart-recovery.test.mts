@@ -641,8 +641,14 @@ test('a cleared-stop recovery writes one body edit and watches before the report
   const handoff = route.indexOf('go on from entry step 2');
   assert.ok(guard >= 0, route);
   assert.ok(handoff > guard, route);
-  const reconcile = route.indexOf('reconcile this attempt');
+  const reconcile = route.indexOf('reconcile the arming line');
   assert.ok(reconcile >= 0 && reconcile < handoff, route);
+  assert.match(route, /For an open, ready pull request, armed or not:/);
+  assert.match(
+    route,
+    /Open and unarmed: after the guard and its review, resume finalize's Auto-merge rule to arm, then go on from entry step 2/,
+  );
+  assert.match(route, /do not return to step 9/);
   assert.match(route, /one PR-body edit/);
   assert.match(route, /bare arming line whose.*Head review:.*line names.*items 2 and 3/is);
   assert.match(route, /even when no `Head review stopped` line remains/);
@@ -655,13 +661,20 @@ test('a cleared-stop recovery writes one body edit and watches before the report
   const careTurn = writeSection(care, '## A care turn', '## Fix attempts');
   assert.match(
     careTurn,
-    /cleared stop's resume that pushes a new head writes the `Head review:` line and the attempt's bare arming line.*in one PR-body edit/is,
+    /cleared stop's resume that pushes a new head writes the `Head review:` line right after that push and, only when the attempt's arming line is absent or bare, writes or reconciles that line to the pushed head in the same PR-body edit/is,
   );
+  assert.match(careTurn, /a completed or owner-ended entry is never rewritten/);
   assert.match(careTurn, /only when the entry is absent or bare/);
   assert.match(careTurn, /call the standing `until: "merged"` watch/);
   const apply = writeSection(await readFile(TASK_RUN, 'utf8'), '**Apply.**', '**Care.**');
   assert.match(apply, /reply processes the same stop guard before the hand-off, watch and report/i);
-  assert.match(apply, /writes the `Head review:` line and this attempt's bare arming line.*in one PR-body edit/is);
+  assert.match(
+    apply,
+    /writes the `Head review:` line and, only when this attempt's arming line is absent or bare, that line to the pushed head, in one PR-body edit/is,
+  );
+  assert.match(apply, /a completed or owner-ended entry is never rewritten/);
+  assert.match(apply, /whether or not auto-merge is armed/);
+  assert.match(apply, /when it is unarmed resumes finalize's Auto-merge after the review, then hands off/);
   assert.match(apply, /reconciles the bare arming head before the hand-off, watch and report/);
   assert.match(
     apply,
