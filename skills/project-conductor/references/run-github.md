@@ -528,11 +528,14 @@ Take the first row that applies. The thread lookups:
 - **"Run thread" set.** Call `t3_thread_read` with `threadId` the "Run thread" and `limit` 1. Only the error code `thread_not_found` means the thread is missing. Any other error is unknown. On an answer, read `thread.archived` and `thread.title`.
 - **"Run thread" empty.** Call `t3_thread_search` with `query` the launch key, `projectId` `<project of repo>` and `limit` 50. An error is unknown. An answer with 50 `matches` is unknown too, because more may exist. The exact matches are the `matches[]` whose `title` equals the launch key, character for character.
 
-When "Run thread" is set, save the answer of `t3_thread_read` as `<work>/run-thread-<f>.json`, or, for an error, `{"error": "<code>"}`, and one fence decides rows 4 to 6a:
+When "Run thread" is set, save the answer of `t3_thread_read` as `<work>/run-thread-<f>.json`, or, for an error, `{"error": "<code>"}`, and one fence decides rows 2, 3 and 4 to 6a. Take `<linked total>`, `<linked count>` and `<linked names>` from the item in `<work>/board.json` (`content.linkedBranches`):
 
 ```bash
-jq -r --arg id '<run thread>' --arg key '<launch key>' '
-  if .error == "thread_not_found" then "dead Run thread \($id) is missing"
+jq -r --arg id '<run thread>' --arg key '<launch key>' \
+  --argjson linkedTotal <linked total> --argjson linkedCount '<linked count>' --arg linkedNames '<linked names>' '
+  if $linkedTotal > $linkedCount then "unknown linked branches overflow"
+  elif $linkedTotal > 1 then "stopped several linked branches: \($linkedNames)"
+  elif .error == "thread_not_found" then "dead Run thread \($id) is missing"
   elif .error != null then "unknown \(.error)"
   elif .thread.title != $key then "stopped Run thread \($id) is titled \(.thread.title), not \($key)"
   elif .thread.archived then "dead Run thread \($id) is archived"
@@ -541,7 +544,7 @@ jq -r --arg id '<run thread>' --arg key '<launch key>' '
 
 `ok` needs nothing. A `dead` item, from this fence or from row 10 or 12, is appended to `<work>/dead.txt` before the gate, then goes through [Automatic restart](#automatic-restart) with its why, the reason `dead` and Step `Repair`; its action is `restarted` when the gate starts it. A `stopped` line of this fence is [Stop without a report](#stop-without-a-report), with its `<title>` normalized as that section says, and an `unknown` line is `unknown`, with the error.
 
-**A set thread is decided first.** When "Run thread" is set, run the fence and decide its liveness before the repository gate of row 1. A `dead` verdict is appended to `<work>/dead.txt` and handed to [Automatic restart](#automatic-restart) whatever the repository facts, so Advance still answers its reports "its thread is gone"; the gate's own repository row then makes that restart `report-only`. A `stopped` or `unknown` verdict from a repository without a project or with several is still only reported, never written, so a set thread is never searched without a `projectId`. Only an `ok` verdict meets row 1, and only an empty "Run thread" reaches rows 7 to 12.
+**A set thread is decided first.** When "Run thread" is set, run the fence and decide its liveness before the repository gate of row 1. The fence applies rows 2 and 3 first, so a linked-branch overflow is `unknown` and several linked branches are `stopped` before any dead classification: incomplete branch data never triggers a `blocked` stop. Only then is a `dead` verdict appended to `<work>/dead.txt` and handed to [Automatic restart](#automatic-restart) whatever the repository facts, so Advance still answers its reports "its thread is gone"; the gate's own repository row then makes that restart `report-only`. A `stopped` or `unknown` verdict from a repository without a project or with several is still only reported, never written, so a set thread is never searched without a `projectId`. Only an `ok` verdict meets row 1, and only an empty "Run thread" reaches rows 7 to 12.
 
 | # | Found | Action in `repair.tsv` |
 |---|---|---|
@@ -1018,7 +1021,7 @@ Which writes run:
 
 - **Fresh:** all, in order. Writes 4 and 9 always run.
 - **Resume, "Attempt" still `<n>` − 1:** as fresh; writes 3, 4, 5 and 9 run as on a fresh restart, each skipped by its read-back, and write 2 is skipped. No new thread can exist yet, because the launch (write 11) comes after write 6.
-- **Resume, "Attempt" already `<n>`:** the claim was reset after the old thread stopped. Write 3 runs its step 1 whenever a launch may follow, its step 2, and its step 3 whenever a launch may follow, whether or not step 2 stopped the old thread now. A resume that reuses the new thread launches nothing: it runs only step 2 and never step 3, so the new thread's own uncommitted work is never checked. Write 4 is skipped. Write 5 is skipped when "Run thread" names a thread that `t3_thread_read` shows not archived under `<new key>`. Write 9 runs only when the agent is not assigned. Writes 6 to 8 are skipped by their read-backs. Write 10 is skipped when write 11 reuses the new thread; otherwise it keeps the branch and, in `implement` and `care`, reads the head and the change folder whenever a launch may follow.
+- **Resume, "Attempt" already `<n>`:** the claim was reset after the old thread stopped. Write 3 runs its step 1 whenever a launch may follow and its step 2. It does not run step 3: a launch may follow only if the write 11 search finds no live replacement, and write 11 checks the worktree then. A resume that reuses the new thread launches nothing: it runs only step 2, so the new thread's own uncommitted work is never checked. Write 4 is skipped. Write 5 is skipped when "Run thread" names a thread that `t3_thread_read` shows not archived under `<new key>`. Write 9 runs only when the agent is not assigned. Writes 6 to 8 are skipped by their read-backs. Write 10 is skipped when write 11 reuses the new thread; otherwise it keeps the branch and, in `implement` and `care`, reads the head and the change folder whenever a launch may follow.
 - **Finish:** only write 14.
 
 A resume decides by the board, not by the thread search, which is not exhaustive (see [Decide](#decide)). The claim time is thus reset exactly once, always after the old thread stopped, and a plan report the new thread already sent stays collected.
@@ -1068,7 +1071,7 @@ gh issue comment <issue> --repo <repo> --body-file <work>/restart-<f>.md
       - **An earlier launch key of this issue,** `<repo>#<issue> attempt <k>` with `<k>` from 1 to `<n>` − 1: when `thread.archived` is true, it is done. Otherwise call `t3_thread_interrupt` with `threadId` `<old thread>` and `stop` `true` (no effect when idle). Read it back by the loop of [Switch step 4](#4-wait-for-the-thread): `t3_thread_read` until `thread.activeRunId` is null, `thread.pendingBackgroundTasks` is empty and `thread.pendingRequestCount` is 0, with `t3_thread_wait` between reads, waiting at most 5 minutes in total. A thread still busy then stops the restart, unarchived, with `blocked` kept and the same command to resume. Idle: release its watch on each open pull request of `prs-<f>.json` that is not cross-repository with the T3 tool `unwatch_pull_request`, `threadId` `<old thread>` and `url` its `url`; a failure is only reported and does not stop the restart. Then call `t3_thread_organize` with `action` `"archive"` and `threadId` `<old thread>`, and read back with `t3_thread_read`: `thread.archived` is true. `thread_not_found` from either call counts as done. Archiving also hides the thread from the launch-key search of Repair and [Look before claiming](#look-before-claiming).
       - **`<new key>`:** left alone; never stopped or archived.
       - **Any other title** (Repair's "another title" stop): left alone. When `thread.archived` is false, the restart stops here, before the clean check, with the owner step "Archive thread `<old thread>` or clear Run thread, then run the same command", so no new thread shares its worktree.
-   3. **Check the worktree** found in step 1, now that its thread is stopped:
+   3. **Check the worktree** found in step 1, now that its thread is stopped. This step runs only for a fresh restart or a resume at "Attempt" `<n>` − 1; a resume at `<n>` leaves the check to write 11, after its search finds no live replacement:
 
       ```bash
       git -C <worktree path> status --porcelain        # must print nothing
@@ -1128,7 +1131,7 @@ gh issue comment <issue> --repo <repo> --body-file <work>/restart-<f>.md
 
     Exit 0: the branch is kept. In `implement` and `care`, whenever a launch may follow, take the head from this read and the change folder again as [Resume phase](#resume-phase) does, and put that answer into the instruction. A failure with `HTTP 404` in `<work>/err` then stops before the launch in `implement` and `care`, worktree or not, since `Head:` needs a remote head, with the owner step "Restore or push the branch `<branch>`, then run the same command". In `plan`, a 404 stops with that owner step only when write 3 found no `<worktree path>`; with one, the new thread works there and pushes the branch itself. Any other failure stops with the error. With no claimed branch, create and link one exactly as write 5 of [Writes](#writes) does, with the branch name of [Writes](#writes) computed on `restart-<f>.json`.
 
-11. **Thread.** When "Run thread" names a thread that `t3_thread_read` shows not archived and titled `<new key>`, it is found: reuse it. Otherwise search the repository's T3 project as [Look before claiming](#look-before-claiming) does: `t3_thread_search` with `query` `<new key>`, `projectId` `<project of repo>` and `limit` 50, titles compared exactly. One exact match is reused. A failed search, 50 matches, or several exact matches stop the restart with `blocked` kept and launch nothing. With none, launch it with `t3_thread_launch`, as write 6 of [Writes](#writes) does except for the attempt, the model and instruction, and the workspace:
+11. **Thread.** When "Run thread" names a thread that `t3_thread_read` shows not archived and titled `<new key>`, it is found: reuse it without any worktree check. Otherwise search the repository's T3 project as [Look before claiming](#look-before-claiming) does: `t3_thread_search` with `query` `<new key>`, `projectId` `<project of repo>` and `limit` 50, titles compared exactly. One exact match is reused without any worktree check. A failed search, 50 matches, or several exact matches stop the restart with `blocked` kept and launch nothing. With none, check the worktree below and then launch it with `t3_thread_launch`, as write 6 of [Writes](#writes) does except for the attempt, the model and instruction, and the workspace:
 
     ```json
     {"title": "<repo>#<issue> attempt <n>",
@@ -1139,7 +1142,7 @@ gh issue comment <issue> --repo <repo> --body-file <work>/restart-<f>.md
      "clientRequestId": "<repo>#<issue> attempt <n>"}
     ```
 
-    Before launching into an existing `<worktree path>` from write 3, check its state again. The path must be clean; any output stops the restart with `blocked` kept and the owner step "the worktree <worktree path> holds uncommitted changes of an earlier attempt: clean or commit them, then run the same command."
+    With the search finding no exact match, before launching into an existing `<worktree path>` from write 3, check its state. The path must be clean; any output stops the restart with `blocked` kept and the owner step "the worktree <worktree path> holds uncommitted changes of an earlier attempt: clean or commit them, then run the same command."
 
     ```bash
     git -C <worktree path> status --porcelain        # must print nothing

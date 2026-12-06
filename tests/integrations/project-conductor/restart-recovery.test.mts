@@ -255,17 +255,31 @@ test('write 11 checks the existing worktree holds the launch head', async () => 
 const G = 'o-r-7';
 const LAUNCH_KEY = 'o/r#7 attempt 1';
 
+interface RunThreadOptions {
+  key?: string;
+  linked?: number;
+  linkedCount?: number;
+  names?: string[];
+}
+
 /** The "Run thread" fence, on one saved `t3_thread_read` answer of the thread `thread-1`. */
-async function runThreadFence(answer: unknown): Promise<FenceRun> {
+async function runThreadFence(answer: unknown, options: RunThreadOptions = {}): Promise<FenceRun> {
   const script = fenceStartingWith(await readFile(DOC, 'utf8'), "jq -r --arg id '<run thread>'");
   return runFence(
     script,
-    { '<run thread>': 'thread-1', '<launch key>': LAUNCH_KEY, '<f>': G },
+    {
+      '<run thread>': 'thread-1',
+      '<launch key>': options.key ?? LAUNCH_KEY,
+      '<f>': G,
+      '<linked total>': String(options.linked ?? 0),
+      '<linked count>': String(options.linkedCount ?? 0),
+      '<linked names>': (options.names ?? []).join(' '),
+    },
     { [`run-thread-${G}.json`]: JSON.stringify(answer) },
   );
 }
 
-const runThreadCases: Array<[string, unknown, string]> = [
+const runThreadCases: Array<[string, unknown, string, RunThreadOptions?]> = [
   ['live, its title is the launch key', { thread: { title: LAUNCH_KEY, archived: false } }, 'ok'],
   ['missing', { error: 'thread_not_found' }, 'dead Run thread thread-1 is missing'],
   [
@@ -279,11 +293,23 @@ const runThreadCases: Array<[string, unknown, string]> = [
     `stopped Run thread thread-1 is titled x, not ${LAUNCH_KEY}`,
   ],
   ['another error', { error: 'timeout' }, 'unknown timeout'],
+  [
+    'linked-branch overflow is unknown before any liveness verdict',
+    { error: 'thread_not_found' },
+    'unknown linked branches overflow',
+    { linked: 2, linkedCount: 1 },
+  ],
+  [
+    'several linked branches stop before any liveness verdict',
+    { thread: { title: LAUNCH_KEY, archived: true } },
+    'stopped several linked branches: a b',
+    { linked: 2, linkedCount: 2, names: ['a', 'b'] },
+  ],
 ];
 
-for (const [name, answer, out] of runThreadCases) {
+for (const [name, answer, out, options] of runThreadCases) {
   test(`run thread fence: ${name}`, async () => {
-    const run = await runThreadFence(answer);
+    const run = await runThreadFence(answer, options);
     try {
       assert.equal(run.code, 0, run.out);
       assert.equal(run.out.trim(), out);
@@ -1055,6 +1081,77 @@ test('a two-wake replay never starts one attempt twice', async () => {
   }
 });
 
+test('a two-wake success finds the launched replacement and reaches no gate', async () => {
+  const first = await gate({ name: 'success wake 1', attempt: '1', out: 'restart 2' });
+  try {
+    assert.equal(first.code, 0, first.out);
+    assert.equal(first.out.trim(), 'restart 2');
+  } finally {
+    await rm(first.dir, { recursive: true, force: true });
+  }
+  const replacement = await runThreadFence(
+    { thread: { title: 'o/r#7 attempt 2', archived: false } },
+    { key: 'o/r#7 attempt 2' },
+  );
+  try {
+    assert.equal(replacement.code, 0, replacement.out);
+    assert.equal(replacement.out.trim(), 'ok');
+    assert.ok(!/^(dead|stopped|unknown)/.test(replacement.out.trim()), replacement.out);
+  } finally {
+    await rm(replacement.dir, { recursive: true, force: true });
+  }
+  const running = await stuck({
+    name: 'success wake 2 stuck',
+    phase: 'implement',
+    minutes: 300,
+    thread: { activeRunId: 'run-2', status: 'running', title: 'o/r#7 attempt 1' },
+    out: 'ok running',
+  });
+  try {
+    assert.equal(running.code, 0, running.out);
+    assert.ok(running.out.trim().startsWith('ok running'), running.out);
+  } finally {
+    await rm(running.dir, { recursive: true, force: true });
+  }
+});
+
+test('the stop-path recheck turns a stuck verdict into ok when the thread is archived', async () => {
+  const exhausted = await gate({
+    name: 'stop recheck gate',
+    attempt: '2',
+    max: 2,
+    comments: [restartBody(2), completionBody(2)],
+    out: 'stop W; attempts used up: 2 of 2',
+  });
+  try {
+    assert.equal(exhausted.code, 0, exhausted.out);
+    assert.equal(exhausted.out.trim(), 'stop W; attempts used up: 2 of 2');
+  } finally {
+    await rm(exhausted.dir, { recursive: true, force: true });
+  }
+  const before = await stuck({ name: 'recheck before', phase: 'implement', minutes: 61, out: 'stuck' });
+  try {
+    assert.equal(before.code, 0, before.out);
+    assert.ok(before.out.trim().startsWith('stuck'), before.out);
+  } finally {
+    await rm(before.dir, { recursive: true, force: true });
+  }
+  const after = await stuck({
+    name: 'recheck after',
+    phase: 'implement',
+    minutes: 61,
+    thread: { archived: true },
+    out: 'ok Run thread thread-1 is archived',
+  });
+  try {
+    assert.equal(after.code, 0, after.out);
+    assert.ok(after.out.trim().startsWith('ok Run thread thread-1 is archived'), after.out);
+    assert.ok(!/^(stuck|error)/.test(after.out.trim()), after.out);
+  } finally {
+    await rm(after.dir, { recursive: true, force: true });
+  }
+});
+
 const LEGACY_RESTART_BODY = 'Run restarted by the conductor.\nAttempt: 2\nPrevious thread: thread-1\n';
 
 test('the old thread fence reads a legacy three-line restart comment', async () => {
@@ -1129,9 +1226,22 @@ test('the worktree main-checkout check refuses the main checkout from either loo
   }
 });
 
-test('a resume that may launch rechecks the worktree even when it stopped no thread now', async () => {
-  const writes = writeSection(await readFile(DOC, 'utf8'), '### Restart writes', '### Restart report');
-  assert.match(writes, /step 3 whenever a launch may follow/i);
+test('a resume at attempt n defers the worktree check to the launch search', async () => {
+  const doc = await readFile(DOC, 'utf8');
+  const writes = writeSection(doc, '### Restart writes', '### Restart report');
+  assert.match(writes, /It does not run step 3/);
+  assert.match(writes, /write 11 checks the worktree then/i);
+  const step3 = writeSection(doc, '3. **The old thread, then its worktree.**', '4. **Remove the agent');
+  assert.match(step3, /only for a fresh restart or a resume at "Attempt" `<n>` − 1/);
+  const thread = writeSection(doc, '11. **Thread.**', '12. **"Run thread"**');
+  assert.ok(thread.indexOf('t3_thread_search') < thread.indexOf('status --porcelain'), thread);
+  assert.match(thread, /With the search finding no exact match/);
+});
+
+test('the conductor skill checks a resume worktree only when a new launch may follow', async () => {
+  const skill = await readFile(path.join(path.dirname(DOC), '..', 'SKILL.md'), 'utf8');
+  assert.match(skill, /at `<n>` it checks the worktree only when a new launch may follow/);
+  assert.ok(!/at `<n>` it never checks the worktree/.test(skill), skill);
 });
 
 test('write 11 checks cleanliness before a new launch into an existing worktree', async () => {
@@ -1172,10 +1282,12 @@ test('the owner restart applies eligibility to the snapshot it writes', async ()
   assert.match(preconditions, /archived|task key/i);
 });
 
-test('the archived-care shortcut honors the head-review stop before its care entry', async () => {
+test('the archived-care shortcut routes the head-review stop to the care reference', async () => {
   const apply = writeSection(await readFile(TASK_RUN, 'utf8'), '**Apply.**', '**Care.**');
   assert.match(apply, /Head review stopped/);
-  assert.match(apply, /, cleared/);
+  assert.match(apply, /care-github\.md#a-care-turn/);
+  assert.match(apply, /ready-PR cleared-stop handling/);
+  assert.match(apply, /Head review:.*right after a fast-forward push/is);
   assert.ok(apply.indexOf('Head review stopped') < apply.indexOf('already open, ready and armed'), apply);
 });
 
@@ -1191,4 +1303,12 @@ test('the archived care entry writes the line, watches and reports in order', as
 test('the lock wording keeps the reservation for a restarted item', async () => {
   const write1 = writeSection(await readFile(DOC, 'utf8'), '1. **Label `blocked`.**', '2. **Restart comment');
   assert.match(write1, /except its restart.*reached write 1/is);
+});
+
+test('a set thread checks branch overflow and several branches before dead', async () => {
+  const decide = writeSection(await readFile(DOC, 'utf8'), '### Decide', '### Record the thread');
+  const overflow = decide.indexOf('linked-branch overflow is `unknown`');
+  const several = decide.indexOf('several linked branches are `stopped`');
+  const dead = decide.indexOf('Only then is a `dead` verdict');
+  assert.ok(overflow >= 0 && several > overflow && dead > several, decide);
 });
