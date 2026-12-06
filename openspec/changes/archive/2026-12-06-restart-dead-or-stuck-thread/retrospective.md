@@ -3,24 +3,25 @@
 ## Wins
 
 - The dead and stuck restarts share the existing Restart writes, so only the trigger, reason and resume phase changed.
-- The fences are executable and tested; 65 spec scenarios are backed by table-driven integration cases plus prose checks.
+- The restart, stuck, gate, verdict and Slots decision fences are run by table-driven integration cases. The suite now gives the fence harness per-call `gh` answers and covers the remote-head and tree read, a two-wake gate replay, a legacy three-line restart comment, the stuck liveness guard for archived and renamed threads, the stop reservation in Slots, and the main-checkout and snapshot-eligibility checks. Prose-only hand-offs, the archived care entry and its finalize guard, are asserted by their text because the fence harness cannot execute them.
 - The whole-branch review found four real recovery edge cases that the task reviews did not, before any PR was opened.
 
 ## Misses
 
 - The first apply review rounds missed stale-snapshot and archived-thread paths; the whole-branch review caught them.
-- One low test finding (`doc-fence` language escaping) remains deferred.
+- The head review found six high and two low findings, mostly decision paths that only had wording assertions. All are fixed: the missing paths now have fixture-backed fences or, where the harness cannot run prose, the strongest text assertion plus a stated limit.
 
 ## Plan deviations
 
 - Task 4 used the plan's Settle wording "Repair handles an open item for it" over tasks.md's "stops", because Repair now restarts when attempts remain.
 - Task 3 also fixed the existing-worktree lookup for a non-reusable replacement thread, which the Task 2 review surfaced.
 - Final whole-branch fixes added the live-thread predicate at every restart step, the stop-path Stuck recheck, and care entry for an already armed pull request.
+- The head-review fixes extended the fence harness with per-call `gh` answers and added fixture-backed coverage for the remote-head and tree read, the two-wake gate replay, the legacy three-line restart comment, the stuck liveness guard, the Slots stop reservation, and the main-checkout and snapshot-eligibility checks.
 
 ## Skill/workflow compliance
 
 - Each task used TDD or the plan's checks, a task review, and a scoped re-review after fixes.
-- `pnpm run check`, `node scripts/skills.mts validate` and `claude plugin validate .` pass on the final head; the only warning is the pre-existing `skills/harness-audit/SKILL.md` length warning.
+- `pnpm run check`, `node scripts/skills.mts validate` and `claude plugin validate .` pass on the final head; the only warning is the pre-existing baseline warning for `skills/harness-audit/SKILL.md` (length), which does not block this change.
 
 ## Surprises
 
