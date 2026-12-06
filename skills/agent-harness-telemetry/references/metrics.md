@@ -1,0 +1,72 @@
+# Harness metrics
+
+`agent-stats` joins its own session records to the two harness events by `session.id`: `harness.versions` says which harness a session ran, and `harness.verify_run` records a verify run. Each report is per repository and over a `--days` window, so a metric can be read over time; the `check` share is not a window, it is the store's current count. The event fields are defined in [Harness events](events.md), which follows `contracts/harness-events/contract.json`; this page does not repeat them.
+
+The `report` command takes `--repo <owner/name>` for one repository and `--days <n>` for the window; `check` takes `--repo` but no `--days`. `report` also takes `--agent {claude,opencode}` to keep one host and `--branch <branch>` for sessions whose latest reported branch it is. Both take the version filters, which keep sessions that ran a value: `--tool <name@version>` (one entry of a tool set, or a whole set), `--skills <release>` and `--config <hash>`.
+
+The labels quoted under **Shows in** below, and the figures beside them, were seen in `agent-stats` on the dev server on 2026-12-06, over the last 7 days of `raidenyn/agentic-development-skills`. A label is output and may be reworded in server-config; the definition still holds.
+
+## Cohorts
+
+The verify report keeps three kinds of turn apart on its first line, which read `Turns: instrumented 643, older 0, unknown 31.` on that machine and date. A turn is:
+
+- **instrumented**: it has at least one `harness.verify_run` on it (placed or late), or, with no run, its session's `harness.tools` names `verify-gate` at or above the first reporting version, `verify-gate@0.5.0`, the release that first sent verify runs.
+- **older**: it has no run, and its session's `harness.tools` names a `verify-gate` below `0.5.0`.
+- **unknown**: it has no run, and its session sent no usable `harness.tools` entry: no versions record, no `harness.tools`, or no `verify-gate` entry in it.
+
+The cohort is decided when the turn's summary settles. A late run can move an `older` or `unknown` turn to `instrumented`, and the report writes a correction for it. A turn whose summary has not settled has no cohort yet and is not in the cohort counts.
+
+## Run placement
+
+Runs that are not on a settled turn summary are counted apart on the same line: `Runs not on a turn summary: late 0, unmatched 0, pending 0.`
+
+- **late**: the run reached the store after its turn had already settled. It is placed on that turn, changes its figures through a correction, and is included in the branch and trigger tables.
+- **unmatched**: after the horizon, the run fits no turn, or its turn is never settled. It has no turn and so no repository; under `--repo` only late runs are counted, never unmatched ones.
+- **pending**: the run's turn has not settled yet: the run may still fall inside an open turn, its turn may be final but not yet due, or its session may still be inside the horizon. It is retried until it is placed, late or unmatched.
+
+## Any existing statistic by harness version
+
+**Counts.** The existing turn statistics (wall seconds and the model, tool, ask, permission and idle split; requests; tokens; cache hit; cost; tool calls; failures) grouped by the harness a session reported: `harness.tools` (the lock's `name@version` entries), `harness.skills` (the skill-set release) and `harness.config` (the config hash). A session with no versions record is grouped under `(none)`: its turns appear, but carry no harness version.
+
+**Shows in.** `agent-stats report --section versions` (tool versions, skill release, config hash tables; filters `--tool`, `--skills`, `--config`). The section is headed `== 6 Versions: ... ==` and holds three tables, `tool versions`, `skill release` and `config hash`, each row a version value with the existing statistics; a versions record that omits one value shows `(not sent)` in that table. The share of sessions with versions is `agent-stats check` ("Harness versions"): `agent-stats check --repo <owner/name>` prints `== Harness versions ==` with `with versions`, `of` and `share` per agent, then `Sessions per agent and version (subagent sessions included)`. It counts the repository's root sessions first seen from its own first versions record onward, plus older sessions that have versions, and is `not restricted by the version filters`.
+
+## Verify runs per turn and per branch
+
+**Counts.** Every `harness.verify_run` that ran the command, per instrumented turn. A turn without a run counts as 0, and edit runs are included. A run the gate skipped or lost to the lock, an aborted run and an untimed run send no record, so only a passed or failed record is counted. Per branch among the instrumented turns: the turns and runs of the sessions whose latest branch it is, or `(none)` when no branch is known, with the same runs divided by those turns.
+
+**Shows in.** `--section verify`: runs per instrumented turn, branch table `runs per turn`. `agent-stats report --repo <owner/name> --section verify --days <n>` prints the line `Verify runs that ran the command, per instrumented turn: 1.53 (987 runs, 643 turns; a turn without a run counts as 0)`, then a table with the columns `branch`, `turns`, `runs`, `runs per turn` and `failed before first pass`, whose `runs per turn` column repeats the ratio per branch.
+
+## First-run pass rate
+
+**Counts.** The share of instrumented turns whose first `task` or `turn-end` run passed. Edit runs do not count for it: the first full run is the earliest `task` or `turn-end` run of the turn in time order, and if it failed the turn counts as failed even when a later run passed. A turn with no full run is not in the denominator; it is counted apart as a turn without a full run.
+
+**Shows in.** `--section verify`: first `task` or `turn-end` run of a turn; turns without a full run counted apart. The line is `First-run pass rate (first task or turn-end run of a turn): 94.0% (202 of 215 turns); turns without a full run: 428`.
+
+## Failed runs before the first pass
+
+**Counts.** Per branch, the failed full runs (`task` and `turn-end`) before that branch's first passed one, over the full runs in the report window in time order. Edit runs are not counted. A pass before the window is not looked up, so a branch starts counting at the first full run the window holds. A branch with no pass in the window is not given a number in the column; when it has failed runs, it is listed apart under `no pass yet`.
+
+**Shows in.** `--section verify`: branch table `failed before first pass`, "no pass yet" table. The branch table prints the count in `failed before first pass` when the branch saw a pass in the window and `n/a` when it did not; `no pass yet:` follows with the columns `branch` and `failed runs`.
+
+## Blocked turn ends
+
+**Counts.** Turn-end runs whose failure was charged a block: the record carries `block_n`, this block's number, counting earlier charges of the same failure. A charged block is not proof of delivery: it means the turn end was held back by the failing verify, not that the change the agent was asked to make was delivered. Turn ends that were not blocked because a limit was reached are counted apart: the record carries `block_limit`, the `maxBlocks` or session backstop that stopped the block. Only a failed turn-end run can carry either field.
+
+**Shows in.** `--section verify`: "blocked turn ends" (charged blocks) and "turn ends not blocked, limit reached". The line is `blocked turn ends: 37; turn ends not blocked, limit reached: 0`.
+
+## Verify time
+
+**Counts.** The `duration_ms` of every run that ran the command: total seconds and median seconds by trigger (`edit`, `task`, `turn-end`), plus, for each trigger, that trigger's summed run duration divided by the summed wall time of the instrumented turns (verify seconds per turn wall second). `duration_ms` is the command's wall time only: the lock wait, content key, changed-file work, phase reading and block bookkeeping are outside it.
+
+**Shows in.** `--section verify`: trigger table (runs, total s, median s, verify s per turn wall s). The table is headed `trigger`, `runs`, `total s`, `median s` and `verify s per turn wall s`, with one row per trigger.
+
+## Verify time by phase
+
+**Counts.** The `phases` entries of the runs that ran the command, summed by phase: `build`, `test`, `lint`, `typecheck` and `other` (the gate puts an unknown or missing phase name there). A phase may appear more than once in one run: each entry adds its `ms` to the phase's total, while the run counts once in the phase's `runs`. Phases may overlap, so a phase's total, and the whole table's, is not `duration_ms`. `runs with cached part` is the share of a phase's runs with at least one entry whose `cached` flag is true. A run whose command wrote no valid phase line has no `phases` attribute; it is counted in `runs without phases` and adds to no phase.
+
+**Shows in.** `--section verify`: phase table (runs, total s, runs with cached part), "runs without phases". The table is headed `phase`, `runs`, `total s` and `runs with cached part`, with one row per phase seen; after it the report prints `runs without phases: 322`.
+
+## See also
+
+- [Harness events](events.md): every field with its type, presence and fixed values, the never-sent cases and the phase line format.
+- `agent-harness-verify-gate`, Telemetry: how a verify command writes phase lines and how the gate reports a run.
