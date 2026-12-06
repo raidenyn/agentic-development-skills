@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
-import { DOC, type FenceRun, fenceStartingWith, runFence } from '../../support/doc-fence.mts';
+import { DOC, type FenceRun, type GhAnswer, fenceStartingWith, runFence } from '../../support/doc-fence.mts';
+import { linkedWorktree, tempRepo } from '../../support/temp.mts';
 
 const F = 'o-n-1';
 const BRANCH = 'feat/x';
@@ -655,14 +656,20 @@ function slotItem(o: {
   };
 }
 
-/** The Slots fence, on a board of `items` with `<work>/restarted.txt` holding `restarted`. */
-async function slots(items: unknown[], restarted: string[]): Promise<FenceRun> {
+/** The Slots fence, on a board of `items` with `<work>/restarted.txt` and `<work>/stopped.txt` holding `keys`. */
+async function slots(items: unknown[], restarted: string[], stopped: string[] = []): Promise<FenceRun> {
   const script = fenceStartingWith(await readFile(DOC, 'utf8'), 'jq -r --arg agent <agent> --rawfile restarted');
   const lines = restarted.map((line) => `${line}\n`).join('');
+  const stoppedLines = stopped.map((line) => `${line}\n`).join('');
   return runFence(
     script,
     { '<agent>': 'bot', '<in use>': '0' },
-    { 'board.json': JSON.stringify(items), 'restarted.txt': lines, 'filter.txt': 'o/r#9 start\n' },
+    {
+      'board.json': JSON.stringify(items),
+      'restarted.txt': lines,
+      'stopped.txt': stoppedLines,
+      'filter.txt': 'o/r#9 start\n',
+    },
   );
 }
 
@@ -670,6 +677,7 @@ interface SlotsCase {
   name: string;
   item7: { assigned?: boolean; runThread?: string; labels?: string[]; archived?: boolean };
   restarted: string[];
+  stopped?: string[];
   count: string;
 }
 
@@ -710,12 +718,26 @@ const slotsCases: SlotsCase[] = [
     restarted: ['o/r#7'],
     count: '0',
   },
+  {
+    name: 'an item stopped this wake is not in use even when the snapshot still has it assigned',
+    item7: { assigned: true },
+    restarted: [],
+    stopped: ['o/r#7'],
+    count: '0',
+  },
+  {
+    name: 'a stopped item whose restart reached write 1 stays in use',
+    item7: { assigned: true },
+    restarted: ['o/r#7'],
+    stopped: ['o/r#7'],
+    count: '1',
+  },
 ];
 
 for (const c of slotsCases) {
   test(`slots fence: ${c.name}`, async () => {
     const items = [slotItem({ number: 7, ...c.item7 }), slotItem({ number: 9 })];
-    const run = await slots(items, c.restarted);
+    const run = await slots(items, c.restarted, c.stopped);
     try {
       assert.equal(run.code, 0, run.out);
       assert.equal(run.out.split('\n')[0], c.count);
@@ -800,6 +822,8 @@ async function stuck(c: StuckCase): Promise<FenceRun> {
   const script = fenceStartingWith(await readFile(DOC, 'utf8'), "cat > <work>/stuck.jq <<'EOF'");
   const thread = {
     threadId: 'thread-1',
+    title: 'o/r#7 attempt 1',
+    archived: false,
     activeRunId: null,
     status: 'idle',
     pendingRequestCount: 0,
@@ -813,7 +837,7 @@ async function stuck(c: StuckCase): Promise<FenceRun> {
   ];
   return runFence(
     script,
-    { '<f>': S, '<Run phase>': c.phase, '<reconcileMinutes>': '30' },
+    { '<f>': S, '<Run phase>': c.phase, '<reconcileMinutes>': '30', '<launch key>': 'o/r#7 attempt 1' },
     {
       [`stuck-${S}.json`]: JSON.stringify({ thread, items, recentRuns }),
       [`pending-${S}.json`]: JSON.stringify({ requestIds: c.pending ?? [] }),
@@ -901,6 +925,28 @@ const stuckCases: StuckCase[] = [
     thread: { pendingBackgroundTasks: ['task-1'] },
     out: 'ok background work',
   },
+  {
+    name: 'an archived thread is deferred, never judged stuck',
+    phase: 'implement',
+    minutes: 300,
+    thread: { archived: true },
+    out: 'ok Run thread thread-1 is archived',
+  },
+  {
+    name: 'a renamed thread is deferred, never judged stuck',
+    phase: 'implement',
+    minutes: 300,
+    thread: { title: 'renamed by the owner' },
+    out: 'ok Run thread thread-1 is titled renamed by the owner, not o/r#7 attempt 1',
+  },
+  {
+    name: 'an archived thread whose newest turn failed is still deferred',
+    phase: 'plan',
+    minutes: 1,
+    thread: { archived: true },
+    recentRuns: [{ requestedAt: ago(1), startedAt: ago(1), completedAt: ago(1), status: 'failed' }],
+    out: 'ok Run thread thread-1 is archived',
+  },
 ];
 
 for (const c of stuckCases) {
@@ -914,3 +960,235 @@ for (const c of stuckCases) {
     }
   });
 }
+
+/** The first bash fence that contains `marker`, indented or not, for a fence whose start line holds placeholders. */
+function fenceContaining(doc: string, marker: string): string {
+  const fences = [...doc.matchAll(/^[ \t]*```bash\n([\s\S]*?)\n[ \t]*```/gm)]
+    .map((m) => m[1])
+    .filter((body) => body.includes(marker));
+  if (fences.length !== 1) throw new Error(`${fences.length} bash fences contain ${marker}`);
+  return fences[0];
+}
+
+const HEAD_SHA = 'a'.repeat(40);
+const BASE_SHA = 'b'.repeat(40);
+
+/** The remote-head and tree-read fence, with one gh answer per call. */
+async function headTree(answers: Array<string | GhAnswer>): Promise<FenceRun> {
+  const script = fenceStartingWith(
+    await readFile(DOC, 'utf8'),
+    'gh api repos/<repo>/git/ref/heads/<branch> --jq \\.object\\.sha 2> <work>/err\\s+# <head>',
+  );
+  return runFence(
+    script,
+    { '<repo>': 'o/r', '<branch>': BRANCH, '<default>': 'main', '<head>': HEAD_SHA, '<f>': F },
+    {},
+    { ghAnswers: answers },
+  );
+}
+
+test('the remote-head and tree-read fence reads the head, the compare and both trees', async () => {
+  const run = await headTree([
+    HEAD_SHA,
+    BASE_SHA,
+    'openspec/changes\n',
+    'openspec/changes\nopenspec/changes/add-widget\nopenspec/changes/add-widget/specs\n',
+  ]);
+  try {
+    assert.equal(run.code, 0, run.out);
+    assert.equal(await readFile(path.join(run.dir, `tree-base-${F}.txt`), 'utf8'), 'openspec/changes\n');
+    assert.equal(
+      await readFile(path.join(run.dir, `tree-head-${F}.txt`), 'utf8'),
+      'openspec/changes\nopenspec/changes/add-widget\nopenspec/changes/add-widget/specs\n',
+    );
+    assert.equal(run.ghCalls.length, 4, run.ghCalls.join('\n'));
+    assert.equal(run.ghCalls[0], 'api repos/o/r/git/ref/heads/feat/x --jq .object.sha');
+    assert.equal(run.ghCalls[1], `api repos/o/r/compare/main...${HEAD_SHA} --jq .merge_base_commit.sha`);
+    assert.ok(run.ghCalls[2].includes(`repos/o/r/git/trees/${BASE_SHA}?recursive=1`), run.ghCalls[2]);
+    assert.ok(run.ghCalls[3].includes(`repos/o/r/git/trees/${HEAD_SHA}?recursive=1`), run.ghCalls[3]);
+  } finally {
+    await rm(run.dir, { recursive: true, force: true });
+  }
+});
+
+test('the tree-read fence stops on an unreadable compare', async () => {
+  const run = await headTree([HEAD_SHA, { code: 1, err: 'HTTP 500' }]);
+  try {
+    assert.equal(run.code, 0, run.out);
+    assert.ok(run.out.trim().endsWith('unreadable'), run.out);
+    assert.equal(run.ghCalls.length, 2, run.ghCalls.join('\n'));
+  } finally {
+    await rm(run.dir, { recursive: true, force: true });
+  }
+});
+
+test('the tree-read fence stops on an unreadable tree', async () => {
+  const run = await headTree([HEAD_SHA, BASE_SHA, 'openspec/changes\n', { code: 1, err: 'HTTP 500' }]);
+  try {
+    assert.equal(run.code, 0, run.out);
+    assert.ok(run.out.trim().endsWith('unreadable'), run.out);
+    assert.equal(run.ghCalls.length, 4, run.ghCalls.join('\n'));
+  } finally {
+    await rm(run.dir, { recursive: true, force: true });
+  }
+});
+
+test('a two-wake replay never starts one attempt twice', async () => {
+  const first = await gate({ name: 'replay wake 1', attempt: '1', out: 'restart 2' });
+  try {
+    assert.equal(first.code, 0, first.out);
+    assert.equal(first.out.trim(), 'restart 2');
+  } finally {
+    await rm(first.dir, { recursive: true, force: true });
+  }
+  const second = await gate({
+    name: 'replay wake 2',
+    attempt: '2',
+    comments: [restartBody(2)],
+    out: 'stop W; the restart to attempt 2 did not finish, run: restart o/r#7 attempt 2',
+  });
+  try {
+    assert.equal(second.code, 0, second.out);
+    assert.equal(second.out.trim(), 'stop W; the restart to attempt 2 did not finish, run: restart o/r#7 attempt 2');
+  } finally {
+    await rm(second.dir, { recursive: true, force: true });
+  }
+});
+
+const LEGACY_RESTART_BODY = 'Run restarted by the conductor.\nAttempt: 2\nPrevious thread: thread-1\n';
+
+test('the old thread fence reads a legacy three-line restart comment', async () => {
+  const script = fenceStartingWith(await readFile(DOC, 'utf8'), `jq -r --arg n "<n>" 'first`);
+  const run = await runFence(
+    script,
+    { '<n>': '2', '<old thread>': 'thread-1' },
+    { 'restart-comments.json': JSON.stringify([{ body: LEGACY_RESTART_BODY }]) },
+  );
+  try {
+    assert.equal(run.code, 0, run.out);
+    assert.equal(run.out.trim(), 'thread-1');
+  } finally {
+    await rm(run.dir, { recursive: true, force: true });
+  }
+});
+
+test('restart facts flag a fractional attempt as not a positive whole number', async () => {
+  const script = fenceContaining(await readFile(DOC, 'utf8'), 'branch-stop several linked branches');
+  const run = await runFence(
+    script,
+    { '<agent>': 'bot', '<f>': F },
+    { [`restart-${F}.json`]: JSON.stringify(snapshotItem({ attempt: 1.5 })) },
+  );
+  try {
+    assert.equal(run.code, 0, run.out);
+    assert.ok(run.out.split('\n')[0].startsWith('attempt=invalid '), run.out);
+  } finally {
+    await rm(run.dir, { recursive: true, force: true });
+  }
+});
+
+test('the filter on the restart snapshot refuses an archived or keyless item', async () => {
+  const script = fenceContaining(await readFile(DOC, 'utf8'), 'cat > <work>/filter.jq');
+  const repos = JSON.stringify({ 'o/r': { projectIds: ['p'], default: 'main', push: true } });
+  const snapshots = [
+    snapshotItem({ attempt: 1, archived: true }),
+    snapshotItem({ attempt: 1, body: 'no task key here' }),
+  ];
+  for (const board of snapshots) {
+    const run = await runFence(
+      script,
+      { '<agent>': 'bot' },
+      { 'board.json': JSON.stringify(board), 'repos.json': repos },
+    );
+    try {
+      assert.equal(run.code, 0, run.out);
+      const line = await readFile(path.join(run.dir, 'filter.txt'), 'utf8');
+      assert.equal(line.trim(), 'o/r#7 skip not-task');
+    } finally {
+      await rm(run.dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test('the worktree main-checkout check refuses the main checkout from either lookup source', async () => {
+  const repo = await tempRepo();
+  const worktree = await linkedWorktree(repo, { branch: BRANCH });
+  try {
+    const script = fenceContaining(await readFile(DOC, 'utf8'), 'main-checkout');
+    const worktrees = repo.git('worktree', 'list', '--porcelain');
+    const files = { [`worktrees-${F}.txt`]: worktrees };
+    const refused = await runFence(script, { '<root>': repo.dir, '<worktree path>': repo.dir, '<f>': F }, files);
+    assert.equal(refused.code, 0, refused.out);
+    assert.equal(refused.out.trim(), 'main-checkout');
+    const reused = await runFence(script, { '<root>': repo.dir, '<worktree path>': worktree.dir, '<f>': F }, files);
+    assert.equal(reused.code, 0, reused.out);
+    assert.equal(reused.out.trim(), 'reuse');
+  } finally {
+    await worktree.cleanup();
+    await repo.cleanup();
+  }
+});
+
+test('a resume that may launch rechecks the worktree even when it stopped no thread now', async () => {
+  const writes = writeSection(await readFile(DOC, 'utf8'), '### Restart writes', '### Restart report');
+  assert.match(writes, /step 3 whenever a launch may follow/i);
+});
+
+test('write 11 checks cleanliness before a new launch into an existing worktree', async () => {
+  const section = writeSection(await readFile(DOC, 'utf8'), '11. **Thread.**', '12. **"Run thread"**');
+  assert.match(section, /git -C <worktree path> status --porcelain/);
+  assert.match(section, /uncommitted changes of an earlier attempt/i);
+});
+
+test('a set thread is judged live or dead before the repository gate', async () => {
+  const decide = writeSection(await readFile(DOC, 'utf8'), '### Decide', '### Record the thread');
+  const liveness = decide.indexOf('before the repository gate');
+  const row1 = decide.indexOf('| 1 |');
+  assert.ok(liveness >= 0, decide);
+  assert.ok(row1 > liveness, 'the set-thread liveness check comes before row 1');
+  assert.match(decide, /dead\.txt/);
+  assert.match(decide, /never searched without a `projectId`/);
+});
+
+test('the stuck recheck requires the launch key and a non-archived thread on both reads', async () => {
+  const doc = await readFile(DOC, 'utf8');
+  const step = writeSection(doc, '6. **The thread again, before any write.**', '7. **The restart.**');
+  assert.match(step, /exact launch key/i);
+  assert.match(step, /archived/);
+  const last = writeSection(doc, '**The thread, last.**', '**The decision.**');
+  assert.match(last, /archived/);
+  assert.match(last, /launch key/i);
+});
+
+test('the owner restart refuses a fractional board attempt before the mode check', async () => {
+  const mode = writeSection(await readFile(DOC, 'utf8'), '### Restart mode', '**The old thread.**');
+  assert.match(mode, /attempt=invalid/);
+  assert.match(mode, /positive whole number/);
+});
+
+test('the owner restart applies eligibility to the snapshot it writes', async () => {
+  const preconditions = writeSection(await readFile(DOC, 'utf8'), '### Restart preconditions', 'A **fresh** restart');
+  assert.match(preconditions, /Ready filter.*restart-<f>\.json/i);
+  assert.match(preconditions, /archived|task key/i);
+});
+
+test('the archived-care shortcut honors the head-review stop before its care entry', async () => {
+  const apply = writeSection(await readFile(TASK_RUN, 'utf8'), '**Apply.**', '**Care.**');
+  assert.match(apply, /Head review stopped/);
+  assert.match(apply, /, cleared/);
+  assert.ok(apply.indexOf('Head review stopped') < apply.indexOf('already open, ready and armed'), apply);
+});
+
+test('the archived care entry writes the line, watches and reports in order', async () => {
+  const apply = writeSection(await readFile(TASK_RUN, 'utf8'), '**Apply.**', '**Care.**');
+  const arming = apply.indexOf("this attempt's arming line");
+  const handoff = apply.indexOf('then hand off');
+  const watch = apply.indexOf('call the watch');
+  const report = apply.indexOf('send the care report');
+  assert.ok(arming >= 0 && handoff > arming && watch > handoff && report > watch, apply);
+});
+
+test('the lock wording keeps the reservation for a restarted item', async () => {
+  const write1 = writeSection(await readFile(DOC, 'utf8'), '1. **Label `blocked`.**', '2. **Restart comment');
+  assert.match(write1, /except its restart.*reached write 1/is);
+});
