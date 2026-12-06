@@ -1446,3 +1446,20 @@ test('a set thread checks branch overflow and several branches before dead', asy
   const dead = decide.indexOf('Only then is a `dead` verdict');
   assert.ok(overflow >= 0 && several > overflow && dead > several, decide);
 });
+
+test('a resume searches for the replacement before the resume model', async () => {
+  const doc = await readFile(DOC, 'utf8');
+  const find = doc.indexOf('### Find the replacement');
+  const resume = doc.indexOf('### Resume phase');
+  const preconditions = doc.indexOf('### Restart preconditions');
+  assert.ok(find >= 0 && find < resume && resume < preconditions, `${find} ${resume} ${preconditions}`);
+  const section = writeSection(doc, '### Find the replacement', '### Resume phase');
+  assert.match(section, /before the \[Resume phase\]/);
+  assert.match(section, /before any launch-only precondition/);
+  assert.match(section, /no \[Resume phase\].*read and no model check/is);
+  assert.match(section, /write 12/);
+  const pre = writeSection(doc, '### Restart preconditions', '### Restart writes');
+  assert.match(pre, /Find the replacement.*finds none/is);
+  const thread = writeSection(doc, '11. **Thread.**', '12. **"Run thread"**');
+  assert.match(thread, /Find the replacement.*answer/is);
+});
