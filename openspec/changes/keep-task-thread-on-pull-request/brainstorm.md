@@ -14,7 +14,7 @@ auto-merge (or reports it cannot be armed) until the pull request merges or clos
    sentence (queue mode, fresh context, like the plan report) and completes the line. The exact
    sequence, its recovery and the routing of later turns are in design.md (Care entry, Failures in the entry
    turn, Routing a turn), which supersede earlier wording in this file.
-2. **Watch.** On a wake the thread never calls the watch again.
+2. **Watch.** On a wake the thread does not call the watch again, except to repair a lost record of it (design.md).
 3. **On a PR wake** it follows the schema's finalize step 11 and its Monitoring, Ready gate, Review
    and Auto-merge rules (fix failed required checks, merge the base in for a conflict, address
    write-access comments and reviews, re-arm for a new head). Step 11 has no head review of its
@@ -112,7 +112,7 @@ its count of 5, the conductor's answers).
   turn, Routing a turn in a conductor run, A care turn), which is the single source; earlier wording
   of these decisions in this file was dropped. In short: an arming line with the head is written
   in the PR body right before the arming call, then one watch call (`until: "merged"`) and one care report, then
-  the line is completed; the thread never repeats the watch or the send on its own; turns are routed
+  the line is completed; a failed watch call is retried once and a lost record is repaired by calling it again (idempotent), and a send is never repeated without a lookup; turns are routed
   by the wake, `blocked`, the mark and the entry line; a care turn runs step 9's guard, step 11's
   Monitoring, Push and Ready gate rules, step 9's review of an unreviewed head, then the Review and
   Auto-merge rules, with the PR kept ready.
@@ -163,7 +163,7 @@ Source: criteria
 - Fix-attempt count kept in the pull request body (`## Conductor run`, per attempt, as the distinct full fix shas that reached the remote, from the draft PR on), not in `brainstorm.md` or the run mark (task's open choice); the same section's entry line marks care for the attempt.
 - In care, step 9's head review runs for every head no `Head review: ` line names, before re-arming; the PR stays ready and no auto-merge is disarmed (schema step 11 has no head review of its own; assumption corrected inside scope).
 - The care report is sent also when arming merged the PR at once, and the watch is called once there too (a refusal counts as the call); superseded wording that skipped the watch was dropped.
-- Care entry recorded in one PR-body line written before `pr-armed` and completed after the watch and the report; the body write is retried once, the watch and the send never on the thread's own, an unclear send is looked up and anything else unclear is asked of the owner (design.md, Failures in the entry turn).
+- Care entry recorded in one PR-body line written before `pr-armed` and completed after the watch and the report; the body write and the watch call are retried once, the send never without a lookup, an unclear send is looked up and anything else unclear is asked of the owner (design.md, Failures in the entry turn).
 - In care, every step 9 path that ends with a fast-forward push writes its `Head review:` line right after the push, so a checks wake repeats no work; a push that merged a remote change writes none and the merged head is reviewed afresh; arming still waits for the ready gate.
 - Care turns reread `finalize` in `openspec/schemas/superspec/schema.yaml`, since the change is archived.
 - A PR wake while `handoff` is `waiting` changes nothing; `pr-armed` is restored only after the answer handshake.

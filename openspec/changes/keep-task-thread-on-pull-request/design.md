@@ -60,11 +60,11 @@ change nothing in that turn and are said in the thread.
 
 1. **Arming.** When finalize first reaches its arming point in this attempt (step 10's or step 11's
    Auto-merge rule, whether it then makes the `gh pr merge --auto` call or finds auto-merge already on)
-   and the line of this attempt has no `; handed off.` yet, `task-run` writes (or rewrites)
+   and the line of this attempt does not yet hold the hand-off (`handed off` in either form, `; handed off.` or the completed `; handed off; watched and reported.`), `task-run` writes (or rewrites)
    `Care: attempt <n>, arming <sha> on <UTC time>.` (`<sha>` the full head the ready gate holds for at
    this arming point, the `--match-head-commit` sha; `<UTC time>` from `date -u +%Y-%m-%dT%H:%M:%SZ`).
    So when a resumed finalize arms another head, the line names the head actually armed. A failed
-   write means no arming call yet (retry the write as below). Once `; handed off.` is on the line,
+   write means no arming call yet (retry the write as below). Once the hand-off is on the line in either form,
    later arming points of the attempt (a care turn re-arming for a new head) never touch it. GitHub's `autoMergeRequest` alone never counts as
    this attempt's arming (it may be an earlier attempt's on a reused PR).
 2. **Hand-off.** When the flow has armed auto-merge or reports it cannot (the PR merged at once counts
@@ -120,7 +120,10 @@ in no contract), so the conductor writes `care` only for a thread that holds a w
 - **Writing the end.** The answer turn writes `; ended by the owner.` (or the whole line above when
   there is no line) before its answer handshake, while the mark still reads `waiting`; a failed write
   is retried once and then asks again with only "retry the write", so the mark never leaves
-  `waiting` before the end is on the PR body.
+  `waiting` before the end is on the PR body. That second question is posted while the first one's
+  `blocked` may still be on the issue, so it does not read the labels (Ask step 1): its comment
+  copies the marker line of the question it follows, empty or `Label blocked was already set.`, and
+  adds no label. The answer handshake then decides on `blocked` as it would have for the first.
 - Every entry question records what the turn did and saw, and the answer turn acts on that record and
   on the line, not on memory.
 
@@ -295,7 +298,9 @@ Every earlier row stays unchanged. `superspec-onboarding`'s conductor-row requir
   goes on with steps 2 and 3 for the same report in the same wake, now against "Run phase" implement, so a matching care report also
   gets `care`; a stop in that continuation records "Resume in phase: implement", the phase read back,
   not the board read's `plan`. Every later stop for that item in the same wake records the "Run
-  phase" last read back for it, never the board read's snapshot. The half-done check's fence gains a `<phase>` argument; its plan behaviour is
+  phase" last read back for it, never the board read's snapshot. When the `care` write or its read-back
+  fails, the phase is unknown: the item gets no later stop in that wake, and the next wake judges its
+  reports again. The half-done check's fence gains a `<phase>` argument; its plan behaviour is
   unchanged.
 - **Answer order** (Advance step 3 and the Switch table): `care` goes right after `act`, before
   `not-idle`. `report-only` names "a matching report for a phase after implement".
