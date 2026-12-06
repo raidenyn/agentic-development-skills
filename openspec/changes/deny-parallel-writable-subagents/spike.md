@@ -8,7 +8,8 @@ path and the D7 branch it takes. Payloads are saved with paths replaced by `/REP
 - Claude Code: `tests/support/fixtures/claude-spike/` (26 files). They are **not** in
   `tests/support/fixtures/claude/`, because `tests/integrations/hook-runtime/claude-adapter.test.mts`
   ("every recorded fixture has an expectation") fails on any file there without an expectation. Task 2
-  moves the ones its adapter tests read into `claude/` together with their expectations.
+  moved the ones its adapter tests read into `claude/` with their expectations; a fixture name below
+  that is not in `claude-spike/` is in `claude/`.
 - OpenCode: `tests/support/fixtures/opencode/` (new names only: `execute.before-subagent-continue.json`,
   `execute.after-subagent-continue.json`, `event.inbox-background-result.json`,
   `event.inbox-background-result-continued.json`, `handler.turn.end-child.json`,
