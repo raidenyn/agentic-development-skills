@@ -6,7 +6,7 @@
 
 - [x] 2.1 Add the resume phase fence, the head read and the change folder fences (design D4) with tests: plan, empty, implement, care, closeout, no branch, pull requests open, closed, merged and none, one active, one archived and several folders
 - [x] 2.2 Change Restart preflight and preconditions to the model and the conditions of the resume phase, and the Restart intro, which says that it never runs as part of a wake
-- [ ] 2.3 Change writes 2, 3, 7, 10 and 11 and the `## Restart` report (design D6), and test the restart comment with its `Reason:` line
+- [x] 2.3 Change writes 2, 3, 7, 10 and 11 and the `## Restart` report (design D6), and test the restart comment with its `Reason:` line
 - [x] 2.4 Make the Apply text's last field `Change folder: <change folder>`, filled by Switch and by Restart (design D7), and test the filled line for an active and an archived folder
 
 ## 3. Dead threads (Repair)
