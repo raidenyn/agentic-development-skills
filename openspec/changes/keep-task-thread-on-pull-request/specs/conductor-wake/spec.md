@@ -1,0 +1,93 @@
+## MODIFIED Requirements
+
+### Requirement: Answer order
+Advance SHALL answer each judged report with the first that applies, in this order: finish a half-done switch; stop for a foreign sender or a later attempt; already handled; act; care; not idle yet; stop for another mismatch; report only. A report from an earlier attempt is answered `earlier-attempt` before this order applies.
+
+#### Scenario: Half-done switch
+- **WHEN** the recorded thread's report for the current attempt is judged, the thread holds the apply message for this launch key and head, and "Run phase" is plan
+- **THEN** "Run phase" is set to implement, and nothing is sent or switched
+
+#### Scenario: Care before report only
+- **WHEN** the recorded thread's implement report for the current attempt matches on an item in "Run phase" implement
+- **THEN** it is answered `care`, not `report-only`
+
+### Requirement: Already handled
+A report from the recorded thread for the current attempt whose phase is earlier than "Run phase" SHALL be acknowledged as a line in the wake's report. Nothing MUST be written or sent to the task thread.
+
+#### Scenario: Repeated report
+- **WHEN** R1's plan report arrives again from its recorded thread after "Run phase" became implement
+- **THEN** the wake's report acknowledges it, and nothing is written or sent
+
+#### Scenario: Repeated care report
+- **WHEN** R1's implement report arrives again from its recorded thread after "Run phase" became care
+- **THEN** it is answered `handled`, and nothing is written or sent
+
+### Requirement: Other mismatches and report only
+A report from the recorded thread for the current attempt whose `seq` or head does not match, or whose phase is later than "Run phase", SHALL stop the task as above. A malformed report, a report for an issue that is not a task on this board or whose claim is incomplete, and a matching report for a phase after implement SHALL be reported only, as not handled in M1.
+
+#### Scenario: Head moved
+- **WHEN** the recorded thread's newest plan report names a head that is not the remote head of the claimed branch (the linked branch, or the head branch of the issue's own closing pull request)
+- **THEN** the task is stopped and reported
+
+#### Scenario: Implement report with a wrong seq
+- **WHEN** the recorded thread sends `phase=implement seq=3` for the current attempt on an item in "Run phase" implement
+- **THEN** the task is stopped with the reason "seq=3, but phase implement expects seq=2"
+
+#### Scenario: Implement report with a moved head
+- **WHEN** the recorded thread's implement report names a head that is not the remote head of the claimed branch
+- **THEN** the task is stopped with the head reason, and "Run phase" stays implement
+
+### Requirement: Wake report
+Every wake SHALL end with a report that lists:
+- the trigger;
+- the items repaired, with each action;
+- the threads settled, and every issue labelled for a merge that left it open;
+- the items started, with their thread ids;
+- the items not started, each with its reason;
+- the answer given to each report, `earlier-attempt` and `care` included;
+- half-made claims;
+- the state of the triggers when this wake changed them or checked them;
+- gaps with their owner steps.
+
+#### Scenario: Wake with nothing to do
+- **WHEN** nothing needs repair or settling, no item is startable, and no report is pending
+- **THEN** the report says so and lists every skipped item with its reason
+
+#### Scenario: Earlier-attempt answer listed
+- **WHEN** a wake answers a report `earlier-attempt`
+- **THEN** the Report answers list holds the issue, the message id, the sender and `earlier-attempt`
+
+#### Scenario: Care answer listed
+- **WHEN** a wake answers a report `care`
+- **THEN** the Report answers list holds the issue, the message id, the sender, `care` and the thread id
+
+## ADDED Requirements
+
+### Requirement: Care on a matching implement report
+When a report has phase implement, "Run phase" is implement, the sender is "Run thread", the attempt is "Attempt", `seq` is 2 and `head` equals the remote head of the claimed branch (the linked branch, or the head branch of the issue's own closing pull request), the conductor SHALL write "Run phase" `care` and read it back, and answer `care`. It MUST NOT wait for the thread to be idle, switch its model or send it anything. A failed write or read-back SHALL be reported and the report judged again at the next wake.
+
+#### Scenario: Matching care report
+- **WHEN** R1 is in "Run phase" implement and its recorded thread sends `phase=implement seq=2` for the current attempt with the claimed branch's remote head
+- **THEN** "Run phase" reads care, the wake's report lists R1 as `care`, and the thread receives no message and no model switch
+
+### Requirement: Switch decision fence
+`skills/project-conductor/references/run-github.md` SHALL hold one documented `jq` fence, in Switch, run twice in the existing order. Without a remote head it prints `stop` with the Stop reason for a later phase or a `seq` mismatch, else `read-head`; the remote head SHALL NOT be read before that. After a successful head read, with the head and the remote head, it prints `stop` for a head mismatch, `wait` for a plan report, `care` for an implement report, else `report-only` "not handled in M1". The integration tests SHALL run that fence.
+
+#### Scenario: Fence routes an implement report
+- **WHEN** the fence runs with phase implement, "Run phase" implement, `seq` 2 and a head equal to the remote head
+- **THEN** it prints `care`
+
+#### Scenario: Wrong seq stops before the head read
+- **WHEN** the fence runs without a remote head for phase implement, "Run phase" implement and `seq` 3
+- **THEN** it prints the `seq` stop, and no head is read
+
+### Requirement: Half-done switch found for an implement report
+When "Run phase" is plan and the "Run thread"'s report for the current "Attempt" has phase implement, Switch's half-done check SHALL match the apply message by its `Launch key:` line alone; for a plan report it SHALL match both the `Launch key:` and `Head:` lines. On a match the conductor SHALL answer `finish-switch`, write "Run phase" implement and read it back, then judge the same report in the same wake against "Run phase" implement.
+
+#### Scenario: Care report after a lost implement write
+- **WHEN** the apply instruction was sent for head A, the "Run phase" write failed, and the thread's care report names head B, the remote head
+- **THEN** the wake answers `finish-switch`, writes "Run phase" implement, then answers the report `care` and writes "Run phase" care
+
+#### Scenario: Plan report keeps the head match
+- **WHEN** "Run phase" is plan and the thread holds an apply message for another head than the plan report's
+- **THEN** the half-done check does not match
