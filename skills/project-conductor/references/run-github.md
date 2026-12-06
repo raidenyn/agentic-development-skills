@@ -995,7 +995,7 @@ Which writes run:
 
 - **Fresh:** all, in order. Writes 4 and 9 always run.
 - **Resume, "Attempt" still `<n>` − 1:** as fresh; writes 3, 4, 5 and 9 run as on a fresh restart, each skipped by its read-back, and write 2 is skipped. No new thread can exist yet, because the launch (write 11) comes after write 6.
-- **Resume, "Attempt" already `<n>`:** the claim was reset after the old thread stopped. Write 3 runs its step 1 whenever a launch may follow, its step 2, and its step 3 only when step 2 stopped the old thread now. A resume that reuses the new thread launches nothing: it runs only step 2 and never step 3, so the new thread's own uncommitted work is never checked. Write 4 is skipped. Write 5 is skipped when "Run thread" names a thread that `t3_thread_read` titles `<new key>`. Write 9 runs only when the agent is not assigned. Writes 6 to 8 are skipped by their read-backs; write 10 keeps the branch and, in `implement` and `care`, reads the head and the change folder whenever a launch may follow.
+- **Resume, "Attempt" already `<n>`:** the claim was reset after the old thread stopped. Write 3 runs its step 1 whenever a launch may follow, its step 2, and its step 3 only when step 2 stopped the old thread now. A resume that reuses the new thread launches nothing: it runs only step 2 and never step 3, so the new thread's own uncommitted work is never checked. Write 4 is skipped. Write 5 is skipped when "Run thread" names a thread that `t3_thread_read` titles `<new key>`. Write 9 runs only when the agent is not assigned. Writes 6 to 8 are skipped by their read-backs. Write 10 is skipped when write 11 reuses the new thread; otherwise it keeps the branch and, in `implement` and `care`, reads the head and the change folder whenever a launch may follow.
 - **Finish:** only write 14.
 
 A resume decides by the board, not by the thread search, which is not exhaustive (see [Decide](#decide)). The claim time is thus reset exactly once, always after the old thread stopped, and a plan report the new thread already sent stays collected.
@@ -1085,13 +1085,13 @@ gh issue comment <issue> --repo <repo> --body-file <work>/restart-<f>.md
    gh issue edit <issue> --repo <repo> --add-assignee <agent>
    ```
 
-10. **Branch.** A `<branch>` from the facts is kept, with its commits and pull request:
+10. **Branch.** When "Run thread" names a thread that `t3_thread_read` shows not archived and titled `<new key>`, write 11 reuses it: skip this write, and read neither the head nor the change folder. Otherwise a `<branch>` from the facts is kept, with its commits and pull request:
 
     ```bash
     gh api repos/<repo>/git/ref/heads/<branch> --jq .object.sha 2> <work>/err     # the remote head
     ```
 
-    Exit 0: the branch is kept. In `implement` and `care`, whenever a launch may follow, take the head from this read and the change folder again as [Resume phase](#resume-phase) does, and put that answer into the instruction. A failure with `HTTP 404` in `<work>/err` then stops before the launch in `implement` and `care`, worktree or not, since `Head:` needs a remote head, with the owner step "Restore or push the branch `<branch>`, then run the same command". In `plan`, a 404 stops with that owner step only when write 3 found no `<worktree path>`; with one, the new thread works there and pushes the branch itself. When "Run thread" already names the new thread (write 11 reuses it), the head and folder are not read for an instruction, and a 404 from this read-back does not stop. Any other failure stops with the error. With no claimed branch, create and link one exactly as write 5 of [Writes](#writes) does, with the branch name of [Writes](#writes) computed on `restart-<f>.json`.
+    Exit 0: the branch is kept. In `implement` and `care`, whenever a launch may follow, take the head from this read and the change folder again as [Resume phase](#resume-phase) does, and put that answer into the instruction. A failure with `HTTP 404` in `<work>/err` then stops before the launch in `implement` and `care`, worktree or not, since `Head:` needs a remote head, with the owner step "Restore or push the branch `<branch>`, then run the same command". In `plan`, a 404 stops with that owner step only when write 3 found no `<worktree path>`; with one, the new thread works there and pushes the branch itself. Any other failure stops with the error. With no claimed branch, create and link one exactly as write 5 of [Writes](#writes) does, with the branch name of [Writes](#writes) computed on `restart-<f>.json`.
 
 11. **Thread.** When "Run thread" names a thread that `t3_thread_read` shows not archived and titled `<new key>`, it is found: reuse it. Otherwise search the repository's T3 project as [Look before claiming](#look-before-claiming) does: `t3_thread_search` with `query` `<new key>`, `projectId` `<project of repo>` and `limit` 50, titles compared exactly. One exact match is reused. A failed search, 50 matches, or several exact matches stop the restart with `blocked` kept and launch nothing. With none, launch it with `t3_thread_launch`, as write 6 of [Writes](#writes) does except for the attempt, the model and instruction, and the workspace:
 
@@ -1103,6 +1103,14 @@ gh issue comment <issue> --repo <repo> --body-file <work>/restart-<f>.md
      "workspaceStrategy": {"type": "existing_worktree", "worktreePath": "<worktree path>"},
      "clientRequestId": "<repo>#<issue> attempt <n>"}
     ```
+
+    Before launching in `implement` and `care`, when write 3 found a `<worktree path>`, check that the worktree holds the exact head read at write 10, as the head check of write 3 step 3 does:
+
+    ```bash
+    git -C <worktree path> fetch origin <branch> && git -C <worktree path> merge-base --is-ancestor <head> HEAD
+    ```
+
+    A failure stops the restart with `blocked` kept and the owner step "Run `git -C <worktree path> pull --ff-only origin <branch>`, then run the same command."
 
     With no `<worktree path>` from write 3, `workspaceStrategy` is Claim's `{"type": "worktree", "baseRef": "origin/<branch>", "branch": "<branch>", "startFromOrigin": true}`. The `existing_worktree` form is needed because git refuses a second worktree on a branch that is checked out. `modelSelection` and `message` are the resume phase's: in `plan`, the plan model and [Start](#start) with `<attempt>` `<n>` and `<restart sentences>` the attempt paragraph of [Instructions](#instructions); in `implement` and `care`, the implement model and [Apply](#apply) with `<attempt>` `<n>`, and `<head>` and `<change folder>` taken at write 10. `clientRequestId` is `<new key>`, so after an error or a lost answer the same launch returns the same thread. Read back with `t3_thread_read` on the answer's `threadId`: `title` is `<new key>` and `branch` is `<branch>`.
 

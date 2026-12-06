@@ -209,3 +209,25 @@ test('the old thread fence reads the restart comment with its reason', async () 
     await rm(run.dir, { recursive: true, force: true });
   }
 });
+
+/** The text of one numbered write, from its line to the line of the next write. */
+function writeSection(doc: string, first: string, next: string): string {
+  const start = doc.indexOf(first);
+  const end = doc.indexOf(next, start + first.length);
+  assert.ok(start >= 0 && end > start, `missing ${first} or ${next}`);
+  return doc.slice(start, end);
+}
+
+test('write 10 decides reuse before it reads the branch head', async () => {
+  const section = writeSection(await readFile(DOC, 'utf8'), '10. **Branch.**', '11. **Thread.**');
+  const reuse = section.indexOf('write 11 reuses it');
+  const head = section.indexOf('gh api repos/<repo>/git/ref/heads/<branch>');
+  assert.ok(reuse >= 0, section);
+  assert.ok(head > reuse, `the reuse check comes before the head read:\n${section}`);
+});
+
+test('write 11 checks the existing worktree holds the launch head', async () => {
+  const section = writeSection(await readFile(DOC, 'utf8'), '11. **Thread.**', '12. **"Run thread"**');
+  assert.match(section, /git -C <worktree path> merge-base --is-ancestor <head> HEAD/);
+  assert.ok(section.includes('git -C <worktree path> pull --ff-only origin <branch>'), section);
+});
