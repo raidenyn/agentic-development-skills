@@ -50,7 +50,7 @@ Runs that are not on a settled turn summary are counted apart on the same line: 
 
 ## Blocked turn ends
 
-**Counts.** Turn-end runs whose failure was charged a block: the record carries `block_n`, this block's number, counting earlier charges of the same failure. A charged block is not proof of delivery: it means the turn end was held back by the failing verify, not that the change the agent was asked to make was delivered. Turn ends that were not blocked because a limit was reached are counted apart: the record carries `block_limit`, the `maxBlocks` or session backstop that stopped the block. Only a failed turn-end run can carry either field.
+**Counts.** Turn-end runs whose failure was charged a block: the record carries `block_n`, this block's number, counting earlier charges of the same failure. A charged block is not proof of delivery: the gate charges the block before returning it, and a later refund (a newer turn starting first, or the block becoming a notice) does not show in the record, so the count can be higher than the blocks the agent actually received. Turn ends that were not blocked because a limit was reached are counted apart: the record carries `block_limit`, the `maxBlocks` or session backstop that stopped the block. Only a failed turn-end run can carry either field.
 
 **Shows in.** `--section verify`: "blocked turn ends" (charged blocks) and "turn ends not blocked, limit reached". The line is `blocked turn ends: 37; turn ends not blocked, limit reached: 0`.
 
