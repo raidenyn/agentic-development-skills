@@ -15,8 +15,8 @@ relies on. Task #43 is its first part.
   `watch_pull_request` with `until: "merged"` once, sends one care report
   (`phase-done <repo>#<issue> attempt=<n> phase=implement seq=2 head=<sha>` with the wake sentence,
   queue mode, fresh context), completes the line and ends the turn. A step whose outcome is unclear is
-  looked up or asked of the owner, never repeated blind; care can be ended by the owner only
-  before any send. On each later PR wake it follows the
+  looked up or asked of the owner, never repeated blind; an entry question can end care only
+  before any send, and the bounded-fixing Ask's "take over" ends it at any time. On each later PR wake it follows the
   schema's finalize step 11 and its rules and does not call the watch again, except to repair a
   watch whose record was lost (the call with `until: "merged"` is idempotent); a head that no
   `Head review:` line names gets step 9's head review before auto-merge is re-armed for it, with the
@@ -72,6 +72,7 @@ None.
 
 ## Impact
 
+- `skills/task-run/references/ask-owner-github.md` (step 6: the archived `brainstorm.md`).
 - `skills/task-run/SKILL.md` (Rules, Hand-offs; kept within its 85-line cap and "say only when to
   hand off") and a new `skills/task-run/references/care-github.md` with the care steps.
 - `skills/project-conductor/SKILL.md` (Advance) and `skills/project-conductor/references/run-github.md`

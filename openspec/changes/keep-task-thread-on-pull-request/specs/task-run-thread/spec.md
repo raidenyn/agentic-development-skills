@@ -247,7 +247,7 @@ In a conductor run, from the draft pull request on (finalize steps 8 to 11), `sk
 - **THEN** the thread lists the new sha under `- attempt 2, <root cause>:` and pushes the fix
 
 ### Requirement: Bounded fixing in care
-When a required check fails for a root cause whose count for the current attempt is already 5, the thread SHALL push no further fix for it and SHALL ask the owner by the decision policy's bounded-fixing row, offering "go on", which starts a new ledger line for that root cause with a count of 0, or "take over", which writes `; ended by the owner.` (the whole line `Care: attempt <a>; ended by the owner.` when there is none) before the handshake; the bound SHALL read only the newest line of a root cause, an existing line of the same failure SHALL be reused, and a merge made only to resolve a conflict SHALL NOT be listed; an unpushed fix commit SHALL stay local and unpushed until the answer. A failure that looks unrelated to the change SHALL keep the policy's existing row.
+When a required check fails for a root cause whose count for the current attempt is already 5, the thread SHALL push no further fix for it and SHALL ask the owner by the decision policy's bounded-fixing row, offering "go on", which starts a new ledger line for that root cause with a count of 0, or "take over", which writes `; ended by the owner.` (the whole line `Care: attempt <a>; ended by the owner.` when there is none) before the handshake; the bound SHALL read only the newest line of a root cause, the newest existing line of the same failure SHALL be reused, and a merge made only to resolve a conflict SHALL NOT be listed; an unpushed fix commit SHALL stay local and unpushed until the answer. A failure that looks unrelated to the change SHALL keep the policy's existing row.
 
 #### Scenario: Two fixes in one push
 - **WHEN** four fixes for a root cause have landed and the thread holds two new fix commits for it
@@ -272,7 +272,7 @@ Without a run mark, the thread SHALL send no care report, write no `## Conductor
 - **THEN** the `task-run` skill loads and the thread follows `references/care-github.md`
 
 ### Requirement: Questions in care recorded in the archived brainstorm
-A question asked, or an answer given, after the change is archived SHALL be written under `## Questions to the owner` in the archived `brainstorm.md`; `skills/task-run/references/ask-owner-github.md` SHALL say so.
+A question asked, or an answer given, after the change is archived SHALL be written under `## Questions to the owner` in the archived `brainstorm.md`; `skills/task-run/references/ask-owner-github.md` SHALL say so. From the arming line on, that entry SHALL be committed locally and pushed only with the next fix, never on its own.
 
 #### Scenario: Bounded-fixing Ask after archive
 - **WHEN** the thread asks the owner in care

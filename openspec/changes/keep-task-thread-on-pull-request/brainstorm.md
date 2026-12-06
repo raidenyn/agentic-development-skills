@@ -221,21 +221,5 @@ Source: criteria
 - Design review (second) record: open after check (retry question loses the not-posted prefix; failed PR lookup drops a wake; uncertain finish-switch read-back) in design, cleared by the owner on 2026-12-06 ("B and use Fable for review"). Resolutions: a failed end write is told to the owner in the thread with no new question, the mark and labels untouched, so the one answer handshake decides on `blocked` as for the first question; a failed PR lookup is retried once and then asks the owner; a failed or unread "Run phase" write of a wake (`finish-switch` or `care`) gives the item no continuation and no later stop in that wake. Low: route 1 leaves the mark as the answer handshake leaves it, without restoring `pr-armed`.
 - Design review (second): 5 rounds, owner cleared
 - Reviewer: Fable (claude-fable-5-2) for the remaining planning reviews, from the third design review on (owner instruction in the thread, 2026-12-06: "B and use Fable for review"); it replaces opencode/openai/gpt-6.2-sol#medium for those reviews.
-
-## Open Questions
-
-None.
-
-## Questions to the owner
-
-### 2026-12-06: Proposal review stopped after the check round
-The proposal review hit its 5-round cap, and the check round left six high findings open (listed above under "Decided without you"). How should the run go on?
-Answer (2026-12-06): A — clear the stop and resolve all six findings in the design, specs and tasks.
-
-### 2026-12-06: Design review stopped after the check round
-The design review hit its 5-round cap, and the check round left four high findings open (listed above under "Decided without you"), all in recovery after a failure or a crash. How should the run go on?
-Answer (2026-12-06): "Make 5 more rounds" — the stop is cleared; the four findings are fixed and the design is reviewed again for up to 5 rounds.
-
-### 2026-12-06: Second design review stopped after the check round
-The second design review hit its 5-round cap, and the check round left three high findings open (listed above under "Decided without you"): the thread-only retry question and the `blocked` label, a failed PR lookup dropping a wake, and an uncertain `finish-switch` read-back. How should the run go on?
-Answer (2026-12-06): "B and use Fable for review" — the stop is cleared; the three findings are fixed and the design is reviewed again for up to 5 rounds, with Fable as the reviewer.
+- Design review (third), on Fable: round 1 (3 high: routing held answers and instructions behind `blocked`; PR lookup on a reused branch; a required `head-review` check deadlocking care), round 2 (1 high: the `phase-unknown` skip not reaching foreign-sender stops), round 3 (1 high: the end-of-care write ordered after the handshake), all fixed by you; round 4 had no critical or high finding. Round 4 lows fixed: host notices of waited work are not owner messages; a failed label read is retried once; the arming sha read with `gh pr view --json headRefOid` and care brainstorm entries ride with the next fix push from the arming line on; the stale "end care" parenthetical dropped; ending before the report listed for #44; the newest ledger line is reused; the failed-write report's answer named; the route-3 go-on told apart by the thread's last note; `ask-owner-github.md` in the proposal's Impact; the `Phase:` line of "Apply instruction: leading command" updated in the main spec at implementation. Left: `openspec validate --strict` length warnings on long requirements (plain validation passes).
+- Design review (third): 4 rounds, clean

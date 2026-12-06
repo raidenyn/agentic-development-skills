@@ -67,7 +67,8 @@ again"), so a wake that needed a fix is never dropped silently: the question hol
    Auto-merge rule, whether it then makes the `gh pr merge --auto` call or finds auto-merge already on)
    and the line of this attempt is absent or is the bare arming line (anything after `on <UTC time>` (`; handed off.`, `; handed off; watched.`, the completed line or `; ended by the owner.`) protects it), `task-run` writes (or rewrites)
    `Care: attempt <n>, arming <sha> on <UTC time>.` (`<sha>` the full head the ready gate holds for at
-   this arming point, the `--match-head-commit` sha; `<UTC time>` from `date -u +%Y-%m-%dT%H:%M:%SZ`).
+   this arming point, the `--match-head-commit` sha, read with `gh pr view <n> --json headRefOid`,
+   never `git rev-parse HEAD`, which may hold an unpushed brainstorm commit; `<UTC time>` from `date -u +%Y-%m-%dT%H:%M:%SZ`).
    So when a resumed finalize arms another head, the line names the head actually armed. A failed
    write means no arming call yet (retry the write as below). Once the line holds anything after the arming part,
    later arming points of the attempt (a care turn re-arming for a new head) never touch it. GitHub's `autoMergeRequest` alone never counts as
@@ -171,12 +172,13 @@ line it resumes the implement phase, which retries the follow-up write.
    first writes the end, on the PR whose number the question records (every question asked in the
    entry or in care records it), then runs the handshake; a failed write, or a failed read of that PR,
    is retried once and then told to the owner as in "Writing the end", the mark left `waiting`.
-   An owner's go-on after a route-3 hold answers no recorded question (the mark is not `waiting`), so
-   no handshake runs for it.
+   An owner's go-on after a route-3 hold (the thread's last note in its thread is that hold) answers
+   no recorded question, so no handshake runs for it.
 
    A PR wake is the host's watch notice (T3's message for the watched pull request, sent by no thread
-   and no user); a message from another thread is neither a wake nor the owner's; every other
-   message is the owner's. An owner's message in a thread whose title does not match the mark follows
+   and no user); a message from another thread is neither a wake nor the owner's; a host notice of
+   the thread's own waited work (a subagent or a background command it started) continues that
+   turn's work and is neither; every other message is the owner's. An owner's message in a thread whose title does not match the mark follows
    Hand-offs as today.
 1. **The task's PR is merged or closed** (the PR lookup of Care entry, which counts a merged or closed
    PR only when it holds this attempt's line; with no PR yet this route does not apply), a wake or an
@@ -188,14 +190,15 @@ line it resumes the implement phase, which retries the follow-up write.
    finished, and the conductor's Settle step handles the merged work.
 2. **After an owner's answer:** it goes on at once by route 4, as the requirement "Go on after the
    owner's answer" says: route 3 never holds an owner's message.
-3. **A PR wake while `blocked` is on the issue** (labels read with `gh issue view <n> --repo <repo> --json labels`; a failed read counts as `blocked`, the safe
-   side, as Ask step 1 takes it)
+3. **A PR wake while `blocked` is on the issue** (labels read with `gh issue view <n> --repo <repo> --json labels`; a failed read is retried once, and a second
+   failure counts as `blocked`, the safe side, as Ask step 1 takes it, the note then saying the labels
+   could not be read)
    and the mark is not `waiting`: a conductor stop (its label may come without its comment) or the
    owner holds the issue, so the wake changes nothing on GitHub; the thread says in its thread "This
    pull request wake was not handled because `blocked` holds the issue; tell this thread to go on once
    the hold is lifted." and ends the turn. The owner's go-on is an owner's message: it goes on by
    route 4 (a care turn, which handles the PR's state as it is then). This runs before any other
-   GitHub write.
+   GitHub write of a care turn.
 4. **The mark's phase.** `plan`: go on in planning, as today. `implement`, by the entry line of the
    current attempt:
    - **No line:** go on in the implement phase as today: the OpenSpec skill resumes at its first step
@@ -211,8 +214,7 @@ line it resumes the implement phase, which retries the follow-up write.
      step 4. When the turn is a PR wake, it then also handles that wake as a care turn (below), so a
      failed check that woke it is not dropped.
    - **`; watched.` without completion:** the watch was made. Look up the report as in "Failures in
-     the entry turn": found, complete the line; not found, ask the owner as for a send not found
-     (end care only when the question records that no send call was made). When the turn is a PR wake and the line is then complete, it also handles that wake as a
+     the entry turn": found, complete the line; not found, ask the owner as for a send not found. When the turn is a PR wake and the line is then complete, it also handles that wake as a
      care turn.
    - **`; ended by the owner.`:** the owner took the PR over: every turn of this attempt changes
      nothing.
@@ -285,7 +287,7 @@ conductor instruction, so `task-run`'s description gains a trigger: a pull reque
 answer in a task thread whose worktree has the conductor run mark. `SKILL.md`'s Hand-offs › Care then
 points to `references/care-github.md`. Questions and answers asked in care are written to the archived
 `brainstorm.md` (the change is archived by then); `ask-owner-github.md` step 6 says "the change's
-`brainstorm.md`, the archived one once archived". In care, the entry is committed locally and rides
+`brainstorm.md`, the archived one once archived". From the arming line on, the entry is committed locally and rides
 with the next fix push; it is never pushed on its own (that would move the head the report or the
 `Head review:` line names); a PR that merges with no later fix keeps the question and the answer in
 the issue's comments.
@@ -304,7 +306,7 @@ section, one line per attempt and root cause lists one sha per fix:
 required check's root cause, or a merge of the base that is that fix; a merge made only to resolve
 a conflict is not a fix for this bound (the policy row is about a failing required check) and is
 never listed. Before
-opening a line the thread reads the lines of its attempt and reuses the one whose root cause is the
+opening a line the thread reads the lines of its attempt and reuses the newest one whose root cause is the
 same failure (the same check and the same failing test or error), so a reworded cause opens no
 fresh count. Before its
 first push the thread lists the fix's full sha, unless already listed; a failed body write means no
@@ -327,7 +329,8 @@ landed move to the new line when it is written; or
 `Care: attempt <n>; ended by the owner.` when there is none yet (the Ask may come before arming), so
 the thread changes nothing for the rest of the attempt (the answer order of Routing › step 0). After
 the care report, "Run phase" stays `care` for a thread that no longer acts: the owner chose to take
-the PR over, which the bounded Ask exists for; listed in the PR as input for #44, which reads `care`. So when a required check fails again
+the PR over, which the bounded Ask exists for; listed in the PR as input for #44, which reads `care`. Ended before the report, "Run phase"
+stays `implement` with a `pr-armed` thread that acts on nothing; also listed for #44. So when a required check fails again
 after five landed fixes, no sixth lands. A restarted attempt reuses the pull request but writes its own lines. The count
 covers every fix of a failing required check in a conductor run from the draft pull request on
 (finalize steps 8–11, before and after arming), as the policy row's "counted across pushes for the
@@ -358,10 +361,14 @@ Every earlier row stays unchanged. `superspec-onboarding`'s conductor-row requir
   ids from `<work>/fields.json` as in Act step 4, and read it back with
   `reread <owner> <name> <issue> <work>/after-<owner>-<name>-<issue>.json` and the state print of
   Claim: `run-phase=care`. Answer `care`. No idle wait, no change folder, no switch, no send. A failed
-  write or read-back is reported like a failed Act step: nothing more is written, and the report is
+  write or read-back is reported like a failed Act step, with the answer `care` and the failed
+  write as its detail: nothing more is written, and the report is
   judged again at the next wake (it is still the newest kept report).
 - **Wake report.** The Report answers line's answer list gains `care`, with the item's thread id as
-  its detail, and `phase-unknown`, with the failed write as its detail.
+  its detail, and `phase-unknown` for a later report of an item whose write failed, with the item's
+  failed answer as its detail. The requirement "Apply instruction: leading command" of
+  `conductor-wake` names the lines Switch looks up; the implementation adds `Phase:` to that list in
+  the main spec with the other spec updates of this change.
 - **Half-done switch with an implement report.** If Act sent the apply instruction but its "Run phase"
   write failed, the thread can ship and send its care report while "Run phase" still reads `plan`.
   The Judge routes that report `check` (implement ranks above plan), and today's half-done check
