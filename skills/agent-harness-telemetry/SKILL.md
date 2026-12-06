@@ -17,7 +17,7 @@ Each host sends its own OTLP records: Claude Code and OpenCode export session, p
 
 ## Host wiring
 
-This is per machine, in user-level files. A repository cannot do it: Claude Code ignores the exporter variables in a repository's `.claude/settings.json`, and the harness settings file lives outside the repository. The receiver base URL below is `http://agent-stats:4318`, the dev server's; use your own receiver's base URL in all three places.
+This is per machine, in user-level files: set the host variables in the user-level settings so every repository on the machine sends. The harness settings file is user-level and outside the repository, so a repository cannot point the harness at a receiver. The receiver base URL below is `http://agent-stats:4318`, the dev server's; use your own receiver's base URL in all three places.
 
 ### Claude Code
 
@@ -87,7 +87,7 @@ The endpoint is usable only when that path is a regular file, parses as an objec
 
 ### Proxy
 
-OpenCode's plugin runs on Bun, whose `fetch` honours `HTTP_PROXY` and `HTTPS_PROXY`: when OpenCode runs behind a proxy, list the receiver in `NO_PROXY`. Claude Code hooks run on Node, whose `fetch` ignores those variables.
+OpenCode's plugin runs on Bun, whose `fetch` honours `HTTP_PROXY` and `HTTPS_PROXY`: when OpenCode runs behind a proxy, list the receiver in `NO_PROXY`. Claude Code hooks run on Node, whose `fetch` ignores those variables unless `NODE_USE_ENV_PROXY=1` is set (or `--use-env-proxy` is passed).
 
 ## Onboard a repository
 

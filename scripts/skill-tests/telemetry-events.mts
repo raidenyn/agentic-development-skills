@@ -7,6 +7,7 @@
 // `| Field | Never sent values |` table gives the values that are never sent;
 // `## Phase report` holds a `| Phase |` table. A row counts only when its first cell is one
 // backticked name. A level-2 heading ends a section; a `### Never sent` heading does not.
+// A fenced code block is an example for a reader, so its lines are skipped.
 
 export interface FieldSpec {
   type: string;
@@ -137,6 +138,10 @@ function readTableLine(state: ParseState, line: string): void {
   else readRow(state, cells, name);
 }
 
+function isFence(line: string): boolean {
+  return line.trim().startsWith('```');
+}
+
 export function parseEvents(markdown: string): EventsView {
   const state: ParseState = {
     events: new Map(),
@@ -147,7 +152,13 @@ export function parseEvents(markdown: string): EventsView {
     table: null,
     fieldsSeen: false,
   };
+  let fenced = false;
   for (const line of markdown.split('\n')) {
+    if (isFence(line)) {
+      fenced = !fenced;
+      continue;
+    }
+    if (fenced) continue;
     const heading = /^## (.+)$/.exec(line);
     if (heading === null) readTableLine(state, line);
     else startSection(state, heading[1]);

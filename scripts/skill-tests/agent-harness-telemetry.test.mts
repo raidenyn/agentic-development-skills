@@ -103,6 +103,31 @@ test('ignores rows outside the event tables', () => {
   assert.deepEqual(compareEvents(contractView(CONTRACT), parseEvents(withNotes)), []);
 });
 
+test('a fenced block inside an event section is not read as a table or a heading', () => {
+  const withExample = SAMPLE.replace(
+    '\n### Never sent',
+    [
+      '',
+      'For example:',
+      '',
+      '```md',
+      '## `harness.other`',
+      '| Field | Type | Presence | Values | Meaning |',
+      '| --- | --- | --- | --- | --- |',
+      '| `bogus` | string | always | free | x |',
+      '```',
+      '',
+      '### Never sent',
+    ].join('\n'),
+  );
+  assert.deepEqual(compareEvents(contractView(CONTRACT), parseEvents(withExample)), []);
+});
+
+test('a fenced block inside the phase section is not read as a phase row', () => {
+  const withExample = SAMPLE.replace('| `other` |', ['| `other` |', '', '```md', '| `deploy` |', '```'].join('\n'));
+  assert.deepEqual(compareEvents(contractView(CONTRACT), parseEvents(withExample)), []);
+});
+
 test('never-sent values are compared', () => {
   const withoutContended = SAMPLE.replace('`skipped`, `contended`', '`skipped`');
   assert.deepEqual(compareEvents(contractView(CONTRACT), parseEvents(withoutContended)), [

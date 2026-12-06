@@ -291,7 +291,8 @@ test('a skill file selects its content test', () => {
 });
 
 test('a skill asset or a skill without a content test selects none', () => {
-  const asset = planChecks(['skills/demo/assets/t/a.mjs'], 'full', root) ?? [];
+  const asset = planChecks(['skills/demo/assets/t/a.mjs'], 'full', root);
+  assert.ok(asset !== null, 'an asset path selects a plan, not every check');
   assert.ok(!asset.some((argv) => argv.some((arg) => arg.includes('scripts/skill-tests/'))));
   assert.deepEqual(planChecks(['skills/s/SKILL.md'], 'full', root), [VALIDATE]);
 });
