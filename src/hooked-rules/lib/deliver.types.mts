@@ -37,3 +37,15 @@ export interface Denied {
   patterns: string[];
   state: Entry['state'];
 }
+
+/** One segment of a masked command: its start offset and the offset after its last character. */
+export interface Span {
+  start: number;
+  end: number;
+}
+
+/** One gated segment: the masked and the original text of the same span, so their offsets agree. */
+export interface SegmentText {
+  masked: string;
+  original: string;
+}

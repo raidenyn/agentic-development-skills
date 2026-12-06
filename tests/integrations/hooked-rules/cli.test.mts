@@ -2,9 +2,20 @@
 // the copied tool and its lock, the empty config section, the rules folder and the AGENTS.md block.
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import {
+  appendFileSync,
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { ASSETS } from '../../support/assets.mts';
+import { ASSETS, importAsset } from '../../support/assets.mts';
 import { runNode } from '../../support/process.mts';
 import { tempRepo } from '../../support/temp.mts';
 
@@ -66,7 +77,7 @@ test('install: fresh install copies the tool, records the lock, adds the section
   assert.ok(existsSync(join(r.dir, HR_TOOL, 'cli.mjs')));
   assert.ok(existsSync(join(r.dir, HR_TOOL, 'handler.mjs')));
   const entry = json(r, LOCK).tools['hooked-rules'];
-  assert.equal(entry.version, '0.8.0');
+  assert.equal(entry.version, '0.9.0');
   assert.ok(entry.files['cli.mjs']);
   assert.ok(entry.files['lib/pointers.mjs']);
   assert.deepEqual(json(r, CONFIG)['hooked-rules'], {});
@@ -116,22 +127,22 @@ test('install: versions compare numerically on major.minor.patch (0.10.0 is newe
   setLockVersion(r, 'hook-runtime', '0.10.0');
   const out = await hr(r, 'install');
   assert.equal(out.code, 0, out.stderr);
-  assert.equal(json(r, LOCK).tools['hooked-rules'].version, '0.8.0');
+  assert.equal(json(r, LOCK).tools['hooked-rules'].version, '0.9.0');
 });
 
-test('install and update: a 0.0.9 lock entry makes install refuse with "use update" and update install 0.8.0', async () => {
+test('install and update: a 0.0.9 lock entry makes install refuse with "use update" and update install 0.9.0', async () => {
   const r = await withRuntime();
   assert.equal((await hr(r, 'install')).code, 0);
   setLockVersion(r, 'hooked-rules', '0.0.9');
 
   const refused = await hr(r, 'install');
   assert.equal(refused.code, 1);
-  assert.match(refused.stderr, /hooked-rules 0\.0\.9 is installed; use update to install 0\.8\.0/);
+  assert.match(refused.stderr, /hooked-rules 0\.0\.9 is installed; use update to install 0\.9\.0/);
   assert.equal(json(r, LOCK).tools['hooked-rules'].version, '0.0.9');
 
   const updated = await hr(r, 'update');
   assert.equal(updated.code, 0, updated.stderr);
-  assert.equal(json(r, LOCK).tools['hooked-rules'].version, '0.8.0');
+  assert.equal(json(r, LOCK).tools['hooked-rules'].version, '0.9.0');
 });
 
 test('check and update: an edited copied file fails check with its path, and update refuses', async () => {
@@ -604,4 +615,127 @@ test('pointers: a CRLF AGENTS.md keeps CRLF and leaves the bytes outside the blo
 
   const check = await hr(r, 'pointers', '--check');
   assert.equal(check.code, 0, check.stderr);
+});
+
+// head-review: a bare origin at <tmp>/a/b.git, a clone with a feature commit, and a fake `gh` on PATH.
+const USAGE = 'usage: node cli.mjs install|update|check|pointers [--check]|head-review [--pr X] [--ci] [--repo DIR]';
+const IDENTITY = {
+  GIT_AUTHOR_NAME: 'Test',
+  GIT_AUTHOR_EMAIL: 'test@example.com',
+  GIT_COMMITTER_NAME: 'Test',
+  GIT_COMMITTER_EMAIL: 'test@example.com',
+};
+const grun = (cwd: string, ...args: string[]): string =>
+  execFileSync('git', ['-c', 'commit.gpgsign=false', ...args], {
+    cwd,
+    encoding: 'utf8',
+    env: { ...process.env, ...IDENTITY },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  }).trim();
+
+function reviewFixture(file: string, isDraft: boolean) {
+  const root = mkdtempSync(join(tmpdir(), 'cli-head-review-'));
+  cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+  const origin = join(root, 'a', 'b.git');
+  const clone = join(root, 'clone');
+  const bin = join(root, 'bin');
+  for (const d of [origin, clone, bin]) mkdirSync(d, { recursive: true });
+  grun(origin, 'init', '-q', '--bare', '-b', 'main');
+  grun(clone, 'init', '-q', '-b', 'main');
+  grun(clone, 'remote', 'add', 'origin', origin);
+  writeFileSync(join(clone, 'README.md'), '# t\n');
+  grun(clone, 'add', '.');
+  grun(clone, 'commit', '-q', '-m', 'base');
+  grun(clone, 'push', '-q', 'origin', 'main');
+  grun(clone, 'checkout', '-q', '-b', 'feature');
+  mkdirSync(dirname(join(clone, file)), { recursive: true });
+  writeFileSync(join(clone, file), 'x\n');
+  grun(clone, 'add', '.');
+  grun(clone, 'commit', '-q', '-m', 'feature');
+  const head = grun(clone, 'rev-parse', 'HEAD');
+  grun(clone, 'push', '-q', 'origin', 'HEAD:refs/pull/5/head');
+  const bodyText = `<!-- superspec:orientation -->\nHead review: 1 rounds, reviewer x, clean, head ${head}\n<!-- superspec:orientation -->\n`;
+  const pr = {
+    number: 5,
+    url: 'https://github.com/a/b/pull/5',
+    body: bodyText,
+    headRefOid: head,
+    baseRefName: 'main',
+    isDraft,
+  };
+  writeFileSync(join(bin, 'pr-5.json'), JSON.stringify(pr));
+  writeFileSync(join(bin, 'gh'), '#!/bin/sh\ncat "$(dirname "$0")/pr-$3.json"\n');
+  chmodSync(join(bin, 'gh'), 0o755);
+  return {
+    clone,
+    bin,
+    run: (...args: string[]) =>
+      runNode(HR_CLI, [...args, '--repo', clone], {
+        cwd: clone,
+        env: { PATH: `${bin}:${process.env.PATH}`, ...IDENTITY },
+      }),
+  };
+}
+
+test('head-review passes a covered head', async () => {
+  const f = reviewFixture('openspec/changes/x/proposal.md', false);
+  const out = await f.run('head-review', '--pr', '5');
+  assert.equal(out.code, 0, out.stderr);
+  assert.equal(out.stdout, '');
+});
+
+test('head-review prints the notice of a PR that is not a Superspec PR', async () => {
+  const f = reviewFixture('other.txt', false);
+  const out = await f.run('head-review', '--pr', '5');
+  assert.equal(out.code, 0, out.stderr);
+  assert.ok(out.stdout.includes('not a Superspec PR'), out.stdout);
+});
+
+test('head-review --ci lets a draft PR pass with a notice', async () => {
+  const f = reviewFixture('openspec/changes/x/proposal.md', true);
+  const out = await f.run('head-review', '--pr', '5', '--ci');
+  assert.equal(out.code, 0, out.stderr);
+  assert.ok(out.stdout.includes('draft PR; checked again when marked ready'), out.stdout);
+});
+
+test('head-review failure goes to stderr with exit 1', async () => {
+  const f = reviewFixture('openspec/changes/x/proposal.md', false);
+  const out = await f.run('head-review', '--pr', '6');
+  assert.equal(out.code, 1);
+  assert.ok(out.stderr.startsWith('head-review: '), out.stderr);
+  assert.equal(out.stdout, '');
+});
+
+test('arguments that do not fit the command exit 1 with the usage text', async () => {
+  const f = reviewFixture('openspec/changes/x/proposal.md', false);
+  for (const args of [
+    ['install', '--pr', '5'],
+    ['head-review', '--pr'],
+    ['head-review', '--pr', '--ci'],
+    ['head-review', '--check'],
+  ]) {
+    const out = await f.run(...args);
+    assert.equal(out.code, 1, args.join(' '));
+    assert.ok(out.stderr.includes(USAGE), out.stderr);
+  }
+});
+
+// execRunner: the CLI's process runner, loaded from the built copy.
+const { execRunner } = await importAsset<typeof import('../../../src/hooked-rules/lib/exec-runner.mts')>(
+  join(ASSETS.hookedRules, 'lib', 'exec-runner.mjs'),
+);
+
+test('execRunner reports a missing program, a timeout and truncated output', async () => {
+  const run = execRunner(tmpdir());
+  const missing = await run(['no-such-program-xyz'], 1000);
+  assert.equal(missing.error, 'spawn no-such-program-xyz ENOENT');
+  const slow = await run([process.execPath, '-e', 'setTimeout(()=>{},5000)'], 200);
+  assert.equal(slow.timedOut, true);
+  const big = await run([process.execPath, '-e', 'process.stdout.write("x".repeat(2097152))'], 5000);
+  assert.equal(big.truncated, true);
+  const ok = await run(
+    [process.execPath, '-e', 'process.stdout.write(process.env.GIT_TERMINAL_PROMPT + process.env.GH_PROMPT_DISABLED)'],
+    5000,
+  );
+  assert.deepEqual([ok.code, ok.stdout, ok.truncated], [0, '01', false]);
 });

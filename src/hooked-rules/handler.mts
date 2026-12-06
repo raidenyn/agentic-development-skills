@@ -13,6 +13,8 @@ import {
   stopText,
   PROOF_RESERVE_MS,
 } from './lib/deliver.mts';
+import { HEAD_REVIEW } from './lib/head-review.mts';
+import { proofRunner, resolveHeadReview } from './lib/head-review-proof.mts';
 import { bump, holdLock, readLedgerState, withLedger } from './lib/ledger.mts';
 import { ownerMatches, readRunMarkWithId, readRunOwner, writeRunOwner } from './lib/run-mark.mts';
 import { loadRules, ruleText } from './lib/rules.mts';
@@ -27,13 +29,14 @@ import type {
   HandlerResult,
   WorkerContext,
 } from '../shared/lib/handler.types.mts';
+import type { Runner } from './lib/head-review.types.mts';
 import type { LedgerOperation, LedgerOptions } from './lib/ledger.types.mts';
 import type { MarkRead, RunOwner } from './lib/run-mark.types.mts';
 import type { Rule, RuleIssue, RuleLoad, RuleOptions } from './lib/rules.types.mts';
 import type { SessionOperation, SessionState, StopRecord, UseSession } from './lib/session.types.mts';
 import type { ConductorInput, Env, LoadRules, StopBlock, StopPart } from './handler.types.mts';
 
-type Ctx = HandlerContext & Partial<Pick<WorkerContext, 'lock'>> & { stateDir: string };
+type Ctx = HandlerContext & Partial<Pick<WorkerContext, 'lock' | 'spawn'>> & { stateDir: string };
 
 const EVENTS: Handler['events'] = ['tool.before', 'tool.after', 'prompt', 'turn.end', 'compact', 'session.start'];
 const MANUAL = 'Read the hooked rules listed in AGENTS.md (.agents/hooked-rules/) by hand at the moments they name.';
@@ -96,6 +99,27 @@ async function resolveProofs(names: string[], ctx: Ctx): Promise<Map<string, str
   } finally {
     clearTimeout(timer);
   }
+}
+
+// Every proof the applying rules name: the runtime ones through `resolveProofs`, and the reserved
+// `head-review` by the built-in check in parallel, so `ctx.proof('head-review')` is never called.
+async function resolveAll(
+  env: Env,
+  applied: Rule[],
+  names: string[],
+  command: string,
+  ctx: Ctx,
+): Promise<Map<string, string | null>> {
+  const builtIn = names.includes(HEAD_REVIEW);
+  const [proofs, headReview] = await Promise.all([
+    resolveProofs(
+      names.filter((name) => name !== HEAD_REVIEW),
+      ctx,
+    ),
+    builtIn ? resolveHeadReview(applied, command, ctx, proofRunner(env.runner, ctx)) : null,
+  ]);
+  if (builtIn) proofs.set(HEAD_REVIEW, headReview);
+  return proofs;
 }
 
 // A folder that cannot be read at all is not an invalid rule among valid siblings: it rejects, so the
@@ -239,14 +263,15 @@ async function gatedCommand(
   options: RuleOptions,
 ): Promise<HandlerResult | null> {
   const rules = loadChecked(env.load, ctx, options).rules;
-  const applied = requiredRules(rules, typeof event.command === 'string' ? event.command : '');
+  const command = typeof event.command === 'string' ? event.command : '';
+  const applied = requiredRules(rules, command);
   if (applied.length === 0) return deliver(env, stateDir, event, ctx, options);
   const names = [...new Set(applied.flatMap((rule) => rule.requires))];
   // This text is not capped: it is the last thing the agent reads if the handler dies before it
   // returns, and it names every rule the command would have checked.
   const texts = applied.map((rule) => ruleText(rule.body)).join('\n\n');
   ctx.failClosed?.(`${texts}\n\nhooked-rules could not check ${names.join(', ')}; retry the command`);
-  const proofs = await resolveProofs(names, ctx);
+  const proofs = await resolveAll(env, applied, names, command, ctx);
   const denial = requiresDenial(applied, proofs);
   try {
     const result = await deliver(env, stateDir, event, ctx, options, rules, proofs);
@@ -504,19 +529,22 @@ async function handleEvent(env: Env, event: EventPayload, ctx: Ctx): Promise<Han
 
 /**
  * The hooked-rules handler; `loadRules` lets a test supply the rules it matches, `withSession` lets it
- * drive the session lock's late-takeover path without a real race, and `ledgerHooks` passes the
- * ledger's test seam into its locked operation.
+ * drive the session lock's late-takeover path without a real race, `ledgerHooks` passes the
+ * ledger's test seam into its locked operation, and `runner` runs the head-review check's processes
+ * instead of the supervisor's `ctx.spawn`.
  */
 export function createHookedRulesHandler({
   loadRules: load = loadRules,
   withSession: useSession = withSession,
   ledgerHooks,
+  runner,
 }: {
   loadRules?: LoadRules;
   withSession?: UseSession;
   ledgerHooks?: LedgerOptions['hooks'];
+  runner?: Runner;
 } = {}): Handler {
-  const env: Env = { load, useSession, ledgerHooks };
+  const env: Env = { load, useSession, ledgerHooks, runner };
   return {
     name: 'hooked-rules',
     events: [...EVENTS],
