@@ -297,6 +297,26 @@ Source: criteria
   listed limit); Claude Code spike fixtures live in `tests/support/fixtures/claude-spike/` until Task 2
   moves the ones it tests.
 
+- Apply reviews: no run mark and no owner reviewer instruction for apply (the Fable instructions were
+  limited to their planning reviews), so every task review and the whole-branch review ran on the
+  session's model as a separate read-only child: `claude -p --model claude-opus-5-5 --effort low
+  --permission-mode plan`. Task reviews 1-7 each approved with 0 critical and 0 high; whole-branch
+  review: round 1 0/0/5, one low fixed (cap of OpenCode pending finished ids per root, 965b2f2a), round 2
+  0/0/2; loop ended at round 2 of 5.
+- Apply, rulings: Task 3 adds `KnownChild` before Task 4 (plan order); a missing `ctx.receivedAt`
+  compares rules 3/3b against the current time; implementers ran `pnpm run harness:update` and
+  committed generated assets in each task (the verify gate's vendored test needs them in sync);
+  merged origin/main once (1da99b40) before the handler tasks, so hooked-rules goes 0.9.0 -> 0.10.0 and
+  `MIN_RUNTIME` is hook-runtime 0.8.0; `ended` records every subagent turn end (a turn end before its
+  launch result has no id in `known` yet; capped at 32); a corrupt child list still makes the whole
+  session file corrupt (spec "Open child entries: validation"); the deny text's local clock time
+  stays (spec `<hh:mm:ss>`); an evicted pending id past the cap of 32 is never delivered.
+- Apply, parked low findings (not fixed): heredoc `<<EOF`/`<<-EOF` forms untested; `opencode … run`
+  matched in any argument position (errs to writer); `disallowedTools` entries with `(…)` not
+  normalized (errs to writer); `readKnown` accepts empty ids (never matched); `withNotice` deny/block
+  branches untested and unreachable; docs number the close rules 1-6 unlike the spec's 1-6 with
+  3a/3b/4b; the outer OpenCode pending map keeps one entry per root session.
+
 ## Open Questions
 
 - None: the spike answered both (spike.md); the owner decided A and B (Decided without you).
