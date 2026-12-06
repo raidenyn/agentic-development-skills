@@ -513,8 +513,8 @@ The fixture `openspec/changes/conductor-owns-the-board/evidence/fixtures/board-r
 
 ```bash
 jq -r --arg r <repo> --argjson n <issue> '.[] | select(.content.repository.nameWithOwner == $r and .content.number == $n)
-  | "item=\(.id) run-thread=\(.runThread.text // "") attempt=\(.attempt.number // "") status=\(.status.name // "")",
-    "launch-key=\($r)#\($n) attempt \(.attempt.number // 1)",
+  | "item=\(.id) run-thread=\(.runThread.text // "") attempt=\(.attempt.number | if . == null then "" else floor end) status=\(.status.name // "")",
+    "launch-key=\($r)#\($n) attempt \(.attempt.number // 1 | floor)",
     "branches=\(.content.linkedBranches.totalCount) \([.content.linkedBranches.nodes[].ref.name] | join(" "))",
     "pull-requests=\([.content.closedByPullRequestsReferences.nodes[] | select(.isCrossRepository == false) | "#\(.number)"] | join(" "))"' <work>/board.json
 ```
@@ -778,7 +778,7 @@ Each read-back runs `reread <owner> <name> <issue> <work>/after-<owner>-<name>-<
 
 ```bash
 jq -r '.[0] | "assignees=\([.content.assignees.nodes[].login] | join(",")) status=\(.status.name)",
-  "attempt=\(.attempt.number) run-phase=\(.runPhase.name) run-thread=\(.runThread.text)",
+  "attempt=\(.attempt.number | if . == null then . else floor end) run-phase=\(.runPhase.name) run-thread=\(.runThread.text)",
   "branches=\([.content.linkedBranches.nodes[].ref.name] | join(","))"' <work>/after-<owner>-<name>-<issue>.json
 ```
 
@@ -870,7 +870,7 @@ Print the item's facts and its claimed branch, by the Judge's rule (the one link
 
 ```bash
 jq -r --arg agent <agent> '.[0] | .content as $c
-  | "attempt=\(.attempt.number // "") run-thread=\(.runThread.text // "") run-phase=\(.runPhase.name // "") status=\(.status.name // "")",
+  | "attempt=\(.attempt.number | if . == null then "" else floor end) run-thread=\(.runThread.text // "") run-phase=\(.runPhase.name // "") status=\(.status.name // "")",
     "state=\($c.state) assigned=\(any($c.assignees.nodes[]; .login == $agent))",
     "blocked=\(any($c.labels.nodes[]; (.name | ascii_downcase) == "blocked"))",
     (if $c.linkedBranches.totalCount > ($c.linkedBranches.nodes | length)
@@ -1275,7 +1275,14 @@ Answer each judged report with the first answer that applies, in this order. Anc
 | 6 | `stop` | The report is from the "Run thread" for the current "Attempt", and its `seq` or `head` does not match, or its phase is later than "Run phase". |
 | 7 | `report-only` | The line is malformed; it names an issue that is not a task on this board, or whose claim is incomplete; or it matches but its phase is not plan: "not handled in M1". |
 
-`judged.tsv` already gives answers 2, 3 and 7 where the board read decides them. Answer 1 cannot apply to those routes: it needs the "Run thread", the current "Attempt" and a "Run phase" of plan, so no report is earlier than "Run phase". A `check` report is from the "Run thread" for the current "Attempt", and its phase is not earlier than "Run phase". For it, take these steps in order. `<run thread>`, `<attempt>`, `<item id>` come from the item in `<work>/board.json`, and `<branch>` is the claimed branch, the last column of `judged.tsv`; `<head>`, `<phase>` and `<seq>` from the report. The launch key is `<repo>#<issue> attempt <attempt>`.
+`judged.tsv` already gives answers 2, 3 and 7 where the board read decides them. Answer 1 cannot apply to those routes: it needs the "Run thread", the current "Attempt" and a "Run phase" of plan, so no report is earlier than "Run phase". A `check` report is from the "Run thread" for the current "Attempt", and its phase is not earlier than "Run phase". For it, take these steps in order. `<run thread>`, `<attempt>` and `<item id>` are the `run-thread=`, `attempt=` and `item=` values this prints for the item (`attempt=` is the whole number):
+
+```bash
+jq -r --arg r <repo> --argjson n <issue> '.[] | select(.content.repository.nameWithOwner == $r and .content.number == $n)
+  | "item=\(.id) run-thread=\(.runThread.text // "") attempt=\(.attempt.number | if . == null then "" else floor end)"' <work>/board.json
+```
+
+`<branch>` is the claimed branch, the last column of `judged.tsv`; `<head>`, `<phase>` and `<seq>` from the report. The launch key is `<repo>#<issue> attempt <attempt>`.
 
 ### 1. A half-done switch
 
@@ -1370,7 +1377,7 @@ Answer `act`. The report lists the item with its thread id and the change folder
 
 A stop puts the label `blocked` on the issue and an agent comment that records the report. A stop of Repair or Settle has no report: it uses [Stop without a report](#stop-without-a-report). Anchor: `#stop`.
 
-`<message id>`, `<sender id>` and `<report line>` are the report's message id, sender and trimmed line, as in `judged.tsv`. `<Run phase>` is the item's "Run phase": the phase to resume in. `<reason>` is the answer's reason, with no full stop at its end:
+`<message id>`, `<sender id>` and `<report line>` are the report's message id, sender and trimmed line, as in `judged.tsv`. `<Run phase>` is the item's "Run phase": the phase to resume in. `<Attempt>` is the `attempt=` value that the jq of [Switch](#switch) prints for the item, run on `<work>/board.json` for any route: a whole number, such as `1`, never `1.0`. `<reason>` is the answer's reason, with no full stop at its end:
 
 | Case | Reason |
 |---|---|
@@ -1499,7 +1506,7 @@ Run one wake of the project-conductor skill for this board.
 
 ### Apply
 
-Sent with `t3_thread_send` in [Switch](#switch), in queue mode with a fresh context. `<branch>` is the claimed branch of [Judge](#judge), `<attempt>` the item's "Attempt", `<head>` the report's `head`, and `<change>` the change folder found at that head:
+Sent with `t3_thread_send` in [Switch](#switch), in queue mode with a fresh context. `<branch>` is the claimed branch of [Judge](#judge), `<attempt>` the `attempt=` value [Switch](#switch) printed, `<head>` the report's `head`, and `<change>` the change folder found at that head:
 
 ```text
 <c>openspec-apply-change <change> within <c>task-run<apply review sentence>
