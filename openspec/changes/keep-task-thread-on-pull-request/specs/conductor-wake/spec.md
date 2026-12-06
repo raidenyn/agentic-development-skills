@@ -4,7 +4,7 @@
 Advance SHALL answer each judged report with the first that applies, in this order: finish a half-done switch; stop for a foreign sender or a later attempt; already handled; act; care; not idle yet; stop for another mismatch; report only. A report of an item whose "Run phase" write failed earlier in the wake is answered `phase-unknown`, and a report from an earlier attempt is answered `earlier-attempt` before this order applies.
 
 #### Scenario: Half-done switch
-- **WHEN** the recorded thread's report for the current attempt is judged, the thread holds the apply message for this launch key and head, and "Run phase" is plan
+- **WHEN** the recorded thread's report for the current attempt is judged, the thread holds the apply message for this launch key and head (for an implement report: this launch key and a `Phase: implement` line, with any head), and "Run phase" is plan
 - **THEN** "Run phase" is set to implement, and nothing is sent or switched
 
 #### Scenario: Care before report only
@@ -61,6 +61,21 @@ Every wake SHALL end with a report that lists:
 - **WHEN** a wake answers a report `care`
 - **THEN** the Report answers list holds the issue, the message id, the sender, `care` and the thread id
 
+### Requirement: Apply instruction: leading command
+The apply instruction's first line SHALL be `<c>openspec-apply-change <change> within <c>task-run`, with `<change>` the name of the change folder found at the reported head, followed by `. Use <cell> for review.` when the board has a review cell as "Instruction reviewer sentence" defines it, and by nothing when it has none. Its `Launch key:`, `Phase:` and `Head:` lines MUST keep the exact form that Switch looks up: `Launch key:` and `Head:` for a plan report, `Launch key:` and `Phase: implement` for an implement report.
+
+#### Scenario: Apply instruction's first line
+- **WHEN** the change folder at the reported head is `openspec/changes/add-widget/`, the implement model's instance is `opencode`, and the settings block has no `model.review` line or it is `none`
+- **THEN** the apply instruction's first line is `$openspec-apply-change add-widget within $task-run`, and Switch's half-done check still finds it by its `Launch key:` and `Head:` lines
+
+#### Scenario: Apply instruction names the reviewer
+- **WHEN** the change folder at the reported head is `openspec/changes/add-widget/`, the implement model's instance is `opencode`, and the settings block holds `model.review: opencode/openai/gpt-6.2-sol#medium`
+- **THEN** the apply instruction's first line is `$openspec-apply-change add-widget within $task-run. Use opencode/openai/gpt-6.2-sol#medium for review.`, and Switch's half-done check still finds it by its `Launch key:` and `Head:` lines
+
+#### Scenario: Apply instruction found for an implement report
+- **WHEN** a care report arrives while "Run phase" reads plan after a failed write, and the thread holds the apply message
+- **THEN** Switch's half-done check finds it by its `Launch key:` and `Phase: implement` lines, with any `Head:`
+
 ## ADDED Requirements
 
 ### Requirement: Care on a matching implement report
@@ -99,3 +114,11 @@ When "Run phase" is plan and the "Run thread"'s report for the current "Attempt"
 #### Scenario: Plan report keeps the head match
 - **WHEN** "Run phase" is plan and the thread holds an apply message for another head than the plan report's
 - **THEN** the half-done check does not match
+
+#### Scenario: Care write fails
+- **WHEN** a matching care report gets `care` and the "Run phase" write or its read-back fails
+- **THEN** the wake reports the answer `care` with the failed write, writes nothing more for the item, and the next wake judges the report again
+
+#### Scenario: Later report after a failed care write
+- **WHEN** the `care` read-back of an item fails and a later report of that item from a foreign sender is judged in the same wake
+- **THEN** it is answered `phase-unknown`, no stop comment is written, and the Wake report lists `phase-unknown` for it
