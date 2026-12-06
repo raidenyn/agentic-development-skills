@@ -192,7 +192,7 @@ jq -r '.gaps[] | "gap \(.)"' <work>/settings-parsed.json            # any line i
 | `gap out-of-range:reconcileMinutes=<value> (1 to 1440)` | "Set `reconcileMinutes` in the board readme block to a whole number from 1 to 1440." |
 | `gap missing-conductor` | "Add `conductor: <conductor id>` to the board readme block, or run the onboarding procedure of project-conductor in this thread." |
 
-Every `gap` line is a settings gap: Advance and Start write nothing in this wake.
+Every `gap` line is a settings gap: Advance, Stuck and Start write nothing in this wake.
 
 **The second half of the identity check.** The block's `conductor` must equal this thread's own id:
 
@@ -370,7 +370,7 @@ done
 [ "$ok" = 1 ] && jq -s . <work>/board.jsonl > <work>/board.json && echo "board read"
 ```
 
-No `board read` line: the read failed. Advance and Start write nothing in this wake, and the report names the error as a gap. A partial board is never judged. Without the readme there is no `conductor` either, so the identity check fails and the wake writes nothing.
+No `board read` line: the read failed. Advance, Stuck and Start write nothing in this wake, and the report names the error as a gap. A partial board is never judged. Without the readme there is no `conductor` either, so the identity check fails and the wake writes nothing.
 
 Each item holds its `id` (the item id that `gh project item-edit --id` takes), its `type`, `isArchived` (true for an item archived on the board; a missing value counts as false), the five field values (`status`, `phase`, `runPhase`, `attempt`, `runThread`; `null` when unset) and its `content`. An issue's `content.repository.nameWithOwner` is its `<repo>`, and `content.repository.owner.login` its `<owner>`. A draft item has `content.__typename` `DraftIssue` and no number. Every nested list has `totalCount` beside its `nodes`, so a list longer than its page is seen.
 
@@ -695,7 +695,7 @@ Step 3 runs whatever the thread's state, so a wake that died between settling an
 
 ## Read again
 
-When `<work>/wrote` exists, Repair or Settle changed the board. Read the board again, as in [Board](#board), into the same `<work>/board.json`, and run the [Ready filter](#ready-filter) again into `<work>/filter.txt`, before the end-of-board check, Advance and Start. `<work>/repos.json` is kept. A failed read again is a failed board read: Advance and Start write nothing in this wake. Without `<work>/wrote`, the first read stands. Anchor: `#read-again`.
+When `<work>/wrote` exists, Repair or Settle changed the board. Read the board again, as in [Board](#board), into the same `<work>/board.json`, and run the [Ready filter](#ready-filter) again into `<work>/filter.txt`, before the end-of-board check, Advance, Stuck and Start. `<work>/repos.json` is kept. A failed read again is a failed board read: Advance, Stuck and Start write nothing in this wake. Without `<work>/wrote`, the first read stands. Anchor: `#read-again`.
 
 ## Claim
 
