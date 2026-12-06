@@ -329,7 +329,7 @@ To wait on the pull request's checks, the thread SHALL call T3's `watch_pull_req
 - **THEN** it calls `watch_pull_request` once for the pull request and ends its turn
 
 ### Requirement: Wait by ending the turn: pull request without the watch
-Where `watch_pull_request` does not exist, after a wake that leaves a check unfinished, or when no check is required, the thread SHALL run `gh pr checks --watch` in the foreground with the host's longest timeout once the Ready gate's required checks are reported for the head. `skills/task-run/SKILL.md` SHALL name it.
+Where `watch_pull_request` does not exist, after a wake that leaves a check unfinished, or when no check is required, the thread SHALL run `gh pr checks --watch` in the foreground with the host's longest timeout once the Ready gate's required checks are reported for the head, or, when no check is required, two minutes after the last push. `skills/task-run/SKILL.md` SHALL name it.
 
 #### Scenario: Waiting on checks without T3
 - **WHEN** the thread must wait for the pull request's checks, `watch_pull_request` does not exist, and the required checks are reported for the head
@@ -342,6 +342,10 @@ Where `watch_pull_request` does not exist, after a wake that leaves a check unfi
 #### Scenario: Checks not reported yet
 - **WHEN** the thread has just pushed and the required checks are not yet reported for the head
 - **THEN** it waits as the schema's Ready gate says before running `gh pr checks --watch`, and that wait is not polling
+
+#### Scenario: No check required
+- **WHEN** the thread has just pushed, `watch_pull_request` does not exist, and the base branch requires no check
+- **THEN** it runs one foreground `sleep 120`, then `gh pr checks --watch` in the foreground, and does not poll
 
 ### Requirement: Restarted attempt
 On a start instruction whose attempt is 2 or more, the thread SHALL continue in a change folder the branch already adds under `openspec/changes/` and MUST NOT add a second one. When the branch already has an open pull request that closes the task's issue, that pull request SHALL be the task's one pull request: the thread updates it and MUST NOT open another.

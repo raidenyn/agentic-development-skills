@@ -32,11 +32,13 @@ Which waits wake an idle thread, by evidence:
   subagents run, and that for other waits it ends the turn again after the phase's one stop.
 - Send any other wait to the foreground with the host's longest timeout.
 - Tell it how to wait on the pull request: T3's `watch_pull_request` where it exists, else a foreground
-  `gh pr checks --watch` once the Ready gate's required checks are reported.
+  `gh pr checks --watch` once the Ready gate's required checks are reported, or two minutes after the last
+  push when none is required.
 - Forbid polling loops (`sleep`, `git log`, repeated `gh pr checks`), while keeping the schema's Ready
   gate's own waits (required checks reported, two minutes after a push, `mergeable` re-read while
   `UNKNOWN`), which the schema requires and which are not polling; while it waits for the required checks
-  to be reported, the thread may run a foreground `sleep 60` between reads and no faster.
+  to be reported, the thread may run a foreground `sleep 60` between reads and no faster, and with no
+  required check the two-minute wait after the last push may be one foreground `sleep 120`.
 
 **Non-Goals:**
 - No change to the hook, the predicate, the run mark or its `handoff` values.
