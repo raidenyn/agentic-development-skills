@@ -341,6 +341,18 @@ async function gate(c: GateCase): Promise<FenceRun> {
 const gateCases: GateCase[] = [
   { name: 'attempt 1.0 with no comment', attempt: '1.0', out: 'restart 2' },
   {
+    name: 'attempt 1.0 with a restart comment for attempt 1',
+    attempt: '1.0',
+    comments: [restartBody(1)],
+    out: 'stop W; the restart to attempt 1 did not finish, run: restart o/r#7 attempt 1',
+  },
+  {
+    name: 'attempt 1.0 with an owner-ended care line for attempt 1',
+    attempt: '1.0',
+    body: 'Care: attempt 1; ended by the owner.',
+    out: 'owner the owner took the pull request over',
+  },
+  {
     name: 'attempt 0 is not restartable',
     attempt: '0',
     out: 'stop W; not restartable: Attempt is not a positive whole number',
@@ -421,26 +433,39 @@ interface SnapshotFields {
   state?: string;
   labels?: string[];
   assigned?: boolean;
+  archived?: boolean;
+  body?: string;
+  phase?: string;
+  blockers?: number[];
 }
 
 /** One item of `board.json` or `restart-<f>.json`, in the fields the verdict fence compares. */
 function snapshotItem(o: SnapshotFields): unknown {
   const labels = o.labels ?? [];
+  const blockers = o.blockers ?? [];
   const assignees = o.assigned === false ? [] : [{ login: 'bot' }];
   return [
     {
+      isArchived: o.archived ?? false,
       attempt: { number: o.attempt },
       runThread: { text: o.runThread ?? '' },
       runPhase: { name: 'plan' },
+      phase: { name: o.phase ?? 'Feature' },
       status: { name: 'In progress' },
       content: {
         __typename: 'Issue',
         number: 7,
         state: o.state ?? 'OPEN',
+        body: o.body ?? '<!-- task: o/r/7 -->',
         repository: { nameWithOwner: 'o/r' },
-        assignees: { nodes: assignees },
+        assignees: { totalCount: assignees.length, nodes: assignees },
         labels: { totalCount: labels.length, nodes: labels.map((name) => ({ name })) },
-        linkedBranches: { nodes: [] },
+        linkedBranches: { totalCount: 0, nodes: [] },
+        blockedBy: {
+          totalCount: blockers.length,
+          nodes: blockers.map((number) => ({ number, state: 'OPEN' })),
+        },
+        closedByPullRequestsReferences: { totalCount: 0, nodes: [] },
       },
     },
   ];
@@ -482,6 +507,30 @@ const verdictCases: VerdictCase[] = [
     name: 'the issue was labelled blocked',
     board: { attempt: 1 },
     restart: { attempt: 1, labels: ['Blocked'] },
+    out: 'unknown',
+  },
+  {
+    name: 'the board item was archived',
+    board: { attempt: 1 },
+    restart: { attempt: 1, archived: true },
+    out: 'unknown',
+  },
+  {
+    name: 'the task identity changed',
+    board: { attempt: 1 },
+    restart: { attempt: 1, body: '<!-- task: o/r/8 -->' },
+    out: 'unknown',
+  },
+  {
+    name: 'the phase changed',
+    board: { attempt: 1 },
+    restart: { attempt: 1, phase: 'Planning' },
+    out: 'unknown',
+  },
+  {
+    name: 'an open blocker appeared',
+    board: { attempt: 1 },
+    restart: { attempt: 1, blockers: [8] },
     out: 'unknown',
   },
 ];
@@ -537,6 +586,16 @@ test('the apply hand-off enters care for an already armed pull request', async (
   assert.match(apply, /watch/);
   assert.match(apply, /care report/);
   assert.match(apply, /without waiting for a new arming call/);
+});
+
+test('the immediate care entry leaves a re-sent attempt to routing', async () => {
+  const apply = writeSection(await readFile(TASK_RUN, 'utf8'), '**Apply.**', '**Care.**');
+  assert.match(apply, /no arming line of the current attempt/);
+  assert.match(
+    apply,
+    /re-sent apply instruction whose body already holds this attempt's arming line follows \[care-github\.md#routing\]/i,
+  );
+  assert.match(apply, /owner-ended entry is preserved/);
 });
 
 /** The dead check of Advance, on `<work>/dead.txt` holding one entry per line of `lines`. */

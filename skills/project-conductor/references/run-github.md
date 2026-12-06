@@ -1208,13 +1208,25 @@ A dead item needs the [settings block](#settings-block), so a wake whose block h
 2. **The reads.** Run Repair's look before the first write (Stuck already ran it), then the reads of [Restart preflight](#restart-preflight) for this item: `restart-<f>.json`, the comments, the claim time and the facts with the claimed branch; and the pull requests of [Resume phase](#resume-phase) into `prs-<f>.json`. A failed read is `unknown`, with the error; nothing is written. The verdict was read from `board.json`; the gate and the writes use `restart-<f>.json`, so it must be the same item. Compare the two snapshots before the gate, in the fields the gate decides and in the item's eligibility:
 
 ```bash
-verdict='map({runThread, attempt, runPhase, status, a: [.content.assignees.nodes[].login], b: [.content.linkedBranches.nodes[].ref.name], state: .content.state, l: [.content.labels.nodes[] | select((.name | ascii_downcase) == "blocked") | .name | ascii_downcase]})'
+verdict='map({runThread, attempt, runPhase, status,
+  isArchived: (.isArchived // false),
+  kind: .content.__typename,
+  task: (.content | (.body // "") | split("\n")[0] | rtrimstr("\r")),
+  phase: (.phase.name // null),
+  state: .content.state,
+  a: [.content.assignees.nodes[].login], an: .content.assignees.totalCount,
+  b: [.content.linkedBranches.nodes[].ref.name], bn: .content.linkedBranches.totalCount,
+  l: [.content.labels.nodes[] | select((.name | ascii_downcase) == "blocked") | .name | ascii_downcase],
+  ln: .content.labels.totalCount,
+  o: [.content.blockedBy.nodes[] | select(.state == "OPEN") | .number], on: .content.blockedBy.totalCount,
+  p: [.content.closedByPullRequestsReferences.nodes[] | {n: .number, c: .isCrossRepository, t: .authorAssociation}],
+  pn: .content.closedByPullRequestsReferences.totalCount})'
 cmp -s <(jq -S --arg r <repo> --argjson n <issue> "[.[] | select(.content.repository.nameWithOwner == \$r and .content.number == \$n)] | $verdict" <work>/board.json) \
        <(jq -S "$verdict" <work>/restart-<f>.json) \
   && echo same || echo "unknown the item changed since the verdict"
 ```
 
-   `same`: the gate and every write use this one validated `restart-<f>.json`. Any difference is `unknown`, "the item changed since the verdict": a changed "Attempt", "Run thread", Status, Run phase, assignees, linked branches, state or `blocked` label means the old why no longer names this item, so nothing is written. No later read replaces this snapshot.
+   `same`: the gate and every write use this one validated `restart-<f>.json`. Any difference is `unknown`, "the item changed since the verdict". The comparison covers every fact the verdict and the Ready filter used: "Attempt", "Run thread", Status, Run phase, Phase, the task key and item kind, the item's archive flag, state, assignees, linked branches, labels, open blockers and closing pull requests, with the overflow counts of each list. A changed "Attempt", "Run thread" or task key, an archived or relabelled item, or a new blocker means the old why no longer names this item, so nothing is written. No later read replaces this snapshot.
 3. **The gate.** The why, the agent, `maxAttempts`, the item and its comments decide:
 
 ```bash
@@ -1223,7 +1235,7 @@ cat > <work>/gate.jq <<'EOF'
 | $i.attempt.number as $raw
 | (if $raw == null then null
    elif ($raw | type) != "number" or $raw <= 0 or $raw != ($raw | floor) then "invalid"
-   else $raw end) as $a
+   else ($raw | floor) end) as $a
 | (if ($a | type) == "number" then $a + 1 else null end) as $n
 | def has($head; $k): any($comments[0][]; .body | startswith("\($head)\nAttempt: \($k)\n"));
   def ended: (.body // "") | split("\n") | any(.[]; rtrimstr("\r")
@@ -1243,7 +1255,7 @@ jq -r --arg agent <agent> --arg why '<why>' --argjson max <maxAttempts> --slurpf
   --slurpfile prs <work>/prs-<f>.json -f <work>/gate.jq <work>/restart-<f>.json
 ```
 
-The fence prints one line. `owner`: a stuck item is `ok`, and a dead one is `stopped`, with the why and "the owner took the pull request over". A `stop` line: `stopped`, with the rest of the line as the reason. A `restart` line: go on with step 4. A non-positive or fractional "Attempt" is `invalid` and stops the item before the fresh-restart path; `1.0` is a whole number and still restarts. No verdict of a `stuck` or `error` item writes before step 6 passes; step 7 starts a restart only after steps 4 to 6 pass.
+The fence prints one line. `owner`: a stuck item is `ok`, and a dead one is `stopped`, with the why and "the owner took the pull request over". A `stop` line: `stopped`, with the rest of the line as the reason. A `restart` line: go on with step 4. A non-positive or fractional "Attempt" is `invalid` and stops the item before the fresh-restart path; `1.0` is whole and still restarts. A whole attempt is used in its integer form for every comment and `Care:` line lookup and for the printed `restart <n>`, so `1.0` finds `Attempt: 1` and `Care: attempt 1`. No verdict of a `stuck` or `error` item writes before step 6 passes; step 7 starts a restart only after steps 4 to 6 pass.
 
 4. **The facts.** A `branch-stop` line, an item the [Ready filter](#ready-filter) does not count as a task, or a `stop` of [Resume phase](#resume-phase): `stopped`, with the reason `<why>; <that reason>`, after step 6 for `stuck` and `error`.
 5. **The model.** The model of the resume phase does not resolve: `report-only`, with the why and the model's owner step.
