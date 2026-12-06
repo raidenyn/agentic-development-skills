@@ -454,7 +454,8 @@ function add(checks: string[][], argv: string[]): void {
   if (!checks.some((existing) => existing.join('\0') === argv.join('\0'))) checks.push(argv);
 }
 
-// The contract guard and the files whose tests prove it; a change to any of them runs the guard.
+// The contract guard and the files whose tests prove it. The guard runs in full runs (turn end,
+// ticked task), never on an edit; an edit under the contract folder runs the contract unit test.
 const CONTRACT_TEST = 'src/shared/lib/harness-contract.test.mts';
 const CONTRACT_FILES = [
   'scripts/harness-contract.mts',
@@ -480,7 +481,7 @@ function staticChecks(paths: string[], mode: Mode, root: string): string[][] {
   }
   if (paths.some((file) => file === 'AGENTS.md' || isRuleDoc(file))) add(checks, POINTERS);
   const contractEdit = paths.some((file) => isContractEdit(file, mode));
-  if (paths.some(isContractFile) || contractEdit) add(checks, CONTRACT_CHECK);
+  if (mode === 'full' && paths.some(isContractFile)) add(checks, CONTRACT_CHECK);
   if (contractEdit) add(checks, [...UNIT_RUNNER, CONTRACT_TEST]);
   return checks;
 }

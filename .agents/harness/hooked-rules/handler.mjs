@@ -14,6 +14,8 @@ import {
   stopText,
   PROOF_RESERVE_MS,
 } from './lib/deliver.mjs';
+import { HEAD_REVIEW } from './lib/head-review.mjs';
+import { proofRunner, resolveHeadReview } from './lib/head-review-proof.mjs';
 import { bump, holdLock, readLedgerState, withLedger } from './lib/ledger.mjs';
 import { ownerMatches, readRunMarkWithId, readRunOwner, writeRunOwner } from './lib/run-mark.mjs';
 import { loadRules, ruleText } from './lib/rules.mjs';
@@ -81,6 +83,21 @@ async function resolveProofs(names, ctx) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+// Every proof the applying rules name: the runtime ones through `resolveProofs`, and the reserved
+// `head-review` by the built-in check in parallel, so `ctx.proof('head-review')` is never called.
+async function resolveAll(env, applied, names, command, ctx) {
+  const builtIn = names.includes(HEAD_REVIEW);
+  const [proofs, headReview] = await Promise.all([
+    resolveProofs(
+      names.filter((name) => name !== HEAD_REVIEW),
+      ctx,
+    ),
+    builtIn ? resolveHeadReview(applied, command, ctx, proofRunner(env.runner, ctx)) : null,
+  ]);
+  if (builtIn) proofs.set(HEAD_REVIEW, headReview);
+  return proofs;
 }
 
 // A folder that cannot be read at all is not an invalid rule among valid siblings: it rejects, so the
@@ -196,14 +213,15 @@ async function writeSessionThenLedger(session, stateDir, event, ctx, operation, 
 // every decision, so a rule edited between two loads cannot drop the denial.
 async function gatedCommand(env, stateDir, event, ctx, options) {
   const rules = loadChecked(env.load, ctx, options).rules;
-  const applied = requiredRules(rules, typeof event.command === 'string' ? event.command : '');
+  const command = typeof event.command === 'string' ? event.command : '';
+  const applied = requiredRules(rules, command);
   if (applied.length === 0) return deliver(env, stateDir, event, ctx, options);
   const names = [...new Set(applied.flatMap((rule) => rule.requires))];
   // This text is not capped: it is the last thing the agent reads if the handler dies before it
   // returns, and it names every rule the command would have checked.
   const texts = applied.map((rule) => ruleText(rule.body)).join('\n\n');
   ctx.failClosed?.(`${texts}\n\nhooked-rules could not check ${names.join(', ')}; retry the command`);
-  const proofs = await resolveProofs(names, ctx);
+  const proofs = await resolveAll(env, applied, names, command, ctx);
   const denial = requiresDenial(applied, proofs);
   try {
     const result = await deliver(env, stateDir, event, ctx, options, rules, proofs);
@@ -449,15 +467,17 @@ async function handleEvent(env, event, ctx) {
 
 /**
  * The hooked-rules handler; `loadRules` lets a test supply the rules it matches, `withSession` lets it
- * drive the session lock's late-takeover path without a real race, and `ledgerHooks` passes the
- * ledger's test seam into its locked operation.
+ * drive the session lock's late-takeover path without a real race, `ledgerHooks` passes the
+ * ledger's test seam into its locked operation, and `runner` runs the head-review check's processes
+ * instead of the supervisor's `ctx.spawn`.
  */
 export function createHookedRulesHandler({
   loadRules: load = loadRules,
   withSession: useSession = withSession,
   ledgerHooks,
+  runner,
 } = {}) {
-  const env = { load, useSession, ledgerHooks };
+  const env = { load, useSession, ledgerHooks, runner };
   return {
     name: 'hooked-rules',
     events: [...EVENTS],

@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { ASSETS } from '../../support/assets.mts';
 import { runNode } from '../../support/process.mts';
 import { tempRepo } from '../../support/temp.mts';
-import { fire, proofCtx, turnEnd, verifyRepo } from '../../support/verify.mts';
+import { fire, markAgentEdited, proofCtx, turnEnd, verifyRepo } from '../../support/verify.mts';
 
 const { createVerifyHandler } = await import(pathToFileURL(join(ASSETS.verifyGate, 'handler.mjs')).href);
 const HR_CLI = join(ASSETS.hookRuntime, 'cli.mjs');
@@ -197,6 +197,7 @@ test('two real processes at once: the second waits for the lock, then takes the 
 test('four consecutive turn ends with a real, consistently failing node:test file (changing duration_ms) count as one failure, so the fourth gets the notice', async () => {
   const r = await verifyRepo({ files: { 'src/a.js': 'a\n' } });
   cleanups.push(r.cleanup);
+  markAgentEdited(r);
   const testFile = join(r.gitDir, 'fail.test.mjs');
   writeFileSync(
     testFile,

@@ -80,6 +80,25 @@ export function segments(command) {
   return command.split(/[;&|\n]/);
 }
 
+/** The start and end offsets of each segment `segments` returns, split at the same characters. */
+export function segmentSpans(masked) {
+  const spans = [];
+  let start = 0;
+  for (const match of masked.matchAll(/[;&|\n]/g)) {
+    spans.push({ start, end: match.index });
+    start = match.index + 1;
+  }
+  spans.push({ start, end: masked.length });
+  return spans;
+}
+
+// Whether one masked segment is gated by the rule: some gate matches it and no exempt pattern does.
+function segmentGated(rule, part) {
+  return (
+    rule.gates.some((pattern) => pattern.regex.test(part)) && !rule.exempt.some((pattern) => pattern.regex.test(part))
+  );
+}
+
 /**
  * The rules with `requires` whose gate matches one segment that none of their exempt patterns match,
  * in name order. This is the set whose proofs the handler resolves (design D2).
@@ -88,16 +107,19 @@ export function requiredRules(rules, command) {
   if (rules.length === 0) return [];
   const parts = segments(maskCommand(command));
   return rules
-    .filter(
-      (rule) =>
-        rule.requires.length > 0 &&
-        parts.some(
-          (part) =>
-            rule.gates.some((pattern) => pattern.regex.test(part)) &&
-            !rule.exempt.some((pattern) => pattern.regex.test(part)),
-        ),
-    )
+    .filter((rule) => rule.requires.length > 0 && parts.some((part) => segmentGated(rule, part)))
     .sort(byName);
+}
+
+/**
+ * The segments of the command the rule gates, as `requiredRules` tests them, each as its masked and
+ * its original text sliced by one span (design D6), in command order.
+ */
+export function headReviewSegments(rule, command) {
+  const masked = maskCommand(command);
+  return segmentSpans(masked)
+    .filter(({ start, end }) => segmentGated(rule, masked.slice(start, end)))
+    .map(({ start, end }) => ({ masked: masked.slice(start, end), original: command.slice(start, end) }));
 }
 
 // veles's proof check: only `null` holds. A missing answer is unresolved, and an empty failure text
