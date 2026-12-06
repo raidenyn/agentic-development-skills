@@ -899,7 +899,7 @@ Before any [Resume phase](#resume-phase) read or model check, decide the mode, b
 
 A restart that stopped before its restart comment was written meets row 4 and runs as a fresh one. A not restartable item gets no write.
 
-A **finish** retry launches nothing: it runs only write 14, so it reads no [Resume phase](#resume-phase) and resolves no model. A **fresh** restart launches a thread. A **resume** may still launch one unless "Run thread" already names `<new key>`; only when a launch may follow does the [Resume phase](#resume-phase) run and its model resolve.
+A **finish** retry launches nothing: it runs only write 14, so it reads no [Resume phase](#resume-phase) and resolves no model. A **fresh** restart launches a thread. A **resume** reuses a thread only when "Run thread" names one that `t3_thread_read` shows not archived, with exactly the title `<new key>`; a missing, archived or differently titled thread is no reuse and a launch may still follow. Only when a launch may follow does the [Resume phase](#resume-phase) run and its model resolve.
 
 **The old thread.** On a fresh restart it is the thread "Run thread" names, none when it is empty. On a resume it is only the restart comment's `Previous thread:` line, none when it says `none`:
 
@@ -912,7 +912,7 @@ It is never a thread whose title is `<new key>`, so a resume never stops the new
 
 ### Resume phase
 
-The resume phase decides what this restart is: `plan` plans the task again, while `implement` and `care` resume the change the branch holds. Run these reads only for a fresh restart, or for a resume that may still launch a thread; the phase's model is the plan model for `plan` and the implement model otherwise. A finish retry, which only runs write 14, and a resume whose "Run thread" already names `<new key>`, read nothing here and resolve no model: the launch is there, so write 11 reuses it.
+The resume phase decides what this restart is: `plan` plans the task again, while `implement` and `care` resume the change the branch holds. Run these reads only for a fresh restart, or for a resume that may still launch a thread; the phase's model is the plan model for `plan` and the implement model otherwise. A finish retry reads nothing here and resolves no model: it only runs write 14. A resume whose "Run thread" names a thread that `t3_thread_read` shows not archived under exactly `<new key>` reads nothing here and resolves no model either: write 11 reuses it. Any other thread is no reuse; a launch may follow and these reads run.
 
 Read the branch's pull requests, when there is a claimed branch; with no claimed branch, write `[]`:
 
@@ -980,12 +980,12 @@ Each of these must hold, else the restart stops with the reason and writes nothi
 - `<n>` is an integer, 2 or more, and at most `maxAttempts`. Above it, the owner step is "Raise `maxAttempts` in the board readme block, then run the same command."
 - The facts print no `branch-stop` line. Several linked branches or pull request heads are named.
 
-A **fresh** restart, and a **resume** that may still launch a thread, also need:
+A **fresh** restart, and a resume that may still launch a thread (as [Restart mode](#restart-mode) says), also need:
 
 - The [resume phase](#resume-phase) prints no `stop`, and in `implement` and `care` there is a head and exactly one change folder. Otherwise the restart stops with its reason.
 - The [resume phase](#resume-phase)'s model resolves by [Models](#models). Otherwise its owner step.
 
-A **finish** retry, which only runs write 14, and a resume whose "Run thread" already names `<new key>`, launch nothing: they need neither condition, read nothing of [Resume phase](#resume-phase) and resolve no model.
+A **finish** retry launches nothing; a resume launches nothing when "Run thread" names a thread that `t3_thread_read` shows not archived under exactly `<new key>`. Neither needs either condition, and neither runs a [Resume phase](#resume-phase) read or resolves a model.
 
 ### Restart writes
 
