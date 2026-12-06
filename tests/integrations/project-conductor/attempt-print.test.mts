@@ -40,8 +40,8 @@ function itemJson(attempt: string | null): string {
 
 function bash(script: string): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile('bash', ['-c', script], { env: { ...process.env, LC_ALL: 'C.UTF-8' } }, (error, stdout) =>
-      error ? reject(error) : resolve(stdout),
+    execFile('bash', ['-c', script], { env: { ...process.env, LC_ALL: 'C.UTF-8' } }, (error, stdout, stderr) =>
+      error ? reject(new Error(`${error.message}\n${stderr}`)) : resolve(stdout),
     );
   });
 }
@@ -112,10 +112,30 @@ test('claim read-back with no attempt', async () => {
   );
 });
 
+// The shorter marker `end end)'` matches two fences, so the marker names the restart file too.
+const restartMarker = "end end)' <work>/restart-<f>.json";
+
 test('restart facts print attempt=2 for 2.0', async () => {
-  const lines = await run(await fence("end end)' <work>/restart-<f>.json"), 'restart-<f>.json', itemJson('2.0'));
+  const lines = await run(await fence(restartMarker), 'restart-<f>.json', itemJson('2.0'));
   assert.ok(
     lines.some((l) => l.startsWith('attempt=2 run-thread=')),
+    lines.join('\n'),
+  );
+});
+
+test('restart facts with no attempt', async () => {
+  const lines = await run(await fence(restartMarker), 'restart-<f>.json', itemJson(null));
+  assert.ok(
+    lines.some((l) => l.startsWith('attempt= run-thread=')),
+    lines.join('\n'),
+  );
+});
+
+test('switch facts print attempt=1 for 1.0', async () => {
+  // The Switch fence ends its one line at `end)"'`; the item facts fence has more lines and holds launch-key=.
+  const lines = await run(await fence('end)"\' <work>/board.json'), 'board.json', itemJson('1.0'));
+  assert.ok(
+    lines.some((l) => l.startsWith('item=') && l.includes(' attempt=1') && !l.includes('1.0')),
     lines.join('\n'),
   );
 });

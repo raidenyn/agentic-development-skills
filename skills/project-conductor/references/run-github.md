@@ -1273,7 +1273,14 @@ Answer each judged report with the first answer that applies, in this order. Anc
 | 6 | `stop` | The report is from the "Run thread" for the current "Attempt", and its `seq` or `head` does not match, or its phase is later than "Run phase". |
 | 7 | `report-only` | The line is malformed; it names an issue that is not a task on this board, or whose claim is incomplete; or it matches but its phase is not plan: "not handled in M1". |
 
-`judged.tsv` already gives answers 2, 3 and 7 where the board read decides them. Answer 1 cannot apply to those routes: it needs the "Run thread", the current "Attempt" and a "Run phase" of plan, so no report is earlier than "Run phase". A `check` report is from the "Run thread" for the current "Attempt", and its phase is not earlier than "Run phase". For it, take these steps in order. `<run thread>`, `<attempt>`, `<item id>` come from the item in `<work>/board.json`, and `<branch>` is the claimed branch, the last column of `judged.tsv`; `<head>`, `<phase>` and `<seq>` from the report. The launch key is `<repo>#<issue> attempt <attempt>`.
+`judged.tsv` already gives answers 2, 3 and 7 where the board read decides them. Answer 1 cannot apply to those routes: it needs the "Run thread", the current "Attempt" and a "Run phase" of plan, so no report is earlier than "Run phase". A `check` report is from the "Run thread" for the current "Attempt", and its phase is not earlier than "Run phase". For it, take these steps in order. `<run thread>`, `<attempt>` and `<item id>` are the `run-thread=`, `attempt=` and `item=` values this prints for the item (`attempt=` is the whole number):
+
+```bash
+jq -r --arg r <repo> --argjson n <issue> '.[] | select(.content.repository.nameWithOwner == $r and .content.number == $n)
+  | "item=\(.id) run-thread=\(.runThread.text // "") attempt=\(.attempt.number | if . == null then "" else floor end)"' <work>/board.json
+```
+
+`<branch>` is the claimed branch, the last column of `judged.tsv`; `<head>`, `<phase>` and `<seq>` from the report. The launch key is `<repo>#<issue> attempt <attempt>`.
 
 ### 1. A half-done switch
 
@@ -1373,7 +1380,7 @@ A stop puts the label `blocked` on the issue and an agent comment that records t
 | Case | Reason |
 |---|---|
 | foreign sender | sent by thread <sender id>, not by the Run thread <run thread> |
-| later attempt | attempt=<attempt of the report>, but Attempt is <Attempt> |
+| later attempt | attempt=<attempt of the report>, but Attempt is <Attempt>, the item's "Attempt" as [Switch](#switch) prints it (a whole number) |
 | later phase | phase <phase> is later than Run phase <Run phase> |
 | `seq` | seq=<seq>, but phase <phase> expects seq=<place> |
 | head | head <head> is not the remote head <remote head> of <branch>; or <branch> has no remote head |
@@ -1497,7 +1504,7 @@ Run one wake of the project-conductor skill for this board.
 
 ### Apply
 
-Sent with `t3_thread_send` in [Switch](#switch), in queue mode with a fresh context. `<branch>` is the claimed branch of [Judge](#judge), `<attempt>` the item's "Attempt", `<head>` the report's `head`, and `<change>` the change folder found at that head:
+Sent with `t3_thread_send` in [Switch](#switch), in queue mode with a fresh context. `<branch>` is the claimed branch of [Judge](#judge), `<attempt>` the `attempt=` value [Switch](#switch) printed, `<head>` the report's `head`, and `<change>` the change folder found at that head:
 
 ```text
 <c>openspec-apply-change <change> within <c>task-run<apply review sentence>

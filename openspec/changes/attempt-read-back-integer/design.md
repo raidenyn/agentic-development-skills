@@ -7,7 +7,8 @@ The conductor reads the board's "Attempt" field through GraphQL (`ProjectV2ItemF
 1. "The facts of one item" (Repair): `attempt=\(.attempt.number // "")` and the launch key `attempt \(.attempt.number // 1)`;
 2. the Claim read-back: `attempt=\(.attempt.number)`, against which claim write 3 expects `attempt=1`;
 3. the Release writes, which reuse the Claim read-back: write 3 ("Clear Attempt") expects `attempt=null`;
-4. the Restart facts: `attempt=\(.attempt.number // "")`, which decide the restart's preconditions. Restart write 6 ("Attempt" `<n>`) is read back through the Claim read-back, and expects `attempt=<n>`.
+4. the Switch facts: `<attempt>` of the Switch paragraph was taken from `board.json` with no jq that printed it, so the apply message's `Launch key: … attempt <attempt>` could read `1.0`; the new fence prints `attempt=\(… floor)`;
+5. the Restart facts: `attempt=\(.attempt.number // "")`, which decide the restart's preconditions. Restart write 6 ("Attempt" `<n>`) is read back through the Claim read-back, and expects `attempt=<n>`.
 
 Everything else either compares numbers (the Judge's `.attempt < ($i.attempt | val)`, where `1 == 1.0` holds) or compares two raw reads of the same field (Repair's fact diff), so it is not affected.
 
@@ -30,7 +31,7 @@ Everything else either compares numbers (the Judge's `.attempt < ($i.attempt | v
 
 ## Risks / Trade-offs
 
-- [A future jq line prints `.attempt.number` raw again] → the test covers the three fences; the spec requirement names the rule for new lines.
+- [A future jq line prints `.attempt.number` raw again] → the test covers the four fences; the spec requirement names the rule for new lines.
 - [Older jq (1.6) already prints `1`] → `floor` is a no-op there, so the fix is safe on every jq the conductor may run.
 - [A fractional "Attempt" set by hand, such as 1.5] → prints 1; the conductor only writes whole numbers, and the restart precondition already requires an integer.
 
