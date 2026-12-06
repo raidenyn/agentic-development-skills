@@ -96,6 +96,7 @@ Every trigger that reaches the gate first compares the working-tree content key 
 ## Telemetry
 
 Each hook-started run that ran the verify command can send one `harness.verify_run` record to the receiver in `~/.config/agent-harness/telemetry.json`; see the Telemetry section of the hook runtime skill for the settings file. A machine with no usable `endpoint` sends nothing.
+For host wiring, onboarding a repository and what each harness metric means, see the `agent-harness-telemetry` skill.
 
 - **Which runs send.** Each `edit`, `task` and `turn-end` run that started the command sends one record. A run skipped by the no-change shortcut, a contended run, a run started with `cli.mjs run`, the `verify-pass` proof and every run on a machine without a receiver send nothing.
 - **The fields.** `trigger` (`edit`, `task`, `turn-end`), `status` (`passed`, `failed`), `exit_kind` (`exit`, `timeout`, `signal`, `aborted`, `spawn-error`; `aborted` is not sent through a host today: a hook-deadline overrun arrives as `timeout`), `duration_ms` (the command's wall time only: the lock wait, the content key and the changed list are excluded), `time_source` (`host`, `receipt` or `receipt-late`, from the runtime's `hostCreatedAt` and `receivedAt`), and `phases` when the command wrote valid phase lines, as `<phase>:<ms>:<ok>[:<cached>]` entries joined by `,`, with `1` or `0` for the flags. No command, file name or output is sent.

@@ -1,6 +1,7 @@
 // Maps a set of changed paths to the checks the verify command should run. Unit tests are
 // selected by their relative imports; integration tests by the built assets they load, read from
 // the generated header in skills/*/assets/ and from the ASSETS.<tool> paths in the test source.
+// A change under skills/<name>/ outside assets/ also selects scripts/skill-tests/<name>.test.mts by name.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 
@@ -299,6 +300,14 @@ function namedIntegration(index: Index, file: string): string[] {
   return [...named, ...buildArea].filter((test) => index.files.has(test));
 }
 
+/** A skill's content test, named after the skill; its built assets are matched by the graph. */
+function skillContentTest(index: Index, file: string): string[] {
+  const match = /^skills\/([^/]+)\/(.+)$/.exec(file);
+  if (!match || match[2].startsWith('assets/')) return [];
+  const test = `scripts/skill-tests/${match[1]}.test.mts`;
+  return index.files.has(test) ? [test] : [];
+}
+
 /** Every file that imports each file, for the scripts whose spawned tests are named after them. */
 function importersMap(index: Index): Map<string, Set<string>> {
   const map = new Map<string, Set<string>>();
@@ -377,6 +386,7 @@ function addSelected(
     for (const test of reverse.get(copy) ?? []) addTest(index, unit, integration, test);
   }
   for (const test of namedIntegration(index, path)) addTest(index, unit, integration, test);
+  for (const test of skillContentTest(index, path)) addTest(index, unit, integration, test);
   addScriptTests(index, importers, preload, path, unit, integration);
   addIsolationTests(index, path, unit, integration);
   addBuildGuardTests(index, path, unit, integration);

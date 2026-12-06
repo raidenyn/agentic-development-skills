@@ -74,6 +74,7 @@ const fixture: Record<string, string> = {
   'scripts/verify.mts': "import { affected } from './affected.mts';\nexport const verify = affected;\n",
   'scripts/build.mts': 'export const build = 1;\n',
   'scripts/build.test.mts': "import { build } from './build.mts';\nexport const x = build;\n",
+  'scripts/skill-tests/demo.test.mts': "import { test } from 'node:test';\n",
   'scripts/harness-contract.mts': 'export const contract = 1;\n',
   'src/shared/lib/harness-contract.test.mts': 'export const x = 1;\n',
   'contracts/harness-events/contract.json': '{"eventVersion":1}\n',
@@ -102,6 +103,7 @@ const INTEGRATION = (files: string[]): string[] => [
 const ALL_UNIT = [
   'scripts/affected.test.mts',
   'scripts/build.test.mts',
+  'scripts/skill-tests/demo.test.mts',
   'scripts/skills.test.mts',
   'scripts/skills/pages.test.mts',
   'src/hook-runtime/lib/supervisor.test.mts',
@@ -279,6 +281,20 @@ test('a skill tooling module selects its unit tests and the skills integration t
     UNIT(['scripts/skills.test.mts', 'scripts/skills/pages.test.mts']),
     INTEGRATION(['tests/integrations/scripts/skills.test.mts']),
   ]);
+});
+
+test('a skill file selects its content test', () => {
+  assert.deepEqual(planChecks(['skills/demo/references/x.md'], 'full', root), [
+    VALIDATE,
+    UNIT(['scripts/skill-tests/demo.test.mts']),
+  ]);
+});
+
+test('a skill asset or a skill without a content test selects none', () => {
+  const asset = planChecks(['skills/demo/assets/t/a.mjs'], 'full', root);
+  assert.ok(asset !== null, 'an asset path selects a plan, not every check');
+  assert.ok(!asset.some((argv) => argv.some((arg) => arg.includes('scripts/skill-tests/'))));
+  assert.deepEqual(planChecks(['skills/s/SKILL.md'], 'full', root), [VALIDATE]);
 });
 
 test('a .py path runs the full checks', () => {

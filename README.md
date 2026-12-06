@@ -10,6 +10,7 @@ Each release publishes versioned catalogs to [GitHub Pages](https://raidenyn.git
 | --- | --- |
 | [`agent-harness-hook-runtime`](skills/agent-harness-hook-runtime/SKILL.md) | Copy a small Node hook runtime into a repo and wire it to Claude Code and OpenCode hooks. |
 | [`agent-harness-hooked-rules`](skills/agent-harness-hooked-rules/SKILL.md) | Deliver repo rules to an agent at a skill, after a matching command and before a gated command, with a generated pointer block in `AGENTS.md`. |
+| [`agent-harness-telemetry`](skills/agent-harness-telemetry/SKILL.md) | Explain how harness telemetry is sent: host wiring, the settings file, the harness events and their fields, the verify phase report, and what each metric means and where `agent-stats` shows it. |
 | [`agent-harness-verify-gate`](skills/agent-harness-verify-gate/SKILL.md) | Run the repo's verify command on edit, ticked task and turn end, and block the agent while it fails. |
 | [`feature-rfc`](skills/feature-rfc/SKILL.md) | Write and review a feature RFC: a system-level design with milestones and shared contracts, approved before the work is split into tasks, OpenSpec changes and PRs. An accepted RFC is frozen and archived, and a later change is a new RFC. |
 | [`harness-audit`](skills/harness-audit/SKILL.md) | Read-only audit of a repo's agentic-coding harness (AGENTS.md, specs, verify command, hooks, permissions, sandbox, evals). Walks a 58-item checklist, researches tool options for that repo, and returns a prioritized TODO table in phases. |

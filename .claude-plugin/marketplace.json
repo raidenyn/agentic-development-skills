@@ -18,6 +18,12 @@
       "category": "development"
     },
     {
+      "name": "agent-harness-telemetry",
+      "source": "./skills/agent-harness-telemetry",
+      "description": "Use when setting up or checking harness telemetry in a repository or on a machine: the receiver address in ~/.config/agent-harness/telemetry.json, Claude Code and OpenCode OpenTelemetry wiring, a missing harness.versions or harness.verify_run record, reporting verify phases from a verify command, or what a harness metric such as first-run pass rate, verify runs per turn or blocked turn ends means and where agent-stats shows it.",
+      "category": "development"
+    },
+    {
       "name": "agent-harness-verify-gate",
       "source": "./skills/agent-harness-verify-gate",
       "description": "Use when running a repo's verify command on edit, on a ticked task and at turn end, or when onboarding or updating the verify gate in a repo.",

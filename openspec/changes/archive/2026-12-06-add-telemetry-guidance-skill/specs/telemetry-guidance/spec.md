@@ -1,0 +1,70 @@
+## ADDED Requirements
+
+### Requirement: The telemetry skill is published under one name
+The repository SHALL hold a skill `agent-harness-telemetry` in `skills/agent-harness-telemetry/`, whose folder name, frontmatter `name` and marketplace plugin `name` are identical, listed once in `.claude-plugin/marketplace.json` and once in the README Skills table. Its `description` SHALL start with "Use when" and name these triggers: setting up or checking harness telemetry in a repository or on a machine, the settings file, a missing `harness.versions` or `harness.verify_run` record, reporting verify phases, and what a harness metric means.
+
+#### Scenario: Validation passes
+- **WHEN** `node scripts/skills.mts validate` and `claude plugin validate .` run
+- **THEN** both pass and `agent-harness-telemetry` appears once in the marketplace and once in the README Skills table
+
+#### Scenario: Triggers in the description
+- **WHEN** the skill's frontmatter is read
+- **THEN** its `description` starts with "Use when" and names the settings file, both event names, verify phases and harness metrics
+
+### Requirement: The skill tells how to wire a machine
+The skill SHALL tell how a machine sends host and harness records to one receiver: the Claude Code OpenTelemetry keys under `env` in the user's Claude Code settings, the OpenCode OTel plugin entry with its options, and the receiver's base URL as `endpoint` in `~/.config/agent-harness/telemetry.json`. Every key it tells a person to set SHALL exist with the same meaning in server-config `dev/.claude/settings.json` or `dev/.config/opencode/opencode.jsonc`, or be the settings file's `endpoint`. It SHALL state why the harness reads a file and not an environment variable (an OpenCode hook sees the background server's environment), the rule for a usable endpoint as `contract.json` states it, and that an OpenCode machine behind a proxy lists the receiver in `NO_PROXY`.
+
+#### Scenario: Keys match the dev server
+- **WHEN** each key the Host wiring section tells a person to set is looked up in server-config's Claude Code and OpenCode settings
+- **THEN** each exists there with the same meaning, except `endpoint` of the settings file
+
+#### Scenario: Why a file
+- **WHEN** an agent asks why the receiver address is not an environment variable
+- **THEN** the skill answers that OpenCode hooks see the background server's environment, so a variable set for the caller does not reach them
+
+### Requirement: The skill gives the onboarding order of a repository
+The skill SHALL give the steps to onboard a repository in this order, naming the skills that do each: install the hook runtime (`agent-harness-hook-runtime`), optionally the verify gate (`agent-harness-verify-gate`), check the settings file, optionally list `hook-runtime.buildFiles`, optionally report verify phases, and confirm that sessions arrive with versions with `agent-stats check` and `agent-stats report --section versions`. It SHALL NOT repeat the install steps those skills hold.
+
+#### Scenario: Following the steps
+- **WHEN** an agent follows the onboarding steps in a repository without the harness
+- **THEN** it runs each named skill's Onboard in the stated order and ends with the two `agent-stats` commands that show the repository's sessions with versions
+
+### Requirement: The skill names the events as the contract has them
+The skill's event reference SHALL list both events, `harness.versions` and `harness.verify_run`, and for each every attribute with its type, its presence and its fixed values (or `free` where the contract has no fixed set), the values that are never sent, and every phase name of the Verify phase report, exactly as `contracts/harness-events/contract.json` has them. It SHALL state every case in which no record is sent: each `notSent` rule of `contract.json` (among them no usable endpoint, a subagent or post-compaction session start, the send budget used up, a skipped, contended or untimed run, an aborted run, a report deadline already passed), and a run started by hand. It SHALL state that `contract.json` is authoritative.
+
+#### Scenario: In step with the contract
+- **WHEN** the skill's unit test compares the event reference with `contract.json`
+- **THEN** every event name, attribute, type, presence, fixed value, never-sent value and phase name agrees
+
+#### Scenario: A field removed from the skill
+- **WHEN** the comparison runs on a copy of the event reference with the `trigger` row removed
+- **THEN** it reports `trigger` of `harness.verify_run` as missing and the test fails on such a difference
+
+#### Scenario: A name the contract does not have
+- **WHEN** the comparison runs on a copy of the event reference with an extra attribute row or an extra phase name
+- **THEN** it reports the extra name
+
+### Requirement: The skill describes the Verify phase report
+The skill SHALL tell how a verify command writes phase lines: the `VERIFY_PHASES_FILE` variable, one JSON line per phase with `phase`, `ms`, `ok` and optional `cached`, the phase names, how an unknown name or an invalid line is handled, the `phase:ms:ok[:cached]` entry format with its limits, that `node .agents/harness/verify-gate/cli.mjs run` does not set the variable, and that the report is optional and provisional.
+
+#### Scenario: Adding phases to a verify command
+- **WHEN** an agent adds phase reporting to a repository's verify command by the skill
+- **THEN** the skill gives the variable, the line format, the phase names and the limits, and says phases are optional
+
+### Requirement: The skill defines the seven metrics
+The skill SHALL define each of the seven metrics of the RFC (any existing statistic by harness version, verify runs per turn and per branch, first-run pass rate, failed runs before the first pass, blocked turn ends, verify time, verify time by phase) with what it counts and the `agent-stats` command and section that shows it. The definitions SHALL match the answers recorded in the Verify runs plan: first-run pass rate counts only full runs (`task` and `turn-end`); failed runs before the first pass are counted per branch in time order over full runs within the report window, with a branch that has no pass shown apart; a charged block counts as a blocked turn end and a reached limit is counted apart; instrumented, older and unknown turns are kept apart. The share of sessions with versions SHALL be named as `agent-stats check`.
+
+#### Scenario: Looking up a metric
+- **WHEN** an agent asks what first-run pass rate means and where to see it
+- **THEN** the skill says it is the share of turns whose first `task` or `turn-end` run passed, that edit runs do not count for it, and that `agent-stats report --section verify` shows it
+
+#### Scenario: Every metric has a section
+- **WHEN** the metrics reference is read
+- **THEN** each of the seven metrics names `agent-stats report --section versions` or `--section verify`, and the share of sessions with versions names `agent-stats check`
+
+### Requirement: The tool skills point to the telemetry skill
+The Telemetry sections of `agent-harness-hook-runtime` and `agent-harness-verify-gate` SHALL each hold one line that names `agent-harness-telemetry` for host wiring, onboarding and metric definitions.
+
+#### Scenario: Finding the guidance from a tool skill
+- **WHEN** an agent reads the Telemetry section of either tool skill
+- **THEN** it finds a line naming the `agent-harness-telemetry` skill
