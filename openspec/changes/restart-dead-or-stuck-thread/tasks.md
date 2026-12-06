@@ -1,6 +1,6 @@
 ## 1. Test support
 
-- [ ] 1.1 Move the fence helpers of `tests/integrations/project-conductor/switch-care.test.mts` (`fenceStartingWith`, `runFence`, the `gh` stub) to `tests/support/doc-fence.mts`, with an optional fence language that defaults to `bash`, and no change of behaviour in its tests
+- [x] 1.1 Move the fence helpers of `tests/integrations/project-conductor/switch-care.test.mts` (`fenceStartingWith`, `runFence`, the `gh` stub) to `tests/support/doc-fence.mts`, with an optional fence language that defaults to `bash`, and no change of behaviour in its tests
 
 ## 2. Resume in the recorded phase (`skills/project-conductor/references/run-github.md`, Restart and Instructions)
 
