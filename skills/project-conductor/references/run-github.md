@@ -842,7 +842,7 @@ The owner's command `restart <repo>#<issue> attempt <n>` in the conductor thread
 
 ### Restart preflight
 
-Run [Identity](#identity), [The board](#the-board), the [Board](#board) read, the [Settings block](#settings-block) with the second half of the identity check, [Repositories](#repositories) and [Models](#models) for the role of the [resume phase](#resume-phase), as "Check the triggers" does. An identity failure or a [wake-wide gap](#preflight) stops the restart before any write: the report names the gap with its owner step. Nothing else of a wake runs. Then run the [Ready filter](#ready-filter) on `<work>/board.json` into `<work>/filter.txt`.
+Run [Identity](#identity), [The board](#the-board), the [Board](#board) read, the [Settings block](#settings-block) with the second half of the identity check and [Repositories](#repositories), as "Check the triggers" does. An identity failure or a [wake-wide gap](#preflight) stops the restart before any write: the report names the gap with its owner step. Nothing else of a wake runs. Then run the [Ready filter](#ready-filter) on `<work>/board.json` into `<work>/filter.txt`. This preflight resolves no model: [Restart mode](#restart-mode) first decides whether the restart may launch a thread, and only then does a [resume phase](#resume-phase) and its model come in.
 
 Read the item again with `reread <owner> <name> <issue> <work>/restart-<f>.json`, saving `reread` first as in [Look before claiming](#look-before-claiming). A failed read stops the restart. Read the agent's comments on the issue:
 
@@ -885,9 +885,34 @@ jq -r --arg agent <agent> '.[0] | .content as $c
 
 `branch=` with a name is `<branch>`, the branch write 3 and write 10 use; `branch=` alone means the item has no claimed branch, so write 3 looks up no worktree and write 10 creates one. A `branch-stop` line stops the restart.
 
+### Restart mode
+
+Before any [Resume phase](#resume-phase) read or model check, decide the mode, by the first row that applies:
+
+| # | Found | Mode |
+|---|---|---|
+| 1 | A completion comment for `<n>`, the label `blocked`, "Attempt" `<n>`, "Run thread" equal to the completion comment's `Thread:` line, no agent comment newer than the completion comment that starts with `Run stopped by the conductor.`, and no unanswered question (write 14's check prints `remove`) | **finish**: the restart died between write 13 and write 14. Only write 14 runs |
+| 2 | A completion comment for `<n>`, otherwise | not restartable: "attempt `<n>` already restarted", with "Attempt" and "Run thread". When an agent comment that starts with `Run stopped by the conductor.` is newer than the completion comment, or an unanswered question newer than the claim time holds `blocked`, name that comment; only for a stop add "to restart again: `restart <repo>#<issue> attempt <n + 1>`" |
+| 3 | A restart comment for `<n>`, and "Attempt" `<n>` − 1 or `<n>` | **resume**, even when the fresh conditions also hold. `blocked` is not required: write 1 adds it again when the owner or an answered question removed it |
+| 4 | No restart comment for `<n>`, "Attempt" `<n>` − 1, and the agent assigned | **fresh**. "Run thread" may be set or empty; an empty one is the case of Repair's "work without a thread" stop. The issue need not be `blocked` |
+| 5 | Anything else | not restartable, with the facts: "Attempt", "Run thread", the assignees and the comments found |
+
+A restart that stopped before its restart comment was written meets row 4 and runs as a fresh one. A not restartable item gets no write.
+
+A **finish** retry launches nothing: it runs only write 14, so it reads no [Resume phase](#resume-phase) and resolves no model. A **fresh** restart launches a thread. A **resume** may still launch one unless "Run thread" already names `<new key>`; only when a launch may follow does the [Resume phase](#resume-phase) run and its model resolve.
+
+**The old thread.** On a fresh restart it is the thread "Run thread" names, none when it is empty. On a resume it is only the restart comment's `Previous thread:` line, none when it says `none`:
+
+```bash
+jq -r --arg n "<n>" 'first(.[] | select(.body | startswith("Run restarted by the conductor.\nAttempt: \($n)\n"))) | .body
+  | split("\n")[2] | ltrimstr("Previous thread: ")' <work>/restart-comments.json     # <old thread>, or none
+```
+
+It is never a thread whose title is `<new key>`, so a resume never stops the new thread.
+
 ### Resume phase
 
-The resume phase decides what this restart is: `plan` plans the task again, while `implement` and `care` resume the change the branch holds. Restart preflight resolves the model of this phase, not always plan. Nothing here is read when "Run thread" already names the new thread `<new key>`: the launch is there, so write 11 reuses it.
+The resume phase decides what this restart is: `plan` plans the task again, while `implement` and `care` resume the change the branch holds. Run these reads only for a fresh restart, or for a resume that may still launch a thread; the phase's model is the plan model for `plan` and the implement model otherwise. A finish retry, which only runs write 14, and a resume whose "Run thread" already names `<new key>`, read nothing here and resolve no model: the launch is there, so write 11 reuses it.
 
 Read the branch's pull requests, when there is a claimed branch; with no claimed branch, write `[]`:
 
@@ -943,7 +968,7 @@ printf 'openspec/changes/%s/\n' '<folder line>'                                 
 
 Switch's own lookup does not change: at a plan report the change is not archived.
 
-These reads run with the preconditions, before any write. The head and the folder are read again at write 10, after the old thread stopped, and that answer goes into the instruction. The owner step of the two pull request stops and of the `closeout` stop is "Reopen the pull request, or set Run phase to plan to plan again, then run the same command."
+These reads run once the mode is known, before any write. The head and the folder are read again at write 10, after the old thread stopped, and that answer goes into the instruction. The owner step of the two pull request stops and of the `closeout` stop is "Reopen the pull request, or set Run phase to plan to plan again, then run the same command."
 
 ### Restart preconditions
 
@@ -952,33 +977,15 @@ Each of these must hold, else the restart stops with the reason and writes nothi
 - `restart-<f>.json` holds one item, and its issue is open.
 - The item's line in `<work>/filter.txt` is a task: its third word, else its second, as the [Judge](#judge) reads it, is not `not-task`, `closed`, `plan-item`, `planning` or `outline`. A Status of "In progress" prints `skip not-ready`, which is a task.
 - Its entry in `<work>/repos.json` has a `projectId` (exactly one T3 project), a `default` and `push` `true`. Otherwise the owner step of [Repositories](#repositories).
-- The model of the [resume phase](#resume-phase) resolves by [Models](#models). Otherwise its owner step.
 - `<n>` is an integer, 2 or more, and at most `maxAttempts`. Above it, the owner step is "Raise `maxAttempts` in the board readme block, then run the same command."
 - The facts print no `branch-stop` line. Several linked branches or pull request heads are named.
+
+A **fresh** restart, and a **resume** that may still launch a thread, also need:
+
 - The [resume phase](#resume-phase) prints no `stop`, and in `implement` and `care` there is a head and exactly one change folder. Otherwise the restart stops with its reason.
+- The [resume phase](#resume-phase)'s model resolves by [Models](#models). Otherwise its owner step.
 
-The model and resume-phase conditions apply to a fresh restart and to a resume that may still launch a thread, not to a resume whose "Run thread" already names the new thread.
-
-Then decide the mode, by the first row that applies:
-
-| # | Found | Mode |
-|---|---|---|
-| 1 | A completion comment for `<n>`, the label `blocked`, "Attempt" `<n>`, "Run thread" equal to the completion comment's `Thread:` line, no agent comment newer than the completion comment that starts with `Run stopped by the conductor.`, and no unanswered question (write 14's check prints `remove`) | **finish**: the restart died between write 13 and write 14. Only write 14 runs |
-| 2 | A completion comment for `<n>`, otherwise | not restartable: "attempt `<n>` already restarted", with "Attempt" and "Run thread". When an agent comment that starts with `Run stopped by the conductor.` is newer than the completion comment, or an unanswered question newer than the claim time holds `blocked`, name that comment; only for a stop add "to restart again: `restart <repo>#<issue> attempt <n + 1>`" |
-| 3 | A restart comment for `<n>`, and "Attempt" `<n>` − 1 or `<n>` | **resume**, even when the fresh conditions also hold. `blocked` is not required: write 1 adds it again when the owner or an answered question removed it |
-| 4 | No restart comment for `<n>`, "Attempt" `<n>` − 1, and the agent assigned | **fresh**. "Run thread" may be set or empty; an empty one is the case of Repair's "work without a thread" stop. The issue need not be `blocked` |
-| 5 | Anything else | not restartable, with the facts: "Attempt", "Run thread", the assignees and the comments found |
-
-A restart that stopped before its restart comment was written meets row 4 and runs as a fresh one. A not restartable item gets no write.
-
-**The old thread.** On a fresh restart it is the thread "Run thread" names, none when it is empty. On a resume it is only the restart comment's `Previous thread:` line, none when it says `none`:
-
-```bash
-jq -r --arg n "<n>" 'first(.[] | select(.body | startswith("Run restarted by the conductor.\nAttempt: \($n)\n"))) | .body
-  | split("\n")[2] | ltrimstr("Previous thread: ")' <work>/restart-comments.json     # <old thread>, or none
-```
-
-It is never a thread whose title is `<new key>`, so a resume never stops the new thread.
+A **finish** retry, which only runs write 14, and a resume whose "Run thread" already names `<new key>`, launch nothing: they need neither condition, read nothing of [Resume phase](#resume-phase) and resolve no model.
 
 ### Restart writes
 

@@ -109,9 +109,9 @@ const folderCases: FolderCase[] = [
     out: 'add-widget',
   },
   {
-    name: 'an archived folder added at the head, another archived folder at the base',
+    name: 'an archived folder added at the head, both trees holding another archived folder',
     base: ['openspec/changes/archive/2026-01-01-old'],
-    head: ['openspec/changes/archive/2026-12-06-add-widget'],
+    head: ['openspec/changes/archive/2026-01-01-old', 'openspec/changes/archive/2026-12-06-add-widget'],
     out: 'archive/2026-12-06-add-widget',
   },
   {
