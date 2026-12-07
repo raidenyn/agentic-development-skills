@@ -178,6 +178,7 @@ test('policy template has the required rows', () => {
     'frees its slot',
     'home devices',
     'parked',
+    "ask as `task-run`'s Park says",
     'no timeout counts as consent',
     "the task's Start section or a gate in the plan",
     'a child that cannot start counts as failing',

@@ -46,6 +46,21 @@ Without a mark, ask in the thread plainly and wait. `<repo>` and `<issue>` are t
 7. **Ask in this thread** with the options, the consequences of each and a recommendation.
 8. **End the turn.** Send no phase report. Do not go on until the owner answers, however long it takes: no timeout is consent.
 
+## Park
+
+For a criterion that needs a real device or account, in a conductor run:
+
+1. **Try the home devices.** Where the host lists a skill named `homepc`, also behind a plugin prefix such as `homepc:homepc`, load it and try to prove the criterion on a device, or with a signed-in app, that it offers. Proved: record the evidence and go on; nothing is parked. The criterion ran and failed because of the work: fix the work; that is not a reason to park. Only a device or account that is not there or cannot be reached goes to step 2. A host without the skill goes to step 2 at once.
+2. **Ask,** by the steps of [Ask](#ask), with `<question>` starting with this line, which makes it the comment's fourth, then the question:
+
+   ```text
+   Parked: <reason>.
+   ```
+
+   `<reason>` is one line with no full stop at its end: what is missing, and what was tried, such as `the T-Watch does not answer on the home PC`, or `the criterion needs an Android phone, and this host has no homepc skill`. The conductor reads this line and lists the task as parked. A pull request number that the question records comes after it.
+
+The label, the mark, the wait and the [Answer](#answer) are those of any question. No later try of the device ends the wait: the owner's answer does.
+
 ## Answer
 
 One thread runs per issue, so a question comment by the agent account on the issue is this thread's own. When the owner answers:

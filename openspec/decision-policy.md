@@ -22,7 +22,7 @@ the rows that start "In a conductor run" apply only there.
 | In a conductor run: work beyond the task's size | Continue; there is no size stop |
 | In a conductor run: a row's action is Ask, other than Ask in the PR thread | Ask in the task's T3 thread as `task-run` says; the question and the answer are copied to the issue and to the change's brainstorm file, the issue carries `blocked` while the run waits, and the waiting run frees its slot |
 | In a conductor run: the task's Start section or a gate in the plan stops for the owner's decision | Ask in the task's T3 thread as `task-run` says |
-| In a conductor run: a criterion needs a real device or account | Try the home devices; if that fails, park the task: ask with the reason "parked" |
+| In a conductor run: a criterion needs a real device or account | Try the home devices; if that fails, park the task: ask as `task-run`'s Park says, the question naming why it is parked |
 | In a conductor run: a question has no answer yet | Keep waiting; no timeout counts as consent |
 | In a conductor run: a required check still fails after 5 fix attempts for the same root cause, counted across pushes for the run | Ask in the task's T3 thread as `task-run` says; `task-run` keeps the count |
 | No row fits | Ask |

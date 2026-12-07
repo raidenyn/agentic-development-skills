@@ -1,6 +1,6 @@
 ## 1. Park in the task thread
 
-- [ ] 1.1 Add the section Park to `skills/task-run/references/ask-owner-github.md`, point to it from `skills/task-run/SKILL.md` › Ask the owner, and point both decision policies' Park row to it
+- [x] 1.1 Add the section Park to `skills/task-run/references/ask-owner-github.md`, point to it from `skills/task-run/SKILL.md` › Ask the owner, and point both decision policies' Park row to it
 
 ## 2. Parked in the wake
 
