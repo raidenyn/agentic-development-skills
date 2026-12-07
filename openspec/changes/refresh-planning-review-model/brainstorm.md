@@ -114,6 +114,12 @@ Batched review: 1 rounds, clean
 - Reviewer: claudeAgent/claude-fable-5-2#medium for planning reviews (owner instruction: "Use claudeAgent/claude-fable-5-2#medium for review.")
 - Additive contract extensions: the wake gains the step Refresh and a report list; a task thread accepts a
   third kind of conductor message.
+- Reviewer: claudeAgent/claude-fable-5-2#medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-fable-5-2#medium for review.")
+- Apply reviews: four task reviews and the whole-branch review ran on claudeAgent/claude-fable-5-2#medium, with one fix round on Task 2 and one fix wave after the whole-branch review; both ended clean.
+- Apply, Task 2: the Refresh fence counts a thread wait (`blockedOnThreadWait`) as work, as Stuck does and as the spec's background-reviewer case needs; `design.md` decision 3 keeps its narrower status list on purpose. Cost if wrong: a preparing or queued thread sees the new cell one wake later.
+- Apply, Task 4: `plan.md`'s verbatim `## Review refresh` section took `skills/task-run/SKILL.md` to 93 lines, and `tests/integrations/hooked-rules/delivery.test.mts` pins that file at 85. The section was compressed to one paragraph with the same behaviour, and the test was not touched.
+- Apply, Task 4: `tests/integrations/verify-gate/telemetry.test.mts` failed once under the full suite and passed alone and in two later full runs; it is the load-sensitive telemetry timing test, unrelated to this change.
+- Apply, whole-branch review: one open finding was fixed — the Refresh fence now also reads `<work>/pending-<f>.json`, as Stuck does, so a thread waiting for the owner gets no refresh message. The remaining low findings are in the executor's ledger; none is load-bearing.
 
 ## Open Questions
 
