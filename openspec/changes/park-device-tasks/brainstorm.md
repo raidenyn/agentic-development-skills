@@ -96,6 +96,13 @@ Batched review: 5 rounds, owner cleared
 - Reviewer: fable for planning reviews (owner instruction: "Fix and continue review with Fable")
 - Review continued on fable, round 1: 0 critical, 1 high (the scan for the last line had no bound), 4 low; all five fixed.
 - Review continued on fable, round 2: clean (0 critical, 0 high, 2 low; both fixed: the size of the read-on, and the pull request number after the `Parked:` line).
+- Apply reviews: every task review and the whole-branch review ran on `opencode/openai/gpt-6.2-sol#medium` (owner instruction: "Use opencode/openai/gpt-6.2-sol#medium for review.").
+- Apply, task 1: 1 round and 1 fix round; the fix amended the commit message to add the session's attribution line, which the plan's Global Constraints require. Clean after it.
+- Apply, task 2: 1 round and 5 fix rounds. Round 1's three high findings were plan-mandated fences; the ruling is that the conductor-wake spec wins over the plan's "copy the fences as they are". Parked at the breaker: a 2-space top-level fence after an ordered-list item can expose a quoted report, and a list item's lazy continuation can hide a genuine report's heading; the whole-branch review required both fixed, and the later rounds address the same fence tracking.
+- Apply, task 3: 1 round and 2 fix rounds; the skill's new text was worded to match the reference on parked detection, the `send <questions>` decision and the marker's omission.
+- Apply, task 4: 1 round, clean.
+- Apply, whole-branch review: round 1 found 3 high and 2 low; rounds 2 to 5 each found one new high in the `set reported last` fence tracking (a missing `body`, a paragraph after a blank line, a paragraph inside the item, a quote at the content indent). All were fixed except the last round's: `Apply, whole-branch review: open high: a marker inside a closed code fence can claim the next fence, so a quoted report in a later list-item fence can count`. Every other whole-branch finding was fixed in the fix waves.
+- Apply, deferred low: the `Parked` section's closing sentence on answers was fixed in the fix wave, and the truncated-read cut rule too. The `harness-audit` 509-line validator warning is pre-existing and untouched.
 
 ## Open Questions
 
@@ -115,3 +122,4 @@ once more. May I fix it, with the two low findings, and hand the plan over?
 3. Something else, such as another design for the record.
 
 Answer (2026-12-07): "Fix and continue review with Fable". The three findings are fixed, and the review goes on with Fable.
+
