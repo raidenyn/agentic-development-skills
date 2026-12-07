@@ -412,3 +412,16 @@ test('a fence opened in an introductory list item ends with the item, so the rep
   const text = `- Example:\n\n  ~~~text\n  sample\n\n${BOARD}\nParked reported: 102.\n`;
   assert.equal(await lastReported([old, { text }]), '102\n');
 });
+
+test('an indented fence outside a list item hides the report it holds', async () => {
+  const old = { text: `${BOARD}\n\nParked reported: 101.\n` };
+  const example = `Here is the shape of the report:\n\n  ~~~text\n${BOARD}\nParked reported: 7.\n  ~~~\n`;
+  assert.equal(await lastReported([old, { text: example }]), '101\n');
+});
+
+test('a bare fence that ends a list-item fence is read as an opener, not a closer', async () => {
+  const old = { text: `${BOARD}\n\nParked reported: 101.\n` };
+  const quoted = `- Example:\n\n  ~~~text\n  sample\n~~~\n${BOARD}\nParked reported: 7.\n~~~\n`;
+  assert.equal(await lastReported([old, { text: quoted }]), '101\n');
+  assert.equal(await lastReported([old, { text: `${quoted}\n${BOARD}\nParked reported: 102.\n` }]), '102\n');
+});
