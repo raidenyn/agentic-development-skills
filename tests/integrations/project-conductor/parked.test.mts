@@ -58,6 +58,8 @@ interface Wake {
 
 interface WakeResult {
   list: string;
+  /** `parked-unreadable.txt`, one issue per line. */
+  unreadable: string;
   decision: string;
   calls: string[];
 }
@@ -81,13 +83,14 @@ async function wake(input: Wake): Promise<WakeResult> {
     );
     assert.equal(read.code, 0);
     const file = (name: string) => readFile(path.join(read.dir, name), 'utf8');
+    const unreadable = await file('parked-unreadable.txt');
     const decide = keep(
       await runFence(
         fenceStartingWith(doc, DECIDE),
         { '<start ran>': input.startRan ?? 'yes' },
         {
           'parked.json': await file('parked.json'),
-          'parked-unreadable.txt': await file('parked-unreadable.txt'),
+          'parked-unreadable.txt': unreadable,
           'parked-last.txt': `${input.last ?? 'none'}\n`,
           ...(input.filter === null
             ? {}
@@ -96,7 +99,7 @@ async function wake(input: Wake): Promise<WakeResult> {
       ),
     );
     assert.equal(decide.code, 0);
-    return { list: read.out, decision: decide.out.trim(), calls: read.ghCalls };
+    return { list: read.out, unreadable, decision: decide.out.trim(), calls: read.ghCalls };
   } finally {
     for (const dir of dirs) await rm(dir, { recursive: true, force: true });
   }
@@ -424,4 +427,88 @@ test('a bare fence that ends a list-item fence is read as an opener, not a close
   const quoted = `- Example:\n\n  ~~~text\n  sample\n~~~\n${BOARD}\nParked reported: 7.\n~~~\n`;
   assert.equal(await lastReported([old, { text: quoted }]), '101\n');
   assert.equal(await lastReported([old, { text: `${quoted}\n${BOARD}\nParked reported: 102.\n` }]), '102\n');
+});
+
+test('a four-space fence line does not close a top-level fence opened at two spaces', async () => {
+  const old = { text: `${BOARD}\n\nParked reported: 101.\n` };
+  const example = `Here is the shape of the report:\n\n  ~~~text\n  sample\n    ~~~\n${BOARD}\nParked reported: 7.\n  ~~~\n`;
+  assert.equal(await lastReported([old, { text: example }]), '101\n');
+});
+
+test('a two-space fence in an ordered list item is top level, and hides the report it holds', async () => {
+  const old = { text: `${BOARD}\n\nParked reported: 101.\n` };
+  const example = `10. Example:\n\n  ~~~text\n  sample\n${BOARD}\nParked reported: 7.\n  ~~~\n`;
+  assert.equal(await lastReported([old, { text: example }]), '101\n');
+});
+
+test('a lazy continuation line keeps a two-space fence inside its list item', async () => {
+  const old = { text: `${BOARD}\n\nParked reported: 101.\n` };
+  const text = `- Example:\ncontinued\n\n  ~~~text\n  sample\n\n${BOARD}\nParked reported: 102.\n  ~~~\n`;
+  assert.equal(await lastReported([old, { text }]), '102\n');
+});
+
+test('an unindented heading right after a list-item fence ends it', async () => {
+  const old = { text: `${BOARD}\n\nParked reported: 101.\n` };
+  const text = `- Example:\n\n  ~~~text\n  sample\n${BOARD}\nParked reported: 102.\n`;
+  assert.equal(await lastReported([old, { text }]), '102\n');
+});
+
+test('a single complete line under the heading passes over only when the text ends with a newline', async () => {
+  const old = { text: `${BOARD}\n\nParked reported: 101.\n` };
+  const complete = { text: `${BOARD}\n\nTrigger: timer\n`, textTruncated: true };
+  assert.equal(await lastReported([old, complete]), '101\n');
+  const noNewline = { text: `${BOARD}\n\nTrigger: timer`, textTruncated: true };
+  assert.equal(await lastReported([old, noNewline]), 'cut item-2\n');
+});
+
+test('a scan file the parser cannot read makes the set reported last unknown', async () => {
+  const run = await runFence(
+    fenceStartingWith(await readFile(DOC, 'utf8'), LAST),
+    {},
+    {
+      'parked-scan-1.json': '{"items": [',
+    },
+  );
+  await rm(run.dir, { recursive: true, force: true });
+  assert.equal(run.code, 0);
+  assert.equal(run.out, 'unknown\n');
+});
+
+test('a comments answer with an entry that is not a comment leaves its item unreadable', async () => {
+  const run = await wake({ items: TWO, comments: [[Q1], { out: '[{}]' }] });
+  assert.equal(run.list, '- [b/y#1](https://github.com/c/101): no watch is reachable. Resumes in phase: implement.\n');
+  assert.equal(run.unreadable, 'a/x#1\n');
+  assert.equal(run.decision, 'hold: an item is unreadable');
+});
+
+test('a board that cannot be read as an array fails the read and writes no parked list', async () => {
+  const run = await runFence(
+    fenceStartingWith(await readFile(DOC, 'utf8'), READ),
+    { '<agent>': AGENT },
+    { 'board.json': '{}' },
+  );
+  const listed = await readFile(path.join(run.dir, 'parked.txt'), 'utf8').catch(() => null);
+  const json = await readFile(path.join(run.dir, 'parked.json'), 'utf8').catch(() => null);
+  await rm(run.dir, { recursive: true, force: true });
+  assert.notEqual(run.code, 0);
+  assert.equal(listed, null);
+  assert.equal(json, null);
+});
+
+test('a parked list that is not an array holds the message', async () => {
+  for (const parked of ['{"question": 101}', 'not json']) {
+    const run = await runFence(
+      fenceStartingWith(await readFile(DOC, 'utf8'), DECIDE),
+      { '<start ran>': 'yes' },
+      {
+        'parked.json': parked,
+        'parked-unreadable.txt': '',
+        'parked-last.txt': '101\n',
+        'filter.txt': 'a/x#1 skip not-ready\n',
+      },
+    );
+    await rm(run.dir, { recursive: true, force: true });
+    assert.equal(run.code, 0);
+    assert.equal(run.out.trim(), 'hold: the parked list is unreadable');
+  }
 });

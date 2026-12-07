@@ -1693,23 +1693,29 @@ The wake's report lists every line of `stuck.tsv`, or why the step did not run.
 
 A parked task waits for the owner because a criterion needs a real device or account: its thread asked by `task-run`'s [Park](../../task-run/references/ask-owner-github.md#park). The step lists the parked items in every wake, and tells the owner once when nothing else can run. It runs after Start, or where Start would have run, and needs only the board read whole; without it the report says "not read". It writes nothing on GitHub. Anchor: `#parked`.
 
-**Read.** An item is parked when its issue is open, not archived on the board and labelled `blocked`, and the newest protocol comment of `<agent>` on it is a question whose fourth line is `Parked: <reason>.`. A `Parked:` line further down is part of the question's text. The protocol comments that count are a question, an answer, a conductor stop and a started restart, so an answered question, or one from before a stop or a restart, no longer parks the item. The labels of an issue with more of them than the board read returned are read whole first:
+**Read.** An item is parked when its issue is open, not archived on the board and labelled `blocked`, and the newest protocol comment of `<agent>` on it is a question whose fourth line is `Parked: <reason>.`. A `Parked:` line further down is part of the question's text. The protocol comments that count are a question, an answer, a conductor stop and a started restart, so an answered question, or one from before a stop or a restart, no longer parks the item. The labels of an issue with more of them than the board read returned are read whole first. A board that cannot be read as an array fails the fence: it exits non-zero and writes no `parked.txt` and no `parked.json`, so the report says "not read", as it does for an unread whole board:
 
 ```bash
 : > <work>/parked-unreadable.txt
 cat > <work>/parked.jq <<'EOF'
+def comment: (type == "object") and ((.id | type) == "number")
+  and ((.user | type) == "object") and (.user | try (.login | type == "string") catch false)
+  and (((.body | type) == "string") or (.body == null));
 if length > 0 and all(.[]; type == "array") then add else error("the comments were not read whole") end
+| if all(.[]; comment) then . else error("a comment was not read whole") end
 | map(select(.user.login == $agent) | {id, url: .html_url, body: ((.body // "") | gsub("\r"; ""))}) | sort_by(.id)
 | (map(select(.body | test("^(Question from the task thread|Answer from the task thread|Run stopped by the conductor|Run restarted by the conductor)\\.(\n|$)"))) | last) as $q
 | select($q != null and ($q.body | startswith("Question from the task thread.")))
 | ($q.body | split("\n")[3] // "") as $line | select($line | test("^Parked: .+\\.$"))
 | {repo: $r, issue: $i, phase: $p, question: $q.id, url: $q.url, reason: ($line | ltrimstr("Parked: ") | rtrimstr("."))}
 EOF
-jq -r '.[] | select(.isArchived != true and .content.__typename == "Issue" and .content.state == "OPEN")
-  | (.content.labels.totalCount > (.content.labels.nodes | length)) as $more
-  | select($more or any(.content.labels.nodes[]; (.name | ascii_downcase) == "blocked"))
-  | "\(.content.repository.nameWithOwner) \(.content.number) \(.runPhase.name // "plan") \(if $more then "check" else "blocked" end)"' \
-  <work>/board.json > <work>/blocked.txt
+jq -e 'type == "array"' <work>/board.json > /dev/null \
+  && jq -r '.[] | select(.isArchived != true and .content.__typename == "Issue" and .content.state == "OPEN")
+    | (.content.labels.totalCount > (.content.labels.nodes | length)) as $more
+    | select($more or any(.content.labels.nodes[]; (.name | ascii_downcase) == "blocked"))
+    | "\(.content.repository.nameWithOwner) \(.content.number) \(.runPhase.name // "plan") \(if $more then "check" else "blocked" end)"' \
+    <work>/board.json > <work>/blocked.txt \
+  || { rm -f <work>/parked.json <work>/parked.txt; exit 1; }
 while read -r r i p l; do
   if [ "$l" = check ]; then
     gh api "repos/$r/issues/$i/labels" --paginate > <work>/parked-labels.json \
@@ -1725,39 +1731,55 @@ jq -r '.[] | "- [\(.repo)#\(.issue)](\(.url)): \(.reason). Resumes in phase: \(.
 cat <work>/parked.txt
 ```
 
-The lines of `<work>/parked.txt` are the report's Parked list. An issue in `<work>/parked-unreadable.txt` is listed as "unreadable": its labels or comments could not be read to the end, which includes an answer that is empty or not a list of pages.
+The lines of `<work>/parked.txt` are the report's Parked list. An issue in `<work>/parked-unreadable.txt` is listed as "unreadable": its labels or comments could not be read to the end, which includes an answer that is empty or not a list of pages, and a comment page entry that is not an object with a numeric `id`, an object `user` whose `login` is a string, and a string or null `body`.
 
-**The set reported last.** Every wake report carries it in its line `Parked reported: <questions>.`, the ids of the question comments of the last parked message, or `none`. It stands directly under the report's heading, so only the first non-empty line under a message's `## Wake: board ` heading counts: a matching line further down, in a quoted example or below the Trigger line, is passed over. A heading inside a fenced code block is quoted text, not a report: a fence opens on a run of three or more backticks or tildes, with optional text after it, and closes on a line of the same character whose run is at least as long. A fence that opens indented inside a list item also ends at the first non-blank line indented less, which is then read as usual, as a heading or a new fence; another fence ends only on its closing run. Read this thread's own messages, newest first: call `t3_thread_read` with `threadId` `<conductor id>`, `view` `"messages"`, `limit` 20, `runLimit` 50 and `maxCharsPerItem` 2000, write each answer's `items` to `<work>/parked-scan-<k>.json`, with `<k>` 1, 2, …, and run:
+**The set reported last.** Every wake report carries it in its line `Parked reported: <questions>.`, the ids of the question comments of the last parked message, or `none`. It stands directly under the report's heading, so only the first non-empty line under a message's `## Wake: board ` heading counts: a matching line further down, in a quoted example or below the Trigger line, is passed over. A heading inside a fenced code block is quoted text, not a report: a fence opens on a run of three or more backticks or tildes, with optional text after it, and closes on a line of the same character whose run is at least as long. A closing fence may be indented by at most 3 spaces, or by 3 more than a list-item fence's own indent. A fence belongs to a list item only when the item's content indent, counted from its marker line, is not greater than the fence's indent: a `10. Example:` item starts its content four spaces in, so it does not own a fence at two spaces, and a lazy continuation line after a list marker's paragraph does not change the content indent, though a heading, a quote, a break or another fence above the fence ends the search. A fence that opens inside a list item also ends at the first non-blank line indented less, which is then read as usual, as a heading or a new fence; another fence ends only on its closing run. Read this thread's own messages, newest first: call `t3_thread_read` with `threadId` `<conductor id>`, `view` `"messages"`, `limit` 20, `runLimit` 50 and `maxCharsPerItem` 2000, write each answer's `items` to `<work>/parked-scan-<k>.json`, with `<k>` 1, 2, …, and run:
 
 ```bash
-jq -rs 'add | map(select(.type == "assistant_message") | . as $m | ((.text // "") | gsub("\r"; "") | split("\n")) as $l
-    | def judge($i; $ln):
+jq -rs 'add | map(select(.type == "assistant_message") | . as $m
+    | ((.text // "") | gsub("\r"; "")) as $t
+    | ($t | split("\n")) as $l
+    | def spaces: (match("^ *")).length;
+      def marker: match("^ *([-*+]|[0-9]+[.)]) +");
+      def block: test("^ {0,3}(#{1,6}[ \t]|>|`{3,}|~{3,}|([-*_] *){3,}$)");
+      def container($i; $n):
+        ([$l[:$i] | to_entries | reverse[]]) as $before
+        | (reduce $before[] as $e ({item: false, stop: false};
+            if .item or .stop then .
+            else $e.value as $ln
+              | if ($ln | test("^[ \t]*$")) then .
+                elif (($ln | spaces) >= $n) then .
+                elif ($ln | marker) then (if (($ln | marker) | .length) <= $n then .item = true else . end)
+                elif ($ln | block) then .stop = true
+                else . end
+            end)).item;
+      def judge($i; $ln):
         if ($ln | startswith("## Wake: board ")) then .heads += [$i]
         elif ($ln | test("^ {0,3}(`{3,}|~{3,})")) then
           ($ln | match("^ {0,3}(`{3,}|~{3,})").captures[0].string) as $f
-          | (($ln | match("^ *")).length) as $n
-          | .fence = {char: $f[0:1], len: ($f | length), indent: $n,
-              item: ([$l[:$i][] | select(test("[^ \t]")) | {i: (match("^ *").length), t: .} | select(.i < $n)] | last | .t // "" | test("^ *([-*+]|[0-9]+[.)]) +"))}
+          | ($ln | spaces) as $n
+          | .fence = {char: $f[0:1], len: ($f | length), indent: $n, item: container($i; $n)}
         else . end;
       ($l | to_entries | reduce .[] as $e ({fence: null, heads: []};
         if .fence != null then
-          ("^ {0," + (.fence.indent + 3 | tostring) + "}" + (if .fence.char == "`" then "`" else "~" end) + "{" + (.fence.len | tostring) + ",}[ \t]*$") as $close
+          ("^ {0," + ((if .fence.item then .fence.indent + 3 else 3 end) | tostring) + "}" + (if .fence.char == "`" then "`" else "~" end) + "{" + (.fence.len | tostring) + ",}[ \t]*$") as $close
           | if ($e.value | test("^[ \t]*$")) then .
-            elif (.fence.item and (($e.value | match("^ *")).length) < .fence.indent) then .fence = null | judge($e.key; $e.value)
+            elif (.fence.item and (($e.value | spaces) < .fence.indent)) then .fence = null | judge($e.key; $e.value)
             elif ($e.value | test($close)) then .fence = null
             else . end
         else judge($e.key; $e.value) end)) as $scan
     | ($scan.heads[0] // null) as $head
-    | (if $head == null then [] else $l[$head + 1:] | map(select(. != "")) end) as $lines
+    | (if $head == null then [] else $l[$head + 1:] | map(select(test("^[ \t]*$") | not)) end) as $lines
     | ($lines | first) as $line
     | if ($line != null and ($line | test("^Parked reported: (none|[0-9]+( [0-9]+)*)\\.$"))) then {at: $m.position, set: ($line | ltrimstr("Parked reported: ") | rtrimstr("."))}
-      elif $m.textTruncated and ($lines | length) <= 1 then {at: $m.position, set: "cut \($m.itemId)"}
+      elif $m.textTruncated and (($lines | length) == 0 or (($t | endswith("\n") | not) and ($lines | length) <= 1)) then {at: $m.position, set: "cut \($m.itemId)"}
       else empty end)
-  | max_by(.at) | .set // empty' <work>/parked-scan-*.json > <work>/parked-last.txt
+  | max_by(.at) | .set // empty' <work>/parked-scan-*.json > <work>/parked-last.txt \
+  || echo unknown > <work>/parked-last.txt
 cat <work>/parked-last.txt
 ```
 
-`cut <itemId>`: the text read ends before the first line under the report's heading is complete, or before any heading. Read that item on with `itemId` and `textOffset` set to its `nextTextOffset` and `maxCharsPerItem` 20000, join the text in its scan file with the `textTruncated` and `nextTextOffset` of the new answer, and run it again. A complete first line that is not the marker is passed over instead, truncated or not. A read cut inside a fence has no unfenced heading yet, so it is read on with the rest of the message. No output: read the next page, with `beforePosition` set to the answer's `earlierPosition`, and run it again. When `earlierPosition` is null, or 5 pages were read, and nothing was printed, the set is `none`: `echo none > <work>/parked-last.txt`. `runLimit` does not bound the paging: `beforePosition` reaches the thread's start (checked 2026-12-07); the 5 pages are the bound. A failed read: `echo unknown > <work>/parked-last.txt`. The previous wake's report normally holds the line, so one page is enough; only the first wake with this step reads all 5.
+`cut <itemId>`: the text read ends before the first line under the report's heading is complete, or before any heading. Read that item on with `itemId` and `textOffset` set to its `nextTextOffset` and `maxCharsPerItem` 20000, join the text in its scan file with the `textTruncated` and `nextTextOffset` of the new answer, and run it again. The end of the text is the evidence: a text that ends with a newline has a complete last visible line, so a single complete non-marker first line is passed over; a cut is due when nothing but blanks follows the heading, or when the text does not end with a newline and at most one non-blank line follows, a partial marker included. A read cut inside a fence has no unfenced heading yet, so it is read on with the rest of the message. No output: read the next page, with `beforePosition` set to the answer's `earlierPosition`, and run it again. When `earlierPosition` is null, or 5 pages were read, and nothing was printed, the set is `none`: `echo none > <work>/parked-last.txt`. `runLimit` does not bound the paging: `beforePosition` reaches the thread's start (checked 2026-12-07); the 5 pages are the bound. A failed read, and a scan file the parser cannot read, write `unknown` to `<work>/parked-last.txt`. The previous wake's report normally holds the line, so one page is enough; only the first wake with this step reads all 5.
 
 **Decide.** `<start ran>` is `yes` when the Start step ran in this wake, also when it claimed nothing, and `no` when a gap, a failed read or the end of the board skipped it:
 
@@ -1769,6 +1791,7 @@ else
   if [ "$ready" = 0 ]; then echo "hold: an item is Ready"
   elif [ "$ready" != 1 ]; then echo "hold: the Ready filter could not be read"
   elif [ -s <work>/parked-unreadable.txt ]; then echo "hold: an item is unreadable"
+  elif ! jq -e 'type == "array"' <work>/parked.json > /dev/null 2>&1; then echo "hold: the parked list is unreadable"
   else jq -r --rawfile last <work>/parked-last.txt '(map(.question | tostring) | join(" ")) as $set | ($last | rtrimstr("\n")) as $last
     | if length == 0 then "none"
       elif ($last | test("^(none|[0-9]+( [0-9]+)*)$") | not) then "hold: the set reported last is unreadable"
@@ -1778,7 +1801,7 @@ else
 fi
 ```
 
-`hold`, `none` and `reported` send nothing. Every Ready item holds the message: a `start` line, also one that found no free slot or whose claim was skipped, and a `skip` whose reason is a repository finding or a start guard, which the [Ready filter](#ready-filter) applies only to a Ready item. A `<work>/filter.txt` that cannot be read holds it too: the wake cannot show that no item is Ready. The report names what keeps it from starting. An item still running in another slot does not hold the message.
+`hold`, `none` and `reported` send nothing. Every Ready item holds the message: a `start` line, also one that found no free slot or whose claim was skipped, and a `skip` whose reason is a repository finding or a start guard, which the [Ready filter](#ready-filter) applies only to a Ready item. A `<work>/filter.txt` that cannot be read holds it too: the wake cannot show that no item is Ready. So does a `<work>/parked.json` that cannot be read as an array: the wake cannot show the set of waiting questions. The report names what keeps it from starting. An item still running in another slot does not hold the message.
 
 **Send.** On `send <questions>`, send one message with the T3 tool `send_to_user` in this thread, after the automatic trigger check, right before the wake report:
 
@@ -1792,7 +1815,7 @@ When the tool is missing or refuses the message, put its first line above the li
 
 **The report's line.** Directly under the wake report's heading, above the Trigger line, stands `Parked reported: <questions>.`: when the decision is `send`, the new set, also when the message stands in the report; otherwise the content of `parked-last.txt`, unchanged. Write only a complete set or `none`: when `parked-last.txt` holds anything else, or the step did not run, leave the line out, so that the next wake finds the older one.
 
-The set is the question comments, so a later wake sends nothing while the same questions wait, and one new message when a task is parked, answered, or parked again with a new question.
+The set is the question comments, so a later wake sends nothing while the same questions wait, and a changed, nonempty set of waiting questions can bring one new message: a task parked, or parked again with a new question. Answering the last parked question leaves nothing waiting, so that wake sends nothing.
 
 ## Stop
 
