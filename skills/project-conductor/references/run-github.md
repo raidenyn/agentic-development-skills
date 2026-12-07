@@ -1700,7 +1700,7 @@ A parked task waits for the owner because a criterion needs a real device or acc
 cat > <work>/parked.jq <<'EOF'
 def comment: (type == "object") and ((.id | type) == "number")
   and ((.user | type) == "object") and (.user | try (.login | type == "string") catch false)
-  and (((.body | type) == "string") or (.body == null));
+  and ((.body | type) == "string");
 if length > 0 and all(.[]; type == "array") then add else error("the comments were not read whole") end
 | if all(.[]; comment) then . else error("a comment was not read whole") end
 | map(select(.user.login == $agent) | {id, url: .html_url, body: ((.body // "") | gsub("\r"; ""))}) | sort_by(.id)
@@ -1731,16 +1731,17 @@ jq -r '.[] | "- [\(.repo)#\(.issue)](\(.url)): \(.reason). Resumes in phase: \(.
 cat <work>/parked.txt
 ```
 
-The lines of `<work>/parked.txt` are the report's Parked list. An issue in `<work>/parked-unreadable.txt` is listed as "unreadable": its labels or comments could not be read to the end, which includes an answer that is empty or not a list of pages, and a comment page entry that is not an object with a numeric `id`, an object `user` whose `login` is a string, and a string or null `body`.
+The lines of `<work>/parked.txt` are the report's Parked list. An issue in `<work>/parked-unreadable.txt` is listed as "unreadable": its labels or comments could not be read to the end, which includes an answer that is empty or not a list of pages, and a comment page entry that is not an object with a numeric `id`, an object `user` whose `login` is a string, and a `body` that is a string.
 
-**The set reported last.** Every wake report carries it in its line `Parked reported: <questions>.`, the ids of the question comments of the last parked message, or `none`. It stands directly under the report's heading, so only the first non-empty line under a message's `## Wake: board ` heading counts: a matching line further down, in a quoted example or below the Trigger line, is passed over. A heading inside a fenced code block is quoted text, not a report: a fence opens on a run of three or more backticks or tildes, with optional text after it, and closes on a line of the same character whose run is at least as long. A closing fence may be indented by at most 3 spaces, or by 3 more than a list-item fence's own indent. A fence belongs to a list item only when the item's content indent, counted from its marker line, is not greater than the fence's indent: a `10. Example:` item starts its content four spaces in, so it does not own a fence at two spaces, and a lazy continuation line after a list marker's paragraph does not change the content indent, though a heading, a quote, a break or another fence above the fence ends the search. A fence that opens inside a list item also ends at the first non-blank line indented less, which is then read as usual, as a heading or a new fence; another fence ends only on its closing run. Read this thread's own messages, newest first: call `t3_thread_read` with `threadId` `<conductor id>`, `view` `"messages"`, `limit` 20, `runLimit` 50 and `maxCharsPerItem` 2000, write each answer's `items` to `<work>/parked-scan-<k>.json`, with `<k>` 1, 2, …, and run:
+**The set reported last.** Every wake report carries it in its line `Parked reported: <questions>.`, the ids of the question comments of the last parked message, or `none`. It stands directly under the report's heading, so only the first non-empty line under a message's `## Wake: board ` heading counts: a matching line further down, in a quoted example or below the Trigger line, is passed over. A heading inside a fenced code block is quoted text, not a report: a fence opens on a run of three or more backticks or tildes, with optional text after it, and closes on a line of the same character whose run is at least as long. A closing fence may be indented by at most 3 spaces, or by 3 more than a list-item fence's own indent. A fence belongs to a list item only when the item's content indent, counted from its marker line, is not greater than the fence's indent: a `10. Example:` item starts its content four spaces in, so it does not own a fence at two spaces, and a lazy continuation line after a list marker's paragraph does not change the content indent, but a paragraph that itself follows a blank line ends the item, as do a heading, a quote, a break or another fence above the fence. A fence that opens inside a list item also ends at the first non-blank line indented less, which is then read as usual, as a heading or a new fence; another fence ends only on its closing run. Read this thread's own messages, newest first: call `t3_thread_read` with `threadId` `<conductor id>`, `view` `"messages"`, `limit` 20, `runLimit` 50 and `maxCharsPerItem` 2000, write each answer's `items` to `<work>/parked-scan-<k>.json`, with `<k>` 1, 2, …, and run:
 
 ```bash
 jq -rs 'add | map(select(.type == "assistant_message") | . as $m
     | ((.text // "") | gsub("\r"; "")) as $t
     | ($t | split("\n")) as $l
     | def spaces: (match("^ *")).length;
-      def marker: match("^ *([-*+]|[0-9]+[.)]) +");
+      def marker: test("^ *([-*+]|[0-9]+[.)]) +");
+      def content: (match("^ *([-*+]|[0-9]+[.)]) +")).length;
       def block: test("^ {0,3}(#{1,6}[ \t]|>|`{3,}|~{3,}|([-*_] *){3,}$)");
       def container($i; $n):
         ([$l[:$i] | to_entries | reverse[]]) as $before
@@ -1749,8 +1750,9 @@ jq -rs 'add | map(select(.type == "assistant_message") | . as $m
             else $e.value as $ln
               | if ($ln | test("^[ \t]*$")) then .
                 elif (($ln | spaces) >= $n) then .
-                elif ($ln | marker) then (if (($ln | marker) | .length) <= $n then .item = true else . end)
+                elif ($ln | marker) then (if ($ln | content) <= $n then .item = true else . end)
                 elif ($ln | block) then .stop = true
+                elif ($e.key == 0 or ($l[$e.key - 1] | test("^[ \t]*$"))) then .stop = true
                 else . end
             end)).item;
       def judge($i; $ln):

@@ -453,6 +453,12 @@ test('an unindented heading right after a list-item fence ends it', async () => 
   assert.equal(await lastReported([old, { text }]), '102\n');
 });
 
+test('a paragraph after a blank line ends the list, so the fence is top level', async () => {
+  const old = { text: `${BOARD}\n\nParked reported: 101.\n` };
+  const text = `- Example:\n\nOutside paragraph.\n\n  ~~~text\n  sample\n${BOARD}\nParked reported: 7.\n  ~~~\n`;
+  assert.equal(await lastReported([old, { text }]), '101\n');
+});
+
 test('a single complete line under the heading passes over only when the text ends with a newline', async () => {
   const old = { text: `${BOARD}\n\nParked reported: 101.\n` };
   const complete = { text: `${BOARD}\n\nTrigger: timer\n`, textTruncated: true };
@@ -479,6 +485,18 @@ test('a comments answer with an entry that is not a comment leaves its item unre
   assert.equal(run.list, '- [b/y#1](https://github.com/c/101): no watch is reachable. Resumes in phase: implement.\n');
   assert.equal(run.unreadable, 'a/x#1\n');
   assert.equal(run.decision, 'hold: an item is unreadable');
+});
+
+test('a comment with an id and a user but no body leaves its item unreadable', async () => {
+  const incomplete = { ...comment(102, 'x') } as Partial<Comment>;
+  delete incomplete.body;
+  const run = await wake({ items: TWO, comments: [[Q1], { out: JSON.stringify([incomplete]) }] });
+  assert.equal(run.list, '- [b/y#1](https://github.com/c/101): no watch is reachable. Resumes in phase: implement.\n');
+  assert.equal(run.unreadable, 'a/x#1\n');
+  assert.equal(run.decision, 'hold: an item is unreadable');
+  const empty = await wake({ items: TWO, comments: [[Q1], { out: JSON.stringify([comment(102, '')]) }] });
+  assert.equal(empty.unreadable, '');
+  assert.equal(empty.decision, 'send 101');
 });
 
 test('a board that cannot be read as an array fails the read and writes no parked list', async () => {
