@@ -381,8 +381,28 @@ test('a fenced example of a report is not the last reported set', async () => {
   assert.equal(await lastReported([old, { text: example }]), '101\n');
 });
 
-test('a report cut inside a fence that started before its heading is passed over', async () => {
+test('a report cut inside a fence that started before its heading is read on', async () => {
   const old = { text: `${BOARD}\n\nParked reported: 101.\n` };
   const example = `Here is the shape of the report:\n\n\`\`\`text\n${BOARD}\n\nParked reported: 7.`;
-  assert.equal(await lastReported([old, { text: example, textTruncated: true }]), '101\n');
+  assert.equal(await lastReported([old, { text: example, textTruncated: true }]), 'cut item-2\n');
+});
+
+test('a tilde-fenced example of a report is not the last reported set', async () => {
+  const old = { text: `${BOARD}\n\nParked reported: 101.\n` };
+  const example = `Here is the shape of the report:\n\n~~~text\n${BOARD}\n\nParked reported: 7.\n~~~\n`;
+  assert.equal(await lastReported([old, { text: example }]), '101\n');
+});
+
+test('a three-backtick line does not close a four-backtick fence', async () => {
+  const old = { text: `${BOARD}\n\nParked reported: 101.\n` };
+  const example = `Here is the shape of the report:\n\n\`\`\`\`text\n\`\`\`\n${BOARD}\n\nParked reported: 7.\n\`\`\`\`\n`;
+  assert.equal(await lastReported([old, { text: example }]), '101\n');
+});
+
+test('a read cut inside an introductory fence is read on, never skipped for an older report', async () => {
+  const old = { text: `${BOARD}\n\nParked reported: 101.\n` };
+  const cut = 'Here is the shape of a report:\n\n```text\n';
+  assert.equal(await lastReported([old, { text: cut, textTruncated: true }]), 'cut item-2\n');
+  const readOn = `Here is the shape of a report:\n\n\`\`\`text\nParked reported: 7.\n\`\`\`\n\n${BOARD}\n\nParked reported: 102.\n`;
+  assert.equal(await lastReported([old, { text: readOn }]), '102\n');
 });

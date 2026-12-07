@@ -1727,25 +1727,30 @@ cat <work>/parked.txt
 
 The lines of `<work>/parked.txt` are the report's Parked list. An issue in `<work>/parked-unreadable.txt` is listed as "unreadable": its labels or comments could not be read to the end, which includes an answer that is empty or not a list of pages.
 
-**The set reported last.** Every wake report carries it in its line `Parked reported: <questions>.`, the ids of the question comments of the last parked message, or `none`. It stands directly under the report's heading, so only the first non-empty line under a message's `## Wake: board ` heading counts: a matching line further down, in a quoted example or below the Trigger line, is passed over. A heading inside a fenced code block is quoted text, not a report, and a fence left open before a heading makes it quoted too, so that message is passed over as well. Read this thread's own messages, newest first: call `t3_thread_read` with `threadId` `<conductor id>`, `view` `"messages"`, `limit` 20, `runLimit` 50 and `maxCharsPerItem` 2000, write each answer's `items` to `<work>/parked-scan-<k>.json`, with `<k>` 1, 2, …, and run:
+**The set reported last.** Every wake report carries it in its line `Parked reported: <questions>.`, the ids of the question comments of the last parked message, or `none`. It stands directly under the report's heading, so only the first non-empty line under a message's `## Wake: board ` heading counts: a matching line further down, in a quoted example or below the Trigger line, is passed over. A heading inside a fenced code block is quoted text, not a report: a fence opens on a run of three or more backticks or tildes, with optional text after it, and closes on a line of the same character whose run is at least as long. Read this thread's own messages, newest first: call `t3_thread_read` with `threadId` `<conductor id>`, `view` `"messages"`, `limit` 20, `runLimit` 50 and `maxCharsPerItem` 2000, write each answer's `items` to `<work>/parked-scan-<k>.json`, with `<k>` 1, 2, …, and run:
 
 ```bash
 jq -rs 'add | map(select(.type == "assistant_message") | . as $m | ((.text // "") | gsub("\r"; "") | split("\n")) as $l
-    | ($l | to_entries | reduce .[] as $e ({fence: false, heads: []};
-        if ($e.value | startswith("```")) then .fence = (.fence | not)
-        elif (.fence | not) and ($e.value | startswith("## Wake: board ")) then .heads += [$e.key]
+    | ($l | to_entries | reduce .[] as $e ({fence: null, heads: []};
+        if .fence != null then
+          ("^ {0,3}" + (if .fence.char == "`" then "`" else "~" end) + "{" + (.fence.len | tostring) + ",}[ \t]*$") as $close
+          | if ($e.value | test($close)) then .fence = null else . end
+        elif ($e.value | startswith("## Wake: board ")) then .heads += [$e.key]
+        elif ($e.value | test("^ {0,3}(`{3,}|~{3,})")) then
+          ($e.value | match("^ {0,3}(`{3,}|~{3,})").captures[0].string) as $f
+          | .fence = {char: $f[0:1], len: ($f | length)}
         else . end)) as $scan
     | ($scan.heads[0] // null) as $head
     | (if $head == null then [] else $l[$head + 1:] | map(select(. != "")) end) as $lines
     | ($lines | first) as $line
     | if ($line != null and ($line | test("^Parked reported: (none|[0-9]+( [0-9]+)*)\\.$"))) then {at: $m.position, set: ($line | ltrimstr("Parked reported: ") | rtrimstr("."))}
-      elif $m.textTruncated and (($head == null and ($scan.fence | not)) or ($head != null and ($lines | length) <= 1)) then {at: $m.position, set: "cut \($m.itemId)"}
+      elif $m.textTruncated and ($lines | length) <= 1 then {at: $m.position, set: "cut \($m.itemId)"}
       else empty end)
   | max_by(.at) | .set // empty' <work>/parked-scan-*.json > <work>/parked-last.txt
 cat <work>/parked-last.txt
 ```
 
-`cut <itemId>`: the text read ends before the first line under the report's heading is complete, or before any heading. Read that item on with `itemId` and `textOffset` set to its `nextTextOffset` and `maxCharsPerItem` 20000, join the text in its scan file with the `textTruncated` and `nextTextOffset` of the new answer, and run it again. A complete first line that is not the marker is passed over instead, truncated or not, and so is a read cut inside a fence opened before any heading, whose heading is quoted text. No output: read the next page, with `beforePosition` set to the answer's `earlierPosition`, and run it again. When `earlierPosition` is null, or 5 pages were read, and nothing was printed, the set is `none`: `echo none > <work>/parked-last.txt`. `runLimit` does not bound the paging: `beforePosition` reaches the thread's start (checked 2026-12-07); the 5 pages are the bound. A failed read: `echo unknown > <work>/parked-last.txt`. The previous wake's report normally holds the line, so one page is enough; only the first wake with this step reads all 5.
+`cut <itemId>`: the text read ends before the first line under the report's heading is complete, or before any heading. Read that item on with `itemId` and `textOffset` set to its `nextTextOffset` and `maxCharsPerItem` 20000, join the text in its scan file with the `textTruncated` and `nextTextOffset` of the new answer, and run it again. A complete first line that is not the marker is passed over instead, truncated or not. A read cut inside a fence has no unfenced heading yet, so it is read on with the rest of the message. No output: read the next page, with `beforePosition` set to the answer's `earlierPosition`, and run it again. When `earlierPosition` is null, or 5 pages were read, and nothing was printed, the set is `none`: `echo none > <work>/parked-last.txt`. `runLimit` does not bound the paging: `beforePosition` reaches the thread's start (checked 2026-12-07); the 5 pages are the bound. A failed read: `echo unknown > <work>/parked-last.txt`. The previous wake's report normally holds the line, so one page is enough; only the first wake with this step reads all 5.
 
 **Decide.** `<start ran>` is `yes` when the Start step ran in this wake, also when it claimed nothing, and `no` when a gap, a failed read or the end of the board skipped it:
 
