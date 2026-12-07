@@ -29,10 +29,10 @@ Always pass `--repo <repo>` to `gh issue`, `gh pr` and `gh label`, with the item
 
 ## Preflight
 
-Read all of this before Repair, Settle, Advance, Stuck and Start. Run the parts in this order: [Identity](#identity), [The board](#the-board) (its fields), the [Board](#board) read, the [Settings block](#settings-block) with the second half of the identity check, then [Repositories](#repositories). The [Ready filter](#ready-filter) runs last, on the board read and `<work>/repos.json`. Anchor: `#preflight`.
+Read all of this before Repair, Settle, Advance, Stuck, Refresh and Start. Run the parts in this order: [Identity](#identity), [The board](#the-board) (its fields), the [Board](#board) read, the [Settings block](#settings-block) with the second half of the identity check, then [Repositories](#repositories). The [Ready filter](#ready-filter) runs last, on the board read and `<work>/repos.json`. Anchor: `#preflight`.
 
-- **An identity failure** means the wake writes nothing at all: no Repair, no Settle, no Advance, no Stuck, no Start. The report names the fix.
-- **A wake-wide gap** means Advance, Stuck and Start write nothing in this wake, and the report names the gap and its owner step. The wake-wide gaps are: `gh` not logged in or without the `project` scope, a missing or misnamed board field or option, a failed board read, and any `gap` line of the [settings block](#settings-block).
+- **An identity failure** means the wake writes nothing at all: no Repair, no Settle, no Advance, no Stuck, no Refresh, no Start. The report names the fix.
+- **A wake-wide gap** means Advance, Stuck, Refresh and Start write nothing in this wake, and the report names the gap and its owner step. The wake-wide gaps are: `gh` not logged in or without the `project` scope, a missing or misnamed board field or option, a failed board read, and any `gap` line of the [settings block](#settings-block).
 - **A repository finding** of [Repositories](#repositories) (a repository that cannot be read, no push permission, no T3 project or several) is not wake-wide. It stops only the starts of that repository's items: they are reported, and the items of other repositories go on. Advance, Repair and Settle follow their own rules for them.
 - **A failed `t3_project_list`** is a gap for Start only: no task can be launched without a project, so Start writes nothing in this wake. Advance needs no project and goes on.
 
@@ -1693,6 +1693,49 @@ A `stuck ...` line or an `error ...` line is the reason `stuck` or `error`, with
 
 The wake's report lists every line of `stuck.tsv`, or why the step did not run.
 
+## Refresh
+
+Refresh tells a run that is still in planning when the board's `model.review` changed. It runs right after [Stuck](#stuck) and before Start, on each item whose line in `<work>/stuck.tsv` is `ok` and whose "Run phase", last read back in this wake, is `plan`. It does not run when Stuck did not run. It writes nothing on GitHub, and it never resolves the review cell. Anchor: `#refresh`.
+
+Every line of Refresh goes to `<work>/refresh.tsv`, one per item, as `<repo>#<issue>\t<action>\t<detail>`, with the actions `same`, `sent`, `wait`, `unknown` and `failed`. `<f>` is `<owner>-<name>-<issue>`, and `<launch key>` is `<repo>#<issue> attempt <Attempt>`. Take the items one at a time.
+
+**The read.** Call `t3_thread_read` with `threadId` the "Run thread", `view` `"messages"`, `limit` 100, `runLimit` 50 and `maxCharsPerItem` 20000. Save the whole answer to `<work>/refresh-<f>-1.json`. When it holds no message of the conductor with the line `Launch key: <launch key>` and a `Review model:` line, and `earlierPosition` is not null, read the next page with `beforePosition` set to it into `<work>/refresh-<f>-2.json`, and so on. A failed read is `failed`, with the error.
+
+**The decision.** The newest message of the conductor with the launch key and a `Review model:` line holds the cell the run was told last: the [start instruction](#start) or a later [refresh message](#refresh-message). The fence prints one line:
+
+```bash
+cat > <work>/refresh.jq <<'EOF'
+def cell: if . == null or . == "" then "none" else . end;
+($settings[0].model.review | cell) as $new
+| .[0].thread as $t
+| ([.[].items[]? | select(.type == "user_message" and .senderThreadId == $me)
+    | {position, lines: ((.text // "") | split("\n") | map(rtrimstr("\r")))}
+    | select(.lines | index("Launch key: \($key)") != null)
+    | .told = ([.lines[] | select(startswith("Review model: ")) | ltrimstr("Review model: ")] | first)
+    | select(.told != null)] | max_by(.position)) as $last
+| if $t.archived == true or $t.title != $key then "wait the thread is archived or renamed"
+  elif $last == null then "unknown no instruction with a review model found"
+  elif ($last.lines | index("Phase: implement")) != null then "wait the apply instruction was sent"
+  elif $last.told == $new then "same \($new)"
+  elif $t.pendingRequestCount > 0 then "wait pending request"
+  elif $t.activeRunId == null and ($t.pendingBackgroundTasks | length) == 0 then "wait the thread is not working"
+  else "send \($last.told) -> \($new)" end
+EOF
+jq -rs --arg me '<conductor id>' --arg key '<launch key>' --slurpfile settings <work>/settings.json \
+  -f <work>/refresh.jq <work>/refresh-<f>-*.json
+```
+
+- `same`, `wait` and `unknown` send nothing; the rest of the line is the detail. A `wait` item is looked at again at the next wake. A thread that is not working has reported its plan, and then the [apply instruction](#apply) carries the new cell, or it has stopped, and then a message would only reset the time [Stuck](#stuck) measures.
+- `send`: call `t3_thread_send` with the [refresh message](#refresh-message). Mode `auto` reaches the running turn; `queue` would wait until planning is over. `freshContext` is left out on purpose, since the run keeps its context:
+
+```json
+{"threadId": "<run thread>", "message": "<the refresh message>", "mode": "auto"}
+```
+
+**The read-back.** Remove `<work>/refresh-<f>-*.json`, read again and run the fence again: the line must be `same` with the new cell. Then the item is `sent`, with `<old cell> -> <new cell>` and the thread id. A failed send or another line is `failed`, with the error or the line. The next wake looks again, and a second message with the same cell changes nothing in the thread.
+
+The wake's report lists every line of `refresh.tsv`, or why the step did not run.
+
 ## Parked
 
 A parked task waits for the owner because a criterion needs a real device or account: its thread asked by `task-run`'s [Park](../../task-run/references/ask-owner-github.md#park). The step lists the parked items in every wake, and tells the owner once when nothing else can run. It runs after Start, or where Start would have run, and needs only the board read whole; without it the report says "not read". It writes nothing on GitHub. Anchor: `#parked`.
@@ -2020,3 +2063,17 @@ This worktree is on the branch <branch>, at <head> or later. Read the change fol
 ```
 
 [Switch](#switch) finds this message again by its lines `Launch key:` and `Phase: implement` for an implement report, or `Launch key:` and `Head:` for a plan report, so send its `Launch key:`, `Phase:` and `Head:` lines exactly as written.
+
+### Refresh message
+
+Sent with `t3_thread_send` in [Refresh](#refresh), in mode `auto` without a fresh context. `<launch key>` is `<repo>#<issue> attempt <Attempt>`:
+
+```text
+The board's review model changed while this run is in planning: follow Review refresh of the task-run skill.<start review sentence>
+
+Launch key: <launch key>
+Phase: plan
+Review model: <model.review cell, or none>
+```
+
+It starts with no command, and it holds no `Head:` and no `Phase: implement` line, so [Switch](#switch) never takes it for the apply instruction.
