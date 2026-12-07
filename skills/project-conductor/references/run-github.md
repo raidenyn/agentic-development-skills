@@ -1689,6 +1689,89 @@ A `stuck ...` line or an `error ...` line is the reason `stuck` or `error`, with
 
 The wake's report lists every line of `stuck.tsv`, or why the step did not run.
 
+## Parked
+
+A parked task waits for the owner because a criterion needs a real device or account: its thread asked by `task-run`'s [Park](../../task-run/references/ask-owner-github.md#park). The step lists the parked items in every wake, and tells the owner once when nothing else can run. It runs after Start, or where Start would have run, and needs only the board read whole; without it the report says "not read". It writes nothing on GitHub. Anchor: `#parked`.
+
+**Read.** An item is parked when its issue is open, not archived on the board and labelled `blocked`, and the newest protocol comment of `<agent>` on it is a question whose fourth line is `Parked: <reason>.`. A `Parked:` line further down is part of the question's text. The protocol comments that count are a question, an answer, a conductor stop and a started restart, so an answered question, or one from before a stop or a restart, no longer parks the item. The labels of an issue with more of them than the board read returned are read whole first:
+
+```bash
+: > <work>/parked-unreadable.txt
+cat > <work>/parked.jq <<'EOF'
+add // [] | map(select(.user.login == $agent) | {id, url: .html_url, body: ((.body // "") | gsub("\r"; ""))}) | sort_by(.id)
+| (map(select(.body | test("^(Question from the task thread|Answer from the task thread|Run stopped by the conductor|Run restarted by the conductor)\\.(\n|$)"))) | last) as $q
+| select($q != null and ($q.body | startswith("Question from the task thread.")))
+| ($q.body | split("\n")[3] // "") as $line | select($line | test("^Parked: .+\\.$"))
+| {repo: $r, issue: $i, phase: $p, question: $q.id, url: $q.url, reason: ($line | ltrimstr("Parked: ") | rtrimstr("."))}
+EOF
+jq -r '.[] | select(.isArchived != true and .content.__typename == "Issue" and .content.state == "OPEN")
+  | (.content.labels.totalCount > (.content.labels.nodes | length)) as $more
+  | select($more or any(.content.labels.nodes[]; (.name | ascii_downcase) == "blocked"))
+  | "\(.content.repository.nameWithOwner) \(.content.number) \(.runPhase.name // "plan") \(if $more then "check" else "blocked" end)"' \
+  <work>/board.json > <work>/blocked.txt
+while read -r r i p l; do
+  if [ "$l" = check ]; then
+    gh api "repos/$r/issues/$i/labels" --paginate > <work>/parked-labels.json \
+      && l=$(jq -rs 'add // [] | if any(.[]; (.name | ascii_downcase) == "blocked") then "blocked" else "no" end' <work>/parked-labels.json) \
+      || { echo "$r#$i" >> <work>/parked-unreadable.txt; continue; }
+    [ "$l" = blocked ] || continue
+  fi
+  gh api "repos/$r/issues/$i/comments" --paginate > <work>/parked-comments.json \
+    && jq -cs --arg agent '<agent>' --arg r "$r" --argjson i "$i" --arg p "$p" -f <work>/parked.jq <work>/parked-comments.json \
+    || echo "$r#$i" >> <work>/parked-unreadable.txt
+done < <work>/blocked.txt | jq -s 'sort_by(.question)' > <work>/parked.json
+jq -r '.[] | "- [\(.repo)#\(.issue)](\(.url)): \(.reason). Resumes in phase: \(.phase)."' <work>/parked.json > <work>/parked.txt
+cat <work>/parked.txt
+```
+
+The lines of `<work>/parked.txt` are the report's Parked list. An issue in `<work>/parked-unreadable.txt` is listed as "unreadable": its labels or comments could not be read to the end.
+
+**The set reported last.** Every wake report carries it in its line `Parked reported: <questions>.`, the ids of the question comments of the last parked message, or `none`. Read this thread's own messages, newest first: call `t3_thread_read` with `threadId` `<conductor id>`, `view` `"messages"`, `limit` 20, `runLimit` 50 and `maxCharsPerItem` 2000, write each answer's `items` to `<work>/parked-scan-<k>.json`, with `<k>` 1, 2, …, and run:
+
+```bash
+jq -rs 'add | map(select(.type == "assistant_message") | . as $m | ((.text // "") | gsub("\r"; "") | split("\n")) as $l
+    | ($l | map(startswith("## Wake: board ")) | index(true)) as $head
+    | (if $head == null then [] else $l[$head + 1:] end) as $body
+    | ($body | map(select(test("^Parked reported: (none|[0-9]+( [0-9]+)*)\\.$"))) | first) as $line
+    | if $line != null then {at: $m.position, set: ($line | ltrimstr("Parked reported: ") | rtrimstr("."))}
+      elif $m.textTruncated and ($body[:-1] | all(. == "")) then {at: $m.position, set: "cut \($m.itemId)"}
+      else empty end)
+  | max_by(.at) | .set // empty' <work>/parked-scan-*.json > <work>/parked-last.txt
+cat <work>/parked-last.txt
+```
+
+`cut <itemId>`: the text read ends before the first line under the report's heading is complete, or before any heading. Read that item on with `itemId` and `textOffset` set to its `nextTextOffset` and `maxCharsPerItem` 20000, join the text in its scan file with the `textTruncated` and `nextTextOffset` of the new answer, and run it again. No output: read the next page, with `beforePosition` set to the answer's `earlierPosition`, and run it again. When `earlierPosition` is null, or 5 pages were read, and nothing was printed, the set is `none`: `echo none > <work>/parked-last.txt`. `runLimit` does not bound the paging: `beforePosition` reaches the thread's start (checked 2026-12-07); the 5 pages are the bound. A failed read: `echo unknown > <work>/parked-last.txt`. The previous wake's report normally holds the line, so one page is enough; only the first wake with this step reads all 5.
+
+**Decide.** `<start ran>` is `yes` when the Start step ran in this wake, also when it claimed nothing, and `no` when a gap, a failed read or the end of the board skipped it:
+
+```bash
+if [ '<start ran>' != yes ]; then echo "hold: Start did not run"
+elif grep -qE ' (start$|skip (no-project:|gap:projects:|overflow:|taken:|untrusted$))' <work>/filter.txt; then echo "hold: an item is Ready"
+elif [ -s <work>/parked-unreadable.txt ]; then echo "hold: an item is unreadable"
+else jq -r --rawfile last <work>/parked-last.txt '(map(.question | tostring) | join(" ")) as $set | ($last | rtrimstr("\n")) as $last
+  | if length == 0 then "none"
+    elif ($last | test("^(none|[0-9]+( [0-9]+)*)$") | not) then "hold: the set reported last is unreadable"
+    elif $set == $last then "reported"
+    else "send \($set)" end' <work>/parked.json
+fi
+```
+
+`hold`, `none` and `reported` send nothing. Every Ready item holds the message: a `start` line, also one that found no free slot or whose claim was skipped, and a `skip` whose reason is a repository finding or a start guard, which the [Ready filter](#ready-filter) applies only to a Ready item. The report names what keeps it from starting. An item still running in another slot does not hold the message.
+
+**Send.** On `send <questions>`, send one message with the T3 tool `send_to_user` in this thread, after the automatic trigger check, right before the wake report:
+
+```markdown
+**Parked tasks: nothing else can run.** Each waits for your answer in its task thread.
+
+<the lines of parked.txt>
+```
+
+When the tool is missing or refuses the message, put its first line above the list under Parked in the wake report instead; that is the message.
+
+**The report's line.** Directly under the wake report's heading, above the Trigger line, stands `Parked reported: <questions>.`: when the decision is `send`, the new set, also when the message stands in the report; otherwise the content of `parked-last.txt`, unchanged. Write only a complete set or `none`: when `parked-last.txt` holds anything else, or the step did not run, leave the line out, so that the next wake finds the older one.
+
+The set is the question comments, so a later wake sends nothing while the same questions wait, and one new message when a task is parked, answered, or parked again with a new question.
+
 ## Stop
 
 A stop puts the label `blocked` on the issue and an agent comment that records the report. A stop of Repair or Settle, and the [Automatic restart](#automatic-restart)'s stop, has no report: it uses [Stop without a report](#stop-without-a-report). Anchor: `#stop`.

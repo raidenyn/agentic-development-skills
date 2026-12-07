@@ -1,0 +1,325 @@
+import assert from 'node:assert/strict';
+import { readFile, rm } from 'node:fs/promises';
+import path from 'node:path';
+import test from 'node:test';
+import { DOC, type FenceRun, fenceStartingWith, type GhAnswer, runFence } from '../../support/doc-fence.mts';
+
+const AGENT = 'agent';
+const READ = ': > <work>/parked-unreadable.txt';
+const LAST = "jq -rs 'add \\| map";
+const DECIDE = "if \\[ '<start ran>' != yes \\]";
+
+interface Comment {
+  id: number;
+  body: string;
+  user: { login: string };
+  html_url: string;
+}
+
+function comment(id: number, body: string, login = AGENT): Comment {
+  return { id, body, user: { login }, html_url: `https://github.com/c/${id}` };
+}
+
+/** A parked question as `task-run` writes it: the marker line is empty, the reason line follows. */
+function parked(id: number, reason: string): Comment {
+  return comment(
+    id,
+    `Question from the task thread.\nResume in phase: implement.\n\nParked: ${reason}.\nWhich device?\n`,
+  );
+}
+
+/** One board item in the shape of `board.json`; `labels` defaults to `blocked`. */
+function item(repo: string, issue: number, over: { labels?: string[]; more?: number; phase?: string | null } = {}) {
+  const labels = over.labels ?? ['Blocked'];
+  const phase = over.phase === undefined ? 'implement' : over.phase;
+  return {
+    isArchived: false,
+    runPhase: phase === null ? null : { name: phase },
+    content: {
+      __typename: 'Issue',
+      number: issue,
+      state: 'OPEN',
+      repository: { nameWithOwner: repo },
+      labels: { totalCount: labels.length + (over.more ?? 0), nodes: labels.map((name) => ({ name })) },
+    },
+  };
+}
+
+interface Wake {
+  items: unknown[];
+  /** The answers of `gh`: the comments of each blocked item, in board order. */
+  comments: Array<Comment[] | GhAnswer>;
+  filter?: string;
+  startRan?: string;
+  /** `parked-last.txt`: the set reported last. */
+  last?: string;
+}
+
+interface WakeResult {
+  list: string;
+  decision: string;
+  calls: string[];
+}
+
+/** Run the Read fence, then the Decide fence on what it wrote. */
+async function wake(input: Wake): Promise<WakeResult> {
+  const doc = await readFile(DOC, 'utf8');
+  const dirs: string[] = [];
+  const keep = (run: FenceRun): FenceRun => {
+    dirs.push(run.dir);
+    return run;
+  };
+  try {
+    const read = keep(
+      await runFence(
+        fenceStartingWith(doc, READ),
+        { '<agent>': AGENT },
+        { 'board.json': JSON.stringify(input.items) },
+        { ghAnswers: input.comments.map((c) => (Array.isArray(c) ? JSON.stringify(c) : c)) },
+      ),
+    );
+    assert.equal(read.code, 0);
+    const file = (name: string) => readFile(path.join(read.dir, name), 'utf8');
+    const decide = keep(
+      await runFence(
+        fenceStartingWith(doc, DECIDE),
+        { '<start ran>': input.startRan ?? 'yes' },
+        {
+          'parked.json': await file('parked.json'),
+          'parked-unreadable.txt': await file('parked-unreadable.txt'),
+          'parked-last.txt': `${input.last ?? 'none'}\n`,
+          'filter.txt': input.filter ?? 'a/x#1 skip not-ready\nb/y#1 skip not-ready\n',
+        },
+      ),
+    );
+    assert.equal(decide.code, 0);
+    return { list: read.out, decision: decide.out.trim(), calls: read.ghCalls };
+  } finally {
+    for (const dir of dirs) await rm(dir, { recursive: true, force: true });
+  }
+}
+
+const TWO = [item('b/y', 1), item('a/x', 1, { phase: 'care' })];
+const Q1 = parked(101, 'no watch is reachable');
+const Q2 = parked(102, 'no homepc skill on this host');
+
+test('two parked items and no Ready item: the decision is send, and both are listed', async () => {
+  const run = await wake({ items: TWO, comments: [[Q1], [Q2]] });
+  assert.equal(
+    run.list,
+    '- [b/y#1](https://github.com/c/101): no watch is reachable. Resumes in phase: implement.\n' +
+      '- [a/x#1](https://github.com/c/102): no homepc skill on this host. Resumes in phase: care.\n',
+  );
+  assert.equal(run.decision, 'send 101 102');
+  assert.deepEqual(run.calls, [
+    'api repos/b/y/issues/1/comments --paginate',
+    'api repos/a/x/issues/1/comments --paginate',
+  ]);
+});
+
+const DECISIONS: Array<Wake & { name: string; decision: string }> = [
+  { name: 'same set', items: TWO, comments: [[Q1], [Q2]], last: '101 102', decision: 'reported' },
+  {
+    name: 'a third parked item',
+    items: [...TWO, item('a/x', 9)],
+    comments: [[Q1], [Q2], [parked(104, 'needs a test account')]],
+    last: '101 102',
+    decision: 'send 101 102 104',
+  },
+  {
+    name: 'one answered, its label gone',
+    items: [TWO[0], item('a/x', 1, { labels: [] })],
+    comments: [[Q1]],
+    last: '101 102',
+    decision: 'send 101',
+  },
+  {
+    name: 'the same issue parked again with a new question',
+    items: [TWO[0]],
+    comments: [[Q1, comment(104, 'Answer from the task thread.\n> try now\n'), parked(105, 'offline')]],
+    last: '101',
+    decision: 'send 105',
+  },
+  {
+    name: 'the set reported last is unreadable',
+    items: TWO,
+    comments: [[Q1], [Q2]],
+    last: 'unknown',
+    decision: 'hold: the set reported last is unreadable',
+  },
+  {
+    name: 'the line reported last was cut and not read on',
+    items: TWO,
+    comments: [[Q1], [Q2]],
+    last: 'cut item-2',
+    decision: 'hold: the set reported last is unreadable',
+  },
+  {
+    name: 'a Ready item without a free slot',
+    items: TWO,
+    comments: [[Q1], [Q2]],
+    filter: 'a/x#7 start\n',
+    decision: 'hold: an item is Ready',
+  },
+  ...['no-project:a/x', 'gap:projects:a/x', 'overflow:labels', 'taken:assignee', 'untrusted'].map((reason) => ({
+    name: `a Ready item skipped as ${reason}`,
+    items: TWO,
+    comments: [[Q1], [Q2]],
+    filter: `a/x#7 skip ${reason}\n`,
+    decision: 'hold: an item is Ready',
+  })),
+  {
+    name: 'a label list longer than its page that holds blocked',
+    items: [TWO[0], item('a/x', 1, { labels: ['x'], more: 20 })],
+    comments: [[Q1], { out: JSON.stringify([{ name: 'x' }, { name: 'Blocked' }]) }, [Q2]],
+    decision: 'send 101 102',
+  },
+  {
+    name: 'a label list longer than its page without blocked',
+    items: [TWO[0], item('a/x', 1, { labels: ['x'], more: 20 })],
+    comments: [[Q1], { out: JSON.stringify([{ name: 'x' }]) }],
+    decision: 'send 101',
+  },
+  {
+    name: 'a longer label list that shows blocked but cannot be read whole',
+    items: [item('b/y', 1, { more: 20 })],
+    comments: [{ code: 1, err: 'HTTP 502' }],
+    decision: 'hold: an item is unreadable',
+  },
+  {
+    name: 'a longer label list with a broken answer',
+    items: [item('b/y', 1, { more: 20 })],
+    comments: [{ out: '[{"name": ' }],
+    decision: 'hold: an item is unreadable',
+  },
+  {
+    name: 'a label list that cannot be read whole',
+    items: [TWO[0], item('a/x', 1, { labels: ['x'], more: 20 })],
+    comments: [[Q1], { code: 1, err: 'HTTP 502' }],
+    decision: 'hold: an item is unreadable',
+  },
+  {
+    name: 'Start did not run',
+    items: TWO,
+    comments: [[Q1], [Q2]],
+    startRan: 'no',
+    decision: 'hold: Start did not run',
+  },
+  {
+    name: 'unreadable comments',
+    items: TWO,
+    comments: [[Q1], { code: 1, err: 'HTTP 502' }],
+    decision: 'hold: an item is unreadable',
+  },
+  { name: 'nothing blocked', items: [item('a/x', 1, { labels: [] })], comments: [], decision: 'none' },
+];
+
+for (const { name, decision, ...input } of DECISIONS) {
+  test(`parked decision: ${name}`, async () => {
+    assert.equal((await wake(input)).decision, decision);
+  });
+}
+
+const NOT_PARKED: Array<{ name: string; comments: Comment[] }> = [
+  {
+    name: 'a plain question',
+    comments: [comment(1, 'Question from the task thread.\nResume in phase: plan.\n\nWhich?\n')],
+  },
+  {
+    name: 'a plain question that quotes a Parked line',
+    comments: [
+      comment(1, 'Question from the task thread.\nResume in phase: plan.\n\nIs this line right?\nParked: no device.\n'),
+    ],
+  },
+  { name: 'an answered question', comments: [Q1, comment(102, 'Answer from the task thread.\n> go\n')] },
+  { name: 'a later conductor stop', comments: [Q1, comment(102, 'Run stopped by the conductor.\nStep: Repair.\n')] },
+  { name: 'a later restart', comments: [Q1, comment(102, 'Run restarted by the conductor.\nAttempt: 2\n')] },
+  { name: 'a question by another account', comments: [{ ...Q1, user: { login: 'someone' } }] },
+  { name: 'no comment', comments: [] },
+];
+
+for (const { name, comments } of NOT_PARKED) {
+  test(`not parked: ${name}`, async () => {
+    const run = await wake({ items: [TWO[0]], comments: [comments] });
+    assert.equal(run.list, '');
+    assert.equal(run.decision, 'none');
+  });
+}
+
+test('CRLF comments and an empty Run phase are read', async () => {
+  const crlf = { ...Q1, body: Q1.body.replaceAll('\n', '\r\n') };
+  const run = await wake({ items: [item('b/y', 1, { phase: null })], comments: [[crlf]] });
+  assert.equal(run.list, '- [b/y#1](https://github.com/c/101): no watch is reachable. Resumes in phase: plan.\n');
+});
+
+test('a page that fails after the first lists no item', async () => {
+  const run = await wake({ items: [TWO[0]], comments: [{ out: JSON.stringify([Q1]), code: 1 }] });
+  assert.equal(run.list, '');
+  assert.equal(run.decision, 'hold: an item is unreadable');
+});
+
+const BOARD = '## Wake: board https://github.com/users/o/projects/6';
+
+async function lastReported(items: Array<{ text: string; type?: string; textTruncated?: boolean }>): Promise<string> {
+  const scan = items.map((message, index) => ({
+    type: 'assistant_message',
+    textTruncated: false,
+    itemId: `item-${index + 1}`,
+    position: index + 1,
+    ...message,
+  }));
+  const run = await runFence(
+    fenceStartingWith(await readFile(DOC, 'utf8'), LAST),
+    {},
+    { 'parked-scan-1.json': JSON.stringify(scan.slice(1)), 'parked-scan-2.json': JSON.stringify(scan.slice(0, 1)) },
+  );
+  await rm(run.dir, { recursive: true, force: true });
+  assert.equal(run.code, 0);
+  return run.out;
+}
+
+test('the set reported last comes from the newest wake report that holds the line', async () => {
+  const out = await lastReported([
+    { text: `${BOARD}\nParked reported: 101.\n\nTrigger: timer` },
+    { text: `${BOARD}\r\nParked reported: 101 102.\r\n\r\nTrigger: timer` },
+    { text: `${BOARD}\n\nTrigger: timer` },
+    { text: 'Parked reported: 7.', type: 'user_message' },
+    { text: 'The line will be\nParked reported: 8.' },
+  ]);
+  assert.equal(out, '101 102\n');
+});
+
+test('none is a set reported last, and no line prints nothing', async () => {
+  assert.equal(await lastReported([{ text: `${BOARD}\nParked reported: none.\n` }]), 'none\n');
+  assert.equal(await lastReported([{ text: `${BOARD}\n\nTrigger: timer` }]), '');
+});
+
+test('a report with a sentence before its heading counts', async () => {
+  const text = `All steps are complete. Here is the wake report.\n\n${BOARD}\n\nParked reported: 101.\n\nTrigger: timer`;
+  assert.equal(await lastReported([{ text }]), '101\n');
+});
+
+test('a line cut off by the read is named, never skipped for an older one', async () => {
+  const old = { text: `${BOARD}\n\nParked reported: 101.\n` };
+  const cut = { text: `${BOARD}\n\nParked reported: 101 10`, textTruncated: true };
+  assert.equal(await lastReported([old, cut]), 'cut item-2\n');
+  assert.equal(await lastReported([old, { text: `${cut.text}2.\n\nTrigger: timer` }]), '101 102\n');
+});
+
+for (const [name, text] of [
+  ['inside the marker', `A sentence first.\n\n${BOARD}\n\nParked rep`],
+  ['right after the heading', `${BOARD}\n`],
+  ['inside the heading', 'A long text first.\n\n## Wake: bo'],
+  ['before the heading', 'A long text first.'],
+]) {
+  test(`a read cut ${name} is read on, never skipped for an older report`, async () => {
+    const old = { text: `${BOARD}\n\nParked reported: 101.\n` };
+    assert.equal(await lastReported([old, { text, textTruncated: true }]), 'cut item-2\n');
+  });
+}
+
+test('a truncated report whose first line is another one is passed over', async () => {
+  const old = { text: `${BOARD}\n\nParked reported: 101.\n` };
+  const without = { text: `${BOARD}\n\nTrigger: timer\n\n### Repa`, textTruncated: true };
+  assert.equal(await lastReported([old, without]), '101\n');
+});
