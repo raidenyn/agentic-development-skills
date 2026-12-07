@@ -48,6 +48,8 @@ test -f "$(git rev-parse --git-dir)/agent-harness/conductor-run.json" && echo "c
 
 Without a mark, ask in the thread plainly and wait.
 
+A criterion that needs a real device or account is tried on the owner's home devices first, then parked by [Park](references/ask-owner-github.md#park): the same ask, with the line `Parked: <reason>.` in the question.
+
 ## Phase report
 
 When the OpenSpec skill reaches the schema's plan step, commit and push the planning files by the repository's commit rules:
