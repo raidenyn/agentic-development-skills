@@ -247,7 +247,7 @@ The label `blocked` is not read here. It is created per repository, the first ti
 
 ## Models
 
-Resolve a model line of the [settings block](#settings-block) into the `modelSelection` that `t3_thread_launch` and `t3_thread_configure` take. Resolve only the roles the step uses: plan for Start, implement for Advance, and for a restart the role of its [resume phase](#resume-phase). Never resolve review in a wake. Anchor: `#models`.
+Resolve a model line of the [settings block](#settings-block) into the `modelSelection` that `t3_thread_launch` and `t3_thread_configure` take. Resolve only the roles the step uses: plan for Start, implement for Advance, and for a restart that may launch a thread the role of its [resume phase](#resume-phase). Never resolve review in a wake. Anchor: `#models`.
 
 The cell of a role is `.model.<role>` in `<work>/settings.json`: the value of the line `model.<role>` of the board readme block. It is `<providerInstanceId>/<model id>#<effort>`.
 
@@ -941,7 +941,7 @@ It is never a thread whose title is `<new key>`, so a resume never stops the new
 
 ### Find the replacement
 
-A resume at "Attempt" `<n>` whose "Run thread" does not name a live thread titled `<new key>` searches for one before the [Resume phase](#resume-phase) and before any launch-only precondition. Use [Look before claiming](#look-before-claiming)'s search: `t3_thread_search` with `query` `<new key>`, `projectId` `<project of repo>` and `limit` 50, titles compared exactly, saved as `<work>/replacement-<f>.json`. A failed search, 50 matches, or several exact matches stop the restart: add `blocked` as write 1 does, then stop with the reason and write nothing else. One exact match is the replacement: reuse it, record it in "Run thread" (write 12), and run no [Resume phase](#resume-phase) read and no model check. None means no live replacement: a launch may follow, and only then do the [Resume phase](#resume-phase) and its model resolve. The search skips archived threads, so an archived launch is never reused; write 11's archived-thread read-back still applies.
+A resume at "Attempt" `<n>` whose "Run thread" does not name a live thread titled `<new key>` searches for one before the [Resume phase](#resume-phase) and before any launch-only precondition, but after the first list of [Restart preconditions](#restart-preconditions), which holds for every restart. Use [Look before claiming](#look-before-claiming)'s search: `t3_thread_search` with `query` `<new key>`, `projectId` `<project of repo>` and `limit` 50, titles compared exactly, saved as `<work>/replacement-<f>.json`. A failed search, 50 matches, or several exact matches stop the restart: add `blocked` as write 1 does, then stop with the reason and write nothing else. One exact match is the replacement: reuse it, record it in "Run thread" (write 12), and run no [Resume phase](#resume-phase) read and no model check. None means no live replacement: a launch may follow, and only then do the [Resume phase](#resume-phase) and its model resolve. The search skips archived threads, so an archived launch is never reused; write 11's archived-thread read-back still applies.
 
 ### Resume phase
 
@@ -1112,7 +1112,7 @@ gh issue comment <issue> --repo <repo> --body-file <work>/restart-<f>.md
    gh project item-edit --id <item id> --project-id <project id> --field-id <attempt field> --number <n>
    ```
 
-7. **"Run phase".** Kept; set to `plan` only when it is empty. Read back: the [resume phase](#resume-phase) prints the phase this restart resumes in.
+7. **"Run phase".** Kept; set to `plan` only when it is empty. Read back: `run-phase=` names the phase it held, or `plan` when it was empty.
 
    ```bash
    gh project item-edit --id <item id> --project-id <project id> --field-id <run phase field> --single-select-option-id <plan>

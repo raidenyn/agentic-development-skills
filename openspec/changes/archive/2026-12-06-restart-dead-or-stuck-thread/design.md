@@ -130,7 +130,9 @@ Every item of the scope gets one line in `<work>/stuck.tsv`, as `<repo>#<issue>\
 
 ### D4. Resume phase
 
-Restart preflight resolves the model of the resume phase, not always plan. Read the branch's pull requests, when there
+A restart that may launch a thread resolves the model of the resume phase, not always plan. A resume at "Attempt" `<n>`
+first looks for a live thread titled with the new launch key, in "Run thread", then by the launch-key search; when there
+is one it is reused, and nothing of this section runs (added in the head review). Read the branch's pull requests, when there
 is a claimed branch (else write `[]`). A failed read stops an owner's restart and is `unknown` in a wake:
 
 ```bash
@@ -258,7 +260,7 @@ command that resumes it.
   git -C <worktree path> fetch origin <branch> && git -C <worktree path> merge-base --is-ancestor <head> HEAD
   ```
 
-- **Write 7:** "Run phase" is kept. Only an empty one is set to `plan`. Read back: the resume phase.
+- **Write 7:** "Run phase" is kept. Only an empty one is set to `plan`. Read back: `run-phase=`.
 - **Write 10**, in `implement` and `care`: a 404 stops, since `Head` needs a remote head. The head and the
   change folder are taken here (D4) whenever a launch may follow, also on a resume at "Attempt" `<n>`.
 - **Write 11:** `modelSelection` and `message` by the resume phase. Title, workspace and `clientRequestId` stay.

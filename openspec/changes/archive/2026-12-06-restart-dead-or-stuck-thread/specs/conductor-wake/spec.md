@@ -1,11 +1,29 @@
 ## ADDED Requirements
 
+### Requirement: Restart a task: replacement thread
+The replacement thread is a live thread titled exactly with the new launch key. A resume at "Attempt" `<n>` SHALL look for it before any launch-only check: the thread "Run thread" names, else the launch-key search. When there is exactly one, the restart MUST reuse it, record it in "Run thread" and run no launch-only check. A search that fails, returns a full page or finds several threads MUST stop this resume with `blocked` on the issue and nothing else written.
+
+The launch-only checks are: the model of the resume phase resolves, the conditions of "Restart a task: resume phase" hold, and in `implement` and `care` the remote head and the change folder are read. A fresh restart, a resume at `<n>` − 1 and a resume at `<n>` without a replacement thread may launch a thread and MUST run them before any write. A fresh restart and a resume at `<n>` − 1 search only at step 11, and reuse the one live thread found there. A finish launches nothing and MUST NOT run them.
+
+#### Scenario: Replacement found by the search
+- **WHEN** a resume at "Attempt" 2 has no live "Run thread", the launch-key search finds one live thread titled `o/r#108 attempt 2`, and the model of the resume phase does not resolve
+- **THEN** the restart reuses that thread, writes it to "Run thread", resolves no model, reads no head or change folder, and removes `blocked` last
+
+#### Scenario: No replacement
+- **WHEN** a resume at "Attempt" 2 has no live "Run thread", the search finds no thread, and the model of the resume phase does not resolve
+- **THEN** the restart stops with the model's owner step, writes nothing and launches nothing
+
+#### Scenario: Search fails before the checks
+- **WHEN** a resume at "Attempt" 2 has no live "Run thread" and the launch-key search fails
+- **THEN** the issue has `blocked`, nothing else is written, and no thread is launched
+
+
 ### Requirement: Restart a task: resume phase
-Every restart, the owner's command and the wake's alike, SHALL resume in the item's "Run phase":
+Every restart, the owner's command and the wake's alike, SHALL resume in the item's "Run phase". A thread it launches SHALL get:
 - `plan` or empty: the plan model and the start instruction for attempt `<n>`;
 - `implement` or `care`: the implement model and the apply instruction, with `Launch key:` for attempt `<n>`, `Head:` the remote head of the claimed branch, and the branch's one change folder.
 
-In `implement` and `care` the restart MUST stop before any write when the item has no claimed branch, the branch has no remote head, it has pull requests of the same repository and none is open, or "Run phase" is care and it has none. Any other "Run phase" MUST stop it too. These conditions SHALL NOT be checked when "Run thread" already names the new thread or the launch-key search finds one.
+In `implement` and `care` the restart MUST stop before any write when the item has no claimed branch, the branch has no remote head, it has pull requests of the same repository and none is open, or "Run phase" is care and it has none. Any other "Run phase" MUST stop it too. These conditions SHALL NOT be checked when a resume at `<n>` reuses its replacement thread.
 
 #### Scenario: Restart in plan
 - **WHEN** an item in "Run phase" plan is restarted as attempt 2
@@ -23,13 +41,9 @@ In `implement` and `care` the restart MUST stop before any write when the item h
 - **WHEN** the owner writes `restart o/r#108 attempt 2` for an item in "Run phase" implement
 - **THEN** the thread is launched as a wake would launch it, and "Run phase" stays implement
 
-#### Scenario: Search-found replacement skips the resume phase
-- **WHEN** a resume at attempt 2 finds one live thread titled `o/r#108 attempt 2` by the launch-key search rather than in "Run thread"
-- **THEN** the restart resolves no resume-phase model, reads no head or change folder, and records that thread in "Run thread"
-
 
 ### Requirement: Restart a task: resume change folder
-In `implement` and `care` the branch's change folder SHALL be the one folder directly under `openspec/changes/` or `openspec/changes/archive/` that the tree of the remote head holds and the tree of its merge base with the default branch does not. None or several MUST stop the restart with Switch's reasons. The apply instruction's `Change folder:` line SHALL name that folder, and its first line the change's name, without `archive/` and the date prefix. The folder MUST be read before any write, and again after the old thread stopped. Neither read is made when "Run thread" already names the new thread or the launch-key search finds one.
+In `implement` and `care` the branch's change folder SHALL be the one folder directly under `openspec/changes/` or `openspec/changes/archive/` that the tree of the remote head holds and the tree of its merge base with the default branch does not. None or several MUST stop the restart with Switch's reasons. The apply instruction's `Change folder:` line SHALL name that folder, and its first line the change's name, without `archive/` and the date prefix. The folder MUST be read before any write, and again after the old thread stopped. Neither read is made when a resume at `<n>` reuses its replacement thread.
 
 #### Scenario: Archived change
 - **WHEN** the branch adds only `openspec/changes/archive/2026-12-06-add-widget/`
@@ -277,7 +291,7 @@ A wake SHALL run in this order:
 
 
 ### Requirement: Restart a task
-The conductor SHALL restart a claimed task as attempt `<n>` when the owner writes `restart <repo>#<issue> attempt <n>` in the conductor thread, and by itself in a wake as "Automatic restart: gate" says. Both SHALL use the same writes. It MUST first run the wake's identity, board, settings block, repositories checks and the check of the resume phase's model; an identity failure or a wake-wide gap MUST stop the restart before any write, with the gap's owner step.
+The conductor SHALL restart a claimed task as attempt `<n>` when the owner writes `restart <repo>#<issue> attempt <n>` in the conductor thread, and by itself in a wake as "Automatic restart: gate" says. Both SHALL use the same writes. It MUST first run the wake's identity, board, settings block and repositories checks; an identity failure or a wake-wide gap MUST stop the restart before any write, with the gap's owner step.
 
 #### Scenario: Procedure is documented
 - **WHEN** `node scripts/skills.mts validate`, `claude plugin validate .` and `pnpm run check` run
@@ -293,7 +307,7 @@ The conductor SHALL restart a claimed task as attempt `<n>` when the owner write
 
 
 ### Requirement: Restart a task: preconditions
-`<n>` MUST be an integer of 2 or more and at most `maxAttempts`. The item MUST be an open issue on the board that the Ready filter counts as a task, in a repository with exactly one T3 project, a default branch and the agent's push permission, and the model of the resume phase MUST resolve. The conditions of "Restart a task: resume phase" MUST hold. A fresh restart SHALL require "Attempt" `<n>` − 1 and the agent assigned; "Run thread" MAY be empty. Any other state MUST stop the restart before any write, with the facts.
+`<n>` MUST be an integer of 2 or more and at most `maxAttempts`. The item MUST be an open issue on the board that the Ready filter counts as a task, in a repository with exactly one T3 project, a default branch and the agent's push permission. A restart that may launch a thread MUST also pass the launch-only checks of "Restart a task: replacement thread". A fresh restart SHALL require "Attempt" `<n>` − 1 and the agent assigned; "Run thread" MAY be empty. Any other state MUST stop the restart before any write, with the facts.
 
 #### Scenario: Above maxAttempts
 - **WHEN** `maxAttempts` is 2 and the owner writes `restart o/r#108 attempt 3`
@@ -361,6 +375,8 @@ After the claim writes, the restart SHALL, reading each write back, and a failur
 13. the agent comment `Run restart complete.`, `Attempt: <n>`, `Thread: <id>`;
 14. remove the label `blocked`.
 
+A resume at `<n>` that reuses its replacement thread SHALL skip step 10 and launch nothing at step 11.
+
 #### Scenario: Old worktree reused
 - **WHEN** the old thread's worktree still has the claimed branch checked out
 - **THEN** the new thread is launched with `workspaceStrategy` `existing_worktree` on that worktree's path
@@ -375,15 +391,23 @@ After the claim writes, the restart SHALL, reading each write back, and a failur
 
 
 ### Requirement: Restart a task: stops
-A launch-key search that fails, returns a full page or finds several threads MUST stop the restart with `blocked` on the issue and nothing else written. So MUST a worktree that is the project's main checkout, and a kept branch with no remote ref, in `plan` only when no worktree holds it, each with its owner step. A launch-key search that finds exactly one live thread titled with the new launch key SHALL make the restart reuse it and record it, and it MUST NOT run the launch-only resume-phase, head or change-folder checks.
+A launch-key search that fails, returns a full page or finds several threads MUST stop the restart with `blocked` kept and launch nothing. So MUST a worktree that is the project's main checkout, and a kept branch with no remote ref, in `plan` only when no worktree holds it, each with its owner step.
 
 #### Scenario: Several threads with the new launch key
 - **WHEN** a resume's search finds two live threads titled `o/r#108 attempt 2`
 - **THEN** the restart stops with `blocked` kept and launches nothing
 
-#### Scenario: Replacement found by the search
-- **WHEN** a resume at attempt 2 has no live "Run thread" but the launch-key search finds one live thread titled `o/r#108 attempt 2`
-- **THEN** the restart reuses it, writes it to "Run thread", resolves no resume-phase model, reads no head or change folder, and removes `blocked` last
+
+### Requirement: Restart a task: resume by attempt
+A resume SHALL decide by "Attempt", never by the thread search, whether the claim was already reset: at `<n>` − 1 it runs steps 3, 4, 5 and 9 as a fresh restart; at `<n>` it checks the worktree only right before a launch at step 11, skips step 4, skips step 5 when there is a replacement thread, and runs step 9 only when the agent is not assigned.
+
+#### Scenario: Search misses the recorded new thread
+- **WHEN** "Attempt" is 2, "Run thread" names the attempt-2 thread, the launch-key search does not return it, and the owner runs the same command
+- **THEN** "Run thread" is not cleared, the agent is not unassigned, and no second thread is launched
+
+#### Scenario: Search finds the replacement
+- **WHEN** "Attempt" is 2, "Run thread" does not name the attempt-2 thread, and the launch-key search finds one live thread titled `o/r#108 attempt 2`
+- **THEN** "Run thread" is not cleared, the agent is not unassigned, and is assigned only when it was not, and the search-found thread is written to "Run thread"
 
 
 ### Requirement: Start instruction

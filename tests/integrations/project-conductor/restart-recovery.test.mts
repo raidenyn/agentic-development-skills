@@ -1478,3 +1478,26 @@ test('writes 5 and 10 skip launch-only reads for a search-found replacement', as
   assert.match(writes, /Find the replacement/);
   assert.doesNotMatch(writes, /write 11 search/);
 });
+
+test('the conductor skill looks for a live replacement before the launch-only checks', async () => {
+  const skill = await readFile(path.join(path.dirname(DOC), '..', 'SKILL.md'), 'utf8');
+  const preflight = writeSection(
+    skill,
+    '1. **Preflight** as "Check the triggers" does, resolving',
+    '2. **Preconditions,**',
+  );
+  assert.match(preflight, /resolving no model/);
+  const pre = writeSection(skill, '2. **Preconditions,**', '3. **The lock.**');
+  const launchOnly = pre.indexOf('**Launch-only checks,** only when a launch may follow');
+  assert.ok(launchOnly >= 0, pre);
+  assert.match(pre.slice(launchOnly), /A live one is reused without them/);
+  for (const check of ['the model of the resume phase', 'a remote head', 'change folder', 'an open pull request']) {
+    assert.ok(pre.indexOf(check) > launchOnly, `${check} is a launch-only check`);
+  }
+});
+
+test('write 7 is read back without the resume phase reads', async () => {
+  const write7 = writeSection(await readFile(DOC, 'utf8'), '7. **"Run phase".**', '8. **Status');
+  assert.match(write7, /Read back: `run-phase=`/);
+  assert.doesNotMatch(write7, /#resume-phase/);
+});
