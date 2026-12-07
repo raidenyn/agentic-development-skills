@@ -436,12 +436,12 @@ def trusted($agent):
   elif trusted($agent) | not then "skip untrusted"
   else "start" end)
 EOF
-rm -f <work>/filter.tmp <work>/filter.txt
+rm -rf <work>/filter.tmp <work>/filter.txt
 jq -r --arg agent <agent> --slurpfile repos <work>/repos.json -f <work>/filter.jq <work>/board.json > <work>/filter.tmp \
   && mv <work>/filter.tmp <work>/filter.txt
 ```
 
-The filter publishes its result only on success: it removes any older `<work>/filter.txt` first, writes `<work>/filter.tmp`, and moves that into place only when `jq` succeeds. A failed run leaves no `<work>/filter.txt`, so the steps that read it know the filter did not finish; it is a gap, reported as a failed board read is.
+The filter publishes its result only on success: it removes any older `<work>/filter.txt`, a directory included, writes `<work>/filter.tmp`, and moves that onto `<work>/filter.txt` only when `jq` succeeds. A failed run leaves no `<work>/filter.txt`, so the steps that read it know the filter did not finish; it is a gap, reported as a failed board read is.
 
 - **Task key.** The first line is the body up to the first `\n`, with one `\r` at its end removed, matched whole, as in [onboarding, Markers](onboarding-github.md#markers). A malformed key line is `not-task`, like a missing one.
 - **Start condition.** `condition` is the `hasStartCondition` pattern of `scripts/project-ready.mts`: a `**Ready to start when:**` paragraph whose text, trimmed, lower-cased and without trailing dots, is not empty, `no conditions` or `none`.
@@ -1701,11 +1701,9 @@ A parked task waits for the owner because a criterion needs a real device or acc
 
 ```bash
 : > <work>/parked-unreadable.txt
-rm -f <work>/parked.json <work>/parked-read <work>/parked.json.tmp <work>/parked.txt.tmp
-rm -f <work>/parked.txt 2>/dev/null || true
+rm -rf <work>/parked.json <work>/parked.txt <work>/parked-read <work>/parked.json.tmp <work>/parked.txt.tmp
 fail() {
-  rm -f <work>/parked.json <work>/parked-read <work>/parked.json.tmp <work>/parked.txt.tmp
-  rm -rf <work>/parked.txt
+  rm -rf <work>/parked.json <work>/parked.txt <work>/parked-read <work>/parked.json.tmp <work>/parked.txt.tmp
   exit 1
 }
 unreadable() {
@@ -1730,7 +1728,7 @@ jq -e 'type == "array"' <work>/board.json > /dev/null \
     | "\(.content.repository.nameWithOwner) \(.content.number) \(.runPhase.name // "plan") \(if $more then "check" else "blocked" end)"' \
     <work>/board.json > <work>/blocked.txt \
   || fail
-: > <work>/parked-items.jsonl
+: > <work>/parked-items.jsonl || fail
 while read -r r i p l; do
   if [ "$l" = check ]; then
     if gh api "repos/$r/issues/$i/labels" --paginate > <work>/parked-labels.json; then
@@ -1756,15 +1754,21 @@ jq -r '.[] | "- [\(.repo)#\(.issue)](\(.url)): \(.reason). Resumes in phase: \(.
   && mv <work>/parked.txt.tmp <work>/parked.txt \
   || fail
 cat <work>/parked.txt \
-  && : > <work>/parked-read
+  && : > <work>/parked-read \
+  || fail
 ```
 
-The lines of `<work>/parked.txt` are the report's Parked list. An issue in `<work>/parked-unreadable.txt` is listed as "unreadable": its labels or comments could not be read to the end, which includes an answer that is empty or not a list of pages, and a comment page entry that is not an object with a numeric `id`, an object `user` whose `login` is a string, and a `body` that is a string. The fence publishes its list only when it finishes: it writes `<work>/parked.json.tmp` and `<work>/parked.txt.tmp` and moves each into place, and removes `<work>/parked.json`, `<work>/parked.txt` and `<work>/parked-read` and exits non-zero when the list cannot be built or rendered. Only its last step writes `<work>/parked-read`; a hold for one item's labels or comments stays a line of `<work>/parked-unreadable.txt`, not a failed fence.
+The lines of `<work>/parked.txt` are the report's Parked list. An issue in `<work>/parked-unreadable.txt` is listed as "unreadable": its labels or comments could not be read to the end, which includes an answer that is empty or not a list of pages, and a comment page entry that is not an object with a numeric `id`, an object `user` whose `login` is a string, and a `body` that is a string. The fence publishes its list only when it finishes: it writes `<work>/parked.json.tmp` and `<work>/parked.txt.tmp` and moves each onto its path, and removes `<work>/parked.json`, `<work>/parked.txt` and `<work>/parked-read` and exits non-zero when the list cannot be built or rendered. It fails too when it cannot truncate `<work>/parked-items.jsonl`, so rows from an earlier attempt are never published. Only its last step writes `<work>/parked-read`; a hold for one item's labels or comments stays a line of `<work>/parked-unreadable.txt`, not a failed fence.
 
 **The set reported last.** Every wake report carries it in its line `Parked reported: <questions>.`, the ids of the question comments of the last parked message, or `none`. It stands directly under the report's heading, so only the first non-empty line under a message's `## Wake: board ` heading counts: a matching line further down, in a quoted example or below the Trigger line, is passed over. A heading inside a fenced code block is quoted text, not a report: a fence opens on a run of three or more backticks or tildes, with optional text after it, and closes on a line of the same character whose run is at least as long. A closing fence may be indented by at most 3 spaces, or by 3 more than a list-item fence's own indent. A fence belongs to the nearest list marker above it that can hold it: the fence's indent must reach the marker's content indent, counted from the marker line, and every line between them must be blank, indented at least that far, or a lazy continuation, a line whose line above is not blank and which is neither a marker nor a block start. So a `10. Example:` item does not hold a fence at two spaces, an indented paragraph, a quote or a lazy continuation keep the fence in the item, and a paragraph after a blank line keeps it out. A line below that content indent keeps the marker from holding the fence when it is a marker or a block start: a heading, a quote, a break or another fence. A fence that opens inside a list item also ends at the first non-blank line indented less, which is then read as usual, as a heading or a new fence; another fence ends only on its closing run. Only a marker outside a fence can own one: a marker line quoted inside an earlier fence never claims a later fence. Read this thread's own messages, newest first: call `t3_thread_read` with `threadId` `<conductor id>`, `view` `"messages"`, `limit` 20, `runLimit` 50 and `maxCharsPerItem` 2000, write each answer's `items` to `<work>/parked-scan-<k>.json`, with `<k>` 1, 2, …, and run:
 
 ```bash
-jq -rs 'if all(.[]; type == "array") then add else error("a history page was not read whole") end | map(select(.type == "assistant_message") | . as $m
+scan_ok=1
+for page in <work>/parked-scan-*.json; do
+  [ -s "$page" ] && jq -e 'type == "array"' "$page" > /dev/null || { scan_ok=0; break; }
+done
+if [ "$scan_ok" = 1 ]; then
+  jq -rs 'if all(.[]; type == "array") then add else error("a history page was not read whole") end | map(select(.type == "assistant_message") | . as $m
     | ((.text // "") | gsub("\r"; "")) as $t
     | ($t | split("\n")) as $l
     | def spaces: (match("^ *")).length;
@@ -1810,11 +1814,14 @@ jq -rs 'if all(.[]; type == "array") then add else error("a history page was not
       elif $m.textTruncated and (($lines | length) == 0 or (($t | endswith("\n") | not) and ($lines | length) <= 1)) then {at: $m.position, set: "cut \($m.itemId)"}
       else empty end)
   | max_by(.at) | .set // empty' <work>/parked-scan-*.json > <work>/parked-last.txt \
-  || echo unknown > <work>/parked-last.txt
+    || echo unknown > <work>/parked-last.txt
+else
+  echo unknown > <work>/parked-last.txt
+fi
 cat <work>/parked-last.txt
 ```
 
-`cut <itemId>`: the text read ends before the first line under the report's heading is complete, or before any heading. Read that item on with `itemId` and `textOffset` set to its `nextTextOffset` and `maxCharsPerItem` 20000, join the text in its scan file with the `textTruncated` and `nextTextOffset` of the new answer, and run it again. The end of the text is the evidence: a text that ends with a newline has a complete last visible line, so a single complete non-marker first line is passed over; a cut is due when nothing but blanks follows the heading, or when the text does not end with a newline and at most one non-blank line follows, a partial marker included. A read cut inside a fence has no unfenced heading yet, so it is read on with the rest of the message. No output: read the next page, with `beforePosition` set to the answer's `earlierPosition`, and run it again. When `earlierPosition` is null, or 5 pages were read, and nothing was printed, the set is `none`: `echo none > <work>/parked-last.txt`. `runLimit` does not bound the paging: `beforePosition` reaches the thread's start (checked 2026-12-07); the 5 pages are the bound. A failed read, a scan file the parser cannot read, and a page that is not a list of messages, such as `null`, write `unknown` to `<work>/parked-last.txt`. The previous wake's report normally holds the line, so one page is enough; only the first wake with this step reads all 5.
+`cut <itemId>`: the text read ends before the first line under the report's heading is complete, or before any heading. Read that item on with `itemId` and `textOffset` set to its `nextTextOffset` and `maxCharsPerItem` 20000, join the text in its scan file with the `textTruncated` and `nextTextOffset` of the new answer, and run it again. The end of the text is the evidence: a text that ends with a newline has a complete last visible line, so a single complete non-marker first line is passed over; a cut is due when nothing but blanks follows the heading, or when the text does not end with a newline and at most one non-blank line follows, a partial marker included. A read cut inside a fence has no unfenced heading yet, so it is read on with the rest of the message. No output: read the next page, with `beforePosition` set to the answer's `earlierPosition`, and run it again. When `earlierPosition` is null, or 5 pages were read, and nothing was printed, the set is `none`: `echo none > <work>/parked-last.txt`. `runLimit` does not bound the paging: `beforePosition` reaches the thread's start (checked 2026-12-07); the 5 pages are the bound. A failed read, a scan file the parser cannot read, an empty or blank scan file, and a page that is not a list of messages, such as `null`, write `unknown` to `<work>/parked-last.txt`. The previous wake's report normally holds the line, so one page is enough; only the first wake with this step reads all 5.
 
 **Decide.** `<start ran>` is `yes` when the Start step ran in this wake, also when it claimed nothing, and `no` when a gap, a failed read or the end of the board skipped it:
 

@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
-import { readFile, rm } from 'node:fs/promises';
+import { chmod, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 import { DOC, type FenceRun, fenceStartingWith, type GhAnswer, runFence } from '../../support/doc-fence.mts';
 
 const AGENT = 'agent';
 const READ = ': > <work>/parked-unreadable.txt';
-const LAST = "jq -rs 'if all";
+const LAST = 'scan_ok=1';
 const DECIDE = "if \\[ '<start ran>' != yes \\]";
 const FILTER = 'cat > <work>/filter.jq';
 
@@ -419,6 +419,18 @@ test('a failed Ready filter run leaves no filter.txt, so the decision holds', as
   assert.equal(decide.out.trim(), 'hold: the Ready filter could not be read');
 });
 
+test('a directory at filter.txt cannot absorb the published result', async () => {
+  const run = await runFence(
+    fenceStartingWith(await readFile(DOC, 'utf8'), FILTER),
+    { '<agent>': AGENT },
+    { 'board.json': '[]', 'repos.json': '{}', 'filter.txt/x': '' },
+  );
+  const filter = await readFile(path.join(run.dir, 'filter.txt'), 'utf8').catch(() => null);
+  await rm(run.dir, { recursive: true, force: true });
+  assert.equal(run.code, 0);
+  assert.equal(filter, '');
+});
+
 test('a fenced example of a report is not the last reported set', async () => {
   const old = { text: `${BOARD}\n\nParked reported: 101.\n` };
   const example = `Here is the shape of the report:\n\n\`\`\`text\n${BOARD}\n\nParked reported: 7.\n\nTrigger: timer\n\`\`\`\n`;
@@ -561,6 +573,28 @@ test('a history page that is not an items array makes the set reported last unkn
   }
 });
 
+test('an empty history page makes the set reported last unknown', async () => {
+  const scan = [
+    {
+      type: 'assistant_message',
+      text: `${BOARD}\n\nParked reported: 101.\n`,
+      textTruncated: false,
+      itemId: 'item-1',
+      position: 1,
+    },
+  ];
+  for (const page of ['', ' \n\t\n']) {
+    const run = await runFence(
+      fenceStartingWith(await readFile(DOC, 'utf8'), LAST),
+      {},
+      { 'parked-scan-1.json': JSON.stringify(scan), 'parked-scan-2.json': page },
+    );
+    await rm(run.dir, { recursive: true, force: true });
+    assert.equal(run.code, 0);
+    assert.equal(run.out, 'unknown\n');
+  }
+});
+
 test('a comments answer with an entry that is not a comment leaves its item unreadable', async () => {
   const run = await wake({ items: TWO, comments: [[Q1], { out: '[{}]' }] });
   assert.equal(run.list, '- [b/y#1](https://github.com/c/101): no watch is reachable. Resumes in phase: implement.\n');
@@ -614,6 +648,31 @@ test('a failed Read removes even a parked list and marker left by an earlier run
   assert.notEqual(run.code, 0);
   assert.equal(listed, null);
   assert.equal(json, null);
+  assert.equal(marker, null);
+});
+
+test('a stale parked items file that cannot be truncated fails the read', async () => {
+  const run = await runFence(
+    fenceStartingWith(await readFile(DOC, 'utf8'), READ),
+    { '<agent>': AGENT },
+    {
+      'board.json': JSON.stringify([item('b/y', 1, { labels: [] })]),
+      'parked-items.jsonl': `${JSON.stringify(LIST[0])}\n`,
+    },
+    {
+      errexit: false,
+      prepare: (dir) => chmod(path.join(dir, 'parked-items.jsonl'), 0o444),
+    },
+  );
+  const [json, listed, marker] = await Promise.all(
+    ['parked.json', 'parked.txt', 'parked-read'].map((name) =>
+      readFile(path.join(run.dir, name), 'utf8').catch(() => null),
+    ),
+  );
+  await rm(run.dir, { recursive: true, force: true });
+  assert.notEqual(run.code, 0);
+  assert.equal(json, null);
+  assert.equal(listed, null);
   assert.equal(marker, null);
 });
 

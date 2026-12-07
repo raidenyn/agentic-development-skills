@@ -64,11 +64,11 @@ if [ -f ${answer} ]; then cat ${answer}; fi
 `;
 }
 
-function bash(script: string, cwd: string, bin: string): Promise<{ code: number; out: string }> {
+function bash(script: string, cwd: string, bin: string, errexit: boolean): Promise<{ code: number; out: string }> {
   return new Promise((resolve, reject) => {
     execFile(
       'bash',
-      ['-ec', script],
+      [errexit ? '-ec' : '-c', script],
       { cwd, env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH ?? ''}` } },
       (error, stdout, stderr) => {
         if (error === null) return resolve({ code: 0, out: stdout });
@@ -77,6 +77,15 @@ function bash(script: string, cwd: string, bin: string): Promise<{ code: number;
       },
     );
   });
+}
+
+/** How to run a fence: its `gh` answers, whether `bash -e` is on, and a step after the fixtures. */
+export interface FenceOptions {
+  ghAnswers?: Array<string | GhAnswer>;
+  /** Run the fence with plain `bash -c`; a documented fence does not promise `set -e`. Defaults to `-ec`. */
+  errexit?: boolean;
+  /** Change the temp folder after the fixtures are written and before the fence runs, such as a chmod. */
+  prepare?: (dir: string) => Promise<void>;
 }
 
 /**
@@ -89,7 +98,7 @@ export async function runFence(
   script: string,
   fill: Record<string, string>,
   files: Record<string, string>,
-  options: { ghAnswers?: Array<string | GhAnswer> } = {},
+  options: FenceOptions = {},
 ): Promise<FenceRun> {
   const tmp = await tempDir();
   const filled = Object.entries({ '<work>': tmp.dir, ...fill }).reduce(
@@ -108,7 +117,8 @@ export async function runFence(
   const bin = path.join(tmp.dir, 'bin');
   await tmp.write('bin/gh', ghStub(tmp.dir));
   await chmod(path.join(bin, 'gh'), 0o755);
-  const { code, out } = await bash(filled, tmp.dir, bin);
+  if (options.prepare) await options.prepare(tmp.dir);
+  const { code, out } = await bash(filled, tmp.dir, bin, options.errexit !== false);
   const ghCalls = (await readFile(path.join(tmp.dir, 'gh.log'), 'utf8').catch(() => ''))
     .split('\n')
     .filter((line) => line !== '');
