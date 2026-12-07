@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmod, readFile, rm } from 'node:fs/promises';
+import { chmod, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 import { DOC, type FenceRun, fenceStartingWith, type GhAnswer, runFence } from '../../support/doc-fence.mts';
@@ -121,6 +121,13 @@ const LIST = [
     reason: 'no watch is reachable',
   },
 ];
+
+/** Replace `rm` on the fence's PATH with one that fails for `name`, as an unreadable directory would. */
+async function failingRm(dir: string, name: string): Promise<void> {
+  const file = path.join(dir, 'bin', 'rm');
+  await writeFile(file, `#!/bin/sh\nfor arg in "$@"; do case "$arg" in *${name}) exit 1;; esac; done\nexit 0\n`);
+  await chmod(file, 0o755);
+}
 
 test('two parked items and no Ready item: the decision is send, and both are listed', async () => {
   const run = await wake({ items: TWO, comments: [[Q1], [Q2]] });
@@ -431,6 +438,19 @@ test('a directory at filter.txt cannot absorb the published result', async () =>
   assert.equal(filter, '');
 });
 
+test('a failed filter.txt removal fails the fence', async () => {
+  const run = await runFence(
+    fenceStartingWith(await readFile(DOC, 'utf8'), FILTER),
+    { '<agent>': AGENT },
+    { 'board.json': '[]', 'repos.json': '{}', 'filter.txt/x': '' },
+    { errexit: false, prepare: (dir) => failingRm(dir, 'filter.txt') },
+  );
+  const filter = await readFile(path.join(run.dir, 'filter.txt'), 'utf8').catch(() => null);
+  await rm(run.dir, { recursive: true, force: true });
+  assert.notEqual(run.code, 0);
+  assert.equal(filter, null);
+});
+
 test('a fenced example of a report is not the last reported set', async () => {
   const old = { text: `${BOARD}\n\nParked reported: 101.\n` };
   const example = `Here is the shape of the report:\n\n\`\`\`text\n${BOARD}\n\nParked reported: 7.\n\nTrigger: timer\n\`\`\`\n`;
@@ -651,18 +671,34 @@ test('a failed Read removes even a parked list and marker left by an earlier run
   assert.equal(marker, null);
 });
 
-test('a stale parked items file that cannot be truncated fails the read', async () => {
+test('a failed parked path removal fails the read', async () => {
+  const run = await runFence(
+    fenceStartingWith(await readFile(DOC, 'utf8'), READ),
+    { '<agent>': AGENT },
+    { 'board.json': '[]', 'parked.json/x': '' },
+    { errexit: false, prepare: (dir) => failingRm(dir, 'parked.json') },
+  );
+  const [json, listed, marker] = await Promise.all(
+    ['parked.json', 'parked.txt', 'parked-read'].map((name) =>
+      readFile(path.join(run.dir, name), 'utf8').catch(() => null),
+    ),
+  );
+  await rm(run.dir, { recursive: true, force: true });
+  assert.notEqual(run.code, 0);
+  assert.equal(json, null);
+  assert.equal(listed, null);
+  assert.equal(marker, null);
+});
+
+test('a directory at the parked items path fails the read', async () => {
   const run = await runFence(
     fenceStartingWith(await readFile(DOC, 'utf8'), READ),
     { '<agent>': AGENT },
     {
       'board.json': JSON.stringify([item('b/y', 1, { labels: [] })]),
-      'parked-items.jsonl': `${JSON.stringify(LIST[0])}\n`,
+      'parked-items.jsonl/x': '',
     },
-    {
-      errexit: false,
-      prepare: (dir) => chmod(path.join(dir, 'parked-items.jsonl'), 0o444),
-    },
+    { errexit: false },
   );
   const [json, listed, marker] = await Promise.all(
     ['parked.json', 'parked.txt', 'parked-read'].map((name) =>
