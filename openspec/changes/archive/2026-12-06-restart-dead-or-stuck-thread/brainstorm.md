@@ -104,6 +104,7 @@ Source: criteria
 - Fix of the stop: the spec gains "Restart a task: replacement thread", the one place that defines the replacement thread and the launch-only checks; the other restart requirements, the delta, the design and the conductor skill follow it. Write 7's read-back no longer uses the resume phase reads.
 - Reviewer: fable for this review (owner instruction: "Fix the inconveniences. Review with Fable.")
 - Rejected low: the gate's model row does not block a reuse. A wake starts only fresh restarts, never a resume, so it has no replacement thread to find.
+- Head review on fable after the stop: 0 critical, 0 high, 4 low, all four fixed (leftover restart wording for a finish and for a resume at `<n>` − 1, the pull request list of a reusing resume, one file name used twice in Stuck).
 
 ## Open Questions
 

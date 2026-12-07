@@ -438,7 +438,7 @@ It ends with the `## Trigger check` report, whose last line is `Webhook owner st
 
 ## Restart a task
 
-Reference: [Restart](references/run-github.md#restart). Spec: Restart a task, and its preconditions, branch, write order, claim reset, thread launch, resume, stops and report.
+Reference: [Restart](references/run-github.md#restart). Spec: Restart a task, and its preconditions, replacement thread, branch, write order, claim reset, thread launch, resume, stops and report.
 
 The owner runs it in the conductor thread with `restart <repo>#<issue> attempt <n>`, such as `restart owner/name#7 attempt 2`, to restart a claimed task as a new attempt; a wake starts the same restart of a dead or stuck item. Naming `<n>` makes the same command resume after a failure. Every restart resumes in the item's "Run phase": `plan` or empty, with the plan model and the start instruction; `implement` or `care`, with the implement model and the apply instruction. To plan again, the owner sets "Run phase" to `plan` first, while the change is not archived.
 
