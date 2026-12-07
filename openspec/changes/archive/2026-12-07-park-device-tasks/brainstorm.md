@@ -103,6 +103,13 @@ Batched review: 5 rounds, owner cleared
 - Apply, task 4: 1 round, clean.
 - Apply, whole-branch review: round 1 found 3 high and 2 low; rounds 2 to 5 each found one new high in the `set reported last` fence tracking (a missing `body`, a paragraph after a blank line, a paragraph inside the item, a quote at the content indent). All were fixed except the last round's: `Apply, whole-branch review: open high: a marker inside a closed code fence can claim the next fence, so a quoted report in a later list-item fence can count`. Every other whole-branch finding was fixed in the fix waves.
 - Apply, deferred low: the `Parked` section's closing sentence on answers was fixed in the fix wave, and the truncated-read cut rule too. The `harness-audit` 509-line validator warning is pre-existing and untouched.
+- Head review: 5 rounds on `opencode/openai/gpt-6.2-sol#medium` (owner instruction: "Use opencode/openai/gpt-6.2-sol#medium for review."), outcome clean.
+  - Round 1: 2 high, 2 low — a failed Ready filter read as an empty queue, a failed `parked.txt` render still able to send, the known fence-ownership case, and a malformed history page silently skipped.
+  - Round 2: 1 high, 2 low — the Parked read could certify stale rows after a failed truncation, a directory at an output path, and a blank history page skipped.
+  - Round 3: 2 low — unchecked cleanup before publishing, and a privilege-dependent truncation test.
+  - Round 4: 1 low — the prose overstated what a failed cleanup leaves.
+  - Round 5: 1 low — the leftover path's state is not promised either way.
+  - Deferred low: `skills/project-conductor/SKILL.md:266` says a failed filter run leaves no `<work>/filter.txt`; that holds for a failed run, and the leftover-path case is the cleanup failure the reference now describes.
 
 ## Open Questions
 
