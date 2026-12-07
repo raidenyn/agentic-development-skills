@@ -1,6 +1,6 @@
 ---
 name: task-run
-description: "Use when a message invokes openspec-ff-change or openspec-apply-change within task-run (the project-conductor's start instruction, or its apply instruction after the model switch), or a pull request wake or an owner's answer in a task thread whose worktree has the conductor run mark: the conductor protocol around that OpenSpec skill - run mark, hand-offs, phase report, asking the owner, one pull request and follow-up tasks."
+description: "Use when a message invokes openspec-ff-change or openspec-apply-change within task-run (the project-conductor's start instruction, or its apply instruction after the model switch), or a pull request wake, an owner's answer or the conductor's review refresh message in a task thread whose worktree has the conductor run mark: the conductor protocol around that OpenSpec skill - run mark, hand-offs, phase report, asking the owner, one pull request and follow-up tasks."
 ---
 
 # Task run

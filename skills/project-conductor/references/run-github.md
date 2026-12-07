@@ -1711,7 +1711,7 @@ def cell: if . == null or . == "" then "none" else . end;
 | ([.[].items[]? | select(.type == "user_message" and .senderThreadId == $me)
     | {position, lines: ((.text // "") | split("\n") | map(rtrimstr("\r")))}
     | select(.lines | index("Launch key: \($key)") != null)
-    | .told = ([.lines[] | select(startswith("Review model: ")) | ltrimstr("Review model: ")] | first)
+    | .told = ([.lines[] | select(startswith("Review model: ")) | ltrimstr("Review model: ") | sub("\\s+$"; "")] | first)
     | select(.told != null)] | max_by(.position)) as $last
 | if $t.archived == true or $t.title != $key then "wait the thread is archived or renamed"
   elif $last == null then "unknown no instruction with a review model found"

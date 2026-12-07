@@ -179,6 +179,12 @@ const refreshCases: RefreshCase[] = [
     out: 'send a/b#high -> c/d#low',
   },
   {
+    name: 'a told cell with trailing whitespace',
+    review: 'c/d#low',
+    pages: [[threadMessage(0, instruction('c/d#low '))]],
+    out: 'same c/d#low',
+  },
+  {
     name: 'no active run, one background task',
     review: 'c/d#low',
     thread: { activeRunId: null, pendingBackgroundTasks: ['task-1'] },
