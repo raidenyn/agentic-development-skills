@@ -14,9 +14,9 @@
 
 - **Branch**: `feat/45-park-a-task-that-needs-a-device-and-repo`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/agentic-development-skills/pull/168`
+- **Archive**: `openspec/changes/archive/2026-12-07-park-device-tasks/, specs synced: yes`
 
 ---
 
