@@ -441,7 +441,7 @@ jq -r --arg agent <agent> --slurpfile repos <work>/repos.json -f <work>/filter.j
   && mv <work>/filter.tmp <work>/filter.txt
 ```
 
-The filter publishes its result only on success: it removes any older `<work>/filter.txt`, a directory included, writes `<work>/filter.tmp`, and moves that onto `<work>/filter.txt` only when `jq` succeeds. A cleanup that cannot remove the old path, or a failed run, fails the fence and leaves no `<work>/filter.txt`, so the steps that read it know the filter did not finish; it is a gap, reported as a failed board read is.
+The filter publishes its result only on success: it removes any older `<work>/filter.txt`, a directory included, writes `<work>/filter.tmp`, and moves that onto `<work>/filter.txt` only when `jq` succeeds. A cleanup that cannot remove the old path, or a failed run, fails the fence without publishing a new result, so the steps that read the file know the filter did not finish, and a path that cannot be removed stays as it was; it is a gap, reported as a failed board read is.
 
 - **Task key.** The first line is the body up to the first `\n`, with one `\r` at its end removed, matched whole, as in [onboarding, Markers](onboarding-github.md#markers). A malformed key line is `not-task`, like a missing one.
 - **Start condition.** `condition` is the `hasStartCondition` pattern of `scripts/project-ready.mts`: a `**Ready to start when:**` paragraph whose text, trimmed, lower-cased and without trailing dots, is not empty, `no conditions` or `none`.
