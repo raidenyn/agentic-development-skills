@@ -5,7 +5,7 @@
 ## 2. Conductor
 
 - [x] 2.1 Add the section Refresh with its fence to `skills/project-conductor/references/run-github.md` and the message text under Instructions, test first, with `tests/integrations/project-conductor/refresh.test.mts`
-- [ ] 2.2 Add Refresh to `skills/project-conductor/SKILL.md`: the wake order, the part After Stuck and the wake report's list
+- [x] 2.2 Add Refresh to `skills/project-conductor/SKILL.md`: the wake order, the part After Stuck and the wake report's list
 
 ## 3. Finish
 

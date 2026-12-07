@@ -239,7 +239,7 @@ One wake runs six steps once. All commands are in [references/run-github.md](ref
 2. [Repair](#1-repair), with the restarts of dead threads, then [Settle](#2-settle). Both run also when the settings block or a board field has a gap. A failed board read skips both: they need the board read whole.
 3. [Read again](#after-settle) when Repair or Settle wrote anything.
 4. The [end-of-board check](references/triggers-github.md#end-of-the-board).
-5. [Advance](#3-advance), then [Stuck](#4-stuck), with the restarts of stuck threads, then [Start](#5-start). None runs when the settings block has a gap; Stuck is also skipped when Advance did not run, and Start is skipped at the end of the board.
+5. [Advance](#3-advance), then [Stuck](#4-stuck), with the restarts of stuck threads, then [Refresh](#after-stuck), then [Start](#5-start). None runs when the settings block has a gap; Stuck is also skipped when Advance did not run, Refresh when Stuck did not run, and Start at the end of the board.
 6. [Parked](#6-parked), in every wake that read the board whole, also when Start was skipped.
 7. The [automatic trigger check](references/triggers-github.md#automatic-check), only when its condition holds, then the parked message when it is due ([After Start](#after-start)).
 8. The [wake report](#wake-report).
@@ -319,7 +319,7 @@ Every item gets one line in `<work>/settle.tsv`.
 Reference: [Read again](references/run-github.md#read-again) and [End of the board](references/triggers-github.md#end-of-the-board). Spec: Board read again after Repair and Settle; Wake order.
 
 1. **Read again.** When `<work>/wrote` exists, Repair or Settle wrote something: read the board again and run the Ready filter again. Advance and Start judge the new read, so a released item that is Ready can start in the same wake.
-2. **End of the board.** Run the [end-of-board check](references/triggers-github.md#end-of-the-board). When it holds, Advance and Stuck still run, Start does not, and the triggers are disabled after Stuck.
+2. **End of the board.** Run the [end-of-board check](references/triggers-github.md#end-of-the-board). When it holds, Advance, Stuck and Refresh still run, Start does not, and the triggers are disabled after Refresh.
 
 ### 3. Advance
 
@@ -353,6 +353,17 @@ Stuck restarts a task whose live thread stopped working. It runs after Advance a
 
 Every line of Stuck goes to `<work>/stuck.tsv`, one per item, and the report lists them.
 
+### After Stuck
+
+Reference: [Refresh](references/run-github.md#refresh) and [Refresh message](references/run-github.md#refresh-message). Spec: Refresh the review model of a planning run; Refresh only a working thread; Refresh message.
+
+Refresh tells a run that is still in planning when the board's `model.review` changed. It runs on each item that Stuck left `ok` in "Run phase" `plan`, and not when Stuck did not run.
+
+1. **Compare.** Read the run thread's messages. The newest one from this conductor with the item's launch key and a `Review model:` line holds the cell the run was told last. The [fence](references/run-github.md#refresh) compares it with the board's cell, as written, `none` when there is no such line.
+2. **Send.** Only on `send`, and so only to a thread that is working: one [refresh message](references/run-github.md#refresh-message) with `t3_thread_send` in mode `auto`, read back. `same`, `wait` and `unknown` send nothing.
+
+Every line goes to `<work>/refresh.tsv`. The step writes nothing on GitHub and resolves no model.
+
 ### 5. Start
 
 Reference: [Ready filter](references/run-github.md#ready-filter) and [Claim](references/run-github.md#claim). Spec: Ready rule; Items that are not tasks; Waiting for Ready is reported; Trusted issues only; Taken items are left alone; Parallel limit; Look before claiming; Claim order; Start instruction.
@@ -379,7 +390,7 @@ The message itself goes out in [After Start](#after-start), as the last call bef
 
 Reference: [End of the board](references/triggers-github.md#end-of-the-board), [Automatic check](references/triggers-github.md#automatic-check) and [Parked](references/run-github.md#parked). Spec: End of the board; Automatic trigger check on a missed event; Parked message: delivery; Wake order.
 
-1. **End of the board.** When the [end-of-board check](references/triggers-github.md#end-of-the-board) held, after Advance and Stuck: disable both triggers with `schedule_task` `enabled: false`, never deleting them; give the command "check the triggers" in the report to resume after a milestone is reopened; and, as the wake's last tool call, settle this thread with `t3_thread_organize` `settle` and no `threadId`. Never archive this thread. A failed disable leaves the thread unsettled, so the next wake tries again.
+1. **End of the board.** When the [end-of-board check](references/triggers-github.md#end-of-the-board) held, after Advance, Stuck and Refresh: disable both triggers with `schedule_task` `enabled: false`, never deleting them; give the command "check the triggers" in the report to resume after a milestone is reopened; and, as the wake's last tool call, settle this thread with `t3_thread_organize` `settle` and no `threadId`. Never archive this thread. A failed disable leaves the thread unsettled, so the next wake tries again.
 2. **Automatic check.** Run the [automatic trigger check](references/triggers-github.md#automatic-check) only when its condition holds: a timer wake whose board shows an issue closed or a pull request merged more than `reconcileMinutes` ago, after the last webhook run (plus 120 s), the last `## Trigger check` report and the newest onboarding report, in a repository not on the newest `Webhook owner steps:` line. It runs [Check the triggers](#check-the-triggers) in its unattended form: it never asks for a secret, and never creates the webhook trigger. It never runs in a webhook wake, a manual wake or a wake that found the end of the board.
 3. **Parked message.** When [Parked](#6-parked) decided `send <questions>`: send one message that lists every parked item, in this thread with `send_to_user`, right before the wake report. The report's line `Parked reported:` then holds the new set.
 
@@ -405,6 +416,9 @@ Trigger: <webhook | timer | manual wake | report line "<line>">
 
 ### Stuck
 - <repo>#<issue>: <ok | restarted | stopped | skip | unknown | report-only | failed>, <detail>
+
+### Review model refreshed
+- <repo>#<issue>: <same | sent | wait | unknown | failed>, <detail: for sent the old and the new cell and the thread id>
 
 ### Started
 - <repo>#<issue> <title>: thread <threadId>, branch <branch>
@@ -434,7 +448,7 @@ Trigger: <webhook | timer | manual wake | report line "<line>">
 
 - Every list is printed, with "none" when it is empty.
 - The Trigger line names the wake's `Trigger:` line, the phase report line that started it, or a manual wake.
-- Under Repaired and Settled, list every line of `<work>/repair.tsv` and `<work>/settle.tsv`, a `skip blocked` item and every issue labelled for a merge that left it open included. Under Settled, `none` lines (no merged pull request) may be left out; say how many. Under Stuck, list every line of `<work>/stuck.tsv`, or why the step did not run; its `ok` lines may be left out, with their number.
+- Under Repaired and Settled, list every line of `<work>/repair.tsv` and `<work>/settle.tsv`, a `skip blocked` item and every issue labelled for a merge that left it open included. Under Settled, `none` lines (no merged pull request) may be left out; say how many. Under Stuck, list every line of `<work>/stuck.tsv`, or why the step did not run; its `ok` lines may be left out, with their number. Under Review model refreshed, list every line of `<work>/refresh.tsv`, or why the step did not run; its `same` lines may be left out, with their number.
 - Under Not started, list every board item the filter did not print `start` for, with the wording of its reason in [Ready filter](references/run-github.md#ready-filter), and every candidate a slot, the look or the thread search held back. At the end of the board, say that Start did not run.
 - Under Parked, list every line of `<work>/parked.txt` in every wake, every issue of `<work>/parked-unreadable.txt`, and what [Parked](references/run-github.md#parked) decided about the message. When the board was not read whole, write "not read".
 - The line `Parked reported:` is exactly as [Parked](references/run-github.md#parked) words it, in every wake report: the next wake reads it. A wake that sends holds the new set. Every other wake copies the line of the newest report that has one, `none` when no report has one, and leaves the line out only when [Parked](references/run-github.md#parked) says to: the step did not run, or `<work>/parked-last.txt` holds no complete set, so that the next wake finds the older line.
@@ -442,7 +456,7 @@ Trigger: <webhook | timer | manual wake | report line "<line>">
 - A report that gets `finish-switch` and then `care` in the same wake lists both answers, in that order.
 - Under Triggers, give what the end-of-board step or the automatic check did, as [triggers-github.md](references/triggers-github.md) words it. On a manual wake, write only `- not checked.` and no claim that the triggers are enabled or bound: a manual wake never reads them.
 - Under Gaps, list every gap of the steps before, every model that did not resolve, a board read that failed, and every stop that was reported in place of being written.
-- When nothing was repaired, restarted or settled, no item was started, no report was answered and no parked message was sent, say so above the lists: "Nothing to do in this wake."
+- When nothing was repaired, restarted or settled, no item was started, no report was answered, no parked message was sent and no refresh message was sent, say so above the lists: "Nothing to do in this wake."
 
 ## Check the triggers
 
