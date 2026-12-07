@@ -95,6 +95,8 @@ interface RefreshFixture {
   thread?: Record<string, unknown>;
   /** The saved thread reads, one page each; the default is one page holding the message at position 0. */
   pages?: unknown[][];
+  /** The request ids of the `t3_pending_request` list Stuck saved; the default is none. */
+  pending?: string[];
 }
 
 interface RefreshCase extends RefreshFixture {
@@ -127,7 +129,10 @@ async function refresh(c: RefreshFixture): Promise<FenceRun> {
   const script = fenceStartingWith(await readFile(DOC, 'utf8'), "cat > <work>/refresh.jq <<'EOF'");
   const thread = { ...DEFAULT_THREAD, ...c.thread };
   const pages = c.pages ?? [[threadMessage(0, instruction('a/b#high'))]];
-  const files: Record<string, string> = { 'settings.json': JSON.stringify({ model: { review: c.review } }) };
+  const files: Record<string, string> = {
+    'settings.json': JSON.stringify({ model: { review: c.review } }),
+    [`pending-${G}.json`]: JSON.stringify({ requestIds: c.pending ?? [] }),
+  };
   for (const [index, items] of pages.entries()) {
     files[`refresh-${G}-${index + 1}.json`] = JSON.stringify({ thread, items });
   }
@@ -195,6 +200,12 @@ const refreshCases: RefreshCase[] = [
     name: 'one pending request',
     review: 'c/d#low',
     thread: { pendingRequestCount: 1 },
+    out: 'wait pending request',
+  },
+  {
+    name: 'count 0, one listed request',
+    review: 'c/d#low',
+    pending: ['req-1'],
     out: 'wait pending request',
   },
   {

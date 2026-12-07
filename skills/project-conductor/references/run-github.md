@@ -1701,7 +1701,7 @@ Every line of Refresh goes to `<work>/refresh.tsv`, one per item, as `<repo>#<is
 
 **The read.** Call `t3_thread_read` with `threadId` the "Run thread", `view` `"messages"`, `limit` 100, `runLimit` 50 and `maxCharsPerItem` 20000. Save the whole answer to `<work>/refresh-<f>-1.json`. When it holds no message of the conductor with the line `Launch key: <launch key>` and a `Review model:` line, and `earlierPosition` is not null, read the next page with `beforePosition` set to it into `<work>/refresh-<f>-2.json`, and so on. A failed read is `failed`, with the error.
 
-**The decision.** The newest message of the conductor with the launch key and a `Review model:` line holds the cell the run was told last: the [start instruction](#start) or a later [refresh message](#refresh-message). The fence prints one line:
+**The decision.** The newest message of the conductor with the launch key and a `Review model:` line holds the cell the run was told last: the [start instruction](#start) or a later [refresh message](#refresh-message). The pending requests are the `<work>/pending-<f>.json` that [Stuck](#stuck) saved in this wake. The fence prints one line:
 
 ```bash
 cat > <work>/refresh.jq <<'EOF'
@@ -1717,12 +1717,12 @@ def cell: if . == null or . == "" then "none" else . end;
   elif $last == null then "unknown no instruction with a review model found"
   elif ($last.lines | index("Phase: implement")) != null then "wait the apply instruction was sent"
   elif $last.told == $new then "same \($new)"
-  elif $t.pendingRequestCount > 0 then "wait pending request"
+  elif $t.pendingRequestCount > 0 or ($pending[0].requestIds | length) > 0 then "wait pending request"
   elif $t.activeRunId == null and $t.blockedOnThreadWait != true and ($t.pendingBackgroundTasks | length) == 0 then "wait the thread is not working"
   else "send \($last.told) -> \($new)" end
 EOF
 jq -rs --arg me '<conductor id>' --arg key '<launch key>' --slurpfile settings <work>/settings.json \
-  -f <work>/refresh.jq <work>/refresh-<f>-*.json
+  --slurpfile pending <work>/pending-<f>.json -f <work>/refresh.jq <work>/refresh-<f>-*.json
 ```
 
 - `same`, `wait` and `unknown` send nothing; the rest of the line is the detail. A `wait` item is looked at again at the next wake. A thread that is not working has reported its plan, and then the [apply instruction](#apply) carries the new cell, or it has stopped, and then a message would only reset the time [Stuck](#stuck) measures.
