@@ -38,6 +38,17 @@ Both instructions name the fields below, one per line, as `<Field>: <value>`:
 
 After the worktree check of each instruction, this skill writes the mark `$(git rev-parse --git-dir)/agent-harness/conductor-run.json` in the thread's worktree; only this skill writes it, and a hand-started session writes none. The session that writes the mark owns the run, so reviewers and fixers it starts in that worktree are not held. Its `handoff` is `null` for a new phase, `plan-reported` or `pr-armed` after a hand-off, and `waiting` while it asks the owner. The fields and the commands are in [run-mark.md](references/run-mark.md).
 
+## Review refresh
+
+When the board's review model changes while a run is in planning, the conductor sends a **refresh message**: its first line names this section, and its lines are `Launch key:`, `Phase: plan` and `Review model:`. It is neither an instruction to start nor the owner's answer.
+
+Act on it only when its `Launch key` equals the mark's `launchKey`, the mark's `phase` is `plan` and the phase report is not sent. Otherwise change nothing; when the plan is reported, end the turn. A message that arrives before this run's mark is written is handled right after the mark is written. Then:
+
+1. While a reviewer or fixer you started still runs, let it finish first: end the turn again when it runs in the background. Do steps 2 and 3 before the next round starts and before the phase report.
+2. Set `reviewModel` with the refresh command of [run-mark.md](references/run-mark.md), in its own foreground shell call.
+3. The sentence `Use <cell> for review.` on its first line is a newer conductor sentence for the `planning reviews` (Rules › Reviewer). List it under "Decided without you" of the change's `brainstorm.md` (once that file exists) as a new `Reviewer:` line. For `Review model: none`, list `Reviewer: default for planning reviews (owner instruction: "Review model: none")`. A reviewer the owner named in the thread still wins: then list nothing for the reviews it covers.
+4. Go on with the work the message interrupted. The next review round runs on the new reviewer, also in a review that has begun or runs on its fallback; completed rounds still count. Do not restart planning and send no report. A mark that is `waiting` stays `waiting`: run no answer handshake, and end the turn.
+
 ## Ask the owner
 
 When the decision policy says ask, or a stop of Hand-offs › Stops waits for the owner, ask by [ask-owner-github.md](references/ask-owner-github.md). The run is a conductor run when the mark exists:

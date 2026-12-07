@@ -7,7 +7,7 @@ When a start or apply instruction arrives and the worktree check passes, this sk
 - `issue`: the issue URL.
 - `launchKey`, `attempt`, `conductorThread`: as in the instruction, the attempt being the number after `attempt` in the launch key.
 - `phase`: `plan` for the start instruction, `implement` for the apply instruction.
-- `reviewModel`: the `Review model` cell as written, `null` for `none`.
+- `reviewModel`: the `Review model` cell of the instruction, or of a later refresh message, as written, `null` for `none`.
 - `reviewRounds`: the `Review rounds` number.
 - `handoff`: `null` when the mark is written for a new phase; `plan-reported` or `pr-armed` after a hand-off; `waiting` while asking the owner by [Ask the owner](../SKILL.md#ask-the-owner).
 - `question`: the short question while `handoff` is `waiting`, otherwise `null`.
@@ -32,6 +32,14 @@ Record a hand-off with:
 
 ```bash
 mark="$(git rev-parse --git-dir)/agent-harness/conductor-run.json"; jq --arg h <plan-reported|pr-armed> '.handoff = $h' "$mark" > "$mark.tmp" && mv "$mark.tmp" "$mark" || { rm -f "$mark.tmp"; false; }
+```
+
+Record a [review refresh](../SKILL.md#review-refresh) with this command, in phase `plan` only. It changes `reviewModel` and nothing else, and it fails, leaving the mark as it is, in another phase or once the plan is reported:
+
+```bash
+refreshed='<Review model>'; mark="$(git rev-parse --git-dir)/agent-harness/conductor-run.json"
+jq --arg model "$refreshed" 'if .phase != "plan" or .handoff == "plan-reported" then error("no refresh in this phase") else . end
+  | .reviewModel = (if $model == "none" then null else $model end)' "$mark" > "$mark.tmp" && mv "$mark.tmp" "$mark" || { rm -f "$mark.tmp"; false; }
 ```
 
 A hand-started session writes no mark. Delete the file to end a run by hand.

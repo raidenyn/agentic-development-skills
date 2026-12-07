@@ -1,6 +1,6 @@
 ## 1. Task thread
 
-- [ ] 1.1 Add the section Review refresh to `skills/task-run/SKILL.md`, its command to `skills/task-run/references/run-mark.md`, and the refresh message to Told apart in `skills/task-run/references/care-github.md`
+- [x] 1.1 Add the section Review refresh to `skills/task-run/SKILL.md`, its command to `skills/task-run/references/run-mark.md`, and the refresh message to Told apart in `skills/task-run/references/care-github.md`
 
 ## 2. Conductor
 
