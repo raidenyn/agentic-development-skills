@@ -5,7 +5,7 @@
 ## 2. Parked in the wake
 
 - [x] 2.1 Add the section Parked with its three fences (Read, the set reported last, Decide) to `skills/project-conductor/references/run-github.md`, test first, with the fixtures of `tests/integrations/project-conductor/parked.test.mts`
-- [ ] 2.2 Add the step Parked to `skills/project-conductor/SKILL.md`: the wake order, the step and the wake report's Parked list
+- [x] 2.2 Add the step Parked to `skills/project-conductor/SKILL.md`: the wake order, the step and the wake report's Parked list
 
 ## 3. Finish
 
