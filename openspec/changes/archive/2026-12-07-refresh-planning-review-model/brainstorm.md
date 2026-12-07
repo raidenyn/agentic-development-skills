@@ -120,6 +120,9 @@ Batched review: 1 rounds, clean
 - Apply, Task 4: `plan.md`'s verbatim `## Review refresh` section took `skills/task-run/SKILL.md` to 93 lines, and `tests/integrations/hooked-rules/delivery.test.mts` pins that file at 85. The section was compressed to one paragraph with the same behaviour, and the test was not touched.
 - Apply, Task 4: `tests/integrations/verify-gate/telemetry.test.mts` failed once under the full suite and passed alone and in two later full runs; it is the load-sensitive telemetry timing test, unrelated to this change.
 - Apply, whole-branch review: one open finding was fixed — the Refresh fence now also reads `<work>/pending-<f>.json`, as Stuck does, so a thread waiting for the owner gets no refresh message. The remaining low findings are in the executor's ledger; none is load-bearing.
+- Head review: `Head review: 2 rounds, reviewer claudeAgent/claude-fable-5-2#medium, clean` — round 1 found 0 critical, 0 high, 2 low; both lows were fixed in commit `46a6ea9c` and round 2 (the scoped re-review of that fix) found 0 critical, 0 high, 0 low.
+- Head review, round 1: low finding fixed — the fence's told cell is now trimmed of trailing whitespace (`sub("\\s+$"; "")`), so a `Review model:` line ending in a space no longer sends one needless refresh message.
+- Head review, round 1: low finding fixed — `task-run`'s description now names the conductor's review refresh message as a trigger, so a refresh message that starts a turn of its own loads the skill; the conductor's own description is unchanged.
 
 ## Open Questions
 
