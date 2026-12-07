@@ -1,13 +1,13 @@
 ---
 name: project-conductor
-description: "Use when a GitHub Project board and its repositories must be prepared for unattended task runs, for example \"/project-conductor\" with a board URL, \"onboard this board\", \"set up the conductor for this board\" or \"check that the board is ready for the loop\", or when a message asks to run one wake of the conductor: a webhook or timer trigger (Trigger: webhook. or Trigger: timer.), a phase report from a task thread, or a manual wake, for example \"Run one wake of the project-conductor skill for this board.\" Onboarding makes its thread the conductor, creates the run fields, settings block and triggers, keys issues and checks repositories, with a dry run. A wake repairs half-made claims, settles merged work, answers phase reports, switches a planned thread to the implement model, then claims Ready tasks and launches them on the plan model. Also \"check the triggers\", \"register the webhook for owner/name\", and restart a claimed task as a new attempt, such as \"restart owner/name#7 attempt 2\". Not for publishing tasks."
+description: "Use when a GitHub Project board and its repositories must be prepared for unattended task runs, for example \"/project-conductor\" with a board URL, \"onboard this board\", \"set up the conductor for this board\" or \"check that the board is ready for the loop\", or when a message asks to run one wake of the conductor: a webhook or timer trigger (Trigger: webhook. or Trigger: timer.), a phase report, or a manual wake, for example \"Run one wake of the project-conductor skill for this board.\" Onboarding makes its thread the conductor, creates the run fields, settings block and triggers, keys issues and checks repositories. A wake repairs half-made claims, restarts dead and stuck threads in their phase, settles merged work, answers phase reports, switches a planned thread to the implement model, then starts Ready tasks on the plan model. Also \"check the triggers\", \"register the webhook for owner/name\", and restart a claimed task as a new attempt, such as \"restart owner/name#7 attempt 2\". Not for publishing tasks."
 ---
 
 # Project conductor
 
 The conductor runs the tasks of a GitHub Project board unattended, from Ready to merged. Before it can run a board, the board and the repositories of its issues must be prepared, from the thread that becomes the board's conductor.
 
-This skill holds five procedures: **Onboard a board** prepares the board, its repositories and the conductor thread, **Run one wake** repairs half-made claims, settles merged work, answers phase reports, switches a task thread's model and starts Ready tasks, **Check the triggers** keeps the conductor's webhook trigger and timer as they should be, **Restart a task** restarts a claimed task as a new attempt, and **Register the webhook** adds the webhook trigger's URL to one repository. The names below are frozen: the wake reads them.
+This skill holds five procedures: **Onboard a board** prepares the board, its repositories and the conductor thread, **Run one wake** repairs half-made claims, restarts dead and stuck threads in their phase, settles merged work, answers phase reports, switches a task thread's model and starts Ready tasks, **Check the triggers** keeps the conductor's webhook trigger and timer as they should be, **Restart a task** restarts a claimed task as a new attempt, and **Register the webhook** adds the webhook trigger's URL to one repository. The names below are frozen: the wake reads them.
 
 The onboarding commands are in [references/onboarding-github.md](references/onboarding-github.md), the wake's commands are in [references/run-github.md](references/run-github.md), and the commands of the triggers, the webhooks and the end of the board are in [references/triggers-github.md](references/triggers-github.md). Every step below names the section that holds its commands and the requirement of the spec it meets.
 
@@ -233,13 +233,13 @@ Webhook owner steps: <repo>, <repo>
 
 ## Run one wake
 
-One wake runs four steps once. All commands are in [references/run-github.md](references/run-github.md). (Spec: Wake procedure exists; Wake order.) The order:
+One wake runs five steps once. All commands are in [references/run-github.md](references/run-github.md). (Spec: Wake procedure exists; Wake order.) The order:
 
 1. [Before the steps](#before-the-steps): preflight and the identity check. An identity failure ends the wake here, with the report.
-2. [Repair](#1-repair), then [Settle](#2-settle). Both run also when the settings block or a board field has a gap. A failed board read skips both: they need the board read whole.
+2. [Repair](#1-repair), with the restarts of dead threads, then [Settle](#2-settle). Both run also when the settings block or a board field has a gap. A failed board read skips both: they need the board read whole.
 3. [Read again](#after-settle) when Repair or Settle wrote anything.
 4. The [end-of-board check](references/triggers-github.md#end-of-the-board).
-5. [Advance](#3-advance), then [Start](#4-start). Neither runs when the settings block has a gap, and Start is skipped at the end of the board.
+5. [Advance](#3-advance), then [Stuck](#4-stuck), with the restarts of stuck threads, then [Start](#5-start). None runs when the settings block has a gap; Stuck is also skipped when Advance did not run, and Start is skipped at the end of the board.
 6. The [automatic trigger check](references/triggers-github.md#automatic-check), only when its condition holds.
 7. The [wake report](#wake-report).
 
@@ -258,14 +258,14 @@ One wake runs four steps once. All commands are in [references/run-github.md](re
 Reference: [Preflight](references/run-github.md#preflight), [Models](references/run-github.md#models) and [Board](references/run-github.md#board). Spec: The wake checks its own identity; Settings and board preflight; Models are resolved, never substituted; Board read in one query.
 
 1. **Identity.** Read the agent's login, this thread's own id, its title and its first message, as in [Identity](references/run-github.md#identity). Every wake, a repeat included, calls `t3_thread_configure` and `t3_thread_read` for this thread and writes the title to `<work>/title.txt` and the first message to `<work>/first.txt`; a board remembered from earlier messages, from the onboarding or from this procedure is not a read, and skipping the calls is an identity failure. The first line must be `<c>project-conductor <board URL>`, where `<c>` is the host's command character, such as `/` or `$`; the board comes from it. No launch line is an identity failure: the wake stops here and writes nothing, with the owner step of [Identity](references/run-github.md#identity): archive this thread, delete its two triggers with `delete_scheduled_task`, onboard the board in a new thread that starts with `/project-conductor <board URL>` (or the host's command character, such as `$project-conductor` in OpenCode), then register every webhook again. Fill `<board URL>` from the title when it has the old form `project-conductor <board URL>`; otherwise leave the placeholder and say the board is unknown. A title other than `<board title> Conductor` is a gap with the rename as its owner step, and the wake goes on.
-2. **Board.** Read the board's fields, names matched exactly, case included. Then read every page of the board once, into one file, with the board readme, as in [Board](references/run-github.md#board). A failed page means Advance and Start write nothing, and the report names the gap; a partial board is never judged.
+2. **Board.** Read the board's fields, names matched exactly, case included. Then read every page of the board once, into one file, with the board readme, as in [Board](references/run-github.md#board). A failed page means Advance, Stuck and Start write nothing, and the report names the gap; a partial board is never judged.
 3. **Settings block.** Parse the block after `<!-- project-conductor -->` in the board readme, as in [Settings block](references/run-github.md#settings-block). A missing number takes its default. An unknown or repeated key, a number that is not a positive integer, `reconcileMinutes` outside 1 to 1440, a missing `conductor`, no fenced block or two markers is a settings gap.
 4. **Identity, second half.** The block's `conductor` must equal this thread's id. When it does not, the wake writes nothing at all, Repair and Settle included, and the report gives the fix: correct the block, naming the thread the block names.
 5. **Repositories.** For each repository of the board, read its default branch, the agent's permission and its one T3 project, matched by `canonicalKey` without case, as in [Repositories](references/run-github.md#repositories).
 6. **Ready filter.** Run the [Ready filter](references/run-github.md#ready-filter) on the board read once. Advance and Start both use the board read and the filter's lines.
-7. **Models.** Resolve only the role a step uses: plan for Start, implement for Advance, never review. A missing line, a bare name, no match or an unsupported effort stops that step only, and is reported with the line as written in the block.
+7. **Models.** Resolve only the role a step uses: plan for Start, implement for Advance, and for a restart that may launch a thread the model of its resume phase, never review. A missing line, a bare name, no match or an unsupported effort stops that step only, and is reported with the line as written in the block.
 
-Run every read, so one report lists every gap. A wake-wide gap (`gh` login or scope, a board field or option, a failed board read, or a settings block gap) means Advance and Start write nothing in this wake; Repair and Settle still run on a settings block or board field gap, but a failed board read skips them, since they need the board read whole. The report names it with the owner's step. A finding of step 5 is per repository, never wake-wide: it stops only the starts of that repository's items, which are reported, and other repositories go on. A failed T3 project list stops Start only, since no task can be launched without a project; Advance goes on. Preflight writes nothing. The label `blocked` is created in a repository only when a stop there first needs it, as [The label `blocked`](references/run-github.md#the-label-blocked) says; when it cannot be created, the stops in that repository are reported for the owner, never written. (Spec: Stop label exists.)
+Run every read, so one report lists every gap. A wake-wide gap (`gh` login or scope, a board field or option, a failed board read, or a settings block gap) means Advance, Stuck and Start write nothing in this wake; Repair and Settle still run on a settings block or board field gap, but a failed board read skips them, since they need the board read whole. The report names it with the owner's step. A finding of step 5 is per repository, never wake-wide: it stops only the starts of that repository's items, which are reported, and other repositories go on. A failed T3 project list stops Start only, since no task can be launched without a project; Advance goes on. Preflight writes nothing. The label `blocked` is created in a repository only when a stop there first needs it, as [The label `blocked`](references/run-github.md#the-label-blocked) says; when it cannot be created, the stops in that repository are reported for the owner, never written. (Spec: Stop label exists.)
 
 ### Wake rules
 
@@ -286,14 +286,16 @@ Reference: [Repair](references/run-github.md#repair), [Release](references/run-g
 Repair runs first in every wake that passes the identity check, also when the settings block has a gap.
 
 1. **Scope.** Each open board issue whose whole first line is a task key, that is assigned to the agent or has a non-empty "Run thread". An issue labelled `blocked` is skipped whole and listed: no record, no release, no stop.
-2. **Find the thread** by the launch key `<repo>#<issue> attempt <Attempt, or 1 when empty>`. With "Run thread" set, `t3_thread_read` on that id decides. With it empty, `t3_thread_search` in the repository's T3 project with `limit` 50 decides, titles compared exactly. A read error, a search error or 50 matches is unknown: skip and report. Only an explicit `thread_not_found` is missing. A repository with no T3 project, or several, is reported only: never searched without a `projectId`, released or stopped.
+2. **Find the thread** by the launch key `<repo>#<issue> attempt <Attempt, or 1 when empty>`. With "Run thread" set, `t3_thread_read` on that id decides. With it empty, `t3_thread_search` in the repository's T3 project with `limit` 50 decides, titles compared exactly. A read error, a search error or 50 matches is unknown: skip and report. Only an explicit `thread_not_found` is missing. A repository with no T3 project, or several, is never searched without a `projectId`. A set thread's liveness is decided before that repository report, so a dead thread is still appended to `<work>/dead.txt`; only its restart is reported rather than written, and the gap releases and stops nothing.
 3. **Decide,** as the [table](references/run-github.md#decide) says:
-   - a live thread with the launch key as title needs nothing;
-   - a missing or archived thread, or another title, is a stop;
+   - linked-branch overflow is `unknown` before any liveness verdict, and several linked branches is a stop; a dead thread is recorded only on complete branch data;
+   - a live thread with the launch key as title needs nothing; another title is a stop;
+   - these are `dead`: a missing thread, an archived thread titled with the launch key, a branch with work and no thread, and a same-repository closing pull request with no thread and no linked branch;
    - one exact match is recorded in "Run thread" and read back;
    - several matches is a stop, and so are several linked branches, whatever "Run thread" holds;
-   - no match releases the claim when there is no claimed branch, or the branch has no commits beyond its base and no pull request; a branch with work is a stop, "work without a thread".
-4. **Release** in six writes, each read back: delete the empty branch, clear "Run phase", clear "Attempt", Status "Ready" when it is "In progress", clear "Run thread", and remove the agent from the assignees, last. A wake that dies part-way leaves the agent assigned, so the next Repair finishes it.
+   - no match releases the claim only when there is no linked branch and no such pull request, or the one linked branch has no commits beyond its base and no pull request.
+4. **The dead list.** Append every dead item to `<work>/dead.txt` before the gate, then follow [Automatic restart](references/run-github.md#automatic-restart) with the reason `dead` and step `Repair`: it restarts the item as the next attempt, or gives the gate's verdict, `stopped` with its reason (the only verdict that writes), `report-only` with the gap and its owner step, or `unknown`; the last two write nothing.
+5. **Release** in six writes, each read back: delete the empty branch, clear "Run phase", clear "Attempt", Status "Ready" when it is "In progress", clear "Run thread", and remove the agent from the assignees, last. A wake that dies part-way leaves the agent assigned, so the next Repair finishes it.
 
 A stop writes the label `blocked` and the comment of [Stop without a report](references/run-github.md#stop-without-a-report) with `Step: Repair.`. Every item gets one line in `<work>/repair.tsv`. A failed write stops that item, never the wake.
 
@@ -316,7 +318,7 @@ Every item gets one line in `<work>/settle.tsv`.
 Reference: [Read again](references/run-github.md#read-again) and [End of the board](references/triggers-github.md#end-of-the-board). Spec: Board read again after Repair and Settle; Wake order.
 
 1. **Read again.** When `<work>/wrote` exists, Repair or Settle wrote something: read the board again and run the Ready filter again. Advance and Start judge the new read, so a released item that is Ready can start in the same wake.
-2. **End of the board.** Run the [end-of-board check](references/triggers-github.md#end-of-the-board). When it holds, Advance still runs, Start does not, and the triggers are disabled after Advance.
+2. **End of the board.** Run the [end-of-board check](references/triggers-github.md#end-of-the-board). When it holds, Advance and Stuck still run, Start does not, and the triggers are disabled after Stuck.
 
 ### 3. Advance
 
@@ -326,7 +328,7 @@ Advance runs only when Preflight has no wake-wide gap, the board was read whole 
 
 1. **Collect** the phase reports: lines of incoming messages from another thread, with the sender from host metadata, as in [Collect](references/run-github.md#collect). A `phase-done` line typed by a person is not a report.
 2. **Judge** them with the [Judge](references/run-github.md#judge) script: drop the reports whose stop is already [recorded](references/run-github.md#recorded-stops), keep only the newest per item from its "Run thread" for the current "Attempt", and route the rest; a report from an earlier attempt is dropped as `earlier-attempt`. An item labelled `blocked` is not advanced: "blocked, waiting for the owner".
-3. **Answer** each judged report, one at a time. Before every answer, `earlier-attempt` included, run the [`phase-unknown` check](references/run-github.md#6-care) for the report's item: a listed item gets no continuation and no stop in this wake, and its report is answered `phase-unknown`, which wins over `earlier-attempt`. `earlier-attempt`: a report from an earlier attempt; nothing is written or sent. For the rest, use the first answer that applies, in this order:
+3. **Answer** each judged report, one at a time. Before every answer, `earlier-attempt` included, run the [dead check](references/run-github.md#reports) first: a listed item's report is answered `report-only`, "its thread is gone", and nothing is written for it. Then run the [`phase-unknown` check](references/run-github.md#6-care) for the report's item: a listed item gets no continuation and no stop in this wake, and its report is answered `phase-unknown`, which wins over `earlier-attempt`. `earlier-attempt`: a report from an earlier attempt; nothing is written or sent. For the rest, use the first answer that applies, in this order:
    1. `finish-switch`: a [half-done switch](references/run-github.md#1-a-half-done-switch). Write "Run phase" implement; nothing is switched or sent. For an implement report, the same report is then judged again in this wake against "Run phase" implement.
    2. `stop`: a foreign sender or a later attempt, whatever the phase.
    3. `handled`: the phase is earlier than "Run phase". Nothing is written or sent.
@@ -338,14 +340,26 @@ Advance runs only when Preflight has no wake-wide gap, the board was read whole 
 
    Every `stop` adds the label `blocked` and the agent comment of [Stop](references/run-github.md#stop). An item that an answer of this wake stopped is not advanced by a later line of the same wake.
 
-### 4. Start
+### 4. Stuck
+
+Reference: [Stuck](references/run-github.md#stuck). Spec: Stuck threads; Stuck threads: reports come first; Automatic restart: gate.
+
+Stuck restarts a task whose live thread stopped working. It runs after Advance and before Start, on each item whose line in `<work>/repair.tsv` is `ok` or `recorded`, in "Run phase" `plan` or `implement`. It does not run when Advance did not run (a wake-wide gap, a failed board read, the implement model, or conductor activity that could not be read), and the report says why. An item in `care` is never judged: its watch wakes it.
+
+1. **Reports come first.** An item whose reports Advance could not read, or for which it still holds a report answered other than `recorded`, `superseded`, `earlier-attempt` or `handled`, is skipped and reported.
+2. **Judge.** After Repair's [look before the first write](references/run-github.md#repair) shows no change, read the thread last: `t3_thread_read` with `view` `"activity"`, `limit` 1 and `runLimit` 1, and `t3_pending_request` with `action` `"list"`. In this order: an active run, a thread that is preparing, queued, starting, running or waiting, and a pending request are `ok` before a failed turn is considered; a newest turn that ended `failed` is `error`; background work or a thread wait is `ok` after it; otherwise the thread is stuck only when its newest activity is older than 2 × `reconcileMinutes`.
+3. **Restart.** The item goes through [Automatic restart](references/run-github.md#automatic-restart) with the reason `stuck` or `error` and the step `Restart`: it restarts the item as the next attempt within `maxAttempts`, or gives the gate's verdict, `stopped` with its reason, `report-only` with the gap and its owner step, `unknown`, or `ok` when the thread works again or the owner took the pull request over. Apart from the restart, only `stopped` writes. An item labelled `blocked` is not in Repair's scope, so no restart touches it.
+
+Every line of Stuck goes to `<work>/stuck.tsv`, one per item, and the report lists them.
+
+### 5. Start
 
 Reference: [Ready filter](references/run-github.md#ready-filter) and [Claim](references/run-github.md#claim). Spec: Ready rule; Items that are not tasks; Waiting for Ready is reported; Trusted issues only; Taken items are left alone; Parallel limit; Look before claiming; Claim order; Start instruction.
 
 Start runs only when Preflight has no wake-wide gap, the board was read whole, the T3 projects were listed, the plan model resolves and the board has not ended.
 
 1. **Filter.** Take the lines of the [Ready filter](references/run-github.md#ready-filter), run on the board read before the steps. It decides Ready by the three conditions, then applies the start guards: overflow, taken, trust. Keep its line for every item: the report gives the reason of each `skip`.
-2. **Slots.** Count the items in use and the free slots, as in [Slots](references/run-github.md#slots). An item labelled `blocked` is not in use. Take the `start` items in ascending order of repository, compared without case, then issue number, while a slot is free. A candidate left over stays Ready and is reported.
+2. **Slots.** Count the items in use and the free slots, as in [Slots](references/run-github.md#slots). An item labelled `blocked` is not in use, and neither is an item this wake stopped, unless its restart reached its first write in this wake; that restarted item stays in use even when the restart failed and left it `blocked`. Take the `start` items in ascending order of repository, compared without case, then issue number, while a slot is free. A candidate left over stays Ready and is reported.
 3. **Look before claiming.** For each candidate, check that its repository's T3 project still exists (`no-project:<repo>` otherwise), read it again and search that project for a thread titled exactly with its launch key, as in [Look before claiming](references/run-github.md#look-before-claiming). Anything changed, a verdict other than `start`, or such a thread: skip it and report it.
 4. **Claim.** Write the seven [writes](references/run-github.md#writes) in order, reading each back: assign the agent, Status "In progress", "Attempt" 1, "Run phase" plan, the linked branch, the thread launched on the plan model with the [start instruction](references/run-github.md#start), and "Run thread". A failed write stops this item's claim: report it as a half-made claim, and go on with the next candidate.
 
@@ -353,7 +367,7 @@ Start runs only when Preflight has no wake-wide gap, the board was read whole, t
 
 Reference: [End of the board](references/triggers-github.md#end-of-the-board) and [Automatic check](references/triggers-github.md#automatic-check). Spec: End of the board; Automatic trigger check on a missed event; Wake order.
 
-1. **End of the board.** When the [end-of-board check](references/triggers-github.md#end-of-the-board) held, after Advance: disable both triggers with `schedule_task` `enabled: false`, never deleting them; give the command "check the triggers" in the report to resume after a milestone is reopened; and, as the wake's last tool call, settle this thread with `t3_thread_organize` `settle` and no `threadId`. Never archive this thread. A failed disable leaves the thread unsettled, so the next wake tries again.
+1. **End of the board.** When the [end-of-board check](references/triggers-github.md#end-of-the-board) held, after Advance and Stuck: disable both triggers with `schedule_task` `enabled: false`, never deleting them; give the command "check the triggers" in the report to resume after a milestone is reopened; and, as the wake's last tool call, settle this thread with `t3_thread_organize` `settle` and no `threadId`. Never archive this thread. A failed disable leaves the thread unsettled, so the next wake tries again.
 2. **Automatic check.** Run the [automatic trigger check](references/triggers-github.md#automatic-check) only when its condition holds: a timer wake whose board shows an issue closed or a pull request merged more than `reconcileMinutes` ago, after the last webhook run (plus 120 s), the last `## Trigger check` report and the newest onboarding report, in a repository not on the newest `Webhook owner steps:` line. It runs [Check the triggers](#check-the-triggers) in its unattended form: it never asks for a secret, and never creates the webhook trigger. It never runs in a webhook wake, a manual wake or a wake that found the end of the board.
 
 ### Wake report
@@ -366,10 +380,16 @@ Every wake ends with this report, a wake with nothing to do included. (Spec: Wak
 Trigger: <webhook | timer | manual wake | report line "<line>">
 
 ### Repaired
-- <repo>#<issue>: <ok | recorded | released | stopped | skip | unknown | report-only | failed>, <detail: the thread id, the writes made, or the reason>
+- <repo>#<issue>: <ok | recorded | released | restarted | stopped | skip | unknown | report-only | failed>, <detail: the thread id, the writes made, or the reason>
 
 ### Settled
 - <repo>#<issue>: <settled | already-settled | labelled | wait | none | skip | unknown | failed>, <detail: the thread id, the pull request, or the reason>
+
+### Restarted
+- <repo>#<issue>: attempt <n>, <dead | stuck | error>, <why>, resumed in <phase>, old thread <id | none>, new thread <id>
+
+### Stuck
+- <repo>#<issue>: <ok | restarted | stopped | skip | unknown | report-only | failed>, <detail>
 
 ### Started
 - <repo>#<issue> <title>: thread <threadId>, branch <branch>
@@ -394,13 +414,13 @@ Trigger: <webhook | timer | manual wake | report line "<line>">
 
 - Every list is printed, with "none" when it is empty.
 - The Trigger line names the wake's `Trigger:` line, the phase report line that started it, or a manual wake.
-- Under Repaired and Settled, list every line of `<work>/repair.tsv` and `<work>/settle.tsv`, a `skip blocked` item and every issue labelled for a merge that left it open included. Under Settled, `none` lines (no merged pull request) may be left out; say how many.
+- Under Repaired and Settled, list every line of `<work>/repair.tsv` and `<work>/settle.tsv`, a `skip blocked` item and every issue labelled for a merge that left it open included. Under Settled, `none` lines (no merged pull request) may be left out; say how many. Under Stuck, list every line of `<work>/stuck.tsv`, or why the step did not run; its `ok` lines may be left out, with their number.
 - Under Not started, list every board item the filter did not print `start` for, with the wording of its reason in [Ready filter](references/run-github.md#ready-filter), and every candidate a slot, the look or the thread search held back. At the end of the board, say that Start did not run.
 - The instance line is printed under a started item or an `act` answer only when its model's instance is neither `claudeAgent` nor `opencode`.
 - A report that gets `finish-switch` and then `care` in the same wake lists both answers, in that order.
 - Under Triggers, give what the end-of-board step or the automatic check did, as [triggers-github.md](references/triggers-github.md) words it. On a manual wake, write only `- not checked.` and no claim that the triggers are enabled or bound: a manual wake never reads them.
 - Under Gaps, list every gap of the steps before, every model that did not resolve, a board read that failed, and every stop that was reported in place of being written.
-- When nothing was repaired or settled, no item was started and no report was answered, say so above the lists: "Nothing to do in this wake."
+- When nothing was repaired, restarted or settled, no item was started and no report was answered, say so above the lists: "Nothing to do in this wake."
 
 ## Check the triggers
 
@@ -418,17 +438,17 @@ It ends with the `## Trigger check` report, whose last line is `Webhook owner st
 
 ## Restart a task
 
-Reference: [Restart](references/run-github.md#restart). Spec: Restart a task, and its preconditions, branch, write order, claim reset, thread launch, resume, stops and report.
+Reference: [Restart](references/run-github.md#restart). Spec: Restart a task, and its preconditions, replacement thread, branch, write order, claim reset, thread launch, resume, stops and report.
 
-The owner runs it in the conductor thread with `restart <repo>#<issue> attempt <n>`, such as `restart owner/name#7 attempt 2`, to restart a claimed task as a new attempt. Naming `<n>` makes the same command resume after a failure. It never runs as part of a wake.
+The owner runs it in the conductor thread with `restart <repo>#<issue> attempt <n>`, such as `restart owner/name#7 attempt 2`, to restart a claimed task as a new attempt; a wake starts the same restart of a dead or stuck item. Naming `<n>` makes the same command resume after a failure. Every restart resumes in the item's "Run phase": `plan` or empty, with the plan model and the start instruction; `implement` or `care`, with the implement model and the apply instruction. To plan again, the owner sets "Run phase" to `plan` first, while the change is not archived.
 
-1. **Preflight** as "Check the triggers" does, plus the plan model. An identity failure or a wake-wide gap stops it before any write, with the owner step.
-2. **Preconditions,** else stop with the reason and write nothing: an open board issue the Ready filter counts as a task, in a repository with one T3 project, a default branch and push; `<n>` from 2 to `maxAttempts`; one claimed branch by the Judge's rule. **Fresh:** "Attempt" `<n>` − 1, the agent assigned. **Resume:** the agent's restart comment for `<n>`, "Attempt" `<n>` − 1 or `<n>`. **Finish:** the completion comment for `<n>`, which only removes `blocked`; any other completion comment answers "already restarted".
+1. **Preflight** as "Check the triggers" does, resolving no model. An identity failure or a wake-wide gap stops it before any write, with the owner step.
+2. **Preconditions,** else stop with the reason and write nothing: an open board issue that the Ready filter run on `restart-<f>.json`, the snapshot every write uses, counts as a task, in a repository with one T3 project, a default branch and push; a board "Attempt" that is a positive whole number (a fractional one stops with the gate's reason, "Attempt is not a positive whole number"); `<n>` from 2 to `maxAttempts`; one claimed branch or none by the Judge's rule: several linked branches stop it, and, only when there is no linked branch, several same-repository closing pull request heads stop it. **Fresh:** "Attempt" `<n>` − 1, the agent assigned. **Resume:** the agent's restart comment for `<n>`, "Attempt" `<n>` − 1 or `<n>`. **Finish:** the completion comment for `<n>`, which only removes `blocked`; any other completion comment answers "already restarted". **Launch-only checks,** only when a launch may follow: a fresh restart, a resume at `<n>` − 1, or a resume at `<n>` with no live thread titled `<repo>#<issue> attempt <n>`, neither in "Run thread" nor by the launch-key search, which runs before these checks. A live one is reused without them; a search that fails or is ambiguous adds `blocked` and stops. They are: the model of the resume phase resolves; in `implement` and `care`, a claimed branch with a remote head, its one change folder at that head, and, when the branch has pull requests of the same repository, an open one; a `care` item needs an open pull request.
 3. **The lock.** The first write adds `blocked`, the last removes it, so no wake touches the item halfway. A failed write or read-back stops with `blocked` kept and the same command to resume.
-4. **Writes,** each read back: the label `blocked`; the restart comment, once per `<n>`; find the branch's worktree, stop and archive the old thread, check the worktree is clean; unassign the agent, clear "Run thread", "Attempt" `<n>`, "Run phase" plan, Status "In progress", assign the agent (the new claim time); keep the branch; launch `<repo>#<issue> attempt <n>` on the plan model in the old worktree, with the start instruction for attempt `<n>`; "Run thread"; the completion comment; remove `blocked`, unless the new thread asks the owner a question still unanswered.
-5. **Resume** decides by "Attempt": at `<n>` − 1 it runs as fresh, skipping what holds; at `<n>` it never checks the worktree or unassigns, and never stops the new thread.
+4. **Writes,** each read back: the label `blocked`; the restart comment, once per `<n>`, whose fourth line is `Reason: <dead | stuck | error | owner>`; find the branch's worktree — a worktree that is the project's main checkout stops the restart, whichever lookup found it — interrupt the live old thread, release its watch on each collected open pull request of the claimed branch that is not cross-repository, reporting an unwatch failure without stopping, then archive it, then, on a fresh restart or a resume at "Attempt" `<n>` − 1, check the worktree is clean and, in `implement` and `care`, holds the branch's remote head; unassign the agent, clear "Run thread", "Attempt" `<n>`, keep "Run phase" and set it to `plan` only when it is empty, Status "In progress", assign the agent (the new claim time); keep the branch, or link one as the claim does when there is none (skipped when a resume at `<n>` found its live replacement); reuse the one live thread titled with the new key, else launch `<repo>#<issue> attempt <n>` on the resume phase's model and instruction, in the worktree write 3 found, else as the claim does, after checking that worktree is clean when the search finds no live replacement; "Run thread"; the completion comment; remove `blocked`, unless the new thread asks the owner a question still unanswered.
+5. **Resume** decides by "Attempt": at `<n>` − 1 it runs as fresh, skipping what holds; at `<n>` it checks the worktree only when a new launch may follow, unassigns nothing, and never stops the new thread.
 
-It ends with the `## Restart` report: the item, the attempt, the old and new threads, the branch, the writes, and any stop with its owner step and resume command.
+The owner's command ends with the `## Restart` report: the item, the attempt, its reason, the phase it resumes in, the old and new threads, the branch, the writes, and any stop with its owner step and resume command. A restart in a wake prints no such report: the wake report lists it.
 
 ## Register the webhook
 

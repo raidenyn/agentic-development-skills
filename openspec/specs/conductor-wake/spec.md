@@ -6,14 +6,13 @@ The "Run one wake" procedure of the `project-conductor` skill moves an onboarded
 ## Requirements
 
 ### Requirement: Wake procedure exists
-The skill `project-conductor` SHALL hold a procedure "Run one wake" with one section per step, in this order: Repair, Settle, Advance, Start.
+The skill `project-conductor` SHALL hold a procedure "Run one wake" with one section per step, in this order: Repair, Settle, Advance, Stuck, Start.
 - The commands MUST be in `skills/project-conductor/references/run-github.md`.
 - The skill's description MUST name the wake triggers: the webhook, the timer, a phase report and a manual wake.
 
 #### Scenario: Validators accept the skill
 - **WHEN** `node scripts/skills.mts validate`, `claude plugin validate .` and `pnpm run check` run
-- **THEN** all pass, and `SKILL.md` has the sections Repair, Settle, Advance and Start in that order
-
+- **THEN** all pass, and `SKILL.md` has the sections Repair, Settle, Advance, Stuck and Start in that order
 
 ### Requirement: Wake message
 A wake SHALL be a message to the conductor thread that ends with the sentence "Run one wake of the project-conductor skill for this board." The message MAY start with one of:
@@ -26,14 +25,12 @@ The board MUST come from the conductor thread's launch line, the first line of i
 - **WHEN** the owner sends only the wake sentence to the conductor thread
 - **THEN** the conductor runs one wake and ends with its report
 
-
 ### Requirement: Wake message: old sentence
 The old sentence "Run one wake of the project-conductor skill for this repository." MUST be accepted the same way.
 
 #### Scenario: Old sentence from a thread in flight
 - **WHEN** a task thread started before this change sends its report followed by "…for this repository."
 - **THEN** the report is judged like one followed by the new sentence
-
 
 ### Requirement: Settings and board preflight
 Before the steps, every wake SHALL read:
@@ -47,7 +44,6 @@ Field and option names MUST match exactly, case included: Status with "Ready" an
 #### Scenario: Board without a Ready option
 - **WHEN** the board's Status field has no option named exactly "Ready"
 - **THEN** no issue is claimed, no thread is started, and the report names the missing option
-
 
 ### Requirement: Settings and board preflight: invalid settings block
 The block is defined in `board-onboarding`'s "Settings block in the board readme". The block is invalid when any of these holds:
@@ -65,14 +61,12 @@ The parser MUST still yield `conductor` when that key appears exactly once in a 
 - **WHEN** a block holds `conductor` exactly once and repeats another key
 - **THEN** the parser still yields `conductor`
 
-
 ### Requirement: Settings and board preflight: gaps
 When a field or the block is missing or invalid, Advance and Start MUST write nothing, and the report MUST name the gap with the owner's step. A missing number MUST take its default.
 
 #### Scenario: Repeated key in the block
 - **WHEN** the readme block holds `maxParallel` twice
 - **THEN** Advance and Start write nothing, and the report names the block as invalid
-
 
 ### Requirement: Stop label exists
 The conductor SHALL create the label `blocked` in a repository of the board the first time a stop in that repository needs it. When the label cannot be created, that stop MUST be reported instead of written.
@@ -81,13 +75,12 @@ The conductor SHALL create the label `blocked` in a repository of the board the 
 - **WHEN** a Repair stop is needed in a repository that has no label `blocked`
 - **THEN** the label is created before the stop is written
 
-
 ### Requirement: Models are resolved, never substituted
-The conductor SHALL resolve only the roles a step uses: plan for Start, implement for Advance.
+The conductor SHALL resolve only the roles a step uses: plan for Start, implement for Advance, and for a restart that may launch a thread the model of its resume phase.
 - A model line MUST be `<providerInstanceId>/<model id>#<effort>`, split at the first `/` and at the last `#`. All three parts MUST be non-empty.
 - It MUST match one model of that provider exactly in `orchestrator_capabilities`, searched by the model id.
 
-A bare name, no match, or an effort that no option of that model offers MUST stop that step and be reported. A model MUST NOT be substituted.
+A bare name, no match, or an effort that no option of that model offers MUST stop that step and be reported; for a restart in a wake it MUST stop only that item. A model MUST NOT be substituted.
 
 #### Scenario: Provider-qualified implement model
 - **WHEN** `model.implement` is `opencode/ollama-cloud/deepseek-v4.1-flash:1017#high`
@@ -97,14 +90,12 @@ A bare name, no match, or an effort that no option of that model offers MUST sto
 - **WHEN** `model.plan` is `Opus-5.5`
 - **THEN** no thread is started, and the report names the line and asks for `<provider>/<model>#<effort>`
 
-
 ### Requirement: Model selection options as an object
 A resolved model SHALL be passed to `t3_thread_launch` and `t3_thread_configure` as `{"instanceId": "<providerInstanceId>", "model": "<model id>", "options": {"<option id>": "<effort>"}}`. `options` MUST be an object keyed by the id of the one option whose values include the effort, with nothing else in it.
 
 #### Scenario: Options built as an object
 - **WHEN** `model.plan` is `claudeAgent/claude-opus-5-5#medium` and the model's option `effort` offers `medium`
 - **THEN** the launch passes `{"instanceId": "claudeAgent", "model": "claude-opus-5-5", "options": {"effort": "medium"}}` and succeeds on the first call
-
 
 ### Requirement: Model switch read-back accepts both forms
 The read-back of a model switch SHALL accept `options` in either form: the array of `{id, value}` entries that a `t3_thread_configure` read returns, or an object keyed by option id. It MUST pass only when `instanceId` and `model` are equal and `options` holds the option id with the effort as its value. Other entries MUST be ignored.
@@ -120,7 +111,6 @@ The read-back of a model switch SHALL accept `options` in either form: the array
 #### Scenario: Switch read-back without the effort
 - **WHEN** the read after a switch to `opencode/openai/gpt-6.2-sol#medium` returns `options` that do not hold `variant` with the value `medium`
 - **THEN** the read-back fails
-
 
 ### Requirement: Board read in one query
 Every wake SHALL read every page of the board in one paginated query that returns the project's readme and, per item:
@@ -138,14 +128,12 @@ Every wake SHALL read every page of the board in one paginated query that return
 - **WHEN** the board holds more items than one page returns
 - **THEN** every page is read before any claim, and items on later pages are judged like the first
 
-
 ### Requirement: Board read in one query: truncated lists
 When any nested list holds more entries than it returned, the item MUST NOT be started and MUST be reported.
 
 #### Scenario: Nested list not complete
 - **WHEN** a nested list of an item holds more entries than the query returned
 - **THEN** the item is not started and is reported
-
 
 ### Requirement: Ready rule
 An item SHALL be Ready when, and only when, all three of these hold:
@@ -167,7 +155,6 @@ Readiness MUST NOT depend on any other fact. Every file and verdict of the wake 
 - **WHEN** the board holds `A#5` Ready and `B#5` in Backlog
 - **THEN** `A#5` is judged Ready and `B#5` is not, each by its own facts
 
-
 ### Requirement: Items that are not tasks
 These SHALL be reported as not handled and MUST be left alone:
 - plan items (`<!-- plan: … -->`);
@@ -186,14 +173,12 @@ A Ready item whose repository has no T3 project SHALL be reported as `no-project
 - **WHEN** a Ready task belongs to a repository that no T3 project has
 - **THEN** it is not started, and the report names `no-project:<repo>`
 
-
 ### Requirement: Waiting for Ready is reported
 An item in Backlog whose body has a "Ready to start when" condition SHALL be reported as waiting for a person to set Ready. The "Ready to start when" text MUST be used only for this report wording.
 
 #### Scenario: Open start condition
 - **WHEN** an issue's body names a "Ready to start when" condition and its Status is Backlog
 - **THEN** it is not started, and the report says it is waiting for a person to set Ready
-
 
 ### Requirement: Trusted issues only
 As a start guard, not part of Ready, the conductor SHALL start a Ready issue only when its author and every editor of its body are the agent account or the owner of that issue's repository. The issue MUST NOT be started, and MUST be reported as untrusted, when the edit history:
@@ -205,7 +190,6 @@ As a start guard, not part of Ready, the conductor SHALL start a Ready issue onl
 #### Scenario: Body edited by a second account
 - **WHEN** a Ready keyed issue's body was edited by an account that is neither the agent nor the repository owner
 - **THEN** it is not started, and the report names it as untrusted
-
 
 ### Requirement: Taken items are left alone
 As a start guard, not part of Ready, an item SHALL count as taken when it has any of these:
@@ -221,7 +205,6 @@ A taken item MUST NOT be started and MUST be reported.
 - **WHEN** a Ready keyed issue already has a linked branch
 - **THEN** it is not started, and the report names the branch
 
-
 ### Requirement: Taken items are left alone: fork pull requests
 A pull request from a fork by an account without write access MUST NOT make an item taken.
 
@@ -229,9 +212,8 @@ A pull request from a fork by an account without write access MUST NOT make an i
 - **WHEN** an item's only closing pull request is from a fork by an account without write access
 - **THEN** that pull request does not make the item taken
 
-
 ### Requirement: Parallel limit
-The conductor SHALL count as in use every open board issue that is assigned to the agent account or has a non-empty "Run thread", whatever its Status and repository, except an issue labelled `blocked` whoever added it; an issue whose labels overflow their page stays in use.
+The conductor SHALL count as in use every open board issue that is assigned to the agent account or has a non-empty "Run thread", whatever its Status and repository, except an issue labelled `blocked` whoever added it; an issue whose labels overflow their page stays in use. An item whose restart reached its first write in this wake SHALL count as in use for the rest of the wake, whatever its labels, assignees and "Run thread".
 
 #### Scenario: A waiting run frees its slot
 - **WHEN** `maxParallel` is 2, two issues are assigned to the agent account with a "Run thread", one of them labelled `blocked`, and one Ready candidate passes both guards
@@ -241,6 +223,9 @@ The conductor SHALL count as in use every open board issue that is assigned to t
 - **WHEN** an issue assigned to the agent account has more labels than the board read returned
 - **THEN** it counts as in use
 
+#### Scenario: Restarted item keeps its slot
+- **WHEN** `maxParallel` is 1, a wake's restart of `o/r#7` failed part-way and left it `blocked` and unassigned, and `o/r#9` is Ready
+- **THEN** `o/r#7` counts as in use and `o/r#9` stays Ready in that wake
 
 ### Requirement: Parallel limit: start order
 It SHALL start Ready items that pass both start guards only while in use is below `maxParallel`. Items are taken in ascending order of repository `nameWithOwner`, compared without case, then issue number. The items not started MUST stay Ready and be reported.
@@ -253,14 +238,12 @@ It SHALL start Ready items that pass both start guards only while in use is belo
 - **WHEN** `b/y#1` and `a/x#7` are Ready, and one slot is free
 - **THEN** `a/x#7` is started and `b/y#1` stays Ready
 
-
 ### Requirement: Look before claiming
 Just before the first claim write, the conductor SHALL read the item again (Status, assignees, run fields, blockers, linked branches and pull requests, task key, body edit history), run the Ready filter on it, and search for a thread titled exactly with its launch key. Labels are not re-read, because they do not decide readiness. It MUST skip and report the item when anything changed, the filter does not print `start`, or such a thread exists, so a new untrusted edit still blocks the claim.
 
 #### Scenario: Status changed during the wake
 - **WHEN** an item's Status moves from Ready to Backlog between the board read and the claim
 - **THEN** it is not claimed, and the report names it
-
 
 ### Requirement: Claim order
 The conductor SHALL write the claim in this order, reading each write back:
@@ -274,7 +257,6 @@ The conductor SHALL write the claim in this order, reading each write back:
 - **WHEN** a Ready issue that passes both guards is claimed
 - **THEN** it shows the agent as assignee, Status "In progress", "Run phase" plan, "Attempt" 1, the thread id and a linked branch. The thread's title is the launch key, and its project is the repository's T3 project
 
-
 ### Requirement: Claim order: thread launch and failures
 The conductor SHALL write the claim in this order, reading each write back:
 6. launch one worktree thread on that branch, in the T3 project of the issue's repository. The thread is titled with the launch key, uses the launch key as `clientRequestId`, runs on the plan role's model and effort, and gets the start instruction;
@@ -286,7 +268,6 @@ A failed step MUST stop that item's claim and be reported. Completed writes stay
 - **WHEN** a step of a claim fails
 - **THEN** that item's claim stops and the failure is reported
 
-
 ### Requirement: Instruction command character
 The start and apply instructions SHALL begin with `<c>`, the command character of the host the receiving turn runs on. `<c>` MUST be taken from the provider instance of the model that turn runs on: the plan model's instance for the start instruction, the implement model's instance for the apply instruction. `claudeAgent` SHALL map to `/` and `opencode` to `$`; any other instance SHALL map to `/`, and the wake report MUST name that instance and the `/` it used.
 
@@ -297,7 +278,6 @@ The start and apply instructions SHALL begin with `<c>`, the command character o
 #### Scenario: Unknown provider instance
 - **WHEN** the plan model's instance is `antigravity`
 - **THEN** the start instruction's first line starts with `/openspec-ff-change`, and the wake report names `antigravity` and the `/`
-
 
 ### Requirement: Start instruction
 The start instruction SHALL name:
@@ -312,9 +292,8 @@ The start instruction SHALL name:
 - **THEN** its first message starts with `<c>openspec-ff-change within <c>task-run`, and names the issue, the launch key, the branch, the board, the conductor thread id, the review model, the review rounds and the report line, all with attempt 1, and holds no attempt paragraph
 
 #### Scenario: Restarted thread receives the start instruction
-- **WHEN** a thread is launched by `restart o/r#108 attempt 2`
+- **WHEN** a thread is launched by `restart o/r#108 attempt 2` for an item in "Run phase" plan
 - **THEN** its launch key is `o/r#108 attempt 2`, it holds `Attempt: 2`, the attempt paragraph, and the report line `phase-done o/r#108 attempt=2 phase=plan seq=1 head=<sha of your pushed commit>`
-
 
 ### Requirement: Start instruction: review lines
 The start instruction SHALL name:
@@ -326,7 +305,6 @@ The wake MUST NOT resolve the review model.
 - **WHEN** the settings block holds `model.review: opencode/openai/gpt-6.2-sol#medium` and no `reviewRounds` line
 - **THEN** the start instruction holds `Review model: opencode/openai/gpt-6.2-sol#medium` and `Review rounds: 5` after `Conductor thread:`
 
-
 ### Requirement: Instructions load task-run first
 The body of the start and of the apply instruction SHALL each hold the sentence "Load the task-run skill before the first write: it checks the worktree and writes the run mark." The apply instruction's body MUST say to implement the change folder with the skill on its first line through to its pull request.
 
@@ -334,14 +312,12 @@ The body of the start and of the apply instruction SHALL each hold the sentence 
 - **WHEN** a start or apply instruction is sent
 - **THEN** its body holds "Load the task-run skill before the first write: it checks the worktree and writes the run mark."
 
-
 ### Requirement: Which reports are judged
 Advance SHALL treat as reports only incoming messages from another thread, with the sender id from host metadata, holding a line `phase-done <owner>/<repo>#<n> attempt=<n> phase=<phase> seq=<n> head=<sha>`.
 
 #### Scenario: Report from another thread
 - **WHEN** an incoming message from another thread holds a line `phase-done <owner>/<repo>#<n> attempt=<n> phase=<phase> seq=<n> head=<sha>`
 - **THEN** Advance treats it as a report
-
 
 ### Requirement: Which reports are judged: collection
 It SHALL collect the triggering message and the reports since the claim of every open item with a "Run thread", drop those whose stop an agent comment already records (message id, line, sender), answer `earlier-attempt` to those whose attempt is lower than the item's "Attempt", keep per item only the newest from the recorded thread for the current attempt, and judge the rest one at a time.
@@ -354,7 +330,6 @@ It SHALL collect the triggering message and the reports since the claim of every
 - **WHEN** a task was restarted to attempt 2, and attempt 1's plan report was sent before the restart's `assigned` event
 - **THEN** the report is not collected
 
-
 ### Requirement: Blocked items are not advanced
 Advance SHALL NOT act on a report for an item labelled `blocked`. It MUST report the item as waiting for the owner, and act on a kept matching report at the first wake after the label is gone. A report from an earlier attempt is the exception: it is answered `earlier-attempt` and not kept.
 
@@ -362,9 +337,8 @@ Advance SHALL NOT act on a report for an item labelled `blocked`. It MUST report
 - **WHEN** a stopped item's `blocked` label is removed and its newest report matches the record
 - **THEN** the next wake acts on that report
 
-
 ### Requirement: Answer order
-Advance SHALL answer each judged report with the first that applies, in this order: finish a half-done switch; stop for a foreign sender or a later attempt; already handled; act; care; not idle yet; stop for another mismatch; report only. Before this order applies, a report of an item whose `finish-switch` write of implement or `care` write failed earlier in the wake (Act's write excluded) is answered `phase-unknown`, and otherwise a report from an earlier attempt is answered `earlier-attempt`; `phase-unknown` wins when both apply.
+Advance SHALL answer each judged report with the first that applies, in this order: finish a half-done switch; stop for a foreign sender or a later attempt; already handled; act; care; not idle yet; stop for another mismatch; report only. Before every other answer, a report of an item that Repair found dead in this wake is answered `report-only`, "its thread is gone", and nothing is written or sent for it. Otherwise, before this order applies, a report of an item whose `finish-switch` write of implement or `care` write failed earlier in the wake (Act's write excluded) is answered `phase-unknown`, and otherwise a report from an earlier attempt is answered `earlier-attempt`; `phase-unknown` wins when both apply.
 
 #### Scenario: Half-done switch
 - **WHEN** the recorded thread's report for the current attempt is judged, the thread holds the apply message for this launch key and head (for an implement report: this launch key and a `Phase: implement` line, with any head), and "Run phase" is plan
@@ -374,6 +348,9 @@ Advance SHALL answer each judged report with the first that applies, in this ord
 - **WHEN** the recorded thread's implement report for the current attempt matches on an item in "Run phase" implement
 - **THEN** it is answered `care`, not `report-only`
 
+#### Scenario: Report of a dead thread
+- **WHEN** Repair found `o/r#7` dead, could only report it because the plan model does not resolve, and a matching plan report of its archived "Run thread" is kept
+- **THEN** the report is answered `report-only`, and the archived thread gets no model switch and no message
 
 ### Requirement: Stop for a foreign sender or a wrong attempt
 A report for a complete claim whose attempt is not lower than "Attempt" SHALL stop the task, whatever its phase, when its sender is not "Run thread" or its attempt is higher than "Attempt": the label `blocked` and an agent comment quoting the message id, the line and the sender, with the reason and the phase to resume in.
@@ -386,7 +363,6 @@ A report for a complete claim whose attempt is not lower than "Attempt" SHALL st
 - **WHEN** R1's "Run phase" is implement and "Attempt" is 1, and R1's recorded thread sends a `phase=plan attempt=2` report
 - **THEN** R1 is stopped and reported
 
-
 ### Requirement: Already handled
 A report from the recorded thread for the current attempt whose phase is earlier than "Run phase" SHALL be acknowledged as a line in the wake's report. Nothing MUST be written or sent to the task thread.
 
@@ -398,14 +374,12 @@ A report from the recorded thread for the current attempt whose phase is earlier
 - **WHEN** R1's implement report arrives again from its recorded thread after "Run phase" became care
 - **THEN** it is answered `handled`, and nothing is written or sent
 
-
 ### Requirement: Act on a matching plan report
 When a report has phase plan, "Run phase" is plan, the sender is "Run thread", the attempt is "Attempt", `seq` is 1, `head` equals the remote head of the claimed branch (the linked branch, or the head branch of the issue's own closing pull request), and the thread is idle within a wait of 5 minutes, the conductor SHALL find the one change folder the branch adds at `head`, switch the thread to the implement model. No change folder, or several, MUST stop the task before any switch.
 
 #### Scenario: Branch without one change folder
 - **WHEN** a matching plan report arrives and the branch adds no change folder at `head`, or several
 - **THEN** the task stops before any switch
-
 
 ### Requirement: Act on a matching plan report: switch and apply
 When a report has phase plan, "Run phase" is plan, the sender is "Run thread", the attempt is "Attempt", `seq` is 1, `head` equals the remote head of the claimed branch (the linked branch, or the head branch of the issue's own closing pull request), and the thread is idle within a wait of 5 minutes, the conductor SHALL switch the thread to the implement model, send the apply instruction in queue mode with a fresh context, and write "Run phase" implement, in that order.
@@ -414,14 +388,12 @@ When a report has phase plan, "Run phase" is plan, the sender is "Run thread", t
 - **WHEN** the recorded thread sends a plan report for attempt 1 with seq 1 and the branch's head, and then ends its turn
 - **THEN** the thread is switched to the implement model, receives the apply instruction with a fresh context, and "Run phase" reads implement
 
-
 ### Requirement: Not idle yet
 A report that meets every condition of Act except idleness SHALL get "not idle yet" when the thread still runs after 5 minutes or the switch is refused. Nothing MUST be written, and the report is judged again at the next wake.
 
 #### Scenario: Report while the thread is busy
 - **WHEN** R2's thread sends its matching plan report and keeps its turn running for 6 more minutes
 - **THEN** nothing is written, and a manual wake after the turn ends acts on the kept report
-
 
 ### Requirement: Other mismatches and report only
 A report from the recorded thread for the current attempt whose `seq` or head does not match, or whose phase is later than "Run phase", SHALL stop the task as above. A malformed report, a report for an issue that is not a task on this board or whose claim is incomplete, and a matching report for a phase after implement SHALL be reported only, as not handled in M1.
@@ -438,7 +410,6 @@ A report from the recorded thread for the current attempt whose `seq` or head do
 - **WHEN** the recorded thread's implement report names a head that is not the remote head of the claimed branch
 - **THEN** the task is stopped with the head reason, and "Run phase" stays implement
 
-
 ### Requirement: Apply instruction: leading command
 The apply instruction's first line SHALL be `<c>openspec-apply-change <change> within <c>task-run`, with `<change>` the name of the change folder found at the reported head, followed by `. Use <cell> for review.` when the board has a review cell as "Instruction reviewer sentence" defines it, and by nothing when it has none. Its `Launch key:`, `Phase:` and `Head:` lines MUST keep the exact form that Switch looks up: `Launch key:` and `Head:` for a plan report, `Launch key:` and `Phase: implement` for an implement report.
 
@@ -453,7 +424,6 @@ The apply instruction's first line SHALL be `<c>openspec-apply-change <change> w
 #### Scenario: Apply instruction found for an implement report
 - **WHEN** a care report arrives while "Run phase" reads plan after a failed write, and the thread holds the apply message
 - **THEN** Switch's half-done check finds it by its `Launch key:` and `Phase: implement` lines, with any `Head:`
-
 
 ### Requirement: Apply instruction
 The apply instruction SHALL name:
@@ -474,12 +444,13 @@ It MUST be sent with a fresh context.
 - **WHEN** the conductor sends the apply instruction
 - **THEN** it holds `Review model:` and `Review rounds:` lines right after `Conductor thread:`, with the same values the start instruction would carry
 
-
 ### Requirement: Wake report
 Every wake SHALL end with a report that lists:
 - the trigger;
 - the items repaired, with each action;
 - the threads settled, and every issue labelled for a merge that left it open;
+- the items restarted, each with its attempt, its reason (`dead`, `stuck` or `error`) with the detail, the phase it resumed in, and its old and new threads;
+- the result of the Stuck step for each item it judged, or why the step did not run;
 - the items started, with their thread ids;
 - the items not started, each with its reason;
 - the answer given to each report, `earlier-attempt`, `care` and `phase-unknown` included, both answers when a report gets `finish-switch` and then `care`;
@@ -499,6 +470,9 @@ Every wake SHALL end with a report that lists:
 - **WHEN** a wake answers a report `care`
 - **THEN** the Report answers list holds the issue, the message id, the sender, `care` and the thread id
 
+#### Scenario: Restart listed
+- **WHEN** a wake restarted `o/r#7` as attempt 2 because its thread was missing
+- **THEN** the Restarted list holds `o/r#7`, attempt 2, `dead`, "Run thread <id> is missing", the phase, the old thread and the new thread
 
 ### Requirement: Wake report: command character
 The wake report SHALL list each instruction sent to a provider instance other than `claudeAgent` and `opencode`, as "Instance `<id>` has no known command character: sent `/`.".
@@ -506,7 +480,6 @@ The wake report SHALL list each instruction sent to a provider instance other th
 #### Scenario: Instance with no known character
 - **WHEN** a claim launches a thread on a plan model of instance `antigravity`
 - **THEN** the wake report holds "Instance `antigravity` has no known command character: sent `/`."
-
 
 ### Requirement: The wake checks its own identity
 Every wake SHALL write nothing, and SHALL report the fix, when either of these fails:
@@ -533,7 +506,6 @@ A title other than `<board title> Conductor` SHALL be reported as a gap with the
 - **WHEN** the settings block's `conductor` holds another thread's id
 - **THEN** the wake writes nothing and names that thread
 
-
 ### Requirement: Repair half-made claims
 Repair SHALL run first in every wake that passes the identity check, even when the settings block has a gap. It covers each open board issue that:
 - has a task key as its whole first line;
@@ -546,7 +518,6 @@ Labelled issues MUST be skipped and listed.
 - **WHEN** an open board issue assigned to the agent is labelled `blocked`
 - **THEN** Repair skips it and lists it
 
-
 ### Requirement: Repair half-made claims: how a claim is decided
 The launch key is `<repo>#<n> attempt <Attempt, or 1 when empty>`.
 - **When "Run thread" is set,** `t3_thread_read` on that id MUST decide.
@@ -556,21 +527,31 @@ The launch key is `<repo>#<n> attempt <Attempt, or 1 when empty>`.
 - **WHEN** "Run thread" holds the id of a live thread whose branch has no commits yet
 - **THEN** Repair leaves the claim alone
 
-
 ### Requirement: Repair half-made claims: results
 Results:
 - A read error, a search error or 50 matches MUST be treated as unknown: skip and report.
 - Only an explicit "not found" counts as missing.
-- **"Run thread" set:** a thread that exists, is not archived and has the launch key as its title needs nothing. A missing or archived thread, or a different title, MUST stop the item.
+- **"Run thread" set:** a thread that exists, is not archived and has the launch key as its title needs nothing. A different title MUST stop the item, archived or not. A missing thread, or an archived one with the launch key as its title, is dead: it goes through "Automatic restart: gate" with the reason `dead`.
 - **"Run thread" empty, one exact match:** MUST be recorded in "Run thread" and read back.
 
 #### Scenario: Thread launched, Run thread empty
 - **WHEN** a thread titled with the launch key exists and "Run thread" is empty
 - **THEN** the wake writes that thread's id to "Run thread", and no second thread is started
 
+#### Scenario: Run thread missing, attempts left
+- **WHEN** "Run thread" names a thread T3 answers `thread_not_found` for, "Attempt" is 1 and `maxAttempts` is 2
+- **THEN** the wake restarts the item as attempt 2, and the restart comment holds `Reason: dead`
+
+#### Scenario: Run thread missing, attempts used up
+- **WHEN** "Run thread" is missing, "Attempt" is 2 and `maxAttempts` is 2
+- **THEN** the item gets the label `blocked` and a comment with `Step: Repair.` whose reason names the missing thread and "attempts used up: 2 of 2", and no thread is launched
+
+#### Scenario: Run thread with another title
+- **WHEN** "Run thread" names a thread whose title is not the launch key
+- **THEN** the item is stopped as before and is not restarted
 
 ### Requirement: Repair half-made claims: release and reports
-- **"Run thread" empty, no match:** the claim MUST be released only when there is no claimed branch, or the claimed branch has no commits beyond its base and no pull request. A branch with work MUST stop the item with the reason "work without a thread".
+- **"Run thread" empty, no match:** the claim MUST be released only when there is no claimed branch, or the claimed branch has no commits beyond its base and no pull request. A branch with work, or with no linked branch a closing pull request that is not cross-repository, is dead, "work without a thread": it goes through "Automatic restart: gate" with the reason `dead`.
 - **More than one match, or more than one linked branch,** MUST stop the item.
 - **No T3 project, or several, for the issue's repository:** the item MUST be reported only. It MUST NOT be searched without a `projectId`, released or stopped.
 
@@ -582,6 +563,9 @@ Results:
 - **WHEN** a claimed issue's repository has no T3 project
 - **THEN** Repair reports it and makes no write
 
+#### Scenario: Branch with commits and no thread
+- **WHEN** "Run thread" is empty, no thread has the launch key, the linked branch has commits, "Attempt" is 1 and `maxAttempts` is 2
+- **THEN** the wake restarts the item as attempt 2 with `Previous thread: none` and `Reason: dead`
 
 ### Requirement: Repair half-made claims: stops
 A stop MUST write the label `blocked` and the agent comment:
@@ -598,7 +582,6 @@ A failed write MUST stop that item, not the wake.
 - **WHEN** Repair stops an item
 - **THEN** it writes the label `blocked` and the agent comment with `Step: Repair.`
 
-
 ### Requirement: Release order
 A release SHALL write in this order, reading each write back:
 1. delete the empty claimed branch;
@@ -612,7 +595,6 @@ A release SHALL write in this order, reading each write back:
 - **WHEN** a wake stops after clearing "Attempt"
 - **THEN** the issue is still assigned to the agent, and the next wake's Repair finishes the release
 
-
 ### Requirement: Settle merged work
 Settle SHALL run after Repair, under the same identity check, even when the settings block has a gap. It covers each board item with a non-empty "Run thread" that is open, or that was closed in the last 7 days.
 1. The branch MUST be the thread's `branch` from `t3_thread_read`. A thread with no branch MUST be skipped and reported.
@@ -621,14 +603,12 @@ Settle SHALL run after Repair, under the same identity check, even when the sett
 - **WHEN** the thread of an item that Settle covers has no branch
 - **THEN** Settle skips the item and reports it
 
-
 ### Requirement: Settle merged work: merged pull request
 2. A merged pull request MUST be looked for with `gh api "repos/<repo>/pulls?state=closed&head=<owner>:<branch>"` and in the thread's `pullRequests`. It counts only when it merged, its head ref equals that branch and its head repository is `<repo>` itself, and its author is the agent or has the association `OWNER`, `MEMBER` or `COLLABORATOR`. A lookup error MUST be unknown: skip the item.
 
 #### Scenario: Lookup error
 - **WHEN** the lookup of a merged pull request fails
 - **THEN** the item is unknown and Settle skips it
-
 
 ### Requirement: Settle merged work: issue read again
 3. With such a pull request, the issue MUST be read again:
@@ -645,7 +625,6 @@ Settle SHALL run after Repair, under the same identity check, even when the sett
 - **WHEN** a test pull request from the claimed branch merges without closing its issue, and 5 minutes have passed
 - **THEN** the issue gets `blocked` with the agent comment, and the thread is settled
 
-
 ### Requirement: Board read again after Repair and Settle
 When Repair or Settle wrote anything, the wake SHALL read the board again and run the Ready filter again before Advance and Start.
 
@@ -653,24 +632,27 @@ When Repair or Settle wrote anything, the wake SHALL read the board again and ru
 - **WHEN** Repair releases a claim whose Status becomes "Ready"
 - **THEN** Start judges it on the new read in the same wake
 
-
 ### Requirement: Wake order
 A wake SHALL run in this order:
 1. preflight;
 2. the identity check;
-3. Repair;
+3. Repair, with the restarts of dead threads;
 4. Settle;
 5. the board read again;
 6. the end-of-board check;
 7. Advance;
-8. Start, skipped at the end of the board;
-9. the automatic trigger check when its condition holds;
-10. the wake report.
+8. Stuck, with the restarts of stuck threads, skipped when Advance did not run;
+9. Start, skipped at the end of the board;
+10. the automatic trigger check when its condition holds;
+11. the wake report.
 
 #### Scenario: End found in a wake
 - **WHEN** the end-of-board check holds
 - **THEN** Start does not run, Advance does, and the triggers are disabled after Advance
 
+#### Scenario: Plan report kept through an outage
+- **WHEN** the conductor was down for 3 hours and the next wake finds a planned thread idle since then, with its matching plan report kept
+- **THEN** Advance answers the report `act` first, and the thread is not restarted
 
 ### Requirement: Instruction reviewer sentence
 The start instruction's first line SHALL end, after one space, with the reviewer sentence `Use <cell> for review.` when the board has a review cell. The review cell is the settings block's `model.review` value as written. A block with no `model.review` line, or with the value `none`, has no review cell, and the sentence MUST then be left out. The wake MUST NOT resolve the cell.
@@ -683,33 +665,30 @@ The start instruction's first line SHALL end, after one space, with the reviewer
 - **WHEN** the settings block has no `model.review` line, or holds `model.review: none`
 - **THEN** the start instruction's first line ends with `its task file is the design approval.` with no reviewer sentence, and it holds `Review model: none`
 
-
 ### Requirement: Restart a task
-The conductor SHALL restart a claimed task as attempt `<n>` when the owner writes `restart <repo>#<issue> attempt <n>` in the conductor thread. It MUST first run the wake's identity, board, settings block, repositories and plan-model checks; an identity failure or a wake-wide gap MUST stop the restart before any write, with the gap's owner step.
+The conductor SHALL restart a claimed task as attempt `<n>` when the owner writes `restart <repo>#<issue> attempt <n>` in the conductor thread, and by itself in a wake as "Automatic restart: gate" says. Both SHALL use the same writes. It MUST first run the wake's identity, board, settings block and repositories checks; an identity failure or a wake-wide gap MUST stop the restart before any write, with the gap's owner step.
 
 #### Scenario: Procedure is documented
 - **WHEN** `node scripts/skills.mts validate`, `claude plugin validate .` and `pnpm run check` run
 - **THEN** all pass, `skills/project-conductor/SKILL.md` has a section "Restart a task" and names the command in its description, and `skills/project-conductor/references/run-github.md` has a section `## Restart` with its commands
 
 #### Scenario: Owner restarts a stopped task
-- **WHEN** `o/r#108` is labelled `blocked`, assigned to the agent, with "Attempt" 1 and a "Run thread", and the owner writes `restart o/r#108 attempt 2`
+- **WHEN** `o/r#108` is labelled `blocked`, assigned to the agent, with "Attempt" 1, "Run phase" plan and a "Run thread", and the owner writes `restart o/r#108 attempt 2`
 - **THEN** the item ends with "Attempt" 2, "Run phase" plan, Status "In progress", the agent assigned by a new `assigned` event, a new thread titled `o/r#108 attempt 2` in "Run thread", no `blocked` label, and the `## Restart` report names both threads
 
 #### Scenario: Settings block gap
 - **WHEN** the board readme block has an unknown key and the owner writes a restart command
 - **THEN** nothing is written and the report names the gap with its owner step
 
-
 ### Requirement: Restart a task: report
-The restart SHALL end with a `## Restart` report in the conductor thread naming the item, the attempt, the old and new thread ids, the branch, the writes made, and any stop with the command that resumes it.
+The owner's restart command SHALL end with a `## Restart` report in the conductor thread naming the item, the attempt, its reason, the phase it resumes in, the old and new thread ids, the branch, the writes made, and any stop with the command that resumes it. A restart in a wake SHALL be listed in the wake report instead.
 
 #### Scenario: Stop reported with its resume command
 - **WHEN** a restart to attempt 2 of `o/r#108` stops at a failed write
 - **THEN** the report names the completed writes, the failed write with its error, and `restart o/r#108 attempt 2`
 
-
 ### Requirement: Restart a task: preconditions
-`<n>` MUST be an integer of 2 or more and at most `maxAttempts`. The item MUST be an open issue on the board that the Ready filter counts as a task, in a repository with exactly one T3 project, a default branch and the agent's push permission, and the plan model MUST resolve. A fresh restart SHALL require "Attempt" `<n>` − 1 and the agent assigned; "Run thread" MAY be empty. Any other state MUST stop the restart before any write, with the facts.
+`<n>` MUST be an integer of 2 or more and at most `maxAttempts`. The item MUST be an open issue on the board that the Ready filter counts as a task, in a repository with exactly one T3 project, a default branch and the agent's push permission. A restart that may launch a thread MUST also pass the launch-only checks of "Restart a task: replacement thread". A fresh restart SHALL require "Attempt" `<n>` − 1 and the agent assigned; "Run thread" MAY be empty. Any other state MUST stop the restart before any write, with the facts.
 
 #### Scenario: Above maxAttempts
 - **WHEN** `maxAttempts` is 2 and the owner writes `restart o/r#108 attempt 3`
@@ -723,7 +702,6 @@ The restart SHALL end with a `## Restart` report in the conductor thread naming 
 - **WHEN** Repair stopped `o/r#108` as "work without a thread", so "Run thread" is empty, "Attempt" is 1 and the agent is assigned, and the owner writes `restart o/r#108 attempt 2`
 - **THEN** the restart runs as a fresh one with no old thread
 
-
 ### Requirement: Restart a task: branch
 The restart SHALL use the claimed branch by the Judge's rule: the one linked branch, else the single head of the same-repository closing pull requests. Several linked branches, two such heads or an overflowing list MUST stop the restart before any write.
 
@@ -734,7 +712,6 @@ The restart SHALL use the claimed branch by the Judge's rule: the one linked bra
 #### Scenario: Open pull request, no linked branch
 - **WHEN** the item has no linked branch because its open pull request from `fix/108-x` closes it, and a restart runs
 - **THEN** `fix/108-x` is the branch, its worktree is reused, and no branch is created
-
 
 ### Requirement: Restart a task: resume preconditions
 A resume SHALL require the agent's restart comment for `<n>`, no completion comment for `<n>`, and "Attempt" `<n>` − 1 or `<n>`. When the restart comment for `<n>` exists, the run SHALL be a resume, even if the fresh preconditions also hold. Except in the finish case, a completion comment for `<n>` MUST stop the restart before any write as already restarted.
@@ -747,7 +724,6 @@ A resume SHALL require the agent's restart comment for `<n>`, no completion comm
 - **WHEN** a restart to attempt 2 completed, a later stop labelled the item `blocked`, and the owner writes `restart o/r#108 attempt 2`
 - **THEN** nothing is written and the report says attempt 2 was already restarted and names `restart o/r#108 attempt 3`
 
-
 ### Requirement: Restart a task: finish
 With a completion comment for `<n>`, `blocked` set, "Attempt" `<n>`, "Run thread" equal to the comment's `Thread:`, no agent stop comment newer than it and no unanswered question newer than the claim time, the restart SHALL only remove `blocked`.
 
@@ -759,12 +735,11 @@ With a completion comment for `<n>`, `blocked` set, "Attempt" `<n>`, "Run thread
 - **WHEN** a restart to attempt 2 wrote its completion comment but failed to remove `blocked`, and the owner runs the same command
 - **THEN** only `blocked` is removed, and the new thread is not touched
 
-
 ### Requirement: Restart a task: write order
 The restart SHALL write in this order, reading each write back; a failure MUST stop it with `blocked` kept:
 1. add the label `blocked`;
-2. once per `<n>`, the agent comment `Run restarted by the conductor.`, `Attempt: <n>`, `Previous thread: <id or none>`;
-3. find the branch's worktree (`t3_worktree_list`, else `git worktree list`), stop the old thread (`t3_thread_interrupt`) and archive it, then check the worktree is clean;
+2. once per `<n>`, the agent comment `Run restarted by the conductor.`, `Attempt: <n>`, `Previous thread: <id or none>`, `Reason: <dead, stuck, error or owner>`;
+3. find the branch's worktree (`t3_worktree_list`, else `git worktree list`), stop the old thread (`t3_thread_interrupt`), release its watch on each open pull request of the branch (`unwatch_pull_request`, a failure being reported only) and archive it, then check the worktree is clean and, in `implement` and `care`, holds the branch's remote head;
 4. remove the agent from the assignees.
 
 #### Scenario: Earlier stop taken over
@@ -779,12 +754,19 @@ The restart SHALL write in this order, reading each write back; a failure MUST s
 - **WHEN** the old thread's worktree has uncommitted changes
 - **THEN** the old thread is already stopped and archived, the restart stops at step 3 with `blocked` kept, "Attempt" and the assignees unchanged, and the report names the worktree path and the same restart command
 
+#### Scenario: Worktree behind the remote branch
+- **WHEN** a restart in `implement` finds a clean worktree whose `HEAD` does not contain the branch's remote head
+- **THEN** it stops at step 3 with `blocked` kept, and the report gives the `git pull --ff-only` command for that worktree and the same restart command
+
+#### Scenario: Reason of the owner's command
+- **WHEN** the owner writes `restart o/r#108 attempt 2`
+- **THEN** the restart comment's fourth line is `Reason: owner`
 
 ### Requirement: Restart a task: claim reset
 After the old thread is stopped, the restart SHALL, reading each write back, and a failure MUST stop it with `blocked` kept:
 5. clear "Run thread";
 6. set "Attempt" to `<n>`;
-7. set "Run phase" to plan;
+7. keep "Run phase", and set it to plan only when it is empty;
 8. set Status "In progress";
 9. assign the agent.
 
@@ -792,14 +774,19 @@ After the old thread is stopped, the restart SHALL, reading each write back, and
 - **WHEN** a restart completes
 - **THEN** the issue's latest `assigned` event by the agent for the agent is later than every phase report of the old attempt
 
+#### Scenario: Run phase kept
+- **WHEN** a restart of an item in "Run phase" care completes
+- **THEN** "Run phase" still reads care
 
 ### Requirement: Restart a task: thread launch
 After the claim writes, the restart SHALL, reading each write back, and a failure MUST stop it with `blocked` kept:
 10. keep the branch, or link one as the claim does when there is none;
-11. launch the thread titled `<repo>#<issue> attempt <n>` with the start instruction for attempt `<n>`, in the worktree step 3 found, else as the claim does;
+11. launch the thread titled `<repo>#<issue> attempt <n>` on the model and with the instruction of the resume phase, in the worktree step 3 found, else as the claim does;
 12. write the thread id to "Run thread";
 13. the agent comment `Run restart complete.`, `Attempt: <n>`, `Thread: <id>`;
 14. remove the label `blocked`.
+
+A resume at `<n>` that reuses its replacement thread SHALL skip step 10 and launch nothing at step 11.
 
 #### Scenario: Old worktree reused
 - **WHEN** the old thread's worktree still has the claimed branch checked out
@@ -809,6 +796,9 @@ After the claim writes, the restart SHALL, reading each write back, and a failur
 - **WHEN** the thread launch of step 11 fails
 - **THEN** the item keeps `blocked`, "Attempt" `<n>` and the restart comment, and the report names the error and the same restart command to resume
 
+#### Scenario: Launched in implement
+- **WHEN** a restart to attempt 2 of `o/r#108` in "Run phase" implement launches its thread
+- **THEN** the thread runs on the implement model, its first message is the apply instruction with `Launch key: o/r#108 attempt 2`, `Head:` the remote head and the branch's one change folder, and no second change folder or pull request is opened
 
 ### Requirement: Restart a task: lock kept for a question
 Step 14 MUST keep `blocked` when the agent's newest comment starting with `Question from the task thread.` is newer than the claim time and has no newer `Answer from the task thread.` comment, and the report SHALL say that the new thread waits for the owner, with the owner step to run the same command or remove `blocked` after answering.
@@ -817,14 +807,12 @@ Step 14 MUST keep `blocked` when the agent's newest comment starting with `Quest
 - **WHEN** a resumed restart reaches step 14 and the new thread has posted a question on the issue after the restart comment
 - **THEN** `blocked` stays and the report says the new thread waits for the owner
 
-
 ### Requirement: Restart a task: stops
-A launch-key search that fails, returns a full page or finds several threads MUST stop the restart with `blocked` kept. So MUST a worktree that is the project's main checkout, and a kept branch with no remote ref when no worktree holds it, each with its owner step.
+A launch-key search that fails, returns a full page or finds several threads MUST stop the restart with `blocked` kept and launch nothing. So MUST a worktree that is the project's main checkout, and a kept branch with no remote ref, in `plan` only when no worktree holds it, each with its owner step.
 
 #### Scenario: Several threads with the new launch key
 - **WHEN** a resume's search finds two live threads titled `o/r#108 attempt 2`
 - **THEN** the restart stops with `blocked` kept and launches nothing
-
 
 ### Requirement: Restart a task: resume
 A resume SHALL skip each write whose state already holds, MUST NOT write a second restart comment, and SHALL reuse a live thread titled exactly with the new launch key. It MUST take the old thread only from the comment's `Previous thread:` line and MUST NOT stop or archive a thread titled with the new launch key.
@@ -845,14 +833,16 @@ A resume SHALL skip each write whose state already holds, MUST NOT write a secon
 - **WHEN** a restart to attempt 2 stopped at the launch, and the owner writes `restart o/r#108 attempt 2` again
 - **THEN** no second comment is written, "Attempt" stays 2, one thread titled `o/r#108 attempt 2` is launched, and `blocked` is removed last
 
-
 ### Requirement: Restart a task: resume by attempt
-A resume SHALL decide by "Attempt", never by the thread search: at `<n>` − 1 it runs steps 3, 4, 5 and 9 as a fresh restart; at `<n>` it skips the worktree check and step 4, skips step 5 when "Run thread" names the new thread, and runs step 9 only when the agent is not assigned.
+A resume SHALL decide by "Attempt", never by the thread search, whether the claim was already reset: at `<n>` − 1 it runs steps 3, 4, 5 and 9 as a fresh restart; at `<n>` it checks the worktree only right before a launch at step 11, skips step 4, skips step 5 when there is a replacement thread, and runs step 9 only when the agent is not assigned.
 
 #### Scenario: Search misses the recorded new thread
 - **WHEN** "Attempt" is 2, "Run thread" names the attempt-2 thread, the launch-key search does not return it, and the owner runs the same command
 - **THEN** "Run thread" is not cleared, the agent is not unassigned, and no second thread is launched
 
+#### Scenario: Search finds the replacement
+- **WHEN** "Attempt" is 2, "Run thread" does not name the attempt-2 thread, and the launch-key search finds one live thread titled `o/r#108 attempt 2`
+- **THEN** "Run thread" is not cleared, the agent is not unassigned, and is assigned only when it was not, and the search-found thread is written to "Run thread"
 
 ### Requirement: Restart a task: old thread already gone
 An old thread that is already archived or gone SHALL count as stopped at step 3, and the branch's worktree MUST still be looked up, through git when T3 does not give it. A "Run thread" whose title is not a launch key of this issue MUST NOT be stopped or archived.
@@ -864,7 +854,6 @@ An old thread that is already archived or gone SHALL count as stopped at step 3,
 #### Scenario: Old thread missing
 - **WHEN** "Run thread" names a thread that T3 answers `thread_not_found` for, and its worktree still has the branch checked out
 - **THEN** the worktree is found with `git worktree list` and reused
-
 
 ### Requirement: Drop reports from an earlier attempt
 A collected, well-formed report for a task with a complete claim whose attempt is lower than the item's "Attempt" SHALL be answered `earlier-attempt`, whatever its sender and whether or not the item is labelled `blocked`. The answer MUST write nothing and send nothing, and it MUST NOT stop the task; the wake report lists it.
@@ -881,7 +870,6 @@ A collected, well-formed report for a task with a complete claim whose attempt i
 - **WHEN** R1 is labelled `blocked`, has "Attempt" 2, and an attempt-1 report is collected
 - **THEN** the report is answered `earlier-attempt`, not kept for a later wake
 
-
 ### Requirement: Start instruction: attempt
 The `<attempt>` of the start instruction's launch key, `Attempt:` line and report line SHALL be 1 for a claim and `<n>` for a restart to attempt `<n>`.
 
@@ -889,14 +877,12 @@ The `<attempt>` of the start instruction's launch key, `Attempt:` line and repor
 - **WHEN** a claim launches a thread for `o/r#15`
 - **THEN** its start instruction holds `Launch key: o/r#15 attempt 1`, `Attempt: 1` and `attempt=1` in the report line
 
-
 ### Requirement: Start instruction: restarted attempt
 For attempt 2 or more, the start instruction SHALL hold, before the paragraph that loads the task-run skill, the paragraph: "This is attempt <attempt>; the branch keeps the earlier attempts' work. When it already adds a folder under openspec/changes/, continue in that folder and never add a second one. When it already has an open pull request for this issue, that is the task's pull request: update it and open no other." For attempt 1 it MUST NOT hold it.
 
 #### Scenario: Attempt paragraph only on restart
-- **WHEN** one thread is launched by a claim and another by `restart o/r#108 attempt 2`
+- **WHEN** one thread is launched by a claim and another by `restart o/r#108 attempt 2` for an item in "Run phase" plan
 - **THEN** only the second start instruction holds the attempt paragraph
-
 
 ### Requirement: Attempt printed as a whole number
 The item facts of Repair, the Switch facts, the Claim read-back, the Restart facts and the launch key SHALL print the board's "Attempt" as a whole number, even when GitHub returns it as `1.0`. An unset "Attempt" MUST print as before: empty in the facts, `null` in the Claim read-back, and 1 in the launch key.
@@ -929,14 +915,12 @@ The item facts of Repair, the Switch facts, the Claim read-back, the Restart fac
 - **WHEN** Release write 3 cleared "Attempt"
 - **THEN** the Claim read-back prints `attempt=null`, and write 3 passes
 
-
 ### Requirement: Care on a matching implement report
 When a report has phase implement, "Run phase" is implement, the sender is "Run thread", the attempt is "Attempt", `seq` is 2 and `head` equals the remote head of the claimed branch (the linked branch, or the head branch of the issue's own closing pull request), the conductor SHALL write "Run phase" `care` and read it back, and answer `care`. It MUST NOT wait for the thread to be idle, switch its model or send it anything. A failed write or read-back SHALL be reported and the report judged again at the next wake.
 
 #### Scenario: Matching care report
 - **WHEN** R1 is in "Run phase" implement and its recorded thread sends `phase=implement seq=2` for the current attempt with the claimed branch's remote head
 - **THEN** "Run phase" reads care, the wake's report lists R1 as `care`, and the thread receives no message and no model switch
-
 
 ### Requirement: Switch decision fence
 `skills/project-conductor/references/run-github.md` SHALL hold one documented `jq` decision fence for Switch steps 2 and 3, run twice in the existing order. Without a remote head it prints `stop` with the Stop reason for a later phase or a `seq` mismatch, else `read-head`; the remote head SHALL NOT be read before that. After a successful head read, with the head and the remote head, it prints `stop` for a head mismatch, `wait` for a plan report, `care` for an implement report, else `report-only` "not handled in M1". The integration tests SHALL run that fence. The half-done check's fence (with its `<phase>` argument), the `phase-unknown.txt` check and the Care write fence SHALL also be documented fences that the tests run.
@@ -948,7 +932,6 @@ When a report has phase implement, "Run phase" is implement, the sender is "Run 
 #### Scenario: Wrong seq stops before the head read
 - **WHEN** the fence runs without a remote head for phase implement, "Run phase" implement and `seq` 3
 - **THEN** it prints the `seq` stop, and no head is read
-
 
 ### Requirement: Half-done switch found for an implement report
 When "Run phase" is plan and the "Run thread"'s report for the current "Attempt" has phase implement, Switch's half-done check SHALL match the apply message by its `Launch key:` and `Phase: implement` lines, with any `Head:`; for a plan report it SHALL match both the `Launch key:` and `Head:` lines. On a match the conductor SHALL answer `finish-switch` and write "Run phase" implement and read it back; for an implement report only, it SHALL then judge the same report in the same wake against "Run phase" implement, a stop there recording "Resume in phase: implement". Every stop written later in the same wake for that item SHALL record the "Run phase" last read back for it in the wake, not the board read's value; when a "Run phase" write of the wake for the item (the `finish-switch` write of implement or the `care` write) or its read-back fails, the item SHALL get no continuation and no later stop in that wake, whatever the later report's route (foreign sender and later attempt included), each such report being answered `phase-unknown`. A plan report's `finish-switch` SHALL end there, as today.
@@ -977,3 +960,144 @@ When "Run phase" is plan and the "Run thread"'s report for the current "Attempt"
 - **WHEN** the `care` read-back of an item fails and a later report of that item from a foreign sender is judged in the same wake
 - **THEN** it is answered `phase-unknown`, no stop comment is written, and the Wake report lists `phase-unknown` for it
 
+### Requirement: Restart a task: replacement thread
+The replacement thread is a live thread titled exactly with the new launch key. A resume at "Attempt" `<n>` SHALL look for it before any launch-only check: the thread "Run thread" names, else the launch-key search. When there is exactly one, the restart MUST reuse it, record it in "Run thread" and run no launch-only check. A search that fails, returns a full page or finds several threads MUST stop this resume with `blocked` on the issue and nothing else written.
+
+The launch-only checks are: the model of the resume phase resolves, the conditions of "Restart a task: resume phase" hold, and in `implement` and `care` the remote head and the change folder are read. A fresh restart, a resume at `<n>` − 1 and a resume at `<n>` without a replacement thread may launch a thread and MUST run them before any write. A fresh restart and a resume at `<n>` − 1 search only at step 11, and reuse the one live thread found there. A finish launches nothing and MUST NOT run them.
+
+#### Scenario: Replacement found by the search
+- **WHEN** a resume at "Attempt" 2 has no live "Run thread", the launch-key search finds one live thread titled `o/r#108 attempt 2`, and the model of the resume phase does not resolve
+- **THEN** the restart reuses that thread, writes it to "Run thread", resolves no model, reads no head or change folder, and removes `blocked` last
+
+#### Scenario: No replacement
+- **WHEN** a resume at "Attempt" 2 has no live "Run thread", the search finds no thread, and the model of the resume phase does not resolve
+- **THEN** the restart stops with the model's owner step, writes nothing and launches nothing
+
+#### Scenario: Search fails before the checks
+- **WHEN** a resume at "Attempt" 2 has no live "Run thread" and the launch-key search fails
+- **THEN** the issue has `blocked`, nothing else is written, and no thread is launched
+
+### Requirement: Restart a task: resume phase
+Every restart, the owner's command and the wake's alike, SHALL resume in the item's "Run phase". A thread it launches SHALL get:
+- `plan` or empty: the plan model and the start instruction for attempt `<n>`;
+- `implement` or `care`: the implement model and the apply instruction, with `Launch key:` for attempt `<n>`, `Head:` the remote head of the claimed branch, and the branch's one change folder.
+
+In `implement` and `care` the restart MUST stop before any write when the item has no claimed branch, the branch has no remote head, it has pull requests of the same repository and none is open, or "Run phase" is care and it has none. Any other "Run phase" MUST stop it too. These conditions SHALL NOT be checked on a finish, or when a resume at `<n>` reuses its replacement thread.
+
+#### Scenario: Restart in plan
+- **WHEN** an item in "Run phase" plan is restarted as attempt 2
+- **THEN** its thread runs on the plan model with the start instruction for attempt 2
+
+#### Scenario: Restart in care
+- **WHEN** an item in "Run phase" care with an open pull request and a missing thread is restarted as attempt 2
+- **THEN** its thread runs on the implement model with the apply instruction, "Run phase" stays care, and the thread arms or watches that pull request again
+
+#### Scenario: Pull request closed
+- **WHEN** an item in "Run phase" implement has one pull request from its branch and it is closed without a merge
+- **THEN** the restart writes none of its writes; the owner's command reports the reason, and a wake stops the item with it
+
+#### Scenario: Owner restarts in implement
+- **WHEN** the owner writes `restart o/r#108 attempt 2` for an item in "Run phase" implement
+- **THEN** the thread is launched as a wake would launch it, and "Run phase" stays implement
+
+### Requirement: Restart a task: resume change folder
+In `implement` and `care` the branch's change folder SHALL be the one folder directly under `openspec/changes/` or `openspec/changes/archive/` that the tree of the remote head holds and the tree of its merge base with the default branch does not. None or several MUST stop the restart with Switch's reasons. The apply instruction's `Change folder:` line SHALL name that folder, and its first line the change's name, without `archive/` and the date prefix. The folder MUST be read before any write, and again after the old thread stopped. Neither read is made on a finish, or when a resume at `<n>` reuses its replacement thread.
+
+#### Scenario: Archived change
+- **WHEN** the branch adds only `openspec/changes/archive/2026-12-06-add-widget/`
+- **THEN** the first line names `add-widget`, and the instruction holds `Change folder: openspec/changes/archive/2026-12-06-add-widget/`
+
+#### Scenario: Several change folders
+- **WHEN** the branch adds `openspec/changes/add-widget/` and `openspec/changes/fix-judge/`
+- **THEN** the restart stops and names both
+
+### Requirement: Stuck threads
+After Advance and before Start, a wake SHALL judge each live thread of an item that Repair left `ok` or `recorded`, in "Run phase" plan or implement. A thread is stuck when it is not running, has no pending request and no background work, and its newest activity is older than 2 × `reconcileMinutes`. A thread whose newest turn ended `failed` is stuck at once, with the reason `error`, unless it runs again or has a pending request. Its newest activity is the newest of its last activity item and its newest run's times; the thread's own `updatedAt` MUST NOT be used. A stuck thread's item goes through "Automatic restart: gate".
+
+An item labelled `blocked`, one in `care`, and one whose pull request body says that the owner ended the current attempt's care MUST NOT be judged stuck.
+
+#### Scenario: Running thread
+- **WHEN** the thread has an active run that started 5 hours ago
+- **THEN** it is not restarted
+
+#### Scenario: Waiting on a pending request
+- **WHEN** an idle thread unchanged for 5 hours has a pending request
+- **THEN** it is not restarted
+
+#### Scenario: In care
+- **WHEN** an item is in "Run phase" care with an open pull request and its thread is unchanged for 5 hours
+- **THEN** it is not restarted
+
+#### Scenario: Idle for less than the stuck time
+- **WHEN** `reconcileMinutes` is 30 and an idle thread in implement last changed 59 minutes ago
+- **THEN** it is not restarted
+
+#### Scenario: Idle for longer than the stuck time
+- **WHEN** `reconcileMinutes` is 30 and an idle thread in implement with no pending request last changed 61 minutes ago
+- **THEN** its item is restarted with the reason `stuck`
+
+#### Scenario: Newest turn failed
+- **WHEN** the newest turn of a thread in plan ended `failed` a minute ago
+- **THEN** its item is restarted with the reason `error`
+
+#### Scenario: Owner took the pull request over
+- **WHEN** an item in implement has an open pull request whose body holds `Care: attempt 1; ended by the owner.`, "Attempt" is 1 and its thread is idle for 5 hours
+- **THEN** the item is not restarted
+
+### Requirement: Stuck threads: reports come first
+The Stuck step SHALL NOT run in a wake in which Advance did not run. It MUST skip an item whose reports could not be read in this wake, and one with a judged report whose route is not `recorded`, `superseded`, `earlier-attempt` or `handled`.
+
+#### Scenario: Report not answered yet
+- **WHEN** a planned thread is idle for 2 hours and its matching plan report was answered in this wake with a failed model switch
+- **THEN** the item is skipped by the Stuck step, and the report is judged again at the next wake
+
+#### Scenario: Implement model does not resolve
+- **WHEN** the implement model does not resolve, so Advance does not run
+- **THEN** no thread is judged stuck, and the report says why
+
+### Requirement: Automatic restart: gate
+For a dead or stuck item, a wake SHALL decide in this order:
+1. a wake-wide gap, or a repository without exactly one T3 project, a default branch or push: report the item with the owner step, and write nothing;
+2. a fact changed since the board read, or a read that failed: unknown, write nothing;
+3. the owner ended care of the current attempt: leave a stuck item alone, and stop a dead one;
+4. "Automatic restart: once per attempt" forbids it: stop;
+5. "Attempt" + 1 is above `maxAttempts`: stop, with "attempts used up: <Attempt> of <maxAttempts>";
+6. "Attempt" empty, the agent not assigned, or another precondition of "Restart a task" that does not hold: stop with that reason;
+7. the model of the resume phase does not resolve: report the item with the owner step, and write nothing;
+8. otherwise restart it as a fresh restart to "Attempt" + 1.
+
+For a stuck item the thread MUST be read and judged again right before the first write. A stop SHALL write the label `blocked` and the comment of Repair's stops, with `Step: Repair.` for a dead item and `Step: Restart.` for a stuck one, its reason starting with what was found. A failed restart MUST keep `blocked` and be reported with its completed writes and the owner's command that resumes it, and it stops that item, never the wake.
+
+#### Scenario: Settings block gap
+- **WHEN** a "Run thread" is missing and the settings block has an unknown key
+- **THEN** the item is reported with the gap's owner step, and nothing is written for it
+
+#### Scenario: Thread works again
+- **WHEN** a thread judged stuck starts a turn before the restart's first write
+- **THEN** nothing is written, and the thread is not interrupted
+
+#### Scenario: Stuck with the attempts used up
+- **WHEN** an item's thread is stuck, "Attempt" is 2 and `maxAttempts` is 2
+- **THEN** the item gets `blocked` and a comment with `Step: Restart.` and "attempts used up: 2 of 2", and its thread is neither interrupted nor archived
+
+#### Scenario: No change folder in implement
+- **WHEN** a dead item in implement has a branch that adds no change folder
+- **THEN** the item is stopped with that reason, and no thread is launched
+
+### Requirement: Automatic restart: once per attempt
+A wake SHALL NOT start an attempt `<n>` for which the agent's restart comment exists, and SHALL NOT resume an unfinished restart. When such an item is dead or stuck and not `blocked`, it MUST be stopped with a reason that names the command `restart <repo>#<issue> attempt <n>`. The same holds when the restart to the current "Attempt" has no completion comment.
+
+#### Scenario: Two wakes in a row
+- **WHEN** a wake restarted an item as attempt 2 and the next wake runs
+- **THEN** the second wake finds the new thread live and restarts nothing
+
+#### Scenario: Restart comment present
+- **WHEN** "Attempt" is 1, "Run thread" is archived, the agent's restart comment for attempt 2 exists and `blocked` was removed by hand
+- **THEN** no thread is launched, and the item is stopped with a reason that names `restart o/r#7 attempt 2`
+
+### Requirement: Restart decision fences
+`skills/project-conductor/references/run-github.md` SHALL hold documented fences for the decision on a set "Run thread", the stuck decision, the skip of items with open reports, the resume phase, the change folder, the gate and the slot count. The integration tests SHALL run those fences on fixtures.
+
+#### Scenario: Fences run by the tests
+- **WHEN** `pnpm run test:integration` runs
+- **THEN** it extracts each of these fences from `run-github.md` and runs it on fixtures of dead, stuck, waiting, running and exhausted items

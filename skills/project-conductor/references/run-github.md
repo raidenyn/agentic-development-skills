@@ -29,10 +29,10 @@ Always pass `--repo <repo>` to `gh issue`, `gh pr` and `gh label`, with the item
 
 ## Preflight
 
-Read all of this before Repair, Settle, Advance and Start. Run the parts in this order: [Identity](#identity), [The board](#the-board) (its fields), the [Board](#board) read, the [Settings block](#settings-block) with the second half of the identity check, then [Repositories](#repositories). The [Ready filter](#ready-filter) runs last, on the board read and `<work>/repos.json`. Anchor: `#preflight`.
+Read all of this before Repair, Settle, Advance, Stuck and Start. Run the parts in this order: [Identity](#identity), [The board](#the-board) (its fields), the [Board](#board) read, the [Settings block](#settings-block) with the second half of the identity check, then [Repositories](#repositories). The [Ready filter](#ready-filter) runs last, on the board read and `<work>/repos.json`. Anchor: `#preflight`.
 
-- **An identity failure** means the wake writes nothing at all: no Repair, no Settle, no Advance, no Start. The report names the fix.
-- **A wake-wide gap** means Advance and Start write nothing in this wake, and the report names the gap and its owner step. The wake-wide gaps are: `gh` not logged in or without the `project` scope, a missing or misnamed board field or option, a failed board read, and any `gap` line of the [settings block](#settings-block).
+- **An identity failure** means the wake writes nothing at all: no Repair, no Settle, no Advance, no Stuck, no Start. The report names the fix.
+- **A wake-wide gap** means Advance, Stuck and Start write nothing in this wake, and the report names the gap and its owner step. The wake-wide gaps are: `gh` not logged in or without the `project` scope, a missing or misnamed board field or option, a failed board read, and any `gap` line of the [settings block](#settings-block).
 - **A repository finding** of [Repositories](#repositories) (a repository that cannot be read, no push permission, no T3 project or several) is not wake-wide. It stops only the starts of that repository's items: they are reported, and the items of other repositories go on. Advance, Repair and Settle follow their own rules for them.
 - **A failed `t3_project_list`** is a gap for Start only: no task can be launched without a project, so Start writes nothing in this wake. Advance needs no project and goes on.
 
@@ -192,7 +192,7 @@ jq -r '.gaps[] | "gap \(.)"' <work>/settings-parsed.json            # any line i
 | `gap out-of-range:reconcileMinutes=<value> (1 to 1440)` | "Set `reconcileMinutes` in the board readme block to a whole number from 1 to 1440." |
 | `gap missing-conductor` | "Add `conductor: <conductor id>` to the board readme block, or run the onboarding procedure of project-conductor in this thread." |
 
-Every `gap` line is a settings gap: Advance and Start write nothing in this wake.
+Every `gap` line is a settings gap: Advance, Stuck and Start write nothing in this wake.
 
 **The second half of the identity check.** The block's `conductor` must equal this thread's own id:
 
@@ -247,7 +247,7 @@ The label `blocked` is not read here. It is created per repository, the first ti
 
 ## Models
 
-Resolve a model line of the [settings block](#settings-block) into the `modelSelection` that `t3_thread_launch` and `t3_thread_configure` take. Resolve only the roles the step uses: plan for Start, implement for Advance. Never resolve review in a wake. Anchor: `#models`.
+Resolve a model line of the [settings block](#settings-block) into the `modelSelection` that `t3_thread_launch` and `t3_thread_configure` take. Resolve only the roles the step uses: plan for Start, implement for Advance, and for a restart that may launch a thread the role of its [resume phase](#resume-phase). Never resolve review in a wake. Anchor: `#models`.
 
 The cell of a role is `.model.<role>` in `<work>/settings.json`: the value of the line `model.<role>` of the board readme block. It is `<providerInstanceId>/<model id>#<effort>`.
 
@@ -370,7 +370,7 @@ done
 [ "$ok" = 1 ] && jq -s . <work>/board.jsonl > <work>/board.json && echo "board read"
 ```
 
-No `board read` line: the read failed. Advance and Start write nothing in this wake, and the report names the error as a gap. A partial board is never judged. Without the readme there is no `conductor` either, so the identity check fails and the wake writes nothing.
+No `board read` line: the read failed. Advance, Stuck and Start write nothing in this wake, and the report names the error as a gap. A partial board is never judged. Without the readme there is no `conductor` either, so the identity check fails and the wake writes nothing.
 
 Each item holds its `id` (the item id that `gh project item-edit --id` takes), its `type`, `isArchived` (true for an item archived on the board; a missing value counts as false), the five field values (`status`, `phase`, `runPhase`, `attempt`, `runThread`; `null` when unset) and its `content`. An issue's `content.repository.nameWithOwner` is its `<repo>`, and `content.repository.owner.login` its `<owner>`. A draft item has `content.__typename` `DraftIssue` and no number. Every nested list has `totalCount` beside its `nodes`, so a list longer than its page is seen.
 
@@ -480,9 +480,9 @@ The fixtures in `openspec/changes/conductor-owns-the-board/evidence/fixtures/` p
 
 ## Repair
 
-Repair finds claims that a wake left half-made, and finishes or undoes them. It runs first, in every wake that passes the identity check of [Preflight](#preflight), also when the [settings block](#settings-block) or a board field has a gap: it needs no setting. It needs the board read whole, so a failed board read skips it. Anchor: `#repair`.
+Repair finds claims that a wake left half-made, and finishes or undoes them. It runs first, in every wake that passes the identity check of [Preflight](#preflight), also when the [settings block](#settings-block) or a board field has a gap: Repair's other items need no setting, but a dead item needs the settings block and is only reported when the block has a gap. It needs the board read whole, so a failed board read skips it. It starts by emptying the three lists that [Advance](#reports) and [Slots](#slots) read by item, `<work>/dead.txt`, `<work>/restarted.txt` and `<work>/stopped.txt`, one `<repo>#<issue>` per line: `: > <work>/dead.txt; : > <work>/restarted.txt; : > <work>/stopped.txt`. Anchor: `#repair`.
 
-Every line of Repair goes to `<work>/repair.tsv`, one per item, as `<repo>#<issue>\t<action>\t<detail>`. Every write that succeeds also runs `touch <work>/wrote`. Save the re-read query and `reread` of [Look before claiming](#look-before-claiming) first: Repair uses them too.
+Every line of Repair goes to `<work>/repair.tsv`, one per item, as `<repo>#<issue>\t<action>\t<detail>`. `<f>` is `<owner>-<name>-<issue>`. Every write that succeeds also runs `touch <work>/wrote`. Save the re-read query and `reread` of [Look before claiming](#look-before-claiming) first: Repair uses them too.
 
 ### Repair scope
 
@@ -528,24 +528,46 @@ Take the first row that applies. The thread lookups:
 - **"Run thread" set.** Call `t3_thread_read` with `threadId` the "Run thread" and `limit` 1. Only the error code `thread_not_found` means the thread is missing. Any other error is unknown. On an answer, read `thread.archived` and `thread.title`.
 - **"Run thread" empty.** Call `t3_thread_search` with `query` the launch key, `projectId` `<project of repo>` and `limit` 50. An error is unknown. An answer with 50 `matches` is unknown too, because more may exist. The exact matches are the `matches[]` whose `title` equals the launch key, character for character.
 
+When "Run thread" is set, save the answer of `t3_thread_read` as `<work>/run-thread-<f>.json`, or, for an error, `{"error": "<code>"}`, and one fence decides rows 2, 3 and 4 to 6a, reading the item's `linkedBranches` from `<work>/board.json`:
+
+```bash
+jq -r --arg id '<run thread>' --arg key '<launch key>' --arg repo '<repo>' --argjson issue <issue> \
+  --slurpfile board <work>/board.json '
+  ([$board[0][] | select(.content.repository.nameWithOwner == $repo and .content.number == $issue)][0]
+    // {content: {linkedBranches: {totalCount: 0, nodes: []}}}) as $item
+  | $item.content.linkedBranches as $b
+  | if $b.totalCount > ($b.nodes | length) then "unknown linked branches overflow"
+  elif $b.totalCount > 1 then "stopped several linked branches: \([ $b.nodes[].ref.name ] | join(" "))"
+  elif .error == "thread_not_found" then "dead Run thread \($id) is missing"
+  elif .error != null then "unknown \(.error)"
+  elif .thread.title != $key then "stopped Run thread \($id) is titled \(.thread.title), not \($key)"
+  elif .thread.archived then "dead Run thread \($id) is archived"
+  else "ok" end' <work>/run-thread-<f>.json
+```
+
+`ok` needs nothing. A `dead` item, from this fence or from row 10 or 12, is appended to `<work>/dead.txt` before the gate, then goes through [Automatic restart](#automatic-restart) with its why, the reason `dead` and Step `Repair`; its action is `restarted` when the gate starts it. A `stopped` line of this fence is [Stop without a report](#stop-without-a-report), with its `<title>` normalized as that section says, and an `unknown` line is `unknown`, with the error.
+
+**A set thread is decided first.** When "Run thread" is set, run the fence and decide its liveness before the repository gate of row 1. The fence applies rows 2 and 3 first, so a linked-branch overflow is `unknown` and several linked branches are `stopped` before any dead classification: incomplete branch data never triggers a `blocked` stop. Only then is a `dead` verdict appended to `<work>/dead.txt` and handed to [Automatic restart](#automatic-restart) whatever the repository facts, so Advance still answers its reports "its thread is gone"; the gate's own repository row then makes that restart `report-only`. A `stopped` or `unknown` verdict from a repository without a project or with several is still only reported, never written, so a set thread is never searched without a `projectId`. Only an `ok` verdict meets row 1, and only an empty "Run thread" reaches rows 7 to 12.
+
 | # | Found | Action in `repair.tsv` |
 |---|---|---|
-| 1 | `<project of repo>` is `null`: the repository has no T3 project, or several | `report-only`, "no T3 project for `<repo>`" or "several T3 projects for `<repo>`: <ids>". Never searched without a `projectId`, never released, never stopped. When `t3_project_list` failed, the detail is "the T3 projects could not be listed". A repository whose `default` is `null` (it cannot be read) is `report-only` too |
+| 1 | after the set-thread liveness verdict, `<project of repo>` is `null`: the repository has no T3 project, or several | `report-only`, "no T3 project for `<repo>`" or "several T3 projects for `<repo>`: <ids>". Never searched without a `projectId`, never released, never stopped. When `t3_project_list` failed, the detail is "the T3 projects could not be listed". A repository whose `default` is `null` (it cannot be read) is `report-only` too |
 | 2 | linked branches overflow their page, whatever "Run thread" holds | `unknown`, "linked branches overflow" |
 | 3 | more than one linked branch, whatever "Run thread" holds | `stopped`, reason "several linked branches: <names>" |
 | 4 | "Run thread" set; the read fails with another error than `thread_not_found` | `unknown`, with the error |
 | 5 | "Run thread" set; the thread exists, `archived` is false, and its title is the launch key | `ok`: nothing is written. A live thread whose branch has no commit yet is left alone |
-| 6 | "Run thread" set; `thread_not_found`, `archived` true, or another title | `stopped`: [Stop without a report](#stop-without-a-report), reason "Run thread <id> is missing", "Run thread <id> is archived" or "Run thread <id> is titled <title>, not <launch key>" |
+| 6 | "Run thread" set; `thread_not_found`, or archived with the launch key as its title | `dead`, why "Run thread <id> is missing" or "Run thread <id> is archived": [Automatic restart](#automatic-restart), with the reason `dead` and Step `Repair`. Its action is `restarted` when the gate starts it |
+| 6a | "Run thread" set; another title, archived or not | `stopped`: [Stop without a report](#stop-without-a-report), reason "Run thread <id> is titled <title>, not <launch key>" |
 | 7 | "Run thread" empty; the search fails or returns 50 matches | `unknown`, with the error or "50 matches" |
 | 8 | "Run thread" empty; more than one exact match | `stopped`, reason "several threads have the launch key <launch key>: <ids>" |
 | 9 | "Run thread" empty; one exact match | `recorded`: [Record the thread](#record-the-thread) |
-| 10 | "Run thread" empty; no exact match; no linked branch, and a closing pull request that is not cross-repository | `stopped`, reason "work without a thread" |
+| 10 | "Run thread" empty; no exact match; no linked branch, and a closing pull request that is not cross-repository | `dead`, why "work without a thread": [Automatic restart](#automatic-restart) |
 | 11 | "Run thread" empty; no exact match; no linked branch and no such pull request | `released`: [Release](#release), without its first write |
-| 12 | "Run thread" empty; no exact match; one linked branch | run the two [branch checks](#release). Both print `0`: `released`. Either prints more: `stopped`, reason "work without a thread". Either fails: `unknown`, with the error |
+| 12 | "Run thread" empty; no exact match; one linked branch | run the two [branch checks](#release). Both print `0`: `released`. Either prints more: `dead`, why "work without a thread": [Automatic restart](#automatic-restart). Either fails: `unknown`, with the error |
 
 "No match" can still be wrong, because the search is not exhaustive. A release is safe anyway: Start launches with `clientRequestId` set to the launch key, which returns the existing thread instead of a second one, and the launch's read-back then records it.
 
-**Look before the first write.** Before the first write of a `recorded`, `released` or `stopped` item, read it again with `reread <owner> <name> <issue> <work>/repair-<owner>-<name>-<issue>.json`. The scope must still print `repair` for it, and these facts must equal the board read: "Run thread", "Attempt", "Run phase", Status, the assignees and the linked branches:
+**Look before the first write.** Before the first write of a `recorded`, `released`, `stopped` or `dead` item, read it again with `reread <owner> <name> <issue> <work>/repair-<owner>-<name>-<issue>.json`. The scope must still print `repair` for it, and these facts must equal the board read: "Run thread", "Attempt", "Run phase", Status, the assignees and the linked branches:
 
 ```bash
 facts='map({runThread, attempt, runPhase, status, a: [.content.assignees.nodes[].login], b: [.content.linkedBranches.nodes[].ref.name]})'
@@ -647,7 +669,7 @@ jq -r '(now - 7 * 86400) as $since
 
 Take the items one at a time. `<run thread>` is the third column.
 
-1. **The thread.** Call `t3_thread_read` with `threadId` `<run thread>` and `limit` 1. An error is `unknown`, with the error; `thread_not_found` is `skip`, "Run thread <id> is missing" (Repair stops an open item for it). `<branch>` is `thread.branch`, and `<settled>` is `thread.settled`. An empty or missing `branch` is `skip`, "the thread has no branch": the API ignores an empty `head` filter, so it would return every pull request.
+1. **The thread.** Call `t3_thread_read` with `threadId` `<run thread>` and `limit` 1. An error is `unknown`, with the error; `thread_not_found` is `skip`, "Run thread <id> is missing" (Repair handles an open item for it). `<branch>` is `thread.branch`, and `<settled>` is `thread.settled`. An empty or missing `branch` is `skip`, "the thread has no branch": the API ignores an empty `head` filter, so it would return every pull request.
 2. **The merged pull request.** Look on GitHub, by the branch:
 
    ```bash
@@ -681,7 +703,7 @@ Step 3 runs whatever the thread's state, so a wake that died between settling an
 
 ## Read again
 
-When `<work>/wrote` exists, Repair or Settle changed the board. Read the board again, as in [Board](#board), into the same `<work>/board.json`, and run the [Ready filter](#ready-filter) again into `<work>/filter.txt`, before the end-of-board check, Advance and Start. `<work>/repos.json` is kept. A failed read again is a failed board read: Advance and Start write nothing in this wake. Without `<work>/wrote`, the first read stands. Anchor: `#read-again`.
+When `<work>/wrote` exists, Repair or Settle changed the board. Read the board again, as in [Board](#board), into the same `<work>/board.json`, and run the [Ready filter](#ready-filter) again into `<work>/filter.txt`, before the end-of-board check, Advance, Stuck and Start. `<work>/repos.json` is kept. A failed read again is a failed board read: Advance, Stuck and Start write nothing in this wake. Without `<work>/wrote`, the first read stands. Anchor: `#read-again`.
 
 ## Claim
 
@@ -689,19 +711,24 @@ Claim the `start` lines of the filter in the order of [Slots](#slots), while a s
 
 ### Slots
 
-In use is every open board issue that is not archived on the board and is assigned to `<agent>` or has a non-empty "Run thread", whatever its Status and repository. An issue whose assignees overflow their page counts as in use:
+In use is every open board issue that is not archived on the board and is assigned to `<agent>` or has a non-empty "Run thread", whatever its Status and repository, and every open, non-archived board issue whose `<repo>#<issue>` is in `<work>/restarted.txt`, whatever its labels, assignees and "Run thread": a restart takes no new slot, and its item stays in use also when the restart failed and left `blocked`; the refreshed board is the scope, so a restarted item it no longer holds open and unarchived adds nothing. A confirmed stop in this wake puts its `<repo>#<issue>` in `<work>/stopped.txt`; that item is out of use, since a blocked item waits for the owner, unless its restart reached write 1 and `restarted.txt` also names it. The count is by item, so an item in both counts once. An issue whose assignees overflow their page counts as in use:
 
 ```bash
-jq -r --arg agent <agent> '[.[] | select(.isArchived != true and .content.__typename == "Issue" and .content.state == "OPEN")
-  | select(any(.content.assignees.nodes[]; .login == $agent)
-           or .content.assignees.totalCount > (.content.assignees.nodes | length)
-           or ((.runThread.text // "") != ""))
-  | select((.content.labels.totalCount == (.content.labels.nodes | length) and any(.content.labels.nodes[]; (.name | ascii_downcase) == "blocked")) | not)
+jq -r --arg agent <agent> --rawfile restarted <work>/restarted.txt --rawfile stopped <work>/stopped.txt '[.[]
+  | select(.isArchived != true and .content.__typename == "Issue" and .content.state == "OPEN")
+  | ("\(.content.repository.nameWithOwner)#\(.content.number)") as $k
+  | select(($k | IN($restarted | split("\n")[]))
+      or ((($k | IN($stopped | split("\n")[])) | not)
+          and ((any(.content.assignees.nodes[]; .login == $agent)
+                or .content.assignees.totalCount > (.content.assignees.nodes | length)
+                or ((.runThread.text // "") != ""))
+               and ((.content.labels.totalCount == (.content.labels.nodes | length)
+                     and any(.content.labels.nodes[]; (.name | ascii_downcase) == "blocked")) | not))))
 ] | length' <work>/board.json      # <in use>
 grep ' start$' <work>/filter.txt | cut -d' ' -f1 | LC_ALL=C sort -t'#' -k1,1f -k2,2n   # the candidates, in order
 ```
 
-An issue labelled `blocked` is not in use, whoever added the label: it waits for the owner. An issue whose labels overflow their page stays in use. On `board-slots.json` of the change `ask-owner-in-task-thread` (its evidence), with `--arg agent raidenyn-shadow`, the count is `1`: the item labelled `Blocked` is not in use; on `board-slots-overflow.json`, where the `Blocked` label sits on an overflowing page (`totalCount` 2, one node), it is `2`.
+An issue labelled `blocked` is not in use, whoever added the label: it waits for the owner, unless its restart reached write 1. An item this wake stopped is not in use even when the pre-stop board read still shows it assigned or with a "Run thread", unless its restart reached write 1. An issue whose labels overflow their page stays in use. On `board-slots.json` of the change `ask-owner-in-task-thread` (its evidence), with `--arg agent raidenyn-shadow` and empty `restarted.txt` and `stopped.txt`, the count is `1`: the item labelled `Blocked` is not in use; on `board-slots-overflow.json`, where the `Blocked` label sits on an overflowing page (`totalCount` 2, one node), it is `2`.
 
 The candidates are taken in ascending order of repository `nameWithOwner`, compared without case, then issue number: `a/x#7` comes before `b/y#1`, and `a/x#7` before `a/x#12`.
 
@@ -836,13 +863,13 @@ jq -r '.[0] | "assignees=\([.content.assignees.nodes[].login] | join(",")) statu
 
 ## Restart
 
-The owner restarts a claimed task as a new attempt by writing `restart <repo>#<issue> attempt <n>` in the conductor thread, such as `restart raidenyn-shadow/task-run-scratch#15 attempt 2`. The restart stops the old thread, resets the claim, so its claim time is new, and launches a thread titled `<repo>#<issue> attempt <n>` on the claimed branch. Naming `<n>` makes the command idempotent: the same command after a failure resumes, and a typo cannot jump two attempts. It runs only on this command, never as part of a wake. Anchor: `#restart`.
+The owner's command `restart <repo>#<issue> attempt <n>` in the conductor thread, such as `restart raidenyn-shadow/task-run-scratch#15 attempt 2`, or [Automatic restart](#automatic-restart) in a wake, starts a restart of a claimed task as a new attempt. The restart stops the old thread, resets the claim, so its claim time is new, and launches a thread titled `<repo>#<issue> attempt <n>` on the claimed branch. Naming `<n>` makes the command idempotent: the same command after a failure resumes, and a typo cannot jump two attempts. Every restart resumes in the item's "Run phase". To plan again, the owner sets "Run phase" to `plan` first, while the change is not archived. Anchor: `#restart`.
 
 `<n>` is the attempt of the command, and `<new key>` is `<repo>#<issue> attempt <n>`. `<work>` is a folder of this restart in the scratchpad, such as `<scratchpad>/restart`. `<f>` is `<owner>-<name>-<issue>`.
 
 ### Restart preflight
 
-Run [Identity](#identity), [The board](#the-board), the [Board](#board) read, the [Settings block](#settings-block) with the second half of the identity check, [Repositories](#repositories) and [Models](#models) for the plan role only, as "Check the triggers" does. An identity failure or a [wake-wide gap](#preflight) stops the restart before any write: the report names the gap with its owner step. Nothing else of a wake runs. Then run the [Ready filter](#ready-filter) on `<work>/board.json` into `<work>/filter.txt`.
+Run [Identity](#identity), [The board](#the-board), the [Board](#board) read, the [Settings block](#settings-block) with the second half of the identity check and [Repositories](#repositories), as "Check the triggers" does. An identity failure or a [wake-wide gap](#preflight) stops the restart before any write: the report names the gap with its owner step. Nothing else of a wake runs. Then run the [Ready filter](#ready-filter) on `<work>/board.json` into `<work>/filter.txt`. This preflight resolves no model: [Restart mode](#restart-mode) first decides whether the restart may launch a thread, and only then does a [resume phase](#resume-phase) and its model come in.
 
 Read the item again with `reread <owner> <name> <issue> <work>/restart-<f>.json`, saving `reread` first as in [Look before claiming](#look-before-claiming). A failed read stops the restart. Read the agent's comments on the issue:
 
@@ -870,7 +897,7 @@ Print the item's facts and its claimed branch, by the Judge's rule (the one link
 
 ```bash
 jq -r --arg agent <agent> '.[0] | .content as $c
-  | "attempt=\(.attempt.number | if . == null then "" else floor end) run-thread=\(.runThread.text // "") run-phase=\(.runPhase.name // "") status=\(.status.name // "")",
+  | "attempt=\(.attempt.number | if . == null then "" elif (. | type) != "number" or . <= 0 or . != (. | floor) then "invalid" else floor end) run-thread=\(.runThread.text // "") run-phase=\(.runPhase.name // "") status=\(.status.name // "")",
     "state=\($c.state) assigned=\(any($c.assignees.nodes[]; .login == $agent))",
     "blocked=\(any($c.labels.nodes[]; (.name | ascii_downcase) == "blocked"))",
     (if $c.linkedBranches.totalCount > ($c.linkedBranches.nodes | length)
@@ -885,18 +912,9 @@ jq -r --arg agent <agent> '.[0] | .content as $c
 
 `branch=` with a name is `<branch>`, the branch write 3 and write 10 use; `branch=` alone means the item has no claimed branch, so write 3 looks up no worktree and write 10 creates one. A `branch-stop` line stops the restart.
 
-### Restart preconditions
+### Restart mode
 
-Each of these must hold, else the restart stops with the reason and writes nothing:
-
-- `restart-<f>.json` holds one item, and its issue is open.
-- The item's line in `<work>/filter.txt` is a task: its third word, else its second, as the [Judge](#judge) reads it, is not `not-task`, `closed`, `plan-item`, `planning` or `outline`. A Status of "In progress" prints `skip not-ready`, which is a task.
-- Its entry in `<work>/repos.json` has a `projectId` (exactly one T3 project), a `default` and `push` `true`. Otherwise the owner step of [Repositories](#repositories).
-- The plan model resolves by [Models](#models). Otherwise its owner step.
-- `<n>` is an integer, 2 or more, and at most `maxAttempts`. Above it, the owner step is "Raise `maxAttempts` in the board readme block, then run the same command."
-- The facts print no `branch-stop` line. Several linked branches or pull request heads are named.
-
-Then decide the mode, by the first row that applies:
+Before any [Resume phase](#resume-phase) read or model check, decide the mode, by the first row that applies:
 
 | # | Found | Mode |
 |---|---|---|
@@ -908,6 +926,10 @@ Then decide the mode, by the first row that applies:
 
 A restart that stopped before its restart comment was written meets row 4 and runs as a fresh one. A not restartable item gets no write.
 
+An `attempt=invalid` facts line means "Attempt" is not a positive whole number. The restart is not restartable, with the gate's reason "Attempt is not a positive whole number"; `1.0` still prints `attempt=1` and restarts normally. The owner's command shares this validation with the [gate](#automatic-restart), so a recorded fractional attempt never qualifies for the next one.
+
+A **finish** retry launches nothing: it runs only write 14, so it reads no [Resume phase](#resume-phase) and resolves no model. A **fresh** restart launches a thread. A **resume** reuses a thread when "Run thread" names one that `t3_thread_read` shows not archived with exactly the title `<new key>`, or when [Find the replacement](#find-the-replacement) finds exactly one live thread titled `<new key>` even though "Run thread" does not name it; that search runs before the Resume phase and before any launch-only precondition, and a found replacement is recorded and reused with no launch-only check. A missing, archived or differently titled thread with no such search match is no reuse; only then may a launch follow, and only then does the [Resume phase](#resume-phase) run and its model resolve. An archived thread keeps write 11's archived-thread handling.
+
 **The old thread.** On a fresh restart it is the thread "Run thread" names, none when it is empty. On a resume it is only the restart comment's `Previous thread:` line, none when it says `none`:
 
 ```bash
@@ -917,6 +939,87 @@ jq -r --arg n "<n>" 'first(.[] | select(.body | startswith("Run restarted by the
 
 It is never a thread whose title is `<new key>`, so a resume never stops the new thread.
 
+### Find the replacement
+
+A resume at "Attempt" `<n>` whose "Run thread" does not name a live thread titled `<new key>` searches for one before the [Resume phase](#resume-phase) and before any launch-only precondition, but after the first list of [Restart preconditions](#restart-preconditions), which holds for every restart. Use [Look before claiming](#look-before-claiming)'s search: `t3_thread_search` with `query` `<new key>`, `projectId` `<project of repo>` and `limit` 50, titles compared exactly, saved as `<work>/replacement-<f>.json`. A failed search, 50 matches, or several exact matches stop the restart: add `blocked` as write 1 does, then stop with the reason and write nothing else. One exact match is the replacement: reuse it, record it in "Run thread" (write 12), and run no [Resume phase](#resume-phase) read and no model check. None means no live replacement: a launch may follow, and only then do the [Resume phase](#resume-phase) and its model resolve. The search skips archived threads, so an archived launch is never reused; write 11's archived-thread read-back still applies.
+
+### Resume phase
+
+The resume phase decides what this restart is: `plan` plans the task again, while `implement` and `care` resume the change the branch holds. Run these reads only for a fresh restart, for a resume at "Attempt" `<n>` − 1, or for a resume at `<n>` for which [Find the replacement](#find-the-replacement) found none; the phase's model is the plan model for `plan` and the implement model otherwise. A finish retry reads nothing here and resolves no model: it only runs write 14. A resume whose "Run thread" names a thread that `t3_thread_read` shows not archived under exactly `<new key>` reads nothing here and resolves no model either: write 11 reuses it. A resume whose early search found one reads nothing here too: write 12 records it. Any other thread with no search match is no reuse; a launch may follow and these reads run.
+
+Read the branch's pull requests, when there is a claimed branch; with no claimed branch, write `[]`:
+
+```bash
+gh pr list --repo <repo> --head <branch> --state all --limit 100 --json number,state,isCrossRepository,body,url > <work>/prs-<f>.json
+```
+
+A failed read stops an owner's restart, with the error and the same command; in a wake it is `unknown`, and the restart writes nothing.
+
+Then, with `<branch>` empty when there is no claimed branch:
+
+```bash
+jq -r --arg branch '<branch>' --slurpfile prs <work>/prs-<f>.json '(.[0].runPhase.name // "") as $p
+  | [$prs[0][] | select(.isCrossRepository == false)] as $own
+  | if $p == "" or $p == "plan" then "plan"
+    elif ($p | IN("implement", "care") | not) then "stop Run phase \($p) cannot be resumed"
+    elif $branch == "" then "stop Run phase is \($p), but the item has no claimed branch"
+    elif any($own[]; .state == "OPEN") then $p
+    elif ($own | length) > 0 then "stop no pull request of \($branch) is open: \([$own[] | "#\(.number) \(.state | ascii_downcase)"] | join(", "))"
+    elif $p == "care" then "stop Run phase is care, but \($branch) has no pull request"
+    else $p end' <work>/restart-<f>.json
+```
+
+`plan` uses the plan model and the [Start](#start) instruction. `implement` and `care` use the implement model and the [Apply](#apply) instruction, and they need the **head** and the **change folder**:
+
+```bash
+gh api repos/<repo>/git/ref/heads/<branch> --jq .object.sha 2> <work>/err       # <head>
+base=$(gh api repos/<repo>/compare/<default>...<head> --jq .merge_base_commit.sha) &&
+for s in "base $base" "head <head>"; do
+  gh api "repos/<repo>/git/trees/${s#* }?recursive=1" \
+    --jq 'if .truncated then error("truncated tree") else .tree[] | select(.type == "tree") | .path end' \
+    > "<work>/tree-${s%% *}-<f>.txt" || { echo unreadable; break; }
+done || echo unreadable
+```
+
+Failures of the head are told apart as [Switch](#switch) does: a 404 is the stop "`<branch>` has no remote head". Any other failed read, and `unreadable`, stops an owner's restart with the error and the same command, and is `unknown` in a wake.
+
+The folders come from the two trees and not from the compare's file list, which GitHub cuts at 300 files: late in `implement` the branch holds the whole implementation. Exactly one line is `<folder line>`, the change folder:
+
+```bash
+for s in base head; do
+  sed -nE 's#^openspec/changes/(archive/[^/]+|[^/]+)$#\1#p' <work>/tree-$s-<f>.txt | grep -vx archive | LC_ALL=C sort -u > <work>/folders-$s-<f>.txt
+done
+LC_ALL=C comm -13 <work>/folders-base-<f>.txt <work>/folders-head-<f>.txt
+```
+
+None or several lines stop with Switch's reasons, "the branch adds no change folder under openspec/changes/ at <head>" or "the branch adds several change folders at <head>: <names>". The [Apply](#apply) instruction's `<change>` and `<change folder>` are:
+
+```bash
+printf '%s\n' '<folder line>' | sed -E 's#^archive/[0-9]{4}-[0-9]{2}-[0-9]{2}-##; s#^archive/##'    # <change>
+printf 'openspec/changes/%s/\n' '<folder line>'                                                    # <change folder>
+```
+
+Switch's own lookup does not change: at a plan report the change is not archived.
+
+These reads run once the mode is known, before any write. The head and the folder are read again at write 10, after the old thread stopped, and that answer goes into the instruction. The owner step of the two pull request stops and of the `closeout` stop is "Reopen the pull request, or set Run phase to plan to plan again, then run the same command."
+
+### Restart preconditions
+
+Each of these must hold, else the restart stops with the reason and writes nothing:
+
+- `restart-<f>.json` holds one item, and its issue is open.
+- Run the [Ready filter](#ready-filter) on `restart-<f>.json`, the snapshot every write uses, and read its line as the [Judge](#judge) does: its third word, else its second, must not be `not-task`, `closed`, `plan-item`, `planning` or `outline`. An item archived on the board or stripped of its task key since the board read prints `not-task` there and stops the restart; the board read's `<work>/filter.txt` never decides it. A Status of "In progress" prints `skip not-ready`, which is a task.
+- Its entry in `<work>/repos.json` has a `projectId` (exactly one T3 project), a `default` and `push` `true`. Otherwise the owner step of [Repositories](#repositories).
+- `<n>` is an integer, 2 or more, and at most `maxAttempts`. Above it, the owner step is "Raise `maxAttempts` in the board readme block, then run the same command."
+- The facts print no `branch-stop` line. Several linked branches or pull request heads are named.
+
+A **fresh** restart, a resume at "Attempt" `<n>` − 1, and a resume at `<n>` that may still launch a thread (as [Restart mode](#restart-mode) says, after [Find the replacement](#find-the-replacement) finds none) also need:
+
+- The [resume phase](#resume-phase) prints no `stop`, and in `implement` and `care` there is a head and exactly one change folder. Otherwise the restart stops with its reason.
+- The [resume phase](#resume-phase)'s model resolves by [Models](#models). Otherwise its owner step.
+
+A **finish** retry launches nothing; a resume launches nothing when "Run thread" names a thread that `t3_thread_read` shows not archived under exactly `<new key>`, or when [Find the replacement](#find-the-replacement) finds one. Neither needs either condition, and neither runs a [Resume phase](#resume-phase) read or resolves a model.
+
 ### Restart writes
 
 Write in this order. Each write is read back with `reread <owner> <name> <issue> <work>/after-<f>.json` and the state print of [Writes](#writes), unless it says otherwise. A write whose state already holds is skipped by its read-back. A failed write or read-back stops the restart: `blocked` stays, and the report names the writes that completed, the failed one with its error, and the same command to resume. The field and option ids, and `<item id>`, are those of [Writes](#writes), with `restart-<f>.json` for the item.
@@ -925,7 +1028,7 @@ Which writes run:
 
 - **Fresh:** all, in order. Writes 4 and 9 always run.
 - **Resume, "Attempt" still `<n>` − 1:** as fresh; writes 3, 4, 5 and 9 run as on a fresh restart, each skipped by its read-back, and write 2 is skipped. No new thread can exist yet, because the launch (write 11) comes after write 6.
-- **Resume, "Attempt" already `<n>`:** the claim was reset after the old thread stopped. Write 3 runs its step 2, and its step 1 only when "Run thread" is empty, since a launch may still be needed; never its step 3, so the new thread's own uncommitted work is never checked. Write 4 is skipped. Write 5 is skipped when "Run thread" names a thread that `t3_thread_read` titles `<new key>`. Write 9 runs only when the agent is not assigned. Writes 6 to 8 and 10 are skipped by their read-backs.
+- **Resume, "Attempt" already `<n>`:** the claim was reset after the old thread stopped. Write 3 runs its step 1 whenever a launch may follow and its step 2. It does not run step 3: a launch may follow only if [Find the replacement](#find-the-replacement) finds no live replacement, and write 11 checks the worktree then. A resume that reuses the new thread launches nothing: it runs only step 2, so the new thread's own uncommitted work is never checked. Write 4 is skipped. Write 5 is skipped when "Run thread" names a thread that `t3_thread_read` shows not archived under `<new key>` or [Find the replacement](#find-the-replacement) finds one. Write 9 runs only when the agent is not assigned. Writes 6 to 8 are skipped by their read-backs. Write 10 is skipped when write 11 reuses the new thread ([Find the replacement](#find-the-replacement) found it or "Run thread" named it); otherwise it keeps the branch and, in `implement` and `care`, reads the head and the change folder whenever a launch may follow.
 - **Finish:** only write 14.
 
 A resume decides by the board, not by the thread search, which is not exhaustive (see [Decide](#decide)). The claim time is thus reset exactly once, always after the old thread stopped, and a plan report the new thread already sent stays collected.
@@ -937,33 +1040,45 @@ A resume decides by the board, not by the thread search, which is not exhaustive
    gh issue view <issue> --repo <repo> --json labels --jq '.labels[].name | ascii_downcase'   # holds "blocked"
    ```
 
-   While the label is there, Repair skips the item whole, Advance routes its reports `blocked` (except `earlier-attempt`) and Slots does not count it, so no wake touches the item halfway.
+   While the label is there, Repair skips the item whole, Advance routes its reports `blocked` (except `earlier-attempt`) and Slots does not count it, except its restart in this wake reached write 1: that item stays in use. So no wake touches the item halfway.
 
 2. **Restart comment,** once per `<n>`; skipped on a resume. Written with `--body-file`, as [Stop](#stop) does:
 
-   ```bash
-   printf 'Run restarted by the conductor.\nAttempt: %s\nPrevious thread: %s\n' '<n>' '<old thread, or none>' > <work>/restart-<f>.md
-   gh issue comment <issue> --repo <repo> --body-file <work>/restart-<f>.md
-   ```
+```bash
+printf 'Run restarted by the conductor.\nAttempt: %s\nPrevious thread: %s\nReason: %s\n' '<n>' '<old thread, or none>' '<reason>' > <work>/restart-<f>.md
+gh issue comment <issue> --repo <repo> --body-file <work>/restart-<f>.md
+```
 
-   Read back: read the comments; the second command prints the comment.
+   `<reason>` is `dead`, `stuck`, `error` or `owner`: the owner's command writes `owner`, and an [automatic restart](#automatic-restart) the reason it found. The first three lines stay as they were, so an older comment without the fourth is still read. Read back: read the comments; the second command prints the comment.
 
 3. **The old thread, then its worktree.** Three steps, in order:
-   1. **Find the worktree** of `<branch>`, only when there is a branch. Call `t3_worktree_list` with `threadId` `<old thread>`, `refKind` `"local"` and `query` `<branch>`. The ref in `refs[]` whose `name` equals `<branch>` and has a `worktreePath` gives `<worktree path>`. T3 keeps a thread's worktree after the thread is archived, so this also answers on a resume. Any other error than `thread_not_found` stops the restart with the error.
-
-      With no old thread, `thread_not_found`, or no ref equal to `<branch>` with a `worktreePath`, fall back to git. Call `t3_project_read` with `projectId` `<project of repo>`; the project's `workspaceRoot` in the answer is `<root>`. Then:
+   1. **Find the worktree** of `<branch>`, when a launch may follow and there is a branch. Call `t3_project_read` with `projectId` `<project of repo>`; the project's `workspaceRoot` is `<root>`. Save its worktree list once:
 
       ```bash
       git -C <root> worktree list --porcelain > <work>/worktrees-<f>.txt
+      ```
+
+      Call `t3_worktree_list` with `threadId` `<old thread>`, `refKind` `"local"` and `query` `<branch>`; the ref in `refs[]` whose `name` equals `<branch>` and has a `worktreePath` gives `<worktree path>`. T3 keeps a thread's worktree after the thread is archived, so this also answers on a resume, and a resume whose "Run thread" is not reusable needs it too. Any other error than `thread_not_found` stops the restart with the error.
+
+      With no old thread, `thread_not_found`, or no ref equal to `<branch>` with a `worktreePath`, take the path from the same saved list. `<k>` is its one-based place:
+
+      ```bash
       awk -v b="refs/heads/<branch>" '/^worktree /{n++; p=substr($0, 10)} $0 == "branch " b {print n, p}' <work>/worktrees-<f>.txt
       ```
 
-      It prints `<k> <worktree path>`. No line: no worktree. `<k>` 1 is the first entry, the project's main checkout: stop with the owner step "Check out another branch in `<root>`, then run the same command." A failed call or command stops the restart with the error.
+      It prints `<k> <worktree path>`. No line: no worktree. Either lookup can name the project's main checkout, so compare the path it found with the first `worktree` line of the saved list:
+
+      ```bash
+      main=$(awk '/^worktree /{sub(/^worktree /, ""); print; exit}' <work>/worktrees-<f>.txt)
+      [ "$(git -C <worktree path> rev-parse --show-toplevel)" = "$main" ] && echo main-checkout || echo reuse
+      ```
+
+      `main-checkout`: stop with the owner step "Check out another branch in `<root>`, then run the same command." `reuse`: go on. A failed call or command stops the restart with the error.
    2. **Stop the old thread,** when there is one. Call `t3_thread_read` with `threadId` `<old thread>` and `limit` 1. `thread_not_found` counts as done; any other error stops the restart with it. Then by `thread.title`:
-      - **An earlier launch key of this issue,** `<repo>#<issue> attempt <k>` with `<k>` from 1 to `<n>` − 1: when `thread.archived` is true, it is done. Otherwise call `t3_thread_interrupt` with `threadId` `<old thread>` and `stop` `true` (no effect when idle). Read it back by the loop of [Switch step 4](#4-wait-for-the-thread): `t3_thread_read` until `thread.activeRunId` is null, `thread.pendingBackgroundTasks` is empty and `thread.pendingRequestCount` is 0, with `t3_thread_wait` between reads, waiting at most 5 minutes in total. A thread still busy then stops the restart, unarchived, with `blocked` kept and the same command to resume. Idle: call `t3_thread_organize` with `action` `"archive"` and `threadId` `<old thread>`, and read back with `t3_thread_read`: `thread.archived` is true. `thread_not_found` from either call counts as done. Archiving also hides the thread from the launch-key search of Repair and [Look before claiming](#look-before-claiming).
+      - **An earlier launch key of this issue,** `<repo>#<issue> attempt <k>` with `<k>` from 1 to `<n>` − 1: when `thread.archived` is true, it is done. Otherwise call `t3_thread_interrupt` with `threadId` `<old thread>` and `stop` `true` (no effect when idle). Read it back by the loop of [Switch step 4](#4-wait-for-the-thread): `t3_thread_read` until `thread.activeRunId` is null, `thread.pendingBackgroundTasks` is empty and `thread.pendingRequestCount` is 0, with `t3_thread_wait` between reads, waiting at most 5 minutes in total. A thread still busy then stops the restart, unarchived, with `blocked` kept and the same command to resume. Idle: release its watch on each open pull request of `prs-<f>.json` (a resume that skipped [Resume phase](#resume-phase) has no such file: run its `gh pr list` first, a failure being only reported) that is not cross-repository with the T3 tool `unwatch_pull_request`, `threadId` `<old thread>` and `url` its `url`; a failure is only reported and does not stop the restart. Then call `t3_thread_organize` with `action` `"archive"` and `threadId` `<old thread>`, and read back with `t3_thread_read`: `thread.archived` is true. `thread_not_found` from either call counts as done. Archiving also hides the thread from the launch-key search of Repair and [Look before claiming](#look-before-claiming).
       - **`<new key>`:** left alone; never stopped or archived.
       - **Any other title** (Repair's "another title" stop): left alone. When `thread.archived` is false, the restart stops here, before the clean check, with the owner step "Archive thread `<old thread>` or clear Run thread, then run the same command", so no new thread shares its worktree.
-   3. **Check the worktree** found in step 1, now that its thread is stopped:
+   3. **Check the worktree** found in step 1, now that its thread is stopped. This step runs only for a fresh restart or a resume at "Attempt" `<n>` − 1; a resume at `<n>` leaves the check to write 11, after its search finds no live replacement:
 
       ```bash
       git -C <worktree path> status --porcelain        # must print nothing
@@ -971,13 +1086,21 @@ A resume decides by the board, not by the thread search, which is not exhaustive
 
       Any output stops the restart with "the worktree <worktree path> holds uncommitted changes of an earlier attempt": the owner cleans or commits them and runs the same command, which resumes. A failed command stops it with the error.
 
+      In `implement` and `care`, the worktree must also hold the remote head, read again here as [Resume phase](#resume-phase) reads it:
+
+      ```bash
+      git -C <worktree path> fetch origin <branch> && git -C <worktree path> merge-base --is-ancestor <head> HEAD
+      ```
+
+      A failure stops the restart with the owner step "Run `git -C <worktree path> pull --ff-only origin <branch>`, then run the same command."
+
 4. **Remove the agent from the assignees.** Read back: `assignees=` no longer holds `<agent>`.
 
    ```bash
    gh issue edit <issue> --repo <repo> --remove-assignee <agent>
    ```
 
-5. **Clear "Run thread".** Only after write 4 is read back. Read back: `run-thread=null`.
+5. **Clear "Run thread".** Only after write 4 is read back. A resume skips this write only when "Run thread" names a live thread, not archived and titled `<new key>`, or [Find the replacement](#find-the-replacement) found one, as [Restart mode](#restart-mode) says. Read back: `run-thread=null`.
 
    ```bash
    gh project item-edit --id <item id> --project-id <project id> --field-id <run thread field> --clear
@@ -989,7 +1112,7 @@ A resume decides by the board, not by the thread search, which is not exhaustive
    gh project item-edit --id <item id> --project-id <project id> --field-id <attempt field> --number <n>
    ```
 
-7. **"Run phase" plan.** Read back: `run-phase=plan`.
+7. **"Run phase".** Kept; set to `plan` only when it is empty. Read back: `run-phase=` names the phase it held, or `plan` when it was empty.
 
    ```bash
    gh project item-edit --id <item id> --project-id <project id> --field-id <run phase field> --single-select-option-id <plan>
@@ -1007,26 +1130,40 @@ A resume decides by the board, not by the thread search, which is not exhaustive
    gh issue edit <issue> --repo <repo> --add-assignee <agent>
    ```
 
-10. **Branch.** A `<branch>` from the facts is kept, with its commits and pull request:
+10. **Branch.** When "Run thread" names a thread that `t3_thread_read` shows not archived and titled `<new key>`, or [Find the replacement](#find-the-replacement) found one, write 11 reuses it: skip this write, and read neither the head nor the change folder. Otherwise a `<branch>` from the facts is kept, with its commits and pull request:
 
     ```bash
     gh api repos/<repo>/git/ref/heads/<branch> --jq .object.sha 2> <work>/err     # the remote head
     ```
 
-    Exit 0: done. A failure with `HTTP 404` in `<work>/err` and no `<worktree path>` from write 3 stops before the launch, with the owner step "Restore or push the branch `<branch>`, then run the same command"; with a `<worktree path>`, the new thread works there and pushes the branch itself. On a resume at "Attempt" `<n>` where "Run thread" names the new thread (write 11 reuses it), write 3 step 1 was skipped, so a 404 does not stop the restart: skip this stop, since the new thread works in its own worktree. Any other failure stops with the error. With no claimed branch, create and link one exactly as write 5 of [Writes](#writes) does, with the branch name of [Writes](#writes) computed on `restart-<f>.json`.
+    Exit 0: the branch is kept. In `implement` and `care`, whenever a launch may follow, take the head from this read and the change folder again as [Resume phase](#resume-phase) does, and put that answer into the instruction. A failure with `HTTP 404` in `<work>/err` then stops before the launch in `implement` and `care`, worktree or not, since `Head:` needs a remote head, with the owner step "Restore or push the branch `<branch>`, then run the same command". In `plan`, a 404 stops with that owner step only when write 3 found no `<worktree path>`; with one, the new thread works there and pushes the branch itself. Any other failure stops with the error. With no claimed branch, create and link one exactly as write 5 of [Writes](#writes) does, with the branch name of [Writes](#writes) computed on `restart-<f>.json`.
 
-11. **Thread.** When "Run thread" names a thread that `t3_thread_read` shows not archived and titled `<new key>`, it is found: reuse it. Otherwise search the repository's T3 project as [Look before claiming](#look-before-claiming) does: `t3_thread_search` with `query` `<new key>`, `projectId` `<project of repo>` and `limit` 50, titles compared exactly. One exact match is reused. A failed search, 50 matches, or several exact matches stop the restart with `blocked` kept and launch nothing. With none, launch it with `t3_thread_launch`, as write 6 of [Writes](#writes) does except for the attempt and the workspace:
+11. **Thread.** When "Run thread" names a thread that `t3_thread_read` shows not archived and titled `<new key>`, it is found: reuse it without any worktree check. Otherwise, for a resume at "Attempt" `<n>`, use [Find the replacement](#find-the-replacement)'s answer: one exact match is reused without any worktree check, and none means no live replacement. For a fresh restart or a resume at `<n>` − 1, search the repository's T3 project as [Look before claiming](#look-before-claiming) does: `t3_thread_search` with `query` `<new key>`, `projectId` `<project of repo>` and `limit` 50, titles compared exactly. One exact match is reused without any worktree check; a failed search, 50 matches, or several exact matches stop the restart with `blocked` kept and launch nothing. When no live replacement is found, check the worktree below and then launch it with `t3_thread_launch`, as write 6 of [Writes](#writes) does except for the attempt, the model and instruction, and the workspace:
 
     ```json
     {"title": "<repo>#<issue> attempt <n>",
-     "message": "<the start instruction>",
+     "message": "<the resume phase's instruction>",
      "projectId": "<project of repo>",
-     "modelSelection": <plan model>,
+     "modelSelection": <the resume phase's model>,
      "workspaceStrategy": {"type": "existing_worktree", "worktreePath": "<worktree path>"},
      "clientRequestId": "<repo>#<issue> attempt <n>"}
     ```
 
-    With no `<worktree path>` from write 3, `workspaceStrategy` is Claim's `{"type": "worktree", "baseRef": "origin/<branch>", "branch": "<branch>", "startFromOrigin": true}`. The `existing_worktree` form is needed because git refuses a second worktree on a branch that is checked out. The start instruction is [Start](#start) with `<attempt>` `<n>` and `<restart sentences>` the attempt paragraph of [Instructions](#instructions). `clientRequestId` is `<new key>`, so after an error or a lost answer the same launch returns the same thread. Read back with `t3_thread_read` on the answer's `threadId`: `title` is `<new key>` and `branch` is `<branch>`.
+    With the search finding no exact match, before launching into an existing `<worktree path>` from write 3, check its state. The path must be clean; any output stops the restart with `blocked` kept and the owner step "the worktree <worktree path> holds uncommitted changes of an earlier attempt: clean or commit them, then run the same command."
+
+    ```bash
+    git -C <worktree path> status --porcelain        # must print nothing
+    ```
+
+    In `implement` and `care`, it must also hold the exact head read at write 10, as the head check of write 3 step 3 does:
+
+    ```bash
+    git -C <worktree path> fetch origin <branch> && git -C <worktree path> merge-base --is-ancestor <head> HEAD
+    ```
+
+    A failure of the head check stops the restart with `blocked` kept and the owner step "Run `git -C <worktree path> pull --ff-only origin <branch>`, then run the same command."
+
+    With no `<worktree path>` from write 3, `workspaceStrategy` is Claim's `{"type": "worktree", "baseRef": "origin/<branch>", "branch": "<branch>", "startFromOrigin": true}`. The `existing_worktree` form is needed because git refuses a second worktree on a branch that is checked out. `modelSelection` and `message` are the resume phase's: in `plan`, the plan model and [Start](#start) with `<attempt>` `<n>` and `<restart sentences>` the attempt paragraph of [Instructions](#instructions); in `implement` and `care`, the implement model and [Apply](#apply) with `<attempt>` `<n>`, and `<head>` and `<change folder>` taken at write 10. `clientRequestId` is `<new key>`, so after an error or a lost answer the same launch returns the same thread. Read back with `t3_thread_read` on the answer's `threadId`: `title` is `<new key>`, `branch` is `<branch>`, and `thread.archived` is false. An archived thread is not this attempt's thread whatever its title and branch: the restart keeps `blocked` and launches nothing, and the report names the recovery step "Start the next attempt: `restart <repo>#<issue> attempt <n + 1>`, raising `maxAttempts` first when it is used up." A title or branch that differs stops with the error and the same command.
 
     A launch that fails because the branch is checked out elsewhere stops with the owner step "Remove that worktree (`git worktree remove <path>`) or end the session that holds it, then run the same command." Any other failure stops with the error and the same command.
 
@@ -1074,6 +1211,8 @@ The restart ends with this report in the conductor thread:
 ## Restart: <repo>#<issue> attempt <n>
 
 Mode: <fresh | resume | finish | not restartable>
+Reason: <dead | stuck | error | owner>
+Phase: <plan | implement | care>
 Old thread: <id | none>
 New thread: <id | none>
 Branch: <branch | none>, worktree <path | none>
@@ -1086,10 +1225,82 @@ Branch: <branch | none>, worktree <path | none>
 - <Resume with: restart <repo>#<issue> attempt <n> | Next attempt: restart <repo>#<issue> attempt <n + 1> | none>
 ```
 
+A restart in a wake prints no such report: the wake report lists it.
+
 - Under Writes, list every write that ran or was skipped, in order; a restart that stopped before any write says "none".
 - Under Stop, name the stop with its reason and its owner step. "Resume with" (the same command) only when the restart stopped at a write or a precondition it can pass later; "Next attempt" for an already restarted item held by a stop; "none" after a completed restart. A precondition stop and a not restartable item add "Nothing was written."
 - When write 14 kept the label, Stop says "The new thread waits for the owner" with its owner step.
 - An already restarted item names the stop or question comment that holds `blocked`, and the command for the next attempt when it is a stop.
+
+## Automatic restart
+
+Repair hands a dead item to this section, and Stuck a stuck one. It takes the item's why, its reason (`dead`, `stuck` or `error`) and its Step (`Repair` or `Restart`), then decides whether this wake restarts the item. `<n>` is "Attempt" + 1, `<f>` is `<owner>-<name>-<issue>`, and `<work>` is this wake's folder. Anchor: `#automatic-restart`.
+
+A dead item needs the [settings block](#settings-block), so a wake whose block has a gap only reports it. For an item with a why, a reason and a Step, decide in this order:
+
+1. **A wake-wide gap or a repository finding.** A [wake-wide gap](#preflight) (the settings block included), no T3 project for the item's repository, a missing `default` or a `push` that is not `true`: `report-only`, with the why, the gap and its owner step. Nothing is written.
+2. **The reads.** Run Repair's look before the first write (Stuck already ran it), then the reads of [Restart preflight](#restart-preflight) for this item: `restart-<f>.json`, the comments, the claim time and the facts with the claimed branch; and the pull requests of [Resume phase](#resume-phase) into `prs-<f>.json`. A failed read is `unknown`, with the error; nothing is written. The verdict was read from `board.json`; the gate and the writes use `restart-<f>.json`, so it must be the same item. Compare the two snapshots before the gate, in the fields the gate decides and in the item's eligibility:
+
+```bash
+verdict='map({runThread, attempt, runPhase, status,
+  isArchived: (.isArchived // false),
+  kind: .content.__typename,
+  task: (.content | (.body // "") | split("\n")[0] | rtrimstr("\r")),
+  phase: (.phase.name // null),
+  state: .content.state,
+  a: [.content.assignees.nodes[].login], an: .content.assignees.totalCount,
+  b: [.content.linkedBranches.nodes[].ref.name], bn: .content.linkedBranches.totalCount,
+  l: [.content.labels.nodes[] | select((.name | ascii_downcase) == "blocked") | .name | ascii_downcase],
+  ln: .content.labels.totalCount,
+  o: [.content.blockedBy.nodes[] | select(.state == "OPEN") | .number], on: .content.blockedBy.totalCount,
+  p: [.content.closedByPullRequestsReferences.nodes[] | {n: .number, c: .isCrossRepository, t: .authorAssociation}],
+  pn: .content.closedByPullRequestsReferences.totalCount})'
+cmp -s <(jq -S --arg r <repo> --argjson n <issue> "[.[] | select(.content.repository.nameWithOwner == \$r and .content.number == \$n)] | $verdict" <work>/board.json) \
+       <(jq -S "$verdict" <work>/restart-<f>.json) \
+  && echo same || echo "unknown the item changed since the verdict"
+```
+
+   `same`: the gate and every write use this one validated `restart-<f>.json`. Any difference is `unknown`, "the item changed since the verdict". The comparison covers every fact the verdict and the Ready filter used: "Attempt", "Run thread", Status, Run phase, Phase, the task key and item kind, the item's archive flag, state, assignees, linked branches, labels, open blockers and closing pull requests, with the overflow counts of each list. A changed "Attempt", "Run thread" or task key, an archived or relabelled item, or a new blocker means the old why no longer names this item, so nothing is written. No later read replaces this snapshot.
+3. **The gate.** The why, the agent, `maxAttempts`, the item and its comments decide:
+
+```bash
+cat > <work>/gate.jq <<'EOF'
+.[0] as $i | "\($i.content.repository.nameWithOwner)#\($i.content.number)" as $key
+| $i.attempt.number as $raw
+| (if $raw == null then null
+   elif ($raw | type) != "number" or $raw <= 0 or $raw != ($raw | floor) then "invalid"
+   else ($raw | floor) end) as $a
+| (if ($a | type) == "number" then $a + 1 else null end) as $n
+| def has($head; $k): any($comments[0][]; .body | startswith("\($head)\nAttempt: \($k)\n"));
+  def ended: (.body // "") | split("\n") | any(.[]; rtrimstr("\r")
+      | test("^Care: attempt \($a // 1)[,;].*ended by the owner\\.$"));
+  if any($prs[0][] | select(.isCrossRepository == false); ended) then "owner the owner took the pull request over"
+  elif $a != null and $a != "invalid" and has("Run restarted by the conductor."; $a) and (has("Run restart complete."; $a) | not)
+    then "stop \($why); the restart to attempt \($a) did not finish, run: restart \($key) attempt \($a)"
+  elif has("Run restarted by the conductor."; $n)
+    then "stop \($why); attempt \($n) was already started, run: restart \($key) attempt \($n)"
+  elif $a == "invalid" then "stop \($why); not restartable: Attempt is not a positive whole number"
+  elif $n > $max then "stop \($why); attempts used up: \($a // 1) of \($max)"
+  elif $a == null then "stop \($why); not restartable: Attempt is empty"
+  elif any($i.content.assignees.nodes[]; .login == $agent) | not then "stop \($why); not restartable: \($agent) is not assigned"
+  else "restart \($n)" end
+EOF
+jq -r --arg agent <agent> --arg why '<why>' --argjson max <maxAttempts> --slurpfile comments <work>/restart-comments.json \
+  --slurpfile prs <work>/prs-<f>.json -f <work>/gate.jq <work>/restart-<f>.json
+```
+
+The fence prints one line. `owner`: a stuck item is `ok`, and a dead one is `stopped`, with the why and "the owner took the pull request over". A `stop` line: `stopped`, with the rest of the line as the reason. A `restart` line: go on with step 4. A non-positive or fractional "Attempt" is `invalid` and stops the item before the fresh-restart path; `1.0` is whole and still restarts. A whole attempt is used in its integer form for every comment and `Care:` line lookup and for the printed `restart <n>`, so `1.0` finds `Attempt: 1` and `Care: attempt 1`. No verdict of a `stuck` or `error` item writes before step 6 passes; step 7 starts a restart only after steps 4 to 6 pass.
+
+4. **The facts.** A `branch-stop` line, an item the [Ready filter](#ready-filter) does not count as a task, or a `stop` of [Resume phase](#resume-phase): `stopped`, with the reason `<why>; <that reason>`, after step 6 for `stuck` and `error`.
+5. **The model.** The model of the resume phase does not resolve: `report-only`, with the why and the model's owner step.
+6. **The thread again, before any write.** For `stuck` and `error`, whenever steps 3 and 4 would stop or restart the item, make the two T3 reads of Stuck and its decision again, last, right before the first write. The recheck covers the stop path as well as the restart path: an exhausted or duplicate attempt, a not-assigned item, or a failed precondition is not written before it. Both reads require the exact launch key `<repo>#<issue> attempt <Attempt>` and a non-archived thread; an archived or renamed thread is `ok`, "the thread is gone or changed", and nothing is written for it. A failed read is `unknown`, with the error, and nothing is written. An answer other than the same reason is `ok`, "the thread works again": nothing is written, and the thread is not interrupted.
+7. **The restart.** `restart <n>`, only after steps 4 to 6 pass: append `<repo>#<issue>` to `<work>/restarted.txt` before its first write, then run the [Restart writes](#restart-writes) as a fresh restart to `<n>`, in the wake's `<work>`. In Repair every successful write also runs `touch <work>/wrote`, so the board is read again.
+
+A `stopped` item gets [Stop without a report](#stop-without-a-report) with its Step, its reason starting with the why and normalized as that section says, after step 6 when its reason is `stuck` or `error`. An `ok`, an `unknown` or a `report-only` writes nothing.
+
+**Once per attempt.** The restart comment for `<n>` is the guard: once it exists, no wake starts attempt `<n>` again, and the gate stops the item as "attempt `<n>` was already started" before any write. A wake never resumes a restart.
+
+**A failure.** A failed write or read-back stops that item, never the wake. `blocked` stays, the item is `failed`, with the writes that completed and the command `restart <repo>#<issue> attempt <n>` that resumes it.
 
 ## Reports
 
@@ -1260,11 +1471,17 @@ The claimed branch is the item's one linked branch. GitHub unlinks that branch a
 | `handled` | Answer `handled`. |
 | `check` | Go on in [Switch](#switch). |
 
-Answer the lines one at a time, in the order of `judged.tsv`. Before every answer, `earlier-attempt` included, run the `phase-unknown` check of [Care](#6-care) for the line's item. A listed item gets no continuation and no stop in this wake, and its report is answered `phase-unknown`; `phase-unknown` wins when `earlier-attempt` would also apply. An item that an answer of this wake stopped is not advanced by a later line of the same wake.
+Answer the lines one at a time, in the order of `judged.tsv`. Before every answer, `earlier-attempt` included, check whether the line's item is in `<work>/dead.txt`:
+
+```bash
+grep -qxF '<repo>#<issue>' <work>/dead.txt && echo dead || echo answer
+```
+
+`dead`: answer `report-only`, with the reason "its thread is gone", and write nothing for it in this wake. Otherwise run the `phase-unknown` check of [Care](#6-care) for the line's item. A listed item gets no continuation and no stop in this wake, and its report is answered `phase-unknown`; `phase-unknown` wins when `earlier-attempt` would also apply. An item that an answer of this wake stopped is not advanced by a later line of the same wake.
 
 ## Switch
 
-Answer each judged report with the first answer that applies, in this order. A report of an item that the `phase-unknown` check of [Care](#6-care) lists is answered `phase-unknown` before this order. Anchor: `#switch`.
+Answer each judged report with the first answer that applies, in this order. A report of an item in `<work>/dead.txt` is answered `report-only`, with the reason "its thread is gone", before this order; so is a report of an item that the `phase-unknown` check of [Care](#6-care) lists, answered `phase-unknown`. Anchor: `#switch`.
 
 | # | Answer | Applies when |
 |---|---|---|
@@ -1380,7 +1597,7 @@ Do these in order. A failure stops the item here: report it with the steps that 
    {"threadId": "<run thread>", "message": "<the apply instruction>", "mode": "queue", "freshContext": true}
    ```
 
-   The apply instruction is in [Instructions](#instructions), with the change folder `openspec/changes/<change>/`. `<c>` is the implement model's command character. Read back with the check of [step 1](#1-a-half-done-switch), passing `--arg phase plan`, which must print `true`.
+   The apply instruction is in [Instructions](#instructions), with `<change folder>` set to `openspec/changes/<change>/`. `<c>` is the implement model's command character. Read back with the check of [step 1](#1-a-half-done-switch), passing `--arg phase plan`, which must print `true`.
 
 4. **"Run phase" implement.** The ids come from `<work>/fields.json`:
 
@@ -1422,9 +1639,59 @@ grep -qxF '<item id>' <work>/phase-unknown.txt 2>/dev/null && echo phase-unknown
 
 `phase-unknown`: the item gets no continuation and no stop in this wake, and its report is answered `phase-unknown`, before the answer order and before `earlier-attempt`. A missing file means no item is listed. `answer`: answer the report as usual.
 
+## Stuck
+
+Stuck restarts a task whose live thread stopped working. It runs after Advance and before Start, on each item whose line in `<work>/repair.tsv` is `ok` or `recorded`, in "Run phase" `plan` or `implement` (the value last read back in this wake). Advance goes first because a planned thread that waits for its switch is idle, and looks stuck until its kept report is answered. Anchor: `#stuck`.
+
+Stuck does not run in a wake whose Advance did not run: a [wake-wide gap](#preflight), a board read that failed, an implement model that does not resolve, or conductor activity that could not be read. The wake's report says why, and no thread is judged. An item in `care` is never judged: its watch wakes it. A `blocked` item is not in the [Repair scope](#repair-scope), so it is never restarted. When the owner removes the label from a long idle item, they should tell its thread to go on first, or the next wake judges it stuck.
+
+Every line of Stuck goes to `<work>/stuck.tsv`, one per item, as `<repo>#<issue>\t<action>\t<detail>`, with the actions `ok`, `restarted`, `stopped`, `skip`, `unknown`, `report-only` and `failed`. `<f>` is `<owner>-<name>-<issue>`. Take the items of the scope one at a time.
+
+**Reports come first.** An item is skipped in this wake when Advance still had, or could not read, a report of it:
+
+```bash
+grep -qxF '<repo>#<issue>' <work>/unreadable.txt && echo "skip unreadable" ||
+  awk -F'\t' -v k='<repo>#<issue>' '$2 == k && $1 !~ /^(recorded|superseded|earlier-attempt|handled)$/ {print "skip report " $1; f = 1; exit}
+    END {if (!f) print "judge"}' <work>/judged.tsv
+```
+
+`skip unreadable`: the item's timeline or comments could not be read this wake; the item is `skip`, with "unreadable reports". `skip report <route>`: a judged report of the item still holds that route; the item is `skip`, with "report <route>". `judge`: go on. The routes `recorded`, `superseded`, `earlier-attempt` and `handled` need no action of Advance, so a line with one of them does not hold the item back.
+
+**The look.** Run [Look before the first write](#repair) for the item, as Repair does: `reread <owner> <name> <issue> <work>/stuck-item-<f>.json` must print no difference, and the scope must still print `<repo>#<issue> repair`. A failed read, a difference or another line is `unknown`, "changed during the wake". Nothing is written.
+
+**The thread, last.** Right before the decision, read the thread twice and save both answers whole: `t3_thread_read` with `threadId` the "Run thread", `view` `"activity"`, `limit` 1 and `runLimit` 1 into `<work>/stuck-<f>.json`; and `t3_pending_request` with `action` `"list"` and the same `threadId` into `<work>/pending-<f>.json`. A failed read is `unknown`, with the error. The read must show `thread.archived` false and `thread.title` exactly the launch key `<repo>#<issue> attempt <Attempt>`: an archived or renamed thread is deferred, the fence answers `ok`, and nothing is written for it.
+
+**The decision.** `<Run phase>` is the item's "Run phase" last read back in this wake; `<launch key>` is `<repo>#<issue> attempt <Attempt>`; `<reconcileMinutes>` is the settings block's. The fence prints one line:
+
+```bash
+cat > <work>/stuck.jq <<'EOF'
+def epoch: sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601;
+.thread as $t | (.recentRuns // [] | max_by(.requestedAt)) as $run
+| ([.items[]?.updatedAt, $run.requestedAt, $run.startedAt, $run.completedAt, $t.createdAt]
+   | map(select(. != null) | epoch) | max) as $last
+| if ($t.archived // false) then "ok Run thread \($t.threadId) is archived"
+  elif $t.title != $key then "ok Run thread \($t.threadId) is titled \($t.title), not \($key)"
+  elif ($phase | IN("plan", "implement") | not) then "ok Run phase \($phase)"
+  elif $t.activeRunId != null or ($t.status | IN("preparing", "queued", "starting", "running", "waiting")) then "ok \($t.status)"
+  elif $t.pendingRequestCount > 0 or ($pending[0].requestIds | length) > 0 then "ok pending request"
+  elif $run.status == "failed" then "error the newest turn of Run thread \($t.threadId) failed"
+  elif ($t.pendingBackgroundTasks | length) > 0 or $t.blockedOnThreadWait == true then "ok background work"
+  elif $now - $last > 2 * $minutes * 60 then "stuck Run thread \($t.threadId) is unchanged since \($last | todateiso8601)"
+  else "ok idle since \($last | todateiso8601)" end
+EOF
+jq -r --arg phase '<Run phase>' --arg key '<launch key>' --argjson now "$(date -u +%s)" --argjson minutes <reconcileMinutes> \
+  --slurpfile pending <work>/pending-<f>.json -f <work>/stuck.jq <work>/stuck-<f>.json
+```
+
+The newest activity is the latest of the newest activity item's `updatedAt` and the newest run's `requestedAt`, `startedAt` and `completedAt`, plus `thread.createdAt`; `thread.updatedAt` is not used, because it also moves when a thread is settled or renamed. `failed` is checked before background work, since a failed turn's leftovers do not make it work again. A pending request beats `failed`; `interrupted` and `cancelled` follow the time rule.
+
+A `stuck ...` line or an `error ...` line is the reason `stuck` or `error`, with the rest of the line as the why, and the item goes through [Automatic restart](#automatic-restart) with Step `Restart`. Its action is `restarted` when the gate starts it. Otherwise the action is the gate's: `stopped`, `report-only`, `unknown` or `failed`, with its detail. The gate's `ok` is `ok` too: with "the thread works again" when its second read no longer finds the same reason, with its detail when it finds the owner has taken the pull request over, and with the fence's archived or renamed line when the thread changed. Every other line is `ok`, with the line as its detail.
+
+The wake's report lists every line of `stuck.tsv`, or why the step did not run.
+
 ## Stop
 
-A stop puts the label `blocked` on the issue and an agent comment that records the report. A stop of Repair or Settle has no report: it uses [Stop without a report](#stop-without-a-report). Anchor: `#stop`.
+A stop puts the label `blocked` on the issue and an agent comment that records the report. A stop of Repair or Settle, and the [Automatic restart](#automatic-restart)'s stop, has no report: it uses [Stop without a report](#stop-without-a-report). Anchor: `#stop`.
 
 `<message id>`, `<sender id>` and `<report line>` are the report's message id, sender and trimmed line, as in `judged.tsv`. `<Run phase>` is the item's "Run phase" last read back for it in this wake: the phase to resume in. The board read's value is used only when no "Run phase" was read back in the wake, so a stop after a same-wake `finish-switch` records `implement`. `<Attempt>` is the `attempt=` value that the jq of [Switch](#switch) prints for the item, run on `<work>/board.json` for any route: a whole number, such as `1`, never `1.0`. `<reason>` is the answer's reason, with no full stop at its end:
 
@@ -1455,7 +1722,7 @@ Report: <message id> from <sender id>
 Reason: <reason>. Resume in phase: <Run phase>.
 ```
 
-Read both back: the labels hold `blocked` (`gh issue view <issue> --repo <repo> --json labels --jq '.labels[].name | ascii_downcase'`), and the comments read of [Recorded stops](#recorded-stops), run again for this issue, makes the judge script print the report as `recorded`. The comment is the record: a later wake drops this report, whether or not the label is still there. When only the label was written, a later wake sees the item as blocked; after the owner removes the label, it judges the report again and writes the comment.
+Read both back: the labels hold `blocked` (`gh issue view <issue> --repo <repo> --json labels --jq '.labels[].name | ascii_downcase'`), and the comments read of [Recorded stops](#recorded-stops), run again for this issue, makes the judge script print the report as `recorded`. A confirmed stop appends `<repo>#<issue>` to `<work>/stopped.txt`. The comment is the record: a later wake drops this report, whether or not the label is still there. When only the label was written, a later wake sees the item as blocked; after the owner removes the label, it judges the report again and writes the comment.
 
 When the label `blocked` could not be read or created in `<repo>`, write neither: report the stop with its comment text, for the owner.
 
@@ -1463,9 +1730,13 @@ The report lists every stop with the issue, the reason and the phase to resume i
 
 ### Stop without a report
 
-Repair and Settle stop an item that needs the owner, but they answer no report, so their comment names the step instead. Anchor: `#stop-without-a-report`.
+Repair and Settle stop an item that needs the owner, and so does an [Automatic restart](#automatic-restart); they answer no report, so their comment names the step instead. Anchor: `#stop-without-a-report`.
 
-`<Step>` is `Repair` or `Settle`, and `<reason>` is the reason of [Repair](#decide) or [Settle](#per-item), with no full stop at its end. Make sure the label exists in `<repo>`, as in [The label `blocked`](#the-label-blocked). Then add the label first, then the comment:
+`<Step>` is `Repair`, `Settle` or `Restart`, and `<reason>` is the reason of [Repair](#decide), [Settle](#per-item) or [Automatic restart](#automatic-restart), with no full stop at its end.
+
+**A dynamic reason.** A reason may hold text read from the item, such as a thread title, a branch name or a folder name. Normalize it before the stop, so the fences below stay as written: replace every ASCII single quote `'` with the typographic apostrophe `’`, then remove every `.` at its end, not one, since a reason can end in a folder name such as `draft...`. Fill `<reason>` with the normalized text: the single-quoted `printf` argument breaks on an original `'`. The report shows the normalized text too.
+
+Make sure the label exists in `<repo>`, as in [The label `blocked`](#the-label-blocked). Then add the label first, then the comment:
 
 ```bash
 gh issue edit <issue> --repo <repo> --add-label blocked
@@ -1477,7 +1748,7 @@ The comment reads:
 
 ```text
 Run stopped by the conductor.
-Step: <Repair | Settle>.
+Step: <Repair | Settle | Restart>.
 Reason: <reason>.
 ```
 
@@ -1490,7 +1761,7 @@ gh api repos/<repo>/issues/<issue>/comments --paginate \
 grep -qxF 'Reason: <reason>.' <work>/stops-<owner>-<name>-<issue>.txt && grep -qxF 'Step: <Step>.' <work>/stops-<owner>-<name>-<issue>.txt && echo "stop recorded"
 ```
 
-Only the label suppresses a repeat: Repair skips an item labelled `blocked`, and Settle does not label it again. A failed write or read-back stops that item, never the wake. When the label `blocked` could not be read or created in `<repo>`, write neither: report the stop with its comment text, for the owner.
+A confirmed stop appends `<repo>#<issue>` to `<work>/stopped.txt`. Only the label suppresses a repeat: Repair skips an item labelled `blocked`, and Settle does not label it again. A failed write or read-back stops that item, never the wake. When the label `blocked` could not be read or created in `<repo>`, write neither: report the stop with its comment text, for the owner.
 
 ### The label `blocked`
 
@@ -1519,7 +1790,7 @@ The texts sent to a task thread, verbatim. Replace only the placeholders; `<repo
 This is attempt <attempt>; the branch keeps the earlier attempts' work. When it already adds a folder under openspec/changes/, continue in that folder and never add a second one. When it already has an open pull request for this issue, that is the task's pull request: update it and open no other.
 ```
 
-`<model.review cell, or none>` is the `Review model` line: `.model.review` of `<work>/settings.json`, as written, or `none` when it is null. `<reviewRounds>` is the `Review rounds` line: `.reviewRounds`. `<start review sentence>` is ` Use <cell> for review.` (with its leading space) and `<apply review sentence>` is `. Use <cell> for review.`, `<cell>` being `.model.review` as written; when `.model.review` is null or `none`, both are empty, so each line ends as written before it. The wake copies the review cell and the rounds as written and resolves nothing; never resolve review. `<c>` is the command character of the receiving turn, below; `<change>` is the change folder found at the reported head, as [Apply](#apply) says. Anchor: `#instructions`.
+`<model.review cell, or none>` is the `Review model` line: `.model.review` of `<work>/settings.json`, as written, or `none` when it is null. `<reviewRounds>` is the `Review rounds` line: `.reviewRounds`. `<start review sentence>` is ` Use <cell> for review.` (with its leading space) and `<apply review sentence>` is `. Use <cell> for review.`, `<cell>` being `.model.review` as written; when `.model.review` is null or `none`, both are empty, so each line ends as written before it. The wake copies the review cell and the rounds as written and resolves nothing; never resolve review. `<c>` is the command character of the receiving turn, below; `<change>` is the change folder found at the reported head, and `<change folder>` is that folder's path under `openspec/changes/`, as [Apply](#apply) says. Anchor: `#instructions`.
 
 Command character: `<c>` comes from the provider instance of the model the receiving turn runs on, `.model.plan` for Start and `.model.implement` for Apply, split as in [Models](#models) step 1. An instance other than `claudeAgent` and `opencode` adds the wake report line "Instance `<id>` has no known command character: sent `/`.".
 
@@ -1555,7 +1826,7 @@ Run one wake of the project-conductor skill for this board.
 
 ### Apply
 
-Sent with `t3_thread_send` in [Switch](#switch), in queue mode with a fresh context. `<branch>` is the claimed branch of [Judge](#judge), `<attempt>` the `attempt=` value [Switch](#switch) printed, `<head>` the report's `head`, and `<change>` the change folder found at that head:
+Sent with `t3_thread_send` in [Switch](#switch), in queue mode with a fresh context, and by [Restart](#restart) to resume in `implement` or `care`. In Switch, `<branch>` is the claimed branch of [Judge](#judge), `<attempt>` the `attempt=` value [Switch](#switch) printed, `<head>` the report's `head`, `<change>` the change folder found at that head, and `<change folder>` `openspec/changes/<change>/`. In Restart, `<attempt>` is `<n>`, and `<head>` and `<change folder>` come from its [Resume phase](#resume-phase):
 
 ```text
 <c>openspec-apply-change <change> within <c>task-run<apply review sentence>
@@ -1569,7 +1840,7 @@ Board: <board URL>
 Conductor thread: <conductor id>
 Review model: <model.review cell, or none>
 Review rounds: <reviewRounds>
-Change folder: openspec/changes/<change>/
+Change folder: <change folder>
 
 Load the task-run skill before the first write: it checks the worktree and writes the run mark.
 
