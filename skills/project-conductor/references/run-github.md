@@ -1733,7 +1733,7 @@ cat <work>/parked.txt
 
 The lines of `<work>/parked.txt` are the report's Parked list. An issue in `<work>/parked-unreadable.txt` is listed as "unreadable": its labels or comments could not be read to the end, which includes an answer that is empty or not a list of pages, and a comment page entry that is not an object with a numeric `id`, an object `user` whose `login` is a string, and a `body` that is a string.
 
-**The set reported last.** Every wake report carries it in its line `Parked reported: <questions>.`, the ids of the question comments of the last parked message, or `none`. It stands directly under the report's heading, so only the first non-empty line under a message's `## Wake: board ` heading counts: a matching line further down, in a quoted example or below the Trigger line, is passed over. A heading inside a fenced code block is quoted text, not a report: a fence opens on a run of three or more backticks or tildes, with optional text after it, and closes on a line of the same character whose run is at least as long. A closing fence may be indented by at most 3 spaces, or by 3 more than a list-item fence's own indent. A fence belongs to the nearest list marker above it that can hold it: the fence's indent must reach the marker's content indent, counted from the marker line, and every line between them must be blank, indented at least that far, or a lazy continuation, a line whose line above is not blank and which is neither a marker nor a block start. So a `10. Example:` item does not hold a fence at two spaces, an indented paragraph and a lazy continuation keep the fence in the item, and a paragraph after a blank line keeps it out. A heading, a quote, a break or another fence above the fence ends the search. A fence that opens inside a list item also ends at the first non-blank line indented less, which is then read as usual, as a heading or a new fence; another fence ends only on its closing run. Read this thread's own messages, newest first: call `t3_thread_read` with `threadId` `<conductor id>`, `view` `"messages"`, `limit` 20, `runLimit` 50 and `maxCharsPerItem` 2000, write each answer's `items` to `<work>/parked-scan-<k>.json`, with `<k>` 1, 2, …, and run:
+**The set reported last.** Every wake report carries it in its line `Parked reported: <questions>.`, the ids of the question comments of the last parked message, or `none`. It stands directly under the report's heading, so only the first non-empty line under a message's `## Wake: board ` heading counts: a matching line further down, in a quoted example or below the Trigger line, is passed over. A heading inside a fenced code block is quoted text, not a report: a fence opens on a run of three or more backticks or tildes, with optional text after it, and closes on a line of the same character whose run is at least as long. A closing fence may be indented by at most 3 spaces, or by 3 more than a list-item fence's own indent. A fence belongs to the nearest list marker above it that can hold it: the fence's indent must reach the marker's content indent, counted from the marker line, and every line between them must be blank, indented at least that far, or a lazy continuation, a line whose line above is not blank and which is neither a marker nor a block start. So a `10. Example:` item does not hold a fence at two spaces, an indented paragraph, a quote or a lazy continuation keep the fence in the item, and a paragraph after a blank line keeps it out. A line below that content indent keeps the marker from holding the fence when it is a marker or a block start: a heading, a quote, a break or another fence. A fence that opens inside a list item also ends at the first non-blank line indented less, which is then read as usual, as a heading or a new fence; another fence ends only on its closing run. Read this thread's own messages, newest first: call `t3_thread_read` with `threadId` `<conductor id>`, `view` `"messages"`, `limit` 20, `runLimit` 50 and `maxCharsPerItem` 2000, write each answer's `items` to `<work>/parked-scan-<k>.json`, with `<k>` 1, 2, …, and run:
 
 ```bash
 jq -rs 'add | map(select(.type == "assistant_message") | . as $m
@@ -1752,14 +1752,11 @@ jq -rs 'add | map(select(.type == "assistant_message") | . as $m
                 or (($l[$j] | spaces) >= $c)
                 or ((($l[$j] | marker) | not) and (($l[$j] | block) | not)
                     and (($j == $k + 1) or ($l[$j - 1] | test("^[ \t]*$") | not))));
-        (reduce $before[] as $e ({item: false, stop: false};
-            if .item or .stop then .
+        (reduce $before[] as $e ({item: false};
+            if .item then .
             else $e.value as $ln
-              | if ($ln | test("^[ \t]*$")) then .
-                elif (($ln | spaces) >= $n) then .
-                elif ($ln | marker) then
+              | if ($ln | marker) then
                   (if (($ln | content) <= $n and fits($e.key; ($ln | content))) then .item = true else . end)
-                elif ($ln | block) then .stop = true
                 else . end
             end)).item;
       def judge($i; $ln):

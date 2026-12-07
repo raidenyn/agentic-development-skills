@@ -465,6 +465,12 @@ test('an indented paragraph inside the list keeps a three-space fence in the ite
   assert.equal(await lastReported([old, { text }]), '102\n');
 });
 
+test('a quote inside the list does not put the fence outside the item', async () => {
+  const old = { text: `${BOARD}\n\nParked reported: 101.\n` };
+  const text = `- Example:\n\n  > Inside paragraph.\n\n   ~~~text\n  sample\n${BOARD}\nParked reported: 102.\n   ~~~\n`;
+  assert.equal(await lastReported([old, { text }]), '102\n');
+});
+
 test('a single complete line under the heading passes over only when the text ends with a newline', async () => {
   const old = { text: `${BOARD}\n\nParked reported: 101.\n` };
   const complete = { text: `${BOARD}\n\nTrigger: timer\n`, textTruncated: true };
