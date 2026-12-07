@@ -49,7 +49,8 @@ interface Wake {
   items: unknown[];
   /** The answers of `gh`: the comments of each blocked item, in board order. */
   comments: Array<Comment[] | GhAnswer>;
-  filter?: string;
+  /** `filter.txt`, left out of the folder when `null`. */
+  filter?: string | null;
   startRan?: string;
   /** `parked-last.txt`: the set reported last. */
   last?: string;
@@ -88,7 +89,9 @@ async function wake(input: Wake): Promise<WakeResult> {
           'parked.json': await file('parked.json'),
           'parked-unreadable.txt': await file('parked-unreadable.txt'),
           'parked-last.txt': `${input.last ?? 'none'}\n`,
-          'filter.txt': input.filter ?? 'a/x#1 skip not-ready\nb/y#1 skip not-ready\n',
+          ...(input.filter === null
+            ? {}
+            : { 'filter.txt': input.filter ?? 'a/x#1 skip not-ready\nb/y#1 skip not-ready\n' }),
         },
       ),
     );
@@ -322,4 +325,52 @@ test('a truncated report whose first line is another one is passed over', async 
   const old = { text: `${BOARD}\n\nParked reported: 101.\n` };
   const without = { text: `${BOARD}\n\nTrigger: timer\n\n### Repa`, textTruncated: true };
   assert.equal(await lastReported([old, without]), '101\n');
+});
+
+test('a matching line lower in the report does not override the header line', async () => {
+  const quoted = [
+    `${BOARD}\n\nParked reported: 101 102.\n\nTrigger: timer\n\n## Example\n\nParked reported: 7.\n`,
+    `${BOARD}\n\nParked reported: 101 102.\n\nTrigger: timer\n\`\`\`text\nParked reported: 7.\n\`\`\`\n`,
+    `${BOARD}\n\nParked reported: 101 102.\n\nTrigger: timer\n\n### Parked reported: 7.\n`,
+  ];
+  for (const text of quoted) assert.equal(await lastReported([{ text }]), '101 102\n');
+});
+
+test('a complete report whose first line under the heading is not the marker is passed over', async () => {
+  const old = { text: `${BOARD}\n\nParked reported: 101.\n` };
+  const other = { text: `${BOARD}\n\nTrigger: timer\n\nParked reported: 7.\n` };
+  assert.equal(await lastReported([old, other]), '101\n');
+});
+
+test('a zero-byte comments answer leaves the item unreadable, never a partial list', async () => {
+  const empty = await wake({ items: TWO, comments: [[Q1], { out: '' }] });
+  assert.equal(
+    empty.list,
+    '- [b/y#1](https://github.com/c/101): no watch is reachable. Resumes in phase: implement.\n',
+  );
+  assert.equal(empty.decision, 'hold: an item is unreadable');
+  const nil = await wake({ items: TWO, comments: [[Q1], { out: 'null' }] });
+  assert.equal(nil.list, '- [b/y#1](https://github.com/c/101): no watch is reachable. Resumes in phase: implement.\n');
+  assert.equal(nil.decision, 'hold: an item is unreadable');
+});
+
+test('a zero-byte labels answer is unreadable, never an empty label list', async () => {
+  const overflow = [TWO[0], item('a/x', 1, { labels: ['x'], more: 20 })];
+  for (const answer of [{ out: '' }, { out: 'null' }]) {
+    const run = await wake({ items: overflow, comments: [[Q1], answer] });
+    assert.equal(
+      run.list,
+      '- [b/y#1](https://github.com/c/101): no watch is reachable. Resumes in phase: implement.\n',
+    );
+    assert.equal(run.decision, 'hold: an item is unreadable');
+    assert.deepEqual(run.calls, [
+      'api repos/b/y/issues/1/comments --paginate',
+      'api repos/a/x/issues/1/labels --paginate',
+    ]);
+  }
+});
+
+test('an unreadable Ready filter holds the message', async () => {
+  const run = await wake({ items: TWO, comments: [[Q1], [Q2]], filter: null });
+  assert.equal(run.decision, 'hold: the Ready filter could not be read');
 });
