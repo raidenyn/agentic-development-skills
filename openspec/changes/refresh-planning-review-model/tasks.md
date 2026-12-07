@@ -9,7 +9,7 @@
 
 ## 3. Finish
 
-- [ ] 3.1 Update the two rows in `README.md`
-- [ ] 3.2 Run `pnpm run check`, `node scripts/skills.mts validate` and `claude plugin validate .`, and fix what they report
+- [x] 3.1 Update the two rows in `README.md`
+- [x] 3.2 Run `pnpm run check`, `node scripts/skills.mts validate` and `claude plugin validate .`, and fix what they report
 
 After the last task: write the receipt and verify as the `apply:` block of `openspec/schemas/superspec/schema.yaml` says.
