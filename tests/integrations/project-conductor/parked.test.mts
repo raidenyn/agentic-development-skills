@@ -406,3 +406,9 @@ test('a read cut inside an introductory fence is read on, never skipped for an o
   const readOn = `Here is the shape of a report:\n\n\`\`\`text\nParked reported: 7.\n\`\`\`\n\n${BOARD}\n\nParked reported: 102.\n`;
   assert.equal(await lastReported([old, { text: readOn }]), '102\n');
 });
+
+test('a fence opened in an introductory list item ends with the item, so the report below counts', async () => {
+  const old = { text: `${BOARD}\n\nParked reported: 101.\n` };
+  const text = `- Example:\n\n  ~~~text\n  sample\n\n${BOARD}\nParked reported: 102.\n`;
+  assert.equal(await lastReported([old, { text }]), '102\n');
+});

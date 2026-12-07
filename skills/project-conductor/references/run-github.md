@@ -1727,19 +1727,25 @@ cat <work>/parked.txt
 
 The lines of `<work>/parked.txt` are the report's Parked list. An issue in `<work>/parked-unreadable.txt` is listed as "unreadable": its labels or comments could not be read to the end, which includes an answer that is empty or not a list of pages.
 
-**The set reported last.** Every wake report carries it in its line `Parked reported: <questions>.`, the ids of the question comments of the last parked message, or `none`. It stands directly under the report's heading, so only the first non-empty line under a message's `## Wake: board ` heading counts: a matching line further down, in a quoted example or below the Trigger line, is passed over. A heading inside a fenced code block is quoted text, not a report: a fence opens on a run of three or more backticks or tildes, with optional text after it, and closes on a line of the same character whose run is at least as long. Read this thread's own messages, newest first: call `t3_thread_read` with `threadId` `<conductor id>`, `view` `"messages"`, `limit` 20, `runLimit` 50 and `maxCharsPerItem` 2000, write each answer's `items` to `<work>/parked-scan-<k>.json`, with `<k>` 1, 2, …, and run:
+**The set reported last.** Every wake report carries it in its line `Parked reported: <questions>.`, the ids of the question comments of the last parked message, or `none`. It stands directly under the report's heading, so only the first non-empty line under a message's `## Wake: board ` heading counts: a matching line further down, in a quoted example or below the Trigger line, is passed over. A heading inside a fenced code block is quoted text, not a report: a fence opens on a run of three or more backticks or tildes, with optional text after it, and closes on a line of the same character whose run is at least as long. A fence that opens indented, as in a list item, also ends at the first non-blank line indented less, and that line is read as usual. Read this thread's own messages, newest first: call `t3_thread_read` with `threadId` `<conductor id>`, `view` `"messages"`, `limit` 20, `runLimit` 50 and `maxCharsPerItem` 2000, write each answer's `items` to `<work>/parked-scan-<k>.json`, with `<k>` 1, 2, …, and run:
 
 ```bash
-jq -rs 'add | map(select(.type == "assistant_message") | . as $m | ((.text // "") | gsub("\r"; "") | split("\n")) as $l
+jq -rs 'add | map(select(.type == "assistant_message")
+    | def judge($i; $l):
+        if ($l | startswith("## Wake: board ")) then .heads += [$i]
+        elif ($l | test("^ {0,3}(`{3,}|~{3,})")) then
+          ($l | match("^ {0,3}(`{3,}|~{3,})").captures[0].string) as $f
+          | .fence = {char: $f[0:1], len: ($f | length), indent: (($l | match("^ *")).length)}
+        else . end;
+      . as $m | ((.text // "") | gsub("\r"; "") | split("\n")) as $l
     | ($l | to_entries | reduce .[] as $e ({fence: null, heads: []};
         if .fence != null then
-          ("^ {0,3}" + (if .fence.char == "`" then "`" else "~" end) + "{" + (.fence.len | tostring) + ",}[ \t]*$") as $close
-          | if ($e.value | test($close)) then .fence = null else . end
-        elif ($e.value | startswith("## Wake: board ")) then .heads += [$e.key]
-        elif ($e.value | test("^ {0,3}(`{3,}|~{3,})")) then
-          ($e.value | match("^ {0,3}(`{3,}|~{3,})").captures[0].string) as $f
-          | .fence = {char: $f[0:1], len: ($f | length)}
-        else . end)) as $scan
+          ("^ {0," + (.fence.indent + 3 | tostring) + "}" + (if .fence.char == "`" then "`" else "~" end) + "{" + (.fence.len | tostring) + ",}[ \t]*$") as $close
+          | if ($e.value | test("^[ \t]*$")) then .
+            elif ($e.value | test($close)) then .fence = null
+            elif (($e.value | match("^ *")).length) < .fence.indent then .fence = null | judge($e.key; $e.value)
+            else . end
+        else judge($e.key; $e.value) end)) as $scan
     | ($scan.heads[0] // null) as $head
     | (if $head == null then [] else $l[$head + 1:] | map(select(. != "")) end) as $lines
     | ($lines | first) as $line
