@@ -374,3 +374,15 @@ test('an unreadable Ready filter holds the message', async () => {
   const run = await wake({ items: TWO, comments: [[Q1], [Q2]], filter: null });
   assert.equal(run.decision, 'hold: the Ready filter could not be read');
 });
+
+test('a fenced example of a report is not the last reported set', async () => {
+  const old = { text: `${BOARD}\n\nParked reported: 101.\n` };
+  const example = `Here is the shape of the report:\n\n\`\`\`text\n${BOARD}\n\nParked reported: 7.\n\nTrigger: timer\n\`\`\`\n`;
+  assert.equal(await lastReported([old, { text: example }]), '101\n');
+});
+
+test('a report cut inside a fence that started before its heading is passed over', async () => {
+  const old = { text: `${BOARD}\n\nParked reported: 101.\n` };
+  const example = `Here is the shape of the report:\n\n\`\`\`text\n${BOARD}\n\nParked reported: 7.`;
+  assert.equal(await lastReported([old, { text: example, textTruncated: true }]), '101\n');
+});
