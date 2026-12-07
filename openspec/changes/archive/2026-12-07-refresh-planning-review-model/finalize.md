@@ -9,9 +9,9 @@
 
 - **Branch**: `fix/136-conductor-refresh-the-reviewmodel-of-a-r`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/agentic-development-skills/pull/169`
+- **Archive**: `openspec/changes/archive/2026-12-07-refresh-planning-review-model/, specs synced: yes`
 
 ---
 
