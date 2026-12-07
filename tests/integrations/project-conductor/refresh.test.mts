@@ -186,6 +186,12 @@ const refreshCases: RefreshCase[] = [
     out: 'wait the thread is not working',
   },
   {
+    name: 'no active run, no background task, waiting on a thread',
+    review: 'c/d#low',
+    thread: { activeRunId: null, blockedOnThreadWait: true },
+    out: 'send a/b#high -> c/d#low',
+  },
+  {
     name: 'one pending request',
     review: 'c/d#low',
     thread: { pendingRequestCount: 1 },

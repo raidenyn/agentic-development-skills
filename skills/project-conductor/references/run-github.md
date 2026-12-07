@@ -1718,7 +1718,7 @@ def cell: if . == null or . == "" then "none" else . end;
   elif ($last.lines | index("Phase: implement")) != null then "wait the apply instruction was sent"
   elif $last.told == $new then "same \($new)"
   elif $t.pendingRequestCount > 0 then "wait pending request"
-  elif $t.activeRunId == null and ($t.pendingBackgroundTasks | length) == 0 then "wait the thread is not working"
+  elif $t.activeRunId == null and $t.blockedOnThreadWait != true and ($t.pendingBackgroundTasks | length) == 0 then "wait the thread is not working"
   else "send \($last.told) -> \($new)" end
 EOF
 jq -rs --arg me '<conductor id>' --arg key '<launch key>' --slurpfile settings <work>/settings.json \
