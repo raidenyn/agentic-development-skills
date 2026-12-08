@@ -1,6 +1,6 @@
 ---
 name: task-run
-description: "Use when a message invokes openspec-ff-change or openspec-apply-change within task-run (the project-conductor's start instruction, or its apply instruction after the model switch), or a pull request wake or an owner's answer in a task thread whose worktree has the conductor run mark: the conductor protocol around that OpenSpec skill - run mark, hand-offs, phase report, asking the owner, one pull request and follow-up tasks."
+description: "Use when a message invokes openspec-ff-change or openspec-apply-change within task-run (the project-conductor's start instruction, or its apply instruction after the model switch), or a pull request wake, an owner's answer or the conductor's review refresh message in a task thread whose worktree has the conductor run mark: the conductor protocol around that OpenSpec skill - run mark, hand-offs, phase report, asking the owner, one pull request and follow-up tasks."
 ---
 
 # Task run
@@ -37,6 +37,9 @@ Both instructions name the fields below, one per line, as `<Field>: <value>`:
 ## Run mark
 
 After the worktree check of each instruction, this skill writes the mark `$(git rev-parse --git-dir)/agent-harness/conductor-run.json` in the thread's worktree; only this skill writes it, and a hand-started session writes none. The session that writes the mark owns the run, so reviewers and fixers it starts in that worktree are not held. Its `handoff` is `null` for a new phase, `plan-reported` or `pr-armed` after a hand-off, and `waiting` while it asks the owner. The fields and the commands are in [run-mark.md](references/run-mark.md).
+
+## Review refresh
+When the board's review model changes while a run is in planning, the conductor sends a **refresh message**: its first line names this section, followed by `Use <cell> for review.` when the board has a review cell, and its lines are `Launch key:`, `Phase: plan` and `Review model:`. It is neither an instruction to start nor the owner's answer. Act on it only when its `Launch key` equals the mark's `launchKey`, the mark's `phase` is `plan` and the phase report is not sent; otherwise change nothing, and when the plan is reported end the turn; a message that arrives before this run's mark is written is handled right after the mark is written. While a reviewer or fixer you started still runs, let it finish first, and end the turn again when it runs in the background. Then set `reviewModel` with the refresh command of [run-mark.md](references/run-mark.md), in its own foreground shell call, and read the first line's sentence as a newer conductor sentence for the `planning reviews` (Rules › Reviewer): list it under "Decided without you" of the change's `brainstorm.md` (once that file exists) as a new `Reviewer:` line, and for `Review model: none` list `Reviewer: default for planning reviews (owner instruction: "Review model: none")`; a reviewer the owner named in the thread still wins, so list nothing for the reviews it covers. Go on with the work the message interrupted: the next review round runs on the new reviewer, also in a review that has begun or runs on its fallback, and completed rounds still count. Do not restart planning and send no report. A mark that is `waiting` stays `waiting`: run no answer handshake, and end the turn.
 
 ## Ask the owner
 
