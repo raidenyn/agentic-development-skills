@@ -9,9 +9,9 @@
 
 - **Branch**: `fix/170-make-the-stalled-receiver-patch-test-sta`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/agentic-development-skills/pull/171`
+- **Archive**: `openspec/changes/archive/2026-12-08-stabilize-stalled-receiver-test/, specs synced: yes`
 
 ---
 
