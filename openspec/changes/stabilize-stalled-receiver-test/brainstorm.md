@@ -1,0 +1,107 @@
+## Design Summary
+
+Issue #170 (task `unattended-task-runs/m3-pr-care/7`). The test "opencode: a three-file patch runs all
+three close to the deadline with a stalled receiver" fails required checks of unrelated pull requests.
+
+**Cause.** In the three CI logs the only difference is `c.txt`, the third file: "timed out after 5 s or
+the hook deadline", once in the first patch and twice in the second. The three runs of one patch share one
+hook budget, `timeoutSeconds * 1000 + 10000` = 15 s (`createVerifyHandler` in `src/verify-gate/handler.mts`),
+less `RUN_MARGIN_MS` = 14 s. Three sleeps of 4.5 s take 13.5 s, so 0.5 s is left for all three runs
+together, not for each. On this 6-core machine the overhead of a whole patch call was about 0.8 s idle,
+1.1 to 1.5 s with one busy process per core, and 1.7 to 3.3 s with four per core (these figures include
+work outside the gate's deadline).
+
+**The test proves less than it says.** `stalled.seen()` is the first connection of any kind, and the
+session start reports too, so the control "the first patch to report" holds before the patch has run. The
+context text is empty in both patches, so the comparison only compares `''` with `''`.
+
+**Design.** Remove the clock from the test instead of widening the margin:
+
+- The command does not sleep. It appends `$VERIFY_FILE` to a file and prints `checked $VERIFY_FILE`;
+  `timeoutSeconds` is 60, far above what the runs need.
+- The files run are compared with `['a.txt', 'b.txt', 'c.txt']` for both patches.
+- Right after the first patch's hook returns, the receiver has no `harness.verify_run` record: the hook
+  did not wait for its report. Then the control waits for the patch's own 3 records.
+- The context text is no longer empty (a passing run with output adds a note per file), so the
+  comparison with and without the receiver compares real text.
+
+A README section "Timing tests" gives the two commands and a small table of when to retry and when to fix.
+
+Prototyped on 2026-12-08 in the worktree, then reverted: 10 of 10 passes with one busy process per core
+and 10 of 10 with four per core, about 3 s per run instead of 29 s. Leaving out `c.txt`, and changing the
+command's output between the patches, each made it fail at the intended assertion.
+
+## Alternatives Considered
+
+### Alternative A: shorter sleeps
+- **Approach**: keep the 5 s limit and sleep 3 s, leaving 5 s of slack.
+- **Pros**: a one-number change; the runs still use real time.
+- **Cons**: still a race with the clock; the test takes about 20 s; with more slack than the 1 s a send
+  may take, the deadline no longer detects a hook that waits for its send.
+- **Why not chosen**: it pays for a sleep that proves nothing more.
+
+### Alternative B: accept a timeout in the comparison
+- **Approach**: normalise the context text, as the retired-worker test does with its durations.
+- **Pros**: keeps the runs close to the deadline.
+- **Cons**: hides exactly the difference the test looks for.
+- **Why not chosen**: the task requires the test to fail when the context text differs.
+
+### Alternative C: inject a fake clock into the gate
+- **Approach**: make the deadline controllable from the test.
+- **Pros**: could keep "close to the deadline" and be stable.
+- **Cons**: changes `src/verify-gate/`, and the workers run in other threads.
+- **Why not chosen**: the gate and its deadlines are out of scope.
+
+## Agreed Approach
+
+The design above, with no sleep and direct assertions. The task file is the design approval.
+
+## Key Decisions
+
+- The test is renamed to "opencode: a three-file patch runs all three with a stalled receiver": it no
+  longer runs close to the deadline. `three-file patch` still matches it.
+- The spec scenario "Edit of several files with little slack" is reworded to what the test proves. Its
+  heading stays, because OpenSpec refuses a MODIFIED block that drops a scenario name. The requirement "Reporting budget" keeps its normative text: a report never delays a result.
+- README commands are at most 40 characters wide, and the table has two short columns, so that they fit
+  an iPhone screen.
+- Evidence goes to `evidence.md` in this change's folder.
+
+## Review mode
+
+Mode: batch
+Source: criteria
+- Scope (2 or fewer capabilities): holds — only `verify-run-events` is modified.
+- No breaking spec change: holds — one scenario is reworded; no requirement text or behaviour changes.
+- No migration: holds — a test and a README section.
+- Small work (8 or fewer checkboxes): holds — six.
+- No sensitive area: holds — nothing shipped changes; no policy row that counts marks it Ask or Stop.
+Re-check: holds
+Batched review: 1 rounds, clean
+
+## Decided without you
+
+- Reviewer: claudeAgent/claude-fable-5-2#medium for planning reviews (owner instruction: "Use claudeAgent/claude-fable-5-2#medium for review.")
+- Review mode `batch`, by the criteria above.
+- Re-check: holds
+- Batched review: 1 rounds, clean
+- Batched review round 1 (claude-fable-5-2, medium): 0 critical, 0 high, 6 low. All six handled: the
+  "file not run" proof now skips a file in the gate, an interrupt check, "in bash, from the repository
+  root" in the README, the parked question's content, the stale scenario heading as a known limit, and
+  the 1 s report budget in the test comment with a four-per-core run as evidence.
+- The task says 0.5 s is left under the 5 s limit. The limit that is hit is the hook's shared 14 s, with
+  0.5 s left for the three runs together. The scope and the criteria do not change. (An assumption
+  contradicted by the code, with an obvious fix inside scope.)
+- The test no longer runs close to the deadline, so its name and the matching spec scenario change. The
+  task requires the test to prove that all three files run and that the context text is the same; the
+  hook not waiting for its report is now asserted directly.
+- The old control counted the session-start report as the patch's report. Fixed in the same test.
+
+## Open Questions
+
+None. Known limits:
+
+- With ten busy processes per core the prototype failed about 4 runs in 10: the gate never started the
+  command, so `runs.txt` did not exist. The likely cause, not confirmed, is the hook runtime's own fixed
+  2 s budget for loading handlers (`LOAD_BUDGET_MS`). That is runtime behaviour, out of scope, and far
+  beyond "the machine's cores are kept busy".
+- The iPhone criterion needs a physical iPhone. The plan has a gate for it before the pull request.
