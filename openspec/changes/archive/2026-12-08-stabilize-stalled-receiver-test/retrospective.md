@@ -32,7 +32,8 @@
 - `openspec-apply-change` through plan tasks, `openspec-verify-change` for the five checks,
   and the ship flow for the receipt and archive.
 - Apply reviews ran as the Apply reviews section says: a separate `claude-fable-5-2` (medium)
-  reviewer, three rounds (clean, one low, clean), the two fix waves by the session.
+  reviewer, three rounds (3 low, 1 low, clean), the two fix waves by the session; the head review
+  found 0 critical, 0 high, 4 low.
 
 ## Surprises
 

@@ -111,6 +111,12 @@ Batched review: 1 rounds, clean
 - Task 3.2, the iPhone display check, is waived by the owner: no iPhone was reachable, and the owner
   asked for it to be recorded as waived and the pull request opened. The waiver is in `tasks.md` and
   `evidence.md`.
+- Head review, round 1, on the run mark's reviewer `claudeAgent/claude-fable-5-2#medium`: 0 critical,
+  0 high, 4 low. The lows: the zsh cleanup is claimed but only bash was run; no recorded failing proof
+  for the ordering assertion (D2 rests on the runtime's send path); "the test's only timing dependence"
+  is slightly overstated (the shared session helper still sleeps 200 ms); stale spots in `evidence.md`,
+  `plan.md` and `retrospective.md`. The retrospective's round count was corrected; the other lows are
+  notes on unevidenced claims and the record's history, so nothing was changed for them.
 
 ## Open Questions
 
