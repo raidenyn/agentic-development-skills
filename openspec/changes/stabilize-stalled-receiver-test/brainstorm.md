@@ -127,3 +127,18 @@ Options: (1) the owner attaches the screenshots, and the run saves them as `ipho
 this folder, ticks 3.2, commits, pushes, writes the receipt, verifies and opens the pull request; (2) no
 iPhone can be reached at all, and the owner says how to settle task 3.2; (3) the section is cut off, and
 the run narrows the lines or cells, re-runs the evidence, pushes and asks again.
+
+Answer: `1` — option 1, the owner will attach the screenshots. None had arrived with the
+answer (the thread message carried no attachment and the issue has no new comment), so the
+run asks for them again and stays parked.
+
+### 2026-12-08: Screenshots of the Timing tests section (task 3.2, asked again)
+
+Parked: the screenshots of the Timing tests section on a physical iPhone have not arrived, and no iPhone
+is reachable from this host to take them.
+
+The owner answered `1` to the first question but the reply carried no attachment, and the issue has no
+new comment from the owner. The question is on issue #170 again, with `blocked`, and gives the same URL:
+https://github.com/raidenyn/agentic-development-skills/blob/fix/170-make-the-stalled-receiver-patch-test-sta/README.md#timing-tests
+When the images arrive, the run saves them as `iphone-readme-<n>.png` in this folder, ticks 3.2,
+commits, pushes, writes the receipt, verifies and opens the pull request.
