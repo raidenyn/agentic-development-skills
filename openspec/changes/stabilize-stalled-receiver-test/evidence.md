@@ -298,3 +298,38 @@ The link target exists (`openspec/decision-policy.md`), and the table's "Unrelat
 row agrees with the policy's row `An unrelated failing check`: "Retry twice, then
 fix or report in the PR".
 
+## The checks before the pull request
+
+`pnpm run check` (build check, typecheck, lint, unit and integration tests, contract
+check) on `281203d`, exit status `0`. Last lines:
+
+```text
+✔ verify-pass never holds after only edit runs (348.94331ms)
+✔ verify-pass fails after a full failure (437.939053ms)
+ℹ tests 1226
+ℹ suites 0
+ℹ pass 1226
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 145490.623451
+$ node scripts/harness-contract.mts check
+```
+
+`node scripts/skills.mts validate`, exit status `0`. Last line:
+
+```text
+12 skill(s), 0 error(s), 2 warning(s)
+```
+
+(The two warnings are the existing `SKILL.md` line-count notes for `harness-audit`
+and `project-conductor`; this change does not touch them.)
+
+`claude plugin validate .`, exit status `0`. Last lines:
+
+```text
+Validating marketplace manifest: .claude-plugin/marketplace.json
+✔ Validation passed
+```
+

@@ -10,7 +10,7 @@
 
 ## 3. Checks before the pull request
 
-- [ ] 3.1 `pnpm run check`, `node scripts/skills.mts validate` and `claude plugin validate .` pass
+- [x] 3.1 `pnpm run check`, `node scripts/skills.mts validate` and `claude plugin validate .` pass
 - [ ] 3.2 Push the branch, and check the README section in the GitHub app on a physical iPhone, with a screenshot as evidence (design D6); without a reachable iPhone, park the task and open no pull request
 
 After the last task: write the receipt and verify as the `apply:` block of `openspec/schemas/superspec/schema.yaml` says.
