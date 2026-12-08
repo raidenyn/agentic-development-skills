@@ -365,3 +365,22 @@ Validating marketplace manifest: .claude-plugin/marketplace.json
 ✔ Validation passed
 ```
 
+
+## Task 3.2: the iPhone check, waived by the owner
+
+The branch was pushed at `fc2040fe` (`git push -u origin HEAD`, `git ls-remote origin
+refs/heads/fix/170-make-the-stalled-receiver-patch-test-sta` printed the same sha). No iPhone
+was reachable: `homepc devices` listed two Android phones (`2be02e41` OnePlus 6T and
+`864a3db0` OnePlus 10 Pro 5G), `mobile_list_available_devices` listed the same two, and
+`homepc --host mac status` showed the Mac awake with no iOS device command offered.
+
+The task was parked twice on issue #170 (`blocked`). The owner's answer to the second
+question:
+
+```text
+No iPhone is available. I waive the iPhone criterion: record task 3.2 as waived by the owner,
+and go on to the pull request.
+```
+
+Task 3.2 is ticked with that waiver. It is the only part of the plan without a device check,
+and nothing else in the change depends on it.

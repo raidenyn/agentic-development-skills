@@ -142,3 +142,7 @@ new comment from the owner. The question is on issue #170 again, with `blocked`,
 https://github.com/raidenyn/agentic-development-skills/blob/fix/170-make-the-stalled-receiver-patch-test-sta/README.md#timing-tests
 When the images arrive, the run saves them as `iphone-readme-<n>.png` in this folder, ticks 3.2,
 commits, pushes, writes the receipt, verifies and opens the pull request.
+
+Answer: "No iPhone is available. I waive the iPhone criterion: record task 3.2 as waived by the owner,
+and go on to the pull request." Task 3.2 is ticked with the owner's waiver; the run goes on to the
+receipt, verify and the pull request.

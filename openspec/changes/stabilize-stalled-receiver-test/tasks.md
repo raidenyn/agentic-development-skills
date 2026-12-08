@@ -11,6 +11,6 @@
 ## 3. Checks before the pull request
 
 - [x] 3.1 `pnpm run check`, `node scripts/skills.mts validate` and `claude plugin validate .` pass
-- [ ] 3.2 Push the branch, and check the README section in the GitHub app on a physical iPhone, with a screenshot as evidence (design D6); without a reachable iPhone, park the task and open no pull request
+- [x] 3.2 Push the branch, and check the README section in the GitHub app on a physical iPhone, with a screenshot as evidence (design D6); without a reachable iPhone, park the task and open no pull request — waived by the owner on 2026-12-08: no iPhone was available, and the owner asked for task 3.2 to be recorded as waived and the pull request opened
 
 After the last task: write the receipt and verify as the `apply:` block of `openspec/schemas/superspec/schema.yaml` says.
