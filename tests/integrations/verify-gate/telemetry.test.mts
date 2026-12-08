@@ -623,8 +623,8 @@ test('opencode: a three-file patch runs all three with a stalled receiver', asyn
       // would return after the receiver had them.
       assert.equal(verifyRecords(stalled).length, 0, 'the result came before the report');
       assert.deepEqual(filesRun(), ['a.txt', 'b.txt', 'c.txt'], 'all three files were run');
-      // Positive control: the first patch really reported before the address is removed. The runtime
-      // drops a report that takes over 1 s, so a longer wait here would not help.
+      // Positive control: the first patch really reported before the address is removed. This wait is
+      // the test's only timing dependence: the runtime drops a report that takes over 1 s.
       await until(() => verifyRecords(stalled).length === 3, 4000, 'the first patch to report');
 
       withoutAddress(home);

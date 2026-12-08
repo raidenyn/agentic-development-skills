@@ -203,7 +203,8 @@ The change was reverted, and the single-test command passed again.
 
 ## The first README command: the whole file
 
-Extracted from the README's code block and run unchanged with `bash` from the repository root:
+Extracted from the README's code block and run unchanged with `bash` from the repository root
+(re-run after the review fix; this block did not change):
 
 ```bash
 dir=tests/integrations/verify-gate
@@ -218,21 +219,24 @@ Exit status `0`. Summary:
 ℹ tests 18
 ℹ pass 18
 ℹ fail 0
-ℹ duration_ms 60263.362953
+ℹ duration_ms 61287.44102
 ```
 
 ## The second README command: 10 repeats under load
 
-Extracted from the README's code block and run unchanged with `bash`:
+Extracted from the README's code block and run unchanged with `bash` (re-run after the
+review fix, which replaced the `kill $(jobs -p)` trap by the pids collected from `$!`):
 
 ```bash
 (
-  trap 'kill $(jobs -p)' EXIT
+  pids=
+  trap 'kill $pids 2>/dev/null' EXIT
   dir=tests/integrations/verify-gate
   n=$(node -p \
     'os.availableParallelism()')
   for i in $(seq "$n"); do
     node -e 'for(;;);' &
+    pids="$pids $!"
   done
   for i in $(seq 10); do
     node --import \
@@ -251,15 +255,15 @@ Exit status `0`, with ten passes:
 ℹ tests 1
 ℹ pass 1
 ℹ fail 0
-ℹ duration_ms 3294.428597
+ℹ duration_ms 3477.930538
 ℹ tests 1
 ℹ pass 1
 ℹ fail 0
-ℹ duration_ms 3269.328215
+ℹ duration_ms 3744.072101
 ℹ tests 1
 ℹ pass 1
 ℹ fail 0
-ℹ duration_ms 3813.175462
+ℹ duration_ms 3127.641593
 ```
 
 (The complete log has ten `ℹ pass 1` and ten `ℹ fail 0` lines.) After the run,
@@ -281,6 +285,32 @@ while a run was in progress); `pgrep -f '^node -e for'` prints nothing afterward
 ```text
 interrupt EXIT 124
 no busy processes left after interrupt
+```
+
+`timeout` signals only bash, so that run does not model Ctrl-C. A second interrupt
+run models it, by giving the block its own process group with `setsid` and signalling
+the group, as a terminal does:
+
+```bash
+setsid bash /tmp/opencode/chk170/readme/block2.sh > /tmp/opencode/chk170/pgint.log 2>&1 &
+p=$!
+sleep 5
+ps -o pid=,pgid= -p "$p"
+echo "busy before: $(pgrep -fc '^node -e for')"
+kill -INT -- -"$p"
+wait "$p"; echo "pgint EXIT $?"
+pgrep -f '^node -e for' && echo LEFTOVERS || echo "no busy processes left after group interrupt"
+```
+
+The group leader's pid and pgid are equal, six busy processes are running when the
+signal is sent, and nothing survives it. The block exits `1` because the interrupted
+run fails and `|| exit 1` ends the loop:
+
+```text
+1094408 1094408
+busy before: 6
+pgint EXIT 1
+no busy processes left after group interrupt
 ```
 
 ## The README section's checks

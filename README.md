@@ -155,12 +155,14 @@ Repeat one test of that file 10 times with every core busy. It stops at the firs
 
 ```bash
 (
-  trap 'kill $(jobs -p)' EXIT
+  pids=
+  trap 'kill $pids 2>/dev/null' EXIT
   dir=tests/integrations/verify-gate
   n=$(node -p \
     'os.availableParallelism()')
   for i in $(seq "$n"); do
     node -e 'for(;;);' &
+    pids="$pids $!"
   done
   for i in $(seq 10); do
     node --import \
