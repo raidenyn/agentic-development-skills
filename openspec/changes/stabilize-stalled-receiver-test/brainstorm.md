@@ -110,3 +110,20 @@ None. Known limits:
   2 s budget for loading handlers (`LOAD_BUDGET_MS`). That is runtime behaviour, out of scope, and far
   beyond "the machine's cores are kept busy".
 - The iPhone criterion needs a physical iPhone. The plan has a gate for it before the pull request.
+
+## Questions to the owner
+
+### 2026-12-08: iPhone check of the Timing tests section (task 3.2)
+
+Parked: the criterion needs a physical iPhone with the GitHub app, and no iPhone is reachable: the home
+PC lists two Android phones and homepc offers no iOS device.
+
+Task 170, phase implement, branch `fix/170-make-the-stalled-receiver-patch-test-sta` at `fc2040fe`.
+Everything else is done: the test rewrite, the README section, the checks and the whole-branch review.
+The plan opens no pull request until the section is seen in the GitHub app on a physical iPhone:
+https://github.com/raidenyn/agentic-development-skills/blob/fix/170-make-the-stalled-receiver-patch-test-sta/README.md#timing-tests
+
+Options: (1) the owner attaches the screenshots, and the run saves them as `iphone-readme-<n>.png` in
+this folder, ticks 3.2, commits, pushes, writes the receipt, verifies and opens the pull request; (2) no
+iPhone can be reached at all, and the owner says how to settle task 3.2; (3) the section is cut off, and
+the run narrows the lines or cells, re-runs the evidence, pushes and asks again.
