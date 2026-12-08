@@ -94,6 +94,11 @@ Batched review: 1 rounds, clean
 - The test no longer runs close to the deadline, so its name and the matching spec scenario change. The
   task requires the test to prove that all three files run and that the context text is the same; the
   hook not waiting for its report is now asserted directly.
+- The README's repeat block sends the pids it collected from `$!` through `xargs kill`, so its cleanup
+  trap works in zsh as well as bash. D5's "bash and Node only" gave way to that: `xargs` ships with
+  macOS and Linux, while the alternative, wrapping the block in `bash <<'EOF'`, would leave the inner
+  bash running when only the outer one is interrupted (`timeout -s INT`), which the block's own
+  evidence checks.
 - The old control counted the session-start report as the patch's report. Fixed in the same test.
 
 ## Open Questions

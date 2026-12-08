@@ -142,7 +142,7 @@ claude plugin validate .
 
 ## Timing tests
 
-Some integration tests wait for real time, so a slow or loaded machine can fail them. Run the commands in bash, from the repository root. Run one test file alone:
+Some integration tests wait for real time, so a slow or loaded machine can fail them. Run the commands from the repository root. Run one test file alone:
 
 ```bash
 dir=tests/integrations/verify-gate
@@ -156,7 +156,7 @@ Repeat one test of that file 10 times with every core busy. It stops at the firs
 ```bash
 (
   pids=
-  trap 'kill $pids 2>/dev/null' EXIT
+  trap 'echo "$pids" | xargs kill' EXIT
   dir=tests/integrations/verify-gate
   n=$(node -p \
     'os.availableParallelism()')

@@ -225,12 +225,14 @@ Exit status `0`. Summary:
 ## The second README command: 10 repeats under load
 
 Extracted from the README's code block and run unchanged with `bash` (re-run after the
-review fix, which replaced the `kill $(jobs -p)` trap by the pids collected from `$!`):
+review fix: the trap no longer uses `jobs -p`, which prints bare pids only in bash; it
+sends the pids collected from `$!` through `xargs`, which splits them in bash and zsh
+alike):
 
 ```bash
 (
   pids=
-  trap 'kill $pids 2>/dev/null' EXIT
+  trap 'echo "$pids" | xargs kill' EXIT
   dir=tests/integrations/verify-gate
   n=$(node -p \
     'os.availableParallelism()')
@@ -307,7 +309,7 @@ signal is sent, and nothing survives it. The block exits `1` because the interru
 run fails and `|| exit 1` ends the loop:
 
 ```text
-1094408 1094408
+1101836 1101836
 busy before: 6
 pgint EXIT 1
 no busy processes left after group interrupt
