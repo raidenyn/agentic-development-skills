@@ -1,0 +1,202 @@
+# Evidence
+
+One `##` section per item, each with the command and its real output.
+
+## A single run of the rewritten test
+
+```bash
+node --import ./tests/support/isolate-home.mts --test --test-name-pattern 'three-file patch' tests/integrations/verify-gate/telemetry.test.mts
+```
+
+```text
+✔ opencode: a three-file patch runs all three with a stalled receiver (2212.399903ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2593.628381
+```
+
+## 10 passes with every core busy
+
+`node -p 'os.availableParallelism()'` on this machine prints `6`. The loop is the
+second command of the "Timing tests" README section, one busy process per core:
+
+```bash
+(
+  trap 'kill $(jobs -p)' EXIT
+  dir=tests/integrations/verify-gate
+  n=$(node -p \
+    'os.availableParallelism()')
+  echo "availableParallelism=$n"
+  for i in $(seq "$n"); do
+    node -e 'for(;;);' &
+  done
+  for i in $(seq 10); do
+    node --import \
+      ./tests/support/isolate-home.mts \
+      --test --test-name-pattern \
+      'three-file patch' \
+      "$dir/telemetry.test.mts" \
+      || exit 1
+  done
+)
+```
+
+Exit status `0`. Result lines:
+
+```text
+availableParallelism=6
+ℹ tests 1
+ℹ pass 1
+ℹ fail 0
+ℹ tests 1
+ℹ pass 1
+ℹ fail 0
+ℹ tests 1
+ℹ pass 1
+ℹ fail 0
+ℹ tests 1
+ℹ pass 1
+ℹ fail 0
+ℹ tests 1
+ℹ pass 1
+ℹ fail 0
+ℹ tests 1
+ℹ pass 1
+ℹ fail 0
+ℹ tests 1
+ℹ pass 1
+ℹ fail 0
+ℹ tests 1
+ℹ pass 1
+ℹ fail 0
+ℹ tests 1
+ℹ pass 1
+ℹ fail 0
+ℹ tests 1
+ℹ pass 1
+ℹ fail 0
+```
+
+## 10 passes with four busy processes per core
+
+Same loop with `seq "$((n * 4))"`, to show the margin of the 1 s report budget:
+
+```bash
+(
+  trap 'kill $(jobs -p)' EXIT
+  dir=tests/integrations/verify-gate
+  n=$(node -p \
+    'os.availableParallelism()')
+  echo "availableParallelism=$n, busy=$((n * 4))"
+  for i in $(seq "$((n * 4))"); do
+    node -e 'for(;;);' &
+  done
+  for i in $(seq 10); do
+    node --import \
+      ./tests/support/isolate-home.mts \
+      --test --test-name-pattern \
+      'three-file patch' \
+      "$dir/telemetry.test.mts" \
+      || exit 1
+  done
+)
+```
+
+Exit status `0`. Result lines:
+
+```text
+availableParallelism=6, busy=24
+ℹ tests 1
+ℹ pass 1
+ℹ fail 0
+ℹ tests 1
+ℹ pass 1
+ℹ fail 0
+ℹ tests 1
+ℹ pass 1
+ℹ fail 0
+ℹ tests 1
+ℹ pass 1
+ℹ fail 0
+ℹ tests 1
+ℹ pass 1
+ℹ fail 0
+ℹ tests 1
+ℹ pass 1
+ℹ fail 0
+ℹ tests 1
+ℹ pass 1
+ℹ fail 0
+ℹ tests 1
+ℹ pass 1
+ℹ fail 0
+ℹ tests 1
+ℹ pass 1
+ℹ fail 0
+ℹ tests 1
+ℹ pass 1
+ℹ fail 0
+```
+
+After both loops, `pgrep -f '^node -e for'` prints nothing.
+
+## A file that is not run: temporary change and failing output
+
+The temporary change added `editFiles: ['a.txt', 'b.txt']` to the test's `setConfig`
+call, so the gate skipped `c.txt`. Run of the single-test command:
+
+```bash
+node --import ./tests/support/isolate-home.mts --test --test-name-pattern 'three-file patch' tests/integrations/verify-gate/telemetry.test.mts
+```
+
+Exit status `1`. Failing output:
+
+```text
+✖ failing tests:
+
+test at tests/integrations/verify-gate/telemetry.test.mts:603:1
+✖ opencode: a three-file patch runs all three with a stalled receiver (1410.297633ms)
+  AssertionError [ERR_ASSERTION]: all three files were run
+  + actual - expected
+
+    [
+      'a.txt',
+      'b.txt',
+  -   'c.txt'
+    ]
+```
+
+The change was reverted; `git diff` then showed only the test rewrite.
+
+## A different context text: temporary change and failing output
+
+The temporary change rewrote the script before the second patch so that it printed
+`other $VERIFY_FILE` instead of `checked $VERIFY_FILE`, still appending to `runs`.
+Run of the single-test command:
+
+```bash
+node --import ./tests/support/isolate-home.mts --test --test-name-pattern 'three-file patch' tests/integrations/verify-gate/telemetry.test.mts
+```
+
+Exit status `1`. Failing output:
+
+```text
+✖ failing tests:
+
+test at tests/integrations/verify-gate/telemetry.test.mts:603:1
+✖ opencode: a three-file patch runs all three with a stalled receiver (2283.933543ms)
+  AssertionError [ERR_ASSERTION]: the context text is unchanged
+  + actual - expected
+
+    'verify: sh /tmp/agent-harness-wrt8bS/.git/record.sh passed after the edit of a.txt:\n' +
+      '\n' +
+  +   'checked a.txt\n' +
+  -   'other a.txt\n' +
+```
+
+The change was reverted, and the single-test command passed again.

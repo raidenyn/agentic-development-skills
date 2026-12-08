@@ -1,7 +1,7 @@
 ## 1. Make the three-file patch test stable
 
-- [ ] 1.1 Rewrite the test in `tests/integrations/verify-gate/telemetry.test.mts` without sleeps, with the checks of design D1 to D4
-- [ ] 1.2 Record in `evidence.md` 10 passes in a row with every core busy, and the failing output for a file that is not run and for a context text that differs; commit the test and the evidence before group 2 starts
+- [x] 1.1 Rewrite the test in `tests/integrations/verify-gate/telemetry.test.mts` without sleeps, with the checks of design D1 to D4
+- [x] 1.2 Record in `evidence.md` 10 passes in a row with every core busy, and the failing output for a file that is not run and for a context text that differs; commit the test and the evidence before group 2 starts
 
 ## 2. Document timing tests
 

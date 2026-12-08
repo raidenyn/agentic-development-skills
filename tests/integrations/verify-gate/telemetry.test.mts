@@ -2,7 +2,7 @@
 // OTLP receiver, and the records they post carry the documented fields. The host-path cases also use a
 // stalled receiver that accepts and never answers. Integration only: it runs the built tools.
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { Server } from 'node:http';
 import { join } from 'node:path';
@@ -600,13 +600,15 @@ const contextText = (input: any): string =>
     .filter((text: string) => text.startsWith('verify: '))
     .join('\n\n');
 
-test('opencode: a three-file patch runs all three close to the deadline with a stalled receiver', async () => {
+test('opencode: a three-file patch runs all three with a stalled receiver', async () => {
   const r = await installed();
-  const counter = join(r.gitDir, 'counter.txt');
-  const script = join(r.gitDir, 'slow.sh');
-  writeFileSync(script, `#!/bin/sh\necho run >> "${counter}"\nsleep 4.5\nexit 0\n`);
+  const runs = join(r.gitDir, 'runs.txt');
+  const script = join(r.gitDir, 'record.sh');
+  writeFileSync(script, `#!/bin/sh\necho "$VERIFY_FILE" >> "${runs}"\necho "checked $VERIFY_FILE"\n`);
   chmodSync(script, 0o755);
-  await r.setConfig({ command: ['sh', script], timeoutSeconds: 5 });
+  // Far above what the runs need: the three share one hook deadline, and a loaded machine must not reach it.
+  await r.setConfig({ command: ['sh', script], timeoutSeconds: 60 });
+  const filesRun = () => (existsSync(runs) ? readFileSync(runs, 'utf8').trim().split('\n') : []);
   const home = await homeDir();
   const stalled = await stalledReceiver();
   cleanups.push(stalled.close);
@@ -617,15 +619,20 @@ test('opencode: a three-file patch runs all three close to the deadline with a s
     try {
       const first = patchInput(r);
       await f.hooks['execute.after'](first);
-      assert.equal(readFileSync(counter, 'utf8').trim().split('\n').length, 3, 'all three runs executed');
-      // Positive control: the first patch really reported before the address is removed.
-      await until(() => stalled.seen() !== undefined, 4000, 'the first patch to report');
+      // The session start reports too, so count only verify records. A hook that waited for its send
+      // would return after the receiver had them.
+      assert.equal(verifyRecords(stalled).length, 0, 'the result came before the report');
+      assert.deepEqual(filesRun(), ['a.txt', 'b.txt', 'c.txt'], 'all three files were run');
+      // Positive control: the first patch really reported before the address is removed. The runtime
+      // drops a report that takes over 1 s, so a longer wait here would not help.
+      await until(() => verifyRecords(stalled).length === 3, 4000, 'the first patch to report');
 
       withoutAddress(home);
-      rmSync(counter, { force: true });
+      rmSync(runs, { force: true });
       const second = patchInput(r);
       await f.hooks['execute.after'](second);
-      assert.equal(readFileSync(counter, 'utf8').trim().split('\n').length, 3);
+      assert.deepEqual(filesRun(), ['a.txt', 'b.txt', 'c.txt'], 'all three files were run again');
+      assert.match(contextText(first), /passed after the edit of c\.txt/);
       assert.equal(contextText(first), contextText(second), 'the context text is unchanged');
     } finally {
       await dispose();
