@@ -113,5 +113,5 @@ Reporting SHALL never change a hook's result, add a notice or context, or delay 
 - **THEN** the dispatcher receives the handler's result while the receiver is still stalled, and no process is started for the send
 
 #### Scenario: Edit of several files with little slack
-- **WHEN** an OpenCode `patch` of three files runs the command three times close to the deadline with a stalled receiver
-- **THEN** all three runs execute, and the hook result is the same as with no receiver
+- **WHEN** an OpenCode `patch` of three files runs the command three times with a stalled receiver
+- **THEN** the command runs once for each of the three files, the hook returns before the receiver has the records of those runs, and its context text is the same as with no receiver
