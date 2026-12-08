@@ -200,3 +200,101 @@ test at tests/integrations/verify-gate/telemetry.test.mts:603:1
 ```
 
 The change was reverted, and the single-test command passed again.
+
+## The first README command: the whole file
+
+Extracted from the README's code block and run unchanged with `bash` from the repository root:
+
+```bash
+dir=tests/integrations/verify-gate
+node --import \
+  ./tests/support/isolate-home.mts \
+  --test "$dir/telemetry.test.mts"
+```
+
+Exit status `0`. Summary:
+
+```text
+ℹ tests 18
+ℹ pass 18
+ℹ fail 0
+ℹ duration_ms 60263.362953
+```
+
+## The second README command: 10 repeats under load
+
+Extracted from the README's code block and run unchanged with `bash`:
+
+```bash
+(
+  trap 'kill $(jobs -p)' EXIT
+  dir=tests/integrations/verify-gate
+  n=$(node -p \
+    'os.availableParallelism()')
+  for i in $(seq "$n"); do
+    node -e 'for(;;);' &
+  done
+  for i in $(seq 10); do
+    node --import \
+      ./tests/support/isolate-home.mts \
+      --test --test-name-pattern \
+      'three-file patch' \
+      "$dir/telemetry.test.mts" \
+      || exit 1
+  done
+)
+```
+
+Exit status `0`, with ten passes:
+
+```text
+ℹ tests 1
+ℹ pass 1
+ℹ fail 0
+ℹ duration_ms 3294.428597
+ℹ tests 1
+ℹ pass 1
+ℹ fail 0
+ℹ duration_ms 3269.328215
+ℹ tests 1
+ℹ pass 1
+ℹ fail 0
+ℹ duration_ms 3813.175462
+```
+
+(The complete log has ten `ℹ pass 1` and ten `ℹ fail 0` lines.) After the run,
+`pgrep -f '^node -e for'` prints nothing.
+
+## The loop clears busy processes on failure and interrupt
+
+A copy of the second block with `exit 1` in place of the `node --import …` command
+exits `1`; `pgrep -f '^node -e for'` prints nothing afterward.
+
+```text
+fail-copy EXIT 1
+no busy processes left after failure
+```
+
+`timeout -s INT 10 bash /tmp/opencode/readme-block-2.sh` exits `124` (interrupted
+while a run was in progress); `pgrep -f '^node -e for'` prints nothing afterward.
+
+```text
+interrupt EXIT 124
+no busy processes left after interrupt
+```
+
+## The README section's checks
+
+No line of either code block is over 40 characters:
+
+```text
+=== block 1 lines over 40 chars ===
+(none above)
+=== block 2 lines over 40 chars ===
+(none above)
+```
+
+The link target exists (`openspec/decision-policy.md`), and the table's "Unrelated"
+row agrees with the policy's row `An unrelated failing check`: "Retry twice, then
+fix or report in the PR".
+

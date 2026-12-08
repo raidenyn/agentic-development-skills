@@ -5,8 +5,8 @@
 
 ## 2. Document timing tests
 
-- [ ] 2.1 Add the section "Timing tests" to `README.md` (design D5): the two commands and the table
-- [ ] 2.2 Run both commands as written in the README, record their output in `evidence.md`, and commit
+- [x] 2.1 Add the section "Timing tests" to `README.md` (design D5): the two commands and the table
+- [x] 2.2 Run both commands as written in the README, record their output in `evidence.md`, and commit
 
 ## 3. Checks before the pull request
 
