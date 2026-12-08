@@ -100,6 +100,17 @@ Batched review: 1 rounds, clean
   bash running when only the outer one is interrupted (`timeout -s INT`), which the block's own
   evidence checks.
 - The old control counted the session-start report as the patch's report. Fixed in the same test.
+- Apply reviews, whole-branch, on the run mark's reviewer `claudeAgent/claude-fable-5-2#medium`:
+  round 1, 0 critical, 0 high, 3 low (zsh cleanup, the interrupt evidence, the remaining 1 s timing
+  dependence); round 2 after the fix wave, 1 low still open (in zsh `kill $pids` is one argument, and
+  `2>/dev/null` hid it); round 3 after the second fix wave, clean, 0/0/0. The fixes collect the busy
+  pids from `$!` and split them through `xargs kill`, add a process-group interrupt run to the
+  evidence, and name the report budget in the test's comment.
+- Tasks 1 and 2 were implemented in attempt 1 before its thread died; attempt 2 re-ran their checks
+  and the review rather than trusting them.
+- Task 3.2, the iPhone display check, is waived by the owner: no iPhone was reachable, and the owner
+  asked for it to be recorded as waived and the pull request opened. The waiver is in `tasks.md` and
+  `evidence.md`.
 
 ## Open Questions
 
