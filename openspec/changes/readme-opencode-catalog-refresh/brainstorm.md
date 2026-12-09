@@ -122,6 +122,16 @@ Batched review: 5 rounds, clean
 - Whole-branch review: 2 rounds, clean. Round 1 (head d2a49fd) found 0 critical, 0 high, 8 low; all 8 were fixed. Round 2 (head cfd6810) found 0 critical, 0 high, 2 low; those two wording nits were then fixed in `evidence/opencode-refresh.md`, inside this change folder.
 - Executor: the plan was implemented and checked directly in this session rather than with fresh per-task subagents, because the live OpenCode experiment needed tight control of the shared machine state and its real cache and service. Every plan step was run and verified by hand.
 
+## Questions to the owner
+
+### 2026-12-09: Physical iPhone needed for the readability check
+
+Resume in phase: implement.
+
+Parked: the criterion needs a physical iPhone, and neither home device has one reachable (the PC lists two Android phones, and the Mac reports no iOS device).
+
+Question: connect and trust a physical iPhone on the PC or Mac, or say how you want the iPhone readability check resolved. The evidence, README edit and checks are done at 5e12a5f on the branch, and I will take the screenshot and open the pull request once an iPhone is reachable.
+
 ## Open Questions
 
 - None for the owner. Whether OpenCode honours a rewritten `.opencode-version` is settled during apply by the fallback above.
