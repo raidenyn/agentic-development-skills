@@ -10,7 +10,7 @@
 
 ## 3. Checks
 
-- [ ] 3.1 Run `pnpm run check`, `node scripts/skills.mts validate` and `claude plugin validate .`; all pass
+- [x] 3.1 Run `pnpm run check`, `node scripts/skills.mts validate` and `claude plugin validate .`; all pass
 - [ ] 3.2 Push the branch and, on a physical iPhone from the home devices, open the README's OpenCode section of the pushed branch in the GitHub app; save a screenshot showing the new text and the check command without cut-off text into the change's `evidence/`, shortening the text and retaking it if anything is cut off, before the pull request is opened (park by `task-run` if no iPhone can be reached)
 
 After the last task: write the receipt and verify as the `apply:` block of `openspec/schemas/superspec/schema.yaml` says.
