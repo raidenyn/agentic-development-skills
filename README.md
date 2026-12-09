@@ -151,7 +151,7 @@ node --import \
   --test "$dir/telemetry.test.mts"
 ```
 
-Repeat one test of that file 10 times with every core busy. It stops at the first failure:
+Repeat one test of that file 10 times with every core busy. It stops at the first failure and takes about 40 seconds when it passes. Each run prints `ℹ pass 1` and `ℹ fail 0` in 3 to 4 seconds under the load; a failure stops the loop at once and prints the test's output.
 
 ```bash
 (
