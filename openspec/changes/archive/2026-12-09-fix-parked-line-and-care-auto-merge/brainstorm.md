@@ -81,6 +81,7 @@ Batched review: 3 rounds, clean
 - Batched review: 3 rounds, clean
 - Executor: `superpowers:executing-plans` in the session, not subagents: the owner did not ask for subagents, and the session's host allows them only then.
 - Apply, whole-branch review (reviewer: claude-opus-5-5, the session's model): round 1 had 0 critical, 0 high, 4 low, all fixed; round 2 had no finding.
+- Head review (reviewer: claude-opus-5-5, the session's model): 1 round, 0 critical, 0 high, 2 low, both fixed in `care-github.md`: a passed check with auto-merge off is not a no-op wake, and the last sentence of the "No line" bullet names its condition.
 - The design was not put up for a second approval: the owner's "Fix 1&3" answers the one question the
   evidence comment left open (whether to turn auto-merge off before a fix is pushed).
 
