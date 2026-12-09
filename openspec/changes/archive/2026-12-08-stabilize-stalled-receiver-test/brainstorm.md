@@ -118,6 +118,11 @@ Batched review: 1 rounds, clean
   `plan.md` and `retrospective.md`. The retrospective's round count was corrected; the other lows are
   notes on unevidenced claims and the record's history, so nothing was changed for them.
 
+- Head review, round 2, on `cafef814` (the owner's comment fix), reviewer `claudeAgent/claude-fable-5-2#medium`:
+  0 critical, 0 high, 1 low. The low: "3 to 4 seconds" in the new README sentence is slightly low against
+  the reviewer's own run (3.7 to 4.7 s per run, about 43 s in all) and has no recorded total in
+  `evidence.md`. Left as written: the sentence is a rough guide and "about 40 seconds" holds.
+
 ## Open Questions
 
 None. Known limits:
