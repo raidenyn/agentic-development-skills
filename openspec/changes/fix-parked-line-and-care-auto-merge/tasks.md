@@ -6,8 +6,8 @@
 
 ## 2. Auto-merge in care
 
-- [ ] 2.1 Add `tests/integrations/task-run/care-auto-merge.test.mts`, which runs the fence of `care-github.md` with a `gh` stub; see it fail
-- [ ] 2.2 Replace the "Ready" rule in `care-github.md` with the auto-merge rule of design D2 and D3, make the check come first in the items, in both bullets of route 4 and in `SKILL.md` › Apply (design D2, Resume routes), and add the notes to the ADR
+- [x] 2.1 Add `tests/integrations/task-run/care-auto-merge.test.mts`, which runs the fence of `care-github.md` with a `gh` stub; see it fail
+- [x] 2.2 Replace the "Ready" rule in `care-github.md` with the auto-merge rule of design D2 and D3, make the check come first in the items, in both bullets of route 4 and in `SKILL.md` › Apply (design D2, Resume routes), and add the notes to the ADR
 
 ## 3. Checks
 

@@ -42,8 +42,13 @@ Superseded by [Supersedes in part](../2026-11-superspec-fork/rfc-own-the-supersp
 - **The conductor holds the watch and forwards events.** I proposed this after a spike in which a delegated child agent had no watch tool. That result did not hold for an ordinary thread, and the owner kept the duty on the task thread.
 - **Disarm auto-merge and return to draft before every later push, or require a commit status that the agent sets on each reviewed commit.** Both would stop a fix from merging before the agent's own review of it ends. The owner put this out of scope for now.
 
+  Superseded by the owner's request of 2026-12-09 and the requirement "Auto-merge off for an unreviewed head" of `openspec/specs/task-run-thread/spec.md`: in a conductor run, the thread turns auto-merge off before a later push; the pull request stays ready.
+
 ## Consequences
 
 - With a clean run the owner acts once.
 - Auto-merge stays armed through a later push (seen in `line-mcp`'s history). If the owner approves a fix quickly, it can merge before the agent's review of that fix ends. The owner's approval is the check; this is accepted.
+
+  Superseded by the owner's request of 2026-12-09 and the requirement "Auto-merge off for an unreviewed head" of `openspec/specs/task-run-thread/spec.md`: auto-merge is off until the fix is reviewed.
+
 - The watch did not wake the thread for a comment by the pull request's own account, nor when checks passed in a repository with no required checks. Not yet tested: a review or comment by the owner, a conflict, and the merge itself.

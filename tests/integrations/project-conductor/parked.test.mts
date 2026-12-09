@@ -146,10 +146,7 @@ test('two parked items and no Ready item: the decision is send, and both are lis
 test('a parked line without its final full stop is listed as with it', async () => {
   const open = { ...Q1, body: Q1.body.replace('reachable.', 'reachable') };
   const run = await wake({ items: [TWO[0]], comments: [[open]] });
-  assert.equal(
-    run.list,
-    '- [b/y#1](https://github.com/c/101): no watch is reachable. Resumes in phase: implement.\n',
-  );
+  assert.equal(run.list, '- [b/y#1](https://github.com/c/101): no watch is reachable. Resumes in phase: implement.\n');
   assert.equal(run.decision, 'send 101');
 });
 
