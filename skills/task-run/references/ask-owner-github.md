@@ -57,7 +57,14 @@ For a criterion that needs a real device or account, in a conductor run:
    Parked: <reason>.
    ```
 
-   `<reason>` is one line with no full stop at its end: what is missing, and what was tried, such as `the T-Watch does not answer on the home PC`, or `the criterion needs an Android phone, and this host has no homepc skill`. The conductor reads this line and lists the task as parked. A pull request number that the question records comes after it.
+   `<reason>` is one line that says what is missing and what was tried, and the line ends with a full stop. Two whole lines as examples:
+
+   ```text
+   Parked: the T-Watch does not answer on the home PC.
+   Parked: the criterion needs an Android phone, and this host has no homepc skill.
+   ```
+
+   The conductor reads this line and lists the task as parked. A pull request number that the question records comes after it.
 
 The label, the mark, the wait and the [Answer](#answer) are those of any question. No later try of the device ends the wait: the owner's answer does.
 
