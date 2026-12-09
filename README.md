@@ -140,6 +140,52 @@ claude plugin validate .
 
 `new` creates the folder from the template and adds the marketplace entry. See [AGENTS.md](AGENTS.md) for the conventions that CI enforces.
 
+## Timing tests
+
+Some integration tests wait for real time, so a slow or loaded machine can fail them. Run the commands from the repository root. Run one test file alone:
+
+```bash
+dir=tests/integrations/verify-gate
+node --import \
+  ./tests/support/isolate-home.mts \
+  --test "$dir/telemetry.test.mts"
+```
+
+Repeat one test of that file 10 times with every core busy. It stops at the first failure and takes about 40 seconds when it passes. Each run prints `ℹ pass 1` and `ℹ fail 0` in 3 to 4 seconds under the load; a failure stops the loop at once and prints the test's output.
+
+```bash
+(
+  pids=
+  trap 'echo "$pids" | xargs kill' EXIT
+  dir=tests/integrations/verify-gate
+  n=$(node -p \
+    'os.availableParallelism()')
+  for i in $(seq "$n"); do
+    node -e 'for(;;);' &
+    pids="$pids $!"
+  done
+  for i in $(seq 10); do
+    node --import \
+      ./tests/support/isolate-home.mts \
+      --test --test-name-pattern \
+      'three-file patch' \
+      "$dir/telemetry.test.mts" \
+      || exit 1
+  done
+)
+```
+
+Change `dir`, the file name and the pattern for another test. Without `--test-name-pattern` and its value, the whole file repeats.
+
+| Failing check | Do |
+| --- | --- |
+| Your change broke it | Fix it, no retry |
+| Unrelated | Retry, at most twice |
+| Still fails after that | Fix it or report it in the PR |
+| Fails in the loop above | Fix the test |
+
+Fix a timing test by removing its dependence on the clock. Never skip it or add a blanket retry. The rule for an unrelated failing check is in the [decision policy](openspec/decision-policy.md).
+
 ## Releasing
 
 Releases are made by hand from `main`. A release run works out the version from the commits since the last release, tags it, publishes a GitHub release with generated notes, and deploys the versioned catalogs to GitHub Pages. Installed users see a new version only when that GitHub release is published; merges to `main` and stray tags change nothing for them.
