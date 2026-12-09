@@ -121,6 +121,7 @@ Batched review: 5 rounds, clean
 - Reviewer: claudeAgent/claude-fable-5-2#medium for apply reviews and the head review (owner instruction: "Use claudeAgent/claude-fable-5-2#medium for review.")
 - Whole-branch review: 2 rounds, clean. Round 1 (head d2a49fd) found 0 critical, 0 high, 8 low; all 8 were fixed. Round 2 (head cfd6810) found 0 critical, 0 high, 2 low; those two wording nits were then fixed in `evidence/opencode-refresh.md`, inside this change folder.
 - Executor: the plan was implemented and checked directly in this session rather than with fresh per-task subagents, because the live OpenCode experiment needed tight control of the shared machine state and its real cache and service. Every plan step was run and verified by hand.
+- Head review: 1 round, reviewer claudeAgent/claude-fable-5-2#medium, 0 critical, 0 high, 3 low. Fixed: `README.md` now says "the first time OpenCode opens each project folder since the server started" (was "on a running server"). Accepted without change: the "On OpenCode 2.4.6" version hedge is enough, so no server-mode note was added. Left as history: the archived `proposal.md` and `plan.md` still mention the waived iPhone screenshot, and `finalize.md`'s template "Next step" predates the archive; the waiver is recorded in `tasks.md` and in the question entry below.
 
 ## Questions to the owner
 
