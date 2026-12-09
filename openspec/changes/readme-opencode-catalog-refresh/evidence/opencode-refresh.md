@@ -131,12 +131,27 @@ cd "$S/oc/start"
 opencode api --server http://127.0.0.1:35124 agent.list --param "location[directory]=$S/oc/p1"
 ```
 
+## Throwaway run (before measuring)
+
+Before the measured triggers, a short throwaway server found the OpenAPI document and the operation
+to open a folder. `curl http://127.0.0.1:<port>/doc` returned the web UI HTML, so the document was
+fetched with `opencode api --server http://127.0.0.1:<port> GET /openapi.json`; that returned the
+OpenAPI JSON. The operation `agent.list` (`GET /api/agent`) accepts `location[directory]`, and one
+request with `location[directory]=p1`, run from `start`, logged exactly one
+`location services booted directory=.../p1`, not `start`. The measured servers were run `40b8ea00`
+(triggers a-f) and `4f00b525` (g). The short-lived servers were run `3b6eb642` (first `serve`
+attempt, whose `/doc` returned the web UI), `7033a6db` (path probe; `/openapi.json` answered 401
+without the CLI's auth), `6c92d089` (the `p1` boot check) and `e93e260c` (the document fetch). The
+private servers loaded the real config's plugins from the scratch `npm` copy; the serve logs list
+`agent-stats-session.ts`, `homepc-tools.ts`, `homepc.ts`, `superpowers`, `opencode-gemini-auth`,
+`opencode-rules` and `@devtheops/opencode-plugin-otel`.
+
 ## Staleness method
 
 Rewritten marker: `restale()` wrote `1.4.0` into every scratch `.opencode-version`; the catalog
-folder stayed in place. A control `settle()` followed every `restale()` while the server ran. It
-never moved in any of the seven triggers, so the re-stale alone never refreshed. The removed-folder
-fallback was not needed.
+folder stayed in place. A control `settle()` followed every `restale()` while the server ran, for
+triggers (b) to (f). It never moved, so the re-stale alone never refreshed there. Triggers (a) and
+(g) re-staled with the server down and so had no control. The removed-folder fallback was not needed.
 
 ## Trigger results
 
@@ -146,10 +161,14 @@ one skill for brevity and the full reading is in `settle()` output.
 
 ### (a) Server start with no folder open: does not refresh
 
-Command: start the server as above, then read `ver()` after the port answered, before any request
-that carries a folder.
+Command: re-stale with the server down, start the server as above, then read `ver()` after the port
+answered, before any request that carries a folder.
 
 ```text
+$ restale()                  # server down
+$ start server; wait for port
+$ settle()                   # read after the port answered, before any folder request
+
 before: 1.4.0 (12 files)
 after:  1.4.0 (12 files), 30 s settle, no change
 log:    (no location services booted/reloaded lines)
@@ -301,9 +320,10 @@ $ ls -la ~/.config/opencode
 
 Every real `.opencode-version` kept the same version and mtime, and `~/.config/opencode` is
 unchanged. The private server's run ids (`3b6eb642`, `40b8ea00`, `4f00b525`, `6c92d089`,
-`7033a6db`, `e93e260c`) do not appear in `~/.local/share/opencode/log/opencode.log`. The only
-`/tmp/opencode` difference is the experiment's own scratch folder `/tmp/opencode/readme-173`;
-`XDG_*` does not move it, so it was created there on purpose. The only real-log lines the
-experiment added are `cli starting` lines of read-only calls made without the scratch environment
-(`opencode --version`, `opencode service status`, `opencode debug paths`, and the `--help` calls);
-no `location services`, `refresh` or session line was added.
+`7033a6db`, `e93e260c`) do not appear in `~/.local/share/opencode/log/opencode.log`. `/tmp/opencode`
+is a shared folder and the baseline capture in this file did not list it, so no full before/after
+comparison of it is claimed; the experiment created its scratch folder `/tmp/opencode/readme-173`
+there (`XDG_*` does not move `/tmp`). The only real-log lines the experiment added are `cli starting`
+lines of read-only calls made without the scratch environment (`opencode --version`,
+`opencode service status`, `opencode debug paths`, and the `--help` calls); no `location services`,
+`refresh` or session line was added.

@@ -8,8 +8,8 @@ The README section "OpenCode (updates automatically)" SHALL name the OpenCode ev
 - **THEN** the section names the event that refreshes the cached catalog, as shown by the recorded evidence
 
 #### Scenario: A config reload that does not refetch is not promised
-- **WHEN** the recorded evidence shows a config reload leaving `.opencode-version` unchanged
-- **THEN** the section does not say that a config reload picks up a new release
+- **WHEN** the recorded evidence shows a config reload with no folder open leaving `.opencode-version` unchanged
+- **THEN** the section does not say that a config reload with no folder open picks up a new release
 
 ### Requirement: OpenCode install section shows how to check the cached release
 The README section "OpenCode (updates automatically)" SHALL give a command that prints the release OpenCode has cached for the catalog, read from the `.opencode-version` file under OpenCode's cache folder, and SHALL say how to find that folder when it is not the default (`opencode debug paths`).

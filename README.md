@@ -71,9 +71,10 @@ Add this to `opencode.jsonc`:
 }
 ```
 
-Every skill in the catalog loads. A new release is picked up the first time OpenCode opens each
-project folder on a running server, and when the config is reloaded with a folder open. A config
-reload with no folder open, or reopening a folder it already has open, does not refetch it.
+Every skill in the catalog loads. On OpenCode 2.4.6, the cached catalog is refreshed the first time
+OpenCode opens each project folder on a running server, and when the config is reloaded with a folder
+open. A config reload with no folder open, or reopening a folder it already has open, does not
+refetch the release.
 
 To see the release OpenCode has cached, run this in its cache folder (`opencode debug paths` prints
 the folder when it is not `~/.cache/opencode`):
