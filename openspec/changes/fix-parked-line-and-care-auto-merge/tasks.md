@@ -11,6 +11,6 @@
 
 ## 3. Checks
 
-- [ ] 3.1 `node scripts/skills.mts validate`, `claude plugin validate .` and `pnpm run check` pass
+- [x] 3.1 `node scripts/skills.mts validate`, `claude plugin validate .` and `pnpm run check` pass
 
 After the last task: write the receipt and verify as the `apply:` block of `openspec/schemas/superspec/schema.yaml` says.
