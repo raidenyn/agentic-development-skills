@@ -133,8 +133,8 @@ opencode api --server http://127.0.0.1:35124 agent.list --param "location[direct
 
 ## Throwaway run (before measuring)
 
-Before the measured triggers, a short throwaway server found the OpenAPI document and the operation
-to open a folder. `curl http://127.0.0.1:<port>/doc` returned the web UI HTML, so the document was
+Before the measured triggers, four short throwaway servers found the OpenAPI document and the
+operation to open a folder. `curl http://127.0.0.1:<port>/doc` returned the web UI HTML, so the document was
 fetched with `opencode api --server http://127.0.0.1:<port> GET /openapi.json`; that returned the
 OpenAPI JSON. The operation `agent.list` (`GET /api/agent`) accepts `location[directory]`, and one
 request with `location[directory]=p1`, run from `start`, logged exactly one
@@ -161,8 +161,8 @@ one skill for brevity and the full reading is in `settle()` output.
 
 ### (a) Server start with no folder open: does not refresh
 
-Command: re-stale with the server down, start the server as above, then read `ver()` after the port
-answered, before any request that carries a folder.
+Command: re-stale with the server down, start the server as above, then poll with `settle()` after
+the port answered, before any request that carries a folder.
 
 ```text
 $ restale()                  # server down

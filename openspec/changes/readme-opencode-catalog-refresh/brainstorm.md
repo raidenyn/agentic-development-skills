@@ -118,6 +118,9 @@ Batched review: 5 rounds, clean
 - "One line on how to check the cached version" is read as one sentence plus its command in a code block, so the command is not cut off on a phone.
 - Experiments use an isolated cache and a private `opencode serve` server instead of the shared background service, so other OpenCode sessions on this machine are not disturbed.
 - Staleness is simulated by rewriting the cached `.opencode-version` (fallback: removing the catalog folder), since the cache already holds the latest release 1.5.0.
+- Reviewer: claudeAgent/claude-fable-5-2#medium for apply reviews and the head review (owner instruction: "Use claudeAgent/claude-fable-5-2#medium for review.")
+- Whole-branch review: 2 rounds, clean. Round 1 (head d2a49fd) found 0 critical, 0 high, 8 low; all 8 were fixed. Round 2 (head cfd6810) found 0 critical, 0 high, 2 low; those two wording nits were then fixed in `evidence/opencode-refresh.md`, inside this change folder.
+- Executor: the plan was implemented and checked directly in this session rather than with fresh per-task subagents, because the live OpenCode experiment needed tight control of the shared machine state and its real cache and service. Every plan step was run and verified by hand.
 
 ## Open Questions
 
