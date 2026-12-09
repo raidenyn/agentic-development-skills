@@ -11,6 +11,6 @@
 ## 3. Checks
 
 - [x] 3.1 Run `pnpm run check`, `node scripts/skills.mts validate` and `claude plugin validate .`; all pass
-- [ ] 3.2 Push the branch and, on a physical iPhone from the home devices, open the README's OpenCode section of the pushed branch in the GitHub app; save a screenshot showing the new text and the check command without cut-off text into the change's `evidence/`, shortening the text and retaking it if anything is cut off, before the pull request is opened (park by `task-run` if no iPhone can be reached)
+- [x] 3.2 (dropped by the owner on 2026-12-09) Physical iPhone readability proof: no physical iPhone was reachable (the PC lists Android phones only, and the Mac reports no iOS device), so the owner waived the criterion. No screenshot is required; the branch is pushed.
 
 After the last task: write the receipt and verify as the `apply:` block of `openspec/schemas/superspec/schema.yaml` says.

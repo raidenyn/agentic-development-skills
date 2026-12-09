@@ -132,6 +132,8 @@ Parked: the criterion needs a physical iPhone, and neither home device has one r
 
 Question: connect and trust a physical iPhone on the PC or Mac, or say how you want the iPhone readability check resolved. The evidence, README edit and checks are done at 5e12a5f on the branch, and I will take the screenshot and open the pull request once an iPhone is reachable.
 
+Answer (2026-12-09, owner): drop the iPhone criterion. The physical-iPhone readability proof is waived; no screenshot is required and the pull request may open without it.
+
 ## Open Questions
 
 - None for the owner. Whether OpenCode honours a rewritten `.opencode-version` is settled during apply by the fallback above.
