@@ -1,8 +1,8 @@
 ## 1. Parked line
 
-- [ ] 1.1 Add tests to `tests/integrations/project-conductor/parked.test.mts` for a line without the final full stop and for a line without a reason; see the first fail
-- [ ] 1.2 Accept the line with or without the full stop in `parked.jq`, and say so in `run-github.md` › Parked and the conductor's `SKILL.md`
-- [ ] 1.3 Reword Park in `ask-owner-github.md`: the whole line with its full stop, with two example lines
+- [x] 1.1 Add tests to `tests/integrations/project-conductor/parked.test.mts` for a line without the final full stop and for a line without a reason; see the first fail
+- [x] 1.2 Accept the line with or without the full stop in `parked.jq`, and say so in `run-github.md` › Parked and the conductor's `SKILL.md`
+- [x] 1.3 Reword Park in `ask-owner-github.md`: the whole line with its full stop, with two example lines
 
 ## 2. Auto-merge in care
 

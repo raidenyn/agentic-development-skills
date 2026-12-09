@@ -143,6 +143,16 @@ test('two parked items and no Ready item: the decision is send, and both are lis
   ]);
 });
 
+test('a parked line without its final full stop is listed as with it', async () => {
+  const open = { ...Q1, body: Q1.body.replace('reachable.', 'reachable') };
+  const run = await wake({ items: [TWO[0]], comments: [[open]] });
+  assert.equal(
+    run.list,
+    '- [b/y#1](https://github.com/c/101): no watch is reachable. Resumes in phase: implement.\n',
+  );
+  assert.equal(run.decision, 'send 101');
+});
+
 const DECISIONS: Array<Wake & { name: string; decision: string }> = [
   { name: 'same set', items: TWO, comments: [[Q1], [Q2]], last: '101 102', decision: 'reported' },
   {
@@ -262,6 +272,11 @@ const NOT_PARKED: Array<{ name: string; comments: Comment[] }> = [
   { name: 'a later restart', comments: [Q1, comment(102, 'Run restarted by the conductor.\nAttempt: 2\n')] },
   { name: 'a question by another account', comments: [{ ...Q1, user: { login: 'someone' } }] },
   { name: 'no comment', comments: [] },
+  { name: 'a parked line with only a full stop', comments: [parked(1, '')] },
+  {
+    name: 'a parked line with no reason',
+    comments: [comment(1, 'Question from the task thread.\nResume in phase: plan.\n\nParked: \nWhich device?\n')],
+  },
 ];
 
 for (const { name, comments } of NOT_PARKED) {

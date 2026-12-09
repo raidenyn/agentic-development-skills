@@ -381,7 +381,7 @@ Reference: [Parked](references/run-github.md#parked). Spec: Parked items; Parked
 
 A parked task waits for the owner because a criterion needs a real device or account. This step lists the parked items in every wake, and tells the owner once when nothing else can run.
 
-1. **Read** the parked items: open, not archived, labelled `blocked`, and whose newest protocol comment of the agent (a question, an answer, a conductor stop or a started restart) is a question with `Parked: <reason>.` as its fourth line. An answer, a stop or a restart after that question un-parks the item.
+1. **Read** the parked items: open, not archived, labelled `blocked`, and whose newest protocol comment of the agent (a question, an answer, a conductor stop or a started restart) is a question with `Parked: <reason>.`, with or without the final full stop, as its fourth line. An answer, a stop or a restart after that question un-parks the item.
 2. **Decide.** A message is due only when [Parked](references/run-github.md#parked) decides `send <questions>`: Start ran, no item is Ready, every label and comment list was read whole, at least one item is parked, and the set of parked questions is not the one reported last. `hold: <why>`, `none` and `reported` send nothing. A Ready item that found no free slot, or that a start guard skipped, holds the message.
 
 The message itself goes out in [After Start](#after-start), as the last call before the wake report. The step writes nothing on GitHub.

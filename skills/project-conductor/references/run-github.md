@@ -1740,7 +1740,7 @@ The wake's report lists every line of `refresh.tsv`, or why the step did not run
 
 A parked task waits for the owner because a criterion needs a real device or account: its thread asked by `task-run`'s [Park](../../task-run/references/ask-owner-github.md#park). The step lists the parked items in every wake, and tells the owner once when nothing else can run. It runs after Start, or where Start would have run, and needs only the board read whole; without it the report says "not read". It writes nothing on GitHub. Anchor: `#parked`.
 
-**Read.** An item is parked when its issue is open, not archived on the board and labelled `blocked`, and the newest protocol comment of `<agent>` on it is a question whose fourth line is `Parked: <reason>.`. A `Parked:` line further down is part of the question's text. The protocol comments that count are a question, an answer, a conductor stop and a started restart, so an answered question, or one from before a stop or a restart, no longer parks the item. The labels of an issue with more of them than the board read returned are read whole first. A board that cannot be read as an array fails the fence: it exits non-zero and writes no `parked.txt` and no `parked.json`, so the report says "not read", as it does for an unread whole board:
+**Read.** An item is parked when its issue is open, not archived on the board and labelled `blocked`, and the newest protocol comment of `<agent>` on it is a question whose fourth line is `Parked: <reason>.`. The line counts with or without its final full stop, and not without a reason. A `Parked:` line further down is part of the question's text. The protocol comments that count are a question, an answer, a conductor stop and a started restart, so an answered question, or one from before a stop or a restart, no longer parks the item. The labels of an issue with more of them than the board read returned are read whole first. A board that cannot be read as an array fails the fence: it exits non-zero and writes no `parked.txt` and no `parked.json`, so the report says "not read", as it does for an unread whole board:
 
 ```bash
 : > <work>/parked-unreadable.txt
@@ -1761,8 +1761,8 @@ if length > 0 and all(.[]; type == "array") then add else error("the comments we
 | map(select(.user.login == $agent) | {id, url: .html_url, body: ((.body // "") | gsub("\r"; ""))}) | sort_by(.id)
 | (map(select(.body | test("^(Question from the task thread|Answer from the task thread|Run stopped by the conductor|Run restarted by the conductor)\\.(\n|$)"))) | last) as $q
 | select($q != null and ($q.body | startswith("Question from the task thread.")))
-| ($q.body | split("\n")[3] // "") as $line | select($line | test("^Parked: .+\\.$"))
-| {repo: $r, issue: $i, phase: $p, question: $q.id, url: $q.url, reason: ($line | ltrimstr("Parked: ") | rtrimstr("."))}
+| ($q.body | split("\n")[3] // "") as $line | select($line | test("^Parked: .*[^. ]"))
+| {repo: $r, issue: $i, phase: $p, question: $q.id, url: $q.url, reason: ($line | ltrimstr("Parked: ") | sub("[. ]+$"; ""))}
 EOF
 jq -e 'type == "array"' <work>/board.json > /dev/null \
   && jq -r '.[] | select(.isArchived != true and .content.__typename == "Issue" and .content.state == "OPEN")
