@@ -6,7 +6,7 @@
 
 ## 2. Correct the README
 
-- [ ] 2.1 Replace the sentence in "### OpenCode (updates automatically)" of `README.md` with what the evidence shows, and add one check: a sentence that also points to `opencode debug paths` for another cache folder, then the two-line code block `cd ~/.cache/opencode/skills` / `grep . */task-run/.opencode-version` (Decision 5; spec `skill-distribution-catalogs`)
+- [x] 2.1 Replace the sentence in "### OpenCode (updates automatically)" of `README.md` with what the evidence shows, and add one check: a sentence that also points to `opencode debug paths` for another cache folder, then the two-line code block `cd ~/.cache/opencode/skills` / `grep . */task-run/.opencode-version` (Decision 5; spec `skill-distribution-catalogs`)
 
 ## 3. Checks
 
