@@ -9,9 +9,9 @@
 
 - **Branch**: `fix/173-say-when-opencode-picks-up-a-new-skill-r`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/agentic-development-skills/pull/174`
+- **Archive**: `openspec/changes/archive/2026-12-09-readme-opencode-catalog-refresh/, specs synced: yes`
 
 ---
 
