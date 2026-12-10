@@ -299,10 +299,14 @@ A conductor reviewer sentence for a phase SHALL replace an earlier conductor sen
 - **THEN** the apply reviews and head review run on `c/d#low`, listed with the newer sentence
 
 ### Requirement: Wait by ending the turn
-`skills/task-run/SKILL.md` SHALL say that a task thread ends its turn to wait for work whose end the host reports to the thread: a subagent, a background command on Claude Code, or a pull request T3's `watch_pull_request` watches. Other work, such as a reviewer command on OpenCode, SHALL run in the foreground with the host's longest timeout.
+`skills/task-run/SKILL.md` SHALL say that on Claude Code a task thread starts host subagents in the foreground (the `Agent` tool with `run_in_background: false`), so that the turn waits on the call and T3 shows the subagent's work. It SHALL say that the thread ends its turn to wait for work whose end the host reports to the thread and that does not block the turn: a subagent still running after its call (an OpenCode subagent, or a Claude Code subagent continued with `SendMessage` or started in the background before this rule), a background command on Claude Code, or a pull request T3's `watch_pull_request` watches. Other work SHALL run in the foreground with the host's longest timeout.
+
+#### Scenario: Subagent started in the foreground on Claude Code
+- **WHEN** the thread on Claude Code starts a reviewer, implementer or fixer subagent
+- **THEN** it calls the `Agent` tool with `run_in_background: false`, the turn waits for the subagent's result, and the thread goes on with it without `sleep` or polling
 
 #### Scenario: Subagent still running
-- **WHEN** the thread has started a reviewer or implementer subagent and has nothing else to do until it returns
+- **WHEN** the thread has a subagent still running after its call (on OpenCode, a Claude Code subagent continued with `SendMessage`, or one started in the background before this rule) and has nothing else to do until it returns
 - **THEN** the thread ends its turn without `sleep` or polling, and goes on when the subagent's result wakes it
 
 #### Scenario: Reviewer command on OpenCode
@@ -311,7 +315,7 @@ A conductor reviewer sentence for a phase SHALL replace an earlier conductor sen
 
 #### Scenario: Skill text
 - **WHEN** `skills/task-run/SKILL.md` is read
-- **THEN** it says to end the turn while a subagent runs, says that the stop hook does not hold a turn while host subagents run, forbids polling with `sleep`, and `wc -l` prints at most 85 lines
+- **THEN** it says to start host subagents on Claude Code with `run_in_background: false`, says that the stop hook does not hold a turn while host subagents run, forbids polling with `sleep`, and `wc -l` prints at most 85 lines
 
 ### Requirement: Wait by ending the turn: no polling
 The thread MUST NOT wait by polling: no `sleep` loop and no repeated `git log`, `gh pr checks` or status calls. The Ready gate's own waits SHALL NOT count as polling; only while the thread waits for the required checks to be reported MAY it run a foreground `sleep 60` between reads, and it SHALL NOT read them more often. The Waiting rule is part of the conductor protocol, not a phase step.

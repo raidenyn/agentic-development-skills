@@ -14,7 +14,8 @@ import {
   PROOF_RESERVE_MS,
 } from './lib/deliver.mts';
 import { shellChildRole } from './lib/children.mts';
-import { childAfter, childBefore, childClose, childUndo } from './lib/children-state.mts';
+import { applyFinished, childAfter, childBefore, childClose, childUndo } from './lib/children-state.mts';
+import { foregroundDeny } from './lib/foreground.mts';
 import { HEAD_REVIEW } from './lib/head-review.mts';
 import { proofRunner, resolveHeadReview } from './lib/head-review-proof.mts';
 import { bump, holdLock, readLedgerState, withLedger } from './lib/ledger.mts';
@@ -502,8 +503,10 @@ function withNotice(result: HandlerResult | null, notice: HandlerResult | null):
   return { ...result, context: `${result.context}\n\n${notice.context}` };
 }
 
-// `tool.before`: the writable-child guard first, whose deny is returned as is; then the gates of a
-// shell command. A start the guard recorded and a gate then denied is removed again (spec "Undo after
+// `tool.before`: the foreground check for a conductor run's background subagent call first, whose deny
+// is returned after the writable-child guard's best-effort `finishedIds`/`waitingIds` update and before
+// any start is recorded; then the writable-child guard, whose deny is returned as is; then the gates of
+// a shell command. A start the guard recorded and a gate then denied is removed again (spec "Undo after
 // a gate deny"); only a shell call with a child segment can have been recorded on this path.
 async function toolBefore(
   env: Env,
@@ -512,6 +515,11 @@ async function toolBefore(
   ctx: Ctx,
   options: RuleOptions,
 ): Promise<HandlerResult | null> {
+  const foreground = foregroundDeny(event, ctx, options.stops ?? []);
+  if (foreground !== null) {
+    await applyFinished(env, event, ctx);
+    return foreground;
+  }
   const guard = await childBefore(env, event, ctx);
   if (guard !== null) return guard;
   // A gate is checked on a shell command only; an edit or read call never denies.
