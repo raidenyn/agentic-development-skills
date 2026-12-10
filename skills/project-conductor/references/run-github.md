@@ -847,14 +847,14 @@ jq -r '.[0] | "assignees=\([.content.assignees.nodes[].login] | join(",")) statu
 
    ```json
    {"title": "<repo>#<issue> attempt 1",
-    "message": "<the start instruction>",
+    "message": "<the start instruction, or the planning instruction when Phase is Planning>",
     "projectId": "<project of repo>",
     "modelSelection": <plan model>,
     "workspaceStrategy": {"type": "worktree", "baseRef": "origin/<branch>", "branch": "<branch>", "startFromOrigin": true},
     "clientRequestId": "<repo>#<issue> attempt 1"}
    ```
 
-   The start instruction is in [Instructions](#instructions). `<c>` is the plan model's command character. `clientRequestId` is the launch key as is: a repeated launch with the same key returns the same thread, so after an error or a lost answer, launch again with the same arguments. The answer holds `threadId`. Read back with `t3_thread_read` on that id: `title` is the launch key and `branch` is `<branch>`.
+   The start or planning instruction is in [Instructions](#instructions). `<c>` is the plan model's command character. `clientRequestId` is the launch key as is: a repeated launch with the same key returns the same thread, so after an error or a lost answer, launch again with the same arguments. The answer holds `threadId`. Read back with `t3_thread_read` on that id: `title` is the launch key and `branch` is `<branch>`.
 
 7. "Run thread". Read back: `run-thread=<threadId>`.
 
@@ -1700,7 +1700,7 @@ Every line of Refresh goes to `<work>/refresh.tsv`, one per item, as `<repo>#<is
 
 **The read.** Call `t3_thread_read` with `threadId` the "Run thread", `view` `"messages"`, `limit` 100, `runLimit` 50 and `maxCharsPerItem` 20000. Save the whole answer to `<work>/refresh-<f>-1.json`. When it holds no message of the conductor with the line `Launch key: <launch key>` and a `Review model:` line, and `earlierPosition` is not null, read the next page with `beforePosition` set to it into `<work>/refresh-<f>-2.json`, and so on. A failed read is `failed`, with the error.
 
-**The decision.** The newest message of the conductor with the launch key and a `Review model:` line holds the cell the run was told last: the [start instruction](#start) or a later [refresh message](#refresh-message). The pending requests are the `<work>/pending-<f>.json` that [Stuck](#stuck) saved in this wake. The fence prints one line:
+**The decision.** The newest message of the conductor with the launch key and a `Review model:` line holds the cell the run was told last: the [start or planning instruction](#start) or a later [refresh message](#refresh-message). The pending requests are the `<work>/pending-<f>.json` that [Stuck](#stuck) saved in this wake. The fence prints one line:
 
 ```bash
 cat > <work>/refresh.jq <<'EOF'
@@ -1997,15 +1997,17 @@ Read the label again: the lookup must now print `exit 0`. When the create fails,
 
 ## Instructions
 
-The texts sent to a task thread, verbatim. Replace only the placeholders; `<repo>` is the item's own repository and `<board URL>` the board of [Identity](#identity). `<sha of your pushed commit>` in the start instruction is not a placeholder of the conductor: leave it as written, for the thread to fill. `<attempt>` in the start instruction is 1 from [Claim](#claim) and `<n>` from [Restart](#restart). `<restart sentences>` is empty for attempt 1. For attempt 2 or more it is this paragraph, then a blank line:
+The texts sent to a task thread, verbatim. Replace only the placeholders; `<repo>` is the item's own repository and `<board URL>` the board of [Identity](#identity). `<sha of your pushed commit>` in the start instruction is not a placeholder of the conductor: leave it as written, for the thread to fill. `<attempt>` in the start instruction is 1 from [Claim](#claim) and `<n>` from [Restart](#restart). `<restart sentences>` in the start instruction is empty for attempt 1. For attempt 2 or more it is this paragraph, then a blank line:
 
 ```text
 This is attempt <attempt>; the branch keeps the earlier attempts' work. When it already adds a folder under openspec/changes/, continue in that folder and never add a second one. When it already has an open pull request for this issue, that is the task's pull request: update it and open no other.
 ```
 
+The planning instruction's `<restart sentences>` is its own paragraph, in [Planning](#planning).
+
 `<model.review cell, or none>` is the `Review model` line: `.model.review` of `<work>/settings.json`, as written, or `none` when it is null. `<reviewRounds>` is the `Review rounds` line: `.reviewRounds`. `<start review sentence>` is ` Use <cell> for review.` (with its leading space) and `<apply review sentence>` is `. Use <cell> for review.`, `<cell>` being `.model.review` as written; when `.model.review` is null or `none`, both are empty, so each line ends as written before it. The wake copies the review cell and the rounds as written and resolves nothing; never resolve review. `<c>` is the command character of the receiving turn, below; `<change>` is the change folder found at the reported head, and `<change folder>` is that folder's path under `openspec/changes/`, as [Apply](#apply) says. Anchor: `#instructions`.
 
-Command character: `<c>` comes from the provider instance of the model the receiving turn runs on, `.model.plan` for Start and `.model.implement` for Apply, split as in [Models](#models) step 1. An instance other than `claudeAgent` and `opencode` adds the wake report line "Instance `<id>` has no known command character: sent `/`.".
+Command character: `<c>` comes from the provider instance of the model the receiving turn runs on, `.model.plan` for Start and Planning and `.model.implement` for Apply, split as in [Models](#models) step 1. An instance other than `claudeAgent` and `opencode` adds the wake report line "Instance `<id>` has no known command character: sent `/`.".
 
 | Instance | `<c>` |
 |---|---|
@@ -2035,6 +2037,33 @@ This worktree is on the branch <branch>. Work only on it, and push with `git pus
 
 phase-done <repo>#<issue> attempt=<attempt> phase=plan seq=1 head=<sha of your pushed commit>
 Run one wake of the project-conductor skill for this board.
+```
+
+### Planning
+
+Sent as the `message` of the launch in [Claim](#claim) and [Restart](#restart) when the item's Phase is Planning, in place of the start instruction:
+
+```text
+<c>rfc-breakdown within <c>task-run: run the planning item of the issue below by its Steps, in a conductor run; the item's Ready status is the confirmation of its conditions.<start review sentence>
+
+Issue: https://github.com/<repo>/issues/<issue>
+Launch key: <repo>#<issue> attempt <attempt>
+Attempt: <attempt>
+Branch: <branch>
+Board: <board URL>
+Conductor thread: <conductor id>
+Review model: <model.review cell, or none>
+Review rounds: <reviewRounds>
+
+<restart sentences>Load the task-run skill before the first write: it checks the worktree and writes the run mark.
+
+This worktree is on the branch <branch>. Work only on it. This run sends no phase report: it ends when it has closed its planning item as completed, and records that in the run mark as task-run says.
+```
+
+`<c>` is the plan model's command character, as for Start. The field lines are byte-identical to the start instruction's. `<restart sentences>` is empty for attempt 1. For attempt 2 or more it is this paragraph, then a blank line:
+
+```text
+This is attempt <attempt>; the worktree's tasks folder and the tracker hold the earlier attempts' work. Continue from the folder when it is there, restore it only when it is gone, and continue: task-publishing continues at the first step not yet true.
 ```
 
 ### Apply

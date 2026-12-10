@@ -104,3 +104,75 @@ test('branch rule gives chore for Planning', async () => {
     assert.equal(run.out, `${expected}\n`, `branch for Phase ${phase}`);
   }
 });
+
+/** The text of one `text` fence with every key of `fill` replaced literally. */
+function render(template: string, fill: Record<string, string>): string {
+  return Object.entries(fill).reduce((text, [key, value]) => text.replaceAll(key, () => value), template);
+}
+
+/** The eight field lines of an instruction, in the order Start and Planning share them. */
+const FIELD = /^(Issue|Launch key|Attempt|Branch|Board|Conductor thread|Review model|Review rounds): /;
+
+/** The fill of both instructions, for `attempt` with its restart sentences `restart`. */
+function instructionFill(attempt: string, restart: string): Record<string, string> {
+  return {
+    '<c>': '/',
+    '<repo>': 'o/r',
+    '<issue>': '47',
+    '<attempt>': attempt,
+    '<branch>': 'chore/47-x',
+    '<board URL>': 'https://github.com/users/o/projects/5',
+    '<conductor id>': 'conductor',
+    '<model.review cell, or none>': 'a/b#high',
+    '<reviewRounds>': '5',
+    '<start review sentence>': ' Use a/b#high for review.',
+    '<restart sentences>': restart,
+  };
+}
+
+/** The field lines of one instruction text. */
+function fieldLines(text: string): string[] {
+  return text.split('\n').filter((line) => FIELD.test(line));
+}
+
+test("planning instruction field lines equal the start instruction's", async () => {
+  const doc = await readFile(DOC, 'utf8');
+  const start = render(fenceStartingWith(doc, '<c>openspec-ff-change', 'text'), instructionFill('1', ''));
+  const planning = render(fenceStartingWith(doc, '<c>rfc-breakdown', 'text'), instructionFill('1', ''));
+  assert.deepEqual(fieldLines(planning), fieldLines(start));
+
+  const lines = planning.split('\n');
+  assert.ok(lines[0]?.startsWith('/rfc-breakdown within /task-run'), lines[0]);
+  assert.ok(lines[0]?.endsWith('confirmation of its conditions. Use a/b#high for review.'), lines[0]);
+  assert.ok(!planning.includes('phase-done'), planning);
+  assert.ok(!planning.includes('This is attempt'), planning);
+  const load = lines.findIndex((line) => line.startsWith('Load the task-run skill'));
+  assert.ok(load > 0, planning);
+  assert.equal(
+    lines[load],
+    'Load the task-run skill before the first write: it checks the worktree and writes the run mark.',
+  );
+  assert.equal(lines[load - 1], '', 'the load sentence starts its own paragraph');
+
+  const noReview = render(fenceStartingWith(doc, '<c>rfc-breakdown', 'text'), {
+    ...instructionFill('1', ''),
+    '<start review sentence>': '',
+  });
+  assert.ok(noReview.split('\n')[0]?.endsWith('confirmation of its conditions.'), noReview);
+});
+
+test('planning instruction for attempt 2', async () => {
+  const doc = await readFile(DOC, 'utf8');
+  const paragraph = render(fenceStartingWith(doc, "This is attempt <attempt>; the worktree's tasks folder", 'text'), {
+    '<attempt>': '2',
+  });
+  const text = render(fenceStartingWith(doc, '<c>rfc-breakdown', 'text'), instructionFill('2', `${paragraph}\n\n`));
+  assert.ok(text.includes('Attempt: 2'), text);
+  assert.ok(text.includes('Launch key: o/r#47 attempt 2'), text);
+  assert.ok(text.includes(paragraph), text);
+  assert.ok(!text.includes('phase-done'), text);
+  assert.ok(!text.includes('openspec/changes'), text);
+
+  const preamble = doc.slice(doc.indexOf('## Instructions'), doc.indexOf('### Start'));
+  assert.match(preamble, /`<restart sentences>` in the start instruction/);
+});
