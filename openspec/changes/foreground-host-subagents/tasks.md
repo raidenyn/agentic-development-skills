@@ -1,8 +1,8 @@
 ## 1. Foreground subagent deny
 
-- [ ] 1.1 Add `src/hooked-rules/lib/foreground.mts` with `foregroundDeny` and its unit tests (deny, explicit `false`, no mark, predicate off, owned elsewhere, subagent caller, isolation, OpenCode, damaged mark)
-- [ ] 1.2 Call it first in `toolBefore` of `src/hooked-rules/handler.mts`, applying completion ids on a deny; handler tests (no entry recorded, finished ids applied, retry passes, background `Explore` denied) and an integration test through the installed Claude Code entry in a linked worktree
-- [ ] 1.3 Document the deny in `skills/agent-harness-hooked-rules/SKILL.md` and qualify the search sentence there and in `references/writable-child-guard.md`; qualify the background-subagent note in `skills/agent-harness-hook-runtime/SKILL.md`; bump `src/hooked-rules/tool.json` and run `pnpm run harness:update`
+- [x] 1.1 Add `src/hooked-rules/lib/foreground.mts` with `foregroundDeny` and its unit tests (deny, explicit `false`, no mark, predicate off, owned elsewhere, subagent caller, isolation, OpenCode, damaged mark)
+- [x] 1.2 Call it first in `toolBefore` of `src/hooked-rules/handler.mts`, applying completion ids on a deny; handler tests (no entry recorded, finished ids applied, retry passes, background `Explore` denied) and an integration test through the installed Claude Code entry in a linked worktree
+- [x] 1.3 Document the deny in `skills/agent-harness-hooked-rules/SKILL.md` and qualify the search sentence there and in `references/writable-child-guard.md`; qualify the background-subagent note in `skills/agent-harness-hook-runtime/SKILL.md`; bump `src/hooked-rules/tool.json` and run `pnpm run harness:update`
 
 ## 2. Texts
 
