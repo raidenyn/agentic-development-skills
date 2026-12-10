@@ -1434,8 +1434,9 @@ def epoch: sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601;
     if .malformed then "report-only malformed"
     elif IN($unreadable[]; "\(.repo)#\(.issue)") then "report-only unreadable"
     elif $i == null
-      or ($verdict["\(.repo)#\(.issue)"] // "not-task" | IN("not-task", "closed", "plan-item", "planning", "outline"))
+      or ($verdict["\(.repo)#\(.issue)"] // "not-task" | IN("not-task", "closed", "plan-item", "outline"))
       then "report-only not-a-task"
+    elif ($i.phase | val) == "Planning" then "report-only item-run"
     elif ($i | complete | not) then "report-only incomplete-claim"
     elif .attempt < ($i.attempt | val) then "earlier-attempt"
     elif $i.content.labels.totalCount > ($i.content.labels.nodes | length) then "blocked overflow:labels"
@@ -1459,7 +1460,7 @@ jq -r --arg agent <agent> --slurpfile board <work>/board.json --slurpfile stops 
   --slurpfile claims <work>/claims.json --rawfile skip <work>/unreadable.txt --rawfile filter <work>/filter.txt -f <work>/judge.jq <work>/reports.json > <work>/judged.tsv
 ```
 
-Each line is the route, the issue as `<repo>#<issue>` (`-` for a malformed line), the message id, the sender id, the line and the claimed branch (`-` when there is none). Every verdict is looked up by `<repo>#<issue>`, so a report for `b/y#5` is never judged by the facts of `a/x#5`. A task is an item the filter does not call `not-task`, `closed`, `plan-item`, `planning` or `outline`. A complete claim is an item assigned to `<agent>`, with "Run thread" and "Attempt" set, a "Run phase" of plan, implement, closeout or care, and a claimed branch.
+Each line is the route, the issue as `<repo>#<issue>` (`-` for a malformed line), the message id, the sender id, the line and the claimed branch (`-` when there is none). Every verdict is looked up by `<repo>#<issue>`, so a report for `b/y#5` is never judged by the facts of `a/x#5`. A task is an item the filter does not call `not-task`, `closed`, `plan-item` or `outline`. A complete claim is an item assigned to `<agent>`, with "Run thread" and "Attempt" set, a "Run phase" of plan, implement, closeout or care, and a claimed branch.
 
 The claimed branch is the item's one linked branch. GitHub unlinks that branch as soon as a pull request from it names the issue with a closing keyword, so when no branch is linked, the claimed branch is the `headRefName` of the closing pull requests that are not cross-repository and whose head repository is the issue's own `<repo>`, when they all name the same one. More than one linked branch, two such pull requests on different branches, none of either, or a list of closing pull requests that overflows its page leaves no claimed branch: the claim is incomplete. The start guard `taken` is unchanged: a linked branch or a trusted closing pull request already makes an item taken. The routes:
 
@@ -1468,6 +1469,7 @@ The claimed branch is the item's one linked branch. GitHub unlinks that branch a
 | `recorded` | Its stop is already recorded. One report line, nothing else. |
 | `superseded` | A newer report from the "Run thread" for this attempt exists. One report line, nothing else. |
 | `report-only malformed`, `report-only unreadable`, `report-only not-a-task`, `report-only incomplete-claim` | Answer `report-only`, with that reason. `unreadable`: the issue's timeline or comments could not be read; the report is judged again at the next wake. |
+| `report-only item-run` | The item's Phase is Planning: an item run sends no phase report; nothing is switched. |
 | `earlier-attempt` | A report for an earlier attempt than "Attempt". One report line, nothing else. |
 | `blocked`, `blocked overflow:labels` | The item is labelled `blocked`, or its labels overflow their page. Advance does not act on it: "blocked, waiting for the owner". The report stays kept, and is judged at the first wake after the label is gone. An earlier-attempt report is never kept. |
 | `stop foreign-sender`, `stop wrong-attempt` | Answer `stop` by [Stop](#stop). `stop wrong-attempt` is the route of a report for a later attempt than "Attempt"; the token keeps its name. |
@@ -1495,7 +1497,7 @@ Answer each judged report with the first answer that applies, in this order. A r
 | 5 | `care` | Only an implement report while "Run phase" is implement, from the "Run thread" for the current "Attempt", with `seq` 2 and `head` equal to the remote head of the claimed branch. Answer `care`, as [Care](#6-care) writes it. |
 | 6 | `not-idle` | Everything for `act` matches, but the thread still runs after 5 minutes, or the switch is refused. |
 | 7 | `stop` | The report is from the "Run thread" for the current "Attempt", and its `seq` or `head` does not match, or its phase is later than "Run phase". |
-| 8 | `report-only` | The line is malformed; it names an issue that is not a task on this board, or whose claim is incomplete; or a matching report for a phase after implement: "not handled in M1". |
+| 8 | `report-only` | The line is malformed; it names an issue that is not a task on this board, or whose claim is incomplete; its route is `report-only item-run` (the item's Phase is Planning, and an item run sends no phase report); or it is a matching report for a phase after implement: "not handled in M1". |
 
 `judged.tsv` already gives answers 2, 3 and 8 where the board read decides them. Answer 1 cannot apply to those routes: it needs the "Run thread", the current "Attempt" and a "Run phase" of plan, so no report is earlier than "Run phase". A `check` report is from the "Run thread" for the current "Attempt", and its phase is not earlier than "Run phase". For it, take these steps in order. `<run thread>`, `<attempt>` and `<item id>` are the `run-thread=`, `attempt=` and `item=` values this prints for the item (`attempt=` is the whole number):
 
@@ -1654,11 +1656,11 @@ Every line of Stuck goes to `<work>/stuck.tsv`, one per item, as `<repo>#<issue>
 
 ```bash
 grep -qxF '<repo>#<issue>' <work>/unreadable.txt && echo "skip unreadable" ||
-  awk -F'\t' -v k='<repo>#<issue>' '$2 == k && $1 !~ /^(recorded|superseded|earlier-attempt|handled)$/ {print "skip report " $1; f = 1; exit}
+  awk -F'\t' -v k='<repo>#<issue>' '$2 == k && $1 !~ /^(recorded|superseded|earlier-attempt|handled|report-only item-run)$/ {print "skip report " $1; f = 1; exit}
     END {if (!f) print "judge"}' <work>/judged.tsv
 ```
 
-`skip unreadable`: the item's timeline or comments could not be read this wake; the item is `skip`, with "unreadable reports". `skip report <route>`: a judged report of the item still holds that route; the item is `skip`, with "report <route>". `judge`: go on. The routes `recorded`, `superseded`, `earlier-attempt` and `handled` need no action of Advance, so a line with one of them does not hold the item back.
+`skip unreadable`: the item's timeline or comments could not be read this wake; the item is `skip`, with "unreadable reports". `skip report <route>`: a judged report of the item still holds that route; the item is `skip`, with "report <route>". `judge`: go on. The routes `recorded`, `superseded`, `earlier-attempt`, `handled` and `report-only item-run` need no action of Advance, so a line with one of them does not hold the item back.
 
 **The look.** Run [Look before the first write](#repair) for the item, as Repair does: `reread <owner> <name> <issue> <work>/stuck-item-<f>.json` must print no difference, and the scope must still print `<repo>#<issue> repair`. A failed read, a difference or another line is `unknown`, "changed during the wake". Nothing is written.
 

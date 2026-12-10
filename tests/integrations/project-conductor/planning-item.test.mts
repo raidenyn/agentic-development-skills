@@ -15,20 +15,27 @@ interface Over {
   author?: string;
   number?: number;
   title?: string;
+  runPhase?: string;
+  attempt?: number;
+  runThread?: string;
+  assignee?: string;
+  branch?: string;
+  labels?: string[];
 }
 
 /** One `board.json` item in the shape the Ready filter reads, as `board-two-repos.json` holds it. */
 function boardItem(over: Over = {}): object {
   const number = over.number ?? 1;
+  const labels = over.labels ?? [];
   return {
     id: `PVTI_o-r-${number}`,
     type: 'ISSUE',
     isArchived: false,
     status: { name: over.status ?? 'Ready' },
     phase: { name: over.phase ?? 'Feature' },
-    runPhase: null,
-    attempt: null,
-    runThread: null,
+    runPhase: over.runPhase === undefined ? null : { name: over.runPhase },
+    attempt: over.attempt === undefined ? null : { number: over.attempt },
+    runThread: over.runThread === undefined ? null : { text: over.runThread },
     content: {
       __typename: 'Issue',
       number,
@@ -39,10 +46,16 @@ function boardItem(over: Over = {}): object {
       repository: { nameWithOwner: 'o/r', owner: { login: 'o' } },
       milestone: { number: 1, state: 'OPEN' },
       author: { login: over.author ?? AGENT },
-      assignees: { totalCount: 0, nodes: [] },
-      labels: { totalCount: 0, nodes: [] },
+      assignees: {
+        totalCount: over.assignee === undefined ? 0 : 1,
+        nodes: over.assignee === undefined ? [] : [{ login: over.assignee }],
+      },
+      labels: { totalCount: labels.length, nodes: labels.map((name) => ({ name })) },
       blockedBy: { totalCount: 0, nodes: [] },
-      linkedBranches: { totalCount: 0, nodes: [] },
+      linkedBranches:
+        over.branch === undefined
+          ? { totalCount: 0, nodes: [] }
+          : { totalCount: 1, nodes: [{ ref: { name: over.branch } }] },
       closedByPullRequestsReferences: { totalCount: 0, nodes: [] },
       userContentEdits: { totalCount: 0, nodes: [] },
     },
@@ -175,4 +188,102 @@ test('planning instruction for attempt 2', async () => {
 
   const preamble = doc.slice(doc.indexOf('## Instructions'), doc.indexOf('### Start'));
   assert.match(preamble, /`<restart sentences>` in the start instruction/);
+});
+
+/** The Collect fence then the Judge fence, as `careScript` joins the Care fences in `switch-care.test.mts`. */
+async function judgeScript(): Promise<string> {
+  const doc = await readFile(DOC, 'utf8');
+  return [fenceStartingWith(doc, 'cat > <work>/reports\\.jq'), fenceStartingWith(doc, 'cat > <work>/judge\\.jq')].join(
+    '\n',
+  );
+}
+
+/** One `inbox-1.json` message: the report line Collect parses, from `sender` for `attempt`. */
+function inbox(sender: string, attempt: number): string {
+  return JSON.stringify([
+    {
+      type: 'user_message',
+      senderThreadId: sender,
+      messageId: 'm1',
+      position: 1,
+      updatedAt: '2026-12-02T00:00:00Z',
+      text: `phase-done o/r#47 attempt=${attempt} phase=plan seq=1 head=${'a'.repeat(40)}`,
+    },
+  ]);
+}
+
+/** The six fixtures of `judge.test.mts` for one item `o/r#47` and one report of it. */
+function judgeFiles(item: object, sender: string, attempt: number): Record<string, string> {
+  return {
+    'board.json': JSON.stringify([item]),
+    'claims.json': JSON.stringify({ 'o/r#47': '2026-12-01T00:00:00Z' }),
+    'filter.txt': 'o/r#47 skip taken:assignee\n',
+    'stops.json': '[]',
+    'unreadable.txt': '',
+    'inbox-1.json': inbox(sender, attempt),
+  };
+}
+
+/** Run the documented Collect and Judge fences on one report, and return its route, the first column. */
+async function judgeRoute(item: object, sender: string, attempt: number): Promise<string> {
+  const run = await runFence(
+    await judgeScript(),
+    { '<agent>': AGENT, '<conductor id>': 'conductor', '<trigger>': 'm0' },
+    judgeFiles(item, sender, attempt),
+  );
+  try {
+    assert.equal(run.code, 0, run.out);
+    const judged = await readFile(path.join(run.dir, 'judged.tsv'), 'utf8');
+    return judged.split('\n')[0]?.split('\t')[0] ?? '';
+  } finally {
+    await rm(run.dir, { recursive: true, force: true });
+  }
+}
+
+/** The claimed planning item `o/r#47`: Run phase plan, attempt 2, Run thread `t2`, branch `chore/47-x`. */
+function planningItem(over: Over = {}): object {
+  return boardItem({
+    number: 47,
+    phase: 'Planning',
+    status: 'In progress',
+    title: 'Run a Ready planning item',
+    runPhase: 'plan',
+    attempt: 2,
+    runThread: 't2',
+    assignee: AGENT,
+    branch: 'chore/47-x',
+    ...over,
+  });
+}
+
+test('judge routes an item-run report report-only', async () => {
+  const cases: Array<[string, object, string, number, string]> = [
+    ['from the Run thread of the attempt', planningItem(), 't2', 2, 'report-only item-run'],
+    ['from an earlier attempt', planningItem(), 't1', 1, 'report-only item-run'],
+    ['from a blocked item', planningItem({ labels: ['blocked'] }), 't2', 2, 'report-only item-run'],
+    ['from a Phase Feature copy', planningItem({ phase: 'Feature' }), 't2', 2, 'check'],
+  ];
+  for (const [name, item, sender, attempt, expected] of cases) {
+    assert.equal(await judgeRoute(item, sender, attempt), expected, name);
+  }
+});
+
+const STUCK_FIRST = "grep -qxF '<repo>#<issue>' <work>/unreadable.txt";
+
+test('stuck lets a report-only item-run line pass', async () => {
+  const line = `phase-done o/r#47 attempt=2 phase=plan seq=1 head=${'a'.repeat(40)}`;
+  const run = await runFence(
+    fenceStartingWith(await readFile(DOC, 'utf8'), STUCK_FIRST),
+    { '<repo>': 'o/r', '<issue>': '47' },
+    {
+      'unreadable.txt': '',
+      'judged.tsv': `${['report-only item-run', 'o/r#47', 'm1', 't2', line, 'chore/47-x'].join('\t')}\n`,
+    },
+  );
+  try {
+    assert.equal(run.code, 0, run.out);
+    assert.equal(run.out.trim(), 'judge');
+  } finally {
+    await rm(run.dir, { recursive: true, force: true });
+  }
 });
