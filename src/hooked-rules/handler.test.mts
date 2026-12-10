@@ -6,12 +6,13 @@
 // stop rules delivered and never takes the ledger lock in this path.
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { after, describe, test } from 'node:test';
 import { fakeRepo } from '../../tests/support/temp.mts';
 
 import handlerMod, { createHookedRulesHandler } from './handler.mts';
 import { CONTEXT_CAP, STOP_LINE, stopText } from './lib/deliver.mts';
+import { FOREGROUND_DENY } from './lib/foreground.mts';
 import { holdLock } from './lib/ledger.mts';
 import { sessionDir, SESSION_FILE, withSession } from './lib/session.mts';
 import { StopError } from './lib/stops.mts';
@@ -564,5 +565,115 @@ describe('writable-child guard', () => {
     const out = await call(r, turnEnd());
     assert.ok(out?.block?.startsWith(stopLine('add-x')), 'the stop block is returned');
     assert.deepEqual(childrenIn(r), []);
+  });
+});
+
+// ---- foreground subagents in a conductor run (spec "Foreground subagents in a conductor run: order
+// and failure"; design D2) -----------------------------------------------------------
+
+const CONDUCTOR = 'conductor-phase-open';
+const CONDUCTOR_CONFIG = { stops: [CONDUCTOR] };
+const FOREGROUND_MARK = { launchKey: 'o/r#38 attempt 1', phase: 'implement', handoff: null };
+const markPath = (r: any) => join(r.dir, '.git', 'agent-harness', 'conductor-run.json');
+
+// The mark a conductor-started task thread writes in its checkout's own git directory.
+function foregroundMark(r: any, mark: any = FOREGROUND_MARK) {
+  mkdirSync(dirname(markPath(r)), { recursive: true });
+  writeFileSync(markPath(r), JSON.stringify(mark));
+}
+
+const foregroundAgent = (input: any, callId: string): any =>
+  toolCall('tool.before', 'Agent', 'other', { subagent_type: 'general-purpose', prompt: 'p', ...input }, callId);
+
+describe('foreground subagents in a conductor run', () => {
+  test('a background Agent is denied before the guard records it, and the foreground retry starts', async () => {
+    const r = await repo();
+    foregroundMark(r);
+    const out = await call(r, agent('tool.before', 'c1'), { config: CONDUCTOR_CONFIG });
+    assert.deepEqual(out, { deny: FOREGROUND_DENY });
+    assert.equal(existsSync(sessionPath(r)), false, 'a denied call writes no session file');
+    const retry = foregroundAgent({ run_in_background: false }, 'c2');
+    assert.equal(await call(r, retry, { config: CONDUCTOR_CONFIG }), null);
+    assert.deepEqual(
+      childrenIn(r).map((entry: any) => entry.callId),
+      ['c2'],
+      'the foreground retry is recorded',
+    );
+  });
+
+  test('a denied call still applies finished ids', async () => {
+    const r = await repo();
+    foregroundMark(r);
+    seed(r, { ...empty(), children: [child({ callId: 'c0', id: 'a1', background: true })] });
+    const out = await call(r, agent('tool.before', 'c1', { finishedIds: ['a1'] }), {
+      config: CONDUCTOR_CONFIG,
+    });
+    assert.deepEqual(out, { deny: FOREGROUND_DENY });
+    assert.deepEqual(childrenIn(r), [], 'the completion notice closes the entry');
+    const retry = foregroundAgent({ run_in_background: false }, 'c2');
+    assert.equal(await call(r, retry, { config: CONDUCTOR_CONFIG }), null);
+  });
+
+  test('a background Explore is denied and its foreground retry passes unrecorded while a writer is open', async () => {
+    const r = await repo();
+    foregroundMark(r);
+    seed(r, { ...empty(), children: [child({ callId: 'c0' })] });
+    const explore = (input: any, callId: string): any =>
+      toolCall('tool.before', 'Agent', 'other', { subagent_type: 'Explore', prompt: 'p', ...input }, callId);
+    assert.deepEqual(await call(r, explore({}, 'c1'), { config: CONDUCTOR_CONFIG }), { deny: FOREGROUND_DENY });
+    assert.equal(await call(r, explore({ run_in_background: false }, 'c2'), { config: CONDUCTOR_CONFIG }), null);
+    assert.deepEqual(
+      childrenIn(r).map((entry: any) => entry.callId),
+      ['c0'],
+      'a search records nothing',
+    );
+  });
+
+  test('a denied call still marks waiting ids', async () => {
+    const r = await repo();
+    foregroundMark(r);
+    seed(r, { ...empty(), children: [child({ callId: 'c0', id: 'a2', background: true })] });
+    const out = await call(r, agent('tool.before', 'c1', { waitingIds: ['a2'] }), { config: CONDUCTOR_CONFIG });
+    assert.deepEqual(out, { deny: FOREGROUND_DENY });
+    assert.equal(
+      childrenIn(r).find((entry: any) => entry.callId === 'c0')?.waiting,
+      true,
+      'the interim notice marks the entry waiting',
+    );
+  });
+
+  test('a failed session update still returns the deny', async () => {
+    const r = await repo();
+    foregroundMark(r);
+    seed(r, { ...empty(), children: [child({ callId: 'c0', id: 'a1', background: true })] });
+    let updates = 0;
+    const handler = createHookedRulesHandler({
+      withSession: () => {
+        updates += 1;
+        throw new Error('locked');
+      },
+    });
+    const before = readFileSync(sessionPath(r), 'utf8');
+    const out = await handler.handle(structuredClone(agent('tool.before', 'c1', { finishedIds: ['a1'] })), {
+      ...context(r, { config: CONDUCTOR_CONFIG }),
+    });
+    assert.deepEqual(out, { deny: FOREGROUND_DENY });
+    assert.equal(updates, 1, 'the guard update was attempted');
+    assert.equal(readFileSync(sessionPath(r), 'utf8'), before, 'the session file is unchanged');
+  });
+
+  test('a SendMessage continuation gets no foreground deny and the guard still decides it', async () => {
+    const r = await repo();
+    foregroundMark(r);
+    seed(r, {
+      ...empty(),
+      known: [{ callId: 'c1', role: 'writer', id: 'a1' }],
+      children: [child({ callId: 'r1', role: 'review' })],
+    });
+    const out = await call(r, toolCall('tool.before', 'SendMessage', 'other', { to: 'a1', message: 'go on' }, 'c3'), {
+      config: CONDUCTOR_CONFIG,
+    });
+    assert.match(out?.deny ?? '', /^hooked-rules: review Agent started .* another writable child\./);
+    assert.notEqual(out?.deny, FOREGROUND_DENY);
   });
 });

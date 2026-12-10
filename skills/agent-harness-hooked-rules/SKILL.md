@@ -277,6 +277,14 @@ directory, or the `gitdir:` target of its `.git` file resolved against the check
   UTF-8, invalid JSON or a field that breaks the validity rules is a handler failure: the turn end is
   not blocked and the runtime shows the handler's failure notice. The mark is read once per turn end,
   before the session lock.
+- **Foreground subagents.** With `conductor-phase-open` in the config's `stops` and a run mark not owned
+  by another session, the main agent's Claude Code `Agent` or `Task` call without
+  `run_in_background: false`, search agents included, is denied with the deny text so T3 shows the
+  subagent's work; no rule needs to list the predicate. A missing or stale owner record is no owner, so
+  the call is checked as the run's own. Completion ids are still applied, and a denied call records no
+  child start. For subagents, OpenCode, `worktree`/`remote` isolation and a damaged mark the foreground
+  check returns no deny, and the existing handling still decides the call. The deny text is
+  `hooked-rules: a conductor run starts subagents in the foreground so the owner sees their work in T3. Make the same call again with run_in_background: false.`
 
 A repository where `task-run` runs adds a rule such as this one as
 `.agents/hooked-rules/repo-conductor-run.md`, as this repository does:
@@ -346,9 +354,10 @@ Aliases, functions and scripts stay unseen too.
 ## Writable-child guard
 
 The handler denies a second writable child (a `writer` subagent or `claude -p` run) while another
-writer or a review is still running in the session; a search such as an `Explore` agent is never
-denied. It is always on and has no config key. Roles, deny texts, close rules and the known limits are
-in [references/writable-child-guard.md](references/writable-child-guard.md).
+writer or a review is still running in the session; this guard never denies a search such as an
+`Explore` agent, though in a conductor run a background one is denied first by the foreground check
+(Conductor phase stop). It is always on and has no config key. Roles, deny texts, close rules and the
+known limits are in [references/writable-child-guard.md](references/writable-child-guard.md).
 
 ## Pointer block
 

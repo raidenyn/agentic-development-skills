@@ -38,16 +38,17 @@
       }
     },
     "hooked-rules": {
-      "version": "0.10.0",
+      "version": "0.11.0",
       "files": {
         "cli.mjs": "929c135fb6e71f28c51991018b20352bb7292f57262dd515d8eecc6872fe35fc",
-        "handler.mjs": "9949e3b0e0a23937021f360bc209104cdc575d5ae51f7ae7a720d5d86843559b",
+        "handler.mjs": "6b2908ef748e0bff4f4bdf0589dfba33979741e47a943cdc871fb2d0202dd2d5",
         "lib/children-close.mjs": "2a14e43c76f641255b9bd909137259e4beefa07937ea7c516c8a002c319df102",
         "lib/children-state.mjs": "ce98da5115c06c517d6d389bfc957862f261173cfc4ac663e6c3bf708621019e",
         "lib/children.mjs": "b77bb28e9f868f4589a818101267e25698f31be3d9321f0badb1e199cc971524",
         "lib/config.mjs": "afcabd0f71591de520665f08798e5456e5abdb6ed95bb4ff6a79f24739270d40",
         "lib/deliver.mjs": "9c1e4d37f5f22724103b97a2b4e31e43bffdeda583e62fd66ac76c4db92b2e8a",
         "lib/exec-runner.mjs": "b68b967ea7f0ae993a4a98185bf4f82da2ac7425e821546e29ca773ac0aec7cf",
+        "lib/foreground.mjs": "37e32aa480a83a606991d0b75d4db7e27bf932a11840085bf50086fb58db5099",
         "lib/head-review-proof.mjs": "5796d36bce7ef23ae1c57983b4c8b47fa1c1371c82403cc95a291d6fd619ec38",
         "lib/head-review.mjs": "b4b831e238ce6636c987c05ed41cac836b2c70cc0ebfb77a61f09ab314fefd2c",
         "lib/install.mjs": "525b9bdfe31676c6f409a1adcb1490fc3e42144ade0cfc719c69092c18877222",
@@ -62,7 +63,7 @@
         "lib/stops-config.mjs": "0ef7eb22493df499216f42a483c8b0bdc5cca858116f57f04623fc796250636f",
         "lib/stops.mjs": "5a3125ef526ae3da877b591ae970d78c104dbf5b077d007f452323f8aecb06f9",
         "lib/telemetry.mjs": "048a6185db44c1cd34d099b7856df1018dcbcbb03bd5347571c623769caf9c64",
-        "tool.json": "343a3e0d8fe3cdd24dbe273dd6aac4d442eaa08c280a7b562f0325e1de32023b"
+        "tool.json": "7e0322e1b2fd80658825715a6c95cc781774480949c6249cbdc5cd31a0b0390e"
       }
     },
     "verify-gate": {
