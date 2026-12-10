@@ -111,6 +111,7 @@ Batched review: 5 rounds, clean
 - Batched review round 5 (0 critical, 0 high, 5 low), low findings fixed: deadline scenario scoped to failures that settle before the deadline; exact ownership resume condition; mark-read failure wording; owned-elsewhere-after-hand-off test; runtime guide in tasks and impact.
 - Acceptance after merge (manual): the first Claude Code conductor run whose worktree has this change's hooked-rules 0.11.0 and task-run text shows an implementer's work in T3 before its Agent call returns.
 - Accepted ownership gaps (design D4): another session's main-context shell call can complete first and claim the run, and a task thread resumed under a new session id keeps the old session's matching record. In both cases the thread gets no foreground deny until no valid owner record matching the current mark names another session; the texts still ask for the foreground.
+- Head review (Opus, 1 round, clean): fixed two low test gaps — the deny is now pinned to ignore a missing or empty call id, and the OpenCode case sets the event host as well as the context host.
 
 ## Open Questions
 

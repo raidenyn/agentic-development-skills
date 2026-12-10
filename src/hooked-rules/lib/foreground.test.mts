@@ -154,7 +154,11 @@ test('passes other callers and hosts', async () => {
   assert.equal(check(r, event(), context(r, { agentId: 'a7' })), null, 'a subagent');
   assert.equal(check(r, event({ isolation: 'worktree' })), null, 'worktree isolation');
   assert.equal(check(r, event({ isolation: 'remote' })), null, 'remote isolation');
-  assert.equal(check(r, event({}, 'task'), context(r, { host: 'opencode' })), null, 'OpenCode');
+  assert.equal(
+    check(r, { ...event({}, 'task'), host: 'opencode' }, context(r, { host: 'opencode' })),
+    null,
+    'OpenCode',
+  );
   assert.equal(check(r, event({ to: 'a1' }, 'SendMessage')), null, 'a continuation');
   const shell = {
     type: 'tool.before',

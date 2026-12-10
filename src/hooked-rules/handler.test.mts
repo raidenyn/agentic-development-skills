@@ -601,6 +601,19 @@ describe('foreground subagents in a conductor run', () => {
     );
   });
 
+  test('a denied call ignores a missing or empty call id', async () => {
+    const r = await repo();
+    foregroundMark(r);
+    for (const callId of ['', undefined]) {
+      const event = foregroundAgent({}, 'c1');
+      if (callId === undefined) delete event.tool.callId;
+      else event.tool.callId = callId;
+      assert.deepEqual(await call(r, event, { config: CONDUCTOR_CONFIG }), { deny: FOREGROUND_DENY });
+    }
+  });
+});
+
+describe('foreground subagents in a conductor run: completion ids and failures', () => {
   test('a denied call still applies finished ids', async () => {
     const r = await repo();
     foregroundMark(r);
