@@ -185,7 +185,7 @@ test('implement phase blocks again', async () => {
 });
 
 test('handed off passes', async () => {
-  for (const handoff of ['plan-reported', 'waiting', 'pr-armed']) {
+  for (const handoff of ['plan-reported', 'waiting', 'pr-armed', 'item-closed']) {
     const r = await conductorRepo();
     writeMark(r, { ...openMark(), handoff });
     assert.equal(await call(r, turnEnd()), null, `${handoff} passes`);

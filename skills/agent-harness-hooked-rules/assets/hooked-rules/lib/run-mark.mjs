@@ -26,7 +26,7 @@ export const RUN_MARK = ['agent-harness', 'conductor-run.json'];
 export const RUN_OWNER = ['agent-harness', 'conductor-run.owner.json'];
 const MARK_LIMIT = 65536; // bytes read from the mark or owner record; JSON of this contract is far smaller
 const GITDIR = /^gitdir:\s*(.+?)\s*$/m;
-const HANDOFFS = ['plan-reported', 'waiting', 'pr-armed'];
+const HANDOFFS = ['plan-reported', 'waiting', 'pr-armed', 'item-closed'];
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const hasOwn = (v, key) => Object.hasOwn(v, key);
 const nonEmpty = (v) => typeof v === 'string' && v !== '';
@@ -133,8 +133,8 @@ export function checkoutGitDir(repoRoot) {
  * The run mark of the checkout that holds `repoRoot`, with its file identity and git directory; null
  * when there is no checkout or no mark. The mark must be an object with a non-empty string
  * `launchKey`, a `phase` of `plan` or `implement` and a present `handoff` of null or one of
- * `plan-reported`, `waiting`, `pr-armed`; any other JSON, a damaged file or an unreadable path is a
- * `StopError`, so the turn end fails open.
+ * `plan-reported`, `waiting`, `pr-armed`, `item-closed`; any other JSON, a damaged file or an unreadable
+ * path is a `StopError`, so the turn end fails open.
  */
 export function readRunMarkWithId(repoRoot) {
   const gitDir = checkoutGitDir(repoRoot);
