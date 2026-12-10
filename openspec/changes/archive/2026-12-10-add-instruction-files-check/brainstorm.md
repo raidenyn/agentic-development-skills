@@ -148,6 +148,16 @@ Source: criteria
 
 - Reviewer for task 7: claudeAgent/claude-opus-5-5#medium failed (exit 1: You've hit your 5-hour limit · resets 7:30pm (UTC) · out of usage credits); used ollama-cloud/deepseek-v4.1-flash:1017. Claude Code's account limit hit during the apply reviews; the Review rule's fallback ran the rest of that review on the session's own model.
 
+- Head review (claudeAgent/claude-opus-5-5#medium, round 1): `0 critical, 0 high, 4 low`, ready to merge.
+  Deferred as follow-ups at the head (none affects this repository):
+  - a symlink target written with `\` by Git for Windows would be compared against `/` targets and could
+    turn the intended warning into an error (matters before veles is onboarded);
+  - an ignored root `AGENTS.md` is read from disk while `CLAUDE.md` places come from git's list, which
+    contradicts the skill's "an ignored file counts as absent" sentence for that one case;
+  - empty or whitespace-only `root.lines` / `nodes.lines` entries are accepted;
+  - `--repo` without a value reports `unknown argument --repo`, and a non-string `legacy` hint repeats a
+    generic line without naming the pattern.
+
 ## Open Questions
 
 None.
