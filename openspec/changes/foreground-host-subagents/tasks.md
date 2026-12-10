@@ -6,9 +6,9 @@
 
 ## 2. Texts
 
-- [ ] 2.1 Rewrite the Waiting rule in `skills/task-run/SKILL.md` (foreground subagents on Claude Code; the waits that end the turn: a subagent still running after its call, a background command on Claude Code, a watched pull request), staying at most 85 lines
-- [ ] 2.2 Rewrite `.agents/hooked-rules/repo-conductor-run.md` and its example copy in `skills/agent-harness-hooked-rules/SKILL.md`
-- [ ] 2.3 Update the pinning test in `tests/integrations/hooked-rules/delivery.test.mts`
+- [x] 2.1 Rewrite the Waiting rule in `skills/task-run/SKILL.md` (foreground subagents on Claude Code; the waits that end the turn: a subagent still running after its call, a background command on Claude Code, a watched pull request), staying at most 85 lines
+- [x] 2.2 Rewrite `.agents/hooked-rules/repo-conductor-run.md` and its example copy in `skills/agent-harness-hooked-rules/SKILL.md`
+- [x] 2.3 Update the pinning test in `tests/integrations/hooked-rules/delivery.test.mts`
 
 - [x] 2.4 Record the manual acceptance check under "Decided without you" in `brainstorm.md`, which finalize copies into the pull request: the first Claude Code conductor run using this change's hooked-rules 0.11.0 and task-run text shows an implementer's work in T3 before its `Agent` call returns (not a CI check)
 
