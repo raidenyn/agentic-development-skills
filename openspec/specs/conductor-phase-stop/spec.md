@@ -18,11 +18,15 @@ The `conductor-phase-open` predicate SHALL read only the run mark of the event's
 - **THEN** the turn end is not blocked and nothing is recorded
 
 ### Requirement: Run mark as the predicate reads it: reading the file
-The file SHALL be read non-blocking, only as a regular file of at most 65,536 bytes that decodes as UTF-8 and parses as a JSON object. A missing file SHALL be no mark. A mark is valid when `launchKey` is a non-empty string, `phase` is `plan` or `implement`, and `handoff` is `null`, `plan-reported`, `waiting` or `pr-armed`; other fields SHALL be ignored. Any other content, or a failed read, SHALL fail the turn end open with the handler's failure notice.
+The file SHALL be read non-blocking, only as a regular file of at most 65,536 bytes that decodes as UTF-8 and parses as a JSON object. A missing file SHALL be no mark. A mark is valid when `launchKey` is a non-empty string, `phase` is `plan` or `implement`, and `handoff` is `null`, `plan-reported`, `waiting`, `pr-armed` or `item-closed`; other fields SHALL be ignored. Any other content, or a failed read, SHALL fail the turn end open with the handler's failure notice.
 
 #### Scenario: Malformed mark
 - **WHEN** the run mark is not valid JSON, or its `handoff` is `done`
 - **THEN** the turn end is not blocked and the runtime shows the handler's failure notice
+
+#### Scenario: Item run closed
+- **WHEN** the run mark's `handoff` is `item-closed`
+- **THEN** the mark is valid, and its other fields are read as for any hand-off
 
 ### Requirement: Run owner record
 The hooked-rules handler SHALL keep the run's owner at `<git dir>/agent-harness/conductor-run.owner.json`, in the run mark's git directory, as a JSON object `{launchKey, phase, mark, host, sessionId}`. `mark` is the run mark's file identity `{ino, mtimeMs, size}` from `fstat` when the mark was read. Only the handler SHALL write the record, and it MUST NOT write the run mark.
@@ -98,7 +102,7 @@ When `conductor-phase-open` is switched on and some rule lists it in `stops`, th
 The turn end SHALL pass, and nothing SHALL be recorded, when there is no mark, when `handoff` is set, when it comes from a subagent, when background work is running, or when the run is owned elsewhere. A session for which the run is owned elsewhere SHALL take no session lock for the conductor predicate, and the finalize predicate SHALL still apply to it.
 
 #### Scenario: Handed off
-- **WHEN** `handoff` is `plan-reported`, `waiting` or `pr-armed`
+- **WHEN** `handoff` is `plan-reported`, `waiting`, `pr-armed` or `item-closed`
 - **THEN** the turn end is not blocked and no record is written
 
 #### Scenario: Unmarked session
