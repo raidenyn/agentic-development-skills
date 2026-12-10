@@ -10,6 +10,6 @@
 - [ ] 2.2 Rewrite `.agents/hooked-rules/repo-conductor-run.md` and its example copy in `skills/agent-harness-hooked-rules/SKILL.md`
 - [ ] 2.3 Update the pinning test in `tests/integrations/hooked-rules/delivery.test.mts`
 
-- [ ] 2.4 Record the manual acceptance check under "Decided without you" in `brainstorm.md`, which finalize copies into the pull request: the first Claude Code conductor run using this change's hooked-rules 0.11.0 and task-run text shows an implementer's work in T3 before its `Agent` call returns (not a CI check)
+- [x] 2.4 Record the manual acceptance check under "Decided without you" in `brainstorm.md`, which finalize copies into the pull request: the first Claude Code conductor run using this change's hooked-rules 0.11.0 and task-run text shows an implementer's work in T3 before its `Agent` call returns (not a CI check)
 
 After the last task: write the receipt and verify as the `apply:` block of `openspec/schemas/superspec/schema.yaml` says.
