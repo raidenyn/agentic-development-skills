@@ -146,6 +146,8 @@ Source: criteria
 - Planning reviews (claudeAgent/claude-opus-5-5#medium): proposal 5 rounds, clean (last round low
   only); design 2 rounds, clean; specs 2 rounds, clean; tasks 2 rounds, clean; plan 2 rounds, clean. Low findings of the last rounds were fixed.
 
+- Reviewer for task 7: claudeAgent/claude-opus-5-5#medium failed (exit 1: You've hit your 5-hour limit · resets 7:30pm (UTC) · out of usage credits); used ollama-cloud/deepseek-v4.1-flash:1017. Claude Code's account limit hit during the apply reviews; the Review rule's fallback ran the rest of that review on the session's own model.
+
 ## Open Questions
 
 None.
