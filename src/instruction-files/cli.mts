@@ -1,13 +1,15 @@
-// instruction-files CLI (design D3 config section, D8 install/update/check).
+// instruction-files CLI (design D3 config section, D4 lint, D8 install/update/check).
 //   node <skill>/assets/instruction-files/cli.mjs install [--repo DIR]
 //   node <skill>/assets/instruction-files/cli.mjs update [--repo DIR]
 //   node .agents/harness/instruction-files/cli.mjs check [--repo DIR]
+//   node .agents/harness/instruction-files/cli.mjs lint [--repo DIR]
 import { realpathSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { checkTool, ensureSection, installTool, requireNode24 } from '../shared/lib/install.mts';
 import type { InstallMode } from '../shared/lib/install.mts';
 import { isWorkTree, showToplevel } from '../shared/lib/state.mts';
+import { runLint } from './lib/lint.mts';
 import { readSettings, TOOL } from './lib/settings.mts';
 import type { Io } from './cli.types.mts';
 
@@ -96,6 +98,8 @@ export async function main(
       return install(repoRoot, command, io);
     case 'check':
       return check(repoRoot, io);
+    case 'lint':
+      return runLint(repoRoot, out);
     default:
       err(USAGE);
       return 2;
