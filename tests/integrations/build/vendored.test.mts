@@ -9,6 +9,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const TOOLS = [
   ['hook-runtime', 'agent-harness-hook-runtime'],
   ['hooked-rules', 'agent-harness-hooked-rules'],
+  ['instruction-files', 'agent-harness-instruction-files'],
   ['verify-gate', 'agent-harness-verify-gate'],
 ] as const;
 

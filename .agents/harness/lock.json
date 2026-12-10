@@ -66,6 +66,31 @@
         "tool.json": "fdafa96cff5ad79feee962d801b08ec4ed5f938de124355a9e5bf7fea55d3db3"
       }
     },
+    "instruction-files": {
+      "version": "0.1.0",
+      "files": {
+        "cli.mjs": "91915db1c47d906f471e927ad19db3f2f46d3e8c1a96ab2dd93c489c2e54fce6",
+        "lib/claude-md.mjs": "ff63a1556af7721e15200dafec26d8b0520146d1ed8d2c608f193a02e7f01fef",
+        "lib/config.mjs": "afcabd0f71591de520665f08798e5456e5abdb6ed95bb4ff6a79f24739270d40",
+        "lib/files.mjs": "31ba22bf2252e700b5468d2e4ebd7d5b8c31293de7a3f7fc5d72cc20f8c7e873",
+        "lib/frontmatter.mjs": "00a7bf3f8a70bacc067ec6e68ebc10450866efdaffd71a08b25b94f68606fbe9",
+        "lib/install.mjs": "525b9bdfe31676c6f409a1adcb1490fc3e42144ade0cfc719c69092c18877222",
+        "lib/legacy.mjs": "d65d68bdae324fbef672cfdf71b479b1e4c1ccb42daf0645324dce6bade3189b",
+        "lib/links.mjs": "01a6e5bd262d9ad2fb15d39fb3634350bcdf467df68e830c67761b2bde8e20d4",
+        "lib/lint.mjs": "147290a976219a7b48b98b757c993c9a9aacdab105c2942748bd9790747a1cf7",
+        "lib/py-repr.mjs": "da6706a7763fb4c7f1e2d439c009f359db881de3ee2c825626c9de5b595f4adb",
+        "lib/required-link.mjs": "70eb58d3c983f02acc17924c2c52624ef77536255e1dbb1919284326b2f60de8",
+        "lib/rule-sets.mjs": "6729536a8f60cacfc9dd1681cab77b07730e46d97863d2c7db394554f002956e",
+        "lib/rules.mjs": "881321fb3da79e812b2664b2a0a434f9b901573f96cf4320bcaa3604227aa526",
+        "lib/scopes.mjs": "6a1a12c7287db28452624e791be8e39f9b6dad0fbe9338f829bb31df08de5bb5",
+        "lib/settings.mjs": "8a81859aef993a72ecdea518c01a04c8fd634fee7b53b2b8470b998d929be0a9",
+        "lib/snapshot.mjs": "f43ac82540701d35149135392ba0f979ddf2fb24fe76856e096ecf527b3a2a93",
+        "lib/state.mjs": "c025d951d0bfc85d7f5d39ec7bbf818553eb6171f1fd8050583d4b03fdeeea10",
+        "lib/telemetry.mjs": "048a6185db44c1cd34d099b7856df1018dcbcbb03bd5347571c623769caf9c64",
+        "lib/text.mjs": "3364c6ea280b7dad2bd90d0e8661db5461173b0b24dc0cd0722eae8647abf9a9",
+        "tool.json": "db7cdd21ef98a57702d6797d3b12e984288dd57c0371401bba6aafacf8f3e931"
+      }
+    },
     "verify-gate": {
       "version": "0.6.0",
       "files": {
