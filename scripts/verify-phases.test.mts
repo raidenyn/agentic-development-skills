@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { after } from 'node:test';
 
-import { BIOME, BUILD, BUILD_CHECK, INSTALL_CHECKS, POINTERS, TYPECHECK, VALIDATE } from './affected.mts';
+import { BIOME, BUILD, BUILD_CHECK, INSTALL_CHECKS, LINT, POINTERS, TYPECHECK, VALIDATE } from './affected.mts';
 import { PhaseLog, phaseOf } from './verify-phases.mts';
 
 const dirs: string[] = [];
@@ -32,6 +32,7 @@ test('each check maps to its phase', () => {
   assert.equal(phaseOf(VALIDATE), 'other');
   for (const argv of INSTALL_CHECKS) assert.equal(phaseOf(argv), 'other', argv.join(' '));
   assert.equal(phaseOf(POINTERS), 'other');
+  assert.equal(phaseOf(LINT), 'other');
   assert.equal(phaseOf(['pnpm', 'run', 'check']), 'other');
   assert.equal(phaseOf([BIOME, 'check', '--error-on-warnings', 'src', 'scripts', 'tests']), 'lint');
   assert.equal(phaseOf([BIOME, 'check', 'src/tool/a.mts']), 'lint');

@@ -12,6 +12,7 @@ import {
   BUILD_CHECK,
   CONTRACT_CHECK,
   editChecks,
+  LINT,
   POINTERS,
   planChecks,
   TYPECHECK,
@@ -86,6 +87,8 @@ const fixture: Record<string, string> = {
   'tests/integrations/scripts/skills.test.mts': '// skills integration test\n',
   'README.md': '# readme\n',
   'AGENTS.md': '# agents\n',
+  'docs/CLAUDE.md': '@../AGENTS.md\n',
+  '.agents/rules/repo-x.md': '# rule\n',
   'openspec/specs/x/spec.md': '# spec\n',
 };
 
@@ -131,7 +134,15 @@ test('docs select no checks, and skill docs or AGENTS.md select the doc checks',
   assert.deepEqual(planChecks(['README.md'], 'full', root), []);
   assert.deepEqual(planChecks(['openspec/specs/x/spec.md'], 'full', root), []);
   assert.deepEqual(planChecks(['skills/s/SKILL.md'], 'full', root), [VALIDATE]);
-  assert.deepEqual(planChecks(['AGENTS.md'], 'full', root), [POINTERS]);
+  assert.deepEqual(planChecks(['AGENTS.md'], 'full', root), [POINTERS, LINT]);
+});
+
+test('an instruction path selects the instruction-file lint and no test', () => {
+  assert.deepEqual(planChecks(['AGENTS.md'], 'edit', root), [POINTERS, LINT]);
+  for (const file of ['docs/CLAUDE.md', '.agents/rules/repo-x.md'])
+    assert.deepEqual(planChecks([file], 'full', root), [LINT], file);
+  for (const file of ['docs/CLAUDE.local.md', '.claude/rules/repo-x.md'])
+    assert.deepEqual(planChecks([file], 'edit', root), [LINT], file);
 });
 
 test('an unknown path, a fixture or an empty list falls back to the full checks', () => {

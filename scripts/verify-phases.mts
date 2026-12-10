@@ -22,8 +22,9 @@ const sameArgv = (argv: readonly string[], other: readonly string[]): boolean =>
   argv.length === other.length && argv.every((arg, index) => arg === other[index]);
 
 /**
- * The phase of one check invocation. `VALIDATE`, the install checks, `POINTERS` and the
- * `pnpm run check` fallback have no phase of their own and fall through to `other`.
+ * The phase of one check invocation. `VALIDATE`, the install checks, `POINTERS`, the
+ * instruction-file check (`LINT`) and the `pnpm run check` fallback have no phase of their own and
+ * fall through to `other`.
  */
 export function phaseOf(argv: readonly string[]): Phase {
   if (argv[0] === BIOME) return 'lint';

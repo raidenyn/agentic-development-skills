@@ -12,10 +12,13 @@ export const BUILD_CHECK: string[] = ['node', 'scripts/build.mts', '--check'];
 export const CONTRACT_CHECK: string[] = ['node', 'scripts/harness-contract.mts', 'check'];
 export const TYPECHECK: string[] = ['pnpm', 'run', 'typecheck'];
 export const POINTERS: string[] = ['node', '.agents/harness/hooked-rules/cli.mjs', 'pointers', '--check'];
+// The instruction-file lint; see isInstructionPath for the paths that select it.
+export const LINT: string[] = ['node', '.agents/harness/instruction-files/cli.mjs', 'lint'];
 export const INSTALL_CHECKS: string[][] = [
   ['node', '.agents/harness/hook-runtime/cli.mjs', 'check'],
   ['node', '.agents/harness/verify-gate/cli.mjs', 'check'],
   ['node', '.agents/harness/hooked-rules/cli.mjs', 'check'],
+  ['node', '.agents/harness/instruction-files/cli.mjs', 'check'],
 ];
 
 export type Mode = 'edit' | 'full';
@@ -460,6 +463,19 @@ const isKnown = (file: string): boolean =>
 const linted = (file: string): boolean =>
   /\.m[jt]s$/.test(file) && /^(src|scripts|tests)\//.test(file) && !file.includes('/fixtures/');
 
+// Every file the instruction-file lint reads with this repo's settings, so a change that can alter
+// its result selects it. A later `legacy` pattern for another name, or a non-default `rules.dir`,
+// must be added here.
+const INSTRUCTION_NAMES = new Set(['AGENTS.md', 'CLAUDE.md', 'CLAUDE.local.md']);
+const INSTRUCTION_DIRS = ['.agents/harness/instruction-files/', '.agents/rules/', '.claude/'];
+export function isInstructionPath(file: string): boolean {
+  return (
+    INSTRUCTION_NAMES.has(posix.basename(file)) ||
+    file === '.agents/harness.json' ||
+    INSTRUCTION_DIRS.some((dir) => file.startsWith(dir))
+  );
+}
+
 function add(checks: string[][], argv: string[]): void {
   if (!checks.some((existing) => existing.join('\0') === argv.join('\0'))) checks.push(argv);
 }
@@ -476,6 +492,12 @@ const CONTRACT_FILES = [
 const isContractFile = (file: string): boolean => CONTRACT_FILES.includes(file);
 const isContractEdit = (file: string, mode: Mode): boolean => mode === 'edit' && isContractDir(file);
 
+// Owns the two doc checks so staticChecks stays under the function complexity limit.
+function addDocChecks(checks: string[][], paths: string[]): void {
+  if (paths.some((file) => file === 'AGENTS.md' || isRuleDoc(file))) add(checks, POINTERS);
+  if (paths.some(isInstructionPath)) add(checks, LINT);
+}
+
 function staticChecks(paths: string[], mode: Mode, root: string): string[][] {
   const checks: string[][] = [];
   if (paths.some((file) => file.startsWith('skills/') || file === '.claude-plugin/marketplace.json'))
@@ -489,7 +511,7 @@ function staticChecks(paths: string[], mode: Mode, root: string): string[][] {
   if (paths.some((file) => file === '.agents/harness.json' || file.startsWith('.agents/harness/'))) {
     for (const check of INSTALL_CHECKS) add(checks, check);
   }
-  if (paths.some((file) => file === 'AGENTS.md' || isRuleDoc(file))) add(checks, POINTERS);
+  addDocChecks(checks, paths);
   const contractEdit = paths.some((file) => isContractEdit(file, mode));
   if (mode === 'full' && paths.some(isContractFile)) add(checks, CONTRACT_CHECK);
   if (contractEdit) add(checks, [...UNIT_RUNNER, CONTRACT_TEST]);
