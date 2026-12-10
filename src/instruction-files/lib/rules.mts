@@ -5,6 +5,7 @@
 // old path is not reported twice (Task 12 reports the moved group).
 import type { Finding } from './finding.types.mts';
 import { FrontmatterError, parseFrontmatter } from './frontmatter.mts';
+import type { Classified, Frontmatter } from './rules.types.mts';
 import { scopeFor, scopes } from './scopes.mts';
 import type { Scope } from './scopes.types.mts';
 import type { RulesSettings, Settings } from './settings.types.mts';
@@ -12,13 +13,9 @@ import type { Snapshot } from './snapshot.types.mts';
 
 const MD = '.md';
 const KEYS = ['globs', 'paths'];
-// The frontmatter's values by key; block and flow lists are arrays.
-type Frontmatter = Record<string, string | string[]>;
 // A rule path that is not the tail of a longer path or name (veles's `RULE_REFERENCE_RE`).
 const REFERENCE_PREFIX = '(?<![A-Za-z0-9_./\\\\~-])';
 const REFERENCE_NAME = '/([A-Za-z0-9._-]+\\.md)(?![A-Za-z0-9._-])';
-
-type Classified = { finding: Finding } | { scope: Scope };
 
 function error(path: string, message: string): Finding {
   return { severity: 'error', path, message };

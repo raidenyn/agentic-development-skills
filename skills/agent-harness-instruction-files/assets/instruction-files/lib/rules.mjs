@@ -9,7 +9,6 @@ import { scopeFor, scopes } from './scopes.mjs';
 
 const MD = '.md';
 const KEYS = ['globs', 'paths'];
-// The frontmatter's values by key; block and flow lists are arrays.
 // A rule path that is not the tail of a longer path or name (veles's `RULE_REFERENCE_RE`).
 const REFERENCE_PREFIX = '(?<![A-Za-z0-9_./\\\\~-])';
 const REFERENCE_NAME = '/([A-Za-z0-9._-]+\\.md)(?![A-Za-z0-9._-])';

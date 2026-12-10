@@ -126,6 +126,8 @@ function assertFinding(findings: Finding[], path: string, fragment: string): voi
   assert.equal(matching[0]?.severity, 'error');
 }
 
+// Deliberately a copy of the private helper in `rules.mts`: the test checks the fixture pattern's glob
+// semantics, so it must not lean on the module's own escaping to define the expected behaviour.
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
