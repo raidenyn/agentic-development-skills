@@ -399,7 +399,6 @@ def not_ready:
     elif $c.state != "OPEN" then "closed"
     elif ($c | firstline | test("^<!-- plan: [a-z0-9-]+/[a-z0-9-]+ -->$")) then "plan-item"
     elif ($c | firstline | test("^<!-- task: [a-z0-9-]+/[a-z0-9-]+/[0-9]+ -->$") | not) then "not-task"
-    elif (.phase | val) == "Planning" then "planning"
     elif (.phase | val) == "Outline" then "outline"
     elif any($c.blockedBy.nodes[]; .state == "OPEN") then "blocker-open"
     elif (.status | val) == "Ready" then null
@@ -456,7 +455,7 @@ Reasons, and what the report says for each:
 |---|---|
 | `not-task` | Not a task: an item archived on the board (`isArchived` true; say "archived"), a pull request, a draft item, or an issue without a task key. Not handled. |
 | `plan-item` | A plan item. Not handled yet. |
-| `planning`, `outline` | Phase Planning or Outline. Planning items are not handled yet. |
+| `outline` | Phase Outline: an outline is never started. |
 | `closed` | The issue is closed. |
 | `blocker-open` | Blocked by the open issues the details command below names. |
 | `not-ready` | Status is not "Ready". |
@@ -792,11 +791,11 @@ jq -r '.fields[] | select(.name == "Run phase") | .id, (.options[] | select(.nam
 jq -r '.fields[] | select(.name == "Attempt" or .name == "Run thread") | "\(.name)\t\(.id)"' <work>/fields.json             # <attempt field>, <run thread field>
 ```
 
-The branch is `<type>/<issue>-<slug>`. `<type>` is `feat` for Phase Feature, Foundation, Migration or an empty Phase, `refactor` for Refactor, `fix` for Hardening and `chore` for Spike. The slug is the issue title lower-cased, every run of characters outside `a-z0-9` replaced by `-`, cut to 40 characters, with `-` trimmed at both ends. An empty slug gives `<type>/<issue>`:
+The branch is `<type>/<issue>-<slug>`. `<type>` is `feat` for Phase Feature, Foundation, Migration or an empty Phase, `refactor` for Refactor, `fix` for Hardening and `chore` for Spike or Planning. The slug is the issue title lower-cased, every run of characters outside `a-z0-9` replaced by `-`, cut to 40 characters, with `-` trimmed at both ends. An empty slug gives `<type>/<issue>`:
 
 ```bash
 jq -r '.[0] | ((.phase.name // "") as $p
-    | if $p == "Refactor" then "refactor" elif $p == "Hardening" then "fix" elif $p == "Spike" then "chore"
+    | if $p == "Refactor" then "refactor" elif $p == "Hardening" then "fix" elif $p == "Spike" or $p == "Planning" then "chore"
       elif $p == "" or $p == "Feature" or $p == "Foundation" or $p == "Migration" then "feat" else null end) as $type
   | (.content.title | ascii_downcase | gsub("[^a-z0-9]+"; "-") | .[0:40] | gsub("^-+|-+$"; "")) as $slug
   | if $type == null then error("no branch type for Phase \(.phase.name)") else
