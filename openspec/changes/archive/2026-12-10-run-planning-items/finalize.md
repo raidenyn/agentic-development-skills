@@ -14,9 +14,9 @@
 
 - **Branch**: `feat/47-run-a-ready-planning-item-and-publish-it`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/agentic-development-skills/pull/177`
+- **Archive**: `openspec/changes/archive/2026-12-10-run-planning-items/, specs synced: yes`
 
 ---
 
