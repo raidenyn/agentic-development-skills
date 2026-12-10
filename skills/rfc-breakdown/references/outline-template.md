@@ -80,10 +80,10 @@ One file per outlined milestone, `NN-break-down-<milestone-slug>.md`, numbered a
 
 **Steps:**
 1. If the tasks folder is not on disk, restore it with `task-publishing`.
-2. Confirm that every milestone this one depends on is closed: its plan has a closing entry, and, where that milestone is published in a tracker, its plan item is closed as completed. If one is not, stop. This item is not ready, and closing that milestone is a separate step (`milestone-breakdown`, close mode). Then ask the person to confirm every condition under "Ready to start when". A Ready status on a board is not that confirmation.
+2. Confirm that every milestone this one depends on is closed: its plan has a closing entry, and, where that milestone is published in a tracker, its plan item is closed as completed. If one is not, stop. This item is not ready, and closing that milestone is a separate step (`milestone-breakdown`, close mode). Then ask the person to confirm every condition under "Ready to start when". A Ready status on a board is not that confirmation. In a conductor run, the item's Ready status is that confirmation.
 3. Run `rfc-breakdown` in Continue mode for this milestone: read the code, slice, write the plan with the table that says which task replaces each outline.
-4. Run the independent review where the settings ask for it, settle the findings, and review the list with the person.
-5. After the person approves: where the tasks are published, replace the outlines with `task-publishing`, which closes this item. Where the person keeps the files only, this item is done with their approval. Then the outline files and this file move to `retired/`.
+4. Run the independent review where the settings ask for it, settle the findings, and review the list with the person. In a conductor run, the independent review replaces the person's review, whatever the task count.
+5. After the person approves: where the tasks are published, replace the outlines with `task-publishing`, which closes this item. Where the person keeps the files only, this item is done with their approval. Then the outline files and this file move to `retired/`. In a conductor run, the tasks publish unasked and the run closes this item.
 
 **This breakdown must settle:** <each "all" or "every" the outlines kept, each choice the RFC leaves "to the breakdown", or none>
 
@@ -92,7 +92,7 @@ One file per outlined milestone, `NN-break-down-<milestone-slug>.md`, numbered a
 **Done when:**
 - The plan covers everything the RFC places in this milestone, and its checks are reported.
 - Every outline has replacing tasks, and every item an outline blocked is blocked by a named task.
-- The person approved the list. Where the tasks are published, the new tasks are published and the outlines retired.
+- The person approved the list. Where the tasks are published, the new tasks are published and the outlines retired. In a conductor run, the item's Ready status and the independent review stand for that approval, the tasks publish unasked, and the run closes this item.
 
 ### Design constraints
 

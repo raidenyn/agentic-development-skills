@@ -261,6 +261,30 @@ A provisional contract may change, but only in the way the RFC says it may. Reco
 - Every task can be merged and verified on its own.
 - Never tell an implementing agent to drop a criterion, weaken a test or add a placeholder to get past a problem.
 
+## In a conductor run
+
+Applies when `$(git rev-parse --git-dir)/agent-harness/conductor-run.json` exists; otherwise nothing here applies. Only the session that wrote the mark asks and publishes; a child returns its questions and findings. These win over owner waits written in a planning item's Steps.
+
+### Independent review model
+
+Settings "Independent review model" is the instruction's `Review model`, never asked. It is the Review rule's choice: the instruction's review sentence, else the run mark's cell, else a separate child on the session's model, so `Review model: none` still reviews.
+
+### How a task is started
+
+Step 2's "how a task is started here" comes from the repository's instructions; a repository that does not say is a question.
+
+### Blocking questions and follow-up findings
+
+Step 3's blocking questions, step 5's overrun choice and any finding for a follow-up RFC are asked under `openspec/decision-policy.md`, the waiting tasks unwritten.
+
+### The review
+
+Step 8 "Review the list with the person" is replaced by the independent review, whatever the task count, by the Superspec Review rule (`openspec/schemas/superspec/rules/review.md`) with `Review rounds` rounds and findings classed critical, high or low. A review that cannot run for good, or that ends with a critical or high finding open, is a question, and nothing is published before the answer. The review's records — reviewer, rounds, outcome and open findings — go into the milestone plan's checks in `00-plan.md` and the thread's last message.
+
+### Where tasks are kept
+
+Step 9's "ask where they keep tasks" is the tracker the planning item is on, through `task-publishing`.
+
 ## Output
 
 - **Break down:** a task list for one milestone in the template's format, with the coverage table, the assumptions and open questions, the result of the checks, and any findings that need a follow-up RFC.
