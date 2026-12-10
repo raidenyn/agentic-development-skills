@@ -11,6 +11,10 @@
     "verify-gate": {
       "skill": "agent-harness-verify-gate",
       "shared": ["lib/config.mts", "lib/state.mts", "lib/install.mts", "lib/telemetry.mts"]
+    },
+    "instruction-files": {
+      "skill": "agent-harness-instruction-files",
+      "shared": ["lib/config.mts", "lib/state.mts", "lib/install.mts", "lib/telemetry.mts"]
     }
   }
 }
