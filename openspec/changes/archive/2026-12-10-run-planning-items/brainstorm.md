@@ -246,6 +246,15 @@ The requirement is `openspec/changes/run-planning-items/specs/task-run-thread/sp
 
 Board automation is read from the repository's `project-ready` workflow, not from the board as the task words it: a board cannot show outside automation.
 
+- Head review: 1 round, clean (claudeAgent/claude-fable-5-2#medium, head `6917fa68`). 0 critical, 0 high, 7 low; none fixed.
+  - The planning instruction's first line is unproven where `rfc-breakdown` is plugin-only; prove it with the first live launch.
+  - `task-run/references/item-run.md` step 4 has no rule for a failed fetch or fast-forward; add "a failed fetch or merge is asked by Ask the owner".
+  - The conductor-run gate is the mark's existence, not its hand-off, so a hand-started breakdown in a reused run worktree would take the sections (design D9's definition; accepted).
+  - The `task-run-thread` "Item run: end" spec lacks the closed-for-another-reason-after-step-7 case the procedure has.
+  - `task-run/SKILL.md` "instead of the rest of Start" does not say whether the attempt-2 clean check applies.
+  - Test gaps: no Stuck negative control in `planning-item.test.mts`; Settle's failed read and a null `stateReason` are prose only.
+  - `project-conductor/SKILL.md` answer 8 has a doubled "or".
+
 ## Open Questions
 
 None.
