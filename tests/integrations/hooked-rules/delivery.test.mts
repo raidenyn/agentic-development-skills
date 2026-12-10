@@ -1884,6 +1884,9 @@ test("this repository's rules load and its harness command matches build and upd
   assert.deepEqual(conductor.stops, ['conductor-phase-open']);
   assert.deepEqual(conductor.skills, []);
   assert.match(conductor.body, /Ending the turn is the correct way to wait for work whose end the host reports/);
+  assert.ok(conductor.body.includes('run_in_background: false'));
+  assert.match(conductor.body, /On Claude Code, start host subagents in the foreground/);
+  assert.ok(conductor.body.includes('a subagent still running after its call'));
   assert.ok(conductor.body.includes('a background command on Claude Code'));
   assert.ok(conductor.body.includes('a pull request T3 watches'));
   assert.match(conductor.body, /the schema's own waits are not polling/);
@@ -1894,9 +1897,12 @@ test("this repository's rules load and its harness command matches build and upd
   const taskRun = readFileSync(join(repoRoot, 'skills/task-run/SKILL.md'), 'utf8');
   const waiting = [
     '**Waiting.**',
+    'On Claude Code, start host subagents in the foreground',
     '`watch_pull_request`',
     '`gh pr checks --watch --required`',
     'host subagents run',
+    'run_in_background: false',
+    'a subagent still running after its call',
     '`sleep 60`',
     'not required are not waited for',
   ];

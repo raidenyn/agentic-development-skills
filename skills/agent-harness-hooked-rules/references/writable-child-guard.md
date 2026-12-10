@@ -22,7 +22,7 @@ the handler.
 
 | Role | Which starts | Denied |
 | --- | --- | --- |
-| `search` | Claude Code `Explore`, `Plan`, `claude-code-guide`, `web-fetch`; an agent file (`<repo>/.claude/agents/<type>.md`, else `~/.claude/agents/<type>.md`) whose `tools` names none of `Edit`, `Write`, `MultiEdit`, `NotebookEdit`, or whose `disallowedTools` names all four; OpenCode `explore`, or an agent whose definition denies edits (`permission.edit: "deny"`, or `tools` turning `edit`, `write` and `patch` off) | never, never recorded |
+| `search` | Claude Code `Explore`, `Plan`, `claude-code-guide`, `web-fetch`; an agent file (`<repo>/.claude/agents/<type>.md`, else `~/.claude/agents/<type>.md`) whose `tools` names none of `Edit`, `Write`, `MultiEdit`, `NotebookEdit`, or whose `disallowedTools` names all four; OpenCode `explore`, or an agent whose definition denies edits (`permission.edit: "deny"`, or `tools` turning `edit`, `write` and `patch` off) | never by this guard, never recorded (in a conductor run the foreground check denies a background start first; see SKILL.md, Conductor phase stop) |
 | `review` | `claude -p … --permission-mode plan`; `opencode run --agent <a>` where `OPENCODE_CONFIG_CONTENT` in the same segment sets `agent.<a>.permission.edit` to `"deny"` | while a `writer` is open |
 | `writer` | every other start: a fork, a plugin type, an unknown type, an unreadable definition, `claude -p` without plan mode | while a `writer` or `review` is open |
 
@@ -80,8 +80,9 @@ child cannot be read; stop it with `TaskStop` or wait for its notice.
 When the guard cannot decide (no call id, a lost session lock, a failed read), the call is allowed
 and its `tool.after` carries `hooked-rules: the writable-child guard could not run (<reason>); start one
 writable child at a time by hand.` A search, a denied call and a failure while applying `finishedIds`
-add no notice. A `tool.after` with no `launch` key (an older runtime) keeps the entry open and adds the
-notice.
+add no notice. On a missing call id this guard does not deny, while the foreground check may deny
+first whatever the call id. A `tool.after` with no `launch` key (an older runtime) keeps the entry open
+and adds the notice.
 
 ## Known limits
 
