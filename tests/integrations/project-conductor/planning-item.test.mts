@@ -309,3 +309,75 @@ test('stuck lets a report-only item-run line pass', async () => {
     await rm(run.dir, { recursive: true, force: true });
   }
 });
+
+const RESUME = "jq -r --arg branch '<branch>'";
+
+/** The resume phase fence, on one claimed Phase Planning item whose "Run phase" is `runPhase`. */
+async function resumePhase(runPhase: string | null): Promise<FenceRun> {
+  return runFence(
+    fenceStartingWith(await readFile(DOC, 'utf8'), RESUME),
+    { '<f>': 'o-r-47', '<branch>': 'chore/47-x' },
+    {
+      'restart-o-r-47.json': JSON.stringify([
+        boardItem({
+          number: 47,
+          phase: 'Planning',
+          status: 'In progress',
+          title: 'Run a Ready planning item',
+          runPhase: runPhase ?? undefined,
+          attempt: 2,
+          assignee: AGENT,
+          branch: 'chore/47-x',
+        }),
+      ]),
+      'prs-o-r-47.json': '[]',
+    },
+  );
+}
+
+test('resume phase of a Planning item is plan or stops', async () => {
+  const cases: Array<[string | null, string]> = [
+    ['plan', 'plan'],
+    ['implement', 'stop an item run resumes only in plan, not implement'],
+    [null, 'plan'],
+  ];
+  for (const [runPhase, expected] of cases) {
+    const run = await resumePhase(runPhase);
+    try {
+      assert.equal(run.code, 0, run.out);
+      assert.equal(run.out.trim(), expected, `Run phase ${runPhase}`);
+    } finally {
+      await rm(run.dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test('ready filter skips a claimed Planning item as not-ready', async () => {
+  const run = await filter([
+    boardItem({
+      number: 47,
+      phase: 'Planning',
+      status: 'In progress',
+      title: 'Run a Ready planning item',
+      runPhase: 'plan',
+      attempt: 2,
+      assignee: AGENT,
+      branch: 'chore/47-x',
+    }),
+  ]);
+  assert.equal(run.code, 0, run.out);
+  assert.deepEqual(
+    run.lines.split('\n').filter((line) => line !== ''),
+    ['o/r#47 skip not-ready'],
+  );
+});
+
+test('restart preconditions accept a planning item', async () => {
+  const doc = await readFile(DOC, 'utf8');
+  const start = doc.indexOf('### Restart preconditions');
+  const end = doc.indexOf('### Restart writes', start);
+  assert.ok(start >= 0 && end > start, 'missing the Restart preconditions section');
+  const section = doc.slice(start, end);
+  assert.match(section, /must not be `not-task`, `closed`, `plan-item` or `outline`/);
+  assert.ok(!section.includes('`planning`'), section);
+});

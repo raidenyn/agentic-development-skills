@@ -976,8 +976,10 @@ Then, with `<branch>` empty when there is no claimed branch:
 
 ```bash
 jq -r --arg branch '<branch>' --slurpfile prs <work>/prs-<f>.json '(.[0].runPhase.name // "") as $p
+  | (.[0].phase.name // "") as $kind
   | [$prs[0][] | select(.isCrossRepository == false)] as $own
-  | if $p == "" or $p == "plan" then "plan"
+  | if $kind == "Planning" then (if $p == "" or $p == "plan" then "plan" else "stop an item run resumes only in plan, not \($p)" end)
+    elif $p == "" or $p == "plan" then "plan"
     elif ($p | IN("implement", "care") | not) then "stop Run phase \($p) cannot be resumed"
     elif $branch == "" then "stop Run phase is \($p), but the item has no claimed branch"
     elif any($own[]; .state == "OPEN") then $p
@@ -986,7 +988,7 @@ jq -r --arg branch '<branch>' --slurpfile prs <work>/prs-<f>.json '(.[0].runPhas
     else $p end' <work>/restart-<f>.json
 ```
 
-`plan` uses the plan model and the [Start](#start) instruction. `implement` and `care` use the implement model and the [Apply](#apply) instruction, and they need the **head** and the **change folder**:
+`plan` uses the plan model and the [Start](#start) instruction, or the [planning instruction](#planning) (its own attempt paragraph) for a Phase Planning item. `implement` and `care` use the implement model and the [Apply](#apply) instruction, and they need the **head** and the **change folder**:
 
 ```bash
 gh api repos/<repo>/git/ref/heads/<branch> --jq .object.sha 2> <work>/err       # <head>
@@ -1025,7 +1027,7 @@ These reads run once the mode is known, before any write. The head and the folde
 Each of these must hold, else the restart stops with the reason and writes nothing:
 
 - `restart-<f>.json` holds one item, and its issue is open.
-- Run the [Ready filter](#ready-filter) on `restart-<f>.json`, the snapshot every write uses, and read its line as the [Judge](#judge) does: its third word, else its second, must not be `not-task`, `closed`, `plan-item`, `planning` or `outline`. An item archived on the board or stripped of its task key since the board read prints `not-task` there and stops the restart; the board read's `<work>/filter.txt` never decides it. A Status of "In progress" prints `skip not-ready`, which is a task.
+- Run the [Ready filter](#ready-filter) on `restart-<f>.json`, the snapshot every write uses, and read its line as the [Judge](#judge) does: its third word, else its second, must not be `not-task`, `closed`, `plan-item` or `outline`. An item archived on the board or stripped of its task key since the board read prints `not-task` there and stops the restart; the board read's `<work>/filter.txt` never decides it. A Status of "In progress" prints `skip not-ready`, which is a task.
 - Its entry in `<work>/repos.json` has a `projectId` (exactly one T3 project), a `default` and `push` `true`. Otherwise the owner step of [Repositories](#repositories).
 - `<n>` is an integer, 2 or more, and at most `maxAttempts`. Above it, the owner step is "Raise `maxAttempts` in the board readme block, then run the same command."
 - The facts print no `branch-stop` line. Several linked branches or pull request heads are named.
@@ -1159,7 +1161,7 @@ gh issue comment <issue> --repo <repo> --body-file <work>/restart-<f>.md
 
     ```json
     {"title": "<repo>#<issue> attempt <n>",
-     "message": "<the resume phase's instruction>",
+     "message": "<the resume phase's instruction, or the planning instruction when Phase is Planning>",
      "projectId": "<project of repo>",
      "modelSelection": <the resume phase's model>,
      "workspaceStrategy": {"type": "existing_worktree", "worktreePath": "<worktree path>"},
@@ -1180,7 +1182,7 @@ gh issue comment <issue> --repo <repo> --body-file <work>/restart-<f>.md
 
     A failure of the head check stops the restart with `blocked` kept and the owner step "Run `git -C <worktree path> pull --ff-only origin <branch>`, then run the same command."
 
-    With no `<worktree path>` from write 3, `workspaceStrategy` is Claim's `{"type": "worktree", "baseRef": "origin/<branch>", "branch": "<branch>", "startFromOrigin": true}`. The `existing_worktree` form is needed because git refuses a second worktree on a branch that is checked out. `modelSelection` and `message` are the resume phase's: in `plan`, the plan model and [Start](#start) with `<attempt>` `<n>` and `<restart sentences>` the attempt paragraph of [Instructions](#instructions); in `implement` and `care`, the implement model and [Apply](#apply) with `<attempt>` `<n>`, and `<head>` and `<change folder>` taken at write 10. `clientRequestId` is `<new key>`, so after an error or a lost answer the same launch returns the same thread. Read back with `t3_thread_read` on the answer's `threadId`: `title` is `<new key>`, `branch` is `<branch>`, and `thread.archived` is false. An archived thread is not this attempt's thread whatever its title and branch: the restart keeps `blocked` and launches nothing, and the report names the recovery step "Start the next attempt: `restart <repo>#<issue> attempt <n + 1>`, raising `maxAttempts` first when it is used up." A title or branch that differs stops with the error and the same command.
+    With no `<worktree path>` from write 3, `workspaceStrategy` is Claim's `{"type": "worktree", "baseRef": "origin/<branch>", "branch": "<branch>", "startFromOrigin": true}`. The `existing_worktree` form is needed because git refuses a second worktree on a branch that is checked out. `modelSelection` and `message` are the resume phase's: in `plan`, the plan model and [Start](#start) with `<attempt>` `<n>` and `<restart sentences>` the attempt paragraph of [Instructions](#instructions), or the [planning instruction](#planning) (its own attempt paragraph) for a Phase Planning item; in `implement` and `care`, the implement model and [Apply](#apply) with `<attempt>` `<n>`, and `<head>` and `<change folder>` taken at write 10. `clientRequestId` is `<new key>`, so after an error or a lost answer the same launch returns the same thread. Read back with `t3_thread_read` on the answer's `threadId`: `title` is `<new key>`, `branch` is `<branch>`, and `thread.archived` is false. An archived thread is not this attempt's thread whatever its title and branch: the restart keeps `blocked` and launches nothing, and the report names the recovery step "Start the next attempt: `restart <repo>#<issue> attempt <n + 1>`, raising `maxAttempts` first when it is used up." A title or branch that differs stops with the error and the same command.
 
     A launch that fails because the branch is checked out elsewhere stops with the owner step "Remove that worktree (`git worktree remove <path>`) or end the session that holds it, then run the same command." Any other failure stops with the error and the same command.
 
