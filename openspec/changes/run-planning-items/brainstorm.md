@@ -223,6 +223,29 @@ Source: criteria
 - Tasks review: 2 rounds, clean (claudeAgent/claude-fable-5-2#medium); round 1's highs (item-run rules in 4.1, the owner-point table for the PR in 7.2) fixed; lows fixed.
 - Plan review: 4 rounds, clean (claudeAgent/claude-fable-5-2#medium); highs of rounds 1–3 (fence selectors and column-0 fences, the hooked-rules version pins in `cli.test.mts`) fixed; round 4 lows fixed (isolate-home test command, attempt-1 assertion, `boardItem` claim fields, Settle selector wording).
 
+### Owner points of a breakdown run and where each is handled
+
+| Owner point | Skill section | `task-run-thread` requirement |
+|---|---|---|
+| `task-publishing` › Rules "The person approved the tasks" and "Dry run first" | `task-publishing/SKILL.md` › "In a conductor run" › "Approval and the dry run" | "Breakdown owner points in a conductor run" |
+| `task-publishing` › Status "Ask the person once whether the board has automation" | `task-publishing/SKILL.md` › "In a conductor run" › "Board automation" | "Breakdown owner points in a conductor run" |
+| `milestone-breakdown` › Settings "Independent review model" | `milestone-breakdown/SKILL.md` › "In a conductor run" › "Independent review model" | "Breakdown owner points in a conductor run" |
+| `milestone-breakdown` step 2 "How a task is started … ask the person once" | `milestone-breakdown/SKILL.md` › "In a conductor run" › "How a task is started" | "Breakdown owner points in a conductor run" |
+| `milestone-breakdown` step 3 blocking questions | `milestone-breakdown/SKILL.md` › "In a conductor run" › "Blocking questions and follow-up findings" | "Breakdown owner points in a conductor run" |
+| `milestone-breakdown` step 5 the overrun choice | `milestone-breakdown/SKILL.md` › "In a conductor run" › "Blocking questions and follow-up findings" | "Breakdown owner points in a conductor run" |
+| Any finding for a follow-up RFC | `milestone-breakdown/SKILL.md` › "In a conductor run" › "Blocking questions and follow-up findings" | "Breakdown owner points in a conductor run" |
+| `milestone-breakdown` step 8 "Review the list with the person" | `milestone-breakdown/SKILL.md` › "In a conductor run" › "The review" | "Breakdown owner points in a conductor run" |
+| `milestone-breakdown` step 9 "ask where they keep tasks" | `milestone-breakdown/SKILL.md` › "In a conductor run" › "Where tasks are kept" | "Breakdown owner points in a conductor run" |
+| `rfc-breakdown` › "Nothing is published before the person approves" | `rfc-breakdown/SKILL.md` › "In a conductor run" › "Approval" | "Breakdown owner points in a conductor run" |
+| `rfc-breakdown` Continue "the person confirmed every condition" | `rfc-breakdown/SKILL.md` › "In a conductor run" › "Ready is the confirmation" | "Breakdown owner points in a conductor run" |
+| `rfc-breakdown` Continue step 1 "If there is neither, ask the person" | `rfc-breakdown/SKILL.md` › "In a conductor run" › "Continue step 1" | "Breakdown owner points in a conductor run" |
+| `rfc-breakdown` Continue step 5 review | `rfc-breakdown/SKILL.md` › "In a conductor run" › "Step 5's review" | "Breakdown owner points in a conductor run" |
+| `rfc-breakdown/references/outline-template.md`, Steps 2, 4, 5 and "Done when" | `rfc-breakdown/references/outline-template.md` › Steps 2, 4, 5 and "Done when" (lines 83, 85, 86, 95), each saying what a conductor run does instead | "Breakdown owner points in a conductor run" |
+
+The requirement is `openspec/changes/run-planning-items/specs/task-run-thread/spec.md` › "Breakdown owner points in a conductor run".
+
+Board automation is read from the repository's `project-ready` workflow, not from the board as the task words it: a board cannot show outside automation.
+
 ## Open Questions
 
 None.
