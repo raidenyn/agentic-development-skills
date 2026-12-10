@@ -25,6 +25,12 @@ const ALWAYS_ON = /^repo-.+\.md$/;
 
 const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 const dotted = (name: string) => `${TOOL}.${name}`;
+// A value as an error message shows it: strings quoted, everything else as JSON, never `[object Object]`.
+function shown(value: unknown): string {
+  if (typeof value === 'string') return `"${value}"`;
+  if (typeof value === 'object' && value !== null) return `"${JSON.stringify(value)}"`;
+  return String(value);
+}
 
 function defaultSettings(): Settings {
   return {
@@ -61,9 +67,14 @@ function positive(value: unknown, name: string, errors: string[]): number | null
   return null;
 }
 
-// A repo-relative folder: not empty, not absolute, no trailing slash and no `..` segment.
+// A path whose `/`-separated segments are all ordinary names: no empty, `.` or `..` segment.
+function plainPath(value: string): boolean {
+  return value.split('/').every((segment) => segment !== '' && segment !== '.' && segment !== '..');
+}
+
+// A repo-relative folder: not empty, not absolute, no trailing slash and no `.` or `..` segment.
 function relativeFolder(value: string): boolean {
-  return value !== '' && !value.startsWith('/') && !value.endsWith('/') && !value.split('/').includes('..');
+  return value !== '' && !value.startsWith('/') && plainPath(value);
 }
 
 function rootPath(value: unknown, settings: Settings, errors: string[]): void {
@@ -72,7 +83,7 @@ function rootPath(value: unknown, settings: Settings, errors: string[]): void {
     errors.push(`"${name}" must be a string`);
   } else if (value === 'CLAUDE.md') {
     errors.push(`"${name}" must not be "CLAUDE.md"`);
-  } else if (value === '' || value.includes('/')) {
+  } else if (value === '' || value.includes('/') || !plainPath(value)) {
     errors.push(`"${name}" must be a file name at the repository root, not "${value}"`);
   } else {
     settings.root.path = value;
@@ -151,7 +162,7 @@ function claudeMdSetting(value: unknown, settings: Settings, errors: string[]): 
     settings.claudeMd = value as ClaudeMdMode;
     return;
   }
-  errors.push(`"${dotted('claudeMd')}" must be ${CLAUDE_MODE_LIST}, not "${String(value)}"`);
+  errors.push(`"${dotted('claudeMd')}" must be ${CLAUDE_MODE_LIST}, not ${shown(value)}`);
 }
 
 function legacySettings(value: unknown, settings: Settings, errors: string[]): void {
@@ -208,7 +219,7 @@ function movedSettings(value: unknown, rules: RulesSettings, scopes: readonly st
     if (!movedName(name, scopes)) {
       errors.push(`moved rule "${name}" must be a "<scope>-<topic>.md" name of a configured scope`);
     } else if (!movedTarget(target)) {
-      errors.push(`moved rule "${name}" must point to a relative path without "..", not "${String(target)}"`);
+      errors.push(`moved rule "${name}" must point to a relative path without "..", not ${shown(target)}`);
     } else {
       moved[name] = target;
     }

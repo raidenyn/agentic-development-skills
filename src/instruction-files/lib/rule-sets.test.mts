@@ -96,6 +96,15 @@ test('veles: test_missing_always_on_listing_rejected', () => {
   ]);
 });
 
+test('veles: test_missing_always_on_rule_rejected', () => {
+  // The root lists the rule, but the file under the configured `rules.dir` is absent.
+  const dir = 'docs/rules';
+  const files: Record<string, string> = { 'AGENTS.md': rootText(['repo-signing-keys.md'], dir) };
+  assert.deepEqual(alwaysOn(files, { dir, alwaysOn: ['repo-signing-keys.md'] }), [
+    finding(`${dir}/repo-signing-keys.md`, 'is missing; `docs/rules/` must hold the always-on `repo-*` rules'),
+  ]);
+});
+
 test('veles: test_root_lists_the_three_always_on_repo_rules', () => {
   const files = cleanFiles();
   assert.deepEqual(alwaysOn(files, { alwaysOn: ALWAYS_ON }), []);

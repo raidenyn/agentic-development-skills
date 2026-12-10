@@ -83,7 +83,7 @@
         "lib/rule-sets.mjs": "6729536a8f60cacfc9dd1681cab77b07730e46d97863d2c7db394554f002956e",
         "lib/rules.mjs": "881321fb3da79e812b2664b2a0a434f9b901573f96cf4320bcaa3604227aa526",
         "lib/scopes.mjs": "6a1a12c7287db28452624e791be8e39f9b6dad0fbe9338f829bb31df08de5bb5",
-        "lib/settings.mjs": "8a81859aef993a72ecdea518c01a04c8fd634fee7b53b2b8470b998d929be0a9",
+        "lib/settings.mjs": "8b69bdd448f8db90467c7a749825011bb86967a4062ffbed5cdb30db4b8a224d",
         "lib/snapshot.mjs": "f43ac82540701d35149135392ba0f979ddf2fb24fe76856e096ecf527b3a2a93",
         "lib/state.mjs": "c025d951d0bfc85d7f5d39ec7bbf818553eb6171f1fd8050583d4b03fdeeea10",
         "lib/telemetry.mjs": "048a6185db44c1cd34d099b7856df1018dcbcbb03bd5347571c623769caf9c64",

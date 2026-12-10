@@ -154,11 +154,22 @@ test('root.path must be a file name at the repository root', () => {
   assert.deepEqual(errorsFor({ root: { path: 'CLAUDE.md' } }), [`"${T}.root.path" must not be "CLAUDE.md"`]);
 });
 
+test('root.path rejects "." and ".."', () => {
+  for (const path of ['.', '..']) {
+    assert.deepEqual(errorsFor({ root: { path } }), [
+      `"${T}.root.path" must be a file name at the repository root, not "${path}"`,
+    ]);
+  }
+});
+
 test('a node folder must be a relative folder', () => {
   const message = (folder: string) =>
     `node folder "${folder}" must be a relative folder without ".." or a leading or trailing "/"`;
   for (const folder of ['/abs', 'a/../b', 'a/', '']) {
     assert.deepEqual(errorsFor({ nodes: { paths: [folder] } }), [message(folder)]);
+  }
+  for (const folder of ['.', '..', './a', 'a//b', 'a/./b']) {
+    assert.deepEqual(errorsFor({ nodes: { paths: [folder] } }), [message(folder)], folder);
   }
 });
 
@@ -187,6 +198,11 @@ test('claudeMd must be one of the three modes', () => {
   ]);
 });
 
+test('a non-string claudeMd is printed as JSON, not [object Object]', () => {
+  assert.deepEqual(errorsFor({ claudeMd: {} }), [`"${T}.claudeMd" must be "none", "import" or "symlink", not "{}"`]);
+  assert.deepEqual(errorsFor({ claudeMd: 5 }), [`"${T}.claudeMd" must be "none", "import" or "symlink", not 5`]);
+});
+
 test('a legacy CLAUDE.md pattern is refused', () => {
   assert.deepEqual(errorsFor({ legacy: { 'CLAUDE.md': 'x' } }), [
     'legacy pattern "CLAUDE.md" is not allowed; claudeMd decides CLAUDE.md',
@@ -212,6 +228,9 @@ test('rules.dir must be a relative folder', () => {
   for (const dir of ['', '/r', '../r', 'r/']) {
     assert.deepEqual(errorsFor({ rules: { dir } }), [message(dir)]);
   }
+  for (const dir of ['.', '..', './r', 'r//s', 'r/./s']) {
+    assert.deepEqual(errorsFor({ rules: { dir } }), [message(dir)], dir);
+  }
 });
 
 test('an always-on rule must be a flat repo-<topic>.md name', () => {
@@ -234,6 +253,12 @@ test('a moved rule must point to a relative path without ..', () => {
   for (const value of ['../x', '/x']) {
     assert.deepEqual(errorsFor({ rules: { moved: { 'repo-a.md': value } } }), [message(value)]);
   }
+});
+
+test('a non-string moved target is printed as JSON, not [object Object]', () => {
+  assert.deepEqual(errorsFor({ rules: { moved: { 'repo-a.md': {} } } }), [
+    'moved rule "repo-a.md" must point to a relative path without "..", not "{}"',
+  ]);
 });
 
 test('links.rules needs a rules section', () => {

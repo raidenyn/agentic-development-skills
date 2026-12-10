@@ -315,6 +315,11 @@ test('a .py path runs the full checks', () => {
 const hasCheck = (plan: string[][] | null, argv: string[]): boolean =>
   (plan ?? []).some((check) => check.join(' ') === argv.join(' '));
 
+test('the harness config and the installed instruction files select the lint', () => {
+  assert.ok(hasCheck(planChecks(['.agents/harness.json'], 'edit', root), LINT));
+  assert.ok(hasCheck(planChecks(['.agents/harness/instruction-files/cli.mjs'], 'edit', root), LINT));
+});
+
 test('an edit of the guard or a contract test does not run the contract check', () => {
   assert.ok(!hasCheck(planChecks(['scripts/harness-contract.mts'], 'edit', root), CONTRACT_CHECK));
   assert.ok(!hasCheck(planChecks(['tests/integrations/verify-gate/contract.test.mts'], 'edit', root), CONTRACT_CHECK));

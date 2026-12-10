@@ -42,7 +42,7 @@ text the model follows.
 | `CLAUDE.md` | `claudeMd` | each place holds the configured import or symlink, or no `CLAUDE.md` exists |
 | Rules | `rules` | every file under `rules.dir` is a named, sized, valid scoped rule its scope file lists |
 | Always-on | `rules.alwaysOn` | `rules.dir` holds exactly the configured `repo-*` rules, each listed by the root file |
-| Moved | `rules.moved` | a moved rule lives only at its new path, which exists and is the one listed |
+| Moved | `rules.moved` | a moved rule lives only at its new path, which exists |
 | Links | `links` | `.claude/rules` and the `.claude/skills` links point where expected |
 
 The checked files are the tracked files plus the untracked files git does not ignore; an ignored file
@@ -191,8 +191,8 @@ group, in the order the ported veles checks emit them over a sorted file list:
 error docs/CLAUDE.local.md: is a legacy path; remove it
 error AGENTS.md: is missing the required line "## Rules"
 error AGENTS.md: has 61 lines; the cap is 60 lines
-error CLAUDE.md: must be exactly "@AGENTS.md"
 error web/AGENTS.md: is not listed in the root node map
+error CLAUDE.md: must be exactly "@AGENTS.md"
 ```
 
 - It exits 1 when any finding is an `error` and 0 otherwise, so a run with only warnings passes.
@@ -288,7 +288,7 @@ rebuilds the assets and refreshes this repository's installed copy and lock.
    `.agents/harness/lock.json` and the `instruction-files` key in `.agents/harness.json`.
 2. Delete both `check` and `lint` steps from CI.
 3. Delete local references too: any `instruction-files` `check` or `lint` call in the repository's own
-   verify command or scripts (this repository's `scripts/affected.mts` and `scripts/verify.mts`), and any
+   verify command or scripts (in the skill's source repo, `scripts/affected.mts` and `scripts/verify.mts`), and any
    `instruction-files` step in a `harness:update`-style script. Left behind, the first calls a deleted CLI
    and the second reinstalls the tool.
 4. Keep the files it checked: `AGENTS.md`, the node files, the `CLAUDE.md` files, `.agents/rules/` and the

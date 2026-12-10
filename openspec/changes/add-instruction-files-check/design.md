@@ -166,7 +166,8 @@ In `import` and `symlink`, a `CLAUDE.md` outside those places → `is not next t
 For `none`, `import` and strays, presence comes from the snapshot's file list (tracked plus
 untracked-unignored), so an ignored `CLAUDE.md` counts as absent; in `symlink` mode each place is judged
 by the required-link logic (D8), which reads the index and the worktree. Order within this group (veles has none): the places' findings by
-sorted path, then the strays by sorted path, at most one finding per path.
+sorted path, then the strays by sorted path. In `none` and `import` there is at most one finding per
+path; `symlink` follows D8's link findings, so one path may carry a stand-in and a wrong committed target.
 A place whose own instruction file is missing (a required node file D5 already reports) is not a
 place: only folders whose root or node file exists need a `CLAUDE.md`. In `import`, a `CLAUDE.md`
 that is a symlink → `must be a regular file holding "@<root.path>", not a symlink`. A `legacy` key
