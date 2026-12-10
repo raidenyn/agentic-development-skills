@@ -14,9 +14,9 @@
 
 - **Branch**: `feat/19-check-instruction-files-from-each-repo-s`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/agentic-development-skills/pull/178`
+- **Archive**: `openspec/changes/archive/2026-12-10-add-instruction-files-check/`, specs synced: yes
 
 ---
 
@@ -40,4 +40,4 @@
 
 ## Next step
 
-`Continue the ship flow at step 6 (archive); on a later entry, at the first step not done.`
+`Continue the ship flow at step 8 (monitor the draft), then step 9 (head review), step 10 (ready) and step 11 (monitor to merge).`
