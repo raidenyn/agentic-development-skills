@@ -688,7 +688,21 @@ Take the items one at a time. `<run thread>` is the third column.
      | unique_by(.number) | if length == 0 then "none" else "merged \(map(.merged_at) | max) \(map("#\(.number)") | join(" "))" end' <work>/merged-$f.json
    ```
 
-   `none`: write `none` to `settle.tsv`. Nothing is written. A pull request without `Closes` is found too.
+   `none`: write `none` to `settle.tsv` and nothing else, unless the board item's Phase is Planning: then the issue is read again and its own fence decides, since a closed item run has no pull request. Any other Phase keeps `none` with no extra call. A pull request without `Closes` is found too.
+
+```bash
+gh issue view <issue> --repo <repo> --json state,stateReason > <work>/settle-issue-<f>.json; echo "exit $?"
+```
+
+   `<f>` is `<owner>-<name>-<issue>`, as in the first fence. An exit other than 0 is `unknown`, "the issue could not be read": skip the item, and never read it as closed. `<Phase>` is `.phase.name` of the item in `<work>/board.json`. Then:
+
+```bash
+jq -r --arg phase '<Phase>' 'if $phase != "Planning" then "none"
+  elif .state == "CLOSED" then "item-closed \(.stateReason // "")"
+  else "none" end' <work>/settle-issue-<f>.json
+```
+
+   `item-closed <reason>` goes on to step 4, with the detail "item run closed without a pull request (<reason>)": step 3 does not apply, since there is no merge, and every close reason settles, `COMPLETED` when the run ended itself and any other when the owner ended it. `none`: write `none` to `settle.tsv`, as above; nothing is written. The `<branch>` is not deleted.
 3. **Read the issue again,** and decide by its state:
 
    ```bash
@@ -702,7 +716,7 @@ Take the items one at a time. `<run thread>` is the third column.
    - **Open, merged earlier:** one task, one issue, one pull request was broken. Unless `blocked=true`, write [Stop without a report](#stop-without-a-report) with `Step: Settle.` and the reason "merged without closing its issue". A failed stop write ends the item here: the thread is not settled, so the next wake tries again. Then go on to step 4.
 4. **Settle the thread,** unless `<settled>` is already true: call `t3_thread_organize` with `action` `settle` and `threadId` `<run thread>`. Read back with `t3_thread_read`: `thread.settled` is true.
 
-Step 3 runs whatever the thread's state, so a wake that died between settling and labelling is finished by the next one. Nothing else on the board changes. The actions are `settled`, `already-settled`, `labelled` (with the settle that followed), `wait`, `none`, `skip`, `unknown` and `failed`.
+Step 3 runs whatever the thread's state, so a wake that died between settling and labelling is finished by the next one. Nothing else on the board changes. The actions are `settled`, `already-settled`, `labelled` (with the settle that followed), `wait`, `none`, `skip`, `unknown` and `failed`; the `settled` or `already-settled` of an item run carries the detail "item run closed without a pull request (<reason>)".
 
 ## Read again
 

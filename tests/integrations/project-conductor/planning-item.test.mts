@@ -268,6 +268,28 @@ test('judge routes an item-run report report-only', async () => {
   }
 });
 
+const SETTLE = "jq -r --arg phase '<Phase>'";
+
+test('settle verdict', async () => {
+  const doc = await readFile(DOC, 'utf8');
+  const body = fenceStartingWith(doc, SETTLE);
+  assert.ok(body.includes('settle-issue-<f>.json'), body);
+  assert.ok(!body.includes('gh issue view'), body);
+
+  const cases: Array<[string, string, string]> = [
+    ['Planning', '{"state":"CLOSED","stateReason":"COMPLETED"}', 'item-closed COMPLETED'],
+    ['Planning', '{"state":"CLOSED","stateReason":"NOT_PLANNED"}', 'item-closed NOT_PLANNED'],
+    ['Planning', '{"state":"OPEN","stateReason":null}', 'none'],
+    ['Feature', '{"state":"CLOSED","stateReason":"COMPLETED"}', 'none'],
+  ];
+  for (const [phase, issue, expected] of cases) {
+    const run = await runFence(body, { '<Phase>': phase, '<f>': 'o-r-47' }, { 'settle-issue-o-r-47.json': issue });
+    await rm(run.dir, { recursive: true, force: true });
+    assert.equal(run.code, 0, `${phase} ${issue}: ${run.out}`);
+    assert.equal(run.out.trim(), expected, `${phase} ${issue}`);
+  }
+});
+
 const STUCK_FIRST = "grep -qxF '<repo>#<issue>' <work>/unreadable.txt";
 
 test('stuck lets a report-only item-run line pass', async () => {
