@@ -1897,6 +1897,7 @@ test("this repository's rules load and its harness command matches build and upd
   const taskRun = readFileSync(join(repoRoot, 'skills/task-run/SKILL.md'), 'utf8');
   const waiting = [
     '**Waiting.**',
+    'On Claude Code, start host subagents in the foreground',
     '`watch_pull_request`',
     '`gh pr checks --watch --required`',
     'host subagents run',

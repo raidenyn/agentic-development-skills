@@ -43,6 +43,7 @@ test("a background Agent in a linked worktree's conductor run is denied by the i
       env: { CLAUDE_PROJECT_DIR: r.dir },
     });
     assert.equal(background.code, 0, background.stderr);
+    assert.equal(background.stderr, '', 'a normal deny writes nothing to stderr');
     const out = JSON.parse(background.stdout);
     assert.equal(out.hookSpecificOutput.permissionDecision, 'deny', background.stdout);
     assert.ok(
