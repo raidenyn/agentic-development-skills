@@ -279,7 +279,7 @@ Step 3's blocking questions, step 5's overrun choice and any finding for a follo
 
 ### The review
 
-Step 8 "Review the list with the person" is replaced by the independent review, whatever the task count, by the Superspec Review rule (`openspec/schemas/superspec/rules/review.md`) with `Review rounds` rounds and findings classed critical, high or low. A review that cannot run for good, or that ends with a critical or high finding open, is a question, and nothing is published before the answer. The review's records — reviewer, rounds, outcome and open findings — go into the milestone plan's checks in `00-plan.md` and the thread's last message.
+Step 8 "Review the list with the person" is replaced by the independent review, whatever the task count, by the Superspec Review rule (`openspec/schemas/superspec/rules/review.md`) with `Review rounds` rounds and findings classed critical, high or low. A review that cannot run for good, or that ends with a critical or high finding open, is a question, and nothing is published before the answer. The review's records — reviewer, rounds, outcome and open findings — go into the milestone plan's checks in `00-plan.md` and the thread's last message. Step 7's independent review and step 8 are this one review: the "Independent review rounds" setting is the instruction's `Review rounds`, and step 7's ask whether to run one more round or accept your own check, with the self-check fallback, is replaced by the question rule above.
 
 ### Where tasks are kept
 

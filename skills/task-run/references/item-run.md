@@ -31,8 +31,9 @@ A thread that receives the **planning instruction** runs its planning item as an
 9. **The item's state.** Read it before the first tracker write of Publish and of Replace outlines, and after Replace outlines step 7: `gh issue view <issue> --json state,stateReason`.
 
    - A read that fails before a tracker write is retried once, then asked by Ask the owner: no tracker write and no `item-closed`.
-   - Closed before the run's own step 7, whatever the reason: no further tracker write, record `item-closed` by the command of [run-mark.md](run-mark.md), and say in the thread that the item was closed before the run finished.
+   - Closed before the run's own step 7, whatever the reason: no further tracker write, record `item-closed` by the command of [run-mark.md](run-mark.md), say in the thread that the item was closed before the run finished, and end the turn.
    - Closed as completed after step 7 (`CLOSED` and `COMPLETED`): retire the files by `rfc-breakdown` Continue step 7, record `item-closed`, and end the turn.
+   - Closed for another reason after step 7: record `item-closed` by the command of [run-mark.md](run-mark.md), say in the thread that the owner closed the item for that reason, and end the turn.
    - A failed read after step 7, or the item still open after step 7: record no `item-closed`, repeat Replace outlines, which continues at the first step not yet true, and ask the owner when the close fails again.
 
 10. **A restarted attempt.** Attempt 2 or more continues from the tasks folder the reused worktree still holds, and restores it only when it is gone. A folder that is gone while the tracker shows the milestone partly replaced — new tasks published and the plan item without the replacement table — is a question, never a new slicing. `task-publishing` runs are repeatable and continue at the first step not yet true.
