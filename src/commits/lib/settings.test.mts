@@ -179,12 +179,28 @@ test('a section in the config file is read and not missing', () => {
   assert.equal(settings.headerMax, 100);
 });
 
-test('an unreadable config file is one error, not a throw', () => {
-  const { settings, errors, missing } = readSettings(configRepo('not json'));
+test('a config file that is not valid JSON is one error without the repeated path', () => {
+  const repo = configRepo('not json');
+  const { settings, errors, missing } = readSettings(repo);
   assert.equal(missing, false);
   assert.equal(errors.length, 1);
-  assert.match(errors[0] as string, /is not valid JSON/);
+  assert.match(errors[0] as string, /^is not valid JSON: /);
+  assert.ok(!(errors[0] as string).includes(repo), errors[0] as string);
   assert.deepEqual(settings, defaultSettings());
+});
+
+test('a config file that is not a JSON object is one error without the repeated path', () => {
+  const repo = configRepo('[]');
+  assert.deepEqual(readSettings(repo).errors, ['must contain a JSON object']);
+});
+
+test('an unreadable config file is one error that keeps the failing path', () => {
+  const repo = configRepo();
+  const file = join(repo, '.agents', 'harness.json');
+  mkdirSync(file, { recursive: true });
+  const { errors } = readSettings(repo);
+  assert.equal(errors.length, 1);
+  assert.ok((errors[0] as string).startsWith(`cannot read ${file}: `), errors[0] as string);
 });
 
 test('a section that is not an object is one error', () => {

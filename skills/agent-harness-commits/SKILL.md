@@ -283,12 +283,14 @@ Other problems are printed as an `error:` line and exit 1:
        HEAD: ${{ github.event.pull_request.head.sha }}
    ```
 
-   Fetch the base commit first (`fetch-depth: 0`, or `git fetch --no-tags origin "$BASE"`) so both ends
-   exist. `--range` reads every non-merge commit oldest first, names the short sha and header of a bad
-   commit, skips merge commits and passes headers matching the default pass patterns (`Merge `,
-   `Revert "`, `Reapply "`, `fixup!`, `squash!`, `amend!`) unless `pass` replaces them. Add
-   `node .agents/harness/commits/cli.mjs check` to the repository's other harness install checks, so a
-   hand-edited copy fails too.
+   The range step runs both the CLI and `.agents/harness.json` from the checkout under test, so a PR
+   can weaken the check that judges it; pin the base commit as the PR-title step does, or judge the
+   change accordingly, when the gate must not move. Fetch the base commit first (`fetch-depth: 0`, or
+   `git fetch --no-tags origin "$BASE"`) so both ends exist. `--range` reads every non-merge commit
+   oldest first, names the short sha and header of a bad commit, skips merge commits and passes headers
+   matching the default pass patterns (`Merge `, `Revert "`, `Reapply "`, `fixup! `, `squash! `,
+   `amend! `) unless `pass` replaces them. Add `node .agents/harness/commits/cli.mjs check` to the
+   repository's other harness install checks, so a hand-edited copy fails too.
 
 6. **Commit** `.agents/harness.json` and `.agents/harness/`, the hook and the workflows.
 

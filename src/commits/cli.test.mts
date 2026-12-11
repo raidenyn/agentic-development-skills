@@ -308,14 +308,14 @@ test('lint --file reports a settings error without the comment-character lookup'
   await repo.cleanup();
 });
 
-test('lint reports a config that is not valid JSON in one error line', async () => {
+test('lint reports a config that is not valid JSON in one error line, without the absolute path', async () => {
   const repo = await fakeRepo({ files: { '.agents/harness.json': '{"commits":' } });
   const result = await run(['lint', '--title', 'feat: x', '--repo', repo.dir]);
   assert.equal(result.code, 1);
   const lines = result.stderr.split('\n').filter((line) => line !== '');
   assert.equal(lines.length, 1);
-  assert.ok(lines[0]?.startsWith('error: .agents/harness.json: '), result.stderr);
-  assert.ok(lines[0]?.includes('is not valid JSON'), result.stderr);
+  assert.ok(lines[0]?.startsWith('error: .agents/harness.json: is not valid JSON: '), result.stderr);
+  assert.ok(!lines[0]?.includes(repo.dir), result.stderr);
   await repo.cleanup();
 });
 

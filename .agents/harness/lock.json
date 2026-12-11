@@ -17,7 +17,7 @@
         "lib/py-repr.mjs": "1f92649079f4a73a272f83f87b6cd8294d61fd31dae92c509bc11df9e13c1ee2",
         "lib/range.mjs": "5e1a59dc4f08939e66c9cfcfd5409b36e5d39966e88ebcd65a674cb9275fa786",
         "lib/run.mjs": "dd695aa61699557c2f3b339a0c08db485e9e71569787b44ac9368d9d06cfef1d",
-        "lib/settings.mjs": "0159d992d94f8a1d84600964c5796c1194473fe729cf7f5f1779320f785733c0",
+        "lib/settings.mjs": "68d281b7501874d900d71f54387123a8d67e807f10fab2557cbe3b52a8c2a32b",
         "lib/state.mjs": "c025d951d0bfc85d7f5d39ec7bbf818553eb6171f1fd8050583d4b03fdeeea10",
         "lib/subject-case.mjs": "050db51b771bcb7460b777de33b5f9e8bd6972806b44759a137344c7c0a2bef0",
         "lib/telemetry.mjs": "048a6185db44c1cd34d099b7856df1018dcbcbb03bd5347571c623769caf9c64",

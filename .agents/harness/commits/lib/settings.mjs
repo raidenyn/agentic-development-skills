@@ -1,6 +1,7 @@
 // Generated from src/commits/lib/settings.mts by scripts/build.mts. Do not edit.
 // The commits config section (design D3): every key is optional, defaults are filled in and every bad
 // key or value is reported as `commits.<key>: <reason>`; a broken section never runs a half check.
+import { join } from 'node:path';
 import { ConfigError, readHarnessConfig } from './config.mjs';
 
 export const TOOL = 'commits';
@@ -207,6 +208,13 @@ export function parseSettings(section) {
   return { settings, errors, missing: false };
 }
 
+// ConfigError's JSON problems start with the config's absolute path, which the CLI already prints as
+// `.agents/harness.json`; drop it there. "cannot read <file>: ..." names the failing file and keeps it.
+function configErrorText(err, repoRoot) {
+  const prefix = `${join(repoRoot, '.agents', 'harness.json')} `;
+  return err.message.startsWith(prefix) ? err.message.slice(prefix.length) : err.message;
+}
+
 /**
  * The settings read from `.agents/harness.json`, and whether the section is missing. A ConfigError
  * is its message with `missing: false`; the section's own errors come from parseSettings.
@@ -216,7 +224,8 @@ export function readSettings(repoRoot) {
   try {
     config = readHarnessConfig(repoRoot);
   } catch (err) {
-    if (err instanceof ConfigError) return { settings: defaultSettings(), errors: [err.message], missing: false };
+    if (err instanceof ConfigError)
+      return { settings: defaultSettings(), errors: [configErrorText(err, repoRoot)], missing: false };
     throw err;
   }
   return parseSettings(config[TOOL]);
