@@ -197,3 +197,265 @@ test('branch rule keeps feat for an empty body', async () => {
     await rm(run.dir, { recursive: true, force: true });
   }
 });
+
+/** The text of one `text` fence with every key of `fill` replaced literally. */
+function render(template: string, fill: Record<string, string>): string {
+  return Object.entries(fill).reduce((text, [key, value]) => text.replaceAll(key, () => value), template);
+}
+
+/** The eight field lines of an instruction, in the order Start and Close share them. */
+const FIELD = /^(Issue|Launch key|Attempt|Branch|Board|Conductor thread|Review model|Review rounds): /;
+
+/** The fill of the start and close instructions, for `attempt` with its restart sentences `restart`. */
+function instructionFill(attempt: string, restart: string): Record<string, string> {
+  return {
+    '<c>': '/',
+    '<repo>': 'o/r',
+    '<issue>': '47',
+    '<attempt>': attempt,
+    '<branch>': 'chore/47-x',
+    '<board URL>': 'https://github.com/users/o/projects/5',
+    '<conductor id>': 'conductor',
+    '<model.review cell, or none>': 'a/b#high',
+    '<reviewRounds>': '5',
+    '<start review sentence>': ' Use a/b#high for review.',
+    '<restart sentences>': restart,
+  };
+}
+
+/** The field lines of one instruction text. */
+function fieldLines(text: string): string[] {
+  return text.split('\n').filter((line) => FIELD.test(line));
+}
+
+test("close instruction field lines equal the start instruction's", async () => {
+  const doc = await readFile(DOC, 'utf8');
+  const start = render(fenceStartingWith(doc, '<c>openspec-ff-change', 'text'), instructionFill('1', ''));
+  const close = render(fenceStartingWith(doc, '<c>milestone-breakdown', 'text'), instructionFill('1', ''));
+  assert.deepEqual(fieldLines(close), fieldLines(start));
+
+  const lines = close.split('\n');
+  assert.ok(lines[0]?.startsWith('/milestone-breakdown within /task-run'), lines[0]);
+  const closing = "close nothing before the owner's yes in this thread.";
+  assert.ok(lines[0]?.endsWith(closing), lines[0]);
+  assert.ok(!close.includes('phase-done'), close);
+  assert.ok(!close.includes('This is attempt'), close);
+  assert.ok(!close.includes('for review'), close);
+
+  const noReview = render(fenceStartingWith(doc, '<c>milestone-breakdown', 'text'), {
+    ...instructionFill('1', ''),
+    '<start review sentence>': '',
+  });
+  assert.ok(noReview.split('\n')[0]?.endsWith(closing), noReview);
+});
+
+test('close instruction for attempt 2', async () => {
+  const doc = await readFile(DOC, 'utf8');
+  const paragraph = render(
+    fenceStartingWith(
+      doc,
+      "This is attempt <attempt>; the worktree's tasks folder and the tracker hold the earlier attempts' work. Continue from the folder when it is there and restore",
+      'text',
+    ),
+    { '<attempt>': '2' },
+  );
+  assert.ok(
+    paragraph.includes(
+      "A closing entry already in the plan item's body counts as the owner's yes only as task-run says.",
+    ),
+    paragraph,
+  );
+  const text = render(
+    fenceStartingWith(doc, '<c>milestone-breakdown', 'text'),
+    instructionFill('2', `${paragraph}\n\n`),
+  );
+  assert.ok(text.includes('Attempt: 2'), text);
+  assert.ok(text.includes('Launch key: o/r#47 attempt 2'), text);
+  assert.ok(text.includes(paragraph), text);
+  assert.ok(!text.includes('phase-done'), text);
+});
+
+/** The Collect fence then the Judge fence, as `careScript` joins the Care fences in `switch-care.test.mts`. */
+async function judgeScript(): Promise<string> {
+  const doc = await readFile(DOC, 'utf8');
+  return [fenceStartingWith(doc, 'cat > <work>/reports\\.jq'), fenceStartingWith(doc, 'cat > <work>/judge\\.jq')].join(
+    '\n',
+  );
+}
+
+/** One `inbox-1.json` message: the report line Collect parses, from `sender` for `attempt` of `issue`. */
+function inbox(issue: number, sender: string, attempt: number): string {
+  return JSON.stringify([
+    {
+      type: 'user_message',
+      senderThreadId: sender,
+      messageId: 'm1',
+      position: 1,
+      updatedAt: '2026-12-02T00:00:00Z',
+      text: `phase-done o/r#${issue} attempt=${attempt} phase=plan seq=1 head=${'a'.repeat(40)}`,
+    },
+  ]);
+}
+
+/** The six fixtures of `judge.test.mts` for one item `o/r#<issue>` and one report of it. */
+function judgeFiles(issue: number, item: object, sender: string, attempt: number): Record<string, string> {
+  return {
+    'board.json': JSON.stringify([item]),
+    'claims.json': JSON.stringify({ [`o/r#${issue}`]: '2026-12-01T00:00:00Z' }),
+    'filter.txt': `o/r#${issue} skip taken:assignee\n`,
+    'stops.json': '[]',
+    'unreadable.txt': '',
+    'inbox-1.json': inbox(issue, sender, attempt),
+  };
+}
+
+/** Run the documented Collect and Judge fences on one report, and return its route, the first column. */
+async function judgeRoute(issue: number, item: object, sender: string, attempt: number): Promise<string> {
+  const run = await runFence(
+    await judgeScript(),
+    { '<agent>': AGENT, '<conductor id>': 'conductor', '<trigger>': 'm0' },
+    judgeFiles(issue, item, sender, attempt),
+  );
+  try {
+    assert.equal(run.code, 0, run.out);
+    const judged = await readFile(path.join(run.dir, 'judged.tsv'), 'utf8');
+    return judged.split('\n')[0]?.split('\t')[0] ?? '';
+  } finally {
+    await rm(run.dir, { recursive: true, force: true });
+  }
+}
+
+/** The claimed plan item `o/r#1`: no Phase, Run phase plan, attempt 1, Run thread `t1`, branch `chore/1-x`. */
+function claimedPlanItem(over: Over = {}): object {
+  return boardItem({
+    number: 1,
+    noPhase: true,
+    body: PLAN,
+    status: 'In progress',
+    title: 'Plan: M1 greeting',
+    runPhase: 'plan',
+    attempt: 1,
+    runThread: 't1',
+    assignee: AGENT,
+    branch: 'chore/1-x',
+    ...over,
+  });
+}
+
+test('judge routes a plan item report report-only', async () => {
+  assert.equal(await judgeRoute(1, claimedPlanItem(), 't1', 1), 'report-only item-run');
+});
+
+const SETTLE_KIND = "jq -r --arg r '<repo>' --argjson n <issue>";
+const SETTLE = "jq -r --arg phase '<Phase>'";
+
+/** Run the documented Settle kind fence on one board item `o/r#<issue>`. */
+async function settleKind(over: Over): Promise<FenceRun> {
+  const number = over.number ?? 1;
+  return runFence(
+    fenceStartingWith(await readFile(DOC, 'utf8'), SETTLE_KIND),
+    { '<repo>': 'o/r', '<issue>': String(number) },
+    { 'board.json': JSON.stringify([boardItem({ number, ...over })]) },
+  );
+}
+
+test('settle kind and verdict', async () => {
+  const cases: Array<[string, Over, string]> = [
+    ['a plan item with no Phase', { noPhase: true, body: PLAN }, 'Planning'],
+    ['a Phase Planning item', { phase: 'Planning' }, 'Planning'],
+    ['a Phase Feature item', { phase: 'Feature' }, 'Feature'],
+    ['no Phase and no body', { noPhase: true, body: '' }, ''],
+  ];
+  for (const [name, over, expected] of cases) {
+    const run = await settleKind(over);
+    try {
+      assert.equal(run.code, 0, `${name}: ${run.out}`);
+      assert.equal(run.out.trim(), expected, name);
+    } finally {
+      await rm(run.dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test('settle verdict for Planning', async () => {
+  const run = await runFence(
+    fenceStartingWith(await readFile(DOC, 'utf8'), SETTLE),
+    { '<Phase>': 'Planning', '<f>': 'o-r-1' },
+    { 'settle-issue-o-r-1.json': '{"state":"CLOSED","stateReason":"COMPLETED"}' },
+  );
+  try {
+    assert.equal(run.code, 0, run.out);
+    assert.equal(run.out.trim(), 'item-closed COMPLETED');
+  } finally {
+    await rm(run.dir, { recursive: true, force: true });
+  }
+});
+
+const RESUME = "jq -r --arg branch '<branch>'";
+
+/** The resume phase fence, on one claimed plan item `o/r#1` whose "Run phase" is `runPhase`. */
+async function resumePhase(runPhase: string | null): Promise<FenceRun> {
+  return runFence(
+    fenceStartingWith(await readFile(DOC, 'utf8'), RESUME),
+    { '<f>': 'o-r-1', '<branch>': 'chore/1-x' },
+    {
+      'restart-o-r-1.json': JSON.stringify([
+        boardItem({
+          number: 1,
+          noPhase: true,
+          body: PLAN,
+          status: 'In progress',
+          title: 'Plan: M1 greeting',
+          runPhase: runPhase ?? undefined,
+          attempt: 2,
+          assignee: AGENT,
+          branch: 'chore/1-x',
+        }),
+      ]),
+      'prs-o-r-1.json': '[]',
+    },
+  );
+}
+
+test('resume phase of a plan item', async () => {
+  const cases: Array<[string, string]> = [
+    ['plan', 'plan'],
+    ['implement', 'stop an item run resumes only in plan, not implement'],
+  ];
+  for (const [runPhase, expected] of cases) {
+    const run = await resumePhase(runPhase);
+    try {
+      assert.equal(run.code, 0, run.out);
+      assert.equal(run.out.trim(), expected, `Run phase ${runPhase}`);
+    } finally {
+      await rm(run.dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test('resume phase without content', async () => {
+  const run = await runFence(
+    fenceStartingWith(await readFile(DOC, 'utf8'), RESUME),
+    { '<f>': 'o-r-1', '<branch>': 'chore/1-x' },
+    {
+      'restart-o-r-1.json': JSON.stringify([{ runPhase: { name: 'plan' } }]),
+      'prs-o-r-1.json': '[]',
+    },
+  );
+  try {
+    assert.equal(run.code, 0, run.out);
+    assert.equal(run.out.trim(), 'plan');
+  } finally {
+    await rm(run.dir, { recursive: true, force: true });
+  }
+});
+
+test('restart preconditions list', async () => {
+  const doc = await readFile(DOC, 'utf8');
+  const start = doc.indexOf('### Restart preconditions');
+  const end = doc.indexOf('### Restart writes', start);
+  assert.ok(start >= 0 && end > start, 'missing the Restart preconditions section');
+  const section = doc.slice(start, end);
+  assert.match(section, /must not be `not-task`, `closed` or `outline`/);
+  assert.ok(!section.includes('plan-item'), section);
+});

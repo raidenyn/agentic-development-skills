@@ -378,6 +378,6 @@ test('restart preconditions accept a planning item', async () => {
   const end = doc.indexOf('### Restart writes', start);
   assert.ok(start >= 0 && end > start, 'missing the Restart preconditions section');
   const section = doc.slice(start, end);
-  assert.match(section, /must not be `not-task`, `closed`, `plan-item` or `outline`/);
+  assert.match(section, /must not be `not-task`, `closed` or `outline`/);
   assert.ok(!section.includes('`planning`'), section);
 });
