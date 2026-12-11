@@ -1,6 +1,29 @@
 {
   "version": 1,
   "tools": {
+    "commits": {
+      "version": "0.1.0",
+      "files": {
+        "cli.mjs": "4680fe8c261f3cd78c82152e9530963601e3b813003e6cd1282e6efcd0eb7797",
+        "lib/base.mjs": "9f7c230c8dcf0b2f30058d3e9a46fe46b5d920ff0e3dd4d9ba7a226192273db0",
+        "lib/body.mjs": "c1bafe8a5aaec6730eda615db14d8ca34a33f9ebbd3f69215e300780778c0413",
+        "lib/config.mjs": "afcabd0f71591de520665f08798e5456e5abdb6ed95bb4ff6a79f24739270d40",
+        "lib/conventional.mjs": "f4653aabbbc81d082650293cc52f5a151f130ba893a927cfd5f20e3ddfdcfd6b",
+        "lib/install.mjs": "525b9bdfe31676c6f409a1adcb1490fc3e42144ade0cfc719c69092c18877222",
+        "lib/lint.mjs": "6ba692bb93ead1e0cc6174a2152beb5fe0a55a9314b6abd31536d2600b0af0a3",
+        "lib/message.mjs": "7d10654d1068e42974c124d36799d43ffc449ac85c76996b2fcbba8f4a0f7148",
+        "lib/output.mjs": "e34b6495cd336e7e27fa3d0a78f85a98f68669db5157f050027cc6bdf79d52f9",
+        "lib/parse.mjs": "5aa3436396e4a11e9c39309b563f79567fae1421aa80f5ebdc9714e107b1fa54",
+        "lib/py-repr.mjs": "1f92649079f4a73a272f83f87b6cd8294d61fd31dae92c509bc11df9e13c1ee2",
+        "lib/range.mjs": "5e1a59dc4f08939e66c9cfcfd5409b36e5d39966e88ebcd65a674cb9275fa786",
+        "lib/run.mjs": "dd695aa61699557c2f3b339a0c08db485e9e71569787b44ac9368d9d06cfef1d",
+        "lib/settings.mjs": "0159d992d94f8a1d84600964c5796c1194473fe729cf7f5f1779320f785733c0",
+        "lib/state.mjs": "c025d951d0bfc85d7f5d39ec7bbf818553eb6171f1fd8050583d4b03fdeeea10",
+        "lib/subject-case.mjs": "050db51b771bcb7460b777de33b5f9e8bd6972806b44759a137344c7c0a2bef0",
+        "lib/telemetry.mjs": "048a6185db44c1cd34d099b7856df1018dcbcbb03bd5347571c623769caf9c64",
+        "tool.json": "0ed277fb58a13aea95f535335a9fa0dfc1d013cb546daca3e4dc41d2af659327"
+      }
+    },
     "hook-runtime": {
       "version": "0.8.0",
       "files": {
