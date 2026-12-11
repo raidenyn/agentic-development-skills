@@ -1,6 +1,9 @@
 // The header settings beyond the defaults (design D3), with veles's and line-mcp's sections from design
 // D11 exactly as written there: a scope with a slash, a different type list and its own "types:" line,
 // both limits, and the pass patterns a file check applies but a title check does not (design D2).
+// The line-mcp section also turns on the conventional rules, which are Task 4.2's; a header case
+// therefore pins the base finding only, which design D4 always reports first, so filling that stub
+// leaves these cases true.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
@@ -68,9 +71,10 @@ test('the line-mcp types reject a type outside its nine and print its own types 
   const settings = settingsFor(LINE_MCP_SECTION);
   assert.deepEqual(lintMessage('feat: x', 'file', settings), []);
   for (const header of ['style: x', 'revert: x']) {
-    assert.deepEqual(lintMessage(header, 'file', settings), [
-      { severity: 'error', text: invalidHeader(header, LINE_MCP_TYPES) },
-    ]);
+    assert.deepEqual(lintMessage(header, 'file', settings)[0], {
+      severity: 'error',
+      text: invalidHeader(header, LINE_MCP_TYPES),
+    });
   }
 });
 
@@ -96,17 +100,19 @@ test('titleMax 100 accepts a title of 95 code points the default limit rejects',
 test('the line-mcp pass patterns accept a merge and reject a fixup, which the defaults pass', () => {
   const settings = settingsFor(LINE_MCP_SECTION);
   assert.deepEqual(lintMessage("Merge branch 'x'", 'file', settings), []);
-  assert.deepEqual(lintMessage('fixup! feat: x', 'file', settings), [
-    { severity: 'error', text: invalidHeader('fixup! feat: x', LINE_MCP_TYPES) },
-  ]);
+  assert.deepEqual(lintMessage('fixup! feat: x', 'file', settings)[0], {
+    severity: 'error',
+    text: invalidHeader('fixup! feat: x', LINE_MCP_TYPES),
+  });
   assert.deepEqual(lintMessage('fixup! feat: x', 'file', defaultSettings()), []);
 });
 
 test('title mode applies no pass pattern, so a merge and a fixup title are checked', () => {
   const settings = settingsFor(LINE_MCP_SECTION);
   for (const title of ["Merge branch 'x'", 'fixup! feat: x']) {
-    assert.deepEqual(lintMessage(title, 'title', settings), [
-      { severity: 'error', text: invalidHeader(title, LINE_MCP_TYPES) },
-    ]);
+    assert.deepEqual(lintMessage(title, 'title', settings)[0], {
+      severity: 'error',
+      text: invalidHeader(title, LINE_MCP_TYPES),
+    });
   }
 });
