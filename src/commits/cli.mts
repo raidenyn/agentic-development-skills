@@ -11,6 +11,7 @@ import { isWorkTree, showToplevel } from '../shared/lib/state.mts';
 import { lintMessage } from './lib/lint.mts';
 import { gitCommentChar, readCommitFile } from './lib/message.mts';
 import { printFindings } from './lib/output.mts';
+import { lintRange } from './lib/range.mts';
 import { realRun } from './lib/run.mts';
 import { NO_SECTION, readSettings, TOOL } from './lib/settings.mts';
 import type { Io, LintInput, Parsed } from './cli.types.mts';
@@ -121,10 +122,18 @@ function lintTitle(text: string, repoRoot: string, io: Io): number {
   return printFindings(lintMessage(text, 'title', settings), io.err);
 }
 
-// Task 2.3 checks --file and --title. Task 5.1 adds --range; until then it names the usage line.
+// --range walks the commits in the repo; as in --title mode, a settings problem comes before git.
+function lintRangeMode(range: string, repoRoot: string, io: Io): number {
+  const { settings, errors } = readSettings(repoRoot);
+  if (errors.length) return settingsError(errors, io);
+  return lintRange(repoRoot, range, settings, io);
+}
+
+// Exactly one input reaches here; the parser has already refused none or two.
 function lint(input: LintInput | undefined, repoRoot: string, io: Io): number {
   if (input?.kind === 'file') return lintFile(input.value, repoRoot, io);
   if (input?.kind === 'title') return lintTitle(input.value, repoRoot, io);
+  if (input?.kind === 'range') return lintRangeMode(input.value, repoRoot, io);
   return usage(io.err, [LINT_USAGE]);
 }
 

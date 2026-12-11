@@ -11,6 +11,7 @@ import { isWorkTree, showToplevel } from './lib/state.mjs';
 import { lintMessage } from './lib/lint.mjs';
 import { gitCommentChar, readCommitFile } from './lib/message.mjs';
 import { printFindings } from './lib/output.mjs';
+import { lintRange } from './lib/range.mjs';
 import { realRun } from './lib/run.mjs';
 import { NO_SECTION, readSettings, TOOL } from './lib/settings.mjs';
 
@@ -119,10 +120,18 @@ function lintTitle(text, repoRoot, io) {
   return printFindings(lintMessage(text, 'title', settings), io.err);
 }
 
-// Task 2.3 checks --file and --title. Task 5.1 adds --range; until then it names the usage line.
+// --range walks the commits in the repo; as in --title mode, a settings problem comes before git.
+function lintRangeMode(range, repoRoot, io) {
+  const { settings, errors } = readSettings(repoRoot);
+  if (errors.length) return settingsError(errors, io);
+  return lintRange(repoRoot, range, settings, io);
+}
+
+// Exactly one input reaches here; the parser has already refused none or two.
 function lint(input, repoRoot, io) {
   if (input?.kind === 'file') return lintFile(input.value, repoRoot, io);
   if (input?.kind === 'title') return lintTitle(input.value, repoRoot, io);
+  if (input?.kind === 'range') return lintRangeMode(input.value, repoRoot, io);
   return usage(io.err, [LINT_USAGE]);
 }
 

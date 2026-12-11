@@ -158,11 +158,35 @@ test('an unknown command exits 2 with the usage line', async () => {
   assert.ok(hasLine(result.stderr, USAGE));
 });
 
-test('lint --range names the usage line until range mode lands', async () => {
+test('lint --range walks the range in the repo and checks each commit', async () => {
   const repo = await fakeRepo();
-  const result = await run(['lint', '--range', 'a..b', '--repo', repo.dir]);
-  assert.equal(result.code, 2);
-  assert.ok(hasLine(result.stderr, LINT_USAGE));
+  const calls: { cmd: string; args: string[]; cwd: string }[] = [];
+  const runner: Runner = (cmd, args, opts) => {
+    calls.push({ cmd, args, cwd: opts.cwd });
+    if (args[0] === 'rev-list') return { status: 0, stdout: '1111111\n' };
+    return { status: 0, stdout: 'feat: x\n\nbody\n' };
+  };
+  const result = await run(['lint', '--range', 'a..b', '--repo', repo.dir], runner);
+  assert.deepEqual(result, { code: 0, stdout: '', stderr: '' });
+  assert.deepEqual(calls, [
+    { cmd: 'git', args: ['rev-list', '--reverse', '--no-merges', '--end-of-options', 'a..b'], cwd: repo.dir },
+    { cmd: 'git', args: ['log', '-1', '--format=%B', '1111111'], cwd: repo.dir },
+  ]);
+  await repo.cleanup();
+});
+
+test('lint --range names a failing git command with its first stderr line and exits 1', async () => {
+  const repo = await fakeRepo();
+  const runner: Runner = (_cmd, args) => {
+    if (args[0] === 'rev-list') return { status: 128, stdout: '', stderr: "fatal: bad revision 'a..b'\nmore\n" };
+    return { status: 0, stdout: '' };
+  };
+  const result = await run(['lint', '--range', 'a..b', '--repo', repo.dir], runner);
+  assert.equal(result.code, 1);
+  assert.equal(
+    result.stderr,
+    "error: git rev-list --reverse --no-merges --end-of-options a..b: fatal: bad revision 'a..b'\n",
+  );
   await repo.cleanup();
 });
 
