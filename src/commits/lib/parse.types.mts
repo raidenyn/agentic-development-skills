@@ -13,7 +13,8 @@ export interface Parsed {
   headerIndex: number;
   /** The lines between the header and the footer, blank lines trimmed at both ends. */
   body: string[];
-  /** The footer's lines, from its first trailer or BREAKING CHANGE line to the end. */
+  /** The footer's lines, from its first trailer or BREAKING CHANGE line to the end of the message;
+   * unlike the body, its trailing blank lines stay in. */
   footer: string[];
   /** The line right after the header, or null when there is none. */
   secondLine: string | null;

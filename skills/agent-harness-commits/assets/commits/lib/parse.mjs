@@ -24,10 +24,11 @@ function scissorsCut(lines, commentChar) {
   return cut === -1 ? lines.length : cut;
 }
 
-// File mode: the lines before the scissors tail without git's comment lines; title mode: the text
-// with its trailing newlines removed; range mode: the stored lines as they are (design D2).
+// File mode: the lines before the scissors tail without git's comment lines; title mode: the
+// argument itself with only its trailing newlines removed (today's title check); range mode: the
+// stored lines as they are (design D2).
 function messageLines(text, mode, commentChar) {
-  if (mode === 'title') return toLf(text).replace(/\n+$/, '').split('\n');
+  if (mode === 'title') return text.replace(/\n+$/, '').split('\n');
   const lines = toLf(text).split('\n');
   if (mode === 'range') return lines;
   return lines.slice(0, scissorsCut(lines, commentChar)).filter((line) => !line.startsWith(commentChar));

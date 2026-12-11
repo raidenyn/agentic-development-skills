@@ -93,6 +93,13 @@ test('secondLine is the line right after the header', () => {
   assert.equal(parseMessage('\nfeat: x\nbody', 'range').secondLine, 'body');
 });
 
+test('title mode keeps a lone CR, as today', () => {
+  const parsed = parseMessage('feat: x\rjunk', 'title');
+  assert.equal(parsed.header, 'feat: x\rjunk');
+  assert.deepEqual(parsed.lines, ['feat: x\rjunk']);
+  assert.equal(parsed.secondLine, null);
+});
+
 test('a trailer starts the footer', () => {
   assert.deepEqual(splitFooter(['', 'body', 'Signed-off-by: a']), {
     body: ['body'],
@@ -114,6 +121,13 @@ test('a BREAKING CHANGE line starts the footer', () => {
 
 test('a Note line starts the footer', () => {
   assert.deepEqual(splitFooter(['body', 'Note: x']), { body: ['body'], footer: ['Note: x'] });
+});
+
+test('parseMessage splits a footer out of a file-mode message', () => {
+  const parsed = parseMessage('feat: x\n\nbody\n\nSigned-off-by: a\n', 'file');
+  assert.deepEqual(parsed.lines, ['feat: x', '', 'body', '', 'Signed-off-by: a', '']);
+  assert.deepEqual(parsed.body, ['body']);
+  assert.deepEqual(parsed.footer, ['Signed-off-by: a', '']);
 });
 
 test('blank lines are trimmed at both ends of the body', () => {
