@@ -290,6 +290,13 @@ test('the workflow rejects a non-conventional title through the copy', async (t)
   const repo = await fixtureRepo();
   t.after(() => repo.cleanup());
   assert.ok(existsSync(join(repo.dir, '.agents', 'harness', 'commits', 'cli.mjs')), 'the fixture has no copy');
+  // The fixture's scripts/skills.mts would delegate to the same copy, so the fallback would give
+  // the same verdict and hide a missing `if` branch (design D9). This stub fails instead, so only
+  // the copy branch can satisfy the assertions below.
+  writeFileSync(
+    join(repo.dir, 'scripts', 'skills.mts'),
+    "process.stderr.write('fallback checker ran\\n');\nprocess.exitCode = 3;\n",
+  );
   const result = runPrTitleStep(repo.dir, 'update stuff');
   assert.equal(result.status, 1);
   assert.match(result.stderr, /invalid commit header: 'update stuff'/);
