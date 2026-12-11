@@ -29,10 +29,14 @@ function bang(example: string): string {
   return `a BREAKING CHANGE footer requires '!' in the header, e.g. '${example}'`;
 }
 
-const INVALID_UPDATE =
-  "invalid commit header: 'update stuff'\n" +
-  "expected '<type>(<scope>)!: <subject>', e.g. 'feat: add sandbox checks'\n" +
-  'types: feat, fix, perf, docs, chore, ci, build, refactor, test, style, revert';
+/** The three-line invalid-header message, with the default types. */
+function invalidHeader(header: string): string {
+  return (
+    `invalid commit header: '${header}'\n` +
+    "expected '<type>(<scope>)!: <subject>', e.g. 'feat: add sandbox checks'\n" +
+    'types: feat, fix, perf, docs, chore, ci, build, refactor, test, style, revert'
+  );
+}
 
 test('breakingNeedsBang names the header type and scope', () => {
   assert.deepEqual(lintMessage('feat(api): x\n\nBREAKING CHANGE: y', 'file', veles()), [
@@ -52,7 +56,15 @@ test('a bang elsewhere in the subject is not the header bang', () => {
 
 test('a header that does not match uses the literal example after the base message', () => {
   assert.deepEqual(lintMessage('update stuff\n\nBREAKING CHANGE: y', 'file', veles()), [
-    { severity: 'error', text: INVALID_UPDATE },
+    { severity: 'error', text: invalidHeader('update stuff') },
+    { severity: 'error', text: bang('<type>(<scope>)!: ...') },
+  ]);
+});
+
+// A header that does not match has no `bang` group, so a `!` of its own must not satisfy the rule.
+test('a header that does not match never has a bang, even with one in the header', () => {
+  assert.deepEqual(lintMessage('update stuff!\n\nBREAKING CHANGE: y', 'file', veles()), [
+    { severity: 'error', text: invalidHeader('update stuff!') },
     { severity: 'error', text: bang('<type>(<scope>)!: ...') },
   ]);
 });
