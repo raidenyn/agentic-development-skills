@@ -2,11 +2,11 @@
 
 The run mark's fields and the commands that write and record it, for the section Run mark of `../SKILL.md`.
 
-When a start, apply or planning instruction arrives and the worktree check passes, this skill writes the run mark, `$(git rev-parse --git-dir)/agent-harness/conductor-run.json` in the thread's worktree. Only this skill writes it. The session that writes the mark owns the run, so reviewers and fixers it starts in that worktree are not held. The mark is a JSON object:
+When a start, apply, planning or close instruction arrives and the worktree check passes, this skill writes the run mark, `$(git rev-parse --git-dir)/agent-harness/conductor-run.json` in the thread's worktree. Only this skill writes it. The session that writes the mark owns the run, so reviewers and fixers it starts in that worktree are not held. The mark is a JSON object:
 
 - `issue`: the issue URL.
 - `launchKey`, `attempt`, `conductorThread`: as in the instruction, the attempt being the number after `attempt` in the launch key.
-- `phase`: `plan` for the start or planning instruction, `implement` for the apply instruction.
+- `phase`: `plan` for the start, planning or close instruction, `implement` for the apply instruction.
 - `reviewModel`: the `Review model` cell of the instruction, or of a later refresh message, as written, `null` for `none`.
 - `reviewRounds`: the `Review rounds` number.
 - `handoff`: `null` when the mark is written for a new phase; `plan-reported`, `pr-armed` or `item-closed` after a hand-off; `waiting` while asking the owner by [Ask the owner](../SKILL.md#ask-the-owner).

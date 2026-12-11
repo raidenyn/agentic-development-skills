@@ -1,5 +1,7 @@
 # Item run
 
+A thread that receives the close instruction runs [close-run.md](close-run.md) instead.
+
 A thread that receives the **planning instruction** runs its planning item as an **item run** by this reference, in place of the rest of Hand-offs › Start. It runs the planning item's Steps by `rfc-breakdown` Continue, with each breakdown skill's "In a conductor run" section, and it sends no phase report: it ends with `item-closed` when its planning item is closed.
 
 1. **Branch.** `git branch --show-current` must print `Branch`; otherwise stop plainly, before the mark. A failed worktree check writes no mark.

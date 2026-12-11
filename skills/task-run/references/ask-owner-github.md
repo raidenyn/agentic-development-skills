@@ -48,7 +48,7 @@ Without a mark, ask in the thread plainly and wait. `<repo>` and `<issue>` are t
 
 ## Park
 
-For a criterion that needs a real device or account, in a conductor run:
+For a criterion that needs a real device or account, in a conductor run, park it by the steps below. A close run never parks ([close-run.md](close-run.md)): a criterion that needs a device or account is a gap of its `Close check:`.
 
 1. **Try the home devices.** Where the host lists a skill named `homepc`, also behind a plugin prefix such as `homepc:homepc`, load it and try to prove the criterion on a device, or with a signed-in app, that it offers. Proved: record the evidence and go on; nothing is parked. The criterion ran and failed because of the work: fix the work; that is not a reason to park. Only a device or account that is not there or cannot be reached goes to step 2. A host without the skill goes to step 2 at once.
 2. **Ask,** by the steps of [Ask](#ask), with `<question>` starting with this line, which makes it the comment's fourth, then the question:

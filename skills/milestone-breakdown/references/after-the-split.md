@@ -76,3 +76,5 @@ Do this when the last task has merged.
 6. Say what the next milestone is and whether its start conditions are now met. Do not break it down in the same step unless asked. If the RFC was broken down as a whole, the next milestone has a planning item and outlines: the `rfc-breakdown` skill's Continue mode does the breakdown and replaces them.
 
 If an entry on the coverage list is not delivered, the milestone is not done until the entry is delivered or an accepted follow-up RFC moves or removes it.
+
+In a conductor run, see SKILL.md › In a conductor run › Milestone close.
