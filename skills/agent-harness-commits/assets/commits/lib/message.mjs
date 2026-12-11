@@ -13,11 +13,12 @@ import { defaultSettings } from './settings.mjs';
 export { SCISSORS_TAIL } from './parse.mjs';
 export { realRun };
 
-// Today's limits and type list, kept as the default settings' values so an import of the old names
-// keeps working; the rule itself reads them from the settings.
-export const HEADER_LIMIT = 100;
-export const TITLE_LIMIT = 92;
-export const COMMIT_TYPES = 'feat, fix, perf, docs, chore, ci, build, refactor, test, style, revert';
+// Today's limits and type list, read from the default settings so a change there cannot leave the old
+// names behind; the rule itself reads them from the settings.
+const DEFAULTS = defaultSettings();
+export const HEADER_LIMIT = DEFAULTS.headerMax;
+export const TITLE_LIMIT = DEFAULTS.titleMax;
+export const COMMIT_TYPES = DEFAULTS.types.join(', ');
 
 /** Checks one commit header or PR title, returning an error message or null. */
 export function checkHeader(header, limit) {

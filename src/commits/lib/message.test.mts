@@ -77,6 +77,18 @@ test('93 code points with emoji are rejected', () => {
   assert.equal(checkCommitMsg(title, 'title'), 'header is 93 characters (max 92)');
 });
 
+// D2 makes the first line the title's header, with only the trailing newlines removed, so unlike the
+// old module, which checked the whole argument, a body after the first line neither counts nor is quoted.
+test('title mode takes only the first line as the header, as D2 decides', () => {
+  const title = `feat: x\n${'a'.repeat(120)}`;
+  assert.equal([...title].length, 128);
+  assert.equal(checkCommitMsg(title, 'title'), null);
+  const bad = checkCommitMsg('bad\nfeat: x', 'title');
+  assert.ok(bad !== null);
+  assert.ok(bad.startsWith("invalid commit header: 'bad'\n"));
+  assert.ok(!bad.includes('bad\nfeat: x'));
+});
+
 // -- file mode ----------------------------------------------------------
 
 test('file mode accepts a valid message', () => {
@@ -103,6 +115,13 @@ test('file mode accepts an empty message', () => {
 
 test('file mode accepts CRLF and leading blank lines', () => {
   assert.equal(checkCommitMsg('\r\n\r\nfeat: x\r\n', 'file'), null);
+});
+
+// D2 reads file text with CRLF and lone CR turned into LF (readCommitFile in the CLI path), so the text
+// after a lone CR is another line; the old module counted it inside the header.
+test('file mode treats a lone CR as a line break, as D2 decides', () => {
+  const message = `feat: x\r${'a'.repeat(120)}\n`;
+  assert.equal(checkCommitMsg(message, 'file'), null);
 });
 
 test('file mode rejects an invalid header', () => {
