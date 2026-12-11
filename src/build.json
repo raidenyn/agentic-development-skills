@@ -15,6 +15,10 @@
     "instruction-files": {
       "skill": "agent-harness-instruction-files",
       "shared": ["lib/config.mts", "lib/state.mts", "lib/install.mts", "lib/telemetry.mts"]
+    },
+    "commits": {
+      "skill": "agent-harness-commits",
+      "shared": ["lib/config.mts", "lib/state.mts", "lib/install.mts", "lib/telemetry.mts"]
     }
   }
 }
