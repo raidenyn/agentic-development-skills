@@ -38,11 +38,10 @@ const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typ
 const dotted = (name: string) => `${TOOL}.${name}`;
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
-// A value as an error message shows it: strings quoted, everything else as JSON, never `[object Object]`.
+// A value as an error message shows it: JSON, so strings are quoted and inner quotes escaped and an
+// object never prints as `[object Object]`; `undefined` still has a name.
 function shown(value: unknown): string {
-  if (typeof value === 'string') return `"${value}"`;
-  if (typeof value === 'object' && value !== null) return `"${JSON.stringify(value)}"`;
-  return String(value);
+  return JSON.stringify(value) ?? String(value);
 }
 
 /** The defaults of design D3: today's rule, so an empty section changes nothing. */
@@ -134,12 +133,14 @@ function booleanSetting(
   settings[key] = value;
 }
 
-function regexValid(source: string): boolean {
+// A pass entry's problem, with the compiler's own reason; null when it compiles.
+function regexProblem(source: unknown): string | null {
+  if (typeof source !== 'string') return `must be a regular expression source, not ${shown(source)}`;
   try {
     new RegExp(source, 'u');
-    return true;
-  } catch {
-    return false;
+    return null;
+  } catch (err) {
+    return `${shown(source)} is not a valid regular expression: ${errorText(err)}`;
   }
 }
 
@@ -150,14 +151,12 @@ function passSetting(value: unknown, settings: Settings, errors: string[]): void
     return;
   }
   const patterns: string[] = [];
-  for (const source of value) {
-    if (typeof source !== 'string' || !regexValid(source)) {
-      errors.push(`${name}: ${shown(source)} is not a valid regular expression`);
-      return;
-    }
-    patterns.push(source);
-  }
-  settings.pass = patterns;
+  value.forEach((source, index) => {
+    const problem = regexProblem(source);
+    if (problem === null) patterns.push(source as string);
+    else errors.push(`${name}.${index}: ${problem}`);
+  });
+  if (patterns.length === value.length) settings.pass = patterns;
 }
 
 function severitySetting(rule: string, value: unknown, conventional: Record<string, Severity>, errors: string[]): void {

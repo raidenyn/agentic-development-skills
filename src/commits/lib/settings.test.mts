@@ -40,7 +40,7 @@ function configRepo(text?: string): string {
   return dir;
 }
 
-const TODAY = /^(feat|fix|perf|docs|chore|ci|build|refactor|test|style|revert)(\([a-z0-9-]+\))?!?: \S.*/u;
+const TODAY = /^(feat|fix|perf|docs|chore|ci|build|refactor|test|style|revert)(\([a-z0-9-]+\))?!?: \S.*/;
 const HEADER_SAMPLES = [
   'feat: x',
   'feat(a-b)!: x',
@@ -139,6 +139,8 @@ test('a scope with an alternation matches its own value and not a stray suffix',
   const pattern = headerPattern(settingsFor({ scope: 'api|ui' }));
   assert.equal(pattern.test('feat(ui): x'), true);
   assert.equal(pattern.test('ui): x'), false);
+  // Without the non-capturing group, the `ui)` alternative would swallow this suffix.
+  assert.equal(pattern.test('featui): x'), false);
 });
 
 test('a scope with its own groups leaves type, scope and bang intact', () => {
@@ -214,6 +216,9 @@ test('types must be a non-empty array of lower-case words', () => {
   assert.match(onlyError({ types: [] }), /^commits\.types: /);
   assert.match(onlyError({ types: ['Feat'] }), /"Feat"/);
   assert.match(onlyError({ types: 'feat' }), /"feat"/);
+  // JSON values print as JSON, with no extra wrapping quotes and with inner quotes escaped.
+  assert.match(onlyError({ types: [[]] }), /^commits\.types: \[\] is not a lower-case word$/);
+  assert.match(onlyError({ types: ['a"b'] }), /^commits\.types: "a\\"b" is not a lower-case word$/);
 });
 
 test('headerMax and titleMax must be positive integers', () => {
@@ -235,9 +240,18 @@ test('the three booleans must be booleans', () => {
 test('scope and pass must be valid regular expressions', () => {
   assert.match(onlyError({ scope: '(' }), /^commits\.scope: /);
   assert.match(onlyError({ scope: 1 }), /^commits\.scope: /);
-  assert.match(onlyError({ pass: ['['] }), /^commits\.pass: /);
+  assert.match(onlyError({ pass: ['['] }), /^commits\.pass\.0: /);
   assert.match(onlyError({ pass: 'x' }), /^commits\.pass: /);
-  assert.match(onlyError({ pass: [1] }), /^commits\.pass: /);
+  assert.match(onlyError({ pass: [1] }), /^commits\.pass\.0: /);
+});
+
+test('pass reports every bad entry by index with the compiler reason', () => {
+  const { errors } = parseSettings({ pass: ['^ok ', '[', 1] });
+  assert.equal(errors.length, 2);
+  assert.match(errors[0] as string, /^commits\.pass\.1: /);
+  assert.match(errors[0] as string, /is not a valid regular expression: /);
+  assert.match(errors[1] as string, /^commits\.pass\.2: /);
+  assert.match(errors[1] as string, /must be a regular expression source/);
 });
 
 test('a scope that breaks the full header pattern is a setting error, never a stack trace', () => {
