@@ -24,6 +24,11 @@ jobs:
           node-version-file: .nvmrc
 
       - name: Check the PR title against Conventional Commits
-        run: node scripts/skills.mts check-commit-msg --text="$TITLE"
+        run: |
+          if [ -f .agents/harness/commits/cli.mjs ]; then
+            node .agents/harness/commits/cli.mjs lint --title "$TITLE"
+          else
+            node scripts/skills.mts check-commit-msg --text="$TITLE"
+          fi
         env:
           TITLE: ${{ github.event.pull_request.title }}

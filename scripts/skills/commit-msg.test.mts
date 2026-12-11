@@ -1,6 +1,8 @@
 // Unit tests for the commit-message checker, ported from Python's CommitMsgTests. The git cases
 // use a fake Run that records (cmd, args, cwd); nothing here starts another program. capture()
-// replaces console.log and console.error so each CLI line is asserted, then restores them.
+// replaces console.log and console.error so each CLI line is asserted, then restores them. The
+// checker delegates to the copied commits CLI, so every case awaits it; the copy comes from
+// `pnpm run harness:update` and lives beside the scripts.
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -21,8 +23,8 @@ type Result = { status: number | null; stdout: string; error?: Error };
 type Call = { cmd: string; args: string[]; cwd: string };
 type Captured = { code: number; stdout: string; stderr: string };
 
-/** Replaces both console streams for the duration of fn, then restores them in finally. */
-function capture(fn: () => number): Captured {
+/** Replaces both console streams while fn runs, then restores them in finally. */
+async function capture(fn: () => number | Promise<number>): Promise<Captured> {
   const stdout: string[] = [];
   const stderr: string[] = [];
   const originalLog = console.log;
@@ -30,7 +32,7 @@ function capture(fn: () => number): Captured {
   console.log = (...args: unknown[]) => stdout.push(args.map(String).join(' '));
   console.error = (...args: unknown[]) => stderr.push(args.map(String).join(' '));
   try {
-    const code = fn();
+    const code = await fn();
     return {
       code,
       stdout: stdout.length > 0 ? `${stdout.join('\n')}\n` : '',
@@ -61,60 +63,64 @@ function tempPath(name: string): string {
 
 // -- CLI ----------------------------------------------------------------
 
-test('checkCommitMsgCli needs exactly one of path and text', () => {
-  const neither = capture(() => checkCommitMsgCli(undefined, undefined));
+test('checkCommitMsgCli needs exactly one of path and text', async () => {
+  const neither = await capture(() => checkCommitMsgCli(undefined, undefined));
   assert.deepEqual(neither, { code: 1, stdout: '', stderr: 'error: pass exactly one of PATH or --text\n' });
-  const both = capture(() => checkCommitMsgCli(tempPath('unused.txt'), 'feat: x'));
+  const both = await capture(() => checkCommitMsgCli(tempPath('unused.txt'), 'feat: x'));
   assert.deepEqual(both, { code: 1, stdout: '', stderr: 'error: pass exactly one of PATH or --text\n' });
 });
 
-test('checkCommitMsgCli checks a title', () => {
-  const ok = capture(() => checkCommitMsgCli(undefined, 'feat: x'));
+test('checkCommitMsgCli checks a title', async () => {
+  const ok = await capture(() => checkCommitMsgCli(undefined, 'feat: x'));
   assert.deepEqual(ok, { code: 0, stdout: '', stderr: '' });
-  const bad = capture(() => checkCommitMsgCli(undefined, 'Added sandbox checks'));
+  const bad = await capture(() => checkCommitMsgCli(undefined, 'Added sandbox checks'));
   assert.equal(bad.code, 1);
   assert.equal(bad.stdout, '');
   assert.ok(bad.stderr.includes("invalid commit header: 'Added sandbox checks'"));
 });
 
-test('checkCommitMsgCli checks a file with its comment char', () => {
+test('checkCommitMsgCli checks a file with its comment char', async () => {
   const path = tempPath('COMMIT_EDITMSG');
   writeFileSync(path, 'feat: x\n\n; comment\n');
-  const ok = capture(() => checkCommitMsgCli(path, undefined, scriptedRun([{ status: 0, stdout: ';\n' }]).run));
+  const ok = await capture(() => checkCommitMsgCli(path, undefined, scriptedRun([{ status: 0, stdout: ';\n' }]).run));
   assert.deepEqual(ok, { code: 0, stdout: '', stderr: '' });
 
   writeFileSync(path, 'update stuff\n');
-  const bad = capture(() => checkCommitMsgCli(path, undefined, scriptedRun([{ status: 0, stdout: '#\n' }]).run));
+  const bad = await capture(() => checkCommitMsgCli(path, undefined, scriptedRun([{ status: 0, stdout: '#\n' }]).run));
   assert.equal(bad.code, 1);
   assert.ok(bad.stderr.includes("invalid commit header: 'update stuff'"));
 });
 
-test('checkCommitMsgCli reports an unreadable file', () => {
+test('checkCommitMsgCli reports an unreadable file', async () => {
   const missing = tempPath('missing.txt');
-  const result = capture(() => checkCommitMsgCli(missing, undefined, scriptedRun([]).run));
+  const result = await capture(() => checkCommitMsgCli(missing, undefined, scriptedRun([]).run));
   assert.equal(result.code, 1);
   assert.ok(result.stderr.startsWith(`error: cannot read ${missing}:`));
 });
 
-test('invalid UTF-8 is unreadable', () => {
+test('invalid UTF-8 is unreadable', async () => {
   const path = tempPath('invalid.txt');
   writeFileSync(path, Buffer.from([0x66, 0x65, 0xff, 0x0a]));
-  const result = capture(() => checkCommitMsgCli(path, undefined, scriptedRun([]).run));
+  const result = await capture(() => checkCommitMsgCli(path, undefined, scriptedRun([]).run));
   assert.equal(result.code, 1);
   assert.ok(result.stderr.startsWith(`error: cannot read ${path}:`));
 });
 
-test('a BOM before the header fails the check', () => {
+test('a BOM before the header fails the check', async () => {
   const path = tempPath('bom.txt');
   writeFileSync(path, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('feat: x\n')]));
-  const result = capture(() => checkCommitMsgCli(path, undefined, scriptedRun([{ status: 0, stdout: '#\n' }]).run));
+  const result = await capture(() =>
+    checkCommitMsgCli(path, undefined, scriptedRun([{ status: 0, stdout: '#\n' }]).run),
+  );
   assert.equal(result.code, 1);
   assert.ok(result.stderr.includes("invalid commit header: '\ufefffeat: x'"));
 });
 
-test('a CRLF file passes', () => {
+test('a CRLF file passes', async () => {
   const path = tempPath('crlf.txt');
   writeFileSync(path, 'feat: x\r\n\r\n# comment\r\n');
-  const result = capture(() => checkCommitMsgCli(path, undefined, scriptedRun([{ status: 0, stdout: '#\n' }]).run));
+  const result = await capture(() =>
+    checkCommitMsgCli(path, undefined, scriptedRun([{ status: 0, stdout: '#\n' }]).run),
+  );
   assert.deepEqual(result, { code: 0, stdout: '', stderr: '' });
 });

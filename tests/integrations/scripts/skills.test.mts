@@ -19,7 +19,7 @@ import { delimiter, join, resolve } from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 
-import { checkCommitMsg, gitCommentChar } from '../../../scripts/skills/commit-msg.mts';
+import { checkCommitMsg, gitCommentChar } from '../../../src/commits/lib/message.mts';
 import { buildPages } from '../../../scripts/skills/pages.mts';
 import { runNode } from '../../support/process.mts';
 import { makeRepo } from '../../support/skills-repo.mts';
@@ -63,13 +63,17 @@ function marketplace(descriptions: Record<string, string>): string {
 }
 
 /**
- * A real repo with the copied scripts and hook, one valid skill and a matching marketplace.
- * The hook is made executable before the fixture commit, so the index records 100755 and a
- * linked worktree checks it out executable.
+ * A real repo with the copied scripts, the copied commits validator and hook, one valid skill and
+ * a matching marketplace. The hook is made executable before the fixture commit, so the index
+ * records 100755 and a linked worktree checks it out executable; the copied validator goes in
+ * before that commit for the same reason.
  */
 async function fixtureRepo(): Promise<TempRepo> {
   const repo = await tempRepo({ commit: false });
   cpSync(join(ROOT, 'scripts'), join(repo.dir, 'scripts'), { recursive: true });
+  cpSync(join(ROOT, '.agents', 'harness', 'commits'), join(repo.dir, '.agents', 'harness', 'commits'), {
+    recursive: true,
+  });
   cpSync(join(ROOT, '.githooks'), join(repo.dir, '.githooks'), { recursive: true });
   chmodSync(join(repo.dir, '.githooks', 'commit-msg'), 0o755);
   await repo.write('skills/demo-skill/SKILL.md', skillMd('demo-skill'));
@@ -132,6 +136,33 @@ function commitWithHook(c: CaptureRepo, args: string[]): void {
 /** True when command is an executable on PATH. */
 function onPath(command: string): boolean {
   return (process.env.PATH ?? '').split(delimiter).some((dir) => existsSync(join(dir, command)));
+}
+
+const PR_TITLE_WORKFLOW = join(ROOT, '.github', 'workflows', 'pr-title.yml');
+
+/** The `run` text of the PR-title step, read from the workflow file itself. */
+function prTitleRun(): string {
+  const lines = readFileSync(PR_TITLE_WORKFLOW, 'utf8').split('\n');
+  const step = lines.findIndex((line) => line.trim() === '- name: Check the PR title against Conventional Commits');
+  assert.notEqual(step, -1, 'pr-title.yml has no PR-title step');
+  const run = lines.findIndex((line, index) => index > step && line.trim() === 'run: |');
+  assert.ok(run > step, 'the PR-title step has no run block');
+  const block: string[] = [];
+  for (const line of lines.slice(run + 1)) {
+    if (line.trim() !== '' && line.search(/\S/) <= lines[run].search(/\S/)) break;
+    block.push(line);
+  }
+  const indent = Math.min(...block.filter((line) => line.trim() !== '').map((line) => line.search(/\S/)));
+  return block.map((line) => (line.trim() === '' ? '' : line.slice(indent))).join('\n');
+}
+
+/** Runs the PR-title step's `run` text through sh in dir, with the title only in TITLE. */
+function runPrTitleStep(dir: string, title: string): { status: number | null; stdout: string; stderr: string } {
+  return spawnSync('sh', ['-c', prTitleRun()], {
+    cwd: dir,
+    env: { ...process.env, TITLE: title },
+    encoding: 'utf8',
+  });
 }
 
 // -- install-hooks and the hook ----------------------------------------------------------------
@@ -255,16 +286,47 @@ test('a real merge message starts with Merge branch and is accepted', async (t) 
 
 // -- CLI and build -----------------------------------------------------------------------------
 
+test('the workflow rejects a non-conventional title through the copy', async (t) => {
+  const repo = await fixtureRepo();
+  t.after(() => repo.cleanup());
+  assert.ok(existsSync(join(repo.dir, '.agents', 'harness', 'commits', 'cli.mjs')), 'the fixture has no copy');
+  const result = runPrTitleStep(repo.dir, 'update stuff');
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /invalid commit header: 'update stuff'/);
+});
+
+test('the workflow falls back to the base checker without the copy', async (t) => {
+  const repo = await fixtureRepo();
+  t.after(() => repo.cleanup());
+  rmSync(join(repo.dir, '.agents', 'harness', 'commits'), { recursive: true, force: true });
+  // Stands in for the base commit's own checker, which the workflow runs when the base has no
+  // copy (design D9); it records its arguments so the test can assert them.
+  writeFileSync(
+    join(repo.dir, 'scripts', 'skills.mts'),
+    "import { writeFileSync } from 'node:fs';\nwriteFileSync('argv.json', JSON.stringify(process.argv.slice(2)));\n",
+  );
+  const result = runPrTitleStep(repo.dir, 'feat: x');
+  assert.equal(result.status, 0, result.stderr);
+  const argv = JSON.parse(readFileSync(join(repo.dir, 'argv.json'), 'utf8'));
+  assert.deepEqual(argv, ['check-commit-msg', '--text=feat: x']);
+});
+
 test('the title stays data through the workflow shell line', async (t) => {
   const repo = await fixtureRepo();
   t.after(() => repo.cleanup());
-  const result = spawnSync('sh', ['-c', 'node scripts/skills.mts check-commit-msg --text="$TITLE"'], {
-    cwd: repo.dir,
-    env: { ...process.env, TITLE: 'feat: $(touch pwned)' },
-    encoding: 'utf8',
-  });
+  const result = runPrTitleStep(repo.dir, 'feat: $(touch pwned)');
   assert.equal(result.status, 0, result.stderr);
   assert.ok(!existsSync(join(repo.dir, 'pwned')), 'the title was executed as shell code');
+});
+
+test('check-commit-msg names the missing copy', async (t) => {
+  const repo = await fixtureRepo();
+  t.after(() => repo.cleanup());
+  rmSync(join(repo.dir, '.agents', 'harness', 'commits'), { recursive: true, force: true });
+  const script = join(repo.dir, 'scripts', 'skills.mts');
+  const result = await runNode(script, ['check-commit-msg', '--text=feat: x'], { cwd: repo.dir });
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, /error: \.agents\/harness\/commits\/cli\.mjs is missing; run pnpm run harness:update/);
 });
 
 test('the CLI checks titles and commit message files', async (t) => {
@@ -320,6 +382,9 @@ test('without node_modules the CLI runs and validate names the install hint', as
   try {
     const root = await makeRepo(temp, { demo: { 'SKILL.md': skillMd('demo') } });
     cpSync(join(ROOT, 'scripts'), join(root, 'scripts'), { recursive: true });
+    cpSync(join(ROOT, '.agents', 'harness', 'commits'), join(root, '.agents', 'harness', 'commits'), {
+      recursive: true,
+    });
     cpSync(join(ROOT, '.githooks'), join(root, '.githooks'), { recursive: true });
     chmodSync(join(root, '.githooks', 'commit-msg'), 0o755);
     runGit(root, ['init', '-q', '-b', 'main']);
