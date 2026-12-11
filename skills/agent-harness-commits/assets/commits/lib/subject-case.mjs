@@ -7,7 +7,8 @@
 //
 // A cased letter first: caseless scripts, digits and punctuation pass before any transform (D7).
 const CASED_FIRST = /^[\p{Ll}\p{Lu}\p{Lt}]/u;
-// Quoted and backticked spans do not count as the subject's first word (D7).
+// The quoted and backticked spans design D7 removes before the upperFirst test. The gate above keeps
+// a letter first, so no span can cover it: parity and defence, not what makes a case pass.
 const QUOTED_SPANS = /`.*?`|".*?"|'.*?'/g;
 // A digit is not an upper-case letter even though toUpperCase leaves it alone (D7).
 const DIGIT_FIRST = /^\d/u;
@@ -20,9 +21,8 @@ const DIGIT_FIRST = /^\d/u;
 export function subjectCaseFails(subject) {
   if (!CASED_FIRST.test(subject)) return false;
   const stripped = subject.replace(QUOTED_SPANS, '').trim();
-  // Unreachable after the gate above, which keeps the first letter, but an empty or digit first word
-  // is no upper case: commitlint's own numeric and empty subjects pass.
-  if (stripped === '' || DIGIT_FIRST.test(stripped)) return false;
+  // D7 fails an empty or digit first word; the gate above keeps a letter first, so this is unreachable.
+  if (stripped === '' || DIGIT_FIRST.test(stripped)) return true;
   const first = stripped[0];
   return first === first.toUpperCase();
 }

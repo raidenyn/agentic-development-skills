@@ -3,16 +3,12 @@
 // test over an in-memory message.
 import { checkBase } from './base.mts';
 import { bodyFindings } from './body.mts';
+import { conventionalFindings } from './conventional.mts';
 import type { Finding } from './lint.types.mts';
 import { parseMessage } from './parse.mts';
-import type { Mode, Parsed } from './parse.types.mts';
+import type { Mode } from './parse.types.mts';
 import { passPatterns } from './settings.mts';
 import type { Settings } from './settings.types.mts';
-
-// Task 4.2 fills this in: the twelve conventional rules of design D6 report in alphabetical order.
-function conventionalFindings(_parsed: Parsed, _s: Settings, _limit: number): Finding[] {
-  return [];
-}
 
 /**
  * The findings of one message, in design D4's order. A message with no header passes (git aborts an
@@ -28,6 +24,6 @@ export function lintMessage(text: string, mode: Mode, s: Settings, commentChar =
   return [
     ...checkBase(header, limit, s),
     ...bodyFindings(parsed, s, header),
-    ...conventionalFindings(parsed, s, limit),
+    ...conventionalFindings(parsed, header, limit, s),
   ];
 }

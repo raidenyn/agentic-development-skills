@@ -15,6 +15,7 @@ const DESIGN_CASES: [subject: string, fails: boolean][] = [
   ['ǅx', false],
   ['`Foo` bar', false],
   ['a "Quoted"', false],
+  ["a 'Quoted'", false],
   ['ünicode', false],
   ['Ünicode', true],
   ['1 thing', false],

@@ -4,13 +4,9 @@
 // test over an in-memory message.
 import { checkBase } from './base.mjs';
 import { bodyFindings } from './body.mjs';
+import { conventionalFindings } from './conventional.mjs';
 import { parseMessage } from './parse.mjs';
 import { passPatterns } from './settings.mjs';
-
-// Task 4.2 fills this in: the twelve conventional rules of design D6 report in alphabetical order.
-function conventionalFindings(_parsed, _s, _limit) {
-  return [];
-}
 
 /**
  * The findings of one message, in design D4's order. A message with no header passes (git aborts an
@@ -26,6 +22,6 @@ export function lintMessage(text, mode, s, commentChar = '#') {
   return [
     ...checkBase(header, limit, s),
     ...bodyFindings(parsed, s, header),
-    ...conventionalFindings(parsed, s, limit),
+    ...conventionalFindings(parsed, header, limit, s),
   ];
 }
