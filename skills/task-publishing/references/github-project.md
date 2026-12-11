@@ -334,6 +334,8 @@ gh api --paginate "repos/<repo>/issues/<plan issue number>/dependencies/blocking
 
 If one of the three writes fails, stop there, report which ones went through, and run the step again later: each can be repeated. An open sub-issue is unfinished work, and one closed for a reason other than "completed" delivered nothing: report it and do not close the plan issue. Retired outlines are not among the sub-issues, because replacing them detached them.
 
+In a conductor run, run the writes in this order, each only if the one before it succeeded: the body edit, the milestone `PATCH`, then `gh issue close <plan issue number> --repo <repo> --reason completed` on its own.
+
 ## Restore
 
 ```bash

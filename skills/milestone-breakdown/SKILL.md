@@ -285,6 +285,10 @@ Step 8 "Review the list with the person" is replaced by the independent review, 
 
 Step 9's "ask where they keep tasks" is the tracker the planning item is on, through `task-publishing`.
 
+### Milestone close
+
+Close step 5's "Tell the person the result. When they agree" is the close run's question in its thread and the owner's yes there, recorded on the plan item and in `00-plan.md`. A "not checked" entry of step 1, a carry-forward of RFC-required work without an approved follow-up RFC (step 4), and a coverage entry that needs a real device or account are gaps named in that question: a close run never parks, and the home devices are not tried. Step 6's next milestone, and whether its planning item would become ready, or that the RFC is fully built, go into the question and the thread's last message. Only the session that owns the run checks and asks; a child returns its findings.
+
 ## Output
 
 - **Break down:** a task list for one milestone in the template's format, with the coverage table, the assumptions and open questions, the result of the checks, and any findings that need a follow-up RFC.

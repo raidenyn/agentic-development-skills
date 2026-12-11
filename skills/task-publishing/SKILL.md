@@ -68,6 +68,10 @@ Status's "Ask the person once whether the board has automation" is not asked. It
 
 The Ready check of Status moves no Status of an existing item in a conductor run: an item that fails either half (an open condition, or a blocker closed for another reason than completed, which the conductor's Ready rule counts as closed) is only reported, in the dry run and the thread's last message. Creations get Status by the rule as always.
 
+### Milestone close
+
+"the person agreed" in "Close a milestone" is the owner's yes in the close run's thread, and that yes to the entry shown in full is also the agreement Rules › "Dry run first" asks for, with no second wait; the body comparison of `close-run.md` step 5 stands in for showing a body diff. The order is steps 1, 2, 4, then 3, so the plan item's close comes last; an open child of the plan item, or one closed for another reason than completed, is a question, never a close; and step 5 moves no Status, reporting only which planning items became ready and which still wait. "Board automation" is read from the plan item's repository.
+
 ## What is published
 
 **One board per RFC** (or an existing board the person names), with:
