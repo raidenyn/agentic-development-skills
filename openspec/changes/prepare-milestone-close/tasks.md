@@ -11,7 +11,7 @@
 
 ## 3. Breakdown skills
 
-- [ ] 3.1 `skills/milestone-breakdown/SKILL.md` › In a conductor run › `### Milestone close` and `skills/task-publishing/SKILL.md` › In a conductor run › `### Milestone close` by design D8 and the requirement "Breakdown owner points of a close in a conductor run" (the yes as agreement and dry-run agreement; gaps incl. device entries, no parking; next milestone or RFC fully built; order 1, 2, 4, 3; no Status move); `skills/milestone-breakdown/references/after-the-split.md` › Close the milestone gets one line pointing to that subsection (added here; no spec requirement); `skills/task-publishing/references/github-project.md` › Closing a milestone gets the conductor-run order of the writes.
+- [x] 3.1 `skills/milestone-breakdown/SKILL.md` › In a conductor run › `### Milestone close` and `skills/task-publishing/SKILL.md` › In a conductor run › `### Milestone close` by design D8 and the requirement "Breakdown owner points of a close in a conductor run" (the yes as agreement and dry-run agreement; gaps incl. device entries, no parking; next milestone or RFC fully built; order 1, 2, 4, 3; no Status move); `skills/milestone-breakdown/references/after-the-split.md` › Close the milestone gets one line pointing to that subsection (added here; no spec requirement); `skills/task-publishing/references/github-project.md` › Closing a milestone gets the conductor-run order of the writes.
 
 ## 4. Checks and evidence
 
