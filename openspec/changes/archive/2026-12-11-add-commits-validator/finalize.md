@@ -9,9 +9,9 @@
 
 - **Branch**: `feat/20-validate-commit-messages-and-pr-titles-w`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/agentic-development-skills/pull/180`
+- **Archive**: `openspec/changes/archive/2026-12-11-add-commits-validator/`, specs synced: yes
 
 ---
 
