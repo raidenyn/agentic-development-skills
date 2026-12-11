@@ -18,6 +18,7 @@ import {
 const ROOT = resolve(import.meta.dirname, '..');
 const POINTER_CHECK = ['node', '.agents/harness/hooked-rules/cli.mjs', 'pointers', '--check'];
 const INSTRUCTION_LINT = ['node', '.agents/harness/instruction-files/cli.mjs', 'lint'];
+const COMMITS_CHECK = ['node', '.agents/harness/commits/cli.mjs', 'check'];
 const UNIT = (files: string[]) => ['node', 'scripts/unit-tests.mts', ...files];
 const INTEGRATION = (files: string[]) => [
   'node',
@@ -109,6 +110,7 @@ test('FULL_CHECKS is the full list and contains the full check', () => {
     ['node', '.agents/harness/verify-gate/cli.mjs', 'check'],
     ['node', '.agents/harness/hooked-rules/cli.mjs', 'check'],
     ['node', '.agents/harness/instruction-files/cli.mjs', 'check'],
+    COMMITS_CHECK,
     POINTER_CHECK,
     INSTRUCTION_LINT,
   ]);
@@ -127,6 +129,15 @@ test('fullUnits runs the instruction-file lint right after the pointer check', (
   assert.ok(pointers >= 0);
   assert.equal(units[pointers + 1]?.join(' '), LINT.join(' '));
   assert.equal(LINT.join(' '), INSTRUCTION_LINT.join(' '));
+});
+
+test('fullUnits runs the commits install check with the other install checks', () => {
+  const planner = { plan: () => null, unitTests: () => [], integrationTests: () => [] };
+  const units = fullUnits(planner);
+  const commits = units.findIndex((argv) => argv.join(' ') === COMMITS_CHECK.join(' '));
+  const pointers = units.findIndex((argv) => argv.join(' ') === POINTER_CHECK.join(' '));
+  assert.ok(commits >= 0);
+  assert.ok(pointers > commits);
 });
 
 test('fullUnits runs the contract check after the tests', () => {
