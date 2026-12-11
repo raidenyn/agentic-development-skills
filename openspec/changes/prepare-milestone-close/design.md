@@ -326,7 +326,9 @@ Reconcile and updated with D2 to D7.
 
 Update the installed `project-conductor`, `task-run`, `milestone-breakdown` and `task-publishing` together. A close
 run with an old breakdown skill stops plainly before the mark, naming the skill; Stuck restarts it until
-`maxAttempts`, then it is stopped and reported. Existing plan items need no change. Rollback is reverting the pull
+`maxAttempts`, then it is stopped and reported. A thread with an old `task-run` has no close-run procedure for the
+close instruction it receives: the instruction's first line, "close nothing before the owner's yes in this thread",
+limits the harm until `task-run` is updated. Existing plan items need no change. Rollback is reverting the pull
 request; a plan item then prints `skip plan-item` again, and a plan item claimed by a close run is outside Repair's
 scope again and keeps its claim: the owner releases it by hand (assignee, run fields, branch) and closes its
 thread.

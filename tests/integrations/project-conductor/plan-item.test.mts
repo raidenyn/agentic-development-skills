@@ -240,13 +240,8 @@ test("close instruction field lines equal the start instruction's", async () => 
   assert.ok(lines[0]?.endsWith(closing), lines[0]);
   assert.ok(!close.includes('phase-done'), close);
   assert.ok(!close.includes('This is attempt'), close);
+  // The close fence has no `<start review sentence>` placeholder, so a render can never add one.
   assert.ok(!close.includes('for review'), close);
-
-  const noReview = render(fenceStartingWith(doc, '<c>milestone-breakdown', 'text'), {
-    ...instructionFill('1', ''),
-    '<start review sentence>': '',
-  });
-  assert.ok(noReview.split('\n')[0]?.endsWith(closing), noReview);
 });
 
 test('close instruction for attempt 2', async () => {
@@ -343,7 +338,14 @@ function claimedPlanItem(over: Over = {}): object {
 }
 
 test('judge routes a plan item report report-only', async () => {
-  assert.equal(await judgeRoute(1, claimedPlanItem(), 't1', 1), 'report-only item-run');
+  const cases: Array<[string, object, number, string]> = [
+    ['from the Run thread of the attempt', claimedPlanItem(), 1, 'report-only item-run'],
+    ['from an earlier attempt', claimedPlanItem({ attempt: 2 }), 1, 'report-only item-run'],
+    ['from a blocked item', claimedPlanItem({ labels: ['blocked'] }), 1, 'report-only item-run'],
+  ];
+  for (const [name, item, attempt, expected] of cases) {
+    assert.equal(await judgeRoute(1, item, 't1', attempt), expected, name);
+  }
 });
 
 const SETTLE_KIND = "jq -r --arg r '<repo>' --argjson n <issue>";
@@ -418,8 +420,9 @@ async function resumePhase(runPhase: string | null): Promise<FenceRun> {
 }
 
 test('resume phase of a plan item', async () => {
-  const cases: Array<[string, string]> = [
+  const cases: Array<[string | null, string]> = [
     ['plan', 'plan'],
+    [null, 'plan'],
     ['implement', 'stop an item run resumes only in plan, not implement'],
   ];
   for (const [runPhase, expected] of cases) {

@@ -255,6 +255,7 @@ A restart of a planning item or a plan item SHALL resume only in "Run phase" `pl
 #### Scenario: Close run in implement
 - **WHEN** a plan item's "Run phase" reads implement and a restart is started
 - **THEN** nothing is written and the report says an item run resumes only in plan, not implement
+
 ### Requirement: Start instruction
 The start instruction SHALL name:
 - on its first line, `<c>openspec-ff-change within <c>task-run: plan the task of the issue below; follow its Start section; its task file is the design approval.`;

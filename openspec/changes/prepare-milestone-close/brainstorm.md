@@ -21,7 +21,8 @@ done is a question naming the gaps and the options, never a close.
   Item run: Ready rule, `chore` branch, Planning instruction, Judge `report-only item-run`, Settle of a closed item,
   Restart in `plan` only, the run-mark hand-off `item-closed`, `skills/task-run/references/item-run.md`, and the
   "In a conductor run" sections of the three breakdown skills. "Ready to start when": no conditions.
-- **Where the contract parts live today** (for the PR's contract check): Items and Ready → `run-github.md` › Ready
+- **Where the contract parts live today** (the pre-implementation map, dated at the task Start; the pull request
+  copies the later item run contract check at the end of this file): Items and Ready → `run-github.md` › Ready
   filter; Claim → Claim › Writes (branch fence) and write 6; Instruction → Instructions › Planning; Phases → Judge
   route `report-only item-run` and Switch row 8; End → `item-run.md` step 9 and Settle › Per item step 2; Waiting →
   `item-run.md` step 7 and `ask-owner-github.md`; Restart → Resume phase fence and Restart preconditions.
@@ -86,8 +87,9 @@ what a plan item needs.
    `Review model` and `Review rounds` lines go to the run mark only. Body: the load sentence, then "This worktree is
    on the branch <branch>. Work only on it. This run sends no phase report: it ends when it has closed its plan item
    as completed after the owner's yes, and records that in the run mark as task-run says." Attempt 2+ adds its own
-   restart paragraph (the folder and the tracker hold the earlier attempts' work; a closing entry already in the
-   plan item's body is the owner's yes it answered).
+   restart paragraph (the folder and the tracker hold the earlier attempts' work; the owner's yes is taken as
+   given only when the newest question is a `Close question:`, a newer agent answer is the newest answer, and the
+   plan item's body holds that question's entry verbatim under "Changes to the plan").
 3. **The question (open choice: how the closing entry is shown).** In full, in the question comment on the plan
    item and in the thread: the closing entry as it would be added to "Changes to the plan", what is carried forward
    and where, anything not done, the next milestone and whether its planning item would become ready, and the
