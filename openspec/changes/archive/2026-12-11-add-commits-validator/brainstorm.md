@@ -240,6 +240,11 @@ Source: criteria
   ab864d0cf5f52cf3cb14542e0e63660d9f2c429a. One low finding left as is: a value-less flag prints
   `unknown argument --file` (or `--repo`) before the usage line instead of naming the missing value;
   the spec's requirement (usage line, exit 2) is met.
+- Head review (head) round 2: clean on the merged head `bf4ad2c3`, after merging `origin/main` at
+  `ce61dde7` (no conflicts, `pnpm run check` exit 0). The same low finding carries forward.
+- Merge of the base to satisfy the strict up-to-date rule: `bf4ad2c3` merged `origin/main`
+  (`prepare-milestone-close`, #179) with no conflicts; auto-merge was turned off before the push,
+  read back `OPEN off`, and re-armed after the round 2 review.
 
 ## Open Questions
 
