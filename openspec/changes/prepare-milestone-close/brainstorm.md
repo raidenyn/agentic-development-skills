@@ -156,6 +156,14 @@ Source: criteria
 - Review of tasks: 2 rounds, clean, on claudeAgent/claude-fable-5-2#medium. Round 1: 2 high (tests split from the tasks that make them pass; close-run rules only in the spec), fixed, 7 low fixed. Round 2: 8 low, fixed (pinned preamble sentence, decision references, prose order, regression guards, test builder, preconditions text, Judge `firstline`, items added without a spec source).
 - Review of plan: 2 rounds, clean, on claudeAgent/claude-fable-5-2#medium. Round 1: 1 high (Restart launch wording would drop the apply instruction; worded per place, design D4 too), fixed, 8 low fixed. Round 2: 4 low, fixed (guards as own tests, Review Focus step, preamble `<attempt>` sentence, SKILL.md Restart line).
 - Decided: a close run never parks; a coverage entry that needs a real device or account is a gap of a `Close check:` (policy row for a breakdown's owner point).
+- **Item run contract check (for the pull request):** each part of the issue's "Contracts between tasks", verified against the merged code for a planning item and a plan item.
+  - **Items.** Planning item: `run-github.md` › Ready filter. Plan item: `run-github.md` › Ready filter.
+  - **Ready and guards.** Planning item: `run-github.md` › Ready filter. Plan item: `run-github.md` › Ready filter. Both: `run-github.md` › Claim › Slots.
+  - **Claim.** Planning item: `run-github.md` › Claim › Writes (the branch fence and write 6). Plan item: `run-github.md` › Claim › Writes (the same fence, write 6 with the close instruction).
+  - **Instruction.** Planning item: `run-github.md` › Instructions › Planning. Plan item: `run-github.md` › Instructions › Close.
+  - **Phases.** Planning item: `run-github.md` › Judge (route `report-only item-run`). Plan item: `run-github.md` › Judge (the same route, by the plan marker). Both: `run-github.md` › Claim › Writes (write 4) and `run-github.md` › Switch row 8.
+  - **End.** Planning item: `item-run.md` step 9. Plan item: `close-run.md` step 6. Both: `run-github.md` › Settle › Per item.
+  - **Waiting.** Planning item: `item-run.md` step 7. Plan item: `close-run.md` step 3. Both: `task-run` › Ask the owner, with `blocked` and the freed slot of `run-github.md` › Claim › Slots.
 
 ## Open Questions
 

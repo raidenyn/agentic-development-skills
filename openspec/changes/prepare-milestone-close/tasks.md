@@ -15,6 +15,6 @@
 
 ## 4. Checks and evidence
 
-- [ ] 4.1 Run `node scripts/skills.mts validate`, `claude plugin validate .`, `openspec validate --all` and `pnpm run check`; confirm `wc -l` of both `SKILL.md` files (project-conductor ≤ 501, task-run ≤ 85) and the `task-run` description under 1024 characters; record the contract check (each Item run contract part and the section that holds it, for planning items and plan items) in `brainstorm.md` under "Decided without you", so finalize copies it into the pull request.
+- [x] 4.1 Run `node scripts/skills.mts validate`, `claude plugin validate .`, `openspec validate --all` and `pnpm run check`; confirm `wc -l` of both `SKILL.md` files (project-conductor ≤ 501, task-run ≤ 85) and the `task-run` description under 1024 characters; record the contract check (each Item run contract part and the section that holds it, for planning items and plan items) in `brainstorm.md` under "Decided without you", so finalize copies it into the pull request.
 
 After the last task: write the receipt and verify as the `apply:` block of `openspec/schemas/superspec/schema.yaml` says.
