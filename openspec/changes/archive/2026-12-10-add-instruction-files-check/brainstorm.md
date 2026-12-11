@@ -161,3 +161,6 @@ Source: criteria
 ## Open Questions
 
 None.
+- Head review round 2 (claudeAgent/claude-opus-5-5#medium), after the branch was rebased onto `main`
+  (`#176`, `#177`) so the strict up-to-date rule could pass: `0 critical, 0 high, 1 low` — the same
+  git-ignored-root-file inconsistency already deferred, ready to merge.
