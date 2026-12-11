@@ -710,7 +710,12 @@ test('publishes the harness assets from the real repo', async () => {
   const files = new Map<string, string[]>(
     index.skills.map((entry: any): [string, string[]] => [entry.name, entry.files]),
   );
-  for (const skill of ['agent-harness-hook-runtime', 'agent-harness-hooked-rules', 'agent-harness-verify-gate']) {
+  for (const skill of [
+    'agent-harness-hook-runtime',
+    'agent-harness-hooked-rules',
+    'agent-harness-instruction-files',
+    'agent-harness-verify-gate',
+  ]) {
     const skillDir = join(ROOT, 'skills', skill);
     const assets = relativeFiles(join(skillDir, 'assets')).map((rel) => `assets/${rel}`);
     assert.ok(assets.length > 0, skill);

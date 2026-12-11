@@ -7,5 +7,19 @@
     ],
     "base": "origin/main"
   },
-  "hooked-rules": {"stops": ["superspec-finalize-pending", "conductor-phase-open"]}
+  "hooked-rules": {
+    "stops": [
+      "superspec-finalize-pending",
+      "conductor-phase-open"
+    ]
+  },
+  "instruction-files": {
+    "root": {
+      "cap": 60
+    },
+    "claudeMd": "import",
+    "legacy": {
+      "CLAUDE.local.md": "personal instructions are not shared; put shared guidance in AGENTS.md"
+    }
+  }
 }

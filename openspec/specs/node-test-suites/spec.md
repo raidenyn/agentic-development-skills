@@ -77,7 +77,7 @@ It SHALL import `.mts` source and start from `src/` the CLI commands that do not
 - **THEN** `pnpm test` exits non-zero
 
 ### Requirement: Test commands: tool tests and globs
-`test:tools` SHALL run the tests of the shipped tools (unit tests under `src/` and `tests/support/`, integration areas `hook-runtime`, `verify-gate`, `hooked-rules` and `build`) using only Node built-ins. None of them SHALL build. All tests SHALL use `node:test` and run on Node without a build step. A test SHALL fail when a test glob in these scripts matches no file.
+`test:tools` SHALL run the tests of the shipped tools (unit tests under `src/` and `tests/support/`, integration areas `hook-runtime`, `verify-gate`, `hooked-rules`, `instruction-files` and `build`) using only Node built-ins. None of them SHALL build. All tests SHALL use `node:test` and run on Node without a build step. A test SHALL fail when a test glob in these scripts matches no file.
 
 #### Scenario: A glob that matches nothing
 - **WHEN** a test glob in `package.json` names a folder with no `*.test.mts`

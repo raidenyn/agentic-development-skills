@@ -18,9 +18,12 @@ function filesUnder(dir: string): string[] {
   return out;
 }
 
-const assetRoots = ['agent-harness-hook-runtime', 'agent-harness-hooked-rules', 'agent-harness-verify-gate'].map(
-  (skill) => join(root, 'skills', skill, 'assets'),
-);
+const assetRoots = [
+  'agent-harness-hook-runtime',
+  'agent-harness-hooked-rules',
+  'agent-harness-instruction-files',
+  'agent-harness-verify-gate',
+].map((skill) => join(root, 'skills', skill, 'assets'));
 
 test('no test file ships under skills/*/assets or .agents/harness', () => {
   const shipped = [...assetRoots.flatMap(filesUnder), ...filesUnder(join(root, '.agents', 'harness'))];
