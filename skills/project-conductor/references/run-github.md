@@ -397,8 +397,7 @@ def not_ready:
   | if .isArchived == true then "not-task"
     elif $c == null or $c.__typename != "Issue" then "not-task"
     elif $c.state != "OPEN" then "closed"
-    elif ($c | firstline | test("^<!-- plan: [a-z0-9-]+/[a-z0-9-]+ -->$")) then "plan-item"
-    elif ($c | firstline | test("^<!-- task: [a-z0-9-]+/[a-z0-9-]+/[0-9]+ -->$") | not) then "not-task"
+    elif ($c | firstline | (test("^<!-- task: [a-z0-9-]+/[a-z0-9-]+/[0-9]+ -->$") or test("^<!-- plan: [a-z0-9-]+/[a-z0-9-]+ -->$")) | not) then "not-task"
     elif (.phase | val) == "Outline" then "outline"
     elif any($c.blockedBy.nodes[]; .state == "OPEN") then "blocker-open"
     elif (.status | val) == "Ready" then null
@@ -453,8 +452,7 @@ Reasons, and what the report says for each:
 
 | Reason | Report |
 |---|---|
-| `not-task` | Not a task: an item archived on the board (`isArchived` true; say "archived"), a pull request, a draft item, or an issue without a task key. Not handled. |
-| `plan-item` | A plan item. Not handled yet. |
+| `not-task` | Not a task: an item archived on the board (`isArchived` true; say "archived"), a pull request, a draft item, or an issue without a task key or plan marker. Not handled. |
 | `outline` | Phase Outline: an outline is never started. |
 | `closed` | The issue is closed. |
 | `blocker-open` | Blocked by the open issues the details command below names. |
@@ -489,13 +487,13 @@ Every line of Repair goes to `<work>/repair.tsv`, one per item, as `<repo>#<issu
 
 ### Repair scope
 
-Repair covers each open board issue that is not archived on the board, whose whole first line is a task key, and that is assigned to `<agent>` or has a non-empty "Run thread". An issue without a key is never touched. An issue labelled `blocked` is not repaired, but it is listed:
+Repair covers each open board issue that is not archived on the board, whose whole first line is a task key or a plan marker, and that is assigned to `<agent>` or has a non-empty "Run thread". An issue with neither a task key nor a plan marker is never touched. An issue labelled `blocked` is not repaired, but it is listed:
 
 ```bash
 cat > <work>/repair-scope.jq <<'EOF'
 def firstline: (.body // "") | (split("\n")[0] // "") | rtrimstr("\r");
 .[] | select(.isArchived != true and .content.__typename == "Issue" and .content.state == "OPEN")
-| select(.content | firstline | test("^<!-- task: [a-z0-9-]+/[a-z0-9-]+/[0-9]+ -->$"))
+| select(.content | firstline | (test("^<!-- task: [a-z0-9-]+/[a-z0-9-]+/[0-9]+ -->$") or test("^<!-- plan: [a-z0-9-]+/[a-z0-9-]+ -->$")))
 | (any(.content.assignees.nodes[]; .login == $agent)) as $mine
 | ((.runThread.text // "") != "") as $run
 | select($mine or $run or .content.assignees.totalCount > (.content.assignees.nodes | length))
@@ -805,11 +803,13 @@ jq -r '.fields[] | select(.name == "Run phase") | .id, (.options[] | select(.nam
 jq -r '.fields[] | select(.name == "Attempt" or .name == "Run thread") | "\(.name)\t\(.id)"' <work>/fields.json             # <attempt field>, <run thread field>
 ```
 
-The branch is `<type>/<issue>-<slug>`. `<type>` is `feat` for Phase Feature, Foundation, Migration or an empty Phase, `refactor` for Refactor, `fix` for Hardening and `chore` for Spike or Planning. The slug is the issue title lower-cased, every run of characters outside `a-z0-9` replaced by `-`, cut to 40 characters, with `-` trimmed at both ends. An empty slug gives `<type>/<issue>`:
+The branch is `<type>/<issue>-<slug>`. `<type>` is `feat` for Phase Feature, Foundation, Migration or an empty Phase, `refactor` for Refactor, `fix` for Hardening and `chore` for Spike, Planning or a plan item. The slug is the issue title lower-cased, every run of characters outside `a-z0-9` replaced by `-`, cut to 40 characters, with `-` trimmed at both ends. An empty slug gives `<type>/<issue>`:
 
 ```bash
 jq -r '.[0] | ((.phase.name // "") as $p
-    | if $p == "Refactor" then "refactor" elif $p == "Hardening" then "fix" elif $p == "Spike" or $p == "Planning" then "chore"
+    | ((.content.body // "") | (split("\n")[0] // "") | rtrimstr("\r") | test("^<!-- plan: [a-z0-9-]+/[a-z0-9-]+ -->$")) as $planitem
+    | if $planitem then "chore"
+      elif $p == "Refactor" then "refactor" elif $p == "Hardening" then "fix" elif $p == "Spike" or $p == "Planning" then "chore"
       elif $p == "" or $p == "Feature" or $p == "Foundation" or $p == "Migration" then "feat" else null end) as $type
   | (.content.title | ascii_downcase | gsub("[^a-z0-9]+"; "-") | .[0:40] | gsub("^-+|-+$"; "")) as $slug
   | if $type == null then error("no branch type for Phase \(.phase.name)") else

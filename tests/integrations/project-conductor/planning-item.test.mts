@@ -79,7 +79,7 @@ async function filter(items: object[]): Promise<FenceRun & { lines: string }> {
   return { ...run, lines };
 }
 
-test('ready filter starts a planning item and skips outline, plan item, untrusted', async () => {
+test('ready filter starts a planning item and skips outline, untrusted', async () => {
   const run = await filter([
     boardItem({ number: 1, phase: 'Planning' }),
     boardItem({ number: 2, phase: 'Outline' }),
@@ -89,7 +89,7 @@ test('ready filter starts a planning item and skips outline, plan item, untruste
   assert.equal(run.code, 0);
   assert.deepEqual(
     run.lines.split('\n').filter((line) => line !== ''),
-    ['o/r#1 start', 'o/r#2 skip outline', 'o/r#3 skip plan-item', 'o/r#4 skip untrusted'],
+    ['o/r#1 start', 'o/r#2 skip outline', 'o/r#3 start', 'o/r#4 skip untrusted'],
   );
 });
 
