@@ -236,6 +236,10 @@ Source: criteria
 - Reviewer for task 5.2: claudeAgent/claude-opus-5-5#medium failed (exit 1: You've hit your 5-hour limit · resets 5:40am (UTC) · out of usage credits); used ollama-cloud/deepseek-v4.1-flash:1017.
 - Reviewer for task 5.3: claudeAgent/claude-opus-5-5#medium failed (exit 1: You've hit your 5-hour limit · resets 5:40am (UTC) · out of usage credits); used ollama-cloud/deepseek-v4.1-flash:1017.
 - Reviewer for task 6.1: claudeAgent/claude-opus-5-5#medium failed (exit 1: You've hit your 5-hour limit · resets 5:40am (UTC) · out of usage credits); used ollama-cloud/deepseek-v4.1-flash:1017.
+- Head review (head): 1 round, reviewer claudeAgent/claude-opus-5-5#medium, clean, head
+  ab864d0cf5f52cf3cb14542e0e63660d9f2c429a. One low finding left as is: a value-less flag prints
+  `unknown argument --file` (or `--repo`) before the usage line instead of naming the missing value;
+  the spec's requirement (usage line, exit 2) is met.
 
 ## Open Questions
 
