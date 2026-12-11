@@ -19,7 +19,7 @@ Each release publishes versioned catalogs to [GitHub Pages](https://raidenyn.git
 | [`rfc-breakdown`](skills/rfc-breakdown/SKILL.md) | Turn an accepted feature RFC into a backlog that covers all its milestones: sort the milestones into ready and later, run `milestone-breakdown` only for the ready ones (usually the first), write outline tasks and a planning item for the rest, and check contracts and blockers across milestones. |
 | [`superspec-setup`](skills/superspec-setup/SKILL.md) | Onboard a repository to OpenSpec with the Superspec schema from the `raidenyn/superspec` fork (install stamp, decision policy file and reminder), and update a stamped copy by a three-way merge or migrate an unstamped, older or hand-edited one onto the fork. |
 | [`task-publishing`](skills/task-publishing/SKILL.md) | Publish the task files of a breakdown to a tracker and keep it in step. First target: a GitHub Project with issues, milestones, blocked-by links, sub-issues and Status, Phase and Area fields. |
-| [`task-run`](skills/task-run/SKILL.md) | The conductor protocol around the OpenSpec skill a task thread starts with: run mark, hand-offs, phase report, a review model changed during planning, asking the owner, parking a task that needs a device, one pull request per task, follow-up tasks, and the item run of a planning item. |
+| [`task-run`](skills/task-run/SKILL.md) | The conductor protocol around the OpenSpec skill a task thread starts with: run mark, hand-offs, phase report, a review model changed during planning, asking the owner, parking a task that needs a device, one pull request per task, follow-up tasks, the item run of a planning item, and closing a milestone with the owner's yes. |
 
 ## Install
 

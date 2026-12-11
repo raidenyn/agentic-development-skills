@@ -4,6 +4,8 @@ The commands of the rule "Work that does not fit becomes a follow-up task" of `S
 
 `<repo>` is the issue's `owner/name`. `<current>` is the current task's issue number and `<current url>` its URL, both from `Issue`. `<board owner>` and `<board n>` come from the `Board` line: `https://github.com/orgs/<board owner>/projects/<board n>` or `https://github.com/users/<board owner>/projects/<board n>`.
 
+In a close run, follow [the close-run variant](close-run.md#follow-up-in-a-close-run) instead: the follow-up is a sub-issue of the plan item, which it blocks, and it opens no pull request.
+
 Write every file of these steps outside the task's worktree, so that `git add -A` never commits one into the task's pull request. Run `mktemp -d` once, before step 1: the directory it prints is `<tmp>`, used by every later command, since a shell variable does not outlive its command. `<tmp>/keys.tsv` holds the keys, and `<body file>` is `<tmp>/body.md`.
 
 ## Order
