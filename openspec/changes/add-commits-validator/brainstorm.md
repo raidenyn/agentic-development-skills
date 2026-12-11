@@ -232,6 +232,10 @@ Source: criteria
 - Reviewer for task 4.1: claudeAgent/claude-opus-5-5#medium failed (exit 1: You've hit your 5-hour limit · resets 5:40am (UTC) · out of usage credits); used ollama-cloud/deepseek-v4.1-flash:1017.
 - Reviewer for task 4.2: claudeAgent/claude-opus-5-5#medium failed (exit 1: You've hit your 5-hour limit · resets 5:40am (UTC) · out of usage credits); used ollama-cloud/deepseek-v4.1-flash:1017.
 - Reviewer for task 4.2 re-review: claudeAgent/claude-opus-5-5#medium failed (exit 1: You've hit your 5-hour limit · resets 5:40am (UTC) · out of usage credits); used ollama-cloud/deepseek-v4.1-flash:1017.
+- Reviewer for task 5.1: claudeAgent/claude-opus-5-5#medium failed (exit 1: You've hit your 5-hour limit · resets 5:40am (UTC) · out of usage credits); used ollama-cloud/deepseek-v4.1-flash:1017.
+- Reviewer for task 5.2: claudeAgent/claude-opus-5-5#medium failed (exit 1: You've hit your 5-hour limit · resets 5:40am (UTC) · out of usage credits); used ollama-cloud/deepseek-v4.1-flash:1017.
+- Reviewer for task 5.3: claudeAgent/claude-opus-5-5#medium failed (exit 1: You've hit your 5-hour limit · resets 5:40am (UTC) · out of usage credits); used ollama-cloud/deepseek-v4.1-flash:1017.
+- Reviewer for task 6.1: claudeAgent/claude-opus-5-5#medium failed (exit 1: You've hit your 5-hour limit · resets 5:40am (UTC) · out of usage credits); used ollama-cloud/deepseek-v4.1-flash:1017.
 
 ## Open Questions
 
