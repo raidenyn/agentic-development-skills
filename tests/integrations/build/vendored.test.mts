@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const TOOLS = [
+  ['commits', 'agent-harness-commits'],
   ['hook-runtime', 'agent-harness-hook-runtime'],
   ['hooked-rules', 'agent-harness-hooked-rules'],
   ['instruction-files', 'agent-harness-instruction-files'],

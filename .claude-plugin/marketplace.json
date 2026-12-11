@@ -6,6 +6,12 @@
   "description": "Agent Skills for agentic software development. Each skill is installable as its own plugin.",
   "plugins": [
     {
+      "name": "agent-harness-commits",
+      "source": "./skills/agent-harness-commits",
+      "description": "Use when a repository's commit messages and PR titles must be checked against Conventional Commits with the copied commits validator: onboarding, updating or removing agent-harness-commits, configuring its commits settings (types, scope, limits, squash suffix, BREAKING CHANGE, config-conventional rules), or wiring its git hook, PR-title workflow or CI range check.",
+      "category": "development"
+    },
+    {
       "name": "agent-harness-hook-runtime",
       "source": "./skills/agent-harness-hook-runtime",
       "description": "Use when wiring agent hooks for Claude Code or OpenCode into a repo, writing a hook handler, or checking which hook events and capabilities the host supports.",

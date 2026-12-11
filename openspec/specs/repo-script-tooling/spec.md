@@ -6,7 +6,7 @@ The `skills.mts` and `pages-release.mts` command contract, the commit tools with
 ## Requirements
 
 ### Requirement: Skill tooling CLI
-`node scripts/skills.mts` SHALL provide the subcommands `validate`, `new <name> <description> [--category CATEGORY]`, `check-commit-msg [PATH] [--text TITLE]`, `install-hooks [--force]` and `build-pages --version X.Y.Z --out DIR`, with the same checks, messages, output files and exit codes as `scripts/skills.py`. The category defaults to `development`. The Pages slug comes from `GITHUB_REPOSITORY`, and falls back to `raidenyn/agentic-development-skills`.
+`node scripts/skills.mts` SHALL provide the subcommands `validate`, `new <name> <description> [--category CATEGORY]`, `check-commit-msg [PATH] [--text TITLE]`, `install-hooks [--force]` and `build-pages --version X.Y.Z --out DIR`, with the same checks, messages, output files and exit codes as `scripts/skills.py`, except that `check-commit-msg` runs the copied commit validator (capability `commit-validation`), which checks a multi-line `--text` as a header and a body instead of as one header, and fails with `error: .agents/harness.json: <problem>` on an invalid `commits` section. The category defaults to `development`. The Pages slug comes from `GITHUB_REPOSITORY`, and falls back to `raidenyn/agentic-development-skills`.
 
 #### Scenario: Validate this repository
 - **WHEN** `node scripts/skills.mts validate` runs on this repository
@@ -65,22 +65,26 @@ The `skills.mts` and `pages-release.mts` command contract, the commit tools with
 - **THEN** `check-commit-msg --text` accepts it when the header rule matches
 
 ### Requirement: Commit tooling runs without dependencies
-`check-commit-msg` and `install-hooks` SHALL run when `node_modules` is absent. Only the subcommands that read frontmatter SHALL load `yaml`. When `yaml` cannot be loaded, those subcommands MUST exit 1 with `yaml is required: pnpm install --frozen-lockfile`.
+`check-commit-msg` and `install-hooks` SHALL run when `node_modules` is absent. `check-commit-msg` SHALL load the copied validator `.agents/harness/commits/cli.mjs`, found from its own location in `scripts/skills/` with no git call, only when that subcommand runs, and pass the validator's exit code through: a path becomes `lint --file <path>` and `--text <title>` becomes `lint --title <title>`. Its own check for exactly one of PATH and `--text` SHALL print `error: pass exactly one of PATH or --text` and exit 1. When the copy is missing it SHALL print `error: .agents/harness/commits/cli.mjs is missing; run pnpm run harness:update` and exit 1. No other subcommand SHALL load the copy. Only the subcommands that read frontmatter SHALL load `yaml`. When `yaml` cannot be loaded, those subcommands MUST exit 1 with `yaml is required: pnpm install --frozen-lockfile`.
 
 #### Scenario: Fresh clone
-- **WHEN** `node scripts/skills.mts check-commit-msg --text "feat: x"` runs in a copy of `scripts/` with no `node_modules`
+- **WHEN** `node scripts/skills.mts check-commit-msg --text "feat: x"` runs in a copy of `scripts/` and `.agents/harness/commits/` with no `node_modules`
 - **THEN** it exits 0
 
 #### Scenario: Validate without dependencies
 - **WHEN** `node scripts/skills.mts validate` runs in a copy with no `node_modules` that has one skill and a `.claude-plugin/marketplace.json`
 - **THEN** it exits 1 and prints the install hint
 
+#### Scenario: Copy missing
+- **WHEN** `node scripts/skills.mts check-commit-msg --text "feat: x"` runs in a copy of `scripts/` without `.agents/harness/commits/`
+- **THEN** it prints the missing-copy error and exits 1
+
 ### Requirement: Commit-msg hook uses Node
-`.githooks/commit-msg` SHALL run `node "<top level>/scripts/skills.mts" check-commit-msg "$1"`.
+`.githooks/commit-msg` SHALL run `node "<top level>/.agents/harness/commits/cli.mjs" lint --file "$1"`, the copied commit validator.
 
 #### Scenario: Bad commit header
 - **WHEN** a commit with the message `update stuff` is made in a checkout after `install-hooks`
-- **THEN** the commit is refused with the invalid header message
+- **THEN** the commit is refused with the invalid header message from the copied validator
 
 ### Requirement: Pages release picker
 `node scripts/pages-release.mts` SHALL choose the release the Pages job deploys, by the same rules as `scripts/pages_release.py`. When the highest stable tag on `origin/main` other than `v0.0.0` has no published release, it MUST exit 1 and write nothing. Otherwise it MUST write `tag=<tag>` and `version=<version>` to `$GITHUB_OUTPUT` for the highest published stable tag on main, or `tag=` when there is none.
@@ -96,3 +100,18 @@ The `skills.mts` and `pages-release.mts` command contract, the commit tools with
 #### Scenario: Semver order
 - **WHEN** `v1.10.0` and `v1.9.0` are both on main and published
 - **THEN** it writes `tag=v1.10.0` and `version=1.10.0`
+
+### Requirement: PR-title workflow uses the copied validator
+`.github/workflows/pr-title.yml` SHALL check out the PR's base commit, never the PR's head, and SHALL run `node .agents/harness/commits/cli.mjs lint --title "$TITLE"` when that file exists there, else `node scripts/skills.mts check-commit-msg --text="$TITLE"`, the title passed only through the environment variable `TITLE`.
+
+#### Scenario: Base with the copy
+- **WHEN** the workflow step's `run` text runs in a checkout that has `.agents/harness/commits/cli.mjs`, with `TITLE` set to `update stuff`
+- **THEN** the copied validator rejects it and the step exits 1
+
+#### Scenario: Base without the copy
+- **WHEN** the same step runs in a checkout without `.agents/harness/commits/` whose `scripts/skills.mts` is a stub that records its arguments, as the base of the PR that adds the copy has its own checker there
+- **THEN** the stub receives `check-commit-msg` and `--text=<title>` with the title unchanged
+
+#### Scenario: The title stays data
+- **WHEN** `TITLE` holds shell syntax such as `feat: $(touch pwned)`
+- **THEN** no command in it runs

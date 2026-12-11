@@ -19,6 +19,7 @@ function filesUnder(dir: string): string[] {
 }
 
 const assetRoots = [
+  'agent-harness-commits',
   'agent-harness-hook-runtime',
   'agent-harness-hooked-rules',
   'agent-harness-instruction-files',

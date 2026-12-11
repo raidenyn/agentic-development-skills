@@ -21,5 +21,6 @@
     "legacy": {
       "CLAUDE.local.md": "personal instructions are not shared; put shared guidance in AGENTS.md"
     }
-  }
+  },
+  "commits": {}
 }

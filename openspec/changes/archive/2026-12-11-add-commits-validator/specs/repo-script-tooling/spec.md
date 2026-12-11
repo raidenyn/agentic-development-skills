@@ -1,0 +1,99 @@
+## MODIFIED Requirements
+
+### Requirement: Skill tooling CLI
+`node scripts/skills.mts` SHALL provide the subcommands `validate`, `new <name> <description> [--category CATEGORY]`, `check-commit-msg [PATH] [--text TITLE]`, `install-hooks [--force]` and `build-pages --version X.Y.Z --out DIR`, with the same checks, messages, output files and exit codes as `scripts/skills.py`, except that `check-commit-msg` runs the copied commit validator (capability `commit-validation`), which checks a multi-line `--text` as a header and a body instead of as one header, and fails with `error: .agents/harness.json: <problem>` on an invalid `commits` section. The category defaults to `development`. The Pages slug comes from `GITHUB_REPOSITORY`, and falls back to `raidenyn/agentic-development-skills`.
+
+#### Scenario: Validate this repository
+- **WHEN** `node scripts/skills.mts validate` runs on this repository
+- **THEN** it prints `<n> skill(s), 0 error(s), <w> warning(s)` and exits 0
+
+#### Scenario: A broken skill
+- **WHEN** a SKILL.md frontmatter `name` does not match its folder
+- **THEN** `validate` prints `error: skills/<dir>/SKILL.md: name '<name>' must match its directory '<dir>'` and exits 1
+
+#### Scenario: Frontmatter is YAML 1.1
+- **WHEN** a frontmatter value is an unquoted `yes`, `y` or `1e3`
+- **THEN** they are read as the boolean true, the string `y` and the string `1e3`, as PyYAML read them
+
+#### Scenario: Unknown tag
+- **WHEN** a frontmatter value carries an unknown tag such as `!foo x`
+- **THEN** `validate` reports `frontmatter is not valid YAML: …` for that skill and prints no library warning
+
+#### Scenario: Collection map key
+- **WHEN** a frontmatter mapping has a key that is a sequence (`? [a, b]`)
+- **THEN** `validate` reports `frontmatter is not valid YAML: …`, as PyYAML did, and prints no library warning
+
+#### Scenario: Non-ASCII description
+- **WHEN** `new` scaffolds a skill whose description contains `—`
+- **THEN** SKILL.md holds `—` inside the quoted description, as Python's `json.dumps` wrote it
+
+#### Scenario: Atomic catalog build
+- **WHEN** `build-pages` fails after it has started writing
+- **THEN** the output directory does not exist, and no `.build-*` directory is left next to it
+
+#### Scenario: Readable catalog
+- **WHEN** `build-pages` succeeds
+- **THEN** the output directory has mode `0755`
+
+#### Scenario: Title with a leading dash
+- **WHEN** `node scripts/skills.mts check-commit-msg --text=--help` runs
+- **THEN** the header checker receives `--help`, rejects it and exits 1
+
+#### Scenario: Option value split from a leading dash
+- **WHEN** `node scripts/skills.mts check-commit-msg --text -x` runs
+- **THEN** it prints `argument --text: expected one argument` after the usage line and exits 2, as argparse did
+
+#### Scenario: Help
+- **WHEN** `node scripts/skills.mts --help` or `node scripts/skills.mts validate -h` runs
+- **THEN** it prints the help to stdout and exits 0
+
+#### Scenario: Windows line endings
+- **WHEN** a SKILL.md uses CRLF line endings
+- **THEN** `validate` reads its frontmatter as it reads an LF file
+
+#### Scenario: Python-formatted values in messages
+- **WHEN** a SKILL.md frontmatter has no `name` key
+- **THEN** `validate` prints `name 'None' must match its directory '<dir>'`, as Python did
+
+#### Scenario: Lengths count code points
+- **WHEN** a PR title has 92 code points, some of them emoji
+- **THEN** `check-commit-msg --text` accepts it when the header rule matches
+
+### Requirement: Commit tooling runs without dependencies
+`check-commit-msg` and `install-hooks` SHALL run when `node_modules` is absent. `check-commit-msg` SHALL load the copied validator `.agents/harness/commits/cli.mjs`, found from its own location in `scripts/skills/` with no git call, only when that subcommand runs, and pass the validator's exit code through: a path becomes `lint --file <path>` and `--text <title>` becomes `lint --title <title>`. Its own check for exactly one of PATH and `--text` SHALL print `error: pass exactly one of PATH or --text` and exit 1. When the copy is missing it SHALL print `error: .agents/harness/commits/cli.mjs is missing; run pnpm run harness:update` and exit 1. No other subcommand SHALL load the copy. Only the subcommands that read frontmatter SHALL load `yaml`. When `yaml` cannot be loaded, those subcommands MUST exit 1 with `yaml is required: pnpm install --frozen-lockfile`.
+
+#### Scenario: Fresh clone
+- **WHEN** `node scripts/skills.mts check-commit-msg --text "feat: x"` runs in a copy of `scripts/` and `.agents/harness/commits/` with no `node_modules`
+- **THEN** it exits 0
+
+#### Scenario: Validate without dependencies
+- **WHEN** `node scripts/skills.mts validate` runs in a copy with no `node_modules` that has one skill and a `.claude-plugin/marketplace.json`
+- **THEN** it exits 1 and prints the install hint
+
+#### Scenario: Copy missing
+- **WHEN** `node scripts/skills.mts check-commit-msg --text "feat: x"` runs in a copy of `scripts/` without `.agents/harness/commits/`
+- **THEN** it prints the missing-copy error and exits 1
+
+### Requirement: Commit-msg hook uses Node
+`.githooks/commit-msg` SHALL run `node "<top level>/.agents/harness/commits/cli.mjs" lint --file "$1"`, the copied commit validator.
+
+#### Scenario: Bad commit header
+- **WHEN** a commit with the message `update stuff` is made in a checkout after `install-hooks`
+- **THEN** the commit is refused with the invalid header message from the copied validator
+
+## ADDED Requirements
+
+### Requirement: PR-title workflow uses the copied validator
+`.github/workflows/pr-title.yml` SHALL check out the PR's base commit, never the PR's head, and SHALL run `node .agents/harness/commits/cli.mjs lint --title "$TITLE"` when that file exists there, else `node scripts/skills.mts check-commit-msg --text="$TITLE"`, the title passed only through the environment variable `TITLE`.
+
+#### Scenario: Base with the copy
+- **WHEN** the workflow step's `run` text runs in a checkout that has `.agents/harness/commits/cli.mjs`, with `TITLE` set to `update stuff`
+- **THEN** the copied validator rejects it and the step exits 1
+
+#### Scenario: Base without the copy
+- **WHEN** the same step runs in a checkout without `.agents/harness/commits/` whose `scripts/skills.mts` is a stub that records its arguments, as the base of the PR that adds the copy has its own checker there
+- **THEN** the stub receives `check-commit-msg` and `--text=<title>` with the title unchanged
+
+#### Scenario: The title stays data
+- **WHEN** `TITLE` holds shell syntax such as `feat: $(touch pwned)`
+- **THEN** no command in it runs
