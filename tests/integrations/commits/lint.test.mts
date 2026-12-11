@@ -80,6 +80,8 @@ test('a range names the bad commit by its short sha and header', async () => {
 });
 
 test('a range passes a --no-ff merge and a fixup! commit', async () => {
+  // The merge message would pass the default pass pattern anyway; the exact-argv unit test in
+  // src/commits/cli.test.mts pins `--no-merges`, so this case proves the fixup! prefix too.
   const r = await repo();
   commit(r, 'feat: a');
   r.git('checkout', '-q', '-b', 'feature');

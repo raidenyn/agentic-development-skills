@@ -1,9 +1,11 @@
 // Generated from src/commits/lib/range.mts by scripts/build.mts. Do not edit.
 // The --range walk (design D1, D2): every commit of `git rev-list --reverse --no-merges <range>` in
 // the repo, oldest first, each checked through the same lint and printed with the commit's short sha
-// and header. A failing git command prints one error line and exits 1 before any finding.
+// and header. A failing git command prints one error line and exits 1; findings already printed for
+// earlier commits of the range stay.
 import { lintMessage } from './lint.mjs';
 import { printFindings } from './output.mjs';
+import { parseMessage } from './parse.mjs';
 
 // The share of the commit id every finding line starts with (spec "Output and exit codes").
 const SHORT_SHA = 7;
@@ -28,14 +30,11 @@ function git(run, repo, args, err) {
   return result.stdout;
 }
 
-/** The first non-blank line of a stored message, or '' when it has none. */
-function headerOf(message) {
-  return message.split('\n').find((line) => line.trim() !== '') ?? '';
-}
-
 /**
  * Lints every commit of range in repo, oldest first, each finding prefixed by the commit's first
- * seven id characters and the header git stored (design D2, spec "Output and exit codes").
+ * seven id characters and the header git stored (design D2, spec "Output and exit codes"). The
+ * prefix comes from the same parse as the findings, so a CRLF stored message cannot leave a stray
+ * carriage return before the colon.
  */
 export function lintRange(repo, range, s, io) {
   const list = git(io.run, repo, ['rev-list', '--reverse', '--no-merges', '--end-of-options', range], io.err);
@@ -44,7 +43,8 @@ export function lintRange(repo, range, s, io) {
   for (const sha of list.split('\n').filter((line) => line !== '')) {
     const message = git(io.run, repo, ['log', '-1', '--format=%B', sha], io.err);
     if (message === null) return 1;
-    const prefix = `${sha.slice(0, SHORT_SHA)} ${headerOf(message)}: `;
+    const header = parseMessage(message, 'range').header ?? '';
+    const prefix = `${sha.slice(0, SHORT_SHA)} ${header}: `;
     if (printFindings(lintMessage(message, 'range', s), io.err, prefix) !== 0) code = 1;
   }
   return code;
