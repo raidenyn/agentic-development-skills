@@ -167,6 +167,16 @@ Source: criteria
   - **End.** Planning item: `item-run.md` step 9. Plan item: `close-run.md` step 6. Both: `run-github.md` › Settle › Per item.
   - **Waiting.** Planning item: `item-run.md` step 7. Plan item: `close-run.md` step 3. Both: `task-run` › Ask the owner, with `blocked` and the freed slot of `run-github.md` › Claim › Slots.
 
+### Apply reviews
+
+- Reviewer: claudeAgent/claude-fable-5-2#medium for apply reviews, head review (owner instruction: "Use claudeAgent/claude-fable-5-2#medium for review.")
+- Task 1 (Ready filter, Repair, branch): 1 round, clean, 5 low (builder fields kept for later tasks, brief-mandated helper duplication, Repair's run-thread-only case untested, long fence lines).
+- Task 2 (close instruction, Judge, Settle, Resume, Restart): 1 round, clean, 7 low (Settle prose order, plan-marker/Phase precedence only in the places that matter, `# Settle kind` marker not asserted, dead `null` branch, a misleading test name, Judge ordering not pinned, helper duplication).
+- Task 3 (close run): 2 rounds. Round 1: 1 high (the sub-issue read-back was unpaginated), fixed; 6 low. Round 2 re-review: all addressed, 1 low (a dangling "line above"), fixed.
+- Task 4 (breakdown skills): 1 round, clean, 5 low (a loose step attribution, `close-run.md` cited without `task-run`, a dense sentence, the automation read's purpose unstated, the pre-existing line-count warning).
+- Task 5 (checks and the contract check): 1 round, clean, 2 low (the older pre-implementation map also said "for the pull request"; bare file names in the record).
+- Whole-branch review: round 1, 0 critical and 0 high, 9 low; all nine fixed in one fix wave, and the scoped re-review (round 2) found `0 critical, 0 high, 0 low`.
+
 ## Open Questions
 
 None.
