@@ -177,6 +177,13 @@ Source: criteria
 - Task 5 (checks and the contract check): 1 round, clean, 2 low (the older pre-implementation map also said "for the pull request"; bare file names in the record).
 - Whole-branch review: round 1, 0 critical and 0 high, 9 low; all nine fixed in one fix wave, and the scoped re-review (round 2) found `0 critical, 0 high, 0 low`.
 
+### Finalize
+
+- Head review: 1 round, clean, on claudeAgent/claude-fable-5-2#medium, at head `38ead79d`, before the listings commit. Round 1: 0 critical, 0 high, 2 low, both left open with a ruling:
+  - Low 1 (a restart can take a superseded yes as given: the restart rule never reads what the newest answer said). Ruling: not changed in this pull request, because closing that hole needs the "Close run: restart" requirement's conditions to change, which is a spec-logic change after the archive and belongs to a follow-up task (recorded in the pull request under "Work discovered"). It needs three rare events at once and is reversible. If wrong: a rare close follows a later "no", until the follow-up lands.
+  - Low 2 (no test pins the `### Milestone close` headings the close run's skills check depends on). Ruling: left open; adding the test means a code commit after the head review and a further review round, for a gap the head review classed non-blocking. If wrong: a later rename makes every close run stop before its mark.
+- Verify: PASS_WITH_WARNINGS; archive `openspec/changes/archive/2026-12-11-prepare-milestone-close/`, specs synced: yes.
+
 ## Open Questions
 
 None.
