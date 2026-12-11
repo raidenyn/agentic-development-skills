@@ -3,13 +3,9 @@
 // and the conventional rules report them. Pure: no file system and no git, so every rule has a unit
 // test over an in-memory message.
 import { checkBase } from './base.mjs';
+import { bodyFindings } from './body.mjs';
 import { parseMessage } from './parse.mjs';
 import { passPatterns } from './settings.mjs';
-
-// Task 3.1 fills this in: the body rules of design D5 add their findings after the base check.
-function bodyFindings(_parsed, _s) {
-  return [];
-}
 
 // Task 4.2 fills this in: the twelve conventional rules of design D6 report in alphabetical order.
 function conventionalFindings(_parsed, _s, _limit) {
@@ -27,5 +23,9 @@ export function lintMessage(text, mode, s, commentChar = '#') {
   if (header === null) return [];
   if (mode !== 'title' && passPatterns(s).some((pattern) => pattern.test(header))) return [];
   const limit = mode === 'title' ? s.titleMax : s.headerMax;
-  return [...checkBase(header, limit, s), ...bodyFindings(parsed, s), ...conventionalFindings(parsed, s, limit)];
+  return [
+    ...checkBase(header, limit, s),
+    ...bodyFindings(parsed, s, header),
+    ...conventionalFindings(parsed, s, limit),
+  ];
 }

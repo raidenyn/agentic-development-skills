@@ -2,16 +2,12 @@
 // and the conventional rules report them. Pure: no file system and no git, so every rule has a unit
 // test over an in-memory message.
 import { checkBase } from './base.mts';
+import { bodyFindings } from './body.mts';
 import type { Finding } from './lint.types.mts';
 import { parseMessage } from './parse.mts';
 import type { Mode, Parsed } from './parse.types.mts';
 import { passPatterns } from './settings.mts';
 import type { Settings } from './settings.types.mts';
-
-// Task 3.1 fills this in: the body rules of design D5 add their findings after the base check.
-function bodyFindings(_parsed: Parsed, _s: Settings): Finding[] {
-  return [];
-}
 
 // Task 4.2 fills this in: the twelve conventional rules of design D6 report in alphabetical order.
 function conventionalFindings(_parsed: Parsed, _s: Settings, _limit: number): Finding[] {
@@ -29,5 +25,9 @@ export function lintMessage(text: string, mode: Mode, s: Settings, commentChar =
   if (header === null) return [];
   if (mode !== 'title' && passPatterns(s).some((pattern) => pattern.test(header))) return [];
   const limit = mode === 'title' ? s.titleMax : s.headerMax;
-  return [...checkBase(header, limit, s), ...bodyFindings(parsed, s), ...conventionalFindings(parsed, s, limit)];
+  return [
+    ...checkBase(header, limit, s),
+    ...bodyFindings(parsed, s, header),
+    ...conventionalFindings(parsed, s, limit),
+  ];
 }
