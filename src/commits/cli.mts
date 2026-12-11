@@ -38,10 +38,12 @@ const fail = (err: Io['err'], lines: string[]): number => {
   print(err, lines);
   return 1;
 };
-const usage = (err: Io['err'], line: string): number => {
-  print(err, [line]);
+const usage = (err: Io['err'], lines: string[]): number => {
+  print(err, lines);
   return 2;
 };
+const usageLines = (parsed: { usage: string; error?: string }): string[] =>
+  parsed.error === undefined ? [parsed.usage] : [parsed.error, parsed.usage];
 
 // From the copied folder (<repo>/.agents/harness/commits) the repo is three levels up; otherwise
 // the git checkout around the working directory.
@@ -93,7 +95,7 @@ function check(repoRoot: string, io: Io): number {
 // Task 2.3 fills this in: lint checks the parsed input and prints its findings. Until then it names
 // the inputs it takes and refuses with the usage line.
 function lint(_input: LintInput | undefined, io: Io): number {
-  return usage(io.err, LINT_USAGE);
+  return usage(io.err, [LINT_USAGE]);
 }
 
 /** The kind of input a lint flag names, or null for another flag. */
@@ -104,12 +106,13 @@ function lintKind(flag: string): LintInput['kind'] | null {
   return null;
 }
 
-// install, update and check take only `--repo DIR`; the next argument is always its value, and a
-// flag without one is usage.
+// install, update and check take only `--repo DIR`; the next argument is always its value, and an
+// argument they do not take (a value-less `--repo` included) is named before the usage line.
 function parseRepoArgs(rest: string[], command: string): Parsed {
   const parsed: { command: string; repo?: string } = { command };
   for (let i = 0; i < rest.length; i++) {
-    if (rest[i] !== '--repo' || rest[i + 1] === undefined) return { usage: USAGE };
+    const arg = rest[i] as string;
+    if (arg !== '--repo' || rest[i + 1] === undefined) return { usage: USAGE, error: `unknown argument ${arg}` };
     parsed.repo = resolve(rest[++i] as string);
   }
   return parsed;
@@ -122,16 +125,16 @@ function parseLintArgs(rest: string[]): Parsed {
   for (let i = 0; i < rest.length; i++) {
     const flag = rest[i] as string;
     const value = rest[i + 1];
-    if (value === undefined) return { usage: LINT_USAGE };
+    if (value === undefined) return { usage: LINT_USAGE, error: `unknown argument ${flag}` };
     const kind = lintKind(flag);
     if (kind !== null) {
-      if (parsed.input !== undefined) return { usage: LINT_USAGE };
+      if (parsed.input !== undefined) return { usage: LINT_USAGE, error: 'at most one of --file, --title and --range' };
       parsed.input = { kind, value };
     } else if (flag === '--repo') parsed.repo = resolve(value);
-    else return { usage: LINT_USAGE };
+    else return { usage: LINT_USAGE, error: `unknown argument ${flag}` };
     i++;
   }
-  if (parsed.input === undefined) return { usage: LINT_USAGE };
+  if (parsed.input === undefined) return { usage: LINT_USAGE, error: 'one of --file, --title or --range is required' };
   return parsed;
 }
 
@@ -155,7 +158,7 @@ export async function main(
 ): Promise<number> {
   const io: Io = { out, err, run };
   const parsed = parseArgs(argv);
-  if ('usage' in parsed) return usage(io.err, parsed.usage);
+  if ('usage' in parsed) return usage(io.err, usageLines(parsed));
   const repoRoot = parsed.repo ?? defaultRepo();
   switch (parsed.command) {
     case 'install':
@@ -166,7 +169,7 @@ export async function main(
     case 'lint':
       return lint(parsed.input, io);
     default:
-      return usage(io.err, USAGE);
+      return usage(io.err, [USAGE]);
   }
 }
 

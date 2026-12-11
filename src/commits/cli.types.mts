@@ -21,5 +21,5 @@ export interface Io {
 /** The one input `lint` checks: a commit message file, a title (and body) or a git range. */
 export type LintInput = { kind: 'file' | 'title' | 'range'; value: string };
 
-/** The parsed argv, or the usage line a bad one prints before exiting 2. */
-export type Parsed = { command: string; input?: LintInput; repo?: string } | { usage: string };
+/** The parsed argv, or the usage line (and the argument's name) a bad one prints before exiting 2. */
+export type Parsed = { command: string; input?: LintInput; repo?: string } | { usage: string; error?: string };

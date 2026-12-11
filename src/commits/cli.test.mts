@@ -44,11 +44,38 @@ test('parseArgs takes a repo before the range', () => {
   });
 });
 
-for (const argv of [['lint', '--file', 'a', '--title', 'b'], ['lint'], ['lint', '--title'], ['lint', '--bogus', 'x']]) {
-  test(`parseArgs refuses ${argv.join(' ')} with the lint usage`, () => {
-    assert.deepEqual(parseArgs(argv), { usage: LINT_USAGE });
+test('parseArgs refuses two lint inputs', () => {
+  assert.deepEqual(parseArgs(['lint', '--file', 'a', '--title', 'b']), {
+    usage: LINT_USAGE,
+    error: 'at most one of --file, --title and --range',
   });
-}
+});
+
+test('parseArgs refuses lint without an input', () => {
+  assert.deepEqual(parseArgs(['lint']), {
+    usage: LINT_USAGE,
+    error: 'one of --file, --title or --range is required',
+  });
+});
+
+test('parseArgs names a value-less lint flag', () => {
+  assert.deepEqual(parseArgs(['lint', '--title']), { usage: LINT_USAGE, error: 'unknown argument --title' });
+});
+
+test('parseArgs names an unknown lint argument', () => {
+  assert.deepEqual(parseArgs(['lint', '--bogus', 'x']), { usage: LINT_USAGE, error: 'unknown argument --bogus' });
+});
+
+test('parseArgs names a bad install argument and a value-less repo', () => {
+  assert.deepEqual(parseArgs(['check', '--bogus']), { usage: USAGE, error: 'unknown argument --bogus' });
+  assert.deepEqual(parseArgs(['check', '--repo']), { usage: USAGE, error: 'unknown argument --repo' });
+});
+
+test('main names the bad argument before the usage line and exits 2', async () => {
+  const result = await run(['check', '--bogus']);
+  assert.equal(result.code, 2);
+  assert.deepEqual(result.stderr, `unknown argument --bogus\n${USAGE}\n`);
+});
 
 test('an unknown command exits 2 with the usage line', async () => {
   const result = await run(['frob']);
