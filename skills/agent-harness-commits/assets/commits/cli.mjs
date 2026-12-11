@@ -8,6 +8,9 @@ import { basename, dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { checkTool, ensureSection, installTool, requireNode24 } from './lib/install.mjs';
 import { isWorkTree, showToplevel } from './lib/state.mjs';
+import { lintMessage } from './lib/lint.mjs';
+import { gitCommentChar, readCommitFile } from './lib/message.mjs';
+import { printFindings } from './lib/output.mjs';
 import { realRun } from './lib/run.mjs';
 import { NO_SECTION, readSettings, TOOL } from './lib/settings.mjs';
 
@@ -84,9 +87,42 @@ function check(repoRoot, io) {
   return ok(io.out, [`${TOOL}: ok`]);
 }
 
-// Task 2.3 fills this in: lint checks the parsed input and prints its findings. Until then it names
-// the inputs it takes and refuses with the usage line.
-function lint(_input, io) {
+// Any settings problem prints one `error: .agents/harness.json: <problem>` line per problem and
+// checks nothing (design D3).
+function settingsError(errors, io) {
+  return fail(
+    io.err,
+    errors.map((e) => `error: ${CONFIG}: ${e}`),
+  );
+}
+
+// --file reads and decodes its file before anything else, so a read error wins over a settings one,
+// and only then looks up git's comment character in the working directory (design D2).
+function lintFile(path, repoRoot, io) {
+  let text;
+  try {
+    text = readCommitFile(path);
+  } catch (err) {
+    return fail(io.err, [`error: cannot read ${path}: ${errText(err)}`]);
+  }
+  const { settings, errors } = readSettings(repoRoot);
+  if (errors.length) return settingsError(errors, io);
+  const findings = lintMessage(text, 'file', settings, gitCommentChar(process.cwd(), io.run));
+  return printFindings(findings, io.err);
+}
+
+// --title checks the argument itself: no pass patterns, no comment lines and no git (design D2), so
+// only a settings problem can come before its findings.
+function lintTitle(text, repoRoot, io) {
+  const { settings, errors } = readSettings(repoRoot);
+  if (errors.length) return settingsError(errors, io);
+  return printFindings(lintMessage(text, 'title', settings), io.err);
+}
+
+// Task 2.3 checks --file and --title. Task 5.1 adds --range; until then it names the usage line.
+function lint(input, repoRoot, io) {
+  if (input?.kind === 'file') return lintFile(input.value, repoRoot, io);
+  if (input?.kind === 'title') return lintTitle(input.value, repoRoot, io);
   return usage(io.err, [LINT_USAGE]);
 }
 
@@ -155,7 +191,7 @@ export async function main(
     case 'check':
       return check(repoRoot, io);
     case 'lint':
-      return lint(parsed.input, io);
+      return lint(parsed.input, repoRoot, io);
     default:
       return usage(io.err, [USAGE]);
   }
