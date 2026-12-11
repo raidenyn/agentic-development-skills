@@ -47,7 +47,7 @@ After the mark, every stop or question for the person is asked by [Ask the owner
 
 ## Follow-up in a close run
 
-[follow-up-github.md](follow-up-github.md), in its Order, changed so. `<plan issue>` is the run's own plan item, the `Issue` of the line above.
+[follow-up-github.md](follow-up-github.md), in its Order, changed so. `<plan issue>` is the run's own plan item, the `<issue>` of the intro.
 
 1. **Read the keys.** The key's prefix is the plan marker's `<rfc-slug>/<milestone-slug>`, so the key is `<!-- task: <rfc-slug>/<milestone-slug>/<next> -->`, with `<next>` one above the highest number under it, and the plan item's milestone is read as step 1 says.
 2. **Reuse, then create.** Before creating the issue, look for an issue under the prefix with the follow-up's title and reuse it, so a restarted attempt never creates it twice. Create it in the plan item's repository and tracker milestone, with the design constraints of the milestone plan: the RFC link and the milestone.
