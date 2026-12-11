@@ -711,6 +711,7 @@ test('publishes the harness assets from the real repo', async () => {
     index.skills.map((entry: any): [string, string[]] => [entry.name, entry.files]),
   );
   for (const skill of [
+    'agent-harness-commits',
     'agent-harness-hook-runtime',
     'agent-harness-hooked-rules',
     'agent-harness-instruction-files',

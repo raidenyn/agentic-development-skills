@@ -11,6 +11,7 @@ export const ASSETS = {
   verifyGate: join(root, 'skills', 'agent-harness-verify-gate', 'assets', 'verify-gate'),
   hookedRules: join(root, 'skills', 'agent-harness-hooked-rules', 'assets', 'hooked-rules'),
   instructionFiles: join(root, 'skills', 'agent-harness-instruction-files', 'assets', 'instruction-files'),
+  commits: join(root, 'skills', 'agent-harness-commits', 'assets', 'commits'),
 };
 
 /** Imports a built `.mjs` module by its computed path. Cast the result to the source module's type. */
