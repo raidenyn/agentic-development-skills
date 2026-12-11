@@ -38,7 +38,7 @@
       }
     },
     "hooked-rules": {
-      "version": "0.11.0",
+      "version": "0.12.0",
       "files": {
         "cli.mjs": "929c135fb6e71f28c51991018b20352bb7292f57262dd515d8eecc6872fe35fc",
         "handler.mjs": "6b2908ef748e0bff4f4bdf0589dfba33979741e47a943cdc871fb2d0202dd2d5",
@@ -56,14 +56,14 @@
         "lib/mask.mjs": "4ecedc753bcf4cc70ee6e40ce85c7fb2dfb58930b5ac6c83ec29b6798d3b7006",
         "lib/pointers.mjs": "64288598685ae514f0b54ff42c6fe6e7f343914137a49b87e5789c0f088aa61d",
         "lib/rules.mjs": "448d3085c3f9e5143b6e24546e8dfb7d77ef912116e2b47dcf07a92303e8c266",
-        "lib/run-mark.mjs": "3d5953f07ac5284da994446da360b7002cf8146b5ce9aca41fe73f7b82fb3382",
+        "lib/run-mark.mjs": "54792cd3b3d52234db4d8919cf1194ffc7a03806f5479435adddf7ddedad1b77",
         "lib/selector.mjs": "1ae9b4b6b9c2f4b414828b02a054fa086ebc46236344fe0c7a4480774f2122d8",
         "lib/session.mjs": "36f4dece50fc244b6eaeeae08bc2763e2b3700d22c14f1ca9557bcd14e2140aa",
         "lib/state.mjs": "c025d951d0bfc85d7f5d39ec7bbf818553eb6171f1fd8050583d4b03fdeeea10",
         "lib/stops-config.mjs": "0ef7eb22493df499216f42a483c8b0bdc5cca858116f57f04623fc796250636f",
         "lib/stops.mjs": "5a3125ef526ae3da877b591ae970d78c104dbf5b077d007f452323f8aecb06f9",
         "lib/telemetry.mjs": "048a6185db44c1cd34d099b7856df1018dcbcbb03bd5347571c623769caf9c64",
-        "tool.json": "7e0322e1b2fd80658825715a6c95cc781774480949c6249cbdc5cd31a0b0390e"
+        "tool.json": "fdafa96cff5ad79feee962d801b08ec4ed5f938de124355a9e5bf7fea55d3db3"
       }
     },
     "verify-gate": {

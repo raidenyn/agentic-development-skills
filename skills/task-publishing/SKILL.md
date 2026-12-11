@@ -48,6 +48,26 @@ Pick the one the request calls for.
 - **A run can be repeated.** Every step checks what exists before it writes, so a run that stopped half-way is finished by running it again.
 - **English by default.** Write in another language only when the person explicitly asks.
 
+## In a conductor run
+
+Applies when `$(git rev-parse --git-dir)/agent-harness/conductor-run.json` exists; otherwise nothing here applies. Only the session that wrote the mark asks and publishes; a child returns its questions and findings. These win over owner waits written in a planning item's Steps.
+
+### Approval and the dry run
+
+Rules "The person approved the tasks before you publish" and "Dry run first" are not waited for in Publish and Replace outlines. The dry run is still prepared, posted as a comment on the planning item (`Dry run of the unasked publish.` then the dry run) before the first write, and repeated in the thread's last message. Anything other than creations, the replacement's own changes (Replace outlines steps 2 to 7) and, in a restarted attempt, the earlier attempts' own work is asked under `openspec/decision-policy.md`.
+
+### The board
+
+The project questions of [references/github-project.md](references/github-project.md) › "Before the first write" — a new or an existing project, and its title — are answered by the instruction's `Board`, which the person named and so confirmed. A project or a milestone found only by its title ("Markers") is a question.
+
+### Board automation
+
+Status's "Ask the person once whether the board has automation" is not asked. It is read from the planning item's own repository: yes when a workflow under `.github/workflows/` runs `scripts/project-ready.mts`, the `PROJECT_NUMBERS` variable of the environment that workflow names (`gh api repos/<repo>/environments/<env>/variables/PROJECT_NUMBERS --jq .value`), or the repository variable when the workflow has no `environment:` (`repos/<repo>/actions/variables/PROJECT_NUMBERS`), lists this board's number, and the board's owner is the repository's owner (the workflow passes `PROJECT_OWNER: github.repository_owner`); no when a workflow or its variable is missing or unreadable, when the repository has no `scripts/project-ready.mts`, or when the owners differ. With no, the offered refresh is declined, not made, and the dry run says so. With yes, a conditioned item in Ready counts as confirmed, as the run's own item does.
+
+### Status moves
+
+The Ready check of Status moves no Status of an existing item in a conductor run: an item that fails either half (an open condition, or a blocker closed for another reason than completed, which the conductor's Ready rule counts as closed) is only reported, in the dry run and the thread's last message. Creations get Status by the rule as always.
+
 ## What is published
 
 **One board per RFC** (or an existing board the person names), with:

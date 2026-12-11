@@ -399,7 +399,6 @@ def not_ready:
     elif $c.state != "OPEN" then "closed"
     elif ($c | firstline | test("^<!-- plan: [a-z0-9-]+/[a-z0-9-]+ -->$")) then "plan-item"
     elif ($c | firstline | test("^<!-- task: [a-z0-9-]+/[a-z0-9-]+/[0-9]+ -->$") | not) then "not-task"
-    elif (.phase | val) == "Planning" then "planning"
     elif (.phase | val) == "Outline" then "outline"
     elif any($c.blockedBy.nodes[]; .state == "OPEN") then "blocker-open"
     elif (.status | val) == "Ready" then null
@@ -456,7 +455,7 @@ Reasons, and what the report says for each:
 |---|---|
 | `not-task` | Not a task: an item archived on the board (`isArchived` true; say "archived"), a pull request, a draft item, or an issue without a task key. Not handled. |
 | `plan-item` | A plan item. Not handled yet. |
-| `planning`, `outline` | Phase Planning or Outline. Planning items are not handled yet. |
+| `outline` | Phase Outline: an outline is never started. |
 | `closed` | The issue is closed. |
 | `blocker-open` | Blocked by the open issues the details command below names. |
 | `not-ready` | Status is not "Ready". |
@@ -689,7 +688,21 @@ Take the items one at a time. `<run thread>` is the third column.
      | unique_by(.number) | if length == 0 then "none" else "merged \(map(.merged_at) | max) \(map("#\(.number)") | join(" "))" end' <work>/merged-$f.json
    ```
 
-   `none`: write `none` to `settle.tsv`. Nothing is written. A pull request without `Closes` is found too.
+   `none`: write `none` to `settle.tsv` and nothing else, unless the board item's Phase is Planning: then the issue is read again and its own fence decides, since a closed item run has no pull request. Any other Phase keeps `none` with no extra call. A pull request without `Closes` is found too.
+
+```bash
+gh issue view <issue> --repo <repo> --json state,stateReason > <work>/settle-issue-<f>.json; echo "exit $?"
+```
+
+   `<f>` is `<owner>-<name>-<issue>`, as in the first fence. An exit other than 0 is `unknown`, "the issue could not be read": skip the item, and never read it as closed. `<Phase>` is `.phase.name` of the item in `<work>/board.json`. Then:
+
+```bash
+jq -r --arg phase '<Phase>' 'if $phase != "Planning" then "none"
+  elif .state == "CLOSED" then "item-closed \(.stateReason // "")"
+  else "none" end' <work>/settle-issue-<f>.json
+```
+
+   `item-closed <reason>` goes on to step 4, with the detail "item run closed without a pull request (<reason>)": step 3 does not apply, since there is no merge, and every close reason settles, `COMPLETED` when the run ended itself and any other when the owner ended it. `none`: write `none` to `settle.tsv`, as above; nothing is written. The `<branch>` is not deleted.
 3. **Read the issue again,** and decide by its state:
 
    ```bash
@@ -703,7 +716,7 @@ Take the items one at a time. `<run thread>` is the third column.
    - **Open, merged earlier:** one task, one issue, one pull request was broken. Unless `blocked=true`, write [Stop without a report](#stop-without-a-report) with `Step: Settle.` and the reason "merged without closing its issue". A failed stop write ends the item here: the thread is not settled, so the next wake tries again. Then go on to step 4.
 4. **Settle the thread,** unless `<settled>` is already true: call `t3_thread_organize` with `action` `settle` and `threadId` `<run thread>`. Read back with `t3_thread_read`: `thread.settled` is true.
 
-Step 3 runs whatever the thread's state, so a wake that died between settling and labelling is finished by the next one. Nothing else on the board changes. The actions are `settled`, `already-settled`, `labelled` (with the settle that followed), `wait`, `none`, `skip`, `unknown` and `failed`.
+Step 3 runs whatever the thread's state, so a wake that died between settling and labelling is finished by the next one. Nothing else on the board changes. The actions are `settled`, `already-settled`, `labelled` (with the settle that followed), `wait`, `none`, `skip`, `unknown` and `failed`; the `settled` or `already-settled` of an item run carries the detail "item run closed without a pull request (<reason>)".
 
 ## Read again
 
@@ -792,11 +805,11 @@ jq -r '.fields[] | select(.name == "Run phase") | .id, (.options[] | select(.nam
 jq -r '.fields[] | select(.name == "Attempt" or .name == "Run thread") | "\(.name)\t\(.id)"' <work>/fields.json             # <attempt field>, <run thread field>
 ```
 
-The branch is `<type>/<issue>-<slug>`. `<type>` is `feat` for Phase Feature, Foundation, Migration or an empty Phase, `refactor` for Refactor, `fix` for Hardening and `chore` for Spike. The slug is the issue title lower-cased, every run of characters outside `a-z0-9` replaced by `-`, cut to 40 characters, with `-` trimmed at both ends. An empty slug gives `<type>/<issue>`:
+The branch is `<type>/<issue>-<slug>`. `<type>` is `feat` for Phase Feature, Foundation, Migration or an empty Phase, `refactor` for Refactor, `fix` for Hardening and `chore` for Spike or Planning. The slug is the issue title lower-cased, every run of characters outside `a-z0-9` replaced by `-`, cut to 40 characters, with `-` trimmed at both ends. An empty slug gives `<type>/<issue>`:
 
 ```bash
 jq -r '.[0] | ((.phase.name // "") as $p
-    | if $p == "Refactor" then "refactor" elif $p == "Hardening" then "fix" elif $p == "Spike" then "chore"
+    | if $p == "Refactor" then "refactor" elif $p == "Hardening" then "fix" elif $p == "Spike" or $p == "Planning" then "chore"
       elif $p == "" or $p == "Feature" or $p == "Foundation" or $p == "Migration" then "feat" else null end) as $type
   | (.content.title | ascii_downcase | gsub("[^a-z0-9]+"; "-") | .[0:40] | gsub("^-+|-+$"; "")) as $slug
   | if $type == null then error("no branch type for Phase \(.phase.name)") else
@@ -848,14 +861,14 @@ jq -r '.[0] | "assignees=\([.content.assignees.nodes[].login] | join(",")) statu
 
    ```json
    {"title": "<repo>#<issue> attempt 1",
-    "message": "<the start instruction>",
+    "message": "<the start instruction, or the planning instruction when Phase is Planning>",
     "projectId": "<project of repo>",
     "modelSelection": <plan model>,
     "workspaceStrategy": {"type": "worktree", "baseRef": "origin/<branch>", "branch": "<branch>", "startFromOrigin": true},
     "clientRequestId": "<repo>#<issue> attempt 1"}
    ```
 
-   The start instruction is in [Instructions](#instructions). `<c>` is the plan model's command character. `clientRequestId` is the launch key as is: a repeated launch with the same key returns the same thread, so after an error or a lost answer, launch again with the same arguments. The answer holds `threadId`. Read back with `t3_thread_read` on that id: `title` is the launch key and `branch` is `<branch>`.
+   The start or planning instruction is in [Instructions](#instructions). `<c>` is the plan model's command character. `clientRequestId` is the launch key as is: a repeated launch with the same key returns the same thread, so after an error or a lost answer, launch again with the same arguments. The answer holds `threadId`. Read back with `t3_thread_read` on that id: `title` is the launch key and `branch` is `<branch>`.
 
 7. "Run thread". Read back: `run-thread=<threadId>`.
 
@@ -963,8 +976,10 @@ Then, with `<branch>` empty when there is no claimed branch:
 
 ```bash
 jq -r --arg branch '<branch>' --slurpfile prs <work>/prs-<f>.json '(.[0].runPhase.name // "") as $p
+  | (.[0].phase.name // "") as $kind
   | [$prs[0][] | select(.isCrossRepository == false)] as $own
-  | if $p == "" or $p == "plan" then "plan"
+  | if $kind == "Planning" then (if $p == "" or $p == "plan" then "plan" else "stop an item run resumes only in plan, not \($p)" end)
+    elif $p == "" or $p == "plan" then "plan"
     elif ($p | IN("implement", "care") | not) then "stop Run phase \($p) cannot be resumed"
     elif $branch == "" then "stop Run phase is \($p), but the item has no claimed branch"
     elif any($own[]; .state == "OPEN") then $p
@@ -973,7 +988,7 @@ jq -r --arg branch '<branch>' --slurpfile prs <work>/prs-<f>.json '(.[0].runPhas
     else $p end' <work>/restart-<f>.json
 ```
 
-`plan` uses the plan model and the [Start](#start) instruction. `implement` and `care` use the implement model and the [Apply](#apply) instruction, and they need the **head** and the **change folder**:
+`plan` uses the plan model and the [Start](#start) instruction, or the [planning instruction](#planning) (its own attempt paragraph) for a Phase Planning item. `implement` and `care` use the implement model and the [Apply](#apply) instruction, and they need the **head** and the **change folder**:
 
 ```bash
 gh api repos/<repo>/git/ref/heads/<branch> --jq .object.sha 2> <work>/err       # <head>
@@ -1012,7 +1027,7 @@ These reads run once the mode is known, before any write. The head and the folde
 Each of these must hold, else the restart stops with the reason and writes nothing:
 
 - `restart-<f>.json` holds one item, and its issue is open.
-- Run the [Ready filter](#ready-filter) on `restart-<f>.json`, the snapshot every write uses, and read its line as the [Judge](#judge) does: its third word, else its second, must not be `not-task`, `closed`, `plan-item`, `planning` or `outline`. An item archived on the board or stripped of its task key since the board read prints `not-task` there and stops the restart; the board read's `<work>/filter.txt` never decides it. A Status of "In progress" prints `skip not-ready`, which is a task.
+- Run the [Ready filter](#ready-filter) on `restart-<f>.json`, the snapshot every write uses, and read its line as the [Judge](#judge) does: its third word, else its second, must not be `not-task`, `closed`, `plan-item` or `outline`. An item archived on the board or stripped of its task key since the board read prints `not-task` there and stops the restart; the board read's `<work>/filter.txt` never decides it. A Status of "In progress" prints `skip not-ready`, which is a task.
 - Its entry in `<work>/repos.json` has a `projectId` (exactly one T3 project), a `default` and `push` `true`. Otherwise the owner step of [Repositories](#repositories).
 - `<n>` is an integer, 2 or more, and at most `maxAttempts`. Above it, the owner step is "Raise `maxAttempts` in the board readme block, then run the same command."
 - The facts print no `branch-stop` line. Several linked branches or pull request heads are named.
@@ -1146,7 +1161,7 @@ gh issue comment <issue> --repo <repo> --body-file <work>/restart-<f>.md
 
     ```json
     {"title": "<repo>#<issue> attempt <n>",
-     "message": "<the resume phase's instruction>",
+     "message": "<the resume phase's instruction, or the planning instruction when Phase is Planning>",
      "projectId": "<project of repo>",
      "modelSelection": <the resume phase's model>,
      "workspaceStrategy": {"type": "existing_worktree", "worktreePath": "<worktree path>"},
@@ -1167,7 +1182,7 @@ gh issue comment <issue> --repo <repo> --body-file <work>/restart-<f>.md
 
     A failure of the head check stops the restart with `blocked` kept and the owner step "Run `git -C <worktree path> pull --ff-only origin <branch>`, then run the same command."
 
-    With no `<worktree path>` from write 3, `workspaceStrategy` is Claim's `{"type": "worktree", "baseRef": "origin/<branch>", "branch": "<branch>", "startFromOrigin": true}`. The `existing_worktree` form is needed because git refuses a second worktree on a branch that is checked out. `modelSelection` and `message` are the resume phase's: in `plan`, the plan model and [Start](#start) with `<attempt>` `<n>` and `<restart sentences>` the attempt paragraph of [Instructions](#instructions); in `implement` and `care`, the implement model and [Apply](#apply) with `<attempt>` `<n>`, and `<head>` and `<change folder>` taken at write 10. `clientRequestId` is `<new key>`, so after an error or a lost answer the same launch returns the same thread. Read back with `t3_thread_read` on the answer's `threadId`: `title` is `<new key>`, `branch` is `<branch>`, and `thread.archived` is false. An archived thread is not this attempt's thread whatever its title and branch: the restart keeps `blocked` and launches nothing, and the report names the recovery step "Start the next attempt: `restart <repo>#<issue> attempt <n + 1>`, raising `maxAttempts` first when it is used up." A title or branch that differs stops with the error and the same command.
+    With no `<worktree path>` from write 3, `workspaceStrategy` is Claim's `{"type": "worktree", "baseRef": "origin/<branch>", "branch": "<branch>", "startFromOrigin": true}`. The `existing_worktree` form is needed because git refuses a second worktree on a branch that is checked out. `modelSelection` and `message` are the resume phase's: in `plan`, the plan model and [Start](#start) with `<attempt>` `<n>` and `<restart sentences>` the attempt paragraph of [Instructions](#instructions), or the [planning instruction](#planning) (its own attempt paragraph) for a Phase Planning item; in `implement` and `care`, the implement model and [Apply](#apply) with `<attempt>` `<n>`, and `<head>` and `<change folder>` taken at write 10. `clientRequestId` is `<new key>`, so after an error or a lost answer the same launch returns the same thread. Read back with `t3_thread_read` on the answer's `threadId`: `title` is `<new key>`, `branch` is `<branch>`, and `thread.archived` is false. An archived thread is not this attempt's thread whatever its title and branch: the restart keeps `blocked` and launches nothing, and the report names the recovery step "Start the next attempt: `restart <repo>#<issue> attempt <n + 1>`, raising `maxAttempts` first when it is used up." A title or branch that differs stops with the error and the same command.
 
     A launch that fails because the branch is checked out elsewhere stops with the owner step "Remove that worktree (`git worktree remove <path>`) or end the session that holds it, then run the same command." Any other failure stops with the error and the same command.
 
@@ -1435,8 +1450,9 @@ def epoch: sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601;
     if .malformed then "report-only malformed"
     elif IN($unreadable[]; "\(.repo)#\(.issue)") then "report-only unreadable"
     elif $i == null
-      or ($verdict["\(.repo)#\(.issue)"] // "not-task" | IN("not-task", "closed", "plan-item", "planning", "outline"))
+      or ($verdict["\(.repo)#\(.issue)"] // "not-task" | IN("not-task", "closed", "plan-item", "outline"))
       then "report-only not-a-task"
+    elif ($i.phase | val) == "Planning" then "report-only item-run"
     elif ($i | complete | not) then "report-only incomplete-claim"
     elif .attempt < ($i.attempt | val) then "earlier-attempt"
     elif $i.content.labels.totalCount > ($i.content.labels.nodes | length) then "blocked overflow:labels"
@@ -1460,7 +1476,7 @@ jq -r --arg agent <agent> --slurpfile board <work>/board.json --slurpfile stops 
   --slurpfile claims <work>/claims.json --rawfile skip <work>/unreadable.txt --rawfile filter <work>/filter.txt -f <work>/judge.jq <work>/reports.json > <work>/judged.tsv
 ```
 
-Each line is the route, the issue as `<repo>#<issue>` (`-` for a malformed line), the message id, the sender id, the line and the claimed branch (`-` when there is none). Every verdict is looked up by `<repo>#<issue>`, so a report for `b/y#5` is never judged by the facts of `a/x#5`. A task is an item the filter does not call `not-task`, `closed`, `plan-item`, `planning` or `outline`. A complete claim is an item assigned to `<agent>`, with "Run thread" and "Attempt" set, a "Run phase" of plan, implement, closeout or care, and a claimed branch.
+Each line is the route, the issue as `<repo>#<issue>` (`-` for a malformed line), the message id, the sender id, the line and the claimed branch (`-` when there is none). Every verdict is looked up by `<repo>#<issue>`, so a report for `b/y#5` is never judged by the facts of `a/x#5`. A task is an item the filter does not call `not-task`, `closed`, `plan-item` or `outline`. A complete claim is an item assigned to `<agent>`, with "Run thread" and "Attempt" set, a "Run phase" of plan, implement, closeout or care, and a claimed branch.
 
 The claimed branch is the item's one linked branch. GitHub unlinks that branch as soon as a pull request from it names the issue with a closing keyword, so when no branch is linked, the claimed branch is the `headRefName` of the closing pull requests that are not cross-repository and whose head repository is the issue's own `<repo>`, when they all name the same one. More than one linked branch, two such pull requests on different branches, none of either, or a list of closing pull requests that overflows its page leaves no claimed branch: the claim is incomplete. The start guard `taken` is unchanged: a linked branch or a trusted closing pull request already makes an item taken. The routes:
 
@@ -1469,6 +1485,7 @@ The claimed branch is the item's one linked branch. GitHub unlinks that branch a
 | `recorded` | Its stop is already recorded. One report line, nothing else. |
 | `superseded` | A newer report from the "Run thread" for this attempt exists. One report line, nothing else. |
 | `report-only malformed`, `report-only unreadable`, `report-only not-a-task`, `report-only incomplete-claim` | Answer `report-only`, with that reason. `unreadable`: the issue's timeline or comments could not be read; the report is judged again at the next wake. |
+| `report-only item-run` | The item's Phase is Planning: an item run sends no phase report; nothing is switched. |
 | `earlier-attempt` | A report for an earlier attempt than "Attempt". One report line, nothing else. |
 | `blocked`, `blocked overflow:labels` | The item is labelled `blocked`, or its labels overflow their page. Advance does not act on it: "blocked, waiting for the owner". The report stays kept, and is judged at the first wake after the label is gone. An earlier-attempt report is never kept. |
 | `stop foreign-sender`, `stop wrong-attempt` | Answer `stop` by [Stop](#stop). `stop wrong-attempt` is the route of a report for a later attempt than "Attempt"; the token keeps its name. |
@@ -1496,7 +1513,7 @@ Answer each judged report with the first answer that applies, in this order. A r
 | 5 | `care` | Only an implement report while "Run phase" is implement, from the "Run thread" for the current "Attempt", with `seq` 2 and `head` equal to the remote head of the claimed branch. Answer `care`, as [Care](#6-care) writes it. |
 | 6 | `not-idle` | Everything for `act` matches, but the thread still runs after 5 minutes, or the switch is refused. |
 | 7 | `stop` | The report is from the "Run thread" for the current "Attempt", and its `seq` or `head` does not match, or its phase is later than "Run phase". |
-| 8 | `report-only` | The line is malformed; it names an issue that is not a task on this board, or whose claim is incomplete; or a matching report for a phase after implement: "not handled in M1". |
+| 8 | `report-only` | The line is malformed; it names an issue that is not a task on this board, or whose claim is incomplete; its route is `report-only item-run` (the item's Phase is Planning, and an item run sends no phase report); or it is a matching report for a phase after implement: "not handled in M1". |
 
 `judged.tsv` already gives answers 2, 3 and 8 where the board read decides them. Answer 1 cannot apply to those routes: it needs the "Run thread", the current "Attempt" and a "Run phase" of plan, so no report is earlier than "Run phase". A `check` report is from the "Run thread" for the current "Attempt", and its phase is not earlier than "Run phase". For it, take these steps in order. `<run thread>`, `<attempt>` and `<item id>` are the `run-thread=`, `attempt=` and `item=` values this prints for the item (`attempt=` is the whole number):
 
@@ -1655,11 +1672,11 @@ Every line of Stuck goes to `<work>/stuck.tsv`, one per item, as `<repo>#<issue>
 
 ```bash
 grep -qxF '<repo>#<issue>' <work>/unreadable.txt && echo "skip unreadable" ||
-  awk -F'\t' -v k='<repo>#<issue>' '$2 == k && $1 !~ /^(recorded|superseded|earlier-attempt|handled)$/ {print "skip report " $1; f = 1; exit}
+  awk -F'\t' -v k='<repo>#<issue>' '$2 == k && $1 !~ /^(recorded|superseded|earlier-attempt|handled|report-only item-run)$/ {print "skip report " $1; f = 1; exit}
     END {if (!f) print "judge"}' <work>/judged.tsv
 ```
 
-`skip unreadable`: the item's timeline or comments could not be read this wake; the item is `skip`, with "unreadable reports". `skip report <route>`: a judged report of the item still holds that route; the item is `skip`, with "report <route>". `judge`: go on. The routes `recorded`, `superseded`, `earlier-attempt` and `handled` need no action of Advance, so a line with one of them does not hold the item back.
+`skip unreadable`: the item's timeline or comments could not be read this wake; the item is `skip`, with "unreadable reports". `skip report <route>`: a judged report of the item still holds that route; the item is `skip`, with "report <route>". `judge`: go on. The routes `recorded`, `superseded`, `earlier-attempt`, `handled` and `report-only item-run` need no action of Advance, so a line with one of them does not hold the item back.
 
 **The look.** Run [Look before the first write](#repair) for the item, as Repair does: `reread <owner> <name> <issue> <work>/stuck-item-<f>.json` must print no difference, and the scope must still print `<repo>#<issue> repair`. A failed read, a difference or another line is `unknown`, "changed during the wake". Nothing is written.
 
@@ -1701,7 +1718,7 @@ Every line of Refresh goes to `<work>/refresh.tsv`, one per item, as `<repo>#<is
 
 **The read.** Call `t3_thread_read` with `threadId` the "Run thread", `view` `"messages"`, `limit` 100, `runLimit` 50 and `maxCharsPerItem` 20000. Save the whole answer to `<work>/refresh-<f>-1.json`. When it holds no message of the conductor with the line `Launch key: <launch key>` and a `Review model:` line, and `earlierPosition` is not null, read the next page with `beforePosition` set to it into `<work>/refresh-<f>-2.json`, and so on. A failed read is `failed`, with the error.
 
-**The decision.** The newest message of the conductor with the launch key and a `Review model:` line holds the cell the run was told last: the [start instruction](#start) or a later [refresh message](#refresh-message). The pending requests are the `<work>/pending-<f>.json` that [Stuck](#stuck) saved in this wake. The fence prints one line:
+**The decision.** The newest message of the conductor with the launch key and a `Review model:` line holds the cell the run was told last: the [start or planning instruction](#start) or a later [refresh message](#refresh-message). The pending requests are the `<work>/pending-<f>.json` that [Stuck](#stuck) saved in this wake. The fence prints one line:
 
 ```bash
 cat > <work>/refresh.jq <<'EOF'
@@ -1998,15 +2015,17 @@ Read the label again: the lookup must now print `exit 0`. When the create fails,
 
 ## Instructions
 
-The texts sent to a task thread, verbatim. Replace only the placeholders; `<repo>` is the item's own repository and `<board URL>` the board of [Identity](#identity). `<sha of your pushed commit>` in the start instruction is not a placeholder of the conductor: leave it as written, for the thread to fill. `<attempt>` in the start instruction is 1 from [Claim](#claim) and `<n>` from [Restart](#restart). `<restart sentences>` is empty for attempt 1. For attempt 2 or more it is this paragraph, then a blank line:
+The texts sent to a task thread, verbatim. Replace only the placeholders; `<repo>` is the item's own repository and `<board URL>` the board of [Identity](#identity). `<sha of your pushed commit>` in the start instruction is not a placeholder of the conductor: leave it as written, for the thread to fill. `<attempt>` in the start instruction is 1 from [Claim](#claim) and `<n>` from [Restart](#restart). `<restart sentences>` in the start instruction is empty for attempt 1. For attempt 2 or more it is this paragraph, then a blank line:
 
 ```text
 This is attempt <attempt>; the branch keeps the earlier attempts' work. When it already adds a folder under openspec/changes/, continue in that folder and never add a second one. When it already has an open pull request for this issue, that is the task's pull request: update it and open no other.
 ```
 
+The planning instruction's `<restart sentences>` is its own paragraph, in [Planning](#planning).
+
 `<model.review cell, or none>` is the `Review model` line: `.model.review` of `<work>/settings.json`, as written, or `none` when it is null. `<reviewRounds>` is the `Review rounds` line: `.reviewRounds`. `<start review sentence>` is ` Use <cell> for review.` (with its leading space) and `<apply review sentence>` is `. Use <cell> for review.`, `<cell>` being `.model.review` as written; when `.model.review` is null or `none`, both are empty, so each line ends as written before it. The wake copies the review cell and the rounds as written and resolves nothing; never resolve review. `<c>` is the command character of the receiving turn, below; `<change>` is the change folder found at the reported head, and `<change folder>` is that folder's path under `openspec/changes/`, as [Apply](#apply) says. Anchor: `#instructions`.
 
-Command character: `<c>` comes from the provider instance of the model the receiving turn runs on, `.model.plan` for Start and `.model.implement` for Apply, split as in [Models](#models) step 1. An instance other than `claudeAgent` and `opencode` adds the wake report line "Instance `<id>` has no known command character: sent `/`.".
+Command character: `<c>` comes from the provider instance of the model the receiving turn runs on, `.model.plan` for Start and Planning and `.model.implement` for Apply, split as in [Models](#models) step 1. An instance other than `claudeAgent` and `opencode` adds the wake report line "Instance `<id>` has no known command character: sent `/`.".
 
 | Instance | `<c>` |
 |---|---|
@@ -2036,6 +2055,33 @@ This worktree is on the branch <branch>. Work only on it, and push with `git pus
 
 phase-done <repo>#<issue> attempt=<attempt> phase=plan seq=1 head=<sha of your pushed commit>
 Run one wake of the project-conductor skill for this board.
+```
+
+### Planning
+
+Sent as the `message` of the launch in [Claim](#claim) and [Restart](#restart) when the item's Phase is Planning, in place of the start instruction:
+
+```text
+<c>rfc-breakdown within <c>task-run: run the planning item of the issue below by its Steps, in a conductor run; the item's Ready status is the confirmation of its conditions.<start review sentence>
+
+Issue: https://github.com/<repo>/issues/<issue>
+Launch key: <repo>#<issue> attempt <attempt>
+Attempt: <attempt>
+Branch: <branch>
+Board: <board URL>
+Conductor thread: <conductor id>
+Review model: <model.review cell, or none>
+Review rounds: <reviewRounds>
+
+<restart sentences>Load the task-run skill before the first write: it checks the worktree and writes the run mark.
+
+This worktree is on the branch <branch>. Work only on it. This run sends no phase report: it ends when it has closed its planning item as completed, and records that in the run mark as task-run says.
+```
+
+`<c>` is the plan model's command character, as for Start. The field lines are byte-identical to the start instruction's. `<restart sentences>` is empty for attempt 1. For attempt 2 or more it is this paragraph, then a blank line:
+
+```text
+This is attempt <attempt>; the worktree's tasks folder and the tracker hold the earlier attempts' work. Continue from the folder when it is there, restore it only when it is gone, and continue: task-publishing continues at the first step not yet true.
 ```
 
 ### Apply

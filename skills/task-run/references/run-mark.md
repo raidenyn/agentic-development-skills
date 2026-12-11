@@ -2,14 +2,14 @@
 
 The run mark's fields and the commands that write and record it, for the section Run mark of `../SKILL.md`.
 
-When a start or apply instruction arrives and the worktree check passes, this skill writes the run mark, `$(git rev-parse --git-dir)/agent-harness/conductor-run.json` in the thread's worktree. Only this skill writes it. The session that writes the mark owns the run, so reviewers and fixers it starts in that worktree are not held. The mark is a JSON object:
+When a start, apply or planning instruction arrives and the worktree check passes, this skill writes the run mark, `$(git rev-parse --git-dir)/agent-harness/conductor-run.json` in the thread's worktree. Only this skill writes it. The session that writes the mark owns the run, so reviewers and fixers it starts in that worktree are not held. The mark is a JSON object:
 
 - `issue`: the issue URL.
 - `launchKey`, `attempt`, `conductorThread`: as in the instruction, the attempt being the number after `attempt` in the launch key.
-- `phase`: `plan` for the start instruction, `implement` for the apply instruction.
+- `phase`: `plan` for the start or planning instruction, `implement` for the apply instruction.
 - `reviewModel`: the `Review model` cell of the instruction, or of a later refresh message, as written, `null` for `none`.
 - `reviewRounds`: the `Review rounds` number.
-- `handoff`: `null` when the mark is written for a new phase; `plan-reported` or `pr-armed` after a hand-off; `waiting` while asking the owner by [Ask the owner](../SKILL.md#ask-the-owner).
+- `handoff`: `null` when the mark is written for a new phase; `plan-reported`, `pr-armed` or `item-closed` after a hand-off; `waiting` while asking the owner by [Ask the owner](../SKILL.md#ask-the-owner).
 - `question`: the short question while `handoff` is `waiting`, otherwise `null`.
 
 Write each mark in its own foreground shell call, never alongside another call or while a reviewer runs in the background: the owner claim lands on the first shell call that sees the new mark identity, and it must be this session's.
@@ -31,7 +31,7 @@ A launch key without `attempt <n>` makes `jq` fail, so the command exits non-zer
 Record a hand-off with:
 
 ```bash
-mark="$(git rev-parse --git-dir)/agent-harness/conductor-run.json"; jq --arg h <plan-reported|pr-armed> '.handoff = $h' "$mark" > "$mark.tmp" && mv "$mark.tmp" "$mark" || { rm -f "$mark.tmp"; false; }
+mark="$(git rev-parse --git-dir)/agent-harness/conductor-run.json"; jq --arg h <plan-reported|pr-armed|item-closed> '.handoff = $h' "$mark" > "$mark.tmp" && mv "$mark.tmp" "$mark" || { rm -f "$mark.tmp"; false; }
 ```
 
 Record a [review refresh](../SKILL.md#review-refresh) with this command, in phase `plan` only. It changes `reviewModel` and nothing else, and it fails, leaving the mark as it is, in another phase or once the plan is reported:

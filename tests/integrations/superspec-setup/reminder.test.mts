@@ -194,10 +194,10 @@ test('policy template has the required rows', () => {
     assert.ok(!text.includes(schemaText), `the policy does not restate ${schemaText}`);
   }
   const rows = text.split('\n').filter((line) => line.startsWith('|'));
-  assert.equal(rows.length - 2, 17, 'the seventeen decision rows, plus a header and separator');
+  assert.equal(rows.length - 2, 20, 'the twenty decision rows, plus a header and separator');
   assert.ok(rows.at(-1)!.includes('No row fits'), 'the last row is "No row fits"');
   const conductorRows = text.split('\n').filter((line) => line.startsWith('| In a conductor run'));
-  assert.equal(conductorRows.length, 6, 'six conductor-run rows');
+  assert.equal(conductorRows.length, 9, 'nine conductor-run rows');
   const at = (prefix: string) => rows.findIndex((row) => row.startsWith(prefix));
   const reviewerRow = rows.findIndex((row) => row.includes('a child that cannot start counts as failing'));
   assert.equal(

@@ -123,7 +123,7 @@ test('an absent mark and no checkout are no mark', async (t) => {
 test('each handoff value parses', async (t) => {
   const repo = track(t, await fakeRepo());
   const gitDir = join(repo.dir, '.git');
-  const handoffs: RunMark['handoff'][] = [null, 'plan-reported', 'waiting', 'pr-armed'];
+  const handoffs: RunMark['handoff'][] = [null, 'plan-reported', 'waiting', 'pr-armed', 'item-closed'];
   for (const handoff of handoffs) {
     writeMark(gitDir, { ...VALID, handoff });
     assert.deepEqual(readRunMark(repo.dir), { ...VALID, handoff });

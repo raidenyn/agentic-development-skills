@@ -33,6 +33,8 @@ Ask the person:
 - the project's title, when it is new. Default: the RFC's title;
 - whether the board has automation that moves Status (see "Status" in SKILL.md).
 
+In a conductor run, see SKILL.md › In a conductor run instead of asking.
+
 ## Markers
 
 A marker is an HTML comment. It is invisible on GitHub and is how a later run recognizes what this skill created.

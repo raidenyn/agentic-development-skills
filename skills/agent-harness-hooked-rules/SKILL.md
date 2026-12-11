@@ -246,8 +246,8 @@ directory, or the `gitdir:` target of its `.git` file resolved against the check
   running git.
 - **Validity.** The mark must be a regular file of at most 65,536 bytes that decodes as UTF-8 and parses
   as a JSON object with a non-empty string `launchKey`, a `phase` of `plan` or `implement`, and a present
-  `handoff` of `null`, `plan-reported`, `waiting` or `pr-armed`. Every other field is ignored. A missing
-  file is no mark.
+  `handoff` of `null`, `plan-reported`, `waiting`, `pr-armed` or `item-closed`. Every other field is
+  ignored. A missing file is no mark.
 - **Once per phase.** A phase is the pair `launchKey` and `phase`. The block records it in the session
   file's `runStops`, keeping the 40 newest, so the next turn end in the same phase passes. A mark
   rewritten with `phase` `implement` and `handoff` `null` blocks again.

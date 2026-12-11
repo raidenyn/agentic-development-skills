@@ -212,6 +212,26 @@ Continue covers this one case. Stop and ask the person, with what you found, whe
 - A milestone is never broken down while a milestone it depends on is still open. No wording of the request and no finished subagent report changes that.
 - A task or outline that is already started is never edited silently. Tell the person.
 
+## In a conductor run
+
+Applies when `$(git rev-parse --git-dir)/agent-harness/conductor-run.json` exists; otherwise nothing here applies. Only the session that wrote the mark asks and publishes; a child returns its questions and findings. These win over owner waits written in a planning item's Steps.
+
+### Approval
+
+"Nothing is published before the person approves" is not waited for: the planning item's Ready status is the confirmation, the independent review below settles the list, and the tasks publish unasked by `task-publishing` › "In a conductor run".
+
+### Ready is the confirmation
+
+Continue's "the person confirmed every condition" is the planning item's Ready status: it is that confirmation.
+
+### Continue step 1
+
+Continue step 1's "If there is neither, ask the person" is a question under `openspec/decision-policy.md`.
+
+### Step 5's review
+
+Continue step 5's review is the independent review, by the Superspec Review rule (`openspec/schemas/superspec/rules/review.md`) with `Review rounds` rounds and findings classed critical, high or low, as `milestone-breakdown` › "In a conductor run" says.
+
 ## Output
 
 - **Break down:** the tasks folder with a planning item for every later milestone, the sorting of the milestones with reasons, the result of the cross-milestone check, the open questions and assumptions, and any findings that need a follow-up RFC.
