@@ -24,7 +24,7 @@ After the mark, every stop or question for the person is asked by [Ask the owner
 4. **The answer.** After the answer handshake of [ask-owner-github.md](ask-owner-github.md#answer):
 
    - **Yes**, an unambiguous agreement to the entry as shown: go to step 5.
-   - **A change to the entry:** apply it, check again where it touches the check, and ask again with the revised entry in full.
+   - **A change to the entry:** apply it, check again where it touches the check, and ask again as a `Close question:` with the revised entry in full.
    - **Anything else:** follow it under `openspec/decision-policy.md` (a carry-forward of work the RFC requires still needs an approved follow-up RFC), then check and ask again. A follow-up task the owner asks for is created by [follow-up-github.md](follow-up-github.md) with [its close-run variant](#follow-up-in-a-close-run); the run then asks again with a `Close check:` question saying the milestone waits for it, and the owner answers once it has merged.
    - **Reads two ways:** ask again.
 
@@ -47,7 +47,7 @@ After the mark, every stop or question for the person is asked by [Ask the owner
 
 ## Follow-up in a close run
 
-[follow-up-github.md](follow-up-github.md), in its Order, changed so. `<plan issue>` is the plan item's number, found in the tracker by its plan marker.
+[follow-up-github.md](follow-up-github.md), in its Order, changed so. `<plan issue>` is the run's own plan item, the `Issue` of the line above.
 
 1. **Read the keys.** The key's prefix is the plan marker's `<rfc-slug>/<milestone-slug>`, so the key is `<!-- task: <rfc-slug>/<milestone-slug>/<next> -->`, with `<next>` one above the highest number under it, and the plan item's milestone is read as step 1 says.
 2. **Reuse, then create.** Before creating the issue, look for an issue under the prefix with the follow-up's title and reuse it, so a restarted attempt never creates it twice. Create it in the plan item's repository and tracker milestone, with the design constraints of the milestone plan: the RFC link and the milestone.
@@ -62,7 +62,7 @@ After the mark, every stop or question for the person is asked by [Ask the owner
    Step 4's read-back checks instead that the plan item is the follow-up's parent and is blocked by it, each list holding `<follow-up>`:
 
    ```bash
-   gh api "repos/<repo>/issues/<plan issue>/sub_issues" --jq '.[].number'
+   gh api --paginate "repos/<repo>/issues/<plan issue>/sub_issues?per_page=100" --jq '.[].number'
    gh api --paginate "repos/<repo>/issues/<plan issue>/dependencies/blocked_by?per_page=100" --jq '.[].number'
    ```
 

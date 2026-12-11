@@ -226,7 +226,7 @@ the follow-up and is its parent; step 2's design constraints are the milestone p
 milestone); step 3 copies no Phase
 or Area (the plan item has none); the sub-issue link is
 `gh issue edit <plan issue> --repo <repo> --add-sub-issue <follow-up>`, read back with
-`gh api repos/<repo>/issues/<plan issue>/sub_issues --jq '.[].number'`; the follow-up is recorded in `00-plan.md`
+`gh api --paginate "repos/<repo>/issues/<plan issue>/sub_issues?per_page=100" --jq '.[].number'`; the follow-up is recorded in `00-plan.md`
 and in the next question. Before step 2 the run looks for an issue that already holds the follow-up's title
 under the prefix (a restarted attempt) and reuses it, so a restart never creates it twice. A failed write is a
 plain stop, as for any follow-up write. The `Close check:` question that follows says the follow-up is in
