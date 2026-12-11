@@ -5,3 +5,6 @@ export interface Finding {
   severity: 'error' | 'warning';
   text: string;
 }
+
+/** A conventional rule's reason for failing, or null when it passes or has nothing to check. */
+export type TextCheck = () => string | null;

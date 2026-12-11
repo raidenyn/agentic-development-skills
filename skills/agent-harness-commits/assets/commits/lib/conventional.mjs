@@ -14,12 +14,10 @@ const FOOTER_LINE = "footer's lines must not be longer than 100 characters";
 const URL = /\bhttps?:\/\/\S+/u;
 const SUBJECT_CASE = 'subject must not be sentence-case, start-case, pascal-case, upper-case';
 
-/** A rule's reason for failing, or null when it passes or has nothing to check. */
-
-/** A body exists and the line after the header is not empty (design D6). */
+/** A body exists and the line after the header is not empty (design D6; not trimmed). */
 function bodyLeadingBlank(p) {
   if (p.body.length === 0) return null;
-  return (p.secondLine ?? '').trim() === '' ? null : 'body must have leading blank line';
+  return (p.secondLine ?? '') === '' ? null : 'body must have leading blank line';
 }
 
 /** A line longer than the limit that carries no URL fails (design D6). */
@@ -27,13 +25,13 @@ function lineTooLong(lines, message) {
   return lines.some((line) => line.length > LINE_LIMIT && !URL.test(line)) ? message : null;
 }
 
-/** A footer exists and the line before its first line is not empty (design D6). */
+/** A footer exists and the line before its first line is not empty (design D6; not trimmed). */
 function footerLeadingBlank(p) {
   if (p.footer.length === 0) return null;
   // The footer runs to the end of the message, so its first line follows the one at this index; when
   // that is the header itself, the header is the line before the footer.
   const before = p.lines[p.lines.length - p.footer.length - 1];
-  return before === undefined || before.trim() === '' ? null : 'footer must have leading blank line';
+  return before === undefined || before === '' ? null : 'footer must have leading blank line';
 }
 
 /** The header measured in UTF-16 code units, after squashSuffix, against the mode's limit (design D6). */

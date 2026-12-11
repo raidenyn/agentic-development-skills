@@ -110,6 +110,21 @@ test('footer-leading-blank as a warning prints one warning and exits 0', () => {
   );
 });
 
+// Design D6 wants an empty line, not a blank one: a whitespace-only separator is not empty. D5's
+// blankSecondLine setting is the one that deliberately trims for "blank".
+test('body-leading-blank rejects a whitespace-only separator', () => {
+  assert.deepEqual(lintMessage('feat: x\n  \nbody', 'file', rules({ 'body-leading-blank': 'error' })), [
+    { severity: 'error', text: 'body must have leading blank line [body-leading-blank]' },
+  ]);
+});
+
+test('footer-leading-blank rejects a whitespace-only separator', () => {
+  const message = 'feat: x\n\nbody\n  \nSigned-off-by: a';
+  assert.deepEqual(lintMessage(message, 'file', rules({ 'footer-leading-blank': 'error' })), [
+    { severity: 'error', text: 'footer must have leading blank line [footer-leading-blank]' },
+  ]);
+});
+
 test('a long body line with a URL passes body-max-line-length', () => {
   const url = 'https://example.com/x';
   const line = `${url} ${'a'.repeat(140 - url.length - 1)}`;
