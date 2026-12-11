@@ -18,6 +18,12 @@
       "category": "development"
     },
     {
+      "name": "agent-harness-instruction-files",
+      "source": "./skills/agent-harness-instruction-files",
+      "description": "Use when a repository's agent instruction files (AGENTS.md, nested node files, CLAUDE.md, scoped rules in .agents/rules, .claude links) must be checked in CI or by hand, when onboarding, updating or removing the instruction-file check, or when its lint output needs explaining.",
+      "category": "development"
+    },
+    {
       "name": "agent-harness-telemetry",
       "source": "./skills/agent-harness-telemetry",
       "description": "Use when setting up or checking harness telemetry in a repository or on a machine: the receiver address in ~/.config/agent-harness/telemetry.json, Claude Code and OpenCode OpenTelemetry wiring, a missing harness.versions or harness.verify_run record, reporting verify phases from a verify command, or what a harness metric such as first-run pass rate, verify runs per turn or blocked turn ends means and where agent-stats shows it.",

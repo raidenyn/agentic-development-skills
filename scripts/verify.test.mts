@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
-import { BIOME, BUILD, BUILD_CHECK, CONTRACT_CHECK, VALIDATE } from './affected.mts';
+import { BIOME, BUILD, BUILD_CHECK, CONTRACT_CHECK, LINT, VALIDATE } from './affected.mts';
 import {
   editChecks,
   FULL_CHECKS,
@@ -17,6 +17,7 @@ import {
 
 const ROOT = resolve(import.meta.dirname, '..');
 const POINTER_CHECK = ['node', '.agents/harness/hooked-rules/cli.mjs', 'pointers', '--check'];
+const INSTRUCTION_LINT = ['node', '.agents/harness/instruction-files/cli.mjs', 'lint'];
 const UNIT = (files: string[]) => ['node', 'scripts/unit-tests.mts', ...files];
 const INTEGRATION = (files: string[]) => [
   'node',
@@ -107,14 +108,25 @@ test('FULL_CHECKS is the full list and contains the full check', () => {
     ['node', '.agents/harness/hook-runtime/cli.mjs', 'check'],
     ['node', '.agents/harness/verify-gate/cli.mjs', 'check'],
     ['node', '.agents/harness/hooked-rules/cli.mjs', 'check'],
+    ['node', '.agents/harness/instruction-files/cli.mjs', 'check'],
     POINTER_CHECK,
+    INSTRUCTION_LINT,
   ]);
   assert.ok(!FULL_CHECKS.some((c) => c.join(' ') === 'pnpm test'));
 });
 
 test('edit of a rule file or AGENTS.md runs the pointer check', () => {
   assert.deepEqual(editChecks('.agents/hooked-rules/repo-commit-types.md'), [POINTER_CHECK]);
-  assert.deepEqual(editChecks('AGENTS.md'), [POINTER_CHECK]);
+  assert.deepEqual(editChecks('AGENTS.md'), [POINTER_CHECK, INSTRUCTION_LINT]);
+});
+
+test('fullUnits runs the instruction-file lint right after the pointer check', () => {
+  const planner = { plan: () => null, unitTests: () => [], integrationTests: () => [] };
+  const units = fullUnits(planner);
+  const pointers = units.findIndex((argv) => argv.join(' ') === POINTER_CHECK.join(' '));
+  assert.ok(pointers >= 0);
+  assert.equal(units[pointers + 1]?.join(' '), LINT.join(' '));
+  assert.equal(LINT.join(' '), INSTRUCTION_LINT.join(' '));
 });
 
 test('fullUnits runs the contract check after the tests', () => {

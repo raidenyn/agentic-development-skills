@@ -16,6 +16,7 @@ import {
   createPlanner,
   editChecks,
   INSTALL_CHECKS,
+  LINT,
   planChecks,
   POINTERS,
   TYPECHECK,
@@ -38,7 +39,7 @@ import { PhaseLog, phaseOf } from './verify-phases.mts';
 
 export { editChecks } from './affected.mts';
 
-export const FULL_CHECKS: string[][] = [VALIDATE, ['pnpm', 'run', 'check'], ...INSTALL_CHECKS, POINTERS];
+export const FULL_CHECKS: string[][] = [VALIDATE, ['pnpm', 'run', 'check'], ...INSTALL_CHECKS, POINTERS, LINT];
 
 function jsonProblem(relPath: string): string | null {
   if (!relPath.endsWith('.json') || !existsSync(relPath)) return null;
@@ -144,6 +145,7 @@ export function fullUnits(planner: Planner): string[][] {
     BUILD_CHECK,
     ...INSTALL_CHECKS,
     POINTERS,
+    LINT,
     ...tests,
     CONTRACT_CHECK,
   ];

@@ -63,6 +63,12 @@ jobs:
       - name: Check the AGENTS.md pointer block
         run: node .agents/harness/hooked-rules/cli.mjs pointers --check
 
+      - name: Check the instruction-files install
+        run: node .agents/harness/instruction-files/cli.mjs check
+
+      - name: Check the instruction files
+        run: node .agents/harness/instruction-files/cli.mjs lint
+
       - name: Validate Claude Code marketplace manifest
         run: pnpm dlx @anthropic-ai/claude-code@2.1.330 plugin validate .
 
