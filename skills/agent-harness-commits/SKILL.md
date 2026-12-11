@@ -45,8 +45,8 @@ node .agents/harness/commits/cli.mjs lint (--file PATH | --title TEXT | --range 
 A missing input, two inputs, an unknown argument or a flag without a value prints a usage line to stderr
 and exits 2. The argument after a flag is always its value, even when it starts with `-`, so
 `lint --title --help` checks the title `--help`. The range reaches git after `--end-of-options`, so a
-range starting with `-` is never read as an option. Without `--repo`, git runs in the git top level of
-the working directory, or the repository three levels above a copied tool folder.
+range starting with `-` is never read as an option. Without `--repo`, the repository is three levels
+above a copied tool folder (`.agents/harness/commits/`), else the git top level of the working directory.
 
 In `--file` mode the file is decoded with a BOM kept and CRLF or a lone CR turned into LF, then comment
 lines and everything from git's scissors line are removed. The comment character comes from
@@ -153,8 +153,8 @@ Other problems are printed as an `error:` line and exit 1:
 ## Onboard
 
 1. **Install.** From the installed skill folder, run
-   `node <skill>/assets/commits/cli.mjs install --repo <repo>`. Without `--repo` it uses the git
-   checkout around the current directory, or the repository three levels above a copied tool folder. It
+   `node <skill>/assets/commits/cli.mjs install --repo <repo>`. Without `--repo` it uses the repository
+   three levels above a copied tool folder, else the git checkout around the current directory. It
    copies the tool to `.agents/harness/commits/`, writes its lock entry and adds `"commits": {}` when
    the section is absent; a repeated install changes nothing (`commits <version> is up to date.`). It
    refuses outside a git work tree, on Node older than 24, on an unreadable `.agents/harness.json` and
@@ -285,9 +285,10 @@ Other problems are printed as an `error:` line and exit 1:
 
    Fetch the base commit first (`fetch-depth: 0`, or `git fetch --no-tags origin "$BASE"`) so both ends
    exist. `--range` reads every non-merge commit oldest first, names the short sha and header of a bad
-   commit, skips merge commits and passes the default `Merge `, `Revert "`, `Reapply "`, `fixup!`,
-   `squash!` and `amend!` headers. Add `node .agents/harness/commits/cli.mjs check` to the repository's
-   other harness install checks, so a hand-edited copy fails too.
+   commit, skips merge commits and passes headers matching the default pass patterns (`Merge `,
+   `Revert "`, `Reapply "`, `fixup!`, `squash!`, `amend!`) unless `pass` replaces them. Add
+   `node .agents/harness/commits/cli.mjs check` to the repository's other harness install checks, so a
+   hand-edited copy fails too.
 
 6. **Commit** `.agents/harness.json` and `.agents/harness/`, the hook and the workflows.
 
@@ -324,9 +325,10 @@ this repository's installed copy and lock.
 3. Delete the PR-title workflow's `lint --title` step, or its `if` branch, and the CI range and `check`
    steps.
 4. Delete local references too: any `commits` `check`, `lint` or `update` call in the repository's own
-   verify command, scripts or `harness:update`-style script (in the skill's source repo,
-   `scripts/affected.mts`, `scripts/verify.mts` and `package.json`). Left behind, the first calls a
-   deleted CLI and the last reinstalls the tool.
+   verify command, scripts or `harness:update`-style script. In the skill's source repo that is
+   `scripts/affected.mts` (the install check and the runtime edges), `scripts/skills/commit-msg.mts` (the
+   `check-commit-msg` wrapper that imports the copy) and `package.json` (`harness:update`). Left behind,
+   the first two call a deleted CLI and the last reinstalls the tool.
 5. Keep the commit messages, PR titles and workflows themselves: the tool owns none of their content, and
    removing it only stops checking them.
 
