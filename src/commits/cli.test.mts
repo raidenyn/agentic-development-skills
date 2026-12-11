@@ -88,6 +88,13 @@ test('printFindings prints a warning after the prefix', () => {
   assert.deepEqual(written, ['abc1234 h: warning: w\n']);
 });
 
+test('printFindings labels a multi-line warning once and prefixes every line', () => {
+  const written: string[] = [];
+  const code = printFindings([{ severity: 'warning', text: 'a\nb' }], (s) => written.push(s), 'p: ');
+  assert.equal(code, 0);
+  assert.deepEqual(written, ['p: warning: a\np: b\n']);
+});
+
 test('printFindings prints nothing and exits 0 without findings', () => {
   const written: string[] = [];
   assert.equal(
@@ -248,6 +255,20 @@ test('lint --title prints one settings error line and checks nothing', async () 
   const result = await run(['lint', '--title', 'Added sandbox checks', '--repo', repo.dir]);
   assert.equal(result.code, 1);
   assert.equal(result.stderr, 'error: .agents/harness.json: commits.typs: unknown key "typs"\n');
+  await repo.cleanup();
+});
+
+test('lint prints one error line per settings problem', async () => {
+  const repo = await fakeRepo({
+    files: { '.agents/harness.json': JSON.stringify({ [TOOL]: { typs: [], headerMax: 0 } }) },
+  });
+  const result = await run(['lint', '--title', 'Added sandbox checks', '--repo', repo.dir]);
+  assert.equal(result.code, 1);
+  assert.equal(
+    result.stderr,
+    'error: .agents/harness.json: commits.typs: unknown key "typs"\n' +
+      'error: .agents/harness.json: commits.headerMax: must be a positive integer, not 0\n',
+  );
   await repo.cleanup();
 });
 
