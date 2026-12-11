@@ -1,0 +1,7 @@
+// Type-only declarations of the commits lint's findings. Never emitted.
+
+/** One reason a message fails a rule, as the CLI prints it, with the severity a setting gives it. */
+export interface Finding {
+  severity: 'error' | 'warning';
+  text: string;
+}

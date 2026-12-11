@@ -2,27 +2,21 @@
 //   node <skill>/assets/commits/cli.mjs install|update [--repo DIR]
 //   node .agents/harness/commits/cli.mjs check [--repo DIR]
 //   node .agents/harness/commits/cli.mjs lint (--file PATH | --title TEXT | --range A..B) [--repo DIR]
-import { spawnSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { checkTool, ensureSection, installTool, requireNode24 } from '../shared/lib/install.mts';
 import type { InstallMode } from '../shared/lib/install.mts';
 import { isWorkTree, showToplevel } from '../shared/lib/state.mts';
+import { realRun } from './lib/run.mts';
 import { NO_SECTION, readSettings, TOOL } from './lib/settings.mts';
-import type { Io, LintInput, Parsed, Runner } from './cli.types.mts';
+import type { Io, LintInput, Parsed } from './cli.types.mts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CONFIG = '.agents/harness.json';
 const USAGE = 'usage: node cli.mjs install|update|check|lint [--repo DIR]';
 const LINT_USAGE = 'usage: node cli.mjs lint (--file PATH | --title TEXT | --range A..B) [--repo DIR]';
 const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
-
-// The default runner, until lib/run.mts takes it: stderr is kept for the range mode's git errors.
-const spawnRun: Runner = (cmd, args, opts) => {
-  const res = spawnSync(cmd, args, { cwd: opts.cwd, encoding: 'utf8' });
-  return { status: res.status, stdout: res.stdout ?? '', stderr: res.stderr ?? '', error: res.error };
-};
 
 const print = (write: (s: string) => unknown, lines: string[]): void => {
   for (const line of lines) write(`${line}\n`);
@@ -153,7 +147,7 @@ export async function main(
   {
     out = (s: string) => process.stdout.write(s),
     err = (s: string) => process.stderr.write(s),
-    run = spawnRun,
+    run = realRun,
   }: Partial<Io> = {},
 ): Promise<number> {
   const io: Io = { out, err, run };
