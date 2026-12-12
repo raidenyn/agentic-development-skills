@@ -10,8 +10,8 @@
 
 ## 3. Spec, docs and proof
 
-- [ ] 3.1 `AGENTS.md` names the per-worktree record (`<git dir>/verify-cache/`) instead of `<git common dir>/verify-cache/`.
-- [ ] 3.2 Run `scripts/verify.mts` as a turn end in this worktree with an empty record folder and a phase file, once with the gate's `changed.txt` (only this branch's checks run) and once with an empty list (nothing runs), and keep both phase outputs for the PR; note there that the old shared `.git/verify-cache/` may be deleted once.
-- [ ] 3.3 `node scripts/skills.mts validate`, `claude plugin validate .` and `pnpm run check` pass.
+- [x] 3.1 `AGENTS.md` names the per-worktree record (`<git dir>/verify-cache/`) instead of `<git common dir>/verify-cache/`.
+- [x] 3.2 Run `scripts/verify.mts` as a turn end in this worktree with an empty record folder and a phase file, once with the gate's `changed.txt` (only this branch's checks run) and once with an empty list (nothing runs), and keep both phase outputs for the PR; note there that the old shared `.git/verify-cache/` may be deleted once.
+- [x] 3.3 `node scripts/skills.mts validate`, `claude plugin validate .` and `pnpm run check` pass.
 
 After the last task: write the receipt and verify as the `apply:` block of `openspec/schemas/superspec/schema.yaml` says.
