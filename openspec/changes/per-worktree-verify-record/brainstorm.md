@@ -105,6 +105,7 @@ Batched review: 3 rounds, clean
 - A `VERIFY_CHANGED_FILES` that names a missing file counts as no list (full run), the safe side.
 - Known gap accepted (batched review round 1): when `git merge-base HEAD origin/main` fails, the gate silently diffs against `HEAD`, so a branch with only committed changes gets an empty list and now runs nothing at turn end. The fix belongs in `src/verify-gate/`, which is out of scope; CI's `pnpm run check` still covers every PR (design.md, Risks).
 - `runTests` creates the record folder before writing its results file, because a missing per-worktree folder is now common (batched review round 1).
+- Owner note: the old shared `.git/verify-cache/` is now only the main checkout's record; it may be deleted once (`rm -rf "$(git rev-parse --git-common-dir)/verify-cache"`) to drop the other worktrees' stale snapshots.
 
 ## Open Questions
 
