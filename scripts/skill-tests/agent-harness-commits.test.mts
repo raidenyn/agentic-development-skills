@@ -1,0 +1,40 @@
+// The skill's content test (design D11, spec "Commits tool commands and skill"): the sections an agent
+// needs, the untrusted-checkout warning, the frontmatter a skill loader reads and the three lint inputs
+// the Onboard procedure wires up. It reads the checked-in SKILL.md, so a renamed section, a description
+// that stops triggering or a warning that loses a path fails here.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import test from 'node:test';
+
+const SKILL = join(import.meta.dirname, '..', '..', 'skills', 'agent-harness-commits', 'SKILL.md');
+const TEXT = readFileSync(SKILL, 'utf8');
+const FRONTMATTER = /^---\n([\s\S]*?)\n---\n/.exec(TEXT)?.[1] ?? '';
+
+function hasHeading(title: string): boolean {
+  return TEXT.split('\n').includes(`## ${title}`);
+}
+
+test('the skill has the Onboard, Update, Remove and Check sections', () => {
+  for (const title of ['Onboard', 'Update', 'Remove', 'Check']) {
+    assert.ok(hasHeading(title), `missing the "## ${title}" section`);
+  }
+});
+
+test('the frontmatter names the skill and starts the description with its trigger', () => {
+  assert.match(FRONTMATTER, /^name: agent-harness-commits$/m, 'the frontmatter name is not the folder name');
+  assert.match(FRONTMATTER, /^description: "?Use when /m, 'the description does not start with "Use when"');
+});
+
+test('the skill warns to read the harness settings and tools of an untrusted checkout', () => {
+  const warning = TEXT.split(/\n\s*\n/).find((paragraph) => paragraph.includes('untrusted'));
+  assert.ok(warning, 'no paragraph warns about an untrusted checkout');
+  assert.ok(warning.includes('.agents/harness.json'), 'the warning does not name .agents/harness.json');
+  assert.ok(warning.includes('.agents/harness/'), 'the warning does not name .agents/harness/');
+});
+
+test('the skill shows each lint input', () => {
+  for (const command of ['lint --file', 'lint --title', 'lint --range']) {
+    assert.ok(TEXT.includes(command), `the skill does not show ${command}`);
+  }
+});

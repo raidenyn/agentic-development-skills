@@ -69,6 +69,9 @@ jobs:
       - name: Check the instruction files
         run: node .agents/harness/instruction-files/cli.mjs lint
 
+      - name: Check the commits install
+        run: node .agents/harness/commits/cli.mjs check
+
       - name: Validate Claude Code marketplace manifest
         run: pnpm dlx @anthropic-ai/claude-code@2.1.330 plugin validate .
 

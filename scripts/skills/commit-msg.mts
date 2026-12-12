@@ -1,103 +1,48 @@
-// The commit-message and PR-title rule, a port of Python's check_header, check_commit_msg,
-// git_comment_char and check_commit_msg_cli. The git config lookup takes an injectable Run so unit
-// tests never start git; messages are copied byte for byte from the Python output.
-import { readFileSync } from 'node:fs';
+// The `check-commit-msg` compatibility layer (design D8): the rule itself lives in the copied
+// commits validator at `.agents/harness/commits/cli.mjs`, so this module only keeps today's CLI
+// contract. The copy is resolved from this file's own location with no git call, loaded lazily by
+// that one subcommand, and a missing copy is a named error rather than a crash. The copy ends each
+// output line with a newline and console adds its own, so `err` drops the one it was given.
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 import { realRun } from './git.mts';
 import type { Run } from './git.types.mts';
-import { pyRepr } from './pyformat.mts';
 
-export const HEADER_RE = /^(feat|fix|perf|docs|chore|ci|build|refactor|test|style|revert)(\([a-z0-9-]+\))?!?: \S.*/;
-// GitHub appends " (#N)" when it squashes, so a local header gets the larger budget.
-export const HEADER_LIMIT = 100;
-export const TITLE_LIMIT = 92;
-export const COMMIT_TYPES = 'feat, fix, perf, docs, chore, ci, build, refactor, test, style, revert';
-// Headers git writes itself, and the autosquash prefixes git rebases later.
-export const COMMIT_PASS_PREFIXES = ['Merge ', 'Revert "', 'Reapply "', 'fixup! ', 'squash! ', 'amend! '];
-export const SCISSORS_TAIL = ' ------------------------ >8 ------------------------';
+const COPY = resolve(import.meta.dirname, '../../.agents/harness/commits/cli.mjs');
+const MISSING_COPY = 'error: .agents/harness/commits/cli.mjs is missing; run pnpm run harness:update';
 
-/** Python's str(exc), as the error lines print it. */
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+/** The copied validator's one export this wrapper needs (design D8). */
+interface CommitsCli {
+  main(argv: string[], io: { out(s: string): unknown; err(s: string): unknown; run: Run }): Promise<number>;
 }
 
-/** Checks one commit header or PR title, returning an error message or null. */
-export function checkHeader(header: string, limit: number): string | null {
-  const length = [...header].length;
-  if (length > limit) return `header is ${length} characters (max ${limit})`;
-  if (!HEADER_RE.test(header)) {
-    return (
-      `invalid commit header: '${header}'\n` +
-      "expected '<type>(<scope>)!: <subject>', e.g. 'feat: add sandbox checks'\n" +
-      `types: ${COMMIT_TYPES}`
-    );
-  }
-  return null;
-}
-
-/** The first line that is not blank and does not start with the comment character. */
-function firstHeaderLine(lines: string[], commentChar: string): string | null {
-  const line = lines.find((candidate) => candidate.trim() !== '' && !candidate.startsWith(commentChar));
-  return line ?? null;
-}
-
-/** Checks a commit message file (file) or a PR title (title), returning an error or null. */
-export function checkCommitMsg(text: string, mode: 'file' | 'title', commentChar = '#'): string | null {
-  if (mode === 'title') return checkHeader(text.replace(/\n+$/, ''), TITLE_LIMIT);
-  if (mode !== 'file') throw new Error(`unknown mode: ${pyRepr(mode)}`);
-
-  const scissors = commentChar + SCISSORS_TAIL;
-  const lines = text.replaceAll('\r\n', '\n').split('\n');
-  const cut = lines.indexOf(scissors);
-  const header = firstHeaderLine(cut === -1 ? lines : lines.slice(0, cut), commentChar);
-  // git aborts an empty message itself; the hook says nothing.
-  if (header === null) return null;
-  if (COMMIT_PASS_PREFIXES.some((prefix) => header.startsWith(prefix))) return null;
-  return checkHeader(header, HEADER_LIMIT);
-}
-
-/** Returns the comment character git will use for a commit message in cwd. */
-export function gitCommentChar(cwd: string, run: Run = realRun): string {
-  for (const key of ['core.commentString', 'core.commentChar']) {
-    const result = run('git', ['config', '--get', key], { cwd });
-    if (result.error) return '#';
-    if (result.status !== 0) continue;
-    const value = result.stdout.trim();
-    // `auto` means git picks a character itself; the hook cannot know which.
-    return value !== '' && value !== 'auto' ? value : '#';
-  }
-  return '#';
-}
-
-/** Reads a commit message file, keeping a BOM and normalizing CRLF and lone CR to LF. */
-export function readCommitFile(path: string): string {
-  const bytes = readFileSync(path);
-  const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
-  return text.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+/** The copied validator, or null when the copy is not installed. */
+async function loadCopy(): Promise<CommitsCli | null> {
+  if (!existsSync(COPY)) return null;
+  return (await import(pathToFileURL(COPY).href)) as CommitsCli;
 }
 
 /** Runs check-commit-msg; exactly one of path and text must be given. */
-export function checkCommitMsgCli(path: string | undefined, text: string | undefined, run: Run = realRun): number {
+export async function checkCommitMsgCli(
+  path: string | undefined,
+  text: string | undefined,
+  run: Run = realRun,
+): Promise<number> {
   if ((path === undefined) === (text === undefined)) {
     console.error('error: pass exactly one of PATH or --text');
     return 1;
   }
-  let error: string | null;
-  if (text !== undefined) {
-    error = checkCommitMsg(text, 'title');
-  } else {
-    let message: string;
-    try {
-      message = readCommitFile(path as string);
-    } catch (err) {
-      console.error(`error: cannot read ${path}: ${errorMessage(err)}`);
-      return 1;
-    }
-    error = checkCommitMsg(message, 'file', gitCommentChar(process.cwd(), run));
-  }
-  if (error) {
-    console.error(error);
+  const cli = await loadCopy();
+  if (cli === null) {
+    console.error(MISSING_COPY);
     return 1;
   }
-  return 0;
+  const argv = text !== undefined ? ['lint', '--title', text] : ['lint', '--file', path as string];
+  return cli.main(argv, {
+    out: (s) => console.log(s.replace(/\n$/, '')),
+    err: (s) => console.error(s.replace(/\n$/, '')),
+    run,
+  });
 }

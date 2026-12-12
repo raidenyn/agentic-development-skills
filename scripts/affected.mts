@@ -19,6 +19,7 @@ export const INSTALL_CHECKS: string[][] = [
   ['node', '.agents/harness/verify-gate/cli.mjs', 'check'],
   ['node', '.agents/harness/hooked-rules/cli.mjs', 'check'],
   ['node', '.agents/harness/instruction-files/cli.mjs', 'check'],
+  ['node', '.agents/harness/commits/cli.mjs', 'check'],
 ];
 
 export type Mode = 'edit' | 'full';
@@ -40,6 +41,10 @@ const RUNTIME_EDGES: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['src/hook-runtime/lib/supervisor.mts', ['src/hook-runtime/lib/worker-entry.mts']],
   ['src/hook-runtime/lib/send-start.mts', ['src/hook-runtime/send.mts']],
   ['tests/support/source-tool.mts', ['src/hooked-rules/handler.mts', 'src/verify-gate/handler.mts']],
+  // The wrapper loads the installed commits copy through pathToFileURL, and the skills integration
+  // test's fixtures copy and run it; the asset's generated header ties it to src/commits/cli.mts.
+  ['scripts/skills/commit-msg.mts', ['skills/agent-harness-commits/assets/commits/cli.mjs']],
+  ['tests/integrations/scripts/skills.test.mts', ['skills/agent-harness-commits/assets/commits/cli.mjs']],
 ];
 
 interface Index {

@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import test, { after } from 'node:test';
 
 import {
@@ -12,6 +12,7 @@ import {
   BUILD_CHECK,
   CONTRACT_CHECK,
   editChecks,
+  INSTALL_CHECKS,
   LINT,
   POINTERS,
   planChecks,
@@ -19,6 +20,8 @@ import {
   VALIDATE,
 } from './affected.mts';
 
+// The planner over this repository, for the cases whose graph the fixture does not model.
+const ROOT = resolve(import.meta.dirname, '..');
 const root = await mkdtemp(join(tmpdir(), 'affected-'));
 
 after(async () => {
@@ -243,6 +246,19 @@ test('a handler loaded by the source-tool helper selects its test', () => {
   ]);
 });
 
+test('a commits source selects the wrapper tests and the skills integration test', () => {
+  const plan = planChecks(['src/commits/lib/lint.mts'], 'full', ROOT) ?? [];
+  for (const testFile of [
+    'scripts/skills/commit-msg.test.mts',
+    'scripts/skills.test.mts',
+    'tests/integrations/scripts/skills.test.mts',
+  ])
+    assert.ok(
+      plan.some((argv) => argv.includes(testFile)),
+      `${testFile} is not in the plan`,
+    );
+});
+
 test('the build check comes before every test command', () => {
   const plan = planChecks(['src/tool/a.mts'], 'full', root) ?? [];
   const build = plan.findIndex((argv) => argv.join(' ') === BUILD_CHECK.join(' '));
@@ -318,6 +334,15 @@ const hasCheck = (plan: string[][] | null, argv: string[]): boolean =>
 test('the harness config and the installed instruction files select the lint', () => {
   assert.ok(hasCheck(planChecks(['.agents/harness.json'], 'edit', root), LINT));
   assert.ok(hasCheck(planChecks(['.agents/harness/instruction-files/cli.mjs'], 'edit', root), LINT));
+});
+
+test('the harness config and an installed copy select every install check', () => {
+  const commitsCheck = ['node', '.agents/harness/commits/cli.mjs', 'check'];
+  for (const file of ['.agents/harness.json', '.agents/harness/commits/cli.mjs']) {
+    const plan = planChecks([file], 'edit', root);
+    assert.ok(hasCheck(plan, commitsCheck), `${file} does not select the commits check`);
+    for (const check of INSTALL_CHECKS) assert.ok(hasCheck(plan, check), `${file}: ${check.join(' ')}`);
+  }
 });
 
 test('an edit of the guard or a contract test does not run the contract check', () => {

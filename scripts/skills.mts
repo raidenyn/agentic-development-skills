@@ -336,7 +336,7 @@ async function dispatch(cmd: string, state: OkState, env: NodeJS.ProcessEnv): Pr
         (state.values['--category'] as string | undefined) ?? 'development',
       );
     case 'check-commit-msg':
-      return commands.checkCommitMsg(state.positionals[0], state.values['--text'] as string | undefined);
+      return await commands.checkCommitMsg(state.positionals[0], state.values['--text'] as string | undefined);
     case 'install-hooks':
       return commands.installHooks(state.values['--force'] === true);
     default:
