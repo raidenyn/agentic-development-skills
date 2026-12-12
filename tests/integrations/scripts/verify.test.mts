@@ -8,9 +8,10 @@ import { fileURLToPath } from 'node:url';
 
 import { BIOME, TYPECHECK } from '../../../scripts/affected.mts';
 import { PassStore, takeSnapshot } from '../../../scripts/verify-cache.mts';
+import { FULL_CHECKS } from '../../../scripts/verify.mts';
 import { runNode } from '../../support/process.mts';
 import type { RunResult } from '../../support/process.mts';
-import { linkedWorktree, tempRepo } from '../../support/temp.mts';
+import { linkedWorktree, tempDir, tempRepo } from '../../support/temp.mts';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const script = resolve(repoRoot, 'scripts', 'verify.mts');
@@ -450,6 +451,127 @@ test('a removed worktree takes its pass record with it', async () => {
     await wt.cleanup();
     await r.cleanup();
   }
+});
+
+test('an empty changed list from the gate runs no check in a new worktree', async () => {
+  const r = await recordedRepo();
+  await r.turnEndRun(['src/tool/a.mts'], { cache: null });
+  // A repo-global path: a shared record would make the worktree's next run redo every unit.
+  await r.write('package.json', '{}\n');
+  r.git('add', 'package.json');
+  r.git('commit', '-q', '-m', 'add package.json');
+  const wt = await linkedWorktree(r);
+  try {
+    await stubTools(wt.dir);
+    assert.deepEqual(await r.turnEnd([], { cwd: wt.dir, cache: null }), []);
+  } finally {
+    await wt.cleanup();
+    await r.cleanup();
+  }
+});
+
+test('a changed list with one file and a fresh record runs only what it selects', async () => {
+  const r = await recordedRepo();
+  try {
+    assert.deepEqual(await r.turnEnd(['src/tool/a.mts']), [
+      'biome check --error-on-warnings src scripts tests',
+      'pnpm run typecheck',
+      'node scripts/build.mts --check',
+      'node scripts/unit-tests.mts src/tool/a.test.mts',
+      'node --disable-warning=ExperimentalWarning --import ./tests/support/isolate-home.mts --test tests/integrations/tool/a.test.mts',
+    ]);
+  } finally {
+    await r.cleanup();
+  }
+});
+
+test('an empty changed list still runs a recorded unit its own diff selects', async () => {
+  const r = await recordedRepo();
+  try {
+    await r.turnEnd(['src/tool/a.mts']);
+    await r.write('src/tool/a.mts', 'export const a = 2;\n');
+    const log = await r.turnEnd([]);
+    assert.ok(log.includes('node scripts/unit-tests.mts src/tool/a.test.mts'), log.join('\n'));
+    assert.ok(!log.some((line) => line.includes('src/tool/b.test.mts')), log.join('\n'));
+  } finally {
+    await r.cleanup();
+  }
+});
+
+test('a turn end without a changed list runs every unit', async () => {
+  const r = await recordedRepo();
+  try {
+    const log = await r.turnEnd([], { changed: null });
+    assert.ok(log.includes('node scripts/unit-tests.mts src/tool/a.test.mts src/tool/b.test.mts'), log.join('\n'));
+    assert.ok(log.includes('pnpm run typecheck'), log.join('\n'));
+  } finally {
+    await r.cleanup();
+  }
+});
+
+test('a changed list path that does not exist runs every unit', async () => {
+  const r = await recordedRepo();
+  try {
+    const log = await r.turnEnd([], { changedPath: join(r.dir, 'missing-changed.txt') });
+    assert.ok(log.includes('node scripts/unit-tests.mts src/tool/a.test.mts src/tool/b.test.mts'), log.join('\n'));
+    assert.ok(log.includes('pnpm run typecheck'), log.join('\n'));
+  } finally {
+    await r.cleanup();
+  }
+});
+
+test('a changed list variable set to an empty string runs every unit', async () => {
+  const r = await recordedRepo();
+  try {
+    const log = await r.turnEnd([], { changedPath: '' });
+    assert.ok(log.includes('node scripts/unit-tests.mts src/tool/a.test.mts src/tool/b.test.mts'), log.join('\n'));
+    assert.ok(log.includes('pnpm run typecheck'), log.join('\n'));
+  } finally {
+    await r.cleanup();
+  }
+});
+
+// A folder outside any git work tree, with stubs for the only two programs FULL_CHECKS starts.
+// 'empty' leaves an empty changed.txt so the gate reports that nothing changed; 'none' leaves
+// VERIFY_CHANGED_FILES unset, as a hand run does.
+async function plainRun(changed: 'empty' | 'none'): Promise<string[]> {
+  const t = await tempDir();
+  try {
+    await stub(t.dir, 'bin/node', STUB('node'));
+    await stub(t.dir, 'bin/pnpm', STUB('pnpm'));
+    const log = join(t.dir, 'commands.log');
+    const changedPath = changed === 'empty' ? join(t.dir, 'changed.txt') : undefined;
+    if (changedPath) await writeFile(changedPath, '');
+    const out = await runNode(script, [], {
+      cwd: t.dir,
+      env: {
+        VERIFY_TRIGGER: 'turn-end',
+        VERIFY_CHANGED_FILES: changedPath,
+        VERIFY_FILE: '',
+        VERIFY_PHASES_FILE: undefined,
+        VERIFY_CACHE_DIR: undefined,
+        VERIFY_NO_CACHE: undefined,
+        VERIFY_LOG: log,
+        PATH: `${join(t.dir, 'bin')}:${process.env.PATH}`,
+      },
+    });
+    assert.equal(out.code, 0, out.stderr);
+    if (!existsSync(log)) return [];
+    return (await readFile(log, 'utf8')).split('\n').filter(Boolean);
+  } finally {
+    await t.cleanup();
+  }
+}
+
+test('an empty changed list outside a git work tree runs nothing', async () => {
+  assert.deepEqual(await plainRun('empty'), []);
+});
+
+test('no changed list outside a git work tree runs the full checks', async () => {
+  assert.deepEqual(
+    await plainRun('none'),
+    FULL_CHECKS.map((argv) => argv.join(' ')),
+  );
 });
 
 interface PhaseLine {
