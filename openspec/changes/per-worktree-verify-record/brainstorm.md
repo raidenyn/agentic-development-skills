@@ -106,6 +106,7 @@ Batched review: 3 rounds, clean
 - Known gap accepted (batched review round 1): when `git merge-base HEAD origin/main` fails, the gate silently diffs against `HEAD`, so a branch with only committed changes gets an empty list and now runs nothing at turn end. The fix belongs in `src/verify-gate/`, which is out of scope; CI's `pnpm run check` still covers every PR (design.md, Risks).
 - `runTests` creates the record folder before writing its results file, because a missing per-worktree folder is now common (batched review round 1).
 - Owner note: the old shared `.git/verify-cache/` is now only the main checkout's record; it may be deleted once (`rm -rf "$(git rev-parse --git-common-dir)/verify-cache"`) to drop the other worktrees' stale snapshots.
+- Apply reviews: Opus for the three task reviews and every whole-branch round (owner instruction). All task reviews clean. Whole-branch round 1: 0 critical, 0 high, 4 low, all fixed in the fix wave (AGENTS.md wording, two test comments, setup inside `try`, `verify.mts` header). Round 2: all findings addressed, 0 critical, 0 high, 2 low deferred (AGENTS.md still slightly overstates for a recorded unit with an empty list; inline `type TempRepo` import style).
 
 ## Open Questions
 
