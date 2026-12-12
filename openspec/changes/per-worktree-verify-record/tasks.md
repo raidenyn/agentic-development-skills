@@ -5,8 +5,8 @@
 
 ## 2. An empty changed list from the gate selects nothing
 
-- [ ] 2.1 Integration tests first: a new linked worktree whose gate list is empty runs no check, even after a `package.json` pass in the main checkout. With a fresh, empty record folder: a list holding `src/tool/a.mts` runs only what it selects; an empty list still runs a recorded unit that its own diff selects; and `VERIFY_CHANGED_FILES` unset, set to `''` or naming a missing file runs the full unit list; outside a git work tree, an empty list runs nothing and an unset one runs `FULL_CHECKS`.
-- [ ] 2.2 In `scripts/verify.mts`, `changedFiles` returns `null` for an unset or empty variable or a missing file, and a small helper maps `null` → `null`, `[]` → `[]` and a list → `planner.plan(list, 'full')`; `recordedPlan`'s fallback and `plainPlan` both use it. `quickPlan` is unchanged. The 2.1 tests and the existing verify tests pass.
+- [x] 2.1 Integration tests first: a new linked worktree whose gate list is empty runs no check, even after a `package.json` pass in the main checkout. With a fresh, empty record folder: a list holding `src/tool/a.mts` runs only what it selects; an empty list still runs a recorded unit that its own diff selects; and `VERIFY_CHANGED_FILES` unset, set to `''` or naming a missing file runs the full unit list; outside a git work tree, an empty list runs nothing and an unset one runs `FULL_CHECKS`.
+- [x] 2.2 In `scripts/verify.mts`, `changedFiles` returns `null` for an unset or empty variable or a missing file, and a small helper maps `null` → `null`, `[]` → `[]` and a list → `planner.plan(list, 'full')`; `recordedPlan`'s fallback and `plainPlan` both use it. `quickPlan` is unchanged. The 2.1 tests and the existing verify tests pass.
 
 ## 3. Spec, docs and proof
 
