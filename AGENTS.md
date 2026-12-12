@@ -29,7 +29,7 @@ For any where/why/which question, run `repo-search -- "<the words the code uses>
 - Biome lints and formats; `noNonNullAssertion` is off because `!` keeps the typed build byte-identical, and `noExplicitAny` is off because `any` marks host and JSON boundaries on purpose (strict `tsc` still rejects implicit `any`). Use `any` only there.
 - Biome fails a function over a cognitive complexity of 15 or 80 lines; a file with a higher limit under `overrides` in `biome.json` is legacy, and its limit only goes down; an override is at most 20, and there is no length override.
 
-Agent hooks run `node scripts/verify.mts` on edits, ticked tasks and turn end (`.agents/harness/`); run it by hand with `node .agents/harness/verify-gate/cli.mjs run`. It skips each test file and check that already passed on content the changes since would not select again; the record is in `<git common dir>/verify-cache/`, and `VERIFY_NO_CACHE=1` turns it off.
+Agent hooks run `node scripts/verify.mts` on edits, ticked tasks and turn end (`.agents/harness/`); run it by hand with `node .agents/harness/verify-gate/cli.mjs run`, which follows the gate's changed list, so a worktree with no changes against `origin/main` runs nothing, while `node scripts/verify.mts` without `VERIFY_CHANGED_FILES` runs the full list. `scripts/verify.mts` skips each test file and check that already passed on content the changes since would not select again; each worktree keeps its record in `<git dir>/verify-cache/`, and `VERIFY_NO_CACHE=1` turns it off.
 
 ## Hook-delivered rules
 <!-- hooked-rules:begin -->

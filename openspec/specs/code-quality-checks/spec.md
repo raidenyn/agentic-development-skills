@@ -63,11 +63,19 @@ The type check, lint and format checks for this repository's Node code, and wher
 - **THEN** it runs the related unit and integration tests, and does not run `pnpm run check`
 
 ### Requirement: The verify gate runs the checks: full checks fallback
-It SHALL fall back to `FULL_CHECKS`, including `pnpm run check`, when a path is unknown or repo-global and when a full run has no changed list; with a pass record (Requirement: The verify gate skips checks that already passed) it SHALL run `FULL_CHECKS` as their parts instead, so each part can be skipped.
+It SHALL fall back to `FULL_CHECKS`, including `pnpm run check`, when a path is unknown or repo-global, and when a full run has no changed list: `VERIFY_CHANGED_FILES` unset, empty, or naming a file that does not exist. A changed list the gate supplied that holds no path SHALL select no check. With a pass record (Requirement: The verify gate skips checks that already passed), it SHALL run `FULL_CHECKS` as their parts instead, so that each part can be skipped.
 
 #### Scenario: Unknown path falls back
 - **WHEN** a path is unknown or repo-global
 - **THEN** it falls back to `FULL_CHECKS`, including `pnpm run check`
+
+#### Scenario: A run by hand without a changed list
+- **WHEN** the verify command runs with `VERIFY_TRIGGER=turn-end` and `VERIFY_CHANGED_FILES` unset, with or without a pass record
+- **THEN** it runs every check of the full list that the pass record does not skip
+
+#### Scenario: An empty changed list from the gate
+- **WHEN** the verify command runs with `VERIFY_TRIGGER=turn-end` and `VERIFY_CHANGED_FILES` names an existing empty file
+- **THEN** a check with no usable record does not run
 
 ### Requirement: The verify gate runs the checks: edit trigger
 On an edit trigger it SHALL run Biome on an edited `.mts` or `.mjs` file that is not generated or a fixture, SHALL run the build when the edited file is under `src/`, including `src/build.json`, SHALL run the build check when it is a generated asset or `scripts/build.mts`, and SHALL run only the related unit tests. On an edit trigger it SHALL capture each check's output and print it only when that check fails, so a passing edit run prints nothing.
@@ -276,11 +284,22 @@ A change to `tests/support/isolate-home.mts`, which every test loads, SHALL sele
 - **THEN** the plan runs every unit test and, in full mode, every integration test
 
 ### Requirement: The verify gate keeps a pass record
-Inside a git work tree, `scripts/verify.mts` SHALL keep a pass record in `<git common dir>/verify-cache/`, or in `VERIFY_CACHE_DIR` when set, shared by every worktree of the clone. A unit is one test file, one file named in a Biome check, or one other check. Each run SHALL first snapshot the SHA-1 of every tracked or untracked, not ignored file and the Node version, and SHALL record each unit that passes against that snapshot.
+Inside a git work tree, `scripts/verify.mts` SHALL keep a pass record in `<git dir>/verify-cache/` of the worktree it runs in, or in `VERIFY_CACHE_DIR` when set. A unit is one test file, one file named in a Biome check, or one other check. Each run SHALL first snapshot the SHA-1 of every tracked or untracked, not ignored file and the Node version, and SHALL record each unit that passes against that snapshot.
 
 #### Scenario: A failing test file
 - **WHEN** a unit run fails in `src/tool/b.test.mts` and passes in `src/tool/a.test.mts`
 - **THEN** only `src/tool/a.test.mts` is recorded, and the next run runs `src/tool/b.test.mts` and not `src/tool/a.test.mts`
+
+### Requirement: The verify gate keeps a pass record: per worktree
+Unless `VERIFY_CACHE_DIR` is set, each worktree of a clone SHALL have its own pass record under its own `git rev-parse --git-dir`, and a run SHALL NOT read or write another worktree's record, so that one worktree's passes never change which checks another worktree runs.
+
+#### Scenario: Two worktrees on different commits
+- **WHEN** two worktrees of one clone (for example the main checkout and a linked worktree) sit on different commits, and a turn end passes in the first
+- **THEN** the pass is recorded under the first worktree's git dir only, and the second worktree's next turn end plans the same checks as before that pass
+
+#### Scenario: A removed worktree
+- **WHEN** a linked worktree is removed with `git worktree remove`
+- **THEN** its pass record is removed with it
 
 ### Requirement: The verify gate keeps a pass record: without a record
 With `VERIFY_NO_CACHE` set, or outside a git work tree, it SHALL neither read nor write the record.
@@ -307,6 +326,17 @@ A recorded unit SHALL run only when the paths that differ between its snapshot a
 #### Scenario: A docs change
 - **WHEN** only `README.md` changes after every check passed
 - **THEN** the next turn end runs no check
+
+### Requirement: The verify gate skips checks that already passed: a new worktree
+A new worktree with no pass record SHALL count as passing: everything it shares with the gate's base SHALL count as passed, and only the paths of the gate's changed list SHALL select checks.
+
+#### Scenario: A new worktree with no changes
+- **WHEN** a gate turn end runs in a new worktree with no pass record and an empty changed list
+- **THEN** it runs no test and no recorded check
+
+#### Scenario: A new worktree with one changed file
+- **WHEN** a gate turn end runs in a new worktree with no pass record and the changed list holds only `src/tool/a.mts`
+- **THEN** it runs only the checks `src/tool/a.mts` selects
 
 ### Requirement: The verify command reports its phases
 When `VERIFY_PHASES_FILE` is set, `scripts/verify.mts` SHALL append one JSON line `{"phase", "ms", "ok"}` per check invocation it runs, with `cached` false or absent, and, for each phase in which the pass record skipped at least one check or file because it already passed on content that would not select it again, one line with `ms` 0, `ok` true and `cached` true. A check or file the trigger did not select SHALL NOT be reported.
