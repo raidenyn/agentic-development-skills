@@ -9,9 +9,9 @@
 
 - **Branch**: `feat/openspec-ff-issue-182`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/agentic-development-skills/pull/185`
+- **Archive**: `openspec/changes/archive/2026-12-12-per-worktree-verify-record/, specs synced: yes`
 
 ---
 
