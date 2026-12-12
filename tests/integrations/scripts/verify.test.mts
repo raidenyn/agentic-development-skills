@@ -11,7 +11,7 @@ import { PassStore, takeSnapshot } from '../../../scripts/verify-cache.mts';
 import { FULL_CHECKS } from '../../../scripts/verify.mts';
 import { runNode } from '../../support/process.mts';
 import type { RunResult } from '../../support/process.mts';
-import { linkedWorktree, tempDir, tempRepo } from '../../support/temp.mts';
+import { linkedWorktree, tempDir, tempRepo, type TempRepo } from '../../support/temp.mts';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const script = resolve(repoRoot, 'scripts', 'verify.mts');
@@ -249,6 +249,8 @@ async function stubTools(dir: string): Promise<void> {
   await stub(dir, 'node_modules/.bin/biome', STUB('biome'));
 }
 
+// The changed list the gate writes, one repo-relative path per line. `changedPath` names another file
+// verbatim (a missing path or ''), and `changed: null` leaves the variable unset.
 interface TurnEndOptions {
   fail?: string;
   code?: number;
@@ -259,8 +261,7 @@ interface TurnEndOptions {
   changedPath?: string;
 }
 
-// The changed list the gate writes, one repo-relative path per line. `changedPath` names another file
-// verbatim (a missing path or ''), and `changed: null` leaves the variable unset.
+// Writes the list into `cwd` and returns its path.
 async function writeChangedList(changed: string[], cwd: string): Promise<string> {
   const path = join(cwd, 'changed.txt');
   await writeFile(path, changed.map((p) => `${p}\n`).join(''));
@@ -393,15 +394,16 @@ test('a contract change runs the guard, and a repeated full run re-runs it', asy
   }
 });
 
-// The record folder of a linked worktree, as git reports its git dir.
+// The git dir of a linked worktree, as git reports it.
 function gitDirOf(wt: { git(...args: string[]): string }): string {
   return wt.git('rev-parse', '--path-format=absolute', '--git-dir').trim();
 }
 
 test('each worktree keeps its own pass record under its git dir', async () => {
   const r = await recordedRepo();
-  const wt = await linkedWorktree(r);
+  let wt: TempRepo | undefined;
   try {
+    wt = await linkedWorktree(r);
     await stubTools(wt.dir);
     // The worktree was made before this commit, so the two trees differ and so do their records.
     await r.write('src/tool/a.mts', 'export const a = 2;\n');
@@ -414,15 +416,16 @@ test('each worktree keeps its own pass record under its git dir', async () => {
     assert.ok(existsSync(wtRecord), 'the linked worktree records under its own git dir');
     assert.notEqual(await readFile(mainRecord, 'utf8'), await readFile(wtRecord, 'utf8'));
   } finally {
-    await wt.cleanup();
+    await wt?.cleanup();
     await r.cleanup();
   }
 });
 
 test('a pass in one worktree does not change what another worktree runs', async () => {
   const r = await recordedRepo();
-  const wt = await linkedWorktree(r);
+  let wt: TempRepo | undefined;
   try {
+    wt = await linkedWorktree(r);
     await stubTools(wt.dir);
     await r.turnEndRun(['src/tool/a.mts'], { cwd: wt.dir, cache: null });
     // A repo-global path: a shared record would make the worktree's next run redo every unit.
@@ -432,15 +435,16 @@ test('a pass in one worktree does not change what another worktree runs', async 
     await r.turnEndRun(['package.json'], { cache: null });
     assert.deepEqual(await r.turnEnd(['src/tool/a.mts'], { cwd: wt.dir, cache: null }), []);
   } finally {
-    await wt.cleanup();
+    await wt?.cleanup();
     await r.cleanup();
   }
 });
 
 test('a removed worktree takes its pass record with it', async () => {
   const r = await recordedRepo();
-  const wt = await linkedWorktree(r);
+  let wt: TempRepo | undefined;
   try {
+    wt = await linkedWorktree(r);
     await stubTools(wt.dir);
     await r.turnEndRun(['src/tool/a.mts'], { cwd: wt.dir, cache: null });
     const record = join(gitDirOf(wt), 'verify-cache', 'passes.json');
@@ -448,24 +452,25 @@ test('a removed worktree takes its pass record with it', async () => {
     r.git('worktree', 'remove', '--force', wt.dir);
     assert.equal(existsSync(record), false);
   } finally {
-    await wt.cleanup();
+    await wt?.cleanup();
     await r.cleanup();
   }
 });
 
 test('an empty changed list from the gate runs no check in a new worktree', async () => {
   const r = await recordedRepo();
-  await r.turnEndRun(['src/tool/a.mts'], { cache: null });
-  // A repo-global path: a shared record would make the worktree's next run redo every unit.
-  await r.write('package.json', '{}\n');
-  r.git('add', 'package.json');
-  r.git('commit', '-q', '-m', 'add package.json');
-  const wt = await linkedWorktree(r);
+  let wt: TempRepo | undefined;
   try {
+    await r.turnEndRun(['src/tool/a.mts'], { cache: null });
+    // A repo-global path: a shared record would make the worktree's next run redo every unit.
+    await r.write('package.json', '{}\n');
+    r.git('add', 'package.json');
+    r.git('commit', '-q', '-m', 'add package.json');
+    wt = await linkedWorktree(r);
     await stubTools(wt.dir);
     assert.deepEqual(await r.turnEnd([], { cwd: wt.dir, cache: null }), []);
   } finally {
-    await wt.cleanup();
+    await wt?.cleanup();
     await r.cleanup();
   }
 });

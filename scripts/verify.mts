@@ -1,7 +1,8 @@
 // This repository's verify command. The verify gate (.agents/harness/verify-gate) runs it with
 // VERIFY_TRIGGER=edit|task|turn-end and, for edits, VERIFY_FILE; task and turn-end also receive
-// VERIFY_CHANGED_FILES. A list the gate wrote with no paths means nothing changed, so no check it
-// selects runs; only a missing list (unset, empty, or a path that names no file) runs everything.
+// VERIFY_CHANGED_FILES. A list the gate wrote with no paths means nothing changed, so it runs only
+// recorded units whose own diff selects them; only a missing list (unset, empty, or a path that names
+// no file) runs everything.
 // Run by hand with `node .agents/harness/verify-gate/cli.mjs run`.
 import { spawnSync } from 'node:child_process';
 import type { SpawnSyncReturns } from 'node:child_process';
