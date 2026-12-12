@@ -10,7 +10,7 @@ import { BIOME, TYPECHECK } from '../../../scripts/affected.mts';
 import { PassStore, takeSnapshot } from '../../../scripts/verify-cache.mts';
 import { runNode } from '../../support/process.mts';
 import type { RunResult } from '../../support/process.mts';
-import { tempRepo } from '../../support/temp.mts';
+import { linkedWorktree, tempRepo } from '../../support/temp.mts';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const script = resolve(repoRoot, 'scripts', 'verify.mts');
@@ -240,6 +240,32 @@ if (dest) {
 }
 `;
 
+// The three tools the verify command starts, stubbed into a repo folder. They are gitignored, so a
+// linked worktree does not get the main checkout's copies.
+async function stubTools(dir: string): Promise<void> {
+  await stub(dir, 'bin/node', RECORDING_NODE);
+  await stub(dir, 'bin/pnpm', STUB('pnpm'));
+  await stub(dir, 'node_modules/.bin/biome', STUB('biome'));
+}
+
+interface TurnEndOptions {
+  fail?: string;
+  code?: number;
+  phases?: string;
+  cwd?: string;
+  cache?: string | null;
+  changed?: string[] | null;
+  changedPath?: string;
+}
+
+// The changed list the gate writes, one repo-relative path per line. `changedPath` names another file
+// verbatim (a missing path or ''), and `changed: null` leaves the variable unset.
+async function writeChangedList(changed: string[], cwd: string): Promise<string> {
+  const path = join(cwd, 'changed.txt');
+  await writeFile(path, changed.map((p) => `${p}\n`).join(''));
+  return path;
+}
+
 async function recordedRepo() {
   const generated = (source: string) => `// Generated from ${source} by scripts/build.mts. Do not edit.\n`;
   const r = await tempRepo({
@@ -254,35 +280,42 @@ async function recordedRepo() {
       'tests/integrations/tool/a.test.mts': "join(ASSETS.tool, 'a.mjs');\n",
     },
   });
-  await stub(r.dir, 'bin/node', RECORDING_NODE);
-  await stub(r.dir, 'bin/pnpm', STUB('pnpm'));
-  await stub(r.dir, 'node_modules/.bin/biome', STUB('biome'));
+  await stubTools(r.dir);
   const log = join(r.dir, 'commands.log');
-  const changed = join(r.dir, 'changed.txt');
   const turnEndRun = async (
     paths: string[],
-    { fail = '', code = 0, phases }: { fail?: string; code?: number; phases?: string } = {},
+    {
+      fail = '',
+      code = 0,
+      phases,
+      cwd = r.dir,
+      cache = join(r.dir, 'cache'),
+      changed = paths,
+      changedPath,
+    }: TurnEndOptions = {},
   ): Promise<{ out: RunResult; log: string[] }> => {
     await writeFile(log, '');
-    await writeFile(changed, paths.map((path) => `${path}\n`).join(''));
+    // runNode merges this process's environment, and the gate runs these tests with its own values
+    // set: every unset variable must be passed as `undefined` (Node drops such entries).
+    const changedFile = changedPath ?? (changed === null ? undefined : await writeChangedList(changed, cwd));
     const out = await runNode(script, [], {
-      cwd: r.dir,
+      cwd,
       env: {
         VERIFY_TRIGGER: 'turn-end',
-        VERIFY_CHANGED_FILES: changed,
+        VERIFY_CHANGED_FILES: changedFile,
         VERIFY_FILE: '',
         VERIFY_PHASES_FILE: phases,
         VERIFY_LOG: log,
-        VERIFY_CACHE_DIR: join(r.dir, 'cache'),
+        VERIFY_CACHE_DIR: cache ?? undefined,
+        VERIFY_NO_CACHE: undefined,
         STUB_FAIL: fail,
-        PATH: `${join(r.dir, 'bin')}:${process.env.PATH}`,
+        PATH: `${join(cwd, 'bin')}:${process.env.PATH}`,
       },
     });
     assert.equal(out.code, code, out.stderr);
     return { out, log: (await readFile(log, 'utf8')).split('\n').filter(Boolean) };
   };
-  const turnEnd = async (paths: string[], opts: { fail?: string; code?: number; phases?: string } = {}) =>
-    (await turnEndRun(paths, opts)).log;
+  const turnEnd = async (paths: string[], opts: TurnEndOptions = {}) => (await turnEndRun(paths, opts)).log;
   return { ...r, turnEnd, turnEndRun };
 }
 
@@ -355,6 +388,66 @@ test('a contract change runs the guard, and a repeated full run re-runs it', asy
     const again = await r.turnEnd(changed);
     assert.deepEqual(again, ['node scripts/harness-contract.mts check'], 'the guard is never recorded');
   } finally {
+    await r.cleanup();
+  }
+});
+
+// The record folder of a linked worktree, as git reports its git dir.
+function gitDirOf(wt: { git(...args: string[]): string }): string {
+  return wt.git('rev-parse', '--path-format=absolute', '--git-dir').trim();
+}
+
+test('each worktree keeps its own pass record under its git dir', async () => {
+  const r = await recordedRepo();
+  const wt = await linkedWorktree(r);
+  try {
+    await stubTools(wt.dir);
+    // The worktree was made before this commit, so the two trees differ and so do their records.
+    await r.write('src/tool/a.mts', 'export const a = 2;\n');
+    r.git('commit', '-q', '-am', 'change a');
+    await r.turnEndRun(['src/tool/a.mts'], { cache: null });
+    await r.turnEndRun(['src/tool/a.mts'], { cwd: wt.dir, cache: null });
+    const mainRecord = join(r.dir, '.git', 'verify-cache', 'passes.json');
+    const wtRecord = join(gitDirOf(wt), 'verify-cache', 'passes.json');
+    assert.ok(existsSync(mainRecord), 'the main checkout records under its own .git');
+    assert.ok(existsSync(wtRecord), 'the linked worktree records under its own git dir');
+    assert.notEqual(await readFile(mainRecord, 'utf8'), await readFile(wtRecord, 'utf8'));
+  } finally {
+    await wt.cleanup();
+    await r.cleanup();
+  }
+});
+
+test('a pass in one worktree does not change what another worktree runs', async () => {
+  const r = await recordedRepo();
+  const wt = await linkedWorktree(r);
+  try {
+    await stubTools(wt.dir);
+    await r.turnEndRun(['src/tool/a.mts'], { cwd: wt.dir, cache: null });
+    // A repo-global path: a shared record would make the worktree's next run redo every unit.
+    await r.write('package.json', '{}\n');
+    r.git('add', 'package.json');
+    r.git('commit', '-q', '-m', 'add package.json');
+    await r.turnEndRun(['package.json'], { cache: null });
+    assert.deepEqual(await r.turnEnd(['src/tool/a.mts'], { cwd: wt.dir, cache: null }), []);
+  } finally {
+    await wt.cleanup();
+    await r.cleanup();
+  }
+});
+
+test('a removed worktree takes its pass record with it', async () => {
+  const r = await recordedRepo();
+  const wt = await linkedWorktree(r);
+  try {
+    await stubTools(wt.dir);
+    await r.turnEndRun(['src/tool/a.mts'], { cwd: wt.dir, cache: null });
+    const record = join(gitDirOf(wt), 'verify-cache', 'passes.json');
+    assert.ok(existsSync(record), 'the worktree recorded its pass under its own git dir');
+    r.git('worktree', 'remove', '--force', wt.dir);
+    assert.equal(existsSync(record), false);
+  } finally {
+    await wt.cleanup();
     await r.cleanup();
   }
 });

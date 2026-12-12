@@ -3,7 +3,7 @@
 // VERIFY_CHANGED_FILES. Run by hand with `node .agents/harness/verify-gate/cli.mjs run`.
 import { spawnSync } from 'node:child_process';
 import type { SpawnSyncReturns } from 'node:child_process';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -198,6 +198,8 @@ function reportedPasses(results: string, files: readonly string[]): string[] {
 
 /** Runs a test check and records each file that passed, even when another file failed. */
 function runTests(argv: string[], quiet: boolean, recorder: Recorder, log: PhaseLog): boolean {
+  // A worktree's record folder can be missing on its first run; the results file lives inside it.
+  mkdirSync(recorder.store.dir, { recursive: true });
   const results = join(recorder.store.dir, `results-${process.pid}.txt`);
   rmSync(results, { force: true });
   const ok = run(withReporter(argv, results), quiet, log);
