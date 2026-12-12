@@ -1,7 +1,7 @@
 ## 1. Pass record per worktree
 
-- [ ] 1.1 Integration tests first, in `tests/integrations/scripts/verify.test.mts`, without `VERIFY_CACHE_DIR`: two worktrees of one temp repo (its main checkout and a linked worktree) on different commits, where a turn-end pass in one leaves the other's plan unchanged and the record sits under each worktree's own `git rev-parse --git-dir`; and a removed worktree whose record exists before `git worktree remove` and is gone after it. They fail against the current code. The fixture passes `VERIFY_CHANGED_FILES`, `VERIFY_CACHE_DIR` and `VERIFY_NO_CACHE` explicitly.
-- [ ] 1.2 `cacheDir` in `scripts/verify-cache.mts` resolves `--git-dir` instead of `--git-common-dir` (`VERIFY_CACHE_DIR` still wins). `runTests` in `scripts/verify.mts` creates the record folder before writing its results file there. Update the file's header comment and the `cacheDir` doc comment; the 1.1 tests pass.
+- [x] 1.1 Integration tests first, in `tests/integrations/scripts/verify.test.mts`, without `VERIFY_CACHE_DIR`: two worktrees of one temp repo (its main checkout and a linked worktree) on different commits, where a turn-end pass in one leaves the other's plan unchanged and the record sits under each worktree's own `git rev-parse --git-dir`; and a removed worktree whose record exists before `git worktree remove` and is gone after it. They fail against the current code. The fixture passes `VERIFY_CHANGED_FILES`, `VERIFY_CACHE_DIR` and `VERIFY_NO_CACHE` explicitly.
+- [x] 1.2 `cacheDir` in `scripts/verify-cache.mts` resolves `--git-dir` instead of `--git-common-dir` (`VERIFY_CACHE_DIR` still wins). `runTests` in `scripts/verify.mts` creates the record folder before writing its results file there. Update the file's header comment and the `cacheDir` doc comment; the 1.1 tests pass.
 
 ## 2. An empty changed list from the gate selects nothing
 
