@@ -40,6 +40,39 @@ test('a finished call resolves its output', async () => {
   assert.equal(r.stdout, 'out');
 });
 
+test('every call disables prompts, passes its cwd and takes a per-call time limit over the default', async () => {
+  const seen: any[] = [];
+  const exec = ((_f: string, _a: string[], o: any, cb: (e: null, out: string, err: string) => void) => {
+    seen.push(o);
+    cb(null, '', '');
+    return {};
+  }) as unknown as ExecFile;
+  const call = commandCaller('git', 50, exec);
+  await call(['status']);
+  await call(['status'], { cwd: '/w', timeoutMs: 7 });
+  assert.equal(seen[0].env.GH_PROMPT_DISABLED, '1');
+  assert.equal(seen[0].env.GIT_TERMINAL_PROMPT, '0');
+  assert.equal(seen[0].timeout, 50);
+  assert.equal(seen[1].timeout, 7);
+  assert.equal(seen[1].cwd, '/w');
+});
+
+test('a per-call time limit bounds a call that never finishes', async () => {
+  const exec = (() => ({})) as unknown as ExecFile;
+  const started = Date.now();
+  const r = await commandCaller('gh', 60_000, exec)(['api'], { timeoutMs: 10 });
+  assert.equal(r.timedOut, true);
+  assert.ok(Date.now() - started < 5_000);
+});
+
+test('an exec that throws synchronously resolves its message, not timed out', async () => {
+  const exec = (() => {
+    throw new Error('bad argument');
+  }) as unknown as ExecFile;
+  const r = await commandCaller('gh', 50, exec)(['api']);
+  assert.deepEqual(r, { code: null, stdout: '', stderr: '', timedOut: false, error: 'bad argument' });
+});
+
 test('a missing program resolves a spawn error', async () => {
   const exec = ((_f: string, _a: string[], _o: unknown, cb: (e: Error) => void) => {
     cb(Object.assign(new Error('spawn gh ENOENT'), { code: 'ENOENT' }));

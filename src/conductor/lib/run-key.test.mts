@@ -50,6 +50,16 @@ describe('branch name', () => {
     assert.equal(branchName(item('x', 'Feature', 'text\n<!-- plan: a/b -->')), 'feat/15-x');
   });
 
+  test('a plan item with no Phase gives chore', () => {
+    assert.equal(branchName(item('x', null, '<!-- plan: a/b -->')), 'chore/15-x');
+    assert.equal(branchName(item('x', '', '<!-- plan: a/b -->\nrest')), 'chore/15-x');
+  });
+
+  test('trims leading and trailing dashes of the slug', () => {
+    assert.equal(branchName(item('  --Add: greet!  ', 'Feature')), 'feat/15-add-greet');
+    assert.equal(branchName(item('#7 fix', 'Feature')), 'feat/15-7-fix');
+  });
+
   test('a title without Latin characters gives only the number', () => {
     assert.equal(branchName(item('日本語 !!', 'Feature')), 'feat/15');
   });
