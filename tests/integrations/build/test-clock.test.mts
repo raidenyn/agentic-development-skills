@@ -33,7 +33,8 @@ const PROBE = `${OUTLIVES}
   import { isMainThread, parentPort, Worker } from 'node:worker_threads';
   const before = Date.now();
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
-  const seen = { passed: Date.now() - before, child: outlives() };
+  const started = Date.now() >= performance.timeOrigin;
+  const seen = { passed: Date.now() - before, started, child: outlives() };
   if (!isMainThread) parentPort.postMessage(seen);
   else {
     new Worker(new URL(import.meta.url)).once('message', (worker) => {
@@ -53,7 +54,7 @@ test('a spawned node on the held clock has a frozen Date.now and stretched child
     signal: t.signal,
   });
   assert.equal(out.code, 0, out.stderr);
-  const stopped = { passed: 0, child: 'finished' };
+  const stopped = { passed: 0, started: true, child: 'finished' };
   assert.deepEqual(JSON.parse(out.stdout), { main: stopped, worker: stopped });
 });
 

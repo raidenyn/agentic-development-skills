@@ -20,6 +20,7 @@ function fakeTarget() {
   const polls: (() => void)[] = [];
   const target: ClockTarget = {
     Date: { now: real.now },
+    performance: { timeOrigin: START },
     setTimeout: (fn, ms = 0) => real.setTimer(fn, ms),
     clearTimeout: (handle) => real.clearTimer(handle),
     setInterval: (fn) => {
@@ -58,6 +59,29 @@ test('slow: time and long timers run 100 times slower; short timers keep their l
   restore();
   assert.equal(target.Date.now(), real.now());
 });
+
+// A process starts a fraction of a ms after the epoch, the floor of the first one's start, or, as
+// a child that inherits the epoch, long after it.
+const STARTS = [
+  ['the first process', 0.5],
+  ['a child process', 5000.5],
+] as const;
+const MODES = [
+  ['slow', (target: ClockTarget) => installSlow(target, START)],
+  ['held', (target: ClockTarget) => installHeld(target, START, () => null)],
+] as const;
+
+for (const [mode, install] of MODES)
+  for (const [who, after] of STARTS)
+    test(`${mode}: ${who} never reads Date.now below its own timeOrigin`, async () => {
+      const { real, target } = fakeTarget();
+      await real.advance(Math.ceil(after));
+      target.performance.timeOrigin = START + after;
+      const restore = install(target);
+      assert.ok(target.Date.now() >= target.performance.timeOrigin);
+      restore();
+      assert.equal(target.performance.timeOrigin, START + after);
+    });
 
 test('stretched timers leave Date.now real', async () => {
   const { real, target } = fakeTarget();

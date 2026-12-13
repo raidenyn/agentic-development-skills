@@ -9,7 +9,8 @@
 //   `release(file, ms)` jumps and lets time run at its real speed.
 //
 // Patched: `Date.now`, `setTimeout`, `clearTimeout` and the `timeout` option of `child_process`, the
-// clocks and limits the shipped budgets read. A timer or limit shorter than `LONG_TIMER_MS` keeps its
+// clocks and limits the shipped budgets read; and `performance.timeOrigin`, so that no process reads
+// a `Date.now` from before its own start. A timer or limit shorter than `LONG_TIMER_MS` keeps its
 // real length, so poll and retry loops keep their pace. A `child_process` limit is enforced by the
 // system, so it is stretched `SLOW_FACTOR` times in both modes and cannot be advanced to.
 // Not patched: `performance.now` (only a recorded duration), `AbortSignal.timeout` (the telemetry
@@ -38,6 +39,7 @@ export interface ClockTarget {
   setTimeout: (fn: Fn, ms?: number, ...args: unknown[]) => any;
   clearTimeout: (handle: any) => void;
   setInterval: (fn: Fn, ms: number) => any;
+  performance: { timeOrigin: number };
 }
 
 const longer = (ms: number | undefined): number | undefined =>
@@ -128,6 +130,23 @@ function originals(target: ClockTarget): () => void {
 }
 
 /**
+ * Puts the start of this process on the patched clock, and returns the restore. The clock reads less
+ * than the real start in the process that fixed the epoch, a fraction of a ms after it, and far less
+ * in a child that inherits it. `Date.now` is not raised to the start instead: a child must agree with
+ * its parent about the deadlines it is given.
+ */
+function alignTimeOrigin(target: ClockTarget): () => void {
+  const { performance } = target;
+  const own = Object.getOwnPropertyDescriptor(performance, 'timeOrigin');
+  const value = Math.min(performance.timeOrigin, target.Date.now());
+  Object.defineProperty(performance, 'timeOrigin', { configurable: true, value });
+  return () => {
+    if (own) Object.defineProperty(performance, 'timeOrigin', own);
+    else delete (performance as { timeOrigin?: number }).timeOrigin;
+  };
+}
+
+/**
  * Multiplies the long timers of this thread only and leaves `Date.now` real, for a test that loads
  * handler workers in its own process: the load budget is a timer of this thread. Returns the restore.
  */
@@ -152,7 +171,11 @@ export function installSlow(target: ClockTarget, epoch: number): () => void {
   const restore = stretchTimers(target);
   const now = target.Date.now.bind(target.Date);
   target.Date.now = () => epoch + Math.floor((now() - epoch) / SLOW_FACTOR);
-  return restore;
+  const restoreOrigin = alignTimeOrigin(target);
+  return () => {
+    restoreOrigin();
+    restore();
+  };
 }
 
 interface Move {
@@ -217,7 +240,11 @@ export function installHeld(target: ClockTarget, epoch: number, read: () => stri
     if (replaced.has(handle)) clear(replaced.get(handle));
   };
   target.setInterval(check, POLL_MS).unref?.();
-  return restore;
+  const restoreOrigin = alignTimeOrigin(target);
+  return () => {
+    restoreOrigin();
+    restore();
+  };
 }
 
 function preloadEnv(mode: 'slow' | 'held', releaseFile: string): Record<string, string> {
