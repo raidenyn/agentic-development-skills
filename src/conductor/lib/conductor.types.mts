@@ -44,6 +44,7 @@ export interface Resolved {
   /** The arguments of t3_thread_configure. */
   configure: { instanceId: string; model: string; options: Record<string, string> };
 }
+export type ResolveOutcome = { ok: true; value: Resolved } | { ok: false; gap: string };
 export type Workspace = { type: 'root' } | { type: 'worktree'; baseRef: string; startFromOrigin: true; branch: string };
 
 export type Transition =

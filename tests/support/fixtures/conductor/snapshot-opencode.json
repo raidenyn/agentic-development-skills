@@ -1,0 +1,122 @@
+{
+  "models": [
+    {
+      "slug": "ollama-cloud/deepseek-v4.1-flash:1017",
+      "capabilities": {
+        "optionDescriptors": [
+          {
+            "type": "select",
+            "id": "variant",
+            "options": [
+              {
+                "id": "t3:default"
+              },
+              {
+                "id": "low"
+              },
+              {
+                "id": "high"
+              },
+              {
+                "id": "max"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "slug": "openai/gpt-6.2-sol",
+      "capabilities": {
+        "optionDescriptors": [
+          {
+            "type": "select",
+            "id": "variant",
+            "options": [
+              {
+                "id": "t3:default"
+              },
+              {
+                "id": "low"
+              },
+              {
+                "id": "medium"
+              },
+              {
+                "id": "high"
+              },
+              {
+                "id": "xhigh"
+              },
+              {
+                "id": "max"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "slug": "openai/gpt-6.2-sol-fast",
+      "capabilities": {
+        "optionDescriptors": [
+          {
+            "type": "select",
+            "id": "variant",
+            "options": [
+              {
+                "id": "t3:default"
+              },
+              {
+                "id": "low"
+              },
+              {
+                "id": "medium"
+              },
+              {
+                "id": "high"
+              },
+              {
+                "id": "xhigh"
+              },
+              {
+                "id": "max"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "slug": "openai/gpt-6.3-astra",
+      "capabilities": {
+        "optionDescriptors": [
+          {
+            "type": "select",
+            "id": "variant",
+            "options": [
+              {
+                "id": "t3:default"
+              },
+              {
+                "id": "low"
+              },
+              {
+                "id": "medium"
+              },
+              {
+                "id": "high"
+              },
+              {
+                "id": "xhigh"
+              },
+              {
+                "id": "max"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}
