@@ -604,6 +604,10 @@ export type ImplementCheck =
   | { route: 'stop'; reason: string };
 
 export type Found = { kind: 'none' } | { kind: 'many'; count: number } | { kind: 'one'; pr: PrRef };
+/** The settle of a merged pull request: the issue's state, or why the pull request is not the task's. */
+export type Settled = { ok: true; issueState: string } | { ok: false; reason: string };
+/** A turn's validated result, or the end of the run. */
+export type Routed = StepResult | RunEnd;
 
 /** Everything the look read; `judgeLook` decides on it without touching the outside. */
 export interface LookRead {
