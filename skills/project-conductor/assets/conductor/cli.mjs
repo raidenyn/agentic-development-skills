@@ -53,28 +53,42 @@ async function runStart(values, deps) {
 }
 
 async function dispatch(command, values, deps) {
+  if (command === 'start') return runStart(values, deps);
+  if (command !== 'install' && command !== 'check' && command !== 'remove') {
+    deps.err(USAGE);
+    return 2;
+  }
   const dir = values.dir ?? workflowsDir(deps.env, deps.home);
   if (command === 'install') return runInstall(dir, deps);
   if (command === 'check') return runCheck(dir, deps);
-  if (command === 'remove') {
-    await remove(dir, deps.t3);
-    deps.out('removed');
-    return 0;
+  await remove(dir, deps.t3);
+  deps.out('removed');
+  return 0;
+}
+
+const OPTIONS = {
+  dir: { type: 'string' },
+  board: { type: 'string' },
+  issue: { type: 'string' },
+  project: { type: 'string' },
+};
+
+function parse(argv) {
+  try {
+    return parseArgs({ args: argv, options: OPTIONS, allowPositionals: true });
+  } catch {
+    return null;
   }
-  if (command === 'start') return runStart(values, deps);
-  deps.err(USAGE);
-  return 2;
 }
 
 export async function main(argv, deps) {
   try {
-    const options = {
-      dir: { type: 'string' },
-      board: { type: 'string' },
-      issue: { type: 'string' },
-      project: { type: 'string' },
-    };
-    const { positionals, values } = parseArgs({ args: argv, options, allowPositionals: true });
+    const parsed = parse(argv);
+    if (parsed === null) {
+      deps.err(USAGE);
+      return 2;
+    }
+    const { positionals, values } = parsed;
     return await dispatch(positionals[0], values, deps);
   } catch (e) {
     deps.err(e instanceof Error ? e.message : String(e));

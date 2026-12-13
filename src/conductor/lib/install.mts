@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import * as nodeFs from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative, isAbsolute, resolve } from 'node:path';
 import { readBoard, readRepo, rereadIssue } from './board.mts';
 import type { Caller, InstallFs, InstallSource, RunInput } from './conductor.types.mts';
 import { runKey } from './run-key.mts';
@@ -30,12 +30,18 @@ export function workflowsDir(env: NodeJS.ProcessEnv, home: string): string {
 
 const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex');
 
-async function listFiles(root: string, prefix = ''): Promise<string[]> {
+const isMissing = (e: unknown): boolean => (e as NodeJS.ErrnoException)?.code === 'ENOENT';
+
+/** The files under `root`; a missing folder throws unless `optional`, which only the installed folder may be. */
+async function listFiles(root: string, optional = false, prefix = ''): Promise<string[]> {
   const found: string[] = [];
-  const entries = await nodeFs.readdir(join(root, prefix), { withFileTypes: true }).catch(() => []);
+  const entries = await nodeFs.readdir(join(root, prefix), { withFileTypes: true }).catch((e) => {
+    if (optional && prefix === '' && isMissing(e)) return [];
+    throw e;
+  });
   for (const e of entries) {
     const rel = prefix === '' ? e.name : `${prefix}/${e.name}`;
-    if (e.isDirectory()) found.push(...(await listFiles(root, rel)));
+    if (e.isDirectory()) found.push(...(await listFiles(root, optional, rel)));
     else found.push(rel);
   }
   return found.sort();
@@ -51,8 +57,14 @@ async function sourceFiles(src: InstallSource): Promise<Files> {
   const modules = (await listFiles(src.modulesDir)).filter((n) => n !== NOT_SHIPPED);
   await readAll(src.modulesDir, modules, files, '');
   await readAll(src.templatesDir, await listFiles(src.templatesDir), files, 'templates/');
+  if (!Object.hasOwn(files, 'conductor.mjs')) throw new Error(`the source holds no conductor.mjs: ${src.modulesDir}`);
   return files;
 }
+
+const stays = (base: string, rel: string): boolean => {
+  const r = relative(resolve(base), resolve(base, rel));
+  return r !== '' && !r.startsWith('..') && !isAbsolute(r);
+};
 
 async function oldRecord(base: string): Promise<string[]> {
   try {
@@ -110,7 +122,7 @@ export async function install(
   await fs.rm(join(dir, ENTRY_FILE), { force: true });
   await fs.mkdir(base, { recursive: true });
   const written = await writeModules(base, files, fs);
-  const removed = old.filter((rel) => !(rel in files));
+  const removed = old.filter((rel) => !Object.hasOwn(files, rel) && stays(base, rel));
   for (const rel of removed) await fs.rm(join(base, rel), { force: true });
   const hashes = Object.fromEntries(Object.entries(files).map(([rel, text]) => [rel, sha256(text)]));
   await fs.writeFile(join(base, RECORD), `${JSON.stringify({ files: hashes }, null, 2)}\n`);
@@ -135,7 +147,9 @@ export async function check(
   const entry = await nodeFs.readFile(join(dir, ENTRY_FILE), 'utf8').catch(() => null);
   if (entry === null) missing.push(ENTRY_FILE);
   else if (entry !== ENTRY) differing.push(ENTRY_FILE);
-  const extra = (await listFiles(base)).filter((rel) => !(rel in want) && rel !== RECORD).map((r) => `${FOLDER}/${r}`);
+  const extra = (await listFiles(base, true))
+    .filter((rel) => !Object.hasOwn(want, rel) && rel !== RECORD)
+    .map((r) => `${FOLDER}/${r}`);
   return { missing, differing, extra };
 }
 

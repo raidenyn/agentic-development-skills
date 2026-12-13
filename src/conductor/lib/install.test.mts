@@ -68,9 +68,10 @@ test('ENTRY is the three rendered lines', () => {
   );
 });
 
-test('install writes the entry, modules without cli.mjs, templates and the record', async () => {
+test('install writes the entry, modules without cli.mjs, templates and the record', async (t) => {
   const dir = await tempDir();
   const s = await source();
+  t.after(() => Promise.all([dir.cleanup(), s.cleanup()]));
   const result = await install(dir.dir, s.src, idle());
   assert.equal(await nodeFs.readFile(join(dir.dir, 'project-conductor.mjs'), 'utf8'), ENTRY);
   const base = join(dir.dir, 'project-conductor');
@@ -83,13 +84,12 @@ test('install writes the entry, modules without cli.mjs, templates and the recor
   assert.deepEqual(Object.keys(record.files).sort(), ['conductor.mjs', 'lib/a.mjs', 'templates/start.md']);
   assert.ok(result.written.length >= 4);
   assert.match(ENTRY, /definition\.options\(\)[\s\S]*definition\.body\(\)/);
-  await s.cleanup();
-  await dir.cleanup();
 });
 
-test('the entry is the last file written, through the dot-file renamed into place', async () => {
+test('the entry is the last file written, through the dot-file renamed into place', async (t) => {
   const dir = await tempDir();
   const s = await source();
+  t.after(() => Promise.all([dir.cleanup(), s.cleanup()]));
   const fs = recordingFs();
   await install(dir.dir, s.src, idle(), fs);
   const writes = fs.log.filter((l) => l.startsWith('write '));
@@ -99,21 +99,18 @@ test('the entry is the last file written, through the dot-file renamed into plac
     fs.log.at(-1),
     `rename ${join(dir.dir, '.project-conductor.mjs.tmp')} ${join(dir.dir, 'project-conductor.mjs')}`,
   );
-  await s.cleanup();
-  await dir.cleanup();
 });
 
-test('a re-install first removes the old entry and still writes the entry last', async () => {
+test('a re-install first removes the old entry and still writes the entry last', async (t) => {
   const dir = await tempDir();
   const s = await source();
+  t.after(() => Promise.all([dir.cleanup(), s.cleanup()]));
   await install(dir.dir, s.src, idle());
   const fs = recordingFs();
   await install(dir.dir, s.src, idle(), fs);
   assert.equal(fs.log[0], `rm ${join(dir.dir, 'project-conductor.mjs')}`);
   assert.match(fs.log.at(-1) as string, /^rename /);
   assert.equal(await nodeFs.readFile(join(dir.dir, 'project-conductor.mjs'), 'utf8'), ENTRY);
-  await s.cleanup();
-  await dir.cleanup();
 });
 
 test('a second install removes a file the new source dropped', async () => {
@@ -125,13 +122,12 @@ test('a second install removes a file the new source dropped', async () => {
   const result = await install(dir.dir, s.src, idle());
   assert.equal(await exists(join(dir.dir, 'project-conductor/lib/old.mjs')), false);
   assert.deepEqual(result.removed, ['lib/old.mjs']);
-  await s.cleanup();
-  await dir.cleanup();
 });
 
-test('check reports a missing, a differing and an extra file', async () => {
+test('check reports a missing, a differing and an extra file', async (t) => {
   const dir = await tempDir();
   const s = await source();
+  t.after(() => Promise.all([dir.cleanup(), s.cleanup()]));
   await install(dir.dir, s.src, idle());
   const base = join(dir.dir, 'project-conductor');
   await nodeFs.rm(join(base, 'lib/a.mjs'));
@@ -142,22 +138,21 @@ test('check reports a missing, a differing and an extra file', async () => {
     differing: ['project-conductor/templates/start.md'],
     extra: ['project-conductor/stray.mjs'],
   });
-  await s.cleanup();
-  await dir.cleanup();
 });
 
-test('check on a clean install finds nothing', async () => {
+test('check on a clean install finds nothing', async (t) => {
   const dir = await tempDir();
   const s = await source();
+  t.after(() => Promise.all([dir.cleanup(), s.cleanup()]));
   await install(dir.dir, s.src, idle());
   assert.deepEqual(await check(dir.dir, s.src), { missing: [], differing: [], extra: [] });
-  await s.cleanup();
-  await dir.cleanup();
 });
 
-test('install and remove refuse while a run is unfinished, and write nothing', async () => {
+test('install and remove refuse while a run is unfinished, and write nothing', async (t) => {
   const dir = await tempDir();
   const s = await source();
+  t.after(() => Promise.all([dir.cleanup(), s.cleanup()]));
+  await install(dir.dir, s.src, idle());
   const t3 = fakeCaller([
     [
       /^workflow list --status running/,
@@ -168,34 +163,47 @@ test('install and remove refuse while a run is unfinished, and write nothing', a
   ]);
   await assert.rejects(install(dir.dir, s.src, t3), /run9/);
   await assert.rejects(remove(dir.dir, t3), /run9/);
-  assert.deepEqual(await nodeFs.readdir(dir.dir), []);
-  await s.cleanup();
-  await dir.cleanup();
+  assert.deepEqual((await nodeFs.readdir(dir.dir)).sort(), ['project-conductor', 'project-conductor.mjs']);
 });
 
-test('install refuses while a claim entry is in the store, naming it', async () => {
+test('install refuses while a claim entry is in the store, naming it', async (t) => {
   const dir = await tempDir();
   const s = await source();
+  t.after(() => Promise.all([dir.cleanup(), s.cleanup()]));
+  await install(dir.dir, s.src, idle());
   const t3 = fakeCaller([
     [/^workflow list /, { stdout: '[]' }],
     [/^workflow store list /, { stdout: JSON.stringify([{ key: 'project-conductor/claim/r1' }]) }],
   ]);
   assert.match((await refusal(t3)) as string, /project-conductor\/claim\/r1/);
   await assert.rejects(install(dir.dir, s.src, t3), /project-conductor\/claim\/r1/);
-  assert.deepEqual(await nodeFs.readdir(dir.dir), []);
+  await assert.rejects(remove(dir.dir, t3), /project-conductor\/claim\/r1/);
+  assert.deepEqual((await nodeFs.readdir(dir.dir)).sort(), ['project-conductor', 'project-conductor.mjs']);
   assert.equal(await refusal(idle()), null);
-  await s.cleanup();
-  await dir.cleanup();
 });
 
-test('remove takes away the entry, the folder and the record', async () => {
+test('a missing source throws and leaves the earlier install whole', async (t) => {
   const dir = await tempDir();
   const s = await source();
+  t.after(() => Promise.all([dir.cleanup(), s.cleanup()]));
+  await install(dir.dir, s.src, idle());
+  const gone = { ...s.src, modulesDir: join(dir.dir, 'no-such-folder') };
+  await assert.rejects(install(dir.dir, gone, idle()), /ENOENT/);
+  assert.deepEqual(await check(dir.dir, s.src), { missing: [], differing: [], extra: [] });
+  const noEntry = await tempDir({ files: { 'm/lib/a.mjs': 'a\n' } });
+  t.after(noEntry.cleanup);
+  const bare = { modulesDir: join(noEntry.dir, 'm'), templatesDir: s.src.templatesDir };
+  await assert.rejects(install(dir.dir, bare, idle()), /no conductor\.mjs/);
+  assert.deepEqual(await check(dir.dir, s.src), { missing: [], differing: [], extra: [] });
+});
+
+test('remove takes away the entry, the folder and the record', async (t) => {
+  const dir = await tempDir();
+  const s = await source();
+  t.after(() => Promise.all([dir.cleanup(), s.cleanup()]));
   await install(dir.dir, s.src, idle());
   await remove(dir.dir, idle());
   assert.deepEqual(await nodeFs.readdir(dir.dir), []);
-  await s.cleanup();
-  await dir.cleanup();
 });
 
 function readyState(status: string) {
