@@ -12,6 +12,7 @@ import {
   failureNotice,
   loadHandlers,
   recordReport,
+  REPORT_BUDGET_MS,
   RESULT_KINDS,
 } from './runtime.mts';
 import type { RunState } from './runtime.types.mts';
@@ -722,15 +723,55 @@ test('reports of every handler are merged', async () => {
 test('a report after the run ended is dropped instead of growing it', () => {
   const defaults = { sessionId: 's1', agentId: 'main', host: 'claude-code' };
   const run: RunState = { open: true, traced: undefined, armed: null, reports: [] };
-  recordReport(run, [record('kept')], 5000, 9000, defaults);
+  recordReport(run, [record('kept')], 5000, 9000, defaults, REPORT_BUDGET_MS);
   assert.equal(run.reports.length, 1);
   run.open = false;
-  recordReport(run, [record('late')], 5000, 9000, defaults);
+  recordReport(run, [record('late')], 5000, 9000, defaults, REPORT_BUDGET_MS);
   assert.deepEqual(
     run.reports.map((r) => r.records.map((x) => x.name)),
     [['kept']],
     'the closed run did not take the late report',
   );
+});
+
+test('recordReport uses its send budget, capped by the handler deadline', () => {
+  const defaults = { sessionId: 's1', agentId: 'main', host: 'claude-code' };
+  const run: RunState = { open: true, traced: undefined, armed: null, reports: [] };
+  recordReport(run, [record('budget')], 5000, 1_000_000, defaults, 20_000);
+  recordReport(run, [record('fallback')], 5000, 1_000_000, defaults, REPORT_BUDGET_MS);
+  recordReport(run, [record('capped')], 5000, 9000, defaults, 20_000);
+  // A host deadline built from performance.timeOrigin can be fractional; the send's AbortSignal
+  // requires an integer, so the report's deadline is truncated to a whole millisecond.
+  recordReport(run, [record('fractional')], 5000, 5000.9, defaults, 20_000);
+  assert.deepEqual(
+    run.reports.map((report) => report.deadlineAt),
+    [25_000, 6000, 9000, 5000],
+    'min(now + budget, deadline), with the 1 second default and the handler deadline still capping it',
+  );
+});
+
+test('a runtime without env reads the test send budget from process.env per report', async () => {
+  const clock = fakeClock(Date.now());
+  const at = clock.now();
+  const handler = {
+    name: 'h',
+    events: ['prompt'],
+    timeouts: { prompt: 60_000 },
+    handle: (_e: any, c: any) => {
+      c.report([record('a')]);
+      return null;
+    },
+  };
+  const r = rt([handler], clock.timers);
+  const first: any = await clock.run(r.dispatch({ type: 'prompt' }, ids));
+  assert.equal(first.reports[0].deadlineAt, at + 1000, 'unset: the report budget');
+  process.env.AGENT_HARNESS_SEND_BUDGET_MS = '20000';
+  try {
+    const second: any = await clock.run(r.dispatch({ type: 'prompt' }, ids));
+    assert.equal(second.reports[0].deadlineAt, at + 20_000, 'the variable is read per call, not at creation');
+  } finally {
+    delete process.env.AGENT_HARNESS_SEND_BUDGET_MS;
+  }
 });
 
 test('a reported record is normalized to the writer shape', () => {
@@ -742,6 +783,7 @@ test('a reported record is normalized to the writer shape', () => {
     5000,
     9000,
     defaults,
+    REPORT_BUDGET_MS,
   );
   const [rec] = run.reports[0].records;
   assert.equal(rec.sessionId, 'from-context', 'a missing id is filled from the dispatch');
@@ -755,6 +797,7 @@ test('a reported record is normalized to the writer shape', () => {
     5000,
     9000,
     defaults,
+    REPORT_BUDGET_MS,
   );
   const given = run.reports[1].records[0];
   assert.equal(given.sessionId, 'given');
@@ -779,6 +822,7 @@ test('a malformed record is dropped and the good ones are kept', () => {
     5000,
     9000,
     defaults,
+    REPORT_BUDGET_MS,
   );
   const kept = run.reports[0].records;
   assert.deepEqual(

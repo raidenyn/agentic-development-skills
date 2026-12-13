@@ -25,9 +25,9 @@
       }
     },
     "hook-runtime": {
-      "version": "0.8.0",
+      "version": "0.9.0",
       "files": {
-        "claude.mjs": "bc02e31750b97dd54beb87ac8abb77a6da2783f56ae1c0eb29201bc9a7bd48ed",
+        "claude.mjs": "61bb00f15388d43ea5d12125e9a04b84777ddb155ecfc83fe70bacf8c63590fc",
         "cli.mjs": "2e35193211be412f1280082ed831ae3d8bf2cf8c7c7e59dbca3445bc0dd7c9e4",
         "lib/capabilities.mjs": "554bb968549ed7292ff4c5501f655fe218627b23db11d2539ce919259b0b9e93",
         "lib/claude-adapter.mjs": "f4f2c644ecdffc6901854175e5a36d8e0d463f6d3cc41d2e105e8200b2b1c3e5",
@@ -47,17 +47,18 @@
         "lib/opencode-state.mjs": "a1c0b884be1e8197752c543221450d75a19f6a668168491da43b96b194587f74",
         "lib/release.mjs": "c70f28873512626e8d753b1be88b6c9b9497582bebe43d244d902670062f17b9",
         "lib/reports.mjs": "2a5443cbec157b557af6f337356f296ded5289b1b56b36bc13ca9eeac1bdf8fd",
-        "lib/runtime.mjs": "850f2a651d400e97b619080d71cb183386666b16acaffd22407766479ee0dd9e",
+        "lib/runtime.mjs": "ddb661db91279340fdbaecd078c9fbcbcf1f9dfd1d6bfe05d4c81d3ce8b8f073",
+        "lib/send-budget.mjs": "20eb4619acf3ca30197575f5a456f48bedb606314058d0e3148e69290f86069b",
         "lib/send-start.mjs": "1b1c7f7be304bbf6398cd6b4266e68bf2ac1f74a97833599dc327eab96a5703f",
         "lib/skill-path.mjs": "f12e70fabbae07e40e2bb8e044e1e068918eb5880b9ec7361ed7a60c4543445e",
         "lib/state.mjs": "c025d951d0bfc85d7f5d39ec7bbf818553eb6171f1fd8050583d4b03fdeeea10",
-        "lib/supervisor.mjs": "7af11c461eccf9bdddbb442b4176a103428561388677572e2468c280c57d0965",
+        "lib/supervisor.mjs": "c354efe158e3de635b9a6a9d109727396c2f68f04eb474ccc747a1f15be91b11",
         "lib/telemetry.mjs": "048a6185db44c1cd34d099b7856df1018dcbcbb03bd5347571c623769caf9c64",
-        "lib/versions.mjs": "2db1e395d47e9be7cee78d8b4eae715808f03c884cf1ada3c97c7663278ec90a",
+        "lib/versions.mjs": "cd5727d943e70d523770ee8abaec38339d9d70ef8dec9aa13e7cb3713787edaa",
         "lib/worker-entry.mjs": "fe6cd87e04ad01214023dbc390946ab05b4fc84bbb8c1e44273f293cd6a3debb",
         "opencode/index.mjs": "ea7c4c9b355fede5f2544f28e0e380a8b77b2ccea938858e984382a302faab16",
         "send.mjs": "0ee5c1e1002488c5a84a0a93bdde9eaa14548fd11c2cf10c6e22760ff4d36fcb",
-        "tool.json": "c9074c848b0bb7499cf90f79a5b0e92c7b2823497ccc77a6ffb637f66801b69f"
+        "tool.json": "c2fe4d3e08ec34bd66c5598d3613d1edbc92a51c2847b94813bbe867fbfdb6bd"
       }
     },
     "hooked-rules": {

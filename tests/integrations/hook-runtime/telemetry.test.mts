@@ -857,19 +857,19 @@ test('silent receiver, opencode: the prompt hook does not wait for the send', as
   const server = fakeOpencodeServer({ sessions: { [root]: { id: root } } });
   const f = server.ctx(repo.dir);
 
-  await withOpencodeHome(home.dir, async () => {
-    const dispose = await opencodePlugin.setup(f.ctx);
-    try {
-      const started = performance.now();
-      await f.hooks['session.prompt']({ ...prompt });
-      const elapsed = performance.now() - started;
-      assert.ok(elapsed < 500, `the prompt hook took ${Math.round(elapsed)} ms`);
-      // The hook did not wait for the send, but the send still started and reached the receiver.
-      await until(() => silent.requests.length === 1, 4000, 'the silent request');
-    } finally {
-      await dispose();
-    }
-  });
+  await withEnv({ AGENT_HARNESS_SEND_BUDGET_MS: '15000' }, () =>
+    withOpencodeHome(home.dir, async () => {
+      const dispose = await opencodePlugin.setup(f.ctx);
+      try {
+        await f.hooks['session.prompt']({ ...prompt });
+        // The hook resolved while the send is still pending: the plugin never waits for it.
+        assert.equal(silent.requests.length, 0, 'the prompt hook returned before the send');
+        await until(() => silent.requests.length === 1, 4000, 'the silent request');
+      } finally {
+        await dispose();
+      }
+    }),
+  );
   const [request] = silent.requests;
   assert.ok(request);
   assert.equal(request.path, '/v1/logs');

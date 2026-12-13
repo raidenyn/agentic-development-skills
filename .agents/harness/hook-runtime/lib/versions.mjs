@@ -9,6 +9,7 @@ import { readLock } from './install.mjs';
 import { homeFolder, isRegularFile, postEvent, readEndpoint, SEND_TIMEOUT_MS } from './telemetry.mjs';
 import { claudeSkillRelease } from './claude-release.mjs';
 import { opencodeSkillRelease } from './opencode-release.mjs';
+import { sendBudgetMs } from './send-budget.mjs';
 
 export const BUILD_FILES_PROBLEM =
   '"hook-runtime.buildFiles" must be a non-empty array of relative paths inside the repository';
@@ -117,23 +118,32 @@ export async function reportSessionStart(report) {
   try {
     // Design D2: no hook waits for this report. Yield one turn before the guards and every file read,
     // so a caller that does not await it (the OpenCode prompt hook) never pays the reporter's I/O.
+    // This yield stays on the real timer even when a clock is given.
     await new Promise((resolve) => setTimeout(resolve, 0));
+    // A given clock drives both the send timer and the readings, so the two cannot drift; `now` is the
+    // older seam, and Date.now the production default. All are read per call.
+    const clock = report.clock ?? {
+      now: report.now ?? Date.now,
+      setTimer: setTimeout,
+      clearTimer: clearTimeout,
+    };
+    const now = clock.now;
+    const env = report.env ?? process.env;
+    const budgetMs = sendBudgetMs(env, SEND_TIMEOUT_MS);
     // One deadline covers preparation as well as transport: `postEvent` bounds its own fetch, but a
     // blocked reader or a send that ignores its signal must not hold the hook past the send budget.
-    const now = report.now ?? Date.now;
     const startedAt = now();
     let timer;
     const deadline = new Promise((resolve) => {
-      timer = setTimeout(resolve, SEND_TIMEOUT_MS);
+      timer = clock.setTimer(resolve, budgetMs);
     });
     const work = (async () => {
       if (report.agentId !== 'main' || report.afterCompact) return;
-      const env = report.env ?? process.env;
       const endpoint = readEndpoint(homeFolder(env));
       if (endpoint === null) return;
       const fields = versionFields(report.repoRoot, report.host, env);
       // Preparation can outlast the budget: never start a request that would outlive the deadline.
-      const remaining = startedAt + SEND_TIMEOUT_MS - now();
+      const remaining = startedAt + budgetMs - now();
       if (remaining <= 0) return;
       await postEvent(
         endpoint,
@@ -145,7 +155,7 @@ export async function reportSessionStart(report) {
     try {
       await Promise.race([work, deadline]);
     } finally {
-      clearTimeout(timer);
+      clock.clearTimer(timer);
     }
   } catch {}
 }

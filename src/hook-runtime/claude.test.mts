@@ -5,8 +5,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import type { TestContext } from 'node:test';
+import { fakeClock, untilPending } from '../../tests/support/clock.mts';
 import { fakeRepo, tempDir } from '../../tests/support/temp.mts';
-import { main } from './claude.mts';
+import { installTool } from '../shared/lib/install.mts';
+import { closeAll, main, onSignal } from './claude.mts';
 
 const FIXTURES = join(import.meta.dirname, '..', '..', 'tests', 'support', 'fixtures', 'claude');
 const SETTINGS = ['.config', 'agent-harness', 'telemetry.json'];
@@ -33,6 +36,31 @@ function recordingFetch() {
 
 function run(repo: string, home: string, payload: unknown) {
   return main({ stdin: JSON.stringify(payload), cwd: repo, env: { HOME: home, CLAUDE_PROJECT_DIR: repo } });
+}
+
+// A `turn.end` handler that reports one record, with a handler budget long enough that a 20 s send
+// window is not capped: written inline so the test owns every byte of the fixture.
+const TURN_END_REPORTER = `export default {
+  name: 'turn-end-reporter',
+  events: ['turn.end'],
+  timeouts: { 'turn.end': 60000 },
+  handle(event, ctx) {
+    ctx.report([{ name: 'harness.test', fields: { trigger: event.type } }]);
+    return null;
+  },
+};
+`;
+
+async function installTurnEndReporter(root: string, t: TestContext): Promise<void> {
+  const fixture = await tempDir({
+    files: {
+      'tool.json': JSON.stringify({ name: 'turn-end-reporter', version: '0.1.0', handler: true }),
+      'handler.mjs': TURN_END_REPORTER,
+    },
+  });
+  t.after(fixture.cleanup);
+  const installed = installTool({ sourceDir: fixture.dir, repoRoot: root });
+  assert.equal(installed.code, 0, installed.messages.join('\n'));
 }
 
 test('a session start without an address makes no request and keeps the text', async (t) => {
@@ -88,4 +116,51 @@ test('a session start after a compaction posts nothing', async (t) => {
   const result = await run(repo.dir, home.dir, payload);
   assert.equal(result.text, baseline.text);
   assert.deepEqual(fetch.calls, []);
+});
+
+test('a stop hook passes its env to the runtime test send budget', async (t) => {
+  const repo = await fakeRepo();
+  t.after(repo.cleanup);
+  await installTurnEndReporter(repo.dir, t);
+  t.after(() => closeAll());
+  const home = await tempDir();
+  t.after(home.cleanup);
+  const now = Date.now();
+  const payload = JSON.parse(readFileSync(join(FIXTURES, 'Stop.json'), 'utf8').replaceAll('/REPO', repo.dir));
+  const result = await main({
+    stdin: JSON.stringify(payload),
+    cwd: repo.dir,
+    env: { HOME: home.dir, CLAUDE_PROJECT_DIR: repo.dir, AGENT_HARNESS_SEND_BUDGET_MS: '20000' },
+    now: () => now,
+  });
+  assert.equal(result.reports?.length, 1, 'the handler report was recorded');
+  assert.equal(result.reports?.[0]?.deadlineAt, now + 20_000, 'the budget came from main env, not process.env');
+});
+
+test('onSignal bounds a release that never settles at 1 second', async () => {
+  const clock = fakeClock(Date.now());
+  let exitCode: number | undefined;
+  let closed = false;
+  const pending = onSignal({
+    pending: { release: () => new Promise<void>(() => {}) },
+    closeAll: async () => {
+      closed = true;
+    },
+    exit: (code) => {
+      exitCode = code;
+    },
+    clock,
+  });
+  let settled = false;
+  pending.finally(() => {
+    settled = true;
+  });
+  await untilPending(clock, 1);
+  await clock.advance(999);
+  assert.equal(settled, false, 'the release is still running');
+  assert.equal(closed, false, 'the runtimes are not closed before the bound');
+  await clock.advance(1);
+  await pending;
+  assert.equal(closed, true, 'the runtimes close after the bound');
+  assert.equal(exitCode, 0);
 });

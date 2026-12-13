@@ -6,6 +6,7 @@ import { readHarnessConfig } from './config.mjs';
 import { checkTool, readLock } from './install.mjs';
 import { sessionStateDir, toolStateDir } from './state.mjs';
 import { startWorker } from './supervisor.mjs';
+import { sendBudgetMs } from './send-budget.mjs';
 
 export const EVENTS = Object.freeze(['tool.before', 'tool.after', 'prompt', 'turn.end', 'compact', 'session.start']);
 export const RESULT_KINDS = Object.freeze({
@@ -78,11 +79,14 @@ const reportedRecords = (records, defaults) => {
 const hostTime = (v) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.trunc(v) : undefined);
 
 // Appends one report while its run is open; a closed run drops it instead of growing (design D3a).
-export function recordReport(run, records, now, deadline, defaults) {
+// The deadline is a whole number of milliseconds: the detached sender hands it to
+// AbortSignal.timeout, which rejects a fractional delay, and a host deadline built from
+// performance.timeOrigin can be fractional.
+export function recordReport(run, records, now, deadline, defaults, budgetMs) {
   if (!run.open) return;
   const valid = reportedRecords(records, defaults);
   if (!valid.length) return;
-  run.reports.push({ records: valid, deadlineAt: Math.min(now + REPORT_BUDGET_MS, deadline) });
+  run.reports.push({ records: valid, deadlineAt: Math.min(Math.trunc(now + budgetMs), Math.trunc(deadline)) });
 }
 
 // With AGENT_HARNESS_TRACE=1, one JSON line per dispatched event in
@@ -272,11 +276,18 @@ function handlerContext(env, handler, event, opts, run, controller, deadline) {
       if (run.open) run.traced = String(outcome);
     },
     report: (records) =>
-      recordReport(run, records, env.now(), deadline, {
-        sessionId: opts.sessionId,
-        agentId: opts.agentId,
-        host: env.host,
-      }),
+      recordReport(
+        run,
+        records,
+        env.now(),
+        deadline,
+        {
+          sessionId: opts.sessionId,
+          agentId: opts.agentId,
+          host: env.host,
+        },
+        sendBudgetMs(env.processEnv ?? process.env, REPORT_BUDGET_MS),
+      ),
     failClosed: (text) => {
       if (run.open && event.type === 'tool.before' && typeof text === 'string' && text !== '') {
         run.armed = text;
@@ -491,9 +502,10 @@ export function createRuntime({
   setTimer = setTimeout,
   clearTimer = clearTimeout,
   budgetMs,
+  env: processEnv,
 } = {}) {
   const clock = { now, setTimer, clearTimer };
-  const env = { repoRoot, host, sorted: [...handlers].sort(byName), problems, now, clock, budgetMs };
+  const env = { repoRoot, host, sorted: [...handlers].sort(byName), problems, now, clock, budgetMs, processEnv };
   return {
     dispatch: (event, opts) => dispatch(env, event, opts),
     proof: (name, ctx) => runProof(env, name, ctx),
@@ -503,7 +515,7 @@ export function createRuntime({
   };
 }
 
-export async function loadHandlers(repoRoot, { loadBudgetMs = LOAD_BUDGET_MS } = {}) {
+export async function loadHandlers(repoRoot, { loadBudgetMs = LOAD_BUDGET_MS, clock } = {}) {
   const notLoaded = (name, reason) =>
     `hook ${name} was not loaded: ${String(reason).replace(/[.\s]+$/, '')}. Do this step by hand.`;
   let lock;
@@ -527,7 +539,7 @@ export async function loadHandlers(repoRoot, { loadBudgetMs = LOAD_BUDGET_MS } =
         const issues = checkTool({ toolDir, repoRoot });
         if (issues.length) return { problem: notLoaded(name, `its copy differs from the lock: ${issues.join('; ')}`) };
         try {
-          const handler = await startWorker(toolDir, { loadBudgetMs, tool: name });
+          const handler = await startWorker(toolDir, { loadBudgetMs, tool: name, clock });
           // tool.json is the only source of `tools`; a `tools` export in handler.mjs is ignored.
           const kinds = declaredKinds(meta);
           if (kinds) handler.tools = kinds;
