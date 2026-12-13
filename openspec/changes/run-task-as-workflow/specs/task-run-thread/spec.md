@@ -30,7 +30,7 @@ In a workflow run every turn that is an agent step of the run (the start, apply,
 - **THEN** the thread replies `ready`, calls no tool and submits no result
 
 ### Requirement: Workflow run: no report and no watch
-In a workflow run the thread SHALL send no phase report and no care report, SHALL make no care entry, and SHALL call no pull request watch. To wait for its background work (a command or a subagent) it SHALL return `waiting`, and when that work has ended it SHALL only run `t3 workflow signal` on the wait name its result rules give and end the turn; to wait for the pull request's checks it SHALL return `waiting` for `checks`. The implement phase SHALL end with `done` when the pull request is ready and auto-merge is armed or cannot be armed.
+In a workflow run the thread SHALL send no phase report and no care report, SHALL make no care entry, and SHALL call no pull request watch. To wait for its background work (a command or a subagent) it SHALL return `waiting`, and when that work has ended it SHALL only run the signal command its result rules give (`t3 workflow signal --workflow project-conductor-task --channel <channel> '<json>'`, the channel being that turn's) and end the turn; to wait for the pull request's checks it SHALL return `waiting` for `checks`. The implement phase SHALL end with `done` when the pull request is ready and auto-merge is armed or cannot be armed.
 
 #### Scenario: Waiting for a background command
 - **WHEN** the thread started a background command and has nothing else to do
@@ -41,7 +41,7 @@ In a workflow run the thread SHALL send no phase report and no care report, SHAL
 - **THEN** it returns `waiting` for `checks` and calls no `watch_pull_request`
 
 ### Requirement: Workflow run: questions
-In a workflow run the thread SHALL ask the owner by returning `question`, never by waiting inside the turn; it SHALL post no question comment and change no label, and SHALL record the question in the mark (`question`) and the change's brainstorm as "Ask the owner" records it. When the run's answer message arrives with the mark's `launchKey`, the thread SHALL set `handoff` back to `null`, record the answer, and go on, or, after a takeover, record the answer and do no further task work. It SHALL post no answer comment and change no label.
+In a workflow run the thread SHALL ask the owner by returning `question`, never by waiting inside the turn; it SHALL post no question comment and change no label, and SHALL record the question in the mark (`question`) and the change's brainstorm as "Ask the owner" records it. Every message of the run that starts task work (an answer, a continue message, the apply message) SHALL first set `handoff` back to `null`. When the run's answer message arrives with the mark's `launchKey`, the thread SHALL then record the answer and go on, or, after a takeover, record the answer and do no further task work. It SHALL post no answer comment and change no label.
 
 #### Scenario: Reconcile stop in a workflow run
 - **WHEN** the task's Start section stops for the owner in a workflow run
@@ -63,7 +63,7 @@ In a workflow run a plain stop (a stop before the mark, a failed worktree check,
 - **THEN** the thread writes no mark and submits `stopped`
 
 ### Requirement: Workflow run: only the run's messages start work
-In a workflow run the thread SHALL do task work only on a message of its run: one whose `Run:` line equals the mark's `run` (or, before the mark, the instruction's) and that the host shows as the run's, not as a person's. A message written by a person, also by the owner and also when it quotes a run's message, SHALL start no task work: the thread SHALL answer that the owner controls the task from the board thread or the Workflows page, and end the turn with no result. A host notice of the thread's own waited work SHALL be handled as "Workflow run: no report and no watch" says.
+In a workflow run the thread SHALL do task work only on a message of its run: one whose `Run:` line equals the mark's `run` and that the host shows as the run's, not as a person's. The first message, the start instruction, SHALL be accepted by its `Run:` line and the host showing it as the run's; the thread then checks its branch and worktree and writes the mark with that `run`. Where the agent's provider does not show the message's role, the `Run:` line, matched against the mark's `run` after the first message, SHALL be the check, and the pull request SHALL record that limit for that provider. A message written by a person, also by the owner and also when it quotes a run's message, SHALL start no task work: the thread SHALL answer that the owner controls the task from the board thread or the Workflows page, and end the turn with no result. A host notice of the thread's own waited work SHALL be handled as "Workflow run: no report and no watch" says.
 
 #### Scenario: Owner writes into the thread
 - **WHEN** the owner writes "go on" into a workflow run's task thread
