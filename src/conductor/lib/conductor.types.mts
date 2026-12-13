@@ -443,6 +443,8 @@ export interface RunState {
   guards: Record<number, number>;
   ask: number;
   switches: number;
+  /** The detail of the last failed switch attempt, or null when it gave none. */
+  switchDetail: string | null;
   thread: unknown;
   threadId: string | null;
   confirmed: Resolved | null;
@@ -675,6 +677,8 @@ export type TurnSpec =
   | { brief: 'continue'; phase: Phase; waitedFor: string };
 /** The confirmation of a switch: accepted, or the first thing that does not hold. */
 export type Confirm = { ok: true } | { ok: false; detail: string };
+/** One switch attempt: confirmed, the end of the run, or failed with its detail (null when it gave none). */
+export type SwitchAttempt = true | RunEnd | { failed: string | null };
 /** The guard before a switch attempt: the models and the brief, or a settings gap, a stop, or the merged route. */
 export type SwitchGuardOutcome =
   | { kind: 'ready'; impl: Resolved; switcher: Resolved; brief: string }

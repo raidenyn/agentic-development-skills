@@ -112,6 +112,11 @@ export interface ShownThread {
   id: string;
   title: string;
   branch: string;
+  model: string;
+  /** The switch attempt whose fresh-session message the thread answered `ready`; null for no messages. */
+  switch: number | null;
+  /** How many looks after the Run thread write still find a turn running. */
+  busyLooks: number;
 }
 
 export interface RunWorld {
@@ -143,13 +148,35 @@ async function serveFile(path: string): Promise<string> {
   return readFile(path, 'utf8');
 }
 
-function threadShowReply(thread: ShownThread) {
-  return () => ({
-    stdout: JSON.stringify({
-      thread: { ...thread, threadId: thread.id, archived: false, providerInstanceId: 'claudeAgent', model: 'm' },
-      messages: [],
-    }),
-  });
+/** The fresh-session message of switch `k` and the reply `ready`. */
+function switchMessages(k: number | null): { role: string; text: string }[] {
+  if (k === null) return [];
+  const text = `The implement phase starts.\n\nRun: ${RUN_ID}\nSwitch: ${RUN_ID} switch ${k}`;
+  return [
+    { role: 'user', text },
+    { role: 'assistant', text: 'ready' },
+  ];
+}
+
+/** Once the Run thread is written, each look uses up one of `busyLooks` and finds a turn running. */
+function threadShowReply(thread: ShownThread, state: FakeBoardState) {
+  return () => {
+    const busy = state.item.fields.runThread !== null && thread.busyLooks > 0;
+    if (busy) thread.busyLooks -= 1;
+    const { switch: k, busyLooks: _, ...shown } = thread;
+    return {
+      stdout: JSON.stringify({
+        thread: {
+          ...shown,
+          threadId: thread.id,
+          archived: false,
+          providerInstanceId: 'claudeAgent',
+          activeRunId: busy ? 'busy-run' : null,
+        },
+        messages: switchMessages(k),
+      }),
+    };
+  };
 }
 
 /** A fake GitHub, `t3` and `git` for the issue, the real templates, the snapshot fixtures and a fixed clock. */
@@ -163,11 +190,18 @@ export function runWorld(): RunWorld {
     ready: READY,
     project: '/work/r',
   };
-  const thread: ShownThread = { id: THREAD, title: 'o/r#7 attempt 1', branch: BRANCH };
+  const thread: ShownThread = {
+    id: THREAD,
+    title: 'o/r#7 attempt 1',
+    branch: BRANCH,
+    model: 'm',
+    switch: null,
+    busyLooks: 0,
+  };
   const gh = fakeGitHub(state);
   const t3 = fakeCaller([
     [/^thread list/, { stdout: '[]' }],
-    [/^thread show/, threadShowReply(thread)],
+    [/^thread show/, threadShowReply(thread, state)],
   ]);
   const git = fakeCaller([[/remote get-url origin/, { stdout: 'https://github.com/o/r.git\n' }]]);
   const deps: Deps = {
@@ -190,4 +224,36 @@ export function driveWorld(w: RunWorld, script: Script, journal?: Map<string, un
 /** A plan turn's `done` with `head`, in thread `THREAD`. */
 export function planDone(head: string = HEAD): AgentOutcome<unknown> {
   return { outcome: 'done', value: { kind: 'done', phase: 'plan', head }, thread: { id: THREAD }, threadId: THREAD };
+}
+
+/** The implement model of `README`, as the switcher reads it back with `effort`. */
+export const IMPLEMENT_MODEL = 'claude-opus-5-5';
+
+/** A switcher that configured the implement model with `effort`, sent the message and saw the turn end. */
+export function switchOk(effort = 'high', over: Record<string, unknown> = {}): AgentOutcome<unknown> {
+  const readBack = { instanceId: 'claudeAgent', model: IMPLEMENT_MODEL, options: { effort } };
+  return { outcome: 'done', value: { configured: true, readBack, sent: true, ended: true, detail: '', ...over } };
+}
+
+/** An implement turn's `done` with `head` and the pull request `url`, in thread `THREAD`. */
+export function implementDone(url: string, head: string = HEAD): AgentOutcome<unknown> {
+  const value = { kind: 'done', phase: 'implement', head, pullRequest: url };
+  return { outcome: 'done', value, thread: { id: THREAD }, threadId: THREAD };
+}
+
+/** A world whose plan turn passes `check-1` at `HEAD` and whose thread answered switch `k` on the implement model. */
+export function switchWorld(k = 1): RunWorld {
+  const w = runWorld();
+  w.state.hooks = {
+    ref: (s) => {
+      if (s.item.fields.runThread !== null) s.heads[BRANCH] = HEAD;
+    },
+  };
+  w.state.compare[BRANCH] = {
+    aheadBy: 1,
+    files: [{ filename: 'openspec/changes/greet/proposal.md', status: 'added' }],
+  };
+  w.thread.model = IMPLEMENT_MODEL;
+  w.thread.switch = k;
+  return w;
 }

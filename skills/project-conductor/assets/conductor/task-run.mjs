@@ -1,10 +1,12 @@
 // Generated from src/conductor/task-run.mts by scripts/build.mts. Do not edit.
 import { checkPlanDone, issueState, mergedIdentity, VIEW_FIELDS, viewPullRequest } from './lib/advance.mjs';
 import { factsOp, judgeLook, ownedOp, readLook, turnGuard } from './lib/claim.mjs';
-import { agent, ask, named, owned, prWait, step, stopRun, wait } from './lib/ops.mjs';
+import { agent, ask, named, owned, prWait, sleep, step, stopRun, wait } from './lib/ops.mjs';
 import { findPullRequest } from './lib/pr.mjs';
 import { validateResult } from './lib/result.mjs';
 import { runNaming } from './lib/run-key.mjs';
+import { threadShow } from './lib/server.mjs';
+import { afterSwitcher, confirmSwitch, isIdle, switchGuard, switchId } from './lib/switch.mjs';
 
 const CLAIM_WRITES = [
   ['claim-assign', 'assign'],
@@ -18,6 +20,9 @@ const CHECKS_TIMEOUT = '2 hours';
 const CHANNEL_TIMEOUT = '24 hours';
 const GO_ON = 'go on waiting';
 const NO_REASON = 'no reason given';
+const SWITCH_TIMEOUT = '45 minutes';
+const MAX_SWITCHES = 3;
+const IDLE_LOOKS = 30;
 
 const isEnd = (r) => 'outcome' in r;
 const turnEnded = (o) => o.outcome === 'completed' || o.outcome === 'stopped';
@@ -33,6 +38,7 @@ function newState(input, runId, deps) {
     guards: {},
     ask: 0,
     switches: 0,
+    switchDetail: null,
     thread: null,
     threadId: null,
     confirmed: null,
@@ -115,11 +121,11 @@ function stoppedReason(out) {
   return typeof v.reason === 'string' && v.reason !== '' ? v.reason : NO_REASON;
 }
 
-/** `settled-<t>`: the merged pull request's identity, then the issue's state; the run ends. */
-function* settle(s, url, number, head) {
+/** `settled-<t>` (or `name`): the merged pull request's identity, then the issue's state; the run ends. */
+function* settle(s, url, number, head, name = `settled-${s.turn}`) {
   const { deps } = s;
   const facts = s.facts;
-  const r = yield* step(`settled-${s.turn}`, async () => {
+  const r = yield* step(name, async () => {
     const view = await viewPullRequest(deps.gh, url, VIEW_FIELDS);
     const reason = mergedIdentity(view, facts, head, number);
     return reason === null ? { ok: true, issueState: await issueState(deps.gh, facts) } : { ok: false, reason };
@@ -247,6 +253,119 @@ function* routeResult(s, phase, result) {
   }
 }
 
+/** `idle-<k>-<i>` up to 30 looks, a minute apart: true once the thread is idle. */
+function* idleWait(s, k) {
+  const { t3 } = s.deps;
+  const threadId = s.threadId;
+  for (let i = 1; i <= IDLE_LOOKS; i++) {
+    if (yield* step(`idle-${k}-${i}`, async () => isIdle(await threadShow(t3, threadId)))) return true;
+    yield* sleep(`idle-sleep-${k}-${i}`, '1 minute');
+  }
+  return false;
+}
+
+/** The switcher's own detail, or the agent's failure reason; null when empty. */
+function switcherDetail(out) {
+  const v = out.value;
+  const detail = out.outcome === 'failed' ? out.reason : typeof v?.detail === 'string' ? v.detail : undefined;
+  return detail === undefined || detail === '' ? null : detail;
+}
+
+/** `switch-<k>`: the switcher on the switch model, in the project folder. */
+function* switcher(s, k, g) {
+  const { project, launchKey } = s.facts;
+  return yield* agent({
+    name: `switch-${k}`,
+    kind: 'switch',
+    brief: g.brief,
+    project,
+    workspace: { type: 'root' },
+    model: g.switcher.engine,
+    title: `${launchKey} switch ${k}`,
+    timeout: SWITCH_TIMEOUT,
+  });
+}
+
+/** `confirm-<k>`: the switcher's result, the idle end and the thread's newest messages. */
+function* confirm(s, k, r, idleEnded, g) {
+  const { deps, runId } = s;
+  const threadId = s.threadId;
+  return yield* step(`confirm-${k}`, async () =>
+    confirmSwitch(r, idleEnded, await threadShow(deps.t3, threadId, 4), g.impl, switchId(runId, k)),
+  );
+}
+
+/** Switch attempt `k`: its guard, the switcher, the idle looks when its turn did not end, then the confirmation. */
+function* switchAttempt(s, k) {
+  const { deps, runId } = s;
+  const facts = s.facts;
+  const threadId = s.threadId;
+  const done = [...s.done];
+  const g = yield* step(`guard-switch-${k}`, () => switchGuard(deps, facts, done, k, threadId, runId));
+  if (g.kind === 'merged') return yield* settle(s, g.url, g.number, null, 'settled');
+  if (g.kind !== 'ready') return yield* stopRun(g.reason);
+  const out = yield* switcher(s, k, g);
+  const route = afterSwitcher(out);
+  const failed = { failed: switcherDetail(out) };
+  if (route === 'retry') return failed;
+  const idleEnded = route === 'idle-check';
+  if (idleEnded && !(yield* idleWait(s, k))) return failed;
+  const c = yield* confirm(s, k, out.value, idleEnded, g);
+  if (!c.ok) return { failed: c.detail === '' ? null : c.detail };
+  s.confirmed = g.impl;
+  return true;
+}
+
+/** Switch attempts until one is confirmed, at most 3 over the whole run; then the stop. */
+function* switchModel(s) {
+  while (s.switches < MAX_SWITCHES) {
+    const r = yield* switchAttempt(s, ++s.switches);
+    if (r === true || 'outcome' in r) return r;
+    s.switchDetail = r.failed;
+  }
+  return yield* stopRun(`the switch did not succeed: ${s.switchDetail ?? 'no detail'}`);
+}
+
+/** `guard-<t>-<g>` of the apply turn until it gives the turn; a reswitch switches again first. */
+function* applyGuarded(s, change, head) {
+  for (;;) {
+    const first = s.guards[s.turn] === undefined;
+    const g = yield* guardTurn(s, { brief: 'apply', head, change, confirmed: s.confirmed, first });
+    if ((g.kind === 'turn' || g.kind === 'reswitch') && s.cutoff === null) s.cutoff = g.cutoff;
+    if (g.kind === 'merged') return yield* settle(s, g.url, g.number, null);
+    if (g.kind === 'fail') return yield* stopRun(g.reason);
+    if (g.kind === 'turn') {
+      return yield* agent({
+        name: `turn-${s.turn}`,
+        kind: 'task',
+        brief: g.brief,
+        thread: s.thread,
+        timeout: TURN_TIMEOUT,
+      });
+    }
+    const switched = yield* switchModel(s);
+    if (switched !== true) return switched;
+  }
+}
+
+/** The switch, `phase-implement`, the apply turn and the routes of its results. */
+function* applyTurn(s, check, head) {
+  const switched = yield* switchModel(s);
+  if (switched !== true) return switched;
+  if (!s.done.some((d) => d.t === 'phase-implement')) {
+    const ended = yield* transition(s, 'phase-implement', 'phase-implement');
+    if (ended !== null) return ended;
+  }
+  s.turn += 1;
+  const out = yield* applyGuarded(s, check.change, head);
+  if (turnEnded(out)) return out;
+  const result = yield* turnResult(s, 'implement', out);
+  if (isEnd(result)) return result;
+  const done = yield* routeResult(s, 'implement', result);
+  if ('outcome' in done) return done;
+  return yield* stopRun('not yet built: care');
+}
+
 /** The plan turn's routes, then `check-<t>` on its `done`. */
 function* planRoutes(s, result) {
   const done = yield* routeResult(s, 'plan', result);
@@ -258,7 +377,7 @@ function* planRoutes(s, result) {
   const head = done.head;
   const check = yield* step(`check-${s.turn}`, () => checkPlanDone(deps, facts, transitions, threadId, head));
   if (!check.ok) return yield* stopRun(check.reason);
-  return yield* stopRun('not yet built: switch and apply');
+  return yield* applyTurn(s, check, head);
 }
 
 /** After the plan turn: a stop, the Run thread, then the failure, the invalid result or the route. */
