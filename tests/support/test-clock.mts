@@ -1,0 +1,188 @@
+// A test-only clock for hooks a test cannot hand a fake clock: a preload a spawned `node` gets
+// through `NODE_OPTIONS` (its worker threads and child `node` processes inherit it), so no shipped
+// budget decides a test by wall-clock time.
+//
+// - slow: time runs `SLOW_FACTOR` times slower and long timers are as many times longer, so no budget
+//   expires before the real work finishes.
+// - held: time stands still and long timers wait. After it has seen a checkpoint, the test moves the
+//   clock: `advance(file, ms)` jumps `ms` ahead and stays held, so only what is due by then expires;
+//   `release(file, ms)` jumps and lets time run at its real speed.
+//
+// Patched: `Date.now`, `setTimeout` and `clearTimeout`, the clocks the shipped budgets read. A timer
+// shorter than `LONG_TIMER_MS` keeps its real length, so poll and retry loops keep their pace.
+// Not patched: `performance.now` (only a recorded duration), `AbortSignal.timeout` (the telemetry
+// send, which has its own test budget), `new Date()`, `setInterval`, `node:timers` imports and the
+// `timeout` option of `child_process`.
+import { readFileSync, renameSync, writeFileSync } from 'node:fs';
+
+export const SLOW_FACTOR = 100;
+export const LONG_TIMER_MS = 500;
+const MAX_TIMER_MS = 2 ** 31 - 1;
+const POLL_MS = 10;
+
+const MODE = 'AGENT_HARNESS_TEST_CLOCK';
+const EPOCH = 'AGENT_HARNESS_TEST_CLOCK_EPOCH';
+const RELEASE = 'AGENT_HARNESS_TEST_CLOCK_RELEASE';
+
+type Fn = (...args: unknown[]) => void;
+type Handle = { hasRef?: () => boolean; unref?: () => unknown };
+
+/** The globals the clock patches; a unit test passes its own. */
+export interface ClockTarget {
+  Date: { now: () => number };
+  setTimeout: (fn: Fn, ms?: number, ...args: unknown[]) => any;
+  clearTimeout: (handle: any) => void;
+  setInterval: (fn: Fn, ms: number) => any;
+}
+
+const longer = (ms: number | undefined): number | undefined =>
+  ms !== undefined && ms >= LONG_TIMER_MS ? Math.min(ms * SLOW_FACTOR, MAX_TIMER_MS) : ms;
+
+function originals(target: ClockTarget): () => void {
+  const now = target.Date.now;
+  const { setTimeout: set, clearTimeout: clear } = target;
+  return () => {
+    target.Date.now = now;
+    target.setTimeout = set;
+    target.clearTimeout = clear;
+  };
+}
+
+/**
+ * Multiplies the long timers of this thread only and leaves `Date.now` real, for a test that loads
+ * handler workers in its own process: the load budget is a timer of this thread. Returns the restore.
+ */
+export function stretchTimers(target: ClockTarget = globalThis as unknown as ClockTarget): () => void {
+  const restore = originals(target);
+  const set = target.setTimeout;
+  target.setTimeout = (fn, ms, ...args) => set(fn, longer(ms), ...args);
+  return restore;
+}
+
+/** Runs `fn` with this thread's long timers stretched. */
+export async function withStretchedTimers<T>(fn: () => T): Promise<Awaited<T>> {
+  const restore = stretchTimers();
+  try {
+    return await fn();
+  } finally {
+    restore();
+  }
+}
+
+export function installSlow(target: ClockTarget, epoch: number): () => void {
+  const restore = stretchTimers(target);
+  const now = target.Date.now.bind(target.Date);
+  target.Date.now = () => epoch + Math.floor((now() - epoch) / SLOW_FACTOR);
+  return restore;
+}
+
+interface Move {
+  /** Total ms the clock has jumped since the epoch. */
+  ms: number;
+  /** Real time of the release, or 0 while the clock stays held. */
+  at: number;
+}
+
+interface Held {
+  fn: Fn;
+  /** When it expires, in ms after the epoch. */
+  due: number;
+  args: unknown[];
+}
+
+/** `read` returns what `advance` or `release` wrote last, or null before the first of them. */
+export function installHeld(target: ClockTarget, epoch: number, read: () => string | null): () => void {
+  const restore = originals(target);
+  const now = target.Date.now.bind(target.Date);
+  const { setTimeout: set, clearTimeout: clear } = target;
+  const held = new Map<Handle, Held>();
+  const replaced = new Map<Handle, unknown>();
+  let move: Move = { ms: 0, at: 0 };
+
+  const passed = (): number => move.ms + (move.at ? now() - move.at : 0);
+  const resume = (handle: Handle, timer: Held): void => {
+    const ref = handle.hasRef?.() ?? true;
+    held.delete(handle);
+    clear(handle);
+    const next = set(timer.fn, Math.max(0, timer.due - passed()), ...timer.args);
+    if (!ref) next.unref?.();
+    replaced.set(handle, next);
+  };
+  const check = (): void => {
+    if (move.at) return;
+    const text = read();
+    if (text === null) return;
+    const [ms, at] = text.split(' ').map(Number) as [number, number];
+    if (ms === move.ms && at === move.at) return;
+    move = { ms, at };
+    // Earliest first: timers that are all due now then fire in the order they would have.
+    for (const [handle, timer] of [...held].sort((a, b) => a[1].due - b[1].due)) {
+      if (at || timer.due <= ms) resume(handle, timer);
+    }
+  };
+
+  target.Date.now = () => {
+    check();
+    return epoch + passed();
+  };
+  target.setTimeout = (fn, ms, ...args) => {
+    check();
+    if (move.at || ms === undefined || !(ms >= LONG_TIMER_MS)) return set(fn, ms, ...args);
+    const handle = set(fn, MAX_TIMER_MS, ...args);
+    held.set(handle, { fn, due: move.ms + ms, args });
+    return handle;
+  };
+  target.clearTimeout = (handle) => {
+    held.delete(handle);
+    clear(handle);
+    if (replaced.has(handle)) clear(replaced.get(handle));
+  };
+  target.setInterval(check, POLL_MS).unref?.();
+  return restore;
+}
+
+function preloadEnv(mode: 'slow' | 'held', releaseFile: string): Record<string, string> {
+  const options = [process.env.NODE_OPTIONS, '--disable-warning=ExperimentalWarning', `--import=${import.meta.url}`];
+  return {
+    NODE_OPTIONS: options.filter(Boolean).join(' '),
+    [MODE]: mode,
+    [RELEASE]: releaseFile,
+    [EPOCH]: '',
+  };
+}
+
+/** The env that runs a spawned hook on the slow clock. */
+export const slowClockEnv = (): Record<string, string> => preloadEnv('slow', '');
+
+/** The env that runs a spawned hook on the held clock, released through `file`. */
+export const heldClockEnv = (file: string): Record<string, string> => preloadEnv('held', file);
+
+function write(file: string, ms: number, at: number): void {
+  writeFileSync(`${file}.tmp`, `${ms} ${at}`);
+  renameSync(`${file}.tmp`, file);
+}
+
+/** Jumps a held clock to `ms` after its start and keeps it held. Call it only after a checkpoint. */
+export const advance = (file: string, ms: number): void => write(file, ms, 0);
+
+/** Jumps a held clock to `ms` after its start and lets it run. Call it only after a checkpoint. */
+export const release = (file: string, ms: number): void => write(file, ms, Date.now());
+
+function readRelease(file: string): string | null {
+  try {
+    return readFileSync(file, 'utf8');
+  } catch {
+    return null;
+  }
+}
+
+function preload(mode: string): void {
+  // The first process to load this fixes the epoch for every thread and child it starts.
+  const epoch = Number(process.env[EPOCH]) || Math.floor(performance.timeOrigin);
+  process.env[EPOCH] = String(epoch);
+  const target = globalThis as unknown as ClockTarget;
+  if (mode === 'slow') installSlow(target, epoch);
+  else installHeld(target, epoch, () => readRelease(process.env[RELEASE] as string));
+}
+
+if (process.env[MODE]) preload(process.env[MODE]);

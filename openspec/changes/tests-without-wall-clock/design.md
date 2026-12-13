@@ -437,6 +437,29 @@ Every tool whose `src/<tool>/` changes gets one `version` bump in `src/<tool>/to
 never edited by hand. `pnpm run build` also runs before the integration tests that import the built assets,
 whenever their source changed (D1).
 
+### D7. Budgets no test can pass in: a test clock preload
+
+Some budgets have no route from a test: the 2 s handler load budget (`LOAD_BUDGET_MS`), the Claude Code
+entry's work budget (`min(event, settings) - 7 s`, 3 s at several events), declared handler budgets and
+the 5 s default itself. The owner chose to mock the clock inside the hooks from the test side rather than
+change shipped code or add budget variables (owner's call). `tests/support/test-clock.mts` is loaded into
+a spawned hook through `NODE_OPTIONS=--import=…`, set only on the tests that need it; its worker threads
+and child `node` processes inherit it and share one epoch. It patches `Date.now`, `setTimeout` and
+`clearTimeout`; timers under 500 ms keep their length, so poll loops keep their pace.
+`performance.now`, `AbortSignal.timeout` (the send has its own test budget, D3), `new Date()`,
+`setInterval`, `node:timers` and `child_process` `timeout` options are not patched.
+
+- **slow**: time runs 100 times slower, for a budget that must not expire before real work ends.
+- **held**: time stands still and long timers wait for the test, which writes a file after it has
+  observed a checkpoint: `advance(ms)` jumps and stays held, so a deadline of exactly that budget is
+  what expires; `release(ms)` jumps and lets time run, for a path whose cleanup needs it. No advance
+  depends on elapsed time. A run that would hang when broken is killed by the test's signal.
+- A test whose handlers load in its own process stretches only that thread's long timers
+  (`withStretchedTimers`): workers started there do not see a preload set this late, so `Date.now`
+  stays real in both.
+
+This replaces, for the rows it covers, the D1/D5 approach of a longer fixture timeout.
+
 ## Inventory
 
 Kind: S speed check (D2), I in-process clock (D1), X cross-process outcome (D3).
@@ -495,7 +518,7 @@ Kind: S speed check (D2), I in-process clock (D1), X cross-process outcome (D3).
 | same | a slow proof denies at the cutoff and leaves no unhandled rejection | I | deny after the clock passes the cutoff; no unhandled rejection |
 | same | a shell event that matches no rule skips the lock instead of waiting for it | I | the decision returned while the lock is still held; no lock acquire attempted |
 | same | a contended supervisor lock is retried so the gate still denies within the wait | I | today both sides run in worker threads, with a real 500 ms hold against the real `WAIT_MS = 1000`. Rewritten in-process: the test passes a fake `ctx.lock` (the file's `context()` helper, around line 123, gains a `lock` option) whose `acquire` returns null until the test releases it, so `acquireRuntimeLock`'s retry loop (`ledger.mts:400-411`) is what is exercised; it calls `createHookedRulesHandler({ clock })` with the fake clock (D1), advances by `RETRY_MS` steps once the retry sleeps (`pending() > 0`), releases, and the gate denies; the ledger entry is `pending`; a second command after the release is allowed as today. The cross-thread lock itself stays covered by the session-timing tests |
-| `tests/integrations/verify-gate/verify-hosts.test.mts` | an OpenCode handler that spawns with default settings gets 5 s of work (lines 452-453) | X | the handler reports `c.deadline` itself instead of `room`, and its child exits at once instead of sleeping 4 s (accepted loss: the test no longer shows that `c.spawn` is not cut before the window ends; the window's end itself is covered by the deadline check); the test takes `Date.now()` just before it emits the turn and just after it sees the result and asserts `before + 5000 <= deadline <= after + 5000` (order, the 5 s default window), code 0 and no "timed out" text; `took` is dropped |
+| `tests/integrations/verify-gate/verify-hosts.test.mts` | an OpenCode handler that spawns with default settings gets 5 s of work (lines 452-453) | X | the plugin runs in a child process on the slow clock (D7); the handler reports `c.deadline - Date.now()` and its child exits at once (accepted loss: the test no longer shows that `c.spawn` is not cut before the window ends); the test asserts `4000 < left <= 5000`, code 0 and no "timed out" text; `took` is dropped |
 | `tests/integrations/verify-gate/verify-hosts.test.mts` | the two tests that call `unchanged(read, 500)` and then assert one logged run (lines 300 and 378) | X | `until` the count reaches 1 (hang guard), then the quiet window only checks that no second run follows |
 
 Plus every `until(…, ms)` call (D4).

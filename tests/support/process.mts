@@ -17,15 +17,23 @@ export interface RunOptions {
   cwd?: string;
   input?: string;
   env?: Record<string, string | undefined>;
+  /** Kills the child, for a test whose hook would hang on a held clock: pass the test's signal. */
+  signal?: AbortSignal;
 }
 
-export function runNode(script: string, args: string[] = [], { cwd, input, env }: RunOptions = {}): Promise<RunResult> {
+export function runNode(
+  script: string,
+  args: string[] = [],
+  { cwd, input, env, signal }: RunOptions = {},
+): Promise<RunResult> {
   const argv = script.endsWith('.mts') ? ['--disable-warning=ExperimentalWarning', script, ...args] : [script, ...args];
   return new Promise<RunResult>((resolvePromise, reject) => {
     const child = spawn(process.execPath, argv, {
       cwd,
       env: { ...process.env, ...env },
       stdio: ['pipe', 'pipe', 'pipe'],
+      signal,
+      killSignal: 'SIGKILL',
     });
     let stdout = '';
     let stderr = '';

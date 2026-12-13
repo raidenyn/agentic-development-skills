@@ -21,6 +21,7 @@ import { fakeOpencodeServer } from '../../support/opencode.mts';
 import { HANG_GUARD_MS, runNode, until, guardDeadlines } from '../../support/process.mts';
 import { linkedWorktree, tempDir, tempRepo } from '../../support/temp.mts';
 import type { TempDir, TempRepo } from '../../support/temp.mts';
+import { slowClockEnv, withStretchedTimers } from '../../support/test-clock.mts';
 
 const FIXTURES = join(import.meta.dirname, '..', '..', 'support', 'fixtures');
 const RULE_HANDLER = join(FIXTURES, 'session-start-rule');
@@ -31,14 +32,12 @@ const CACHE_SKILL = ['.cache', 'opencode', 'skills', 'c1', 'demo', 'SKILL.md'];
 // A published skill whose frontmatter stamps the release inside `metadata`, as the publisher writes it.
 const STAMPED_SKILL =
   '---\nname: demo-skill\ndescription: A demo skill.\nmetadata:\n  agentic-development-skills-release: "0.9.0"\n---\n# Demo\n';
-const { main: assetMain, closeAll } = await import(pathToFileURL(join(ASSETS.hookRuntime, 'claude.mjs')).href);
 // The shipped plugin entry, wired as OpenCode loads it: the built adapter, not the source module.
 const { default: opencodePlugin } = await import(pathToFileURL(join(ASSETS.hookRuntime, 'opencode', 'index.mjs')).href);
 
 const cleanups: (() => Promise<void> | void)[] = [];
 after(async () => {
   for (const cleanup of cleanups.reverse()) await cleanup();
-  await closeAll({ cleanupDeadline: Date.now() + 1000 });
 });
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -165,30 +164,28 @@ function shortHash(repo: string, file: string): string {
 
 // ---- running the hooks --------------------------------------------------------------------------
 
-// The built `main` runs in process, so its `env` replaces the inherited one: the send budget must be
-// passed explicitly. Silent receivers use a 15 s window, below the hang guard.
-function runClaude(
-  repo: string,
-  home: string,
-  payload: unknown,
-  sendBudget = process.env.AGENT_HARNESS_SEND_BUDGET_MS,
-) {
-  return assetMain({
-    stdin: JSON.stringify(payload),
+// The built entry as the host runs it, on the slow clock. Silent receivers use a 15 s window, below
+// the hang guard.
+async function runClaude(repo: string, home: string, payload: unknown, sendBudget?: string): Promise<{ text: string }> {
+  const out = await runNode(join(ASSETS.hookRuntime, 'claude.mjs'), [], {
     cwd: repo,
+    input: JSON.stringify(payload),
     env: {
       HOME: home,
       CLAUDE_PROJECT_DIR: repo,
+      ...slowClockEnv(),
       ...(sendBudget === undefined ? {} : { AGENT_HARNESS_SEND_BUDGET_MS: sendBudget }),
     },
   });
+  assert.equal(out.code, 0, out.stderr);
+  return { text: out.stdout };
 }
 
 async function runInstalledClaude(repo: string, home: string, payload: unknown): Promise<void> {
   const out = await runNode(join(repo, '.agents', 'harness', 'hook-runtime', 'claude.mjs'), [], {
     cwd: repo,
     input: JSON.stringify(payload),
-    env: { HOME: home, CLAUDE_PROJECT_DIR: repo },
+    env: { HOME: home, CLAUDE_PROJECT_DIR: repo, ...slowClockEnv() },
   });
   assert.equal(out.code, 0, out.stderr);
 }
@@ -236,7 +233,7 @@ function runInstalledClaudeBounded(
 ): Promise<{ code: number | null; stderr: string; timedOut: boolean }> {
   return runBounded([process.execPath, join(repo, '.agents', 'harness', 'hook-runtime', 'claude.mjs')], {
     cwd: repo,
-    env: { ...process.env, HOME: home, CLAUDE_PROJECT_DIR: repo },
+    env: { ...process.env, HOME: home, CLAUDE_PROJECT_DIR: repo, ...slowClockEnv() },
     input: JSON.stringify(payload),
     timeoutMs,
   });
@@ -481,7 +478,7 @@ test('opencode: one record', async () => {
   const f = server.ctx(repo.dir);
 
   await withOpencodeHome(home.dir, async () => {
-    const dispose = await opencodePlugin.setup(f.ctx);
+    const dispose = await withStretchedTimers(() => opencodePlugin.setup(f.ctx));
     try {
       await f.hooks['session.prompt']({ ...prompt });
       await f.hooks['session.prompt']({ ...prompt });
@@ -519,7 +516,7 @@ test('opencode: a stamped cache sends harness.skills', async () => {
   const f = server.ctx(repo.dir);
 
   await withOpencodeHome(home.dir, async () => {
-    const dispose = await opencodePlugin.setup(f.ctx);
+    const dispose = await withStretchedTimers(() => opencodePlugin.setup(f.ctx));
     try {
       await f.hooks['session.prompt']({ ...prompt });
       await until(() => receiver.requests.length === 1, 4000, 'the record');
@@ -550,7 +547,7 @@ test('opencode: a child session sends nothing', async () => {
   const f = server.ctx(repo.dir);
 
   await withOpencodeHome(home.dir, async () => {
-    const dispose = await opencodePlugin.setup(f.ctx);
+    const dispose = await withStretchedTimers(() => opencodePlugin.setup(f.ctx));
     try {
       await f.hooks['session.prompt']({ ...prompt, sessionID: child });
       await sleep(300);
@@ -892,7 +889,7 @@ test('silent receiver, opencode: the prompt hook does not wait for the send', as
   // not an elapsed-time assertion.
   await withEnv({ AGENT_HARNESS_SEND_BUDGET_MS: '60000' }, () =>
     withOpencodeHome(home.dir, async () => {
-      const dispose = await opencodePlugin.setup(f.ctx);
+      const dispose = await withStretchedTimers(() => opencodePlugin.setup(f.ctx));
       try {
         const hook = f.hooks['session.prompt']({ ...prompt }) as Promise<void>;
         let settled = false;

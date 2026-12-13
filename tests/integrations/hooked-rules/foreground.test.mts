@@ -12,6 +12,7 @@ import { ASSETS } from '../../support/assets.mts';
 import { claudePayload } from '../../support/claude-payloads.mts';
 import { runNode, guardDeadlines } from '../../support/process.mts';
 import { linkedWorktree, tempRepo } from '../../support/temp.mts';
+import { slowClockEnv } from '../../support/test-clock.mts';
 
 const CONDUCTOR = 'conductor-phase-open';
 const LAUNCH = 'o/r#38 attempt 1';
@@ -41,7 +42,7 @@ test("a background Agent in a linked worktree's conductor run is denied by the i
     const background = await runNode(cli, [], {
       cwd: r.dir,
       input: JSON.stringify(payload),
-      env: { CLAUDE_PROJECT_DIR: r.dir },
+      env: { CLAUDE_PROJECT_DIR: r.dir, ...slowClockEnv() },
     });
     assert.equal(background.code, 0, background.stderr);
     assert.equal(background.stderr, '', 'a normal deny writes nothing to stderr');
@@ -57,7 +58,7 @@ test("a background Agent in a linked worktree's conductor run is denied by the i
     const foreground = await runNode(cli, [], {
       cwd: r.dir,
       input: JSON.stringify(payload),
-      env: { CLAUDE_PROJECT_DIR: r.dir },
+      env: { CLAUDE_PROJECT_DIR: r.dir, ...slowClockEnv() },
     });
     assert.equal(foreground.code, 0, foreground.stderr);
     assert.equal(foreground.stdout, '', 'the foreground retry passes with no output');

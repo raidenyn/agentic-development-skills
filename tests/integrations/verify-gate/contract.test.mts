@@ -15,6 +15,7 @@ import { HANG_GUARD_MS, until } from '../../support/process.mts';
 import { tempDir } from '../../support/temp.mts';
 import { installBoth, verifyRepo } from '../../support/verify.mts';
 import type { TempDir } from '../../support/temp.mts';
+import { advance, heldClockEnv, release, slowClockEnv } from '../../support/test-clock.mts';
 
 const FIXTURES = join(import.meta.dirname, '..', '..', 'support', 'fixtures');
 const SETTINGS = ['.config', 'agent-harness', 'telemetry.json'];
@@ -69,11 +70,12 @@ function claudeBounded(
   payload: unknown,
   timeoutMs = 60000,
   signal?: AbortSignal,
+  clock: Record<string, string> = slowClockEnv(),
 ): Promise<HookRun> {
   return new Promise<HookRun>((resolve, reject) => {
     const child = spawn(process.execPath, [CLAUDE_MJS], {
       cwd: r.dir,
-      env: { ...process.env, CLAUDE_PROJECT_DIR: r.dir, HOME: home.dir },
+      env: { ...process.env, CLAUDE_PROJECT_DIR: r.dir, HOME: home.dir, ...clock },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     let stdout = '';
@@ -223,10 +225,11 @@ test('exit_kind spawn-error: a missing command reports spawn-error and failed', 
   assert.deepEqual(values.status, { stringValue: 'failed' });
 });
 
-test('exit_kind timeout: a command past its timeout reports timeout', async () => {
+test('exit_kind timeout: a command past its timeout reports timeout', { timeout: HANG_GUARD_MS }, async (t) => {
   const r = await installed();
   const script = join(r.gitDir, 'slow.sh');
-  writeFileSync(script, '#!/bin/sh\nsleep 3\nexit 0\n');
+  const started = join(r.gitDir, 'slow.started');
+  writeFileSync(script, `#!/bin/sh\n: > "${started}"\nsleep 30\nexit 0\n`);
   chmodSync(script, 0o755);
   await r.setConfig({ command: ['sh', script], timeoutSeconds: 1 });
   const home = await homeDir();
@@ -234,7 +237,11 @@ test('exit_kind timeout: a command past its timeout reports timeout', async () =
   cleanups.push(receiver.close);
   await withAddress(home, receiver.url);
 
-  const res = await claudeBounded(r, home, stopPayload(r));
+  const clockFile = join(r.gitDir, 'clock');
+  const running = claudeBounded(r, home, stopPayload(r), 60000, t.signal, heldClockEnv(clockFile));
+  await until(() => existsSync(started), HANG_GUARD_MS, 'the verify command to start');
+  advance(clockFile, 1000); // the run limit, timeoutSeconds: 1; nothing later can expire
+  const res = await running;
   assert.equal(res.code, 0, res.stderr);
   await waitForRecords(receiver, 1);
   assert.deepEqual(valuesOf(verifyRecords(receiver)[0]).exit_kind, { stringValue: 'timeout' });
@@ -339,7 +346,7 @@ test('aborted: a worker retired at the hook deadline sends no record', async () 
     '.claude/settings.json',
     JSON.stringify({
       hooks: {
-        Stop: [{ hooks: [{ type: 'command', command: 'node .agents/harness/hook-runtime/claude.mjs', timeout: 37 }] }],
+        Stop: [{ hooks: [{ type: 'command', command: 'node .agents/harness/hook-runtime/claude.mjs', timeout: 12 }] }],
       },
     }),
   );
@@ -359,7 +366,8 @@ test('aborted: a worker retired at the hook deadline sends no record', async () 
   await withAddress(home, receiver.url);
 
   const abort = new AbortController();
-  const run = claudeBounded(r, home, stopPayload(r), 60000, abort.signal);
+  const clockFile = join(r.gitDir, 'clock');
+  const run = claudeBounded(r, home, stopPayload(r), 60000, abort.signal, heldClockEnv(clockFile));
   // This handler is attached before the poll starts, so a spawn error surfaces as an outcome
   // instead of an unhandled rejection. Racing the settled hook against the PID wait means no
   // await below can wait forever on a hook that hung before starting the command.
@@ -383,6 +391,8 @@ test('aborted: a worker retired at the hook deadline sends no record', async () 
     if (!first.outcome.ok) throw first.outcome.error; // a spawn error is reported directly
     assert.ok(pidsOf(pidFile).length > 0, 'the hook returned before the verify command started');
   }
+  // The command runs: jump to the hook's work deadline, 12 s minus the 7 s margin.
+  release(clockFile, 5000);
   const res = await run; // the hook has started; its own timeout bounds the rest
   assert.equal(res.code, 0, res.stderr);
   assert.equal(existsSync(doneFile), false, 'the hook returned while the 300 s command was still running');

@@ -8,6 +8,7 @@ import { ASSETS } from '../../support/assets.mts';
 import { fakeOpencodeCtx } from '../../support/opencode.mts';
 import { HANG_GUARD_MS, runNode, until, guardDeadlines } from '../../support/process.mts';
 import { tempRepo } from '../../support/temp.mts';
+import { slowClockEnv, withStretchedTimers } from '../../support/test-clock.mts';
 import { installTool } from '../../../src/shared/lib/install.mts';
 import { createOpencodePlugin } from '../../../src/hook-runtime/lib/opencode-adapter.mts';
 import { sessionStateDir } from '../../../src/shared/lib/state.mts';
@@ -41,7 +42,7 @@ test('Claude Code: deny, after-text per agent, block then pass, and re-delivery'
     const out = await runNode(CLAUDE_MJS, [], {
       cwd: r.dir,
       input: JSON.stringify(edit(fixture('claude', name, r.dir))),
-      env: { CLAUDE_PROJECT_DIR: r.dir },
+      env: { CLAUDE_PROJECT_DIR: r.dir, ...slowClockEnv() },
     });
     assert.equal(out.code, 0, out.stderr);
     return out.stdout ? JSON.parse(out.stdout) : null;
@@ -65,7 +66,7 @@ test('OpenCode: deny, after-text per agent, block then pass, and re-delivery', a
   const ROOT = 'ses_dedfe7299ffexvwC0QDPgTiOoW';
   const CHILD = 'ses_dedfe4625ffe7X3k5Q6cF7eOyd';
   const f = fakeOpencodeCtx(r.dir, { sessions: { [ROOT]: { id: ROOT }, [CHILD]: { id: CHILD, parentID: ROOT } } });
-  const dispose = await createOpencodePlugin().setup(f.ctx);
+  const dispose = await withStretchedTimers(() => createOpencodePlugin().setup(f.ctx));
   cleanups.push(dispose);
   const fx = (name: any, sessionID: any = undefined) => ({
     ...fixture('opencode', name, r.dir),

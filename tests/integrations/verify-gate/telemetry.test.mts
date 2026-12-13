@@ -14,6 +14,7 @@ import { HANG_GUARD_MS, runNode, until } from '../../support/process.mts';
 import { tempDir } from '../../support/temp.mts';
 import { installBoth, markAgentEdited, verifyRepo } from '../../support/verify.mts';
 import type { TempDir } from '../../support/temp.mts';
+import { advance, heldClockEnv, release, slowClockEnv, withStretchedTimers } from '../../support/test-clock.mts';
 
 const FIXTURES = join(import.meta.dirname, '..', '..', 'support', 'fixtures');
 const SETTINGS = ['.config', 'agent-harness', 'telemetry.json'];
@@ -62,11 +63,19 @@ function stopPayload(r: any, background: unknown[] = []): any {
   return { ...fixture('claude', 'Stop', r.dir), background_tasks: background };
 }
 
-function claude(r: any, home: TempDir, payload: unknown, env: Record<string, string> = {}) {
+// `clock` is the hook's test clock: slow by default, `{}` for a run that must wait out a real budget.
+function claude(
+  r: any,
+  home: TempDir,
+  payload: unknown,
+  clock: Record<string, string> = slowClockEnv(),
+  signal?: AbortSignal,
+) {
   return runNode(CLAUDE_MJS, [], {
+    signal,
     cwd: r.dir,
     input: JSON.stringify(payload),
-    env: { CLAUDE_PROJECT_DIR: r.dir, HOME: home.dir, ...env },
+    env: { CLAUDE_PROJECT_DIR: r.dir, HOME: home.dir, ...clock },
   });
 }
 
@@ -281,7 +290,9 @@ test('a contended run sends nothing', async () => {
     await held.release();
   };
   try {
-    const res = await claude(r, home, stopPayload(r));
+    // The real clock: the run gives up when its work budget ends, and nothing shows from outside that
+    // it is waiting, so there is no checkpoint to move a held clock at.
+    const res = await claude(r, home, stopPayload(r), {});
     assert.equal(res.code, 0, res.stderr);
   } finally {
     await release();
@@ -491,7 +502,7 @@ test('claude, stalled receiver: the same output, and the sender ends within the 
   // The baseline's block is charged; start the receiver run on a clean ledger so both say attempt 1.
   rmSync(join(r.toolDir, 'sessions', `claude-code-${SID}`), { recursive: true, force: true });
   // The stalled receiver's send ends at the test budget, below the hang guard (design D3).
-  const result = await claude(r, home, payload, { AGENT_HARNESS_SEND_BUDGET_MS: '15000' });
+  const result = await claude(r, home, payload, { ...slowClockEnv(), AGENT_HARNESS_SEND_BUDGET_MS: '15000' });
   assert.equal(result.code, 0, result.stderr);
   assert.equal(result.stdout, baseline.stdout);
   assert.equal(stalled.closed(), undefined, 'the hook exited while the request was still open');
@@ -506,7 +517,7 @@ test('claude, stalled receiver: the same output, and the sender ends within the 
 async function opencodeSession(r: any) {
   const server = fakeOpencodeServer({ sessions: { [ROOT]: { id: ROOT } } });
   const f = server.ctx(r.dir);
-  const dispose = await createOpencodePlugin().setup(f.ctx);
+  const dispose = await withStretchedTimers(() => createOpencodePlugin().setup(f.ctx));
   await f.hooks['session.prompt']({ sessionID: ROOT, prompt: { text: 'x' } });
   await sleep(200); // a session-start report that has no endpoint yet must settle first
   return { server, f, dispose };
@@ -659,10 +670,11 @@ test('opencode: a three-file patch runs all three with a stalled receiver', asyn
   );
 });
 
-test('a command that outlives its timeout reports exit_kind timeout', async () => {
+test('a command that outlives its timeout reports exit_kind timeout', { timeout: HANG_GUARD_MS }, async (t) => {
   const r = await installed();
   const script = join(r.gitDir, 'slow.sh');
-  writeFileSync(script, '#!/bin/sh\nsleep 3\nexit 0\n');
+  const started = join(r.gitDir, 'slow.started');
+  writeFileSync(script, `#!/bin/sh\n: > "${started}"\nsleep 30\nexit 0\n`);
   chmodSync(script, 0o755);
   await r.setConfig({ command: ['sh', script], timeoutSeconds: 1 });
   const home = await homeDir();
@@ -670,7 +682,11 @@ test('a command that outlives its timeout reports exit_kind timeout', async () =
   cleanups.push(receiver.close);
   await withAddress(home, receiver.url);
 
-  const res = await claude(r, home, stopPayload(r));
+  const clockFile = join(r.gitDir, 'clock');
+  const running = claude(r, home, stopPayload(r), heldClockEnv(clockFile), t.signal);
+  await until(() => existsSync(started), HANG_GUARD_MS, 'the verify command to start');
+  advance(clockFile, 1000); // the run limit, timeoutSeconds: 1; nothing later can expire
+  const res = await running;
   assert.equal(res.code, 0, res.stderr);
   await waitForRecords(receiver, 1);
   const record = verifyRecords(receiver)[0];
@@ -690,18 +706,20 @@ function pidsOf(file: string): number[] {
   }
 }
 
-test('worker retired at the hook deadline: no record, and the same result as without a receiver', async () => {
+test('worker retired at the hook deadline: no record, and the same result as without a receiver', {
+  timeout: 2 * HANG_GUARD_MS,
+}, async (t) => {
   const r = await installed();
   const pidFile = join(r.gitDir, 'slow.pids');
   const script = join(r.gitDir, 'retire.sh');
-  writeFileSync(script, `#!/bin/sh\necho $$ >> "${pidFile}"\ntrap '' TERM\nsleep 300\n`);
+  writeFileSync(script, `#!/bin/sh\necho $$ >> "${pidFile}"\ntrap '' TERM\nsleep 30\n`);
   chmodSync(script, 0o755);
   await r.setConfig({ command: ['sh', script] });
   await r.write(
     '.claude/settings.json',
     JSON.stringify({
       hooks: {
-        Stop: [{ hooks: [{ type: 'command', command: 'node .agents/harness/hook-runtime/claude.mjs', timeout: 37 }] }],
+        Stop: [{ hooks: [{ type: 'command', command: 'node .agents/harness/hook-runtime/claude.mjs', timeout: 12 }] }],
       },
     }),
   );
@@ -722,8 +740,16 @@ test('worker retired at the hook deadline: no record, and the same result as wit
   await withAddress(home, receiver.url);
   const payload = stopPayload(r);
 
-  const baseline = await claude(r, bare, payload);
-  const result = await claude(r, home, payload);
+  // Held until this run's command has started, then time jumps to the work deadline (12 s - 7 s).
+  const retired = async (run: number, homeOf: TempDir) => {
+    const clockFile = join(r.gitDir, `clock-${run}`);
+    const hook = claude(r, homeOf, payload, heldClockEnv(clockFile), t.signal);
+    await until(() => pidsOf(pidFile).length === run, HANG_GUARD_MS, 'the verify command to start');
+    release(clockFile, 5000);
+    return hook;
+  };
+  const baseline = await retired(1, bare);
+  const result = await retired(2, home);
   assert.equal(result.code, 0, result.stderr);
   const normalize = (text: string) => text.replace(/after \d+ ms/g, 'after N ms');
   assert.equal(normalize(result.stdout), normalize(baseline.stdout));

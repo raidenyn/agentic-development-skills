@@ -11,6 +11,7 @@ import { fakeClock, untilPending } from '../../support/clock.mts';
 import { linkedWorktree, tempRepo } from '../../support/temp.mts';
 import { HANG_GUARD_MS, until, guardDeadlines } from '../../support/process.mts';
 import { installBoth, verifyRepo } from '../../support/verify.mts';
+import { heldClockEnv, release, slowClockEnv } from '../../support/test-clock.mts';
 
 const { main, closeAll, onSignal } = await import(pathToFileURL(join(ASSETS.hookRuntime, 'claude.mjs')).href);
 const { installTool } = await import(pathToFileURL(join(ASSETS.hookRuntime, 'lib', 'install.mjs')).href);
@@ -145,11 +146,19 @@ test('main() in process installs no SIGTERM listener', async (t) => {
 
 // ---- the spawned entry against process groups --------------------------------------------------
 
-function spawnEntry(repo: any, { env = {}, payload }: { env?: Record<string, string>; payload?: unknown } = {}) {
+// The default slow clock keeps the load and work budgets from expiring before the work is done.
+function spawnEntry(
+  repo: any,
+  {
+    env = {},
+    payload,
+    clock = slowClockEnv(),
+  }: { env?: Record<string, string>; payload?: unknown; clock?: Record<string, string> } = {},
+) {
   const child = spawn(process.execPath, [CLAUDE_MJS], {
     cwd: repo,
     detached: true,
-    env: { ...process.env, CLAUDE_PROJECT_DIR: repo, ...env },
+    env: { ...process.env, CLAUDE_PROJECT_DIR: repo, ...clock, ...env },
     stdio: ['pipe', 'pipe', 'pipe'],
   });
   groups.add(child.pid!);
@@ -215,11 +224,14 @@ test("the next run reaps the dead entry's recorded group before it runs", async 
 test('SIGTERM exits 0 with empty stdout, kills the group and releases the lock', async () => {
   const r = await fixtureRepo();
   const payload = stopPayload(r.dir);
+  const clockFile = join(r.gitDir, 'clock');
   const entry = spawnEntry(r.dir, {
     env: { PGID_FILE: join(r.gitDir, 'verify.pgid') },
     payload,
+    clock: heldClockEnv(clockFile),
   });
   const pgid = await startedGroup(r);
+  release(clockFile, 0);
   entry.child.kill('SIGTERM');
   const res = await Promise.race([entry.exited, timeout(HANG_GUARD_MS)]);
   assert.notEqual(res, 'timeout', 'the entry exited');
@@ -239,11 +251,14 @@ test('SIGTERM exits 0 with empty stdout, kills the group and releases the lock',
 
 test('SIGTERM kills a group that traps SIGTERM', async () => {
   const r = await fixtureRepo({ script: TRAP_SH, name: 'verify-trap.sh' });
+  const clockFile = join(r.gitDir, 'clock');
   const entry = spawnEntry(r.dir, {
     env: { PGID_FILE: join(r.gitDir, 'verify.pgid') },
     payload: stopPayload(r.dir),
+    clock: heldClockEnv(clockFile),
   });
   const pgid = await startedGroup(r);
+  release(clockFile, 0);
   entry.child.kill('SIGTERM');
   const res = await Promise.race([entry.exited, timeout(HANG_GUARD_MS)]);
   assert.notEqual(res, 'timeout', 'the entry exited');
@@ -317,8 +332,10 @@ const armedPayload = (root: any) =>
 
 test('signal after arming prints the deny', async () => {
   const r = await handlerRepo(ARMED_STUCK);
-  const entry = spawnEntry(r.dir, { payload: armedPayload(r.dir) });
+  const clockFile = join(r.dir, '.git', 'clock');
+  const entry = spawnEntry(r.dir, { payload: armedPayload(r.dir), clock: heldClockEnv(clockFile) });
   await until(() => existsSync(join(r.dir, 'armed.txt')), 5000, 'the handler to arm');
+  release(clockFile, 0);
   entry.child.kill('SIGTERM');
   const res = await Promise.race([entry.exited, timeout(HANG_GUARD_MS)]);
   assert.notEqual(res, 'timeout', 'the entry exited');

@@ -9,6 +9,7 @@ import { createOpencodePlugin } from '../../../src/hook-runtime/lib/opencode-ada
 import { fakeOpencodeCtx } from '../../support/opencode.mts';
 import { HANG_GUARD_MS, until, guardDeadlines } from '../../support/process.mts';
 import { tempRepo } from '../../support/temp.mts';
+import { withStretchedTimers } from '../../support/test-clock.mts';
 
 const ROOT = 'ses_dedff3bd3ffe5JNm4SZRSafWUU';
 const turn = (emit: any, sid: string): void => {
@@ -43,7 +44,7 @@ test("dispose during an active run releases the gate lock only after the run's p
         "    await c.spawn(['sh', '-c', 'sleep 30; true']); await lock?.release(); return null; } };\n",
     );
     const f = fakeOpencodeCtx(r.dir, { sessions: { [ROOT]: { id: ROOT } } });
-    const dispose = await createOpencodePlugin().setup(f.ctx);
+    const dispose = await withStretchedTimers(() => createOpencodePlugin().setup(f.ctx));
     turn(f.emit, ROOT);
     const lockBody = (): any => {
       if (!existsSync(gate)) return null;
