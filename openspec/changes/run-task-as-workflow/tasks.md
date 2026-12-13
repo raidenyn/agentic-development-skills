@@ -27,7 +27,7 @@
 - [x] 4.2 `lib/ledger.mts` release driver, tested with the fake caller and a fake store, covering every Release on cancel scenario: commits on the branch, a thread or a Run thread, Status moved to Backlog, a pull request from the branch, a closing pull request with no branch, cancel right after the assignee write, cancel before any claim write, the write order `r1, r2, r3, r4a, r4b, r6`, the baseline stored before the first write, started and done recorded, a resume between `r4a` and `r4b`, the ledger deleted or kept as the spec says (spec Release on cancel)
 - [x] 4.3 `lib/advance.mts` with tests: plan and implement checks, head moved, two change folders, the merged route by head and the merged-from-wait route by identity (spec Checks of a done result, Result routes)
 - [x] 4.4 `lib/switch.mts` with tests: attempt id, confirmation from the switcher result, thread show and read-back, idle fallback with `pendingRequestCount`, an earlier attempt's `ready`, retry decision, a gap in `model.switch` stopping without counting as an attempt, a model changed after `phase-implement` (spec Switch with a fresh session)
-- [ ] 4.5 `lib/pr.mts` care reading with tests: the `gh pr checks --json` bucket decoder with captured outputs, the two "no checks" diagnostics, terminal states first, the care-needed cases and their keys, the comment cut-off excluding the agent (spec Wait for the merge)
+- [x] 4.5 `lib/pr.mts` care reading with tests: the `gh pr checks --json` bucket decoder with captured outputs, the two "no checks" diagnostics, terminal states first, the care-needed cases and their keys, the comment cut-off excluding the agent (spec Wait for the merge)
 
 ## 5. The run
 
