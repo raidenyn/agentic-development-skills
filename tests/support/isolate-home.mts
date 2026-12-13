@@ -30,3 +30,9 @@ if (!process.env[MARKER]) {
   delete process.env.CLAUDE_CONFIG_DIR;
   process.on('exit', () => rmSync(dir, { recursive: true, force: true }));
 }
+
+// The hook runtime's test send budget (design D3), set for every integration test and inherited by
+// every hook a test spawns: a loaded machine's slow send still posts within a test's wait, and a hook
+// that waits out the window still ends below the 30 s hang guard. Unit tests delete it again after
+// they load this file, so they keep the real 1 s and 900 ms windows.
+process.env.AGENT_HARNESS_SEND_BUDGET_MS = '20000';

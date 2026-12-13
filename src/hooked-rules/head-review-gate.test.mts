@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import { fakeRepo } from '../../tests/support/temp.mts';
-import { GATE_SOURCE } from '../../tests/support/head-review-gate.mts';
+import { EXEMPT, GATE_SOURCE } from '../../tests/support/head-review-gate.mts';
 import { createHookedRulesHandler } from './handler.mts';
 import { RECOVERY, RECOVERY_NO_PR } from './lib/head-review.mts';
 import { spawnRunner } from './lib/head-review-proof.mts';
@@ -24,7 +24,6 @@ const C = `c7c7c7c${'1'.repeat(33)}`;
 const OK: RunResult = { code: 0, stdout: '', stderr: '', timedOut: false, truncated: false };
 const BODY = 'Ready and merge need a Head review line that covers the PR head.';
 const VERIFY_TEXT = 'verify-pass: verify failed';
-const EXEMPT = ['\\bready\\b.*\\s--undo(?=[\\s)`]|$)', '\\bmerge\\b.*\\s--disable-auto(?=[\\s)`]|$)'];
 
 function rule(requires: string[] = ['head-review'], name = 'repo-head-review-ready.md'): Rule {
   return {
