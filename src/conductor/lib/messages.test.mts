@@ -192,4 +192,8 @@ describe('freshSessionMessage and switcherBrief', () => {
     );
     assert.ok(out.includes(`--- message ---\n${msg}\n--- end of message ---`));
   });
+  test('the switcher waits only after the message was sent', () => {
+    const out = switcherBrief(templates, 'th-1', impl, 'm');
+    assert.ok(out.includes('\n4. Only when call 3 was sent: `t3_thread_wait` on the same `threadId`'));
+  });
 });

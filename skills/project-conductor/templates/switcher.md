@@ -3,7 +3,7 @@ You switch the model of one task thread. Load no skill, read no file and change 
 1. `t3_thread_configure` with `threadId` "{{threadId}}" and `modelSelection` {{modelSelection}}.
 2. `t3_thread_configure` with only that `threadId`, to read the thread's model back.
 3. Only when call 2 shows the model and options of call 1: `t3_thread_send` to the same `threadId`, with `mode` "queue", `freshContext` true and the `message` between the two marker lines below, unchanged and without the marker lines.
-4. `t3_thread_wait` on the same `threadId` until its turn has ended. One call is bounded: call it again until the turn has ended, for at most 30 minutes in all.
+4. Only when call 3 was sent: `t3_thread_wait` on the same `threadId` until its turn has ended. One call is bounded: call it again until the turn has ended, for at most 30 minutes in all.
 
 --- message ---
 {{freshSessionMessage}}
