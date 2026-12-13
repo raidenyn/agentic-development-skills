@@ -1,0 +1,75 @@
+// Generated from src/conductor/lib/server.mts by scripts/build.mts. Do not edit.
+import { CommandError, decodeJson, fail } from './github.mjs';
+
+const WORKFLOW = 'project-conductor-task';
+const CLAIM_PREFIX = 'project-conductor/claim/';
+const UNFINISHED = ['running', 'waiting', 'paused'];
+
+export function t3Home(env, home) {
+  return env.T3CODE_HOME || `${home}/.t3`;
+}
+
+export async function environmentId(readFile, home) {
+  const id = (await readFile(`${home}/userdata/environment-id`)).trim();
+  if (id === '') throw new Error('the environment id file is empty');
+  return id;
+}
+
+function rows(name, value) {
+  if (!Array.isArray(value)) throw new CommandError(`${name}: the answer is not a list`);
+  return value;
+}
+
+/** Decodes `t3 thread show --json`; throws when the call fails or a field is missing. */
+export async function threadShow(t3, id, messages = 4) {
+  const name = 't3 thread show';
+  const body = decodeJson(name, await t3(['thread', 'show', id, '--json', '--messages', String(messages)]));
+  const t = body?.thread;
+  if (typeof t?.threadId !== 'string' || !Array.isArray(body.messages)) {
+    throw new CommandError(`${name}: unexpected answer`);
+  }
+  return {
+    id: t.threadId,
+    title: String(t.title),
+    branch: typeof t.branch === 'string' ? t.branch : null,
+    archived: t.archived === true,
+    providerInstanceId: String(t.providerInstanceId),
+    model: String(t.model),
+    activeRunId: typeof t.activeRunId === 'string' ? t.activeRunId : null,
+    pendingBackgroundTasks: Array.isArray(t.pendingBackgroundTasks) ? t.pendingBackgroundTasks.length : 0,
+    pendingRequestCount: Number(t.pendingRequestCount ?? 0),
+    messages: body.messages.map((m) => ({ role: m.role, text: String(m.text) })),
+  };
+}
+
+/** The ids of the active threads of the project folder whose title is exactly `title`. */
+export async function threadsTitled(t3, folder, title) {
+  const name = 't3 thread list';
+  const list = rows(name, decodeJson(name, await t3(['thread', 'list', '--project', folder, '--json'])));
+  return list.filter((t) => t.title === title).map((t) => String(t.threadId));
+}
+
+/** Ids of the runs of `workflow` that are running, waiting or paused (three calls, since the unfiltered list is cut at 500). */
+export async function unfinishedRuns(t3, workflow) {
+  const name = 't3 workflow list';
+  const answers = await Promise.all(UNFINISHED.map((s) => t3(['workflow', 'list', '--status', s, '--json'])));
+  const ids = answers
+    .flatMap((r) => rows(name, decodeJson(name, r)))
+    .filter((run) => run.workflow === workflow)
+    .map((run) => String(run.runId));
+  return [...new Set(ids)];
+}
+
+/** The keys of the claim ledgers in the workflow store. */
+export async function claimEntries(t3) {
+  const name = 't3 workflow store list';
+  const list = rows(name, decodeJson(name, await t3(['workflow', 'store', 'list', CLAIM_PREFIX, '--json'])));
+  return list.map((e) => String(e.key));
+}
+
+/** Starts the task workflow and returns the command's raw stdout, trimmed. */
+export async function startRun(t3, input, key) {
+  const r = await t3(['workflow', 'start', WORKFLOW, '--input', JSON.stringify(input), '--key', key]);
+  if (r.code !== 0) fail('t3 workflow start', r);
+  return r.stdout.trim();
+}

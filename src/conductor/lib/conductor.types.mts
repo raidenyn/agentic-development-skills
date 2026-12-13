@@ -453,3 +453,25 @@ export interface EngineCtx {
   runId: string;
   g: EngineGlobals;
 }
+
+/** `node:child_process` `execFile`, so a test can inject its own. */
+export type ExecFile = typeof import('node:child_process').execFile;
+
+/** What `t3 thread show --json` tells, reduced to the fields the tool reads. */
+export interface ThreadShow {
+  id: string;
+  title: string;
+  /** The thread's branch, or null. */
+  branch: string | null;
+  archived: boolean;
+  providerInstanceId: string;
+  model: string;
+  /** The running turn's id, or null when idle. */
+  activeRunId: string | null;
+  /** How many background tasks the thread still has. */
+  pendingBackgroundTasks: number;
+  /** How many requests wait for an answer. */
+  pendingRequestCount: number;
+  /** The latest messages, oldest first. */
+  messages: { role: 'system' | 'user' | 'assistant'; text: string }[];
+}
