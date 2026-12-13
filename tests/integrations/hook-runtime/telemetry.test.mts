@@ -100,21 +100,31 @@ async function recordingReceiver(status = 200) {
   return { url, requests, close: () => closeServer(server) };
 }
 
-/** Accepts the connection, records the request and never answers. */
+/** Accepts the connection, records the request and never answers; `closed` is when the client hung up. */
 async function silentReceiver() {
   let seenAt: number | undefined;
+  let closedAt: number | undefined;
   const requests: { path: string; body: any }[] = [];
   const server = createServer((req) => {
     let text = '';
     req.setEncoding('utf8');
     req.on('data', (chunk: string) => (text += chunk));
     req.on('end', () => requests.push({ path: req.url ?? '', body: JSON.parse(text) }));
+    req.socket.on('close', () => {
+      closedAt ??= Date.now();
+    });
   });
   server.on('connection', () => {
     seenAt ??= performance.now();
   });
   const url = await listen(server);
-  return { url, requests, seen: () => seenAt, close: () => closeServer(server) };
+  return {
+    url,
+    requests,
+    seen: () => seenAt,
+    closed: () => closedAt,
+    close: () => closeServer(server),
+  };
 }
 
 // ---- record helpers -----------------------------------------------------------------------------
@@ -862,8 +872,10 @@ test('silent receiver, opencode: the prompt hook does not wait for the send', as
       const dispose = await opencodePlugin.setup(f.ctx);
       try {
         await f.hooks['session.prompt']({ ...prompt });
-        // The hook resolved while the send is still pending: the plugin never waits for it.
-        assert.equal(silent.requests.length, 0, 'the prompt hook returned before the send');
+        // The hook resolved while the connection is still unanswered: a hook that waited for the send
+        // would resolve only once the 15 s budget had closed it. The request may not have reached the
+        // receiver yet, which is exactly the point: no ordering against a request is asserted.
+        assert.equal(silent.closed(), undefined, 'the prompt hook returned before the send completed');
         await until(() => silent.requests.length === 1, 4000, 'the silent request');
       } finally {
         await dispose();
