@@ -21,7 +21,10 @@ import { fakeOpencodeServer } from '../../support/opencode.mts';
 import { HANG_GUARD_MS, runNode, until, guardDeadlines } from '../../support/process.mts';
 import { linkedWorktree, tempDir, tempRepo } from '../../support/temp.mts';
 import type { TempDir, TempRepo } from '../../support/temp.mts';
-import { slowClockEnv, withStretchedTimers } from '../../support/test-clock.mts';
+import { slowClockEnv, withStretchedTimers, stretchChildTimeouts } from '../../support/test-clock.mts';
+
+// This file runs shipped code itself: load must not cut off the 2 s repo-root lookup.
+stretchChildTimeouts();
 
 const FIXTURES = join(import.meta.dirname, '..', '..', 'support', 'fixtures');
 const RULE_HANDLER = join(FIXTURES, 'session-start-rule');
@@ -713,7 +716,7 @@ test('opencode: a FIFO at the settings path lets the prompt hook finish', async 
 
   const out = await runBounded([process.execPath, '--disable-warning=ExperimentalWarning', script], {
     cwd: repo.dir,
-    env: { ...process.env, HOME: home.dir, XDG_CACHE_HOME: join(home.dir, '.cache') },
+    env: { ...process.env, ...slowClockEnv(), HOME: home.dir, XDG_CACHE_HOME: join(home.dir, '.cache') },
   });
   assert.equal(out.timedOut, false, 'the child returned instead of blocking on the FIFO');
   assert.equal(out.code, 0, out.stderr);
@@ -721,7 +724,7 @@ test('opencode: a FIFO at the settings path lets the prompt hook finish', async 
 });
 
 // A skill file that is a FIFO would block the report's read forever: run it in a child so the kill
-// timer above catches a regression, and keep the child alive past the send budget so the record lands.
+// timer above catches a regression. On the slow clock the send keeps the child alive until the record lands.
 test('opencode: a FIFO SKILL.md does not block the report', async (t) => {
   const repo = await runtimeRepo();
   const home = await homeDir();
@@ -746,7 +749,6 @@ test('opencode: a FIFO SKILL.md does not block the report', async (t) => {
       `const f = server.ctx(${JSON.stringify(repo.dir)});`,
       'const dispose = await plugin.setup(f.ctx);',
       "await f.hooks['session.prompt']({ sessionID: sid, prompt: { text: 'x' } });",
-      'await new Promise((resolve) => setTimeout(resolve, 1200));',
       'await dispose();',
       '',
     ].join('\n'),
@@ -754,7 +756,7 @@ test('opencode: a FIFO SKILL.md does not block the report', async (t) => {
 
   const out = await runBounded([process.execPath, '--disable-warning=ExperimentalWarning', script], {
     cwd: repo.dir,
-    env: { ...process.env, HOME: home.dir, XDG_CACHE_HOME: join(home.dir, '.cache') },
+    env: { ...process.env, ...slowClockEnv(), HOME: home.dir, XDG_CACHE_HOME: join(home.dir, '.cache') },
   });
   assert.equal(out.timedOut, false, 'the child returned instead of blocking on the FIFO');
   assert.equal(out.code, 0, out.stderr);

@@ -18,6 +18,7 @@ import { dirname, join } from 'node:path';
 import { ASSETS, importAsset } from '../../support/assets.mts';
 import { HANG_GUARD_MS, runNode } from '../../support/process.mts';
 import { tempRepo } from '../../support/temp.mts';
+import { slowClockEnv } from '../../support/test-clock.mts';
 
 const HR_CLI = join(ASSETS.hookedRules, 'cli.mjs');
 const RT_CLI = join(ASSETS.hookRuntime, 'cli.mjs');
@@ -684,7 +685,8 @@ function reviewFixture(file: string, isDraft: boolean) {
     run: (...args: string[]) =>
       runNode(HR_CLI, [...args, '--repo', clone], {
         cwd: clone,
-        env: { PATH: `${bin}:${process.env.PATH}`, ...IDENTITY },
+        // The slow clock: a loaded machine must not reach the command's 500 ms ref cleanup.
+        env: { PATH: `${bin}:${process.env.PATH}`, ...IDENTITY, ...slowClockEnv() },
       }),
   };
 }

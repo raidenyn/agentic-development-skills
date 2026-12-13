@@ -17,6 +17,7 @@ import { ASSETS } from '../../support/assets.mts';
 import { runNode } from '../../support/process.mts';
 import { tempDir, tempRepo } from '../../support/temp.mts';
 import type { TempDir, TempRepo } from '../../support/temp.mts';
+import { slowClockEnv } from '../../support/test-clock.mts';
 
 const FIXTURES = join(import.meta.dirname, '..', '..', 'support', 'fixtures');
 const SETTINGS = ['.config', 'agent-harness', 'telemetry.json'];
@@ -110,7 +111,7 @@ async function runInstalledClaude(repo: string, home: string, payload: unknown):
   const out = await runNode(join(repo, '.agents', 'harness', 'hook-runtime', 'claude.mjs'), [], {
     cwd: repo,
     input: JSON.stringify(payload),
-    env: { HOME: home, CLAUDE_PROJECT_DIR: repo },
+    env: { HOME: home, CLAUDE_PROJECT_DIR: repo, ...slowClockEnv() },
   });
   assert.equal(out.code, 0, out.stderr);
 }

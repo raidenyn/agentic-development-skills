@@ -5,6 +5,7 @@ import { fakeClock } from './clock.mts';
 import {
   type ClockTarget,
   installHeld,
+  inheritedExecArgv,
   installSlow,
   LONG_TIMER_MS,
   SLOW_FACTOR,
@@ -151,4 +152,27 @@ test('child process limits of long timers are stretched, the rest of a call is a
   assert.equal(options.timeout, 2000, 'the caller keeps its own options');
   restore();
   assert.equal(module.execFileSync, record);
+});
+
+test('a wrapped worker inherits the flags a worker accepts, with relative modules made absolute', () => {
+  const argv = [
+    '--stack-trace-limit=10',
+    '--import=./a.mts',
+    '--import',
+    './b.mts',
+    '--import',
+    'file:///c.mjs',
+    '--disable-warning=ExperimentalWarning',
+    '--experimental-vm-modules',
+    '--test-timeout=60000',
+  ];
+  assert.deepEqual(inheritedExecArgv(argv, '/repo'), [
+    '--import=file:///repo/a.mts',
+    '--import',
+    'file:///repo/b.mts',
+    '--import',
+    'file:///c.mjs',
+    '--disable-warning=ExperimentalWarning',
+    '--experimental-vm-modules',
+  ]);
 });

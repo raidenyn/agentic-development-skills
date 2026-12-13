@@ -9,7 +9,10 @@ import { createOpencodePlugin } from '../../../src/hook-runtime/lib/opencode-ada
 import { fakeOpencodeCtx } from '../../support/opencode.mts';
 import { HANG_GUARD_MS, until, guardDeadlines } from '../../support/process.mts';
 import { tempRepo } from '../../support/temp.mts';
-import { withStretchedTimers } from '../../support/test-clock.mts';
+import { withStretchedTimers, stretchChildTimeouts } from '../../support/test-clock.mts';
+
+// This file runs shipped code itself: load must not cut off the 2 s repo-root lookup.
+stretchChildTimeouts();
 
 const ROOT = 'ses_dedff3bd3ffe5JNm4SZRSafWUU';
 const turn = (emit: any, sid: string): void => {

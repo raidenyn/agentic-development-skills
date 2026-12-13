@@ -399,7 +399,11 @@ const run = (r: any, payload: any, env = {}) =>
 test('claude.mjs exits 0 with empty stdout on invalid stdin', async () => {
   const r = await tempRepo();
   cleanups.push(r.cleanup);
-  const out = await runNode(CLAUDE_MJS, [], { cwd: r.dir, input: 'not json', env: { CLAUDE_PROJECT_DIR: r.dir } });
+  const out = await runNode(CLAUDE_MJS, [], {
+    cwd: r.dir,
+    input: 'not json',
+    env: { CLAUDE_PROJECT_DIR: r.dir, ...slowClockEnv() },
+  });
   assert.equal(out.code, 0);
   assert.equal(out.stdout, '');
 });

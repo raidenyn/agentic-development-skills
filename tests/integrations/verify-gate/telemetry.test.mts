@@ -21,6 +21,7 @@ import {
   slowClockEnv,
   withStretchedTimers,
   stretchChildTimeouts,
+  childLimitsEnv,
 } from '../../support/test-clock.mts';
 
 // This file runs shipped code itself: load must not cut off the gate's 2 s git calls.
@@ -73,7 +74,8 @@ function stopPayload(r: any, background: unknown[] = []): any {
   return { ...fixture('claude', 'Stop', r.dir), background_tasks: background };
 }
 
-// `clock` is the hook's test clock: slow by default, `{}` for a run that must wait out a real budget.
+// `clock` is the hook's test clock: slow by default, `childLimitsEnv()` for a run that
+// must wait out a real budget.
 function claude(
   r: any,
   home: TempDir,
@@ -302,7 +304,7 @@ test('a contended run sends nothing', async () => {
   try {
     // The real clock: the run gives up when its work budget ends, and nothing shows from outside that
     // it is waiting, so there is no checkpoint to move a held clock at.
-    const res = await claude(r, home, stopPayload(r), {});
+    const res = await claude(r, home, stopPayload(r), childLimitsEnv());
     assert.equal(res.code, 0, res.stderr);
   } finally {
     await release();

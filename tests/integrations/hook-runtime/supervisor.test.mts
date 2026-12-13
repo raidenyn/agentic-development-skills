@@ -23,6 +23,10 @@ import { killGroups, resolveCommand, SPAWN_BARRIER, startWorker } from '../../..
 import { fakeClock } from '../../support/clock.mts';
 import { HANG_GUARD_MS, until, guardDeadlines } from '../../support/process.mts';
 import { tempRepo } from '../../support/temp.mts';
+import { stretchChildTimeouts } from '../../support/test-clock.mts';
+
+// This file runs shipped code itself: load must not cut off its 2 s `getconf` call.
+stretchChildTimeouts();
 
 const runtime = (...args: any[]): any => (createRuntime as any)(...args);
 
@@ -1275,7 +1279,7 @@ test('a handler that throws while importing fails the load with its message', as
     'badload',
     "throw new Error('import boom');\n",
   );
-  await assert.rejects(() => startWorker(dir), /import boom/);
+  await assert.rejects(() => startWorker(dir, { loadBudgetMs: HANG_GUARD_MS }), /import boom/);
 });
 
 test('a spawn aborted after it is recorded kills its process group', async () => {
@@ -1317,6 +1321,7 @@ test('an unknown worker message is ignored', async () => {
   let gen: any;
   const p = await startWorker(dir, {
     tool: 'unknownmsg',
+    loadBudgetMs: HANG_GUARD_MS,
     createWorker: (g) => {
       gen = g;
       worker = new Worker(ENTRY, {

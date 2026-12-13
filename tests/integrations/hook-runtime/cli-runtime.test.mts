@@ -9,7 +9,10 @@ import { ASSETS } from '../../support/assets.mts';
 import { fakeOpencodeCtx } from '../../support/opencode.mts';
 import { runNode } from '../../support/process.mts';
 import { tempRepo } from '../../support/temp.mts';
-import { slowClockEnv } from '../../support/test-clock.mts';
+import { slowClockEnv, stretchChildTimeouts } from '../../support/test-clock.mts';
+
+// This file runs shipped code itself: load must not cut off the 2 s repo-root lookup.
+stretchChildTimeouts();
 
 const lib = (f: any) => import(pathToFileURL(join(ASSETS.hookRuntime, 'lib', f)).href);
 const { HOST_CAPABILITIES, EVENT_NEEDS, missingCapabilities } = await lib('capabilities.mjs');

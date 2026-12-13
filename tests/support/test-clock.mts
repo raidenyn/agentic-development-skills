@@ -16,6 +16,8 @@
 // send, which has its own test budget), `new Date()`, `setInterval` and `node:timers` imports.
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import type { WorkerOptions } from 'node:worker_threads';
 
 export const SLOW_FACTOR = 100;
@@ -74,19 +76,42 @@ function patchChildProcess(): void {
   syncBuiltinESMExports();
 }
 
+// Imported with this query, the module stretches the limits and leaves the clock alone. It needs no
+// env variable, so a worker's `env` option is left as given, `SHARE_ENV` included.
+const LIMITS = '?limits';
+const limitsImport = (): string => `--import=${import.meta.url.split('?')[0]}${LIMITS}`;
+
+// The flags of this process a worker accepts in `execArgv`. Under `node --test` on Node 26 the rest
+// make it throw ERR_WORKER_INVALID_EXEC_ARGV.
+const WORKER_FLAG =
+  /^--(import|require|loader|conditions|disable-warning|experimental-|enable-source-maps|no-warnings)/;
+const TAKES_VALUE = new Set(['--import', '--require', '--loader', '--conditions', '--disable-warning']);
+
+/** `process.execArgv` cut to what a worker accepts, with relative module paths made absolute. */
+export function inheritedExecArgv(argv: readonly string[], cwd: string): string[] {
+  const absolute = (value: string): string => (value.startsWith('.') ? pathToFileURL(resolve(cwd, value)).href : value);
+  const kept: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i] as string;
+    if (!WORKER_FLAG.test(arg)) continue;
+    const [flag, ...value] = arg.split('=');
+    if (value.length) kept.push(`${flag}=${absolute(value.join('='))}`);
+    else if (TAKES_VALUE.has(arg)) kept.push(arg, absolute(argv[++i] as string));
+    else kept.push(arg);
+  }
+  return kept;
+}
+
 /**
  * Stretches the child process limits of this process and of the workers it starts from now on, for a
  * test that runs shipped code itself: a worker started this late gets no preload from `NODE_OPTIONS`.
  */
 export function stretchChildTimeouts(): void {
   const threads = require('node:worker_threads') as typeof import('node:worker_threads');
+  const inherited = inheritedExecArgv(process.execArgv, process.cwd());
   threads.Worker = class extends threads.Worker {
     constructor(filename: string | URL, options: WorkerOptions = {}) {
-      super(filename, {
-        ...options,
-        env: { ...((options.env as NodeJS.ProcessEnv | undefined) ?? process.env), [MODE]: 'limits' },
-        execArgv: [...(options.execArgv ?? []), '--disable-warning=ExperimentalWarning', '--import', import.meta.url],
-      });
+      super(filename, { ...options, execArgv: [...(options.execArgv ?? inherited), limitsImport()] });
     }
   };
   patchChildProcess();
@@ -205,6 +230,13 @@ function preloadEnv(mode: 'slow' | 'held', releaseFile: string): Record<string, 
   };
 }
 
+/** The env that only stretches the child process limits, for a spawned program that keeps its clock. */
+export const childLimitsEnv = (): Record<string, string> => ({
+  NODE_OPTIONS: [process.env.NODE_OPTIONS, '--disable-warning=ExperimentalWarning', limitsImport()]
+    .filter(Boolean)
+    .join(' '),
+});
+
 /** The env that runs a spawned hook on the slow clock. */
 export const slowClockEnv = (): Record<string, string> => preloadEnv('slow', '');
 
@@ -232,7 +264,6 @@ function readRelease(file: string): string | null {
 
 function preload(mode: string): void {
   patchChildProcess();
-  if (mode === 'limits') return;
   // The first process to load this fixes the epoch for every thread and child it starts.
   const epoch = Number(process.env[EPOCH]) || Math.floor(performance.timeOrigin);
   process.env[EPOCH] = String(epoch);
@@ -241,4 +272,5 @@ function preload(mode: string): void {
   else installHeld(target, epoch, () => readRelease(process.env[RELEASE] as string));
 }
 
-if (process.env[MODE]) preload(process.env[MODE]);
+if (import.meta.url.endsWith(LIMITS)) patchChildProcess();
+else if (process.env[MODE]) preload(process.env[MODE]);

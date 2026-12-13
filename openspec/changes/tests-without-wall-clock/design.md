@@ -460,12 +460,23 @@ modes, on the real functions followed by `syncBuiltinESMExports()`. The shipped 
 - `src/hooked-rules/lib/exec-runner.mts` `execFile` with the caller's limit (the `head-review` CLI: the
   time left of 60 s, and 500 ms for the ref cleanup, whose failure the CLI does not report).
 
-Every other limit on a child is a `setTimeout`, which the clock already covers. A test that runs
-shipped code in its own process calls `stretchChildTimeouts()`, which also gives the workers it starts
-afterwards the preload for the limits only: the verify-gate in-process files, `head-review` (its own
-runner) and `opencode-adapter` (the repo-root lookup from a subfolder). Other in-process callers look up
-the root of the folder they pass, where the fallback gives the same answer. A spawned CLI runs without
-the preload; its `showToplevel` is only reached without `--repo` and falls back to the working folder.
+Every other limit on a child is a `setTimeout`, which the clock already covers. The limits are
+reached three ways:
+
+- A spawned hook on the slow or held clock gets them from the preload.
+- A test that runs shipped code in its own process calls `stretchChildTimeouts()` at the top of its
+  file. It also gives every worker started afterwards the preload for the limits only, added to the
+  `execArgv` the worker would have inherited (cut to the flags a worker accepts); `env` is left as
+  given, `SHARE_ENV` included.
+- A spawned program that keeps its own clock (the `commits` and `instruction-files` lint CLI, the
+  contended `verify-gate` run) takes `childLimitsEnv()`. A child a test writes itself that hosts the
+  OpenCode plugin runs on the slow clock.
+
+Completeness was checked by a recorder outside the repository, not by reading: preloaded before the
+test clock, it wraps the six `child_process` functions and logs every call from shipped code with a
+`timeout` under 30 s, and every `claude.mjs` started without the clock. A second run cut each such
+limit of 500 ms or more to 1 ms. Over the whole integration suite two entries remain, both wanted:
+the 200 ms `execRunner` expiry test and the contended `verify-gate` run.
 
 - **slow**: time runs 100 times slower, for a budget that must not expire before real work ends.
 - **held**: time stands still and long timers wait for the test, which writes a file after it has
@@ -473,8 +484,19 @@ the preload; its `showToplevel` is only reached without `--repo` and falls back 
   what expires; `release(ms)` jumps and lets time run, for a path whose cleanup needs it. No advance
   depends on elapsed time. A run that would hang when broken is killed by the test's signal.
 - A test whose handlers load in its own process stretches only that thread's long timers
-  (`withStretchedTimers`): workers started there do not see a preload set this late, so `Date.now`
+  (`withStretchedTimers`): workers started there get the limits only, not the clock, so `Date.now`
   stays real in both.
+
+Shipped timers the clock does not stretch, all of them real time in the tests named:
+
+- the telemetry send budget, set by the test (D3);
+- the 2 s load budget of a replacement worker that is started after set-up was stretched, or after a
+  held clock was released, and in the contended `verify-gate` run; no assertion waits for that worker;
+- in-process `opencode-adapter`, `telemetry` and `cli-runtime` rows: the plugin's 1 to 6 s lookup and
+  dispose timers, against a fake context that answers in microtasks;
+- the default 5 s and declared budgets of in-process handler objects, and the worker abort timers of
+  those rows and of spawned hooks on the real clock;
+- the `claude-signals` exit timers that start after the clock was released.
 
 This replaces, for the rows it covers, the D1/D5 approach of a longer fixture timeout.
 

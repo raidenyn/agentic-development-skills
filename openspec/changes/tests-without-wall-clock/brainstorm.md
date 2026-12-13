@@ -306,7 +306,9 @@ Source: criteria
     `skills.test` 240 000 (above the guard).
   - **Must beat, on the test clock** (D7), where no test value reaches the budget: every spawned hook
     that loads handlers (2 s load budget, the Claude entry's work budgets, `hooked-rules` `tool.before`
-    20 s) runs slow; in-process OpenCode plugin set-ups stretch the load timer; the `verify-hosts` 5 s
+    20 s) runs slow, the two test-written OpenCode plugin hosts of `telemetry` included; in-process
+    OpenCode plugin set-ups stretch the load timer (set-up only: replacement workers started later keep
+    2 s); the `verify-hosts` 5 s
     default is read as `c.deadline - Date.now()` on the slow clock. In-process `main()` rows in
     `failure` pass `hostDeadline` twice the guard or hold `setTimeout`. Handlers on the default 5 000 ms
     budget with real workers keep `guardDeadlines` and `loadBudgetMs`. `opencode-adapter`
@@ -317,19 +319,24 @@ Source: criteria
     timeouts, the hung git cut-off and the signalled rows of `claude-signals`.
   - **`child_process` limits** (D7): `state.mts` `gitCommonDir`/`showToplevel` (2 s), `supervisor`
     `getconf` (2 s) and `execRunner` are real system limits that the clock does not reach. The preload
-    stretches them in spawned hooks, `stretchChildTimeouts()` in the test files that run shipped code
-    in process, workers included. A git that answers `--git-common-dir` after 3 s failed a spawned
-    Stop with `spawnSync git ETIMEDOUT` without the preload and passed with it.
+    stretches them in clocked hooks, `stretchChildTimeouts()` in the test files that run shipped code
+    in process (workers included), `childLimitsEnv()` in spawned programs on their own clock. A git
+    that answers `--git-common-dir` after 3 s failed a spawned Stop with `spawnSync git ETIMEDOUT`
+    without the preload and passed with it. The list was checked by a recorder over the whole suite
+    (D7), not by reading.
   - **Expected to expire on the real clock**: `verify-gate` "a contended run sends nothing" (a slow
     machine only ends it sooner; nothing outside the hook shows that it waits).
+- `build/smoke.test.mts` never ran since #92: importing `send.mjs` calls `process.exit(0)`, so the
+  file reported one passing test and ran neither. It now imports the entries that run on import in a
+  child, and its spawned Stop runs slow.
 - Owner decision (Task 14 fix): budgets below 30 s that no test can raise are met by mocking the clock
   inside the hooks from the test side (`tests/support/test-clock.mts`); no shipped code change and no
   budget environment variable (design D7). Nothing of tasks 1.2 and 6.11 is left unmet.
-- Harness contract (Task 14 fix round, replaces the earlier Task 14 note): "Test-only change to
-  tests/integrations/verify-gate/contract.test.mts (the hooks run on the test clock; the retired-worker
-  fixture timeout is back at 12 s); tests/integrations/hook-runtime/contract.test.mts was changed
-  test-only earlier in this PR. contract.json unchanged, no eventVersion bump, stored events and the
-  agent-stats parser unaffected."
+- Harness contract (Task 14 fix round 3, replaces the earlier Task 14 note): "Test-only change to
+  tests/integrations/hook-runtime/contract.test.mts (its spawned hook runs on the test clock);
+  tests/integrations/verify-gate/contract.test.mts was changed test-only earlier in this PR.
+  contract.json unchanged, no eventVersion bump, stored events and the agent-stats parser
+  unaffected."
 
 ## Open Questions
 
