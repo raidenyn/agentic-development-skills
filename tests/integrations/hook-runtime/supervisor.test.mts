@@ -1003,9 +1003,10 @@ test('an event that ended during the reap gets an error and leaves no held lock'
   }
 });
 
-test('a vanished group is skipped without delay', async () => {
+test('a vanished group is skipped without delay', { timeout: HANG_GUARD_MS }, async () => {
   const dir = scratch('vanished');
   const gate = join(dir, 'gate');
+  const clock = fakeClock(Date.now());
   const p = await proxy(
     'vanished',
     `
@@ -1017,9 +1018,9 @@ test('a vanished group is skipped without delay', async () => {
       },
     };
   `,
+    clock.timers,
   );
   seedLock(gate, [deadPid()]);
-  const clock = fakeClock(Date.now());
   const start = clock.now();
   const out = await rt([p], clock.timers).dispatch({ type: 'prompt', gate }, ids);
   assert.equal(out.context, 'held');
