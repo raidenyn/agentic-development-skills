@@ -409,7 +409,8 @@ async function failed(
   return { kind: 'fail', reason: judged.reason };
 }
 
-async function guarded(
+/** The guard with the read it judged, for a caller that renders from the same settings. */
+export async function guarded(
   deps: Deps,
   facts: ClaimFacts,
   done: readonly Done[],

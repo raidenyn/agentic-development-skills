@@ -358,7 +358,8 @@ async function failed(deps, facts, done, judged) {
   return { kind: 'fail', reason: judged.reason };
 }
 
-async function guarded(deps, facts, done, current) {
+/** The guard with the read it judged, for a caller that renders from the same settings. */
+export async function guarded(deps, facts, done, current) {
   const read = await readGuard(deps, facts);
   const judged = judgeGuard(read, facts, done, current);
   const outcome = judged.ok ? { kind: 'pass', item: judged.item } : await failed(deps, facts, done, judged);

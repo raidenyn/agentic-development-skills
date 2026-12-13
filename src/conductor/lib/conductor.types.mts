@@ -651,3 +651,11 @@ export type TurnSpec =
   | { brief: 'apply'; head: string; change: string; confirmed: Resolved; first: boolean }
   | { brief: 'answer'; phase: Phase; question: string; answer: string; answeredBy: string; takeover: boolean }
   | { brief: 'continue'; phase: Phase; waitedFor: string };
+/** The confirmation of a switch: accepted, or the first thing that does not hold. */
+export type Confirm = { ok: true } | { ok: false; detail: string };
+/** The guard before a switch attempt: the models and the brief, or a settings gap, a stop, or the merged route. */
+export type SwitchGuardOutcome =
+  | { kind: 'ready'; impl: Resolved; switcher: Resolved; brief: string }
+  | { kind: 'gap'; reason: string }
+  | { kind: 'fail'; reason: string }
+  | { kind: 'merged'; url: string; number: number };
