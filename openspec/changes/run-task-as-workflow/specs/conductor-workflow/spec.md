@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Task run workflow
-The tool `conductor` SHALL define one T3 workflow, `project-conductor-task`, that runs one attempt of one ordinary task of a GitHub Project board. The run claims the task, gives a task thread its plan turn, and switches that thread to the implement model with a fresh session. It then gives the same thread the apply turn, waits for the pull request to merge or close, and ends. No conductor thread SHALL take part. The payload SHALL be the board URL, the repository `owner/name`, the issue number, the attempt, the ready stamp and the T3 project folder of the repository.
+The tool `conductor` SHALL define one T3 workflow, `project-conductor-task`, that runs one attempt of one ordinary task of a GitHub Project board. The run claims the task, gives a task thread its plan turn, and switches that thread to the implement model with a fresh session. It then gives the same thread the apply turn, waits for the pull request to merge or close, and ends. No conductor thread SHALL take part. The payload SHALL be the board URL, the repository `owner/name`, the issue number, the attempt, the ready stamp and the T3 project folder of the repository. A run started by hand SHALL use attempt 1; later attempts come with restarts (task 2).
 
 #### Scenario: One task from claim to merge
 - **WHEN** a run is started for a Ready task of a board whose settings block names this server, and every turn returns `done`
@@ -138,11 +138,15 @@ The run SHALL make today's claim writes, in today's order, as owned writes:
 
 Before it records the assignment's intent, the run SHALL run look's checks again on the same fresh read, apart from the thread search and the models. The issue revision and the assignee set SHALL equal the facts. An assignee set that is exactly the target, with the intent recorded, SHALL count as its before-state there.
 
-The plan turn's agent step SHALL launch the thread. When that step returns, the run SHALL check that the thread's title is the launch key, its branch is the facts' branch, and it is not archived. It SHALL then write Run thread as an owned write, from empty to the thread's id, before the result is routed, unless the result is `stopped`.
+The plan turn's agent step SHALL launch the thread. When that step returns, the run SHALL check that the thread's title is the launch key, its branch is the facts' branch, and it is not archived. A mismatch SHALL end the run stopped with no Run thread write. It SHALL then write Run thread as an owned write, from empty to the thread's id, before the result is routed, unless the result is `stopped`.
 
 #### Scenario: Body edited after look
 - **WHEN** the issue body changes between look and the first claim write
 - **THEN** no write is made and the run ends stopped
+
+#### Scenario: Plan thread on another branch
+- **WHEN** the plan turn's thread reports a branch other than the facts' branch
+- **THEN** Run thread is not written and the run ends stopped
 
 #### Scenario: Run thread set by someone else during planning
 - **WHEN** Run thread holds another value when the plan turn returns
@@ -196,7 +200,7 @@ A failed task turn or an invalid result SHALL end the run stopped with the reaso
 ### Requirement: Result routes
 The run SHALL route each result:
 - `question`: ask the owner with the choices `answer` (the answer being the required reason) and `take over`. An answer continues the thread with the answer. A takeover gives one record-only answer turn, and the run ends stopped with "taken over by the owner" whatever that turn returns.
-- `waiting` for `checks`: a pull request wait until checks, with an upper bound of 2 hours, on the one pull request whose base and head repository are the facts' repository, that is not cross-repository, whose head branch is the facts' branch and that closes the issue. Anything but exactly one such pull request SHALL end the run stopped.
+- `waiting` for `checks`: a pull request wait until checks, with an upper bound of 2 hours, on the one pull request whose base and head repository are the facts' repository, that is not cross-repository, whose head branch is the facts' branch and that closes the issue. Anything but exactly one such pull request SHALL end the run stopped. When that pull request is already merged, the run SHALL take the merged route; when it is closed unmerged, the run SHALL end stopped.
 - Any other `waiting`: a wait on the turn's channel `<run id>/turn-<t>`, with an upper bound of 24 hours, which the agent signals by workflow and channel.
 - `stopped`: the run ends with the reason and writes nothing more. A `stopped` plan turn also leaves Run thread unwritten.
 - `done`: acted on only after its checks pass.
@@ -288,7 +292,7 @@ The start and the apply instruction SHALL carry the `model.review` cell and `rev
 After a checked implement `done`, the run SHALL write Run phase `care` and wait for the pull request in rounds:
 1. a wait until checks, with an upper bound of 2 hours;
 2. a read of the pull request that decides merged and closed first;
-3. a wait until merged, with an upper bound.
+3. a wait until merged, with an upper bound of 24 hours.
 
 A merged pull request SHALL end the run after reading the issue's state. A closed unmerged one SHALL end it stopped.
 
@@ -303,7 +307,7 @@ A case that needs a care turn SHALL pause the run with a question to the owner, 
 - auto-merge on for a head that no `Head review:` line names;
 - auto-merge off for a head other than the reported one that a `Head review:` line names.
 
-Auto-merge off for the reported head SHALL NOT be such a case. The answer "go on waiting" SHALL acknowledge that case and head; `stop`, a timeout or a withdrawn question SHALL end the run stopped. A merged wait that times out SHALL start the next round. The run SHALL give no care turn.
+Auto-merge off for the reported head SHALL NOT be such a case. The answer "go on waiting" SHALL acknowledge that case and head, and the run goes on with the wait until merged; `stop`, a timeout or a withdrawn question SHALL end the run stopped. A merged wait that times out SHALL start the next round. The run SHALL give no care turn.
 
 #### Scenario: Failing check with exit 0
 - **WHEN** `gh pr checks --required --json` exits 0 and one required check has bucket `fail`
@@ -314,7 +318,7 @@ Auto-merge off for the reported head SHALL NOT be such a case. The answer "go on
 - **THEN** the run reads the issue's state and ends completed
 
 ### Requirement: Release on cancel
-When a run is cancelled, its cleanup SHALL release only a claim the ledger proves the run acquired: at least one claim field at its target with its intent recorded. With no such field, it SHALL write nothing and delete the ledger.
+When a run is cancelled, its cleanup SHALL release only a claim the ledger proves the run acquired: at least one claim field at its target with its intent recorded. With no such field, it SHALL write nothing and delete the ledger. A claim kept before the starting snapshot is stored (work on the branch, a thread, a field the snapshot does not explain) SHALL be kept with no write, and the ledger SHALL be deleted.
 
 Otherwise it SHALL release only when all of these hold:
 - the board names this server and the facts' item;
@@ -354,7 +358,7 @@ A read error SHALL fail the cleanup and keep the ledger. The ledger SHALL be del
 
 #### Scenario: Owner moved the task to Backlog, then cancelled
 - **WHEN** the run is cancelled after its claim writes and before its thread exists, and Status is Backlog
-- **THEN** nothing is written and the claim stays for the owner
+- **THEN** nothing is written, the claim stays for the owner, and the ledger is deleted
 
 #### Scenario: Cleanup stopped between clearing and setting Status
 - **WHEN** the cleanup cleared Status, recorded the Ready write as started, and stopped before GitHub received it
