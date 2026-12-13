@@ -1,7 +1,7 @@
 {{c}}openspec-apply-change {{change}} within {{c}}task-run{{applyReviewSentence}}
 
 Issue: https://github.com/{{repo}}/issues/{{issue}}
-Launch key: {{repo}}#{{issue}} attempt {{attempt}}
+Launch key: {{launchKey}}
 Phase: implement
 Branch: {{branch}}
 Head: {{head}}

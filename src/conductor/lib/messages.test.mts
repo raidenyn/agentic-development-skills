@@ -47,7 +47,7 @@ const impl: Resolved = {
 const settings = (review: string | null, rounds: number | null = 5): Settings =>
   ({ reviewRounds: rounds, model: { plan: null, review, implement: null, switch: null } }) as unknown as Settings;
 
-let templates: TemplateSet;
+const templates: TemplateSet = await loadTemplates(read, DIR);
 const firstLine = (s: string) => s.split('\n')[0];
 
 describe('render', () => {
@@ -68,7 +68,6 @@ describe('render', () => {
 
 describe('templates', () => {
   test('every template file loads, renders without braces and has no waitName', async () => {
-    templates = await loadTemplates(read, DIR);
     for (const name of TEMPLATE_NAMES) {
       const text = await read(`${DIR}/${name}.md`);
       assert.equal(templates[name], text);
@@ -97,13 +96,13 @@ describe('reviewValues', () => {
 
 describe('resultRules', () => {
   test('plan turn names the channel, the hand-off and a plan done', () => {
-    const out = resultRules(templates, { phase: 'plan', runId: 'r1', waitChannel: 'r1/turn-3' });
+    const out = resultRules(templates, { phase: 'plan', waitChannel: 'r1/turn-3' });
     assert.ok(out.includes('--channel r1/turn-3'));
     assert.ok(out.includes('record its hand-off in the run mark'));
     assert.ok(out.includes('{"kind":"done","phase":"plan","head":"<the pushed sha, 40 characters>"}'));
   });
   test('implement turn holds the pull request', () => {
-    const out = resultRules(templates, { phase: 'implement', runId: 'r1', waitChannel: 'r1/turn-3' });
+    const out = resultRules(templates, { phase: 'implement', waitChannel: 'r1/turn-3' });
     assert.ok(out.includes('"phase":"implement"'));
     assert.ok(out.includes('"pullRequest":"<its URL>"'));
   });
@@ -143,6 +142,7 @@ describe('applyBrief', () => {
     assert.ok(out.includes('Review rounds: 5\n'));
     assert.ok(out.includes(`Head: ${'a'.repeat(40)}\n`));
     assert.ok(out.includes('Change folder: openspec/changes/my-change/\n'));
+    assert.ok(out.includes('Launch key: o/r#7 attempt 1\n'));
     assert.ok(out.includes('"pullRequest"'));
   });
   test('without a cell the first line ends at task-run', () => {
@@ -160,6 +160,7 @@ describe('answerBrief and continueBrief', () => {
     assert.ok(out.includes('--- answer ---\nuse {{runId}} here $& $1\n--- end of answer ---'));
     assert.ok(out.includes('--- question ---\nq {{runId}}\n'));
     assert.ok(out.includes('Answered by: the owner\n'));
+    assert.ok(out.includes('Launch key: o/r#7 attempt 1\nRun: r1\n'));
     assert.ok(out.includes('Then go on with the task.'));
   });
   test('a takeover stops the task work', () => {

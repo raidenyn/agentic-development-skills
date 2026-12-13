@@ -1,7 +1,7 @@
 {{c}}openspec-ff-change within {{c}}task-run: plan the task of the issue below; follow its Start section; its task file is the design approval.{{startReviewSentence}}
 
 Issue: https://github.com/{{repo}}/issues/{{issue}}
-Launch key: {{repo}}#{{issue}} attempt {{attempt}}
+Launch key: {{launchKey}}
 Attempt: {{attempt}}
 Branch: {{branch}}
 Board: {{boardUrl}}

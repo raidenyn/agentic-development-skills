@@ -1,4 +1,6 @@
 // Generated from src/conductor/lib/messages.mts by scripts/build.mts. Do not edit.
+import { launchKey } from './run-key.mjs';
+
 export const TEMPLATE_NAMES = [
   'answer',
   'apply',
@@ -68,7 +70,8 @@ function common(t, b, phase) {
     branch: b.branch,
     boardUrl: b.boardUrl,
     runId: b.runId,
-    resultRules: resultRules(t, { phase, runId: b.runId, waitChannel: `${b.runId}/turn-${b.turn}` }),
+    launchKey: launchKey(b.repo, b.issue, b.attempt),
+    resultRules: resultRules(t, { phase, waitChannel: `${b.runId}/turn-${b.turn}` }),
   };
 }
 

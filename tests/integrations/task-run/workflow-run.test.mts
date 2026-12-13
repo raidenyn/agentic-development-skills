@@ -159,7 +159,7 @@ test('the answer template checks the run, then resets the mark, then goes on', a
   assertIncludes(text, [
     '`Run:` and `Launch key:` lines match the run mark',
     'before changing anything',
-    'Launch key: {{repo}}#{{issue}} attempt {{attempt}}',
+    'Launch key: {{launchKey}}',
     'Run: {{runId}}',
     'return the result `stopped` with the reason',
     'Post no answer comment and change no label.',

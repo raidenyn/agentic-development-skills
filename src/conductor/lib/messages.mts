@@ -1,3 +1,4 @@
+import { launchKey } from './run-key.mts';
 import type { BriefBase, Phase, Resolved, Settings, TemplateName, TemplateSet } from './conductor.types.mts';
 
 export const TEMPLATE_NAMES = [
@@ -55,7 +56,7 @@ export function reviewValues(
   };
 }
 
-export function resultRules(t: TemplateSet, v: { phase: Phase; runId: string; waitChannel: string }): string {
+export function resultRules(t: TemplateSet, v: { phase: Phase; waitChannel: string }): string {
   const head = '"head":"<the pushed sha, 40 characters>"';
   const doneResult =
     v.phase === 'plan'
@@ -72,7 +73,8 @@ function common(t: TemplateSet, b: BriefBase, phase: Phase): Record<string, stri
     branch: b.branch,
     boardUrl: b.boardUrl,
     runId: b.runId,
-    resultRules: resultRules(t, { phase, runId: b.runId, waitChannel: `${b.runId}/turn-${b.turn}` }),
+    launchKey: launchKey(b.repo, b.issue, b.attempt),
+    resultRules: resultRules(t, { phase, waitChannel: `${b.runId}/turn-${b.turn}` }),
   };
 }
 
