@@ -14,3 +14,26 @@ The file SHALL be read non-blocking, only as a regular file of at most 65,536 by
 #### Scenario: Workflow step handed off
 - **WHEN** the run mark's `handoff` is `step-waiting`, or any other `step-` value of the four, and its `run` field replaces `conductorThread`
 - **THEN** the mark is valid, the phase counts as handed off, and the turn end is not blocked
+
+### Requirement: Conductor-phase-open predicate: turn ends that pass
+The turn end SHALL pass, and nothing SHALL be recorded, when there is no mark, when `handoff` is set, when it comes from a subagent, when background work is running, or when the run is owned elsewhere. A session for which the run is owned elsewhere SHALL take no session lock for the conductor predicate, and the finalize predicate SHALL still apply to it.
+
+#### Scenario: Handed off
+- **WHEN** `handoff` is any non-null value: `plan-reported`, `waiting`, `pr-armed`, `item-closed`, `step-done`, `step-question`, `step-waiting` or `step-stopped`
+- **THEN** the turn end is not blocked and no record is written
+
+#### Scenario: Unmarked session
+- **WHEN** a session started by hand ends its turn in a worktree with no run mark
+- **THEN** the turn end is not blocked and no record is written
+
+#### Scenario: Subagent or background work
+- **WHEN** the mark has `handoff: null` and the `turn.end` comes from a subagent, or has `background: 1`
+- **THEN** the handler returns nothing and writes no record
+
+#### Scenario: Nested reviewer in the run's checkout is not held
+- **WHEN** the mark has `handoff: null`, the owner record matches the mark and names the task thread, and a nested `claude -p` reviewer or `opencode run` fixer session in the same checkout ends its turn
+- **THEN** the handler returns no block for the conductor predicate, and no run stop record is written
+
+#### Scenario: Finalize still applies to a non-owner
+- **WHEN** the run is owned elsewhere, the session's apply flag is set, a rule lists `superspec-finalize-pending`, and a change is pending finalize
+- **THEN** the turn end is blocked with the finalize part only, and no run stop record is written

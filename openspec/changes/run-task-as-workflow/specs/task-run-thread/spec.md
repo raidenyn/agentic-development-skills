@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Workflow run told apart by its Run line
-An instruction whose field lines hold `Run: <run id>` and no `Conductor thread:` line SHALL be a workflow run; one with a `Conductor thread:` line SHALL be a run of the conductor thread and SHALL follow every other requirement of this spec unchanged. The workflow path SHALL live in `skills/task-run/references/workflow-run.md`; `SKILL.md` SHALL point to it.
+An instruction whose field lines hold `Run: <run id>` and no `Conductor thread:` line SHALL be a workflow run; one with a `Conductor thread:` line SHALL be a run of the conductor thread and SHALL follow every other requirement of this spec unchanged. Elsewhere in this spec, "a conductor run" SHALL mean a run with a `Conductor thread:` line, whatever the mark holds. In a workflow run the "Workflow run: …" requirements SHALL replace these requirements, which SHALL not apply to it: "Phase report after planning", the care entry of "Implement from the saved files", "Care entry after arming", "Care report line", "Wait by ending the turn: pull request", "Stops that wait for the owner ask the owner", the owner question of "Reconcile before planning", every "Ask the owner in the task thread" and "Go on after the owner's answer" requirement, the owner question of "Work that does not fit…: failed write", "Messages told apart in a conductor run" and "Routing a turn in a conductor run". The workflow path SHALL live in `skills/task-run/references/workflow-run.md`; `SKILL.md` SHALL point to it within its line limit, and `run-mark.md` SHALL describe the `run` field and the `step-` hand-offs.
 
 #### Scenario: Old conductor run unchanged
 - **WHEN** a start instruction with `Conductor thread: t-1` arrives
@@ -10,6 +10,10 @@ An instruction whose field lines hold `Run: <run id>` and no `Conductor thread:`
 #### Scenario: Workflow start
 - **WHEN** a start instruction with `Run: 8a0d` and no `Conductor thread:` line arrives
 - **THEN** the thread follows `references/workflow-run.md`
+
+#### Scenario: Reconcile stop in a workflow run posts nothing
+- **WHEN** the task's Start section stops for the owner in a workflow run whose mark exists
+- **THEN** the thread posts no comment, adds no label, records `step-question` and returns `question`, not `waiting`
 
 ### Requirement: Workflow run: run mark
 In a workflow run the mark SHALL hold `run`, the instruction's `Run:` value, in place of `conductorThread`; every other field SHALL be written as for a conductor run. A stop before the mark is written (a failed branch or worktree check) SHALL write no mark.
@@ -41,7 +45,7 @@ In a workflow run the thread SHALL send no phase report and no care report, SHAL
 - **THEN** it returns `waiting` for `checks` and calls no `watch_pull_request`
 
 ### Requirement: Workflow run: questions
-In a workflow run the thread SHALL ask the owner by returning `question`, never by waiting inside the turn; it SHALL post no question comment and change no label, and SHALL record the question in the mark (`question`) and the change's brainstorm as "Ask the owner" records it. Every message of the run that starts task work (an answer, a continue message, the apply message) SHALL first set `handoff` back to `null`. When the run's answer message arrives with the mark's `launchKey`, the thread SHALL then record the answer and go on, or, after a takeover, record the answer and do no further task work. It SHALL post no answer comment and change no label.
+In a workflow run the thread SHALL ask the owner by returning `question`, never by waiting inside the turn; it SHALL post no question comment and change no label, and SHALL record the question in the mark (`question`) and the change's brainstorm as "Ask the owner" records it. Every message of the run that starts task work (an answer, a continue message, the apply message) SHALL first set `handoff` back to `null`. When the run's answer message arrives, matched by its `Run:` line equal to the mark's `run` and its launch key equal to the mark's `launchKey`, the thread SHALL then record the answer and go on, or, after a takeover, record the answer and do no further task work. It SHALL post no answer comment and change no label.
 
 #### Scenario: Reconcile stop in a workflow run
 - **WHEN** the task's Start section stops for the owner in a workflow run
@@ -49,7 +53,7 @@ In a workflow run the thread SHALL ask the owner by returning `question`, never 
 
 #### Scenario: Takeover answer
 - **WHEN** the answer message says the owner took the task over
-- **THEN** the thread records the answer, does no further task work, and submits `done` or `stopped` as the message says
+- **THEN** the thread records the answer, does no further task work, and submits `{"kind":"stopped","reason":"taken over"}`
 
 ### Requirement: Workflow run: plain stops
 In a workflow run a plain stop (a stop before the mark, a failed worktree check, a failed follow-up write) SHALL be returned as `{"kind":"stopped","reason":…}`, with `step-stopped` recorded when a mark exists, and SHALL write nothing more.
@@ -63,7 +67,7 @@ In a workflow run a plain stop (a stop before the mark, a failed worktree check,
 - **THEN** the thread writes no mark and submits `stopped`
 
 ### Requirement: Workflow run: only the run's messages start work
-In a workflow run the thread SHALL do task work only on a message of its run: one whose `Run:` line equals the mark's `run` and that the host shows as the run's, not as a person's. The first message, the start instruction, SHALL be accepted by its `Run:` line and the host showing it as the run's; the thread then checks its branch and worktree and writes the mark with that `run`. Where the agent's provider does not show the message's role, the `Run:` line, matched against the mark's `run` after the first message, SHALL be the check, and the pull request SHALL record that limit for that provider. A message written by a person, also by the owner and also when it quotes a run's message, SHALL start no task work: the thread SHALL answer that the owner controls the task from the board thread or the Workflows page, and end the turn with no result. A host notice of the thread's own waited work SHALL be handled as "Workflow run: no report and no watch" says.
+In a workflow run the thread SHALL do task work only on a message of its run: one whose `Run:` line equals the mark's `run` and that the host shows as the run's, not as a person's. The first message, the start instruction, SHALL be accepted by its `Run:` line and the host showing it as the run's; the thread then checks its branch and worktree and writes the mark with that `run`. Where the agent's provider does not show the message's role, the `Run:` line, matched against the mark's `run` after the first message, SHALL be the check, and the pull request SHALL record that limit for that provider. A message written by a person, also by the owner and also when it quotes a run's message, SHALL start no task work: the thread SHALL answer that the owner controls the task from the board thread or the Workflows page, and end the turn with no result. A host notice of the thread's own waited work SHALL be handled as "Workflow run: no report and no watch" says. The fresh-session message, which the switcher queues and the host may show as a person's, SHALL be answered `ready` whatever its role when its `Run:` line equals the mark's `run`.
 
 #### Scenario: Owner writes into the thread
 - **WHEN** the owner writes "go on" into a workflow run's task thread
@@ -81,6 +85,21 @@ In a workflow run the rules of "One task, one issue, one pull request" and "Work
 - **THEN** the follow-up is created, its key and links read back, and only then is the pull request opened
 
 ## MODIFIED Requirements
+
+### Requirement: Run mark: hand-off fields
+The mark SHALL be a JSON object with:
+- `handoff`: `null` when written for a new phase;
+- `question`: `null`, or a short text of the question while `handoff` is `waiting`, or, in a workflow run, `step-question`.
+
+When a message of the run sets `handoff` back to `null`, `question` SHALL be set back to `null` too.
+
+#### Scenario: Apply rewrites the mark
+- **WHEN** the apply instruction arrives and the worktree check passes
+- **THEN** the mark holds `phase` `implement` and `handoff` null
+
+#### Scenario: Workflow question recorded
+- **WHEN** a workflow run returns `question`
+- **THEN** the mark holds `handoff` `step-question` and the question's short text in `question`
 
 ### Requirement: Run mark: fields
 The mark SHALL be a JSON object with:

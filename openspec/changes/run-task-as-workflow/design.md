@@ -370,7 +370,7 @@ An instruction with a `Run:` line, and no `Conductor thread:` line, is a workflo
 - does task work only on a message of its run. The first message, the start instruction, is accepted by its `Run:` line and the host showing it as the run's (role `system`); the thread checks its worktree and then writes the mark with that `run`. Every later message must also carry the mark's `run` on its `Run:` line. A person's message gets one reply pointing to the board thread or the Workflows page;
 - keeps one pull request (reuses an open closing pull request of its branch) and the follow-up order (follow-up created and verified before the pull request, blockers kept).
 
-Every rule for a `Conductor thread:` run stays as written. The changes are additions in `SKILL.md` (a "Workflow run" section and a row in the field table) and in `run-mark.md`, `ask-owner-github.md` and `follow-up-github.md` (a paragraph each for the workflow path).
+Every rule for a `Conductor thread:` run stays as written. The workflow path lives in a new `references/workflow-run.md`. `SKILL.md` (exactly at its 85-line limit) gains a pointer to it and the `Run` field inside existing lines, and its "conductor run" test reads the `Conductor thread:` line rather than the mark's presence; `run-mark.md` describes the `run` field and the `step-` hand-offs; `ask-owner-github.md` and `follow-up-github.md` each gain one line pointing a workflow run to `workflow-run.md`.
 
 ### D13. Stop hook
 

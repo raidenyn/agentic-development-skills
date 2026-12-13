@@ -38,7 +38,7 @@ A run SHALL be started with the key `<owner>/<repo>#<issue> attempt <n> ready <s
 - **THEN** the key differs and the start is a run of its own
 
 ### Requirement: Board registration
-The run SHALL read its settings from the board readme's settings block as today's parser does. It adds two keys, `boardThread` (optional) and `model.switch`, and one value format of `conductor`. The board names this server when the `conductor` value equals `server:<id>`, `<id>` being the trimmed contents of `<T3 home>/userdata/environment-id`. Nothing about the board SHALL be stored on the server.
+The run SHALL read its settings from the board readme's settings block as today's parser does. It adds two keys, `boardThread` (optional) and `model.switch`, and one value format of `conductor`. The board names this server when the `conductor` value equals `server:<id>`, `<id>` being the trimmed contents of `<T3 home>/userdata/environment-id`, where `<T3 home>` is `T3CODE_HOME` or `~/.t3`. `boardThread`, when present, SHALL be one token without spaces; it is not used by this task. Nothing about the board SHALL be stored on the server.
 
 #### Scenario: Board names another server
 - **WHEN** the settings block reads `conductor: server:other` or a thread id
@@ -49,7 +49,7 @@ The run SHALL read its settings from the board readme's settings block as today'
 - **THEN** it is a settings gap and the run writes nothing
 
 ### Requirement: Model resolution
-A model cell SHALL be split at the first `/` and the last `#` into instance, model id and effort. It SHALL be matched exactly against the server's provider snapshot `<T3 home>/caches/<instance>.json`: the model whose `slug` equals the model id, and the one select option whose values include the effort. An instance name with characters other than letters, digits, `_` and `-` SHALL be a gap. A missing, bare, unmatched or unsupported cell SHALL be a gap with today's wording, and no model SHALL be substituted.
+A model cell SHALL be split at the first `/` and the last `#` into instance, model id and effort. It SHALL be matched exactly against the server's provider snapshot `<T3 home>/caches/<instance>.json`: the model whose `slug` equals the model id, and the one select option whose values include the effort. An instance name with characters other than letters, digits, `_` and `-` SHALL be a gap. The option value `t3:default` SHALL never match an effort. A missing, bare, unmatched or unsupported cell SHALL be a gap with today's wording, and no model SHALL be substituted. A model's command character, used by the templates, SHALL be `/` for `claudeAgent`, `$` for `opencode` and `/` otherwise.
 
 #### Scenario: Effort resolved
 - **WHEN** the cell is `opencode/ollama-cloud/deepseek-v4.1-flash:1017#high` and the snapshot lists that slug with option `variant` holding `high`
@@ -66,9 +66,9 @@ Before its first write, the run SHALL re-read the issue, its board item with the
 - Status is Ready with the key's ready stamp;
 - the project folder's `origin` names `github.com/<repo>`;
 - the plan, implement and switch models resolve;
-- no thread of the project is titled with the launch key.
+- no thread of the project is titled exactly with the launch key.
 
-A failed read or search SHALL count as not passing.
+The `origin` comparison SHALL ignore case. A failed read or search SHALL count as not passing.
 
 On success, the run SHALL keep the claim facts:
 - the item and issue ids;
@@ -117,7 +117,7 @@ The check decides what the step does with the field:
 A read error SHALL fail the step before anything is recorded.
 
 #### Scenario: Stop between two writes
-- **WHEN** the run stopped after Status was written and read back, and runs again
+- **WHEN** the server stopped, or the step failed, after Status was written and read back, and the run goes on
 - **THEN** the assignee and Status writes are skipped and the claim goes on at Attempt
 
 #### Scenario: Intent recorded, write lost
@@ -195,9 +195,9 @@ A failed task turn or an invalid result SHALL end the run stopped with the reaso
 
 ### Requirement: Result routes
 The run SHALL route each result:
-- `question`: ask the owner with the choices `answer` (the answer being the required reason) and `take over`. An answer continues the thread with the answer. A takeover gives one record-only answer turn, which returns `stopped`, and the run ends.
-- `waiting` for `checks`: a pull request wait until checks, on the one pull request from the facts' branch in the issue's repository that closes the issue.
-- Any other `waiting`: a wait on the turn's channel `<run id>/turn-<t>`, which the agent signals by workflow and channel.
+- `question`: ask the owner with the choices `answer` (the answer being the required reason) and `take over`. An answer continues the thread with the answer. A takeover gives one record-only answer turn, and the run ends stopped with "taken over by the owner" whatever that turn returns.
+- `waiting` for `checks`: a pull request wait until checks, with an upper bound of 2 hours, on the one pull request whose base and head repository are the facts' repository, that is not cross-repository, whose head branch is the facts' branch and that closes the issue. Anything but exactly one such pull request SHALL end the run stopped.
+- Any other `waiting`: a wait on the turn's channel `<run id>/turn-<t>`, with an upper bound of 24 hours, which the agent signals by workflow and channel.
 - `stopped`: the run ends with the reason and writes nothing more. A `stopped` plan turn also leaves Run thread unwritten.
 - `done`: acted on only after its checks pass.
 
@@ -214,6 +214,10 @@ After a wait, the thread is continued. A question that times out or is withdrawn
 #### Scenario: Merged during a checks wait
 - **WHEN** a pull request waited on for checks merges
 - **THEN** the run checks its identity (number, repositories, branch, closing issue), reads the issue's state and ends completed, without a head comparison
+
+#### Scenario: Two matching pull requests
+- **WHEN** a turn returns `waiting` for `checks` and two open pull requests from the facts' branch close the issue
+- **THEN** the run ends stopped and waits on neither
 
 #### Scenario: Stopped plan turn
 - **WHEN** the plan turn returns `{kind: "stopped", reason: "wrong branch"}`
@@ -299,7 +303,7 @@ A case that needs a care turn SHALL pause the run with a question to the owner, 
 - auto-merge on for a head that no `Head review:` line names;
 - auto-merge off for a head other than the reported one that a `Head review:` line names.
 
-Auto-merge off for the reported head SHALL NOT be such a case. The run SHALL give no care turn.
+Auto-merge off for the reported head SHALL NOT be such a case. The answer "go on waiting" SHALL acknowledge that case and head; `stop`, a timeout or a withdrawn question SHALL end the run stopped. A merged wait that times out SHALL start the next round. The run SHALL give no care turn.
 
 #### Scenario: Failing check with exit 0
 - **WHEN** `gh pr checks --required --json` exits 0 and one required check has bucket `fail`
@@ -315,7 +319,7 @@ When a run is cancelled, its cleanup SHALL release only a claim the ledger prove
 Otherwise it SHALL release only when all of these hold:
 - the board names this server and the facts' item;
 - every claim field holds its target with its intent recorded, or its value before the claim;
-- Run thread is empty, and no thread of the project is titled with the launch key;
+- Run thread is empty, and no thread of the project is titled exactly with the launch key;
 - there is no pull request from the facts' branch, and no closing pull request of the issue that is not cross-repository;
 - a branch with a recorded intent has no commit beyond the default branch.
 
@@ -326,7 +330,7 @@ Each write SHALL be recorded as started and as done. A re-run SHALL resume from 
 - a started write at its exact before-state is retried;
 - any other state keeps the claim.
 
-A read error SHALL fail the cleanup and keep the ledger. Once the starting snapshot is stored, a kept claim SHALL keep the ledger for the owner. A renewed Ready stamp SHALL count as the run's when it differs from the facts' stamp and is no earlier, at whole seconds, than the write's start less 5 seconds.
+A read error SHALL fail the cleanup and keep the ledger. The ledger SHALL be deleted once the release has finished. Once the starting snapshot is stored, a kept claim SHALL keep the ledger for the owner, who clears it with `t3 workflow store` after settling the board. A renewed Ready stamp SHALL count as the run's when it differs from the facts' stamp and is no earlier, at whole seconds, than the write's start less 5 seconds.
 
 #### Scenario: Cancel during planning with commits
 - **WHEN** the run is cancelled and the branch has one commit beyond the default branch
