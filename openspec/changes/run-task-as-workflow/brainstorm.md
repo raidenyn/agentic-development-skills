@@ -150,6 +150,7 @@ Source: criteria
   - Reviewer in use: opencode/openai/gpt-6.3-astra.
 - Proposal review: 5 rounds and a check round, `open after check` cleared by the owner (2026-12-13) with option 1 above; no check round after the clear, as the stop check says.
 - Claim ownership through a per-run claim log in the workflow store, read by `onEnd` (Key decisions 7, 8; owner's call).
+- Apply order: the whole-branch review of the code tasks (1.1 to 7.3) runs before the real run (section 8), in two parts (the run and its libraries; the claim, board and install layer with the skill texts), so the real run exercises reviewed code; code the real run changes is reviewed in the later whole-branch rounds.
 
 ## Open Questions
 
