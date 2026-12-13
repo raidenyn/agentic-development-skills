@@ -44,6 +44,8 @@ export interface FakeBoardState {
       labels: string[];
       assignees: string[];
       linkedBranches: string[];
+      /** Issues that block this one; none when absent. */
+      blockedBy?: { number: number; state: string }[];
       /** Edits newest first. */
       edits: { id: string; editor: string | null; deletedAt: string | null }[];
     };
@@ -184,7 +186,7 @@ function rereadIssue(s: FakeBoardState): object {
     author: { login: issue.author },
     assignees: conn(issue.assignees.map((login) => ({ login }))),
     labels: conn(issue.labels.map((name) => ({ name }))),
-    blockedBy: conn([]),
+    blockedBy: conn((issue.blockedBy ?? []).map((b) => ({ ...b, stateReason: null }))),
     linkedBranches: conn(linked.map((name) => ({ ref: { name } }))),
     closedByPullRequestsReferences: conn(closedBy),
     userContentEdits: conn(edits),

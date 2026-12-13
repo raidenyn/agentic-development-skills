@@ -1,11 +1,25 @@
 // Generated from src/conductor/lib/claim.mts by scripts/build.mts. Do not edit.
 import { createHash } from 'node:crypto';
-import { agentLogin, launchKeyThreads, readBoard, readReadmeById, readRepo, rereadIssue } from './board.mjs';
+import {
+  agentLogin,
+  assignAgent,
+  createBranch,
+  launchKeyThreads,
+  readBack,
+  readBoard,
+  readReadmeById,
+  readRepo,
+  rereadIssue,
+  setNumber,
+  setOption,
+  setText,
+} from './board.mjs';
+import { emptyLedger } from './ledger.mjs';
 import { launchKey, branchName } from './run-key.mjs';
 import { answerBrief, applyBrief, continueBrief, loadTemplates, startBrief } from './messages.mjs';
 import { resolveCell } from './models.mjs';
 import { findPullRequest } from './pr.mjs';
-import { environmentId } from './server.mjs';
+import { environmentId, threadShow } from './server.mjs';
 import { gapMessage, namesServer, parseSettings } from './settings.mjs';
 
 const TASK_KEY = /^<!-- task: [a-z0-9-]+\/[a-z0-9-]+\/[0-9]+ -->$/;
@@ -33,9 +47,9 @@ async function threadsOf(deps, folder, key) {
   }
 }
 
-/** Every read of the look. The origin URL never leaves it: only whether it names the repository. */
-export async function readLook(deps, input) {
-  const { board, repo, issue, attempt, project } = input;
+/** The look's reads without the thread search and the models. The origin URL never leaves it: only whether it names the repository. */
+export async function readAdmission(deps, input) {
+  const { board, repo, issue, project } = input;
   const [boardRead, env, canonical, agent, matches] = await Promise.all([
     readBoard(deps.gh, board),
     environmentId(deps.readFile, deps.t3Home),
@@ -43,17 +57,9 @@ export async function readLook(deps, input) {
     agentLogin(deps.gh),
     originOf(deps, project, repo),
   ]);
-  const settings = parseSettings(boardRead.readme);
   const { items, editIds } = await rereadIssue(deps.gh, repo, issue, boardRead.projectId);
-  const cell = (role) => resolveCell(role, settings.settings.model[role], deps.readFile, deps.t3Home);
-  const [plan, implement, switcher, threads] = await Promise.all([
-    cell('plan'),
-    cell('implement'),
-    cell('switch'),
-    threadsOf(deps, project, launchKey(repo, issue, attempt)),
-  ]);
   return {
-    settings,
+    settings: parseSettings(boardRead.readme),
     environmentId: env,
     items,
     editIds,
@@ -62,9 +68,26 @@ export async function readLook(deps, input) {
     fields: boardRead.fields,
     projectId: boardRead.projectId,
     originMatches: matches,
-    models: { plan, implement, switch: switcher },
-    threads,
   };
+}
+
+/** Every read of the look: the admission reads, then the models and the launch key's threads. */
+export async function readLook(deps, input) {
+  const base = await readAdmission(deps, input);
+  const settings = base.settings.settings;
+  const cell = (role) => resolveCell(role, settings.model[role], deps.readFile, deps.t3Home);
+  const [plan, implement, switcher, threads] = await Promise.all([
+    cell('plan'),
+    cell('implement'),
+    cell('switch'),
+    threadsOf(deps, input.project, launchKey(input.repo, input.issue, input.attempt)),
+  ]);
+  return { ...base, models: { plan, implement, switch: switcher }, threads };
+}
+
+/** The guard's part of an admission read. */
+export function guardReadOf(read) {
+  return { settings: read.settings, environmentId: read.environmentId, items: read.items, editIds: read.editIds };
 }
 
 const itemOf = (r) => (r.items.length === 1 ? r.items[0] : undefined);
@@ -439,4 +462,137 @@ export async function turnGuard(deps, facts, done, base, turn) {
   if (turn.brief === 'apply' && changed(model, turn.confirmed)) return { kind: 'reswitch', model, cutoff };
   const templates = await loadTemplates(deps.readFile, deps.templatesDir);
   return { kind: 'turn', brief: briefOf(templates, base, model, settings, turn), model, cutoff };
+}
+
+const FIELD_LABELS = new Map(GUARD_FIELDS);
+
+/** The check of an owned write on the item its guard read: write, skip, or stop. */
+export function ownedCheck(spec, ledger, item) {
+  if (item === null) return { action: 'stop', detail: 'no board item read' };
+  const actual = snapshotOf(item, linkedNames(item));
+  const at = (value) => holds(spec.field, actual, value, actual.statusStamp);
+  if (at(spec.before)) return { action: 'write', detail: spec.t };
+  const label = FIELD_LABELS.get(spec.field);
+  if (!at(spec.target)) {
+    const expected = `${show(spec.before)} or ${show(spec.target)}`;
+    return { action: 'stop', detail: `${label} is ${show(actual[spec.field])}, expected ${expected}` };
+  }
+  if (ledger.intents.includes(spec.t)) return { action: 'skip', detail: spec.t };
+  return { action: 'stop', detail: `taken: ${label} changed by someone else` };
+}
+
+/** Adds `intent` once, then applies `record`, in one ledger update. */
+export function recordIntent(intent, record) {
+  return (l) => {
+    const next = l.intents.includes(intent) ? l : { ...l, intents: [...l.intents, intent] };
+    return record ? record(next) : next;
+  };
+}
+
+/** One owned write: read the ledger, guard, check, record the intent, then write and read back. */
+export async function runOwned(store, guard, check, intent, write, record) {
+  const ledger = (await store.read()) ?? emptyLedger();
+  const read = await guard(ledger);
+  if (read.kind === 'fail') return { action: 'stop', detail: read.reason };
+  if (read.kind === 'merged') return { action: 'merged', detail: String(read.number) };
+  const decided = check(ledger, read.item);
+  if (decided.action !== 'write') return decided;
+  await store.update(recordIntent(intent, record));
+  await write();
+  return { action: 'write', detail: intent };
+}
+
+const WRITES = {
+  assign: (gh, f) => assignAgent(gh, f.repo, f.issue, f.agent),
+  status: (gh, f) => setOption(gh, f, f.fields.status, f.fields.inProgress),
+  attempt: (gh, f) => setNumber(gh, f, f.fields.attempt, f.attempt),
+  phase: (gh, f) => setOption(gh, f, f.fields.runPhase, f.fields.plan),
+  branch: (gh, f) => createBranch(gh, f),
+  'run-thread': (gh, f, value) => setText(gh, f, f.fields.runThread, value),
+  'phase-implement': (gh, f) => setOption(gh, f, f.fields.runPhase, f.fields.implement),
+  'phase-care': (gh, f) => setOption(gh, f, f.fields.runPhase, f.fields.care),
+};
+
+function ownedWrite(deps, spec, facts, value) {
+  const reached = (item) => holds(spec.field, snapshotOf(item, linkedNames(item)), spec.target, null);
+  return async () => {
+    await WRITES[spec.t](deps.gh, facts, value);
+    await readBack(deps.gh, facts, reached, spec.t);
+  };
+}
+
+/** The guard lets the field hold its target either way: the check tells a target without its intent apart, as taken. */
+const asCurrent = (spec) => ({ spec, intentRecorded: true });
+
+function withAssignees(read, item, logins) {
+  const assignees = { totalCount: logins.length, nodes: logins.map((login) => ({ login })) };
+  return { ...read, items: [{ ...item, content: { ...item.content, assignees } }] };
+}
+
+/** Admission on one fresh read, with the assignment counted as not made when its intent is recorded, then the guard. */
+function assignGuard(deps, facts, done, spec, input) {
+  return async (ledger) => {
+    const read = await readAdmission(deps, input);
+    const item = itemOf(read);
+    const own =
+      ledger.intents.includes('assign') &&
+      item !== undefined &&
+      holds('assignees', snapshotOf(item, []), spec.target, null);
+    const refused = admission(own ? withAssignees(read, item, facts.before.assignees) : read, input, facts);
+    if (refused !== null) return { kind: 'fail', reason: refused };
+    const judged = judgeGuard(guardReadOf(read), facts, done, asCurrent(spec));
+    return judged.ok ? { kind: 'pass', item: judged.item } : { kind: 'fail', reason: judged.reason };
+  };
+}
+
+function threadMismatch(t, facts) {
+  if (t.title !== facts.launchKey) return `thread ${t.id} is titled ${show(t.title)}, not ${show(facts.launchKey)}`;
+  if (t.branch !== facts.branch) return `thread ${t.id} is on branch ${show(t.branch)}, not ${show(facts.branch)}`;
+  return t.archived ? `thread ${t.id} is archived` : null;
+}
+
+function threadGuard(deps, facts, done, spec, id) {
+  return async () => {
+    const reason = threadMismatch(await threadShow(deps.t3, id), facts);
+    return reason === null ? guard(deps, facts, done, asCurrent(spec)) : { kind: 'fail', reason };
+  };
+}
+
+function guardOf(deps, facts, done, spec, value, input) {
+  if (spec.t === 'assign') {
+    if (input === undefined) throw new Error('claim-assign needs the run input');
+    return assignGuard(deps, facts, done, spec, input);
+  }
+  if (spec.t === 'run-thread') {
+    if (value === undefined) throw new Error('run-thread needs the thread id');
+    return threadGuard(deps, facts, done, spec, value);
+  }
+  return () => guard(deps, facts, done, asCurrent(spec));
+}
+
+/** The Op for one transition: its guard (with `current`), its check, and its write with read-back. `input` is needed by `assign` alone. */
+export function ownedOp(name, t, facts, done, deps, value, input) {
+  const spec = transitionSpec(t, facts, value);
+  return {
+    op: 'owned',
+    name,
+    intent: t,
+    guard: guardOf(deps, facts, done, spec, value, input),
+    check: (ledger, item) => ownedCheck(spec, ledger, item),
+    write: ownedWrite(deps, spec, facts, value),
+  };
+}
+
+/** `claim-facts`: no board read and no board write; the facts land with the `facts` intent in one update. */
+export function factsOp(facts) {
+  return {
+    op: 'owned',
+    name: 'claim-facts',
+    intent: 'facts',
+    guard: async () => ({ kind: 'pass', item: null }),
+    check: (l) =>
+      l.intents.includes('facts') ? { action: 'skip', detail: 'facts' } : { action: 'write', detail: 'facts' },
+    write: async () => {},
+    record: (l) => ({ ...l, facts }),
+  };
 }
