@@ -1,0 +1,100 @@
+{
+  "fields": [
+    {
+      "id": "PVTSSF_lAHOD4ARxs4BvpTSzhtov10",
+      "name": "Status",
+      "options": [
+        {
+          "id": "157ab918",
+          "name": "Backlog"
+        },
+        {
+          "id": "0b1d4ace",
+          "name": "Ready"
+        },
+        {
+          "id": "5c6b6863",
+          "name": "In progress"
+        },
+        {
+          "id": "49c67e3d",
+          "name": "Done"
+        }
+      ],
+      "type": "ProjectV2SingleSelectField"
+    },
+    {
+      "id": "PVTSSF_lAHOD4ARxs4BvpTSzhtoxGI",
+      "name": "Phase",
+      "options": [
+        {
+          "id": "7df9b21b",
+          "name": "Feature"
+        },
+        {
+          "id": "33a283cb",
+          "name": "Foundation"
+        },
+        {
+          "id": "76c61fe6",
+          "name": "Migration"
+        },
+        {
+          "id": "95cb2128",
+          "name": "Refactor"
+        },
+        {
+          "id": "bbce96aa",
+          "name": "Hardening"
+        },
+        {
+          "id": "af51d290",
+          "name": "Spike"
+        },
+        {
+          "id": "ff002106",
+          "name": "Planning"
+        },
+        {
+          "id": "b900696f",
+          "name": "Outline"
+        }
+      ],
+      "type": "ProjectV2SingleSelectField"
+    },
+    {
+      "id": "PVTSSF_lAHOD4ARxs4BvpTSzhtoxGM",
+      "name": "Run phase",
+      "options": [
+        {
+          "id": "dc2e3575",
+          "name": "plan"
+        },
+        {
+          "id": "923c896e",
+          "name": "implement"
+        },
+        {
+          "id": "60750f67",
+          "name": "closeout"
+        },
+        {
+          "id": "217b7950",
+          "name": "care"
+        }
+      ],
+      "type": "ProjectV2SingleSelectField"
+    },
+    {
+      "id": "PVTF_lAHOD4ARxs4BvpTSzhtoxGQ",
+      "name": "Attempt",
+      "type": "ProjectV2Field"
+    },
+    {
+      "id": "PVTF_lAHOD4ARxs4BvpTSzhtoxGU",
+      "name": "Run thread",
+      "type": "ProjectV2Field"
+    }
+  ],
+  "totalCount": 17
+}

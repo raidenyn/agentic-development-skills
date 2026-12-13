@@ -1,0 +1,12 @@
+{
+  "status": "ahead",
+  "ahead_by": 1,
+  "behind_by": 0,
+  "total_commits": 1,
+  "files": [
+    {
+      "filename": "openspec/changes/add-greet/proposal.md",
+      "status": "added"
+    }
+  ]
+}

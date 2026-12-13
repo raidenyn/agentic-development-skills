@@ -1,0 +1,262 @@
+import { CommandError, decodeGraphql, decodeJson, fail, isNotFound } from './github.mts';
+import { threadsTitled } from './server.mts';
+import type { BoardItem, Caller, FieldIds, IssueContent } from './conductor.types.mts';
+
+const BOARD_URL = /^https:\/\/github\.com\/(users|orgs)\/([^/\s]+)\/projects\/(\d+)(?:\/views\/\d+)?\/?$/;
+const CHANGE_FILE = /^openspec\/changes\/([^/]+)\/.+/;
+const EDIT_PAGE = 100;
+const ITEM_PAGE = 20;
+
+/** The GraphQL fragments of a board item; the board read and the reread share them, so both return the same shape. */
+export const FRAGMENTS = `
+fragment Value on ProjectV2ItemFieldValue {
+  ... on ProjectV2ItemFieldSingleSelectValue { name updatedAt }
+  ... on ProjectV2ItemFieldTextValue { text }
+  ... on ProjectV2ItemFieldNumberValue { number }
+}
+fragment RunFields on ProjectV2Item {
+  id type isArchived
+  status: fieldValueByName(name: "Status") { ...Value }
+  phase: fieldValueByName(name: "Phase") { ...Value }
+  runPhase: fieldValueByName(name: "Run phase") { ...Value }
+  attempt: fieldValueByName(name: "Attempt") { ...Value }
+  runThread: fieldValueByName(name: "Run thread") { ...Value }
+}
+fragment IssueFacts on Issue {
+  id number title state closedAt body
+  repository { nameWithOwner owner { login } }
+  milestone { number state }
+  author { login }
+  assignees(first: 10) { totalCount nodes { login } }
+  labels(first: 20) { totalCount nodes { name } }
+  blockedBy(first: 50) { totalCount nodes { number state stateReason } }
+  linkedBranches(first: 10) { totalCount nodes { ref { name } } }
+  closedByPullRequestsReferences(first: 10, includeClosedPrs: true) {
+    totalCount nodes { number isCrossRepository headRefName headRepository { nameWithOwner } authorAssociation author { login } mergedAt } }
+  userContentEdits(first: ${EDIT_PAGE}) { totalCount nodes { editor { login } deletedAt } }
+}
+`;
+
+const REREAD = `
+query($owner: String!, $name: String!, $n: Int!) {
+  repository(owner: $owner, name: $name) { issue(number: $n) {
+    __typename ...IssueFacts
+    userContentEdits(first: ${EDIT_PAGE}) { nodes { id } }
+    projectItems(first: ${ITEM_PAGE}) { totalCount nodes { project { id } ...RunFields } }
+  } }
+}
+`;
+
+function readmeQuery(root: 'user' | 'organization'): string {
+  return `query($login: String!, $number: Int!) { owner: ${root}(login: $login) { projectV2(number: $number) { readme } } }`;
+}
+
+/** `https://github.com/users/<u>/projects/<n>` or `/orgs/<o>/projects/<n>`, optionally with a view path; anything else throws. */
+export function parseBoardUrl(url: string): { root: 'user' | 'organization'; login: string; number: number } {
+  const m = BOARD_URL.exec(url);
+  if (m === null) throw new CommandError(`not a GitHub Project board URL: ${url.slice(0, 100)}`);
+  return { root: m[1] === 'users' ? 'user' : 'organization', login: m[2]!, number: Number(m[3]) };
+}
+
+function splitRepo(repo: string): [string, string] {
+  const [owner, name] = repo.split('/');
+  if (!owner || !name) throw new CommandError(`not a repository: ${repo.slice(0, 100)}`);
+  return [owner, name];
+}
+
+/** One project item in the shape of the board read: the item fields, and the issue as its content. */
+function toItem(node: any, issue: any, editIds: string[]): BoardItem {
+  const { projectItems: _items, ...facts } = issue;
+  const { project: _project, ...fields } = node;
+  const edits = { totalCount: facts.userContentEdits.totalCount, nodes: facts.userContentEdits.nodes.map(stripEditId) };
+  const content = { ...facts, userContentEdits: edits, editIds } as IssueContent;
+  return { ...fields, content } as BoardItem;
+}
+
+function stripEditId(edit: any): { editor: { login: string } | null; deletedAt: string | null } {
+  return { editor: edit.editor, deletedAt: edit.deletedAt };
+}
+
+/** The issue's items on this board, the issue's facts as their content, and the edit ids newest first. */
+export async function rereadIssue(
+  gh: Caller,
+  repo: string,
+  issue: number,
+  projectId: string,
+): Promise<{ items: BoardItem[]; editIds: string[] }> {
+  const name = 'gh api graphql';
+  const [owner, repoName] = splitRepo(repo);
+  const args = [
+    'api',
+    'graphql',
+    '-f',
+    `query=${REREAD}${FRAGMENTS}`,
+    '-f',
+    `owner=${owner}`,
+    '-f',
+    `name=${repoName}`,
+  ];
+  const data = decodeGraphql(name, await gh([...args, '-F', `n=${issue}`]));
+  const found = data.repository?.issue;
+  if (found === null || found === undefined) throw new CommandError(`${name}: the issue was not found`);
+  const { totalCount, nodes } = found.projectItems;
+  if (totalCount !== nodes.length) {
+    throw new CommandError(`${name}: the issue sits on ${totalCount} boards, ${nodes.length} were read`);
+  }
+  const editIds: string[] = found.userContentEdits.nodes.map((e: any) => String(e.id));
+  const items = nodes.filter((n: any) => n.project.id === projectId).map((n: any) => toItem(n, found, editIds));
+  return { items, editIds };
+}
+
+const RUN_PHASE_GAP =
+  "Add the option to the board's field `Run phase`, or run the onboarding procedure of project-conductor.";
+const OPTION_GAPS: [string, string, string][] = [
+  ['Status', 'Ready', "Add the option `Ready` to the board's Status field, spelled exactly so."],
+  ['Status', 'In progress', "Add the option `In progress` to the board's Status field, spelled exactly so."],
+  ['Run phase', 'plan', RUN_PHASE_GAP],
+  ['Run phase', 'implement', RUN_PHASE_GAP],
+  ['Run phase', 'care', RUN_PHASE_GAP],
+];
+const FIELD_GAPS: [string, string][] = [
+  ['Phase', 'Add the single select field `Phase` to the board.'],
+  ['Attempt', 'Add the field to the board, or run the onboarding procedure of project-conductor.'],
+  ['Run thread', 'Add the field to the board, or run the onboarding procedure of project-conductor.'],
+];
+const NO_ACCESS = 'Give the agent account access to the board, with the `project` token scope.';
+
+interface BoardField {
+  id: string;
+  name: string;
+  options?: { id: string; name: string }[];
+}
+
+const byName = (fields: BoardField[], name: string): BoardField | undefined => fields.find((f) => f.name === name);
+const optionId = (fields: BoardField[], name: string, option: string): string | undefined =>
+  byName(fields, name)?.options?.find((o) => o.name === option)?.id;
+
+function fieldGaps(fields: BoardField[]): string[] {
+  const options = OPTION_GAPS.filter(([f, o]) => optionId(fields, f, o) === undefined).map(
+    ([f, o, text]) => `${text} (missing option ${f} / ${o})`,
+  );
+  const missing = FIELD_GAPS.filter(([f]) => byName(fields, f) === undefined).map(
+    ([f, text]) => `${text} (missing field ${f})`,
+  );
+  return [...options, ...missing];
+}
+
+function toFieldIds(fields: BoardField[]): FieldIds {
+  return {
+    status: byName(fields, 'Status')!.id,
+    ready: optionId(fields, 'Status', 'Ready')!,
+    inProgress: optionId(fields, 'Status', 'In progress')!,
+    runPhase: byName(fields, 'Run phase')!.id,
+    plan: optionId(fields, 'Run phase', 'plan')!,
+    implement: optionId(fields, 'Run phase', 'implement')!,
+    care: optionId(fields, 'Run phase', 'care')!,
+    attempt: byName(fields, 'Attempt')!.id,
+    runThread: byName(fields, 'Run thread')!.id,
+  };
+}
+
+async function readFields(gh: Caller, login: string, number: number): Promise<FieldIds | { gap: string }> {
+  const name = 'gh project field-list';
+  const r = await gh(['project', 'field-list', String(number), '--owner', login, '--limit', '100', '--format', 'json']);
+  if (r.code !== 0) return { gap: `${NO_ACCESS} (${name}: exit ${r.code})` };
+  const body = decodeJson(name, r) as { fields?: BoardField[] } | null;
+  if (!Array.isArray(body?.fields)) throw new CommandError(`${name}: unexpected answer`);
+  const gaps = fieldGaps(body.fields);
+  return gaps.length > 0 ? { gap: gaps.join('\n') } : toFieldIds(body.fields);
+}
+
+async function readProjectId(gh: Caller, login: string, number: number): Promise<string> {
+  const name = 'gh project view';
+  const r = await gh(['project', 'view', String(number), '--owner', login, '--format', 'json', '--jq', '.id']);
+  if (r.code !== 0) fail(name, r);
+  const id = r.stdout.trim();
+  if (id === '') throw new CommandError(`${name}: exit 0: no project id`);
+  return id;
+}
+
+async function readReadme(gh: Caller, root: 'user' | 'organization', login: string, number: number): Promise<string> {
+  const name = 'gh api graphql';
+  const args = ['api', 'graphql', '-f', `query=${readmeQuery(root)}`, '-f', `login=${login}`, '-F', `number=${number}`];
+  const board = decodeGraphql(name, await gh(args)).owner?.projectV2;
+  if (board === null || board === undefined) throw new CommandError(`${name}: the board was not found`);
+  return typeof board.readme === 'string' ? board.readme : '';
+}
+
+/** The board's node id, its readme and its run fields; a missing field or option is a `gap` with the wording of Preflight. */
+export async function readBoard(
+  gh: Caller,
+  board: string,
+): Promise<{ projectId: string; readme: string; fields: FieldIds | { gap: string } }> {
+  const { root, login, number } = parseBoardUrl(board);
+  const projectId = await readProjectId(gh, login, number);
+  const readme = await readReadme(gh, root, login, number);
+  return { projectId, readme, fields: await readFields(gh, login, number) };
+}
+
+/** The repository as GitHub spells it, or `{ unreadable: true }` on 404. */
+export async function readRepo(
+  gh: Caller,
+  repo: string,
+): Promise<
+  { nameWithOwner: string; defaultBranch: string | null; push: boolean; owner: string } | { unreadable: true }
+> {
+  const name = 'gh api repos';
+  const r = await gh(['api', `repos/${repo}`]);
+  if (isNotFound(r)) return { unreadable: true };
+  const body = decodeJson(name, r) as any;
+  if (typeof body?.full_name !== 'string' || typeof body.owner?.login !== 'string') {
+    throw new CommandError(`${name}: unexpected answer`);
+  }
+  return {
+    nameWithOwner: body.full_name,
+    defaultBranch: typeof body.default_branch === 'string' ? body.default_branch : null,
+    push: body.permissions?.push === true,
+    owner: body.owner.login,
+  };
+}
+
+/** The login of the account `gh` is signed in as. */
+export async function agentLogin(gh: Caller): Promise<string> {
+  const name = 'gh api user';
+  const r = await gh(['api', 'user', '--jq', '.login']);
+  if (r.code !== 0) fail(name, r);
+  const login = r.stdout.trim();
+  if (login === '') throw new CommandError(`${name}: exit 0: no login`);
+  return login;
+}
+
+/** The sha a branch points to on the remote, or null on 404. */
+export async function remoteHead(gh: Caller, repo: string, branch: string): Promise<string | null> {
+  const name = 'gh api git/ref';
+  const r = await gh(['api', `repos/${repo}/git/ref/heads/${branch}`]);
+  if (isNotFound(r)) return null;
+  const sha = (decodeJson(name, r) as any)?.object?.sha;
+  if (typeof sha !== 'string') throw new CommandError(`${name}: exit 0: no sha`);
+  return sha;
+}
+
+/** How far `head` is ahead of `base`, and the change folders `openspec/changes/<name>/` (not `archive/`) with an added file. */
+export async function compareChanges(
+  gh: Caller,
+  repo: string,
+  base: string,
+  head: string,
+): Promise<{ aheadBy: number; addedChangeFolders: string[] }> {
+  const name = 'gh api compare';
+  const body = decodeJson(name, await gh(['api', `repos/${repo}/compare/${base}...${head}?per_page=100`])) as any;
+  if (typeof body?.ahead_by !== 'number') throw new CommandError(`${name}: exit 0: no ahead_by`);
+  const files: { filename: string; status: string }[] = Array.isArray(body.files) ? body.files : [];
+  const folders = files
+    .filter((f) => f.status === 'added')
+    .map((f) => CHANGE_FILE.exec(f.filename)?.[1])
+    .filter((folder): folder is string => folder !== undefined && folder !== 'archive');
+  return { aheadBy: body.ahead_by, addedChangeFolders: [...new Set(folders)] };
+}
+
+/** Ids of the active threads of the project folder titled exactly `key`. */
+export function launchKeyThreads(t3: Caller, folder: string, key: string): Promise<string[]> {
+  return threadsTitled(t3, folder, key);
+}
