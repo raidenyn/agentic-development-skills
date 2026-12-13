@@ -4,7 +4,7 @@ import { decodeJson, fail } from './github.mjs';
 import { closesIn } from './pr.mjs';
 
 const PR_URL = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/([0-9]+)$/;
-const VIEW_FIELDS = [
+export const VIEW_FIELDS = [
   'url',
   'number',
   'state',

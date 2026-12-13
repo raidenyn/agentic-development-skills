@@ -1,5 +1,5 @@
 // Generated from src/conductor/task-run.mts by scripts/build.mts. Do not edit.
-import { checkPlanDone, issueState, mergedIdentity, viewPullRequest } from './lib/advance.mjs';
+import { checkPlanDone, issueState, mergedIdentity, VIEW_FIELDS, viewPullRequest } from './lib/advance.mjs';
 import { factsOp, judgeLook, ownedOp, readLook, turnGuard } from './lib/claim.mjs';
 import { agent, ask, named, owned, prWait, step, stopRun, wait } from './lib/ops.mjs';
 import { findPullRequest } from './lib/pr.mjs';
@@ -18,19 +18,9 @@ const CHECKS_TIMEOUT = '2 hours';
 const CHANNEL_TIMEOUT = '24 hours';
 const GO_ON = 'go on waiting';
 const NO_REASON = 'no reason given';
-const SETTLE_FIELDS = [
-  'url',
-  'number',
-  'state',
-  'isCrossRepository',
-  'mergedAt',
-  'headRepository',
-  'headRefName',
-  'headRefOid',
-  'closingIssuesReferences',
-];
 
 const isEnd = (r) => 'outcome' in r;
+const turnEnded = (o) => o.outcome === 'completed' || o.outcome === 'stopped';
 
 function newState(input, runId, deps) {
   return {
@@ -130,7 +120,7 @@ function* settle(s, url, number, head) {
   const { deps } = s;
   const facts = s.facts;
   const r = yield* step(`settled-${s.turn}`, async () => {
-    const view = await viewPullRequest(deps.gh, url, SETTLE_FIELDS);
+    const view = await viewPullRequest(deps.gh, url, VIEW_FIELDS);
     const reason = mergedIdentity(view, facts, head, number);
     return reason === null ? { ok: true, issueState: await issueState(deps.gh, facts) } : { ok: false, reason };
   });
@@ -148,20 +138,25 @@ function* turnResult(s, phase, out) {
   return result.ok ? result.value : yield* stopRun(`${result.reason}${at}`);
 }
 
-/** `guard-<t>-<g>`, then turn `t` in the run's thread; a merged guard settles the run. */
-function* nextTurn(s, phase, spec) {
+/** `guard-<t>-<g>`, then turn `t` in the run's thread: its raw outcome, or the guard's end (merged settles). */
+function* guardedTurn(s, spec) {
   s.turn += 1;
   const g = yield* guardTurn(s, spec);
   if (g.kind === 'merged') return yield* settle(s, g.url, g.number, null);
   if (g.kind !== 'turn') return yield* stopRun(guardStop(g));
-  const out = yield* agent({
+  return yield* agent({
     name: `turn-${s.turn}`,
     kind: 'task',
     brief: g.brief,
     thread: s.thread,
     timeout: TURN_TIMEOUT,
   });
-  return yield* turnResult(s, phase, out);
+}
+
+/** The next turn and its validated result, or the end of the run. */
+function* nextTurn(s, phase, spec) {
+  const out = yield* guardedTurn(s, spec);
+  return turnEnded(out) ? out : yield* turnResult(s, phase, out);
 }
 
 /** `ask-<q>`: the owner's answer gives an answer turn; a takeover one record-only turn, then the stop. */
@@ -175,9 +170,10 @@ function* questionRoute(s, phase, q) {
   if (a === null || (a.choice !== 'answer' && a.choice !== 'take over')) return yield* stopRun('question not answered');
   const takeover = a.choice === 'take over';
   const answer = { question: q.text, answer: a.reason ?? '', answeredBy: a.answeredBy ?? '', takeover };
-  const next = yield* nextTurn(s, phase, { brief: 'answer', phase, ...answer });
-  if (!takeover || isEnd(next)) return next;
-  return yield* stopRun('taken over by the owner');
+  const spec = { brief: 'answer', phase, ...answer };
+  if (!takeover) return yield* nextTurn(s, phase, spec);
+  const out = yield* guardedTurn(s, spec);
+  return turnEnded(out) ? out : yield* stopRun('taken over by the owner');
 }
 
 /** `ask-<q>` after a wait timed out: true when the owner chose to go on waiting. */

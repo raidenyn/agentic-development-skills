@@ -111,6 +111,33 @@ test('a takeover gives one record-only turn and ends stopped whatever it returns
   assert.equal(stopped(d), 'taken over by the owner');
 });
 
+for (const [label, outcome] of [
+  ['failed', { outcome: 'failed', reason: 'crashed', thread: { id: THREAD }, threadId: THREAD }],
+  ['done without a head', done({ kind: 'done', phase: 'plan' })],
+] as const) {
+  test(`a takeover whose turn ends ${label} still ends stopped as taken over`, async () => {
+    const d = await driveWorld(
+      runWorld(),
+      script(QUESTION, { ask: { 'ask-1': { choice: 'take over' } }, agent: { 'turn-2': outcome } }),
+    );
+    assert.deepEqual(d.names, [...STARTED, 'ask-1', 'guard-2-1', 'turn-2']);
+    assert.equal(stopped(d), 'taken over by the owner');
+  });
+}
+
+test('a guard that finds the pull request merged settles the run before the turn', async () => {
+  const w = runWorld();
+  const answered = script(QUESTION, { ask: { 'ask-1': ANSWER }, until: 'guard-2-1' });
+  const first = await driveWorld(w, answered);
+  // A plan-phase guard cannot answer merged (that needs phase-implement), so the journal replays it as one.
+  first.journal.set('guard-2-1', { kind: 'merged', url: PR_URL, number: 9 });
+  w.state.prs.push(openPr({ state: 'MERGED', mergedAt: '2026-12-13T08:00:00Z' }));
+  w.state.item.issue.state = 'CLOSED';
+  const d = await driveWorld(w, { ...answered, until: undefined }, first.journal);
+  assert.deepEqual(d.names, [...STARTED, 'ask-1', 'guard-2-1', 'settled-2']);
+  assert.deepEqual(d.end, { outcome: 'completed', issueState: 'CLOSED', pullRequest: PR_URL });
+});
+
 test('a withdrawn question ends the run stopped with no further turn', async () => {
   const d = await driveWorld(runWorld(), script(QUESTION, { ask: { 'ask-1': null } }));
   assert.deepEqual(d.names, [...STARTED, 'ask-1']);
@@ -159,14 +186,14 @@ for (const [label, answer] of [
   test(`a timed-out wait answered with ${label} ends stopped with no turn`, async () => {
     const d = await driveWorld(runWorld(), script(WAITING, { wait: { 'wait-1-1': null }, ask: { 'ask-1': answer } }));
     assert.deepEqual(d.names, [...STARTED, 'wait-1-1', 'ask-1']);
-    assert.equal(d.end?.outcome, 'stopped');
+    assert.equal(stopped(d), 'the wait for the test run timed out and was not renewed');
   });
 
   test(`a timed-out checks wait answered with ${label} ends stopped`, async () => {
     const w = withPrs(runWorld(), openPr());
     const d = await driveWorld(w, script(CHECKS, { prWait: { 'turn-checks-1-1': null }, ask: { 'ask-1': answer } }));
     assert.deepEqual(d.names, [...STARTED, 'pr-find-1-1', 'turn-checks-1-1', 'ask-1']);
-    assert.equal(d.end?.outcome, 'stopped');
+    assert.equal(stopped(d), 'the wait for checks timed out and was not renewed');
   });
 }
 
@@ -206,7 +233,7 @@ test('two matching pull requests stop the run before any wait', async () => {
   const w = withPrs(runWorld(), openPr(), openPr({ number: 10, url: 'https://github.com/o/r/pull/10' }));
   const d = await driveWorld(w, script(CHECKS));
   assert.deepEqual(d.names, [...STARTED, 'pr-find-1-1']);
-  assert.equal(d.end?.outcome, 'stopped');
+  assert.equal(stopped(d), `2 pull requests of ${BRANCH} close issue 7`);
   assert.ok(!d.ops.some((o) => o.op === 'prWait'));
 });
 
@@ -252,7 +279,7 @@ test('a pull request closed during the checks wait stops the run', async () => {
   const closed = { state: 'closed', checks: 'none', url: PR_URL } as const;
   const d = await driveWorld(w, script(CHECKS, { prWait: { 'turn-checks-1-1': closed } }));
   assert.deepEqual(d.names, [...STARTED, 'pr-find-1-1', 'turn-checks-1-1']);
-  assert.equal(d.end?.outcome, 'stopped');
+  assert.equal(stopped(d), 'the pull request was closed without merging');
 });
 
 test('a turn that returns stopped ends the run with its reason', async () => {
@@ -270,7 +297,7 @@ test('the agent unassigned during a wait fails the next guard: no turn and no wr
   });
   const d = await driveWorld(w, script(WAITING, { wait: { 'wait-1-1': 1 }, agent: { 'turn-2': planDone() } }));
   assert.deepEqual(d.names, [...STARTED, 'wait-1-1', 'guard-2-1']);
-  assert.equal(d.end?.outcome, 'stopped');
+  assert.equal(stopped(d), 'assignees is [], expected ["agent-bot"]');
   assert.equal(w.gh.writes().length, WRITES_AT_RUN_THREAD);
 });
 
@@ -283,7 +310,7 @@ test('a board that names another server after an answer gives no answer turn and
   };
   const d = await driveWorld(w, script(QUESTION, { ask: { 'ask-1': ANSWER }, agent: { 'turn-2': planDone() } }));
   assert.deepEqual(d.names, [...STARTED, 'ask-1', 'guard-2-1']);
-  assert.equal(d.end?.outcome, 'stopped');
+  assert.equal(stopped(d), 'the board names another conductor: server:env-2');
   assert.equal(w.gh.writes().length, WRITES_AT_RUN_THREAD);
 });
 

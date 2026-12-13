@@ -15,7 +15,7 @@ import type {
 } from './conductor.types.mts';
 
 const PR_URL = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/([0-9]+)$/;
-const VIEW_FIELDS = [
+export const VIEW_FIELDS = [
   'url',
   'number',
   'state',
