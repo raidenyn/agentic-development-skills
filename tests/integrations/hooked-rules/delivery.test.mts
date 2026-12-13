@@ -23,7 +23,7 @@ import { ASSETS } from '../../support/assets.mts';
 import { tempRepo } from '../../support/temp.mts';
 import { HANG_GUARD_MS, until } from '../../support/process.mts';
 import { EXEMPT, GATE_SOURCE } from '../../support/head-review-gate.mts';
-import { shapeReports } from '../../support/regex-shape.mts';
+import { hasAnchor, shapeReports } from '../../support/regex-shape.mts';
 
 const lib = (file: any) => import(pathToFileURL(join(ASSETS.hookedRules, 'lib', file)).href);
 const { decide, capped, promptSkill, CONTEXT_CAP, requiredRules, requiresDenial, PROOF_RESERVE_MS } =
@@ -475,13 +475,15 @@ const COUNTER_K = 1_000_000;
 // engine; the trace prints compile and execution lines too, and only this prefix counts.
 const COUNTER_FALLBACK = 'Experimental execution (oneshot) of regexp';
 
-// The one pattern the counter does not run (design D2): the push exempt's tempered token stops the
-// loop at the first `push`, which keeps it linear on the backtracking engine. Every lookahead-free
-// form found (`^.*\bpush\b.*…`, `^.*?\bpush\b.*…`) retries each later `push` on failure and is
-// quadratic on the many-pushes input. An edit to this exact source fails the test until it is
-// reviewed again.
+// The one pattern the counter does not run (design D2), pinned by its exact literal source so that
+// editing `REPO_PUSH_EXEMPT` cannot re-pin a new source silently: the guard below looks for the
+// literal in the rule files only. The tempered token stops the loop at the first `push`, which
+// keeps it linear on the backtracking engine. Every lookahead-free form found
+// (`^.*\bpush\b.*…`, `^.*?\bpush\b.*…`) retries each later `push` on failure and is quadratic on the
+// many-pushes input. An edit to this exact source fails the test until it is reviewed again.
+const PINNED_PUSH_EXEMPT = String.raw`^(?:(?!\bpush\b).)*\bpush\b.*\s(?:--dry-run|-n)(?:\s|=|$)`;
 const PINNED = new Map([
-  [REPO_PUSH_EXEMPT, 'tempered token stops at the first push; every lookahead-free form is quadratic on many pushes'],
+  [PINNED_PUSH_EXEMPT, 'tempered token stops at the first push; every lookahead-free form is quadratic on many pushes'],
 ]);
 
 // Design D2's adversarial inputs: those the old timing tests used, then the ones the rewrite's
@@ -748,14 +750,14 @@ function isAnchored(source: string): boolean {
 
 test('backtrack counter finds no fallback', () => {
   assert.equal(PINNED.size, 1, 'only the tempered push exempt is pinned');
-  const patterns = shippedPatterns();
+  const shipped = ruleFilePatterns();
   for (const [source, reason] of PINNED) {
     assert.ok(
-      patterns.some((pattern) => pattern.source === source),
-      `PINNED names a shipped pattern: ${reason}`,
+      shipped.some((pattern) => pattern.source === source),
+      `PINNED names an exempt shipped in .agents/hooked-rules: ${reason}`,
     );
   }
-  const counted = patterns.filter((pattern) => !PINNED.has(pattern.source));
+  const counted = shippedPatterns().filter((pattern) => !PINNED.has(pattern.source));
   const results = counterResults(
     counterRun(
       counted.map((pattern) => pattern.source),
@@ -779,7 +781,7 @@ test('backtrack counter finds no fallback', () => {
 });
 
 test('the counter control falls back', () => {
-  const lines = counterRun(['^(a+)+$'], ['a'.repeat(30) + 'b']);
+  const lines = counterRun(['^(a+)+$'], [`${'a'.repeat(30)}b`]);
   const mark = lines.indexOf('MARK 0 0');
   const fallback = lines.findIndex((line) => line.startsWith(COUNTER_FALLBACK));
   assert.ok(mark !== -1, 'the control prints its marker');
@@ -800,10 +802,12 @@ test('shipped anchored patterns pass the shape check', () => {
       );
       continue;
     }
+    assert.ok(hasAnchor(pattern.source), `${pattern.label} has the anchor the shape check reads`);
     assert.deepEqual(shapeReports(pattern.source), [], `${pattern.label} crosses no separator`);
   }
   const prefix = guidePrefix();
   assert.ok(isAnchored(prefix), 'the guide prefix starts at a command position');
+  assert.ok(hasAnchor(prefix), 'the guide prefix has the anchor the shape check reads');
   assert.deepEqual(shapeReports(prefix), [], 'the guide prefix crosses no separator');
 });
 

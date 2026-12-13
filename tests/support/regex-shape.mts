@@ -76,6 +76,15 @@ export function shapeReports(source: string): ShapeReport[] {
   return reports;
 }
 
+/**
+ * Whether the source has the command-position anchor `shapeReports` recognises, so a caller that
+ * expects one can fail closed: a gate written as `(?:^|[;&|]|\n)` starts like the anchor but finds
+ * no anchor at all, and `shapeReports` then reports nothing.
+ */
+export function hasAnchor(source: string): boolean {
+  return findAnchor(parseAlternation({ source, at: 0 })) !== undefined;
+}
+
 function createNode(kind: Node['kind'], start: number, end: number, text: string, branches: Node[][] = []): Node {
   return { kind, start, end, text, branches };
 }
