@@ -583,6 +583,8 @@ const PATTERN_TABLES: Record<string, PatternTable> = {
       { command: ';a'.repeat(30000), matches: false },
       { command: '('.repeat(60000), matches: false },
       { command: `git ${'-c a=b '.repeat(26)}status`, matches: false },
+      { command: `git ${'-c x=" '.repeat(26)}status`, matches: false },
+      { command: `git ${"-c x=' ".repeat(26)}status`, matches: false },
     ],
   },
   'repo-harness-event-contract.md': {
@@ -665,6 +667,14 @@ const PATTERN_TABLES: Record<string, PatternTable> = {
       { command: 'echo "grep -rn foo"', matches: false },
       { command: 'git log --grep foo', matches: false },
       { command: 'A=x;y rg', matches: false, changes: true },
+      // The search-first value classes add only this anchor's separators (`;`, `&`, `|`), so a quote
+      // is still allowed where the old class allowed it; a quoted value spanning a newline is still
+      // dropped, and a backtick is allowed here because this anchor has none.
+      { command: 'nice -n "" rg x', matches: true },
+      { command: "git --git-dir '' grep x", matches: true },
+      { command: 'git -C "x" grep', matches: true },
+      { command: 'git -C "a\nb" grep', matches: false, changes: true },
+      { command: 'git -C `pwd` grep x', matches: true },
     ],
   },
   'superspec-reminder.md': {
