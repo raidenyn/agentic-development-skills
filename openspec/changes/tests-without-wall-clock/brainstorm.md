@@ -415,3 +415,15 @@ Source: criteria
 ## Open Questions
 
 None.
+- Full test run time (owner: "Please compare time to run all tests before and after the changes ...
+  Merge the PR only it decreases the number."): the branch is slower, so the pull request is not merged.
+  Same 6-core machine, unloaded, Node 26.15.0, `pnpm run test:unit` then `pnpm run test:integration`,
+  three alternating rounds, `main` at 7f2fe95a against the branch at a01c1845:
+  | wall seconds | round 1 | round 2 | round 3 | median |
+  |---|---|---|---|---|
+  | `main` unit + integration | 148.9 | 151.2 | 146.3 | 148.9 |
+  | branch unit + integration | 161.2 | 159.5 | 153.0 | 159.5 |
+  Integration alone: `main` 138.9 / 146.9 / 142.0, branch 156.9 / 156.1 / 148.9. The branch runs 1382
+  unit and 1370 integration tests, `main` 1356 and 1359. Slowest branch tests: one of 29 s (the +30 s
+  host deadline of D5) and four of 13 to 17 s (silent or stalled receivers on a 15 s send budget).
+
