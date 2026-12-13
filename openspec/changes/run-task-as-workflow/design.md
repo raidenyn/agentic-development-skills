@@ -354,7 +354,7 @@ The fifteen drafts move to `skills/project-conductor/templates/` with these chan
 ```js
 // Installed by project-conductor. Do not edit.
 import { definition } from './project-conductor/conductor.mjs';
-export default T3.workflow(definition.name, definition.options, definition.body);
+export default T3.workflow(definition.name, definition.options(), definition.body());
 ```
 
 and writes `<dir>/project-conductor/install.json` with the installed files and their SHA-256. A second install removes files the record lists that the new set does not hold. `install` and `remove` refuse while `t3 workflow list` shows an unfinished run of `project-conductor-task`, since the docs keep a changed body away from running runs; after an install over an older one, the person restarts the T3 server, since a changed helper in the subfolder may need it. `check(dir)` reports a missing, differing or extra file against the skill's files; `remove(dir)` removes the entry, the folder and the record. `<dir>` defaults to `T3CODE_WORKFLOWS` or `<T3 home>/workflows`.
