@@ -17,7 +17,7 @@ export function selectClosing(list, repo, branch, issue) {
 }
 
 // The numbers of the closing references that belong to `repo`.
-function closesIn(refs, repo) {
+export function closesIn(refs, repo) {
   const wanted = repo.toLowerCase();
   const list = Array.isArray(refs) ? refs : [];
   return list

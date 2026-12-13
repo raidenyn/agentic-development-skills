@@ -14,6 +14,8 @@ export interface FakePr {
   authorAssociation: string;
   mergedAt: string | null;
   closes: boolean;
+  /** What `headRefOid` prints; the sha of the head branch when absent. */
+  headRefOid?: string;
 }
 
 type FieldValue = Record<string, unknown> | null;
@@ -216,9 +218,14 @@ function refInfo(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer {
   return sha === undefined ? NOT_FOUND() : { ref: `refs/heads/${m[2]}`, object: { sha } };
 }
 
+/** The head branch a compare names, given as a branch or as the sha it points to. */
+const compareBranch = (s: FakeBoardState, name: string): string | undefined =>
+  s.heads[name] !== undefined ? name : Object.keys(s.heads).find((b) => s.heads[b] === name);
+
 function compareInfo(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer {
-  if (s.heads[m[3]!] === undefined) return NOT_FOUND();
-  const { aheadBy, files } = s.compare[m[3]!] ?? { aheadBy: 0, files: [] };
+  const branch = compareBranch(s, m[3]!);
+  if (branch === undefined) return NOT_FOUND();
+  const { aheadBy, files } = s.compare[branch] ?? { aheadBy: 0, files: [] };
   return {
     status: aheadBy > 0 ? 'ahead' : 'identical',
     ahead_by: aheadBy,
@@ -266,6 +273,7 @@ function ghPr(s: FakeBoardState, p: FakePr): Record<string, unknown> {
   const headName = p.headRepository.split('/')[1] ?? '';
   return {
     ...p,
+    headRefOid: p.headRefOid ?? s.heads[p.headRefName] ?? '',
     headRepository: { id: 'R_head', name: headName, nameWithOwner: p.headRepository },
     closingIssuesReferences: closing,
   };

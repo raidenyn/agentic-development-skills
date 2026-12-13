@@ -557,6 +557,34 @@ export interface PrRef {
   mergedAt: string | null;
 }
 
+/** One pull request as `gh pr view` prints it, with the fields the run asked for. */
+export interface PrView {
+  url: string;
+  number: number;
+  state: 'OPEN' | 'MERGED' | 'CLOSED';
+  isDraft?: boolean;
+  mergeable?: string;
+  headRefOid: string;
+  headRefName: string;
+  headRepository: string;
+  isCrossRepository: boolean;
+  mergedAt: string | null;
+  /** Numbers of the issues of the pull request's own repository that it closes. */
+  closes: number[];
+  autoMergeRequest?: unknown;
+  body?: string;
+  comments?: unknown[];
+  reviews?: unknown[];
+}
+
+/** The checks of a plan `done`: the one change folder, or why the run stops. */
+export type PlanCheck = { ok: true; change: string } | { ok: false; reason: string };
+/** The checks of an implement `done`: the route to take. */
+export type ImplementCheck =
+  | { route: 'open'; pr: PrRef }
+  | { route: 'merged'; pr: PrRef }
+  | { route: 'stop'; reason: string };
+
 export type Found = { kind: 'none' } | { kind: 'many'; count: number } | { kind: 'one'; pr: PrRef };
 
 /** Everything the look read; `judgeLook` decides on it without touching the outside. */

@@ -17,7 +17,7 @@ export function selectClosing(list: readonly PrRef[], repo: string, branch: stri
 }
 
 // The numbers of the closing references that belong to `repo`.
-function closesIn(refs: unknown, repo: string): number[] {
+export function closesIn(refs: unknown, repo: string): number[] {
   const wanted = repo.toLowerCase();
   const list = Array.isArray(refs) ? refs : [];
   return list
