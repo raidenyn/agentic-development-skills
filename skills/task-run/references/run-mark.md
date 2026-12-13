@@ -42,7 +42,7 @@ jq --arg model "$refreshed" 'if .phase != "plan" or .handoff == "plan-reported" 
   | .reviewModel = (if $model == "none" then null else $model end)' "$mark" > "$mark.tmp" && mv "$mark.tmp" "$mark" || { rm -f "$mark.tmp"; false; }
 ```
 
-In a [workflow run](workflow-run.md), write the whole mark with this command instead, at the start and at the apply instruction. It writes `run`, the `Run:` value, in place of `conductorThread`, and every other field as above:
+In a [workflow run](workflow-run.md), write the whole mark with this command instead, at every instruction that writes the mark. It writes `run`, the `Run:` value, in place of `conductorThread`, and every other field as above:
 
 ```bash
 run='<Run>'; mark="$(git rev-parse --git-dir)/agent-harness/conductor-run.json"; mkdir -p "$(dirname "$mark")"

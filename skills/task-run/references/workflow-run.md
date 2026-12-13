@@ -72,11 +72,11 @@ Ask the owner by returning `question`; never wait for the owner inside a turn. P
 1. In the mark, with the command of [run-mark.md](run-mark.md) that starts `asked='<Question>';`: it sets `handoff` to `step-question` and `question` to the question's short text.
 2. In the change's brainstorm, as [Ask](ask-owner-github.md#ask) step 6 says.
 
-Then return the `question` result. Where the decision policy says to ask as `task-run` says, a workflow run returns `question` as well. The issue copy and the label `blocked` that the policy's Ask row names for a conductor run are not made by the thread; the run makes them, and the pull request that added this path records that.
+Then return the `question` result. Where the decision policy says to ask as `task-run` says, a workflow run returns `question` as well. The issue copy and the label `blocked` that the policy's Ask row names for a conductor run are not made by the thread; the run makes them.
 
 **Reset.** Every message of the run that starts task work (an answer, a continue message, the apply message) first sets `handoff` and `question` back to `null`, before the work. The answer and continue messages do it with the reset command of [run-mark.md](run-mark.md), the one that starts `reset=null;`; the apply message does it with its rewrite of the mark.
 
-**The answer.** Before changing anything, check that the answer message is the run's: its `Run:` line equals the mark's `run`, and its `Launch key:` line equals the mark's `launchKey`. Then reset the mark, and record the answer: add it to the question's brainstorm entry, as [Answer](ask-owner-github.md#answer) step 5 says. Post no answer comment and change no label. Then go on in the phase. When the answer says the owner took the task over, record the answer, do no further task work, record `step-stopped` and return `{"kind":"stopped","reason":"taken over"}`.
+**The answer.** Before changing anything, check that the answer message is the run's: its `Run:` line equals the mark's `run`, and its `Launch key:` line equals the mark's `launchKey`. When either differs, change nothing and return `stopped` with the reason. Otherwise reset the mark, and record the answer: add it to the question's brainstorm entry, as [Answer](ask-owner-github.md#answer) step 5 says. Post no answer comment and change no label. Then go on in the phase. When the answer says the owner took the task over, record the answer, do no further task work, record `step-stopped` and return `{"kind":"stopped","reason":"taken over"}`.
 
 ## Plain stops
 
@@ -90,7 +90,7 @@ Do task work only on a message of the run: one whose `Run:` line equals the mark
 - **A host notice** that your waited work ended is handled as [No report and no watch](#no-report-and-no-watch) says.
 - **The fresh-session message**, with its `Run:` and `Switch:` lines, is queued by the run's switcher, and the host may show it as a person's. Answer it by its form, whatever its role: reply `ready`, call no tool and give no result. The run confirms it from its side.
 
-Where the agent's provider does not show a message's role, the `Run:` line, matched against the mark's `run` after the first message, is the only check. The pull request that added this path records that limit for such a provider.
+Where the agent's provider does not show a message's role, the `Run:` line, matched against the mark's `run` after the first message, is the only check.
 
 ## One pull request and follow-ups
 
