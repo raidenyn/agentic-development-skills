@@ -10,7 +10,7 @@ import { pathToFileURL } from 'node:url';
 import { after, test } from 'node:test';
 import { ASSETS } from '../../support/assets.mts';
 import { fakeOpencodeServer } from '../../support/opencode.mts';
-import { runNode, until } from '../../support/process.mts';
+import { HANG_GUARD_MS, runNode, until } from '../../support/process.mts';
 import { tempDir } from '../../support/temp.mts';
 import { installBoth, markAgentEdited, verifyRepo } from '../../support/verify.mts';
 import type { TempDir } from '../../support/temp.mts';
@@ -161,7 +161,7 @@ const named = (receiver: { requests: Received[] }, name: string): any[] =>
 
 const verifyRecords = (receiver: { requests: Received[] }) => named(receiver, 'harness.verify_run');
 
-async function waitForRecords(receiver: { requests: Received[] }, count: number, ms = 8000): Promise<void> {
+async function waitForRecords(receiver: { requests: Received[] }, count: number, ms = HANG_GUARD_MS): Promise<void> {
   await until(() => verifyRecords(receiver).length >= count, ms, `${count} verify_run records`);
 }
 
@@ -327,7 +327,7 @@ test('block fields: a charged block, then the per-failure limit', async () => {
     const res = await claude(r, home, stopPayload(r));
     assert.equal(res.code, 0, res.stderr);
   }
-  await waitForRecords(receiver, 4, 10000);
+  await waitForRecords(receiver, 4);
   const records = verifyRecords(receiver);
   const charged = records.slice(0, 3).map((record) => valuesOf(record).block_n?.intValue);
   assert.deepEqual(charged, ['1', '2', '3']);
@@ -564,7 +564,7 @@ test('opencode: a queued turn end keeps its completion time', async () => {
       server.emit('session.execution.started', ROOT);
       server.emit('session.execution.succeeded', ROOT, {}, first);
       server.emit('session.execution.succeeded', ROOT, {}, second);
-      await waitForRecords(receiver, 2, 15000);
+      await waitForRecords(receiver, 2);
       assert.deepEqual(
         verifyRecords(receiver).map((record) => record.timeUnixNano),
         [first, second].map((created) => `${created}000000`),
@@ -573,7 +573,7 @@ test('opencode: a queued turn end keeps its completion time', async () => {
 
       const before = Date.now();
       server.emit('session.execution.succeeded', ROOT, {}, null);
-      await waitForRecords(receiver, 3, 15000);
+      await waitForRecords(receiver, 3);
       const late = verifyRecords(receiver)[2];
       assert.equal(valueText(late, 'time_source'), 'receipt-late');
       // BigInt keeps the millisecond exact: the nanosecond value exceeds 2^53.
@@ -653,7 +653,7 @@ test('a command that outlives its timeout reports exit_kind timeout', async () =
 
   const res = await claude(r, home, stopPayload(r));
   assert.equal(res.code, 0, res.stderr);
-  await waitForRecords(receiver, 1, 8000);
+  await waitForRecords(receiver, 1);
   const record = verifyRecords(receiver)[0];
   assert.equal(valueText(record, 'status'), 'failed');
   assert.equal(valueText(record, 'exit_kind'), 'timeout');

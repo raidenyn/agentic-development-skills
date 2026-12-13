@@ -21,7 +21,7 @@ import { after, test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ASSETS } from '../../support/assets.mts';
 import { tempRepo } from '../../support/temp.mts';
-import { until } from '../../support/process.mts';
+import { HANG_GUARD_MS, until } from '../../support/process.mts';
 import { GATE_SOURCE } from '../../support/head-review-gate.mts';
 
 const lib = (file: any) => import(pathToFileURL(join(ASSETS.hookedRules, 'lib', file)).href);
@@ -1381,7 +1381,7 @@ test('a stray FIFO on the lock path is taken over without being read', async (t)
     if (existsSync(dir + '/ledger.lock')) process.exit(3);
   `;
   execFileSync(process.execPath, ['--input-type=module', '-e', script], {
-    timeout: 10000,
+    timeout: HANG_GUARD_MS,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   assert.equal(existsSync(lockPath(r)), false, 'the stray artifact is unlinked, not left behind');

@@ -8,7 +8,7 @@ import { readHarnessConfig } from '../../src/shared/lib/config.mts';
 import { ASSETS } from './assets.mts';
 import { sessionStateDir, toolStateDir } from '../../src/shared/lib/state.mts';
 import type { EventPayload, Handler, WorkerContext } from '../../src/shared/lib/handler.types.mts';
-import { directSpawn, runNode } from './process.mts';
+import { HANG_GUARD_MS, directSpawn, runNode } from './process.mts';
 import { tempDir, tempRepo, type TempDir, type TempRepo } from './temp.mts';
 
 export const VERIFY_SH = `#!/bin/sh
@@ -193,7 +193,7 @@ export async function fire(
 
 export function proofCtx(
   r: { dir: string },
-  { budgetMs = 10000, host = 'claude-code', sessionId = 's1' } = {},
+  { budgetMs = HANG_GUARD_MS, host = 'claude-code', sessionId = 's1' } = {},
 ): WorkerContext {
   return {
     repoRoot: r.dir,

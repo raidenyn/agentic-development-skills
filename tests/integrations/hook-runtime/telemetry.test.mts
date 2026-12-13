@@ -17,7 +17,7 @@ import { createRuntime } from '../../../src/hook-runtime/lib/runtime.mts';
 import { installHookRuntime, installTool } from '../../../src/shared/lib/install.mts';
 import { ASSETS } from '../../support/assets.mts';
 import { fakeOpencodeServer } from '../../support/opencode.mts';
-import { runNode, until } from '../../support/process.mts';
+import { HANG_GUARD_MS, runNode, until } from '../../support/process.mts';
 import { linkedWorktree, tempDir, tempRepo } from '../../support/temp.mts';
 import type { TempDir, TempRepo } from '../../support/temp.mts';
 
@@ -174,7 +174,7 @@ function runBounded(
     cwd,
     env,
     input,
-    timeoutMs = 3000,
+    timeoutMs = HANG_GUARD_MS,
   }: { cwd?: string; env?: NodeJS.ProcessEnv; input?: string; timeoutMs?: number } = {},
 ): Promise<{ code: number | null; stderr: string; timedOut: boolean }> {
   return new Promise((resolve) => {
@@ -205,7 +205,7 @@ function runInstalledClaudeBounded(
   repo: string,
   home: string,
   payload: unknown,
-  timeoutMs = 3000,
+  timeoutMs = HANG_GUARD_MS,
 ): Promise<{ code: number | null; stderr: string; timedOut: boolean }> {
   return runBounded([process.execPath, join(repo, '.agents', 'harness', 'hook-runtime', 'claude.mjs')], {
     cwd: repo,
@@ -689,7 +689,6 @@ test('opencode: a FIFO at the settings path lets the prompt hook finish', async 
   const out = await runBounded([process.execPath, '--disable-warning=ExperimentalWarning', script], {
     cwd: repo.dir,
     env: { ...process.env, HOME: home.dir, XDG_CACHE_HOME: join(home.dir, '.cache') },
-    timeoutMs: 3000,
   });
   const elapsed = performance.now() - started;
   assert.equal(out.timedOut, false, 'the child returned instead of blocking on the FIFO');
@@ -733,7 +732,6 @@ test('opencode: a FIFO SKILL.md does not block the report', async (t) => {
   const out = await runBounded([process.execPath, '--disable-warning=ExperimentalWarning', script], {
     cwd: repo.dir,
     env: { ...process.env, HOME: home.dir, XDG_CACHE_HOME: join(home.dir, '.cache') },
-    timeoutMs: 3000,
   });
   assert.equal(out.timedOut, false, 'the child returned instead of blocking on the FIFO');
   assert.equal(out.code, 0, out.stderr);
@@ -767,10 +765,11 @@ test('opencode: a SKILL.md replaced by a FIFO does not block the report', async 
       '',
     ].join('\n'),
   );
-  const out = await runBounded(
-    [process.execPath, '--disable-warning=ExperimentalWarning', join(home.dir, 'opencode-fifo-replaced-child.mts')],
-    { timeoutMs: 3000 },
-  );
+  const out = await runBounded([
+    process.execPath,
+    '--disable-warning=ExperimentalWarning',
+    join(home.dir, 'opencode-fifo-replaced-child.mts'),
+  ]);
   assert.equal(out.timedOut, false, 'the child returned instead of blocking on the FIFO');
   assert.equal(out.code, 0, out.stderr);
   assert.equal(readFileSync(outFile, 'utf8'), '0.9.0');

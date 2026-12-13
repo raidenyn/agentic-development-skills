@@ -131,9 +131,20 @@ export function directSpawn(argv: readonly string[], opts: SpawnOptions = {}): P
   });
 }
 
-/** Waits until `fn` is truthy or `ms` elapses (then throws). Integration only: uses the wall clock. */
-export async function until(fn: () => unknown, ms = 4000, what = 'condition'): Promise<void> {
-  const end = Date.now() + ms;
+/**
+ * The hang guard for every wait and child timeout whose expiry fails a test. It only ends a hung
+ * test: no test decides anything from a shorter wall-clock window.
+ */
+export const HANG_GUARD_MS = 30_000;
+
+/**
+ * Waits until `fn` is truthy or the limit elapses (then throws). The limit is a hang guard: `ms`
+ * defaults to `HANG_GUARD_MS` and a smaller value is raised to it, so a short argument cannot make
+ * a wait fail working code. Integration only: uses the wall clock.
+ */
+export async function until(fn: () => unknown, ms = HANG_GUARD_MS, what = 'condition'): Promise<void> {
+  const limit = Math.max(ms, HANG_GUARD_MS);
+  const end = Date.now() + limit;
   while (Date.now() < end) {
     if (await fn()) return;
     await new Promise((r) => setTimeout(r, 5));

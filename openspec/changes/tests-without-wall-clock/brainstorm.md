@@ -247,6 +247,9 @@ Source: criteria
 
 - Plan review (per-artifact, reviewer opus): 3 rounds, clean on round 3 (no critical or high); its low
   findings fixed. PR-bound items are collected here under "Decided without you" during apply.
+- Harness contract (Task 9, after test 1.2 changed a fingerprinted file): "Test-only change to
+  tests/integrations/verify-gate/contract.test.mts: contract.json unchanged, no eventVersion bump,
+  stored events and the agent-stats parser unaffected."
 
 ## Open Questions
 

@@ -20,7 +20,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { installTool } from '../../../src/shared/lib/install.mts';
 import { createRuntime, loadHandlers } from '../../../src/hook-runtime/lib/runtime.mts';
 import { killGroups, resolveCommand, SPAWN_BARRIER, startWorker } from '../../../src/hook-runtime/lib/supervisor.mts';
-import { until } from '../../support/process.mts';
+import { HANG_GUARD_MS, until } from '../../support/process.mts';
 import { tempRepo } from '../../support/temp.mts';
 
 const runtime = (...args: any[]): any => (createRuntime as any)(...args);
@@ -350,7 +350,7 @@ test('the barrier exits 125 and runs nothing on EOF', () => {
   try {
     const r = spawnSync('/bin/sh', ['-c', SPAWN_BARRIER, 'agent-harness-spawn', 'sh', '-c', 'touch "$0"', mark], {
       stdio: ['ignore', 'pipe', 'pipe', fd],
-      timeout: 5000,
+      timeout: HANG_GUARD_MS,
     });
     assert.equal(r.status, 125);
     assert.equal(existsSync(mark), false);

@@ -6,7 +6,7 @@ import { existsSync, realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { test } from 'node:test';
 import { ASSETS } from '../../support/assets.mts';
-import { runNode } from '../../support/process.mts';
+import { HANG_GUARD_MS, runNode, until } from '../../support/process.mts';
 import { linkedWorktree, tempRepo } from '../../support/temp.mts';
 
 test('tempRepo creates a committed repo', async () => {
@@ -42,4 +42,14 @@ test('linkedWorktree creates a worktree that shares the common dir', async () =>
     await repo.cleanup();
     await wt.cleanup();
   }
+});
+
+// `until`'s limit is a hang guard: a short one is raised, so a wait that turns true after a few
+// polls resolves instead of failing at the short number.
+test('until raises a short limit to the hang guard', async () => {
+  assert.equal(HANG_GUARD_MS, 30_000);
+  let polls = 0;
+  const fn = () => ++polls >= 3;
+  await until(fn, 1, 'x');
+  assert.equal(polls, 3);
 });

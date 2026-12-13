@@ -11,7 +11,7 @@ import type { Server } from 'node:http';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { ASSETS } from '../../support/assets.mts';
-import { until } from '../../support/process.mts';
+import { HANG_GUARD_MS, until } from '../../support/process.mts';
 import { tempDir } from '../../support/temp.mts';
 import { installBoth, verifyRepo } from '../../support/verify.mts';
 import type { TempDir } from '../../support/temp.mts';
@@ -172,7 +172,7 @@ const named = (receiver: { requests: Received[] }, name: string): any[] =>
 
 const verifyRecords = (receiver: { requests: Received[] }) => named(receiver, 'harness.verify_run');
 
-async function waitForRecords(receiver: { requests: Received[] }, count: number, ms = 8000): Promise<void> {
+async function waitForRecords(receiver: { requests: Received[] }, count: number, ms = HANG_GUARD_MS): Promise<void> {
   await until(() => verifyRecords(receiver).length >= count, ms, `${count} verify_run records`);
 }
 
@@ -317,7 +317,7 @@ function groupStopped(pid: number): boolean {
 }
 
 /** Waits until every recorded process group is gone, and returns the ones still alive. */
-async function groupsAliveAfter(pids: number[], ms = 8000): Promise<number[]> {
+async function groupsAliveAfter(pids: number[], ms = HANG_GUARD_MS): Promise<number[]> {
   const end = Date.now() + ms;
   let alive = pids.filter((pid) => !groupStopped(pid));
   while (alive.length > 0 && Date.now() < end) {
