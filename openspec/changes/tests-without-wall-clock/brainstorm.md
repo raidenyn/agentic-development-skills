@@ -258,6 +258,26 @@ Source: criteria
   absent before it waited, and the three `setImmediate` turns in `opencode.test.mts`'s negative check
   have no comment tying them to the fake's delivery. Both are low findings left to the whole-branch
   review.
+- Task 7 (rewritten rule patterns): the table `rewritten patterns match the same commands` in
+  `delivery.test.mts` passed on the old sources with these rows marked as changing and passes on the
+  rewritten sources with them flipped. Dropped:
+  - a prefix word or option value with an unquoted `;`, `&` or `|`: `nice -n 1;x git commit`,
+    `timeout 5;x gh pr create`, `git -C a;b commit`, `A=x;y rg`, `git -C a;b push`;
+  - the command's words separated by a newline: `git\ncommit`, `git -C x\ncommit`, `gh pr\ncreate`
+    (the commit gate and the reminder gate), `pnpm\nrun build`, `node scripts/harness-contract.mts\nacknowledge`;
+  - a value holding a substitution with a separator, a parenthesis or a nested substitution:
+    `git -C "$(a; b)" commit`, `gh -R "$(echo $(x))" pr merge 5`;
+  - a quoted value spanning a newline (`git -c x="a\nb" commit`) and an unquoted value holding a plain
+    parenthesis (`git -c x=a(b) commit`);
+  - a value holding a backtick substitution: `` git -C `pwd` commit ``, `` gh -R `catr` pr merge 5 ``,
+    `` git -C `pwd` push ``. The head-review gap the owner accepted (specs review round 2) is
+    `` gh -R `catr` pr merge 5 ``: before, the gate matched and the fail-closed reader denied it; after
+    the rewrite the command runs without the head-review check. A backtick value with a space
+    (`` gh -R `cat r` pr merge 5 ``, the spec's `` `echo a/b` `` form) had never matched, so its table
+    row is unchanged.
+  Gained: `env A=$(b) git commit` and `env A=$(b) git push`, which the old value class dropped at the
+  `(`. The push rule and its exempt in `repo-push-verified.md` are untouched (the exempt's exact source
+  is still pinned).
 
 ## Open Questions
 

@@ -27,6 +27,7 @@ import { GATE_SOURCE } from '../../support/head-review-gate.mts';
 const lib = (file: any) => import(pathToFileURL(join(ASSETS.hookedRules, 'lib', file)).href);
 const { decide, capped, promptSkill, CONTEXT_CAP, requiredRules, requiresDenial, PROOF_RESERVE_MS } =
   await lib('deliver.mjs');
+const { maskCommand } = await lib('mask.mjs');
 const { acquireLedgerLock, withLedger, readLedger, bump, COMPACTIONS_FILE, LOCK_FILE } = await lib('ledger.mjs');
 const { loadRules, parseRule, RULES_DIR } = await lib('rules.mjs');
 const { sessionDir, SESSION_FILE } = await lib('session.mjs');
@@ -518,6 +519,208 @@ test('shipped patterns have no backtracking blow-up', () => {
         assert.equal(matched, false, label);
         assert.ok(elapsed < 100, `${label} took ${elapsed} ms`);
       }
+    }
+  }
+});
+
+// ---- the rewritten patterns (design D2) --------------------------------------------------------
+
+interface PatternRow {
+  command: string;
+  /** Whether the pattern matches after the rewrite. */
+  matches: boolean;
+  /** A row design D2 says the rewrite changes: the only rows allowed to differ between sources. */
+  changes?: true;
+}
+
+interface PatternTable {
+  kind: 'gate' | 'command' | 'requires';
+  rows: PatternRow[];
+}
+
+// Every command design D2 and the hooked-rules-delivery delta spec name for the 9 rewritten
+// patterns (tasks 5.2 to 5.4). `requires` gates run per segment, as `requiredRules` splits them;
+// every other gate and command runs on the whole masked command.
+const PATTERN_TABLES: Record<string, PatternTable> = {
+  'repo-commit-types.md': {
+    kind: 'gate',
+    rows: [
+      { command: 'pnpm run check && git commit -m "fix: x"', matches: true },
+      { command: 'if git commit -m "fix: x"; then :; fi', matches: true },
+      { command: 'git -c user.name="A B" commit -m "fix: x"', matches: true },
+      { command: 'git -C sub commit -m "fix: x"', matches: true },
+      // Masked: the substitution survives, the quoted text around it does not.
+      { command: 'git -C "$(git rev-parse --show-toplevel)" commit -m x', matches: true },
+      { command: 'git -C $(pwd) commit -m x', matches: true },
+      { command: '(git commit -m x)', matches: true },
+      { command: 'x=$(git commit -m x)', matches: true },
+      { command: 'echo; git commit -m x', matches: true },
+      { command: '`git commit -m x`', matches: true },
+      { command: '/usr/bin/git commit -m x', matches: true },
+      { command: 'nice -n 1 git commit -m x', matches: true },
+      { command: 'timeout 5 git commit -m x', matches: true },
+      { command: 'gh pr create --title x', matches: true },
+      { command: 'gh pr edit', matches: true },
+      { command: 'git log --grep commit', matches: false },
+      { command: 'echo "git log, then pick a commit"', matches: false },
+      {
+        command: 'python3 - <<\'EOF\'\nprint("run git log -S X to find the commit")\nEOF',
+        matches: false,
+      },
+      { command: 'gh pr view', matches: false },
+      { command: 'gh pr createx', matches: false },
+      { command: 'nice -n 1;x git commit', matches: false, changes: true },
+      { command: 'timeout 5;x gh pr create', matches: false, changes: true },
+      { command: 'git -C a;b commit', matches: false, changes: true },
+      { command: 'git\ncommit', matches: false, changes: true },
+      { command: 'git -C x\ncommit', matches: false, changes: true },
+      { command: 'gh pr\ncreate', matches: false, changes: true },
+      { command: 'git -C "$(a; b)" commit', matches: false, changes: true },
+      { command: 'git -c x="a\nb" commit', matches: false, changes: true },
+      { command: 'git -C `pwd` commit', matches: false, changes: true },
+      { command: 'git -c x=a(b) commit', matches: false, changes: true },
+      { command: 'env A=$(b) git commit', matches: true, changes: true },
+      { command: ';a'.repeat(30000), matches: false },
+      { command: '('.repeat(60000), matches: false },
+      { command: `git ${'-c a=b '.repeat(26)}status`, matches: false },
+    ],
+  },
+  'repo-harness-event-contract.md': {
+    kind: 'gate',
+    rows: [
+      { command: 'node scripts/harness-contract.mts acknowledge --note "x"', matches: true },
+      { command: '/usr/bin/node scripts/harness-contract.mts acknowledge', matches: true },
+      { command: 'env A=1 node scripts/harness-contract.mts acknowledge', matches: true },
+      { command: 'node scripts/harness-contract.mts check', matches: false },
+      { command: 'echo "node scripts/harness-contract.mts acknowledge"', matches: false },
+      { command: 'node scripts/harness-contract.mts\nacknowledge', matches: false, changes: true },
+    ],
+  },
+  'repo-harness-tools.md': {
+    kind: 'command',
+    rows: [
+      { command: 'pnpm run build', matches: true },
+      { command: 'pnpm build', matches: true },
+      { command: 'pnpm run harness:update', matches: true },
+      { command: 'cd x && pnpm run build', matches: true },
+      { command: 'timeout 5 pnpm run build', matches: true },
+      { command: 'pnpm run check', matches: false },
+      { command: "echo 'pnpm run build'", matches: false },
+      { command: 'pnpm run buildx', matches: false },
+      { command: 'pnpm\nrun build', matches: false, changes: true },
+    ],
+  },
+  'repo-head-review-ready.md': {
+    kind: 'requires',
+    rows: [
+      { command: 'gh pr ready 5', matches: true },
+      { command: 'if gh pr ready 5; then :; fi', matches: true },
+      { command: '`gh pr ready 5`', matches: true },
+      { command: 'x=$(gh pr merge 5 --auto)', matches: true },
+      { command: "gh pr -R 'a/b' merge 5 --auto", matches: true },
+      { command: 'gh -R a/b pr merge 5 --auto', matches: true },
+      { command: 'gh -Ra/b pr merge 5', matches: true },
+      { command: 'gh -R=a/b pr merge 5', matches: true },
+      { command: 'gh -Rowner/repo pr merge 5', matches: true },
+      { command: 'gh -R=owner/repo pr merge 5', matches: true },
+      { command: 'gh -R "$(cat r)" pr merge 5', matches: true },
+      { command: "gh -R 'a/b' pr merge 5", matches: true },
+      { command: 'gh --repo a/b pr ready 5', matches: true },
+      { command: 'gh pr --repo=a/b merge 5', matches: true },
+      { command: 'echo --undo $(gh pr merge 5 --auto)', matches: true },
+      { command: 'gh pr ready 5 --undo', matches: false },
+      { command: '$(gh pr ready 5 --undo)', matches: false },
+      { command: '`gh pr ready 5 --undo`', matches: false },
+      { command: 'gh pr merge 5 --disable-auto', matches: false },
+      { command: 'git commit -m "gh pr ready"', matches: false },
+      { command: 'grep "gh pr merge" notes.md', matches: false },
+      { command: 'gh pr view 5', matches: false },
+      { command: 'gh -R `catr` pr merge 5', matches: false, changes: true },
+      { command: 'gh -R `echo a/b` pr merge 5', matches: false },
+      { command: 'gh -R "$(echo $(x))" pr merge 5', matches: false, changes: true },
+      // The head-review "Long command stays fast" scenario.
+      { command: ';a'.repeat(30000), matches: false },
+      { command: '('.repeat(60000), matches: false },
+      { command: `gh pr ${'-R x '.repeat(26)}`, matches: false },
+    ],
+  },
+  'repo-search-first.md': {
+    kind: 'gate',
+    rows: [
+      { command: 'grep -rn foo .', matches: true },
+      { command: 'grep -Rn foo .', matches: true },
+      { command: 'grep --recursive foo .', matches: true },
+      { command: 'rg foo', matches: true },
+      { command: 'git grep foo', matches: true },
+      { command: '/usr/bin/grep -rn foo', matches: true },
+      { command: '/usr/bin/rg foo', matches: true },
+      { command: 'X=1 grep -rn foo', matches: true },
+      { command: 'X=1 rg foo', matches: true },
+      { command: 'echo; /usr/bin/grep -rn foo', matches: true },
+      { command: 'echo; X=1 grep -rn foo', matches: true },
+      { command: 'echo; /usr/bin/rg foo', matches: true },
+      { command: 'echo; X=1 rg foo', matches: true },
+      { command: '(rg foo)', matches: true },
+      { command: 'grep -n foo .', matches: false },
+      { command: 'echo "grep -rn foo"', matches: false },
+      { command: 'git log --grep foo', matches: false },
+      { command: 'A=x;y rg', matches: false, changes: true },
+    ],
+  },
+  'superspec-reminder.md': {
+    kind: 'gate',
+    rows: [
+      { command: 'gh pr create --title x', matches: true },
+      { command: 'gh pr ready', matches: true },
+      { command: 'gh pr view', matches: false },
+      { command: 'gh pr createx', matches: false },
+      { command: 'git status', matches: false },
+      { command: 'gh pr\ncreate', matches: false, changes: true },
+    ],
+  },
+};
+
+const REMINDER_COMMANDS: PatternRow[] = [
+  { command: 'git push origin main', matches: true },
+  { command: 'git push', matches: true },
+  { command: 'git -c x=$(y) push', matches: true },
+  { command: 'x=$(git push)', matches: true },
+  { command: 'echo; git push', matches: true },
+  { command: 'git push --dry-run', matches: true },
+  { command: 'echo git push', matches: false },
+  { command: 'git status; echo push', matches: false },
+  { command: 'git -C a;b push', matches: false, changes: true },
+  { command: 'git -C `pwd` push', matches: false, changes: true },
+  { command: 'env A=$(b) git push', matches: true, changes: true },
+  { command: 'openspec instructions apply --change x', matches: true },
+  { command: 'npx openspec instructions apply', matches: true },
+  { command: 'pnpm exec openspec instructions apply', matches: true },
+  { command: 'cd sub && openspec instructions apply', matches: true },
+  { command: "grep -n 'openspec instructions' README.md", matches: false },
+  { command: 'openspec instructionsx', matches: false },
+];
+
+/** Whether the rule's pattern of the table's kind matches, on the masked command as the handler sees it. */
+function patternMatches(rule: any, kind: PatternTable['kind'], command: string): boolean {
+  if (kind === 'requires') return requiredRules([rule], command).length > 0;
+  const patterns = kind === 'gate' ? rule.gates : rule.commands;
+  const masked = maskCommand(command);
+  return patterns.some((pattern: any) => pattern.regex.test(masked));
+}
+
+// The two runs of this table (tasks 5.2 and 5.3): on the old sources it passed with the `changes`
+// rows flipped, and on the rewritten sources every row asserts `matches` as written.
+test('rewritten patterns match the same commands', () => {
+  const tables: (PatternTable & { name: string })[] = Object.entries(PATTERN_TABLES).map(([name, table]) => ({
+    name,
+    ...table,
+  }));
+  tables.push({ name: 'superspec-reminder.md', kind: 'command', rows: REMINDER_COMMANDS });
+  for (const table of tables) {
+    const rule = repoRule(table.name);
+    for (const row of table.rows) {
+      const label = `${table.name} (${table.kind}): ${JSON.stringify(row.command)}`;
+      assert.equal(patternMatches(rule, table.kind, row.command), row.matches, label);
     }
   }
 });
