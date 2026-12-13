@@ -113,9 +113,10 @@ test('a re-install first removes the old entry and still writes the entry last',
   assert.equal(await nodeFs.readFile(join(dir.dir, 'project-conductor.mjs'), 'utf8'), ENTRY);
 });
 
-test('a second install removes a file the new source dropped', async () => {
+test('a second install removes a file the new source dropped', async (t) => {
   const dir = await tempDir();
   const s = await source({ 'm/lib/old.mjs': 'old\n' });
+  t.after(() => Promise.all([dir.cleanup(), s.cleanup()]));
   await install(dir.dir, s.src, idle());
   assert.equal(await exists(join(dir.dir, 'project-conductor/lib/old.mjs')), true);
   await nodeFs.rm(join(s.src.modulesDir, 'lib/old.mjs'));
