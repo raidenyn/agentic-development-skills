@@ -31,7 +31,11 @@ test('the reads decode through the board functions', async () => {
   assert.ok('status' in board.fields);
   assert.ok('nameWithOwner' in (await readRepo(gh, REPO)));
   assert.equal(await agentLogin(gh), 'agent-bot');
-  assert.deepEqual(await compareChanges(gh, REPO, 'main', 'feat/x'), { aheadBy: 0, addedChangeFolders: [] });
+  assert.deepEqual(await compareChanges(gh, REPO, 'main', 'feat/x'), {
+    aheadBy: 0,
+    addedChangeFolders: [],
+    filesComplete: true,
+  });
   const { items } = await rereadIssue(gh, REPO, 1, 'PVT_kwHOD4ARxs4BvpTS');
   assert.equal(items[0]?.content.title, 'Add a greet function');
 });

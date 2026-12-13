@@ -58,7 +58,9 @@ export async function checkPlanDone(deps, facts, _done, threadId, head) {
   if (board !== null) return { ok: false, reason: board };
   const branch = await branchReason(deps, facts, head);
   if (branch !== null) return { ok: false, reason: branch };
-  const { addedChangeFolders } = await compareChanges(deps.gh, facts.repo, facts.defaultBranch, head);
+  const { addedChangeFolders, filesComplete } = await compareChanges(deps.gh, facts.repo, facts.defaultBranch, head);
+  if (!filesComplete)
+    return { ok: false, reason: 'the branch changes 300 files or more, so its change folders cannot be counted' };
   const [change] = addedChangeFolders;
   if (addedChangeFolders.length !== 1 || change === undefined) {
     return { ok: false, reason: `the branch adds ${addedChangeFolders.length} change folders, not one` };

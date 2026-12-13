@@ -319,6 +319,7 @@ test('compareChanges counts one added change folder in the fixture', async () =>
   assert.deepEqual(await compareChanges(gh, 'o/r', 'main', 'fixture-compare'), {
     aheadBy: 1,
     addedChangeFolders: ['add-greet'],
+    filesComplete: true,
   });
 });
 
@@ -332,9 +333,31 @@ test('compareChanges ignores archive, other statuses and other paths, and lists 
     { filename: 'src/openspec/changes/z/a.md', status: 'added' },
   ];
   const gh = fakeCaller([[/^api repos\//, { stdout: JSON.stringify({ ahead_by: 3, files }) }]]);
-  assert.deepEqual(await compareChanges(gh, 'o/r', 'main', 'b'), { aheadBy: 3, addedChangeFolders: ['new'] });
+  assert.deepEqual(await compareChanges(gh, 'o/r', 'main', 'b'), {
+    aheadBy: 3,
+    addedChangeFolders: ['new'],
+    filesComplete: true,
+  });
   const archived = fakeCaller([[/^api repos\//, { stdout: JSON.stringify({ ahead_by: 1, files: [files[0]] }) }]]);
-  assert.deepEqual(await compareChanges(archived, 'o/r', 'main', 'b'), { aheadBy: 1, addedChangeFolders: [] });
+  assert.deepEqual(await compareChanges(archived, 'o/r', 'main', 'b'), {
+    aheadBy: 1,
+    addedChangeFolders: [],
+    filesComplete: true,
+  });
+});
+
+test('compareChanges marks a file list at the 300-file cap as maybe cut', async () => {
+  const files = Array.from({ length: 300 }, (_, i) => ({ filename: `src/f${i}.ts`, status: 'added' }));
+  const gh = fakeCaller([[/^api repos\//, { stdout: JSON.stringify({ ahead_by: 2, files }) }]]);
+  assert.equal((await compareChanges(gh, 'o/r', 'main', 'b')).filesComplete, false);
+  const fewer = fakeCaller([[/^api repos\//, { stdout: JSON.stringify({ ahead_by: 2, files: files.slice(1) }) }]]);
+  assert.equal((await compareChanges(fewer, 'o/r', 'main', 'b')).filesComplete, true);
+});
+
+test('a repository with more than one slash is refused before any call', async () => {
+  const gh = fakeCaller([]);
+  await assert.rejects(rereadIssue(gh, 'a/b/c', 1, PROJECT), /not a repository: a\/b\/c/);
+  assert.deepEqual(gh.calls, []);
 });
 
 test('compareChanges throws on a failure and on an answer without ahead_by', async () => {

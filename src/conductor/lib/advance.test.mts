@@ -98,6 +98,16 @@ test('a plan done is refused with no change folder', async () => {
   assert.deepEqual(await plan(s), { ok: false, reason: 'the branch adds 0 change folders, not one' });
 });
 
+test('a plan done is refused when the comparison lists 300 files, which may be cut', async () => {
+  const s = setup('plan');
+  const others = Array.from({ length: 299 }, (_, i) => ({ filename: `src/f${i}.ts`, status: 'added' }));
+  s.state.compare[BRANCH] = { aheadBy: 1, files: [CHANGE_FILE, ...others] };
+  assert.deepEqual(await plan(s), {
+    ok: false,
+    reason: 'the branch changes 300 files or more, so its change folders cannot be counted',
+  });
+});
+
 test('a plan done is refused when Run thread is another thread', async () => {
   const s = setup('plan');
   assert.deepEqual(await plan(s, HEAD, 'thread-2'), { ok: false, reason: 'Run thread is not this thread' });

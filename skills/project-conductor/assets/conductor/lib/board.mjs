@@ -6,6 +6,7 @@ const BOARD_URL = /^https:\/\/github\.com\/(users|orgs)\/([^/\s]+)\/projects\/(\
 const CHANGE_FILE = /^openspec\/changes\/([^/]+)\/.+/;
 const EDIT_PAGE = 100;
 const ITEM_PAGE = 20;
+const COMPARE_FILES = 300;
 
 /** The GraphQL fragments of a board item; the board read and the reread share them, so both return the same shape. */
 export const FRAGMENTS = `
@@ -59,8 +60,8 @@ export function parseBoardUrl(url) {
 }
 
 function splitRepo(repo) {
-  const [owner, name] = repo.split('/');
-  if (!owner || !name) throw new CommandError(`not a repository: ${repo.slice(0, 100)}`);
+  const [owner, name, extra] = repo.split('/');
+  if (!owner || !name || extra !== undefined) throw new CommandError(`not a repository: ${repo.slice(0, 100)}`);
   return [owner, name];
 }
 
@@ -241,7 +242,11 @@ export async function remoteHead(gh, repo, branch) {
   return sha;
 }
 
-/** How far `head` is ahead of `base`, and the change folders `openspec/changes/<name>/` (not `archive/`) with an added file. */
+/**
+ * How far `head` is ahead of `base`, and the change folders `openspec/changes/<name>/` (not `archive/`) with an added file.
+ * `per_page` pages the commits only: the first page lists the changed files, up to 300 for the whole comparison, so a list
+ * of 300 may be cut and `filesComplete` is false.
+ */
 export async function compareChanges(gh, repo, base, head) {
   const name = 'gh api compare';
   const body = decodeJson(name, await gh(['api', `repos/${repo}/compare/${base}...${head}?per_page=100`]));
@@ -251,7 +256,11 @@ export async function compareChanges(gh, repo, base, head) {
     .filter((f) => f.status === 'added')
     .map((f) => CHANGE_FILE.exec(f.filename)?.[1])
     .filter((folder) => folder !== undefined && folder !== 'archive');
-  return { aheadBy: body.ahead_by, addedChangeFolders: [...new Set(folders)] };
+  return {
+    aheadBy: body.ahead_by,
+    addedChangeFolders: [...new Set(folders)],
+    filesComplete: files.length < COMPARE_FILES,
+  };
 }
 
 /** Ids of the active threads of the project folder titled exactly `key`. */
