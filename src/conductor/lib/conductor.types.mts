@@ -1,3 +1,5 @@
+import type { TEMPLATE_NAMES } from './messages.mts';
+
 /** The run's payload (D3). `repo` is the canonical nameWithOwner. */
 export interface RunInput {
   board: string;
@@ -483,4 +485,16 @@ export interface ThreadShow {
 export interface Entry {
   key: string;
   value: string | null;
+}
+
+export type TemplateName = (typeof TEMPLATE_NAMES)[number];
+export type TemplateSet = Record<TemplateName, string>;
+export interface BriefBase {
+  repo: string;
+  issue: number;
+  attempt: number;
+  branch: string;
+  boardUrl: string;
+  runId: string;
+  turn: number;
 }
