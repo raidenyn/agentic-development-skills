@@ -81,9 +81,9 @@ The module names follow the ADR; the tick's modules are not created. Every modul
 
 A command's outcome is decoded per command (`github.mts` holds one decoder per call): an exit code or output that is a business state (a missing branch, a pull request with failed or pending checks, no required checks) is returned as data; only a transport failure (cannot start, time limit, an unparseable answer, an unexpected exit) throws, so the engine retries the step. A step that reads fine but finds a fact that stops the run returns that fact, and the generator yields `stop`.
 
-The two agent kinds have their own schemas: `StepResultSchema` (D7) for task turns and `SwitchResultSchema` (`{configured: boolean, readBack: {instanceId: string, model: string, options: unknown}, sent: boolean, ended: boolean, detail: string}`, `detail` at most 500 characters; `switcher.md` asks for only these model-selection fields of the read-back and a detail without tool output) for the switcher. A failed task turn ends the run with `stop`; a failed switcher turn is a failed switch attempt (D8).
+The two agent kinds have their own schemas: `StepResultSchema` (D7) for task turns and `SwitchResultSchema` (`{configured: boolean, readBack: null | {instanceId: string, model: string, options: unknown}, sent: boolean, ended: boolean, detail: string}`, `detail` at most 500 characters; `switcher.md` asks for only these model-selection fields of the read-back, `null` when a call was refused, and a detail without tool output) for the switcher. A failed task turn ends the run with `stop`; a failed switcher turn is a failed switch attempt (D8).
 
-Step names are journal keys, unique in the run; every counter lives in the generator, and every repeat of a primitive gets its own number: `look`, `claim-facts`, `claim-assign`, `claim-status`, `claim-attempt`, `claim-phase`, `claim-branch`, `guard-<t>-<g>` (guard `g` before task turn `t`), `turn-<t>` (agent), `run-thread`, `check-<t>`, `guard-switch-<k>`, `switch-<k>` (agent), `idle-<k>-<i>` and `idle-sleep-<k>-<i>`, `confirm-<k>`, `phase-implement`, `phase-care`, `ask-<n>`, `wait-<t>-<r>` (renewal `r` of turn `t`'s wait), `pr-find-<t>-<r>`, `turn-checks-<t>-<r>`, `checks-<n>`, `pr-<n>`, `merged-<n>`, `settled`, `settled-<t>`.
+Step names are journal keys, unique in the run; every counter lives in the generator, and every repeat of a primitive gets its own number: `look`, `claim-facts`, `claim-assign`, `claim-status`, `claim-attempt`, `claim-phase`, `claim-branch`, `guard-<t>-<g>` (guard `g` before task turn `t`), `turn-<t>` (agent), `run-thread`, `check-<t>`, `guard-switch-<k>`, `switch-<k>` (agent), `idle-<k>-<i>` and `idle-sleep-<k>-<i>`, `confirm-<k>`, `phase-implement`, `phase-care`, `ask-<q>` (`q` one counter across the whole run for every question: owner questions, timeout questions and care pauses), `wait-<t>-<r>` (renewal `r` of turn `t`'s wait), `pr-find-<t>-<r>`, `turn-checks-<t>-<r>`, `checks-<n>`, `pr-<n>`, `merged-<n>`, `settled`, `settled-<t>`.
 
 Tests drive `taskRun` with a fake driver that answers each operation from a script and records it, and with a fake GitHub caller and a fake ledger. "Nothing more is sent or written" is asserted on the recorded operations and the fake caller's calls.
 
@@ -122,6 +122,7 @@ Payload: `{board, repo, issue, attempt, ready, project}`: the board URL, `owner/
 
 Any failure returns the reason, and the run ends with `stop`, writing nothing. On success `look` returns the claim facts:
 - item id and issue node id;
+- the repository's canonical `nameWithOwner`, as GitHub returns it, against which every later repository comparison is made exactly;
 - agent login and default branch;
 - the branch name `<type>/<issue>-<slug>`, computed once here;
 - field and option ids;
@@ -168,6 +169,8 @@ The snapshot starts from the facts' values before the claim. The run then applie
 
 The guard of a turn has no `current`: every field must equal the snapshot of all transitions done so far.
 
+Once `phase-implement` is done, a guard or owned step that would stop because the issue is closed or the facts' branch is gone first looks for the pull request as `pr-find` does. When that pull request is merged, the run takes the merged-from-wait route (D7) instead of stopping.
+
 `claim-assign` runs admission again on the same fresh read, before it records its intent. Admission is `look`'s checks, apart from the thread search and the model, with the issue revision equal to the facts. The assignee set decides. When it equals the facts, the before-state, admission runs as is and the step writes, with or without an `assign` intent recorded (an intent with no write behind it is retried). When it is exactly the target with the `assign` intent recorded, it counts as its before-state for admission's untaken check, the rest of admission still runs, and the step answers `skip`. Any other set, or the target with no intent, stops the run. So a body edit, a new blocker or a new assignee after `look` stops the run before its first write, while a successful assignment whose read-back was lost is recovered.
 
 Turn guards are code steps of their own: `guard-<t>-<g>`, where `g` counts the guards made for turn `t`, so a guard repeated for the same turn gets a new name. Switch guards are `guard-switch-<k>`. A turn guard also does two more things:
@@ -207,7 +210,7 @@ The release's expected snapshot is the stored baseline with the target of every 
 - no pull request from the facts' branch, and no closing pull request of the issue that is not cross-repository (today's Repair row 10);
 - for `r1`, no commit on the branch beyond the default branch.
 
-A failed check keeps the claim, writes nothing more and deletes the ledger.
+A read error is not a failed check: it throws, the ledger stays, and the engine runs `onEnd` again. Only a read that succeeds and shows a value the snapshot does not explain keeps the claim: it writes nothing more and deletes the ledger. The same holds for the first acquisition read.
 
 Otherwise the write is recorded as `started`, with its time. Then it is made, read back, and recorded as `done`; after `r4b`, the new stamp is stored with it.
 
@@ -243,17 +246,17 @@ An agent step that failed, or a value that does not validate, ends the run with 
 
 Routes. Each route reaches its next turn through a fresh `guard-<t+1>`:
 
-- `question`: `ask-<n>` with the question as data, and the choices `answer` (a reason is required: it is the answer) and `take over`.
+- `question`: `ask-<q>` with the question as data, and the choices `answer` (a reason is required: it is the answer) and `take over`.
   - `answer` gives an answer turn (`answer.md`, next step "go on").
-  - `take over` gives a record-only answer turn ("do no further task work"), then `stop` "taken over by the owner".
+  - `take over` gives a record-only answer turn ("do no further task work"), which returns `stopped` with the reason "taken over"; then `stop` "taken over by the owner".
   - A timeout or a withdrawn question (`null`) ends the run with `stop` "question not answered".
 - `waiting` for `checks`:
-  1. `pr-find-<t>-<r>` lists the pull requests of the facts' branch (`gh pr list --repo <repo> --head <branch> --state all --json number,url,state,isCrossRepository,headRepository,headRefName,closingIssuesReferences,mergedAt`). It keeps the ones whose `url` starts with `https://github.com/<repo>/pull/` (the base repository), whose `headRepository.nameWithOwner` is `<repo>`, that are not cross-repository, whose `headRefName` is the facts' branch, and that close the issue. Anything but exactly one such pull request is a stop. A merged one takes the merged-from-wait route below; a closed unmerged one is `stop`.
+  1. `pr-find-<t>-<r>` lists the pull requests of the facts' branch (`gh pr list --repo <repo> --head <branch> --state all --json number,url,state,isCrossRepository,headRepository,headRefName,closingIssuesReferences,mergedAt`). It keeps the ones whose `url` starts with `https://github.com/<repo>/pull/` (the base repository), whose `headRepository.nameWithOwner` is `<repo>`, that are not cross-repository, whose `headRefName` is the facts' branch, and that close the issue. `<repo>` here and in the merged routes is the facts' canonical `nameWithOwner`, compared exactly. Anything but exactly one such pull request is a stop. A merged one takes the merged-from-wait route below; a closed unmerged one is `stop`.
   2. `turn-checks-<t>-<r>` (`pullRequests.wait` until checks, upper bound 2 hours). The engine also ends this wait when the pull request merges or closes, so the run reads the standing's state first: merged takes the merged-from-wait route; closed unmerged is `stop`; only an open pull request whose checks settled goes on.
 
   Merged-from-wait route: a `waiting` result reports no head, so `settled-<t>` checks the selected pull request's identity instead: its number is the one `pr-find` selected, its base and head repository are the issue's, its head branch is the facts' branch, and the issue is among `closingIssuesReferences`. It then reads the issue's state, and the run ends. There is no head comparison, guard, phase write or wait.
   3. A continue turn.
-  4. A timeout asks `ask-<n>` "go on waiting" or "stop". "Go on waiting" renews with `r + 1`; anything else, `null` included, stops.
+  4. A timeout asks `ask-<q>` "go on waiting" or "stop". "Go on waiting" renews with `r + 1`; anything else, `null` included, stops.
 - Any other `waiting`: `wait-<t>-<r>` on the turn's channel, upper bound 24 hours, then a continue turn (`continue.md`). A timeout asks as above; only the choice "go on waiting" renews (`r + 1`, same channel), and anything else, `null` included, stops. A timeout alone never continues.
 - `stopped`: `stop` with the reason. Nothing more is written.
 - `done` plan: `check-<t>`, which is today's Advance:
@@ -284,11 +287,12 @@ Routes. Each route reaches its next turn through a fresh `guard-<t+1>`:
 
 Each switch attempt `k` has the id `<run id> switch <k>`.
 
-1. **`guard-switch-<k>`.** The claim holds, with Run phase `plan`; or, for a switch the apply turn's guard started, with Run phase `implement` and the `phase-implement` intent recorded. The step resolves the implement model and renders `switcher.md` and `fresh-session.md`. `fresh-session.md` carries a `Switch: <run id> switch <k>` line beside its `Run:` line.
+1. **`guard-switch-<k>`.** The claim holds, with Run phase `plan`; or, for a switch the apply turn's guard started, with Run phase `implement` and the `phase-implement` intent recorded. The step resolves the implement model and the `model.switch` cell, and renders `switcher.md` and `fresh-session.md`. A gap in `model.switch` is a settings gap: the run stops for the owner, and it is not a failed attempt. `fresh-session.md` carries a `Switch: <run id> switch <k>` line beside its `Run:` line.
 2. **`switch-<k>`.** A new agent thread of kind `switch`, with:
    - `project`: the folder. It uses the root workspace and changes no file;
    - `model`: the `model.switch` cell;
-   - `title`: `<launch key> switch <k>`.
+   - `title`: `<launch key> switch <k>`;
+   - `timeout`: 45 minutes, above its 30 minutes of waiting.
 
    The switcher does this, in order:
    1. calls `t3_thread_configure` to set the implement `modelSelection` (object form);
@@ -297,12 +301,12 @@ Each switch attempt `k` has the id `<run id> switch <k>`.
    4. calls `t3_thread_wait` until the task thread's turn has ended. One call is bounded, so it calls again until the turn ends, or for 30 minutes in all.
 
    It returns `{configured, readBack, sent, ended, detail}`. `detail` is at most 500 characters and holds no tool output beyond the model fields.
-3. **Idle check.** When `ended` is false but `configured` and `sent` are true, the run checks the thread itself. `idle-<k>-<i>` reads `t3 thread show`, and `idle-sleep-<k>-<i>` sleeps 1 minute, up to 30 times.
+3. **Idle check.** When `ended` is false but `configured` and `sent` are true, the run checks the thread itself. `idle-<k>-<i>` reads `t3 thread show`, and `idle-sleep-<k>-<i>` sleeps 1 minute, up to 30 times. It is the fallback after the switcher's own wait, which Key decision 11 makes the primary signal, and has an upper bound; it is not a fixed wait before acting. Idle means `activeRunId` null, no pending background task and `pendingRequestCount` 0.
 4. **`confirm-<k>`.** It reads `t3 thread show <thread> --json --messages 4` and accepts only when all of these hold:
    - `configured`, `sent` and `ended` are true, or the idle check ended idle;
    - the read-back holds the implement provider, model and effort option with its value (array or object form);
    - provider and model in thread show are the implement model's;
-   - `activeRunId` is null, and no background task is pending;
+   - `activeRunId` is null, no background task is pending, and `pendingRequestCount` is 0;
    - the newest message is the assistant's and reads `ready` (case and punctuation ignored);
    - the message before it is the fresh-session message with this attempt's exact `Switch:` line.
 
@@ -334,12 +338,12 @@ The run waits in rounds `n`:
    - auto-merge off for a head other than the reported one that a `Head review: ` line names.
 
    Auto-merge off for the reported head is not a case: arming was tried for it.
-5. **A case not yet acknowledged.** `ask-<n>` "the pull request needs a care turn, which this run does not give", with the choices `go on waiting` and `stop`. `go on waiting` acknowledges that case; `stop` or `null` stops the run.
+5. **A case not yet acknowledged.** `ask-<q>` "the pull request needs a care turn, which this run does not give", with the choices `go on waiting` and `stop`. `go on waiting` acknowledges that case; `stop` or `null` stops the run.
 6. **Otherwise.** `merged-<n>` waits with `pullRequests.wait` until merged, upper bound 24 hours, and the next round starts.
 
 ### D10. Templates and renderer
 
-The fifteen drafts move to `skills/project-conductor/templates/` with these changes: `switcher.md` gains the `t3_thread_wait` call and the `ended` field; `result.md` names the run mark hand-off to record before `t3_submit_output`; `answer.md` says to post no answer comment and change no label, without claiming the run did (task 2 brings the run's post); `answer.md` and `continue.md` open with the reset of the hand-off to `null`; `fresh-session.md` gains a `Switch: {{switchId}}` line; the result rules name the turn's wait channel (`{{waitChannel}}`) and the signal command `t3 workflow signal --workflow project-conductor-task --channel {{waitChannel}} '<json>'` in place of `--run`/`--wait`; nothing else changes the lines `task-run` reads.
+The fifteen drafts move to `skills/project-conductor/templates/` with these changes: `switcher.md` gains the `t3_thread_wait` call and the `ended` field; `result.md` names the run mark hand-off to record before `t3_submit_output`; `answer.md` says to post no answer comment and change no label, without claiming the run did (task 2 brings the run's post); `answer.md` and `continue.md` open with the reset of the hand-off to `null`; `fresh-session.md` gains a `Switch: {{switchId}}` line; `switcher.md` asks for only the model-selection fields of the read-back (`null` when refused), a `detail` of at most 500 characters without tool output, and repeated `t3_thread_wait` calls up to 30 minutes; the result rules name the turn's wait channel (`{{waitChannel}}`) and the signal command `t3 workflow signal --workflow project-conductor-task --channel {{waitChannel}} '<json>'` in place of `--run`/`--wait`; nothing else changes the lines `task-run` reads.
 
 `render(template, values)` finds every `{{name}}` in the template, fails when one has no value or a value is not a string, and replaces all of them in one pass over the template, so no value is scanned again. Trusted fragments (the result rules, the restart paragraph, the review sentences) are rendered first and passed in as values; outside text (question, answer, reason, task text) is passed once as the value of a `…Quoted` placeholder, between the template's marker lines.
 
@@ -353,7 +357,7 @@ import { definition } from './project-conductor/conductor.mjs';
 export default T3.workflow(definition.name, definition.options, definition.body);
 ```
 
-and writes `<dir>/project-conductor/install.json` with the installed files and their SHA-256. A second install removes files the record lists that the new set does not hold. `check(dir)` reports a missing, differing or extra file against the skill's files; `remove(dir)` removes the entry, the folder and the record. `<dir>` defaults to `T3CODE_WORKFLOWS` or `<T3 home>/workflows`.
+and writes `<dir>/project-conductor/install.json` with the installed files and their SHA-256. A second install removes files the record lists that the new set does not hold. `install` and `remove` refuse while `t3 workflow list` shows an unfinished run of `project-conductor-task`, since the docs keep a changed body away from running runs; after an install over an older one, the person restarts the T3 server, since a changed helper in the subfolder may need it. `check(dir)` reports a missing, differing or extra file against the skill's files; `remove(dir)` removes the entry, the folder and the record. `<dir>` defaults to `T3CODE_WORKFLOWS` or `<T3 home>/workflows`.
 
 ### D12. `task-run` on the workflow path
 
