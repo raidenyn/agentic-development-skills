@@ -7,8 +7,9 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
 import { fakeRepo } from '../../../tests/support/temp.mts';
+import { fakeClock, untilPending } from '../../../tests/support/clock.mts';
 
-import { holdLock } from './ledger.mts';
+import { holdLock, WAIT_MS } from './ledger.mts';
 import {
   CHILD_CAP,
   readSession,
@@ -201,6 +202,30 @@ test('a closed window sends no acquire after the retry sleep', async () => {
     assert.equal(calls.length, 1, 'no acquire is sent after the window closes');
   } finally {
     Date.now = realNow;
+  }
+});
+
+test('a held lock is given up only after the lock wait', async () => {
+  const r = await repo();
+  const dir = stateDirOf(r);
+  const first = await holdLock(dir);
+  const clock = fakeClock(Date.now());
+  try {
+    let settled = false;
+    const waiting = holdLock(dir, { clock }).then((held) => {
+      settled = true;
+      return held;
+    });
+    // The second caller is on its retry sleep: the first still holds the lock and the queue turn.
+    await untilPending(clock, 1);
+    assert.equal(settled, false, 'the second caller waits while the first holds the lock');
+    await clock.advance(WAIT_MS - 1);
+    assert.equal(settled, false, 'the lock is given up only when the wait is over');
+    await clock.advance(1);
+    const second = await waiting;
+    assert.equal(second.locked, false, 'the wait ends without the lock');
+  } finally {
+    await first.release();
   }
 });
 

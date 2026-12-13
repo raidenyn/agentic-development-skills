@@ -1,4 +1,5 @@
 // Type-only declarations of the hooked-rules handler: its injectable seams. Never emitted.
+import type { Clock } from './lib/clock.types.mts';
 import type { Runner } from './lib/head-review.types.mts';
 import type { LedgerOptions } from './lib/ledger.types.mts';
 import type { Rule, RuleLoad, RuleOptions } from './lib/rules.types.mts';
@@ -7,13 +8,14 @@ import type { SessionState, UseSession } from './lib/session.types.mts';
 
 export type LoadRules = (repoRoot: string, options?: RuleOptions) => RuleLoad;
 
-// The handler's injectable seams: the rules loader, the session lock, the ledger's test hook and the
-// head-review proof's process runner (else the supervisor's spawn).
+// The handler's injectable seams: the rules loader, the session lock, the ledger's test hook, the
+// head-review proof's process runner (else the supervisor's spawn) and the time seam.
 export interface Env {
   load: LoadRules;
   useSession: UseSession;
   ledgerHooks?: LedgerOptions['hooks'];
   runner?: Runner;
+  clock?: Clock;
 }
 
 // The block one turn end hands back: its text and the release that removes its record.

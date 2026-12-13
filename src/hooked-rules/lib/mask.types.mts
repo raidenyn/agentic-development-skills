@@ -1,5 +1,10 @@
 // The scanner modes of the shell mask (design D1). Type-only: never emitted.
 
+/** Test seam: a counter that the mask adds one step per character visit and one per scanned `indexOf` span. */
+export interface StepMeter {
+  steps: number;
+}
+
 /** Plain text: the root of the command, or the inside of a pushed `$(…)` / backtick substitution. */
 export interface PlainMode {
   kind: 'plain';

@@ -5,6 +5,7 @@
 import { headReviewSegments, PROOF_RESERVE_MS } from './deliver.mts';
 import { checkHeadReview, HEAD_REVIEW, RECOVERY_NO_PR } from './head-review.mts';
 import { readTarget } from './selector.mts';
+import type { Clock } from './clock.types.mts';
 import type { ProofContext, RunResult, Runner, SpawnContext } from './head-review.types.mts';
 import type { Rule } from './rules.types.mts';
 import type { TargetRead } from './selector.types.mts';
@@ -15,6 +16,9 @@ const SETTLE_MS = 100;
 // The check ends this long before the proof cutoff, so its own text arrives first and its cleanup fits.
 const CHECK_RESERVE_MS = 1100;
 const NO_RUNNER = 'no process runner in this host';
+
+// The real clock, built per call so a test that replaces Date.now or the timer functions is seen.
+const realClock = (): Clock => ({ now: Date.now, setTimer: setTimeout, clearTimer: clearTimeout });
 
 const failure = (text: string): string => `${HEAD_REVIEW}: ${text}\n${RECOVERY_NO_PR}`;
 const errText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
@@ -49,11 +53,11 @@ function toRunResult(argv: readonly string[], result: any): RunResult {
  * for credentials and a 1 MiB output limit. It never rejects, and it settles on its own timer 100 ms
  * after the timeout even when the supervisor has not answered yet.
  */
-export function spawnRunner(ctx: SpawnContext): Runner {
+export function spawnRunner(ctx: SpawnContext, clock: Clock = realClock()): Runner {
   return (argv, timeoutMs) => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let timer: unknown;
     const settle = new Promise<RunResult>((resolve) => {
-      timer = setTimeout(resolve, timeoutMs + SETTLE_MS, TIMED_OUT);
+      timer = clock.setTimer(() => resolve(TIMED_OUT), timeoutMs + SETTLE_MS);
     });
     const run = Promise.resolve()
       .then(() =>
@@ -69,7 +73,7 @@ export function spawnRunner(ctx: SpawnContext): Runner {
         (result) => toRunResult(argv, result),
         (error) => failed(spawnError(argv, errText(error))),
       );
-    return Promise.race([run, settle]).finally(() => clearTimeout(timer));
+    return Promise.race([run, settle]).finally(() => clock.clearTimer(timer));
   };
 }
 
@@ -89,7 +93,12 @@ function targets(rules: Rule[], command: string): TargetRead[] {
 }
 
 // One target's failure text, or null when it passes.
-async function checkOne(read: TargetRead, runner: Runner | null, deadline: number): Promise<string | null> {
+async function checkOne(
+  read: TargetRead,
+  runner: Runner | null,
+  deadline: number,
+  now: () => number,
+): Promise<string | null> {
   if ('error' in read) return failure(read.error);
   if (runner === null) return failure(NO_RUNNER);
   const result = await checkHeadReview({
@@ -98,6 +107,7 @@ async function checkOne(read: TargetRead, runner: Runner | null, deadline: numbe
     runner,
     deadline,
     ciDraftPass: false,
+    now,
   });
   return result.ok ? null : result.text;
 }
@@ -108,9 +118,10 @@ async function checkAll(
   command: string,
   ctx: ProofContext,
   runner: Runner | null,
+  now: () => number,
 ): Promise<string | null> {
   const deadline = ctx.deadline - PROOF_RESERVE_MS - CHECK_RESERVE_MS;
-  const texts = await Promise.all(targets(rules, command).map((read) => checkOne(read, runner, deadline)));
+  const texts = await Promise.all(targets(rules, command).map((read) => checkOne(read, runner, deadline, now)));
   const failures = [...new Set(texts.filter((text): text is string => text !== null))];
   return failures.length === 0 ? null : failures.join('\n\n');
 }
@@ -125,25 +136,29 @@ export async function resolveHeadReview(
   command: string,
   ctx: ProofContext,
   runner: Runner | null,
+  clock: Clock = realClock(),
 ): Promise<string | null> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let timer: unknown;
   const cutoff = new Promise<string>((resolve) => {
-    timer = setTimeout(resolve, Math.max(0, ctx.deadline - PROOF_RESERVE_MS - Date.now()), failure('proof timed out'));
+    timer = clock.setTimer(
+      () => resolve(failure('proof timed out')),
+      Math.max(0, ctx.deadline - PROOF_RESERVE_MS - clock.now()),
+    );
   });
   const checks = Promise.resolve()
-    .then(() => checkAll(rules, command, ctx, runner))
+    .then(() => checkAll(rules, command, ctx, runner, clock.now))
     .catch((error) => failure(`unexpected error: ${errText(error)}`));
   try {
     return await Promise.race([checks, cutoff]);
   } finally {
-    clearTimeout(timer);
+    clock.clearTimer(timer);
   }
 }
 
 /** The runner of the built-in proof: the factory's, else one over the supervisor's spawn, else none. */
-export function proofRunner(runner: Runner | undefined, ctx: ProofContext): Runner | null {
+export function proofRunner(runner: Runner | undefined, ctx: ProofContext, clock?: Clock): Runner | null {
   if (runner !== undefined) return runner;
   const spawn = ctx.spawn;
   if (spawn === undefined) return null;
-  return spawnRunner({ repoRoot: ctx.repoRoot, signal: ctx.signal, spawn });
+  return spawnRunner({ repoRoot: ctx.repoRoot, signal: ctx.signal, spawn }, clock);
 }

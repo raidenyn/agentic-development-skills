@@ -1735,9 +1735,9 @@ test('a compaction logs only a timestamp sampled before its final deadline check
     const before = readFileSync(ledgerPath(r), 'utf8');
     const real = Date.now;
     const start = real.call(Date);
-    // First check, the value sampled for the payload and final check, then a re-read the old code
-    // made after the check. The deadline sits between the sampled value and that late re-read.
-    const stamps = [start, start + 10, start + 99];
+    // The first check, the value sampled for the payload and the final check read the clock in turn.
+    // All three are before the deadline, so the line keeps the sampled value, never the later reading.
+    const stamps = [start, start + 10, start + 40];
     let reads = 0;
     Date.now = () => stamps[Math.min(reads++, stamps.length - 1)];
     try {
@@ -1750,6 +1750,21 @@ test('a compaction logs only a timestamp sampled before its final deadline check
       .filter((line) => line.trim() !== '');
     assert.deepEqual(lines, [String(start + 10)], `${event.type} logged the sampled time, never a later one`);
     assert.equal(readFileSync(ledgerPath(r), 'utf8'), before, `${event.type} wrote no ledger`);
+
+    // The final check reads the clock itself: a reading past the deadline stops the append.
+    let late = 0;
+    const passing = [start, start + 10, start + 99];
+    Date.now = () => passing[Math.min(late++, passing.length - 1)];
+    try {
+      assert.equal(await call(h, r, event, { deadline: start + 50 }), null);
+    } finally {
+      Date.now = real;
+    }
+    assert.equal(
+      readFileSync(join(stateDirOf(r), COMPACTIONS_FILE), 'utf8'),
+      `${start + 10}\n`,
+      `${event.type} logged nothing past its deadline`,
+    );
   }
 });
 
