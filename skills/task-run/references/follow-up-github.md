@@ -1,5 +1,7 @@
 # Follow-up task on GitHub
 
+In a workflow run, [workflow-run.md](workflow-run.md) holds: a failed write here returns `stopped`, and no pull request is opened.
+
 The commands of the rule "Work that does not fit becomes a follow-up task" of `SKILL.md`, for a GitHub Project board. They are copied and adapted from the `task-publishing` skill, so `task-run` needs no other skill installed. Run them in order. After each write, run its read-back and compare. A write that fails, or a read-back that differs, stops the task: tell the owner in this thread and open no pull request.
 
 `<repo>` is the issue's `owner/name`. `<current>` is the current task's issue number and `<current url>` its URL, both from `Issue`. `<board owner>` and `<board n>` come from the `Board` line: `https://github.com/orgs/<board owner>/projects/<board n>` or `https://github.com/users/<board owner>/projects/<board n>`.
