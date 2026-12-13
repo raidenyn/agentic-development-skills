@@ -28,6 +28,14 @@ export const VIEW_FIELDS = [
 ];
 
 const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
+const VIEW_TYPES: Record<string, (raw: any) => boolean> = {
+  url: (raw) => typeof raw.url === 'string',
+  number: (raw) => typeof raw.number === 'number',
+  state: (raw) => typeof raw.state === 'string',
+  headRepository: (raw) => typeof raw.headRepository?.nameWithOwner === 'string',
+  headRefName: (raw) => typeof raw.headRefName === 'string',
+  headRefOid: (raw) => typeof raw.headRefOid === 'string',
+};
 
 /** The issue's one item on the board, or why there is not one. */
 async function boardItem(deps: Deps, facts: ClaimFacts): Promise<BoardItem | string> {
@@ -84,8 +92,8 @@ export function mergedIdentity(
 ): string | null {
   const urlRepo = PR_URL.exec(view.url)?.[1];
   if (number !== null && view.number !== number) return `the pull request number is not ${number}`;
-  if (urlRepo === undefined || !same(urlRepo, facts.repo)) return `the pull request repository is not ${facts.repo}`;
-  if (!same(view.headRepository, facts.repo) || view.isCrossRepository) {
+  if (urlRepo !== facts.repo) return `the pull request repository is not ${facts.repo}`;
+  if (view.headRepository !== facts.repo || view.isCrossRepository) {
     return `the pull request head repository ${view.headRepository} is not ${facts.repo}`;
   }
   if (view.headRefName !== facts.branch) return `the pull request head branch is not ${facts.branch}`;
@@ -99,11 +107,13 @@ export async function viewPullRequest(gh: Caller, url: string, fields: readonly 
   const r = await gh(['pr', 'view', url, '--json', fields.join(',')]);
   if (r.code !== 0) fail(name, r);
   const raw = decodeJson(name, r) as any;
+  const bad = raw === null || typeof raw !== 'object' || fields.some((f) => VIEW_TYPES[f]?.(raw) === false);
+  if (bad) fail(name, { ...r, stderr: 'unexpected output' });
   const repo = PR_URL.exec(url)?.[1] ?? '';
   const { closingIssuesReferences, headRepository, ...rest } = raw;
   return {
     ...rest,
-    headRepository: String(headRepository?.nameWithOwner),
+    headRepository: headRepository?.nameWithOwner,
     isCrossRepository: raw.isCrossRepository === true,
     mergedAt: raw.mergedAt ?? null,
     closes: closesIn(closingIssuesReferences, repo),
@@ -144,7 +154,7 @@ export async function checkImplementDone(
   url: string,
 ): Promise<ImplementCheck> {
   const match = PR_URL.exec(url);
-  if (match === null || !same(match[1]!, facts.repo)) return stop(`not a pull request of ${facts.repo}: ${url}`);
+  if (match === null || match[1] !== facts.repo) return stop(`not a pull request of ${facts.repo}: ${url}`);
   const view = await viewPullRequest(deps.gh, url, VIEW_FIELDS);
   if (view.state === 'MERGED') {
     const identity = mergedIdentity(view, facts, head, null);

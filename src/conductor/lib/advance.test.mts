@@ -6,7 +6,15 @@ import {
   type FakePr,
   fakeGitHub,
 } from '../../../tests/support/conductor/fake-github.mts';
-import { checkImplementDone, checkPlanDone, issueState, mergedIdentity, viewPullRequest } from './advance.mts';
+import { fakeCaller } from '../../../tests/support/conductor/fakes.mts';
+import {
+  checkImplementDone,
+  checkPlanDone,
+  issueState,
+  mergedIdentity,
+  VIEW_FIELDS,
+  viewPullRequest,
+} from './advance.mts';
 import type { ClaimFacts, Deps, FieldIds, PrView } from './conductor.types.mts';
 
 const BRANCH = 'feat/7-add-a-greet-function';
@@ -245,4 +253,35 @@ test('viewPullRequest asks for the fields and maps the closing references', asyn
   assert.equal(got.headRefOid, HEAD);
   assert.deepEqual(got.closes, [s.facts.issue]);
   assert.match(s.gh.calls[0]!, /^pr view \S+ --json url,number,headRefOid,closingIssuesReferences$/);
+});
+
+test('mergedIdentity compares the repository exactly, case included', () => {
+  assert.match(
+    mergedIdentity(view({ url: 'https://github.com/O/R/pull/12' }), merged, HEAD, 12)!,
+    /repository is not o\/r/,
+  );
+  assert.match(mergedIdentity(view({ headRepository: 'O/R' }), merged, HEAD, 12)!, /head repository O\/R is not o\/r/);
+});
+
+test('checkImplementDone stops on a pull request URL whose repository differs in case', async () => {
+  const s = setup('implement');
+  s.state.prs = [pr(s)];
+  const url = prUrl(s).replace(s.facts.repo, s.facts.repo.toUpperCase());
+  const out = await implement(s, url);
+  assert.deepEqual(out, { route: 'stop', reason: `not a pull request of ${s.facts.repo}: ${url}` });
+});
+
+test('viewPullRequest throws on a null answer or a missing requested field', async () => {
+  const nul = fakeCaller([[/^pr view /, { stdout: 'null' }]]);
+  await assert.rejects(
+    viewPullRequest(nul, 'https://github.com/o/r/pull/1', VIEW_FIELDS),
+    /gh pr view: exit 0: unexpected output/,
+  );
+  const noHead = fakeCaller([[/^pr view /, { stdout: JSON.stringify({ url: 'u', number: 1, state: 'OPEN' }) }]]);
+  await assert.rejects(viewPullRequest(noHead, 'https://github.com/o/r/pull/1', VIEW_FIELDS), /unexpected output/);
+});
+
+test('issueState throws the command error of a failed issue view', async () => {
+  const gh = fakeCaller([[/^issue view /, { code: 1, stderr: 'HTTP 502' }]]);
+  await assert.rejects(issueState(gh, merged), /gh issue view: exit 1: HTTP 502/);
 });
