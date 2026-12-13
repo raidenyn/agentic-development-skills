@@ -8,9 +8,10 @@ import { fileURLToPath } from 'node:url';
 
 import { BIOME, TYPECHECK } from '../../../scripts/affected.mts';
 import { PassStore, takeSnapshot } from '../../../scripts/verify-cache.mts';
+import { FULL_CHECKS } from '../../../scripts/verify.mts';
 import { runNode } from '../../support/process.mts';
 import type { RunResult } from '../../support/process.mts';
-import { tempRepo } from '../../support/temp.mts';
+import { linkedWorktree, tempDir, tempRepo, type TempRepo } from '../../support/temp.mts';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const script = resolve(repoRoot, 'scripts', 'verify.mts');
@@ -240,6 +241,33 @@ if (dest) {
 }
 `;
 
+// The three tools the verify command starts, stubbed into a repo folder. They are gitignored, so a
+// linked worktree does not get the main checkout's copies.
+async function stubTools(dir: string): Promise<void> {
+  await stub(dir, 'bin/node', RECORDING_NODE);
+  await stub(dir, 'bin/pnpm', STUB('pnpm'));
+  await stub(dir, 'node_modules/.bin/biome', STUB('biome'));
+}
+
+// The changed list the gate writes, one repo-relative path per line. `changedPath` names another file
+// verbatim (a missing path or ''), and `changed: null` leaves the variable unset.
+interface TurnEndOptions {
+  fail?: string;
+  code?: number;
+  phases?: string;
+  cwd?: string;
+  cache?: string | null;
+  changed?: string[] | null;
+  changedPath?: string;
+}
+
+// Writes the list into `cwd` and returns its path.
+async function writeChangedList(changed: string[], cwd: string): Promise<string> {
+  const path = join(cwd, 'changed.txt');
+  await writeFile(path, changed.map((p) => `${p}\n`).join(''));
+  return path;
+}
+
 async function recordedRepo() {
   const generated = (source: string) => `// Generated from ${source} by scripts/build.mts. Do not edit.\n`;
   const r = await tempRepo({
@@ -254,35 +282,42 @@ async function recordedRepo() {
       'tests/integrations/tool/a.test.mts': "join(ASSETS.tool, 'a.mjs');\n",
     },
   });
-  await stub(r.dir, 'bin/node', RECORDING_NODE);
-  await stub(r.dir, 'bin/pnpm', STUB('pnpm'));
-  await stub(r.dir, 'node_modules/.bin/biome', STUB('biome'));
+  await stubTools(r.dir);
   const log = join(r.dir, 'commands.log');
-  const changed = join(r.dir, 'changed.txt');
   const turnEndRun = async (
     paths: string[],
-    { fail = '', code = 0, phases }: { fail?: string; code?: number; phases?: string } = {},
+    {
+      fail = '',
+      code = 0,
+      phases,
+      cwd = r.dir,
+      cache = join(r.dir, 'cache'),
+      changed = paths,
+      changedPath,
+    }: TurnEndOptions = {},
   ): Promise<{ out: RunResult; log: string[] }> => {
     await writeFile(log, '');
-    await writeFile(changed, paths.map((path) => `${path}\n`).join(''));
+    // runNode merges this process's environment, and the gate runs these tests with its own values
+    // set: every unset variable must be passed as `undefined` (Node drops such entries).
+    const changedFile = changedPath ?? (changed === null ? undefined : await writeChangedList(changed, cwd));
     const out = await runNode(script, [], {
-      cwd: r.dir,
+      cwd,
       env: {
         VERIFY_TRIGGER: 'turn-end',
-        VERIFY_CHANGED_FILES: changed,
+        VERIFY_CHANGED_FILES: changedFile,
         VERIFY_FILE: '',
         VERIFY_PHASES_FILE: phases,
         VERIFY_LOG: log,
-        VERIFY_CACHE_DIR: join(r.dir, 'cache'),
+        VERIFY_CACHE_DIR: cache ?? undefined,
+        VERIFY_NO_CACHE: undefined,
         STUB_FAIL: fail,
-        PATH: `${join(r.dir, 'bin')}:${process.env.PATH}`,
+        PATH: `${join(cwd, 'bin')}:${process.env.PATH}`,
       },
     });
     assert.equal(out.code, code, out.stderr);
     return { out, log: (await readFile(log, 'utf8')).split('\n').filter(Boolean) };
   };
-  const turnEnd = async (paths: string[], opts: { fail?: string; code?: number; phases?: string } = {}) =>
-    (await turnEndRun(paths, opts)).log;
+  const turnEnd = async (paths: string[], opts: TurnEndOptions = {}) => (await turnEndRun(paths, opts)).log;
   return { ...r, turnEnd, turnEndRun };
 }
 
@@ -357,6 +392,191 @@ test('a contract change runs the guard, and a repeated full run re-runs it', asy
   } finally {
     await r.cleanup();
   }
+});
+
+// The git dir of a linked worktree, as git reports it.
+function gitDirOf(wt: { git(...args: string[]): string }): string {
+  return wt.git('rev-parse', '--path-format=absolute', '--git-dir').trim();
+}
+
+test('each worktree keeps its own pass record under its git dir', async () => {
+  const r = await recordedRepo();
+  let wt: TempRepo | undefined;
+  try {
+    wt = await linkedWorktree(r);
+    await stubTools(wt.dir);
+    // The worktree was made before this commit, so the two trees differ and so do their records.
+    await r.write('src/tool/a.mts', 'export const a = 2;\n');
+    r.git('commit', '-q', '-am', 'change a');
+    await r.turnEndRun(['src/tool/a.mts'], { cache: null });
+    await r.turnEndRun(['src/tool/a.mts'], { cwd: wt.dir, cache: null });
+    const mainRecord = join(r.dir, '.git', 'verify-cache', 'passes.json');
+    const wtRecord = join(gitDirOf(wt), 'verify-cache', 'passes.json');
+    assert.ok(existsSync(mainRecord), 'the main checkout records under its own .git');
+    assert.ok(existsSync(wtRecord), 'the linked worktree records under its own git dir');
+    assert.notEqual(await readFile(mainRecord, 'utf8'), await readFile(wtRecord, 'utf8'));
+  } finally {
+    await wt?.cleanup();
+    await r.cleanup();
+  }
+});
+
+test('a pass in one worktree does not change what another worktree runs', async () => {
+  const r = await recordedRepo();
+  let wt: TempRepo | undefined;
+  try {
+    wt = await linkedWorktree(r);
+    await stubTools(wt.dir);
+    await r.turnEndRun(['src/tool/a.mts'], { cwd: wt.dir, cache: null });
+    // A repo-global path: a shared record would make the worktree's next run redo every unit.
+    await r.write('package.json', '{}\n');
+    r.git('add', 'package.json');
+    r.git('commit', '-q', '-m', 'add package.json');
+    await r.turnEndRun(['package.json'], { cache: null });
+    assert.deepEqual(await r.turnEnd(['src/tool/a.mts'], { cwd: wt.dir, cache: null }), []);
+  } finally {
+    await wt?.cleanup();
+    await r.cleanup();
+  }
+});
+
+test('a removed worktree takes its pass record with it', async () => {
+  const r = await recordedRepo();
+  let wt: TempRepo | undefined;
+  try {
+    wt = await linkedWorktree(r);
+    await stubTools(wt.dir);
+    await r.turnEndRun(['src/tool/a.mts'], { cwd: wt.dir, cache: null });
+    const record = join(gitDirOf(wt), 'verify-cache', 'passes.json');
+    assert.ok(existsSync(record), 'the worktree recorded its pass under its own git dir');
+    r.git('worktree', 'remove', '--force', wt.dir);
+    assert.equal(existsSync(record), false);
+  } finally {
+    await wt?.cleanup();
+    await r.cleanup();
+  }
+});
+
+test('an empty changed list from the gate runs no check in a new worktree', async () => {
+  const r = await recordedRepo();
+  let wt: TempRepo | undefined;
+  try {
+    await r.turnEndRun(['src/tool/a.mts'], { cache: null });
+    // A repo-global path: a shared record would make the worktree's next run redo every unit.
+    await r.write('package.json', '{}\n');
+    r.git('add', 'package.json');
+    r.git('commit', '-q', '-m', 'add package.json');
+    wt = await linkedWorktree(r);
+    await stubTools(wt.dir);
+    assert.deepEqual(await r.turnEnd([], { cwd: wt.dir, cache: null }), []);
+  } finally {
+    await wt?.cleanup();
+    await r.cleanup();
+  }
+});
+
+test('a changed list with one file and a fresh record runs only what it selects', async () => {
+  const r = await recordedRepo();
+  try {
+    assert.deepEqual(await r.turnEnd(['src/tool/a.mts']), [
+      'biome check --error-on-warnings src scripts tests',
+      'pnpm run typecheck',
+      'node scripts/build.mts --check',
+      'node scripts/unit-tests.mts src/tool/a.test.mts',
+      'node --disable-warning=ExperimentalWarning --import ./tests/support/isolate-home.mts --test tests/integrations/tool/a.test.mts',
+    ]);
+  } finally {
+    await r.cleanup();
+  }
+});
+
+test('an empty changed list still runs a recorded unit its own diff selects', async () => {
+  const r = await recordedRepo();
+  try {
+    await r.turnEnd(['src/tool/a.mts']);
+    await r.write('src/tool/a.mts', 'export const a = 2;\n');
+    const log = await r.turnEnd([]);
+    assert.ok(log.includes('node scripts/unit-tests.mts src/tool/a.test.mts'), log.join('\n'));
+    assert.ok(!log.some((line) => line.includes('src/tool/b.test.mts')), log.join('\n'));
+  } finally {
+    await r.cleanup();
+  }
+});
+
+test('a turn end without a changed list runs every unit', async () => {
+  const r = await recordedRepo();
+  try {
+    const log = await r.turnEnd([], { changed: null });
+    assert.ok(log.includes('node scripts/unit-tests.mts src/tool/a.test.mts src/tool/b.test.mts'), log.join('\n'));
+    assert.ok(log.includes('pnpm run typecheck'), log.join('\n'));
+  } finally {
+    await r.cleanup();
+  }
+});
+
+test('a changed list path that does not exist runs every unit', async () => {
+  const r = await recordedRepo();
+  try {
+    const log = await r.turnEnd([], { changedPath: join(r.dir, 'missing-changed.txt') });
+    assert.ok(log.includes('node scripts/unit-tests.mts src/tool/a.test.mts src/tool/b.test.mts'), log.join('\n'));
+    assert.ok(log.includes('pnpm run typecheck'), log.join('\n'));
+  } finally {
+    await r.cleanup();
+  }
+});
+
+test('a changed list variable set to an empty string runs every unit', async () => {
+  const r = await recordedRepo();
+  try {
+    const log = await r.turnEnd([], { changedPath: '' });
+    assert.ok(log.includes('node scripts/unit-tests.mts src/tool/a.test.mts src/tool/b.test.mts'), log.join('\n'));
+    assert.ok(log.includes('pnpm run typecheck'), log.join('\n'));
+  } finally {
+    await r.cleanup();
+  }
+});
+
+// A folder outside any git work tree, with stubs for the only two programs FULL_CHECKS starts.
+// 'empty' leaves an empty changed.txt so the gate reports that nothing changed; 'none' leaves
+// VERIFY_CHANGED_FILES unset, as a hand run does.
+async function plainRun(changed: 'empty' | 'none'): Promise<string[]> {
+  const t = await tempDir();
+  try {
+    await stub(t.dir, 'bin/node', STUB('node'));
+    await stub(t.dir, 'bin/pnpm', STUB('pnpm'));
+    const log = join(t.dir, 'commands.log');
+    const changedPath = changed === 'empty' ? join(t.dir, 'changed.txt') : undefined;
+    if (changedPath) await writeFile(changedPath, '');
+    const out = await runNode(script, [], {
+      cwd: t.dir,
+      env: {
+        VERIFY_TRIGGER: 'turn-end',
+        VERIFY_CHANGED_FILES: changedPath,
+        VERIFY_FILE: '',
+        VERIFY_PHASES_FILE: undefined,
+        VERIFY_CACHE_DIR: undefined,
+        VERIFY_NO_CACHE: undefined,
+        VERIFY_LOG: log,
+        PATH: `${join(t.dir, 'bin')}:${process.env.PATH}`,
+      },
+    });
+    assert.equal(out.code, 0, out.stderr);
+    if (!existsSync(log)) return [];
+    return (await readFile(log, 'utf8')).split('\n').filter(Boolean);
+  } finally {
+    await t.cleanup();
+  }
+}
+
+test('an empty changed list outside a git work tree runs nothing', async () => {
+  assert.deepEqual(await plainRun('empty'), []);
+});
+
+test('no changed list outside a git work tree runs the full checks', async () => {
+  assert.deepEqual(
+    await plainRun('none'),
+    FULL_CHECKS.map((argv) => argv.join(' ')),
+  );
 });
 
 interface PhaseLine {

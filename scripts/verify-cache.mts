@@ -5,9 +5,9 @@
 // that snapshot against the current one and asks the planner whether the changed paths select
 // the unit, so a skip follows exactly the rules that pick tests for a changed path.
 //
-// The record lives in the git common dir, so every worktree of a clone shares it. Snapshots are
-// content-addressed, which makes sharing safe: a pass recorded in one worktree is reused in another
-// only when the paths that differ between the two would not select the unit.
+// The record lives in the worktree's own git dir, so worktrees never share it: a pass recorded in
+// one worktree never decides what another runs, and `git worktree remove` deletes the record with
+// the worktree. Snapshots stay content-addressed, so a record names exactly the tree it passed on.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
@@ -86,12 +86,12 @@ export function changedPaths(before: Record<string, string>, after: Record<strin
   return [...out].sort();
 }
 
-/** The record folder under the git common dir, or null outside a git work tree. */
+/** The record folder under the worktree's git dir, or null outside a git work tree. */
 export function cacheDir(root: string): string | null {
   const override = process.env.VERIFY_CACHE_DIR;
   if (override) return override;
-  const common = git(root, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
-  return common === null ? null : join(common.trim(), 'verify-cache');
+  const dir = git(root, ['rev-parse', '--path-format=absolute', '--git-dir']);
+  return dir === null ? null : join(dir.trim(), 'verify-cache');
 }
 
 function writeAtomic(path: string, text: string): void {

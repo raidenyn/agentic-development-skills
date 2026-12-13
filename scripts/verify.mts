@@ -1,9 +1,12 @@
 // This repository's verify command. The verify gate (.agents/harness/verify-gate) runs it with
 // VERIFY_TRIGGER=edit|task|turn-end and, for edits, VERIFY_FILE; task and turn-end also receive
-// VERIFY_CHANGED_FILES. Run by hand with `node .agents/harness/verify-gate/cli.mjs run`.
+// VERIFY_CHANGED_FILES. A list the gate wrote with no paths means nothing changed, so it runs only
+// recorded units whose own diff selects them; only a missing list (unset, empty, or a path that names
+// no file) runs everything.
+// Run by hand with `node .agents/harness/verify-gate/cli.mjs run`.
 import { spawnSync } from 'node:child_process';
 import type { SpawnSyncReturns } from 'node:child_process';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -17,7 +20,6 @@ import {
   editChecks,
   INSTALL_CHECKS,
   LINT,
-  planChecks,
   POINTERS,
   TYPECHECK,
   testChecks,
@@ -126,13 +128,22 @@ function run(argv: string[], quiet: boolean, log: PhaseLog): boolean {
   return false;
 }
 
-/** The changed list the gate writes, one repo-relative path per line. */
-function changedFiles(path: string | undefined): string[] {
-  if (!path || !existsSync(path)) return [];
+/** The changed list the gate wrote, one repo-relative path per line; null when it wrote no list. */
+function changedFiles(path: string | undefined): string[] | null {
+  if (!path || !existsSync(path)) return null;
   return readFileSync(path, 'utf8')
     .split('\n')
     .map((line) => line.trim())
     .filter(Boolean);
+}
+
+/**
+ * The checks the gate's list selects: a missing list (`null`) runs everything, and a list with no
+ * paths means nothing changed, so it selects nothing.
+ */
+function gatePlan(planner: Planner, changed: string[] | null): string[][] | null {
+  if (changed === null) return null;
+  return changed.length === 0 ? [] : planner.plan(changed, 'full');
 }
 
 /** The full check list split into units a pass record can skip one by one; `pnpm run check` in parts. */
@@ -198,6 +209,8 @@ function reportedPasses(results: string, files: readonly string[]): string[] {
 
 /** Runs a test check and records each file that passed, even when another file failed. */
 function runTests(argv: string[], quiet: boolean, recorder: Recorder, log: PhaseLog): boolean {
+  // A worktree's record folder can be missing on its first run; the results file lives inside it.
+  mkdirSync(recorder.store.dir, { recursive: true });
   const results = join(recorder.store.dir, `results-${process.pid}.txt`);
   rmSync(results, { force: true });
   const ok = run(withReporter(argv, results), quiet, log);
@@ -234,8 +247,8 @@ function editPlan(file: string): string[][] {
 /** Without a pass record (outside a git work tree): the checks the changed paths select. */
 function plainPlan(trigger: string): Plan {
   if (trigger === 'edit') return { checks: editPlan(process.env.VERIFY_FILE || ''), recorder: null };
-  const checks = planChecks(changedFiles(process.env.VERIFY_CHANGED_FILES), 'full') ?? FULL_CHECKS;
-  return { checks, recorder: null };
+  const gate = gatePlan(createPlanner(), changedFiles(process.env.VERIFY_CHANGED_FILES));
+  return { checks: gate ?? FULL_CHECKS, recorder: null };
 }
 
 /**
@@ -252,7 +265,7 @@ function recordedPlan(trigger: string, recorder: Recorder, log: PhaseLog): Plan 
     const file = process.env.VERIFY_FILE || '';
     candidates = file && existsSync(file) ? (planner.plan([file], 'edit') ?? []) : [];
   } else {
-    const gate = planner.plan(changedFiles(process.env.VERIFY_CHANGED_FILES), 'full');
+    const gate = gatePlan(planner, changedFiles(process.env.VERIFY_CHANGED_FILES));
     candidates = fullUnits(planner);
     fallback = (unit) => gate === null || unit.selectedBy(gate);
   }
