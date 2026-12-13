@@ -2,12 +2,12 @@
 // linkedWorktree. Integration only.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, realpathSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { ASSETS } from '../../support/assets.mts';
-import { HANG_GUARD_MS, runNode, until } from '../../support/process.mts';
-import { linkedWorktree, tempRepo } from '../../support/temp.mts';
+import { HANG_GUARD_MS, guardDeadlines, runNode, until } from '../../support/process.mts';
+import { linkedWorktree, tempDir, tempRepo } from '../../support/temp.mts';
 
 test('tempRepo creates a committed repo', async () => {
   const repo = await tempRepo();
@@ -52,4 +52,21 @@ test('until raises a short limit to the hang guard', async () => {
   const fn = () => ++polls >= 3;
   await until(fn, 1, 'x');
   assert.equal(polls, 3);
+});
+
+test('guardDeadlines keeps the rest of the hook-runtime section', async () => {
+  const dir = await tempDir();
+  try {
+    const file = join(dir.dir, '.agents', 'harness.json');
+    mkdirSync(join(dir.dir, '.agents'));
+    const section = { own: 1, deadlines: { custom: 7, prompt: 9 } };
+    writeFileSync(file, JSON.stringify({ 'hook-runtime': section }));
+    guardDeadlines(dir.dir);
+    const written = JSON.parse(readFileSync(file, 'utf8'))['hook-runtime'];
+    assert.equal(written.own, 1);
+    assert.equal(written.deadlines.custom, 7);
+    assert.equal(written.deadlines.prompt, HANG_GUARD_MS);
+  } finally {
+    await dir.cleanup();
+  }
 });

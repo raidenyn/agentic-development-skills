@@ -158,9 +158,11 @@ const EVENT_NAMES = ['tool.before', 'tool.after', 'prompt', 'turn.end', 'compact
 export function guardDeadlines(repoRoot: string): void {
   const file = join(repoRoot, '.agents', 'harness.json');
   const config = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
-  const deadlines = Object.fromEntries(EVENT_NAMES.map((event) => [event, HANG_GUARD_MS]));
+  const section = config['hook-runtime'];
+  const guard = Object.fromEntries(EVENT_NAMES.map((event) => [event, HANG_GUARD_MS]));
+  const merged = { ...section, deadlines: { ...section?.deadlines, ...guard } };
   mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, `${JSON.stringify({ ...config, 'hook-runtime': { deadlines } }, null, 2)}\n`);
+  writeFileSync(file, `${JSON.stringify({ ...config, 'hook-runtime': merged }, null, 2)}\n`);
 }
 
 /**

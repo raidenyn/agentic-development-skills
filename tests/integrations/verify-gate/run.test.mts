@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ASSETS } from '../../support/assets.mts';
-import { fakeClock } from '../../support/clock.mts';
+import { fakeClock, untilPending } from '../../support/clock.mts';
 import { directSpawn, HANG_GUARD_MS, until } from '../../support/process.mts';
 
 const { runCommand } = await import(pathToFileURL(join(ASSETS.verifyGate, 'lib', 'run.mjs')).href);
@@ -252,20 +252,25 @@ test('durationMs excludes the gate lock wait', async () => {
     assert.ok(held, 'the lock was taken');
     // The gate's command resolves only when the clock advances, and its duration comes from the
     // same reading, so the lock wait before it cannot be counted.
+    let released = false;
+    let beganAfterRelease: boolean | undefined;
     const runCommand = () =>
-      new Promise((resolve) =>
+      new Promise((resolve) => {
+        beganAfterRelease = released;
         clock.setTimer(
           () => resolve({ code: 0, exitKind: 'exit', signal: null, timedOut: false, spawnError: null, tail: '' }),
           RUN_MS,
-        ),
-      );
+        );
+      });
     const run = runGate(gateBase(dir, { clock, elapsedNow: clock.now, runCommand, config: { command: ['x'] } }));
+    await untilPending(clock, 1); // the poll timer: the gate found the lock held
     await clock.advance(LOCK_WAIT_MS); // the gate polls the lock while another run holds it
+    released = true;
     await held.release();
     const r: any = await clock.run(run);
     assert.equal(r.status, 'passed');
     assert.equal(r.durationMs, RUN_MS, 'the lock wait is not part of the duration');
-    assert.ok(clock.now() - START >= LOCK_WAIT_MS, 'the gate waited for the lock first');
+    assert.equal(beganAfterRelease, true, 'the run began only after the lock was released');
     assert.equal(r.exitKind, 'exit');
   } finally {
     rmSync(dir, { recursive: true, force: true });

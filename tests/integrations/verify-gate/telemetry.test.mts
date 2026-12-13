@@ -12,6 +12,7 @@ import { ASSETS } from '../../support/assets.mts';
 import { fakeOpencodeServer } from '../../support/opencode.mts';
 import { HANG_GUARD_MS, runNode, until } from '../../support/process.mts';
 import { tempDir } from '../../support/temp.mts';
+import { lockSeenEnv } from '../../support/lock-seen.mts';
 import { installBoth, markAgentEdited, verifyRepo } from '../../support/verify.mts';
 import type { TempDir } from '../../support/temp.mts';
 import {
@@ -233,9 +234,8 @@ test('task, edit and turn end each send one record', async () => {
 // The record carries the event's receipt time, not the run's start, and the gate runs in a
 // supervisor worker the fake clock cannot reach: only the shape of the duration is checked here.
 // run.test.mts proves in process that the gate lock wait is not part of it.
-test('a run that waited for the gate lock reports a non-negative integer duration', async () => {
+test('a run that waited for the gate lock reports a non-negative integer duration', async (t) => {
   const r = await installed();
-  await r.setSleep('0.3');
   const home = await homeDir();
   const receiver = await recordingReceiver();
   cleanups.push(receiver.close);
@@ -243,19 +243,16 @@ test('a run that waited for the gate lock reports a non-negative integer duratio
 
   const held = await localLock.acquire(r.toolDir);
   assert.ok(held, 'the gate lock was taken');
-  // The lock is released while the spawned hook is likely waiting for it; the wait is a fixture,
-  // so the test asserts its outcome only.
-  const released = new Promise<void>((resolve) => {
-    setTimeout(() => {
-      held.release().then(resolve);
-    }, 300);
-  });
+  const seen = join(r.gitDir, 'lock.seen');
+  const env = lockSeenEnv(slowClockEnv(), join(r.toolDir, 'gate.lock.1'), seen);
+  const running = claude(r, home, stopPayload(r), env, t.signal);
   try {
-    const res = await claude(r, home, stopPayload(r));
-    assert.equal(res.code, 0, res.stderr);
+    await until(() => existsSync(seen), HANG_GUARD_MS, 'the hook to find the gate lock held');
   } finally {
-    await released;
+    await held.release();
   }
+  const res = await running;
+  assert.equal(res.code, 0, res.stderr);
   await waitForRecords(receiver, 1);
   const duration = Number(valueText(verifyRecords(receiver)[0], 'duration_ms'));
   assert.ok(Number.isInteger(duration) && duration >= 0, `duration ${duration} ms`);
