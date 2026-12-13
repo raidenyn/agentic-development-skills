@@ -42,6 +42,7 @@ test('edit of a source file lints it, builds, and runs the tests that reach it',
     BUILD,
     UNIT([
       'src/shared/lib/harness-contract.test.mts',
+      'src/verify-gate/lib/gate.test.mts',
       'src/verify-gate/lib/report.test.mts',
       'tests/support/source-tool.test.mts',
     ]),

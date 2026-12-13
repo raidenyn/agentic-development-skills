@@ -254,7 +254,7 @@ async function ensureSnapshot(ctx) {
 
 // The ticks of this call, minus ticks of the same items recorded after its before-image. Returns
 // {ticks: [{path, key}]} or {contended: true}.
-async function detect(event, ctx, until) {
+async function detect(event, ctx, until, clock) {
   const image = event.tool?.callId != null ? readJson(callFile(ctx, event.tool.callId)) : null;
   if (!image?.files) return { ticks: [] };
   const raw = [];
@@ -269,7 +269,7 @@ async function detect(event, ctx, until) {
     return { ticks: [] };
   }
   const toolDir = toolDirOf(ctx);
-  const held = await waitLock(services(ctx).lock, toolDir, until, { signal: ctx.signal });
+  const held = await waitLock(services(ctx).lock, toolDir, until, { signal: ctx.signal, clock });
   if (!held) return { contended: true };
   try {
     const snap = readSnapshot(toolDir);
@@ -378,7 +378,7 @@ async function afterTool(event, ctx, deps, trace, records) {
   const cmd = cfg.command.join(' ');
   if (kind === 'edit' && event.files?.length) markEdited(ctx.stateDir);
   if (kind === 'shell') await settleShellAfter(event, ctx);
-  const found = await detect(event, ctx, ctx.deadline - RUN_MARGIN_MS);
+  const found = await detect(event, ctx, ctx.deadline - RUN_MARGIN_MS, deps.clock);
   if (found.contended) {
     trace('contended');
     return { context: CONTENDED };
@@ -451,8 +451,15 @@ async function turnEnd(event, ctx, deps, trace, records) {
   return chargedResult(r, { cmd, max, stale, lock, sessionDir });
 }
 
-export function createVerifyHandler({ runCommand, contentKey, changedFiles, timeoutSeconds } = {}) {
-  const deps = Object.fromEntries(Object.entries({ runCommand, contentKey, changedFiles }).filter(([, v]) => v));
+/**
+ * The verify-gate handler. `runCommand`, `contentKey` and `changedFiles` replace the gate's git and run
+ * steps, and `clock` replaces the real timers and readings of the gate, the lock waits and the run.
+ */
+export function createVerifyHandler({ runCommand, contentKey, changedFiles, timeoutSeconds, clock } = {}) {
+  const deps = {
+    ...Object.fromEntries(Object.entries({ runCommand, contentKey, changedFiles }).filter(([, v]) => v)),
+    clock,
+  };
   const budget = (timeoutSeconds ?? installedTimeoutSeconds()) * 1000 + 10000;
   return {
     name: 'verify-gate',
@@ -469,6 +476,7 @@ export function createVerifyHandler({ runCommand, contentKey, changedFiles, time
           deadline: ctx.deadline,
           ...services(ctx),
           ...(deps.contentKey ? { contentKey: deps.contentKey } : {}),
+          clock: deps.clock,
         }),
     },
     async handle(event, ctx) {

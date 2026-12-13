@@ -36,7 +36,9 @@ const UNSET = 'set verify-gate.command in .agents/harness.json to the verify arg
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const sha256 = (s) => createHash('sha256').update(s).digest('hex');
-const sleep = (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
+// The real clock, built per call so a test that replaces Date.now or the timer functions is seen.
+const realClock = () => ({ now: Date.now, setTimer: setTimeout, clearTimer: clearTimeout });
+const sleep = (ms, clock) => new Promise((r) => clock.setTimer(() => r(), Math.max(0, ms)));
 const strings = (v) => Array.isArray(v) && v.length > 0 && v.every((s) => typeof s === 'string' && s !== '');
 
 // ---- config -------------------------------------------------------------------------------------
@@ -131,7 +133,7 @@ function writeTextAtomic(path, text) {
 
 // ---- local spawn and lock (cli.mjs run, and handlers run in process) ----------------------------
 
-export function localSpawn(argv, { cwd, env, timeoutMs, signal, maxBytes = Infinity } = {}) {
+export function localSpawn(argv, { cwd, env, timeoutMs, signal, maxBytes = Infinity } = {}, clock = realClock()) {
   return new Promise((resolve, reject) => {
     let child;
     try {
@@ -175,7 +177,7 @@ export function localSpawn(argv, { cwd, env, timeoutMs, signal, maxBytes = Infin
     };
     const timer =
       timeoutMs > 0
-        ? setTimeout(() => {
+        ? clock.setTimer(() => {
             timedOut = true;
             term();
           }, timeoutMs)
@@ -185,7 +187,7 @@ export function localSpawn(argv, { cwd, env, timeoutMs, signal, maxBytes = Infin
     let done = false;
     const finish = () => {
       done = true;
-      clearTimeout(timer);
+      clock.clearTimer(timer);
       signal?.removeEventListener('abort', term);
     };
     child.on('error', (err) => {
@@ -217,15 +219,16 @@ export const localLock = Object.freeze({
   },
 });
 
-// Polls the lock every `pollMs` until `until`; null if it never came free.
-export async function waitLock(lock, dir, until, { pollMs = POLL_MS, signal } = {}) {
+// Polls the lock every `pollMs` until `until`; null if it never came free. The wait's timer and its
+// reading of the time left come from `clock`, so a test moves the deadline without waiting.
+export async function waitLock(lock, dir, until, { pollMs = POLL_MS, signal, clock = realClock() } = {}) {
   mkdirSync(dir, { recursive: true });
   for (;;) {
     const held = await lock.acquire(dir);
     if (held) return held;
-    const left = until - Date.now();
+    const left = until - clock.now();
     if (left <= 0 || signal?.aborted) return null;
-    await sleep(Math.min(pollMs, left));
+    await sleep(Math.min(pollMs, left), clock);
   }
 }
 
@@ -430,7 +433,7 @@ async function attempt(d) {
   writeTextAtomic(changedPath, changed.files.map((f) => `${f}\n`).join(''));
   const phasesFile = emptyPhaseFile(d.phasesFile);
   const env = gateEnv(d, changed, changedPath, phasesFile);
-  const started = performance.now();
+  const started = d.elapsedNow();
   const run = await d.runCommand({
     spawn: d.spawn,
     argv: d.cfg.command,
@@ -440,8 +443,9 @@ async function attempt(d) {
     signal: d.signal,
     deadline: d.deadline,
     cleanupDeadline: d.cleanupDeadline,
+    clock: d.clock,
   });
-  const durationMs = Math.round(performance.now() - started);
+  const durationMs = Math.round(d.elapsedNow() - started);
   const phases = takePhases(phasesFile);
   const timing = { durationMs, exitKind: run.exitKind, ...(phases ? { phases } : {}) };
   // An aborted run (the handler's deadline) touches no record; its result is discarded anyway.
@@ -451,6 +455,11 @@ async function attempt(d) {
     return { ...(await passResult(d, key, hash, passFile, run.tail)), ...timing };
   if (d.trigger !== 'edit') rmSync(passFile, { force: true });
   return { ...(await failedResult(d, cmd, run)), ...timing };
+}
+
+// The local spawn kills its own child on the clock; another spawn (the supervisor's) keeps its own.
+function boundSpawn(spawn, clock) {
+  return clock && spawn === localSpawn ? (argv, opts) => localSpawn(argv, opts, clock) : spawn;
 }
 
 // -> {status: 'skipped'|'passed'|'failed'|'contended', text, detail?, tail?, failure?, ...onFailure()}
@@ -474,10 +483,12 @@ export async function runGate({
   contentKey = defaultContentKey,
   changedFiles = defaultChangedFiles,
   runCommand = defaultRunCommand,
+  clock,
+  elapsedNow = () => performance.now(),
 }) {
   const cfg = resolveConfig(config);
   const until = Number.isFinite(deadline) ? deadline : Infinity;
-  const held = await waitLock(lock, stateDir, until, { signal });
+  const held = await waitLock(lock, stateDir, until, { signal, clock });
   if (!held) return { status: 'contended', text: CONTENDED };
   try {
     return await attempt({
@@ -488,13 +499,15 @@ export async function runGate({
       stateDir,
       signal,
       deadline,
-      spawn,
+      spawn: boundSpawn(spawn, clock),
       phasesFile,
       cleanupDeadline,
       onFailure,
       contentKey,
       changedFiles,
       runCommand,
+      clock,
+      elapsedNow,
     });
   } finally {
     await held.release();
@@ -512,9 +525,10 @@ export async function verifyPass({
   signal,
   deadline,
   contentKey = defaultContentKey,
+  clock,
 }) {
   const until = Math.min(Date.now() + PROOF_WAIT_MS, Number.isFinite(deadline) ? deadline - 500 : Infinity);
-  const held = await waitLock(lock, stateDir, until, { signal });
+  const held = await waitLock(lock, stateDir, until, { signal, clock });
   if (!held) return PROOF.running;
   try {
     const pass = readJson(join(stateDir, 'pass.json'));

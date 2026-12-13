@@ -46,11 +46,12 @@ import type {
   WorkerContext,
 } from '../shared/lib/handler.types.mts';
 import type { HarnessEventRecord } from '../shared/lib/telemetry.types.mts';
+import type { Clock } from './lib/clock.types.mts';
 import type { Failure, GateResult } from './lib/gate.mts';
 import type { Counts } from './lib/triggers.mts';
 
 type Ctx = HandlerContext & Partial<Pick<WorkerContext, 'spawn' | 'lock'>> & { stateDir: string };
-type Deps = Record<string, unknown>;
+type Deps = Record<string, unknown> & { clock?: Clock };
 type Trace = (outcome: string) => void;
 type Snapshot = { version: number; files: Record<string, Record<string, any>> };
 type Tick = { path: string; key: string };
@@ -277,6 +278,7 @@ async function detect(
   event: EventPayload,
   ctx: Ctx,
   until: number,
+  clock?: Clock,
 ): Promise<{ ticks: Tick[]; contended?: undefined } | { contended: true; ticks?: undefined }> {
   const image = event.tool?.callId != null ? readJson(callFile(ctx, event.tool.callId)) : null;
   if (!image?.files) return { ticks: [] };
@@ -292,7 +294,7 @@ async function detect(
     return { ticks: [] };
   }
   const toolDir = toolDirOf(ctx);
-  const held = await waitLock(services(ctx).lock, toolDir, until, { signal: ctx.signal });
+  const held = await waitLock(services(ctx).lock, toolDir, until, { signal: ctx.signal, clock });
   if (!held) return { contended: true };
   try {
     const snap = readSnapshot(toolDir);
@@ -424,7 +426,7 @@ async function afterTool(
   const cmd = cfg.command.join(' ');
   if (kind === 'edit' && event.files?.length) markEdited(ctx.stateDir);
   if (kind === 'shell') await settleShellAfter(event, ctx);
-  const found = await detect(event, ctx, ctx.deadline - RUN_MARGIN_MS);
+  const found = await detect(event, ctx, ctx.deadline - RUN_MARGIN_MS, deps.clock);
   if (found.contended) {
     trace('contended');
     return { context: CONTENDED };
@@ -511,18 +513,27 @@ async function turnEnd(
   return chargedResult(r, { cmd, max, stale, lock, sessionDir });
 }
 
+/**
+ * The verify-gate handler. `runCommand`, `contentKey` and `changedFiles` replace the gate's git and run
+ * steps, and `clock` replaces the real timers and readings of the gate, the lock waits and the run.
+ */
 export function createVerifyHandler({
   runCommand,
   contentKey,
   changedFiles,
   timeoutSeconds,
+  clock,
 }: {
   runCommand?: unknown;
   contentKey?: unknown;
   changedFiles?: unknown;
   timeoutSeconds?: number;
+  clock?: Clock;
 } = {}): Handler {
-  const deps = Object.fromEntries(Object.entries({ runCommand, contentKey, changedFiles }).filter(([, v]) => v));
+  const deps: Deps = {
+    ...Object.fromEntries(Object.entries({ runCommand, contentKey, changedFiles }).filter(([, v]) => v)),
+    clock,
+  };
   const budget = (timeoutSeconds ?? installedTimeoutSeconds()) * 1000 + 10000;
   return {
     name: 'verify-gate',
@@ -539,6 +550,7 @@ export function createVerifyHandler({
           deadline: ctx.deadline,
           ...services(ctx as Ctx),
           ...(deps.contentKey ? { contentKey: deps.contentKey as never } : {}),
+          clock: deps.clock,
         }),
     },
     async handle(event: EventPayload, ctx: Ctx) {

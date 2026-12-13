@@ -45,13 +45,20 @@ test('matchesPathGlob: segment by segment, like the task-file walker', () => {
     assert.equal(matchesPathGlob(pattern, path), want, `${pattern} ~ ${JSON.stringify(path)}`);
 });
 
-test('matchesPathGlob: repeated globstars stay fast', () => {
+// The memo bounds the work at one state per (pattern segment, path segment) pair, so a matcher that
+// re-evaluates a pair (no memo, exponential) fails here. The meter counts a state on a memo miss only
+// (design D2, Hand-written matchers).
+test('matchesPathGlob: repeated globstars evaluate each segment pair at most once', () => {
   const pattern = `${'**/x/'.repeat(12)}**/target.ts`;
   const path = `${'x/'.repeat(50)}other.ts`;
-  const t0 = performance.now();
-  assert.equal(matchesPathGlob(pattern, path), false);
-  const ms = performance.now() - t0;
-  assert.ok(ms < 1000, `took ${ms} ms`);
+  const meter = { steps: 0 };
+  const matched = matchesPathGlob(pattern, path, meter);
+  assert.equal(matched, false);
+  assert.equal(matchesPathGlob(pattern, path), matched, 'the meter does not change the result');
+  const segments = (s: string) => s.split('/').filter((x) => x && x !== '.').length;
+  const bound = (segments(pattern) + 1) * (segments(path) + 1);
+  assert.ok(meter.steps > 0, 'the meter counts the evaluated states');
+  assert.ok(meter.steps <= bound, `the matcher evaluated ${meter.steps} states, bound ${bound}`);
 });
 
 test('parseItem: checkbox items with -, * and + bullets and CRLF', () => {

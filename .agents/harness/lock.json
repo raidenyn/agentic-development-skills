@@ -116,22 +116,22 @@
       }
     },
     "verify-gate": {
-      "version": "0.6.0",
+      "version": "0.7.0",
       "files": {
         "cli.mjs": "e7bc00f5a7444b5a4b3c54ccaed4b6dde54fcdbc27b869f53d53af50c137b29d",
-        "handler.mjs": "5895bd7f8f8633aeac79d6c42cb42c81dafb5227001e590b38d28fd774b2468c",
+        "handler.mjs": "2068a2918f080b4dccfe507ad33268bc15ecb5aff82e757489b4c096f558c483",
         "lib/config.mjs": "afcabd0f71591de520665f08798e5456e5abdb6ed95bb4ff6a79f24739270d40",
         "lib/edits.mjs": "db040c2b4304ad74ec78d587219a014e94c7de7bddf25a11edae0f705a938fb4",
-        "lib/gate.mjs": "d66a3018771fce6eb38e7c209ff73982a9bc0906b6a0adb612b5a72f0e11caaa",
+        "lib/gate.mjs": "6fb876187ed69bb589774ef39e0658189e35bc7590388fc62b0a3f6032c31b1c",
         "lib/install.mjs": "525b9bdfe31676c6f409a1adcb1490fc3e42144ade0cfc719c69092c18877222",
         "lib/phases.mjs": "ce00bf77f9b3deab4c494a3524cb1a21875843a78c4e29df6f27e2b7e7024974",
         "lib/report.mjs": "dc1835faa29a1a1db8b5069a126f1441962ddcfb6259df1a23c3af5459ebebac",
-        "lib/run.mjs": "96e7b95d966f6c2c28f4b206aa1ae99450a3e3c03ed0d7725165076a5e105c4c",
+        "lib/run.mjs": "aaccfbc0754f391b2bfc78bd8e18c695a12ae05e589fb52726787d199629a0ff",
         "lib/state.mjs": "c025d951d0bfc85d7f5d39ec7bbf818553eb6171f1fd8050583d4b03fdeeea10",
         "lib/telemetry.mjs": "048a6185db44c1cd34d099b7856df1018dcbcbb03bd5347571c623769caf9c64",
         "lib/tree.mjs": "563ad861cd89398f2423edccacae18d0706945d00ddd3de769abdf23d9b96cd7",
-        "lib/triggers.mjs": "f513429acf9d6df30cf291bbe42b781e8f1450a395dcfc8e26cf7eae2ee4fd42",
-        "tool.json": "1f304f424ad86577f7c7c89cf71a13668bf23dfdc372d07e12442c7e7fea0680"
+        "lib/triggers.mjs": "88ce08cc6320a7096f76c145bd488f880c3476be3f79b5ac6a5b07c6df4a5cc9",
+        "tool.json": "b75ceca28647a8cb24879f4c3790ef62404b7c02cf371edab4410769534c647c"
       }
     }
   }

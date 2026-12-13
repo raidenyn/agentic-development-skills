@@ -44,8 +44,9 @@ const segmentRe = (seg) => {
 
 // Segment by segment: a whole `**` segment matches zero or more path segments, any other segment
 // exactly one. In the pattern `\` counts as `/`; the path is split on `/` only. `.` and empty
-// segments are dropped on both sides. Memoized, so repeated `**` cost patterns x path segments.
-export function matchesPathGlob(pattern, relPath) {
+// segments are dropped on both sides. Memoized, so repeated `**` cost patterns x path segments; the
+// optional meter counts an evaluated state on a memo miss only, so a matcher without the memo fails.
+export function matchesPathGlob(pattern, relPath, meter) {
   const keep = (s) => s !== '' && s !== '.';
   const pat = String(pattern).replace(/\\/g, '/').split('/').filter(keep);
   const path = String(relPath).split('/').filter(keep);
@@ -56,6 +57,7 @@ export function matchesPathGlob(pattern, relPath) {
     const key = i * (path.length + 1) + j;
     const hit = memo.get(key);
     if (hit !== undefined) return hit;
+    if (meter !== undefined) meter.steps += 1;
     const re = res[i];
     const ok =
       re === null
