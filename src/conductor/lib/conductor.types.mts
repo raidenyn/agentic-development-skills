@@ -522,7 +522,8 @@ export interface EngineGlobals {
 export interface EngineEnd {
   /** The run id. */
   id: string;
-  outcome: 'completed' | 'stopped' | 'cancelled' | 'skipped';
+  /** One of these four in T3 0.1.15; any other outcome a later engine adds keeps the ledger. */
+  outcome: 'completed' | 'stopped' | 'cancelled' | 'skipped' | (string & {});
   reason?: string;
 }
 

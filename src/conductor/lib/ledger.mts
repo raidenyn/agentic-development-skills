@@ -18,6 +18,7 @@ import type {
   ClaimFacts,
   ClaimSnapshot,
   Deps,
+  EngineEnd,
   Ledger,
   LedgerStore,
   ReleaseBaseline,
@@ -316,6 +317,11 @@ export function releaseGuard(write: ReleaseWrite, ledger: Ledger, read: ReleaseR
 
 // ---- resuming ----
 
+/**
+ * Whether a Ready stamp is the one `r4b` wrote: not the facts' stamp, and no earlier, at whole seconds, than the write's start less 5 s (the spec's tolerance).
+ * A local clock more than 5 s ahead of GitHub makes the read-back throw inside `onEnd`, which runs once: the ledger then stays at `r4b started`,
+ * so the next cancel's cleanup or the owner resumes it with the board Ready and the agent still assigned.
+ */
 export function stampIsOurs(updatedAt: string, readyStamp: string, startedAt: string): boolean {
   const s = (iso: string) => Math.floor(Date.parse(iso) / 1000);
   return updatedAt !== readyStamp && s(updatedAt) >= s(startedAt) - 5;
@@ -484,7 +490,10 @@ export async function releaseOnCancel(
   return 'released';
 }
 
-/** What `onEnd` does with the ledger: a cancelled run releases its claim; every other outcome deletes the ledger. */
-export function onEndAction(outcome: 'completed' | 'stopped' | 'cancelled' | 'skipped'): 'delete' | 'release' {
-  return outcome === 'cancelled' ? 'release' : 'delete';
+const DELETED_ON_END = new Set(['completed', 'stopped', 'skipped']);
+
+/** What `onEnd` does with the ledger: a cancelled run releases its claim; a completed, stopped or skipped run deletes it; any other outcome keeps it for the owner. */
+export function onEndAction(outcome: EngineEnd['outcome']): 'delete' | 'release' | 'keep' {
+  if (outcome === 'cancelled') return 'release';
+  return DELETED_ON_END.has(outcome) ? 'delete' : 'keep';
 }

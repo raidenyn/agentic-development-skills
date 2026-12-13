@@ -374,9 +374,11 @@ test('a ledger that does not decode rejects and the entry stays', async () => {
 
 // ---- onEnd ----
 
-test('onEndAction releases only a cancelled run; every other outcome deletes the ledger', () => {
+test('onEndAction releases a cancelled run, deletes the ledger of a completed, stopped or skipped one, and keeps it otherwise', () => {
   assert.equal(onEndAction('completed'), 'delete');
   assert.equal(onEndAction('stopped'), 'delete');
   assert.equal(onEndAction('skipped'), 'delete');
   assert.equal(onEndAction('cancelled'), 'release');
+  assert.equal(onEndAction('failed'), 'keep');
+  assert.equal(onEndAction(''), 'keep');
 });

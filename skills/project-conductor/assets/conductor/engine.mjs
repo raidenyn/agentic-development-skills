@@ -167,11 +167,12 @@ export function* drive(gen, c) {
 }
 
 async function settleLedger(outcome, deps, store) {
-  if (onEndAction(outcome) === 'delete') await store.remove();
-  else await releaseOnCancel(deps, store);
+  const action = onEndAction(outcome);
+  if (action === 'delete') await store.remove();
+  else if (action === 'release') await releaseOnCancel(deps, store);
 }
 
-/** `onEnd`'s effect: a cancelled run releases its claim, every other end deletes the ledger. */
+/** `onEnd`'s effect: a cancelled run releases its claim, a completed, stopped or skipped one deletes the ledger, any other end keeps it. */
 export function endRun(end, deps, g) {
   return withStore(g, end.id, (store) => settleLedger(end.outcome, deps, store));
 }

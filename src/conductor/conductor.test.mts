@@ -204,6 +204,36 @@ describe('definition', () => {
   });
 });
 
+describe('onEnd outcomes', () => {
+  it('onEnd of a cancelled run goes through releaseOnCancel: an empty ledger proves nothing and is deleted', async (t) => {
+    const { entry, box } = fakeEntry(emptyLedger());
+    const { g } = fakeHost(entry);
+    withGlobals(t, g);
+    const { onEnd } = conductor.definition.options() as { onEnd: (p: unknown, end: unknown) => Eff };
+    await runGen(onEnd({}, { id: 'run-9', outcome: 'cancelled' }));
+    assert.deepEqual(box.stored, none);
+  });
+
+  it('onEnd of a cancelled run with a ledger that does not decode throws and keeps the entry', async (t) => {
+    const { entry, box } = fakeEntry({ facts: 1 });
+    const { g } = fakeHost(entry);
+    withGlobals(t, g);
+    const { onEnd } = conductor.definition.options() as { onEnd: (p: unknown, end: unknown) => Eff };
+    await assert.rejects(runGen(onEnd({}, { id: 'run-9', outcome: 'cancelled' })), /not a conductor ledger/);
+    assert.deepEqual(box.stored, some({ facts: 1 }));
+  });
+
+  it('onEnd of an unknown outcome keeps the ledger', async (t) => {
+    const stored = { ...emptyLedger(), intents: ['facts'] };
+    const { entry, box } = fakeEntry(stored);
+    const { g } = fakeHost(entry);
+    withGlobals(t, g);
+    const { onEnd } = conductor.definition.options() as { onEnd: (p: unknown, end: unknown) => Eff };
+    await runGen(onEnd({}, { id: 'run-9', outcome: 'failed' }));
+    assert.deepEqual(box.stored, some(stored));
+  });
+});
+
 describe('perform: agent', () => {
   const threadOp: Op = {
     op: 'agent',
