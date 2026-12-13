@@ -127,7 +127,7 @@ function context(
   {
     agentId = 'main',
     stateDir,
-    deadline = Date.now() + 20000,
+    deadline = Date.now() + HANG_GUARD_MS,
     signal,
     config = {},
     proof = async () => null,
@@ -1555,7 +1555,7 @@ test('a worker exit after arming denies through the runtime', async () => {
   try {
     const out = await createRuntime({ repoRoot: r.dir, host: 'claude-code', handlers: [probe] }).dispatch(
       structuredClone(shellBefore('git push')),
-      { sessionId: 's1', agentId: 'main', hostDeadline: Date.now() + 10000 },
+      { sessionId: 's1', agentId: 'main', hostDeadline: Date.now() + HANG_GUARD_MS },
     );
     assert.ok(out.deny?.startsWith('Push rule.\n\nhooked-rules could not check verify-pass'), out.deny);
   } finally {
@@ -2003,7 +2003,9 @@ test('a compaction logged by bump voids the delivered entry', async () => {
   assert.deepEqual(await call(h, r, skill('s')), { context: 'Apply.' }, 'the rule delivers again');
 });
 
-test('a compaction advances the generation while a ledger operation still waits for its lock', async () => {
+test('a compaction advances the generation while a ledger operation still waits for its lock', {
+  timeout: HANG_GUARD_MS,
+}, async () => {
   const r = await repo();
   const dir = stateDirOf(r);
   mkdirSync(dir, { recursive: true });
@@ -2016,14 +2018,9 @@ test('a compaction advances the generation while a ledger operation still waits 
     lock: { acquire: () => blocked },
   });
   try {
-    let done = false;
-    const bumped = bump(dir, { deadline: Date.now() + 5000 }).then(() => {
-      done = true;
-    });
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    assert.equal(done, true, 'bump does not wait behind the ledger queue');
+    // A bump that queued behind the ledger operation would never settle: the test's timeout is the guard.
+    await bump(dir, { deadline: Date.now() + HANG_GUARD_MS });
     assert.equal(readLedger(dir).generation, 1, 'the compaction advanced the generation');
-    await bumped;
   } finally {
     release(null);
     await pending;
@@ -2104,7 +2101,10 @@ test('a retired worker releases its ledger lock so a replacement worker can writ
     await terminateWorker(gen);
     const second = await startWorker(toolDir, { tool: 'locker' });
     try {
-      const out = await second.handle({ type: 'turn.end' }, context(r, { stateDir, deadline: Date.now() + 10000 }));
+      const out = await second.handle(
+        { type: 'turn.end' },
+        context(r, { stateDir, deadline: Date.now() + HANG_GUARD_MS }),
+      );
       assert.deepEqual(out, { context: 'wrote' });
       assert.deepEqual(readLedger(stateDir).reported, ['replacement']);
     } finally {

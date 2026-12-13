@@ -111,7 +111,7 @@ async function gate(command: string, opts: CallOptions = {}) {
     host: 'claude-code',
     sessionId: 's1',
     agentId: 'main',
-    deadline: opts.deadline ?? Date.now() + 20000,
+    deadline: opts.deadline ?? Date.now() + HANG_GUARD_MS,
     signal: new AbortController().signal,
     stateDir: `${r.dir}/.state/main`,
     config: {},

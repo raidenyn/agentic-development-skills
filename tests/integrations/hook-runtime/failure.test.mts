@@ -461,8 +461,8 @@ test('two handlers armed keep only the later armed text', async () => {
     r.dir,
     `
     export default {
-      name: 'b', events: ['tool.before'], timeouts: { 'tool.before': 300 },
-      handle(e, c) { c.failClosed('B'); return new Promise(() => {}); },
+      name: 'b', events: ['tool.before'],
+      handle(e, c) { c.failClosed('B'); throw new Error('b fails'); },
     };
   `,
     'b',
@@ -560,9 +560,9 @@ test('crash after a valid deny before output writes the armed deny once', async 
 test('slot resets between in-process runs', async () => {
   const r = await handlerRepo(`
     export default {
-      name: 'a', events: ['tool.before'], timeouts: { 'tool.before': 100 },
+      name: 'a', events: ['tool.before'],
       handle(e, c) {
-        if (e.command === 'ARM') { c.failClosed('R'); return new Promise(() => {}); }
+        if (e.command === 'ARM') c.failClosed('R');
         throw new Error('boom');
       },
     };

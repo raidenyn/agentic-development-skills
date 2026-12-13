@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { checkHeadReview, HEAD_REVIEW, parseRecord, RECOVERY, RECOVERY_NO_PR, repoSlug } from './head-review.mts';
 import type { HeadReviewInput, PullRequest, RunResult, Runner } from './head-review.types.mts';
+import { HANG_GUARD_MS } from '../../../tests/support/process.mts';
 
 type Entry = [RegExp, Partial<RunResult>];
 
@@ -62,7 +63,7 @@ const input = (runner: Runner, extra: Partial<HeadReviewInput> = {}): HeadReview
   selector: '5',
   ghRepo: null,
   runner,
-  deadline: Date.now() + 10000,
+  deadline: Date.now() + HANG_GUARD_MS,
   ciDraftPass: false,
   ...extra,
 });

@@ -69,7 +69,7 @@ test('onSignal releases a pending result before it closes, then exits 0', async 
     },
     closeAll: async (opts: any) => {
       order.push('close');
-      assert.ok(opts.cleanupDeadline > Date.now(), 'a cleanup deadline was passed');
+      assert.ok(Number.isFinite(opts.cleanupDeadline), 'a cleanup deadline was passed');
     },
     exit: (code: any) => {
       exitCode = code;
@@ -218,8 +218,8 @@ test('SIGTERM exits 0 with empty stdout, kills the group and releases the lock',
   });
   const pgid = await startedGroup(r);
   entry.child.kill('SIGTERM');
-  const res = await Promise.race([entry.exited, timeout(6000)]);
-  assert.notEqual(res, 'timeout', 'the entry exited within 6 s');
+  const res = await Promise.race([entry.exited, timeout(HANG_GUARD_MS)]);
+  assert.notEqual(res, 'timeout', 'the entry exited');
   assert.equal(res.code, 0, entry.out.stderr);
   assert.equal(entry.out.stdout, '', 'a signalled hook prints nothing');
   assert.equal(groupAlive(pgid), false, 'the verify group is gone');
@@ -270,7 +270,7 @@ test('SIGTERM before the payload: the listeners are already installed and the ex
   const entry = spawnEntry(r.dir, { env: { PGID_FILE: join(r.gitDir, 'verify.pgid') } });
   await until(() => listenersInstalled(entry.child.pid), 5000, 'the entry to install its signal listeners');
   entry.child.kill('SIGTERM');
-  const res = await Promise.race([entry.exited, timeout(4000)]);
+  const res = await Promise.race([entry.exited, timeout(HANG_GUARD_MS)]);
   assert.notEqual(res, 'timeout');
   assert.equal(res.code, 0, entry.out.stderr);
   assert.equal(entry.out.stdout, '');
@@ -297,10 +297,13 @@ const ARMED_STUCK = `
   import { writeFileSync } from 'node:fs';
   import { join } from 'node:path';
   export default {
-    name: 'test-handler', events: ['tool.before'], timeouts: { 'tool.before': 20000 },
-    handle(e, c) {
-      writeFileSync(join(c.repoRoot, 'armed.txt'), '1');
+    name: 'test-handler', events: ['tool.before'], timeouts: { 'tool.before': ${HANG_GUARD_MS} },
+    proofs: { sync: () => null },
+    async handle(e, c) {
       c.failClosed('R');
+      // Answered by the main thread after it read the fail-closed message, so the marker follows it.
+      await c.proof('sync');
+      writeFileSync(join(c.repoRoot, 'armed.txt'), '1');
       return new Promise(() => {});
     },
   };
@@ -312,11 +315,9 @@ test('signal after arming prints the deny', async () => {
   const r = await handlerRepo(ARMED_STUCK);
   const entry = spawnEntry(r.dir, { payload: armedPayload(r.dir) });
   await until(() => existsSync(join(r.dir, 'armed.txt')), 5000, 'the handler to arm');
-  // Let the fail-closed message reach the main thread before the signal.
-  await new Promise((resolve) => setTimeout(resolve, 150));
   entry.child.kill('SIGTERM');
-  const res = await Promise.race([entry.exited, timeout(6000)]);
-  assert.notEqual(res, 'timeout', 'the entry exited within 6 s');
+  const res = await Promise.race([entry.exited, timeout(HANG_GUARD_MS)]);
+  assert.notEqual(res, 'timeout', 'the entry exited');
   assert.equal(res.code, 0, entry.out.stderr);
   const json = JSON.parse(entry.out.stdout);
   assert.equal(json.hookSpecificOutput.permissionDecision, 'deny');
@@ -334,8 +335,8 @@ test('delegated crash after arming prints the deny', async () => {
     env: { HOOK_RUNTIME_TEST_REJECT_AFTER_ARM: 'arm' },
     payload: armedPayload(wt.dir),
   });
-  const res = await Promise.race([entry.exited, timeout(6000)]);
-  assert.notEqual(res, 'timeout', 'the entry exited within 6 s');
+  const res = await Promise.race([entry.exited, timeout(HANG_GUARD_MS)]);
+  assert.notEqual(res, 'timeout', 'the entry exited');
   assert.equal(res.code, 0, entry.out.stderr);
   const json = JSON.parse(entry.out.stdout);
   assert.equal(json.hookSpecificOutput.permissionDecision, 'deny');

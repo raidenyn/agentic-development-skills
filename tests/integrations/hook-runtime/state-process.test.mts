@@ -52,6 +52,7 @@ test('two real processes: exactly one acquires the same lock dir', async () => {
   const { spawn } = await import('node:child_process');
   const d = dir();
   const go = join(d, 'go');
+  const done = join(d, 'done');
   const script = join(d, 'contender.mjs');
   const url = pathToFileURL(
     join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'src', 'shared', 'lib', 'state.mts'),
@@ -65,7 +66,9 @@ test('two real processes: exactly one acquires the same lock dir', async () => {
     while (!existsSync(${JSON.stringify(go)})) {}
     const h = acquireGateLock(lockDir);
     console.log(h ? h.path : 'null');
-    if (h) { await new Promise((r) => setTimeout(r, 1000)); h.release(); }
+    // The owner holds the lock until the test has both answers (or has removed the folder).
+    while (h && !existsSync(${JSON.stringify(done)}) && existsSync(lockDir)) await new Promise((r) => setTimeout(r, 10));
+    h?.release();
   `,
   );
   const run = () => {
@@ -79,9 +82,9 @@ test('two real processes: exactly one acquires the same lock dir', async () => {
   };
   const a = run();
   const b = run();
-  await new Promise((r) => setTimeout(r, 400)); // let both reach the spin loop
   writeFileSync(go, '');
   await Promise.all([a.first, b.first]);
+  writeFileSync(done, '');
   const [ra, rb] = await Promise.all([a.done, b.done]);
   assert.equal(ra.err + rb.err, '');
   const outs = [ra.out, rb.out].sort();

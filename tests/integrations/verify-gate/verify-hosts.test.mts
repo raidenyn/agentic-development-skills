@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ASSETS } from '../../support/assets.mts';
 import { fakeOpencodeCtx, fakeOpencodeServer } from '../../support/opencode.mts';
-import { runNode, until } from '../../support/process.mts';
+import { HANG_GUARD_MS, runNode, until } from '../../support/process.mts';
 import { installBoth, markAgentEdited, toolStateDir, verifyRepo } from '../../support/verify.mts';
 
 const { createOpencodePlugin } = await import(
@@ -408,17 +408,18 @@ test('OpenCode: a no-change turn end writes a trace line with hostCreatedAt', as
     const p = await opencode(r);
     turn(p.emit, ROOT);
     await until(() => r.passRecord() !== null, 15000, 'a first full pass');
-    await new Promise((res) => setTimeout(res, 200));
     process.env.AGENT_HARNESS_TRACE = '1';
     const file = join(r.gitDir, 'agent-harness', 'hook-runtime', 'trace.jsonl');
     p.emit('session.execution.started', ROOT);
     p.emit('session.execution.succeeded', ROOT, {});
-    await until(() => existsSync(file) && readFileSync(file, 'utf8').includes('turn.end'), 10000, 'trace line');
-    const t = readFileSync(file, 'utf8')
+    // The first turn end may still be writing its own line, so wait for the line of the second.
+    const traced = () => (existsSync(file) ? readFileSync(file, 'utf8') : '');
+    await until(() => traced().includes('"verify-gate":"no-change"'), HANG_GUARD_MS, 'the no-change trace line');
+    const t = traced()
       .trim()
       .split('\n')
       .map((l) => JSON.parse(l))
-      .find((l) => l.event === 'turn.end');
+      .find((l) => l.event === 'turn.end' && l.outcomes['verify-gate'] === 'no-change');
     assert.deepEqual(t.outcomes, { 'verify-gate': 'no-change' });
     assert.equal(typeof t.hostCreatedAt, 'number');
     assert.ok(t.receivedAt <= t.settledAt);

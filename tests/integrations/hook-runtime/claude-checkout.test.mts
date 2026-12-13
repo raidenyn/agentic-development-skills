@@ -405,14 +405,14 @@ test('Stop in a linked worktree with a failing verify command blocks there', asy
 // ---- bounded resolution, through main() in a child process --------------------------------------
 
 // Runs the built main() with a scripted spawn in a child that exits itself (main() leaves workers
-// running) and fails on its own after 5 s instead of hanging. `mode` picks the fake spawn.
+// running) and fails on its own at the hang guard instead of hanging. `mode` picks the fake spawn.
 async function runMain(r: any, cwd: any, mode: any) {
   const script = join(scratch('agent-harness-main-'), 'run-main.mjs');
   writeFileSync(
     script,
     [
       `import { main, defaultSpawn } from ${JSON.stringify(CLAUDE_URL)};`,
-      'setTimeout(() => { console.error("self-timeout"); process.exit(1); }, 5000).unref();',
+      `setTimeout(() => { console.error("self-timeout"); process.exit(1); }, ${HANG_GUARD_MS}).unref();`,
       `const mode = ${JSON.stringify(mode)};`,
       `const payloadCwd = ${JSON.stringify(cwd)};`,
       'const calls = []; const waiting = [];',

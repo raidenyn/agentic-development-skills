@@ -229,7 +229,7 @@ const gateBase = (dir: string, extra: any) => ({
   repoRoot: dir,
   trigger: 'turn-end',
   stateDir: dir,
-  deadline: Date.now() + 20_000,
+  deadline: Date.now() + HANG_GUARD_MS,
   contentKey: async () => contentKey('t1'),
   changedFiles,
   ...extra,

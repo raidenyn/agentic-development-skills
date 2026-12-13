@@ -56,7 +56,7 @@ interface ContextOptions {
 
 function context(
   r: any,
-  { agentId = 'main', deadline = Date.now() + 20000, signal, config = {} }: ContextOptions = {},
+  { agentId = 'main', deadline = Date.now() + HANG_GUARD_MS, signal, config = {} }: ContextOptions = {},
 ) {
   return {
     repoRoot: r.dir,

@@ -6,7 +6,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ASSETS } from '../../support/assets.mts';
 import { fakeOpencodeCtx } from '../../support/opencode.mts';
-import { runNode, until } from '../../support/process.mts';
+import { HANG_GUARD_MS, runNode, until } from '../../support/process.mts';
 import { tempRepo } from '../../support/temp.mts';
 import { installTool } from '../../../src/shared/lib/install.mts';
 import { createOpencodePlugin } from '../../../src/hook-runtime/lib/opencode-adapter.mts';
@@ -102,8 +102,11 @@ test('OpenCode: deny, after-text per agent, block then pass, and re-delivery', a
   assert.equal(f.calls.synthetic.length, 1, 'the second turn end passes');
 
   f.emit('session.compaction.ended', ROOT);
-  await new Promise((res) => setTimeout(res, 100));
-  const input = { sessionID: ROOT, system: [], messages: [] };
-  await f.hooks['session.context'](input);
+  const input = { sessionID: ROOT, system: [] as unknown[], messages: [] };
+  const redelivered = async () => {
+    await f.hooks['session.context'](input);
+    return input.system.length > 0;
+  };
+  await until(redelivered, HANG_GUARD_MS, 'the redelivery after the compaction');
   assert.deepEqual(input.system, [{ type: 'text', text: 'HARNESS_REDELIVER' }]);
 });

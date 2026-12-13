@@ -17,6 +17,7 @@ import { CONDUCTOR_LINE } from './lib/deliver.mts';
 import { holdLock } from './lib/ledger.mts';
 import { sessionDir, SESSION_FILE } from './lib/session.mts';
 import { StopError } from './lib/stops.mts';
+import { HANG_GUARD_MS } from '../../tests/support/process.mts';
 const h = handlerMod;
 
 const CONDUCTOR = 'conductor-phase-open';
@@ -108,7 +109,7 @@ function context(
     agentId = 'main',
     sessionId = 's1',
     host = 'claude-code',
-    deadline = Date.now() + 20000,
+    deadline = Date.now() + HANG_GUARD_MS,
     repoRoot = r.dir,
     config = BOTH,
   }: ContextOptions = {},

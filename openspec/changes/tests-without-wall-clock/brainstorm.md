@@ -281,6 +281,40 @@ Source: criteria
   `(`. The push rule and its exempt in `repo-push-verified.md` are untouched (the exempt's exact source
   is still pinned).
 
+- Deadline classification (tasks 6.11 and 1.2; D5). Every hit of the two searches, by kind:
+  - **Must beat, on the hang guard** (`Date.now() + HANG_GUARD_MS` or more): the handler-context defaults and
+    inline deadlines in the `conductor-stop`, `handler`, `head-review-gate`, `children-state`,
+    `lib/head-review`, `session`, `verify-gate/lib/report`, `delivery` and `verify-gate/run` tests; the
+    `supervisor` proof deadline, arming host deadlines and the throwing timer's handler budget; the
+    `failure.test.mts` never-settles script; `tests/support/verify.mts` (`fire` 60 000, `proofCtx` the
+    guard). Child timeouts and races: `claude-signals` exit waits, `claude-checkout` self-timeout,
+    `hooked-rules/cli` `execRunner` calls, `opencode-adapter` "hung" races; `waitForRecords`, `until`,
+    `groupsAliveAfter`, `runBounded` (Task 1).
+  - **Must beat, now on the fake clock or a checkpoint instead of a time**: `supervisor` handler budgets
+    that real work had to beat (git filter, spawned child, late trace, fail-closed arming, the reap after
+    the handler answered); `failure.test.mts` "arm before the budget" handlers now throw after arming;
+    `claude-signals` arms, then round-trips a proof before writing its marker; `delivery`
+    bump-behind-queue (await plus test timeout); `capability-handler` redelivery (poll); `state-process`
+    lock owner holds until both contenders answered; `verify-hosts` waits for the `no-change` trace line.
+    Already on the fake clock (Tasks 10 to 13): the `clock.now() + …` hits in the `runtime`, `gate`,
+    `handler`, `session`, `head-review-gate`, `failure`, `supervisor`, `delivery` and `verify-handler`
+    tests.
+  - **Expected to expire** (load only makes it expire sooner): held-lock or contended deadlines
+    (`run.test.mts` +300, `verify-handler` `budgetMs` 600 and 1800), never-settling or looping handlers'
+    `timeouts`, `c.spawn` `timeoutMs: 100`, `execRunner` 200, `timeoutSeconds: 1`,
+    `close({ cleanupDeadline: +1500 })` on a TERM-trapping group.
+  - **Already expired**: the `Date.now() - 1` rows.
+  - **Not a limit**: teardown `closeAll({ cleanupDeadline: +1000 })`; `now: () => Date.now() + offset`;
+    pure values (`eventDeadlines`, the `harness-contract` fixture, mocked `Date.now` rows, config and
+    `settings.json` values that are only written or validated); child fixtures' own timers and handler
+    delays; sleeps before a negative check (D4); `reject(` on errors; `items =` false positives;
+    `skills.test` 240 000 (above the guard).
+  - **Left as is, still a real limit** (needs a clock route in the spawned entry, or about 30 s more per
+    test): the Claude Code entry's work budget from a fixture `settings.json` timeout, inside which real
+    work must happen: the two stale-settings denies in `failure.test.mts` (3 s to arm) and the
+    retired-worker rows in `verify-gate` `contract.test.mts` and `telemetry.test.mts` (5 s to start the
+    command).
+
 ## Open Questions
 
 None.

@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { fakeClock, untilPending } from '../../support/clock.mts';
 import { fakeOpencodeServer } from '../../support/opencode.mts';
 import { linkedWorktree, tempRepo } from '../../support/temp.mts';
-import { until } from '../../support/process.mts';
+import { HANG_GUARD_MS, until } from '../../support/process.mts';
 import hookedRules from '../../../src/hooked-rules/handler.mts';
 import { installTool } from '../../../src/shared/lib/install.mts';
 import { sessionStateDir } from '../../../src/shared/lib/state.mts';
@@ -30,6 +30,8 @@ const CHILD = 'ses_dedfe4625ffe7X3k5Q6cF7eOyd';
 const SESSIONS = { [ROOT]: { id: ROOT }, [ROOT2]: { id: ROOT2 }, [CHILD]: { id: CHILD, parentID: ROOT2 } };
 
 const sleep = (ms: any) => new Promise((r) => setTimeout(r, ms));
+// The losing side of a race that a hook must win. Unreferenced, so a won race does not keep the file alive.
+const hung = () => new Promise<string>((r) => setTimeout(r, HANG_GUARD_MS, 'hung').unref());
 const cleanups: any = [];
 after(async () => {
   for (const c of cleanups.reverse()) await c();
@@ -1313,7 +1315,7 @@ test('a seed settles a read in flight', async () => {
       () => 'resolved',
       () => 'rejected',
     ),
-    sleep(200).then(() => 'hung'),
+    hung(),
   ]);
   assert.equal(outcome, 'resolved', 'the seeded foreign folder settles the hook without a fire');
   p2.emit('session.execution.succeeded', SF);
@@ -1461,7 +1463,7 @@ test('a hook is not delayed by a retry read in flight', async () => {
       () => 'resolved',
       () => 'rejected',
     ),
-    sleep(200).then(() => 'hung'),
+    hung(),
   ]);
   assert.equal(outcome, 'rejected', 'the deny comes without waiting for the held retry read');
   assert.equal(p.calls.get.filter((id: any) => id === LATE).length, 2);
@@ -1484,7 +1486,7 @@ test('a hooked session is not retried', async () => {
       () => 'resolved',
       () => 'rejected',
     ),
-    sleep(200).then(() => 'hung'),
+    hung(),
   ]);
   assert.equal(outcome, 'resolved', 'no further read for a hooked session');
   await sleep(100);
@@ -1508,7 +1510,7 @@ test('a hook waits on at most one read', async () => {
         () => 'resolved',
         () => 'rejected',
       ),
-      sleep(200).then(() => 'hung'),
+      hung(),
     ]);
     assert.equal(outcome, 'resolved', `hook ${n} resolved without another read`);
   }
@@ -1748,7 +1750,7 @@ test('a parent cycle does not hang ownership', async () => {
         () => 'resolved',
         () => 'rejected',
       ),
-      sleep(1000).then(() => 'hung'),
+      hung(),
     ]);
     assert.notEqual(outcome, 'hung', 'the hooked cycle call settles');
   };
@@ -1859,7 +1861,7 @@ test('a hook shares one lookup allowance between the session and its parent', as
   offset = 1500;
   releaseS();
   await until(() => p.calls.get.includes(P), 4000, 'the parent read');
-  const outcome = await Promise.race([call.then(() => 'done'), sleep(1000).then(() => 'hung')]);
+  const outcome = await Promise.race([call.then(() => 'done'), hung()]);
   assert.equal(outcome, 'done', "the hook's wait is bounded by the remaining allowance");
   assert.ok(
     delays.some((ms: any) => ms > 0 && ms <= 600),
@@ -2055,7 +2057,7 @@ test('a hook joining an in-flight parent read is bounded by its allowance', asyn
   await until(() => p.calls.get.includes(P), 4000, 'the shared parent read');
   t = 1700;
   releaseS();
-  const outcome = await Promise.race([call.then(() => 'done'), sleep(1200).then(() => 'hung')]);
+  const outcome = await Promise.race([call.then(() => 'done'), hung()]);
   clock.fire();
   await call;
   assert.equal(outcome, 'done', 'the hook is bounded by its own allowance, not the shared read');
@@ -2089,7 +2091,7 @@ test('a shortened hook wait does not poison the shared parent record', async () 
   await until(() => p.calls.get.includes(S), 4000, 'the session read');
   offset = 1700;
   releaseS();
-  const outcome = await Promise.race([call.then(() => 'done'), sleep(1000).then(() => 'hung')]);
+  const outcome = await Promise.race([call.then(() => 'done'), hung()]);
   assert.equal(outcome, 'done', 'the hook stops waiting after its allowance');
   assert.ok(seen.some((s: any) => s.e.type === 'tool.before' && s.sessionId === S));
   await until(() => p.calls.settled.includes(P), 4000, 'the real parent record');
@@ -2142,7 +2144,7 @@ test('a hook joining an event-started identity walk stays within its allowance',
   // The hook computes its deadline synchronously; the allowance then burns down by 1700 ms.
   const call = p.hooks['execute.before'](shellInput(S, 'echo hi'));
   offset = 1700;
-  const outcome = await Promise.race([call.then(() => 'done'), sleep(1200).then(() => 'hung')]);
+  const outcome = await Promise.race([call.then(() => 'done'), hung()]);
   clock.fire();
   await call;
   assert.equal(outcome, 'done', 'the hook does not wait for the event-started identity');
@@ -2175,7 +2177,7 @@ test('a caller-local identity timeout does not poison the cached identity', asyn
   await until(() => p.calls.get.includes(S), 4000, 'the session read');
   offset = 1700;
   releaseS();
-  const outcome = await Promise.race([first.then(() => 'done'), sleep(1000).then(() => 'hung')]);
+  const outcome = await Promise.race([first.then(() => 'done'), hung()]);
   assert.equal(outcome, 'done', 'the first hook stops waiting after its allowance');
   await until(() => p.calls.settled.includes(P), 4000, 'the real parent record');
   await sleep(50);
