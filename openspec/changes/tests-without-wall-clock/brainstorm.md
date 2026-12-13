@@ -1,0 +1,253 @@
+# Brainstorm: tests without wall-clock time
+
+Input: [#183 Make every test independent of wall-clock time](https://github.com/raidenyn/agentic-development-skills/issues/183),
+a Hardening task of the accepted agent-harness RFC (board "Unified Agent Harness"). The issue is the design
+approval: this brainstorm asks nothing it settles and decides the rest by `openspec/decision-policy.md`.
+
+## Design Summary
+
+No test decides pass or fail from how long something took. Every test that today compares an elapsed time,
+a `Date.now()` difference, a `performance.now()` difference or a reported `durationMs` against a number is
+rewritten by its kind:
+
+1. **Speed checks** (no backtracking blow-up, "masks quickly", "globstars stay fast"): replaced by checks
+   that measure work, not time.
+   - Gate, command and exempt patterns (the owner's choice, "Counter + static shape check"): production
+     keeps compiling them with `u` on V8's backtracking engine (the documented rule dialect). Two
+     deterministic checks replace the timing:
+     - **Backtrack counter, for nested-quantifier (exponential) blow-ups.** A spawned `node` with
+       `--enable-experimental-regexp-engine --enable-experimental-regexp-engine-on-excessive-backtracks
+       --regexp-backtracks-before-fallback=<K> --trace-experimental-regexp-engine` runs each pattern on the
+       adversarial inputs; V8 prints a trace line when one execution exceeds K counted backtracks, which
+       fails the test. V8 counts only some backtracks (not greedy single-class loops, and per start
+       position), so this check catches exponential blow-ups only. The fallback, and so the trace, exists
+       only for patterns the linear engine accepts, so each pattern must also compile with flag `l`.
+     - **Static shape check, for the quadratic blow-up across start positions (strict).** A gate or
+       command pattern that starts with the command-position anchor (`(?:^|[;&|\n(`])` or `(?:^|[;&|\n])`)
+       is tried at every separator; if any repeat before the command word can match a separator, each
+       start scans on through the following separators. A small test-side parser of the pattern source
+       checks that no `*`, `+` or `{n,}` repeat anywhere after the anchor matches any of the anchor's
+       separator characters, `\n` included, with no exemption (review round 4 showed the option loops after
+       the command word are quadratic too, so the check covers the whole pattern; extending the owner's
+       "rewrite all" to them is listed below). Review round 3 showed this fails
+       every separator-anchored gate and command today: their `\s` crosses newlines (about 1.2 s of CPU
+       on 10 000 newlines, growing with the square), and `timeout\s+\S+`, `nice … \S*` and assignment
+       values cross `;&|`. So every one is rewritten (the owner's second choice, "Strict check, rewrite
+       all"): in the prefix, `\s` becomes horizontal whitespace `[^\S\n]` and `\S` a separator-free class
+       such as `[^\s;&|()`]`. A prototype of that rewrite ran every gate in about 3 ms on the worst input.
+   - Lookaheads stop the counter. This repository's rule patterns and the shipped head-review rule example
+     (`skills/agent-harness-hooked-rules/references/head-review.md`) use them: seven lookaheads in four rule
+     files, the same four again in the shipped example and in the test copies. All but one are rewritten
+     into exact lookahead-free equivalents (a trailing lookahead becomes a consuming group, which gives the
+     same `test()` result; the mid-pattern `(?=[^\s=])` in the `-R`/`--repo` option is expanded into its
+     alternatives). The push exempt's tempered token `^(?:(?!\bpush\b).)*\bpush\b…` has no lookahead-free
+     form that stays linear on the backtracking engine, so it stays and is listed in the test by its exact
+     source with the reason it is linear (anchored; the loop stops at the first `push`); any edit to it
+     drops it from the list and fails the test until it is reviewed again.
+   - `maskCommand` (a hand-written scanner) and `matchesPathGlob`: the shipped code takes an optional step
+     meter; the test asserts the number of steps stays within a fixed multiple of the input length.
+2. **Deadline and timeout behaviour inside one process**: the code under test takes its clock and timers
+   as injected dependencies, in the shape the hook runtime already uses (`now`, `setTimer`, `clearTimer`)
+   and the existing fake clock `tests/support/clock.mts` provides. The test moves time itself and asserts
+   the outcome: timed out, no pass record, the notice text, the reported duration exactly.
+3. **Tests across processes** (a spawned hook, a stalled telemetry receiver, a held lock in another
+   process): assert what happened, not how long it took: the sender ended, the hook exited, the output
+   is unchanged, the reported timeout or notice is present, the lock was released.
+
+A generous per-test `timeout` (about 30 s) may stay as a hang guard only; it never decides pass or fail for
+working code. `AGENTS.md` gets one line saying tests must not assert on wall-clock time.
+
+Out of scope: changing any real deadline or timeout of the tools, retries or skips.
+
+## Alternatives Considered
+
+### Alternative A: Raise the limits, or scale them by load
+- **Approach**: keep the time assertions, multiply each limit or scale it by `os.loadavg()`.
+- **Pros**: smallest diff.
+- **Cons**: still decides from time; a loaded machine still fails; a loose limit no longer catches the
+  regression it guards.
+- **Why not chosen**: the issue's outcome is "the same result on an idle and a fully loaded machine".
+
+### Alternative B: `node:test` mock timers everywhere (`t.mock.timers`)
+- **Approach**: mock global `setTimeout` and `Date` in each test instead of injecting a clock.
+- **Pros**: no source change in the tools.
+- **Cons**: does not mock `performance.now()`; mixes badly with real file-system and child-process awaits
+  that the code under test makes between timers; does not reach a spawned process or worker.
+- **Why not chosen**: the repository already has an injected clock and a fake clock helper; extending that
+  one pattern is more predictable. Mock timers stay allowed where a test touches only global timers.
+
+### Alternative C: Prove patterns by compiling them under the linear engine only
+- **Approach**: a pattern that compiles with flag `l` is taken as safe.
+- **Pros**: in-process, simple.
+- **Cons**: production runs the backtracking engine; `^(a+)+$` compiles with `l` and still takes seconds
+  there (found by the proposal review).
+- **Why not chosen**: proves nothing about production.
+
+### Alternative D: CPU-time budget for patterns
+- **Approach**: bound the thread's CPU time (`process.threadCpuUsage`) of each match with a wide margin.
+- **Pros**: covers every blow-up kind with no rule rewrites.
+- **Cons**: still a time measure.
+- **Why not chosen**: the owner chose the deterministic checks.
+
+### Alternative E: Replace the gate regexes with a tokenizer
+- **Approach**: parse shell commands with a small tokenizer so nothing can backtrack.
+- **Pros**: removes the class of bug.
+- **Cons**: gates are user-written patterns in rule files; replacing them changes the rule-file contract.
+- **Why not chosen**: a contract change (policy: Stop). The linear-engine proof gives the same guarantee
+  for the patterns this repository ships and tests.
+
+## Agreed Approach
+
+The issue's approach, by kind of test, with these calls: the existing `Clock` shape and
+`tests/support/clock.mts` as the one fake clock; V8's linear engine as the proof for patterns, with
+equivalent lookahead-free rewrites of this repository's rule patterns; a step meter for the two hand-written
+matchers; outcome assertions for cross-process tests.
+
+## Key Decisions
+
+- One clock shape: `{ now, setTimer, clearTimer }` as in `src/hook-runtime/lib/runtime.types.mts`. Code that
+  needs a clock takes it as an optional option defaulting to the real one. Each new option is additive.
+- The regex proof is the backtrack counter (exponential) plus a static shape check (quadratic across
+  starts), both deterministic: the owner's choice after the review showed that a linear-engine compile
+  proves nothing for production and that V8's counter misses the quadratic case. Production keeps `u` and
+  the backtracking engine (the rule dialect is a contract).
+- The rewrite covers every copy, which stay byte-identical to their rule file: `.agents/hooked-rules/*.md`,
+  the shipped example in `skills/agent-harness-hooked-rules/references/head-review.md`, the test constants
+  `GATE_SOURCE` (`tests/support/head-review-gate.mts`) and `EXEMPT` (`head-review-gate.test.mts`).
+  `REPO_PUSH_GATE` has no lookahead and is only checked; `REPO_PUSH_EXEMPT` keeps the pinned token.
+- The push exempt's tempered token stays, pinned by exact source in a reviewed allowlist.
+- The head-review exempts `\bready\b.*\s--undo…` and `\bmerge\b.*\s--disable-auto…` are unanchored and
+  quadratic on a segment of many `ready` words (about 130 ms of CPU at 4 000 words, found by the review). This is
+  older than this change, the rewrite does not make it worse, and real segments are short; it is not fixed
+  here and is listed in the PR as a follow-up. The shape check covers gates and commands, not exempts.
+- `maskCommand` and `matchesPathGlob` get an optional step counter; the default path does no extra work
+  beyond an increment.
+- Remaining `Date.now()` uses in tests that are not timing assertions stay (unique folder names, record
+  timestamps, a far deadline passed in, ages of fixture records). The proof lists them.
+- Every shipped tool whose source changes gets its `tool.json` version bumped once and `pnpm run
+  harness:update` runs.
+- Implementation should start after #182 lands (the issue's Order); the plan does not depend on it.
+
+## Review mode
+
+Mode: per-artifact
+Source: criteria
+- Scope (2 or fewer capabilities): fails — four modified capabilities (`node-test-suites`, `agent-hook-runtime`, `verify-run-events`, `hooked-rules-delivery`; specs review round 1)
+- No breaking spec change: holds — ADDED requirements and MODIFIED ones that only allow the test send budget or replace a time bound in a test scenario; injected clocks are optional options
+- No migration: holds — no data, config or install migration
+- Small work (8 or fewer checkboxes): fails — about 21 test files over three tools, plus source changes
+- No sensitive area: holds — no security, money or data-loss area; no Ask or Stop row describes the work
+
+## Decided without you
+
+- Review mode: per-artifact (Small work fails).
+- Reviewer: opus for all reviews (owner instruction: "Use Opus for review.")
+- Change name `tests-without-wall-clock`; modified capabilities `node-test-suites`, `agent-hook-runtime`, `verify-run-events` and `hooked-rules-delivery` (the last three added in specs review round 1 so the main specs do not contradict the change after archive; the send-budget change is an additive contract extension, listed in the PR).
+- Clock injection follows the existing `Clock` shape and `tests/support/clock.mts`; no new dependency.
+- Gate patterns: backtrack counter plus static shape check (owner's choice, below); the other lookaheads
+  rewritten into exact equivalents; the push exempt's tempered token pinned by source.
+- Owner question (proposal review round 2): "How should these tests prove the patterns are safe?" Options:
+  CPU-time budget (recommended), counter plus static shape check, run rules on the linear engine. Owner's
+  answer: "Counter + static shape check".
+- Owner question (proposal review round 3): every separator-anchored gate and command is quadratic today,
+  not only `repo-search-first.md`; "How far should this change go?" Options: strict check and rewrite all
+  (recommended), narrow check with a follow-up issue, CPU-time budget instead. Owner's answer: "Strict
+  check, rewrite all".
+- The strict check and the rewrite cover the whole pattern after the anchor, option loops included (review
+  round 4: `';git -C x'` runs are quadratic too). This applies the owner's "rewrite all" to the same
+  patterns; a prototype ran all 9 in at most 3 ms.
+- Values in the rewritten patterns accept a whole `$(…)` substitution, which the handler does not mask,
+  so `git -C "$(git rev-parse --show-toplevel)" commit` keeps matching (review round 5); the shape check
+  allows exactly that substitution branch. Backtick substitutions in values are not accepted (owner's
+  call after the proposal check round), so `` git -C `pwd` commit `` is a dropped row.
+- The rewrite also changes the shipped copies: the superspec-setup reminder template and the hooked-rules
+  SKILL.md prefix, example rules and speed sentence.
+- In rules that match the whole command, the rewrite drops matches whose prefix word or option value holds
+  an unquoted separator (`nice -n 1;x git commit`, `A=x;y rg`, `timeout 5;x gh pr create`) or a newline
+  between the command's words (`git\ncommit`); in every rule, values whose substitution holds a separator
+  or a nested substitution. Each change is listed in the PR with its table row (design D2).
+- Follow-up for the PR: the head-review exempts are quadratic on long segments of repeated `ready`/`merge`
+  words (pre-existing).
+- `maskCommand` and `matchesPathGlob` take an optional step meter.
+- No automated scan for timing assertions; the acceptance proof is a search with each remaining use explained.
+
+- Design reviews 1-2: every integration test that waits for a telemetry record races a real send window
+  (the 1 s report budget or the 900 ms session-start send). They get a test-only
+  `AGENT_HARNESS_SEND_BUDGET_MS`, set to 20 000 for all integration tests in `isolate-home.mts` and to
+  15 000 where the receiver is silent or stalled (design D3); the default values stay proved on the fake
+  clock in unit tests. Listed in the PR.
+- The contended-supervisor-lock delivery test moves in-process onto the fake clock (design inventory).
+- Tests whose timing lives in a worker or child are cross-process (outcome and order checks); a fake clock
+  whose times reach a worker starts at the real time; a test advances the fake clock only after a real
+  checkpoint (design D1).
+- `durationMs` keeps a monotonic default (`elapsedNow`, `performance.now`).
+- Follow-up for the PR: superspec-setup keeps an existing reminder file, so repositories onboarded before
+  this change keep the old reminder gate.
+- The pre-review `tasks.md` draft was removed; the tasks step writes it from the reviewed design.
+- Proposal review (per-artifact, reviewer opus): 5 rounds, cap reached on round 5, check round run, owner
+  cleared. Stop list:
+  - Round 5, high, "the rewrite stops gating commands that use `$(…)` or backticks": fixed by you:
+    design.md, proposal.md, specs/node-test-suites/spec.md, brainstorm.md (values accept a substitution
+    branch; the shape check allows it; changed rows listed) — owner kept the `$(…)` branch and chose to
+    drop the backtick branch (below).
+  - Low findings of round 5 fixed after the cap, as context: newline-between-words drops listed; exact
+    value class per anchor stated; `waitForRecords` defaults and child-process timeouts added to D4; the
+    spec scenario lists every copy and how the SKILL.md examples are read.
+  - Reviewer in use: opus (owner instruction).
+  - Check round, high, "backtick substitution branch reintroduces the quadratic": the backtick is an
+    anchor separator and a closing backtick can open the next substitution, so chains such as
+    `` '`git -C `'.repeat(8000) `` took about 3.4 s and passed both checks. Owner's call: "Go ahead with
+    option 1" (drop the backtick branch; values accept only `$(…)`; `` git -C `pwd` commit `` becomes a
+    dropped row listed in the PR). Change: design.md (shape-check exception, SUB, inputs, dropped rows),
+    proposal.md (Impact), specs/node-test-suites/spec.md (exception, inputs), brainstorm.md. A prototype
+    with only the `$(…)` branch ran `` '`git -C `' `` and `` '`A=`' `` runs (8 000 each) in at most 2 ms.
+  - Check round, low: the spec scenario "A rewritten pattern" said "matches exactly the commands it
+    matched before"; fixed: it now allows the rows the design lists as dropped or gained.
+
+- Owner question (specs review round 2): the rewritten head-review gate stops matching `gh pr merge`/`ready`
+  with a `-R` value that is a backtick substitution or a `$(…)` holding a separator or a nested
+  substitution; today those are matched and denied by the fail-closed head-review reader. Options: accept
+  the gap (recommended), a second pinned gate that keeps them denied, deny in the handler. Owner's answer:
+  "Accept the gap". The requirement text is narrowed, a scenario shows a dropped form, and the PR lists the
+  gap.
+- Specs review round 2: the integration send budget is 20 000 (below the 30 s hang guard); four unit tests
+  with real sleeps or near deadlines join the inventory; the guide's prefix and the push-rule test copies
+  join the drift check.
+- Design review (per-artifact, reviewer opus): 5 rounds, cap reached on round 5, check round run, owner
+  cleared. Stop list:
+  - Round 5, high, "in-process `runClaude` tests never see `AGENT_HARNESS_SEND_BUDGET_MS`": fixed by you:
+    design.md (D3: every helper that passes its own `env` to an in-process `main` adds the variable; rows
+    for lines 882 and 897; rows 802 and 826 named as in-process calls), brainstorm.md — owner kept it.
+  - Low finding of round 5 fixed, as context: the silent or stalled receiver window is 15 000 instead of
+    5 000, with its reason.
+  - Reviewer in use: opus (owner instruction).
+  - Check round, high, "SessionStart handler reports are still cut short by a real ~3 s deadline" (the
+    report's `deadlineAt` is capped by the SessionStart work deadline, about 3 s after process start;
+    `hook-runtime/telemetry.test.mts` lines 329, 352, 381). Owner's call: "Yes, fill free to rewrite the
+    code to make it testable with no wall clocks". Change (option a, no shipped code needed): the report
+    fixture also handles `turn.end` and the three tests drive the `Stop` payload; D3 says report waits use
+    an event with a long host deadline.
+  - Check round, high, "the import-loop test has no checkpoint and no route for its clock"
+    (`supervisor.test.mts:68`). Owner's call: same answer. Change: `loadHandlers` and `startWorker` gain
+    the optional `clock`, passed to `HandlerPool` and `WorkerRecord`; the test advances only once
+    `clock.pending() === 1`.
+  - Check round, low: fixed: the `claude.mts` line reference (436-438); `contract.test.mts:126` listed in
+    D3; the contended-supervisor-lock row says `context()` gains a `lock` option.
+- Owner's permission (design check round): shipped code may be rewritten wherever a test cannot otherwise
+  run without the wall clock. Recorded in design D1.
+
+- Specs review (per-artifact, reviewer opus): 5 rounds, clean on round 5 (no critical or high); its low
+  findings fixed. The delta now also modifies `agent-hook-runtime`, `verify-run-events` and
+  `hooked-rules-delivery`. The validator's "requirement text is very long" warnings are accepted.
+
+- Tasks review (per-artifact, reviewer opus): 5 rounds, cap reached on round 5, check round clean (no
+  critical or high); the round 5 high (the verify gate's clock route to `run.mts` and `verifyPass`) was
+  fixed by you before the check round; the check round's low findings fixed.
+- Tool versions: hook-runtime 0.9.0, hooked-rules 0.13.0, verify-gate 0.7.0 (next minor of each).
+
+- Plan review (per-artifact, reviewer opus): 3 rounds, clean on round 3 (no critical or high); its low
+  findings fixed. PR-bound items are collected here under "Decided without you" during apply.
+
+## Open Questions
+
+None.
