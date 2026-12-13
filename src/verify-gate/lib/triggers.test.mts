@@ -47,10 +47,11 @@ test('matchesPathGlob: segment by segment, like the task-file walker', () => {
 
 // The memo bounds the work at one state per (pattern segment, path segment) pair, so a matcher that
 // re-evaluates a pair (no memo, exponential) fails here. The meter counts a state on a memo miss only
-// (design D2, Hand-written matchers).
+// (design D2, Hand-written matchers). The inputs stay small enough that such a matcher still returns:
+// a synchronous blow-up would hang the file instead of failing this assertion.
 test('matchesPathGlob: repeated globstars evaluate each segment pair at most once', () => {
-  const pattern = `${'**/x/'.repeat(12)}**/target.ts`;
-  const path = `${'x/'.repeat(50)}other.ts`;
+  const pattern = `${'**/x/'.repeat(6)}**/target.ts`;
+  const path = `${'x/'.repeat(24)}other.ts`;
   const meter = { steps: 0 };
   const matched = matchesPathGlob(pattern, path, meter);
   assert.equal(matched, false);
