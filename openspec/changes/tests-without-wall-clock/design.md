@@ -383,7 +383,8 @@ hook-runtime skill's settings list if that list names environment variables.
 
 `until(fn, ms, what)` in `tests/support/process.mts` stays as a polling wait but its limit becomes a hang
 guard: one constant, `HANG_GUARD_MS = 30_000`, used as the default; a smaller `ms` is raised to it
-(`Math.max(ms, HANG_GUARD_MS)`), and callers drop their short `ms` arguments. A limit is never used to prove that something happened fast. Tests that sleep and then assert
+(`Math.max(ms, HANG_GUARD_MS)`); a short `ms` at a call site stays harmless, since the middle argument
+cannot be dropped without moving `what` (task 1 review round 1). A limit is never used to prove that something happened fast. Tests that sleep and then assert
 that something did not happen keep their sleeps (they cannot fail on a loaded machine, only pass late).
 No per-test `timeout` option is added unless a rewritten test can hang; then it is 30 s.
 The same floor applies to the other waits and child timeouts that fail a test when they run out: the
