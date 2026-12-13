@@ -15,6 +15,8 @@ export type StepResult =
   | { kind: 'waiting'; for: string }
   | { kind: 'stopped'; reason: string };
 
+export type Validated<T> = { ok: true; value: T } | { ok: false; reason: string };
+
 export interface ModelSelection {
   instanceId: string;
   model: string;
