@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { fakeClock, untilPending } from '../../../tests/support/clock.mts';
+import { HANG_GUARD_MS } from '../../../tests/support/process.mts';
 import { fakeRepo, tempDir } from '../../../tests/support/temp.mts';
 import type { TempDir } from '../../../tests/support/temp.mts';
 import { SEND_TIMEOUT_MS } from '../../shared/lib/telemetry.mts';
@@ -262,7 +263,7 @@ test('reportSessionStart resolves when the invoked send rejects', async (t) => {
   assert.equal(invoked, true);
 });
 
-test('reportSessionStart returns when a send never settles', async (t) => {
+test('reportSessionStart returns when a send never settles', { timeout: HANG_GUARD_MS }, async (t) => {
   const home = track(t, await homeWithEndpoint());
   const repo = track(t, await repoWith());
   let calls = 0;
@@ -353,13 +354,13 @@ test('reportSessionStart starts no request when preparation spent the budget', a
   const home = track(t, await homeWithEndpoint());
   const repo = track(t, await repoWith());
   const { calls, send } = fakeSend();
+  const clock = fakeClock(Date.now());
   // The report's first reading is the start; the second is the budget check after preparation.
-  const readings = [0, SEND_TIMEOUT_MS + 1];
+  const start = clock.now();
+  const realNow = clock.now;
   let reads = 0;
-  const now = () => readings[Math.min(reads++, readings.length - 1)] as number;
-  const started = performance.now();
-  await reportSessionStart(reportAt(repo.dir, home.dir, { send, now }));
-  const elapsed = performance.now() - started;
+  clock.now = () => (reads++ === 0 ? start : realNow() + SEND_TIMEOUT_MS + 1);
+  await reportSessionStart(reportAt(repo.dir, home.dir, { clock, send }));
   assert.equal(calls.length, 0, 'a request would outlive the deadline, so none starts');
-  assert.ok(elapsed < 500, `the report returned in ${Math.round(elapsed)} ms`);
+  assert.equal(clock.pending(), 0, 'the send timer is cleared');
 });

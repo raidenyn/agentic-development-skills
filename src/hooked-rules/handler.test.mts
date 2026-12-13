@@ -8,6 +8,8 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { after, describe, test } from 'node:test';
+import { fakeClock, untilPending } from '../../tests/support/clock.mts';
+import { HANG_GUARD_MS } from '../../tests/support/process.mts';
 import { fakeRepo } from '../../tests/support/temp.mts';
 
 import handlerMod, { createHookedRulesHandler } from './handler.mts';
@@ -220,26 +222,30 @@ test('release re-arms', async () => {
   assert.ok(second.block.startsWith(stopLine('add-x')));
 });
 
-test('release after the deadline', async () => {
+test('release after the deadline', { timeout: HANG_GUARD_MS }, async () => {
   const r = await stopRepo();
+  const clock = fakeClock(Date.now());
+  const handler = createHookedRulesHandler({ clock });
   const controller = new AbortController();
-  const ctx = context(r, { deadline: Date.now() + 20000, signal: controller.signal });
-  const first = await h.handle(structuredClone(turnEnd()), ctx);
+  const ctx = context(r, { deadline: clock.now() + 20000, signal: controller.signal });
+  const first = await handler.handle(structuredClone(turnEnd()), ctx);
   assert.ok((first as any)?.block, 'the block is obtained while the event is live');
-  ctx.deadline = Date.now() - 1;
+  ctx.deadline = clock.now() - 1;
   controller.abort(new Error('deadline'));
-  await new Promise((resolve) => setTimeout(resolve, 100));
+  await clock.advance(100);
   await (first as any).release();
   assert.deepEqual(stored(r).stops, [], 'the release is not bounded by the event deadline');
 });
 
-test('an expired turn end passes without a block', async () => {
+test('an expired turn end passes without a block', { timeout: HANG_GUARD_MS }, async () => {
   const r = await stopRepo();
+  const clock = fakeClock(Date.now());
+  const handler = createHookedRulesHandler({ clock });
   const held = await holdLock(sessionDirOf(r));
   try {
-    const late = call(r, turnEnd(), { deadline: Date.now() + 50 });
-    await new Promise((resolve) => setTimeout(resolve, 120));
-    await held.release();
+    const late = handler.handle(structuredClone(turnEnd()), context(r, { deadline: clock.now() + 50 }));
+    await untilPending(clock, 1);
+    await clock.advance(120);
     assert.equal(await late, null, 'the expired event returns nothing instead of a block');
   } finally {
     await held.release();
@@ -382,33 +388,36 @@ test('a session lock taken over before the write rejects at turn end', async () 
   assert.ok((await call(r, turnEnd()))?.block, 'the phase still blocks once the lock is free');
 });
 
-// Each of these waits out a real 1 s lock window on its own fixture, so they run side by side.
+// Each of these drives a 1 s lock window on the fake clock, on its own fixture, so they run side by side.
 describe('session lock windows', { concurrency: true }, () => {
-  test('a release held past its own window keeps the record', async () => {
+  // The release's own window from the moment it is called (the handler's `RELEASE_MS`).
+  const RELEASE_WINDOW_MS = 1000;
+
+  test('a release held past its own window keeps the record', { timeout: HANG_GUARD_MS }, async () => {
     const r = await stopRepo();
-    const first = await call(r, turnEnd());
+    const clock = fakeClock(Date.now());
+    const handler = createHookedRulesHandler({ clock });
+    const first = (await handler.handle(structuredClone(turnEnd()), context(r))) as any;
     assert.ok(first?.block);
     assert.equal(stored(r).stops.length, 1);
     // The release's queue turn starts behind a session lock held past its 1 s window. It must give up
     // and resolve without waiting for the holder to leave.
     const held = await holdLock(sessionDirOf(r));
     try {
-      const start = Date.now();
       let settled = false;
       const released = first.release().then(() => {
         settled = true;
       });
-      let timer: any;
-      const timeout = new Promise((resolve) => {
-        timer = setTimeout(resolve, 1400);
-      });
-      await Promise.race([released, timeout]);
-      clearTimeout(timer);
-      const elapsed = Date.now() - start;
-      assert.equal(settled, true, 'release resolves without waiting for the holder to leave');
-      assert.ok(elapsed < 1400, `release resolved in its own window (${elapsed} ms)`);
-      assert.equal(stored(r).stops.length, 1, 'a release that missed its window keeps the record');
+      await untilPending(clock, 2);
+      // The turn end's spent retry sleep is still registered, plus the release's own retry sleep:
+      // the release is waiting for its queue turn.
+      assert.equal(settled, false, 'the release waits out its own window');
+      await clock.advance(RELEASE_WINDOW_MS - 1);
+      assert.equal(settled, false, 'the release has not given up before its window passes');
+      await clock.advance(1);
       await released;
+      assert.equal(settled, true, 'release resolves without waiting for the holder to leave');
+      assert.equal(stored(r).stops.length, 1, 'a release that missed its window keeps the record');
     } finally {
       await held.release();
     }

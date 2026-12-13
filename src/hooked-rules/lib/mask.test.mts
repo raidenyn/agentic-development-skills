@@ -100,15 +100,33 @@ test('a deeply nested heredoc substitution never throws and keeps the length', (
   assert.equal(masked.split('\n').length, input.split('\n').length);
 });
 
+// The masking work is bounded by the input length: one step per character visit plus the span each
+// `indexOf` scans, so a scanner that walks the input again per character (quadratic) fails here.
+// The inputs below measure 2.0, 3.0 and 3.25 steps per character on the current scanner; 4 is the
+// design's ceiling and the smallest bound above that.
+const MASK_STEPS_PER_CHAR = 4;
+
+/** Masks `input` under the step meter and returns the result, failing if the work is not linear. */
+function maskedWithinSteps(input: string): string {
+  const meter = { steps: 0 };
+  const masked = maskCommand(input, meter);
+  assert.equal(masked, maskCommand(input), `the meter does not change the result at ${input.length} bytes`);
+  assert.ok(meter.steps > 0, 'the meter counts the work');
+  assert.ok(
+    meter.steps <= MASK_STEPS_PER_CHAR * input.length,
+    `masking took ${meter.steps} steps at ${input.length} bytes`,
+  );
+  return masked;
+}
+
 test('a heredoc body with unclosed substitutions masks quickly', () => {
   const inputs = [`cat <<EOF\n${'$(\n'.repeat(20000)}EOF\n`, `cat <<EOF\n${'$((\n'.repeat(20000)}EOF\n`];
-  for (const input of inputs) {
-    const started = performance.now();
-    const masked = maskCommand(input);
-    const elapsed = performance.now() - started;
-    assert.equal(masked.length, input.length);
-    assert.ok(elapsed < 100, `masking took ${elapsed.toFixed(1)} ms at ${input.length} bytes`);
-  }
+  for (const input of inputs) assert.equal(maskedWithinSteps(input).length, input.length);
+});
+
+test('a long command masks quickly', () => {
+  const input = '"a" '.repeat(50000);
+  assert.equal(maskedWithinSteps(input).length, input.length);
 });
 
 test('arithmetic is not a heredoc', () => {
@@ -144,37 +162,4 @@ test('empty quotes and an empty command are unchanged', () => {
   check("''", "''");
   check('""', '""');
   check('', '');
-});
-
-test('a long command masks quickly', () => {
-  const input = '"a" '.repeat(50000);
-  const started = performance.now();
-  const masked = maskCommand(input);
-  const elapsed = performance.now() - started;
-  assert.equal(masked.length, input.length);
-  assert.ok(elapsed < 100, `masking took ${elapsed.toFixed(1)} ms`);
-});
-
-// The masking work is bounded by the input length: one step per character visit plus the span each
-// `indexOf` scans, so a scanner that walks the input again per character (quadratic) fails here.
-// The inputs below measure 2.0, 3.0 and 3.25 steps per character on the current scanner; 4 is the
-// design's ceiling and the smallest bound above that.
-const MASK_STEPS_PER_CHAR = 4;
-
-test('masking takes at most four steps per character', () => {
-  const inputs = [
-    '"a" '.repeat(50000),
-    `cat <<EOF\n${'$(\n'.repeat(20000)}EOF\n`,
-    `cat <<EOF\n${'$((\n'.repeat(20000)}EOF\n`,
-  ];
-  for (const input of inputs) {
-    const meter = { steps: 0 };
-    const masked = maskCommand(input, meter);
-    assert.equal(masked, maskCommand(input), `the meter does not change the result at ${input.length} bytes`);
-    assert.ok(meter.steps > 0, 'the meter counts the work');
-    assert.ok(
-      meter.steps <= MASK_STEPS_PER_CHAR * input.length,
-      `masking took ${meter.steps} steps at ${input.length} bytes`,
-    );
-  }
 });

@@ -4,11 +4,15 @@
 // joins the failures into the one proof text the denial shows.
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
+import { fakeClock, untilPending } from '../../tests/support/clock.mts';
+import { HANG_GUARD_MS } from '../../tests/support/process.mts';
 import { fakeRepo } from '../../tests/support/temp.mts';
 import { EXEMPT, GATE_SOURCE } from '../../tests/support/head-review-gate.mts';
 import { createHookedRulesHandler } from './handler.mts';
+import { PROOF_RESERVE_MS } from './lib/deliver.mts';
 import { RECOVERY, RECOVERY_NO_PR } from './lib/head-review.mts';
 import { spawnRunner } from './lib/head-review-proof.mts';
+import type { Clock } from './lib/clock.types.mts';
 import type { PullRequest, RunResult, Runner } from './lib/head-review.types.mts';
 import type { Rule } from './lib/rules.types.mts';
 
@@ -88,6 +92,7 @@ interface CallOptions {
   rules?: Rule[];
   runner?: Runner;
   deadline?: number;
+  clock?: Clock;
   proof?: (name: string) => Promise<string | null>;
   spawn?: (argv: readonly unknown[], opts?: any) => Promise<any>;
 }
@@ -99,6 +104,7 @@ async function gate(command: string, opts: CallOptions = {}) {
   const handler = createHookedRulesHandler({
     loadRules: () => ({ rules: opts.rules ?? [rule()], errors: [] }),
     runner: opts.runner,
+    clock: opts.clock,
   });
   const ctx: any = {
     repoRoot: r.dir,
@@ -195,14 +201,23 @@ test('fail-closed text names head-review', async () => {
   assert.ok(armed[0].includes('hooked-rules could not check head-review; retry the command'), armed[0]);
 });
 
-test('slow fetch denies with own text', async () => {
+test('slow fetch denies with own text', { timeout: HANG_GUARD_MS }, async () => {
+  const clock = fakeClock(Date.now());
+  const budgetMs = 3500;
+  let fetchTimeout: number | undefined;
   const { runner } = fakeRunner(async (line, timeoutMs) => {
     if (!/ fetch /.test(line)) return undefined;
-    await new Promise((resolve) => setTimeout(resolve, timeoutMs));
+    fetchTimeout = timeoutMs;
+    await new Promise<void>((resolve) => clock.setTimer(() => resolve(), timeoutMs));
     return { code: null, timedOut: true };
   });
-  const { result } = await gate('gh pr ready 5', { runner, deadline: Date.now() + 3500 });
+  const { result } = await clock.run(gate('gh pr ready 5', { runner, deadline: clock.now() + budgetMs, clock }));
   const deny: string = result?.deny ?? '';
+  assert.equal(
+    fetchTimeout,
+    900,
+    'the fetch timeout is the exact time left before the check deadline, inside the proof cutoff',
+  );
   assert.ok(deny.includes(`head-review: git fetch timed out\n${RECOVERY(5)}`), deny);
   assert.ok(!deny.includes('proof timed out'), deny);
 });
@@ -232,13 +247,26 @@ test('reader errors carry the prefix and the no-PR recovery', async () => {
 
 const spawnCtx = (spawn: any) => ({ repoRoot: '/repo', signal: new AbortController().signal, spawn });
 
-test('spawn runner settles on its own timer', async () => {
-  const runner = spawnRunner(spawnCtx(() => new Promise(() => {})));
-  const started = Date.now();
-  const result = await runner(['git', 'status'], 50);
+test('spawn runner settles on its own timer', { timeout: HANG_GUARD_MS }, async () => {
+  const clock = fakeClock(Date.now());
+  const runner = spawnRunner(
+    spawnCtx(() => new Promise(() => {})),
+    clock,
+  );
+  let settled = false;
+  const pending = runner(['git', 'status'], 50).then((value) => {
+    settled = true;
+    return value;
+  });
+  await untilPending(clock, 1);
+  // The runner settles this long after its timeout: the 50 ms timeout plus the 100 ms settle window.
+  const settleMs = 150;
+  await clock.advance(settleMs - 1);
+  assert.equal(settled, false, 'the runner waits out its own timer');
+  await clock.advance(1);
+  const result = await pending;
   assert.equal(result.timedOut, true);
   assert.equal(result.code, null);
-  assert.ok(Date.now() - started < 1000);
 });
 
 test('spawn runner sets no-prompt env', async () => {
@@ -294,10 +322,19 @@ test('cleanup needs no stdin', async () => {
   }
 });
 
-test('a check past the cutoff is proof timed out', async () => {
+test('a check past the cutoff is proof timed out', { timeout: HANG_GUARD_MS }, async () => {
   const runner: Runner = () => new Promise(() => {});
-  const started = Date.now();
-  const { result } = await gate('gh pr ready 5', { runner, deadline: started + 4000 });
+  const clock = fakeClock(Date.now());
+  let settled = false;
+  const pending = gate('gh pr ready 5', { runner, deadline: clock.now() + 4000, clock }).then((value) => {
+    settled = true;
+    return value;
+  });
+  await untilPending(clock, 1);
+  // The proof cutoff is the deadline less the 1.5 s reserve.
+  await clock.advance(4000 - PROOF_RESERVE_MS - 1);
+  assert.equal(settled, false, 'the check runs on until the proof cutoff');
+  await clock.advance(1);
+  const { result } = await pending;
   assert.ok(result?.deny?.includes(`head-review: proof timed out\n${RECOVERY_NO_PR}`), result?.deny);
-  assert.ok(Date.now() - started < 4000);
 });

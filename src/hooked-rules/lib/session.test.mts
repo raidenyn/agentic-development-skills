@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
 import { fakeRepo } from '../../../tests/support/temp.mts';
 import { fakeClock, untilPending } from '../../../tests/support/clock.mts';
+import { HANG_GUARD_MS } from '../../../tests/support/process.mts';
 
 import { holdLock, WAIT_MS } from './ledger.mts';
 import {
@@ -172,37 +173,27 @@ test('a throwing live releases its queue slot', async () => {
   await held.release();
 });
 
-test('a closed window sends no acquire after the retry sleep', async () => {
+test('a closed window sends no acquire after the retry sleep', { timeout: HANG_GUARD_MS }, async () => {
   const r = await repo();
   const dir = stateDirOf(r);
-  const realNow = Date.now;
-  let now = 0;
-  Date.now = () => now;
-  try {
-    const calls = [];
-    let closeWindow: any;
-    const windowClosed = new Promise((resolve) => {
-      closeWindow = resolve;
-    });
-    const lock: any = {
-      async acquire() {
-        calls.push(now);
-        if (calls.length === 1) {
-          setTimeout(() => {
-            now = 1100; // the 1 s window is now closed, while `live` stays true
-            closeWindow();
-          }, 5);
-        }
-        return null;
-      },
-    };
-    const held = await holdLock(dir, { live: () => true, lock });
-    await windowClosed;
-    assert.equal(held.locked, false);
-    assert.equal(calls.length, 1, 'no acquire is sent after the window closes');
-  } finally {
-    Date.now = realNow;
-  }
+  const clock = fakeClock(Date.now());
+  const start = clock.now();
+  // The 1 s window closes 5 ms into the retry sleep, so the loop must re-read the absolute end.
+  let closed = false;
+  const now = () => (closed ? start + WAIT_MS + 5 : clock.now());
+  const calls: number[] = [];
+  const lock: any = {
+    async acquire() {
+      calls.push(now());
+      if (calls.length === 1) clock.setTimer(() => (closed = true), 5);
+      return null;
+    },
+  };
+  const held = await clock.run(
+    holdLock(dir, { live: () => true, lock, clock: { now, setTimer: clock.setTimer, clearTimer: clock.clearTimer } }),
+  );
+  assert.equal(held.locked, false);
+  assert.equal(calls.length, 1, 'no acquire is sent after the window closes');
 });
 
 test('a held lock is given up only after the lock wait', async () => {
@@ -232,26 +223,25 @@ test('a held lock is given up only after the lock wait', async () => {
 test('a late rejecting runtime acquire does not leak an unhandled rejection', async () => {
   const r = await repo();
   const dir = stateDirOf(r);
-  const realNow = Date.now;
-  let now = 0;
-  Date.now = () => now;
+  const clock = fakeClock(Date.now());
+  let closed = false;
   const unhandled: any = [];
   const onUnhandled = (reason: any) => unhandled.push(reason);
   process.on('unhandledRejection', onUnhandled);
   try {
     const lock: any = {
       acquire() {
-        now = 2000; // the 1 s window closes before this acquire settles
-        return new Promise((_resolve, reject) => setTimeout(() => reject(new Error('the event has ended')), 50));
+        closed = true; // the 1 s window closes before this acquire settles
+        return new Promise((_resolve, reject) => clock.setTimer(() => reject(new Error('the event has ended')), 50));
       },
     };
-    const held = await holdLock(dir, { live: () => true, lock });
+    const held = await clock.run(holdLock(dir, { live: () => !closed, lock, clock }));
     assert.equal(held.locked, false);
-    await new Promise((resolve) => setTimeout(resolve, 250));
+    assert.deepEqual(unhandled, [], 'no unhandled rejection before the late acquire settles');
+    await clock.advance(250);
     assert.deepEqual(unhandled, [], 'no unhandled rejection escapes');
   } finally {
     process.removeListener('unhandledRejection', onUnhandled);
-    Date.now = realNow;
   }
 });
 
@@ -524,29 +514,27 @@ test('an event that changes nothing writes no session file', async () => {
   assert.equal(existsSync(sessionPath(r)), false);
 });
 
-// These wait on real lock windows, each on its own fixture, so they run side by side.
+// These drive the lock windows on the fake clock, each on its own fixture, so they run side by side.
 describe('lock windows', { concurrency: true }, () => {
-  test('a runtime lock that resolves late is released and the wait gives up', async () => {
+  test('a runtime lock that resolves late is released and the wait gives up', { timeout: HANG_GUARD_MS }, async () => {
     const r = await repo();
     const dir = stateDirOf(r);
-    const released: any = [];
-    const deadline = Date.now() + 100;
+    const released: string[] = [];
+    const clock = fakeClock(Date.now());
+    const deadline = clock.now() + 100;
     const lock = {
-      async acquire() {
-        await new Promise((resolve) => setTimeout(resolve, 250));
-        return {
-          async release() {
-            released.push('released');
-          },
-        };
+      acquire() {
+        // The handle lands well after the wait has given up at its 100 ms window.
+        return new Promise<{ release(): Promise<void> }>((resolve) => {
+          clock.setTimer(() => resolve({ release: async () => void released.push('released') }), 250);
+        });
       },
     };
-    const start = Date.now();
-    const held = await holdLock(dir, { live: () => Date.now() < deadline, lock });
-    const elapsed = Date.now() - start;
+    const held = await clock.run(holdLock(dir, { live: () => clock.now() < deadline, lock, clock }));
     assert.equal(held.locked, false, 'the wait gives up at its window');
-    assert.ok(elapsed < 200, `holdLock returned within the window (${elapsed} ms)`);
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.deepEqual(released, [], 'the late handle is not released before it arrives');
+    // The last acquire the wait raced settles after the window closed; its handle is released.
+    await clock.advance(230);
     assert.deepEqual(released, ['released'], 'the late handle is released');
   });
 
