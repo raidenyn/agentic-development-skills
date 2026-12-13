@@ -1,3 +1,4 @@
+import type { readRepo } from './board.mts';
 import type { TEMPLATE_NAMES } from './messages.mts';
 
 /** The run's payload (D3). `repo` is the canonical nameWithOwner. */
@@ -520,3 +521,29 @@ export interface PrRef {
 }
 
 export type Found = { kind: 'none' } | { kind: 'many'; count: number } | { kind: 'one'; pr: PrRef };
+
+/** Everything the look read; `judgeLook` decides on it without touching the outside. */
+export interface LookRead {
+  settings: ParsedSettings;
+  environmentId: string;
+  /** The issue's items on the board. */
+  items: BoardItem[];
+  /** Edit ids of the issue body, newest first. */
+  editIds: string[];
+  repo: Awaited<ReturnType<typeof readRepo>>;
+  /** The agent's login. */
+  agent: string;
+  fields: FieldIds | { gap: string };
+  projectId: string;
+  /** Whether the project folder's `origin` names the repository; the URL itself is never kept. */
+  originMatches: boolean;
+  models: { plan: ResolveOutcome; implement: ResolveOutcome; switch: ResolveOutcome };
+  /** Ids of the active threads titled with the launch key, or the search's error. */
+  threads: string[] | { error: string };
+}
+/** The look's reads without the thread search and the models, which `admission` does not repeat. */
+export type LookBase = Omit<LookRead, 'threads' | 'models'>;
+/** One check of the look: null when it passes, else the reason. */
+export type LookCheck = (read: LookBase, input: RunInput) => string | null;
+/** The look's journaled value holds no BoardItem, so no issue body and no edit history. */
+export type LookOutcome = { ok: true; facts: ClaimFacts } | { ok: false; reason: string };
