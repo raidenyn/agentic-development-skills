@@ -26,8 +26,6 @@ after(async () => {
   for (const cleanup of cleanups.reverse()) await cleanup();
 });
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
 function fixture(host: string, name: string, root: string): any {
   return JSON.parse(readFileSync(join(FIXTURES, host, `${name}.json`), 'utf8').replaceAll('/REPO', root));
 }
@@ -151,8 +149,8 @@ test('a real SessionStart-compact sends no harness.versions record', async () =>
   await withAddress(home, receiver.url);
   const payload = fixture('claude', 'SessionStart-compact', repo.dir);
   await runInstalledClaude(repo.dir, home.dir, payload);
-  // The reporter yields a turn and has a 900 ms send budget: wait past both before asserting.
-  await sleep(1200);
+  // The hook awaits the session-start send before it exits, and a compaction starts none, so no
+  // request can arrive after the exit.
   assert.deepEqual(receiver.requests, []);
 });
 

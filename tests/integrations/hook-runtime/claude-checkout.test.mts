@@ -19,7 +19,7 @@ import { pathToFileURL } from 'node:url';
 import { after, test } from 'node:test';
 import { ASSETS } from '../../support/assets.mts';
 import { linkedWorktree, tempRepo } from '../../support/temp.mts';
-import { runNode } from '../../support/process.mts';
+import { HANG_GUARD_MS, runNode } from '../../support/process.mts';
 import { installBoth, markAgentEdited, verifyRepo } from '../../support/verify.mts';
 
 const { installTool } = await import(pathToFileURL(join(ASSETS.hookRuntime, 'lib', 'install.mjs')).href);
@@ -42,6 +42,15 @@ const scratch = (prefix = 'agent-harness-x-') => {
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 };
+
+function pidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as any).code !== 'ESRCH';
+  }
+}
 
 // Prints repoRoot and stateDir at `prompt`, and the edit's files at `tool.after`.
 const ECHO =
@@ -224,22 +233,32 @@ test('a worktree reached through a symlink keeps that spelling, so edit paths st
   assert.equal(context(edit), 'files README.md');
 });
 
-test('a git call that hangs in cwd is cut off at about 2 s and keeps CLAUDE_PROJECT_DIR', async () => {
+test('a git call that hangs in cwd is cut off and keeps CLAUDE_PROJECT_DIR', {
+  timeout: HANG_GUARD_MS,
+}, async () => {
   const r = await mainRepo();
   const wt = await worktreeOf(r);
   const bin = scratch('agent-harness-bin-');
   const realGit = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  const pidFile = join(bin, 'git.pid');
   writeFileSync(
     join(bin, 'git'),
-    `#!/bin/sh\n[ "$(pwd -P)" = '${wt.dir}' ] && exec sleep 10\nexec '${realGit}' "$@"\n`,
+    [
+      '#!/bin/sh',
+      `[ "$(pwd -P)" = '${wt.dir}' ] || exec '${realGit}' "$@"`,
+      `echo $$ > '${pidFile}'`,
+      'exec sleep 120',
+      '',
+    ].join('\n'),
   );
   chmodSync(join(bin, 'git'), 0o755);
-  const t0 = Date.now();
   const out = await prompt(r.dir, wt.dir, { PATH: `${bin}:${process.env.PATH}` });
-  const took = Date.now() - t0;
   assert.equal(out.code, 0, out.stderr);
   assert.equal(rootOf(out), r.dir);
-  assert.ok(took >= 1900 && took < 5000, `took ${took} ms`);
+  // The hung call started, and the hook returned only after the cut-off killed it: its 120 s sleep
+  // never finished.
+  const hungPid = Number(readFileSync(pidFile, 'utf8'));
+  assert.equal(pidAlive(hungPid), false, 'the hung git call was cut off before its sleep ended');
 });
 
 test('(guard) a missing cwd folder keeps CLAUDE_PROJECT_DIR', async () => {

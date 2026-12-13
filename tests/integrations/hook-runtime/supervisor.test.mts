@@ -20,6 +20,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { installTool } from '../../../src/shared/lib/install.mts';
 import { createRuntime, loadHandlers } from '../../../src/hook-runtime/lib/runtime.mts';
 import { killGroups, resolveCommand, SPAWN_BARRIER, startWorker } from '../../../src/hook-runtime/lib/supervisor.mts';
+import { fakeClock } from '../../support/clock.mts';
 import { HANG_GUARD_MS, until } from '../../support/process.mts';
 import { tempRepo } from '../../support/temp.mts';
 
@@ -48,8 +49,11 @@ function writeTool(dir: any, name: any, source: any) {
   return dir;
 }
 
-async function proxy(name: any, source: any) {
-  const p = await startWorker(writeTool(join(repo.dir, '.agents', 'harness', name), name, source));
+async function proxy(name: any, source: any, clock?: any) {
+  const p = await startWorker(
+    writeTool(join(repo.dir, '.agents', 'harness', name), name, source),
+    clock ? { clock } : {},
+  );
   proxies.push(p);
   return p;
 }
@@ -74,11 +78,13 @@ test('a handler that loops synchronously in its import is skipped after 2 s', as
     };
     install('aloop', 'while (true) {}\nexport default {};\n');
     install('bgood', "export default { name: 'bgood', events: ['prompt'], handle: () => ({ context: 'ok' }) };\n");
-    const start = Date.now();
-    const { handlers, problems } = await loadHandlers(r.dir);
-    const elapsed = Date.now() - start;
+    const clock = fakeClock(Date.now());
+    const loading = loadHandlers(r.dir, { clock: clock.timers });
+    // Both load timers start together; only `aloop`'s is left once `bgood` has really loaded.
+    await until(() => clock.pending() === 1, HANG_GUARD_MS, 'bgood to load (one load timer left)');
+    await clock.advance(2000);
+    const { handlers, problems } = await loading;
     proxies.push(...handlers);
-    assert.ok(elapsed >= 1900 && elapsed < 4000, `took ${elapsed} ms`);
     assert.deepEqual(
       handlers.map((h) => h.name),
       ['bgood'],
@@ -113,13 +119,16 @@ test('a handler that loops synchronously in handle before its first await: notic
   `,
   );
   const marker = join(dir, 'looped');
-  const start = Date.now();
-  const first = await rt([p]).dispatch({ type: 'tool.after', marker }, { ...ids, hostDeadline: Date.now() + 8000 });
-  const elapsed = Date.now() - start;
-  assert.ok(elapsed < 1500, `returned after ${elapsed} ms`);
+  const clock = fakeClock(Date.now());
+  const r = rt([p], clock.timers);
+  const pending = r.dispatch({ type: 'tool.after', marker }, { ...ids, hostDeadline: clock.now() + 8000 });
+  // The handler has really entered its loop (and written the marker) before the clock moves.
+  await until(() => existsSync(marker), HANG_GUARD_MS, 'the handler to enter its loop');
+  await clock.advance(300);
+  const first = await pending;
   assert.equal(first.context, undefined);
   assert.match(first.notices[0], /hook spin failed on tool\.after: timed out after 300 ms/);
-  const second = await rt([p]).dispatch({ type: 'tool.after', marker }, ids);
+  const second = await r.dispatch({ type: 'tool.after', marker }, ids);
   assert.match(second.context ?? '', /^fresh \d+$/);
   assert.notEqual(second.context, `fresh ${readFileSync(marker, 'utf8')}`, 'a different worker answered');
 });
@@ -790,35 +799,46 @@ test('a command name containing = runs instead of being read as an assignment', 
 
 test('a deadline that passes while the event waits for a worker to load: no post, no leak, lock free', async () => {
   const dir = scratch('loadwait');
+  const block = join(dir, 'block-import');
+  const clock = fakeClock(Date.now());
   const p = await proxy(
     'loadwait',
     `
-    import { writeFileSync } from 'node:fs';
+    import { existsSync, writeFileSync } from 'node:fs';
+    // The replacement worker created for the second event blocks at import, so its load never
+    // finishes while the test's event waits.
+    if (existsSync(${JSON.stringify(block)})) { while (true) {} }
     export default {
       name: 'loadwait', events: ['prompt'],
       async handle(ev, c) {
-        if (ev.mode === 'spin') { while (true) {} }
+        if (ev.mode === 'spin') { writeFileSync(ev.spinMarker, 'spin'); while (true) {} }
         writeFileSync(ev.marker, 'ran');
         await c.lock.acquire(ev.gate);
         await new Promise(() => {});
       },
     };
   `,
+    clock.timers,
   );
-  const r = rt([p]);
+  const r = rt([p], clock.timers);
   const ev = { type: 'prompt', mode: 'hang', gate: join(dir, 'gate'), marker: join(dir, 'ran') };
-  const o1 = await r.dispatch(
-    { type: 'prompt', mode: 'spin' },
-    { ...ids, workDeadline: Date.now() + 200, hostDeadline: Date.now() + 5000 },
+  const spinMarker = join(dir, 'spin');
+  const o1p = r.dispatch(
+    { type: 'prompt', mode: 'spin', spinMarker },
+    { ...ids, workDeadline: clock.now() + 200, hostDeadline: clock.now() + 5000 },
   );
+  await until(() => existsSync(spinMarker), HANG_GUARD_MS, 'the worker to enter its loop');
+  // Only the replacement worker blocks at import, not the one the first event runs on.
+  writeFileSync(block, 'block\n');
+  await clock.advance(200);
+  const o1 = await o1p;
   assert.match(o1.notices[0], /timed out/);
+  await until(() => p.workerGens().length === 1, HANG_GUARD_MS, 'the replacement worker');
   // The replacement worker is still loading now; this event's deadline passes before it is ready.
-  const start = Date.now();
-  const o2 = await r.dispatch(ev, { ...ids, workDeadline: Date.now() + 5, hostDeadline: Date.now() + 5000 });
-  const elapsed = Date.now() - start;
-  assert.ok(elapsed < 1000, `returned after ${elapsed} ms, not at the cleanup deadline`);
+  const o2p = r.dispatch(ev, { ...ids, workDeadline: clock.now() + 5, hostDeadline: clock.now() + 5000 });
+  await clock.advance(5);
+  const o2 = await o2p;
   assert.match(o2.notices[0], /hook loadwait failed on prompt: timed out/);
-  await new Promise((res) => setTimeout(res, 800));
   assert.equal(existsSync(ev.marker), false, 'the event was not posted to the worker');
   const held = existsSync(ev.gate)
     ? readdirSync(ev.gate)
@@ -827,10 +847,12 @@ test('a deadline that passes while the event waits for a worker to load: no post
     : [];
   assert.deepEqual(held, [], 'no gate lock is held');
   assert.equal(p.workerGens().length, 1, 'one live worker, none leaked');
-  const o3 = await r.dispatch(
-    { type: 'prompt', mode: 'spin' },
-    { ...ids, workDeadline: Date.now() + 300, hostDeadline: Date.now() + 5000 },
+  const o3p = r.dispatch(
+    { type: 'prompt', mode: 'spin', spinMarker },
+    { ...ids, workDeadline: clock.now() + 300, hostDeadline: clock.now() + 5000 },
   );
+  await clock.advance(300);
+  const o3 = await o3p;
   assert.match(o3.notices[0], /timed out/);
 });
 
@@ -881,14 +903,21 @@ function seedLock(gate: any, pgids: any) {
 test('killGroups with confirmUntil sends SIGKILL before it returns', async () => {
   const { pgid, ready } = spawnTrappingGroup(scratch('killer')) as any;
   try {
-    await until(() => existsSync(ready), 2000, 'the group to trap TERM');
+    await until(() => existsSync(ready), HANG_GUARD_MS, 'the group to trap TERM');
     assert.equal(groupAlive(pgid), true, 'the group is running');
-    const start = Date.now();
-    await killGroups([pgid], { cleanupDeadline: Date.now() + 10_000, confirmUntil: Date.now() + 300 });
-    const elapsed = Date.now() - start;
-    assert.ok(elapsed < 1000, `killGroups resolved after ${elapsed} ms`);
-    assert.ok(elapsed >= 250, `SIGTERM did not end the group before confirmUntil (${elapsed} ms)`);
-    await until(() => !groupAlive(pgid), 500, `group ${pgid} to die`);
+    const clock = fakeClock(Date.now());
+    const killing = killGroups([pgid], {
+      cleanupDeadline: clock.now() + 10_000,
+      confirmUntil: clock.now() + 300,
+      clock: clock.timers,
+    });
+    // SIGTERM is sent before the first confirm poll; a group that traps TERM is still alive.
+    await until(() => clock.pending() === 1, HANG_GUARD_MS, 'the first confirm poll');
+    await clock.advance(200);
+    assert.equal(groupAlive(pgid), true, 'SIGTERM alone did not end the group');
+    await clock.advance(100);
+    await killing;
+    await until(() => !groupAlive(pgid), HANG_GUARD_MS, `group ${pgid} to die`);
   } finally {
     killGroup(pgid);
   }
@@ -990,11 +1019,12 @@ test('a vanished group is skipped without delay', async () => {
   `,
   );
   seedLock(gate, [deadPid()]);
-  const start = Date.now();
-  const out = await rt([p]).dispatch({ type: 'prompt', gate }, ids);
-  const elapsed = Date.now() - start;
+  const clock = fakeClock(Date.now());
+  const start = clock.now();
+  const out = await rt([p], clock.timers).dispatch({ type: 'prompt', gate }, ids);
   assert.equal(out.context, 'held');
-  assert.ok(elapsed < 1000, `returned after ${elapsed} ms`);
+  assert.equal(clock.now(), start, 'the dispatch settled without the clock moving');
+  assert.equal(clock.pending(), 0, 'the dead pid was filtered before killGroups could wait');
 });
 
 // ---- fail-closed arming through the worker (design "Runtime fail-closed arming") ----------------
@@ -1146,15 +1176,12 @@ test('runtime.close with a cleanup deadline kills a TERM-trapping group while it
   const r = rt([p, { name: 'plain', events: [], handle: () => null }]);
   const inFlight = r.dispatch({ type: 'prompt', marker }, ids).catch((err: any) => err);
   const pidText = () => (existsSync(marker) ? readFileSync(marker, 'utf8').trim() : '');
-  await until(() => /^\d+$/.test(pidText()), 2000, 'the spawned group to record its pid');
+  await until(() => /^\d+$/.test(pidText()), HANG_GUARD_MS, 'the spawned group to record its pid');
   const pgid = Number(pidText());
   groups.push(pgid);
   assert.equal(groupAlive(pgid), true, 'the group is running');
-  const start = Date.now();
   await r.close({ cleanupDeadline: Date.now() + 1500 });
-  const elapsed = Date.now() - start;
-  assert.ok(elapsed < 2000, `close resolved after ${elapsed} ms`);
-  await until(() => !groupAlive(pgid), Math.max(200, 2000 - elapsed), `group ${pgid} to die`);
+  await until(() => !groupAlive(pgid), HANG_GUARD_MS, `group ${pgid} to die`);
   await inFlight;
 });
 

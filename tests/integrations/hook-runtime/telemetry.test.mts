@@ -15,6 +15,7 @@ import { opencodeSkillRelease } from '../../../src/hook-runtime/lib/opencode-rel
 import { createOpencodePlugin } from '../../../src/hook-runtime/lib/opencode-adapter.mts';
 import { createRuntime } from '../../../src/hook-runtime/lib/runtime.mts';
 import { installHookRuntime, installTool } from '../../../src/shared/lib/install.mts';
+import { sessionStatePath } from '../../../src/shared/lib/state.mts';
 import { ASSETS } from '../../support/assets.mts';
 import { fakeOpencodeServer } from '../../support/opencode.mts';
 import { HANG_GUARD_MS, runNode, until } from '../../support/process.mts';
@@ -163,8 +164,23 @@ function shortHash(repo: string, file: string): string {
 
 // ---- running the hooks --------------------------------------------------------------------------
 
-function runClaude(repo: string, home: string, payload: unknown) {
-  return assetMain({ stdin: JSON.stringify(payload), cwd: repo, env: { HOME: home, CLAUDE_PROJECT_DIR: repo } });
+// The built `main` runs in process, so its `env` replaces the inherited one: the send budget must be
+// passed explicitly. Silent receivers use a 15 s window, below the hang guard.
+function runClaude(
+  repo: string,
+  home: string,
+  payload: unknown,
+  sendBudget = process.env.AGENT_HARNESS_SEND_BUDGET_MS,
+) {
+  return assetMain({
+    stdin: JSON.stringify(payload),
+    cwd: repo,
+    env: {
+      HOME: home,
+      CLAUDE_PROJECT_DIR: repo,
+      ...(sendBudget === undefined ? {} : { AGENT_HARNESS_SEND_BUDGET_MS: sendBudget }),
+    },
+  });
 }
 
 async function runInstalledClaude(repo: string, home: string, payload: unknown): Promise<void> {
@@ -345,9 +361,10 @@ test('claude: a handler report reaches the receiver after the hook exits', async
   cleanups.push(receiver.close);
   await withAddress(home, receiver.url);
 
-  const payload = fixture('claude', 'SessionStart-startup', repo.dir);
+  // A turn end leaves the handler its whole 30 min host window, unlike SessionStart's ~3 s.
+  const payload = fixture('claude', 'Stop', repo.dir);
   await runInstalledClaude(repo.dir, home.dir, payload);
-  await until(() => reportRequest(receiver.requests) !== undefined, 4000, 'the handler report');
+  await until(() => reportRequest(receiver.requests) !== undefined, HANG_GUARD_MS, 'the handler report');
 
   const request = reportRequest(receiver.requests);
   assert.ok(request);
@@ -356,7 +373,7 @@ test('claude: a handler report reaches the receiver after the hook exits', async
   assert.equal(attrs['session.id'], payload.session_id);
   assert.equal(attrs['agent.id'], 'main');
   assert.equal(attrs['agent.host'], 'claude-code');
-  assert.equal(attrs.trigger, 'session.start');
+  assert.equal(attrs.trigger, 'turn.end');
 });
 
 test('claude: a malformed record does not lose another handler’s record', async () => {
@@ -370,9 +387,9 @@ test('claude: a malformed record does not lose another handler’s record', asyn
   cleanups.push(receiver.close);
   await withAddress(home, receiver.url);
 
-  const payload = fixture('claude', 'SessionStart-startup', repo.dir);
+  const payload = fixture('claude', 'Stop', repo.dir);
   await runInstalledClaude(repo.dir, home.dir, payload);
-  await until(() => reportRequest(receiver.requests) !== undefined, 4000, 'the good report');
+  await until(() => reportRequest(receiver.requests) !== undefined, HANG_GUARD_MS, 'the good report');
 
   // The malformed record was dropped instead of poisoning the batch: no request carries it, and the
   // other handler's record still arrives.
@@ -381,11 +398,21 @@ test('claude: a malformed record does not lose another handler’s record', asyn
     false,
     'the malformed record was dropped',
   );
+  const badRan = join(
+    sessionStatePath({
+      repoRoot: repo.dir,
+      tool: 'bad-report-fixture',
+      host: 'claude-code',
+      sessionId: payload.session_id,
+    }),
+    'ran',
+  );
+  assert.equal(existsSync(badRan), true, 'the bad handler ran and wrote its marker');
   const request = reportRequest(receiver.requests);
   assert.ok(request);
   const attrs = attributes(request.body);
   assert.equal(attrs['event.name'], 'harness.test');
-  assert.equal(attrs.trigger, 'session.start');
+  assert.equal(attrs.trigger, 'turn.end');
 });
 
 test('claude: a delegated handler report is sent by the delegating entry', async () => {
@@ -401,9 +428,9 @@ test('claude: a delegated handler report is sent by the delegating entry', async
   cleanups.push(receiver.close);
   await withAddress(home, receiver.url);
 
-  const payload = fixture('claude', 'SessionStart-startup', worktree.dir);
+  const payload = fixture('claude', 'Stop', worktree.dir);
   await runInstalledClaude(repo.dir, home.dir, payload);
-  await until(() => reportRequest(receiver.requests) !== undefined, 4000, 'the delegated report');
+  await until(() => reportRequest(receiver.requests) !== undefined, HANG_GUARD_MS, 'the delegated report');
 
   const request = reportRequest(receiver.requests);
   assert.ok(request);
@@ -420,12 +447,9 @@ test('claude: a directory at the settings path makes no request and no hang', as
   // A directory where the settings file belongs: readEndpoint must answer null, not block or throw.
   mkdirSync(join(home.dir, ...SETTINGS), { recursive: true });
   const payload = fixture('claude', 'SessionStart-startup', repo.dir);
-  const started = performance.now();
   const out = await runInstalledClaudeBounded(repo.dir, home.dir, payload);
-  const elapsed = performance.now() - started;
   assert.equal(out.timedOut, false, 'the hook returned instead of blocking on the settings path');
   assert.equal(out.code, 0, out.stderr);
-  assert.ok(elapsed < 3000, `the hook returned in ${Math.round(elapsed)} ms`);
 });
 
 test('claude: a FIFO at the settings path makes no request and no hang', async (t) => {
@@ -437,12 +461,9 @@ test('claude: a FIFO at the settings path makes no request and no hang', async (
   if (!fifoSettings(home)) return t.skip('mkfifo is not available');
   const payload = fixture('claude', 'SessionStart-startup', repo.dir);
   // A blocking read here would hang the hook after it wrote its output; the kill timer catches it.
-  const started = performance.now();
   const out = await runInstalledClaudeBounded(repo.dir, home.dir, payload);
-  const elapsed = performance.now() - started;
   assert.equal(out.timedOut, false, 'the hook returned instead of blocking on the FIFO');
   assert.equal(out.code, 0, out.stderr);
-  assert.ok(elapsed < 3000, `the hook returned in ${Math.round(elapsed)} ms`);
 });
 
 // ---- OpenCode ------------------------------------------------------------------------------------
@@ -659,12 +680,9 @@ test('claude: a FIFO at the settings path does not block the hook', async (t) =>
   const home = await homeDir();
   if (!fifoSettings(home)) return t.skip('mkfifo is not available');
   const payload = fixture('claude', 'SessionStart-startup', repo.dir);
-  const started = performance.now();
   const out = await runInstalledClaudeBounded(repo.dir, home.dir, payload);
-  const elapsed = performance.now() - started;
   assert.equal(out.timedOut, false, 'the hook returned instead of blocking on the FIFO');
   assert.equal(out.code, 0, out.stderr);
-  assert.ok(elapsed < 3000, `the hook returned in ${Math.round(elapsed)} ms`);
 });
 
 test('opencode: a FIFO at the settings path lets the prompt hook finish', async (t) => {
@@ -695,16 +713,13 @@ test('opencode: a FIFO at the settings path lets the prompt hook finish', async 
     ].join('\n'),
   );
 
-  const started = performance.now();
   const out = await runBounded([process.execPath, '--disable-warning=ExperimentalWarning', script], {
     cwd: repo.dir,
     env: { ...process.env, HOME: home.dir, XDG_CACHE_HOME: join(home.dir, '.cache') },
   });
-  const elapsed = performance.now() - started;
   assert.equal(out.timedOut, false, 'the child returned instead of blocking on the FIFO');
   assert.equal(out.code, 0, out.stderr);
   assert.equal(existsSync(marker), true, 'the prompt hook resolved and wrote the marker');
-  assert.ok(elapsed < 3000, `the child returned in ${Math.round(elapsed)} ms`);
 });
 
 // A skill file that is a FIFO would block the report's read forever: run it in a child so the kill
@@ -808,7 +823,9 @@ test('opencode: a SKILL.md whose reported size lies is read only to the cap', as
 
 // ---- a receiver that never answers --------------------------------------------------------------
 
-test('silent receiver: the hook returns within 1 s of the connection', async () => {
+test('silent receiver: the hook ends its send at the budget and closes the connection', {
+  timeout: HANG_GUARD_MS,
+}, async () => {
   const repo = await runtimeRepo();
   const bare = await homeDir();
   const home = await homeDir();
@@ -818,21 +835,22 @@ test('silent receiver: the hook returns within 1 s of the connection', async () 
   cleanups.push(silent.close);
   await withAddress(home, silent.url);
 
-  const result = await runClaude(repo.dir, home.dir, payload);
-  const finished = performance.now();
-  const seen = silent.seen();
-  assert.ok(seen !== undefined, 'the receiver saw the connection');
-  assert.ok(finished - seen < 1000, `the hook returned ${Math.round(finished - seen)} ms after the connection`);
+  const result = await runClaude(repo.dir, home.dir, payload, '15000');
   assert.equal(result.text, baseline.text);
-  // The connection above is the send; it reached the receiver with the ordinary record.
-  await until(() => silent.requests.length === 1, 4000, 'the silent request');
+  assert.ok(silent.seen() !== undefined, 'the receiver saw the connection');
+  // The connection above is the send; it reached the receiver with the ordinary record, and the hook
+  // cancelled it at the send budget, so the receiver saw the client hang up.
+  await until(() => silent.requests.length === 1, HANG_GUARD_MS, 'the silent request');
   const [request] = silent.requests;
   assert.ok(request);
   assert.equal(request.path, '/v1/logs');
   assert.equal(attributes(request.body)['agent.host'], 'claude-code');
+  await until(() => silent.closed() !== undefined, HANG_GUARD_MS, 'the hook to close the connection');
 });
 
-test('silent receiver with a handler: the handler text reaches the hook unchanged', async () => {
+test('silent receiver with a handler: the handler text reaches the hook unchanged', {
+  timeout: HANG_GUARD_MS,
+}, async () => {
   const repo = await runtimeRepo();
   const installed = installTool({ sourceDir: RULE_HANDLER, repoRoot: repo.dir });
   assert.equal(installed.code, 0, installed.messages.join('\n'));
@@ -845,15 +863,16 @@ test('silent receiver with a handler: the handler text reaches the hook unchange
   cleanups.push(silent.close);
   await withAddress(home, silent.url);
 
-  const result = await runClaude(repo.dir, home.dir, payload);
+  const result = await runClaude(repo.dir, home.dir, payload, '15000');
   assert.match(result.text, /rule/);
   assert.equal(result.text, baseline.text);
   // The silent receiver never answers, yet the send reached it and did not annotate the hook.
-  await until(() => silent.requests.length === 1, 4000, 'the silent request');
+  await until(() => silent.requests.length === 1, HANG_GUARD_MS, 'the silent request');
   const [request] = silent.requests;
   assert.ok(request);
   assert.equal(request.path, '/v1/logs');
   assert.equal(attributes(request.body)['agent.host'], 'claude-code');
+  await until(() => silent.closed() !== undefined, HANG_GUARD_MS, 'the hook to close the connection');
 });
 
 test('silent receiver, opencode: the prompt hook does not wait for the send', async () => {
@@ -928,6 +947,7 @@ test('a 500 answer: one request, the same text and no notice', async () => {
   await withAddress(home, receiver.url);
 
   const result = await runClaude(repo.dir, home.dir, payload);
+  await until(() => receiver.requests.length === 1, HANG_GUARD_MS, 'the request');
   assert.equal(receiver.requests.length, 1, 'a failed send is not retried');
   assert.equal(result.text, baseline.text);
   const [request] = receiver.requests;

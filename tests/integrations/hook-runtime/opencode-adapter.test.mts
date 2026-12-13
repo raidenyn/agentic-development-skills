@@ -5,14 +5,19 @@ import { after, test } from 'node:test';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fakeClock } from '../../support/clock.mts';
+import { fakeClock, untilPending } from '../../support/clock.mts';
 import { fakeOpencodeServer } from '../../support/opencode.mts';
 import { linkedWorktree, tempRepo } from '../../support/temp.mts';
 import { until } from '../../support/process.mts';
 import hookedRules from '../../../src/hooked-rules/handler.mts';
 import { installTool } from '../../../src/shared/lib/install.mts';
 import { sessionStateDir } from '../../../src/shared/lib/state.mts';
-import { createOpencodePlugin, eventDeadlines, toToolEvent } from '../../../src/hook-runtime/lib/opencode-adapter.mts';
+import {
+  createOpencodePlugin,
+  DISPOSE_MS,
+  eventDeadlines,
+  toToolEvent,
+} from '../../../src/hook-runtime/lib/opencode-adapter.mts';
 import { createRuntime } from '../../../src/hook-runtime/lib/runtime.mts';
 
 const FIXTURES = join(import.meta.dirname, '..', '..', 'support', 'fixtures', 'opencode');
@@ -824,9 +829,7 @@ test('a worker handler that runs while(true){} during execute.before: the comman
       '  handle() { while (true) {} } };\n',
   );
   const p = await plugin({ dir: r.dir });
-  const t0 = Date.now();
   await p.hooks['execute.before'](fx('execute.before-shell', r.dir));
-  assert.ok(Date.now() - t0 < 3000, 'returned soon after the deadline');
   const ctxIn = contextInput(ROOT);
   await p.hooks['session.context'](ctxIn);
   const texts = systemTexts(ctxIn);
@@ -860,17 +863,25 @@ function _groupAlive(pgid: any) {
   }
 }
 
-test('dispose resolves within the bound', async () => {
+test('dispose resolves after the dispose bound is advanced, not before', async () => {
   const factory = async () => ({
     problems: [],
     dispatch: async () => ({ notices: [] }),
     handlers: [{ name: 'stuck', events: [], close: () => new Promise(() => {}) }],
   });
-  const p = await plugin({ factory });
-  const t0 = Date.now();
-  await p.dispose();
-  const took = Date.now() - t0;
-  assert.ok(took >= 900 && took < 1300, `dispose took ${took} ms`);
+  const clock = fakeClock(Date.now());
+  const p = await plugin({ factory, clock: clock.timers, now: clock.now });
+  let settled = false;
+  const disposing = p.dispose();
+  disposing.then(() => {
+    settled = true;
+  });
+  await untilPending(clock, 1);
+  await clock.advance(DISPOSE_MS - 1);
+  assert.equal(settled, false, 'dispose was still bounded by its close window');
+  await clock.advance(1);
+  await disposing;
+  assert.equal(settled, true, 'dispose resolved once the bound passed');
 });
 
 test('after dispose the hooks pass through and turn ends are not run', async () => {

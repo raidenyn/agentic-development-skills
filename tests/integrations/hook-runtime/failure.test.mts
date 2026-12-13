@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { ASSETS } from '../../support/assets.mts';
 import { fakeClock } from '../../support/clock.mts';
 import { linkedWorktree, tempRepo } from '../../support/temp.mts';
-import { runNode } from '../../support/process.mts';
+import { HANG_GUARD_MS, runNode } from '../../support/process.mts';
 
 const runtimeUrl = pathToFileURL(join(ASSETS.hookRuntime, 'lib', 'runtime.mjs')).href;
 const { createRuntime } = await import(runtimeUrl);
@@ -154,7 +154,7 @@ test('timeout at tool.after gives the notice in a process with no other live han
     const rt = createRuntime({ repoRoot: process.cwd(), host: 'claude-code', handlers: [
       { name: 'stuck', events: ['tool.after'], timeouts: { 'tool.after': 100 }, handle: () => new Promise(() => {}) },
     ] });
-    const out = await rt.dispatch({ type: 'tool.after' }, { sessionId: 's', agentId: 'main', hostDeadline: Date.now() + 1500 });
+    const out = await rt.dispatch({ type: 'tool.after' }, { sessionId: 's', agentId: 'main', hostDeadline: Date.now() + ${HANG_GUARD_MS} });
     process.stdout.write(JSON.stringify(out.notices));
   `,
   );
