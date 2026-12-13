@@ -160,6 +160,8 @@ Every guard SHALL re-read the item, the issue and the readme. It SHALL check tha
 
 The guard before a turn SHALL be a code step of its own, directly before the agent step, and SHALL render that turn's brief from the values it has read. Each guard SHALL have its own name, so a fresh guard precedes the next turn after a wait, an answer, a retry, a switch or a server restart. When a guard fails, the run SHALL send no further turn, make no further write and end stopped.
 
+The branch field SHALL be compared as the claimed branch: the item's linked branches when it has any; when it has none and the branch claim is done, the head branch of the issue's closing pull requests that are not cross-repository and whose head repository is the facts' repository, when all of them name the same branch (GitHub unlinks the branch once such a pull request exists). Neither a linked branch nor such a pull request means the branch is gone; such pull requests on different branches, or an overflowing closing list, SHALL fail the guard.
+
 After Run phase `implement` is written, a guard that finds the issue closed or the branch gone SHALL first look for the merged pull request of the facts' branch, before comparing fields. A merged one takes the merged route.
 
 #### Scenario: Claim gone after a wait
@@ -173,6 +175,14 @@ After Run phase `implement` is written, a guard that finds the issue closed or t
 #### Scenario: Phase after the implement write
 - **WHEN** the apply turn's guard runs after Run phase `implement` was written
 - **THEN** it expects Run phase `implement`, not `plan`
+
+#### Scenario: Branch unlinked by the open pull request
+- **WHEN** the apply turn opened a pull request from the facts' branch that closes the issue, and GitHub unlinked the branch from the issue
+- **THEN** the guard of the Run phase `care` write passes
+
+#### Scenario: Closing pull request from another branch
+- **WHEN** no branch is linked and the issue's only same-repository closing pull request is on another branch
+- **THEN** the guard fails and nothing more is written
 
 #### Scenario: Merged while a question was open
 - **WHEN** the pull request merged by auto-merge and the board set Status Done while the owner answered an implement-phase question
