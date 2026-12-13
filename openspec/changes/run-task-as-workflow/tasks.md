@@ -40,7 +40,7 @@
 ## 6. Install command
 
 - [x] 6.1 `lib/install.mts` and `cli.mts` (install, check, remove, start; `main` runs only as a script) with unit tests on a temporary folder: files present, a dropped file removed, a missing, differing or extra file reported, refusal with an unfinished run or a ledger entry naming the entry, `start` building the key and payload from the item it reads with attempt 1, and refusing with the reason when the item is not Ready; `remove` taking away the entry, the folder and the record; the generated entry calling `definition.options()` and `definition.body()`, the key built from the canonical name when the issue is typed in another case (spec Install command; design D3, D11)
-- [ ] 6.2 `pnpm run build`; `pnpm run build:check` passes with the built output committed, and `tests/integrations/build/smoke.test.mts` passes unchanged (design D1); `AGENTS.md` says `src/conductor/` has no `tool.json` and no `harness:update`
+- [x] 6.2 `pnpm run build`; `pnpm run build:check` passes with the built output committed, and `tests/integrations/build/smoke.test.mts` passes unchanged (design D1); `AGENTS.md` says `src/conductor/` has no `tool.json` and no `harness:update`
 
 ## 7. task-run and the stop hook
 
