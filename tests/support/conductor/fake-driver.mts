@@ -158,7 +158,10 @@ function switchMessages(k: number | null): { role: string; text: string }[] {
   ];
 }
 
-/** Once the Run thread is written, each look uses up one of `busyLooks` and finds a turn running. */
+/**
+ * Once the Run thread is written, each look uses up one of `busyLooks` and finds a turn running.
+ * It counts every `thread show` from then on: the idle tests rely on no other `thread show` before `idle-1-1`.
+ */
 function threadShowReply(thread: ShownThread, state: FakeBoardState) {
   return () => {
     const busy = state.item.fields.runThread !== null && thread.busyLooks > 0;

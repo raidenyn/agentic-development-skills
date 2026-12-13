@@ -229,9 +229,28 @@ test('a merge between a reswitch and the next switch guard settles the run befor
   assert.deepEqual(first.names, [...SWITCHED, 'guard-2-1']);
   mergeIt(w.state);
   const d = await driveWorld(w, script({}, undefined), first.journal);
-  assert.deepEqual(d.names, [...SWITCHED, 'guard-2-1', 'guard-switch-2', 'settled']);
+  assert.deepEqual(d.names, [...SWITCHED, 'guard-2-1', 'guard-switch-2', 'settled-2']);
   assert.deepEqual(d.end, { outcome: 'completed', issueState: 'CLOSED', pullRequest: PR_URL });
   assert.equal(opNamed(d, 'switch-2'), undefined);
+});
+
+test('a reswitch after all three switches were used stops with the last failed detail', async () => {
+  const w = editEffort(switchWorld(3));
+  const agents = { 'switch-1': halfDone('first'), 'switch-2': halfDone('second'), 'switch-3': switchOk() };
+  const d = await driveWorld(w, script(agents, undefined));
+  assert.deepEqual(d.names, [
+    ...PLAN,
+    'guard-switch-1',
+    'switch-1',
+    'guard-switch-2',
+    'switch-2',
+    'guard-switch-3',
+    'switch-3',
+    'confirm-3',
+    'phase-implement',
+    'guard-2-1',
+  ]);
+  assert.equal(stopped(d), 'the switch did not succeed: second');
 });
 
 test('the agent unassigned before the second switch guard stops the run with no further write', async () => {

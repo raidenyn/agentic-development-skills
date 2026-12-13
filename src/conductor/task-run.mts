@@ -149,17 +149,11 @@ function stoppedReason(out: AgentOutcome<unknown>): string | null {
   return typeof v.reason === 'string' && v.reason !== '' ? v.reason : NO_REASON;
 }
 
-/** `settled-<t>` (or `name`): the merged pull request's identity, then the issue's state; the run ends. */
-function* settle(
-  s: RunState,
-  url: string,
-  number: number,
-  head: string | null,
-  name = `settled-${s.turn}`,
-): Generator<Op, RunEnd, unknown> {
+/** `settled-<t>`: the merged pull request's identity, then the issue's state; the run ends. */
+function* settle(s: RunState, url: string, number: number, head: string | null): Generator<Op, RunEnd, unknown> {
   const { deps } = s;
   const facts = s.facts!;
-  const r = yield* step(name, async (): Promise<Settled> => {
+  const r = yield* step(`settled-${s.turn}`, async (): Promise<Settled> => {
     const view = await viewPullRequest(deps.gh, url, VIEW_FIELDS);
     const reason = mergedIdentity(view, facts, head, number);
     return reason === null ? { ok: true, issueState: await issueState(deps.gh, facts) } : { ok: false, reason };
@@ -346,7 +340,7 @@ function* switchAttempt(s: RunState, k: number): Generator<Op, SwitchAttempt, un
   const threadId = s.threadId!;
   const done = [...s.done];
   const g = yield* step(`guard-switch-${k}`, () => switchGuard(deps, facts, done, k, threadId, runId));
-  if (g.kind === 'merged') return yield* settle(s, g.url, g.number, null, 'settled');
+  if (g.kind === 'merged') return yield* settle(s, g.url, g.number, null);
   if (g.kind !== 'ready') return yield* stopRun(g.reason);
   const out = yield* switcher(s, k, g);
   const route = afterSwitcher(out as AgentOutcome<SwitchResult>);
