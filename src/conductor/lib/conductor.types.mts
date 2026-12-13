@@ -176,6 +176,43 @@ export interface Ledger {
   };
 }
 
+/** What the release reads on one fresh read; `releaseDecision`, `releaseGuard` and `resumeState` decide on it. */
+export interface ReleaseRead {
+  /** The issue's one board item, or null when it is not on the board (or sits there more than once). */
+  item: BoardItem | null;
+  environmentId: string;
+  settings: ParsedSettings;
+  /** Ids of the project's threads titled with the launch key. */
+  threads: string[];
+  /** How many pull requests, in any state, come from the facts' branch. */
+  branchPrs: number;
+  /** The issue's closing pull requests as read. */
+  closing: { number: number; isCrossRepository: boolean }[];
+  /** True when the closing list's `totalCount` exceeds the nodes read. */
+  closingOverflow: boolean;
+  /** Commits of the facts' branch beyond the default branch, or null when the branch is absent. */
+  aheadBy: number | null;
+  /** The facts' branch's remote head, or null when the branch is absent (404). */
+  branchHead: string | null;
+}
+/** One release write of the D6 table: its field, its authorised before-state and its target. */
+export interface ReleaseSpec {
+  write: ReleaseWrite;
+  field: keyof ClaimSnapshot;
+  before: unknown;
+  target: unknown;
+  /** The Ready stamp the before-state needs, where it is Ready. */
+  beforeStamp: string | null;
+  /** The Ready stamp the target holds, where it is Ready. */
+  targetStamp: string | null;
+}
+export type ReleasePlan =
+  /** No claim field at its target with its intent: write nothing, delete the ledger. */
+  | { kind: 'nothing' }
+  /** `keepLedger`: a baseline was already stored. */
+  | { kind: 'keep'; reason: string; keepLedger: boolean }
+  | { kind: 'release'; baseline: ReleaseBaseline; writes: ReleaseWrite[] };
+
 /** The run's ledger in the workflow store, under the run id. */
 export interface LedgerStore {
   /** The stored ledger, or null when none was written yet. */

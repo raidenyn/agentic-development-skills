@@ -264,7 +264,7 @@ function threadGap(r: LookRead, input: RunInput): string | null {
   return r.threads.length > 0 ? `taken: thread ${launchKey(input.repo, input.issue, input.attempt)}` : null;
 }
 
-const linkedNames = (item: BoardItem): string[] =>
+export const linkedNames = (item: BoardItem): string[] =>
   item.content.linkedBranches.nodes.flatMap((b) => (b.ref === null ? [] : [b.ref.name]));
 
 /** The claim fields of `item`, with `branches` as the branch field. */
@@ -373,7 +373,7 @@ export function claimedBranches(item: BoardItem, repo: string, branchDone: boole
   return heads.length > 1 ? 'ambiguous' : heads;
 }
 
-const GUARD_FIELDS: [keyof ClaimSnapshot, string][] = [
+export const GUARD_FIELDS: [keyof ClaimSnapshot, string][] = [
   ['assignees', 'assignees'],
   ['status', 'Status'],
   ['attempt', 'Attempt'],
@@ -384,7 +384,12 @@ const GUARD_FIELDS: [keyof ClaimSnapshot, string][] = [
 const show = (value: unknown): string => JSON.stringify(value);
 
 /** Sets compare sorted; Status by name, with the stamp only where the value is Ready. */
-function holds(field: keyof ClaimSnapshot, actual: ClaimSnapshot, value: unknown, stamp: string | null): boolean {
+export function holds(
+  field: keyof ClaimSnapshot,
+  actual: ClaimSnapshot,
+  value: unknown,
+  stamp: string | null,
+): boolean {
   if (field === 'assignees' || field === 'branches') {
     return show(sortedSet(actual[field])) === show(sortedSet(value as string[]));
   }

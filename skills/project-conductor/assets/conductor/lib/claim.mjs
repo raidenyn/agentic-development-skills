@@ -223,7 +223,8 @@ function threadGap(r, input) {
   return r.threads.length > 0 ? `taken: thread ${launchKey(input.repo, input.issue, input.attempt)}` : null;
 }
 
-const linkedNames = (item) => item.content.linkedBranches.nodes.flatMap((b) => (b.ref === null ? [] : [b.ref.name]));
+export const linkedNames = (item) =>
+  item.content.linkedBranches.nodes.flatMap((b) => (b.ref === null ? [] : [b.ref.name]));
 
 /** The claim fields of `item`, with `branches` as the branch field. */
 export function snapshotOf(item, branches) {
@@ -331,7 +332,7 @@ export function claimedBranches(item, repo, branchDone) {
   return heads.length > 1 ? 'ambiguous' : heads;
 }
 
-const GUARD_FIELDS = [
+export const GUARD_FIELDS = [
   ['assignees', 'assignees'],
   ['status', 'Status'],
   ['attempt', 'Attempt'],
@@ -342,7 +343,7 @@ const GUARD_FIELDS = [
 const show = (value) => JSON.stringify(value);
 
 /** Sets compare sorted; Status by name, with the stamp only where the value is Ready. */
-function holds(field, actual, value, stamp) {
+export function holds(field, actual, value, stamp) {
   if (field === 'assignees' || field === 'branches') {
     return show(sortedSet(actual[field])) === show(sortedSet(value));
   }
