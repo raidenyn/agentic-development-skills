@@ -7,7 +7,7 @@ import {
   VIEW_FIELDS,
   viewPullRequest,
 } from './lib/advance.mjs';
-import { factsOp, judgeLook, ownedOp, readLook, turnGuard } from './lib/claim.mjs';
+import { assignOp, factsOp, judgeLook, ownedOp, readLook, turnGuard } from './lib/claim.mjs';
 import { agent, ask, named, owned, prWait, sleep, step, stopRun, wait } from './lib/ops.mjs';
 import { findPullRequest, readRound, unacknowledged } from './lib/pr.mjs';
 import { clip, validateResult } from './lib/result.mjs';
@@ -61,7 +61,10 @@ const isDone = (r) => r.action === 'write' || r.action === 'skip';
 
 /** One owned transition: a write or a skip makes it done; anything else stops the run. */
 function* transition(s, name, t, value) {
-  const r = yield* owned(ownedOp(name, t, s.facts, [...s.done], s.deps, value, s.input));
+  const done = [...s.done];
+  const op =
+    t === 'assign' ? assignOp(name, s.facts, done, s.deps, s.input) : ownedOp(name, t, s.facts, done, s.deps, value);
+  const r = yield* owned(op);
   if (!isDone(r)) return yield* stopRun(r.detail);
   s.done.push(value === undefined ? { t } : { t, value });
   return null;

@@ -509,11 +509,7 @@ function threadGuard(deps, facts, done, spec, id) {
   };
 }
 
-function guardOf(deps, facts, done, spec, value, input) {
-  if (spec.t === 'assign') {
-    if (input === undefined) throw new Error('claim-assign needs the run input');
-    return assignGuard(deps, facts, done, spec, input);
-  }
+function guardOf(deps, facts, done, spec, value) {
   if (spec.t === 'run-thread') {
     if (value === undefined) throw new Error('run-thread needs the thread id');
     return threadGuard(deps, facts, done, spec, value);
@@ -521,17 +517,27 @@ function guardOf(deps, facts, done, spec, value, input) {
   return () => guard(deps, facts, done, asCurrent(spec));
 }
 
-/** The Op for one transition: its guard (with `current`), its check, and its write with read-back. `input` is needed by `assign` alone. */
-export function ownedOp(name, t, facts, done, deps, value, input) {
-  const spec = transitionSpec(t, facts, value);
+function opOf(name, spec, facts, deps, guardFn, value) {
   return {
     op: 'owned',
     name,
-    intent: t,
-    guard: guardOf(deps, facts, done, spec, value, input),
+    intent: spec.t,
+    guard: guardFn,
     check: (ledger, item) => ownedCheck(spec, ledger, item),
     write: ownedWrite(deps, spec, facts, value),
   };
+}
+
+/** The Op for one transition other than `assign`: its guard (with `current`), its check, and its write with read-back. */
+export function ownedOp(name, t, facts, done, deps, value) {
+  const spec = transitionSpec(t, facts, value);
+  return opOf(name, spec, facts, deps, guardOf(deps, facts, done, spec, value), value);
+}
+
+/** The Op of `claim-assign`: admission on the run input, then the guard, the check and the assignment with read-back. */
+export function assignOp(name, facts, done, deps, input) {
+  const spec = transitionSpec('assign', facts);
+  return opOf(name, spec, facts, deps, assignGuard(deps, facts, done, spec, input));
 }
 
 /** `claim-facts`: no board read and no board write; the facts land with the `facts` intent in one update. */

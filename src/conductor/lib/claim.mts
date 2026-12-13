@@ -31,8 +31,6 @@ import {
   sortedSet,
   transitionSpec,
 } from './snapshot.mts';
-
-export { expectedSnapshot, transitionSpec } from './snapshot.mts';
 import type {
   BoardItem,
   BriefBase,
@@ -68,6 +66,8 @@ import type {
   TurnGuardOutcome,
   TurnSpec,
 } from './conductor.types.mts';
+
+export { expectedSnapshot, transitionSpec } from './snapshot.mts';
 
 const TASK_KEY = /^<!-- task: [a-z0-9-]+\/[a-z0-9-]+\/[0-9]+ -->$/;
 const PLAN_KEY = /^<!-- plan: [a-z0-9-]+\/[a-z0-9-]+ -->$/;
@@ -592,12 +592,7 @@ function guardOf(
   done: readonly Done[],
   spec: TransitionSpec,
   value?: string,
-  input?: RunInput,
 ): OwnedGuard {
-  if (spec.t === 'assign') {
-    if (input === undefined) throw new Error('claim-assign needs the run input');
-    return assignGuard(deps, facts, done, spec, input);
-  }
   if (spec.t === 'run-thread') {
     if (value === undefined) throw new Error('run-thread needs the thread id');
     return threadGuard(deps, facts, done, spec, value);
@@ -605,25 +600,47 @@ function guardOf(
   return () => guard(deps, facts, done, asCurrent(spec));
 }
 
-/** The Op for one transition: its guard (with `current`), its check, and its write with read-back. `input` is needed by `assign` alone. */
+function opOf(
+  name: string,
+  spec: TransitionSpec,
+  facts: ClaimFacts,
+  deps: Deps,
+  guardFn: OwnedGuard,
+  value?: string,
+): Extract<Op, { op: 'owned' }> {
+  return {
+    op: 'owned',
+    name,
+    intent: spec.t,
+    guard: guardFn,
+    check: (ledger, item) => ownedCheck(spec, ledger, item),
+    write: ownedWrite(deps, spec, facts, value),
+  };
+}
+
+/** The Op for one transition other than `assign`: its guard (with `current`), its check, and its write with read-back. */
 export function ownedOp(
   name: string,
-  t: Transition,
+  t: Exclude<Transition, 'assign'>,
   facts: ClaimFacts,
   done: readonly Done[],
   deps: Deps,
   value?: string,
-  input?: RunInput,
 ): Extract<Op, { op: 'owned' }> {
   const spec = transitionSpec(t, facts, value);
-  return {
-    op: 'owned',
-    name,
-    intent: t,
-    guard: guardOf(deps, facts, done, spec, value, input),
-    check: (ledger, item) => ownedCheck(spec, ledger, item),
-    write: ownedWrite(deps, spec, facts, value),
-  };
+  return opOf(name, spec, facts, deps, guardOf(deps, facts, done, spec, value), value);
+}
+
+/** The Op of `claim-assign`: admission on the run input, then the guard, the check and the assignment with read-back. */
+export function assignOp(
+  name: string,
+  facts: ClaimFacts,
+  done: readonly Done[],
+  deps: Deps,
+  input: RunInput,
+): Extract<Op, { op: 'owned' }> {
+  const spec = transitionSpec('assign', facts);
+  return opOf(name, spec, facts, deps, assignGuard(deps, facts, done, spec, input));
 }
 
 /** `claim-facts`: no board read and no board write; the facts land with the `facts` intent in one update. */

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { boardState, type FakeBoardState, fakeGitHub } from '../../../tests/support/conductor/fake-github.mts';
 import { fakeCaller, fakeStore } from '../../../tests/support/conductor/fakes.mts';
-import { factsOp, judgeLook, ownedCheck, ownedOp, readLook, runOwned, transitionSpec } from './claim.mts';
+import { assignOp, factsOp, judgeLook, ownedCheck, ownedOp, readLook, runOwned, transitionSpec } from './claim.mts';
 import type {
   BoardItem,
   ClaimFacts,
@@ -122,7 +122,8 @@ async function claimAll(w: World, facts: ClaimFacts, store: ReturnType<typeof tr
   assert.equal((await runOp(store, factsOp(facts))).action, 'write');
   const done: Done[] = [];
   for (const [name, t] of CLAIM) {
-    const r = await runOp(store, ownedOp(name, t, facts, done, w.deps, undefined, w.input));
+    const op = t === 'assign' ? assignOp(name, facts, done, w.deps, w.input) : ownedOp(name, t, facts, done, w.deps);
+    const r = await runOp(store, op);
     assert.equal(r.action, 'write', `${name}: ${r.detail}`);
     done.push({ t });
   }
@@ -133,7 +134,7 @@ test('before-state writes, and the intent is recorded before the write', async (
   const w = world();
   const facts = await factsOf(w);
   const store = trackedStore(w, ledgerOf(facts, 'facts'));
-  const r = await runOp(store, ownedOp('claim-assign', 'assign', facts, [], w.deps, undefined, w.input));
+  const r = await runOp(store, assignOp('claim-assign', facts, [], w.deps, w.input));
   assert.deepEqual(r, { action: 'write', detail: 'assign' });
   assert.deepEqual(w.events, ['store:update', 'gh:issue']);
   assert.deepEqual(store.value?.intents, ['facts', 'assign']);
@@ -160,7 +161,7 @@ test('a field at its target with the intent recorded is skipped (Stop between tw
   const facts = await factsOf(w);
   const store = trackedStore(w);
   await runOp(store, factsOp(facts));
-  const assign = () => ownedOp('claim-assign', 'assign', facts, [], w.deps, undefined, w.input);
+  const assign = () => assignOp('claim-assign', facts, [], w.deps, w.input);
   const status = () => ownedOp('claim-status', 'status', facts, [{ t: 'assign' }], w.deps);
   assert.equal((await runOp(store, assign())).action, 'write');
   assert.equal((await runOp(store, status())).action, 'write');
@@ -192,7 +193,7 @@ test('someone else assigns the agent after look: stop as taken, nothing recorded
   const facts = await factsOf(w);
   w.state.item.issue.assignees = ['agent-bot'];
   const store = trackedStore(w, ledgerOf(facts, 'facts'));
-  const r = await runOp(store, ownedOp('claim-assign', 'assign', facts, [], w.deps, undefined, w.input));
+  const r = await runOp(store, assignOp('claim-assign', facts, [], w.deps, w.input));
   assert.equal(r.action, 'stop');
   assert.match(r.detail, /^taken: /);
   assert.equal(store.updates(), 0);
@@ -232,7 +233,7 @@ test('an assign intent recorded with the set still at the facts is written again
   const w = world();
   const facts = await factsOf(w);
   const store = trackedStore(w, ledgerOf(facts, 'facts', 'assign'));
-  const r = await runOp(store, ownedOp('claim-assign', 'assign', facts, [], w.deps, undefined, w.input));
+  const r = await runOp(store, assignOp('claim-assign', facts, [], w.deps, w.input));
   assert.deepEqual(r, { action: 'write', detail: 'assign' });
   assert.deepEqual(store.value?.intents, ['facts', 'assign']);
   assert.deepEqual(w.state.item.issue.assignees, ['agent-bot']);
@@ -243,7 +244,7 @@ test('claim-assign after a body edit since look stops with nothing recorded (Bod
   const facts = await factsOf(w);
   w.state.item.issue.body += '\nMore.';
   const store = trackedStore(w, ledgerOf(facts, 'facts'));
-  const r = await runOp(store, ownedOp('claim-assign', 'assign', facts, [], w.deps, undefined, w.input));
+  const r = await runOp(store, assignOp('claim-assign', facts, [], w.deps, w.input));
   assert.deepEqual(r, { action: 'stop', detail: 'the issue body changed since the look' });
   assert.equal(store.updates(), 0);
   assert.deepEqual(w.gh.writes(), []);
@@ -254,7 +255,7 @@ test('claim-assign at the target with its intent skips; a new blocker stops it',
   const facts = await factsOf(w);
   w.state.item.issue.assignees = ['agent-bot'];
   const store = trackedStore(w, ledgerOf(facts, 'facts', 'assign'));
-  const op = () => ownedOp('claim-assign', 'assign', facts, [], w.deps, undefined, w.input);
+  const op = () => assignOp('claim-assign', facts, [], w.deps, w.input);
   assert.deepEqual(await runOp(store, op()), { action: 'skip', detail: 'assign' });
   w.state.item.issue.blockedBy = [{ number: 4, state: 'OPEN' }];
   assert.deepEqual(await runOp(store, op()), { action: 'stop', detail: 'blocker open: #4' });

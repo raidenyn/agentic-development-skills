@@ -6,7 +6,7 @@ import {
   VIEW_FIELDS,
   viewPullRequest,
 } from './lib/advance.mts';
-import { factsOp, judgeLook, ownedOp, readLook, turnGuard } from './lib/claim.mts';
+import { assignOp, factsOp, judgeLook, ownedOp, readLook, turnGuard } from './lib/claim.mts';
 import { agent, ask, named, owned, prWait, sleep, step, stopRun, wait } from './lib/ops.mts';
 import { findPullRequest, readRound, unacknowledged } from './lib/pr.mts';
 import { clip, validateResult } from './lib/result.mts';
@@ -91,7 +91,10 @@ const isDone = (r: OwnedResult): boolean => r.action === 'write' || r.action ===
 
 /** One owned transition: a write or a skip makes it done; anything else stops the run. */
 function* transition(s: RunState, name: string, t: Transition, value?: string): Generator<Op, RunEnd | null, unknown> {
-  const r = yield* owned(ownedOp(name, t, s.facts!, [...s.done], s.deps, value, s.input));
+  const done = [...s.done];
+  const op =
+    t === 'assign' ? assignOp(name, s.facts!, done, s.deps, s.input) : ownedOp(name, t, s.facts!, done, s.deps, value);
+  const r = yield* owned(op);
   if (!isDone(r)) return yield* stopRun(r.detail);
   s.done.push(value === undefined ? { t } : { t, value });
   return null;
