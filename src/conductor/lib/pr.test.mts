@@ -73,6 +73,7 @@ test('a failing gh call throws', async () => {
 
 const dropped: [string, Record<string, unknown>][] = [
   ['a fork', { isCrossRepository: true, headRepository: { nameWithOwner: 'x/r' } }],
+  ['a cross-repository flag with the same head repository', { isCrossRepository: true }],
   ['another head repository', { headRepository: { nameWithOwner: 'x/r' } }],
   ['a url of another repository', { url: 'https://github.com/x/r/pull/3' }],
   ['a url of a longer repository name', { url: 'https://github.com/o/r2/pull/3' }],

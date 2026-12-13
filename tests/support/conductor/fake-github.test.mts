@@ -57,6 +57,7 @@ test('pull request shapes: rest list, pr list, pr view', async () => {
     gh,
     `pr list --repo ${REPO} --head feat/1-x --state open --json headRepository,closingIssuesReferences`,
   );
+  assert.deepEqual(Object.keys(full.json[0].headRepository).sort(), ['id', 'name', 'nameWithOwner']);
   assert.equal(full.json[0].headRepository.nameWithOwner, REPO);
   assert.deepEqual(full.json[0].closingIssuesReferences[0].repository.owner.login, 'raidenyn-shadow');
   assert.equal(full.json[0].closingIssuesReferences[0].number, 1);
@@ -69,8 +70,9 @@ test('pr list honours --state, --head and --repo', async () => {
     (await run(gh, `pr list --head feat/1-x --json number ${line}`)).json.map((p: any) => p.number);
   assert.deepEqual(await numbers('--state open'), [5]);
   assert.deepEqual(await numbers('--state merged'), [6]);
-  assert.deepEqual(await numbers('--state closed'), [7]);
+  assert.deepEqual(await numbers('--state closed'), [6, 7]);
   assert.deepEqual(await numbers('--state all'), [5, 6, 7]);
+  await assert.rejects(numbers('--state bogus'), /invalid --state bogus/);
   assert.deepEqual(await numbers(`--state all --repo ${REPO}`), [5, 6, 7]);
   assert.deepEqual(await numbers('--state all --repo other/repo'), []);
   assert.deepEqual((await run(gh, 'pr list --head nope --state all --json number')).json, []);
