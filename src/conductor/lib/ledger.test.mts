@@ -253,9 +253,18 @@ const KEPT_BEFORE: [string, ReleaseRead, string][] = [
   ],
   ['a closing list that overflows', read(claimed(), { closingOverflow: true }), 'the closing pull requests overflow'],
   ['another server', read(claimed(), { environmentId: 'env-2' }), 'the board names another conductor: server:env-1'],
-  ['no item', read(null), 'item not on the board'],
   ['another item', read(claimed({ id: 'PVTI_2' })), 'not the claimed item'],
 ];
+
+test('before a baseline, a vanished item is nothing to release', () => {
+  assert.deepEqual(releaseDecision(ledger(ALL), read(null)), { kind: 'nothing' });
+});
+
+test('before a baseline, a board naming another server with no field acquired is nothing to release', () => {
+  assert.deepEqual(releaseDecision(ledger(['facts']), read(claimed(), { environmentId: 'env-2' })), {
+    kind: 'nothing',
+  });
+});
 
 for (const [name, r, reason] of KEPT_BEFORE) {
   test(`before a baseline, ${name} keeps the claim and drops the ledger`, () => {

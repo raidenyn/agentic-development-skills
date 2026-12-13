@@ -208,16 +208,17 @@ const release = (baseline) => ({
   writes: releaseWrites(baseline.acquired),
 });
 
-/** Release from a stored baseline; otherwise judge acquisition once on this read. */
+/** Release from a stored baseline; otherwise judge acquisition once on this read: a vanished item, or no field at its target with its intent, is nothing to release. */
 export function releaseDecision(ledger, read) {
   if (ledger?.release.baseline) return release(ledger.release.baseline);
   const facts = ledger?.facts ?? null;
-  if (ledger === null || facts === null) return NOTHING;
-  const identity = identityReason(facts, read);
-  if (identity !== null) return keep(identity, false);
+  if (ledger === null || facts === null || read.item === null) return NOTHING;
+  if (read.item.id !== facts.itemId || read.item.content.id !== facts.issueId)
+    return keep('not the claimed item', false);
   const acq = acquired(facts, ledger, read.item);
   if (acq.length === 0) return NOTHING;
-  const reason = unexplainedField(facts, ledger, read.item) ?? conditionReason(facts, ledger, read);
+  const reason =
+    identityReason(facts, read) ?? unexplainedField(facts, ledger, read.item) ?? conditionReason(facts, ledger, read);
   if (reason !== null) return keep(reason, false);
   return release({
     snapshot: expectedSnapshot(
