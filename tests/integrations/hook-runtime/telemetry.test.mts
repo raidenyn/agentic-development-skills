@@ -867,16 +867,28 @@ test('silent receiver, opencode: the prompt hook does not wait for the send', as
   const server = fakeOpencodeServer({ sessions: { [root]: { id: root } } });
   const f = server.ctx(repo.dir);
 
-  await withEnv({ AGENT_HARNESS_SEND_BUDGET_MS: '15000' }, () =>
+  // 60 s is longer than the 30 s hang guard: a hook that waits for the send cannot settle inside
+  // the guard, while a correct hook settles in milliseconds. This is the guard's hang detection,
+  // not an elapsed-time assertion.
+  await withEnv({ AGENT_HARNESS_SEND_BUDGET_MS: '60000' }, () =>
     withOpencodeHome(home.dir, async () => {
       const dispose = await opencodePlugin.setup(f.ctx);
       try {
-        await f.hooks['session.prompt']({ ...prompt });
-        // The hook resolved while the connection is still unanswered: a hook that waited for the send
-        // would resolve only once the 15 s budget had closed it. The request may not have reached the
-        // receiver yet, which is exactly the point: no ordering against a request is asserted.
+        const hook = f.hooks['session.prompt']({ ...prompt }) as Promise<void>;
+        let settled = false;
+        hook.then(
+          () => {
+            settled = true;
+          },
+          () => {
+            settled = true;
+          },
+        );
+        await until(() => settled, HANG_GUARD_MS, 'the prompt hook');
+        await until(() => silent.requests.length === 1, HANG_GUARD_MS, 'the silent request');
+        // The connection is still unanswered when the hook settled: with a 60 s budget it cannot have
+        // closed. A hook that waited for the send would have been caught by the hang guard above.
         assert.equal(silent.closed(), undefined, 'the prompt hook returned before the send completed');
-        await until(() => silent.requests.length === 1, 4000, 'the silent request');
       } finally {
         await dispose();
       }
