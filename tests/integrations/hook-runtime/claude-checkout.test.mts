@@ -19,7 +19,7 @@ import { pathToFileURL } from 'node:url';
 import { after, test } from 'node:test';
 import { ASSETS } from '../../support/assets.mts';
 import { linkedWorktree, tempRepo } from '../../support/temp.mts';
-import { HANG_GUARD_MS, runNode } from '../../support/process.mts';
+import { HANG_GUARD_MS, guardDeadlines, runNode } from '../../support/process.mts';
 import { installBoth, markAgentEdited, verifyRepo } from '../../support/verify.mts';
 
 const { installTool } = await import(pathToFileURL(join(ASSETS.hookRuntime, 'lib', 'install.mjs')).href);
@@ -72,6 +72,7 @@ async function mainRepo({ before }: { before?: (r: any) => Promise<void> } = {})
   cleanups.push(r.cleanup);
   if (before) await before(r);
   installEcho(r.dir);
+  guardDeadlines(r.dir);
   r.git('add', '-A');
   r.git('commit', '-q', '-m', 'harness');
   return r;

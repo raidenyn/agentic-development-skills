@@ -247,11 +247,7 @@ Source: criteria
 
 - Plan review (per-artifact, reviewer opus): 3 rounds, clean on round 3 (no critical or high); its low
   findings fixed. PR-bound items are collected here under "Decided without you" during apply.
-- Harness contract (Task 12, after test 6.7 changed a fingerprinted file): "Test-only change to
-  tests/integrations/verify-gate/contract.test.mts: contract.json unchanged, no eventVersion bump,
-  stored events and the agent-stats parser unaffected."
-  The same test-only note was acknowledged earlier for
-  tests/integrations/hook-runtime/contract.test.mts (Task 11); acknowledged.json keeps only the latest.
+- Harness contract (Task 14 review fix, replaces the Task 11 and 12 notes): "Test-only change to tests/integrations/verify-gate/contract.test.mts (hook timeout fixture of the retired-worker row, 12 to 37 s); tests/integrations/hook-runtime/contract.test.mts was changed test-only earlier in this PR. contract.json unchanged, no eventVersion bump, stored events and the agent-stats parser unaffected."
 - Task 1 review round 1: the short `ms` arguments at `until` call sites stay. `until(fn, ms, what)`
   cannot drop the middle argument without moving `what`, and `Math.max` raises every value to the 30 s
   guard, which is what the spec's `until(fn, 2000)` scenario expects; `tasks.md` 1.1 now says so. No
@@ -309,11 +305,22 @@ Source: criteria
     `settings.json` values that are only written or validated); child fixtures' own timers and handler
     delays; sleeps before a negative check (D4); `reject(` on errors; `items =` false positives;
     `skills.test` 240 000 (above the guard).
-  - **Left as is, still a real limit** (needs a clock route in the spawned entry, or about 30 s more per
-    test): the Claude Code entry's work budget from a fixture `settings.json` timeout, inside which real
-    work must happen: the two stale-settings denies in `failure.test.mts` (3 s to arm) and the
-    retired-worker rows in `verify-gate` `contract.test.mts` and `telemetry.test.mts` (5 s to start the
-    command).
+  - **Raised after review**: the two retired-worker rows (`Stop`, fixture timeout 37 s, 30 s of work);
+    the two stale-settings denies (fixture timeout 30 s, the most `PreToolUse` allows, 23 s of work);
+    handlers on the default 5 000 ms budget with real workers (`guardDeadlines` in the repo helpers,
+    `loadBudgetMs` on in-process workers); in-process `main()` rows in `failure` and `claude-signals`
+    (held `setTimeout` mock). `opencode-adapter` `sleep(15..100)` before a positive assertion: in-process
+    handlers, no async I/O in the adapter, so the work ends in microtasks before any timer (all 142 tests
+    also pass with those sleeps at 0 ms).
+- **BLOCKED, needs a source change** (tasks 1.2 and 6.11 stay open): limits below 30 s that no test can
+  raise. (1) `LOAD_BUDGET_MS` 2 000 (`runtime.mts`): `claude.mts` and the OpenCode default runtime call
+  `loadHandlers` without it, so every spawned hook, and in-process `main()` rows without held timers
+  (`telemetry` `runClaude`, `claude-checkout`, `cli-runtime`), must load its handlers in 2 s. (2) The
+  Claude entry's work budget is `min(CLAUDE_EVENTS, settings) - 7 s`: 3 s at `UserPromptSubmit`,
+  `PreCompact` and `SessionStart`, at most 23 s at `PreToolUse`. (3) Declared handler budgets win over
+  config: `hooked-rules` `tool.before` 20 s. (4) `verify-hosts` "default settings get 5 s of work": the
+  5 s default is its subject. A test-only env override read by the runtime and the entry, like
+  `AGENT_HARNESS_SEND_BUDGET_MS`, would cover (1) to (3).
 
 ## Open Questions
 

@@ -6,7 +6,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ASSETS } from '../../support/assets.mts';
 import { fakeOpencodeCtx } from '../../support/opencode.mts';
-import { HANG_GUARD_MS, runNode, until } from '../../support/process.mts';
+import { HANG_GUARD_MS, runNode, until, guardDeadlines } from '../../support/process.mts';
 import { tempRepo } from '../../support/temp.mts';
 import { installTool } from '../../../src/shared/lib/install.mts';
 import { createOpencodePlugin } from '../../../src/hook-runtime/lib/opencode-adapter.mts';
@@ -31,6 +31,7 @@ async function repoWithFixture() {
   const r = await tempRepo();
   cleanups.push(r.cleanup);
   assert.equal(installTool({ sourceDir: HANDLER_SRC, repoRoot: r.dir }).code, 0);
+  guardDeadlines(r.dir);
   return r;
 }
 
@@ -102,11 +103,10 @@ test('OpenCode: deny, after-text per agent, block then pass, and re-delivery', a
   assert.equal(f.calls.synthetic.length, 1, 'the second turn end passes');
 
   f.emit('session.compaction.ended', ROOT);
-  const input = { sessionID: ROOT, system: [] as unknown[], messages: [] };
-  const redelivered = async () => {
-    await f.hooks['session.context'](input);
-    return input.system.length > 0;
-  };
-  await until(redelivered, HANG_GUARD_MS, 'the redelivery after the compaction');
+  // The adapter writes this mark once it has handled the compaction; the next context call takes it.
+  const state = { repoRoot: r.dir, tool: 'hook-runtime', host: 'opencode', sessionId: ROOT, agentId: 'main' };
+  await until(() => existsSync(join(sessionStateDir(state), 'compacted')), HANG_GUARD_MS, 'the compaction mark');
+  const input = { sessionID: ROOT, system: [], messages: [] };
+  await f.hooks['session.context'](input);
   assert.deepEqual(input.system, [{ type: 'text', text: 'HARNESS_REDELIVER' }]);
 });

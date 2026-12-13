@@ -21,12 +21,13 @@ import { installTool } from '../../../src/shared/lib/install.mts';
 import { createRuntime, loadHandlers } from '../../../src/hook-runtime/lib/runtime.mts';
 import { killGroups, resolveCommand, SPAWN_BARRIER, startWorker } from '../../../src/hook-runtime/lib/supervisor.mts';
 import { fakeClock } from '../../support/clock.mts';
-import { HANG_GUARD_MS, until } from '../../support/process.mts';
+import { HANG_GUARD_MS, until, guardDeadlines } from '../../support/process.mts';
 import { tempRepo } from '../../support/temp.mts';
 
 const runtime = (...args: any[]): any => (createRuntime as any)(...args);
 
 const repo = await tempRepo();
+guardDeadlines(repo.dir);
 const proxies: any = [];
 const groups: any = [];
 after(async () => {
@@ -50,10 +51,10 @@ function writeTool(dir: any, name: any, source: any) {
 }
 
 async function proxy(name: any, source: any, clock?: any) {
-  const p = await startWorker(
-    writeTool(join(repo.dir, '.agents', 'harness', name), name, source),
-    clock ? { clock } : {},
-  );
+  const p = await startWorker(writeTool(join(repo.dir, '.agents', 'harness', name), name, source), {
+    loadBudgetMs: HANG_GUARD_MS,
+    ...(clock ? { clock } : {}),
+  });
   proxies.push(p);
   return p;
 }
@@ -92,6 +93,7 @@ test('a handler that loops synchronously in its import is skipped after 2 s', as
       assert.equal(installTool({ sourceDir: src, repoRoot: r.dir }).code, 0);
     };
     install('aloop', 'while (true) {}\nexport default {};\n');
+    guardDeadlines(r.dir);
     install('bgood', "export default { name: 'bgood', events: ['prompt'], handle: () => ({ context: 'ok' }) };\n");
     const clock = fakeClock(Date.now());
     const loading = loadHandlers(r.dir, { clock: clock.timers });
@@ -230,15 +232,15 @@ test('a late trace from a terminated event is dropped', async () => {
   const p = await proxy(
     'tracer',
     `
-    import { writeFileSync } from 'node:fs';
+    import { existsSync, writeFileSync } from 'node:fs';
     export default {
       name: 'tracer', events: ['prompt'], timeouts: { prompt: 1000 },
       async handle(ev, c) {
         if (ev.mode === 'late') { setTimeout(() => c.trace('late-from-ended'), 100); return { context: 'first' }; }
         if (ev.mode === 'spin') {
           writeFileSync(ev.marker, 'spin');
-          const until = c.deadline + 50;
-          while (Date.now() < until) {}
+          // The test writes this after the deadline passed, so the trace is never an in-time one.
+          while (!existsSync(ev.release)) {}
           c.trace('late-from-terminated');
           while (true) {}
         }
@@ -255,9 +257,14 @@ test('a late trace from a terminated event is dropped', async () => {
   const o2 = await r.dispatch({ type: 'prompt' }, ids);
   assert.equal(o2.context, 'normal');
   assert.equal(o2.outcomes.tracer, 'result', 'a trace of an ended event is not credited to the next one');
-  const o3p = r.dispatch({ type: 'prompt', mode: 'spin', marker }, { ...ids, hostDeadline: clock.now() + 8000 });
+  const release = `${marker}.release`;
+  const o3p = r.dispatch(
+    { type: 'prompt', mode: 'spin', marker, release },
+    { ...ids, hostDeadline: clock.now() + 8000 },
+  );
   await until(() => existsSync(marker), HANG_GUARD_MS, 'the handler to enter its loop');
   await clock.advance(1000);
+  writeFileSync(release, 'go');
   const o3 = await o3p;
   assert.equal(o3.outcomes.tracer, 'failed');
   const o4 = await r.dispatch({ type: 'prompt' }, ids);
@@ -362,10 +369,13 @@ test('config changes between events reach the worker', async () => {
   );
   const r = rt([p]);
   await repo.write('.agents/harness.json', JSON.stringify({ cfg: { n: 1 } }));
+  guardDeadlines(repo.dir);
   assert.equal((await r.dispatch({ type: 'prompt' }, ids)).context, '{"n":1}');
   await repo.write('.agents/harness.json', JSON.stringify({ cfg: { n: 2 } }));
+  guardDeadlines(repo.dir);
   assert.equal((await r.dispatch({ type: 'prompt' }, ids)).context, '{"n":2}');
   await repo.write('.agents/harness.json', '{}');
+  guardDeadlines(repo.dir);
 });
 
 test('the barrier holds the command until go', async () => {
@@ -1190,6 +1200,7 @@ test('replenish survives a Worker constructor failure', async () => {
   let calls = 0;
   const p = await startWorker(dir, {
     tool: 'workerfail',
+    loadBudgetMs: HANG_GUARD_MS,
     createWorker: (gen) => {
       calls += 1;
       if (calls === 2) throw new Error('no second worker');

@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url';
 import { ASSETS } from '../../support/assets.mts';
 import { fakeClock, untilPending } from '../../support/clock.mts';
 import { linkedWorktree, tempRepo } from '../../support/temp.mts';
-import { HANG_GUARD_MS, until } from '../../support/process.mts';
+import { HANG_GUARD_MS, until, guardDeadlines } from '../../support/process.mts';
 import { installBoth, verifyRepo } from '../../support/verify.mts';
 
 const { main, closeAll, onSignal } = await import(pathToFileURL(join(ASSETS.hookRuntime, 'claude.mjs')).href);
@@ -58,7 +58,8 @@ const TRAP_SH = 'trap "" TERM\necho $$ > "$PGID_FILE"\nsleep 30\n';
 
 // ---- onSignal, in process ------------------------------------------------------------------------
 
-test('onSignal releases a pending result before it closes, then exits 0', async () => {
+test('onSignal releases a pending result before it closes, then exits 0', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000 });
   const order: any = [];
   let exitCode: any;
   await onSignal({
@@ -69,7 +70,7 @@ test('onSignal releases a pending result before it closes, then exits 0', async 
     },
     closeAll: async (opts: any) => {
       order.push('close');
-      assert.ok(Number.isFinite(opts.cleanupDeadline), 'a cleanup deadline was passed');
+      assert.equal(opts.cleanupDeadline, 5_500, 'the cleanup deadline is 4.5 s ahead');
     },
     exit: (code: any) => {
       exitCode = code;
@@ -116,7 +117,9 @@ test('onSignal bounds a release that never settles at about 1 s', async () => {
 
 // ---- main() installs no listeners ---------------------------------------------------------------
 
-test('main() in process installs no SIGTERM listener', async () => {
+test('main() in process installs no SIGTERM listener', async (t) => {
+  // Held timers: neither the 2 s load budget nor the work budget of this in-process run can expire.
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const r = await tempRepo();
   cleanups.push(r.cleanup);
   const src = join(r.dir, '.git', 'src-test-handler');
@@ -290,6 +293,7 @@ async function handlerRepo(source: any) {
   const r = await tempRepo();
   cleanups.push(r.cleanup);
   installHandler(r.dir, source);
+  guardDeadlines(r.dir);
   return r;
 }
 

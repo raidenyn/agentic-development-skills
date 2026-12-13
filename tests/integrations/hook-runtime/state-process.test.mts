@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { HANG_GUARD_MS, until } from '../../support/process.mts';
 import { acquireGateLock, writeJsonAtomic } from '../../../src/shared/lib/state.mts';
 
 const dir = (): string => mkdtempSync(join(tmpdir(), 'gate-'));
@@ -60,9 +61,10 @@ test('two real processes: exactly one acquires the same lock dir', async () => {
   writeFileSync(
     script,
     `
-    import { existsSync } from 'node:fs';
+    import { existsSync, writeFileSync } from 'node:fs';
     import { acquireGateLock } from ${JSON.stringify(url)};
     const lockDir = ${JSON.stringify(join(d, 'locks'))};
+    writeFileSync(${JSON.stringify(d)} + '/ready-' + process.pid, '');
     while (!existsSync(${JSON.stringify(go)})) {}
     const h = acquireGateLock(lockDir);
     console.log(h ? h.path : 'null');
@@ -82,6 +84,8 @@ test('two real processes: exactly one acquires the same lock dir', async () => {
   };
   const a = run();
   const b = run();
+  const ready = () => readdirSync(d).filter((name) => name.startsWith('ready-')).length === 2;
+  await until(ready, HANG_GUARD_MS, 'both contenders to reach the start line');
   writeFileSync(go, '');
   await Promise.all([a.first, b.first]);
   writeFileSync(done, '');

@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, symlink
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ASSETS } from '../../support/assets.mts';
-import { runNode } from '../../support/process.mts';
+import { runNode, guardDeadlines } from '../../support/process.mts';
 import { tempRepo } from '../../support/temp.mts';
 
 const { CLAUDE_EVENTS, crashOutput, toEvent, toOutput } = await import(
@@ -384,6 +384,7 @@ async function repoWithHandler(source: any, { name = 'test-handler' } = {}) {
   writeFileSync(join(src, 'tool.json'), JSON.stringify({ name, version: '0.1.0', handler: true }));
   writeFileSync(join(src, 'handler.mjs'), source);
   assert.equal(installTool({ sourceDir: src, repoRoot: r.dir }).code, 0);
+  guardDeadlines(r.dir);
   return r;
 }
 

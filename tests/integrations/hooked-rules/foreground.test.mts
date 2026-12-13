@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import { installTool } from '../../../src/shared/lib/install.mts';
 import { ASSETS } from '../../support/assets.mts';
 import { claudePayload } from '../../support/claude-payloads.mts';
-import { runNode } from '../../support/process.mts';
+import { runNode, guardDeadlines } from '../../support/process.mts';
 import { linkedWorktree, tempRepo } from '../../support/temp.mts';
 
 const CONDUCTOR = 'conductor-phase-open';
@@ -27,6 +27,7 @@ test("a background Agent in a linked worktree's conductor run is denied by the i
       assert.equal(res.code, 0, res.messages.join('\n'));
     }
     await r.write('.agents/harness.json', JSON.stringify({ 'hooked-rules': { stops: [CONDUCTOR] } }));
+    guardDeadlines(r.dir);
     r.git('add', '-A');
     r.git('commit', '-q', '-m', 'install the harness');
     wt = await linkedWorktree(r);

@@ -6,6 +6,7 @@ import { after, test } from 'node:test';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { readHarnessConfig } from '../../../src/shared/lib/config.mts';
 import { ASSETS } from '../../support/assets.mts';
 import { fakeOpencodeCtx, fakeOpencodeServer } from '../../support/opencode.mts';
 import { HANG_GUARD_MS, runNode, until } from '../../support/process.mts';
@@ -433,6 +434,9 @@ test('OpenCode: a no-change turn end writes a trace line with hostCreatedAt', as
 
 test('an OpenCode handler that spawns with default settings gets 5 s of work', async () => {
   const r = await installed();
+  // This test reads the default window itself, so the repo keeps no deadlines of its own.
+  const { 'hook-runtime': _guarded, ...config } = readHarnessConfig(r.dir);
+  writeFileSync(join(r.dir, '.agents', 'harness.json'), `${JSON.stringify(config, null, 2)}\n`);
   const src = join(r.gitDir, 'src-spawner');
   mkdirSync(src, { recursive: true });
   writeFileSync(join(src, 'tool.json'), JSON.stringify({ name: 'spawner', version: '0.1.0', handler: true }));

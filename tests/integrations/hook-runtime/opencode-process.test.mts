@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { installTool } from '../../../src/shared/lib/install.mts';
 import { createOpencodePlugin } from '../../../src/hook-runtime/lib/opencode-adapter.mts';
 import { fakeOpencodeCtx } from '../../support/opencode.mts';
-import { HANG_GUARD_MS, until } from '../../support/process.mts';
+import { HANG_GUARD_MS, until, guardDeadlines } from '../../support/process.mts';
 import { tempRepo } from '../../support/temp.mts';
 
 const ROOT = 'ses_dedff3bd3ffe5JNm4SZRSafWUU';
@@ -29,6 +29,7 @@ async function installHandler(dir: string, source: string, name = 'test-handler'
   writeFileSync(join(src, 'tool.json'), JSON.stringify({ name, version: '0.1.0', handler: true }));
   writeFileSync(join(src, 'handler.mjs'), source);
   assert.equal(installTool({ sourceDir: src, repoRoot: dir }).code, 0);
+  guardDeadlines(dir);
 }
 
 test("dispose during an active run releases the gate lock only after the run's process group is gone", async () => {

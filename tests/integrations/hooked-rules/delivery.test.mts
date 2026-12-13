@@ -22,7 +22,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ASSETS } from '../../support/assets.mts';
 import { tempRepo } from '../../support/temp.mts';
 import { fakeClock, untilPending } from '../../support/clock.mts';
-import { HANG_GUARD_MS, until } from '../../support/process.mts';
+import { HANG_GUARD_MS, until, guardDeadlines } from '../../support/process.mts';
 import { EXEMPT, GATE_SOURCE } from '../../support/head-review-gate.mts';
 import { hasAnchor, shapeReports } from '../../support/regex-shape.mts';
 
@@ -86,6 +86,7 @@ const failingProofs = (text = proofFailed) => new Map([['verify-pass', text]]);
 async function repo(files = {}) {
   const r = await tempRepo({ files });
   cleanups.push(r.cleanup);
+  guardDeadlines(r.dir);
   return r;
 }
 
@@ -1533,7 +1534,7 @@ import handler from ${JSON.stringify(pathToFileURL(join(ASSETS.hookedRules, 'han
 export default {
   name: 'hooked-rules',
   events: [...handler.events],
-  timeouts: handler.timeouts,
+  timeouts: { 'tool.before': ${HANG_GUARD_MS} },
   manual: handler.manual,
   handle(event, ctx) {
     return handler.handle(event, { ...ctx, proof: () => process.exit(1) });
@@ -1551,7 +1552,7 @@ test('a worker exit after arming denies through the runtime', async () => {
   const toolDir = join(r.dir, '.agents', 'harness', 'exit-probe');
   mkdirSync(toolDir, { recursive: true });
   writeFileSync(join(toolDir, 'handler.mjs'), EXIT_PROOF);
-  const probe = await startWorker(toolDir, { tool: 'exit-probe' });
+  const probe = await startWorker(toolDir, { tool: 'exit-probe', loadBudgetMs: HANG_GUARD_MS });
   try {
     const out = await createRuntime({ repoRoot: r.dir, host: 'claude-code', handlers: [probe] }).dispatch(
       structuredClone(shellBefore('git push')),
@@ -2091,7 +2092,7 @@ test('a retired worker releases its ledger lock so a replacement worker can writ
   mkdirSync(toolDir, { recursive: true });
   writeFileSync(join(toolDir, 'handler.mjs'), LOCKER);
 
-  const first = await startWorker(toolDir, { tool: 'locker' });
+  const first = await startWorker(toolDir, { tool: 'locker', loadBudgetMs: HANG_GUARD_MS });
   const [gen] = first.workerGens();
   const held = first.handle({ type: 'turn.end', hold: true }, context(r, { stateDir })).catch(() => {});
   try {
@@ -2099,7 +2100,7 @@ test('a retired worker releases its ledger lock so a replacement worker can writ
     // Retiring the generation terminates the blocked worker and releases the lock it held. The host
     // pid of the worker is the test process's, so a pid-keyed local lock would stay live forever.
     await terminateWorker(gen);
-    const second = await startWorker(toolDir, { tool: 'locker' });
+    const second = await startWorker(toolDir, { tool: 'locker', loadBudgetMs: HANG_GUARD_MS });
     try {
       const out = await second.handle(
         { type: 'turn.end' },

@@ -339,7 +339,7 @@ test('aborted: a worker retired at the hook deadline sends no record', async () 
     '.claude/settings.json',
     JSON.stringify({
       hooks: {
-        Stop: [{ hooks: [{ type: 'command', command: 'node .agents/harness/hook-runtime/claude.mjs', timeout: 12 }] }],
+        Stop: [{ hooks: [{ type: 'command', command: 'node .agents/harness/hook-runtime/claude.mjs', timeout: 37 }] }],
       },
     }),
   );

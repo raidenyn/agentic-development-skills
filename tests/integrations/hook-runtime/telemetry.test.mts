@@ -18,7 +18,7 @@ import { installHookRuntime, installTool } from '../../../src/shared/lib/install
 import { sessionStatePath } from '../../../src/shared/lib/state.mts';
 import { ASSETS } from '../../support/assets.mts';
 import { fakeOpencodeServer } from '../../support/opencode.mts';
-import { HANG_GUARD_MS, runNode, until } from '../../support/process.mts';
+import { HANG_GUARD_MS, runNode, until, guardDeadlines } from '../../support/process.mts';
 import { linkedWorktree, tempDir, tempRepo } from '../../support/temp.mts';
 import type { TempDir, TempRepo } from '../../support/temp.mts';
 
@@ -53,6 +53,7 @@ async function runtimeRepo(): Promise<TempRepo> {
   cleanups.push(repo.cleanup);
   const res = installHookRuntime({ sourceDir: ASSETS.hookRuntime, repoRoot: repo.dir, events: CLAUDE_EVENTS });
   assert.equal(res.code, 0, res.messages.join('\n'));
+  guardDeadlines(repo.dir);
   return repo;
 }
 

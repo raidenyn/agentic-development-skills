@@ -1,6 +1,8 @@
 // Child-process helpers. `runNode` starts `node` and collects both streams; `directSpawn` is the
 // supervisor's `context.spawn` shape for tests. Both silence Node 24's type-stripping warning when
 // they run a `.mts` file, so a test that asserts an empty stderr holds on the Node 24 floor.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import type { SpawnOptions, SpawnResult } from '../../src/shared/lib/handler.types.mts';
@@ -136,6 +138,20 @@ export function directSpawn(argv: readonly string[], opts: SpawnOptions = {}): P
  * test: no test decides anything from a shorter wall-clock window.
  */
 export const HANG_GUARD_MS = 30_000;
+
+const EVENT_NAMES = ['tool.before', 'tool.after', 'prompt', 'turn.end', 'compact', 'session.start'];
+
+/**
+ * Gives every event of the repo's hook runtime the hang guard as its handler deadline, for handlers
+ * that declare none, so the default 5 s budget decides nothing in a test.
+ */
+export function guardDeadlines(repoRoot: string): void {
+  const file = join(repoRoot, '.agents', 'harness.json');
+  const config = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
+  const deadlines = Object.fromEntries(EVENT_NAMES.map((event) => [event, HANG_GUARD_MS]));
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, `${JSON.stringify({ ...config, 'hook-runtime': { deadlines } }, null, 2)}\n`);
+}
 
 /**
  * Waits until `fn` is truthy or the limit elapses (then throws). The limit is a hang guard: `ms`

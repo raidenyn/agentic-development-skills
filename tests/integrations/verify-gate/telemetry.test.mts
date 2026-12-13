@@ -694,14 +694,14 @@ test('worker retired at the hook deadline: no record, and the same result as wit
   const r = await installed();
   const pidFile = join(r.gitDir, 'slow.pids');
   const script = join(r.gitDir, 'retire.sh');
-  writeFileSync(script, `#!/bin/sh\necho $$ >> "${pidFile}"\ntrap '' TERM\nsleep 30\n`);
+  writeFileSync(script, `#!/bin/sh\necho $$ >> "${pidFile}"\ntrap '' TERM\nsleep 300\n`);
   chmodSync(script, 0o755);
   await r.setConfig({ command: ['sh', script] });
   await r.write(
     '.claude/settings.json',
     JSON.stringify({
       hooks: {
-        Stop: [{ hooks: [{ type: 'command', command: 'node .agents/harness/hook-runtime/claude.mjs', timeout: 12 }] }],
+        Stop: [{ hooks: [{ type: 'command', command: 'node .agents/harness/hook-runtime/claude.mjs', timeout: 37 }] }],
       },
     }),
   );

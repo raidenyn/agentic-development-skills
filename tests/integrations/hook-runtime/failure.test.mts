@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
-import { after, test } from 'node:test';
+import { after, test, type TestContext } from 'node:test';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ASSETS } from '../../support/assets.mts';
 import { fakeClock } from '../../support/clock.mts';
 import { linkedWorktree, tempRepo } from '../../support/temp.mts';
-import { HANG_GUARD_MS, runNode } from '../../support/process.mts';
+import { HANG_GUARD_MS, runNode, guardDeadlines } from '../../support/process.mts';
 
 const runtimeUrl = pathToFileURL(join(ASSETS.hookRuntime, 'lib', 'runtime.mjs')).href;
 const { createRuntime } = await import(runtimeUrl);
@@ -37,6 +37,7 @@ async function handlerRepo(source: any, name = 'test-handler') {
   const r = await tempRepo();
   created.push(r.cleanup);
   installHandler(r.dir, source, name);
+  guardDeadlines(r.dir);
   return r;
 }
 
@@ -60,7 +61,7 @@ const DEADLINE_HANDLER = `
 
 const STUCK_HANDLER = `
   export default {
-    name: 'test-handler', events: ['tool.before'], timeouts: { 'tool.before': 20000 },
+    name: 'test-handler', events: ['tool.before'], timeouts: { 'tool.before': ${HANG_GUARD_MS} },
     handle(e, c) { c.failClosed('R'); return new Promise(() => {}); },
   };
 `;
@@ -95,6 +96,9 @@ async function workBudget(
 }
 
 const ids = { sessionId: 's1', agentId: 'main' };
+// In-process main() starts real workers against a 2 s load budget and a work budget from the host
+// timeout. Holding the main thread's timers lets neither expire; the workers run as usual.
+const holdTimers = (t: TestContext) => t.mock.timers.enable({ apis: ['setTimeout'] });
 const rt = (handlers: any, opts: any = {}): any =>
   createRuntime({ repoRoot: repo.dir, host: 'claude-code', handlers, ...opts });
 const never = () => new Promise(() => {});
@@ -374,9 +378,9 @@ test('an armed throwing handler at PreToolUse denies in the spawned entry', asyn
   );
 });
 
-test('a stuck armed handler under a stale settings timeout still denies in the spawned entry', async () => {
+test('a stuck armed handler at the settings timeout still denies in the spawned entry', async () => {
   const r = await handlerRepo(STUCK_HANDLER);
-  await r.write('.claude/settings.json', JSON.stringify({ hooks: { PreToolUse: [hookEntry({ timeout: 10 })] } }));
+  await r.write('.claude/settings.json', JSON.stringify({ hooks: { PreToolUse: [hookEntry({ timeout: 30 })] } }));
   const out = await run(r, fixture('PreToolUse-Bash', r.dir));
   assert.equal(out.code, 0, out.stderr);
   const reason = JSON.parse(out.stdout).hookSpecificOutput.permissionDecisionReason;
@@ -384,20 +388,23 @@ test('a stuck armed handler under a stale settings timeout still denies in the s
   assert.match(reason, /timed out/);
 });
 
-test('a stale settings timeout sets the work deadline: 10 s minus the 7 s margin', async () => {
+test('a stale settings timeout sets the work deadline: 10 s minus the 7 s margin', async (t) => {
+  holdTimers(t);
   const r = await handlerRepo(DEADLINE_HANDLER);
   await r.write('.claude/settings.json', JSON.stringify({ hooks: { PreToolUse: [hookEntry({ timeout: 10 })] } }));
   assert.equal(await workBudget(r, 'PreToolUse-Bash'), 3000);
 });
 
-test('the host timeout counts from process start when the process started before the event was read', async () => {
+test('the host timeout counts from process start when the process started before the event was read', async (t) => {
+  holdTimers(t);
   const r = await handlerRepo(DEADLINE_HANDLER);
   await r.write('.claude/settings.json', JSON.stringify({ hooks: { PreToolUse: [hookEntry({ timeout: 10 })] } }));
   // Node took 500 ms to start: the host's 10 s ran from then, so 500 ms less is left.
   assert.equal(await workBudget(r, 'PreToolUse-Bash', { startedBefore: 500 }), 2500);
 });
 
-test('unparsable settings use the mapped timeout', async () => {
+test('unparsable settings use the mapped timeout', async (t) => {
+  holdTimers(t);
   const r = await handlerRepo(DEADLINE_HANDLER);
   await r.write('.claude/settings.json', '{');
   assert.equal(await workBudget(r, 'PreToolUse-Bash'), 30000 - 7000);
@@ -409,14 +416,15 @@ test('a stuck armed handler in a delegated checkout denies in the spawned entry'
   created.push(wt.cleanup);
   assert.equal(installTool({ sourceDir: ASSETS.hookRuntime, repoRoot: wt.dir }).code, 0);
   installHandler(wt.dir, STUCK_HANDLER);
-  await r.write('.claude/settings.json', JSON.stringify({ hooks: { PreToolUse: [hookEntry({ timeout: 10 })] } }));
+  await r.write('.claude/settings.json', JSON.stringify({ hooks: { PreToolUse: [hookEntry({ timeout: 30 })] } }));
   const out = await run(r, fixture('PreToolUse-Bash', wt.dir));
   assert.equal(out.code, 0, out.stderr);
   const reason = JSON.parse(out.stdout).hookSpecificOutput.permissionDecisionReason;
   assert.match(reason, /^R\n\n/);
 });
 
-test('delegated checkout uses the session timeout', async () => {
+test('delegated checkout uses the session timeout', async (t) => {
+  holdTimers(t);
   const r = await handlerRepo(DEADLINE_HANDLER);
   const wt = await linkedWorktree(r);
   created.push(wt.cleanup);
@@ -428,26 +436,30 @@ test('delegated checkout uses the session timeout', async () => {
   assert.equal(await workBudget(r, 'PreToolUse-Bash', { payloadRoot: wt.dir }), 3000);
 });
 
-test('missing PreToolUse timeout counts as 10', async () => {
+test('missing PreToolUse timeout counts as 10', async (t) => {
+  holdTimers(t);
   const r = await handlerRepo(DEADLINE_HANDLER);
   await r.write('.claude/settings.json', JSON.stringify({ hooks: { PreToolUse: [hookEntry()], Stop: [hookEntry()] } }));
   assert.equal(await workBudget(r, 'PreToolUse-Bash'), 3000);
   assert.equal(await workBudget(r, 'Stop'), 1800000 - 7000);
 });
 
-test('older delegator at turn end uses the mapped fallback', async () => {
+test('older delegator at turn end uses the mapped fallback', async (t) => {
+  holdTimers(t);
   const r = await handlerRepo(DEADLINE_HANDLER);
   assert.equal(await workBudget(r, 'PreToolUse-Bash', { resolved: true }), 3000);
   assert.equal(await workBudget(r, 'Stop', { resolved: true }), 1800000 - 7000);
 });
 
-test('local settings with permissions only use the mapped timeout', async () => {
+test('local settings with permissions only use the mapped timeout', async (t) => {
+  holdTimers(t);
   const r = await handlerRepo(DEADLINE_HANDLER);
   await r.write('.claude/settings.local.json', JSON.stringify({ permissions: {} }));
   assert.equal(await workBudget(r, 'PreToolUse-Bash'), 30000 - 7000);
 });
 
-test('two handlers armed keep only the later armed text', async () => {
+test('two handlers armed keep only the later armed text', async (t) => {
+  holdTimers(t);
   const r = await handlerRepo(
     `
     export default {
@@ -478,12 +490,14 @@ test('two handlers armed keep only the later armed text', async () => {
     env: { CLAUDE_PROJECT_DIR: r.dir },
     now,
   });
+  await closeAll({ cleanupDeadline: Date.now() + 1000 });
   const reason = JSON.parse(result.text).hookSpecificOutput.permissionDecisionReason;
   assert.ok(reason.startsWith('B\n\n'), reason);
-  await closeAll({ cleanupDeadline: Date.now() + 1000 });
+  assert.match(reason, /hook-runtime failed on tool\.before: late$/, 'the armed text came from the crash output');
 });
 
-test('main catch returns the armed deny', async () => {
+test('main catch returns the armed deny', async (t) => {
+  holdTimers(t);
   const r = await handlerRepo(`
     export default {
       name: 'a', events: ['tool.before'],
@@ -504,7 +518,8 @@ test('main catch returns the armed deny', async () => {
   await closeAll({ cleanupDeadline: Date.now() + 1000 });
 });
 
-test('main catch releases a merged turn-end block', async () => {
+test('main catch releases a merged turn-end block', async (t) => {
+  holdTimers(t);
   const r = await handlerRepo(`
     import { writeFileSync } from 'node:fs';
     import { join } from 'node:path';
@@ -557,7 +572,8 @@ test('crash after a valid deny before output writes the armed deny once', async 
   assert.match(reason, /^D\n\nhook-runtime failed on tool\.before: test/);
 });
 
-test('slot resets between in-process runs', async () => {
+test('slot resets between in-process runs', async (t) => {
+  holdTimers(t);
   const r = await handlerRepo(`
     export default {
       name: 'a', events: ['tool.before'],

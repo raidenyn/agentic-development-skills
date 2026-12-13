@@ -8,7 +8,7 @@ import { readHarnessConfig } from '../../src/shared/lib/config.mts';
 import { ASSETS } from './assets.mts';
 import { sessionStateDir, toolStateDir } from '../../src/shared/lib/state.mts';
 import type { EventPayload, Handler, WorkerContext } from '../../src/shared/lib/handler.types.mts';
-import { HANG_GUARD_MS, directSpawn, runNode } from './process.mts';
+import { HANG_GUARD_MS, directSpawn, runNode, guardDeadlines } from './process.mts';
 import { tempDir, tempRepo, type TempDir, type TempRepo } from './temp.mts';
 
 export const VERIFY_SH = `#!/bin/sh
@@ -77,6 +77,7 @@ export async function verifyRepo({
   chmodSync(script, 0o755);
   const section = { command: ['sh', script], base: 'main', ...config };
   await base.write('.agents/harness.json', `${JSON.stringify({ 'verify-gate': section }, null, 2)}\n`);
+  guardDeadlines(base.dir);
   if (git && commit) {
     runGit('add', '-A');
     runGit('commit', '-q', '-m', 'config');

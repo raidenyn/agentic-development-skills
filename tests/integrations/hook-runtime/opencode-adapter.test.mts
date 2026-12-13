@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { fakeClock, untilPending } from '../../support/clock.mts';
 import { fakeOpencodeServer } from '../../support/opencode.mts';
 import { linkedWorktree, tempRepo } from '../../support/temp.mts';
-import { HANG_GUARD_MS, until } from '../../support/process.mts';
+import { HANG_GUARD_MS, until, guardDeadlines } from '../../support/process.mts';
 import hookedRules from '../../../src/hooked-rules/handler.mts';
 import { installTool } from '../../../src/shared/lib/install.mts';
 import { sessionStateDir } from '../../../src/shared/lib/state.mts';
@@ -18,7 +18,7 @@ import {
   eventDeadlines,
   toToolEvent,
 } from '../../../src/hook-runtime/lib/opencode-adapter.mts';
-import { createRuntime } from '../../../src/hook-runtime/lib/runtime.mts';
+import { createRuntime, loadHandlers } from '../../../src/hook-runtime/lib/runtime.mts';
 
 const FIXTURES = join(import.meta.dirname, '..', '..', 'support', 'fixtures', 'opencode');
 const fx = (name: any, root: any) =>
@@ -41,6 +41,12 @@ async function repo() {
   const r = await tempRepo();
   cleanups.push(r.cleanup);
   return r;
+}
+
+// The adapter's default runtime, with the hang guard as the workers' load budget.
+async function installedRuntime({ repoRoot, host }: any) {
+  const { handlers, problems } = await loadHandlers(repoRoot, { loadBudgetMs: HANG_GUARD_MS });
+  return { ...createRuntime({ repoRoot, host, handlers }), problems };
 }
 
 // A plugin over in-process handler objects (the real createRuntime), or over installed handlers.
@@ -66,7 +72,7 @@ async function plugin({
     factory ??
     (handlers
       ? async ({ repoRoot, host }: any) => createRuntime({ repoRoot, host, handlers, ...runtimeClock })
-      : undefined);
+      : installedRuntime);
   const p = createOpencodePlugin({
     runtimeFactory,
     capabilities,
@@ -162,6 +168,7 @@ async function installHandler(dir: any, source: any, name = 'test-handler') {
   writeFileSync(join(src, 'tool.json'), JSON.stringify({ name, version: '0.1.0', handler: true }));
   writeFileSync(join(src, 'handler.mjs'), source);
   assert.equal(installTool({ sourceDir: src, repoRoot: dir }).code, 0);
+  guardDeadlines(dir);
 }
 
 // ---- deadlines ----------------------------------------------------------------------------------
