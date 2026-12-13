@@ -26,7 +26,16 @@ export const RUN_MARK = ['agent-harness', 'conductor-run.json'];
 export const RUN_OWNER = ['agent-harness', 'conductor-run.owner.json'];
 const MARK_LIMIT = 65536; // bytes read from the mark or owner record; JSON of this contract is far smaller
 const GITDIR = /^gitdir:\s*(.+?)\s*$/m;
-const HANDOFFS: readonly string[] = ['plan-reported', 'waiting', 'pr-armed', 'item-closed'];
+const HANDOFFS: readonly string[] = [
+  'plan-reported',
+  'waiting',
+  'pr-armed',
+  'item-closed',
+  'step-done',
+  'step-question',
+  'step-waiting',
+  'step-stopped',
+];
 const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 const hasOwn = (v: object, key: string): boolean => Object.hasOwn(v, key);
 const nonEmpty = (v: unknown): v is string => typeof v === 'string' && v !== '';
@@ -133,7 +142,8 @@ export function checkoutGitDir(repoRoot: string): string | null {
  * The run mark of the checkout that holds `repoRoot`, with its file identity and git directory; null
  * when there is no checkout or no mark. The mark must be an object with a non-empty string
  * `launchKey`, a `phase` of `plan` or `implement` and a present `handoff` of null or one of
- * `plan-reported`, `waiting`, `pr-armed`, `item-closed`; any other JSON, a damaged file or an unreadable
+ * `plan-reported`, `waiting`, `pr-armed`, `item-closed`, `step-done`, `step-question`, `step-waiting`,
+ * `step-stopped`; any other JSON, a damaged file or an unreadable
  * path is a `StopError`, so the turn end fails open.
  */
 export function readRunMarkWithId(repoRoot: string): MarkRead | null {

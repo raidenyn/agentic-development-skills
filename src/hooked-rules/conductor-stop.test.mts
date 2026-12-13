@@ -193,6 +193,15 @@ test('handed off passes', async () => {
   }
 });
 
+test('a step- handoff passes', async () => {
+  for (const handoff of ['step-done', 'step-question', 'step-waiting', 'step-stopped']) {
+    const r = await conductorRepo();
+    writeMark(r, { ...openMark(), handoff });
+    assert.equal(await call(r, turnEnd()), null, `${handoff} passes`);
+    assert.equal(existsSync(sessionPath(r)), false, `${handoff} records nothing`);
+  }
+});
+
 test('no mark passes', async () => {
   const r = await conductorRepo();
   assert.equal(await call(r, turnEnd()), null);
