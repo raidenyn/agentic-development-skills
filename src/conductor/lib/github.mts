@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import type { CallResult, Caller, ExecFile } from './conductor.types.mts';
+import type { CallResult, Caller, ExecError, ExecFile } from './conductor.types.mts';
 
 const MAX_BUFFER = 16 * 1024 * 1024;
 const SETTLE_MS = 100;
@@ -7,8 +7,6 @@ const STDERR_LIMIT = 300;
 const LIMITS = { gh: 60_000, git: 15_000, t3: 30_000 } as const;
 
 export class CommandError extends Error {}
-
-type ExecError = (NodeJS.ErrnoException & { killed?: boolean }) | null;
 
 // The CallResult of one finished `execFile`.
 function toResult(file: string, error: ExecError, stdout: string, stderr: string): CallResult {

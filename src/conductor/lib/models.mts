@@ -1,20 +1,10 @@
-import type { ResolveOutcome } from './conductor.types.mts';
+import type { CellSplit, OptionDescriptor, ResolveOutcome } from './conductor.types.mts';
 
 const INSTANCE = /^[A-Za-z0-9_-]+$/;
 const DEFAULT_OPTION = 't3:default';
 const FORMAT = '<providerInstanceId>/<model id>#<effort>';
 
-type Split =
-  | { kind: 'missing' }
-  | { kind: 'bare'; cell: string }
-  | { kind: 'split'; instance: string; model: string; effort: string };
-interface Descriptor {
-  type?: unknown;
-  id?: unknown;
-  options?: { id?: unknown }[];
-}
-
-export function splitCell(cell: string | null): Split {
+export function splitCell(cell: string | null): CellSplit {
   if (cell === null) return { kind: 'missing' };
   const slash = cell.indexOf('/');
   const hash = cell.lastIndexOf('#');
@@ -49,7 +39,7 @@ async function loadModels(file: string, readFile: (path: string) => Promise<stri
 }
 
 function selects(model: any): { id: string; values: string[] }[] {
-  const descriptors: Descriptor[] = Array.isArray(model?.capabilities?.optionDescriptors)
+  const descriptors: OptionDescriptor[] = Array.isArray(model?.capabilities?.optionDescriptors)
     ? model.capabilities.optionDescriptors
     : [];
   return descriptors

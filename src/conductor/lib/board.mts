@@ -8,6 +8,7 @@ import type {
   ClaimFacts,
   FieldIds,
   IssueContent,
+  ItemRef,
 } from './conductor.types.mts';
 
 const BOARD_URL = /^https:\/\/github\.com\/(users|orgs)\/([^/\s]+)\/projects\/(\d+)(?:\/views\/\d+)?\/?$/;
@@ -300,8 +301,6 @@ export function assignAgent(gh: Caller, repo: string, issue: number, agent: stri
 export function removeAgent(gh: Caller, repo: string, issue: number, agent: string): Promise<void> {
   return write(gh, 'gh issue edit', ['issue', 'edit', String(issue), '--repo', repo, '--remove-assignee', agent]);
 }
-
-type ItemRef = Pick<ClaimFacts, 'itemId' | 'projectId'>;
 
 function editField(gh: Caller, facts: ItemRef, fieldId: string, value: string[]): Promise<void> {
   const head = ['project', 'item-edit', '--id', facts.itemId, '--project-id', facts.projectId, '--field-id', fieldId];

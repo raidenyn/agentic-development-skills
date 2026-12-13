@@ -736,3 +736,44 @@ export interface CliDeps {
   out: (s: string) => void;
   err: (s: string) => void;
 }
+
+/** The parts of a model cell: missing, bare (no instance or effort), or split at the first `/` and the last `#`. */
+export type CellSplit =
+  | { kind: 'missing' }
+  | { kind: 'bare'; cell: string }
+  | { kind: 'split'; instance: string; model: string; effort: string };
+
+/** One `capabilities.optionDescriptors` entry of a provider snapshot, as far as the model match reads it. */
+export interface OptionDescriptor {
+  type?: unknown;
+  id?: unknown;
+  options?: { id?: unknown }[];
+}
+
+/** The settings block of a readme: how many markers it holds, and its lines. */
+export interface SettingsBlock {
+  marks: number;
+  /** The block lines, or null when no block was read. */
+  lines: string[] | null;
+}
+
+/** The error `execFile` passes its callback, with the kill flag of a time limit. */
+export type ExecError = (NodeJS.ErrnoException & { killed?: boolean }) | null;
+
+/** The item and project of a board write. */
+export type ItemRef = Pick<ClaimFacts, 'itemId' | 'projectId'>;
+
+/** Files by relative path, with their text. */
+export type InstallFiles = Record<string, string>;
+
+/** An op's fields without its `op` tag, as the op helpers take them. */
+export type OpOf<K extends Op['op']> = Omit<Extract<Op, { op: K }>, 'op'>;
+
+/** A validated `done` step result. */
+export type DoneResult = Extract<StepResult, { kind: 'done' }>;
+
+/** A validated `waiting` step result. */
+export type WaitingResult = Extract<StepResult, { kind: 'waiting' }>;
+
+/** A validated `question` step result. */
+export type QuestionResult = Extract<StepResult, { kind: 'question' }>;

@@ -1,6 +1,4 @@
-import type { AgentOutcome, AskAnswer, Op, OwnedResult, RunEnd, Standing } from './conductor.types.mts';
-
-type OpOf<K extends Op['op']> = Omit<Extract<Op, { op: K }>, 'op'>;
+import type { AgentOutcome, AskAnswer, Op, OpOf, OwnedResult, RunEnd, Standing } from './conductor.types.mts';
 
 /** A named, recorded step; its value is JSON by convention. */
 export function* step<T>(name: string, run: () => Promise<T>): Generator<Op, T, unknown> {

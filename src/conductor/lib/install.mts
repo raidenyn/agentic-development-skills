@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import * as nodeFs from 'node:fs/promises';
 import { dirname, join, relative, isAbsolute, resolve } from 'node:path';
 import { readBoard, readRepo, rereadIssue } from './board.mts';
-import type { Caller, InstallFs, InstallSource, RunInput } from './conductor.types.mts';
+import type { Caller, InstallFiles, InstallFs, InstallSource, RunInput } from './conductor.types.mts';
 import { runKey } from './run-key.mts';
 import { claimEntries, t3Home, unfinishedRuns } from './server.mts';
 
@@ -17,8 +17,6 @@ const ISSUE_REF = /^([^/\s#]+\/[^/\s#]+)#(\d+)$/;
 // The quotes sit inside the value, so no quote follows `from` in this source (the build's specifier scan).
 const ENTRY_SPECIFIER = "'./project-conductor/conductor.mjs'";
 export const ENTRY = `// Installed by project-conductor. Do not edit.\nimport { definition } from ${ENTRY_SPECIFIER};\nexport default T3.workflow(definition.name, definition.options(), definition.body());\n`;
-
-type Files = Record<string, string>;
 
 /** `T3CODE_WORKFLOWS`, else `<T3 home>/workflows`; the variable must name a folder, not one definition file. */
 export function workflowsDir(env: NodeJS.ProcessEnv, home: string): string {
@@ -47,13 +45,13 @@ async function listFiles(root: string, optional = false, prefix = ''): Promise<s
   return found.sort();
 }
 
-async function readAll(root: string, names: string[], into: Files, prefix: string): Promise<void> {
+async function readAll(root: string, names: string[], into: InstallFiles, prefix: string): Promise<void> {
   for (const name of names) into[`${prefix}${name}`] = await nodeFs.readFile(join(root, name), 'utf8');
 }
 
 /** The files of a source by path under `project-conductor/`; the installer's own `cli.mjs` stays out. */
-async function sourceFiles(src: InstallSource): Promise<Files> {
-  const files: Files = {};
+async function sourceFiles(src: InstallSource): Promise<InstallFiles> {
+  const files: InstallFiles = {};
   const modules = (await listFiles(src.modulesDir)).filter((n) => n !== NOT_SHIPPED);
   await readAll(src.modulesDir, modules, files, '');
   await readAll(src.templatesDir, await listFiles(src.templatesDir), files, 'templates/');
@@ -90,7 +88,7 @@ async function refuseIfBusy(t3: Caller): Promise<void> {
   if (reason !== null) throw new Error(`refused: ${reason}`);
 }
 
-async function writeModules(base: string, files: Files, fs: InstallFs): Promise<string[]> {
+async function writeModules(base: string, files: InstallFiles, fs: InstallFs): Promise<string[]> {
   const written: string[] = [];
   for (const [rel, text] of Object.entries(files)) {
     await fs.mkdir(dirname(join(base, rel)), { recursive: true });

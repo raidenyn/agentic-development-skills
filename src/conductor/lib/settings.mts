@@ -1,4 +1,4 @@
-import type { Entry, ParsedSettings, Settings } from './conductor.types.mts';
+import type { Entry, ParsedSettings, Settings, SettingsBlock } from './conductor.types.mts';
 
 const MARKER = '<!-- project-conductor -->';
 const FENCE = '```';
@@ -15,13 +15,7 @@ const KNOWN = [
 const POSITIVE_INTEGER = /^[1-9][0-9]*$/;
 const MAX_RECONCILE_MINUTES = 1440;
 
-interface Block {
-  marks: number;
-  /** The block lines, or null when no block was read. */
-  lines: string[] | null;
-}
-
-function blockLines(readme: string): Block {
+function blockLines(readme: string): SettingsBlock {
   const lines = readme.split('\n').map((l) => (l.endsWith('\r') ? l.slice(0, -1) : l));
   const marks = lines.flatMap((l, i) => (l.trim() === MARKER ? [i] : []));
   if (marks.length !== 1) return { marks: marks.length, lines: null };
@@ -85,7 +79,7 @@ function entryGaps(es: Entry[]): string[] {
   ];
 }
 
-function gaps(block: Block, es: Entry[]): string[] {
+function gaps(block: SettingsBlock, es: Entry[]): string[] {
   if (block.marks === 0) return ['missing-marker'];
   if (block.marks > 1) return ['two-markers'];
   return block.lines === null ? ['missing-block'] : entryGaps(es);

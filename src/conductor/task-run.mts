@@ -19,15 +19,17 @@ import type {
   CareCase,
   Confirm,
   Deps,
+  DoneResult,
   Op,
   OwnedResult,
   Phase,
   PlanCheck,
   PrRef,
+  QuestionResult,
+  Resolved,
   Routed,
   RunEnd,
   RunInput,
-  Resolved,
   RunState,
   Settled,
   Standing,
@@ -39,6 +41,7 @@ import type {
   TurnGuardOutcome,
   TurnGuardValue,
   TurnSpec,
+  WaitingResult,
 } from './lib/conductor.types.mts';
 
 const CLAIM_WRITES: [string, Transition][] = [
@@ -59,10 +62,6 @@ const IDLE_LOOKS = 30;
 const MERGED_TIMEOUT = '24 hours';
 const CARE_TURN = 'the pull request needs a care turn, which this run does not give';
 const CLOSED_UNMERGED = 'the pull request was closed without merging';
-
-type DoneResult = Extract<StepResult, { kind: 'done' }>;
-type Waiting = Extract<StepResult, { kind: 'waiting' }>;
-type Question = Extract<StepResult, { kind: 'question' }>;
 
 const isEnd = (r: Routed): r is RunEnd => 'outcome' in r;
 const turnEnded = (o: AgentOutcome<unknown> | RunEnd): o is RunEnd =>
@@ -214,7 +213,7 @@ function* nextTurn(s: RunState, phase: Phase, spec: TurnSpec): Generator<Op, Rou
 }
 
 /** `ask-<q>`: the owner's answer gives an answer turn; a takeover one record-only turn, then the stop. */
-function* questionRoute(s: RunState, phase: Phase, q: Question): Generator<Op, Routed, unknown> {
+function* questionRoute(s: RunState, phase: Phase, q: QuestionResult): Generator<Op, Routed, unknown> {
   const a = yield* ask({
     name: `ask-${++s.ask}`,
     title: `Question from ${s.facts!.launchKey}`,
@@ -231,7 +230,7 @@ function* questionRoute(s: RunState, phase: Phase, q: Question): Generator<Op, R
 }
 
 /** `ask-<q>` after a wait timed out: true when the owner chose to go on waiting. */
-function* goOnWaiting(s: RunState, w: Waiting): Generator<Op, boolean, unknown> {
+function* goOnWaiting(s: RunState, w: WaitingResult): Generator<Op, boolean, unknown> {
   const a = yield* ask({
     name: `ask-${++s.ask}`,
     title: `The wait of ${s.facts!.launchKey} timed out`,
@@ -241,10 +240,10 @@ function* goOnWaiting(s: RunState, w: Waiting): Generator<Op, boolean, unknown> 
   return a?.choice === GO_ON;
 }
 
-const notRenewed = (w: Waiting): string => `the wait for ${clip(w.for)} timed out and was not renewed`;
+const notRenewed = (w: WaitingResult): string => `the wait for ${clip(w.for)} timed out and was not renewed`;
 
 /** `wait-<t>-<r>` on the turn's channel, renewed only by the owner; a signal gives a continue turn. */
-function* waitRoute(s: RunState, phase: Phase, w: Waiting): Generator<Op, Routed, unknown> {
+function* waitRoute(s: RunState, phase: Phase, w: WaitingResult): Generator<Op, Routed, unknown> {
   const t = s.turn;
   for (let r = 1; ; r++) {
     const signal = yield* wait({ name: `wait-${t}-${r}`, channel: `${s.runId}/turn-${t}`, timeout: CHANNEL_TIMEOUT });
@@ -268,7 +267,7 @@ function* findOpenPr(s: RunState, r: number): Generator<Op, PrRef | RunEnd, unkn
 }
 
 /** The lookup and `turn-checks-<t>-<r>`, renewed only by the owner; settled checks give a continue turn. */
-function* checksRoute(s: RunState, phase: Phase, w: Waiting): Generator<Op, Routed, unknown> {
+function* checksRoute(s: RunState, phase: Phase, w: WaitingResult): Generator<Op, Routed, unknown> {
   for (let r = 1; ; r++) {
     const pr = yield* findOpenPr(s, r);
     if ('outcome' in pr) return pr;
