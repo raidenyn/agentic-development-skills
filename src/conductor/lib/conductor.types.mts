@@ -163,9 +163,13 @@ export interface Ledger {
   };
 }
 
+/** The run's ledger in the workflow store, under the run id. */
 export interface LedgerStore {
+  /** The stored ledger, or null when none was written yet. */
   read(): Promise<Ledger | null>;
+  /** Applies `f` to the stored ledger (an empty one when none), stores the result and returns it. */
   update(f: (l: Ledger) => Ledger): Promise<Ledger>;
+  /** Deletes the stored ledger. */
   remove(): Promise<void>;
 }
 
@@ -174,11 +178,15 @@ export interface Settings {
   conductor: string | null;
   /** The board thread id. */
   boardThread: string | null;
+  /** Limit of runs in parallel, or null when unset. */
   maxParallel: number | null;
+  /** Limit of review rounds, or null when unset. */
   reviewRounds: number | null;
+  /** Minutes between reconciles, or null when unset. */
   reconcileMinutes: number | null;
+  /** Limit of attempts per issue, or null when unset. */
   maxAttempts: number | null;
-  /** Model cells per role. */
+  /** Model cells per role; null when the role has no cell. */
   model: {
     plan: string | null;
     review: string | null;
@@ -203,26 +211,37 @@ export interface FieldValue {
   /** A number value. */
   number?: number;
 }
+/** A GraphQL connection reduced to the count and the nodes read. */
 export interface Connection<T> {
+  /** Total on the server; `nodes` may hold fewer. */
   totalCount: number;
   nodes: T[];
 }
 
 /** The `IssueFacts` fragment plus `id` and `editIds`. */
 export interface IssueContent {
+  /** Issue node id. */
   id: string;
+  /** Issue number in its repository. */
   number: number;
   title: string;
   state: 'OPEN' | 'CLOSED';
+  /** When the issue was closed, or null while open. */
   closedAt: string | null;
   body: string;
+  /** The repository: canonical nameWithOwner and its owner login. */
   repository: { nameWithOwner: string; owner: { login: string } };
+  /** The milestone, or null when the issue has none. */
   milestone: { number: number; state: string } | null;
+  /** The author, or null when the account was deleted. */
   author: { login: string } | null;
   assignees: Connection<{ login: string }>;
   labels: Connection<{ name: string }>;
+  /** Issues that block this one; `stateReason` is null while open. */
   blockedBy: Connection<{ number: number; state: string; stateReason: string | null }>;
+  /** Linked branches; `ref` is null when the branch was deleted. */
   linkedBranches: Connection<{ ref: { name: string } | null }>;
+  /** Pull requests that close the issue when merged. */
   closedByPullRequestsReferences: Connection<{
     number: number;
     isCrossRepository: boolean;
@@ -232,41 +251,62 @@ export interface IssueContent {
     author: { login: string } | null;
     mergedAt: string | null;
   }>;
+  /** Body edits; `editor` is null for a deleted account, `deletedAt` is null unless the edit was deleted. */
   userContentEdits: Connection<{ editor: { login: string } | null; deletedAt: string | null }>;
   /** Edit ids, newest first, from the reread's `userContentEdits { nodes { id } }`. */
   editIds: string[];
 }
 
+/** One project item as the board query returns it. */
 export interface BoardItem {
+  /** Project item node id. */
   id: string;
+  /** Item type, such as `ISSUE`. */
   type: string;
   isArchived: boolean;
+  /** The Status value, or null when unset. */
   status: { name: string; updatedAt: string } | null;
+  /** The Phase field value, or null when unset. */
   phase: FieldValue | null;
+  /** The Run phase field value, or null when unset. */
   runPhase: FieldValue | null;
+  /** The Attempt field value, or null when unset. */
   attempt: FieldValue | null;
+  /** The Run thread field value, or null when unset. */
   runThread: FieldValue | null;
   content: IssueContent;
 }
 
+/** The outcome of one program call; a nonzero exit is a result, not a throw. */
 export interface CallResult {
   /** Exit code, or null when the program did not exit. */
   code: number | null;
+  /** Captured standard output. */
   stdout: string;
+  /** Captured standard error. */
   stderr: string;
+  /** True when the call was cut off at `timeoutMs`. */
   timedOut: boolean;
   /** Spawn error message, when the program could not start. */
   error?: string;
 }
 export type Caller = (args: readonly string[], opts?: { cwd?: string; timeoutMs?: number }) => Promise<CallResult>;
 
+/** What the tool reaches outside itself through, so tests can fake it. */
 export interface Deps {
+  /** Runs the `gh` program. */
   gh: Caller;
+  /** Runs the `git` program. */
   git: Caller;
+  /** Runs the `t3` program. */
   t3: Caller;
+  /** Reads a UTF-8 text file. */
   readFile(path: string): Promise<string>;
+  /** The current time. */
   now(): Date;
+  /** The T3 home directory. */
   t3Home: string;
+  /** The directory of the message templates. */
   templatesDir: string;
 }
 
@@ -344,25 +384,43 @@ export type RunEnd =
 
 /** The host's API objects, typed `any` at exactly the calls `engine.mts` and `result.mts` make. */
 export interface T3Api {
+  /** Declares the workflow. */
   workflow: any;
+  /** Runs a named, recorded step. */
   step: any;
+  /** `try` starts an agent turn and returns its outcome. */
   agent: { try: any };
+  /** Asks the owner a question. */
   ask: any;
+  /** Waits on a channel. */
   wait: any;
+  /** Sleeps for a duration. */
   sleep: any;
+  /** Ends the run. */
   stop: any;
+  /** Sets the run title. */
   title: any;
+  /** Sets the run subject. */
   subject: any;
+  /** Sets the run tags. */
   tags: any;
+  /** `wait` waits for a pull request's checks or merge. */
   pullRequests: { wait: any };
+  /** `entry` opens a keyed store entry. */
   store: { entry: any };
 }
 export interface EffectApi {
+  /** Builds an Effect function. */
   fn: any;
+  /** Runs a generator as an Effect. */
   gen: any;
+  /** Wraps a promise as an Effect. */
   tryPromise: any;
+  /** Maps an Effect's value. */
   map: any;
+  /** Reads the current context (T3 0.1.15 has `context`, not `services`). */
   context: any;
+  /** Runs an Effect with a context as a promise. */
   runPromiseWith: any;
 }
 export interface SchemaApi {
@@ -372,14 +430,17 @@ export interface SchemaApi {
   Boolean: any;
   Null: any;
   Struct: any;
+  /** Marks a struct field optional. */
   optional: any;
   Literals: any;
   NullOr: any;
   Array: any;
 }
 export interface OptionApi {
+  /** True for `Option.none`. */
   isNone: any;
 }
+/** The host globals; the engine reads them once with `globalThis as unknown as EngineGlobals`. */
 export interface EngineGlobals {
   T3: T3Api;
   Effect: EffectApi;
