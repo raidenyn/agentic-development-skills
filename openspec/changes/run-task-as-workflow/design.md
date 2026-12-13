@@ -72,7 +72,7 @@ The module names follow the ADR; the tick's modules are not created. Every modul
 | `{op: "owned", name, intent, check, write}` | one `step(name, …)` that reads the run's ledger, runs `check(ledger)`, and, when the check answers `write`, adds `intent` to the ledger and then runs `write()` (D6) | `{action: "write" \| "skip" \| "stop", detail}` |
 | `{op: "agent", name, kind: "task" \| "switch", brief, project?, thread?, model?, workspace?, title?, timeout}` | `agent.try(name, {…, returns: kind === "task" ? StepResultSchema : SwitchResultSchema})` | `{outcome, value?, reason?, thread?, threadId?}`: `thread` is the engine's handle as returned, passed back unchanged as `thread` to continue that thread; `threadId` is its id string, used for the board and `t3 thread show` |
 | `{op: "ask", name, title, choices, data}` | `ask(name, …)` | `{choice, reason?, answeredBy?}` or `null` (timeout or withdrawn) |
-| `{op: "wait", name, channel, timeout}` | `wait(name, {returns: Schema.Unknown, channel: {workflow, channel}, timeout})` | the signal value or `null` |
+| `{op: "wait", name, channel, timeout}` | `wait(name, {returns: Schema.Unknown, channel, timeout})`, `channel` the string; senders address it as `{workflow, channel}` | the signal value or `null` |
 | `{op: "prWait", name, project, url, until, timeout}` | `pullRequests.wait(name, {project, url}, {until, timeout})` | the standing or `null` |
 | `{op: "sleep", name, duration}` | `sleep(name, duration)` | none |
 | `{op: "stop", reason}` | `stop(reason)` | ends the run |
@@ -83,7 +83,7 @@ A command's outcome is decoded per command (`github.mts` holds one decoder per c
 
 The two agent kinds have their own schemas: `StepResultSchema` (D7) for task turns and `SwitchResultSchema` (`{configured: boolean, readBack: unknown, sent: boolean, ended: boolean, detail: string}`) for the switcher. A failed task turn ends the run with `stop`; a failed switcher turn is a failed switch attempt (D8).
 
-Step names are journal keys, unique in the run; every counter lives in the generator, and every repeat of a primitive gets its own number: `look`, `claim-facts`, `claim-assign`, `claim-status`, `claim-attempt`, `claim-phase`, `claim-branch`, `guard-<t>-<g>` (guard `g` before task turn `t`), `turn-<t>` (agent), `run-thread`, `check-<t>`, `guard-switch-<k>`, `switch-<k>` (agent), `idle-<k>-<i>` and `idle-sleep-<k>-<i>`, `confirm-<k>`, `phase-implement`, `phase-care`, `ask-<n>`, `wait-<t>-<r>` (renewal `r` of turn `t`'s wait), `pr-find-<t>-<r>`, `turn-checks-<t>-<r>`, `checks-<n>`, `pr-<n>`, `merged-<n>`, `settled`.
+Step names are journal keys, unique in the run; every counter lives in the generator, and every repeat of a primitive gets its own number: `look`, `claim-facts`, `claim-assign`, `claim-status`, `claim-attempt`, `claim-phase`, `claim-branch`, `guard-<t>-<g>` (guard `g` before task turn `t`), `turn-<t>` (agent), `run-thread`, `check-<t>`, `guard-switch-<k>`, `switch-<k>` (agent), `idle-<k>-<i>` and `idle-sleep-<k>-<i>`, `confirm-<k>`, `phase-implement`, `phase-care`, `ask-<n>`, `wait-<t>-<r>` (renewal `r` of turn `t`'s wait), `pr-find-<t>-<r>`, `turn-checks-<t>-<r>`, `checks-<n>`, `pr-<n>`, `merged-<n>`, `settled`, `settled-<t>`.
 
 Tests drive `taskRun` with a fake driver that answers each operation from a script and records it, and with a fake GitHub caller and a fake ledger. "Nothing more is sent or written" is asserted on the recorded operations and the fake caller's calls.
 
@@ -144,8 +144,6 @@ Any failure returns the reason, and the run ends with `stop`, writing nothing. O
    - Anything else is `stop`.
 3. On `write`, it adds the intent to the ledger, then writes and reads back.
 
-`claim-assign` first runs admission again on the same fresh read, before it records its intent. Admission is `look`'s checks, apart from the thread search and the model. The issue revision and the assignee set must equal the facts. So a body edit, a new blocker or a new assignee after `look` stops the run before its first write.
-
 Transitions, with their before-state and target:
 
 | Step | Field | Before | Target |
@@ -159,14 +157,18 @@ Transitions, with their before-state and target:
 | `phase-implement` | Run phase | plan | implement |
 | `phase-care` | Run phase | implement | care |
 
-**Guards.** `guard(prefix, current)` re-reads the item, the issue and the readme. It checks:
+**Expected snapshot.** Guards compare the board with one expected value per field: assignee set, Status, Attempt, Run phase, Run thread and linked branches.
+
+The snapshot starts from the facts' values before the claim. The run then applies, in order, the target of each transition that is done. A transition is done when its owned step returned `write` or `skip`. The latest transition of a field wins, so Run phase is expected `plan` after `claim-phase` and `implement` after `phase-implement`. Each field is compared exactly once.
+
+**Guards.** `guard(done, current)` re-reads the item, the issue and the readme. It checks:
 - the facts' item and issue, open and on the board, with the facts' issue revision;
 - the settings without gaps, and the server's name;
-- every transition of the prefix at its target, with its intent recorded;
-- every transition after the prefix at its before-state;
-- the `current` transition, the one an owned step is about to make, at its before-state or at its target with its intent recorded.
+- every field equal to the expected snapshot of the `done` transitions. The one exception is the field of `current`, the transition an owned step is about to make: it may hold that transition's before-state, or its target with the intent recorded.
 
-The prefix of an owned step is the transitions before it. The guard of a turn is the complete claim: every claim transition at its target, plus `run-thread` and the phase transitions that the run has made so far.
+The guard of a turn has no `current`: every field must equal the snapshot of all transitions done so far.
+
+`claim-assign` runs admission again on the same fresh read, before it records its intent. Admission is `look`'s checks, apart from the thread search and the model, with the issue revision equal to the facts. When the `assign` intent is already recorded, the assignee set must be exactly the target. For admission's untaken check it then counts as its before-state, the rest of admission still runs, and the step answers `skip`. With no intent, the assignee set must equal the facts. So a body edit, a new blocker or a new assignee after `look` stops the run before its first write, while a successful assignment whose read-back was lost is recovered.
 
 Turn guards are code steps of their own: `guard-<t>-<g>`, where `g` counts the guards made for turn `t`, so a guard repeated for the same turn gets a new name. Switch guards are `guard-switch-<k>`. A turn guard also does two more things:
 - it resolves the models;
@@ -176,39 +178,41 @@ So the brief always matches the guard that comes before its turn, and no other s
 
 **Release on cancel.** On `completed` and `stopped`, `onEnd` deletes the ledger.
 
-On `cancelled`, it reads the ledger. It releases only with evidence of an acquired claim: at least one claim transition at its target with its intent recorded. With no ledger, or no such transition, nothing was acquired. Then it writes nothing and deletes the ledger, and the task keeps its stamp; a person sets it Ready again for a new key.
+On `cancelled`, it reads the ledger. It releases only with evidence of an acquired claim: at least one claim transition at its target, with its intent recorded. With no ledger, or no such transition, nothing was acquired. It writes nothing and deletes the ledger, and the task keeps its stamp; a person sets it Ready again for a new key.
 
-The release writes are today's, in today's order. Each is limited to fields that hold their target with the intent recorded:
+The release starts from the claim snapshot: the facts' values, with each claim transition's target applied where that field holds the target and the intent is recorded. Every other field must hold its before-state. A field in neither state keeps the claim.
 
-| Write | Change |
-|---|---|
-| `r1` | delete the branch |
-| `r2` | clear Run phase |
-| `r3` | clear Attempt |
-| `r4a` | clear Status |
-| `r4b` | set Status Ready |
-| `r6` | remove the agent, last |
+The release writes are today's, in today's order. Each write has an authorised before-state and a target:
 
-Today's write 5, clearing Run thread, is never needed: an empty Run thread is a condition of the release. Status is always set anew, cleared and then set to Ready, so the released task shows a new ready stamp (`updatedAt`) and the next run gets a new key.
+| Write | Field | Before | Target | When |
+|---|---|---|---|---|
+| `r1` | branch | the facts' branch, linked | deleted and unlinked | `branch` acquired |
+| `r2` | Run phase | `plan` | empty | `phase` acquired |
+| `r3` | Attempt | `<n>` | empty | `attempt` acquired |
+| `r4a` | Status | In progress (with `status` acquired), or Ready with the facts' stamp (without it) | empty | always, once a claim is proved |
+| `r4b` | Status | empty, after `r4a` is done | Ready | always, once a claim is proved |
+| `r6` | assignee set | the facts' set plus the agent | the facts' set | `assign` acquired |
 
-Before each release write, a release guard re-reads the board, all without error. It checks:
+Status is the one exception to "only acquired fields". Once a claim is proved, Status is always renewed, cleared and then set to Ready, so the released task shows a new ready stamp (`updatedAt`) and its next run gets a new key. Today's write 5, clearing Run thread, is never needed: an empty Run thread is a condition of the release.
+
+The release's expected snapshot is the claim snapshot with the target of every done release write applied, the latest per field. After `r4b`, the snapshot holds Status Ready with the stamp read back, which is stored in the ledger as `release.stamp`.
+
+**Each release write.** Before it, a release guard re-reads the board, all reads without error. It checks:
 - the server's name and the facts' item;
-- the release writes already done at their reset values;
-- every other claim field at its target with its intent, or at its before-state;
+- every field equal to the release snapshot, except the write's own field, which must hold its before-state;
 - Run thread empty;
 - no thread of the project titled with the launch key;
 - no pull request from the facts' branch, and no closing pull request of the issue that is not cross-repository (today's Repair row 10);
 - for `r1`, no commit on the branch beyond the default branch.
 
-Any check that fails keeps the claim, writes nothing more and deletes the ledger.
+A failed check keeps the claim, writes nothing more and deletes the ledger.
 
-Each write is recorded as `started`, with the time, before it is made, and as `done` after its read-back. When `onEnd` runs again, it finds each started-but-not-done write and checks whether that write took effect:
-- `r1`: the branch is absent (404) and no longer linked;
-- `r2`, `r3`, `r4a`: the field is empty;
-- `r4b`: Status is Ready with an `updatedAt` no earlier than the write's start time;
-- `r6`: the agent is no longer assigned.
+Otherwise the write is recorded as `started`, with its time. Then it is made, read back, and recorded as `done`; after `r4b`, the new stamp is stored with it.
 
-If the write took effect, it is marked `done`, and the release goes on with the next write. A started write whose effect cannot be told apart keeps the ledger and writes nothing more. The ledger then stays for the owner and is listed by `t3 workflow store list project-conductor/claim/`.
+**Resuming.** When `onEnd` runs again, it looks at each write that is `started` but not `done`, and its field decides:
+- **At the target, made by this write.** For `r1`, the branch is absent (404) and unlinked. For `r2`, `r3` and `r4a`, the field is empty. For `r4b`, Status is Ready with an `updatedAt` no earlier than the write's start time; that stamp is stored. For `r6`, the agent is gone and the rest of the set is the facts'. The write is marked `done`, and the release goes on.
+- **At its exact before-state.** The write did not happen. The release guard runs again, and the write is retried.
+- **Anything else.** The ledger is kept, and nothing more is written. It stays for the owner, listed by `t3 workflow store list project-conductor/claim/`.
 
 Once the release has finished, or the claim is kept, the ledger is deleted.
 
@@ -242,8 +246,10 @@ Routes. Each route reaches its next turn through a fresh `guard-<t+1>`:
   - `take over` gives a record-only answer turn ("do no further task work"), then `stop` "taken over by the owner".
   - A timeout or a withdrawn question (`null`) ends the run with `stop` "question not answered".
 - `waiting` for `checks`:
-  1. `pr-find-<t>-<r>` lists the pull requests of the facts' branch (`gh pr list --head <branch> --state all --json number,url,state,isCrossRepository,headRepository,closingIssuesReferences`). It keeps the ones that are not cross-repository and close the issue. Anything but exactly one open pull request is a stop, unless one is merged: that takes the merged terminal route below.
-  2. `turn-checks-<t>-<r>` (`pullRequests.wait` until checks, upper bound 2 hours). The engine also ends this wait when the pull request merges or closes, so the run reads the standing's state first: merged takes the merged terminal route; closed unmerged is `stop`; only an open pull request whose checks settled goes on.
+  1. `pr-find-<t>-<r>` lists the pull requests of the facts' branch (`gh pr list --head <branch> --state all --json number,url,state,isCrossRepository,headRepository,closingIssuesReferences`). It keeps the ones that are not cross-repository and close the issue. It also reads `headRefName`, `baseRepository` and `mergedAt`. Anything but exactly one such pull request is a stop. A merged one takes the merged-from-wait route below; a closed unmerged one is `stop`.
+  2. `turn-checks-<t>-<r>` (`pullRequests.wait` until checks, upper bound 2 hours). The engine also ends this wait when the pull request merges or closes, so the run reads the standing's state first: merged takes the merged-from-wait route; closed unmerged is `stop`; only an open pull request whose checks settled goes on.
+
+  Merged-from-wait route: a `waiting` result reports no head, so `settled-<t>` checks the selected pull request's identity instead: its number is the one `pr-find` selected, its base and head repository are the issue's, its head branch is the facts' branch, and the issue is among `closingIssuesReferences`. It then reads the issue's state, and the run ends. There is no head comparison, guard, phase write or wait.
   3. A continue turn.
   4. A timeout asks `ask-<n>` "go on waiting" or "stop". "Go on waiting" renews with `r + 1`; anything else, `null` included, stops.
 - Any other `waiting`: `wait-<t>-<r>` on the turn's channel, upper bound 24 hours, then a continue turn (`continue.md`). A timeout asks as above; only the choice "go on waiting" renews (`r + 1`, same channel), and anything else, `null` included, stops. A timeout alone never continues.
