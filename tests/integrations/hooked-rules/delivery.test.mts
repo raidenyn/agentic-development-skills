@@ -21,6 +21,7 @@ import { after, test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ASSETS } from '../../support/assets.mts';
 import { tempRepo } from '../../support/temp.mts';
+import { fakeClock, untilPending } from '../../support/clock.mts';
 import { HANG_GUARD_MS, until } from '../../support/process.mts';
 import { EXEMPT, GATE_SOURCE } from '../../support/head-review-gate.mts';
 import { hasAnchor, shapeReports } from '../../support/regex-shape.mts';
@@ -105,8 +106,6 @@ function holdLock(r: any, agent = 'main') {
 // the session's agent contexts.
 const sessionDirOf = (r: any) => sessionDir({ repoRoot: r.dir, host: 'claude-code', sessionId: 's1' });
 
-const sleep = (ms: any) => new Promise((resolve) => setTimeout(resolve, ms));
-
 // Seed a lock file with a complete owner record, as acquisition publishes it.
 function lockFile(token: any, pid = process.pid, at = Date.now()) {
   return JSON.stringify({ token, pid, at });
@@ -120,6 +119,7 @@ interface ContextOptions {
   config?: Record<string, any>;
   proof?: (name: string) => Promise<string | null>;
   failClosed?: (text: string) => void;
+  lock?: { acquire(dir: string): Promise<{ release(): Promise<void> } | null> };
 }
 
 function context(
@@ -132,6 +132,7 @@ function context(
     config = {},
     proof = async () => null,
     failClosed = () => {},
+    lock,
   }: ContextOptions = {},
 ) {
   return {
@@ -145,6 +146,7 @@ function context(
     config,
     proof,
     failClosed,
+    lock,
     trace: () => {},
   };
 }
@@ -1318,29 +1320,36 @@ test('a requires gate arms fail-closed before resolving a proof', async () => {
   await control(r);
 });
 
-test('a slow proof denies at the cutoff and leaves no unhandled rejection', async () => {
+test('a slow proof denies at the cutoff and leaves no unhandled rejection', { timeout: HANG_GUARD_MS }, async () => {
   const r = await repo();
   const unhandled: any = [];
   const onUnhandled = (reason: any) => unhandled.push(reason);
   process.on('unhandledRejection', onUnhandled);
-  let lateDone: any;
-  const lateSettled = new Promise((resolve) => (lateDone = resolve));
+  const clock = fakeClock(Date.now());
   try {
-    const started = Date.now();
-    const out = await call(gatedHandler([pushRule()]), r, shellBefore('git push'), {
-      deadline: Date.now() + 2500,
+    let settled = false;
+    let late = false;
+    const pending = call(gatedHandler([pushRule()], { clock }), r, shellBefore('git push'), {
+      deadline: clock.now() + 2500,
       proof: () =>
-        sleep(4000).then(() => {
-          lateDone();
-          return proofFailed;
-        }),
-    });
-    const elapsed = Date.now() - started;
+        new Promise<string>((_resolve, reject) =>
+          clock.setTimer(() => {
+            late = true;
+            reject(new Error('the late proof failed'));
+          }, 4000),
+        ),
+    }).finally(() => (settled = true));
+    await untilPending(clock, 2); // the handler's cutoff and the proof's own timer
+    await clock.advance(2500 - PROOF_RESERVE_MS - 1);
+    assert.equal(settled, false, 'the call waits for the proof until the cutoff');
+    await clock.advance(1);
+    assert.equal(settled, true, 'the call returns at the cutoff');
+    const out = await pending;
     assert.ok(out.deny.includes('verify-pass: proof timed out'), out.deny);
-    assert.ok(elapsed >= 800 && elapsed < 2500, `denied at the cutoff (${elapsed} ms)`);
+    assert.equal(late, false, 'the proof is still pending when the gate denies');
     const snapshot = readFileSync(ledgerPath(r));
-    await lateSettled;
-    await sleep(50); // a turn for any handler attached to the late result
+    await clock.advance(4000);
+    assert.equal(late, true, 'the proof settled late');
     assert.deepEqual(readFileSync(ledgerPath(r)), snapshot, 'the late proof wrote nothing');
     assert.deepEqual(unhandled, [], 'the late settle rejected nothing');
   } finally {
@@ -1735,19 +1744,22 @@ test('an aborted call or a passed deadline records nothing', async () => {
   assert.equal(readFileSync(ledgerPath(late), 'utf8'), JSON.stringify(empty()));
 });
 
-test('a shell event that matches no rule skips the lock instead of waiting for it', async () => {
+test('a shell event that matches no rule skips the lock instead of waiting for it', {
+  timeout: HANG_GUARD_MS,
+}, async () => {
   const r = await repo({ '.agents/hooked-rules/commit.md': RULE(`gates: ["${COMMIT_FILE}"]`, 'Commit types.\n') });
   mkdirSync(stateDirOf(r), { recursive: true });
-  const held = holdLock(r);
-  try {
-    const started = Date.now();
-    assert.equal(await call(h, r, shellAfter('echo hi')), null);
-    const elapsed = Date.now() - started;
-    assert.ok(elapsed < 500, `the unlocked decision skipped the held lock (${elapsed} ms)`);
-    assert.equal(existsSync(ledgerPath(r)), false, 'nothing is written');
-  } finally {
-    rmSync(held, { recursive: true, force: true });
-  }
+  const attempts: string[] = [];
+  // A lock that another dispatch holds for the whole call: it is never granted.
+  const lock = {
+    acquire: async (dir: string) => {
+      attempts.push(dir);
+      return null;
+    },
+  };
+  assert.equal(await call(h, r, shellAfter('echo hi'), { lock }), null);
+  assert.deepEqual(attempts, [], 'the unlocked decision never asks for the held lock');
+  assert.equal(existsSync(ledgerPath(r)), false, 'nothing is written');
 });
 
 test('a held lock returns a moment without recording', async () => {
@@ -2104,62 +2116,43 @@ test('a retired worker releases its ledger lock so a replacement worker can writ
   }
 });
 
-// A worker that holds the shared gate lock for a fixed time, so a real hooked-rules worker meets a
-// busy supervisor lock and must retry rather than drop the gate.
-const HOLDER = `
-import { writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { withLedger } from ${JSON.stringify(LOCKER_URL)};
-export default {
-  name: 'holder',
-  events: ['turn.end'],
-  async handle(event, ctx) {
-    await withLedger(ctx.stateDir, () => {
-      writeFileSync(join(ctx.stateDir, 'held'), 'held');
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, event.holdMs ?? 500);
-      return null;
-    }, { lock: ctx.lock });
-    return null;
-  },
-};
-`;
+// The ledger's retry interval for a busy supervisor lock (`RETRY_MS` in lib/ledger.mts).
+const LOCK_RETRY_MS = 20;
 
-test('a contended supervisor lock is retried so the gate still denies within the wait', async () => {
+test('a contended supervisor lock is retried so the gate still denies within the wait', {
+  timeout: HANG_GUARD_MS,
+}, async () => {
   const r = await repo({ '.agents/hooked-rules/commit.md': RULE(`gates: ["${COMMIT_FILE}"]`, 'Commit types.\n') });
-  const stateDir = stateDirOf(r);
-  mkdirSync(stateDir, { recursive: true });
-  const toolDir = join(r.dir, '.agents', 'harness', 'holder');
-  mkdirSync(toolDir, { recursive: true });
-  writeFileSync(join(toolDir, 'handler.mjs'), HOLDER);
+  mkdirSync(stateDirOf(r), { recursive: true });
+  const clock = fakeClock(Date.now());
+  const handler = createHookedRulesHandler({ clock });
+  // The supervisor's lock, busy with another dispatch until the test frees it.
+  let busy = true;
+  let attempts = 0;
+  const lock = {
+    acquire: async () => {
+      attempts += 1;
+      return busy ? null : { release: async () => {} };
+    },
+  };
+  const commit = (message: string) =>
+    call(handler, r, shellBefore(`git commit -m "${message}"`), { lock, deadline: clock.now() + 5000 });
 
-  const holder = await startWorker(toolDir, { tool: 'holder' });
-  const rules = await startWorker(ASSETS.hookedRules, { tool: 'hooked-rules' });
-  try {
-    const held = holder.handle(
-      { type: 'turn.end', holdMs: 500 },
-      context(r, { stateDir, deadline: Date.now() + 10000 }),
-    );
-    await until(() => existsSync(join(stateDir, 'held')), 10000, 'the other worker holds the gate lock');
-    const started = Date.now();
-    const first = await rules.handle(
-      shellBefore('git commit -m "x"'),
-      context(r, { stateDir, deadline: Date.now() + 5000 }),
-    );
-    const elapsed = Date.now() - started;
-    assert.deepEqual(first, { deny: 'Commit types.' }, 'the gate is not skipped while the lock is busy');
-    assert.ok(elapsed >= 400 && elapsed < 3000, `the retry waits for the holder then denies (${elapsed} ms)`);
-    assert.equal(storedLedger(r).entries['commit.md'].state, 'pending', 'the denial is recorded under the lock');
-    await held;
-    const retry = await rules.handle(
-      shellBefore('git commit -m "y"'),
-      context(r, { stateDir, deadline: Date.now() + 5000 }),
-    );
-    assert.equal(retry, null, 'the retry passes');
-    assert.equal(storedLedger(r).entries['commit.md'].state, 'delivered');
-  } finally {
-    await rules.close();
-    await holder.close();
-  }
+  let settled = false;
+  const first = commit('x').finally(() => (settled = true));
+  await until(() => attempts > 0, HANG_GUARD_MS, 'the gate to ask for the busy lock');
+  await clock.advance(LOCK_RETRY_MS);
+  assert.equal(attempts, 2, 'a busy lock is asked for again after the retry interval');
+  assert.equal(settled, false, 'the gate is not skipped while the lock is busy');
+  assert.equal(existsSync(ledgerPath(r)), false, 'nothing is written without the lock');
+  busy = false;
+  await clock.advance(LOCK_RETRY_MS);
+  assert.equal(settled, true, 'the next retry wins the freed lock');
+  assert.deepEqual(await first, { deny: 'Commit types.' });
+  assert.equal(storedLedger(r).entries['commit.md'].state, 'pending', 'the denial is recorded under the lock');
+
+  assert.equal(await commit('y'), null, 'the retry passes');
+  assert.equal(storedLedger(r).entries['commit.md'].state, 'delivered');
 });
 
 test('a denial recorded after a compaction is confirmed by its retry in the same generation', async () => {
