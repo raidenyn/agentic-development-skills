@@ -20,15 +20,14 @@ export function isIdle(show) {
   return show.activeRunId === null && show.pendingBackgroundTasks === 0 && show.pendingRequestCount === 0;
 }
 
+const isPair = (p) => typeof p[0] === 'string' && typeof p[1] === 'string';
+
+/** The string options of the read-back as id and value; an option that is not a string (a boolean toggle) is left out. */
 function optionPairs(options) {
   if (Array.isArray(options)) {
-    const pairs = options.map((o) => (o !== null && typeof o === 'object' ? [o.id, o.value] : [null, null]));
-    return pairs.every(([id, value]) => typeof id === 'string' && typeof value === 'string') ? pairs : null;
+    return options.map((o) => (o !== null && typeof o === 'object' ? [o.id, o.value] : [null, null])).filter(isPair);
   }
-  if (options !== null && typeof options === 'object') {
-    const pairs = Object.entries(options);
-    return pairs.every(([, value]) => typeof value === 'string') ? pairs : null;
-  }
+  if (options !== null && typeof options === 'object') return Object.entries(options).filter(isPair);
   return null;
 }
 
@@ -42,9 +41,9 @@ export function readBackMatches(readBack, impl) {
   return Object.entries(impl.configure.options).every(([id, value]) => held.get(id) === value);
 }
 
-/** The word ready, whatever its case and punctuation. */
+/** The word ready, whatever its case and the punctuation and whitespace around it. */
 export function isReady(text) {
-  return text.toLowerCase().replace(/[^a-z0-9]/g, '') === 'ready';
+  return text.toLowerCase().replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, '') === 'ready';
 }
 
 function holdsLine(text, line) {

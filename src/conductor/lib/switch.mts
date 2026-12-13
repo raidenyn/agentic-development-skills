@@ -31,17 +31,16 @@ export function isIdle(show: ThreadShow): boolean {
   return show.activeRunId === null && show.pendingBackgroundTasks === 0 && show.pendingRequestCount === 0;
 }
 
+const isPair = (p: [unknown, unknown]): p is [string, string] => typeof p[0] === 'string' && typeof p[1] === 'string';
+
+/** The string options of the read-back as id and value; an option that is not a string (a boolean toggle) is left out. */
 function optionPairs(options: unknown): [string, string][] | null {
   if (Array.isArray(options)) {
-    const pairs = options.map((o) => (o !== null && typeof o === 'object' ? [o.id, o.value] : [null, null]));
-    return pairs.every(([id, value]) => typeof id === 'string' && typeof value === 'string')
-      ? (pairs as [string, string][])
-      : null;
+    return options
+      .map((o): [unknown, unknown] => (o !== null && typeof o === 'object' ? [o.id, o.value] : [null, null]))
+      .filter(isPair);
   }
-  if (options !== null && typeof options === 'object') {
-    const pairs = Object.entries(options);
-    return pairs.every(([, value]) => typeof value === 'string') ? (pairs as [string, string][]) : null;
-  }
+  if (options !== null && typeof options === 'object') return Object.entries(options).filter(isPair);
   return null;
 }
 
@@ -55,9 +54,9 @@ export function readBackMatches(readBack: ModelSelection | null, impl: Resolved)
   return Object.entries(impl.configure.options).every(([id, value]) => held.get(id) === value);
 }
 
-/** The word ready, whatever its case and punctuation. */
+/** The word ready, whatever its case and the punctuation and whitespace around it. */
 export function isReady(text: string): boolean {
-  return text.toLowerCase().replace(/[^a-z0-9]/g, '') === 'ready';
+  return text.toLowerCase().replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, '') === 'ready';
 }
 
 function holdsLine(text: string, line: string): boolean {

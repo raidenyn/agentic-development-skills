@@ -78,6 +78,15 @@ test('the read-back matches in object form and in array form', () => {
   assert.equal(readBackMatches(null, IMPL), false);
 });
 
+test('the read-back skips options that are not strings', () => {
+  const toggles = { fastMode: false, thinking: true, effort: 'high' };
+  assert.equal(readBackMatches({ ...OBJECT_FORM, options: toggles }, IMPL), true);
+  const array = [{ id: 'thinking', value: true }, { id: 'effort', value: 'high' }, null];
+  assert.equal(readBackMatches({ ...ARRAY_FORM, options: array }, IMPL), true);
+  assert.equal(readBackMatches({ ...OBJECT_FORM, options: { effort: true } }, IMPL), false);
+  assert.equal(readBackMatches({ ...OBJECT_FORM, options: 'high' }, IMPL), false);
+});
+
 test('a half-done result (sent: false) is retried', () => {
   assert.equal(afterSwitcher({ outcome: 'done', value: result({ sent: false }) }), 'retry');
 });
@@ -102,12 +111,15 @@ test('an idle thread needs no run, no background task and no request', () => {
 
 test('an idle check that ended idle confirms without the switcher having seen the end', () => {
   assert.deepEqual(confirmSwitch(result({ ended: false }), true, show(), IMPL, ID), { ok: true });
-  assert.equal(confirmSwitch(result({ ended: false }), false, show(), IMPL, ID).ok, false);
+  assert.deepEqual(confirmSwitch(result({ ended: false }), false, show(), IMPL, ID), {
+    ok: false,
+    detail: 'the switcher did not report configured, sent and ended, and the thread did not go idle',
+  });
 });
 
 test('a pending request keeps the switch unconfirmed', () => {
   const out = confirmSwitch(result(), false, show({ pendingRequestCount: 1 }), IMPL, ID);
-  assert.equal(out.ok, false);
+  assert.deepEqual(out, { ok: false, detail: 'the thread is not idle' });
 });
 
 test('a reply ready to an earlier attempt is not this attempt confirmed', () => {
@@ -129,29 +141,50 @@ test('an attempt id that only starts like this one is another attempt', () => {
       { role: 'assistant', text: 'ready' },
     ],
   });
-  assert.equal(confirmSwitch(result(), false, other, IMPL, ID).ok, false);
+  assert.deepEqual(confirmSwitch(result(), false, other, IMPL, ID), {
+    ok: false,
+    detail: 'the reply ready does not answer the message with Switch: r switch 2',
+  });
 });
 
 test('a provider or model other than the implement one is not confirmed', () => {
-  assert.equal(confirmSwitch(result(), false, show({ providerInstanceId: 'z' }), IMPL, ID).ok, false);
-  assert.equal(confirmSwitch(result(), false, show({ model: 'c' }), IMPL, ID).ok, false);
+  assert.deepEqual(confirmSwitch(result(), false, show({ providerInstanceId: 'z' }), IMPL, ID), {
+    ok: false,
+    detail: 'the thread runs z/b, not the implement model',
+  });
+  assert.deepEqual(confirmSwitch(result(), false, show({ model: 'c' }), IMPL, ID), {
+    ok: false,
+    detail: 'the thread runs a/c, not the implement model',
+  });
 });
 
 test('a read-back that is not the implement model is not confirmed', () => {
-  assert.equal(confirmSwitch(result({ readBack: null }), false, show(), IMPL, ID).ok, false);
+  assert.deepEqual(confirmSwitch(result({ readBack: null }), false, show(), IMPL, ID), {
+    ok: false,
+    detail: 'the read-back is not the implement model',
+  });
 });
 
 test('a newest message that is not the assistant saying ready is not confirmed', () => {
   const user = show({ messages: [{ role: 'user', text: FRESH }] });
-  assert.equal(confirmSwitch(result(), false, user, IMPL, ID).ok, false);
+  assert.deepEqual(confirmSwitch(result(), false, user, IMPL, ID), {
+    ok: false,
+    detail: 'the newest message is not the reply ready',
+  });
   const busy = show({
     messages: [
       { role: 'user', text: FRESH },
       { role: 'assistant', text: 'ready now' },
     ],
   });
-  assert.equal(confirmSwitch(result(), false, busy, IMPL, ID).ok, false);
-  assert.equal(confirmSwitch(result(), false, show({ messages: [] }), IMPL, ID).ok, false);
+  assert.deepEqual(confirmSwitch(result(), false, busy, IMPL, ID), {
+    ok: false,
+    detail: 'the newest message is not the reply ready',
+  });
+  assert.deepEqual(confirmSwitch(result(), false, show({ messages: [] }), IMPL, ID), {
+    ok: false,
+    detail: 'the newest message is not the reply ready',
+  });
 });
 
 test('isReady ignores case and punctuation', () => {
@@ -159,6 +192,8 @@ test('isReady ignores case and punctuation', () => {
   assert.equal(isReady('  READY!\n'), true);
   assert.equal(isReady('ready now'), false);
   assert.equal(isReady(''), false);
+  assert.equal(isReady('re ady'), false);
+  assert.equal(isReady('re-ady'), false);
 });
 
 test('sameModel compares instance, model and effort', () => {
