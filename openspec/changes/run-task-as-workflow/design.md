@@ -117,7 +117,7 @@ Payload: `{board, repo, issue, attempt, ready, project}`: the board URL, `owner/
 - the task is trusted by today's trust rule;
 - the repository passes today's checks of Preflight, Repositories: the default branch exists and the agent has push permission;
 - the `origin` remote of the project folder names `github.com/<repo>`, case ignored. Only the host and path are compared and kept; the URL itself is never journaled;
-- the plan model resolves;
+- the plan, implement and switch models resolve;
 - no thread of the project is titled with the launch key (`t3 thread list --project <folder> --json`). A failed search fails closed.
 
 Any failure returns the reason, and the run ends with `stop`, writing nothing. On success `look` returns the claim facts:
@@ -132,7 +132,7 @@ Any failure returns the reason, and the run ends with `stop`, writing nothing. O
 **Ledger.** The run's ledger is the store entry `project-conductor/claim/<run id>`. Only this run writes it. It holds:
 - `facts`;
 - `intents`, a list of names;
-- `release`, a list of `{write, state: "started" | "done", at}` entries.
+- `release`, an object `{baseline?, entries, stamp?}`: `entries` is a list of `{write, state: "started" | "done", at}`.
 
 `claim-facts` stores the facts from `look` before any board write. It is an `owned` step with the intent `facts` and no board write. From then on, every decision, `onEnd`'s included, compares the board with these facts and never recomputes a value from mutable issue data.
 
@@ -210,7 +210,7 @@ The release's expected snapshot is the stored baseline with the target of every 
 - no pull request from the facts' branch, and no closing pull request of the issue that is not cross-repository (today's Repair row 10);
 - for `r1`, no commit on the branch beyond the default branch.
 
-A read error is not a failed check: it throws, the ledger stays, and the engine runs `onEnd` again. Only a read that succeeds and shows a value the snapshot does not explain keeps the claim: it writes nothing more and deletes the ledger. The same holds for the first acquisition read.
+A read error is not a failed check: it throws, the ledger stays, and the engine runs `onEnd` again. Only a read that succeeds and shows a value the snapshot does not explain keeps the claim: it writes nothing more. A claim kept before the baseline is stored deletes the ledger; once the baseline is stored, a kept claim keeps the ledger for the owner. The same holds for the first acquisition read.
 
 Otherwise the write is recorded as `started`, with its time. Then it is made, read back, and recorded as `done`; after `r4b`, the new stamp is stored with it.
 
@@ -357,7 +357,7 @@ import { definition } from './project-conductor/conductor.mjs';
 export default T3.workflow(definition.name, definition.options(), definition.body());
 ```
 
-and writes `<dir>/project-conductor/install.json` with the installed files and their SHA-256. A second install removes files the record lists that the new set does not hold. `install` and `remove` refuse while `t3 workflow list` shows an unfinished run of `project-conductor-task`, since the docs keep a changed body away from running runs; after an install over an older one, the person restarts the T3 server, since a changed helper in the subfolder may need it. `check(dir)` reports a missing, differing or extra file against the skill's files; `remove(dir)` removes the entry, the folder and the record. `<dir>` defaults to `T3CODE_WORKFLOWS` or `<T3 home>/workflows`.
+and writes `<dir>/project-conductor/install.json` with the installed files and their SHA-256. A second install removes files the record lists that the new set does not hold. `install` and `remove` refuse while `t3 workflow list` shows an unfinished run of `project-conductor-task`, or while `t3 workflow store list project-conductor/claim/` shows an entry, since the docs keep a changed body away from running runs; after an install over an older one, the person restarts the T3 server, since a changed helper in the subfolder may need it. `check(dir)` reports a missing, differing or extra file against the skill's files; `remove(dir)` removes the entry, the folder and the record. `<dir>` defaults to `T3CODE_WORKFLOWS` or `<T3 home>/workflows`.
 
 ### D12. `task-run` on the workflow path
 
