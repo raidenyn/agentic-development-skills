@@ -397,6 +397,34 @@ test('readLook keeps the origin match and never the URL', async () => {
   assert.ok(git.calls.some((c) => c === `-C ${input.project} remote get-url origin`));
 });
 
+test('readLook reads a folder with no origin as no match', async () => {
+  const { deps: d } = deps('x');
+  const input = {
+    ...INPUT,
+    board: 'https://github.com/orgs/raidenyn-shadow/projects/1',
+    repo: boardState().repo.nameWithOwner,
+    issue: 1,
+  };
+  for (const stderr of ["error: No such remote 'origin'", "fatal: cannot change to '/p': No such file or directory"]) {
+    const git = fakeCaller([[/./, { code: stderr.startsWith('error') ? 2 : 128, stderr }]]);
+    assert.equal((await readLook({ ...d, git }, input)).originMatches, false, stderr);
+  }
+});
+
+test('readLook throws on a timed-out or unknown failed git call', async () => {
+  const { deps: d } = deps('x');
+  const input = {
+    ...INPUT,
+    board: 'https://github.com/orgs/raidenyn-shadow/projects/1',
+    repo: boardState().repo.nameWithOwner,
+    issue: 1,
+  };
+  const timedOut = fakeCaller([[/./, { code: null, timedOut: true }]]);
+  await assert.rejects(readLook({ ...d, git: timedOut }, input), /git remote get-url: exit null \(time limit\)/);
+  const unknown = fakeCaller([[/./, { code: 129, stderr: 'error: unknown option' }]]);
+  await assert.rejects(readLook({ ...d, git: unknown }, input), /git remote get-url: exit 129: error: unknown option/);
+});
+
 test('readLook turns a failed thread search into an error value and a failed git call into no match', async () => {
   const { deps: d } = deps('x', 'fail');
   const gitFail = fakeCaller([[/./, { code: 128, stderr: 'fatal: not a git repository' }]]);

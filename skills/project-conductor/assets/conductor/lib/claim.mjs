@@ -14,6 +14,7 @@ import {
   setOption,
   setText,
 } from './board.mjs';
+import { fail } from './github.mjs';
 import { emptyLedger } from './ledger.mjs';
 import { launchKey, branchName } from './run-key.mjs';
 import { answerBrief, applyBrief, continueBrief, loadTemplates, startBrief } from './messages.mjs';
@@ -46,9 +47,14 @@ export function originMatches(url, repo) {
   return m !== null && m[1].toLowerCase() === 'github.com' && m[2].toLowerCase() === repo.toLowerCase();
 }
 
+const NO_ORIGIN_ANSWERS = [/No such remote/, /not a git repository/, /cannot change to/];
+
+/** Whether the folder's origin names the repository; a folder with no origin does not, and any other git failure throws. */
 async function originOf(deps, folder, repo) {
   const r = await deps.git(['-C', folder, 'remote', 'get-url', 'origin']);
-  return r.code === 0 && originMatches(r.stdout, repo);
+  if (r.code === 0) return originMatches(r.stdout, repo);
+  if (r.code !== null && !r.timedOut && NO_ORIGIN_ANSWERS.some((p) => p.test(r.stderr))) return false;
+  fail('git remote get-url', r);
 }
 
 async function threadsOf(deps, folder, key) {

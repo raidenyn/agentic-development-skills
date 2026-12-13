@@ -135,7 +135,7 @@ test('parseBoardUrl throws on anything else', () => {
 const BOARD = 'https://github.com/users/raidenyn-shadow/projects/6';
 const READY_README = '{"data":{"owner":{"projectV2":{"readme":"hello\\n<!-- project-conductor -->"}}}}';
 
-function boardCaller(fields: string | { code: number; stderr: string }) {
+function boardCaller(fields: string | { code: number | null; stderr: string; timedOut?: boolean }) {
   const fieldList = typeof fields === 'string' ? { stdout: fields } : fields;
   return fakeCaller([
     [/^project view 6 --owner raidenyn-shadow --format json --jq \.id$/, { stdout: `${PROJECT}\n` }],
@@ -212,12 +212,37 @@ test('readBoard matches option names exactly, case included', async () => {
   });
 });
 
-test('readBoard turns a failed field list into the whole-board gap', async () => {
-  const gh = boardCaller({ code: 1, stderr: 'missing scope' });
-  const result = await readBoard(gh, BOARD);
-  assert.deepEqual(result.fields, {
-    gap: 'Give the agent account access to the board, with the `project` token scope. (gh project field-list: exit 1)',
-  });
+const NO_ACCESS_ANSWERS = [
+  'error: your authentication token is missing required scopes [read:project]\nTo request it, run:  gh auth refresh -s read:project',
+  'GraphQL: Could not resolve to a ProjectV2 with the number 6. (user.projectV2)',
+  "GraphQL: Could not resolve to a User with the login of 'raidenyn-shadow'. (user)",
+  "GraphQL: Could not resolve to an Organization with the login of 'o'. (organization)",
+  'GraphQL: Your token has not been granted the required scopes to execute this query. (INSUFFICIENT_SCOPES)',
+  'GraphQL: Resource not accessible by personal access token (user.projectV2)',
+];
+
+test('readBoard turns an access answer of the field list into the whole-board gap', async () => {
+  for (const stderr of NO_ACCESS_ANSWERS) {
+    const result = await readBoard(boardCaller({ code: 1, stderr }), BOARD);
+    assert.deepEqual(
+      result.fields,
+      {
+        gap: 'Give the agent account access to the board, with the `project` token scope. (gh project field-list: exit 1)',
+      },
+      stderr,
+    );
+  }
+});
+
+test('readBoard throws on a timed-out or otherwise failed field list', async () => {
+  const timedOut = { code: null, stderr: '', timedOut: true };
+  await assert.rejects(readBoard(boardCaller(timedOut), BOARD), /gh project field-list: exit null \(time limit\)/);
+  const other = { code: 1, stderr: 'GraphQL: API rate limit exceeded for user ID 1.' };
+  await assert.rejects(readBoard(boardCaller(other), BOARD), /gh project field-list: exit 1: GraphQL: API rate limit/);
+  const network = { code: 1, stderr: 'error connecting to api.github.com' };
+  await assert.rejects(readBoard(boardCaller(network), BOARD), CommandError);
+  const scopeTimedOut = { code: null, stderr: 'missing required scopes', timedOut: true };
+  await assert.rejects(readBoard(boardCaller(scopeTimedOut), BOARD), CommandError);
 });
 
 test('readBoard throws on a failed id read, GraphQL errors and a missing board', async () => {

@@ -1,6 +1,14 @@
 import { CommandError, decodeGraphql, decodeJson, fail, isNotFound } from './github.mts';
 import { threadsTitled } from './server.mts';
-import type { BoardField, BoardItem, Caller, ClaimFacts, FieldIds, IssueContent } from './conductor.types.mts';
+import type {
+  BoardField,
+  BoardItem,
+  CallResult,
+  Caller,
+  ClaimFacts,
+  FieldIds,
+  IssueContent,
+} from './conductor.types.mts';
 
 const BOARD_URL = /^https:\/\/github\.com\/(users|orgs)\/([^/\s]+)\/projects\/(\d+)(?:\/views\/\d+)?\/?$/;
 const CHANGE_FILE = /^openspec\/changes\/([^/]+)\/.+/;
@@ -123,6 +131,18 @@ const FIELD_GAPS: [string, string][] = [
   ['Run thread', 'Add the field to the board, or run the onboarding procedure of project-conductor.'],
 ];
 const NO_ACCESS = 'Give the agent account access to the board, with the `project` token scope.';
+const NO_ACCESS_ANSWERS = [
+  /Could not resolve to a ProjectV2 /,
+  /Could not resolve to an? (?:User|Organization) /,
+  /missing required scopes/,
+  /INSUFFICIENT_SCOPES/,
+  /Resource not accessible by/,
+];
+
+/** Exit 1 with an answer that names a board the token cannot see or a missing scope; any other failure is not a business state. */
+function isNoAccess(r: CallResult): boolean {
+  return r.code === 1 && !r.timedOut && NO_ACCESS_ANSWERS.some((p) => p.test(r.stderr));
+}
 
 const byName = (fields: BoardField[], name: string): BoardField | undefined => fields.find((f) => f.name === name);
 const optionId = (fields: BoardField[], name: string, option: string): string | undefined =>
@@ -155,7 +175,7 @@ function toFieldIds(fields: BoardField[]): FieldIds {
 async function readFields(gh: Caller, login: string, number: number): Promise<FieldIds | { gap: string }> {
   const name = 'gh project field-list';
   const r = await gh(['project', 'field-list', String(number), '--owner', login, '--limit', '100', '--format', 'json']);
-  if (r.code !== 0) return { gap: `${NO_ACCESS} (${name}: exit ${r.code})` };
+  if (isNoAccess(r)) return { gap: `${NO_ACCESS} (${name}: exit ${r.code})` };
   const body = decodeJson(name, r) as { fields?: BoardField[] } | null;
   if (!Array.isArray(body?.fields)) throw new CommandError(`${name}: unexpected answer`);
   const gaps = fieldGaps(body.fields);
