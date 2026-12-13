@@ -9,9 +9,9 @@
 
 - **Branch**: `feat/openspec-ff-issue-183`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/agentic-development-skills/pull/191`
+- **Archive**: `openspec/changes/archive/2026-12-13-tests-without-wall-clock/`, specs synced: yes
 
 ---
 
