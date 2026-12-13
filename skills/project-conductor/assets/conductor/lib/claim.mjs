@@ -1,8 +1,10 @@
 // Generated from src/conductor/lib/claim.mts by scripts/build.mts. Do not edit.
 import { createHash } from 'node:crypto';
-import { agentLogin, launchKeyThreads, readBoard, readRepo, rereadIssue } from './board.mjs';
+import { agentLogin, launchKeyThreads, readBoard, readReadmeById, readRepo, rereadIssue } from './board.mjs';
 import { launchKey, branchName } from './run-key.mjs';
+import { answerBrief, applyBrief, continueBrief, loadTemplates, startBrief } from './messages.mjs';
 import { resolveCell } from './models.mjs';
+import { findPullRequest } from './pr.mjs';
 import { environmentId } from './server.mjs';
 import { gapMessage, namesServer, parseSettings } from './settings.mjs';
 
@@ -198,7 +200,10 @@ function threadGap(r, input) {
   return r.threads.length > 0 ? `taken: thread ${launchKey(input.repo, input.issue, input.attempt)}` : null;
 }
 
-function snapshotOf(item) {
+const linkedNames = (item) => item.content.linkedBranches.nodes.flatMap((b) => (b.ref === null ? [] : [b.ref.name]));
+
+/** The claim fields of `item`, with `branches` as the branch field. */
+export function snapshotOf(item, branches) {
   const c = item.content;
   return {
     assignees: c.assignees.nodes.map((a) => a.login),
@@ -207,7 +212,7 @@ function snapshotOf(item) {
     attempt: item.attempt?.number ?? null,
     runPhase: item.runPhase?.name ?? null,
     runThread: item.runThread?.text ?? null,
-    branches: c.linkedBranches.nodes.flatMap((b) => (b.ref === null ? [] : [b.ref.name])),
+    branches,
   };
 }
 
@@ -238,7 +243,7 @@ function factsOf(r, input) {
     project: input.project,
     fields: r.fields,
     revision: { bodySha256: sha256(item.content.body), lastEditId: r.editIds[0] ?? null },
-    before: snapshotOf(item),
+    before: snapshotOf(item, linkedNames(item)),
   };
 }
 
@@ -254,4 +259,184 @@ export function admission(read, input, facts) {
   if (failed !== null) return failed;
   const same = sha256(itemOf(read).content.body) === facts.revision.bodySha256;
   return same && (read.editIds[0] ?? null) === facts.revision.lastEditId ? null : BODY_CHANGED;
+}
+
+const sortedSet = (names) => [...new Set(names)].sort();
+
+const SPECS = {
+  assign: (f) => ({
+    field: 'assignees',
+    before: sortedSet(f.before.assignees),
+    target: sortedSet([...f.before.assignees, f.agent]),
+  }),
+  status: () => ({ field: 'status', before: 'Ready', target: 'In progress' }),
+  attempt: (f) => ({ field: 'attempt', before: null, target: f.attempt }),
+  phase: () => ({ field: 'runPhase', before: null, target: 'plan' }),
+  branch: (f) => ({ field: 'branches', before: sortedSet(f.before.branches), target: [f.branch] }),
+  'run-thread': (_f, value) => ({ field: 'runThread', before: null, target: value ?? null }),
+  'phase-implement': () => ({ field: 'runPhase', before: 'plan', target: 'implement' }),
+  'phase-care': () => ({ field: 'runPhase', before: 'implement', target: 'care' }),
+};
+
+/** The D6 table row of `t`; `value` is the thread id of `run-thread`. */
+export function transitionSpec(t, facts, value) {
+  return { t, ...SPECS[t](facts, value) };
+}
+
+const applyTarget = (snap, spec) => ({
+  ...snap,
+  [spec.field]: spec.target,
+});
+
+/** The facts' before-state with the target of each done transition applied in order; the latest per field wins. */
+export function expectedSnapshot(facts, done) {
+  return done.reduce(
+    (snap, d) => applyTarget(snap, transitionSpec(d.t, facts, d.value)),
+    structuredClone(facts.before),
+  );
+}
+
+/** The claimed branch (design D6, the branch field after the pull request), or `'ambiguous'`. */
+export function claimedBranches(item, repo, branchDone) {
+  const linked = linkedNames(item);
+  if (linked.length > 0) return linked;
+  if (!branchDone) return [];
+  const closing = item.content.closedByPullRequestsReferences;
+  if (closing.totalCount > closing.nodes.length) return 'ambiguous';
+  const own = closing.nodes.filter((p) => !p.isCrossRepository && p.headRepository?.nameWithOwner === repo);
+  const heads = sortedSet(own.map((p) => p.headRefName));
+  return heads.length > 1 ? 'ambiguous' : heads;
+}
+
+const GUARD_FIELDS = [
+  ['assignees', 'assignees'],
+  ['status', 'Status'],
+  ['attempt', 'Attempt'],
+  ['runPhase', 'Run phase'],
+  ['runThread', 'Run thread'],
+  ['branches', 'branch'],
+];
+const show = (value) => JSON.stringify(value);
+
+/** Sets compare sorted; Status by name, with the stamp only where the value is Ready. */
+function holds(field, actual, value, stamp) {
+  if (field === 'assignees' || field === 'branches') {
+    return show(sortedSet(actual[field])) === show(sortedSet(value));
+  }
+  if (field === 'status') return actual.status === value && (value !== 'Ready' || actual.statusStamp === stamp);
+  return actual[field] === value;
+}
+
+function fieldReason(actual, expected, current) {
+  const stamp = expected.statusStamp;
+  for (const [field, label] of GUARD_FIELDS) {
+    const spec = current?.spec.field === field ? current.spec : null;
+    if (spec === null) {
+      if (!holds(field, actual, expected[field], stamp)) {
+        return `${label} is ${show(actual[field])}, expected ${show(expected[field])}`;
+      }
+      continue;
+    }
+    if (holds(field, actual, spec.before, stamp)) continue;
+    if (current.intentRecorded && holds(field, actual, spec.target, stamp)) continue;
+    const allowed = current.intentRecorded ? ` or ${show(spec.target)}` : '';
+    return `${label} is ${show(actual[field])}, expected ${show(spec.before)}${allowed}`;
+  }
+  return null;
+}
+
+function identityReason(read, item, facts) {
+  if (item.id !== facts.itemId) return 'not the claimed item';
+  if (item.content.id !== facts.issueId) return 'not the claimed issue';
+  if (item.isArchived) return 'item archived';
+  const same = sha256(item.content.body) === facts.revision.bodySha256;
+  return same && (read.editIds[0] ?? null) === facts.revision.lastEditId ? null : BODY_CHANGED;
+}
+
+const refuse = (reason, closedOrGone = false) => ({ ok: false, reason, closedOrGone });
+
+/** Pure: closed or gone first, then the item, the revision, the settings and every claim field. */
+export function judgeGuard(read, facts, done, current) {
+  if (read.items.length !== 1) {
+    return refuse(read.items.length === 0 ? 'item not on the board' : 'issue sits on the board more than once');
+  }
+  const item = read.items[0];
+  if (item.content.state !== 'OPEN') return refuse('issue is closed', true);
+  const branchDone = done.some((d) => d.t === 'branch');
+  const branches = claimedBranches(item, facts.repo, branchDone);
+  if (branches === 'ambiguous') return refuse('the claimed branch is ambiguous');
+  if (branchDone && branches.length === 0) return refuse(`the branch ${facts.branch} is gone`, true);
+  const reason =
+    identityReason(read, item, facts) ??
+    checkSettings(read) ??
+    fieldReason(snapshotOf(item, branches), expectedSnapshot(facts, done), current);
+  return reason === null ? { ok: true, item } : refuse(reason);
+}
+
+async function readGuard(deps, facts) {
+  const [readme, env, reread] = await Promise.all([
+    readReadmeById(deps.gh, facts.projectId),
+    environmentId(deps.readFile, deps.t3Home),
+    rereadIssue(deps.gh, facts.repo, facts.issue, facts.projectId),
+  ]);
+  return { settings: parseSettings(readme), environmentId: env, items: reread.items, editIds: reread.editIds };
+}
+
+/** After phase-implement, a closed issue or a gone branch whose pull request merged is the merged route. */
+async function failed(deps, facts, done, judged) {
+  if (judged.closedOrGone && done.some((d) => d.t === 'phase-implement')) {
+    const found = await findPullRequest(deps.gh, facts);
+    if (found.kind === 'one' && found.pr.state === 'MERGED') {
+      return { kind: 'merged', url: found.pr.url, number: found.pr.number };
+    }
+  }
+  return { kind: 'fail', reason: judged.reason };
+}
+
+async function guarded(deps, facts, done, current) {
+  const read = await readGuard(deps, facts);
+  const judged = judgeGuard(read, facts, done, current);
+  const outcome = judged.ok ? { kind: 'pass', item: judged.item } : await failed(deps, facts, done, judged);
+  return { outcome, read };
+}
+
+/** Rereads the item, the issue and the readme, and judges them against the facts and the done transitions. */
+export async function guard(deps, facts, done, current) {
+  return (await guarded(deps, facts, done, current)).outcome;
+}
+
+const roleOf = (turn) => {
+  if (turn.brief === 'start') return 'plan';
+  return turn.brief === 'apply' ? 'implement' : turn.phase;
+};
+
+const changed = (a, b) =>
+  a.engine.instanceId !== b.engine.instanceId || a.engine.model !== b.engine.model || a.effort !== b.effort;
+
+function briefOf(t, base, model, s, turn) {
+  switch (turn.brief) {
+    case 'start':
+      return startBrief(t, base, model, s);
+    case 'apply':
+      return applyBrief(t, base, model, s, turn.head, turn.change);
+    case 'answer':
+      return answerBrief(t, base, turn.phase, turn);
+    case 'continue':
+      return continueBrief(t, base, turn.phase, turn.waitedFor);
+  }
+}
+
+/** The guard of a turn: no `current`, then the turn's model and its brief from the same read. */
+export async function turnGuard(deps, facts, done, base, turn) {
+  const { outcome, read } = await guarded(deps, facts, done, null);
+  if (outcome.kind !== 'pass') return outcome;
+  const role = roleOf(turn);
+  const settings = read.settings.settings;
+  const resolved = await resolveCell(role, settings.model[role], deps.readFile, deps.t3Home);
+  if (!resolved.ok) return { kind: 'fail', reason: `${role} model: ${resolved.gap}` };
+  const model = resolved.value;
+  const cutoff = turn.brief === 'apply' && turn.first ? deps.now().toISOString() : null;
+  if (turn.brief === 'apply' && changed(model, turn.confirmed)) return { kind: 'reswitch', model, cutoff };
+  const templates = await loadTemplates(deps.readFile, deps.templatesDir);
+  return { kind: 'turn', brief: briefOf(templates, base, model, settings, turn), model, cutoff };
 }

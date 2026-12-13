@@ -547,3 +547,42 @@ export type LookBase = Omit<LookRead, 'threads' | 'models'>;
 export type LookCheck = (read: LookBase, input: RunInput) => string | null;
 /** The look's journaled value holds no BoardItem, so no issue body and no edit history. */
 export type LookOutcome = { ok: true; facts: ClaimFacts } | { ok: false; reason: string };
+
+/** One transition of the D6 table: its field, the value before it and the value it writes. */
+export interface TransitionSpec {
+  t: Transition;
+  field: keyof ClaimSnapshot;
+  before: unknown;
+  target: unknown;
+}
+/** The transition an owned step is about to make, and whether its intent is in the ledger. */
+export interface Current {
+  spec: TransitionSpec;
+  intentRecorded: boolean;
+}
+/** What a guard reads: the settings, the server's id and the issue's items with its edit ids. */
+export interface GuardRead {
+  settings: ParsedSettings;
+  environmentId: string;
+  items: BoardItem[];
+  editIds: string[];
+}
+export type JudgedGuard = { ok: true; item: BoardItem } | { ok: false; reason: string; closedOrGone: boolean };
+/** The turn's brief and model; `cutoff` is set on the first apply turn. */
+export interface TurnGuardValue {
+  kind: 'turn';
+  brief: string;
+  model: Resolved;
+  cutoff: string | null;
+}
+export type TurnGuardOutcome =
+  | TurnGuardValue
+  | { kind: 'fail'; reason: string }
+  | { kind: 'merged'; url: string; number: number }
+  | { kind: 'reswitch'; model: Resolved; cutoff: string | null };
+/** The template of a turn and its inputs. */
+export type TurnSpec =
+  | { brief: 'start' }
+  | { brief: 'apply'; head: string; change: string; confirmed: Resolved; first: boolean }
+  | { brief: 'answer'; phase: Phase; question: string; answer: string; answeredBy: string; takeover: boolean }
+  | { brief: 'continue'; phase: Phase; waitedFor: string };

@@ -173,6 +173,17 @@ async function readReadme(gh, root, login, number) {
   return typeof board.readme === 'string' ? board.readme : '';
 }
 
+const README_BY_ID = 'query($project: ID!) { node(id: $project) { ... on ProjectV2 { readme } } }';
+
+/** The board readme by the project node id, as the guards read it from the claim facts. */
+export async function readReadmeById(gh, projectId) {
+  const name = 'gh api graphql';
+  const args = ['api', 'graphql', '-f', `query=${README_BY_ID}`, '-f', `project=${projectId}`];
+  const board = decodeGraphql(name, await gh(args)).node;
+  if (board === null || board === undefined) throw new CommandError(`${name}: the board was not found`);
+  return typeof board.readme === 'string' ? board.readme : '';
+}
+
 /** The board's node id, its readme and its run fields; a missing field or option is a `gap` with the wording of Preflight. */
 export async function readBoard(gh, board) {
   const { root, login, number } = parseBoardUrl(board);

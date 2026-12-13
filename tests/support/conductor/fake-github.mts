@@ -194,6 +194,8 @@ function rereadIssue(s: FakeBoardState): object {
 }
 
 const readmeAnswer = (s: FakeBoardState): object => ({ data: { owner: { projectV2: { readme: s.readme } } } });
+/** `node(id: $project) { ... on ProjectV2 { readme } }`, as onboarding-github.md reads a board by its node id. */
+const readmeByIdAnswer = (s: FakeBoardState): object => ({ data: { node: { readme: s.readme } } });
 const projectView = (s: FakeBoardState): object => ({ id: s.projectId, title: 'Board' });
 const fieldList = (s: FakeBoardState): object => ({ fields: s.fields, totalCount: s.fields.length });
 const repoInfo = (s: FakeBoardState): object => ({
@@ -348,6 +350,11 @@ function deleteRef(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer 
 
 const TABLE: Entry[] = [
   { name: 'reread', match: /^api graphql -f query=[\s\S]*projectItems/, answer: rereadIssue },
+  {
+    name: 'readme-node',
+    match: /^api graphql -f query=[\s\S]*node\(id: \$project\)[\s\S]*readme/,
+    answer: readmeByIdAnswer,
+  },
   { name: 'readme', match: /^api graphql -f query=[\s\S]*readme/, answer: readmeAnswer },
   { name: 'project-view', match: /^project view \d+ /, answer: projectView },
   { name: 'field-list', match: /^project field-list /, answer: fieldList },
