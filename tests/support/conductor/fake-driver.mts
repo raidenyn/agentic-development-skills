@@ -59,7 +59,7 @@ async function answer(op: Named, store: LedgerStore, script: Script): Promise<un
 }
 
 /** Runs `step` closures and `owned` ops (through runOwned on `store`, with the op's `record`) for real, answers the rest from `script`; an unscripted name throws, except: `sleep` resolves `undefined` with no script entry, `name` resolves `undefined` and is not added to `names`, and `stop` sets `end` to `{outcome: 'stopped', reason}` and ends the drive. */
-export async function drive(
+export function drive(
   input: RunInput,
   runId: string,
   deps: Deps,
@@ -67,7 +67,16 @@ export async function drive(
   script: Script,
   journal: Map<string, unknown> = new Map(),
 ): Promise<Driven> {
-  const gen = taskRun(input, runId, deps);
+  return driveOps(taskRun(input, runId, deps), store, script, journal);
+}
+
+/** Drives any generator of ops as `drive` does; a name used twice in one drive throws, as the engine's journal would replay it. */
+export async function driveOps(
+  gen: Generator<Op, RunEnd, unknown>,
+  store: LedgerStore,
+  script: Script,
+  journal: Map<string, unknown> = new Map(),
+): Promise<Driven> {
   const driven: Driven = { names: [], ops: [], end: null, journal: new Map(journal) };
   let last: unknown;
   for (;;) {
@@ -79,6 +88,7 @@ export async function drive(
     driven.ops.push(op);
     if (op.op === 'stop') return { ...driven, end: { outcome: 'stopped', reason: op.reason } };
     if (op.op === 'name') continue;
+    if (driven.names.includes(op.name)) throw new Error(`fake driver: op name ${op.name} used twice`);
     driven.names.push(op.name);
     last = driven.journal.has(op.name) ? driven.journal.get(op.name) : await answer(op, store, script);
     driven.journal.set(op.name, last);
