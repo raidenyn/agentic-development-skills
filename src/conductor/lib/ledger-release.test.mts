@@ -8,7 +8,7 @@ import {
 } from '../../../tests/support/conductor/fake-github.mts';
 import { fakeCaller, fakeClock, fakeStore } from '../../../tests/support/conductor/fakes.mts';
 import type { ClaimFacts, Deps, FieldIds, Intent, Ledger, ReleaseEntry, Transition } from './conductor.types.mts';
-import { emptyLedger, onEndAction, releaseOnCancel } from './ledger.mts';
+import { emptyLedger, onEndAction, readRelease, releaseDecision, releaseOnCancel } from './ledger.mts';
 import { expectedSnapshot } from './snapshot.mts';
 
 const READY = '2026-12-13T04:19:46Z';
@@ -201,13 +201,33 @@ test('cancel before any commit deletes the branch, resets Run phase, Attempt and
 
 // ---- a claim kept before the baseline ----
 
-const KEPT: [string, (w: World) => void][] = [
-  ['commits on the branch', (w) => (w.state.compare[BRANCH] = { aheadBy: 1, files: [] })],
-  ['a Run thread', (w) => (w.state.item.fields.runThread = { text: 'thread-1' })],
-  ['a launch-key thread', (w) => w.threads.push({ threadId: 'thread-1', title: w.facts.launchKey })],
-  ['Status Backlog', (w) => (w.state.item.fields.status = { name: 'Backlog', updatedAt: CLAIMED_AT })],
-  ['a pull request from the branch that does not close the issue', (w) => w.state.prs.push(pr({}))],
-  ['a closing pull request with no branch', (w) => w.state.prs.push(pr({ headRefName: 'fix/other', closes: true }))],
+const KEPT: [string, (w: World) => void, string][] = [
+  [
+    'commits on the branch',
+    (w) => (w.state.compare[BRANCH] = { aheadBy: 1, files: [] }),
+    `the branch ${BRANCH} has 1 commit beyond main`,
+  ],
+  ['a Run thread', (w) => (w.state.item.fields.runThread = { text: 'thread-1' }), 'Run thread is set: thread-1'],
+  [
+    'a launch-key thread',
+    (w) => w.threads.push({ threadId: 'thread-1', title: w.facts.launchKey }),
+    'a thread is titled raidenyn-shadow/conductor-workflow-scratch#1 attempt 1',
+  ],
+  [
+    'Status Backlog',
+    (w) => (w.state.item.fields.status = { name: 'Backlog', updatedAt: CLAIMED_AT }),
+    'Status is "Backlog", expected "Ready" or "In progress"',
+  ],
+  [
+    'a pull request from the branch that does not close the issue',
+    (w) => w.state.prs.push(pr({})),
+    `a pull request from ${BRANCH}`,
+  ],
+  [
+    'a closing pull request with no branch',
+    (w) => w.state.prs.push(pr({ headRefName: 'fix/other', closes: true })),
+    'closing pull request #5 is not cross-repository',
+  ],
   [
     'ten cross-repository closing pull requests of eleven',
     (w) => {
@@ -218,14 +238,17 @@ const KEPT: [string, (w: World) => void][] = [
         );
       }
     },
+    'the closing pull requests overflow',
   ],
 ];
 
 test('a claim the board does not explain is kept with no write, and the ledger is deleted', async () => {
-  for (const [name, arrange] of KEPT) {
+  for (const [name, arrange, reason] of KEPT) {
     const w = world();
     claimAll(w);
     arrange(w);
+    const decided = releaseDecision(ledgerOf(w, ALL_INTENTS), await readRelease(w.deps, w.facts));
+    assert.deepEqual(decided, { kind: 'keep', reason, keepLedger: false }, name);
     const store = trackedStore(w, ledgerOf(w, ALL_INTENTS));
     assert.equal(await releaseOnCancel(w.deps, store), 'kept', name);
     assert.deepEqual(w.gh.writes(), [], name);
@@ -313,6 +336,65 @@ test('a resume between r4a and r4b finds Status empty, guards again and sets Rea
 });
 
 const writeOf = (l: Ledger, write: ReleaseEntry['write']) => l.release.entries.find((e) => e.write === write);
+
+/** A ledger after r4a, with r4b started at 04:58:10 and the assignment and Status acquired. */
+function r4bStarted(w: World) {
+  const done = (write: ReleaseEntry['write']): ReleaseEntry => ({ write, state: 'done', at: '2026-12-13T04:58:00Z' });
+  const baseline = {
+    snapshot: expectedSnapshot(w.facts, [{ t: 'assign' }, { t: 'status' }]),
+    acquired: CLAIM.slice(0, 2),
+  };
+  const entries: ReleaseEntry[] = [done('r4a'), { write: 'r4b', state: 'started', at: '2026-12-13T04:58:10Z' }];
+  w.state.item.issue.assignees = [AGENT];
+  return trackedStore(w, ledgerOf(w, ['facts', 'assign', 'status'], { baseline, entries }));
+}
+
+test('a resume that finds the started r4b made stores its Ready stamp without writing it again', async () => {
+  const w = world('2026-12-13T04:59:30Z');
+  const made = '2026-12-13T04:58:12Z';
+  w.state.item.fields.status = { name: 'Ready', updatedAt: made };
+  const store = r4bStarted(w);
+  assert.equal(await releaseOnCancel(w.deps, store), 'released');
+  const lines = writeLines(w);
+  assert.deepEqual(w.gh.writes(), [lines.r6]);
+  const doneR4b = store.history.find((l) => writeOf(l, 'r4b')?.state === 'done');
+  assert.equal(doneR4b?.release.stamp, made);
+  assert.equal(store.value, null);
+});
+
+test('a resume that finds the started r4b neither made nor at its before-state keeps the ledger with no write', async () => {
+  const w = world('2026-12-13T04:59:30Z');
+  w.state.item.fields.status = { name: 'Backlog', updatedAt: '2026-12-13T04:58:20Z' };
+  const store = r4bStarted(w);
+  assert.equal(await releaseOnCancel(w.deps, store), 'kept-ledger');
+  assert.deepEqual(w.gh.writes(), []);
+  assert.ok(!w.events.includes('remove'));
+  assert.equal(writeOf(store.value!, 'r4b')?.state, 'started');
+});
+
+test('a read error after the baseline rejects and leaves the stored ledger as it was', async () => {
+  const w = world();
+  claimAll(w);
+  const baseline = {
+    snapshot: expectedSnapshot(
+      w.facts,
+      CLAIM.map((t) => ({ t })),
+    ),
+    acquired: CLAIM,
+  };
+  const entries: ReleaseEntry[] = [{ write: 'r1', state: 'done', at: '2026-12-13T04:58:00Z' }];
+  const initial = ledgerOf(w, ALL_INTENTS, { baseline, entries });
+  const gh = w.deps.gh;
+  w.deps.gh = async (args, opts) =>
+    args.join(' ').includes('projectItems')
+      ? { code: 1, stdout: '', stderr: 'HTTP 502', timedOut: false }
+      : gh(args, opts);
+  const store = trackedStore(w, structuredClone(initial));
+  await assert.rejects(releaseOnCancel(w.deps, store), /gh api graphql: exit 1/);
+  assert.deepEqual(store.value, initial);
+  assert.deepEqual(w.events, []);
+  assert.deepEqual(w.gh.writes(), []);
+});
 
 // ---- Owner moved the task after the baseline ----
 
