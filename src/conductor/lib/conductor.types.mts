@@ -505,3 +505,18 @@ export interface BriefBase {
   runId: string;
   turn: number;
 }
+
+/** One pull request of the task's branch, as `gh pr list` reports it. */
+export interface PrRef {
+  number: number;
+  url: string;
+  state: 'OPEN' | 'MERGED' | 'CLOSED';
+  headRefName: string;
+  headRepository: string;
+  isCrossRepository: boolean;
+  /** Numbers of the issues of the task's repository that it closes. */
+  closes: number[];
+  mergedAt: string | null;
+}
+
+export type Found = { kind: 'none' } | { kind: 'many'; count: number } | { kind: 'one'; pr: PrRef };
