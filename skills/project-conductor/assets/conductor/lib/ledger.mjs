@@ -1,5 +1,19 @@
 // Generated from src/conductor/lib/ledger.mts by scripts/build.mts. Do not edit.
-import { namesServer } from './settings.mjs';
+import {
+  clearField,
+  compareChanges,
+  deleteBranch,
+  launchKeyThreads,
+  readBack,
+  readReadmeById,
+  remoteHead,
+  removeAgent,
+  rereadIssue,
+  setOption,
+} from './board.mjs';
+import { decodeJson } from './github.mjs';
+import { environmentId } from './server.mjs';
+import { namesServer, parseSettings } from './settings.mjs';
 import {
   expectedSnapshot,
   GUARD_FIELDS,
@@ -290,11 +304,11 @@ export function stampIsOurs(updatedAt, readyStamp, startedAt) {
 }
 
 const MADE = {
-  r1: (a, f, read) => read.branchHead === null && !a.branches.includes(f.branch),
+  r1: (a, f, head) => head === null && !a.branches.includes(f.branch),
   r2: (a) => a.runPhase === null,
   r3: (a) => a.attempt === null,
   r4a: (a) => a.status === null,
-  r4b: (a, f, _read, entry) =>
+  r4b: (a, f, _head, entry) =>
     a.status === 'Ready' && a.statusStamp !== null && stampIsOurs(a.statusStamp, f.before.statusStamp ?? '', entry.at),
   r6: (a, f) => holds('assignees', a, f.before.assignees, null),
 };
@@ -304,7 +318,142 @@ export function resumeState(entry, ledger, read) {
   const { facts } = ledger;
   if (facts === null || read.item === null || read.item.id !== facts.itemId) return 'keep';
   const actual = actualOf(read.item);
-  if (MADE[entry.write](actual, facts, read, entry)) return 'done';
+  if (MADE[entry.write](actual, facts, read.branchHead, entry)) return 'done';
   const spec = specOf(entry.write, facts, ledger);
   return holds(spec.field, actual, spec.before, spec.beforeStamp) ? 'retry' : 'keep';
+}
+
+// ---- the release driver ----
+
+/** How many pull requests, in any state, come from the facts' branch, closing the issue or not. */
+async function branchPulls(gh, facts) {
+  const name = 'gh pr list';
+  const args = ['pr', 'list', '--repo', facts.repo, '--head', facts.branch, '--state', 'all', '--json', 'number'];
+  const list = decodeJson(name, await gh(args));
+  if (!Array.isArray(list)) throw new Error(`${name}: the answer is not a list`);
+  return list.length;
+}
+
+/** Commits of the facts' branch beyond the default branch, read by the branch's name; null when it is absent. */
+async function branchAhead(gh, facts, head) {
+  if (head === null) return null;
+  return (await compareChanges(gh, facts.repo, facts.defaultBranch, facts.branch)).aheadBy;
+}
+
+/** One fresh read for the release; any failed read throws. */
+export async function readRelease(deps, facts) {
+  const [readme, env, reread, threads, branchPrs, branchHead] = await Promise.all([
+    readReadmeById(deps.gh, facts.projectId),
+    environmentId(deps.readFile, deps.t3Home),
+    rereadIssue(deps.gh, facts.repo, facts.issue, facts.projectId),
+    launchKeyThreads(deps.t3, facts.project, facts.launchKey),
+    branchPulls(deps.gh, facts),
+    remoteHead(deps.gh, facts.repo, facts.branch),
+  ]);
+  const item = reread.items.length === 1 ? reread.items[0] : null;
+  const closing = item?.content.closedByPullRequestsReferences ?? { totalCount: 0, nodes: [] };
+  return {
+    item,
+    environmentId: env,
+    settings: parseSettings(readme),
+    threads,
+    branchPrs,
+    closing: closing.nodes.map((p) => ({ number: p.number, isCrossRepository: p.isCrossRepository })),
+    closingOverflow: closing.totalCount > closing.nodes.length,
+    aheadBy: await branchAhead(deps.gh, facts, branchHead),
+    branchHead,
+  };
+}
+
+const RELEASE_WRITES = {
+  r1: (gh, f) => deleteBranch(gh, f),
+  r2: (gh, f) => clearField(gh, f, f.fields.runPhase),
+  r3: (gh, f) => clearField(gh, f, f.fields.attempt),
+  r4a: (gh, f) => clearField(gh, f, f.fields.status),
+  r4b: (gh, f) => setOption(gh, f, f.fields.status, f.fields.ready),
+  r6: (gh, f) => removeAgent(gh, f.repo, f.issue, f.agent),
+};
+
+/** Replaces the entry of `write` with one in `state`; after `r4b` done, `stamp` becomes the release stamp. */
+function record(write, state, at, stamp) {
+  return (l) => {
+    const entries = [...l.release.entries.filter((e) => e.write !== write), { write, state, at }];
+    return { ...l, release: { ...l.release, entries, stamp: stamp === undefined ? l.release.stamp : stamp } };
+  };
+}
+
+const doneStamp = (write, snap) => (write === 'r4b' ? snap.statusStamp : undefined);
+
+/** The write's field at the target this write made, on a reread (and the branch's remote head for `r1`). */
+async function readBackRelease(deps, facts, entry) {
+  const head = entry.write === 'r1' ? await remoteHead(deps.gh, facts.repo, facts.branch) : null;
+  const made = (item) => MADE[entry.write](actualOf(item), facts, head, entry);
+  return actualOf(await readBack(deps.gh, facts, made, entry.write));
+}
+
+/** The started entry of `write` on this read: the ledger with it marked done when it was made, else `retry` or `keep`. */
+async function resolveStarted(deps, store, ledger, write, read) {
+  const entry = ledger.release.entries.find((e) => e.write === write && e.state === 'started');
+  if (entry === undefined) return 'retry';
+  const state = resumeState(entry, ledger, read);
+  if (state !== 'done') return state;
+  const stamp = doneStamp(entry.write, actualOf(read.item));
+  return store.update(record(entry.write, 'done', deps.now().toISOString(), stamp));
+}
+
+/** One release write: guard on a fresh read, record started, write, read back, record done; null keeps the claim. */
+async function releaseOne(deps, store, ledger, write) {
+  if (writeDone(ledger, write)) return ledger;
+  const facts = ledger.facts;
+  const read = await readRelease(deps, facts);
+  const resolved = await resolveStarted(deps, store, ledger, write, read);
+  if (resolved === 'keep') return null;
+  if (resolved !== 'retry') return resolved;
+  if (releaseGuard(write, ledger, read) !== null) return null;
+  const entry = { write, state: 'started', at: deps.now().toISOString() };
+  await store.update(record(write, 'started', entry.at));
+  await RELEASE_WRITES[write](deps.gh, facts);
+  const snap = await readBackRelease(deps, facts, entry);
+  return store.update(record(write, 'done', deps.now().toISOString(), doneStamp(write, snap)));
+}
+
+/** The plan: from a stored baseline without a read, otherwise judged once on a fresh read. */
+async function planOf(deps, ledger, facts) {
+  const { baseline } = ledger.release;
+  return baseline !== null ? release(baseline) : releaseDecision(ledger, await readRelease(deps, facts));
+}
+
+/** The release writes in order from `ledger`; false when the claim is kept. */
+async function releaseAll(deps, store, ledger, writes) {
+  let current = ledger;
+  for (const write of writes) {
+    current = await releaseOne(deps, store, current, write);
+    if (current === null) return false;
+  }
+  return true;
+}
+
+/** `onEnd` of a cancelled run: release only a claim the ledger proves; a read error throws and leaves the store. */
+export async function releaseOnCancel(deps, store) {
+  const stored = await store.read();
+  const ledger = stored === null ? null : decodeLedger(stored);
+  const facts = ledger?.facts ?? null;
+  const plan = ledger === null || facts === null ? NOTHING : await planOf(deps, ledger, facts);
+  if (plan.kind === 'keep' && plan.keepLedger) return 'kept-ledger';
+  if (plan.kind !== 'release') {
+    await store.remove();
+    return plan.kind === 'keep' ? 'kept' : 'nothing';
+  }
+  const withBaseline =
+    ledger.release.baseline !== null
+      ? ledger
+      : await store.update((l) => ({ ...l, release: { ...l.release, baseline: plan.baseline } }));
+  if (!(await releaseAll(deps, store, withBaseline, plan.writes))) return 'kept-ledger';
+  await store.remove();
+  return 'released';
+}
+
+/** What `onEnd` does with the ledger: a cancelled run releases its claim; every other outcome deletes the ledger. */
+export function onEndAction(outcome) {
+  return outcome === 'cancelled' ? 'release' : 'delete';
 }

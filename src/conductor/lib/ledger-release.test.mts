@@ -1,0 +1,382 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+  boardState,
+  type FakeBoardState,
+  type FakePr,
+  fakeGitHub,
+} from '../../../tests/support/conductor/fake-github.mts';
+import { fakeCaller, fakeClock, fakeStore } from '../../../tests/support/conductor/fakes.mts';
+import type { ClaimFacts, Deps, FieldIds, Intent, Ledger, ReleaseEntry, Transition } from './conductor.types.mts';
+import { emptyLedger, onEndAction, releaseOnCancel } from './ledger.mts';
+import { expectedSnapshot } from './snapshot.mts';
+
+const READY = '2026-12-13T04:19:46Z';
+const CLAIMED_AT = '2026-12-13T04:30:00Z';
+const NOW = '2026-12-13T05:00:00Z';
+const BRANCH = 'feat/1-add-a-greet-function';
+const AGENT = 'agent-bot';
+const CLAIM: Transition[] = ['assign', 'status', 'attempt', 'phase', 'branch'];
+const README = ['<!-- project-conductor -->', '```text', 'conductor: server:env-1', '```'].join('\n');
+
+interface World {
+  state: FakeBoardState;
+  gh: ReturnType<typeof fakeGitHub>;
+  deps: Deps;
+  facts: ClaimFacts;
+  events: string[];
+  threads: { threadId: string; title: string }[];
+}
+
+function fieldIds(state: FakeBoardState): FieldIds {
+  const field = (name: string) => state.fields.find((f) => f.name === name)!;
+  const option = (name: string, opt: string) => field(name).options!.find((o) => o.name === opt)!.id;
+  return {
+    status: field('Status').id,
+    ready: option('Status', 'Ready'),
+    inProgress: option('Status', 'In progress'),
+    runPhase: field('Run phase').id,
+    plan: option('Run phase', 'plan'),
+    implement: option('Run phase', 'implement'),
+    care: option('Run phase', 'care'),
+    attempt: field('Attempt').id,
+    runThread: field('Run thread').id,
+  };
+}
+
+/** The claim facts as `look` took them from the unclaimed item of `state`. */
+function factsOf(state: FakeBoardState): ClaimFacts {
+  const repo = state.repo.nameWithOwner;
+  return {
+    itemId: state.item.id,
+    issueId: state.item.issue.id,
+    projectId: state.projectId,
+    repo,
+    owner: state.repo.owner,
+    issue: 1,
+    attempt: 1,
+    agent: AGENT,
+    defaultBranch: 'main',
+    branch: BRANCH,
+    launchKey: `${repo}#1 attempt 1`,
+    project: '/work/r',
+    fields: fieldIds(state),
+    revision: { bodySha256: 'unused', lastEditId: null },
+    before: {
+      assignees: [],
+      status: 'Ready',
+      statusStamp: READY,
+      attempt: null,
+      runPhase: null,
+      runThread: null,
+      branches: [],
+    },
+  };
+}
+
+/** A board as `look` saw it: Status Ready with the facts' stamp, nothing claimed. `clock` drives `deps.now`. */
+function world(...clock: string[]): World {
+  const state = boardState({ readme: README, now: NOW });
+  state.item.fields.status = { name: 'Ready', updatedAt: READY };
+  const gh = fakeGitHub(state);
+  const events: string[] = [];
+  const threads: World['threads'] = [];
+  const deps: Deps = {
+    gh: async (args, opts) => {
+      const before = gh.writes().length;
+      const r = await gh(args, opts);
+      if (gh.writes().length > before) events.push('gh');
+      return r;
+    },
+    git: fakeCaller([]),
+    t3: fakeCaller([[/^thread list --project \/work\/r --json$/, () => ({ stdout: JSON.stringify(threads) })]]),
+    readFile: async (path) => (path.endsWith('environment-id') ? 'env-1\n' : ''),
+    now: fakeClock(...(clock.length > 0 ? clock : ['2026-12-13T04:59:00Z'])),
+    t3Home: '/t3',
+    templatesDir: '/templates',
+  };
+  return { state, gh, deps, facts: factsOf(state), events, threads };
+}
+
+/** Every claim write made on the board: agent assigned, In progress, Attempt 1, Run phase plan, the branch linked. */
+function claimAll(w: World): void {
+  w.state.item.issue.assignees = [AGENT];
+  w.state.item.fields.status = { name: 'In progress', updatedAt: CLAIMED_AT };
+  w.state.item.fields.attempt = { number: 1 };
+  w.state.item.fields.runPhase = { name: 'plan', updatedAt: CLAIMED_AT };
+  w.state.heads[BRANCH] = 'sha-main';
+  w.state.item.issue.linkedBranches = [BRANCH];
+}
+
+const ledgerOf = (w: World, intents: Intent[], release: Partial<Ledger['release']> = {}): Ledger => ({
+  ...emptyLedger(),
+  facts: w.facts,
+  intents,
+  release: { ...emptyLedger().release, ...release },
+});
+
+/** A store whose updates and removal land in `events`, keeping every stored value in `history`. */
+function trackedStore(w: World, initial: Ledger | null) {
+  const store = fakeStore(initial);
+  const update = store.update.bind(store);
+  const remove = store.remove.bind(store);
+  const history: Ledger[] = [];
+  store.update = async (f) => {
+    w.events.push('store');
+    const next = await update(f);
+    history.push(structuredClone(next));
+    return next;
+  };
+  store.remove = async () => {
+    w.events.push('remove');
+    await remove();
+  };
+  return Object.assign(store, { history });
+}
+
+function writeLines(w: World) {
+  const { repo } = w.facts;
+  const { itemId, projectId, fields } = w.facts;
+  const edit = `project item-edit --id ${itemId} --project-id ${projectId} --field-id`;
+  return {
+    r1: `api -X DELETE repos/${repo}/git/refs/heads/${BRANCH}`,
+    r2: `${edit} ${fields.runPhase} --clear`,
+    r3: `${edit} ${fields.attempt} --clear`,
+    r4a: `${edit} ${fields.status} --clear`,
+    r4b: `${edit} ${fields.status} --single-select-option-id ${fields.ready}`,
+    r6: `issue edit 1 --repo ${repo} --remove-assignee ${AGENT}`,
+  };
+}
+
+const pr = (over: Partial<FakePr>): FakePr => ({
+  number: 5,
+  state: 'OPEN',
+  headRefName: BRANCH,
+  headRepository: 'raidenyn-shadow/conductor-workflow-scratch',
+  isCrossRepository: false,
+  body: '',
+  url: 'https://github.com/raidenyn-shadow/conductor-workflow-scratch/pull/5',
+  author: { login: AGENT },
+  authorAssociation: 'OWNER',
+  mergedAt: null,
+  closes: false,
+  ...over,
+});
+
+const ALL_INTENTS: Intent[] = ['facts', ...CLAIM];
+
+// ---- Cancel before any commit ----
+
+test('cancel before any commit deletes the branch, resets Run phase, Attempt and Status, and removes the assignee', async () => {
+  const w = world('2026-12-13T04:59:00Z');
+  claimAll(w);
+  const store = trackedStore(w, ledgerOf(w, ALL_INTENTS));
+  assert.equal(await releaseOnCancel(w.deps, store), 'released');
+  const lines = writeLines(w);
+  assert.deepEqual(w.gh.writes(), [lines.r1, lines.r2, lines.r3, lines.r4a, lines.r4b, lines.r6]);
+  const write = ['store', 'gh', 'store'];
+  assert.deepEqual(w.events, ['store', ...Array(6).fill(write).flat(), 'remove']);
+  assert.deepEqual(store.history[0]?.release, {
+    baseline: {
+      snapshot: expectedSnapshot(
+        w.facts,
+        CLAIM.map((t) => ({ t })),
+      ),
+      acquired: CLAIM,
+    },
+    entries: [],
+    stamp: null,
+  });
+  const last = store.history.at(-1)!;
+  assert.deepEqual(
+    last.release.entries.map((e) => [e.write, e.state]),
+    ['r1', 'r2', 'r3', 'r4a', 'r4b', 'r6'].map((write) => [write, 'done']),
+  );
+  assert.equal(last.release.stamp, NOW);
+  assert.equal(store.value, null);
+  assert.deepEqual(w.state.item.fields.status, { name: 'Ready', updatedAt: NOW });
+  assert.deepEqual(w.state.item.issue.assignees, []);
+  assert.equal(w.state.heads[BRANCH], undefined);
+});
+
+// ---- a claim kept before the baseline ----
+
+const KEPT: [string, (w: World) => void][] = [
+  ['commits on the branch', (w) => (w.state.compare[BRANCH] = { aheadBy: 1, files: [] })],
+  ['a Run thread', (w) => (w.state.item.fields.runThread = { text: 'thread-1' })],
+  ['a launch-key thread', (w) => w.threads.push({ threadId: 'thread-1', title: w.facts.launchKey })],
+  ['Status Backlog', (w) => (w.state.item.fields.status = { name: 'Backlog', updatedAt: CLAIMED_AT })],
+  ['a pull request from the branch that does not close the issue', (w) => w.state.prs.push(pr({}))],
+  ['a closing pull request with no branch', (w) => w.state.prs.push(pr({ headRefName: 'fix/other', closes: true }))],
+  [
+    'ten cross-repository closing pull requests of eleven',
+    (w) => {
+      for (let n = 10; n <= 20; n++) {
+        const fork = `fork-${n}/conductor-workflow-scratch`;
+        w.state.prs.push(
+          pr({ number: n, headRefName: `patch-${n}`, headRepository: fork, isCrossRepository: true, closes: true }),
+        );
+      }
+    },
+  ],
+];
+
+test('a claim the board does not explain is kept with no write, and the ledger is deleted', async () => {
+  for (const [name, arrange] of KEPT) {
+    const w = world();
+    claimAll(w);
+    arrange(w);
+    const store = trackedStore(w, ledgerOf(w, ALL_INTENTS));
+    assert.equal(await releaseOnCancel(w.deps, store), 'kept', name);
+    assert.deepEqual(w.gh.writes(), [], name);
+    assert.deepEqual(w.events, ['remove'], name);
+    assert.equal(store.value, null, name);
+  }
+});
+
+// ---- Cancel during planning with commits ----
+
+test('commits on an unlinked branch with the branch intent keep the claim with no write', async () => {
+  const w = world();
+  w.state.item.issue.assignees = [AGENT];
+  w.state.heads[BRANCH] = 'sha-b';
+  w.state.compare[BRANCH] = { aheadBy: 1, files: [] };
+  const store = trackedStore(w, ledgerOf(w, ['facts', 'assign', 'branch']));
+  assert.equal(await releaseOnCancel(w.deps, store), 'kept');
+  assert.deepEqual(w.gh.writes(), []);
+  assert.equal(store.value, null);
+  assert.equal(w.state.heads[BRANCH], 'sha-b');
+});
+
+// ---- Cancel right after the assignee write ----
+
+test('cancel right after the assignee write renews Status and removes the assignee, with no branch call', async () => {
+  const w = world();
+  w.state.item.issue.assignees = [AGENT];
+  const store = trackedStore(w, ledgerOf(w, ['facts', 'assign']));
+  assert.equal(await releaseOnCancel(w.deps, store), 'released');
+  const lines = writeLines(w);
+  assert.deepEqual(w.gh.writes(), [lines.r4a, lines.r4b, lines.r6]);
+  assert.ok(!w.gh.calls.some((c) => c.startsWith('api -X DELETE') || c.startsWith('issue develop')));
+  assert.deepEqual(w.state.item.fields.status, { name: 'Ready', updatedAt: NOW });
+  assert.notEqual(NOW, READY);
+  assert.deepEqual(w.state.item.issue.assignees, []);
+  assert.equal(store.value, null);
+});
+
+// ---- Cancel before any claim write ----
+
+test('cancel before any claim write writes nothing, keeps the stamp and deletes the ledger', async () => {
+  const w = world();
+  const store = trackedStore(w, ledgerOf(w, ['facts', 'assign']));
+  assert.equal(await releaseOnCancel(w.deps, store), 'nothing');
+  assert.deepEqual(w.gh.writes(), []);
+  assert.deepEqual(w.events, ['remove']);
+  assert.equal(store.value, null);
+  assert.deepEqual(w.state.item.fields.status, { name: 'Ready', updatedAt: READY });
+});
+
+test('no ledger, or one without facts, writes nothing and deletes the ledger', async () => {
+  for (const initial of [null, emptyLedger()]) {
+    const w = world();
+    const store = trackedStore(w, initial);
+    assert.equal(await releaseOnCancel(w.deps, store), 'nothing');
+    assert.deepEqual(w.gh.calls, []);
+    assert.equal(store.value, null);
+  }
+});
+
+// ---- Cleanup stopped between clearing and setting Status ----
+
+test('a resume between r4a and r4b finds Status empty, guards again and sets Ready', async () => {
+  const w = world('2026-12-13T04:59:30Z');
+  w.state.item.issue.assignees = [AGENT];
+  w.state.item.fields.status = null;
+  const done = (write: ReleaseEntry['write']): ReleaseEntry => ({ write, state: 'done', at: '2026-12-13T04:58:00Z' });
+  const baseline = {
+    snapshot: expectedSnapshot(w.facts, [{ t: 'assign' }, { t: 'status' }]),
+    acquired: CLAIM.slice(0, 2),
+  };
+  const entries: ReleaseEntry[] = [done('r4a'), { write: 'r4b', state: 'started', at: '2026-12-13T04:58:10Z' }];
+  const store = trackedStore(w, ledgerOf(w, ['facts', 'assign', 'status'], { baseline, entries }));
+  assert.equal(await releaseOnCancel(w.deps, store), 'released');
+  const lines = writeLines(w);
+  assert.deepEqual(w.gh.writes(), [lines.r4b, lines.r6]);
+  const firstWrite = w.gh.calls.indexOf(lines.r4b);
+  assert.ok(
+    w.gh.calls.slice(0, firstWrite).some((c) => c.startsWith('pr list')),
+    'the release guard read again',
+  );
+  assert.equal(store.history.find((l) => writeOf(l, 'r4b')?.state === 'started')?.release.entries.length, 2);
+  assert.equal(store.history.at(-1)?.release.stamp, NOW);
+  assert.equal(store.value, null);
+});
+
+const writeOf = (l: Ledger, write: ReleaseEntry['write']) => l.release.entries.find((e) => e.write === write);
+
+// ---- Owner moved the task after the baseline ----
+
+test('Status moved to Backlog after the baseline stops before r3 and keeps the ledger', async () => {
+  const w = world();
+  claimAll(w);
+  let edits = 0;
+  w.state.hooks = {
+    'item-edit': (s) => {
+      if (edits++ === 0) s.item.fields.status = { name: 'Backlog', updatedAt: NOW };
+    },
+  };
+  const store = trackedStore(w, ledgerOf(w, ALL_INTENTS));
+  assert.equal(await releaseOnCancel(w.deps, store), 'kept-ledger');
+  const lines = writeLines(w);
+  assert.deepEqual(w.gh.writes(), [lines.r1, lines.r2]);
+  assert.ok(!w.events.includes('remove'));
+  assert.notEqual(store.value?.release.baseline, null);
+  assert.deepEqual(
+    store.value?.release.entries.map((e) => [e.write, e.state]),
+    [
+      ['r1', 'done'],
+      ['r2', 'done'],
+    ],
+  );
+});
+
+// ---- read errors and a bad ledger ----
+
+test('a failed first reread rejects and leaves the store unchanged', async () => {
+  const w = world();
+  claimAll(w);
+  const gh = w.deps.gh;
+  let failed = false;
+  w.deps.gh = async (args, opts) => {
+    if (!failed && args.join(' ').includes('projectItems')) {
+      failed = true;
+      return { code: 1, stdout: '', stderr: 'HTTP 502', timedOut: false };
+    }
+    return gh(args, opts);
+  };
+  const initial = ledgerOf(w, ALL_INTENTS);
+  const store = trackedStore(w, structuredClone(initial));
+  await assert.rejects(releaseOnCancel(w.deps, store), /gh api graphql: exit 1/);
+  assert.deepEqual(store.value, initial);
+  assert.deepEqual(w.events, []);
+  assert.deepEqual(w.gh.writes(), []);
+});
+
+test('a ledger that does not decode rejects and the entry stays', async () => {
+  const w = world();
+  const bad = { facts: 'x' } as unknown as Ledger;
+  const store = trackedStore(w, bad);
+  await assert.rejects(releaseOnCancel(w.deps, store), /not a conductor ledger/);
+  assert.deepEqual(store.value, { facts: 'x' });
+  assert.deepEqual(w.events, []);
+  assert.deepEqual(w.gh.calls, []);
+});
+
+// ---- onEnd ----
+
+test('onEndAction releases only a cancelled run; every other outcome deletes the ledger', () => {
+  assert.equal(onEndAction('completed'), 'delete');
+  assert.equal(onEndAction('stopped'), 'delete');
+  assert.equal(onEndAction('skipped'), 'delete');
+  assert.equal(onEndAction('cancelled'), 'release');
+});

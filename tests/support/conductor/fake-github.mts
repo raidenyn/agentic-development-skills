@@ -87,7 +87,7 @@ const FIELD_KEYS: Record<string, keyof FakeBoardState['item']['fields']> = {
   'Run thread': 'runThread',
 };
 const NOT_FOUND = (): Exit => new Exit(1, 'gh: Not Found (HTTP 404)');
-const conn = <T,>(nodes: T[]) => ({ totalCount: nodes.length, nodes });
+const conn = <T,>(nodes: T[], first = nodes.length) => ({ totalCount: nodes.length, nodes: nodes.slice(0, first) });
 const flag = (args: string[], name: string): string | undefined => {
   const at = args.indexOf(name);
   return at < 0 ? undefined : args[at + 1];
@@ -144,6 +144,9 @@ export function boardState(over: Partial<FakeBoardState> = {}): FakeBoardState {
 
 // ---- reads ----
 
+/** `closedByPullRequestsReferences(first: 10, …)` of the reread: `totalCount` counts them all, `nodes` the first ten. */
+const CLOSING_PAGE = 10;
+
 const closingPrs = (s: FakeBoardState): FakePr[] => s.prs.filter((p) => p.closes);
 
 function rereadIssue(s: FakeBoardState): object {
@@ -188,7 +191,7 @@ function rereadIssue(s: FakeBoardState): object {
     labels: conn(issue.labels.map((name) => ({ name }))),
     blockedBy: conn((issue.blockedBy ?? []).map((b) => ({ ...b, stateReason: null }))),
     linkedBranches: conn(linked.map((name) => ({ ref: { name } }))),
-    closedByPullRequestsReferences: conn(closedBy),
+    closedByPullRequestsReferences: conn(closedBy, CLOSING_PAGE),
     userContentEdits: conn(edits),
     projectItems: conn([node]),
   };
