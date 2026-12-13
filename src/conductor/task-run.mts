@@ -9,7 +9,7 @@ import {
 import { factsOp, judgeLook, ownedOp, readLook, turnGuard } from './lib/claim.mts';
 import { agent, ask, named, owned, prWait, sleep, step, stopRun, wait } from './lib/ops.mts';
 import { findPullRequest, readRound, unacknowledged } from './lib/pr.mts';
-import { validateResult } from './lib/result.mts';
+import { clip, validateResult } from './lib/result.mts';
 import { runNaming } from './lib/run-key.mts';
 import { threadShow } from './lib/server.mts';
 import { afterSwitcher, confirmSwitch, isIdle, switchGuard, switchId } from './lib/switch.mts';
@@ -20,6 +20,7 @@ import type {
   Confirm,
   Deps,
   Op,
+  OwnedResult,
   Phase,
   PlanCheck,
   PrRef,
@@ -87,10 +88,12 @@ function newState(input: RunInput, runId: string, deps: Deps): RunState {
   };
 }
 
+const isDone = (r: OwnedResult): boolean => r.action === 'write' || r.action === 'skip';
+
 /** One owned transition: a write or a skip makes it done; anything else stops the run. */
 function* transition(s: RunState, name: string, t: Transition, value?: string): Generator<Op, RunEnd | null, unknown> {
   const r = yield* owned(ownedOp(name, t, s.facts!, [...s.done], s.deps, value, s.input));
-  if (r.action !== 'write' && r.action !== 'skip') return yield* stopRun(r.detail);
+  if (!isDone(r)) return yield* stopRun(r.detail);
   s.done.push(value === undefined ? { t } : { t, value });
   return null;
 }
@@ -103,7 +106,7 @@ function* lookAndClaim(s: RunState): Generator<Op, true | RunEnd, unknown> {
   if (!look.ok) return yield* stopRun(look.reason);
   s.facts = look.facts;
   const recorded = yield* owned(factsOp(look.facts));
-  if (recorded.action !== 'write' && recorded.action !== 'skip') return yield* stopRun(recorded.detail);
+  if (!isDone(recorded)) return yield* stopRun(recorded.detail);
   for (const [name, t] of CLAIM_WRITES) {
     const ended = yield* transition(s, name, t);
     if (ended !== null) return ended;
@@ -154,11 +157,16 @@ function planTurnOp(s: RunState, g: TurnGuardValue): Parameters<typeof agent>[0]
   };
 }
 
+/** The engine's failure reason, cut to 500 characters. */
+function failReason(out: AgentOutcome<unknown>): string {
+  return out.reason === undefined ? NO_REASON : clip(out.reason);
+}
+
 /** The reason of a `stopped` result, decided before validation, so an empty reason still stops. */
 function stoppedReason(out: AgentOutcome<unknown>): string | null {
   const v = out.value as { kind?: unknown; reason?: unknown } | null | undefined;
   if (out.outcome !== 'done' || typeof v !== 'object' || v === null || v.kind !== 'stopped') return null;
-  return typeof v.reason === 'string' && v.reason !== '' ? v.reason : NO_REASON;
+  return typeof v.reason === 'string' && v.reason !== '' ? clip(v.reason) : NO_REASON;
 }
 
 /** `settled-<t>`: the merged pull request's identity, then the issue's state; the run ends. */
@@ -179,7 +187,7 @@ function* turnResult(s: RunState, phase: Phase, out: AgentOutcome<unknown>): Gen
   const stopped = stoppedReason(out);
   if (stopped !== null) return { kind: 'stopped', reason: stopped };
   const at = ` (thread ${s.threadId})`;
-  if (out.outcome === 'failed') return yield* stopRun(`the ${phase} turn failed: ${out.reason ?? NO_REASON}${at}`);
+  if (out.outcome === 'failed') return yield* stopRun(`the ${phase} turn failed: ${failReason(out)}${at}`);
   const result = validateResult(out.value, phase);
   return result.ok ? result.value : yield* stopRun(`${result.reason}${at}`);
 }
@@ -211,7 +219,7 @@ function* questionRoute(s: RunState, phase: Phase, q: Question): Generator<Op, R
     name: `ask-${++s.ask}`,
     title: `Question from ${s.facts!.launchKey}`,
     choices: [{ value: 'answer', requireReason: true }, 'take over'],
-    data: { question: q.text, parked: q.parked ?? null },
+    data: { question: clip(q.text), parked: q.parked === undefined ? null : clip(q.parked) },
   });
   if (a === null || (a.choice !== 'answer' && a.choice !== 'take over')) return yield* stopRun('question not answered');
   const takeover = a.choice === 'take over';
@@ -228,12 +236,12 @@ function* goOnWaiting(s: RunState, w: Waiting): Generator<Op, boolean, unknown> 
     name: `ask-${++s.ask}`,
     title: `The wait of ${s.facts!.launchKey} timed out`,
     choices: [GO_ON, 'stop'],
-    data: { waitingFor: w.for, turn: s.turn },
+    data: { waitingFor: clip(w.for), turn: s.turn },
   });
   return a?.choice === GO_ON;
 }
 
-const notRenewed = (w: Waiting): string => `the wait for ${w.for} timed out and was not renewed`;
+const notRenewed = (w: Waiting): string => `the wait for ${clip(w.for)} timed out and was not renewed`;
 
 /** `wait-<t>-<r>` on the turn's channel, renewed only by the owner; a signal gives a continue turn. */
 function* waitRoute(s: RunState, phase: Phase, w: Waiting): Generator<Op, Routed, unknown> {
@@ -308,7 +316,7 @@ function* idleWait(s: RunState, k: number): Generator<Op, boolean, unknown> {
 function switcherDetail(out: AgentOutcome<unknown>): string | null {
   const v = out.value as { detail?: unknown } | null | undefined;
   const detail = out.outcome === 'failed' ? out.reason : typeof v?.detail === 'string' ? v.detail : undefined;
-  return detail === undefined || detail === '' ? null : detail;
+  return detail === undefined || detail === '' ? null : clip(detail);
 }
 
 /** `switch-<k>`: the switcher on the switch model, in the project folder. */
@@ -413,7 +421,7 @@ function* settled(s: RunState, url: string): Generator<Op, RunEnd, unknown> {
 /** `phase-care`: written or skipped gives true; a guard that finds `pr` merged settles; anything else stops. */
 function* phaseCare(s: RunState, pr: PrRef): Generator<Op, true | RunEnd, unknown> {
   const r = yield* owned(ownedOp('phase-care', 'phase-care', s.facts!, [...s.done], s.deps));
-  if (r.action === 'write' || r.action === 'skip') {
+  if (isDone(r)) {
     s.done.push({ t: 'phase-care' });
     return true;
   }
@@ -513,10 +521,10 @@ function* planRoutes(s: RunState, result: StepResult): Generator<Op, RunEnd, unk
 /** After the plan turn: a stop, the Run thread, then the failure, the invalid result or the route. */
 function* afterPlanTurn(s: RunState, out: AgentOutcome<unknown>): Generator<Op, RunEnd, unknown> {
   const id = out.threadId;
-  const failure = `the plan turn failed: ${out.reason ?? NO_REASON}`;
+  const failure = `the plan turn failed: ${failReason(out)}`;
   const stopped = stoppedReason(out);
   if (stopped !== null) return yield* stopRun(`${stopped} (thread ${id ?? 'unknown'})`);
-  if (id === undefined) return yield* stopRun(failure);
+  if (id === undefined) return yield* stopRun(out.outcome === 'failed' ? failure : 'the plan turn returned no thread');
   s.thread = out.thread;
   s.threadId = id;
   const ended = yield* transition(s, 'run-thread', 'run-thread', id);

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { SchemaApi } from './conductor.types.mts';
 import {
+  clip,
   payloadSchema,
   switchResultSchema,
   taskResultSchema,
@@ -69,43 +70,59 @@ describe('validateResult', () => {
     });
   });
   it('checks an implement done', () => {
-    invalid({ kind: 'done', phase: 'implement', head: HEAD }, 'implement');
-    invalid({ kind: 'done', phase: 'implement', pullRequest: 'u' }, 'implement');
+    invalid({ kind: 'done', phase: 'implement', head: HEAD }, 'implement', 'an implement done needs the pull request');
+    invalid(
+      { kind: 'done', phase: 'implement', pullRequest: 'u' },
+      'implement',
+      'an implement done needs a 40-character head',
+    );
     assert.equal(
       validateResult({ kind: 'done', phase: 'implement', head: HEAD, pullRequest: 'u' }, 'implement').ok,
       true,
     );
   });
   it('rejects a done of another phase', () => {
-    invalid({ kind: 'done', phase: 'implement', head: HEAD, pullRequest: 'u' }, 'plan');
-    invalid({ kind: 'done', phase: 'item', head: HEAD }, 'plan');
-    invalid({ kind: 'done', phase: 'item', head: HEAD }, 'implement');
+    invalid({ kind: 'done', phase: 'implement', head: HEAD, pullRequest: 'u' }, 'plan', 'a done names the plan phase');
+    invalid({ kind: 'done', phase: 'item', head: HEAD }, 'plan', 'a done names the plan phase');
+    invalid({ kind: 'done', phase: 'item', head: HEAD }, 'implement', 'a done names the implement phase');
   });
   it('lower-cases an upper-case head', () => {
     const r = validateResult({ kind: 'done', phase: 'plan', head: `${'ABCDEF'.repeat(6)}ABCD` }, 'plan');
     assert.deepEqual(r, { ok: true, value: { kind: 'done', phase: 'plan', head: `${'abcdef'.repeat(6)}abcd` } });
   });
   it('rejects a 39-character or non-hex head', () => {
-    invalid({ kind: 'done', phase: 'plan', head: 'a'.repeat(39) }, 'plan');
-    invalid({ kind: 'done', phase: 'plan', head: `${'a'.repeat(39)}g` }, 'plan');
+    invalid({ kind: 'done', phase: 'plan', head: 'a'.repeat(39) }, 'plan', 'a plan done needs a 40-character head');
+    invalid(
+      { kind: 'done', phase: 'plan', head: `${'a'.repeat(39)}g` },
+      'plan',
+      'a plan done needs a 40-character head',
+    );
   });
   it('checks a question', () => {
-    invalid({ kind: 'question', text: '' }, 'plan');
+    invalid({ kind: 'question', text: '' }, 'plan', 'a question needs text');
+    invalid({ kind: 'question', text: 'Q', parked: 3 }, 'plan', 'parked must be a string');
     assert.deepEqual(validateResult({ kind: 'question', text: 'Q', parked: 'device' }, 'plan'), {
       ok: true,
       value: { kind: 'question', text: 'Q', parked: 'device' },
     });
   });
   it('checks waiting and stopped', () => {
-    invalid({ kind: 'waiting' }, 'plan');
-    invalid({ kind: 'stopped', reason: '' }, 'plan');
+    invalid({ kind: 'waiting' }, 'plan', 'a waiting needs what it waits for');
+    invalid({ kind: 'stopped', reason: '' }, 'plan', 'a stopped needs a reason');
     assert.equal(validateResult({ kind: 'waiting', for: 'checks' }, 'plan').ok, true);
     assert.equal(validateResult({ kind: 'stopped', reason: 'x' }, 'plan').ok, true);
   });
   it('rejects a non-object and an unknown kind', () => {
     invalid(null, 'plan', 'no step result');
     invalid('done', 'plan', 'no step result');
-    invalid({ kind: 'other' }, 'plan');
+    invalid({ kind: 'other' }, 'plan', 'unknown step result kind');
+  });
+});
+
+describe('clip', () => {
+  it('cuts agent text to 500 characters and keeps shorter text', () => {
+    assert.equal(clip('x'.repeat(501)), 'x'.repeat(500));
+    assert.equal(clip('short'), 'short');
   });
 });
 
@@ -118,12 +135,24 @@ describe('validateSwitchResult', () => {
     const readBack = { instanceId: 'i', model: 'm', options: [] };
     assert.equal(validateSwitchResult({ ...ok, readBack }).ok, true);
   });
+  it('accepts a read-back without options, as the schema does', () => {
+    assert.equal(validateSwitchResult({ ...ok, readBack: { instanceId: 'i', model: 'm' } }).ok, true);
+  });
   it('rejects a long detail, a missing field and a bad read-back', () => {
-    assert.equal(validateSwitchResult({ ...ok, detail: 'x'.repeat(501) }).ok, false);
+    assert.deepEqual(validateSwitchResult({ ...ok, detail: 'x'.repeat(501) }), {
+      ok: false,
+      reason: 'detail must be a string of at most 500 characters',
+    });
     assert.equal(validateSwitchResult({ ...ok, detail: 'x'.repeat(500) }).ok, true);
     const { ended: _e, ...rest } = ok;
-    assert.equal(validateSwitchResult(rest).ok, false);
-    assert.equal(validateSwitchResult({ ...ok, readBack: { model: 'm' } }).ok, false);
-    assert.equal(validateSwitchResult(null).ok, false);
+    assert.deepEqual(validateSwitchResult(rest), {
+      ok: false,
+      reason: 'a switch result needs configured, sent and ended booleans',
+    });
+    assert.deepEqual(validateSwitchResult({ ...ok, readBack: { model: 'm' } }), {
+      ok: false,
+      reason: 'readBack must be a model selection or null',
+    });
+    assert.deepEqual(validateSwitchResult(null), { ok: false, reason: 'no switch result' });
   });
 });

@@ -138,6 +138,25 @@ test('a guard that finds the pull request merged settles the run before the turn
   assert.deepEqual(d.end, { outcome: 'completed', issueState: 'CLOSED', pullRequest: PR_URL });
 });
 
+test('a long question and a long wait are cut to 500 characters in the question data and the stop', async () => {
+  const long = 'q'.repeat(600);
+  const asked = await driveWorld(
+    runWorld(),
+    script({ kind: 'question', text: long, parked: long }, { ask: { 'ask-1': null } }),
+  );
+  const ask = opNamed(asked, 'ask-1');
+  assert.ok(ask?.op === 'ask');
+  assert.deepEqual(ask.data, { question: 'q'.repeat(500), parked: 'q'.repeat(500) });
+  const waited = await driveWorld(
+    runWorld(),
+    script({ kind: 'waiting', for: long }, { wait: { 'wait-1-1': null }, ask: { 'ask-1': null } }),
+  );
+  const renew = opNamed(waited, 'ask-1');
+  assert.ok(renew?.op === 'ask');
+  assert.deepEqual(renew.data, { waitingFor: 'q'.repeat(500), turn: 1 });
+  assert.equal(stopped(waited), `the wait for ${'q'.repeat(500)} timed out and was not renewed`);
+});
+
 test('a withdrawn question ends the run stopped with no further turn', async () => {
   const d = await driveWorld(runWorld(), script(QUESTION, { ask: { 'ask-1': null } }));
   assert.deepEqual(d.names, [...STARTED, 'ask-1']);

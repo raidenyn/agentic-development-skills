@@ -186,6 +186,14 @@ for (const [detail, reason] of [
   });
 }
 
+test('a switcher detail over 500 characters is cut to 500 in the stop reason', async () => {
+  const long = 'd'.repeat(600);
+  const agents = { 'switch-1': halfDone(long), 'switch-2': halfDone(long), 'switch-3': halfDone(long) };
+  const d = await driveWorld(switchWorld(), script(agents, undefined));
+  assert.deepEqual(d.names, FAILING);
+  assert.equal(stopped(d), `the switch did not succeed: ${'d'.repeat(500)}`);
+});
+
 test('no switch model stops at the first switch guard before any switcher', async () => {
   const w = hook(switchWorld(), 'readme-node', (s) => {
     if (s.item.fields.runThread !== null)

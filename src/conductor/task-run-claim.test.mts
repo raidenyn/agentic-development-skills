@@ -100,6 +100,32 @@ test('a failed plan turn without a thread stops without the Run thread', async (
   assert.deepEqual(d.end, stopped('the plan turn failed: crashed'));
 });
 
+test('a plan done without a thread stops as returning no thread, without the Run thread', async () => {
+  const w = runWorld();
+  const d = await driveWorld(w, {
+    agent: { 'turn-1': { outcome: 'done', value: { kind: 'done', phase: 'plan', head: HEAD } } },
+  });
+  assert.deepEqual(d.names, PLAN_TURN);
+  assert.deepEqual(d.end, stopped('the plan turn returned no thread'));
+  assert.equal(w.state.item.fields.runThread, null);
+});
+
+test('a stopped plan turn without a thread names the thread unknown', async () => {
+  const d = await driveWorld(runWorld(), {
+    agent: { 'turn-1': { outcome: 'done', value: { kind: 'stopped', reason: 'no' } } },
+  });
+  assert.deepEqual(d.names, PLAN_TURN);
+  assert.deepEqual(d.end, stopped('no (thread unknown)'));
+});
+
+test('a long stop or failure reason is cut to 500 characters', async () => {
+  const long = 'x'.repeat(600);
+  const halted = await driveWorld(runWorld(), turn({ kind: 'stopped', reason: long }));
+  assert.deepEqual(halted.end, stopped(`${'x'.repeat(500)} (thread ${THREAD})`));
+  const crashed = await driveWorld(runWorld(), { agent: { 'turn-1': { outcome: 'failed', reason: long } } });
+  assert.deepEqual(crashed.end, stopped(`the plan turn failed: ${'x'.repeat(500)}`));
+});
+
 test('a failed plan turn with a thread records the Run thread, then stops', async () => {
   const w = runWorld();
   const d = await driveWorld(w, turn(undefined, { outcome: 'failed', reason: 'crashed' }));

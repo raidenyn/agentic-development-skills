@@ -38,6 +38,11 @@ export function payloadSchema(S) {
   });
 }
 
+/** Agent text cut to 500 characters, as it goes into a stop reason, a question or the journal. */
+export function clip(text) {
+  return text.length > DETAIL_LIMIT ? text.slice(0, DETAIL_LIMIT) : text;
+}
+
 function fail(reason) {
   return { ok: false, reason };
 }
@@ -92,10 +97,7 @@ export function validateResult(value, phase) {
 }
 
 function validReadBack(value) {
-  return (
-    value === null ||
-    (isRecord(value) && typeof value.instanceId === 'string' && typeof value.model === 'string' && 'options' in value)
-  );
+  return value === null || (isRecord(value) && typeof value.instanceId === 'string' && typeof value.model === 'string');
 }
 
 export function validateSwitchResult(value) {
@@ -106,6 +108,6 @@ export function validateSwitchResult(value) {
   }
   if (!validReadBack(readBack)) return fail('readBack must be a model selection or null');
   if (typeof detail !== 'string' || detail.length > DETAIL_LIMIT)
-    return fail('detail must be a string of at most 500 characters');
+    return fail(`detail must be a string of at most ${DETAIL_LIMIT} characters`);
   return { ok: true, value: { configured, readBack: readBack, sent, ended, detail } };
 }
