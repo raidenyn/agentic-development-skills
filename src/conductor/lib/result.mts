@@ -27,6 +27,18 @@ export function switchResultSchema(S: SchemaApi): unknown {
   });
 }
 
+/** The run's payload: the six fields of `RunInput`. */
+export function payloadSchema(S: SchemaApi): unknown {
+  return S.Struct({
+    board: S.String,
+    repo: S.String,
+    issue: S.Number,
+    attempt: S.Number,
+    ready: S.String,
+    project: S.String,
+  });
+}
+
 function fail(reason: string): { ok: false; reason: string } {
   return { ok: false, reason };
 }

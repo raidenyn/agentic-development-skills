@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { SchemaApi } from './conductor.types.mts';
-import { switchResultSchema, taskResultSchema, validateResult, validateSwitchResult } from './result.mts';
+import {
+  payloadSchema,
+  switchResultSchema,
+  taskResultSchema,
+  validateResult,
+  validateSwitchResult,
+} from './result.mts';
 
 const HEAD = 'a'.repeat(40);
 const S = {
@@ -37,6 +43,18 @@ describe('schemas', () => {
     const { struct } = switchResultSchema(S) as { struct: Record<string, any> };
     assert.deepEqual(Object.keys(struct), ['configured', 'readBack', 'sent', 'ended', 'detail']);
     assert.deepEqual(struct.readBack.nullOr.struct.options, S.Unknown);
+  });
+
+  it('payloadSchema names the six RunInput fields', () => {
+    const { struct } = payloadSchema(S) as { struct: Record<string, any> };
+    assert.deepEqual(struct, {
+      board: S.String,
+      repo: S.String,
+      issue: S.Number,
+      attempt: S.Number,
+      ready: S.String,
+      project: S.String,
+    });
   });
 });
 

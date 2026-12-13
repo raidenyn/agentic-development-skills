@@ -518,6 +518,14 @@ export interface EngineGlobals {
   Option: OptionApi;
 }
 
+/** What the engine hands `onEnd` as its second argument. */
+export interface EngineEnd {
+  /** The run id. */
+  id: string;
+  outcome: 'completed' | 'stopped' | 'cancelled' | 'skipped';
+  reason?: string;
+}
+
 /** What `drive` and `perform` carry: the run id for the ledger key and the globals read once. */
 export interface EngineCtx {
   runId: string;

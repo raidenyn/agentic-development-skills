@@ -1,0 +1,415 @@
+import assert from 'node:assert/strict';
+import { before, describe, it } from 'node:test';
+import type { EngineCtx, EngineGlobals, Ledger, Op, RunEnd } from './lib/conductor.types.mts';
+import { emptyLedger, ledgerKey } from './lib/ledger.mts';
+import { taskResultSchema } from './lib/result.mts';
+
+type Conductor = typeof import('./conductor.mts');
+type Engine = typeof import('./engine.mts');
+interface Call {
+  tag: string;
+  args: any[];
+}
+/** A recording stand-in for an engine effect: `yield*` yields it once and returns what the driver sends. */
+interface Eff {
+  tag: string;
+  args: any[];
+  [Symbol.iterator](): Generator<unknown, any, unknown>;
+}
+
+const GLOBALS = ['T3', 'Effect', 'Schema', 'Option'] as const;
+const none = { _tag: 'None' };
+const some = (value: unknown) => ({ _tag: 'Some', value });
+const CONTEXT = { context: true };
+
+function eff(tag: string, args: any[]): Eff {
+  return {
+    tag,
+    args,
+    *[Symbol.iterator]() {
+      return yield this;
+    },
+  };
+}
+
+/** A store entry whose effects are `{run}` objects; `seen` holds what each update's callback received. */
+function fakeEntry(initial?: unknown) {
+  const box: { stored: unknown; seen: unknown[] } = { stored: initial === undefined ? none : some(initial), seen: [] };
+  const entry = {
+    get: { run: () => box.stored },
+    delete: {
+      run: () => {
+        box.stored = none;
+      },
+    },
+    update: (f: (o: unknown) => unknown) => ({
+      run: () => {
+        box.seen.push(box.stored);
+        const v = f(box.stored);
+        box.stored = v === undefined ? none : some(v);
+        return box.stored;
+      },
+    }),
+  };
+  return { entry, box };
+}
+const runEffect = async (e: any) => e.run();
+
+function fakeHost(entry: unknown = fakeEntry().entry) {
+  const calls: Call[] = [];
+  const rec =
+    (tag: string) =>
+    (...args: any[]) => {
+      calls.push({ tag, args });
+      return eff(tag, args);
+    };
+  const g = {
+    T3: {
+      workflow: rec('T3.workflow'),
+      step: rec('T3.step'),
+      agent: { try: rec('T3.agent.try') },
+      ask: rec('T3.ask'),
+      wait: rec('T3.wait'),
+      sleep: rec('T3.sleep'),
+      stop: rec('T3.stop'),
+      title: rec('T3.title'),
+      subject: rec('T3.subject'),
+      tags: rec('T3.tags'),
+      pullRequests: { wait: rec('T3.pullRequests.wait') },
+      store: {
+        entry: (...args: any[]) => {
+          calls.push({ tag: 'T3.store.entry', args });
+          return entry;
+        },
+      },
+    },
+    Effect: {
+      fn: (body: unknown) => {
+        calls.push({ tag: 'Effect.fn', args: [body] });
+        return body;
+      },
+      gen: rec('Effect.gen'),
+      tryPromise: rec('Effect.tryPromise'),
+      map: rec('Effect.map'),
+      context: rec('Effect.context'),
+      runPromiseWith: (c: unknown) => {
+        calls.push({ tag: 'Effect.runPromiseWith', args: [c] });
+        return runEffect;
+      },
+    },
+    Schema: {
+      Unknown: { unknown: true },
+      String: { string: true },
+      Number: { number: true },
+      Boolean: { boolean: true },
+      Null: { null: true },
+      Struct: (fields: unknown) => ({ struct: fields }),
+      optional: (inner: unknown) => ({ optional: inner }),
+      Literals: (values: unknown) => ({ literals: values }),
+      NullOr: (inner: unknown) => ({ nullOr: inner }),
+      Array: (inner: unknown) => ({ array: inner }),
+    },
+    Option: { isNone: (o: any) => o._tag === 'None' },
+  };
+  return { g: g as unknown as EngineGlobals, calls };
+}
+
+/** Runs a generator of stub effects, answering each with `answer`. */
+function runSync(gen: Generator<unknown, unknown, unknown>, answer: (e: Eff) => unknown): unknown {
+  let r = gen.next();
+  while (!r.done) r = gen.next(answer(r.value as Eff));
+  return r.value;
+}
+
+/** Runs an `Effect.gen` stub: the context effect gets CONTEXT, a `tryPromise` its promise's value. */
+async function runGen(e: Eff): Promise<unknown> {
+  const it = (e.args[0] as () => Generator<unknown, unknown, unknown>)();
+  let r = it.next();
+  while (!r.done) {
+    const y = r.value as Eff;
+    r = it.next(y.tag === 'Effect.context' ? CONTEXT : await y.args[0]());
+  }
+  return r.value;
+}
+
+function withGlobals(t: { after(f: () => void): void }, g: EngineGlobals): void {
+  const saved = GLOBALS.map((k) => Object.getOwnPropertyDescriptor(globalThis, k));
+  Object.assign(globalThis, g);
+  t.after(() => {
+    GLOBALS.forEach((k, i) => {
+      const d = saved[i];
+      if (d === undefined) delete (globalThis as any)[k];
+      else Object.defineProperty(globalThis, k, d);
+    });
+  });
+}
+
+let conductor: Conductor;
+let engine: Engine;
+const touched: string[] = [];
+
+before(async () => {
+  for (const k of GLOBALS) {
+    assert.equal((globalThis as any)[k], undefined);
+    Object.defineProperty(globalThis, k, {
+      configurable: true,
+      get: () => {
+        touched.push(k);
+        return undefined;
+      },
+    });
+  }
+  try {
+    conductor = await import('./conductor.mts');
+    engine = await import('./engine.mts');
+  } finally {
+    for (const k of GLOBALS) delete (globalThis as any)[k];
+  }
+});
+
+const ctxOf = (g: EngineGlobals): EngineCtx => ({ runId: 'run-1', g });
+const answerOf = (value: unknown) => () => value;
+
+describe('definition', () => {
+  it('imports without touching a host global', () => {
+    assert.deepEqual(touched, []);
+    assert.equal(conductor.definition.name, 'project-conductor-task');
+  });
+
+  it('options gives version 1, the payload schema and onEnd', (t) => {
+    const { g } = fakeHost();
+    withGlobals(t, g);
+    const o = conductor.definition.options() as { version: number; payload: any; onEnd: unknown };
+    assert.equal(o.version, 1);
+    assert.equal(typeof o.onEnd, 'function');
+    assert.deepEqual(Object.keys(o.payload.struct), ['board', 'repo', 'issue', 'attempt', 'ready', 'project']);
+  });
+
+  it('body calls Effect.fn once', (t) => {
+    const { g, calls } = fakeHost();
+    withGlobals(t, g);
+    conductor.definition.body();
+    assert.equal(calls.filter((c) => c.tag === 'Effect.fn').length, 1);
+  });
+
+  it('onEnd of a completed run deletes the ledger through the store bridge', async (t) => {
+    const { entry, box } = fakeEntry(emptyLedger());
+    const { g, calls } = fakeHost(entry);
+    withGlobals(t, g);
+    const { onEnd } = conductor.definition.options() as { onEnd: (p: unknown, end: unknown) => Eff };
+    await runGen(onEnd({}, { id: 'run-9', outcome: 'completed' }));
+    assert.deepEqual(box.stored, none);
+    assert.deepEqual(calls.find((c) => c.tag === 'T3.store.entry')?.args, [ledgerKey('run-9'), g.Schema.Unknown]);
+    assert.deepEqual(calls.find((c) => c.tag === 'Effect.runPromiseWith')?.args, [CONTEXT]);
+  });
+});
+
+describe('perform: agent', () => {
+  const threadOp: Op = {
+    op: 'agent',
+    name: 'turn-2',
+    kind: 'task',
+    brief: 'b',
+    thread: { threadId: 't1' },
+    project: undefined,
+    timeout: '12 hours',
+  };
+
+  it('a thread turn sends only thread, brief, returns and timeout', () => {
+    const { g, calls } = fakeHost();
+    runSync(engine.perform(threadOp, ctxOf(g)), answerOf({ outcome: 'done', value: 1, thread: { threadId: 't1' } }));
+    const [call] = calls;
+    assert.equal(call?.tag, 'T3.agent.try');
+    assert.equal(call?.args[0], 'turn-2');
+    assert.deepEqual(call?.args[1], {
+      brief: 'b',
+      returns: taskResultSchema(g.Schema),
+      timeout: '12 hours',
+      thread: { threadId: 't1' },
+    });
+  });
+
+  it('a new thread sends project, model, workspace and title; a switch returns the switch schema', () => {
+    const { g, calls } = fakeHost();
+    const op: Op = {
+      op: 'agent',
+      name: 'switch-1',
+      kind: 'switch',
+      brief: 'b',
+      project: '/p',
+      model: { instanceId: 'i', model: 'm', options: [] },
+      workspace: { type: 'root' },
+      title: 'k',
+      timeout: '45 minutes',
+    };
+    runSync(engine.perform(op, ctxOf(g)), answerOf({ outcome: 'failed', reason: 'r' }));
+    const opts = calls[0]?.args[1];
+    assert.deepEqual(Object.keys(opts).sort(), [
+      'brief',
+      'model',
+      'project',
+      'returns',
+      'timeout',
+      'title',
+      'workspace',
+    ]);
+    assert.deepEqual(Object.keys(opts.returns.struct), ['configured', 'readBack', 'sent', 'ended', 'detail']);
+  });
+
+  it('maps the result to an outcome with the handle threadId, omitted without a handle', () => {
+    const { g } = fakeHost();
+    const done = runSync(
+      engine.perform(threadOp, ctxOf(g)),
+      answerOf({ outcome: 'done', value: { kind: 'done' }, thread: { threadId: 't1' } }),
+    );
+    assert.deepEqual(done, { outcome: 'done', value: { kind: 'done' }, thread: { threadId: 't1' }, threadId: 't1' });
+    const failed = runSync(engine.perform(threadOp, ctxOf(g)), answerOf({ outcome: 'failed', reason: 'r' }));
+    assert.deepEqual(failed, { outcome: 'failed', reason: 'r' });
+    assert.equal('threadId' in (failed as object), false);
+  });
+});
+
+describe('perform: waits, steps and owned writes', () => {
+  it('a wait sends exactly returns, channel and timeout; None is null, Some its value', () => {
+    const { g, calls } = fakeHost();
+    const op: Op = { op: 'wait', name: 'wait-1-1', channel: 'run-1/turn-1', timeout: '24 hours' };
+    assert.equal(runSync(engine.perform(op, ctxOf(g)), answerOf(none)), null);
+    assert.deepEqual(runSync(engine.perform(op, ctxOf(g)), answerOf(some({ a: 1 }))), { a: 1 });
+    assert.equal(calls[0]?.tag, 'T3.wait');
+    assert.equal(calls[0]?.args[0], 'wait-1-1');
+    assert.deepEqual(Object.keys(calls[0]?.args[1]).sort(), ['channel', 'returns', 'timeout']);
+    assert.equal(calls[0]?.args[1].returns, g.Schema.Unknown);
+  });
+
+  it('an ask sends title, choices and data; a withdrawn ask is null', () => {
+    const { g, calls } = fakeHost();
+    const op: Op = { op: 'ask', name: 'ask-1', title: 'q', choices: ['a'], data: { x: 1 } };
+    assert.equal(runSync(engine.perform(op, ctxOf(g)), answerOf(none)), null);
+    assert.deepEqual(calls[0]?.args, ['ask-1', { title: 'q', choices: ['a'], data: { x: 1 } }]);
+  });
+
+  it('a prWait sends the pull request and the until', () => {
+    const { g, calls } = fakeHost();
+    const op: Op = { op: 'prWait', name: 'checks-1', project: '/p', url: 'u', until: 'checks', timeout: '2 hours' };
+    const standing = { state: 'open', checks: 'passing', url: 'u' };
+    assert.deepEqual(runSync(engine.perform(op, ctxOf(g)), answerOf(some(standing))), standing);
+    assert.deepEqual(calls[0]?.args, [
+      'checks-1',
+      { project: '/p', url: 'u' },
+      { until: 'checks', timeout: '2 hours' },
+    ]);
+  });
+
+  it('a step runs its promise in T3.step with Schema.Unknown', async () => {
+    const { g, calls } = fakeHost();
+    const op: Op = { op: 'step', name: 'look', run: async () => 42 };
+    runSync(engine.perform(op, ctxOf(g)), answerOf(42));
+    const step = calls.find((c) => c.tag === 'T3.step');
+    assert.deepEqual(step?.args.slice(0, 2), ['look', { returns: g.Schema.Unknown }]);
+    assert.equal(step?.args[2].tag, 'Effect.tryPromise');
+    assert.equal(await step?.args[2].args[0](), 42);
+  });
+
+  it('an owned write runs runOwned on the ledger entry inside one step', async () => {
+    const { entry, box } = fakeEntry();
+    const { g, calls } = fakeHost(entry);
+    const written: string[] = [];
+    const op: Op = {
+      op: 'owned',
+      name: 'claim-facts',
+      intent: 'facts',
+      guard: async () => ({ kind: 'pass', item: null }),
+      check: () => ({ action: 'write', detail: '' }),
+      write: async () => {
+        written.push('w');
+      },
+    };
+    runSync(engine.perform(op, ctxOf(g)), answerOf(undefined));
+    const step = calls.find((c) => c.tag === 'T3.step');
+    assert.equal(step?.args[0], 'claim-facts');
+    assert.deepEqual(await runGen(step?.args[2]), { action: 'write', detail: 'facts' });
+    assert.deepEqual(written, ['w']);
+    assert.deepEqual((box.stored as { value: Ledger }).value.intents, ['facts']);
+    assert.deepEqual(calls.find((c) => c.tag === 'T3.store.entry')?.args, [ledgerKey('run-1'), g.Schema.Unknown]);
+  });
+
+  it('name, sleep and stop call their primitives', () => {
+    const { g, calls } = fakeHost();
+    const ops: Op[] = [
+      { op: 'name', title: 't', subject: 's', tags: ['x'] },
+      { op: 'sleep', name: 'idle-sleep-1-1', duration: '1 minute' },
+      { op: 'stop', reason: 'r' },
+    ];
+    for (const op of ops) runSync(engine.perform(op, ctxOf(g)), answerOf(undefined));
+    assert.deepEqual(
+      calls.map((c) => [c.tag, ...c.args]),
+      [
+        ['T3.title', 't'],
+        ['T3.subject', 's'],
+        ['T3.tags', ['x']],
+        ['T3.sleep', 'idle-sleep-1-1', '1 minute'],
+        ['T3.stop', 'r'],
+      ],
+    );
+  });
+});
+
+describe('drive', () => {
+  it('feeds each result back and returns the run end', () => {
+    const { g } = fakeHost();
+    const seen: unknown[] = [];
+    function* run(): Generator<Op, RunEnd, unknown> {
+      seen.push(yield { op: 'wait', name: 'w', channel: 'c', timeout: '1 minute' });
+      return { outcome: 'stopped', reason: 'done' };
+    }
+    const end = runSync(engine.drive(run(), ctxOf(g)), answerOf(some('sig')));
+    assert.deepEqual(seen, ['sig']);
+    assert.deepEqual(end, { outcome: 'stopped', reason: 'done' });
+  });
+});
+
+describe('promiseStore', () => {
+  const stored: Ledger = { ...emptyLedger(), intents: ['facts'] };
+
+  it('reads an absent entry as null', async () => {
+    assert.equal(await engine.promiseStore(fakeEntry().entry, runEffect).read(), null);
+  });
+
+  it('hands the updater an empty ledger on an absent entry and returns its result', async () => {
+    const { entry, box } = fakeEntry();
+    const seen: Ledger[] = [];
+    const out = await engine.promiseStore(entry, runEffect).update((l) => {
+      seen.push(l);
+      return stored;
+    });
+    assert.deepEqual(seen, [emptyLedger()]);
+    assert.deepEqual(out, stored);
+    assert.deepEqual(box.stored, some(stored));
+  });
+
+  it('hands the updater the decoded stored ledger', async () => {
+    const seen: Ledger[] = [];
+    const store = engine.promiseStore(fakeEntry(stored).entry, runEffect);
+    assert.deepEqual(await store.read(), stored);
+    await store.update((l) => {
+      seen.push(l);
+      return l;
+    });
+    assert.deepEqual(seen, [stored]);
+  });
+
+  it('throws on stored data that is not a ledger', async () => {
+    const store = engine.promiseStore(fakeEntry({ facts: 1 }).entry, runEffect);
+    await assert.rejects(store.read(), /not a conductor ledger/);
+    await assert.rejects(
+      store.update((l) => l),
+      /not a conductor ledger/,
+    );
+  });
+
+  it('removes the entry', async () => {
+    const { entry, box } = fakeEntry(stored);
+    await engine.promiseStore(entry, runEffect).remove();
+    assert.deepEqual(box.stored, none);
+  });
+});
