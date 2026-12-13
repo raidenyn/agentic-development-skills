@@ -140,11 +140,14 @@ test('the journaled value holds no issue body and no editor', () => {
     {},
     {
       body: '<!-- task: o/rfc/7 -->\nBODY-MARKER',
-      userContentEdits: list([{ editor: { login: 'owner' }, deletedAt: null }]),
+      repository: { nameWithOwner: 'o/r', owner: { login: 'editor-x' } },
+      author: { login: 'editor-x' },
+      userContentEdits: list([{ editor: { login: 'editor-x' }, deletedAt: null }]),
     },
   );
-  const out = JSON.stringify(judgeLook({ ...r, editIds: ['E1'] }, INPUT));
-  assert.ok(out.includes('"ok":true'));
+  const result = judgeLook({ ...r, editIds: ['E1'] }, INPUT);
+  assert.equal(result.ok, true);
+  const out = JSON.stringify(result);
   assert.equal(out.includes('BODY-MARKER'), false);
   assert.equal(out.includes('editor-x'), false);
 });
