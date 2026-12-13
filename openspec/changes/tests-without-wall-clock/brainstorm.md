@@ -250,6 +250,14 @@ Source: criteria
 - Harness contract (Task 9, after test 1.2 changed a fingerprinted file): "Test-only change to
   tests/integrations/verify-gate/contract.test.mts: contract.json unchanged, no eventVersion bump,
   stored events and the agent-stats parser unaffected."
+- Task 1 review round 1: the short `ms` arguments at `until` call sites stay. `until(fn, ms, what)`
+  cannot drop the middle argument without moving `what`, and `Math.max` raises every value to the 30 s
+  guard, which is what the spec's `until(fn, 2000)` scenario expects; `tasks.md` 1.1 now says so. No
+  behaviour change.
+- Task 1 review round 1: the `untilPending` test at `clock.test.mts` does not assert that the timer was
+  absent before it waited, and the three `setImmediate` turns in `opencode.test.mts`'s negative check
+  have no comment tying them to the fake's delivery. Both are low findings left to the whole-branch
+  review.
 
 ## Open Questions
 

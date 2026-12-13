@@ -2,8 +2,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { fakeOpencodeCtx, fakeOpencodeServer } from './opencode.mts';
+import { HANG_GUARD_MS } from './process.mts';
 
-test('fakeOpencodeCtx buffers emits until its first subscriber, while the shared server never replays', async () => {
+test('fakeOpencodeCtx buffers emits until its first subscriber, while the shared server never replays', {
+  timeout: HANG_GUARD_MS,
+}, async () => {
   const f = fakeOpencodeCtx('/repo', { sessions: { s1: { id: 's1' } } });
   f.emit('session.created', 's1');
   f.emit('session.execution.started', 's1');
