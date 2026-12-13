@@ -1,6 +1,6 @@
 import { CommandError, decodeGraphql, decodeJson, fail, isNotFound } from './github.mts';
 import { threadsTitled } from './server.mts';
-import type { BoardItem, Caller, FieldIds, IssueContent } from './conductor.types.mts';
+import type { BoardField, BoardItem, Caller, FieldIds, IssueContent } from './conductor.types.mts';
 
 const BOARD_URL = /^https:\/\/github\.com\/(users|orgs)\/([^/\s]+)\/projects\/(\d+)(?:\/views\/\d+)?\/?$/;
 const CHANGE_FILE = /^openspec\/changes\/([^/]+)\/.+/;
@@ -123,12 +123,6 @@ const FIELD_GAPS: [string, string][] = [
   ['Run thread', 'Add the field to the board, or run the onboarding procedure of project-conductor.'],
 ];
 const NO_ACCESS = 'Give the agent account access to the board, with the `project` token scope.';
-
-interface BoardField {
-  id: string;
-  name: string;
-  options?: { id: string; name: string }[];
-}
 
 const byName = (fields: BoardField[], name: string): BoardField | undefined => fields.find((f) => f.name === name);
 const optionId = (fields: BoardField[], name: string, option: string): string | undefined =>

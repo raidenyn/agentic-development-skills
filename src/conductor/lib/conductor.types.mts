@@ -83,6 +83,13 @@ export interface ClaimSnapshot {
   branches: string[];
 }
 
+/** One field of `gh project field-list`, with its options when it is a single select. */
+export interface BoardField {
+  id: string;
+  name: string;
+  options?: { id: string; name: string }[];
+}
+
 /** Node ids of the board fields and their options. */
 export interface FieldIds {
   /** The Status field id. */
