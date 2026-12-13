@@ -337,6 +337,77 @@ Source: criteria
   tests/integrations/verify-gate/contract.test.mts was changed test-only earlier in this PR.
   contract.json unchanged, no eventVersion bump, stored events and the agent-stats parser
   unaffected."
+- Proof, temporary breaks (task 7.3; each applied to the source, `pnpm run build` where the test runs the
+  built assets, then reverted and rebuilt). Each failed its test:
+  - `(?:[^\S\n]+)+` before `rg` in the first gate of `repo-search-first.md`: `backtrack counter finds no
+    fallback`: `AssertionError: the counter fell back for .agents/hooked-rules/repo-search-first.md gates[0]
+    on input 11 (..., 60001 characters)`. The shape check passed, as expected for this kind.
+  - the same gate's path prefix before `rg` as `(?:\S*/)?`: `shipped anchored patterns pass the shape check`:
+    `AssertionError: .agents/hooked-rules/repo-search-first.md gates[0] crosses no separator`,
+    `actual: [ { index: 308, repeat: '\\S*' } ]`. The counter passed, as expected for this kind.
+  - the masker rescanning from the start at every character: `a heredoc body with unclosed substitutions
+    masks quickly`: `masking took 1200560037 steps at 60014 bytes`; `a long command masks quickly`:
+    `masking took 20000300000 steps at 200000 bytes`.
+  - `matchesPathGlob` without its memo lookup: `repeated globstars evaluate each segment pair at most once`:
+    `the matcher evaluated 1832512 states, bound 390`. The first try showed that the old inputs (12
+    globstars, 50 segments) never return without the memo, so the file hung and the assertion was never
+    reached; the inputs are now 6 globstars and 24 segments.
+  - the `onSignal` release bound removed: `onSignal bounds a release that never settles at about 1 s`:
+    `Error: fake clock: 0 timers pending after 1000 turns, expected 1`.
+  - `await reportSessionStart(...)` in `opencode-dispatch.mts`: `silent receiver, opencode: the prompt hook
+    does not wait for the send`: `Error: timed out waiting for the prompt hook` (the 30 s guard).
+- Proof, load runs (task 7.4; 6 cores). Each batch, run as one background command:
+
+  ```bash
+  pids=; trap 'kill $pids' EXIT; trap 'exit 130' INT TERM
+  for i in $(seq "$(nproc)"); do node -e 'for(;;){}' & pids="$pids $!"; done; echo $pids > <scratchpad>/load-pids
+  for n in $(seq 5); do pnpm run test:integration || exit 1; done
+  ```
+
+  - First batch at `e1d944e2`: runs 1 to 3 passed 1358/1358; run 4 failed 1357/1358 and the batch stopped.
+    `supervisor.test.mts` "an event that ended during the reap gets an error and leaves no held lock":
+    `the acquire failed with the event-ended error`, `actual: ''`, `expected: /ended/`. Cause: the test
+    waited for the file to exist, and `writeFileSync` creates it before it writes (the same wait is on
+    `main`). Reproduced by widening that window (same output with the old wait, pass with the new one).
+    Fixed test-side in `1303209c`, with three more waits of the same shape (`supervisor` spawn abort,
+    `run.test.mts` two sleeper rows, `verify-handler` aborted handler, where an early read would have been
+    pid 0 and `kill(-0)`).
+  - The count then restarted from zero at `1303209c`: batch A 5 of 5 and batch B 5 of 5, each run
+    1358 pass, 0 fail, 0 cancelled, 0 skipped (260 to 304 s per run, 1-minute load 9.4 to 15.4). `pgrep -f
+    'for\(;;\)'` found nothing after each batch.
+- Proof, checks and Node 24.0.0 (task 7.5): `pnpm run check`, `node scripts/skills.mts validate` (0 errors;
+  2 length warnings on skills this change does not touch) and `claude plugin validate .` pass. On Node
+  24.0.0: `delivery.test.mts` 114/114, `regex-shape.test.mts` 4/4 (K unchanged at 1 000 000, the control
+  falls back, no pattern does), and `node --run test:tools` 1030 + 874 pass, 0 fail.
+- What still runs on real time (D7): the test-budgeted telemetry send (D3); the 2 s load budget of a
+  replacement worker started after set-up was stretched or a held clock released, and in the contended
+  `verify-gate` run; the plugin's 1 to 6 s lookup and dispose timers against a fake context; the default
+  and declared budgets of in-process handler objects and their worker abort timers, and of spawned hooks on
+  the real clock; the `claude-signals` exit timers started after release; `performance.now` (recorded
+  durations only), `AbortSignal.timeout`, `new Date()`, `setInterval` and `node:timers`; the 200 ms
+  `execRunner` expiry row; "a contended run sends nothing", which load cannot fail but could let pass
+  without testing the wait. The retired-worker rows do not pin the exact budget.
+- Both tests in `tests/integrations/build/smoke.test.mts` had been silently skipped since #92; they run now.
+- Remaining `Date.now()` and `performance.now()` in test files and test support (178 lines; none bounds how
+  long real work took except the one marked):
+  - Start value of a fake clock or a test epoch (the value is never compared with elapsed time): `src/hook-runtime/claude.test.mts`:141, `src/hook-runtime/lib/runtime.test.mts`:754, `src/hook-runtime/lib/versions.test.mts`:274/297/326/357, `src/hooked-rules/handler.test.mts`:227/242/398, `src/hooked-rules/head-review-gate.test.mts`:205/251/327, `src/hooked-rules/lib/session.test.mts`:179/203/226/523, `src/verify-gate/lib/gate.test.mts`:13, `hook-runtime/claude-signals.test.mts`:101, `hook-runtime/opencode-adapter.test.mts`:303/885/2055/2249/2287/2334/2371/2515, `hook-runtime/session-timing.test.mts`:23, `hook-runtime/supervisor.test.mts`:102/143/161/205/235/853/958/1018/1067/1094, `hooked-rules/delivery.test.mts`:1329/2128, `verify-gate/run.test.mts`:60/96/247/340, `verify-gate/verify-handler.test.mts`:382/938/982.
+  - Deadline on the 30 s hang guard or further (`+ HANG_GUARD_MS`, `+ 60_000`, `+ budgetMs`): `src/hooked-rules/conductor-stop.test.mts`:112, `src/hooked-rules/handler.test.mts`:101, `src/hooked-rules/head-review-gate.test.mts`:114, `src/hooked-rules/lib/children-state.test.mts`:93, `src/hooked-rules/lib/head-review.test.mts`:66, `src/hooked-rules/lib/session.test.mts`:59, `src/verify-gate/lib/report.test.mts`:17, `hook-runtime/failure.test.mts`:121/184, `hook-runtime/supervisor.test.mts`:292/1130/1155/1171/1187/1226, `hooked-rules/delivery.test.mts`:131/1559/2023/2107, `hooked-rules/head-review.test.mts`:130, `verify-gate/run.test.mts`:30/238, `tests/support/verify.mts`:182/204.
+  - Teardown or cleanup bound (`closeAll`/`close` `cleanupDeadline`), no assertion on it: `hook-runtime/claude-signals.test.mts`:144, `hook-runtime/failure.test.mts`:112/521/547/575/620/639.
+  - Deadline that is meant to expire (contended lock, TERM-trapping group); load only makes it sooner: `hook-runtime/supervisor.test.mts`:1258, `verify-gate/run.test.mts`:442.
+  - Already expired on purpose (`Date.now() - 1`): `src/hooked-rules/conductor-stop.test.mts`:469, `src/hooked-rules/lib/head-review.test.mts`:339, `hooked-rules/delivery.test.mts`:1744/2242/2244.
+  - Unique file, folder or process tag: `src/hook-runtime/lib/runtime.test.mts`:311/345/375, `src/shared/lib/install.test.mts`:119, `hook-runtime/claude-signals.test.mts`:300, `hook-runtime/failure.test.mts`:30, `hook-runtime/supervisor.test.mts`:45/96/204.
+  - Stored data: lock, record, event and ref timestamps, or an age set in the past: `src/hooked-rules/handler.test.mts`:367/431, `src/hooked-rules/lib/head-review.test.mts`:350/351, `src/hooked-rules/lib/session.test.mts`:285/550, `src/shared/lib/state.test.mts`:126/203/221/233/239/251/253/267/268/270/271/277, `hook-runtime/opencode-adapter.test.mts`:3069, `hook-runtime/session-timing.test.mts`:48, `hook-runtime/supervisor.test.mts`:950, `hooked-rules/delivery.test.mts`:102/111/1941/1976, `project-conductor/restart-recovery.test.mts`:946, `verify-gate/contract.test.mts`:146, `verify-gate/telemetry.test.mts`:132/146/601/602, `verify-gate/verify-handler.test.mts`:553, `tests/support/opencode.mts`:129.
+  - Injected `now` that passes real time through, plus a test offset where one is set: `src/hooked-rules/handler.test.mts`:462, `hook-runtime/failure.test.mts`:512/537/627, `hook-runtime/opencode-adapter.test.mts`:1866/2100/2148/2186/2218/3091/3139/3185/3230/3273/3313.
+  - One reading used as the fixed `now` of an in-process call; arithmetic against it is exact: `src/hook-runtime/claude.test.mts`:128, `hook-runtime/failure.test.mts`:103.
+  - Presence or order only: one reading is compared with another of the same process (`closed >= bodyAt`, receipt time between two readings): `hook-runtime/telemetry.test.mts`:118/122, `verify-gate/telemetry.test.mts`:148/613/616.
+  - Polling loop of a hang guard or of a quiet window before a negative check (design D4): `verify-gate/contract.test.mts`:328/330, `verify-gate/verify-hosts.test.mts`:217/218/223, `tests/support/process.mts`:173/174.
+  - The only duration assertion left: `c.deadline - Date.now()` in `(4000, 5000]`, read on the slow test clock (design D7), where 1 000 ms of it last 100 real seconds: `verify-gate/verify-hosts.test.mts`:477.
+  - The test clock and its own tests (the reading is of the mocked or real clock under test): `build/test-clock.test.mts`:34/36, `tests/support/test-clock.mts`:255, `tests/support/test-clock.test.mts`:55/59/68/87/96/99/129.
+  - Benchmark, not a test: the measurement is its output (`node --test` does not run it): `bench/no-change.mts`:47/58/94.
+  - Spike fixtures: log timestamps, no assertion: `tests/support/fixtures/spike/claude-hook-children.mjs`:7/14/16/22, `tests/support/fixtures/spike/claude-hook.mjs`:6, `tests/support/fixtures/spike/opencode-child-block.mjs`:3, `tests/support/fixtures/spike/opencode-log-handler.mjs`:8, `tests/support/fixtures/spike/opencode-plugin.mjs`:6, `tests/support/fixtures/spike/opencode-slow-after.mjs`:3.
+- Follow-ups found on the way, not fixed here: `VERIFY_NO_CACHE=1 node scripts/verify.mts` fails at
+  `tests/integrations/scripts/verify.test.mts:393` (pre-existing: the spawned turn end inherits the flag);
+  `waitForTurn` in `ledger.mts` never clears the losing timer.
 
 ## Open Questions
 
