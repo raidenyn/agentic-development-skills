@@ -16,8 +16,8 @@
 
 - [ ] 3.1 `lib/board.mts` with tests: the re-read query for one issue with its item, the readme and the field ids, parsed into the board item type (design D6)
 - [ ] 3.2 `lib/claim.mts` look-before-claiming with tests, one of them with an untrusted edit, one with an existing launch-key thread (spec Look before claiming)
-- [ ] 3.3 `lib/claim.mts` claim writes with guard and read-backs, skipping done writes, with a test of a stop between two writes (spec Claim writes)
-- [ ] 3.4 `lib/claim.mts` guard and release with tests: guard failures, release ownership, cancel after writes 1 and 2, cancel with a thread or with work (spec Guard, Release on cancel)
+- [ ] 3.3 `lib/claim.mts` claim writes with intent, guard and read-backs, skipping done writes only with an earlier intent, with tests of a stop between two writes and of an assignment made by someone else after look (spec Claim writes)
+- [ ] 3.4 `lib/claim.mts` guard and release with tests: guard failures, release limited to the claim log, cancel after writes 1 and 2, an intent with no write, Status moved by the owner, an assignment not in the log, cancel with a thread or with work (spec Guard, Release on cancel)
 
 ## 4. Advance, switch, pull request
 

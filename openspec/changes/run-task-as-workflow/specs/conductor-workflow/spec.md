@@ -63,11 +63,15 @@ Before its first write the run SHALL re-read the issue with its board item and t
 - **THEN** the run makes no write and ends stopped as taken
 
 ### Requirement: Claim writes
-The run SHALL write today's claim in today's order, each write read back before the next: assign the agent; Status "In progress"; Attempt `<n>`; Run phase `plan`; create and link the branch `<type>/<issue>-<slug>` from the default branch. The plan turn's agent step SHALL launch the thread, and "Run thread" SHALL be written with its id as soon as that step returns, before its result is routed, unless the result is `stopped`. A write whose field already holds its target SHALL be skipped, so a run that stopped between two writes finishes its own half-made claim when it resumes.
+The run SHALL write today's claim in today's order, each write read back before the next: assign the agent; Status "In progress"; Attempt `<n>`; Run phase `plan`; create and link the branch `<type>/<issue>-<slug>` from the default branch. The plan turn's agent step SHALL launch the thread, and "Run thread" SHALL be written with its id as soon as that step returns, before its result is routed, unless the result is `stopped`. Each write SHALL first record its intent in the run's claim log, a workflow store entry per run that the run's cleanup can read. A write whose field already holds its target SHALL be skipped when its intent was recorded before, so a run that stopped between two writes finishes its own half-made claim when it resumes; a field at its target with no intent recorded before SHALL end the run stopped as taken, with no further write.
 
 #### Scenario: Stop between two writes
 - **WHEN** the claim step stopped after Status was written and is run again
 - **THEN** the assignee and Status writes are skipped and the claim goes on at Attempt
+
+#### Scenario: Owner assigns the agent after look
+- **WHEN** the agent is assigned by someone else after look before claiming and before the run's first write
+- **THEN** the run records its intent, finds the agent assigned with no earlier intent, makes no write and ends stopped as taken
 
 ### Requirement: Guard before every write and turn
 Before every write after look-before-claiming and before every turn, the run SHALL re-read the item and the readme and check the claim state reached so far (agent assigned, Status "In progress", Attempt, Run phase, linked branch, and Run thread once written) and that the board still names this server. Each write step SHALL run the guard inside itself. The guard before a turn SHALL be a new step of its own, so after a wait, an answer, a retry or a server restart a fresh guard precedes the next turn. When a guard fails, the run SHALL send no further turn, make no further write and end stopped.
@@ -163,7 +167,7 @@ After a checked implement `done` the run SHALL write Run phase `care` and wait f
 - **THEN** the run reads the issue's state and ends completed
 
 ### Requirement: Release on cancel
-When a run is cancelled, its cleanup SHALL release the claim only when it holds empty work: the claim is this run's (the agent assigned; Attempt equal to the run's attempt, or empty with Run phase empty; Run phase `plan` or empty; Run thread empty), no thread of the project is titled with the launch key, and the branch has no commit beyond the default branch and no pull request, all read without error. The release SHALL make today's six writes in order with read-backs, except that Status SHALL always be set anew (cleared, then Ready), so the released task shows a new ready stamp and its next run gets a new key. Any other outcome, or a branch with work, SHALL write nothing.
+When a run is cancelled, its cleanup SHALL release only the claim writes the run's claim log records and only when the claim holds empty work: Status is "In progress" with its intent recorded, or still Ready with the run's ready stamp; every field with a recorded intent holds the run's value or its value before the claim; Run thread is empty; no thread of the project is titled with the launch key; and a branch with a recorded intent has no commit beyond the default branch and no pull request, all read without error. The release SHALL make today's six writes in order with read-backs, limited to fields with a recorded intent, except that Status SHALL always be set anew (cleared, then Ready), so the released task shows a new ready stamp and its next run gets a new key. Any other outcome, or a branch with work, SHALL write nothing. The cleanup SHALL delete the run's claim log at every outcome once it has decided.
 
 #### Scenario: Cancel during planning with commits
 - **WHEN** the run is cancelled and the branch has one commit beyond the default branch
@@ -180,6 +184,14 @@ When a run is cancelled, its cleanup SHALL release the claim only when it holds 
 #### Scenario: Cancel before any commit
 - **WHEN** the run is cancelled before its thread exists, and the branch is empty and has no pull request
 - **THEN** the branch is deleted and Run phase, Attempt, Status, Run thread and the assignee are reset in that order
+
+#### Scenario: Owner moved the task to Backlog, then cancelled
+- **WHEN** the run is cancelled after its claim writes and before its thread exists, and Status is Backlog
+- **THEN** nothing is written and the claim log is deleted
+
+#### Scenario: Assignment not made by the run
+- **WHEN** the run is cancelled with Status still Ready with its stamp, the agent assigned and no `assign` intent recorded
+- **THEN** the assignee is kept, and only Status is set anew
 
 ### Requirement: Message templates
 The fifteen message templates SHALL be files in `skills/project-conductor/templates/`. Rendering SHALL fill every `{{name}}` the template names, or fail when one has no value; it SHALL replace all placeholders in one pass, so text from GitHub or a person is put in once and never scanned for placeholders.
