@@ -235,3 +235,68 @@ export async function compareChanges(gh, repo, base, head) {
 export function launchKeyThreads(t3, folder, key) {
   return threadsTitled(t3, folder, key);
 }
+
+async function write(gh, name, args) {
+  const r = await gh(args);
+  if (r.code !== 0) fail(name, r);
+}
+
+/** `gh issue edit <n> --repo <repo> --add-assignee <agent>`. */
+export function assignAgent(gh, repo, issue, agent) {
+  return write(gh, 'gh issue edit', ['issue', 'edit', String(issue), '--repo', repo, '--add-assignee', agent]);
+}
+
+/** `gh issue edit <n> --repo <repo> --remove-assignee <agent>`. */
+export function removeAgent(gh, repo, issue, agent) {
+  return write(gh, 'gh issue edit', ['issue', 'edit', String(issue), '--repo', repo, '--remove-assignee', agent]);
+}
+
+function editField(gh, facts, fieldId, value) {
+  const head = ['project', 'item-edit', '--id', facts.itemId, '--project-id', facts.projectId, '--field-id', fieldId];
+  return write(gh, 'gh project item-edit', [...head, ...value]);
+}
+
+/** Sets a single select field to one of its options. */
+export function setOption(gh, facts, fieldId, optionId) {
+  return editField(gh, facts, fieldId, ['--single-select-option-id', optionId]);
+}
+
+/** Sets a number field. */
+export function setNumber(gh, facts, fieldId, n) {
+  return editField(gh, facts, fieldId, ['--number', String(n)]);
+}
+
+/** Sets a text field. */
+export function setText(gh, facts, fieldId, text) {
+  return editField(gh, facts, fieldId, ['--text', text]);
+}
+
+/** Clears a field. */
+export function clearField(gh, facts, fieldId) {
+  return editField(gh, facts, fieldId, ['--clear']);
+}
+
+/** Creates the task branch from the default branch and links it to the issue. */
+export function createBranch(gh, facts) {
+  const { repo, issue, branch, defaultBranch } = facts;
+  const args = ['issue', 'develop', String(issue), '--repo', repo, '--name', branch, '--base', defaultBranch];
+  return write(gh, 'gh issue develop', args);
+}
+
+/** Deletes the remote branch, which drops its link to the issue. */
+export function deleteBranch(gh, facts) {
+  return write(gh, 'gh api delete branch', [
+    'api',
+    '-X',
+    'DELETE',
+    `repos/${facts.repo}/git/refs/heads/${facts.branch}`,
+  ]);
+}
+
+/** Rereads the item and returns it when `expect` holds; otherwise throws `read-back <what> failed`. */
+export async function readBack(gh, facts, expect, what) {
+  const { items } = await rereadIssue(gh, facts.repo, facts.issue, facts.projectId);
+  const item = items[0];
+  if (items.length !== 1 || item === undefined || !expect(item)) throw new CommandError(`read-back ${what} failed`);
+  return item;
+}

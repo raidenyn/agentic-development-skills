@@ -1,6 +1,6 @@
 import { CommandError, decodeGraphql, decodeJson, fail, isNotFound } from './github.mts';
 import { threadsTitled } from './server.mts';
-import type { BoardField, BoardItem, Caller, FieldIds, IssueContent } from './conductor.types.mts';
+import type { BoardField, BoardItem, Caller, ClaimFacts, FieldIds, IssueContent } from './conductor.types.mts';
 
 const BOARD_URL = /^https:\/\/github\.com\/(users|orgs)\/([^/\s]+)\/projects\/(\d+)(?:\/views\/\d+)?\/?$/;
 const CHANGE_FILE = /^openspec\/changes\/([^/]+)\/.+/;
@@ -253,4 +253,79 @@ export async function compareChanges(
 /** Ids of the active threads of the project folder titled exactly `key`. */
 export function launchKeyThreads(t3: Caller, folder: string, key: string): Promise<string[]> {
   return threadsTitled(t3, folder, key);
+}
+
+async function write(gh: Caller, name: string, args: string[]): Promise<void> {
+  const r = await gh(args);
+  if (r.code !== 0) fail(name, r);
+}
+
+/** `gh issue edit <n> --repo <repo> --add-assignee <agent>`. */
+export function assignAgent(gh: Caller, repo: string, issue: number, agent: string): Promise<void> {
+  return write(gh, 'gh issue edit', ['issue', 'edit', String(issue), '--repo', repo, '--add-assignee', agent]);
+}
+
+/** `gh issue edit <n> --repo <repo> --remove-assignee <agent>`. */
+export function removeAgent(gh: Caller, repo: string, issue: number, agent: string): Promise<void> {
+  return write(gh, 'gh issue edit', ['issue', 'edit', String(issue), '--repo', repo, '--remove-assignee', agent]);
+}
+
+type ItemRef = Pick<ClaimFacts, 'itemId' | 'projectId'>;
+
+function editField(gh: Caller, facts: ItemRef, fieldId: string, value: string[]): Promise<void> {
+  const head = ['project', 'item-edit', '--id', facts.itemId, '--project-id', facts.projectId, '--field-id', fieldId];
+  return write(gh, 'gh project item-edit', [...head, ...value]);
+}
+
+/** Sets a single select field to one of its options. */
+export function setOption(gh: Caller, facts: ItemRef, fieldId: string, optionId: string): Promise<void> {
+  return editField(gh, facts, fieldId, ['--single-select-option-id', optionId]);
+}
+
+/** Sets a number field. */
+export function setNumber(gh: Caller, facts: ItemRef, fieldId: string, n: number): Promise<void> {
+  return editField(gh, facts, fieldId, ['--number', String(n)]);
+}
+
+/** Sets a text field. */
+export function setText(gh: Caller, facts: ItemRef, fieldId: string, text: string): Promise<void> {
+  return editField(gh, facts, fieldId, ['--text', text]);
+}
+
+/** Clears a field. */
+export function clearField(gh: Caller, facts: ItemRef, fieldId: string): Promise<void> {
+  return editField(gh, facts, fieldId, ['--clear']);
+}
+
+/** Creates the task branch from the default branch and links it to the issue. */
+export function createBranch(
+  gh: Caller,
+  facts: Pick<ClaimFacts, 'repo' | 'issue' | 'branch' | 'defaultBranch'>,
+): Promise<void> {
+  const { repo, issue, branch, defaultBranch } = facts;
+  const args = ['issue', 'develop', String(issue), '--repo', repo, '--name', branch, '--base', defaultBranch];
+  return write(gh, 'gh issue develop', args);
+}
+
+/** Deletes the remote branch, which drops its link to the issue. */
+export function deleteBranch(gh: Caller, facts: Pick<ClaimFacts, 'repo' | 'branch'>): Promise<void> {
+  return write(gh, 'gh api delete branch', [
+    'api',
+    '-X',
+    'DELETE',
+    `repos/${facts.repo}/git/refs/heads/${facts.branch}`,
+  ]);
+}
+
+/** Rereads the item and returns it when `expect` holds; otherwise throws `read-back <what> failed`. */
+export async function readBack(
+  gh: Caller,
+  facts: Pick<ClaimFacts, 'repo' | 'issue' | 'projectId'>,
+  expect: (item: BoardItem) => boolean,
+  what: string,
+): Promise<BoardItem> {
+  const { items } = await rereadIssue(gh, facts.repo, facts.issue, facts.projectId);
+  const item = items[0];
+  if (items.length !== 1 || item === undefined || !expect(item)) throw new CommandError(`read-back ${what} failed`);
+  return item;
 }
