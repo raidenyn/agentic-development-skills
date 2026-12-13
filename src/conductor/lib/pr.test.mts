@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { boardState, fakeGitHub } from '../../../tests/support/conductor/fake-github.mts';
 import { fakeCaller } from '../../../tests/support/conductor/fakes.mts';
 import type { PrRef } from './conductor.types.mts';
 import { findPullRequest, selectClosing } from './pr.mts';
@@ -110,4 +111,37 @@ test('closes keeps only references of the task repository, case-insensitively', 
 test('selectClosing filters a list of references', () => {
   const list = [ref(), ref({ number: 4, closes: [8] }), ref({ number: 5, headRefName: 'z' })];
   assert.deepEqual(selectClosing(list, REPO, BRANCH, 7), [ref()]);
+});
+
+test('findPullRequest decodes what the GitHub fake prints', async () => {
+  const repo = 'raidenyn-shadow/conductor-workflow-scratch';
+  const make = (number: number, over: object) => ({
+    number,
+    state: 'OPEN' as const,
+    headRefName: 'feat/1-x',
+    headRepository: repo,
+    isCrossRepository: false,
+    body: '',
+    url: `https://github.com/${repo}/pull/${number}`,
+    author: { login: 'agent-bot' },
+    authorAssociation: 'OWNER',
+    mergedAt: null,
+    closes: true,
+    ...over,
+  });
+  const prs = [make(5, {}), make(6, { closes: false }), make(7, { headRefName: 'other' })];
+  const found = await findPullRequest(fakeGitHub(boardState({ prs })), { repo, branch: 'feat/1-x', issue: 1 });
+  assert.deepEqual(found, {
+    kind: 'one',
+    pr: {
+      number: 5,
+      url: `https://github.com/${repo}/pull/5`,
+      state: 'OPEN',
+      headRefName: 'feat/1-x',
+      headRepository: repo,
+      isCrossRepository: false,
+      closes: [1],
+      mergedAt: null,
+    },
+  });
 });

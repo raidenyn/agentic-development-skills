@@ -249,14 +249,35 @@ function pick(object: Record<string, unknown>, args: string[]): object {
   return Object.fromEntries(keys.filter((k) => k in object).map((k) => [k, object[k]]));
 }
 
+/** The pull request as `gh pr list` and `gh pr view` print it: nested repository, closing references as objects. */
+function ghPr(s: FakeBoardState, p: FakePr): Record<string, unknown> {
+  const [owner = '', name = ''] = s.repo.nameWithOwner.split('/');
+  const issue = s.item.issue.number;
+  const base = `https://github.com/${s.repo.nameWithOwner}`;
+  const repository = { id: 'R_fake', name, owner: { id: 'O_fake', login: owner } };
+  const closing = p.closes ? [{ id: 'I_fake', number: issue, repository, url: `${base}/issues/${issue}` }] : [];
+  const [headOwner = '', headName = ''] = p.headRepository.split('/');
+  return {
+    ...p,
+    headRepository: { id: 'R_head', name: headName, nameWithOwner: p.headRepository, owner: headOwner },
+    closingIssuesReferences: closing,
+  };
+}
+
+const STATES: Record<string, string[]> = { open: ['OPEN'], closed: ['CLOSED'], merged: ['MERGED'] };
+
 function prList(s: FakeBoardState, a: string[]): Answer {
   const head = flag(a, '--head');
-  return s.prs.filter((p) => p.headRefName === head).map((p) => pick({ ...p }, a));
+  const repo = flag(a, '--repo');
+  const wanted = STATES[flag(a, '--state') ?? 'open'];
+  if (repo !== undefined && repo !== s.repo.nameWithOwner) return [];
+  const shown = s.prs.filter((p) => p.headRefName === head && (wanted === undefined || wanted.includes(p.state)));
+  return shown.map((p) => pick(ghPr(s, p), a));
 }
 
 function prView(s: FakeBoardState, a: string[], m: RegExpExecArray): Answer {
   const pr = s.prs.find((p) => String(p.number) === m[1] || p.url === m[1]);
-  return pr === undefined ? new Exit(1, `no pull requests found for ${m[1]}`) : pick({ ...pr }, a);
+  return pr === undefined ? new Exit(1, `no pull requests found for ${m[1]}`) : pick(ghPr(s, pr), a);
 }
 
 const prChecks = (s: FakeBoardState, a: string[], m: RegExpExecArray): Answer =>

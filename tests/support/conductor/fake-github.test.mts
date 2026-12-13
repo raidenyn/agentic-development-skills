@@ -53,6 +53,27 @@ test('pull request shapes: rest list, pr list, pr view', async () => {
   assert.deepEqual(list.json, [{ number: 5, state: 'OPEN' }]);
   const view = await run(gh, `pr view 5 --repo ${REPO} --json url,mergedAt`);
   assert.deepEqual(view.json, { url: PR.url, mergedAt: null });
+  const full = await run(
+    gh,
+    `pr list --repo ${REPO} --head feat/1-x --state open --json headRepository,closingIssuesReferences`,
+  );
+  assert.equal(full.json[0].headRepository.nameWithOwner, REPO);
+  assert.deepEqual(full.json[0].closingIssuesReferences[0].repository.owner.login, 'raidenyn-shadow');
+  assert.equal(full.json[0].closingIssuesReferences[0].number, 1);
+});
+
+test('pr list honours --state, --head and --repo', async () => {
+  const merged: FakePr = { ...PR, number: 6, state: 'MERGED', mergedAt: '2026-12-12T18:16:36Z' };
+  const gh = fakeGitHub(boardState({ prs: [PR, merged, { ...PR, number: 7, state: 'CLOSED' }] }));
+  const numbers = async (line: string) =>
+    (await run(gh, `pr list --head feat/1-x --json number ${line}`)).json.map((p: any) => p.number);
+  assert.deepEqual(await numbers('--state open'), [5]);
+  assert.deepEqual(await numbers('--state merged'), [6]);
+  assert.deepEqual(await numbers('--state closed'), [7]);
+  assert.deepEqual(await numbers('--state all'), [5, 6, 7]);
+  assert.deepEqual(await numbers(`--state all --repo ${REPO}`), [5, 6, 7]);
+  assert.deepEqual(await numbers('--state all --repo other/repo'), []);
+  assert.deepEqual((await run(gh, 'pr list --head nope --state all --json number')).json, []);
 });
 
 test('checks, comments, permission and issue view', async () => {
