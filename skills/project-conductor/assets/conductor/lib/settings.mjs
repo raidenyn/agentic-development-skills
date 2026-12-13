@@ -67,7 +67,7 @@ function numberGap(e) {
 function entryGaps(es) {
   const keys = [...new Set(es.map((e) => e.key))].sort();
   const repeated = keys.filter((k) => KNOWN.includes(k) && values(es, k).length > 1);
-  const numbers = es.filter((e) => e.key in DEFAULTS).map(numberGap);
+  const numbers = es.filter((e) => Object.hasOwn(DEFAULTS, e.key)).map(numberGap);
   const thread = values(es, 'boardThread').length === 1 && token(es, 'boardThread') === null;
   return [
     ...es.filter((e) => !KNOWN.includes(e.key)).map((e) => `unknown-key:${e.key}`),

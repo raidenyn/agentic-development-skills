@@ -19,6 +19,16 @@ test('environmentId trims and rejects an empty file', async () => {
   await assert.rejects(environmentId(async () => '', '/h'));
 });
 
+test('environmentId hides the path of a file it cannot read', async () => {
+  const missing = async (path: string): Promise<string> => {
+    throw new Error(`ENOENT: no such file or directory, open '${path}'`);
+  };
+  await assert.rejects(environmentId(missing, '/home/someone/.t3'), (e: Error) => {
+    assert.equal(e.message, 'the environment id file cannot be read');
+    return true;
+  });
+});
+
 test('threadShow decodes the fixture', async () => {
   const t3 = fakeCaller([[/^thread show thread-1 --json --messages 4$/, { stdout: fixture('t3-thread-show.json') }]]);
   const show = await threadShow(t3, 'thread-1');
@@ -40,11 +50,38 @@ test('threadShow fails closed', async () => {
   await assert.rejects(threadShow(fakeCaller([[/./, { code: 1, stderr: 'down' }]]), 'x'), CommandError);
 });
 
+test('threadShow fails closed on a missing or non-boolean archived field', async () => {
+  const shown = JSON.parse(fixture('t3-thread-show.json'));
+  for (const archived of [undefined, 'false', 0, null]) {
+    const body = { ...shown, thread: { ...shown.thread, archived } };
+    const t3 = fakeCaller([[/./, { stdout: JSON.stringify(body) }]]);
+    await assert.rejects(threadShow(t3, 'thread-1'), /t3 thread show: unexpected answer/, String(archived));
+  }
+  const archived = { ...shown, thread: { ...shown.thread, archived: true } };
+  assert.equal(
+    (await threadShow(fakeCaller([[/./, { stdout: JSON.stringify(archived) }]]), 'thread-1')).archived,
+    true,
+  );
+});
+
 test('threadsTitled matches the title exactly', async () => {
   const t3 = fakeCaller([[/^thread list --project \/p --json$/, { stdout: fixture('t3-thread-list.json') }]]);
   assert.deepEqual(await threadsTitled(t3, '/p', 'o/r#1 attempt 1'), ['thread-1']);
   assert.deepEqual(await threadsTitled(t3, '/p', 'o/r#15 attempt 1'), []);
   await assert.rejects(threadsTitled(fakeCaller([[/./, { code: 1 }]]), '/p', 't'), CommandError);
+});
+
+test('threadsTitled skips near-miss titles', async () => {
+  const titles = [
+    'o/r#1 attempt 10',
+    'o/r#1 attempt 1 ',
+    'O/R#1 attempt 1',
+    'o/r#1 attempt 1 (copy)',
+    'o/r#1 attempt 1',
+  ];
+  const list = titles.map((title, i) => ({ threadId: `t${i}`, title }));
+  const t3 = fakeCaller([[/./, { stdout: JSON.stringify(list) }]]);
+  assert.deepEqual(await threadsTitled(t3, '/p', 'o/r#1 attempt 1'), ['t4']);
 });
 
 test('unfinishedRuns merges the three status calls', async () => {

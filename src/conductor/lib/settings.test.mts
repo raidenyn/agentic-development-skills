@@ -112,6 +112,11 @@ describe('parseSettings', () => {
   });
 });
 
+test('a key named like an Object prototype member is only an unknown key', () => {
+  assert.deepEqual(parseSettings(block([...EXAMPLE, 'toString: 1'])).gaps, ['unknown-key:toString']);
+  assert.deepEqual(parseSettings(block([...EXAMPLE, 'constructor: x'])).gaps, ['unknown-key:constructor']);
+});
+
 describe('namesServer', () => {
   const settings = (conductor: string | null) => parseSettings(block([`conductor: ${conductor}`])).settings;
 

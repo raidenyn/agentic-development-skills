@@ -9,8 +9,15 @@ export function t3Home(env: NodeJS.ProcessEnv, home: string): string {
   return env.T3CODE_HOME || `${home}/.t3`;
 }
 
+/** The trimmed `userdata/environment-id`; a read error throws without the file's path, which names the home folder. */
 export async function environmentId(readFile: (path: string) => Promise<string>, home: string): Promise<string> {
-  const id = (await readFile(`${home}/userdata/environment-id`)).trim();
+  let text: string;
+  try {
+    text = await readFile(`${home}/userdata/environment-id`);
+  } catch {
+    throw new Error('the environment id file cannot be read');
+  }
+  const id = text.trim();
   if (id === '') throw new Error('the environment id file is empty');
   return id;
 }
@@ -20,19 +27,19 @@ function rows(name: string, value: unknown): Record<string, any>[] {
   return value;
 }
 
-/** Decodes `t3 thread show --json`; throws when the call fails or a field is missing. */
+/** Decodes `t3 thread show --json`; throws when the call fails, the id or messages are missing, or `archived` is not a boolean. */
 export async function threadShow(t3: Caller, id: string, messages = 4): Promise<ThreadShow> {
   const name = 't3 thread show';
   const body = decodeJson(name, await t3(['thread', 'show', id, '--json', '--messages', String(messages)])) as any;
   const t = body?.thread;
-  if (typeof t?.threadId !== 'string' || !Array.isArray(body.messages)) {
+  if (typeof t?.threadId !== 'string' || typeof t.archived !== 'boolean' || !Array.isArray(body.messages)) {
     throw new CommandError(`${name}: unexpected answer`);
   }
   return {
     id: t.threadId,
     title: String(t.title),
     branch: typeof t.branch === 'string' ? t.branch : null,
-    archived: t.archived === true,
+    archived: t.archived,
     providerInstanceId: String(t.providerInstanceId),
     model: String(t.model),
     activeRunId: typeof t.activeRunId === 'string' ? t.activeRunId : null,
