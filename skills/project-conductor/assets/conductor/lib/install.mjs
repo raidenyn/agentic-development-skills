@@ -1,0 +1,160 @@
+// Generated from src/conductor/lib/install.mts by scripts/build.mts. Do not edit.
+import { createHash } from 'node:crypto';
+import * as nodeFs from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { readBoard, readRepo, rereadIssue } from './board.mjs';
+import { runKey } from './run-key.mjs';
+import { claimEntries, t3Home, unfinishedRuns } from './server.mjs';
+
+const WORKFLOW = 'project-conductor-task';
+const FOLDER = 'project-conductor';
+const ENTRY_FILE = `${FOLDER}.mjs`;
+const ENTRY_TMP = `.${ENTRY_FILE}.tmp`;
+const RECORD = 'install.json';
+const NOT_SHIPPED = 'cli.mjs';
+const DEFINITION_FILE = /\.(ts|mts|js|mjs)$/;
+const ISSUE_REF = /^([^/\s#]+\/[^/\s#]+)#(\d+)$/;
+// The quotes sit inside the value, so no quote follows `from` in this source (the build's specifier scan).
+const ENTRY_SPECIFIER = "'./project-conductor/conductor.mjs'";
+export const ENTRY = `// Installed by project-conductor. Do not edit.\nimport { definition } from ${ENTRY_SPECIFIER};\nexport default T3.workflow(definition.name, definition.options(), definition.body());\n`;
+
+/** `T3CODE_WORKFLOWS`, else `<T3 home>/workflows`; the variable must name a folder, not one definition file. */
+export function workflowsDir(env, home) {
+  const named = env.T3CODE_WORKFLOWS;
+  if (named === undefined || named === '') return join(t3Home(env, home), 'workflows');
+  if (DEFINITION_FILE.test(named)) throw new Error('T3CODE_WORKFLOWS must name a folder, not one definition file');
+  return named;
+}
+
+const sha256 = (text) => createHash('sha256').update(text).digest('hex');
+
+async function listFiles(root, prefix = '') {
+  const found = [];
+  const entries = await nodeFs.readdir(join(root, prefix), { withFileTypes: true }).catch(() => []);
+  for (const e of entries) {
+    const rel = prefix === '' ? e.name : `${prefix}/${e.name}`;
+    if (e.isDirectory()) found.push(...(await listFiles(root, rel)));
+    else found.push(rel);
+  }
+  return found.sort();
+}
+
+async function readAll(root, names, into, prefix) {
+  for (const name of names) into[`${prefix}${name}`] = await nodeFs.readFile(join(root, name), 'utf8');
+}
+
+/** The files of a source by path under `project-conductor/`; the installer's own `cli.mjs` stays out. */
+async function sourceFiles(src) {
+  const files = {};
+  const modules = (await listFiles(src.modulesDir)).filter((n) => n !== NOT_SHIPPED);
+  await readAll(src.modulesDir, modules, files, '');
+  await readAll(src.templatesDir, await listFiles(src.templatesDir), files, 'templates/');
+  return files;
+}
+
+async function oldRecord(base) {
+  try {
+    const record = JSON.parse(await nodeFs.readFile(join(base, RECORD), 'utf8'));
+    return Object.keys(record.files ?? {});
+  } catch {
+    return [];
+  }
+}
+
+/** Unfinished runs, then claim entries, each named; null when there are none. */
+export async function refusal(t3) {
+  const parts = [];
+  const runs = await unfinishedRuns(t3, WORKFLOW);
+  if (runs.length > 0) parts.push(`unfinished runs of ${WORKFLOW}: ${runs.join(', ')}`);
+  const claims = await claimEntries(t3);
+  if (claims.length > 0) parts.push(`claim entries in the store: ${claims.join(', ')}`);
+  return parts.length === 0 ? null : parts.join('; ');
+}
+
+async function refuseIfBusy(t3) {
+  const reason = await refusal(t3);
+  if (reason !== null) throw new Error(`refused: ${reason}`);
+}
+
+async function writeModules(base, files, fs) {
+  const written = [];
+  for (const [rel, text] of Object.entries(files)) {
+    await fs.mkdir(dirname(join(base, rel)), { recursive: true });
+    await fs.writeFile(join(base, rel), text);
+    written.push(`${FOLDER}/${rel}`);
+  }
+  return written;
+}
+
+async function writeEntry(dir, fs) {
+  await fs.writeFile(join(dir, ENTRY_TMP), ENTRY);
+  await fs.rename(join(dir, ENTRY_TMP), join(dir, ENTRY_FILE));
+}
+
+/**
+ * Copies the modules, the templates and the record, then the entry last (through a dot-file the loader
+ * ignores). Refuses while a run is unfinished or a claim entry is in the store.
+ */
+export async function install(dir, src, t3, fs = nodeFs) {
+  await refuseIfBusy(t3);
+  const base = join(dir, FOLDER);
+  const files = await sourceFiles(src);
+  const old = await oldRecord(base);
+  await fs.rm(join(dir, ENTRY_FILE), { force: true });
+  await fs.mkdir(base, { recursive: true });
+  const written = await writeModules(base, files, fs);
+  const removed = old.filter((rel) => !(rel in files));
+  for (const rel of removed) await fs.rm(join(base, rel), { force: true });
+  const hashes = Object.fromEntries(Object.entries(files).map(([rel, text]) => [rel, sha256(text)]));
+  await fs.writeFile(join(base, RECORD), `${JSON.stringify({ files: hashes }, null, 2)}\n`);
+  await writeEntry(dir, fs);
+  return { written: [...written, `${FOLDER}/${RECORD}`, ENTRY_FILE], removed };
+}
+
+/** Compares the installed files with the source; paths are relative to `dir`. */
+export async function check(dir, src) {
+  const want = await sourceFiles(src);
+  const base = join(dir, FOLDER);
+  const missing = [];
+  const differing = [];
+  for (const [rel, text] of Object.entries(want)) {
+    const have = await nodeFs.readFile(join(base, rel), 'utf8').catch(() => null);
+    if (have === null) missing.push(`${FOLDER}/${rel}`);
+    else if (have !== text) differing.push(`${FOLDER}/${rel}`);
+  }
+  const entry = await nodeFs.readFile(join(dir, ENTRY_FILE), 'utf8').catch(() => null);
+  if (entry === null) missing.push(ENTRY_FILE);
+  else if (entry !== ENTRY) differing.push(ENTRY_FILE);
+  const extra = (await listFiles(base)).filter((rel) => !(rel in want) && rel !== RECORD).map((r) => `${FOLDER}/${r}`);
+  return { missing, differing, extra };
+}
+
+/** Removes the entry, the folder and the record; refuses like `install`. */
+export async function remove(dir, t3) {
+  await refuseIfBusy(t3);
+  await nodeFs.rm(join(dir, ENTRY_FILE), { force: true });
+  await nodeFs.rm(join(dir, FOLDER), { force: true, recursive: true });
+}
+
+/** The payload and key of a hand-started run, from the item as GitHub holds it; `refused` says why not. */
+export async function startPayload(gh, board, issueRef, project) {
+  const match = ISSUE_REF.exec(issueRef);
+  if (match === null) return { refused: `the issue must be written owner/name#n, not ${issueRef}` };
+  const repo = await readRepo(gh, match[1]);
+  if ('unreadable' in repo) return { refused: `the repository ${match[1]} cannot be read` };
+  const issue = Number(match[2]);
+  const { projectId } = await readBoard(gh, board);
+  const { items } = await rereadIssue(gh, repo.nameWithOwner, issue, projectId);
+  const item = items[0];
+  if (item === undefined) return { refused: `${repo.nameWithOwner}#${issue} is not on the board` };
+  if (item.status?.name !== 'Ready') return { refused: `not Ready: Status is ${item.status?.name ?? 'unset'}` };
+  const input = {
+    board,
+    repo: repo.nameWithOwner,
+    issue,
+    attempt: 1,
+    ready: item.status.updatedAt,
+    project,
+  };
+  return { input, key: runKey(input) };
+}

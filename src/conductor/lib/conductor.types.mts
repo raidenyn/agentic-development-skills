@@ -711,3 +711,28 @@ export interface Remark {
   author: string | null;
   at: string | null;
 }
+
+/** Where `install` copies from: the built modules and the skill's templates. */
+export interface InstallSource {
+  modulesDir: string;
+  templatesDir: string;
+}
+
+/** The file writes `install` makes, so a test can record their order. */
+export interface InstallFs {
+  writeFile(path: string, data: string): Promise<void>;
+  rename(from: string, to: string): Promise<void>;
+  mkdir(path: string, opts: { recursive: true }): Promise<unknown>;
+  rm(path: string, opts: { force: true; recursive?: boolean }): Promise<void>;
+}
+
+/** What the command line needs from the outside, so a test passes fakes and a temporary source. */
+export interface CliDeps {
+  gh: Caller;
+  t3: Caller;
+  env: NodeJS.ProcessEnv;
+  home: string;
+  source: InstallSource;
+  out: (s: string) => void;
+  err: (s: string) => void;
+}
