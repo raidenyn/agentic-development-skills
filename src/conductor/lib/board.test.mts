@@ -9,6 +9,7 @@ import {
   launchKeyThreads,
   parseBoardUrl,
   readBoard,
+  readReadmeById,
   readRepo,
   remoteHead,
   rereadIssue,
@@ -378,4 +379,11 @@ test('launchKeyThreads delegates to the exact-title thread filter', async () => 
     ],
   ]);
   assert.deepEqual(await launchKeyThreads(t3, '/p', 'o/r#1 attempt 1'), ['t1']);
+});
+
+test('readReadmeById throws when the node is not found, and takes a null readme as empty', async () => {
+  const none = fakeCaller([[/^api graphql /, { stdout: '{"data":{"node":null}}' }]]);
+  await assert.rejects(readReadmeById(none, PROJECT), /gh api graphql: the board was not found/);
+  const empty = fakeCaller([[/^api graphql /, { stdout: '{"data":{"node":{"readme":null}}}' }]]);
+  assert.equal(await readReadmeById(empty, PROJECT), '');
 });

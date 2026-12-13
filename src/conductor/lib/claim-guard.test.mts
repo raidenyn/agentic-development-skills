@@ -484,6 +484,41 @@ test('a closed issue with no pull request fails', async () => {
   assert.deepEqual(await guard(deps, f, IMPLEMENTING, null), { kind: 'fail', reason: 'issue is closed' });
 });
 
+test('after phase-implement a gone branch on an open issue whose pull request merged is merged', async () => {
+  const s = implementing();
+  const f = factsOn(s);
+  s.item.issue.linkedBranches = [];
+  s.prs = [pr(s, { state: 'MERGED', mergedAt: s.now })];
+  s.hooks = {
+    reread: (st) => {
+      st.prs[0]!.closes = false;
+    },
+    'pr-list': (st) => {
+      st.prs[0]!.closes = true;
+    },
+  };
+  const deps = depsOn(s);
+  assert.deepEqual(await guard(deps, f, IMPLEMENTING, null), {
+    kind: 'merged',
+    url: `https://github.com/${s.repo.nameWithOwner}/pull/12`,
+    number: 12,
+  });
+  assert.deepEqual((deps.gh as ReturnType<typeof fakeGitHub>).writes(), []);
+});
+
+test('a closed issue with two closing pull requests of the branch, one merged, fails rather than take the merged route', async () => {
+  const { s, deps, f } = merged('MERGED');
+  s.prs.push(pr(s, { number: 13, url: `https://github.com/${s.repo.nameWithOwner}/pull/13` }));
+  assert.deepEqual(await guard(deps, f, IMPLEMENTING, null), { kind: 'fail', reason: 'issue is closed' });
+});
+
+test('a closed issue on a board now naming another server still takes the merged route, and writes nothing', async () => {
+  const { s, deps, f } = merged('MERGED');
+  s.readme = README.replace('server:env-1', 'server:env-2');
+  assert.equal((await guard(deps, f, IMPLEMENTING, null)).kind, 'merged');
+  assert.deepEqual((deps.gh as ReturnType<typeof fakeGitHub>).writes(), []);
+});
+
 test('the guard of the care write passes on a branch its open pull request unlinked', async () => {
   const s = implementing();
   s.prs = [pr(s)];
