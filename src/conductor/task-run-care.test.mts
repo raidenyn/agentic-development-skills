@@ -179,6 +179,13 @@ test('no Head review line pauses once for the reported head', async () => {
   assert.deepEqual(d.end, completed);
 });
 
+test('a care pause answered with null (the question withdrawn) stops the run', async () => {
+  const w = careWorld(carePr({ body: '', autoMergeRequest: null }));
+  const d = await driveWorld(w, script({ prWait: { 'checks-1': OPEN }, ask: { 'ask-1': null } }));
+  assert.deepEqual(d.names, [...CARED, 'checks-1', 'pr-1', 'ask-1']);
+  assert.equal(stopped(d), CARE);
+});
+
 test('a merged wait that times out starts the next round', async () => {
   const w = afterRead(careWorld(), 2, (s) => mergeIt(s));
   const prWait = { 'checks-1': OPEN, 'merged-1': null, 'checks-2': OPEN, 'merged-2': MERGED };

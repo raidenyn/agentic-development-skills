@@ -192,6 +192,28 @@ describe('definition', () => {
     assert.equal(calls.filter((c) => c.tag === 'Effect.fn').length, 1);
   });
 
+  it('body runs the task run, whose first effect names the run by its launch key', (t) => {
+    const { g, calls } = fakeHost();
+    withGlobals(t, g);
+    const fn = conductor.definition.body() as unknown as (p: unknown, run: { id: string }) => Generator<unknown>;
+    const payload = {
+      board: 'https://github.com/orgs/o/projects/1',
+      repo: 'o/r',
+      issue: 7,
+      attempt: 1,
+      ready: 'x',
+      project: '/p',
+    };
+    const first = fn(payload, { id: 'run-1' }).next();
+    assert.equal(first.done, false);
+    assert.equal((first.value as Eff).tag, 'T3.title');
+    assert.deepEqual((first.value as Eff).args, ['o/r#7 attempt 1']);
+    assert.deepEqual(
+      calls.map((c) => c.tag),
+      ['Effect.fn', 'T3.title'],
+    );
+  });
+
   it('onEnd of a completed run deletes the ledger through the store bridge', async (t) => {
     const { entry, box } = fakeEntry(emptyLedger());
     const { g, calls } = fakeHost(entry);
@@ -434,6 +456,16 @@ describe('promiseStore', () => {
     await assert.rejects(
       store.update((l) => l),
       /not a conductor ledger/,
+    );
+  });
+
+  it('throws when the store answers with something other than an Option', async () => {
+    const entry = { get: { run: () => ({ value: 1 }) }, update: () => ({ run: () => 'x' }), delete: { run: () => {} } };
+    const store = engine.promiseStore(entry, runEffect);
+    await assert.rejects(store.read(), /the ledger store did not answer with an Option/);
+    await assert.rejects(
+      store.update((l) => l),
+      /the ledger store did not answer with an Option/,
     );
   });
 
