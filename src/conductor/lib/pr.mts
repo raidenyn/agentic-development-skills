@@ -36,7 +36,11 @@ export function closesIn(refs: unknown, repo: string): number[] {
     .map((r) => r.number as number);
 }
 
+const PR_STATES = new Set(['OPEN', 'CLOSED', 'MERGED']);
+
 function toRef(raw: any, repo: string): PrRef {
+  if (typeof raw?.number !== 'number' || !PR_STATES.has(raw.state))
+    throw new CommandError('pr list: exit 0: unexpected answer');
   return {
     number: raw.number,
     url: String(raw.url),
@@ -56,7 +60,8 @@ export async function findPullRequest(
 ): Promise<Found> {
   const { repo, branch, issue } = facts;
   const r = await gh(['pr', 'list', '--repo', repo, '--head', branch, '--state', 'all', '--json', FIELDS]);
-  const list = decodeJson('pr list', r) as unknown[];
+  const list = decodeJson('pr list', r);
+  if (!Array.isArray(list)) throw new CommandError('pr list: exit 0: unexpected answer');
   const hits = selectClosing(
     list.map((raw) => toRef(raw, repo)),
     repo,
@@ -149,6 +154,7 @@ function remarksOf(view: any, inline: unknown): Remark[] {
 // The authors of the remarks made after `cutoff` by someone other than the agent, one per remark.
 function newAuthors(remarks: readonly Remark[], cutoff: string, agent: string): string[] {
   const after = Date.parse(cutoff);
+  if (Number.isNaN(after)) throw new CommandError(`the care cut-off is not a time: ${cutoff.slice(0, 40)}`);
   const self = agent.toLowerCase();
   return remarks
     .filter((m) => m.author !== null && m.at !== null && Date.parse(m.at) > after)

@@ -183,3 +183,36 @@ test('comments by the agent, by a read account or from before the cut-off are no
   assert.deepEqual(before.state === 'open' && kinds(before.cases), ['unreviewed-head']);
   assert.ok(!early.calls.some((c) => c.endsWith('/permission')));
 });
+
+test('a cut-off that is not a time throws instead of dropping every comment', async () => {
+  await assert.rejects(readRound(gh(), facts(), URL_, 'not a time', CAPTURED_HEAD), /the care cut-off is not a time/);
+});
+
+test('a new comment on the second page of the inline comments is counted', async () => {
+  const page = fixture('gh-pr-comments.json') as any[];
+  const old = page.map((c) => ({ ...c, created_at: '2026-12-13T15:00:00Z' }));
+  const later = { ...page[0], id: 9001, created_at: '2026-12-13T17:00:00Z' };
+  const merged = [...old, ...Array.from({ length: 30 }, () => old[0]), later];
+  const caller = fakeCaller([
+    [/^pr view /, { stdout: JSON.stringify(fixture('gh-pr-view.json')) }],
+    [/^pr checks /, captured('gh-pr-checks-pass.json')],
+    [/^api --paginate .*\/comments$/, { stdout: JSON.stringify(merged) }],
+    [/\/permission$/, { stdout: JSON.stringify({ permission: 'write' }) }],
+  ]);
+  const round = await readRound(caller, facts(), URL_, '2026-12-13T16:30:00Z', CAPTURED_HEAD);
+  assert.deepEqual(round.state === 'open' && kinds(round.cases), ['comment', 'unreviewed-head']);
+});
+
+test('a comment, review or inline comment whose author is null is no case', async () => {
+  const shown = fixture('gh-pr-view.json');
+  const ghost = { author: null, createdAt: '2026-12-13T17:00:00Z', submittedAt: '2026-12-13T17:00:00Z' };
+  const inline = (fixture('gh-pr-comments.json') as any[]).map((c) => ({ ...c, user: null }));
+  const caller = fakeCaller([
+    [/^pr view /, { stdout: JSON.stringify({ ...shown, comments: [ghost], reviews: [ghost] }) }],
+    [/^pr checks /, captured('gh-pr-checks-pass.json')],
+    [/^api --paginate .*\/comments$/, { stdout: JSON.stringify(inline) }],
+  ]);
+  const round = await readRound(caller, facts(), URL_, '2026-12-13T16:00:00Z', CAPTURED_HEAD);
+  assert.deepEqual(round.state === 'open' && kinds(round.cases), ['unreviewed-head']);
+  assert.ok(!caller.calls.some((c) => c.endsWith('/permission')));
+});

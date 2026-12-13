@@ -71,6 +71,13 @@ test('a failing gh call throws', async () => {
   await assert.rejects(findPullRequest(caller, FACTS), /pr list: exit 1: boom/);
 });
 
+test('a list that is not an array, or an entry without a number or a known state, throws', async () => {
+  const notList = fakeCaller([[/^pr list /, { stdout: '{"number":3}' }]]);
+  await assert.rejects(findPullRequest(notList, FACTS), /pr list: exit 0: unexpected answer/);
+  await assert.rejects(findPullRequest(gh([raw({ number: '3' })]), FACTS), /pr list: exit 0: unexpected answer/);
+  await assert.rejects(findPullRequest(gh([raw({ state: 'DRAFT' })]), FACTS), /pr list: exit 0: unexpected answer/);
+});
+
 const dropped: [string, Record<string, unknown>][] = [
   ['a fork', { isCrossRepository: true, headRepository: { nameWithOwner: 'x/r' } }],
   ['a cross-repository flag with the same head repository', { isCrossRepository: true }],
