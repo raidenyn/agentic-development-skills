@@ -5,7 +5,7 @@
 // its own; integration only, it runs the built tools.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { Server } from 'node:http';
 import { join } from 'node:path';
@@ -330,8 +330,9 @@ async function groupsAliveAfter(pids: number[], ms = HANG_GUARD_MS): Promise<num
 test('aborted: a worker retired at the hook deadline sends no record', async () => {
   const r = await installed();
   const pidFile = join(r.gitDir, 'retire.pids');
+  const doneFile = join(r.gitDir, 'retire.done');
   const script = join(r.gitDir, 'retire.sh');
-  writeFileSync(script, `#!/bin/sh\necho $$ >> "${pidFile}"\ntrap '' TERM\nsleep 300\n`);
+  writeFileSync(script, `#!/bin/sh\necho $$ >> "${pidFile}"\ntrap '' TERM\nsleep 300\necho done > "${doneFile}"\n`);
   chmodSync(script, 0o755);
   await r.setConfig({ command: ['sh', script] });
   await r.write(
@@ -357,7 +358,6 @@ test('aborted: a worker retired at the hook deadline sends no record', async () 
   cleanups.push(receiver.close);
   await withAddress(home, receiver.url);
 
-  const started = Date.now();
   const abort = new AbortController();
   const run = claudeBounded(r, home, stopPayload(r), 60000, abort.signal);
   // This handler is attached before the poll starts, so a spawn error surfaces as an outcome
@@ -384,9 +384,8 @@ test('aborted: a worker retired at the hook deadline sends no record', async () 
     assert.ok(pidsOf(pidFile).length > 0, 'the hook returned before the verify command started');
   }
   const res = await run; // the hook has started; its own timeout bounds the rest
-  const elapsed = Date.now() - started;
   assert.equal(res.code, 0, res.stderr);
-  assert.ok(elapsed < 25000, `the hook returned after ${elapsed} ms, before the 300 s command could finish`);
+  assert.equal(existsSync(doneFile), false, 'the hook returned while the 300 s command was still running');
   // The fallback cleanup runs only in `after`, so this proves the deadline retirement stopped the run.
   const alive = await groupsAliveAfter(pidsOf(pidFile));
   assert.deepEqual(alive, [], `verify process groups still running after the hook returned: ${alive.join(', ')}`);

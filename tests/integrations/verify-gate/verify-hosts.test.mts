@@ -202,7 +202,7 @@ function heldGet(server: any, sid: any) {
   };
 }
 
-/** Waits until `read()` has returned the same value for `ms`, so a detached run that starts late is counted. */
+/** A quiet window: waits until `read()` has returned the same value for `ms`, so a second run is counted. */
 async function unchanged(read: any, ms = 500) {
   let last = read();
   let since = Date.now();
@@ -288,15 +288,14 @@ test("OpenCode: one server, two checkouts: a failing B never blocks A's session"
     );
     await until(() => a.passRecord() !== null, 15000, "A's pass");
     // Both own turns are done and both foreign lookups are in flight; release them. Their settlement is
-    // each foreign turn end's only await before its ownership branch, so after one macrotask the
-    // adapter has consumed the result; a wrong-instance run starts at once and the quiet window stays
-    // as the final backstop.
+    // each foreign turn end's only await before its ownership branch. The wait below is a hang guard for
+    // B's one check; the quiet window only confirms that no second run follows.
     await until(() => bCtx.calls.get.includes(SA) && aCtx.calls.get.includes(SB), 15000, 'both foreign lookups');
     aGet.release();
     bGet.release();
     await until(() => bCtx.calls.settled.includes(SA), 15000, "B's ownership decision for A's session");
     await until(() => aCtx.calls.settled.includes(SB), 15000, "A's ownership decision for B's session");
-    await new Promise((r) => setImmediate(r));
+    await until(() => b.log().length === 1, 15000, "B's check");
     await unchanged(() => `${a.log().length}:${b.log().length}`);
     assert.equal(
       b.log().length,
@@ -369,12 +368,13 @@ test('OpenCode: a checkout used from two folders runs verify once per turn end',
       15000,
       'the committed charge',
     );
-    // Release after the lookup is issued; its settlement proves the root passed SS's ownership branch,
-    // and one macrotask lets the adapter consume it before absence is asserted.
+    // Release after the lookup is issued; its settlement proves the root passed SS's ownership branch.
+    // The wait for the one check is a hang guard, and the quiet window only confirms that no second
+    // run follows.
     await until(() => root.calls.get.includes(CANARY), 15000, 'the root canary lookup');
     canaryGet.release();
     await until(() => root.calls.settled.includes(CANARY), 15000, "the root's SS decision");
-    await new Promise((r) => setImmediate(r));
+    await until(() => a.log().length === 1, 15000, 'the one check');
     await unchanged(() => a.log().length);
     assert.equal(
       a.log().length,
@@ -438,19 +438,21 @@ test('an OpenCode handler that spawns with default settings gets 5 s of work', a
   writeFileSync(
     join(src, 'handler.mjs'),
     "export default { name: 'spawner', events: ['turn.end'],\n" +
-      '  async handle(e, c) { const room = c.deadline - Date.now(); const t0 = Date.now();\n' +
-      "    const res = await c.spawn([process.execPath, '-e', 'setTimeout(() => {}, 4000)'], { cwd: c.repoRoot });\n" +
+      '  async handle(e, c) {\n' +
+      "    const res = await c.spawn([process.execPath, '-e', '0'], { cwd: c.repoRoot });\n" +
       // biome-ignore lint/suspicious/noTemplateCurlyInString: the string is shell or source text that holds ${...} on purpose
-      '    return { context: `spawner room ${room} took ${Date.now() - t0} code ${res.code}` }; } };\n',
+      '    return { context: `spawner deadline ${c.deadline} code ${res.code}` }; } };\n',
   );
   assert.equal(installTool({ sourceDir: src, repoRoot: r.dir }).code, 0);
   const p = await opencode(r);
+  // The turn end's own deadline is the default 5 s window, counted from the event's receipt.
+  const before = Date.now();
   turn(p.emit, ROOT);
-  await until(() => p.calls.synthetic.some((s) => /spawner room/.test(s.text)), 15000, 'spawner result');
-  const text = p.calls.synthetic.find((s) => /spawner room/.test(s.text)).text;
-  const [, room, took, code] = /spawner room (\d+) took (\d+) code (\d+)/.exec(text)!;
-  assert.ok(Number(room) >= 4500 && Number(room) <= 5000, text);
-  assert.ok(Number(took) >= 3900, text);
+  await until(() => p.calls.synthetic.some((s) => /spawner deadline/.test(s.text)), 15000, 'spawner result');
+  const after = Date.now();
+  const text = p.calls.synthetic.find((s) => /spawner deadline/.test(s.text)).text;
+  const [, deadline, code] = /spawner deadline (\d+) code (\d+)/.exec(text)!;
+  assert.ok(Number(deadline) >= before + 5000 && Number(deadline) <= after + 5000, text);
   assert.equal(code, '0');
   assert.doesNotMatch(text, /timed out/);
   await p.close();

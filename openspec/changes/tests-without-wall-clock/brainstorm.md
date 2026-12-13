@@ -247,8 +247,8 @@ Source: criteria
 
 - Plan review (per-artifact, reviewer opus): 3 rounds, clean on round 3 (no critical or high); its low
   findings fixed. PR-bound items are collected here under "Decided without you" during apply.
-- Harness contract (Task 11, after test 6.6 changed a fingerprinted file): "Test-only change to
-  tests/integrations/hook-runtime/contract.test.mts: contract.json unchanged, no eventVersion bump,
+- Harness contract (Task 12, after test 6.7 changed a fingerprinted file): "Test-only change to
+  tests/integrations/verify-gate/contract.test.mts: contract.json unchanged, no eventVersion bump,
   stored events and the agent-stats parser unaffected."
 - Task 1 review round 1: the short `ms` arguments at `until` call sites stay. `until(fn, ms, what)`
   cannot drop the middle argument without moving `what`, and `Math.max` raises every value to the 30 s
