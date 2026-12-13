@@ -63,7 +63,10 @@ test('timeout kills the process group', async () => {
     const group = spawn(shell as string, argv, { detached: true, stdio: 'ignore' });
     pgid = group.pid as number;
     await until(
-      () => existsSync(pidFile) && alive(Number(readFileSync(pidFile, 'utf8'))),
+      () =>
+        existsSync(pidFile) &&
+        readFileSync(pidFile, 'utf8').endsWith('\n') &&
+        alive(Number(readFileSync(pidFile, 'utf8'))),
       HANG_GUARD_MS,
       'the sleeper',
     );
@@ -102,7 +105,10 @@ test('a group member that ignores SIGTERM gets SIGKILL before the cleanup deadli
     );
     pgid = group.pid as number;
     await until(
-      () => existsSync(pidFile) && alive(Number(readFileSync(pidFile, 'utf8'))),
+      () =>
+        existsSync(pidFile) &&
+        readFileSync(pidFile, 'utf8').endsWith('\n') &&
+        alive(Number(readFileSync(pidFile, 'utf8'))),
       HANG_GUARD_MS,
       'the TERM-trapping member',
     );

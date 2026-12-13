@@ -939,7 +939,12 @@ test('a timed-out handler (signal aborted) writes no pass record', { timeout: HA
   const gh = createVerifyHandler({ clock });
   const ac = new AbortController();
   const run = fire(gh, r, turnEnd(), { signal: ac.signal });
-  await until(() => existsSync(pidFile), HANG_GUARD_MS, 'the verify command to start');
+  // A whole line: an empty read is pid 0, and `kill(-0)` would signal the test's own group.
+  await until(
+    () => existsSync(pidFile) && readFileSync(pidFile, 'utf8').endsWith('\n'),
+    HANG_GUARD_MS,
+    'the verify command to start',
+  );
   const pid = Number(readFileSync(pidFile, 'utf8'));
   cleanups.push(() => {
     try {

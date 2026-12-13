@@ -1045,7 +1045,8 @@ test('an event that ended during the reap gets an error and leaves no held lock'
     assert.equal(out.context, 'ok');
     const settled = async () => {
       await clock.advance(50);
-      return existsSync(file);
+      // Created is not written: wait for the text.
+      return existsSync(file) && readFileSync(file, 'utf8') !== '';
     };
     await until(settled, HANG_GUARD_MS, 'the acquire to settle');
     assert.match(readFileSync(file, 'utf8'), /ended/, 'the acquire failed with the event-ended error');
@@ -1294,7 +1295,7 @@ test('a spawn aborted after it is recorded kills its process group', async () =>
       async handle(ev, c) {
         const controller = new AbortController();
         const pending = c.spawn(['sh', '-c', 'echo $$ > "$0"; sleep 30', ev.marker], { signal: controller.signal });
-        while (!existsSync(ev.marker)) await new Promise((r) => setTimeout(r, 10));
+        while (!existsSync(ev.marker) || !readFileSync(ev.marker, 'utf8').endsWith('\\n')) await new Promise((r) => setTimeout(r, 10));
         const pgid = Number(readFileSync(ev.marker, 'utf8'));
         controller.abort();
         try { await pending; } catch {}
