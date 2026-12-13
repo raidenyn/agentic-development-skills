@@ -1,0 +1,150 @@
+import assert from 'node:assert/strict';
+import { describe, test } from 'node:test';
+import { gapMessage, namesServer, parseSettings } from './settings.mts';
+
+const FENCE = '```';
+const block = (lines: string[], eol = '\n') =>
+  ['# Board', '<!-- project-conductor -->', `${FENCE}text`, ...lines, FENCE, 'after'].join(eol);
+
+const EXAMPLE = [
+  'conductor: server:abc',
+  'maxParallel: 3',
+  'model.plan: claudeAgent/claude-opus-5-5#medium',
+  'model.review: opencode/openai/gpt-6.2-sol#medium',
+  'model.implement: opencode/ollama-cloud/deepseek-v4.1-flash:1017#high',
+];
+
+describe('parseSettings', () => {
+  test('example block gives defaults, cells as written and no gaps', () => {
+    assert.deepEqual(parseSettings(block(EXAMPLE)), {
+      settings: {
+        conductor: 'server:abc',
+        boardThread: null,
+        maxParallel: 3,
+        reviewRounds: 5,
+        reconcileMinutes: 30,
+        maxAttempts: 2,
+        model: {
+          plan: 'claudeAgent/claude-opus-5-5#medium',
+          review: 'opencode/openai/gpt-6.2-sol#medium',
+          implement: 'opencode/ollama-cloud/deepseek-v4.1-flash:1017#high',
+          switch: null,
+        },
+      },
+      gaps: [],
+    });
+  });
+
+  test('missing marker', () => {
+    const p = parseSettings('no block here');
+    assert.deepEqual(p.gaps, ['missing-marker']);
+    assert.equal(p.settings.conductor, null);
+  });
+
+  test('two markers read no block', () => {
+    const text = `${block(EXAMPLE)}\n<!-- project-conductor -->`;
+    const p = parseSettings(text);
+    assert.deepEqual(p.gaps, ['two-markers']);
+    assert.equal(p.settings.conductor, null);
+    assert.equal(p.settings.maxParallel, 2);
+  });
+
+  test('missing block', () => {
+    assert.deepEqual(parseSettings('<!-- project-conductor -->\ntext').gaps, ['missing-block']);
+    assert.deepEqual(parseSettings(`<!-- project-conductor -->\n${FENCE}text\nconductor: x`).gaps, ['missing-block']);
+  });
+
+  test('unknown key', () => {
+    assert.deepEqual(parseSettings(block([...EXAMPLE, 'foo: 1'])).gaps, ['unknown-key:foo']);
+  });
+
+  test('repeated key is null and a gap', () => {
+    const p = parseSettings(block([...EXAMPLE, 'model.plan: other']));
+    assert.deepEqual(p.gaps, ['repeated-key:model.plan']);
+    assert.equal(p.settings.model.plan, null);
+  });
+
+  test('repeated number is null, never its default', () => {
+    const p = parseSettings(block([...EXAMPLE, 'maxParallel: 4']));
+    assert.equal(p.settings.maxParallel, null);
+    assert.deepEqual(p.gaps, ['repeated-key:maxParallel']);
+  });
+
+  test('not a positive integer', () => {
+    const p = parseSettings(block(['conductor: server:abc', 'maxParallel: 0']));
+    assert.deepEqual(p.gaps, ['not-a-positive-integer:maxParallel=0']);
+    assert.equal(p.settings.maxParallel, null);
+    assert.deepEqual(parseSettings(block(['conductor: s', 'maxAttempts'])).gaps, [
+      'not-a-positive-integer:maxAttempts=',
+    ]);
+  });
+
+  test('out of range', () => {
+    const p = parseSettings(block(['conductor: s', 'reconcileMinutes: 1441']));
+    assert.deepEqual(p.gaps, ['out-of-range:reconcileMinutes=1441 (1 to 1440)']);
+    assert.equal(p.settings.reconcileMinutes, null);
+    assert.equal(parseSettings(block(['conductor: s', 'reconcileMinutes: 1440'])).settings.reconcileMinutes, 1440);
+  });
+
+  test('missing conductor', () => {
+    assert.deepEqual(parseSettings(block(['maxParallel: 1'])).gaps, ['missing-conductor']);
+    assert.deepEqual(parseSettings(block(['conductor:'])).gaps, ['missing-conductor']);
+  });
+
+  test('boardThread is one token', () => {
+    assert.equal(parseSettings(block([...EXAMPLE, 'boardThread: t-1'])).settings.boardThread, 't-1');
+    const p = parseSettings(block([...EXAMPLE, 'boardThread: a b']));
+    assert.deepEqual(p.gaps, ['not-a-token:boardThread']);
+    assert.equal(p.settings.boardThread, null);
+  });
+
+  test('model.switch parses', () => {
+    const p = parseSettings(block([...EXAMPLE, 'model.switch: opencode/x#low']));
+    assert.equal(p.settings.model.switch, 'opencode/x#low');
+    assert.deepEqual(p.gaps, []);
+  });
+
+  test('CRLF endings and trailing spaces parse', () => {
+    const p = parseSettings(block(['conductor: server:abc   ', 'maxParallel: 3 '], '\r\n'));
+    assert.equal(p.settings.conductor, 'server:abc');
+    assert.equal(p.settings.maxParallel, 3);
+    assert.deepEqual(p.gaps, []);
+  });
+});
+
+describe('namesServer', () => {
+  const settings = (conductor: string | null) => parseSettings(block([`conductor: ${conductor}`])).settings;
+
+  test('true only for server:<environment id>', () => {
+    assert.equal(namesServer(settings('server:abc'), 'abc'), true);
+    assert.equal(namesServer(settings('abc'), 'abc'), false);
+    assert.equal(namesServer(settings('server:other'), 'abc'), false);
+    assert.equal(namesServer(settings('t-1'), 'abc'), false);
+  });
+});
+
+describe('gapMessage', () => {
+  test('wording of each gap', () => {
+    assert.match(gapMessage('missing-marker'), /^Add the line `<!-- project-conductor -->`/);
+    assert.match(gapMessage('missing-block'), /^Add a fenced `text` block/);
+    assert.match(gapMessage('two-markers'), /more than once: keep one marker/);
+    assert.match(gapMessage('unknown-key:foo'), /^Remove or correct the line `foo`.*`boardThread`.*`model\.switch`/);
+    assert.equal(
+      gapMessage('repeated-key:model.plan'),
+      'The board readme block holds `model.plan` more than once: keep one line.',
+    );
+    assert.equal(
+      gapMessage('not-a-positive-integer:maxParallel=0'),
+      'Set `maxParallel` in the board readme block to a whole number of 1 or more.',
+    );
+    assert.equal(
+      gapMessage('out-of-range:reconcileMinutes=1441 (1 to 1440)'),
+      'Set `reconcileMinutes` in the board readme block to a whole number from 1 to 1440.',
+    );
+    assert.match(gapMessage('missing-conductor'), /^Add `conductor: <conductor id>`/);
+    assert.equal(
+      gapMessage('not-a-token:boardThread'),
+      'Write `boardThread` in the board readme block as one thread id without spaces.',
+    );
+  });
+});

@@ -477,3 +477,9 @@ export interface ThreadShow {
   /** The latest messages, oldest first. */
   messages: { role: 'system' | 'user' | 'assistant'; text: string }[];
 }
+
+/** One line of the settings block: its key and value (null without `: `). */
+export interface Entry {
+  key: string;
+  value: string | null;
+}
