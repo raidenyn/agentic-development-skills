@@ -84,7 +84,7 @@ function read(over: Partial<LookRead> = {}): LookRead {
     environmentId: 'env-1',
     items: [item()],
     editIds: [],
-    repo: { nameWithOwner: 'O/R', defaultBranch: 'main', push: true, owner: 'owner' },
+    repo: { nameWithOwner: 'o/r', defaultBranch: 'main', push: true, owner: 'owner' },
     agent: 'agent-bot',
     fields: FIELDS,
     projectId: 'PVT_1',
@@ -109,7 +109,7 @@ test('the passing read returns the facts and only the facts', () => {
   assert.deepEqual(Object.keys(out).sort(), ['facts', 'ok']);
   assert.ok(out.ok);
   const f = out.facts;
-  assert.equal(f.repo, 'O/R');
+  assert.equal(f.repo, 'o/r');
   assert.equal(f.branch, 'feat/7-add-a-greet-function');
   assert.equal(f.owner, 'owner');
   assert.equal(f.agent, 'agent-bot');
@@ -395,6 +395,13 @@ test('readLook keeps the origin match and never the URL', async () => {
   assert.deepEqual(out.threads, []);
   assert.equal(JSON.stringify(out).includes('secret'), false);
   assert.ok(git.calls.some((c) => c === `-C ${input.project} remote get-url origin`));
+});
+
+test('judgeLook stops when the payload spells the repository other than GitHub does', () => {
+  const upper = read({ repo: { nameWithOwner: 'O/R', defaultBranch: 'main', push: true, owner: 'owner' } });
+  assert.equal(reason(upper), 'repository spelled o/r, not O/R as GitHub has it');
+  const out = admission(upper, INPUT, {} as ClaimFacts);
+  assert.equal(out, 'repository spelled o/r, not O/R as GitHub has it');
 });
 
 test('readLook reads a folder with no origin as no match', async () => {

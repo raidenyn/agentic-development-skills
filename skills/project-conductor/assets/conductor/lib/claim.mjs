@@ -194,6 +194,8 @@ function checkTrust(r) {
 
 function checkRepository(r, input) {
   if ('unreadable' in r.repo) return `repository unreadable: ${input.repo}`;
+  if (r.repo.nameWithOwner !== input.repo)
+    return `repository spelled ${input.repo}, not ${r.repo.nameWithOwner} as GitHub has it`;
   if (r.repo.defaultBranch === null) return 'no default branch';
   return r.repo.push ? null : 'no push permission';
 }
