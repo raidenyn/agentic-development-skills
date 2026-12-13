@@ -1,8 +1,15 @@
 // Generated from src/conductor/task-run.mts by scripts/build.mts. Do not edit.
-import { checkPlanDone, issueState, mergedIdentity, VIEW_FIELDS, viewPullRequest } from './lib/advance.mjs';
+import {
+  checkImplementDone,
+  checkPlanDone,
+  issueState,
+  mergedIdentity,
+  VIEW_FIELDS,
+  viewPullRequest,
+} from './lib/advance.mjs';
 import { factsOp, judgeLook, ownedOp, readLook, turnGuard } from './lib/claim.mjs';
 import { agent, ask, named, owned, prWait, sleep, step, stopRun, wait } from './lib/ops.mjs';
-import { findPullRequest } from './lib/pr.mjs';
+import { findPullRequest, readRound, unacknowledged } from './lib/pr.mjs';
 import { validateResult } from './lib/result.mjs';
 import { runNaming } from './lib/run-key.mjs';
 import { threadShow } from './lib/server.mjs';
@@ -23,6 +30,9 @@ const NO_REASON = 'no reason given';
 const SWITCH_TIMEOUT = '45 minutes';
 const MAX_SWITCHES = 3;
 const IDLE_LOOKS = 30;
+const MERGED_TIMEOUT = '24 hours';
+const CARE_TURN = 'the pull request needs a care turn, which this run does not give';
+const CLOSED_UNMERGED = 'the pull request was closed without merging';
 
 const isEnd = (r) => 'outcome' in r;
 const turnEnded = (o) => o.outcome === 'completed' || o.outcome === 'stopped';
@@ -215,7 +225,7 @@ function* findOpenPr(s, r) {
     return yield* stopRun(`${found.count} pull requests of ${facts.branch} close issue ${facts.issue}`);
   }
   if (found.pr.state === 'MERGED') return yield* settle(s, found.pr.url, found.pr.number, null);
-  if (found.pr.state === 'CLOSED') return yield* stopRun('the pull request was closed without merging');
+  if (found.pr.state === 'CLOSED') return yield* stopRun(CLOSED_UNMERGED);
   return found.pr;
 }
 
@@ -232,7 +242,7 @@ function* checksRoute(s, phase, w) {
       timeout: CHECKS_TIMEOUT,
     });
     if (standing?.state === 'merged') return yield* settle(s, pr.url, pr.number, null);
-    if (standing?.state === 'closed') return yield* stopRun('the pull request was closed without merging');
+    if (standing?.state === 'closed') return yield* stopRun(CLOSED_UNMERGED);
     if (standing !== null) return yield* nextTurn(s, phase, { brief: 'continue', phase, waitedFor: w.for });
     if (!(yield* goOnWaiting(s, w))) return yield* stopRun(notRenewed(w));
   }
@@ -348,6 +358,82 @@ function* applyGuarded(s, change, head) {
   }
 }
 
+/** `settled`: the issue's state; the run ends completed with the pull request. */
+function* settled(s, url) {
+  const { deps } = s;
+  const facts = s.facts;
+  const state = yield* step('settled', () => issueState(deps.gh, facts));
+  return { outcome: 'completed', issueState: state, pullRequest: url };
+}
+
+/** `phase-care`: written or skipped gives true; a guard that finds `pr` merged settles; anything else stops. */
+function* phaseCare(s, pr) {
+  const r = yield* owned(ownedOp('phase-care', 'phase-care', s.facts, [...s.done], s.deps));
+  if (r.action === 'write' || r.action === 'skip') {
+    s.done.push({ t: 'phase-care' });
+    return true;
+  }
+  if (r.action !== 'merged') return yield* stopRun(r.detail);
+  if (r.detail !== String(pr.number))
+    return yield* stopRun(`the merged pull request #${r.detail} is not #${pr.number}`);
+  return yield* settled(s, pr.url);
+}
+
+/** `ask-<q>` on the cases not yet acknowledged: true when the owner chose to go on waiting, which acknowledges them. */
+function* carePause(s, pr, cases) {
+  const a = yield* ask({
+    name: `ask-${++s.ask}`,
+    title: `The pull request of ${s.facts.launchKey} needs a care turn, which this run does not give`,
+    choices: [GO_ON, 'stop'],
+    data: { pullRequest: pr.url, cases },
+  });
+  if (a?.choice !== GO_ON) return false;
+  s.acked.push(...cases.map((c) => c.key));
+  return true;
+}
+
+/** `pr-<n>`: merged settles, closed stops, an open pull request with new cases pauses; null goes on to the merged wait. */
+function* careRound(s, n, pr, head) {
+  const { deps } = s;
+  const facts = s.facts;
+  const cutoff = s.cutoff;
+  const round = yield* step(`pr-${n}`, () => readRound(deps.gh, facts, pr.url, cutoff, head));
+  if (round.state === 'merged') return yield* settled(s, pr.url);
+  if (round.state === 'closed') return yield* stopRun(CLOSED_UNMERGED);
+  const cases = unacknowledged(round.cases, s.acked);
+  if (cases.length === 0 || (yield* carePause(s, pr, cases))) return null;
+  return yield* stopRun(CARE_TURN);
+}
+
+/** Rounds `n` of `checks-<n>`, `pr-<n>` and `merged-<n>` until the pull request merges or the run stops. */
+function* careRounds(s, pr, head) {
+  const { project } = s.facts;
+  let standing = null;
+  for (let n = 1; ; n++) {
+    if (standing === null || standing.state === 'open') {
+      yield* prWait({ name: `checks-${n}`, project, url: pr.url, until: 'checks', timeout: CHECKS_TIMEOUT });
+    }
+    const ended = yield* careRound(s, n, pr, head);
+    if (ended !== null) return ended;
+    standing = yield* prWait({ name: `merged-${n}`, project, url: pr.url, until: 'merged', timeout: MERGED_TIMEOUT });
+  }
+}
+
+/** `check-<t>` of the implement `done`: merged settles, open writes `phase-care` and waits in care rounds. */
+function* afterImplement(s, done) {
+  const { deps } = s;
+  const facts = s.facts;
+  const transitions = [...s.done];
+  const head = done.head;
+  const url = done.pullRequest;
+  const check = yield* step(`check-${s.turn}`, () => checkImplementDone(deps, facts, transitions, head, url));
+  if (check.route === 'stop') return yield* stopRun(check.reason);
+  if (check.route === 'merged') return yield* settled(s, check.pr.url);
+  const cared = yield* phaseCare(s, check.pr);
+  if (cared !== true) return cared;
+  return yield* careRounds(s, check.pr, head);
+}
+
 /** The switch, `phase-implement`, the apply turn and the routes of its results. */
 function* applyTurn(s, check, head) {
   const switched = yield* switchModel(s);
@@ -363,7 +449,7 @@ function* applyTurn(s, check, head) {
   if (isEnd(result)) return result;
   const done = yield* routeResult(s, 'implement', result);
   if ('outcome' in done) return done;
-  return yield* stopRun('not yet built: care');
+  return yield* afterImplement(s, done);
 }
 
 /** The plan turn's routes, then `check-<t>` on its `done`. */

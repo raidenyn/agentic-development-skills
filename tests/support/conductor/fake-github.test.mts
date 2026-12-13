@@ -96,6 +96,18 @@ test('checks, comments, permission and issue view', async () => {
   assert.deepEqual(gh.writes(), []);
 });
 
+test('pr checks takes the pull request by number or by URL', async () => {
+  const state = boardState({ prs: [PR] });
+  state.checks[5] = [{ name: 'ci', state: 'FAILURE', bucket: 'fail' }];
+  const gh = fakeGitHub(state);
+  const url = `https://github.com/${REPO}/pull/5`;
+  for (const ref of ['5', url]) {
+    assert.deepEqual((await run(gh, `pr checks ${ref} --required --json name,state,bucket`)).json, [
+      { name: 'ci', state: 'FAILURE', bucket: 'fail' },
+    ]);
+  }
+});
+
 test('an unmatched command throws', async () => {
   await assert.rejects(fakeGitHub(boardState())(['frobnicate']), /no handler for: frobnicate/);
 });

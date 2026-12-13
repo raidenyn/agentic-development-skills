@@ -16,6 +16,12 @@ export interface FakePr {
   closes: boolean;
   /** What `headRefOid` prints; the sha of the head branch when absent. */
   headRefOid?: string;
+  /** What `gh pr view` prints for these care fields; absent ones are not printed. */
+  autoMergeRequest?: object | null;
+  isDraft?: boolean;
+  mergeable?: string;
+  comments?: unknown[];
+  reviews?: unknown[];
 }
 
 type FieldValue = Record<string, unknown> | null;
@@ -297,8 +303,9 @@ function prView(s: FakeBoardState, a: string[], m: RegExpExecArray): Answer {
   return pr === undefined ? new Exit(1, `no pull requests found for ${m[1]}`) : pick(ghPr(s, pr), a);
 }
 
+/** The checks of the pull request given by number or by URL. */
 const prChecks = (s: FakeBoardState, a: string[], m: RegExpExecArray): Answer =>
-  (s.checks[Number(m[1])] ?? []).map((c) => pick(c, a));
+  (s.checks[Number(/([0-9]+)$/.exec(m[1]!)?.[1])] ?? []).map((c) => pick(c, a));
 const prComments = (s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer => s.comments[Number(m[1])] ?? [];
 const permission = (s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer => ({
   permission: s.permissions[m[1]!] ?? 'none',
@@ -397,7 +404,7 @@ const TABLE: Entry[] = [
   { name: 'pulls', match: /^api repos\/\S+\/pulls\?/, answer: restPulls },
   { name: 'pr-list', match: /^pr list /, answer: prList },
   { name: 'pr-view', match: /^pr view (\S+) /, answer: prView },
-  { name: 'pr-checks', match: /^pr checks (\d+) /, answer: prChecks },
+  { name: 'pr-checks', match: /^pr checks (\d+|https:\/\/\S+\/pull\/\d+) /, answer: prChecks },
   { name: 'pr-comments', match: /^api --paginate repos\/\S+\/pulls\/(\d+)\/comments/, answer: prComments },
   { name: 'permission', match: /^api repos\/\S+\/collaborators\/(\S+?)\/permission/, answer: permission },
   { name: 'issue-view', match: /^issue view \d+ /, answer: issueView },

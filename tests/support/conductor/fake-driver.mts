@@ -260,3 +260,16 @@ export function switchWorld(k = 1): RunWorld {
   w.thread.switch = k;
   return w;
 }
+
+/** Adds hook `name` to the world; a hook already under that name still runs first. */
+export function addHook(w: RunWorld, name: string, run: (s: FakeBoardState) => void): RunWorld {
+  const before = w.state.hooks?.[name];
+  w.state.hooks = {
+    ...w.state.hooks,
+    [name]: (s) => {
+      before?.(s);
+      run(s);
+    },
+  };
+  return w;
+}
