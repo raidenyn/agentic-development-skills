@@ -1,6 +1,15 @@
 // Generated from src/conductor/lib/ledger.mts by scripts/build.mts. Do not edit.
-import { expectedSnapshot, GUARD_FIELDS, holds, linkedNames, snapshotOf, transitionSpec } from './claim.mjs';
 import { namesServer } from './settings.mjs';
+import {
+  expectedSnapshot,
+  GUARD_FIELDS,
+  holds,
+  linkedNames,
+  show,
+  snapshotOf,
+  sortedSet,
+  transitionSpec,
+} from './snapshot.mjs';
 
 export function emptyLedger() {
   return { facts: null, intents: [], release: { baseline: null, entries: [], stamp: null } };
@@ -108,7 +117,6 @@ export function decodeLedger(value) {
 // ---- acquisition ----
 
 const CLAIM = ['assign', 'status', 'attempt', 'phase', 'branch'];
-const show = (value) => JSON.stringify(value);
 const actualOf = (item) => snapshotOf(item, linkedNames(item));
 
 /** The claim transitions whose field holds the target and whose intent is recorded. */
@@ -207,8 +215,6 @@ export function releaseDecision(ledger, read) {
 }
 
 // ---- the release writes ----
-
-const sortedSet = (names) => [...new Set(names)].sort();
 
 const SPECS = {
   r1: (f) => ({ field: 'branches', before: [f.branch], target: [], beforeStamp: null, targetStamp: null }),

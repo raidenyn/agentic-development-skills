@@ -379,9 +379,10 @@ for (const w of WRITES) {
     assert.equal(releaseGuard(w, l, r), null);
   });
 
-  test(`${w} at its target is done: skipped, and the target is explained`, () => {
+  test(`${w} at its target is done: skipped, made by the write, and explained`, () => {
     const { l, r } = stage(w, ROWS[w].target, true);
     assert.equal(writeDone(l, w), true);
+    assert.equal(resumeState({ write: w, state: 'started', at: NEW_READY }, l, r), 'done');
     const next = WRITES[WRITES.indexOf(w) + 1];
     if (next !== undefined) {
       const after = ROWS[next].set(r.item!, ROWS[next].before);

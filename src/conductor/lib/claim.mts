@@ -20,6 +20,18 @@ import { resolveCell } from './models.mts';
 import { findPullRequest } from './pr.mts';
 import { environmentId, threadShow } from './server.mts';
 import { gapMessage, namesServer, parseSettings } from './settings.mts';
+import {
+  expectedSnapshot,
+  GUARD_FIELDS,
+  holds,
+  linkedNames,
+  show,
+  snapshotOf,
+  sortedSet,
+  transitionSpec,
+} from './snapshot.mts';
+
+export { expectedSnapshot, transitionSpec } from './snapshot.mts';
 import type {
   BoardItem,
   BriefBase,
@@ -264,23 +276,6 @@ function threadGap(r: LookRead, input: RunInput): string | null {
   return r.threads.length > 0 ? `taken: thread ${launchKey(input.repo, input.issue, input.attempt)}` : null;
 }
 
-export const linkedNames = (item: BoardItem): string[] =>
-  item.content.linkedBranches.nodes.flatMap((b) => (b.ref === null ? [] : [b.ref.name]));
-
-/** The claim fields of `item`, with `branches` as the branch field. */
-export function snapshotOf(item: BoardItem, branches: string[]): ClaimSnapshot {
-  const c = item.content;
-  return {
-    assignees: c.assignees.nodes.map((a) => a.login),
-    status: item.status?.name ?? null,
-    statusStamp: item.status?.updatedAt ?? null,
-    attempt: item.attempt?.number ?? null,
-    runPhase: item.runPhase?.name ?? null,
-    runThread: item.runThread?.text ?? null,
-    branches,
-  };
-}
-
 const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex');
 
 function factsOf(r: LookRead, input: RunInput): ClaimFacts {
@@ -326,41 +321,6 @@ export function admission(read: LookBase, input: RunInput, facts: ClaimFacts): s
   return same && (read.editIds[0] ?? null) === facts.revision.lastEditId ? null : BODY_CHANGED;
 }
 
-const sortedSet = (names: readonly string[]): string[] => [...new Set(names)].sort();
-
-const SPECS: Record<Transition, (f: ClaimFacts, value?: string) => Omit<TransitionSpec, 't'>> = {
-  assign: (f) => ({
-    field: 'assignees',
-    before: sortedSet(f.before.assignees),
-    target: sortedSet([...f.before.assignees, f.agent]),
-  }),
-  status: () => ({ field: 'status', before: 'Ready', target: 'In progress' }),
-  attempt: (f) => ({ field: 'attempt', before: null, target: f.attempt }),
-  phase: () => ({ field: 'runPhase', before: null, target: 'plan' }),
-  branch: (f) => ({ field: 'branches', before: sortedSet(f.before.branches), target: [f.branch] }),
-  'run-thread': (_f, value) => ({ field: 'runThread', before: null, target: value ?? null }),
-  'phase-implement': () => ({ field: 'runPhase', before: 'plan', target: 'implement' }),
-  'phase-care': () => ({ field: 'runPhase', before: 'implement', target: 'care' }),
-};
-
-/** The D6 table row of `t`; `value` is the thread id of `run-thread`. */
-export function transitionSpec(t: Transition, facts: ClaimFacts, value?: string): TransitionSpec {
-  return { t, ...SPECS[t](facts, value) };
-}
-
-const applyTarget = (snap: ClaimSnapshot, spec: TransitionSpec): ClaimSnapshot => ({
-  ...snap,
-  [spec.field]: spec.target,
-});
-
-/** The facts' before-state with the target of each done transition applied in order; the latest per field wins. */
-export function expectedSnapshot(facts: ClaimFacts, done: readonly Done[]): ClaimSnapshot {
-  return done.reduce(
-    (snap, d) => applyTarget(snap, transitionSpec(d.t, facts, d.value)),
-    structuredClone(facts.before),
-  );
-}
-
 /** The claimed branch (design D6, the branch field after the pull request), or `'ambiguous'`. */
 export function claimedBranches(item: BoardItem, repo: string, branchDone: boolean): string[] | 'ambiguous' {
   const linked = linkedNames(item);
@@ -371,30 +331,6 @@ export function claimedBranches(item: BoardItem, repo: string, branchDone: boole
   const own = closing.nodes.filter((p) => !p.isCrossRepository && p.headRepository?.nameWithOwner === repo);
   const heads = sortedSet(own.map((p) => p.headRefName));
   return heads.length > 1 ? 'ambiguous' : heads;
-}
-
-export const GUARD_FIELDS: [keyof ClaimSnapshot, string][] = [
-  ['assignees', 'assignees'],
-  ['status', 'Status'],
-  ['attempt', 'Attempt'],
-  ['runPhase', 'Run phase'],
-  ['runThread', 'Run thread'],
-  ['branches', 'branch'],
-];
-const show = (value: unknown): string => JSON.stringify(value);
-
-/** Sets compare sorted; Status by name, with the stamp only where the value is Ready. */
-export function holds(
-  field: keyof ClaimSnapshot,
-  actual: ClaimSnapshot,
-  value: unknown,
-  stamp: string | null,
-): boolean {
-  if (field === 'assignees' || field === 'branches') {
-    return show(sortedSet(actual[field])) === show(sortedSet(value as string[]));
-  }
-  if (field === 'status') return actual.status === value && (value !== 'Ready' || actual.statusStamp === stamp);
-  return actual[field] === value;
 }
 
 function fieldReason(actual: ClaimSnapshot, expected: ClaimSnapshot, current: Current | null): string | null {

@@ -1,4 +1,3 @@
-import { expectedSnapshot, GUARD_FIELDS, holds, linkedNames, snapshotOf, transitionSpec } from './claim.mts';
 import type {
   BoardItem,
   ClaimFacts,
@@ -13,6 +12,16 @@ import type {
   Transition,
 } from './conductor.types.mts';
 import { namesServer } from './settings.mts';
+import {
+  expectedSnapshot,
+  GUARD_FIELDS,
+  holds,
+  linkedNames,
+  show,
+  snapshotOf,
+  sortedSet,
+  transitionSpec,
+} from './snapshot.mts';
 
 export function emptyLedger(): Ledger {
   return { facts: null, intents: [], release: { baseline: null, entries: [], stamp: null } };
@@ -82,7 +91,10 @@ function checkFacts(v: unknown): void {
     'facts names',
   );
   expect(typeof f.issue === 'number' && typeof f.attempt === 'number', 'facts numbers');
-  expect(isObject(f.fields) && FIELD_ID_KEYS.every((k) => isString((f.fields as any)[k])), 'facts fields');
+  expect(
+    isObject(f.fields) && FIELD_ID_KEYS.every((k) => isString((f.fields as Record<string, unknown>)[k])),
+    'facts fields',
+  );
   const r = f.revision;
   expect(isObject(r) && isString(r.bodySha256) && isStringOrNull(r.lastEditId), 'facts revision');
   checkSnapshot(f.before, 'facts before');
@@ -120,7 +132,6 @@ export function decodeLedger(value: unknown): Ledger {
 // ---- acquisition ----
 
 const CLAIM: Transition[] = ['assign', 'status', 'attempt', 'phase', 'branch'];
-const show = (value: unknown): string => JSON.stringify(value);
 const actualOf = (item: BoardItem): ClaimSnapshot => snapshotOf(item, linkedNames(item));
 
 /** The claim transitions whose field holds the target and whose intent is recorded. */
@@ -219,8 +230,6 @@ export function releaseDecision(ledger: Ledger | null, read: ReleaseRead): Relea
 }
 
 // ---- the release writes ----
-
-const sortedSet = (names: readonly string[]): string[] => [...new Set(names)].sort();
 
 const SPECS: Record<ReleaseWrite, (f: ClaimFacts, l: Ledger) => Omit<ReleaseSpec, 'write'>> = {
   r1: (f) => ({ field: 'branches', before: [f.branch], target: [], beforeStamp: null, targetStamp: null }),
