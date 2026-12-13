@@ -138,7 +138,8 @@ export type OwnedCheck = (ledger: Ledger, item: BoardItem) => OwnedResult;
 export type Op =
   | { op: 'name'; title: string; subject: string; tags: string[] }
   | { op: 'step'; name: string; run: () => Promise<unknown> }   // the value is JSON by convention
-  | { op: 'owned'; name: string; intent: Intent; guard: OwnedGuard; check: OwnedCheck; write: () => Promise<void> }
+  | { op: 'owned'; name: string; intent: Intent; guard: OwnedGuard; check: OwnedCheck; write: () => Promise<void>;
+      record?: (l: Ledger) => Ledger }                            // applied in the update that records the intent
   | { op: 'agent'; name: string; kind: 'task' | 'switch'; brief: string; project?: string; thread?: unknown;
       model?: EngineModel; workspace?: Workspace; title?: string; timeout: string }
   | { op: 'ask'; name: string; title: string; choices: AskChoice[]; data: unknown }
@@ -165,7 +166,8 @@ export type RunEnd = { outcome: 'completed'; issueState: string; pullRequest: st
   - `IssueContent` (the `IssueFacts` fragment of `run-github.md` › Board plus `id`, `editIds: string[]`) and `BoardItem { id; type; isArchived; status: { name: string; updatedAt: string } | null; phase; runPhase; attempt; runThread: FieldValue | null; content: IssueContent }`;
   - `CallResult { code: number | null; stdout: string; stderr: string; timedOut: boolean; error?: string }`, `Caller = (args: readonly string[], opts?: { cwd?: string; timeoutMs?: number }) => Promise<CallResult>`;
   - `Deps { gh: Caller; git: Caller; t3: Caller; readFile(path: string): Promise<string>; now(): Date; t3Home: string; templatesDir: string }`;
-  - `EngineGlobals { T3: T3Api; Effect: EffectApi; Schema: SchemaApi; Option: OptionApi }` with `any`-typed members for exactly the calls `engine.mts` and `result.mts` make (`T3.workflow/step/agent.try/ask/wait/sleep/stop/title/subject/tags/pullRequests.wait/store.entry`; `Effect.fn/gen/tryPromise/map/context/runPromiseWith` (T3 0.1.15's Effect has `context`, not `services`); `Schema.Unknown/String/Number/Boolean/Null/Struct/optional/Literals/NullOr/Array`; `Option.isNone`). No `declare global`: `engine.mts` reads them with `globalThis as unknown as EngineGlobals` inside a function.
+  - `EngineGlobals { T3: T3Api; Effect: EffectApi; Schema: SchemaApi; Option: OptionApi }` with `any`-typed members for exactly the calls `engine.mts` and `result.mts` make (`T3.workflow/step/agent.try/ask/wait/sleep/stop/title/subject/tags/pullRequests.wait/store.entry`; `Effect.fn/gen/tryPromise/map/context/runPromiseWith` (T3 0.1.15's Effect has `context`, not `services`); `Schema.Unknown/String/Number/Boolean/Null/Struct/optional/Literals/NullOr/Array`; `Option.isNone`). No `declare global`: `engine.mts` reads them with `globalThis as unknown as EngineGlobals` inside a function;
+  - `EngineCtx { runId: string; g: EngineGlobals }`: what `drive` and `perform` (5.5) carry, the run id for the ledger key and the globals read once.
 
 - [ ] **Step 5: Run and see it pass.** `pnpm run typecheck` passes; `unit src/conductor/lib/conductor.types.test.mts` passes; `pnpm run build:check` passes (a tool with only type files emits nothing).
 - [ ] **Step 6: Commit.** Lint, `pnpm run build`, then `git add src/build.json src/conductor skills/project-conductor/assets/conductor` (when the build wrote any) and commit `feat(project-conductor): add the conductor tool and its contract types`.
@@ -175,7 +177,7 @@ export type RunEnd = { outcome: 'completed'; issueState: string; pullRequest: st
 **Files:**
 - Create: `src/conductor/lib/github.mts`, `src/conductor/lib/server.mts`, `tests/support/conductor/fakes.mts`
 - Test: `src/conductor/lib/github.test.mts`, `src/conductor/lib/server.test.mts`
-- Fixtures: `t3-thread-show.json` (from `t3 thread show <a thread id> --json --messages 4`), `t3-thread-list.json` (`t3 thread list --project <folder> --json`), `t3-workflow-list.json` (`t3 workflow list --json`), `t3-store-list.txt` (`t3 workflow store list project-conductor/claim/`). Capture each from this server first; if a command has no `--json`, record that in the fixture's name and decode its text.
+- Fixtures: `t3-thread-show.json` (from `t3 thread show <a thread id> --json --messages 4`), `t3-thread-list.json` (`t3 thread list --project <folder> --json`), `t3-workflow-list.json` (`t3 workflow list --json`), `t3-store-list.txt` (`t3 workflow store list project-conductor/claim/`, captured after `t3 workflow store set` of a dummy entry `project-conductor/claim/fixture`, so the list holds one entry; then `t3 workflow store delete project-conductor/claim/fixture`). Capture each from this server first. Note in the commit body which of these commands lack `--json`; for those, the fixture is the command's text (`.txt`) and `server.mts` parses that text.
 
 **Interfaces:**
 - Produces (`github.mts`):
@@ -271,7 +273,7 @@ export function validateSwitchResult(value: unknown): Validated<SwitchResult>;
   - Each of today's gaps by its exact code: `missing-marker`, `two-markers` (and `conductor` null then), `missing-block`, `unknown-key:foo` (spec "Unknown key"), `repeated-key:model.plan`, `not-a-positive-integer:maxParallel=0`, `out-of-range:reconcileMinutes=1441 (1 to 1440)`, `missing-conductor`; a repeated number is `null`, never its default.
   - `boardThread: t-1` parses; `boardThread: a b` gives `not-a-token:boardThread`; `model.switch: opencode/x#low` parses.
   - A readme with `\r\n` endings and `conductor: server:abc   ` parses to `server:abc` (Review Focus 2).
-  - `namesServer` is true for `server:abc` and `abc`, false for `server:other` and for a thread id (spec "Board names another server").
+  - With environment id `abc`, `namesServer` is true for `conductor: server:abc`, and false for `conductor: abc`, `conductor: server:other` and a thread id (spec "Board names another server").
 - [ ] **Step 2: Run and see them fail.** `unit src/conductor/lib/settings.test.mts`.
 - [ ] **Step 3: Implement** in small functions: `blockLines`, `entries`, `numberValue`, `gaps`.
 - [ ] **Step 4: Run and see them pass.**
@@ -488,7 +490,7 @@ export interface Current { spec: TransitionSpec; intentRecorded: boolean }
 export interface GuardRead { settings: ParsedSettings; environmentId: string; items: BoardItem[]; editIds: string[] }
 export interface TurnGuardValue { kind: 'turn'; brief: string; model: Resolved; cutoff: string | null }
 export type JudgedGuard = { ok: true; item: BoardItem } | { ok: false; reason: string; closedOrGone: boolean };
-export type TurnGuardOutcome = TurnGuardValue | { kind: 'fail'; reason: string } | { kind: 'merged'; url: string; number: number } | { kind: 'reswitch'; model: Resolved };
+export type TurnGuardOutcome = TurnGuardValue | { kind: 'fail'; reason: string } | { kind: 'merged'; url: string; number: number } | { kind: 'reswitch'; model: Resolved; cutoff: string | null };
 
 // claim.mts
 export function transitionSpec(t: Transition, facts: ClaimFacts, value?: string): TransitionSpec;
@@ -506,7 +508,7 @@ export function guard(deps: Deps, facts: ClaimFacts, done: readonly Done[], curr
 export function turnGuard(deps: Deps, facts: ClaimFacts, done: readonly Done[], base: BriefBase, turn: TurnSpec): Promise<TurnGuardOutcome>;
 ```
 
-  `base` carries the run id, the turn number `t`, the board URL and the rest of `BriefBase` (2.2), so that `turnGuard` renders the brief with the result rules and the wait channel `<run id>/turn-<t>`. `TurnSpec` names the template and its inputs (`{ brief: 'start' } | { brief: 'apply'; head; change; confirmed: Resolved; first: boolean } | { brief: 'answer'; phase; question; answer; answeredBy; takeover } | { brief: 'continue'; phase; waitedFor }`). `turnGuard` runs `guard` with no `current`, re-reads the settings and resolves the turn's model (plan for start, implement for apply and for later implement turns), loads the templates and renders the brief; for `apply`, a model whose instance, model or effort differs from `confirmed` gives `reswitch`, and `first: true` records `cutoff = deps.now().toISOString()`. Assignee and branch sets compare sorted; Status compares by name, with the ready stamp checked only where the before-state is Ready.
+  `base` carries the run id, the turn number `t`, the board URL and the rest of `BriefBase` (2.2), so that `turnGuard` renders the brief with the result rules and the wait channel `<run id>/turn-<t>`. `TurnSpec` names the template and its inputs (`{ brief: 'start' } | { brief: 'apply'; head; change; confirmed: Resolved; first: boolean } | { brief: 'answer'; phase; question; answer; answeredBy; takeover } | { brief: 'continue'; phase; waitedFor }`). `turnGuard` runs `guard` with no `current`, re-reads the settings and resolves the turn's model (plan for start, implement for apply and for later implement turns), loads the templates and renders the brief; for `apply`, a model whose instance, model or effort differs from `confirmed` gives `reswitch`, and `first: true` records `cutoff = deps.now().toISOString()` in either variant (`turn` or `reswitch`); `first: false` gives `cutoff: null`. Assignee and branch sets compare sorted; Status compares by name, with the ready stamp checked only where the before-state is Ready.
 
 - [ ] **Step 1: Write the failing tests:**
   - after `[assign, status, attempt, phase]` the snapshot has Run phase `plan`; after `phase-implement` it has `implement` and Run phase is compared once (the latest transition wins; spec "Phase after the implement write").
@@ -515,6 +517,7 @@ export function turnGuard(deps: Deps, facts: ClaimFacts, done: readonly Done[], 
   - after `phase-implement`, a closed issue whose merged pull request `findPullRequest` finds gives `merged` with its URL and number (spec "Merged while a question was open"); before `phase-implement` the same board fails; a closed issue with an open or no pull request fails.
   - `judgeGuard` on a closed issue whose Status is `Done` (so Status also differs from the snapshot) returns `closedOrGone: true`, not a Status mismatch; after `phase-implement` with a merged pull request, `guard` gives `merged` (spec: the merged pull request is looked for before comparing fields). The facts' branch unlinked after `branch` is done gives `closedOrGone: true`; before `branch` is done an unlinked branch does not.
   - `turnGuard` for `start` with `model.review: a/b#high` renders a brief whose first line ends ` Use a/b#high for review.` and, with `base` of run `r1` turn 1, holds `--channel r1/turn-1`; for `apply` with a changed implement effort returns `reswitch`; `first: true` records the fake clock's time and `first: false` records `null`.
+  - `turnGuard` for `apply` with `first: true` and a changed implement effort returns `{kind: 'reswitch', …}` whose `cutoff` is the fake clock's time.
 - [ ] **Step 2: Run and see them fail.** `unit src/conductor/lib/claim-guard.test.mts`.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run and see them pass.**
@@ -531,27 +534,35 @@ export function turnGuard(deps: Deps, facts: ClaimFacts, done: readonly Done[], 
 ```ts
 export function emptyLedger(): Ledger;
 export function ownedCheck(spec: TransitionSpec, ledger: Ledger, item: BoardItem): OwnedResult; // write | skip | stop "taken: <field> changed by someone else"
-export async function runOwned(store: LedgerStore, guard: OwnedGuard, check: OwnedCheck, intent: Intent, write: () => Promise<void>): Promise<OwnedResult> {
+export function recordIntent(intent: Intent, record?: (l: Ledger) => Ledger): (l: Ledger) => Ledger {
+  return (l) => {
+    const next = l.intents.includes(intent) ? l : { ...l, intents: [...l.intents, intent] };
+    return record ? record(next) : next;
+  };
+}
+export async function runOwned(store: LedgerStore, guard: OwnedGuard, check: OwnedCheck, intent: Intent, write: () => Promise<void>, record?: (l: Ledger) => Ledger): Promise<OwnedResult> {
   const ledger = (await store.read()) ?? emptyLedger();   // a read error throws: nothing recorded
   const read = await guard(ledger);                        // a read error throws: nothing recorded
   if (read.kind === 'fail') return { action: 'stop', detail: read.reason };
   if (read.kind === 'merged') return { action: 'merged', detail: String(read.number) };   // nothing recorded, no write
   const decided = check(ledger, read.item);
   if (decided.action !== 'write') return decided;
-  await store.update((l) => (l.intents.includes(intent) ? l : { ...l, intents: [...l.intents, intent] }));
+  await store.update(recordIntent(intent, record));       // the intent and the op's `record` patch in one update
   await write();                                           // write, then read back; throws on a mismatch
   return { action: 'write', detail: intent };
 }
 /** The Op for one transition: its guard (with `current`), its check, and its write with read-back. */
 export function ownedOp(name: string, t: Transition, facts: ClaimFacts, done: readonly Done[], deps: Deps, value?: string): Extract<Op, { op: 'owned' }>;
-export function factsOp(facts: ClaimFacts): Extract<Op, { op: 'owned' }>; // intent `facts`, no board write: stores the facts
+export function factsOp(facts: ClaimFacts): Extract<Op, { op: 'owned' }>; // intent `facts`, no board write; `record: (l) => ({ ...l, facts })` stores the facts
+export function readAdmission(deps: Deps, input: RunInput): Promise<Omit<LookRead, 'threads' | 'models'>>; // readLook's reads without the thread search and the models
+export function guardReadOf(read: Omit<LookRead, 'threads' | 'models'>): GuardRead;   // its settings, environment id, items and editIds
 ```
 
-  `ownedOp` for `assign` also runs `admission` on the same read before the check: the assignee set equal to the facts' passes as is; exactly the target with the `assign` intent counts as the before-state for the untaken check and the step answers `skip`; anything else stops. `run-thread`'s guard first runs `threadShow`: title equal to the launch key, branch equal to the facts' branch, not archived, else `fail` (spec "Plan thread on another branch"). A `merged` result keeps the pull request number in `detail`; 5.4 routes it.
+  `ownedOp` passes no `record`; `factsOp` sets `record` so the facts land in the same `store.update` that records the `facts` intent (its `write` does nothing). The `claim-assign` guard runs `readAdmission` once, derives its `GuardRead` with `guardReadOf` for `judgeGuard`, and runs `admission` on that same read before the check: the assignee set equal to the facts' passes as is; exactly the target with the `assign` intent counts as the before-state for the untaken check and the step answers `skip`; anything else stops. `run-thread`'s guard first runs `threadShow`: title equal to the launch key, branch equal to the facts' branch, not archived, else `fail` (spec "Plan thread on another branch"). A `merged` result keeps the pull request number in `detail`; 5.4 routes it.
 
-  **Fallback, used only when Step 1's store round trip fails:** `runOwned` becomes a generator of store operations, `function* runOwned(guard, check, intent, write): Generator<StoreOp, OwnedResult, unknown>`, with `StoreOp = { s: 'read' } | { s: 'update'; f: (l: Ledger) => Ledger } | { s: 'remove' } | { s: 'io'; run: () => Promise<unknown> }` in `conductor.types.mts` (`io` runs the guard and the write). The engine drives it inside the step's `Effect.gen` (`read`/`update`/`remove` → the store entry's effects, `io` → `Effect.tryPromise`), so no promise bridge is needed; tests drive it with `driveStore(gen, store)` added to `tests/support/conductor/fakes.mts`. `releaseOnCancel` (4.2) then takes the same form. The tests below stay as written, run through `driveStore`.
+  **Fallback, used only when Step 1's store round trip fails:** `runOwned` becomes a generator of store operations, `function* runOwned(guard, check, intent, write, record?): Generator<StoreOp, OwnedResult, unknown>`, with `StoreOp = { s: 'read' } | { s: 'update'; f: (l: Ledger) => Ledger } | { s: 'remove' } | { s: 'io'; run: () => Promise<unknown> }` in `conductor.types.mts` (`io` runs the guard and the write). Its one `update` carries `f: recordIntent(intent, record)`, so `factsOp`'s patch is applied with the intent there too. The engine drives it inside the step's `Effect.gen` (`read`/`update`/`remove` → the store entry's effects, `io` → `Effect.tryPromise`), so no promise bridge is needed; tests drive it with `driveStore(gen, store)` added to `tests/support/conductor/fakes.mts`. `releaseOnCancel` (4.2) then takes the same form. The tests below stay as written, run through `driveStore`.
 
-- [ ] **Step 1: Probe the engine bridge before building on it.** T3 Workflows is on (Settings → Labs). Write a throwaway `~/.t3/workflows/probe-conductor.mjs` registering `probe-conductor` (version 1) whose body has one `T3.step` running `Effect.gen` that takes `const ctx = yield* Effect.context()`, writes and reads back `T3.store.entry('probe-conductor/x', Schema.Unknown)` through `Effect.runPromiseWith(ctx)` from inside a promise, and one `T3.agent.try` on the root workspace with a one-line brief, returning `Object.keys` of its thread handle. Start it with `t3 workflow start probe-conductor --input '{}' --key probe-1` and read `t3 workflow show <run> --json`. Then remove the file and run `t3 workflow store delete probe-conductor/x`; `ls ~/.t3/workflows/` no longer lists it. Expected: the value round-trips, and the handle's id key is named. Record both in this task's commit body; 5.5 reads `threadId` from that key. When the round trip fails, implement the fallback above.
+- [ ] **Step 1: Probe the engine bridge before building on it.** T3 Workflows is on (Settings → Labs). Write a throwaway `~/.t3/workflows/probe-conductor.mjs` registering `probe-conductor` (version 1) whose body has one `T3.step` running `Effect.gen` that takes `const ctx = yield* Effect.context()`, writes and reads back `T3.store.entry('probe-conductor/x', Schema.Unknown)` through `Effect.runPromiseWith(ctx)` from inside a promise, and one `T3.agent.try` on the root workspace with a one-line brief, returning `Object.keys` of its thread handle. Its `onEnd` builds the same bridge (its own `Effect.gen` with `Effect.context()` and `Effect.runPromiseWith(ctx)`) and does one `get` and one `delete` of `probe-conductor/x` through it. Start it with `t3 workflow start probe-conductor --input '{}' --key probe-1` and read `t3 workflow show <run> --json`; after the run ends, `t3 workflow store list probe-conductor/` is empty (when it is not, the `onEnd` bridge failed: record that, and delete the entry with `t3 workflow store delete probe-conductor/x`). Then remove the file; `ls ~/.t3/workflows/` no longer lists it. Expected: the value round-trips in the step and in `onEnd`, and the handle's id key is named. Record all three in this task's commit body; 5.5 reads `threadId` from that key. When the round trip fails, implement the fallback above.
 - [ ] **Step 2: Write the failing tests** on `fakeStore` and `fakeGitHub`:
   - before-state → `write`, the intent is recorded before the write call (the fake store's update index precedes the fake GitHub's write index);
   - target with the intent → `skip` and no write (spec "Stop between two writes");
@@ -562,6 +573,7 @@ export function factsOp(facts: ClaimFacts): Extract<Op, { op: 'owned' }>; // int
   - `claim-assign` at the target with its intent and an unchanged revision → `skip`; with a new blocker → `stop`;
   - `run-thread` with Run thread `other` → `stop` (spec "Run thread set by someone else during planning"); with a thread on another branch → `stop`, no write;
   - `factsOp` stores the facts once; a second run of it is `skip`;
+  - after `claim-facts` (`runOwned` on `factsOp(facts)`), the fake store's ledger holds `facts` deep-equal to the given facts and `intents: ['facts']`, written by one `update`;
   - a guard that returns `{kind: 'merged', url, number: 12}` → `{action: 'merged', detail: '12'}`, no intent recorded, no write.
 - [ ] **Step 3: Run and see them fail.** `unit src/conductor/lib/claim-owned.test.mts`.
 - [ ] **Step 4: Implement.**
@@ -745,11 +757,11 @@ export interface Script {
   prWait?: Record<string, Standing | null>;
 }
 export interface Driven { names: string[]; ops: Op[]; end: RunEnd; journal: Map<string, unknown> }
-/** Runs `step` closures and `owned` ops (through runOwned on `store`) for real, answers the rest from `script`; an unscripted name throws. */
+/** Runs `step` closures and `owned` ops (through runOwned on `store`, with the op's `record`) for real, answers the rest from `script`; an unscripted name throws. */
 export function drive(input: RunInput, runId: string, deps: Deps, store: LedgerStore, script: Script, journal?: Map<string, unknown>): Promise<Driven>;
 ```
 
-`journal` replays: a name already in it is answered from it without running anything, as the engine does after a restart. `deps` is a `fakeGitHub` for `gh`, a `fakeCaller` for `git` and `t3`, `fakeClock`, a `readFile` that serves the real templates and the snapshot fixtures.
+`journal` replays: a name already in it is answered from it without running anything, as the engine does after a restart. `deps` is a `fakeGitHub` for `gh`, a `fakeCaller` for `git` and `t3`, `fakeClock`, a `readFile` that serves the real templates and the snapshot fixtures. Long scripts and name lists (for example the plan-turn prefix and the full happy path) are module-level constants or small builders (`planDone(head)`, `switchOk(k)`), so that no test function passes Biome's 80-line limit.
 
 ### 5.1 Look, claim, plan turn and Run thread
 
@@ -814,18 +826,20 @@ export function* taskRun(input: RunInput, runId: string, deps: Deps): Generator<
 **Files:** Modify `src/conductor/task-run.mts`; Test `src/conductor/task-run-switch.test.mts`.
 
 **Interfaces:**
-- Produces: `function* switchModel(s: RunState): Generator<Op, true | RunEnd, unknown>` (attempts `k = ++s.switches` while `s.switches <= 3`: `guard-switch-<k>` → `gap`/`fail` stop; agent `switch-<k>` kind `switch`, `project` folder, `workspace {type:'root'}`, the switcher `engine` model, `title '<launch key> switch <k>'`, `timeout '45 minutes'`; `afterSwitcher`; `idle-check` runs `idle-<k>-<i>` (`isIdle(threadShow)`) and `sleep idle-sleep-<k>-<i>` `'1 minute'` for `i` up to 30; then `confirm-<k>` (`confirmSwitch` on `threadShow(…, 4)`); confirmed sets `s.confirmed`; after the third failure stop `the switch did not succeed: <detail>`). `function* applyTurn(s, check: PlanCheck & {ok: true}, head: string)`: `switchModel` → `phase-implement` (only when not yet in `done`) → `guard-<t>-<g>` (`apply`, `first` true only for `g = 1`, which sets `s.cutoff`) → on `reswitch` another `switchModel` then `guard-<t>-<g+1>` → agent `turn-<t>`.
+- Produces: `function* switchModel(s: RunState): Generator<Op, true | RunEnd, unknown>`: at most 3 attempts in all, over the whole run (a reswitch continues the count): `for k = 1..3`, with `k = ++s.switches` and the loop ending once `s.switches` reaches 3. Each attempt: `guard-switch-<k>` → `gap`/`fail` stop; agent `switch-<k>` kind `switch`, `project` folder, `workspace {type:'root'}`, the switcher `engine` model, `title '<launch key> switch <k>'`, `timeout '45 minutes'`; `afterSwitcher`: `retry` → next attempt; `idle-check` → for `i = 1..30`: step `idle-<k>-<i>` (`isIdle(threadShow)`), idle → confirm, else `sleep idle-sleep-<k>-<i>` `'1 minute'`; after `idle-sleep-<k>-30` the attempt fails; `confirm` (or idle) → `confirm-<k>` (`confirmSwitch` on `threadShow(…, 4)`); confirmed sets `s.confirmed` and returns `true`. After the third failed attempt: stop `the switch did not succeed: <detail>`. `function* applyTurn(s, check: PlanCheck & {ok: true}, head: string)`: `switchModel` → `phase-implement` (only when not yet in `done`) → `guard-<t>-<g>` (`apply`, `first` true only for `g = 1`) → whenever `s.cutoff` is still `null`, set it from the guard outcome's `cutoff` (either variant, `turn` or `reswitch`) → on `reswitch` another `switchModel` then `guard-<t>-<g+1>` → agent `turn-<t>`.
 
 - [ ] **Step 1: Write the failing tests:**
-  - plan done → `check-1, guard-switch-1, switch-1, confirm-1, phase-implement, guard-2-1, turn-2`; `turn-2` passes `thread` equal to `turn-1`'s handle (the same thread) and the apply brief holds `Head:` and `Change folder:`;
-  - half-done (`sent: false`) → `switch-2` before any `confirm`, no apply until `confirm-2` passes (spec "Half-done switch");
-  - `ended: false`: `idle-1-1, idle-sleep-1-1, idle-1-2` then `confirm-1`; never idle → `idle-1-30` is the last idle step, no `idle-1-31`, then `switch-2`;
+  `PLAN` below is the module constant `look, claim-facts, claim-assign, claim-status, claim-attempt, claim-phase, claim-branch, guard-1-1, turn-1, run-thread, check-1`; each case asserts the full `names`:
+  - plan done → `PLAN, guard-switch-1, switch-1, confirm-1, phase-implement, guard-2-1, turn-2`; `turn-2` passes `thread` equal to `turn-1`'s handle (the same thread) and the apply brief holds `Head:` and `Change folder:`;
+  - half-done (`switch-1` with `sent: false`) → `PLAN, guard-switch-1, switch-1, guard-switch-2, switch-2, confirm-2, phase-implement, guard-2-1, turn-2`: no `confirm-1`, no apply before `confirm-2` passes (spec "Half-done switch");
+  - `ended: false`, idle at the second look → `PLAN, guard-switch-1, switch-1, idle-1-1, idle-sleep-1-1, idle-1-2, confirm-1, phase-implement, guard-2-1, turn-2`;
+  - `ended: false`, never idle, `switch-2` confirmed → `PLAN, guard-switch-1, switch-1, idle-1-1, idle-sleep-1-1, …, idle-1-30, idle-sleep-1-30, guard-switch-2, switch-2, confirm-2, phase-implement, guard-2-1, turn-2` (built by a helper; no `idle-1-31`, no `confirm-1`);
   - the switcher op has `timeout '45 minutes'` and the switcher model;
-  - three failures → stopped `the switch did not succeed: …`, no `phase-implement`, no apply turn (spec "Switch keeps failing");
-  - no `model.switch` at `guard-switch-1` → stopped with the gap, `switch-1` never yielded;
-  - `model.implement` effort edited after `confirm-1` (hook before `guard-2-1`) → `guard-2-1, guard-switch-2, switch-2, confirm-2, guard-2-2, turn-2`, `phase-implement` appears once (spec "Settings changed after the confirmation");
-  - the agent unassigned before `guard-switch-2` → stopped, no further write;
-  - restart before a new turn: driving to `confirm-1` and then again with that journal yields `phase-implement` and `guard-2-1` as new ops, and `turn-2` only after `guard-2-1`.
+  - three failures (`sent: false` each) → `PLAN, guard-switch-1, switch-1, guard-switch-2, switch-2, guard-switch-3, switch-3`, stopped `the switch did not succeed: …`, no `phase-implement`, no apply turn (spec "Switch keeps failing");
+  - no `model.switch` at `guard-switch-1` → `PLAN, guard-switch-1`, stopped with the gap, `switch-1` never yielded;
+  - `model.implement` effort edited after `confirm-1` (hook before `guard-2-1`) → `PLAN, guard-switch-1, switch-1, confirm-1, phase-implement, guard-2-1, guard-switch-2, switch-2, confirm-2, guard-2-2, turn-2`, `phase-implement` appears once (spec "Settings changed after the confirmation"); `s.cutoff` is the clock's time at `guard-2-1` (from its `reswitch`), not at `guard-2-2`;
+  - `switch-1` with `sent: false` and the agent unassigned before `guard-switch-2` → `PLAN, guard-switch-1, switch-1, guard-switch-2`, stopped, no further write;
+  - restart before a new turn: driving to `confirm-1` gives `PLAN, guard-switch-1, switch-1, confirm-1`; driving again with that journal gives the full `PLAN, guard-switch-1, switch-1, confirm-1, phase-implement, guard-2-1, turn-2`, with `phase-implement` and `guard-2-1` run as new ops and `turn-2` only after `guard-2-1`.
 - [ ] **Step 2: Run and see them fail.** `unit src/conductor/task-run-switch.test.mts`.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run and see them pass.**
@@ -856,15 +870,18 @@ export function* taskRun(input: RunInput, runId: string, deps: Deps): Generator<
 
 ### 5.5 Engine adapter and definition
 
-**Files:** Create `src/conductor/engine.mts`, `src/conductor/conductor.mts`; Test `src/conductor/conductor.test.mts`.
+**Files:** Create `src/conductor/engine.mts`, `src/conductor/conductor.mts`; Modify `src/conductor/lib/result.mts` (`payloadSchema`); Test `src/conductor/conductor.test.mts`, add to `src/conductor/lib/result.test.mts`.
 
 **Interfaces:**
-- Consumes: `taskRun`, `runOwned`, `releaseOnCancel`, `onEndAction`, `ledgerKey`, `decodeLedger`, `taskResultSchema`, `switchResultSchema`, the callers.
+- Consumes: `taskRun`, `runOwned`, `releaseOnCancel`, `onEndAction`, `ledgerKey`, `decodeLedger`, `taskResultSchema`, `switchResultSchema`, `payloadSchema`, `EngineCtx`, the callers.
 - Produces:
 
 ```ts
 // engine.mts: no top-level use of T3, Effect, Schema or Option.
 export function host(): EngineGlobals { return globalThis as unknown as EngineGlobals; }
+export function ctx(runId: string): EngineCtx { return { runId, g: host() }; }
+/** Exported for its test only: one operation as the matching primitive's effect. */
+export function perform(op: Op, ctx: EngineCtx): Generator<unknown, unknown, unknown>;
 export function* drive(gen: Generator<Op, RunEnd, unknown>, ctx: EngineCtx): Generator<unknown, RunEnd, unknown> {
   let last: unknown;
   for (;;) {
@@ -878,13 +895,15 @@ export function promiseStore(entry: any, run: (effect: any) => Promise<any>): Le
 export const definition = {
   name: 'project-conductor-task',
   options: () => ({ version: 1, payload: payloadSchema(host().Schema), onEnd }),
-  body: () => host().Effect.fn(function* (payload: RunInput, run: { id: string }) { return yield* drive(taskRun(payload, run.id, realDeps()), ctx()); }),
+  body: () => host().Effect.fn(function* (payload: RunInput, run: { id: string }) { return yield* drive(taskRun(payload, run.id, realDeps()), ctx(run.id)); }),
 };
 ```
 
-  `perform` maps per D2: `name` → `title`, `subject`, `tags`; `step` → `T3.step(name, {returns: Schema.Unknown}, Effect.tryPromise(run))`; `owned` → one `T3.step` whose effect is `Effect.gen` that takes the step's context (`const ctx = yield* Effect.context()`), builds `promiseStore(T3.store.entry(ledgerKey(runId), Schema.Unknown), Effect.runPromiseWith(ctx))` and runs `runOwned` (or, after a failed probe in 3.6, drives the `StoreOp` generator in that `Effect.gen`); `agent` → `T3.agent.try` with `returns` from the kind's schema, mapped to `AgentOutcome` with `threadId` read from the handle key the 3.6 probe named. The `agent` options object omits every undefined key, and an op with `thread` sends only `thread`, the brief, `returns` and `timeout`: never `project`, `model`, `workspace` or `title` together with `thread`; `ask`/`wait`/`prWait` → the primitive, `Option` mapped to the value or `null`; `sleep` → `T3.sleep`; `stop` → `T3.stop`. `onEnd(payload, end)` builds the same store bridge (its own `Effect.gen` with `Effect.context()` and `Effect.runPromiseWith(ctx)`) and runs `onEndAction(end.outcome) === 'delete' ? store.remove() : releaseOnCancel(...)`. `realDeps()` builds the three callers, `t3Home(process.env, homedir())`, `templatesDir` = `fileURLToPath(new URL('./templates/', import.meta.url))`.
+  `payloadSchema(S: SchemaApi): unknown` is a function in `result.mts`, next to the 1.4 schemas: a `Struct` of `RunInput`'s six fields (`attempt` and `issue` `Number`, the rest `String`), with a test in `result.test.mts` (on the fake `SchemaApi` of 1.4) that it names those six fields.
 
-- [ ] **Step 1: Write the failing test.** `conductor.test.mts`: importing `conductor.mts` touches no global (run with `globalThis.T3` undefined); `definition.name` is `project-conductor-task`; with a fake `globalThis` holding recording `T3`, `Effect`, `Schema`, `Option` stubs, `definition.options()` returns `version: 1` and a function `onEnd`, and `definition.body()` calls `Effect.fn` once; `perform` of an `agent` op with `thread` and `project: undefined` passes `T3.agent.try` an options object with no `project`, `model`, `workspace` or `title` key; restore the globals in `t.after`. No test runs the adapter against the engine (design Risks).
+  `perform` maps per D2: `name` → `title`, `subject`, `tags`; `step` → `T3.step(name, {returns: Schema.Unknown}, Effect.tryPromise(run))`; `owned` → one `T3.step` whose effect is `Effect.gen` that takes the step's context (`const ctx = yield* Effect.context()`), builds `promiseStore(T3.store.entry(ledgerKey(runId), Schema.Unknown), Effect.runPromiseWith(ctx))` and runs `runOwned` with the op's `record` (or, after a failed probe in 3.6, drives the `StoreOp` generator in that `Effect.gen`); `agent` → `T3.agent.try` with `returns` from the kind's schema, mapped to `AgentOutcome` with `threadId` read from the handle key the 3.6 probe named. An op with `thread` sends only `thread`, the brief, `returns` and `timeout`: never `project`, `model`, `workspace` or `title` together with `thread`; `ask`/`wait`/`prWait` → the primitive, `Option` mapped to the value or `null`; `sleep` → `T3.sleep`; `stop` → `T3.stop`. Every primitive's options object is built field by field and omits every undefined key, and the operation's own fields (`op`, `kind`, `name`) are never passed through (no spread of the op). `onEnd(payload, end)` builds the same store bridge (its own `Effect.gen` with `Effect.context()` and `Effect.runPromiseWith(ctx)`), or drives the `StoreOp` generator for the fallback, and runs `onEndAction(end.outcome) === 'delete' ? store.remove() : releaseOnCancel(...)`. `realDeps()`, in `conductor.mts`, builds the three callers, `t3Home(process.env, homedir())`, `templatesDir` = `fileURLToPath(new URL('./templates/', import.meta.url))`.
+
+- [ ] **Step 1: Write the failing test.** `conductor.test.mts`: importing `conductor.mts` touches no global (run with `globalThis.T3` undefined); `definition.name` is `project-conductor-task`; with a fake `globalThis` holding recording `T3`, `Effect`, `Schema`, `Option` stubs, `definition.options()` returns `version: 1` and a function `onEnd`, and `definition.body()` calls `Effect.fn` once; `perform` of an `agent` op with `thread` and `project: undefined` passes `T3.agent.try` an options object with no `project`, `model`, `workspace`, `title`, `op`, `kind` or `name` key; `perform` of a `wait` op passes `T3.wait` no `op` or `name` key in its options; restore the globals in `t.after`. No test runs the adapter against the engine (design Risks).
 - [ ] **Step 2: Run and see it fail.** `unit src/conductor/conductor.test.mts`.
 - [ ] **Step 3: Implement** `engine.mts` with one small function per operation and `conductor.mts` as wiring only.
 - [ ] **Step 4: Run and see it pass**, then `pnpm run build`, `integ tests/integrations/build/smoke.test.mts` (unchanged) passes.
@@ -915,6 +934,8 @@ export function startPayload(gh: Caller, board: string, issueRef: string, projec
 export async function main(argv: string[], deps: { gh: Caller; t3: Caller; env: NodeJS.ProcessEnv; home: string; out: (s: string) => void; err: (s: string) => void }): Promise<number>;
 if (process.argv[1] === fileURLToPath(import.meta.url)) process.exitCode = await main(process.argv.slice(2), realCliDeps());
 ```
+
+  `realCliDeps()`, in `cli.mts`, builds `main`'s deps: `commandCaller('gh', …)` and `commandCaller('t3', …)`, `process.env`, `homedir()`, and `out`/`err` writing a line to stdout and stderr.
 
   Install writes `<dir>/project-conductor.mjs`, copies every module of `modulesDir` except `cli.mjs` into `<dir>/project-conductor/` (keeping `lib/`), copies the templates into `<dir>/project-conductor/templates/`, writes `<dir>/project-conductor/install.json` `{files: {<relative path>: <sha256>}}`, and removes files the old record lists that the new set does not hold. `startPayload` parses `owner/name#n`, reads the repository's canonical name, rereads the item, requires Status Ready (else `refused` with the reason), and builds `{board, repo: <canonical>, issue, attempt: 1, ready: <status.updatedAt>, project}` and `runKey`. The commands: `install [--dir <d>]`, `check [--dir <d>]`, `remove [--dir <d>]`, `start --board <url> --issue <owner/name#n> --project <folder>`; after an install over an older one, `install` prints "Restart the T3 server: a changed helper needs it."
 
@@ -968,14 +989,14 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) process.exitCode = await
   - **Only the run's messages:** a person's message (also the owner's, also quoting a run message) gets one reply pointing to the board thread or the Workflows page and no result; the fresh-session message is answered `ready` by its `Run:` and `Switch:` lines, whatever its role, with no tool; where the provider shows no role, the `Run:` line against the mark's `run` is the check, and the pull request records that limit.
   - **One pull request and follow-ups:** as the two conductor-run rules, with a failed follow-up write returning `stopped` and no pull request.
 - [ ] **Step 2: `SKILL.md`, within 85 lines.** Change the existing `Conductor thread` row in place to: ``| `Conductor thread` or `Run` | yes | yes | The id of the conductor thread; an instruction with `Run: <run id>` instead is a workflow run: follow [workflow-run.md](references/workflow-run.md). |``. Add `step-` hand-offs to the existing Run mark paragraph's sentence ("… or a `step-` hand-off in a workflow run"). Check `wc -l skills/task-run/SKILL.md` ≤ 85 and that the `test -f … conductor-run.json` fence is unchanged.
-- [ ] **Step 3: `run-mark.md`.** The `launchKey, attempt, conductorThread` bullet adds "in a workflow run `run`, the `Run:` value, in place of `conductorThread`"; the `handoff` bullet adds the four `step-` values; the `question` bullet adds "or the question's short text with `step-question` in a workflow run"; add a workflow write command (the existing `jq` with `--arg run '<Run>'` and `run: $run` in place of `conductorThread`), the record command's value list `<plan-reported|pr-armed|item-closed|step-done|step-waiting|step-stopped>`, a `step-question` command setting `handoff` and `question` together, and a reset command setting both to `null`.
+- [ ] **Step 3: `run-mark.md`.** The `launchKey, attempt, conductorThread` bullet adds "in a workflow run `run`, the `Run:` value, in place of `conductorThread`"; the `handoff` bullet adds the four `step-` values; the `question` bullet adds "or the question's short text with `step-question` in a workflow run"; the existing record command's value list becomes `<plan-reported|pr-armed|item-closed|step-done|step-waiting|step-stopped>`. Add three new command fences, placed after the existing fences (after the review-refresh fence), each starting with a first token no other fence in the file starts with, so `fenceStartingWith` finds it: the workflow write command, starting `run='<Run>';` (then the existing `mark=…` and `jq` with `--arg run "$run"` and `run: $run` in place of `conductorThread`); the `step-question` command, starting `asked='<Question>';`, setting `handoff` to `step-question` and `question` to `$asked` together; and the reset command, starting `reset=null;`, setting both to `null`.
 - [ ] **Step 4: One line each.** At the top of `ask-owner-github.md`: "In a workflow run (an instruction with a `Run:` line), ask by [workflow-run.md](workflow-run.md) instead: return `question`; post no comment and add no label." At the top of `follow-up-github.md`: "In a workflow run, [workflow-run.md](workflow-run.md) holds: a failed write here returns `stopped`, and no pull request is opened."
 - [ ] **Step 5: Check.** `integ tests/integrations/hooked-rules/delivery.test.mts` and `pnpm run test:integration` pass unchanged; `node scripts/skills.mts validate` passes.
 - [ ] **Step 6: Commit** `docs(task-run): add the workflow run path`.
 
 ### 7.3 Tests of the skill texts
 
-**Files:** Create `tests/integrations/task-run/workflow-run.test.mts`, in the style of `care-auto-merge.test.mts` (read the files, `between`, `assertOrder`, `assert.ok(text.includes(…))`).
+**Files:** Create `tests/integrations/task-run/workflow-run.test.mts`, in the style of `care-auto-merge.test.mts` (read the files, `between`, `assertOrder`, `assert.ok(text.includes(…))`); the `run-mark.md` fences are taken with `fenceStartingWith` and run with `runFence` from `tests/support/doc-fence.mts`.
 
 - [ ] **Step 1: Write the tests.** They pass against 7.2's texts. To see them fail first, run the file once after `git checkout HEAD~1 -- skills/task-run` (7.2's commit is `HEAD`), then restore with `git checkout HEAD -- skills/task-run`; `git status` must then show only the new test file. The tests:
   - `SKILL.md` names `references/workflow-run.md` for a `Run:` line and stays ≤ 85 lines;
@@ -993,7 +1014,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) process.exitCode = await
   - the fix bound and park return `question` (park with `parked`);
   - one pull request reused; the follow-up created and verified before the pull request; a failed follow-up write returns `stopped`;
   - a mark with `conductorThread` after compaction routes as a run of the conductor thread;
-  - `run-mark.md`'s workflow write command, filled and run through `jq` in a temp folder, writes `run` `8a0d`, `launchKey` `o/r#7 attempt 1`, `phase` `plan`, `handoff` null and no `conductorThread` (spec "Workflow start writes the mark"); its `step-question` command sets `handoff` and `question`; its reset command sets both to `null`.
+  - `run-mark.md`'s workflow write command (`fenceStartingWith(text, "run='<Run>';")`), filled and run through `jq` in a temp folder, writes `run` `8a0d`, `launchKey` `o/r#7 attempt 1`, `phase` `plan`, `handoff` null and no `conductorThread` (spec "Workflow start writes the mark"); its `step-question` command (`fenceStartingWith(text, "asked='<Question>';")`) sets `handoff` and `question`; its reset command (`fenceStartingWith(text, 'reset=null;')`) sets both to `null`; each of the three tokens starts exactly one fence of `run-mark.md`, and the three fences come after the existing ones.
 - [ ] **Step 2: Run.** `integ tests/integrations/task-run/workflow-run.test.mts` passes; `integ tests/integrations/task-run/care-auto-merge.test.mts` passes unchanged.
 - [ ] **Step 3: Commit** `test(task-run): check the workflow run path`.
 
