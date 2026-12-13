@@ -432,6 +432,24 @@ export type RunEnd =
   | { outcome: 'completed'; issueState: string; pullRequest: string }
   | { outcome: 'stopped'; reason: string };
 
+/** The run's state, carried between its sub-generators. */
+export interface RunState {
+  input: RunInput;
+  runId: string;
+  deps: Deps;
+  facts: ClaimFacts | null;
+  done: Done[];
+  turn: number;
+  guards: Record<number, number>;
+  ask: number;
+  switches: number;
+  thread: unknown;
+  threadId: string | null;
+  confirmed: Resolved | null;
+  cutoff: string | null;
+  acked: string[];
+}
+
 /** The host's API objects, typed `any` at exactly the calls `engine.mts` and `result.mts` make. */
 export interface T3Api {
   /** Declares the workflow. */
