@@ -658,7 +658,8 @@ export async function verifyPass({
   /** The proof's lock wait; absent uses the real functions read per call. */
   clock?: Clock;
 }): Promise<string | null> {
-  const until = Math.min(Date.now() + PROOF_WAIT_MS, Number.isFinite(deadline) ? deadline! - 500 : Infinity);
+  const now = (clock?.now ?? Date.now)();
+  const until = Math.min(now + PROOF_WAIT_MS, Number.isFinite(deadline) ? deadline! - 500 : Infinity);
   const held = await waitLock(lock, stateDir, until, { signal, clock });
   if (!held) return PROOF.running;
   try {

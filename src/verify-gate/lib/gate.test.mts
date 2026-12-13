@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fakeClock } from '../../../tests/support/clock.mts';
-import { runGate } from './gate.mts';
+import { PROOF, runGate, verifyPass } from './gate.mts';
 import type { RunResult } from './run.mts';
 
 const KEY = { tree: 'tree', stat: 'stat', statMap: new Map<string, string>() };
@@ -64,6 +64,23 @@ test('runGate reads the lock wait and the duration from the clock', async () => 
     assert.ok(acquisitions() > 1, 'the gate waited for the lock');
     assert.equal(clock.now() - START, LOCK_WAIT_MS + RUN_MS, 'the lock wait is not part of the duration');
     assert.equal(result.durationMs, RUN_MS);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('verifyPass measures its lock wait on the clock it is given', async () => {
+  const clock = fakeClock(START + 3_600_000); // far ahead of the real time
+  const heldUntil = clock.now() + 500; // inside the proof's wait window
+  const lock = {
+    async acquire() {
+      return clock.now() >= heldUntil ? { release: async () => {} } : null;
+    },
+  };
+  const dir = mkdtempSync(join(tmpdir(), 'verify-gate-proof-'));
+  try {
+    const proof = await clock.run(verifyPass({ repoRoot: dir, config: {}, stateDir: dir, lock, clock }));
+    assert.equal(proof, PROOF.none, 'the proof waited for the lock and then read the pass record');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
