@@ -1,0 +1,42 @@
+{
+  "autoMergeRequest": null,
+  "body": "Throwaway pull request for the conductor's care-reading fixtures. Closed after capture.",
+  "comments": [
+    {
+      "id": "IC_comment1",
+      "author": {
+        "login": "raidenyn-shadow"
+      },
+      "authorAssociation": "OWNER",
+      "body": "Fixture conversation comment.",
+      "createdAt": "2026-12-13T16:09:13Z",
+      "includesCreatedEdit": false,
+      "isMinimized": false,
+      "minimizedReason": "",
+      "reactionGroups": [],
+      "url": "https://github.com/raidenyn-shadow/conductor-workflow-scratch/pull/2#issuecomment-1",
+      "viewerDidAuthor": true
+    }
+  ],
+  "headRefOid": "23f58230f2809b08f18fe28fff6eb74bf6ddea16",
+  "isDraft": false,
+  "mergeable": "MERGEABLE",
+  "reviews": [
+    {
+      "id": "PRR_review1",
+      "author": {
+        "login": "raidenyn-shadow"
+      },
+      "authorAssociation": "OWNER",
+      "body": "",
+      "submittedAt": "2026-12-13T16:09:00Z",
+      "includesCreatedEdit": false,
+      "reactionGroups": [],
+      "state": "COMMENTED",
+      "commit": {
+        "oid": "23f58230f2809b08f18fe28fff6eb74bf6ddea16"
+      }
+    }
+  ],
+  "state": "OPEN"
+}

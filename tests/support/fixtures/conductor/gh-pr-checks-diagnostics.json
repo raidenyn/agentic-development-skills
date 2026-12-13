@@ -1,0 +1,14 @@
+{
+  "noChecks": {
+    "command": "gh pr checks <n> --json name,state,bucket",
+    "code": 1,
+    "stdout": "",
+    "stderr": "no checks reported on the 'fixture-nochecks' branch\n"
+  },
+  "noRequiredChecks": {
+    "command": "gh pr checks <n> --required --json name,state,bucket",
+    "code": 1,
+    "stdout": "",
+    "stderr": "no required checks reported on the 'fixture-care' branch\n"
+  }
+}

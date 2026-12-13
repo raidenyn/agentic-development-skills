@@ -659,3 +659,21 @@ export type SwitchGuardOutcome =
   | { kind: 'gap'; reason: string }
   | { kind: 'fail'; reason: string }
   | { kind: 'merged'; url: string; number: number };
+
+/** How the required checks of a pull request stand, from their buckets. */
+export type ChecksClass = 'failed' | 'pending' | 'passed' | 'none';
+/** A case that would need a care turn; `key` is `<kind>@<head>`. */
+export interface CareCase {
+  kind: 'check' | 'conflict' | 'comment' | 'draft' | 'unreviewed-head' | 'auto-on-unreviewed' | 'auto-off-reviewed';
+  head: string;
+  key: string;
+}
+/** One care round's read of the pull request: terminal, or open with its care cases. */
+export type PrRound = { state: 'merged' } | { state: 'closed' } | { state: 'open'; cases: CareCase[] };
+/** What `careCases` reads of a pull request. */
+export type CareView = Pick<PrView, 'headRefOid' | 'isDraft' | 'mergeable' | 'autoMergeRequest' | 'body'>;
+/** A comment, inline comment or review: its author (null for a deleted account) and when it was made. */
+export interface Remark {
+  author: string | null;
+  at: string | null;
+}

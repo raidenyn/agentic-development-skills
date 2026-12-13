@@ -1,0 +1,11 @@
+{
+  "command": "gh pr checks <n> --json name,state,bucket",
+  "code": 0,
+  "stdout": [
+    {
+      "bucket": "skipping",
+      "name": "skip",
+      "state": "SKIPPED"
+    }
+  ]
+}
