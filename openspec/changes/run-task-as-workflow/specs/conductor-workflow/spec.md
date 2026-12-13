@@ -205,7 +205,7 @@ The run SHALL route each result:
 - `stopped`: the run ends with the reason and writes nothing more. A `stopped` plan turn also leaves Run thread unwritten.
 - `done`: acted on only after its checks pass.
 
-After a wait, the thread is continued. A question that times out or is withdrawn SHALL end the run stopped. A wait that times out SHALL ask the owner whether to go on waiting. Only that answer renews the wait, under a new name on the same channel; anything else SHALL end the run stopped. A pull request wait that returns merged SHALL take the merged route, and one that returns closed unmerged SHALL end the run stopped.
+After a wait, the thread is continued. Questions to the owner SHALL have no timeout; a withdrawn question SHALL end the run stopped. A wait that times out SHALL ask the owner whether to go on waiting. Only that answer renews the wait, under a new name on the same channel; anything else SHALL end the run stopped. A pull request wait that returns merged SHALL take the merged route, and one that returns closed unmerged SHALL end the run stopped.
 
 #### Scenario: Waiting for a command
 - **WHEN** turn 3 returns `{kind: "waiting", for: "the test run"}`

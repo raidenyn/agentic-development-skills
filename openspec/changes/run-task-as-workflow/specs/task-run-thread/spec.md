@@ -3,7 +3,7 @@
 ### Requirement: Workflow run told apart by its Run line
 An instruction whose field lines hold `Run: <run id>` and no `Conductor thread:` line SHALL be a workflow run; once the mark is written, a mark holding `run` SHALL mark a workflow run and a mark holding `conductorThread` a run of the conductor thread. A run of the conductor thread SHALL follow every other requirement of this spec unchanged. Elsewhere in this spec, "a conductor run" keeps its meaning, a worktree with the run mark, and so covers both kinds.
 
-In a workflow run the "Workflow run: …" requirements SHALL replace these requirements: "Phase report after planning", the care part of "Implement from the saved files", "Care entry after arming", "Care report line", "Hand-off only with auto-merge settled", "Wait by ending the turn: pull request", "Wait by ending the turn: pull request without the watch", "Stops that wait for the owner ask the owner", the owner question of "Reconcile before planning", every "Ask the owner in the task thread" and "Go on after the owner's answer" requirement, the owner question of "Work that does not fit…: failed write", "Messages told apart in a conductor run", "Routing a turn in a conductor run", "Restarted attempt: apply instruction" and the waiting of "Restarted attempt: clean worktree". As a general rule, in a workflow run every phase report, care report, care entry, pull request watch, foreground checks wait, owner question by issue comment, label or `waiting` hand-off, and wait for an owner's message in the thread SHALL be replaced by the matching step result. Every other conductor-run requirement SHALL hold for a workflow run, among them the design approval of "Plan and implement by the schema and the decision policy", "Park a criterion that needs a device or account" (returning `question` with `parked`), and "Fix attempts counted in the pull request body" with "Bounded fixing in a conductor run" (returning `question` at the bound).
+In a workflow run the "Workflow run: …" requirements SHALL replace these requirements: "Phase report after planning", the care part of "Implement from the saved files", "Care entry after arming", "Care report line", the care items and the watch of "Hand-off only with auto-merge settled", the watch and the foreground checks wait of "Wait by ending the turn: pull request" and "Wait by ending the turn: pull request without the watch" (their rules on required checks, no wait without a required check and no wait for checks that are not required, still hold), "Stops that wait for the owner ask the owner", the owner question of "Reconcile before planning", every "Ask the owner in the task thread" and "Go on after the owner's answer" requirement, the owner question of "Work that does not fit…: failed write", "Messages told apart in a conductor run", "Routing a turn in a conductor run", the watch, care entry and care report of "Restarted attempt: apply instruction" (its handling of an archived change still holds) and the waiting of "Restarted attempt: clean worktree". As a general rule, in a workflow run every phase report, care report, care entry, pull request watch, foreground checks wait, owner question by issue comment, label or `waiting` hand-off, and wait for an owner's message in the thread SHALL be replaced by the matching step result. Every other conductor-run requirement SHALL hold for a workflow run, among them the design approval of "Plan and implement by the schema and the decision policy", "Park a criterion that needs a device or account" (returning `question` with `parked`), and "Fix attempts counted in the pull request body" with "Bounded fixing in a conductor run" (returning `question` at the bound; a takeover there writes nothing to the pull request in a workflow run, since the takeover turn does no further task work).
 
 The workflow path SHALL live in `skills/task-run/references/workflow-run.md`; `SKILL.md` SHALL point to it within its line limit, and `run-mark.md` SHALL describe the `run` field and the `step-` hand-offs.
 
@@ -35,7 +35,7 @@ In a workflow run the mark SHALL hold `run`, the instruction's `Run:` value, in 
 - **THEN** the mark holds `run` `8a0d`, `launchKey` `o/r#7 attempt 1`, `phase` `plan`, `handoff` null, and no `conductorThread`
 
 ### Requirement: Workflow run: one step result per agent step
-In a workflow run every turn that is an agent step of the run (the start, apply, answer and continue messages) SHALL end with exactly one step result given with `t3_submit_output`: `done` with the phase, the pushed head, and for implement the pull request; `question` with the text and, for a parked task, `parked`; `waiting` with what it waits for; or `stopped` with the reason. When a mark exists, the thread SHALL first record the hand-off `step-done`, `step-question`, `step-waiting` or `step-stopped`. The turn that only signals a finished wait with `t3 workflow signal`, and the reply to the fresh-session message, SHALL return no result and record nothing. A turn end that the stop hook blocks in a workflow run SHALL be answered by recording the hand-off and giving the step result.
+In a workflow run every turn that is an agent step of the run (the start, apply, answer and continue messages) SHALL end with exactly one step result given with `t3_submit_output`: `done` with the phase, the pushed head, and for implement the pull request; `question` with the text and, for a parked task, `parked`; `waiting` with what it waits for; or `stopped` with the reason. When a mark exists, the thread SHALL first record the hand-off `step-done`, `step-question`, `step-waiting` or `step-stopped`. The turn that only signals a finished wait with `t3 workflow signal`, and the reply to the fresh-session message, SHALL return no result and record nothing. A turn end that the stop hook blocks in a workflow run SHALL be answered by recording the hand-off and, when no result was given in this turn, giving the step result.
 
 #### Scenario: Plan done
 - **WHEN** the planning files are pushed in a workflow run
@@ -101,7 +101,7 @@ In a workflow run the rules of "One task, one issue, one pull request" and "Work
 ### Requirement: Run mark: hand-off fields
 The mark SHALL be a JSON object with:
 - `handoff`: `null` when written for a new phase;
-- `question`: `null`, or a short text of the question while `handoff` is `waiting`, or, in a workflow run, `step-question`.
+- `question`: `null`, or a short text of the question while `handoff` is `waiting`, or `step-question` in a workflow run.
 
 When a message of the run sets `handoff` back to `null`, `question` SHALL be set back to `null` too.
 
@@ -151,7 +151,7 @@ In a workflow run, the hand-offs of "Workflow run: one step result per agent ste
 - **THEN** the mark's `handoff` reads `pr-armed`; in a conductor run the care entry follows, and then the turn ends
 
 #### Scenario: Waiting for the owner
-- **WHEN** the thread asks the owner because the policy says ask, or because a reconcile or plan gate stops for the owner
+- **WHEN** in a run of the conductor thread, the thread asks the owner because the policy says ask, or because a reconcile or plan gate stops for the owner
 - **THEN** the mark's `handoff` reads `waiting`, and the turn ends without being held
 
 #### Scenario: Answer in care
@@ -159,7 +159,7 @@ In a workflow run, the hand-offs of "Workflow run: one step result per agent ste
 - **THEN** the thread goes on by the schema's rules, and when it ends the turn the mark's `handoff` reads `pr-armed`
 
 #### Scenario: Stopped, not asking
-- **WHEN** a write fails while the thread creates the follow-up
+- **WHEN** in a run of the conductor thread, a write fails while the thread creates the follow-up
 - **THEN** the thread records no hand-off and ends its turn; a reminder blocks at most once in that phase
 
 #### Scenario: Item closed

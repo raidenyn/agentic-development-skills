@@ -246,7 +246,7 @@ An agent step that failed, or a value that does not validate, ends the run with 
 
 Routes. Each route reaches its next turn through a fresh `guard-<t+1>`:
 
-- `question`: `ask-<q>` with the question as data, and the choices `answer` (a reason is required: it is the answer) and `take over`.
+- `question`: `ask-<q>`, with no timeout, with the question as data, and the choices `answer` (a reason is required: it is the answer) and `take over`.
   - `answer` gives an answer turn (`answer.md`, next step "go on").
   - `take over` gives a record-only answer turn ("do no further task work"), which returns `stopped` with the reason "taken over"; then `stop` "taken over by the owner".
   - A timeout or a withdrawn question (`null`) ends the run with `stop` "question not answered".
@@ -343,7 +343,7 @@ The run waits in rounds `n`:
 
 ### D10. Templates and renderer
 
-The fifteen drafts move to `skills/project-conductor/templates/` with these changes: `switcher.md` gains the `t3_thread_wait` call and the `ended` field; `result.md` names the run mark hand-off to record before `t3_submit_output`; `answer.md` says to post no answer comment and change no label, without claiming the run did (task 2 brings the run's post); `answer.md` and `continue.md` open with the reset of the hand-off to `null`; `fresh-session.md` gains a `Switch: {{switchId}}` line; `switcher.md` asks for only the model-selection fields of the read-back (`null` when refused), a `detail` of at most 500 characters without tool output, and repeated `t3_thread_wait` calls up to 30 minutes; the result rules name the turn's wait channel (`{{waitChannel}}`) and the signal command `t3 workflow signal --workflow project-conductor-task --channel {{waitChannel}} '<json>'` in place of `--run`/`--wait`; nothing else changes the lines `task-run` reads.
+The fifteen drafts move to `skills/project-conductor/templates/` with these changes: `switcher.md` gains the `t3_thread_wait` call and the `ended` field; `result.md` names the run mark hand-off to record before `t3_submit_output`; `answer.md` says to post no answer comment and change no label, without claiming the run did (task 2 brings the run's post); `answer.md` and `continue.md` open with the reset of the hand-off to `null`; `fresh-session.md` carries `Run: {{runId}}` and `Switch: {{switchId}}` as field lines of their own; `continue.md` and `answer.md` name the `task-run` skill, so a compacted thread loads it; `switcher.md` asks for only the model-selection fields of the read-back (`null` when refused), a `detail` of at most 500 characters without tool output, and repeated `t3_thread_wait` calls up to 30 minutes; the result rules name the turn's wait channel (`{{waitChannel}}`) and the signal command `t3 workflow signal --workflow project-conductor-task --channel {{waitChannel}} '<json>'` in place of `--run`/`--wait`; nothing else changes the lines `task-run` reads.
 
 `render(template, values)` finds every `{{name}}` in the template, fails when one has no value or a value is not a string, and replaces all of them in one pass over the template, so no value is scanned again. Trusted fragments (the result rules, the restart paragraph, the review sentences) are rendered first and passed in as values; outside text (question, answer, reason, task text) is passed once as the value of a `…Quoted` placeholder, between the template's marker lines.
 
