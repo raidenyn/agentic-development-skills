@@ -81,6 +81,11 @@ Source: criteria
 - A release always sets Status anew (cleared, then Ready), so the next run gets a new key (Key decision 8).
 - No `tool.json`; an install record in the installed folder (Key decisions 2, 14).
 - The answer template says to post no answer comment and change no label, without claiming the run did (this task posts nothing); a takeover is a record-only answer turn, then the run ends.
+- Second plan review, outcome `capped` (Claude Fable check round: 0 critical, 0 high, 4 low). Fixed after the cap: the round-5 findings above. The check round's lows, left as notes for the 8.1 and 8.2 executor:
+  - the hand-over message also covers a run that pauses with a question before the pull request (a review stop): record it, answer it in the Workflows page, note it in `real-run.md`;
+  - a miss in the repeated provider check after onboarding stops and asks the owner;
+  - the Cost answer's separate reviewer line applies to tasks.md 8.3 too;
+  - the last two sentences of 8.1 Step 3.7 repeat Step 2 and the order.
 - Second plan review, round 5 (Claude Fable, the cap): 1 high, 9 low; all taken up (by me). The high: the scratch `AGENTS.md` still prescribed the old process, so the onboarding (8.1 Step 3.7) now rewrites its Process section to the superspec flow, and a missing `Head review:` line is recorded as a finding. Owner's choice: "Cheap model, 1 round" for `model.review` on the scratch board, with the reviewer children's tokens on a separate Cost line and a start check of the review CLI. Decided without you, following the owner's superspec choice and the free scratch scope: both stops stay on in the scratch repository, the provider check and the stop-hook proof run again after the onboarding, and the scratch `AGENTS.md` is rewritten. Other lows: turn names no longer fixed; the care-pause example; tasks.md 8.1 names the onboarding, the review cell and the Backlog issue; OpenCode restart gaps (no `task-run`, per-session servers, warn before restarting); `workspace root` for the stop-hook proof; the server's output instead of a log file. A check round follows.
 - Second plan review, round 4 (Claude Fable): 2 high, 6 low; all taken up (by me). The owner answered three questions:
   - the scratch repository is onboarded to superspec ("Onboard superspec"), so finalize writes a `Head review:` line and 8.2 expects no care pause for the head;
