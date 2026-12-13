@@ -23,7 +23,9 @@
 
 - A "fixture" is a JSON file under `tests/support/fixtures/conductor/` (Biome ignores `tests/**/fixtures`, and nothing there is built). Fixtures that copy a real command's output are captured once by hand with the command named in the step; the test never runs it.
 - Fakes shared by the tests live in `tests/support/conductor/` (Task 1.2 and later add to them). They are plain `.mts` repository files, not shipped.
-- Every `interface` and `type` shown in an Interfaces block (for example `PrRef`, `PrView`, `ThreadShow`, `LookRead`, `TurnSpec`, `ReleasePlan`, `CareCase`) is declared in `src/conductor/lib/conductor.types.mts` and imported with `import type`; the module named in the block exports only functions and constants (AGENTS.md: type-only declarations go in `*.types.mts`). `Script` and `Driven` of the fake driver stay in `tests/support/conductor/`.
+- Every `interface` and `type` shown in an Interfaces block (for example `PrRef`, `PrView`, `ThreadShow`, `LookRead`, `TurnSpec`, `ReleasePlan`, `CareCase`) is declared in `src/conductor/lib/conductor.types.mts` and imported with `import type`; the module named in the block exports only functions, classes and constants (AGENTS.md: type-only declarations go in `*.types.mts`). A snippet shows such declarations under a `// conductor.types.mts` line, apart from the module's own lines. A type derived from a value (for example `TemplateName` from `TEMPLATE_NAMES`) is declared there too, with `import type { TEMPLATE_NAMES } from './messages.mts'` and `typeof`. `Script` and `Driven` of the fake driver stay in `tests/support/conductor/`.
+- A step's result, `ask` data and the fake driver's script values are `unknown`: JSON by convention, and the engine journals them with `Schema.Unknown`. There is no `Json` type (a recursive JSON type rejects interfaces under strict `tsc`, TS2322: index signature missing).
+- The verify gate builds on `src/` edits, so built files appear under `skills/project-conductor/assets/conductor/` from the first module on. Every commit step that changes `src/conductor/` first runs `pnpm run build` and stages `skills/project-conductor/assets/conductor/` with its source, so each commit is build-clean; 6.2 only checks the output.
 
 ## Global Constraints
 
@@ -103,8 +105,6 @@ Inputs the specs imply that no listed test of tasks.md exercises; each line has 
 - [ ] **Step 4: Write `conductor.types.mts`.** The load-bearing declarations:
 
 ```ts
-export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
-
 /** The run's payload (D3). `repo` is the canonical nameWithOwner. */
 export interface RunInput { board: string; repo: string; issue: number; attempt: number; ready: string; project: string }
 
@@ -137,11 +137,11 @@ export type OwnedCheck = (ledger: Ledger, item: BoardItem) => OwnedResult;
 
 export type Op =
   | { op: 'name'; title: string; subject: string; tags: string[] }
-  | { op: 'step'; name: string; run: () => Promise<Json> }
+  | { op: 'step'; name: string; run: () => Promise<unknown> }   // the value is JSON by convention
   | { op: 'owned'; name: string; intent: Intent; guard: OwnedGuard; check: OwnedCheck; write: () => Promise<void> }
   | { op: 'agent'; name: string; kind: 'task' | 'switch'; brief: string; project?: string; thread?: unknown;
       model?: EngineModel; workspace?: Workspace; title?: string; timeout: string }
-  | { op: 'ask'; name: string; title: string; choices: AskChoice[]; data: Json }
+  | { op: 'ask'; name: string; title: string; choices: AskChoice[]; data: unknown }
   | { op: 'wait'; name: string; channel: string; timeout: string }
   | { op: 'prWait'; name: string; project: string; url: string; until: 'checks' | 'merged'; timeout: string }
   | { op: 'sleep'; name: string; duration: string }
@@ -160,15 +160,15 @@ export type RunEnd = { outcome: 'completed'; issueState: string; pullRequest: st
   - `ClaimFacts { itemId; issueId; projectId; repo; owner; issue; attempt; agent; defaultBranch; branch; launchKey; project; fields: FieldIds; revision: { bodySha256: string; lastEditId: string | null }; before: ClaimSnapshot }`;
   - `ReleaseWrite = 'r1' | 'r2' | 'r3' | 'r4a' | 'r4b' | 'r6'`, `ReleaseEntry { write; state: 'started' | 'done'; at: string }`, `ReleaseBaseline { snapshot: ClaimSnapshot; acquired: Transition[] }`;
   - `Ledger { facts: ClaimFacts | null; intents: Intent[]; release: { baseline: ReleaseBaseline | null; entries: ReleaseEntry[]; stamp: string | null } }`;
-  - `LedgerStore { read(): Promise<Ledger | null>; update(f: (l: Ledger) => Ledger): Promise<Ledger>; remove(): Promise<void> }`;
+  - `LedgerStore { read(): Promise<Ledger | null>; update(f: (l: Ledger) => Ledger): Promise<Ledger>; remove(): Promise<void> }`; and, only when the probe of 3.6 Step 1 fails, `StoreOp` (3.6);
   - `Settings { conductor: string | null; boardThread: string | null; maxParallel; reviewRounds; reconcileMinutes; maxAttempts: number | null; model: { plan; review; implement; switch: string | null } }`, `ParsedSettings { settings: Settings; gaps: string[] }`;
   - `IssueContent` (the `IssueFacts` fragment of `run-github.md` › Board plus `id`, `editIds: string[]`) and `BoardItem { id; type; isArchived; status: { name: string; updatedAt: string } | null; phase; runPhase; attempt; runThread: FieldValue | null; content: IssueContent }`;
   - `CallResult { code: number | null; stdout: string; stderr: string; timedOut: boolean; error?: string }`, `Caller = (args: readonly string[], opts?: { cwd?: string; timeoutMs?: number }) => Promise<CallResult>`;
   - `Deps { gh: Caller; git: Caller; t3: Caller; readFile(path: string): Promise<string>; now(): Date; t3Home: string; templatesDir: string }`;
-  - `EngineGlobals { T3: T3Api; Effect: EffectApi; Schema: SchemaApi; Option: OptionApi }` with `any`-typed members for exactly the calls `engine.mts` and `result.mts` make (`T3.workflow/step/agent.try/ask/wait/sleep/stop/title/subject/tags/pullRequests.wait/store.entry`; `Effect.fn/gen/tryPromise/map/services/runPromiseWith`; `Schema.Unknown/String/Number/Boolean/Null/Struct/optional/Literals/NullOr/Array`; `Option.isNone`). No `declare global`: `engine.mts` reads them with `globalThis as unknown as EngineGlobals` inside a function.
+  - `EngineGlobals { T3: T3Api; Effect: EffectApi; Schema: SchemaApi; Option: OptionApi }` with `any`-typed members for exactly the calls `engine.mts` and `result.mts` make (`T3.workflow/step/agent.try/ask/wait/sleep/stop/title/subject/tags/pullRequests.wait/store.entry`; `Effect.fn/gen/tryPromise/map/context/runPromiseWith` (T3 0.1.15's Effect has `context`, not `services`); `Schema.Unknown/String/Number/Boolean/Null/Struct/optional/Literals/NullOr/Array`; `Option.isNone`). No `declare global`: `engine.mts` reads them with `globalThis as unknown as EngineGlobals` inside a function.
 
 - [ ] **Step 5: Run and see it pass.** `pnpm run typecheck` passes; `unit src/conductor/lib/conductor.types.test.mts` passes; `pnpm run build:check` passes (a tool with only type files emits nothing).
-- [ ] **Step 6: Commit.** Lint, then `git add src/build.json src/conductor` and commit `feat(project-conductor): add the conductor tool and its contract types`.
+- [ ] **Step 6: Commit.** Lint, `pnpm run build`, then `git add src/build.json src/conductor skills/project-conductor/assets/conductor` (when the build wrote any) and commit `feat(project-conductor): add the conductor tool and its contract types`.
 
 ### 1.2 GitHub, git and T3 callers
 
@@ -181,8 +181,10 @@ export type RunEnd = { outcome: 'completed'; issueState: string; pullRequest: st
 - Produces (`github.mts`):
 
 ```ts
-export class CommandError extends Error {}
+// conductor.types.mts
 export type ExecFile = typeof import('node:child_process').execFile;
+// github.mts
+export class CommandError extends Error {}
 /** One async child per call, `GH_PROMPT_DISABLED=1`, `GIT_TERMINAL_PROMPT=0`, killed at `timeoutMs`; never rejects. */
 export function commandCaller(file: 'gh' | 'git' | 't3', defaultTimeoutMs: number, exec?: ExecFile): Caller;
 /** Credentials URLs, `gh[pousr]_…`, `github_pat_…` and `Authorization:` lines → `[redacted]`; then cut to 300 characters. */
@@ -236,9 +238,11 @@ export function isNotFound(r: CallResult): boolean;                     // exit 
 - Produces:
 
 ```ts
+// conductor.types.mts
+export type Validated<T> = { ok: true; value: T } | { ok: false; reason: string };
+// result.mts
 export function taskResultSchema(S: SchemaApi): unknown;   // one Struct: kind Literals of the four, the rest optional
 export function switchResultSchema(S: SchemaApi): unknown; // configured, readBack NullOr(Struct{instanceId, model, options Unknown}), sent, ended, detail
-export type Validated<T> = { ok: true; value: T } | { ok: false; reason: string };
 export function validateResult(value: unknown, phase: Phase): Validated<StepResult>;
 export function validateSwitchResult(value: unknown): Validated<SwitchResult>;
 ```
@@ -278,7 +282,7 @@ export function validateSwitchResult(value: unknown): Validated<SwitchResult>;
 **Files:** Create `src/conductor/lib/models.mts`; Test `src/conductor/lib/models.test.mts`; Fixtures `snapshot-opencode.json`, `snapshot-claudeAgent.json` (trimmed copies of `<T3 home>/caches/<instance>.json` holding the models of the scratch board's cells; capture them and confirm the field names `models[].slug` and `capabilities.optionDescriptors[]` with `type`, `id` and `options[].id` before writing the code; when they differ, use the real names and record the difference in the commit body).
 
 **Interfaces:**
-- Produces: `splitCell(cell: string | null): { kind: 'missing' } | { kind: 'bare'; cell: string } | { kind: 'split'; instance: string; model: string; effort: string }`; `type ResolveOutcome = { ok: true; value: Resolved } | { ok: false; gap: string }`; `resolveCell(role: string, cell: string | null, readFile: (path: string) => Promise<string>, t3Home: string): Promise<ResolveOutcome>`; `commandChar(instance: string): '/' | '$'`.
+- Produces: `splitCell(cell: string | null): { kind: 'missing' } | { kind: 'bare'; cell: string } | { kind: 'split'; instance: string; model: string; effort: string }`; `resolveCell(role: string, cell: string | null, readFile: (path: string) => Promise<string>, t3Home: string): Promise<ResolveOutcome>`; `commandChar(instance: string): '/' | '$'`. `conductor.types.mts` declares `ResolveOutcome = { ok: true; value: Resolved } | { ok: false; gap: string }`.
 
 - [ ] **Step 1: Write the failing tests.**
   - `opencode/ollama-cloud/deepseek-v4.1-flash:1017#high` with a snapshot whose model has select option `variant` holding `high` → `engine {instanceId:'opencode', model:'ollama-cloud/deepseek-v4.1-flash:1017', options:[{id:'variant', value:'high'}]}` and `configure` with `options: {variant: 'high'}` (spec "Effort resolved").
@@ -315,10 +319,15 @@ export function validateSwitchResult(value: unknown): Validated<SwitchResult>;
 - Produces:
 
 ```ts
-export const TEMPLATE_NAMES = ['answer', 'apply', 'board-notice', 'care', 'close', 'continue', 'fresh-session', 'planning',
-  'refresh', 'restart-close', 'restart-planning', 'restart-start', 'result', 'start', 'switcher'] as const;
+// conductor.types.mts
+import type { TEMPLATE_NAMES } from './messages.mts';
 export type TemplateName = (typeof TEMPLATE_NAMES)[number];
 export type TemplateSet = Record<TemplateName, string>;
+export interface BriefBase { repo: string; issue: number; attempt: number; branch: string; boardUrl: string; runId: string; turn: number }
+
+// messages.mts
+export const TEMPLATE_NAMES = ['answer', 'apply', 'board-notice', 'care', 'close', 'continue', 'fresh-session', 'planning',
+  'refresh', 'restart-close', 'restart-planning', 'restart-start', 'result', 'start', 'switcher'] as const;
 export function loadTemplates(readFile: (p: string) => Promise<string>, dir: string): Promise<TemplateSet>;
 
 const PLACEHOLDER = /\{\{([A-Za-z][A-Za-z0-9]*)\}\}/g;
@@ -331,7 +340,6 @@ export function render(template: string, values: Readonly<Record<string, unknown
 
 export function reviewValues(cell: string | null, rounds: number): { reviewModel: string; reviewRounds: string; startReviewSentence: string; applyReviewSentence: string };
 export function resultRules(t: TemplateSet, v: { phase: Phase; runId: string; waitChannel: string }): string;
-export interface BriefBase { repo: string; issue: number; attempt: number; branch: string; boardUrl: string; runId: string; turn: number }
 export function startBrief(t: TemplateSet, b: BriefBase, plan: Resolved, s: Settings): string;
 export function applyBrief(t: TemplateSet, b: BriefBase, impl: Resolved, s: Settings, head: string, change: string): string;
 export function answerBrief(t: TemplateSet, b: BriefBase, phase: Phase, a: { question: string; answer: string; answeredBy: string; takeover: boolean }): string;
@@ -416,9 +424,11 @@ export function launchKeyThreads(t3: Caller, folder: string, key: string): Promi
 - Produces:
 
 ```ts
+// conductor.types.mts
 export interface PrRef { number: number; url: string; state: 'OPEN' | 'MERGED' | 'CLOSED'; headRefName: string; headRepository: string; isCrossRepository: boolean; closes: number[]; mergedAt: string | null }
-export function selectClosing(list: readonly PrRef[], repo: string, branch: string, issue: number): PrRef[];
 export type Found = { kind: 'none' } | { kind: 'many'; count: number } | { kind: 'one'; pr: PrRef };
+// pr.mts
+export function selectClosing(list: readonly PrRef[], repo: string, branch: string, issue: number): PrRef[];
 export function findPullRequest(gh: Caller, facts: Pick<ClaimFacts, 'repo' | 'branch' | 'issue'>): Promise<Found>;
 ```
 
@@ -439,6 +449,7 @@ export function findPullRequest(gh: Caller, facts: Pick<ClaimFacts, 'repo' | 'br
 - Produces:
 
 ```ts
+// conductor.types.mts (`readRepo` by `import type` from './board.mts')
 export interface LookRead {
   settings: ParsedSettings; environmentId: string; items: BoardItem[]; editIds: string[];
   repo: Awaited<ReturnType<typeof readRepo>>; agent: string; fields: FieldIds | { gap: string }; projectId: string;
@@ -446,6 +457,7 @@ export interface LookRead {
   threads: string[] | { error: string };
 }
 export type LookOutcome = { ok: true; facts: ClaimFacts } | { ok: false; reason: string };
+// claim.mts
 export function originMatches(url: string, repo: string): boolean;          // host and path only, case ignored
 export function readLook(deps: Deps, input: RunInput): Promise<LookRead>;  // all reads; the origin URL never leaves it
 export function judgeLook(read: LookRead, input: RunInput): LookOutcome;   // pure
@@ -470,7 +482,15 @@ export function admission(read: Omit<LookRead, 'threads' | 'models'>, input: Run
 - Produces:
 
 ```ts
+// conductor.types.mts
 export interface TransitionSpec { t: Transition; field: keyof ClaimSnapshot; before: unknown; target: unknown }
+export interface Current { spec: TransitionSpec; intentRecorded: boolean }
+export interface GuardRead { settings: ParsedSettings; environmentId: string; items: BoardItem[]; editIds: string[] }
+export interface TurnGuardValue { kind: 'turn'; brief: string; model: Resolved; cutoff: string | null }
+export type JudgedGuard = { ok: true; item: BoardItem } | { ok: false; reason: string; closedOrGone: boolean };
+export type TurnGuardOutcome = TurnGuardValue | { kind: 'fail'; reason: string } | { kind: 'merged'; url: string; number: number } | { kind: 'reswitch'; model: Resolved };
+
+// claim.mts
 export function transitionSpec(t: Transition, facts: ClaimFacts, value?: string): TransitionSpec;
 // D6 table: assign → assignees facts→facts+agent (sorted set); status → Ready@stamp→'In progress';
 // attempt → null→n; phase → null→'plan'; branch → facts' (none)→[facts.branch]; run-thread → null→value;
@@ -479,24 +499,22 @@ export function snapshotOf(item: BoardItem): ClaimSnapshot;
 export function expectedSnapshot(facts: ClaimFacts, done: readonly Done[]): ClaimSnapshot {
   return done.reduce((snap, d) => applyTarget(snap, transitionSpec(d.t, facts, d.value)), structuredClone(facts.before));
 }
-export interface Current { spec: TransitionSpec; intentRecorded: boolean }
-export interface GuardRead { settings: ParsedSettings; environmentId: string; items: BoardItem[]; editIds: string[] }
-/** Pure: the facts' item and issue, open, revision; settings and server; every field equal to the snapshot, the field of `current` allowed at its before-state or (with its intent) its target. */
-export function judgeGuard(read: GuardRead, facts: ClaimFacts, done: readonly Done[], current: Current | null): { ok: true; item: BoardItem } | { ok: false; reason: string; closedOrGone: boolean };
+/** Pure. First, before any field comparison: `closedOrGone` = the issue is closed, or (once `branch` is in `done`) the facts' branch is no longer linked; when true it fails at once with that flag. Then: the facts' item and issue, open, revision; settings and server; every field equal to the snapshot, the field of `current` allowed at its before-state or (with its intent) its target. */
+export function judgeGuard(read: GuardRead, facts: ClaimFacts, done: readonly Done[], current: Current | null): JudgedGuard;
 /** I/O: reread, readme; after phase-implement a `closedOrGone` failure first runs findPullRequest; a merged one is `merged`. */
 export function guard(deps: Deps, facts: ClaimFacts, done: readonly Done[], current: Current | null): Promise<GuardOutcome>;
-export interface TurnGuardValue { kind: 'turn'; brief: string; model: Resolved; cutoff: string | null }
-export function turnGuard(deps: Deps, facts: ClaimFacts, done: readonly Done[], turn: TurnSpec): Promise<TurnGuardValue | { kind: 'fail'; reason: string } | { kind: 'merged'; url: string; number: number } | { kind: 'reswitch'; model: Resolved }>;
+export function turnGuard(deps: Deps, facts: ClaimFacts, done: readonly Done[], base: BriefBase, turn: TurnSpec): Promise<TurnGuardOutcome>;
 ```
 
-  `TurnSpec` names the template and its inputs (`{ brief: 'start' } | { brief: 'apply'; head; change; confirmed: Resolved; first: boolean } | { brief: 'answer'; phase; question; answer; answeredBy; takeover } | { brief: 'continue'; phase; waitedFor }`). `turnGuard` runs `guard` with no `current`, re-reads the settings and resolves the turn's model (plan for start, implement for apply and for later implement turns), loads the templates and renders the brief; for `apply`, a model whose instance, model or effort differs from `confirmed` gives `reswitch`, and `first: true` records `cutoff = deps.now().toISOString()`. Assignee and branch sets compare sorted; Status compares by name, with the ready stamp checked only where the before-state is Ready.
+  `base` carries the run id, the turn number `t`, the board URL and the rest of `BriefBase` (2.2), so that `turnGuard` renders the brief with the result rules and the wait channel `<run id>/turn-<t>`. `TurnSpec` names the template and its inputs (`{ brief: 'start' } | { brief: 'apply'; head; change; confirmed: Resolved; first: boolean } | { brief: 'answer'; phase; question; answer; answeredBy; takeover } | { brief: 'continue'; phase; waitedFor }`). `turnGuard` runs `guard` with no `current`, re-reads the settings and resolves the turn's model (plan for start, implement for apply and for later implement turns), loads the templates and renders the brief; for `apply`, a model whose instance, model or effort differs from `confirmed` gives `reswitch`, and `first: true` records `cutoff = deps.now().toISOString()`. Assignee and branch sets compare sorted; Status compares by name, with the ready stamp checked only where the before-state is Ready.
 
 - [ ] **Step 1: Write the failing tests:**
   - after `[assign, status, attempt, phase]` the snapshot has Run phase `plan`; after `phase-implement` it has `implement` and Run phase is compared once (the latest transition wins; spec "Phase after the implement write").
   - with `current` = `status`, Status `Ready` with the facts' stamp passes, `In progress` passes only with `intentRecorded`, `Backlog` fails.
   - a turn guard (no `current`) fails when the agent is no longer assigned (spec "Claim gone after a wait"), when `conductor` names another server (spec "Board names another server after an answer"), when the body's SHA differs, when the item left the board.
   - after `phase-implement`, a closed issue whose merged pull request `findPullRequest` finds gives `merged` with its URL and number (spec "Merged while a question was open"); before `phase-implement` the same board fails; a closed issue with an open or no pull request fails.
-  - `turnGuard` for `start` with `model.review: a/b#high` renders a brief whose first line ends ` Use a/b#high for review.`; for `apply` with a changed implement effort returns `reswitch`; `first: true` records the fake clock's time and `first: false` records `null`.
+  - `judgeGuard` on a closed issue whose Status is `Done` (so Status also differs from the snapshot) returns `closedOrGone: true`, not a Status mismatch; after `phase-implement` with a merged pull request, `guard` gives `merged` (spec: the merged pull request is looked for before comparing fields). The facts' branch unlinked after `branch` is done gives `closedOrGone: true`; before `branch` is done an unlinked branch does not.
+  - `turnGuard` for `start` with `model.review: a/b#high` renders a brief whose first line ends ` Use a/b#high for review.` and, with `base` of run `r1` turn 1, holds `--channel r1/turn-1`; for `apply` with a changed implement effort returns `reswitch`; `first: true` records the fake clock's time and `first: false` records `null`.
 - [ ] **Step 2: Run and see them fail.** `unit src/conductor/lib/claim-guard.test.mts`.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run and see them pass.**
@@ -517,7 +535,7 @@ export async function runOwned(store: LedgerStore, guard: OwnedGuard, check: Own
   const ledger = (await store.read()) ?? emptyLedger();   // a read error throws: nothing recorded
   const read = await guard(ledger);                        // a read error throws: nothing recorded
   if (read.kind === 'fail') return { action: 'stop', detail: read.reason };
-  if (read.kind === 'merged') return { action: 'merged', detail: read.url };
+  if (read.kind === 'merged') return { action: 'merged', detail: String(read.number) };   // nothing recorded, no write
   const decided = check(ledger, read.item);
   if (decided.action !== 'write') return decided;
   await store.update((l) => (l.intents.includes(intent) ? l : { ...l, intents: [...l.intents, intent] }));
@@ -529,9 +547,12 @@ export function ownedOp(name: string, t: Transition, facts: ClaimFacts, done: re
 export function factsOp(facts: ClaimFacts): Extract<Op, { op: 'owned' }>; // intent `facts`, no board write: stores the facts
 ```
 
-  `ownedOp` for `assign` also runs `admission` on the same read before the check: the assignee set equal to the facts' passes as is; exactly the target with the `assign` intent counts as the before-state for the untaken check and the step answers `skip`; anything else stops. `run-thread`'s guard first runs `threadShow`: title equal to the launch key, branch equal to the facts' branch, not archived, else `fail` (spec "Plan thread on another branch").
+  `ownedOp` for `assign` also runs `admission` on the same read before the check: the assignee set equal to the facts' passes as is; exactly the target with the `assign` intent counts as the before-state for the untaken check and the step answers `skip`; anything else stops. `run-thread`'s guard first runs `threadShow`: title equal to the launch key, branch equal to the facts' branch, not archived, else `fail` (spec "Plan thread on another branch"). A `merged` result keeps the pull request number in `detail`; 5.4 routes it.
 
-- [ ] **Step 1: Write the failing tests** on `fakeStore` and `fakeGitHub`:
+  **Fallback, used only when Step 1's store round trip fails:** `runOwned` becomes a generator of store operations, `function* runOwned(guard, check, intent, write): Generator<StoreOp, OwnedResult, unknown>`, with `StoreOp = { s: 'read' } | { s: 'update'; f: (l: Ledger) => Ledger } | { s: 'remove' } | { s: 'io'; run: () => Promise<unknown> }` in `conductor.types.mts` (`io` runs the guard and the write). The engine drives it inside the step's `Effect.gen` (`read`/`update`/`remove` → the store entry's effects, `io` → `Effect.tryPromise`), so no promise bridge is needed; tests drive it with `driveStore(gen, store)` added to `tests/support/conductor/fakes.mts`. `releaseOnCancel` (4.2) then takes the same form. The tests below stay as written, run through `driveStore`.
+
+- [ ] **Step 1: Probe the engine bridge before building on it.** T3 Workflows is on (Settings → Labs). Write a throwaway `~/.t3/workflows/probe-conductor.mjs` registering `probe-conductor` (version 1) whose body has one `T3.step` running `Effect.gen` that takes `const ctx = yield* Effect.context()`, writes and reads back `T3.store.entry('probe-conductor/x', Schema.Unknown)` through `Effect.runPromiseWith(ctx)` from inside a promise, and one `T3.agent.try` on the root workspace with a one-line brief, returning `Object.keys` of its thread handle. Start it with `t3 workflow start probe-conductor --input '{}' --key probe-1` and read `t3 workflow show <run> --json`. Then remove the file and run `t3 workflow store delete probe-conductor/x`; `ls ~/.t3/workflows/` no longer lists it. Expected: the value round-trips, and the handle's id key is named. Record both in this task's commit body; 5.5 reads `threadId` from that key. When the round trip fails, implement the fallback above.
+- [ ] **Step 2: Write the failing tests** on `fakeStore` and `fakeGitHub`:
   - before-state → `write`, the intent is recorded before the write call (the fake store's update index precedes the fake GitHub's write index);
   - target with the intent → `skip` and no write (spec "Stop between two writes");
   - target without the intent → `stop` with "taken", no intent recorded, no write (spec "Someone else assigns the agent after look");
@@ -540,11 +561,12 @@ export function factsOp(facts: ClaimFacts): Extract<Op, { op: 'owned' }>; // int
   - `claim-assign` after a body edit since look → `stop`, nothing recorded (spec "Body edited after look");
   - `claim-assign` at the target with its intent and an unchanged revision → `skip`; with a new blocker → `stop`;
   - `run-thread` with Run thread `other` → `stop` (spec "Run thread set by someone else during planning"); with a thread on another branch → `stop`, no write;
-  - `factsOp` stores the facts once; a second run of it is `skip`.
-- [ ] **Step 2: Run and see them fail.** `unit src/conductor/lib/claim-owned.test.mts`.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run and see them pass.**
-- [ ] **Step 5: Commit** `feat(project-conductor): make every board write an owned write`.
+  - `factsOp` stores the facts once; a second run of it is `skip`;
+  - a guard that returns `{kind: 'merged', url, number: 12}` → `{action: 'merged', detail: '12'}`, no intent recorded, no write.
+- [ ] **Step 3: Run and see them fail.** `unit src/conductor/lib/claim-owned.test.mts`.
+- [ ] **Step 4: Implement.**
+- [ ] **Step 5: Run and see them pass.**
+- [ ] **Step 6: Commit** `feat(project-conductor): make every board write an owned write`, with the probe's findings in the body.
 
 ## 4. Release, advance, switch, pull request
 
@@ -556,13 +578,15 @@ export function factsOp(facts: ClaimFacts): Extract<Op, { op: 'owned' }>; // int
 - Produces:
 
 ```ts
-export function ledgerKey(runId: string): string;                 // `project-conductor/claim/<run id>`
-export function decodeLedger(value: unknown): Ledger;            // throws on any other shape
+// conductor.types.mts
 export interface ReleaseRead { item: BoardItem | null; environmentId: string; settings: ParsedSettings; threads: string[]; prs: Found; closing: PrRef[]; aheadBy: number | null; branchHead: string | null }
 export type ReleasePlan =
   | { kind: 'nothing' }                                          // no claim field at its target with its intent: write nothing, delete the ledger
   | { kind: 'keep'; reason: string; keepLedger: boolean }        // keepLedger: a baseline was already stored
   | { kind: 'release'; baseline: ReleaseBaseline; writes: ReleaseWrite[] };
+// ledger.mts
+export function ledgerKey(runId: string): string;                 // `project-conductor/claim/<run id>`
+export function decodeLedger(value: unknown): Ledger;            // throws on any other shape
 export function acquired(facts: ClaimFacts, ledger: Ledger, item: BoardItem): Transition[];   // claim transitions at their target with their intent
 export function releaseWrites(acq: readonly Transition[]): ReleaseWrite[];                   // r1 if branch, r2 if phase, r3 if attempt, r4a, r4b, r6 if assign
 export function releaseDecision(ledger: Ledger | null, read: ReleaseRead): ReleasePlan;
@@ -608,7 +632,7 @@ export function stampIsOurs(updatedAt: string, readyStamp: string, startedAt: st
   - after the baseline, a hook moves Status to Backlog before `r3`: no further write, `kept-ledger`, the ledger stays.
   - a fake GitHub that fails the first reread: the promise rejects and the store is unchanged.
   - a ledger value `{facts: 'x'}`: the promise rejects and the entry stays (Review Focus 4).
-  - `onEndAction('completed')` and `('stopped')` are `delete`; `('cancelled')` is `release`.
+  - `onEndAction('completed')`, `('stopped')` and `('skipped')` are `delete` (a skipped run deletes its ledger); `('cancelled')` is `release`.
 - [ ] **Step 2: Run and see them fail.** `unit src/conductor/lib/ledger-release.test.mts`.
 - [ ] **Step 3: Implement** as a loop over small functions (`resolveStarted`, `releaseOne`).
 - [ ] **Step 4: Run and see them pass.**
@@ -622,15 +646,17 @@ export function stampIsOurs(updatedAt: string, readyStamp: string, startedAt: st
 - Produces:
 
 ```ts
+// conductor.types.mts
 export type PlanCheck = { ok: true; change: string } | { ok: false; reason: string };
-export function checkPlanDone(deps: Deps, facts: ClaimFacts, done: readonly Done[], threadId: string, head: string): Promise<PlanCheck>;
 export type ImplementCheck = { route: 'open'; pr: PrRef } | { route: 'merged'; pr: PrRef } | { route: 'stop'; reason: string };
+// PrView: { url; number; state: 'OPEN' | 'MERGED' | 'CLOSED'; isDraft?; mergeable?; headRefOid; headRefName;
+//           headRepository: string; closes: number[]; autoMergeRequest?: unknown; body?: string; comments?; reviews? }
+// advance.mts
+export function checkPlanDone(deps: Deps, facts: ClaimFacts, done: readonly Done[], threadId: string, head: string): Promise<PlanCheck>;
 export function checkImplementDone(deps: Deps, facts: ClaimFacts, done: readonly Done[], head: string, url: string): Promise<ImplementCheck>;
 export function mergedIdentity(view: PrView, facts: ClaimFacts, head: string | null, number: number | null): string | null; // null: identity holds
 export function issueState(gh: Caller, facts: ClaimFacts): Promise<string>;
 export function viewPullRequest(gh: Caller, url: string, fields: readonly string[]): Promise<PrView>;
-// PrView: { url; number; state: 'OPEN' | 'MERGED' | 'CLOSED'; isDraft?; mergeable?; headRefOid; headRefName;
-//           headRepository: string; closes: number[]; autoMergeRequest?: unknown; body?: string; comments?; reviews? }
 ```
 
   Plan: Attempt `<n>`, Run phase `plan` and Run thread this thread on a fresh reread; `remoteHead` equals `head` (404 → `reason`; another failure throws); `compareChanges(default, head)` adds exactly one change folder. Implement: `gh pr view <url> --json url,state,headRepository,headRefName,headRefOid,closingIssuesReferences` first; merged → `mergedIdentity` only (no board read, spec "Merged before the run read it"); closed → stop; open → Attempt and Run phase `implement` on the board, the pull request from the facts' branch and repository and closing the issue, `headRefOid` and the branch's remote head equal `head`. The merged-from-wait route calls `mergedIdentity(view, facts, null, selectedNumber)` (no head).
@@ -649,17 +675,19 @@ export function viewPullRequest(gh: Caller, url: string, fields: readonly string
 - Produces:
 
 ```ts
+// conductor.types.mts
+export type Confirm = { ok: true } | { ok: false; detail: string };
+export type SwitchGuardOutcome = { kind: 'ready'; impl: Resolved; switcher: Resolved; brief: string } | { kind: 'gap'; reason: string } | { kind: 'fail'; reason: string };
+// switch.mts
 export function switchId(runId: string, k: number): string;                                  // `<run id> switch <k>`
 export function afterSwitcher(r: AgentOutcome<SwitchResult>): 'confirm' | 'idle-check' | 'retry';
 // failed, invalid, !configured or !sent → retry; ended → confirm; else idle-check
 export function isIdle(show: ThreadShow): boolean;   // activeRunId null, no background task, pendingRequestCount 0
 export function readBackMatches(readBack: ModelSelection | null, impl: Resolved): boolean;  // options as [{id,value}] or {id: value}
 export function isReady(text: string): boolean;      // case and punctuation ignored
-export type Confirm = { ok: true } | { ok: false; detail: string };
 export function confirmSwitch(r: SwitchResult, idleEnded: boolean, show: ThreadShow, impl: Resolved, id: string): Confirm;
 export function sameModel(a: Resolved, b: Resolved): boolean;   // instance, model and effort
-export function switchGuard(deps: Deps, facts: ClaimFacts, done: readonly Done[], k: number, threadId: string, runId: string): Promise<
-  { kind: 'ready'; impl: Resolved; switcher: Resolved; brief: string } | { kind: 'gap'; reason: string } | { kind: 'fail'; reason: string }>;
+export function switchGuard(deps: Deps, facts: ClaimFacts, done: readonly Done[], k: number, threadId: string, runId: string): Promise<SwitchGuardOutcome>;
 ```
 
   `confirmSwitch` needs `(r.configured && r.sent && r.ended) || idleEnded`, `readBackMatches`, `show.providerInstanceId`/`show.model` the implement model's, `isIdle(show)`, the newest message `assistant` and `isReady`, and the message before it holding the line `Switch: <id>` exactly. `switchGuard` expects Run phase `plan`, or `implement` once `phase-implement` is in `done`; a gap in `model.implement` or `model.switch` is `gap`.
@@ -678,7 +706,12 @@ export function switchGuard(deps: Deps, facts: ClaimFacts, done: readonly Done[]
 - Produces:
 
 ```ts
-export function decodeRequiredChecks(r: CallResult): 'failed' | 'pending' | 'passed' | 'none' {
+// conductor.types.mts
+export type ChecksClass = 'failed' | 'pending' | 'passed' | 'none';
+export interface CareCase { kind: 'check' | 'conflict' | 'comment' | 'draft' | 'unreviewed-head' | 'auto-on-unreviewed' | 'auto-off-reviewed'; head: string; key: string }
+export type PrRound = { state: 'merged' } | { state: 'closed' } | { state: 'open'; cases: CareCase[] };
+// pr.mts
+export function decodeRequiredChecks(r: CallResult): ChecksClass {
   if (r.code === 1 && /no (required )?checks reported/.test(r.stderr)) return 'none';
   if (r.code !== 0) fail('gh pr checks', r);
   const list = decodeJson('gh pr checks', r);
@@ -687,9 +720,7 @@ export function decodeRequiredChecks(r: CallResult): 'failed' | 'pending' | 'pas
   if (list.some((c) => c.bucket === 'pending')) return 'pending';
   return list.length === 0 ? 'none' : 'passed';   // pass and skipping count as passed
 }
-export interface CareCase { kind: 'check' | 'conflict' | 'comment' | 'draft' | 'unreviewed-head' | 'auto-on-unreviewed' | 'auto-off-reviewed'; head: string; key: string }
-export type PrRound = { state: 'merged' } | { state: 'closed' } | { state: 'open'; cases: CareCase[] };
-export function careCases(view: PrView, checks: ReturnType<typeof decodeRequiredChecks>, newWriteComments: number, reportedHead: string): CareCase[];
+export function careCases(view: PrView, checks: ChecksClass, newWriteComments: number, reportedHead: string): CareCase[];
 export function readRound(gh: Caller, facts: ClaimFacts, url: string, cutoff: string, reportedHead: string): Promise<PrRound>;
 export function unacknowledged(cases: readonly CareCase[], acked: readonly string[]): CareCase[];
 ```
@@ -710,7 +741,7 @@ All five tasks test `taskRun` through `tests/support/conductor/fake-driver.mts`,
 export interface Script {
   agent: Record<string, AgentOutcome<unknown>>;     // by op name, e.g. 'turn-1', 'switch-1'
   ask?: Record<string, AskAnswer | null>;
-  wait?: Record<string, Json | null>;
+  wait?: Record<string, unknown>;                     // a signal's JSON value, or null for a timeout
   prWait?: Record<string, Standing | null>;
 }
 export interface Driven { names: string[]; ops: Op[]; end: RunEnd; journal: Map<string, unknown> }
@@ -725,15 +756,17 @@ export function drive(input: RunInput, runId: string, deps: Deps, store: LedgerS
 **Files:** Create `src/conductor/lib/ops.mts`, `src/conductor/task-run.mts`, `tests/support/conductor/fake-driver.mts`; Test `src/conductor/task-run-claim.test.mts`.
 
 **Interfaces:**
-- Produces (`ops.mts`): typed helpers that only yield, e.g. `function* step<T extends Json>(name: string, run: () => Promise<T>): Generator<Op, T, unknown> { return (yield { op: 'step', name, run }) as T; }`, and `owned`, `agent`, `ask`, `wait`, `prWait`, `sleep`, `named`, and `stopRun(reason): Generator<Op, RunEnd, unknown>` (yields `stop`, returns `{outcome: 'stopped', reason}`).
+- Produces (`ops.mts`): typed helpers that only yield, e.g. `function* step<T>(name: string, run: () => Promise<T>): Generator<Op, T, unknown> { return (yield { op: 'step', name, run }) as T; }` (no constraint on `T`: the value is JSON by convention), and `owned`, `agent`, `ask`, `wait`, `prWait`, `sleep`, `named`, and `stopRun(reason): Generator<Op, RunEnd, unknown>` (yields `stop`, returns `{outcome: 'stopped', reason}`).
 - Produces (`task-run.mts`):
 
 ```ts
+// conductor.types.mts
 export interface RunState {
   input: RunInput; runId: string; deps: Deps; facts: ClaimFacts | null; done: Done[];
   turn: number; guards: Record<number, number>; ask: number; switches: number;
   thread: unknown; threadId: string | null; confirmed: Resolved | null; cutoff: string | null; acked: string[];
 }
+// task-run.mts
 export function* taskRun(input: RunInput, runId: string, deps: Deps): Generator<Op, RunEnd, unknown>;
 ```
 
@@ -803,7 +836,7 @@ export function* taskRun(input: RunInput, runId: string, deps: Deps): Generator<
 **Files:** Modify `src/conductor/task-run.mts`; Test `src/conductor/task-run-care.test.mts`.
 
 **Interfaces:**
-- Produces: `function* afterImplement(s, done: StepResult & {kind: 'done'})`: `check-<t>` (`checkImplementDone`); `merged` → `settled`, completed with no guard, write or wait; `stop` → stop; `open` → `phase-care` → `careRounds`. `function* careRounds(s, pr: PrRef, head: string)`: for `n = 1, 2, …`: prWait `checks-<n>` (`until 'checks'`, `'2 hours'`; skipped when the previous `merged-<n-1>` returned merged or closed) → step `pr-<n>` (`readRound` with `s.cutoff` and the reported head) → merged: `settled`, completed with `issueState`; closed: stop; open with unacknowledged cases: `ask-<q>` "the pull request needs a care turn, which this run does not give" with `go on waiting` / `stop` and the cases as data; `go on waiting` adds their keys to `s.acked`; anything else stops → prWait `merged-<n>` (`until 'merged'`, `'24 hours'`).
+- Produces: `function* afterImplement(s, done: StepResult & {kind: 'done'})`: `check-<t>` (`checkImplementDone`); `merged` → `settled`, completed with no guard, write or wait; `stop` → stop; `open` → `phase-care` → `careRounds`. `phase-care` is the owned write whose guard can find the issue closed and the pull request merged: its `merged` result goes to `settled` with the pull request from `check-<t>`, completed with no further write; a `detail` number other than that pull request's stops. `function* careRounds(s, pr: PrRef, head: string)`: for `n = 1, 2, …`: prWait `checks-<n>` (`until 'checks'`, `'2 hours'`; skipped when the previous `merged-<n-1>` returned merged or closed) → step `pr-<n>` (`readRound` with `s.cutoff` and the reported head) → merged: `settled`, completed with `issueState`; closed: stop; open with unacknowledged cases: `ask-<q>` "the pull request needs a care turn, which this run does not give" with `go on waiting` / `stop` and the cases as data; `go on waiting` adds their keys to `s.acked`; anything else stops → prWait `merged-<n>` (`until 'merged'`, `'24 hours'`).
 
 - [ ] **Step 1: Write the failing tests:**
   - "One task from claim to merge" (spec Task run workflow): one test from look to `completed`, every turn `done`, a body with a `Head review:` line for the head and auto-merge on: names `look, claim-facts, claim-assign, claim-status, claim-attempt, claim-phase, claim-branch, guard-1-1, turn-1, run-thread, check-1, guard-switch-1, switch-1, confirm-1, phase-implement, guard-2-1, turn-2, check-2, phase-care, checks-1, pr-1, merged-1, pr-2, settled`; the apply turn uses `turn-1`'s thread handle; the end is `{outcome:'completed', issueState:'CLOSED', pullRequest}`;
@@ -812,6 +845,7 @@ export function* taskRun(input: RunInput, runId: string, deps: Deps): Generator<
   - no `Head review:` line: one pause for the reported head (the scratch flow);
   - `merged-1` timeout (`null`) → `checks-2, pr-2` (spec: a merged wait that times out starts the next round);
   - an implement `done` naming an already-merged pull request → `check-2, settled`, no `phase-care`, no write after `phase-implement` (spec "Merged before the run read it");
+  - a hook merges the pull request and closes the issue after `check-2` → `phase-care` returns `merged`, then `settled`, completed with `check-2`'s pull request; Run phase is not written to `care`;
   - an implement-phase question while auto-merge merges the pull request and the issue closes → the answer turn's `guard-3-1` takes the merged route and ends completed (spec "Merged while a question was open");
   - a checks-wait timeout question is `ask-1` and a later care pause is `ask-2` (spec "Question after a timeout question");
   - the cut-off: the fake clock gives `T1` at `guard-2-1` and `T2` at `guard-2-2` (a reswitch); `pr-1` counts a comment made between `T1` and `T2` as new.
@@ -848,14 +882,13 @@ export const definition = {
 };
 ```
 
-  `perform` maps per D2: `name` → `title`, `subject`, `tags`; `step` → `T3.step(name, {returns: Schema.Unknown}, Effect.tryPromise(run))`; `owned` → one `T3.step` whose effect is `Effect.gen` that takes the step's services (`yield* Effect.services()`), builds `promiseStore(T3.store.entry(ledgerKey(runId), Schema.Unknown), Effect.runPromiseWith(services))` and runs `runOwned`; `agent` → `T3.agent.try` with `returns` from the kind's schema, mapped to `AgentOutcome` with `threadId` read from the handle; `ask`/`wait`/`prWait` → the primitive, `Option` mapped to the value or `null`; `sleep` → `T3.sleep`; `stop` → `T3.stop`. `onEnd(payload, end)` builds the same store bridge and runs `onEndAction(end.outcome) === 'delete' ? store.remove() : releaseOnCancel(...)`. `realDeps()` builds the three callers, `t3Home(process.env, homedir())`, `templatesDir` = `fileURLToPath(new URL('./templates/', import.meta.url))`.
+  `perform` maps per D2: `name` → `title`, `subject`, `tags`; `step` → `T3.step(name, {returns: Schema.Unknown}, Effect.tryPromise(run))`; `owned` → one `T3.step` whose effect is `Effect.gen` that takes the step's context (`const ctx = yield* Effect.context()`), builds `promiseStore(T3.store.entry(ledgerKey(runId), Schema.Unknown), Effect.runPromiseWith(ctx))` and runs `runOwned` (or, after a failed probe in 3.6, drives the `StoreOp` generator in that `Effect.gen`); `agent` → `T3.agent.try` with `returns` from the kind's schema, mapped to `AgentOutcome` with `threadId` read from the handle key the 3.6 probe named. The `agent` options object omits every undefined key, and an op with `thread` sends only `thread`, the brief, `returns` and `timeout`: never `project`, `model`, `workspace` or `title` together with `thread`; `ask`/`wait`/`prWait` → the primitive, `Option` mapped to the value or `null`; `sleep` → `T3.sleep`; `stop` → `T3.stop`. `onEnd(payload, end)` builds the same store bridge (its own `Effect.gen` with `Effect.context()` and `Effect.runPromiseWith(ctx)`) and runs `onEndAction(end.outcome) === 'delete' ? store.remove() : releaseOnCancel(...)`. `realDeps()` builds the three callers, `t3Home(process.env, homedir())`, `templatesDir` = `fileURLToPath(new URL('./templates/', import.meta.url))`.
 
-- [ ] **Step 1: Write the failing test.** `conductor.test.mts`: importing `conductor.mts` touches no global (run with `globalThis.T3` undefined); `definition.name` is `project-conductor-task`; with a fake `globalThis` holding recording `T3`, `Effect`, `Schema`, `Option` stubs, `definition.options()` returns `version: 1` and a function `onEnd`, and `definition.body()` calls `Effect.fn` once; restore the globals in `t.after`. No test runs the adapter against the engine (design Risks).
+- [ ] **Step 1: Write the failing test.** `conductor.test.mts`: importing `conductor.mts` touches no global (run with `globalThis.T3` undefined); `definition.name` is `project-conductor-task`; with a fake `globalThis` holding recording `T3`, `Effect`, `Schema`, `Option` stubs, `definition.options()` returns `version: 1` and a function `onEnd`, and `definition.body()` calls `Effect.fn` once; `perform` of an `agent` op with `thread` and `project: undefined` passes `T3.agent.try` an options object with no `project`, `model`, `workspace` or `title` key; restore the globals in `t.after`. No test runs the adapter against the engine (design Risks).
 - [ ] **Step 2: Run and see it fail.** `unit src/conductor/conductor.test.mts`.
 - [ ] **Step 3: Implement** `engine.mts` with one small function per operation and `conductor.mts` as wiring only.
 - [ ] **Step 4: Run and see it pass**, then `pnpm run build`, `integ tests/integrations/build/smoke.test.mts` (unchanged) passes.
-- [ ] **Step 5: Probe the two engine calls the unit tests cannot reach.** On this server, write `~/.t3/workflows/probe-conductor.mjs` registering `probe-conductor` (version 1) whose body has one `T3.step` that runs `Effect.gen` taking `Effect.services()`, writes and reads `T3.store.entry('probe-conductor/x', Schema.Unknown)` through `Effect.runPromiseWith(services)`, and one `T3.agent.try` on the root workspace with a one-line brief, returning the handle's keys; start it with `t3 workflow start probe-conductor --input '{}' --key probe-1`, read `t3 workflow show <run> --json`, then delete the file and `t3 workflow store delete probe-conductor/x`. Expected: the step's value round-trips, the handle's id field is named, and the `.mjs` entry loads. When a call differs, adapt `promiseStore` or the `threadId` reading before going on, and record what was found in the commit body.
-- [ ] **Step 6: Commit** `feat(project-conductor): map the run's operations to the T3 engine`.
+- [ ] **Step 5: Commit** (the engine bridge and the handle key were probed in 3.6 Step 1; this adapter follows what was recorded there) `feat(project-conductor): map the run's operations to the T3 engine`.
 
 ## 6. Install command
 
@@ -868,7 +901,9 @@ export const definition = {
 - Produces:
 
 ```ts
+// conductor.types.mts
 export interface InstallSource { modulesDir: string; templatesDir: string }   // assets/conductor, skills/project-conductor/templates
+// install.mts
 export function workflowsDir(env: NodeJS.ProcessEnv, home: string): string;  // T3CODE_WORKFLOWS or <T3 home>/workflows
 export const ENTRY: string; // "// Installed by project-conductor. Do not edit.\nimport { definition } from './project-conductor/conductor.mjs';\nexport default T3.workflow(definition.name, definition.options(), definition.body());\n"
 export function install(dir: string, src: InstallSource, t3: Caller): Promise<{ written: string[]; removed: string[] }>;
@@ -899,11 +934,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) process.exitCode = await
 
 ### 6.2 Build and commit the output
 
-- [ ] **Step 1:** `pnpm run build`; `git status` lists new files only under `skills/project-conductor/assets/conductor/`, among them `conductor.mjs`, `engine.mjs`, `task-run.mjs`, `cli.mjs` and `lib/*.mjs`, and no `.test.` or `.types.` file.
+- [ ] **Step 1:** `pnpm run build`; `git status` shows no change, since each earlier step committed its built files with its source (any file it lists lies only under `skills/project-conductor/assets/conductor/`). `git ls-files skills/project-conductor/assets/conductor/` lists `conductor.mjs`, `engine.mjs`, `task-run.mjs`, `cli.mjs` and `lib/*.mjs`, and no `.test.` or `.types.` file.
 - [ ] **Step 2:** `pnpm run build:check` prints `build: up to date`.
 - [ ] **Step 3:** `integ tests/integrations/build/smoke.test.mts` passes unchanged, and `integ tests/integrations/build/no-tests-shipped.test.mts` passes.
 - [ ] **Step 4:** `node skills/project-conductor/assets/conductor/cli.mjs check --dir "$(mktemp -d)"` reports every file missing and exits non-zero (the built CLI runs as a script).
-- [ ] **Step 5: Commit** `build(project-conductor): build the conductor tool`.
+- [ ] **Step 5: Commit** `build(project-conductor): build the conductor tool`, only when Step 1 left a change to commit; otherwise tick it as not needed.
 
 ## 7. task-run and the stop hook
 
@@ -979,14 +1014,17 @@ These are procedures on the scratch board https://github.com/users/raidenyn-shad
 ### 8.2 The run, by hand, to the merged pull request
 
 - [ ] **Step 1:** `node skills/project-conductor/assets/conductor/cli.mjs start --board https://github.com/users/raidenyn-shadow/projects/6 --issue raidenyn-shadow/conductor-workflow-scratch#<n> --project <folder>`; note the run id and key.
-- [ ] **Step 2:** Follow it with `t3 workflow show <run> --json` until it ends; record each step's name, start and end time, the task thread id, the switcher thread and its model, that `turn-2` ran in the same thread as `turn-1`, the `waiting` turn and its signal, and the board after each owned write.
-- [ ] **Step 3:** The scratch flow writes no `Head review:` line, so `pr-1` pauses once for the reported head; answer "go on waiting" in the Workflows page. The scratch repository cannot arm auto-merge: the owner merges the pull request, or allows the agent to with `gh pr merge`. Record who merged.
-- [ ] **Step 4:** The run ends `completed` with the issue's state; record the merged pull request's URL; `t3 workflow store list project-conductor/claim/` is empty.
+- [ ] **Step 2: Restart (by the owner).** During this run's plan turn, the owner restarts the T3 server and, while it is down, changes the effort of `model.implement` in the settings block to another effort the model offers. Note the time of the restart and the new effort.
+- [ ] **Step 3: Sender, plan turn.** After the restart has resumed and while the plan turn (`claudeAgent`) still runs, the owner posts one message into the task thread. Note its time and text.
+- [ ] **Step 4: Sender, apply turn.** During the apply turn (`opencode`), the owner posts one message into the task thread. Note its time and text.
+- [ ] **Step 5:** Follow the run with `t3 workflow show <run> --json` until it ends; record each step's name, start and end time, the task thread id, the switcher thread and its model, that `turn-2` ran in the same thread as `turn-1`, the `waiting` turn and its signal, and the board after each owned write.
+- [ ] **Step 6:** The scratch flow writes no `Head review:` line, so `pr-1` pauses once for the reported head; answer "go on waiting" in the Workflows page. The scratch repository cannot arm auto-merge: the owner merges the pull request, or allows the agent to with `gh pr merge`. Record who merged.
+- [ ] **Step 7:** The run ends `completed` with the issue's state; record the merged pull request's URL; `t3 workflow store list project-conductor/claim/` is empty.
 
 ### 8.3 The open questions
 
-- [ ] **Step 1: Restart (by the owner, on the 8.2 run).** During that run's plan turn, the owner restarts the T3 server and, while it is down, changes the effort of `model.implement` to another effort the model offers. Record whether a turn or a side effect repeated, and whether the resumed run rechecked the board: the switch (`guard-switch-1`) and the apply guard use the new effort.
-- [ ] **Step 2: Sender.** After the restart has resumed, the owner posts one message into the task thread during the plan turn (`claudeAgent`) and one during the apply turn (`opencode`). Record for each whether it steered or was queued, any extra switch attempt it caused, the thread's reaction, whether the provider shows the message role, and any limit; the same text goes to `task-report.md`.
+- [ ] **Step 1: Restart.** From 8.2 Step 2 and the run's record: whether a turn or a side effect repeated, and whether the resumed run rechecked the board: the switch (`guard-switch-1`) and the apply guard use the new effort.
+- [ ] **Step 2: Sender.** From 8.2 Steps 3 and 4: for each message whether it steered or was queued, any extra switch attempt it caused, the thread's reaction, whether the provider shows the message role, and any limit; the same text goes to `task-report.md`.
 - [ ] **Step 3: Cost.** From the session records, as the RFC measured Wake cost: the whole task's tokens against today's figure; and an idle run started with `t3 workflow start project-conductor-task --input '<hand-built payload with a stale ready stamp>' --key <key>`, which `look` stops as not Ready, against today's idle wake.
 - [ ] **Step 4:** Write the three answers in `real-run.md`.
 
