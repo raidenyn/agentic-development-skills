@@ -21,6 +21,10 @@ import {
   turnEnd,
   verifyRepo,
 } from '../../support/verify.mts';
+import { stretchChildTimeouts } from '../../support/test-clock.mts';
+
+// This file runs shipped code itself: load must not cut off the gate's 2 s git calls.
+stretchChildTimeouts();
 
 const vg = (f: any) => import(pathToFileURL(join(ASSETS.verifyGate, f)).href);
 const handlerMod = await vg('handler.mjs');

@@ -11,7 +11,10 @@ import { ASSETS } from '../../support/assets.mts';
 import { fakeOpencodeCtx, fakeOpencodeServer } from '../../support/opencode.mts';
 import { HANG_GUARD_MS, runNode, until } from '../../support/process.mts';
 import { installBoth, markAgentEdited, toolStateDir, verifyRepo } from '../../support/verify.mts';
-import { slowClockEnv, withStretchedTimers } from '../../support/test-clock.mts';
+import { slowClockEnv, withStretchedTimers, stretchChildTimeouts } from '../../support/test-clock.mts';
+
+// This file runs shipped code itself: load must not cut off the gate's 2 s git calls.
+stretchChildTimeouts();
 
 const { createOpencodePlugin } = await import(
   pathToFileURL(join(ASSETS.hookRuntime, 'lib', 'opencode-adapter.mjs')).href

@@ -1,9 +1,9 @@
 {
-  "fingerprint": "100bd88b5becdee9f1463a74bb8f2addaeb8ee4880155b95094b270239e130e8",
+  "fingerprint": "4dd68170a4185eccd547aaf6fc67170c8f7ce37e53299ffe66766a3b5b2566d7",
   "files": {
     "contracts/harness-events/contract.json": "8b3a9f487da65d106a31f5c2fb9622527a06941bb01ac8e5413525699759ef84",
     "src/shared/lib/harness-contract.test.mts": "aa744a77909bf0dd29f5caca6a7ded9393feaf56a319d1848c24ba030a61943e",
-    "tests/integrations/verify-gate/contract.test.mts": "bdff6a2048be7dedf3e54bef1046f91b46eb58323a3fe056e65440cafc84bcf7",
+    "tests/integrations/verify-gate/contract.test.mts": "a8c4408af137d9d4ebd93d3d4d95073cb4862c09e69b1741bcd6a20a4966d999",
     "tests/integrations/hook-runtime/contract.test.mts": "1cbb27e44088d119fea8951fc2e6e9b121944e73f95a4f739e81d5d4b4f5a4d3",
     "scripts/harness-contract.mts": "14db2d1ad9920f2b3f1bda9e67555f31a8f9e92dba68a1de70cc77fd87aa9011",
     "tests/support/fixtures/claude/PreToolUse-Write-agent.json": "ddd5e0758dabede20dd87e545be4193875f6f3af06ebf1b6959464cba6c62c69",

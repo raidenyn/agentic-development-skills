@@ -444,10 +444,28 @@ entry's work budget (`min(event, settings) - 7 s`, 3 s at several events), decla
 the 5 s default itself. The owner chose to mock the clock inside the hooks from the test side rather than
 change shipped code or add budget variables (owner's call). `tests/support/test-clock.mts` is loaded into
 a spawned hook through `NODE_OPTIONS=--import=…`, set only on the tests that need it; its worker threads
-and child `node` processes inherit it and share one epoch. It patches `Date.now`, `setTimeout` and
-`clearTimeout`; timers under 500 ms keep their length, so poll loops keep their pace.
-`performance.now`, `AbortSignal.timeout` (the send has its own test budget, D3), `new Date()`,
-`setInterval`, `node:timers` and `child_process` `timeout` options are not patched.
+and child `node` processes inherit it and share one epoch. It patches `Date.now`, `setTimeout`,
+`clearTimeout` and the `timeout` option of `child_process`; a timer or limit under 500 ms keeps its
+length, so poll loops keep their pace. `performance.now`, `AbortSignal.timeout` (the send has its own
+test budget, D3), `new Date()`, `setInterval` and `node:timers` are not patched.
+
+The `child_process` limits are enforced by the system, so the preload stretches them 100 times in both
+modes, on the real functions followed by `syncBuiltinESMExports()`. The shipped ones are:
+
+- `src/shared/lib/state.mts` `gitCommonDir` (throws) and `showToplevel` (falls back to the folder
+  itself), `execFileSync` with 2 s. `gitCommonDir` runs in every verify-gate hook that reads its block
+  ledger, so a loaded machine could fail a test.
+- `src/hook-runtime/lib/supervisor.mts` `libraryPath`, `spawnSync` of `getconf` with 2 s (falls back to
+  the same default path on Linux, so no test can fail by it).
+- `src/hooked-rules/lib/exec-runner.mts` `execFile` with the caller's limit (the `head-review` CLI: the
+  time left of 60 s, and 500 ms for the ref cleanup, whose failure the CLI does not report).
+
+Every other limit on a child is a `setTimeout`, which the clock already covers. A test that runs
+shipped code in its own process calls `stretchChildTimeouts()`, which also gives the workers it starts
+afterwards the preload for the limits only: the verify-gate in-process files, `head-review` (its own
+runner) and `opencode-adapter` (the repo-root lookup from a subfolder). Other in-process callers look up
+the root of the folder they pass, where the fallback gives the same answer. A spawned CLI runs without
+the preload; its `showToplevel` is only reached without `--repo` and falls back to the working folder.
 
 - **slow**: time runs 100 times slower, for a budget that must not expire before real work ends.
 - **held**: time stands still and long timers wait for the test, which writes a file after it has

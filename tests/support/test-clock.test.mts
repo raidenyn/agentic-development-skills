@@ -8,6 +8,7 @@ import {
   installSlow,
   LONG_TIMER_MS,
   SLOW_FACTOR,
+  stretchLimits,
   stretchTimers,
 } from './test-clock.mts';
 
@@ -131,4 +132,23 @@ test('held: an advance expires only what is due by then and leaves time standing
   await real.advance(0);
   assert.equal(second.done, true);
   assert.equal(next.done, true);
+});
+
+test('child process limits of long timers are stretched, the rest of a call is as given', () => {
+  const calls: unknown[][] = [];
+  const record = (...args: unknown[]) => calls.push(args);
+  const module = { execFileSync: record, spawn: record };
+  const restore = stretchLimits(module);
+  const options = { cwd: '/x', timeout: 2000 };
+  module.execFileSync('git', ['rev-parse'], options);
+  module.spawn('git', { timeout: LONG_TIMER_MS - 1 });
+  module.spawn('git', ['status']);
+  assert.deepEqual(calls, [
+    ['git', ['rev-parse'], { cwd: '/x', timeout: 2000 * SLOW_FACTOR }],
+    ['git', { timeout: LONG_TIMER_MS - 1 }],
+    ['git', ['status']],
+  ]);
+  assert.equal(options.timeout, 2000, 'the caller keeps its own options');
+  restore();
+  assert.equal(module.execFileSync, record);
 });

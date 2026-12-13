@@ -9,6 +9,7 @@ import { fakeClock, untilPending } from '../../support/clock.mts';
 import { fakeOpencodeServer } from '../../support/opencode.mts';
 import { linkedWorktree, tempRepo } from '../../support/temp.mts';
 import { HANG_GUARD_MS, until, guardDeadlines } from '../../support/process.mts';
+import { stretchChildTimeouts } from '../../support/test-clock.mts';
 import hookedRules from '../../../src/hooked-rules/handler.mts';
 import { installTool } from '../../../src/shared/lib/install.mts';
 import { sessionStateDir } from '../../../src/shared/lib/state.mts';
@@ -19,6 +20,9 @@ import {
   toToolEvent,
 } from '../../../src/hook-runtime/lib/opencode-adapter.mts';
 import { createRuntime, loadHandlers } from '../../../src/hook-runtime/lib/runtime.mts';
+
+// This file runs shipped code itself: load must not cut off the 2 s repo-root lookup.
+stretchChildTimeouts();
 
 const FIXTURES = join(import.meta.dirname, '..', '..', 'support', 'fixtures', 'opencode');
 const fx = (name: any, root: any) =>

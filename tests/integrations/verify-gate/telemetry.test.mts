@@ -14,7 +14,17 @@ import { HANG_GUARD_MS, runNode, until } from '../../support/process.mts';
 import { tempDir } from '../../support/temp.mts';
 import { installBoth, markAgentEdited, verifyRepo } from '../../support/verify.mts';
 import type { TempDir } from '../../support/temp.mts';
-import { advance, heldClockEnv, release, slowClockEnv, withStretchedTimers } from '../../support/test-clock.mts';
+import {
+  advance,
+  heldClockEnv,
+  release,
+  slowClockEnv,
+  withStretchedTimers,
+  stretchChildTimeouts,
+} from '../../support/test-clock.mts';
+
+// This file runs shipped code itself: load must not cut off the gate's 2 s git calls.
+stretchChildTimeouts();
 
 const FIXTURES = join(import.meta.dirname, '..', '..', 'support', 'fixtures');
 const SETTINGS = ['.config', 'agent-harness', 'telemetry.json'];
@@ -740,7 +750,8 @@ test('worker retired at the hook deadline: no record, and the same result as wit
   await withAddress(home, receiver.url);
   const payload = stopPayload(r);
 
-  // Held until this run's command has started, then time jumps to the work deadline (12 s - 7 s).
+  // Held until this run's command has started, then time jumps 5 s, the work budget of a 12 s hook
+  // timeout, and runs so the cleanup can escalate. The exact budget is not checked here.
   const retired = async (run: number, homeOf: TempDir) => {
     const clockFile = join(r.gitDir, `clock-${run}`);
     const hook = claude(r, homeOf, payload, heldClockEnv(clockFile), t.signal);

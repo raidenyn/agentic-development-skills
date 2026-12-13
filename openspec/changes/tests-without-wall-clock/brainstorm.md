@@ -315,6 +315,11 @@ Source: criteria
   - **Expected to expire after a checkpoint, on the held clock** (D7): the two stale-settings denies
     (fixture timeout back to 10 s), the two retired-worker rows (back to 12 s), the two `exit_kind`
     timeouts, the hung git cut-off and the signalled rows of `claude-signals`.
+  - **`child_process` limits** (D7): `state.mts` `gitCommonDir`/`showToplevel` (2 s), `supervisor`
+    `getconf` (2 s) and `execRunner` are real system limits that the clock does not reach. The preload
+    stretches them in spawned hooks, `stretchChildTimeouts()` in the test files that run shipped code
+    in process, workers included. A git that answers `--git-common-dir` after 3 s failed a spawned
+    Stop with `spawnSync git ETIMEDOUT` without the preload and passed with it.
   - **Expected to expire on the real clock**: `verify-gate` "a contended run sends nothing" (a slow
     machine only ends it sooner; nothing outside the hook shows that it waits).
 - Owner decision (Task 14 fix): budgets below 30 s that no test can raise are met by mocking the clock

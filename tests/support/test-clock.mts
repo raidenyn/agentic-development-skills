@@ -8,12 +8,15 @@
 //   clock: `advance(file, ms)` jumps `ms` ahead and stays held, so only what is due by then expires;
 //   `release(file, ms)` jumps and lets time run at its real speed.
 //
-// Patched: `Date.now`, `setTimeout` and `clearTimeout`, the clocks the shipped budgets read. A timer
-// shorter than `LONG_TIMER_MS` keeps its real length, so poll and retry loops keep their pace.
+// Patched: `Date.now`, `setTimeout`, `clearTimeout` and the `timeout` option of `child_process`, the
+// clocks and limits the shipped budgets read. A timer or limit shorter than `LONG_TIMER_MS` keeps its
+// real length, so poll and retry loops keep their pace. A `child_process` limit is enforced by the
+// system, so it is stretched `SLOW_FACTOR` times in both modes and cannot be advanced to.
 // Not patched: `performance.now` (only a recorded duration), `AbortSignal.timeout` (the telemetry
-// send, which has its own test budget), `new Date()`, `setInterval`, `node:timers` imports and the
-// `timeout` option of `child_process`.
+// send, which has its own test budget), `new Date()`, `setInterval` and `node:timers` imports.
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { createRequire, syncBuiltinESMExports } from 'node:module';
+import type { WorkerOptions } from 'node:worker_threads';
 
 export const SLOW_FACTOR = 100;
 export const LONG_TIMER_MS = 500;
@@ -37,6 +40,57 @@ export interface ClockTarget {
 
 const longer = (ms: number | undefined): number | undefined =>
   ms !== undefined && ms >= LONG_TIMER_MS ? Math.min(ms * SLOW_FACTOR, MAX_TIMER_MS) : ms;
+
+const CHILD_CALLS = ['exec', 'execFile', 'execFileSync', 'execSync', 'spawn', 'spawnSync'] as const;
+
+/** The `child_process` functions the limits are read by; a unit test passes its own. */
+export type ChildModule = Partial<Record<(typeof CHILD_CALLS)[number], any>>;
+
+// The one plain-object argument with a `timeout` is the options; a long one is stretched in a copy.
+function stretchOptions(arg: unknown): unknown {
+  if (typeof arg !== 'object' || arg === null || Array.isArray(arg)) return arg;
+  const { timeout } = arg as { timeout?: unknown };
+  return typeof timeout === 'number' && timeout >= LONG_TIMER_MS ? { ...arg, timeout: longer(timeout) } : arg;
+}
+
+/** Stretches the long `timeout` option of every call that starts a program. Returns the restore. */
+export function stretchLimits(module: ChildModule): () => void {
+  const saved = CHILD_CALLS.filter((name) => module[name]).map((name) => [name, module[name]] as const);
+  // A proxy keeps what hangs on the function, such as `util.promisify.custom`.
+  for (const [name, fn] of saved)
+    module[name] = new Proxy(fn, {
+      apply: (call, self, args) => Reflect.apply(call, self, args.map(stretchOptions)),
+    });
+  return () => {
+    for (const [name, fn] of saved) module[name] = fn;
+  };
+}
+
+const require = createRequire(import.meta.url);
+
+/** `stretchLimits` on the real module, visible to the named imports of ESM code. */
+function patchChildProcess(): void {
+  stretchLimits(require('node:child_process') as ChildModule);
+  syncBuiltinESMExports();
+}
+
+/**
+ * Stretches the child process limits of this process and of the workers it starts from now on, for a
+ * test that runs shipped code itself: a worker started this late gets no preload from `NODE_OPTIONS`.
+ */
+export function stretchChildTimeouts(): void {
+  const threads = require('node:worker_threads') as typeof import('node:worker_threads');
+  threads.Worker = class extends threads.Worker {
+    constructor(filename: string | URL, options: WorkerOptions = {}) {
+      super(filename, {
+        ...options,
+        env: { ...((options.env as NodeJS.ProcessEnv | undefined) ?? process.env), [MODE]: 'limits' },
+        execArgv: [...(options.execArgv ?? []), '--disable-warning=ExperimentalWarning', '--import', import.meta.url],
+      });
+    }
+  };
+  patchChildProcess();
+}
 
 function originals(target: ClockTarget): () => void {
   const now = target.Date.now;
@@ -177,6 +231,8 @@ function readRelease(file: string): string | null {
 }
 
 function preload(mode: string): void {
+  patchChildProcess();
+  if (mode === 'limits') return;
   // The first process to load this fixes the epoch for every thread and child it starts.
   const epoch = Number(process.env[EPOCH]) || Math.floor(performance.timeOrigin);
   process.env[EPOCH] = String(epoch);
