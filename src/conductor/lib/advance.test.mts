@@ -291,6 +291,20 @@ test('viewPullRequest throws on a null answer or a missing requested field', asy
   await assert.rejects(viewPullRequest(noHead, 'https://github.com/o/r/pull/1', VIEW_FIELDS), /unexpected output/);
 });
 
+test('a pull request whose fork was deleted gives an identity stop, not a throw', async () => {
+  const raw = { url: 'u', number: 1, state: 'MERGED', headRepository: null, isCrossRepository: true };
+  const gh = fakeCaller([[/^pr view /, { stdout: JSON.stringify(raw) }]]);
+  const got = await viewPullRequest(gh, 'https://github.com/o/r/pull/1', ['url', 'number', 'state', 'headRepository']);
+  assert.equal(got.headRepository, 'a deleted repository');
+  const identity = mergedIdentity(
+    view({ headRepository: got.headRepository, isCrossRepository: true }),
+    merged,
+    HEAD,
+    12,
+  );
+  assert.match(identity!, /head repository a deleted repository is not o\/r/);
+});
+
 test('issueState throws the command error of a failed issue view', async () => {
   const gh = fakeCaller([[/^issue view /, { code: 1, stderr: 'HTTP 502' }]]);
   await assert.rejects(issueState(gh, merged), /gh issue view: exit 1: HTTP 502/);

@@ -17,11 +17,14 @@ export const VIEW_FIELDS = [
 ];
 
 const same = (a, b) => a.toLowerCase() === b.toLowerCase();
+/** The head repository GitHub reports as null for a pull request whose fork was deleted. */
+const DELETED_REPOSITORY = 'a deleted repository';
+
 const VIEW_TYPES = {
   url: (raw) => typeof raw.url === 'string',
   number: (raw) => typeof raw.number === 'number',
   state: (raw) => typeof raw.state === 'string',
-  headRepository: (raw) => typeof raw.headRepository?.nameWithOwner === 'string',
+  headRepository: (raw) => raw.headRepository === null || typeof raw.headRepository?.nameWithOwner === 'string',
   headRefName: (raw) => typeof raw.headRefName === 'string',
   headRefOid: (raw) => typeof raw.headRefOid === 'string',
 };
@@ -93,7 +96,7 @@ export async function viewPullRequest(gh, url, fields) {
   const { closingIssuesReferences, headRepository, ...rest } = raw;
   return {
     ...rest,
-    headRepository: headRepository?.nameWithOwner,
+    headRepository: headRepository === null ? DELETED_REPOSITORY : headRepository?.nameWithOwner,
     isCrossRepository: raw.isCrossRepository === true,
     mergedAt: raw.mergedAt ?? null,
     closes: closesIn(closingIssuesReferences, repo),
