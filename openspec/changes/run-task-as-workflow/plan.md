@@ -37,7 +37,7 @@
 - `pnpm run build` writes `skills/project-conductor/assets/conductor/`; never edit `skills/*/assets/` or `.agents/harness/` by hand.
 - Every built module imports cleanly in plain Node (`tests/integrations/build/smoke.test.mts` imports every `.mjs` under `skills/`): `T3`, `Effect`, `Schema`, `Option` are touched only inside functions the engine calls; `cli.mjs` runs `main` only as a script.
 - `src/conductor/` has no `tool.json`. `hooked-rules` gets one version bump in this pull request, then `pnpm run harness:update`.
-- Never change an existing test to make it pass. The one exception, to be confirmed by the owner before the pull request: the `hooked-rules` version pin in `tests/integrations/hooked-rules/cli.test.mts` (lines 80, 142, 145, 152, 157; on line 152 it is written `0\.12\.0` inside a regex), which every bump of `src/hooked-rules/tool.json` moves (as #177 did). It is a version pin, not a behaviour test.
+- Existing tests (owner's rule, 2026-12-13: "it does make sense to change or remove tests for the logic we change, if it's intended"): an existing test may be changed or removed only where this task changes the logic it checks on purpose; never to make an unintended failure pass. Each such change is listed with its reason in `task-report.md`. Known case: the `hooked-rules` version pin in `tests/integrations/hooked-rules/cli.test.mts` (lines 80, 142, 145, 152, 157; on line 152 it is written `0\.12\.0` inside a regex), which every bump of `src/hooked-rules/tool.json` moves (as #177 did).
 - Workflow name `project-conductor-task`; ledger key `project-conductor/claim/<run id>`; wait channel `<run id>/turn-<t>`; switch id `<run id> switch <k>`.
 - Bounds: task turns 12 hours; switcher 45 minutes; switcher's own wait 30 minutes; idle fallback 30 × 1 minute; checks waits 2 hours; merged wait and channel waits 24 hours; at most 3 switches.
 - Journal allowlist (D14): thrown errors carry the command name, exit code and at most 300 characters of redacted stderr; no token, no `origin` URL, no provider snapshot leaves its step.
@@ -1092,7 +1092,7 @@ These are procedures on the scratch board https://github.com/users/raidenyn-shad
 
 ### 8.6 Report to the owner before the pull request
 
-- [ ] **Step 1:** Tell the owner, in this thread: the moved `hooked-rules` version pin in `tests/integrations/hooked-rules/cli.test.mts` (AGENTS.md requires the bump and the bump moves the pin, so a refusal stops the task); the restart part of the guard criterion marked "not done" with its reason and a proposed split, unless the owner accepts the gap; any other unmet criterion the same way; ask the owner to confirm `real-run.md`.
+- [ ] **Step 1:** Tell the owner, in this thread: each existing test changed or removed and why (the owner allowed intended changes); the restart part of the guard criterion marked "not done" with its reason and a proposed split, unless the owner accepts the gap; any other unmet criterion the same way; ask the owner to confirm `real-run.md`.
 - [ ] **Step 2:** Record the owner's choice, quoted as the owner's answer, in `task-report.md` and in `brainstorm.md`. On a refusal of a partial pull request, stop.
 
 ### 8.7 Follow-up, only for a partial pull request
