@@ -20,8 +20,8 @@ export function* ask(op) {
 }
 
 /** A wait on a channel: the signal's value, or null on a timeout. */
-export function* wait(name, channel, timeout) {
-  return yield { op: 'wait', name, channel, timeout };
+export function* wait(op) {
+  return yield { op: 'wait', ...op };
 }
 
 /** A wait on a pull request's checks or merge: its standing, or null on a timeout. */
@@ -29,8 +29,9 @@ export function* prWait(op) {
   return yield { op: 'prWait', ...op };
 }
 
-export function* sleep(name, duration) {
-  yield { op: 'sleep', name, duration };
+/** A recorded pause. */
+export function* sleep(op) {
+  yield { op: 'sleep', ...op };
 }
 
 /** The run's title, subject and tags. */

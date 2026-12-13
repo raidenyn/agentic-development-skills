@@ -216,7 +216,7 @@ const notRenewed = (w) => `the wait for ${clip(w.for)} timed out and was not ren
 function* waitRoute(s, phase, w) {
   const t = s.turn;
   for (let r = 1; ; r++) {
-    const signal = yield* wait(`wait-${t}-${r}`, `${s.runId}/turn-${t}`, CHANNEL_TIMEOUT);
+    const signal = yield* wait({ name: `wait-${t}-${r}`, channel: `${s.runId}/turn-${t}`, timeout: CHANNEL_TIMEOUT });
     if (signal !== null) return yield* nextTurn(s, phase, { brief: 'continue', phase, waitedFor: w.for });
     if (!(yield* goOnWaiting(s, w))) return yield* stopRun(notRenewed(w));
   }
@@ -276,7 +276,7 @@ function* idleWait(s, k) {
   const threadId = s.threadId;
   for (let i = 1; i <= IDLE_LOOKS; i++) {
     if (yield* step(`idle-${k}-${i}`, async () => isIdle(await threadShow(t3, threadId)))) return true;
-    yield* sleep(`idle-sleep-${k}-${i}`, '1 minute');
+    yield* sleep({ name: `idle-sleep-${k}-${i}`, duration: '1 minute' });
   }
   return false;
 }

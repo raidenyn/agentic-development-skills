@@ -23,8 +23,8 @@ export function* ask(op: OpOf<'ask'>): Generator<Op, AskAnswer | null, unknown> 
 }
 
 /** A wait on a channel: the signal's value, or null on a timeout. */
-export function* wait(name: string, channel: string, timeout: string): Generator<Op, unknown, unknown> {
-  return yield { op: 'wait', name, channel, timeout };
+export function* wait(op: OpOf<'wait'>): Generator<Op, unknown, unknown> {
+  return yield { op: 'wait', ...op };
 }
 
 /** A wait on a pull request's checks or merge: its standing, or null on a timeout. */
@@ -32,8 +32,9 @@ export function* prWait(op: OpOf<'prWait'>): Generator<Op, Standing | null, unkn
   return (yield { op: 'prWait', ...op }) as Standing | null;
 }
 
-export function* sleep(name: string, duration: string): Generator<Op, void, unknown> {
-  yield { op: 'sleep', name, duration };
+/** A recorded pause. */
+export function* sleep(op: OpOf<'sleep'>): Generator<Op, void, unknown> {
+  yield { op: 'sleep', ...op };
 }
 
 /** The run's title, subject and tags. */
