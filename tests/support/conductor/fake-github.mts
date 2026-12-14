@@ -26,6 +26,14 @@ export interface FakePr {
 
 type FieldValue = Record<string, unknown> | null;
 
+/** One comment of the issue as the fake keeps it. */
+export interface FakeIssueComment {
+  id: number;
+  author: string;
+  body: string;
+  createdAt: string;
+}
+
 /** Everything the fake answers from: one board item and its issue, the repository, branches, pull requests and more. */
 export interface FakeBoardState {
   projectId: string;
@@ -65,6 +73,8 @@ export interface FakeBoardState {
   prs: FakePr[];
   checks: Record<number, Record<string, unknown>[]>;
   comments: Record<number, unknown[]>;
+  /** The issue's own comments, by issue number, in the order they were made. */
+  issueComments: Record<number, FakeIssueComment[]>;
   permissions: Record<string, string>;
   /** By handler name (`reread`, `item-edit`, …): runs before each call of that shape, to act as another writer. */
   hooks?: Record<string, (state: FakeBoardState) => void>;
@@ -145,6 +155,7 @@ export function boardState(over: Partial<FakeBoardState> = {}): FakeBoardState {
     prs: [],
     checks: {},
     comments: {},
+    issueComments: {},
     permissions: {},
   };
   return Object.assign(state, over);
@@ -318,6 +329,23 @@ function issueView(s: FakeBoardState, a: string[]): Answer {
   return pick({ state: issue.state, stateReason: issue.stateReason, labels, title: issue.title, body: issue.body }, a);
 }
 
+/** The issue's comments as `gh api` prints them, oldest first. */
+function issueComments(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer {
+  const list = s.issueComments[Number(m[1])] ?? [];
+  return list.map((c) => ({ id: c.id, body: c.body, user: { login: c.author }, created_at: c.createdAt }));
+}
+
+/** `gh issue comment`: the comment is added as the agent's, with the next id the issue's comments do not use. */
+function issueComment(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer {
+  const issue = Number(m[1]);
+  const held = Object.values(s.issueComments).flat();
+  const id = Math.max(0, ...held.map((c) => c.id)) + 1;
+  const list = s.issueComments[issue] ?? [];
+  list.push({ id, author: s.login, body: String(m[2]), createdAt: s.now });
+  s.issueComments[issue] = list;
+  return `https://github.com/${s.repo.nameWithOwner}/issues/${issue}#issuecomment-${id}`;
+}
+
 // ---- writes ----
 
 function issueEdit(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer {
@@ -417,6 +445,17 @@ const TABLE: Entry[] = [
   { name: 'pr-comments', match: /^api --paginate repos\/\S+\/pulls\/(\d+)\/comments/, answer: prComments },
   { name: 'permission', match: /^api repos\/\S+\/collaborators\/(\S+?)\/permission/, answer: permission },
   { name: 'issue-view', match: /^issue view \d+ /, answer: issueView },
+  {
+    name: 'issue-comments',
+    match: /^api repos\/\S+\/issues\/(\d+)\/comments(\?\S*)?$/,
+    answer: issueComments,
+  },
+  {
+    name: 'issue-comment',
+    match: /^issue comment (\d+) --repo \S+ --body ([\s\S]*)$/,
+    writes: true,
+    answer: issueComment,
+  },
 ];
 
 // ---- the caller ----

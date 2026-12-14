@@ -3,17 +3,25 @@ import type { CallResult, Caller, Ledger, LedgerStore, Store } from '../../../sr
 
 type Reply = Partial<CallResult> | ((args: string[]) => Partial<CallResult>);
 
-/** A caller that answers by the first entry whose pattern matches the joined arguments; unmatched calls exit 0 with no output. */
-export function fakeCaller(entries: [RegExp, Reply][]): Caller & { calls: string[] } {
+/**
+ * A caller that answers by the first entry whose pattern matches the joined arguments; unmatched calls exit 0
+ * with no output. `inputs` holds each call's standard input, at the call's place in `calls`.
+ */
+export function fakeCaller(entries: [RegExp, Reply][]): Caller & { calls: string[]; inputs: (string | undefined)[] } {
   const calls: string[] = [];
-  const caller = async (args: readonly string[]): Promise<CallResult> => {
+  const inputs: (string | undefined)[] = [];
+  const caller = async (
+    args: readonly string[],
+    opts?: { cwd?: string; timeoutMs?: number; input?: string },
+  ): Promise<CallResult> => {
     const line = args.join(' ');
     calls.push(line);
+    inputs.push(opts?.input);
     const hit = entries.find(([pattern]) => pattern.test(line));
     const reply = hit === undefined ? {} : typeof hit[1] === 'function' ? hit[1]([...args]) : hit[1];
     return { code: 0, stdout: '', stderr: '', timedOut: false, ...reply };
   };
-  return Object.assign(caller, { calls });
+  return Object.assign(caller, { calls, inputs });
 }
 
 /** An in-memory ledger store; `failReads` makes `read` throw. */

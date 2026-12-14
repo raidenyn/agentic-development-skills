@@ -14,6 +14,7 @@ import {
   THREAD,
 } from '../../tests/support/conductor/fake-driver.mts';
 import type { AgentOutcome, AskAnswer, Op } from './lib/conductor.types.mts';
+import { readRecord } from './lib/run-record.mts';
 
 const CLAIM = [
   'record',
@@ -110,14 +111,54 @@ test('a question asks the owner, and the answer gives an answer turn in the same
 });
 
 test('a takeover gives one record-only turn and ends stopped whatever it returns', async () => {
+  const w = runWorld();
   const d = await driveWorld(
-    runWorld(),
+    w,
     script(QUESTION, { ask: { 'ask-1': { choice: 'take over' } }, agent: { 'turn-2': planDone() } }),
   );
-  assert.deepEqual(d.names, [...STARTED, 'ask-1', 'guard-2-1', 'turn-2', 'stop-record']);
+  assert.deepEqual(d.names, [
+    ...STARTED,
+    'ask-1',
+    'takeover-record',
+    'takeover-comment',
+    'guard-2-1',
+    'turn-2',
+    'stop-record',
+  ]);
   const t2 = opNamed(d, 'turn-2');
   assert.ok(t2?.op === 'agent' && t2.brief.includes('do no further task work'));
   assert.equal(stopped(d), 'taken over by the owner');
+});
+
+test('the choice take over records it, posts the record and ends stopped', async () => {
+  const w = runWorld();
+  const d = await driveWorld(
+    w,
+    script(QUESTION, { ask: { 'ask-1': { choice: 'take over' } }, agent: { 'turn-2': planDone() } }),
+  );
+  const record = await readRecord(w.keys, RUN_ID);
+  assert.equal(record?.takeover, true);
+  assert.equal(record?.stopCode, 'takeover');
+  assert.deepEqual(
+    w.state.issueComments[7]?.map((c) => c.body),
+    ['Taken over by the owner.\nAttempt: 1.\nRun: run-1.'],
+  );
+  assert.equal(d.end?.outcome, 'stopped');
+});
+
+test('a guard that fails before the record-only turn still ends stopped as taken over', async () => {
+  const w = runWorld();
+  w.state.hooks = {
+    'readme-node': (s) => {
+      if (s.item.fields.runThread !== null) s.readme = s.readme.replace('server:env-1', 'server:env-2');
+    },
+  };
+  const d = await driveWorld(w, script(QUESTION, { ask: { 'ask-1': { choice: 'take over' } } }));
+  assert.deepEqual(d.names, [...STARTED, 'ask-1', 'takeover-record', 'takeover-comment', 'guard-2-1', 'stop-record']);
+  const record = await readRecord(w.keys, RUN_ID);
+  assert.equal(record?.takeover, true);
+  assert.equal(record?.stopCode, 'takeover');
+  assert.equal(stopped(d), 'the board names another conductor: server:env-2');
 });
 
 for (const [label, outcome] of [
@@ -129,7 +170,15 @@ for (const [label, outcome] of [
       runWorld(),
       script(QUESTION, { ask: { 'ask-1': { choice: 'take over' } }, agent: { 'turn-2': outcome } }),
     );
-    assert.deepEqual(d.names, [...STARTED, 'ask-1', 'guard-2-1', 'turn-2', 'stop-record']);
+    assert.deepEqual(d.names, [
+      ...STARTED,
+      'ask-1',
+      'takeover-record',
+      'takeover-comment',
+      'guard-2-1',
+      'turn-2',
+      'stop-record',
+    ]);
     assert.equal(stopped(d), 'taken over by the owner');
   });
 }

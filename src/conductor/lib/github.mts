@@ -31,9 +31,10 @@ export function commandCaller(file: 'gh' | 'git' | 't3', defaultTimeoutMs: numbe
       const env = { ...process.env, GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PROMPT: '0' };
       const options = { cwd: opts.cwd, env, timeout: timeoutMs, maxBuffer: MAX_BUFFER, encoding: 'utf8' as const };
       try {
-        exec(file, [...args], options, (error, stdout, stderr) => {
+        const child = exec(file, [...args], options, (error, stdout, stderr) => {
           resolve(toResult(file, error as ExecError, String(stdout), String(stderr)));
         });
+        if (opts.input !== undefined) child.stdin?.end(opts.input);
       } catch (error) {
         resolve({ ...timedOut, timedOut: false, error: error instanceof Error ? error.message : String(error) });
       }

@@ -251,6 +251,23 @@ export interface ReleaseProgress {
   done?: 'released' | 'kept';
 }
 
+/** One comment of an issue, as the run and the tick read it; the body keeps its own newlines. */
+export interface IssueComment {
+  id: number;
+  /** The author's login, or an empty string for a deleted account. */
+  author: string;
+  body: string;
+  /** The ISO time the comment was made. */
+  createdAt: string;
+}
+
+/** One `Taken over by the owner.` record: the comment's id, its attempt and the run it names, when it names one. */
+export interface Takeover {
+  id: number;
+  attempt: number;
+  runId: string | null;
+}
+
 /** The run's own record in the store, under `project-conductor/run/<run id>`; it outlives its ledger. */
 export interface RunRecord {
   board: string;
@@ -519,7 +536,14 @@ export interface CallResult {
   /** Spawn error message, when the program could not start. */
   error?: string;
 }
-export type Caller = (args: readonly string[], opts?: { cwd?: string; timeoutMs?: number }) => Promise<CallResult>;
+/** What a call may pass: its working folder, its time limit and the text of its standard input. */
+export interface CallOptions {
+  cwd?: string;
+  timeoutMs?: number;
+  /** Text written to the program's standard input, which is then closed. */
+  input?: string;
+}
+export type Caller = (args: readonly string[], opts?: CallOptions) => Promise<CallResult>;
 
 /** What the tool reaches outside itself through, so tests can fake it. */
 export interface Deps {
@@ -892,7 +916,7 @@ export type TurnGuardOutcome =
   | { kind: 'fail'; reason: string }
   | { kind: 'merged'; url: string; number: number }
   | { kind: 'reswitch'; model: Resolved; cutoff: string | null };
-/** The template of a turn and its inputs. */
+/** The template of a turn and its inputs; a takeover answer is the record-only turn, which no `blocked` hold keeps. */
 export type TurnSpec =
   | { brief: 'start' }
   | { brief: 'apply'; head: string; change: string; confirmed: Resolved; first: boolean }

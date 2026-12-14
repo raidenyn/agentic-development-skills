@@ -9,9 +9,10 @@ import {
 } from './lib/advance.mjs';
 import { assignOp, factsOp, judgeLook, ownedOp, readLook, turnGuard } from './lib/claim.mjs';
 import { agent, ask, named, owned, prWait, sleep, step, stopRun, wait } from './lib/ops.mjs';
+import { postTakeover } from './lib/owner.mjs';
 import { findPullRequest, readRound, unacknowledged } from './lib/pr.mjs';
 import { clip, isRestart, validateResult } from './lib/result.mjs';
-import { newRecord, recordKey } from './lib/run-record.mjs';
+import { newRecord, patchRecord, recordKey } from './lib/run-record.mjs';
 import { runNaming } from './lib/run-key.mjs';
 import { threadShow } from './lib/server.mjs';
 import { afterSwitcher, confirmSwitch, isIdle, switchGuard, switchId } from './lib/switch.mjs';
@@ -168,11 +169,11 @@ function* turnResult(s, phase, out) {
 }
 
 /** `guard-<t>-<g>`, then turn `t` in the run's thread: its raw outcome, or the guard's end (merged settles). */
-function* guardedTurn(s, spec) {
+function* guardedTurn(s, spec, guardCode = 'guard') {
   s.turn += 1;
   const g = yield* guardTurn(s, spec);
   if (g.kind === 'merged') return yield* settle(s, g.url, g.number, null);
-  if (g.kind !== 'turn') return yield* stopRun(s.runId, guardStop(g), 'guard');
+  if (g.kind !== 'turn') return yield* stopRun(s.runId, guardStop(g), guardCode);
   return yield* agent({
     name: `turn-${s.turn}`,
     kind: 'task',
@@ -202,8 +203,18 @@ function* questionRoute(s, phase, q) {
   const answer = { question: q.text, answer: a.reason ?? '', answeredBy: a.answeredBy ?? '', takeover };
   const spec = { brief: 'answer', phase, ...answer };
   if (!takeover) return yield* nextTurn(s, phase, spec);
-  const out = yield* guardedTurn(s, spec);
+  yield* acceptedTakeover(s);
+  const out = yield* guardedTurn(s, spec, 'takeover');
   return turnEnded(out) ? out : yield* stopRun(s.runId, 'taken over by the owner', 'takeover');
+}
+
+/** The owner's "take over": recorded in the run record before the issue's comment, so a failed post still protects. */
+function* acceptedTakeover(s) {
+  yield* step('takeover-record', async (io) => patchRecord(io.store, s.runId, { takeover: true }));
+  const { deps } = s;
+  const { repo, issue, agent, attempt } = s.facts;
+  const target = { board: s.input.board, repo, issue };
+  yield* step('takeover-comment', () => postTakeover(deps, target, agent, attempt, s.runId));
 }
 
 /** The owner's answer to a pause: going on, the stop choice, or none at all. */

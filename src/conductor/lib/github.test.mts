@@ -92,6 +92,33 @@ test('an exec that throws synchronously resolves its message, not timed out', as
   assert.deepEqual(r, { code: null, stdout: '', stderr: '', timedOut: false, error: 'bad argument' });
 });
 
+test('a call with standard input writes it into the child and closes it', async () => {
+  const written: string[] = [];
+  const exec = ((_f: string, _a: string[], _o: unknown, cb: (e: null, o: string, s: string) => void) => {
+    cb(null, '', '');
+    return { stdin: { end: (text: string) => written.push(text) } };
+  }) as unknown as ExecFile;
+  const r = await commandCaller('t3', 50, exec)(['thread', 'send', 'th-1', '-'], { input: 'hello' });
+  assert.equal(r.code, 0);
+  assert.deepEqual(written, ['hello']);
+});
+
+test('a call without standard input leaves the child stdin alone', async () => {
+  let ended = false;
+  const exec = ((_f: string, _a: string[], _o: unknown, cb: (e: null, o: string, s: string) => void) => {
+    cb(null, '', '');
+    return {
+      stdin: {
+        end: () => {
+          ended = true;
+        },
+      },
+    };
+  }) as unknown as ExecFile;
+  await commandCaller('gh', 50, exec)(['api']);
+  assert.equal(ended, false);
+});
+
 test('a missing program resolves a spawn error', async () => {
   const exec = ((_f: string, _a: string[], _o: unknown, cb: (e: Error) => void) => {
     cb(Object.assign(new Error('spawn gh ENOENT'), { code: 'ENOENT' }));

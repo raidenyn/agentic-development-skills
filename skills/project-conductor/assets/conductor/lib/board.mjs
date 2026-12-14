@@ -197,6 +197,13 @@ export async function readReadmeById(gh, projectId) {
   return typeof board.readme === 'string' ? board.readme : '';
 }
 
+/** The board's node id and its readme: what a notice's fresh read and the takeover guard need. */
+export async function readBoardHead(gh, board) {
+  const { root, login, number } = parseBoardUrl(board);
+  const projectId = await readProjectId(gh, login, number);
+  return { projectId, readme: await readReadme(gh, root, login, number) };
+}
+
 /** The board's node id, its readme and its run fields; a missing field or option is a `gap` with the wording of Preflight. */
 export async function readBoard(gh, board) {
   const { root, login, number } = parseBoardUrl(board);

@@ -3,6 +3,7 @@ import type { BriefBase, Phase, Resolved, Settings, TemplateName, TemplateSet } 
 
 export const TEMPLATE_NAMES = [
   'answer',
+  'answer-comment',
   'apply',
   'board-notice',
   'care',
@@ -10,13 +11,17 @@ export const TEMPLATE_NAMES = [
   'continue',
   'fresh-session',
   'planning',
+  'question',
   'refresh',
   'restart-close',
+  'restart-comment',
+  'restart-done',
   'restart-planning',
   'restart-start',
   'result',
   'start',
   'switcher',
+  'takeover',
 ] as const;
 
 const DEFAULT_REVIEW_ROUNDS = 5;
