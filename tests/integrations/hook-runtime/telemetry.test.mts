@@ -21,7 +21,13 @@ import { fakeOpencodeServer } from '../../support/opencode.mts';
 import { HANG_GUARD_MS, runNode, until, guardDeadlines } from '../../support/process.mts';
 import { linkedWorktree, tempDir, tempRepo } from '../../support/temp.mts';
 import type { TempDir, TempRepo } from '../../support/temp.mts';
-import { slowClockEnv, withStretchedTimers, stretchChildTimeouts } from '../../support/test-clock.mts';
+import {
+  advance,
+  heldClockEnv,
+  slowClockEnv,
+  stretchChildTimeouts,
+  withStretchedTimers,
+} from '../../support/test-clock.mts';
 
 // This file runs shipped code itself: load must not cut off the 2 s repo-root lookup.
 stretchChildTimeouts();
@@ -167,17 +173,20 @@ function shortHash(repo: string, file: string): string {
 
 // ---- running the hooks --------------------------------------------------------------------------
 
-// The built entry as the host runs it, on the slow clock. Silent receivers use a 15 s window, below
-// the hang guard.
-async function runClaude(repo: string, home: string, payload: unknown, sendBudget?: string): Promise<{ text: string }> {
+// The built entry as the host runs it, on the slow clock unless the test gives another.
+async function runClaude(
+  repo: string,
+  home: string,
+  payload: unknown,
+  clock: Record<string, string> = slowClockEnv(),
+): Promise<{ text: string }> {
   const out = await runNode(join(ASSETS.hookRuntime, 'claude.mjs'), [], {
     cwd: repo,
     input: JSON.stringify(payload),
     env: {
       HOME: home,
       CLAUDE_PROJECT_DIR: repo,
-      ...slowClockEnv(),
-      ...(sendBudget === undefined ? {} : { AGENT_HARNESS_SEND_BUDGET_MS: sendBudget }),
+      ...clock,
     },
   });
   assert.equal(out.code, 0, out.stderr);
@@ -823,6 +832,22 @@ test('opencode: a SKILL.md whose reported size lies is read only to the cap', as
 
 // ---- a receiver that never answers --------------------------------------------------------------
 
+// The hook runs on the held clock: its send waits at the budget until the clock is moved past it,
+// so no test sits the budget out and a loaded machine cannot end the send early. The budget is below
+// every other limit of the hook, so moving that far expires nothing else.
+const SILENT_BUDGET_MS = 600;
+
+async function runSilent(repo: string, home: string, payload: unknown, silent: { requests: unknown[] }) {
+  const clockFile = join(home, 'clock');
+  const running = runClaude(repo, home, payload, {
+    ...heldClockEnv(clockFile),
+    AGENT_HARNESS_SEND_BUDGET_MS: String(SILENT_BUDGET_MS),
+  });
+  await until(() => silent.requests.length === 1, HANG_GUARD_MS, 'the silent request');
+  advance(clockFile, SILENT_BUDGET_MS);
+  return running;
+}
+
 test('silent receiver: the hook ends its send at the budget and closes the connection', {
   timeout: HANG_GUARD_MS,
 }, async () => {
@@ -835,12 +860,11 @@ test('silent receiver: the hook ends its send at the budget and closes the conne
   cleanups.push(silent.close);
   await withAddress(home, silent.url);
 
-  const result = await runClaude(repo.dir, home.dir, payload, '15000');
+  const result = await runSilent(repo.dir, home.dir, payload, silent);
   assert.equal(result.text, baseline.text);
   assert.ok(silent.seen() !== undefined, 'the receiver saw the connection');
   // The connection above is the send; it reached the receiver with the ordinary record, and the hook
   // cancelled it at the send budget, so the receiver saw the client hang up.
-  await until(() => silent.requests.length === 1, HANG_GUARD_MS, 'the silent request');
   const [request] = silent.requests;
   assert.ok(request);
   assert.equal(request.path, '/v1/logs');
@@ -863,11 +887,10 @@ test('silent receiver with a handler: the handler text reaches the hook unchange
   cleanups.push(silent.close);
   await withAddress(home, silent.url);
 
-  const result = await runClaude(repo.dir, home.dir, payload, '15000');
+  const result = await runSilent(repo.dir, home.dir, payload, silent);
   assert.match(result.text, /rule/);
   assert.equal(result.text, baseline.text);
   // The silent receiver never answers, yet the send reached it and did not annotate the hook.
-  await until(() => silent.requests.length === 1, HANG_GUARD_MS, 'the silent request');
   const [request] = silent.requests;
   assert.ok(request);
   assert.equal(request.path, '/v1/logs');

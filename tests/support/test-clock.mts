@@ -4,7 +4,7 @@
 //
 // - slow: time runs `SLOW_FACTOR` times slower and long timers are as many times longer, so no budget
 //   expires before the real work finishes.
-// - held: time stands still and long timers wait. After it has seen a checkpoint, the test moves the
+// - held: time stands still and long timers and `AbortSignal.timeout`s wait. After it has seen a checkpoint, the test moves the
 //   clock: `advance(file, ms)` jumps `ms` ahead and stays held, so only what is due by then expires;
 //   `release(file, ms)` jumps and lets time run at its real speed.
 //
@@ -13,8 +13,9 @@
 // a `Date.now` from before its own start. A timer or limit shorter than `LONG_TIMER_MS` keeps its
 // real length, so poll and retry loops keep their pace. A `child_process` limit is enforced by the
 // system, so it is stretched `SLOW_FACTOR` times in both modes and cannot be advanced to.
-// Not patched: `performance.now` (only a recorded duration), `AbortSignal.timeout` (the telemetry
-// send, which has its own test budget), `new Date()`, `setInterval` and `node:timers` imports.
+// Not patched: `performance.now` (only a recorded duration), `new Date()`, `setInterval` and
+// `node:timers` imports; and, on the slow clock, `AbortSignal.timeout` (the telemetry send, which has
+// its own test budget).
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { resolve } from 'node:path';
@@ -40,6 +41,7 @@ export interface ClockTarget {
   clearTimeout: (handle: any) => void;
   setInterval: (fn: Fn, ms: number) => any;
   performance: { timeOrigin: number };
+  AbortSignal: { timeout: (ms: number) => AbortSignal };
 }
 
 const longer = (ms: number | undefined): number | undefined =>
@@ -122,7 +124,9 @@ export function stretchChildTimeouts(): void {
 function originals(target: ClockTarget): () => void {
   const now = target.Date.now;
   const { setTimeout: set, clearTimeout: clear } = target;
+  const { timeout } = target.AbortSignal;
   return () => {
+    target.AbortSignal.timeout = timeout;
     target.Date.now = now;
     target.setTimeout = set;
     target.clearTimeout = clear;
@@ -192,6 +196,18 @@ interface Held {
   args: unknown[];
 }
 
+/** An `AbortSignal.timeout` on the clock's own timers, unref'd as the real one is. */
+function holdAbortTimeouts(target: ClockTarget): void {
+  const native = target.AbortSignal.timeout;
+  target.AbortSignal.timeout = (ms) => {
+    if (ms < LONG_TIMER_MS) return native.call(target.AbortSignal, ms);
+    const controller = new AbortController();
+    const abort = () => controller.abort(new DOMException('The operation timed out.', 'TimeoutError'));
+    target.setTimeout(abort, ms).unref?.();
+    return controller.signal;
+  };
+}
+
 /** `read` returns what `advance` or `release` wrote last, or null before the first of them. */
 export function installHeld(target: ClockTarget, epoch: number, read: () => string | null): () => void {
   const restore = originals(target);
@@ -239,6 +255,7 @@ export function installHeld(target: ClockTarget, epoch: number, read: () => stri
     clear(handle);
     if (replaced.has(handle)) clear(replaced.get(handle));
   };
+  holdAbortTimeouts(target);
   target.setInterval(check, POLL_MS).unref?.();
   const restoreOrigin = alignTimeOrigin(target);
   return () => {

@@ -21,6 +21,8 @@ function fakeTarget() {
   const target: ClockTarget = {
     Date: { now: real.now },
     performance: { timeOrigin: START },
+    // Never aborts by itself: the held clock must replace it.
+    AbortSignal: { timeout: () => new AbortController().signal },
     setTimeout: (fn, ms = 0) => real.setTimer(fn, ms),
     clearTimeout: (handle) => real.clearTimer(handle),
     setInterval: (fn) => {
@@ -133,6 +135,22 @@ test('held: a timer cleared before the release never fires', async () => {
   poll();
   await real.advance(10_000);
   assert.equal(cleared.done, false);
+});
+
+test('held: AbortSignal.timeout aborts when the clock is advanced to it, not before', async () => {
+  const { real, target, poll } = fakeTarget();
+  let moved: string | null = null;
+  const native = target.AbortSignal.timeout;
+  const restore = installHeld(target, START, () => moved);
+  const signal = target.AbortSignal.timeout(2000);
+  await real.advance(60_000);
+  assert.equal(signal.aborted, false);
+  moved = '2000 0';
+  poll();
+  await real.advance(0);
+  assert.equal(signal.reason?.name, 'TimeoutError');
+  restore();
+  assert.equal(target.AbortSignal.timeout, native);
 });
 
 test('held: an advance expires only what is due by then and leaves time standing', async () => {

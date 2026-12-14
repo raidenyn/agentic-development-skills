@@ -510,12 +510,16 @@ test('claude, stalled receiver: the same output, and the sender ends within the 
   const baseline = await claude(r, bare, payload);
   // The baseline's block is charged; start the receiver run on a clean ledger so both say attempt 1.
   rmSync(join(r.toolDir, 'sessions', `claude-code-${SID}`), { recursive: true, force: true });
-  // The stalled receiver's send ends at the test budget, below the hang guard (design D3).
-  const result = await claude(r, home, payload, { ...slowClockEnv(), AGENT_HARNESS_SEND_BUDGET_MS: '15000' });
+  // Held: the sender waits at its deadline until the clock passes it, so the test never sits out the
+  // 15 s budget that a loaded machine has to deliver the request (design D3).
+  const clockFile = join(r.gitDir, 'clock');
+  const env = { ...heldClockEnv(clockFile), AGENT_HARNESS_SEND_BUDGET_MS: '15000' };
+  const result = await claude(r, home, payload, env);
   assert.equal(result.code, 0, result.stderr);
   assert.equal(result.stdout, baseline.stdout);
   assert.equal(stalled.closed(), undefined, 'the hook exited while the request was still open');
   await until(() => stalled.requests.length === 1, HANG_GUARD_MS, 'the send');
+  advance(clockFile, 15_000);
   await until(() => stalled.closed() !== undefined, HANG_GUARD_MS, 'the sender to end');
   const closed = stalled.closed() as number;
   const bodyAt = (stalled.requests[0] as Received).at;
@@ -749,13 +753,14 @@ test('worker retired at the hook deadline: no record, and the same result as wit
   await withAddress(home, receiver.url);
   const payload = stopPayload(r);
 
-  // Held until this run's command has started, then time jumps 5 s, the work budget of a 12 s hook
-  // timeout, and runs so the cleanup can escalate. The exact budget is not checked here.
+  // Held until this run's command has started, then time jumps 9 s, past the 5 s work budget of a 12 s
+  // hook timeout, and runs so the cleanup can escalate. The jump goes that far to leave the script,
+  // which ignores SIGTERM, 1 s of grace before SIGKILL instead of 5. The budget is not checked here.
   const retired = async (run: number, homeOf: TempDir) => {
     const clockFile = join(r.gitDir, `clock-${run}`);
     const hook = claude(r, homeOf, payload, heldClockEnv(clockFile), t.signal);
     await until(() => pidsOf(pidFile).length === run, HANG_GUARD_MS, 'the verify command to start');
-    release(clockFile, 5000);
+    release(clockFile, 9000);
     return hook;
   };
   const baseline = await retired(1, bare);

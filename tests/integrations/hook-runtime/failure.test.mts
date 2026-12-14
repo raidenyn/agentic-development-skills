@@ -181,7 +181,8 @@ test('timeout at tool.after gives the notice in a process with no other live han
     const rt = createRuntime({ repoRoot: process.cwd(), host: 'claude-code', handlers: [
       { name: 'stuck', events: ['tool.after'], timeouts: { 'tool.after': 100 }, handle: () => new Promise(() => {}) },
     ] });
-    const out = await rt.dispatch({ type: 'tool.after' }, { sessionId: 's', agentId: 'main', hostDeadline: Date.now() + ${HANG_GUARD_MS} });
+    // Bounds only the wait for the stuck handler's cleanup, which never ends: passing early changes nothing.
+    const out = await rt.dispatch({ type: 'tool.after' }, { sessionId: 's', agentId: 'main', hostDeadline: Date.now() + 1500 });
     process.stdout.write(JSON.stringify(out.notices));
   `,
   );

@@ -391,9 +391,10 @@ test('aborted: a worker retired at the hook deadline sends no record', async () 
     if (!first.outcome.ok) throw first.outcome.error; // a spawn error is reported directly
     assert.ok(pidsOf(pidFile).length > 0, 'the hook returned before the verify command started');
   }
-  // The command runs: jump 5 s, the work budget of a 12 s hook timeout, and let time run so the cleanup
-  // can escalate to SIGKILL. The test checks that the retirement stopped the run, not the exact budget.
-  release(clockFile, 5000);
+  // The command runs: jump 9 s, past the 5 s work budget of a 12 s hook timeout, and let time run so the
+  // cleanup can escalate. That far leaves the script, which ignores SIGTERM, 1 s of grace before SIGKILL
+  // instead of 5. The test checks that the retirement stopped the run, not the exact budget.
+  release(clockFile, 9000);
   const res = await run; // the hook has started; its own timeout bounds the rest
   assert.equal(res.code, 0, res.stderr);
   assert.equal(existsSync(doneFile), false, 'the hook returned while the 300 s command was still running');
