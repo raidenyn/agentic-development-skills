@@ -23,7 +23,7 @@ const S = {
   Literals: (values: unknown) => ({ literals: values }),
   NullOr: (inner: unknown) => ({ nullOr: inner }),
   Array: (inner: unknown) => ({ array: inner }),
-  Union: (...variants: unknown[]) => ({ union: variants }),
+  Union: (members: unknown[]) => ({ union: members }),
 } as unknown as SchemaApi;
 
 /** The fake Schema description, read as the host decodes a value: a struct's other keys are ignored, as Effect's are. */
@@ -70,7 +70,9 @@ describe('schemas', () => {
     assert.deepEqual(Object.keys(struct), ['configured', 'readBack', 'sent', 'ended', 'detail']);
     assert.deepEqual(struct.readBack.nullOr.struct.options, S.Unknown);
   });
+});
 
+describe('payloadSchema', () => {
   const ordinary = { board: 'b', repo: 'o/r', issue: 7, attempt: 1, ready: 'R', project: '/p' };
   const restart = {
     board: 'b',
@@ -83,7 +85,7 @@ describe('schemas', () => {
     branch: 'feature/7',
   };
 
-  it('payloadSchema is the union of the two variants, with project required in both', () => {
+  it('is the union of the two variants, with project required in both', () => {
     const { union } = payloadSchema(S) as { union: { struct: Record<string, any> }[] };
     assert.equal(union.length, 2);
     assert.deepEqual(union[0]?.struct, {
@@ -129,6 +131,25 @@ describe('schemas', () => {
   it('the schema refuses a payload with neither ready nor resume', () => {
     const { ready: _ready, ...neither } = ordinary;
     assert.equal(accepts(neither), false);
+  });
+
+  it('payloadSchema gives the host one array of members, not variadic arguments', () => {
+    const calls: unknown[][] = [];
+    const recording = {
+      ...S,
+      Union: (...args: unknown[]) => {
+        calls.push(args);
+        return { union: args[0] };
+      },
+    } as unknown as SchemaApi;
+    payloadSchema(recording);
+    assert.deepEqual(
+      calls.map((args) => args.length),
+      [1],
+    );
+    const members = calls[0]?.[0];
+    assert.ok(Array.isArray(members));
+    assert.equal(members.length, 2);
   });
 
   it('isRestart tells the two variants apart', () => {

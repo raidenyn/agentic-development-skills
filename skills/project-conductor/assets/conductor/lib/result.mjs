@@ -48,7 +48,7 @@ export function payloadSchema(S) {
     takeoversSeen: S.optional(S.Array(S.Number)),
     admittedBy: text,
   });
-  return S.Union(ordinary, restart);
+  return S.Union([ordinary, restart]);
 }
 
 /** Whether the payload is a restart's; its `resume` field is the one the ordinary variant does not have. */

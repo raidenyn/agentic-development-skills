@@ -140,7 +140,7 @@ function fakeHost(initial: Record<string, unknown> = {}) {
       Literals: (values: unknown) => ({ literals: values }),
       NullOr: (inner: unknown) => ({ nullOr: inner }),
       Array: (inner: unknown) => ({ array: inner }),
-      Union: (...variants: unknown[]) => ({ union: variants }),
+      Union: (members: unknown[]) => ({ union: members }),
     },
     Option: { isNone: (o: any) => o._tag === 'None' },
   };
@@ -286,6 +286,46 @@ describe('onEnd outcomes', () => {
     withGlobals(t, g);
     const { onEnd } = conductor.definition.options() as { onEnd: (p: unknown, end: unknown) => Eff };
     await runGen(onEnd({}, { id: 'run-9', outcome: 'cancelled' }));
+    assert.deepEqual(boxOf(ledgerKey('run-9')).stored, none);
+  });
+
+  /** A host whose record entry fails `fail`, and whose ledger entry is normal. */
+  function hostWithRecordFailure(t: { after(f: () => void): void }, fail: 'read' | 'write' | 'both') {
+    const { g, boxOf } = fakeHost({
+      [ledgerKey('run-9')]: emptyLedger(),
+      [recordKey('run-9')]: { claim: 'complete' },
+    });
+    const normalEntry = g.T3.store.entry;
+    const entry = (key: string) => {
+      const normal = normalEntry(key);
+      if (key !== recordKey('run-9')) return normal;
+      if (fail === 'both') return throwingEntry();
+      const failed = () => {
+        throw new Error('store down');
+      };
+      return fail === 'read'
+        ? { get: { run: failed }, delete: normal.delete, update: normal.update }
+        : { get: normal.get, delete: normal.delete, update: () => ({ run: failed }) };
+    };
+    g.T3.store.entry = entry;
+    withGlobals(t, g);
+    return { g, boxOf };
+  }
+
+  for (const fail of ['read', 'write', 'both'] as const) {
+    it(`onEnd throws and keeps the ledger when the run record's end does not land (${fail})`, async (t) => {
+      const { boxOf } = hostWithRecordFailure(t, fail);
+      const { onEnd } = conductor.definition.options() as { onEnd: (p: unknown, end: unknown) => Eff };
+      await assert.rejects(runGen(onEnd({}, { id: 'run-9', outcome: 'completed' })), /store down/);
+      assert.deepEqual(boxOf(ledgerKey('run-9')).stored, some(emptyLedger()));
+    });
+  }
+
+  it('onEnd settles a run that has no record, as a run cancelled before its first step', async (t) => {
+    const { g, boxOf } = fakeHost({ [ledgerKey('run-9')]: emptyLedger() });
+    withGlobals(t, g);
+    const { onEnd } = conductor.definition.options() as { onEnd: (p: unknown, end: unknown) => Eff };
+    await runGen(onEnd({}, { id: 'run-9', outcome: 'stopped' }));
     assert.deepEqual(boxOf(ledgerKey('run-9')).stored, none);
   });
 

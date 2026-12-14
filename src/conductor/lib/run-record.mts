@@ -54,6 +54,28 @@ export async function patchRecord(store: Store, runId: string, patch: Partial<Ru
   return readRecord(store, runId);
 }
 
+/** The store's failure value, or null when the value is a real answer. */
+function failureOf(value: unknown): string | null {
+  return isObject(value) && typeof value.failed === 'string' ? value.failed : null;
+}
+
+/**
+ * Writes the run's end into its record: nothing to write when the run has no record (one cancelled before its
+ * first step), and a store that does not take the read or the write reports why, so the caller keeps the ledger
+ * instead of deleting it unrecorded.
+ */
+export async function writeEnd(store: Store, runId: string, outcome: string): Promise<void> {
+  const stored = await store.get(recordKey(runId));
+  const readFailure = failureOf(stored);
+  if (readFailure !== null) throw new Error(readFailure);
+  if (!isRecordValue(stored)) return;
+  const written = await store.update(recordKey(runId), (prev) =>
+    isRecordValue(prev) ? { ...prev, outcome } : undefined,
+  );
+  const writeFailure = failureOf(written);
+  if (writeFailure !== null) throw new Error(writeFailure);
+}
+
 /** The record a run creates in its first step: the payload's identity and an empty claim. */
 export function newRecord(input: RunInput): RunRecord {
   const record: RunRecord = {
@@ -100,11 +122,13 @@ export function stateWriter(store: Store, runId: string, extra?: Partial<RunReco
 /**
  * Whether the tick may delete a record: its run ended, no leftover release of it is unfinished, and either a
  * newer run of the item superseded it, or the issue is closed with its thread settled, or the agent is not
- * assigned, "Run thread" is empty and the Ready stamp is not the run's.
+ * assigned, "Run thread" is empty and the Ready stamp is not the run's. A record that says the owner cancelled
+ * the run stays while the agent is assigned.
  */
 export function recordDeletable(record: RunRecord, item: RecordItem, superseded: boolean): boolean {
   if (record.outcome === undefined) return false;
   if (record.release !== undefined && record.release.done === undefined) return false;
+  if (record.ownerCancel === true && item.assigned) return false;
   if (superseded) return true;
   if (item.closed && item.settled) return true;
   return !item.assigned && (item.runThread ?? '') === '' && item.readyStamp !== record.ready;

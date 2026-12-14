@@ -1,7 +1,7 @@
 // Generated from src/conductor/engine.mts by scripts/build.mts. Do not edit.
 import { runOwned } from './lib/claim.mjs';
 import { decodeLedger, emptyLedger, ledgerKey, onEndAction, releaseOnCancel } from './lib/ledger.mjs';
-import { patchRecord, stateWriter } from './lib/run-record.mjs';
+import { stateWriter, writeEnd } from './lib/run-record.mjs';
 import { switchResultSchema, taskResultSchema } from './lib/result.mjs';
 
 /** The host globals; read only inside functions the engine calls. */
@@ -357,10 +357,10 @@ async function settleLedger(outcome, deps, store) {
   else if (action === 'release') await releaseOnCancel(deps, store);
 }
 
-/** `onEnd`'s effect: the run's record takes the end, then a cancelled run releases and any other end settles the ledger. */
+/** `onEnd`'s effect: the run's record takes the end before the ledger goes; a record that does not take it keeps the ledger. */
 export function endRun(end, deps, g) {
   const settle = async (io) => {
-    await patchRecord(io.store, end.id, { outcome: end.outcome });
+    await writeEnd(io.store, end.id, end.outcome);
     await settleLedger(end.outcome, deps, ledgerStore(io.store, ledgerKey(end.id)));
   };
   return withIo(g, settle);

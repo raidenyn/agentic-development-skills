@@ -717,7 +717,7 @@ export interface SchemaApi {
   Literals: any;
   NullOr: any;
   Array: any;
-  /** One of several variants. */
+  /** One of several variants: its members as an array, the host's second argument being options. */
   Union: any;
 }
 export interface OptionApi {

@@ -206,6 +206,15 @@ test('Record during a leftover release: the record is kept until the release has
   assert.equal(recordDeletable({ ...ended, release: { ...release, done: 'released' } }, freeItem, false), true);
 });
 
+test('a record that says the owner cancelled the run is kept while the agent is assigned', () => {
+  const cancelled: RunRecord = { ...record, outcome: 'cancelled', ownerCancel: true };
+  assert.equal(recordDeletable(cancelled, { ...freeItem, assigned: true }, false), false);
+  assert.equal(recordDeletable(cancelled, { ...freeItem, assigned: true }, true), false);
+  assert.equal(recordDeletable(cancelled, { ...freeItem, assigned: true, closed: true, settled: true }, false), false);
+  assert.equal(recordDeletable(cancelled, freeItem, true), true);
+  assert.equal(recordDeletable(cancelled, { ...freeItem, closed: true, settled: true }, false), true);
+});
+
 test('a record is deletable only once its run ended, by one of the three conditions', () => {
   const running: RunRecord = { ...record, claim: 'complete' };
   assert.equal(recordDeletable(running, { ...freeItem, closed: true, settled: true }, true), false);
