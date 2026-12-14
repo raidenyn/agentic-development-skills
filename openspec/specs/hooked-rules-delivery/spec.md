@@ -473,7 +473,7 @@ The list SHALL cover: a runtime hook registered in user or managed settings with
 - **THEN** it covers a runtime hook registered in user or managed settings with a lower timeout, a state folder the runtime cannot create, an OpenCode session owned by another folder (only that folder's instance gates it) and pushes the gate pattern misses (wrapper options, command substitution, commands inside a quoted argument such as `bash -c`, `eval` or `ssh`, aliases, scripts, pushes by other tools such as `gh`) or checks against the wrong checkout (a push of another worktree)
 
 ### Requirement: Shipped patterns at a command position
-The `gates` and `commands` patterns of `repo-commit-types.md`, `superspec-reminder.md` and `repo-harness-tools.md` in this repository, of `skills/superspec-setup/references/superspec-reminder.md`, and the example rule in `skills/agent-harness-hooked-rules/SKILL.md` SHALL match their program only at a command position: the start of the command, or after `;`, `&`, `|`, a newline, `(` or a backtick, optionally past the assignments and leading words `repo-search-first.md`'s gate allows plus `if`, `elif`, `while` and `until`, and a path before the program name. The `git` patterns SHALL allow git's global options before the subcommand.
+The `gates` and `commands` patterns of `repo-commit-types.md`, `superspec-reminder.md` and `repo-harness-tools.md` in this repository, of `skills/superspec-setup/references/superspec-reminder.md`, and the example rule in `skills/agent-harness-hooked-rules/SKILL.md` SHALL match their program only at a command position: the start of the command, or after `;`, `&`, `|`, a newline, `(` or a backtick, optionally past the assignments and leading words `repo-search-first.md`'s gate allows plus `if`, `elif`, `while` and `until`, and a path before the program name. The `git` patterns SHALL allow git's global options before the subcommand. In these patterns and in that of `repo-harness-event-contract.md`, whose anchor includes `(` and a backtick, an assignment value, a prefix word's value (`timeout`, `nice -n`), an option value or a path SHALL be matched only when it holds no unquoted `;`, `&`, `|`, newline, backtick, `(` or `)`, a quoted value spans no newline, and any `$(…)` in it holds none of these and no nested substitution. In `repo-search-first.md`, whose anchor is `;`, `&`, `|` and newline only, such a value SHALL hold no unquoted `;`, `&`, `|` or newline and a quoted value no newline. In all of them the words of the command SHALL be separated by whitespace other than a newline (`[^\S\n]`).
 
 #### Scenario: Commit after `&&` is gated
 - **WHEN** `repo-commit-types.md` was not delivered and `pnpm run check && git commit -m "fix: x"` is about to run
@@ -489,7 +489,7 @@ The `gates` and `commands` patterns of `repo-commit-types.md`, `superspec-remind
 
 #### Scenario: Long command stays fast
 - **WHEN** a shipped pattern is tested against `";a"` repeated 30000 times, `"("` repeated 60000 times, or `git ` followed by `-c a=b `, `-c x=" ` or `-c x=' ` repeated 26 times
-- **THEN** the test finishes within the existing no-blow-up bound
+- **THEN** the backtrack counter reports no fallback and the shape check reports no repeat (`node-test-suites`, Requirements: Backtrack counter for nested quantifiers, Shape check for separator-crossing prefixes)
 
 #### Scenario: Unquoted mention is not gated
 - **WHEN** `repo-commit-types.md` was not delivered and `git log --grep commit` is about to run
@@ -755,7 +755,7 @@ The reader SHALL fail closed when the matched segment ends in an unescaped `\` (
 - **THEN** the command is denied with `cannot tell which repository`
 
 ### Requirement: Head-review rule in this repository
-This repository SHALL install `.agents/hooked-rules/repo-head-review-ready.md` with `requires: ["head-review"]` and one gate: `gh` at a command position (the prefix of `repo-commit-types.md`, which also starts a command after `(` and a backtick), then any `-R`/`--repo` value, then `pr`, then any `-R`/`--repo` value, then `ready` or `merge` as a whole word. It SHALL exempt `--undo` after `ready` and `--disable-auto` after `merge`, as whole words.
+This repository SHALL install `.agents/hooked-rules/repo-head-review-ready.md` with `requires: ["head-review"]` and one gate: `gh` at a command position (the prefix of `repo-commit-types.md`, which also starts a command after `(` and a backtick), then any `-R`/`--repo` value, then `pr`, then any `-R`/`--repo` value, then `ready` or `merge` as a whole word. A value counts only under the value rule of Requirement: Shipped patterns at a command position: a `-R` value that is a backtick substitution, or a `$(…)` holding a separator or a nested substitution, is not matched, and such a command runs without the head-review check (owner's choice, so that the gate stays linear). It SHALL exempt `--undo` after `ready` and `--disable-auto` after `merge`, as whole words.
 
 #### Scenario: Rule body
 - **WHEN** a reader opens `.agents/hooked-rules/repo-head-review-ready.md`
@@ -787,4 +787,8 @@ This repository SHALL install `.agents/hooked-rules/repo-head-review-ready.md` w
 
 #### Scenario: Long command stays fast
 - **WHEN** the gate pattern is tested against `";a"` repeated 30000 times, `"("` repeated 60000 times, or `gh pr ` followed by `-R x ` repeated 26 times
-- **THEN** the test finishes within the existing no-blow-up bound
+- **THEN** the backtrack counter reports no fallback and the shape check reports no repeat (`node-test-suites`, Requirements: Backtrack counter for nested quantifiers, Shape check for separator-crossing prefixes)
+
+#### Scenario: A computed repository is not gated
+- **WHEN** `` gh -R `echo a/b` pr merge 5 `` or `gh -R "$(echo $(x))" pr merge 5` is about to run
+- **THEN** the rule does not apply

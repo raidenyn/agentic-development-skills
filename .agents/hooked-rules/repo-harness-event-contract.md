@@ -1,6 +1,6 @@
 ---
 pointer: "Harness event contract: tell the user what a change may break before acknowledging; non-additive changes raise event.version"
-gates: ["(?:^|[;&|\\n(`])\\s*(?:(?:[A-Za-z_]\\w*=[^\\s;&|()`]*|env|command|sudo|time|nohup|exec|nice(?:\\s+-n\\s*[^-\\s]\\S*|\\s+-\\d+)?|if|elif|while|until|then|do|else|\\{|!|timeout\\s+\\S+)\\s+)*(?:[^\\s;&|()`]*/)?node\\s+(?:\\S*/)?scripts/harness-contract\\.mts\\s+acknowledge\\b"]
+gates: ["(?:^|[;&|\\n(`])[^\\S\\n]*(?:(?:[A-Za-z_]\\w*=(?:[^\\s;&|()`]|\\$\\([^;&|\\n()`]*\\))*|env|command|sudo|time|nohup|exec|nice(?:[^\\S\\n]+-n[^\\S\\n]*(?:[^-\\s;&|()`]|\\$\\([^;&|\\n()`]*\\))(?:[^\\s;&|()`]|\\$\\([^;&|\\n()`]*\\))*|[^\\S\\n]+-\\d+)?|if|elif|while|until|then|do|else|\\{|!|timeout[^\\S\\n]+(?:[^\\s;&|()`]|\\$\\([^;&|\\n()`]*\\))+)[^\\S\\n]+)*(?:(?:(?:[^\\s;&|()`]|\\$\\([^;&|\\n()`]*\\)))*/)?node[^\\S\\n]+(?:(?:(?:[^\\s;&|()`]|\\$\\([^;&|\\n()`]*\\)))*/)?scripts/harness-contract\\.mts[^\\S\\n]+acknowledge\\b"]
 ---
 
 The fingerprint covers the contract at `contracts/harness-events/contract.json`, every example under `contracts/harness-events/examples/`, their contract tests (`src/shared/lib/harness-contract.test.mts`, `tests/integrations/verify-gate/contract.test.mts`, `tests/integrations/hook-runtime/contract.test.mts`), the guard `scripts/harness-contract.mts`, and the Claude fixtures those integration tests read. A test-only or README edit cannot change the wire; the examples are checked against the real record builders.

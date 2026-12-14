@@ -117,7 +117,6 @@ test('a one-file code turn end runs only the checks that depend on it', async ()
       'node scripts/build.mts --check',
       'pnpm run typecheck',
       'node scripts/unit-tests.mts src/tool/a.test.mts',
-      'node --disable-warning=ExperimentalWarning --import ./tests/support/isolate-home.mts --test tests/integrations/tool/a.test.mts',
     ]);
     assert.ok(!log.some((line) => line.includes('b.test.mts')));
   } finally {
@@ -329,7 +328,6 @@ test('a turn end skips every check that passed on content that would not select 
       'pnpm run typecheck',
       'node scripts/build.mts --check',
       'node scripts/unit-tests.mts src/tool/a.test.mts',
-      'node --disable-warning=ExperimentalWarning --import ./tests/support/isolate-home.mts --test tests/integrations/tool/a.test.mts',
     ]);
     assert.deepEqual(
       await r.turnEnd(['src/tool/a.mts']),
@@ -483,7 +481,6 @@ test('a changed list with one file and a fresh record runs only what it selects'
       'pnpm run typecheck',
       'node scripts/build.mts --check',
       'node scripts/unit-tests.mts src/tool/a.test.mts',
-      'node --disable-warning=ExperimentalWarning --import ./tests/support/isolate-home.mts --test tests/integrations/tool/a.test.mts',
     ]);
   } finally {
     await r.cleanup();
@@ -534,6 +531,26 @@ test('a changed list variable set to an empty string runs every unit', async () 
   } finally {
     await r.cleanup();
   }
+});
+
+// CI runs the integration tests; the verify command runs none, not even the one just changed.
+test('a changed integration test is checked but not run', async () => {
+  const r = await recordedRepo();
+  try {
+    await r.write('tests/integrations/tool/a.test.mts', '// changed\n');
+    assert.deepEqual(await r.turnEnd(['tests/integrations/tool/a.test.mts']), [
+      'biome check --error-on-warnings src scripts tests',
+      'pnpm run typecheck',
+    ]);
+  } finally {
+    await r.cleanup();
+  }
+});
+
+test('the full checks run no integration test', () => {
+  const full = FULL_CHECKS.map((argv) => argv.join(' '));
+  assert.ok(full.includes('pnpm run test:unit'), full.join('\n'));
+  assert.ok(!full.some((line) => /^pnpm (run )?(check|test|test:integration)$/.test(line)), full.join('\n'));
 });
 
 // A folder outside any git work tree, with stubs for the only two programs FULL_CHECKS starts.

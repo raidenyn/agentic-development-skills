@@ -60,14 +60,14 @@ The type check, lint and format checks for this repository's Node code, and wher
 
 #### Scenario: Turn end with a source change
 - **WHEN** the verify command runs with `VERIFY_TRIGGER=turn-end` and the changed list contains `src/verify-gate/lib/tree.mts`
-- **THEN** it runs the related unit and integration tests, and does not run `pnpm run check`
+- **THEN** it runs the related unit tests, no integration test, and does not run `pnpm run check`
 
 ### Requirement: The verify gate runs the checks: full checks fallback
-It SHALL fall back to `FULL_CHECKS`, including `pnpm run check`, when a path is unknown or repo-global, and when a full run has no changed list: `VERIFY_CHANGED_FILES` unset, empty, or naming a file that does not exist. A changed list the gate supplied that holds no path SHALL select no check. With a pass record (Requirement: The verify gate skips checks that already passed), it SHALL run `FULL_CHECKS` as their parts instead, so that each part can be skipped.
+It SHALL fall back to `FULL_CHECKS`, the parts of `pnpm run check` without the integration tests, when a path is unknown or repo-global, and when a full run has no changed list: `VERIFY_CHANGED_FILES` unset, empty, or naming a file that does not exist. A changed list the gate supplied that holds no path SHALL select no check. With a pass record (Requirement: The verify gate skips checks that already passed), it SHALL run `FULL_CHECKS` as their parts instead, so that each part can be skipped.
 
 #### Scenario: Unknown path falls back
 - **WHEN** a path is unknown or repo-global
-- **THEN** it falls back to `FULL_CHECKS`, including `pnpm run check`
+- **THEN** it falls back to `FULL_CHECKS`, including `pnpm run test:unit` and no integration test
 
 #### Scenario: A run by hand without a changed list
 - **WHEN** the verify command runs with `VERIFY_TRIGGER=turn-end` and `VERIFY_CHANGED_FILES` unset, with or without a pass record
@@ -107,6 +107,13 @@ When a failing check's captured output names `noExcessiveCognitiveComplexity` or
 - **WHEN** a check for `VERIFY_FILE` exits non-zero and its output names neither rule
 - **THEN** the verify command prints no hint line
 
+### Requirement: The verify gate runs no integration test
+`scripts/verify.mts` SHALL run no test under `tests/integrations/`, on any trigger, with or without a pass record. The `Validate skills` workflow SHALL run them on a pull request, and `pnpm run test:integration` and `pnpm run check` SHALL still run them locally.
+
+#### Scenario: A turn end that changes an integration test
+- **WHEN** the verify command runs with `VERIFY_TRIGGER=turn-end` and the changed list contains a test under `tests/integrations/`
+- **THEN** it runs the static checks that path selects and does not run the test
+
 ### Requirement: CI runs the checks
 The `Validate skills` workflow SHALL run the build check, the type check and lint after `pnpm install --frozen-lockfile` and before `pnpm test`, on the Node version in `.nvmrc`. A second job SHALL run `node --run test:tools` on Node 24.0.0 without `pnpm install --frozen-lockfile`.
 
@@ -119,7 +126,7 @@ The `Validate skills` workflow SHALL run the build check, the type check and lin
 - **THEN** a job runs `node --run test:tools` on Node 24.0.0 and fails if any test fails
 
 ### Requirement: The verify gate runs related tests
-On an edit trigger, `scripts/verify.mts` SHALL run only the unit tests whose relative imports reach the edited file, or the edited test itself when it is a test. It SHALL NOT run an integration test unless the edited file is an integration test.
+On an edit trigger, `scripts/verify.mts` SHALL run only the unit tests whose relative imports reach the edited file, or the edited test itself when it is a test. It SHALL NOT run an integration test, the edited file included.
 
 #### Scenario: Edit of a source file
 - **WHEN** the verify command runs with `VERIFY_TRIGGER=edit` and `VERIFY_FILE=src/verify-gate/lib/run.mts`
@@ -127,14 +134,14 @@ On an edit trigger, `scripts/verify.mts` SHALL run only the unit tests whose rel
 
 #### Scenario: Edit of an integration test
 - **WHEN** the verify command runs with `VERIFY_TRIGGER=edit` and `VERIFY_FILE=tests/integrations/verify-gate/tree.test.mts`
-- **THEN** it runs Biome on that file and that integration test only
+- **THEN** it runs Biome on that file only
 
 #### Scenario: Edit of a unit fixture
 - **WHEN** the verify command runs with `VERIFY_TRIGGER=edit` and `VERIFY_FILE=tests/support/fixtures/claude/Stop.json`
 - **THEN** it runs no test
 
 ### Requirement: The verify gate runs related tests: changed paths on task and turn end
-On `task` and `turn-end`, it SHALL run the unit and integration tests that reach a changed path through: relative imports in `.mts` files; the `// Generated from src/...` header of a `.mjs` file under `skills/*/assets/`; and the `ASSETS.<tool>` paths in a test or helper, including a path inside a template interpolation.
+On `task` and `turn-end`, the plan SHALL hold the unit and integration tests that reach a changed path (the command runs the unit tests of the plan only) through: relative imports in `.mts` files; the `// Generated from src/...` header of a `.mjs` file under `skills/*/assets/`; and the `ASSETS.<tool>` paths in a test or helper, including a path inside a template interpolation.
 
 #### Scenario: Changed source selects its generated copy's tests
 - **WHEN** the changed list contains `src/verify-gate/lib/tree.mts`
@@ -160,7 +167,7 @@ A bare or dynamic `ASSETS.<tool>`, a reference to the tool's `cli.mjs`, or an in
 - **THEN** that test depends on every file of that tool
 
 ### Requirement: The verify gate runs related tests: scripts and build inputs
-A changed script SHALL also select the named integration test of each script that imports it, because a test that spawns a script does not import what the script imports. A changed build input or `.agents/harness/**` path SHALL run `tests/integrations/build/no-tests-shipped.test.mts` and `tests/integrations/build/vendored.test.mts`.
+A changed script SHALL also select the named integration test of each script that imports it, because a test that spawns a script does not import what the script imports. A changed build input or `.agents/harness/**` path SHALL select `tests/integrations/build/no-tests-shipped.test.mts` and `tests/integrations/build/vendored.test.mts`.
 
 #### Scenario: Script name map
 - **WHEN** the changed list contains `scripts/build.mts`
@@ -281,7 +288,7 @@ A change to `tests/support/isolate-home.mts`, which every test loads, SHALL sele
 
 #### Scenario: The isolation file changes
 - **WHEN** the changed list contains `tests/support/isolate-home.mts`
-- **THEN** the plan runs every unit test and, in full mode, every integration test
+- **THEN** the plan selects every unit test and, in full mode, every integration test
 
 ### Requirement: The verify gate keeps a pass record
 Inside a git work tree, `scripts/verify.mts` SHALL keep a pass record in `<git dir>/verify-cache/` of the worktree it runs in, or in `VERIFY_CACHE_DIR` when set. A unit is one test file, one file named in a Biome check, or one other check. Each run SHALL first snapshot the SHA-1 of every tracked or untracked, not ignored file and the Node version, and SHALL record each unit that passes against that snapshot.

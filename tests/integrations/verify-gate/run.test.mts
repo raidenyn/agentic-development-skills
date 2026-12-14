@@ -1,14 +1,15 @@
 // runCommand (design D3 "Cleanup", D5 "Every run") with the direct child_process spawn, which puts
 // each child in its own process group (detached: true) like the supervisor does.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ASSETS } from '../../support/assets.mts';
-import { directSpawn, until } from '../../support/process.mts';
+import { fakeClock, untilPending } from '../../support/clock.mts';
+import { directSpawn, HANG_GUARD_MS, until } from '../../support/process.mts';
 
 const { runCommand } = await import(pathToFileURL(join(ASSETS.verifyGate, 'lib', 'run.mjs')).href);
 const { emptyPhaseFile, localLock, runGate } = await import(
@@ -38,7 +39,95 @@ const base = (extra: any) => ({
 });
 
 // A shell that starts `sleep 30` in the background, records its pid, then waits on it.
-const sleeper = (pidFile: any) => ['/bin/sh', '-c', `sleep 30 & echo $! > "${pidFile}"; wait`];
+const sleeper = (pidFile: any) => ['/bin/sh', '-c', `sleep 300 & echo $! > "${pidFile}"; wait`];
+
+// A spawn that starts no process of its own: it reports the real group `pgid` once the run's limit
+// or abort cancels it, the way a child that has not finished does. The group is started by the test.
+const spawnOnAbort =
+  (pgid: number) =>
+  (_argv: readonly string[], opts: any): Promise<any> =>
+    new Promise((resolve) => {
+      opts.signal.addEventListener('abort', () =>
+        resolve({ code: null, signal: null, pgid, timedOut: false, truncated: false, stdout: '', stderr: '' }),
+      );
+    });
+
+test('timeout kills the process group', async () => {
+  const dir = scratch();
+  const pidFile = join(dir, 'pid');
+  let pgid = 0;
+  try {
+    const clock = fakeClock(Date.now());
+    // A real group whose leader waits on `sleep 30`; the run's timeout is the only timer that fires.
+    const [shell, ...argv] = sleeper(pidFile);
+    const group = spawn(shell as string, argv, { detached: true, stdio: 'ignore' });
+    pgid = group.pid as number;
+    await until(
+      () =>
+        existsSync(pidFile) &&
+        readFileSync(pidFile, 'utf8').endsWith('\n') &&
+        alive(Number(readFileSync(pidFile, 'utf8'))),
+      HANG_GUARD_MS,
+      'the sleeper',
+    );
+    const r: any = await clock.run(
+      runCommand(base({ spawn: spawnOnAbort(pgid), argv: ['noop'], timeoutMs: 300, clock })),
+    );
+    assert.equal(r.exitKind, 'timeout');
+    assert.equal(r.timedOut, true);
+    const pid = Number(readFileSync(pidFile, 'utf8'));
+    await until(() => !alive(pid), HANG_GUARD_MS, 'the background child to end');
+    assert.equal(alive(pid), false, 'the background child is gone');
+  } finally {
+    if (pgid) {
+      try {
+        process.kill(-pgid, 'SIGKILL');
+      } catch {}
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a group member that ignores SIGTERM gets SIGKILL before the cleanup deadline', async () => {
+  const dir = scratch();
+  const pidFile = join(dir, 'pid');
+  let pgid = 0;
+  try {
+    const clock = fakeClock(Date.now());
+    // Only SIGKILL can end a member that traps SIGTERM, and it outlives the hang guard otherwise.
+    const group = spawn(
+      '/bin/sh',
+      ['-c', `(trap '' TERM; exec sleep 300) >/dev/null 2>&1 & echo $! > "${pidFile}"; wait`],
+      {
+        detached: true,
+        stdio: 'ignore',
+      },
+    );
+    pgid = group.pid as number;
+    await until(
+      () =>
+        existsSync(pidFile) &&
+        readFileSync(pidFile, 'utf8').endsWith('\n') &&
+        alive(Number(readFileSync(pidFile, 'utf8'))),
+      HANG_GUARD_MS,
+      'the TERM-trapping member',
+    );
+    const r: any = await clock.run(
+      runCommand(base({ spawn: spawnOnAbort(pgid), argv: ['noop'], timeoutMs: 200, clock })),
+    );
+    assert.equal(r.exitKind, 'timeout');
+    const member = Number(readFileSync(pidFile, 'utf8'));
+    await until(() => !alive(member), HANG_GUARD_MS, 'the group to end');
+    assert.equal(alive(member), false, 'SIGKILL reached the TERM-trapping member');
+  } finally {
+    if (pgid) {
+      try {
+        process.kill(-pgid, 'SIGKILL');
+      } catch {}
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test('abort kills the group and resolves after exit', async () => {
   const dir = scratch();
@@ -101,39 +190,6 @@ test('a signal exit reports the real signal name', async () => {
   assert.equal(r.code, null);
 });
 
-test('timeout kills the process group', async () => {
-  const dir = scratch();
-  try {
-    const pidFile = join(dir, 'pid');
-    const t0 = Date.now();
-    const r = await runCommand(base({ argv: sleeper(pidFile), timeoutMs: 300 }));
-    assert.equal(r.exitKind, 'timeout');
-    assert.equal(r.timedOut, true);
-    assert.ok(Date.now() - t0 < 5000);
-    const pid = Number(readFileSync(pidFile, 'utf8'));
-    assert.equal(alive(pid), false, 'the sleep 30 child is gone');
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test('a group member that ignores SIGTERM gets SIGKILL before the cleanup deadline', async () => {
-  const dir = scratch();
-  try {
-    const pidFile = join(dir, 'pid');
-    const argv = ['/bin/sh', '-c', `(trap '' TERM; exec sleep 30) >/dev/null 2>&1 & echo $! > "${pidFile}"; wait`];
-    const t0 = Date.now();
-    const r = await runCommand(base({ argv, timeoutMs: 200, deadline: t0 + 200, cleanupDeadline: t0 + 2500 }));
-    const took = Date.now() - t0;
-    assert.equal(r.exitKind, 'timeout');
-    const pid = Number(readFileSync(pidFile, 'utf8'));
-    assert.equal(alive(pid), false, 'SIGKILL reached it');
-    assert.ok(took >= 1000 && took < 2500, `escalated within the cleanup deadline (${took} ms)`);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
 test('ENOENT gives spawnError naming the command', async () => {
   const r = await runCommand(base({ argv: ['no-such-command-xyz', 'arg'] }));
   assert.equal(r.exitKind, 'spawn-error');
@@ -179,7 +235,7 @@ const gateBase = (dir: string, extra: any) => ({
   repoRoot: dir,
   trigger: 'turn-end',
   stateDir: dir,
-  deadline: Date.now() + 20_000,
+  deadline: Date.now() + HANG_GUARD_MS,
   contentKey: async () => contentKey('t1'),
   changedFiles,
   ...extra,
@@ -188,21 +244,33 @@ const gateBase = (dir: string, extra: any) => ({
 test('durationMs excludes the gate lock wait', async () => {
   const dir = scratch();
   try {
+    const START = Date.now();
+    const LOCK_WAIT_MS = 2000;
+    const RUN_MS = 500;
+    const clock = fakeClock(START);
     const held = await localLock.acquire(dir);
     assert.ok(held, 'the lock was taken');
-    const released = new Promise<void>((resolve) => {
-      setTimeout(() => {
-        held.release().then(resolve);
-      }, 2000);
-    });
-    const t0 = Date.now();
-    const r = await runGate(
-      gateBase(dir, { config: { command: [process.execPath, '-e', 'setTimeout(() => {}, 550)'] } }),
-    );
-    await released;
+    // The gate's command resolves only when the clock advances, and its duration comes from the
+    // same reading, so the lock wait before it cannot be counted.
+    let released = false;
+    let beganAfterRelease: boolean | undefined;
+    const runCommand = () =>
+      new Promise((resolve) => {
+        beganAfterRelease = released;
+        clock.setTimer(
+          () => resolve({ code: 0, exitKind: 'exit', signal: null, timedOut: false, spawnError: null, tail: '' }),
+          RUN_MS,
+        );
+      });
+    const run = runGate(gateBase(dir, { clock, elapsedNow: clock.now, runCommand, config: { command: ['x'] } }));
+    await untilPending(clock, 1); // the poll timer: the gate found the lock held
+    await clock.advance(LOCK_WAIT_MS); // the gate polls the lock while another run holds it
+    released = true;
+    await held.release();
+    const r: any = await clock.run(run);
     assert.equal(r.status, 'passed');
-    assert.ok(Date.now() - t0 >= 2000, 'the run waited for the lock');
-    assert.ok(r.durationMs >= 500 && r.durationMs < 2000, `duration ${r.durationMs} ms excludes the wait`);
+    assert.equal(r.durationMs, RUN_MS, 'the lock wait is not part of the duration');
+    assert.equal(beganAfterRelease, true, 'the run began only after the lock was released');
     assert.equal(r.exitKind, 'exit');
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -274,51 +342,59 @@ test('a phase file that cannot be created leaves VERIFY_PHASES_FILE unset', asyn
 test('an aborted run still reports durationMs and exitKind aborted', async () => {
   const dir = scratch();
   try {
+    const clock = fakeClock(Date.now());
     const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), 200);
-    const t0 = Date.now();
-    const r = await runGate(
-      gateBase(dir, {
-        signal: ctl.signal,
-        config: { command: [process.execPath, '-e', 'setTimeout(() => {}, 5000)'] },
-      }),
+    let began!: () => void;
+    const started = new Promise<void>((resolve) => (began = resolve));
+    // The command starts, then aborting it ends the run 200 ms of clock time later.
+    const runCommand = (opts: any) => {
+      began();
+      return new Promise((resolve) => {
+        opts.signal.addEventListener('abort', () => {
+          clock.setTimer(
+            () =>
+              resolve({ code: null, exitKind: 'aborted', signal: null, timedOut: false, spawnError: null, tail: '' }),
+            200,
+          );
+        });
+      });
+    };
+    const run = runGate(
+      gateBase(dir, { clock, elapsedNow: clock.now, runCommand, signal: ctl.signal, config: { command: ['x'] } }),
     );
-    clearTimeout(timer);
+    await started;
+    ctl.abort();
+    const r: any = await clock.run(run);
     assert.equal(r.status, 'failed');
     assert.equal(r.aborted, true);
     assert.equal(r.exitKind, 'aborted');
-    assert.ok(r.durationMs >= 100 && r.durationMs < 5000, `duration ${r.durationMs} ms covers the started command`);
-    assert.ok(Date.now() - t0 >= 150, 'the abort happened after the command started');
+    assert.equal(r.durationMs, 200, 'the duration is the run time the clock advanced');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test('a FIFO at the phase path does not block the reader', (t) => {
+test('a FIFO at the phase path does not block the reader', { timeout: HANG_GUARD_MS }, (t) => {
   if (process.platform === 'win32') return t.skip('mkfifo is POSIX only');
   const dir = scratch();
   try {
     const fifo = join(dir, 'phases.jsonl');
     const made = spawnSync('mkfifo', [fifo]);
     if (made.error || made.status !== 0) return t.skip('mkfifo is not available');
-    const t0 = Date.now();
     assert.equal(readPhases(fifo), undefined);
-    assert.ok(Date.now() - t0 < 1000, 'returned without a writer');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test('a FIFO at the phase path is replaced before the run, never written through', (t) => {
+test('a FIFO at the phase path is replaced before the run, never written through', { timeout: HANG_GUARD_MS }, (t) => {
   if (process.platform === 'win32') return t.skip('mkfifo is POSIX only');
   const dir = scratch();
   try {
     const fifo = join(dir, 'phases.jsonl');
     const made = spawnSync('mkfifo', [fifo]);
     if (made.error || made.status !== 0) return t.skip('mkfifo is not available');
-    const t0 = Date.now();
     assert.equal(emptyPhaseFile(fifo), fifo);
-    assert.ok(Date.now() - t0 < 1000, 'returned without a writer');
     assert.equal(statSync(fifo).isFile(), true, 'the FIFO became a regular file');
     assert.equal(readFileSync(fifo, 'utf8'), '', 'the run starts with an empty file');
   } finally {

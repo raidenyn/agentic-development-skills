@@ -7,9 +7,11 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { ASSETS } from '../../support/assets.mts';
+import { fakeClock, untilPending } from '../../support/clock.mts';
 import { linkedWorktree, tempRepo } from '../../support/temp.mts';
-import { until } from '../../support/process.mts';
+import { HANG_GUARD_MS, until, guardDeadlines } from '../../support/process.mts';
 import { installBoth, verifyRepo } from '../../support/verify.mts';
+import { heldClockEnv, release, slowClockEnv } from '../../support/test-clock.mts';
 
 const { main, closeAll, onSignal } = await import(pathToFileURL(join(ASSETS.hookRuntime, 'claude.mjs')).href);
 const { installTool } = await import(pathToFileURL(join(ASSETS.hookRuntime, 'lib', 'install.mjs')).href);
@@ -57,7 +59,8 @@ const TRAP_SH = 'trap "" TERM\necho $$ > "$PGID_FILE"\nsleep 30\n';
 
 // ---- onSignal, in process ------------------------------------------------------------------------
 
-test('onSignal releases a pending result before it closes, then exits 0', async () => {
+test('onSignal releases a pending result before it closes, then exits 0', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000 });
   const order: any = [];
   let exitCode: any;
   await onSignal({
@@ -68,7 +71,7 @@ test('onSignal releases a pending result before it closes, then exits 0', async 
     },
     closeAll: async (opts: any) => {
       order.push('close');
-      assert.ok(opts.cleanupDeadline > Date.now(), 'a cleanup deadline was passed');
+      assert.equal(opts.cleanupDeadline, 5_500, 'the cleanup deadline is 4.5 s ahead');
     },
     exit: (code: any) => {
       exitCode = code;
@@ -95,24 +98,29 @@ test('onSignal with no pending result closes and exits 0', async () => {
 });
 
 test('onSignal bounds a release that never settles at about 1 s', async () => {
-  const t0 = Date.now();
+  const clock = fakeClock(Date.now());
   let closed = false;
-  await onSignal({
+  const signalled = onSignal({
     pending: { release: () => new Promise(() => {}) },
     closeAll: async () => {
       closed = true;
     },
     exit: () => {},
+    clock: clock.timers,
   });
-  const elapsed = Date.now() - t0;
+  await untilPending(clock, 1);
+  await clock.advance(999);
+  assert.equal(closed, false, 'the release bound had not elapsed yet');
+  await clock.advance(1);
+  await signalled;
   assert.equal(closed, true, 'closeAll ran once the release bound passed');
-  assert.ok(elapsed >= 950, `release was allowed about 1 s (${elapsed} ms)`);
-  assert.ok(elapsed < 1500, `the bound is about 1 s (${elapsed} ms)`);
 });
 
 // ---- main() installs no listeners ---------------------------------------------------------------
 
-test('main() in process installs no SIGTERM listener', async () => {
+test('main() in process installs no SIGTERM listener', async (t) => {
+  // Held timers: neither the 2 s load budget nor the work budget of this in-process run can expire.
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const r = await tempRepo();
   cleanups.push(r.cleanup);
   const src = join(r.dir, '.git', 'src-test-handler');
@@ -138,11 +146,19 @@ test('main() in process installs no SIGTERM listener', async () => {
 
 // ---- the spawned entry against process groups --------------------------------------------------
 
-function spawnEntry(repo: any, { env = {}, payload }: { env?: Record<string, string>; payload?: unknown } = {}) {
+// The default slow clock keeps the load and work budgets from expiring before the work is done.
+function spawnEntry(
+  repo: any,
+  {
+    env = {},
+    payload,
+    clock = slowClockEnv(),
+  }: { env?: Record<string, string>; payload?: unknown; clock?: Record<string, string> } = {},
+) {
   const child = spawn(process.execPath, [CLAUDE_MJS], {
     cwd: repo,
     detached: true,
-    env: { ...process.env, CLAUDE_PROJECT_DIR: repo, ...env },
+    env: { ...process.env, CLAUDE_PROJECT_DIR: repo, ...clock, ...env },
     stdio: ['pipe', 'pipe', 'pipe'],
   });
   groups.add(child.pid!);
@@ -208,14 +224,17 @@ test("the next run reaps the dead entry's recorded group before it runs", async 
 test('SIGTERM exits 0 with empty stdout, kills the group and releases the lock', async () => {
   const r = await fixtureRepo();
   const payload = stopPayload(r.dir);
+  const clockFile = join(r.gitDir, 'clock');
   const entry = spawnEntry(r.dir, {
     env: { PGID_FILE: join(r.gitDir, 'verify.pgid') },
     payload,
+    clock: heldClockEnv(clockFile),
   });
   const pgid = await startedGroup(r);
+  release(clockFile, 0);
   entry.child.kill('SIGTERM');
-  const res = await Promise.race([entry.exited, timeout(6000)]);
-  assert.notEqual(res, 'timeout', 'the entry exited within 6 s');
+  const res = await Promise.race([entry.exited, timeout(HANG_GUARD_MS)]);
+  assert.notEqual(res, 'timeout', 'the entry exited');
   assert.equal(res.code, 0, entry.out.stderr);
   assert.equal(entry.out.stdout, '', 'a signalled hook prints nothing');
   assert.equal(groupAlive(pgid), false, 'the verify group is gone');
@@ -230,19 +249,20 @@ test('SIGTERM exits 0 with empty stdout, kills the group and releases the lock',
   assert.deepEqual(blocks?.charges ?? [], [], 'the interrupted turn end charged nothing');
 });
 
-test('SIGTERM kills a group that traps SIGTERM, and the process exits within 5 s', async () => {
+test('SIGTERM kills a group that traps SIGTERM', async () => {
   const r = await fixtureRepo({ script: TRAP_SH, name: 'verify-trap.sh' });
+  const clockFile = join(r.gitDir, 'clock');
   const entry = spawnEntry(r.dir, {
     env: { PGID_FILE: join(r.gitDir, 'verify.pgid') },
     payload: stopPayload(r.dir),
+    clock: heldClockEnv(clockFile),
   });
   const pgid = await startedGroup(r);
-  const t0 = Date.now();
+  release(clockFile, 0);
   entry.child.kill('SIGTERM');
-  const res = await Promise.race([entry.exited, timeout(5000)]);
-  assert.notEqual(res, 'timeout', 'the entry exited within 5 s');
+  const res = await Promise.race([entry.exited, timeout(HANG_GUARD_MS)]);
+  assert.notEqual(res, 'timeout', 'the entry exited');
   assert.equal(res.code, 0, entry.out.stderr);
-  assert.ok(Date.now() - t0 < 5000, `took ${Date.now() - t0} ms`);
   assert.equal(groupAlive(pgid), false, 'SIGKILL reached the group that ignored SIGTERM');
 });
 
@@ -268,7 +288,7 @@ test('SIGTERM before the payload: the listeners are already installed and the ex
   const entry = spawnEntry(r.dir, { env: { PGID_FILE: join(r.gitDir, 'verify.pgid') } });
   await until(() => listenersInstalled(entry.child.pid), 5000, 'the entry to install its signal listeners');
   entry.child.kill('SIGTERM');
-  const res = await Promise.race([entry.exited, timeout(4000)]);
+  const res = await Promise.race([entry.exited, timeout(HANG_GUARD_MS)]);
   assert.notEqual(res, 'timeout');
   assert.equal(res.code, 0, entry.out.stderr);
   assert.equal(entry.out.stdout, '');
@@ -288,6 +308,7 @@ async function handlerRepo(source: any) {
   const r = await tempRepo();
   cleanups.push(r.cleanup);
   installHandler(r.dir, source);
+  guardDeadlines(r.dir);
   return r;
 }
 
@@ -295,10 +316,13 @@ const ARMED_STUCK = `
   import { writeFileSync } from 'node:fs';
   import { join } from 'node:path';
   export default {
-    name: 'test-handler', events: ['tool.before'], timeouts: { 'tool.before': 20000 },
-    handle(e, c) {
-      writeFileSync(join(c.repoRoot, 'armed.txt'), '1');
+    name: 'test-handler', events: ['tool.before'], timeouts: { 'tool.before': ${HANG_GUARD_MS} },
+    proofs: { sync: () => null },
+    async handle(e, c) {
       c.failClosed('R');
+      // Answered by the main thread after it read the fail-closed message, so the marker follows it.
+      await c.proof('sync');
+      writeFileSync(join(c.repoRoot, 'armed.txt'), '1');
       return new Promise(() => {});
     },
   };
@@ -308,13 +332,13 @@ const armedPayload = (root: any) =>
 
 test('signal after arming prints the deny', async () => {
   const r = await handlerRepo(ARMED_STUCK);
-  const entry = spawnEntry(r.dir, { payload: armedPayload(r.dir) });
+  const clockFile = join(r.dir, '.git', 'clock');
+  const entry = spawnEntry(r.dir, { payload: armedPayload(r.dir), clock: heldClockEnv(clockFile) });
   await until(() => existsSync(join(r.dir, 'armed.txt')), 5000, 'the handler to arm');
-  // Let the fail-closed message reach the main thread before the signal.
-  await new Promise((resolve) => setTimeout(resolve, 150));
+  release(clockFile, 0);
   entry.child.kill('SIGTERM');
-  const res = await Promise.race([entry.exited, timeout(6000)]);
-  assert.notEqual(res, 'timeout', 'the entry exited within 6 s');
+  const res = await Promise.race([entry.exited, timeout(HANG_GUARD_MS)]);
+  assert.notEqual(res, 'timeout', 'the entry exited');
   assert.equal(res.code, 0, entry.out.stderr);
   const json = JSON.parse(entry.out.stdout);
   assert.equal(json.hookSpecificOutput.permissionDecision, 'deny');
@@ -332,8 +356,8 @@ test('delegated crash after arming prints the deny', async () => {
     env: { HOOK_RUNTIME_TEST_REJECT_AFTER_ARM: 'arm' },
     payload: armedPayload(wt.dir),
   });
-  const res = await Promise.race([entry.exited, timeout(6000)]);
-  assert.notEqual(res, 'timeout', 'the entry exited within 6 s');
+  const res = await Promise.race([entry.exited, timeout(HANG_GUARD_MS)]);
+  assert.notEqual(res, 'timeout', 'the entry exited');
   assert.equal(res.code, 0, entry.out.stderr);
   const json = JSON.parse(entry.out.stdout);
   assert.equal(json.hookSpecificOutput.permissionDecision, 'deny');

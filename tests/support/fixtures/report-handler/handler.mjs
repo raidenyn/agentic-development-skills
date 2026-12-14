@@ -2,7 +2,7 @@
 // so the telemetry tests can prove a handler report is sent after the hook's output.
 export default {
   name: 'report-fixture',
-  events: ['session.start'],
+  events: ['session.start', 'turn.end'],
   handle(event, ctx) {
     ctx.report?.([
       {

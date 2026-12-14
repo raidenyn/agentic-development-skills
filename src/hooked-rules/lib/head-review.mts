@@ -92,7 +92,7 @@ export function repoSlug(url: string): string | null {
 
 // One call within the time left: none left, a timeout or a cut output fails the step.
 async function bounded(state: CheckState, step: string, argv: readonly string[]): Promise<RunResult> {
-  const timeoutMs = state.input.deadline - Date.now();
+  const timeoutMs = state.input.deadline - (state.input.now ?? Date.now)();
   if (timeoutMs <= 0) fail(`${step} timed out`);
   const result = await state.input.runner(argv, timeoutMs);
   if (result.timedOut) fail(`${step} timed out`);
@@ -299,7 +299,8 @@ async function check(state: CheckState): Promise<HeadReviewResult> {
 
 // Deletes the run's private refs in parallel, each within its own 500 ms after the check's end.
 async function removeRefs(state: CheckState, prefix: string): Promise<void> {
-  const timeoutMs = Math.max(1, Math.min(CLEANUP_MS, state.input.deadline + CLEANUP_AFTER_DEADLINE_MS - Date.now()));
+  const now = state.input.now ?? Date.now;
+  const timeoutMs = Math.max(1, Math.min(CLEANUP_MS, state.input.deadline + CLEANUP_AFTER_DEADLINE_MS - now()));
   await Promise.allSettled(
     ['base', 'head'].map((name) => state.input.runner(git('update-ref', '-d', `${prefix}/${name}`), timeoutMs)),
   );

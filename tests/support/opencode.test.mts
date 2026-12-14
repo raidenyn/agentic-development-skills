@@ -2,23 +2,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { fakeOpencodeCtx, fakeOpencodeServer } from './opencode.mts';
+import { HANG_GUARD_MS } from './process.mts';
 
-test('fakeOpencodeCtx buffers emits until its first subscriber, while the shared server never replays', async () => {
-  const nextWithin = (iterator: any, what: any) =>
-    new Promise<any>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error(`timed out waiting for ${what}`)), 200);
-      iterator.next().then(
-        (r: any) => {
-          clearTimeout(timer);
-          resolve(r);
-        },
-        (err: any) => {
-          clearTimeout(timer);
-          reject(err);
-        },
-      );
-    });
-
+test('fakeOpencodeCtx buffers emits until its first subscriber, while the shared server never replays', {
+  timeout: HANG_GUARD_MS,
+}, async () => {
   const f = fakeOpencodeCtx('/repo', { sessions: { s1: { id: 's1' } } });
   f.emit('session.created', 's1');
   f.emit('session.execution.started', 's1');
@@ -28,7 +16,7 @@ test('fakeOpencodeCtx buffers emits until its first subscriber, while the shared
   const seen = [];
   const iterator = stream[Symbol.asyncIterator]();
   for (let i = 0; i < 3; i++) {
-    const r = await nextWithin(iterator, `buffered event ${i + 1}`);
+    const r = await iterator.next();
     if (r.done) break;
     seen.push(r.value.type);
   }
@@ -40,12 +28,20 @@ test('fakeOpencodeCtx buffers emits until its first subscriber, while the shared
   server.emit('session.created', 's1');
   const lateController = new AbortController();
   const late = c.ctx.event.subscribe({ signal: lateController.signal });
-  const first = await Promise.race([
-    late.next().then((r: any) => (r.done ? 'none' : r.value.type)),
-    new Promise((r) => setTimeout(() => r('none'), 20)),
-  ]);
+  let first: string | undefined;
+  late.next().then(
+    (r: any) => {
+      first = r.done ? 'none' : r.value.type;
+    },
+    () => {
+      first = 'error';
+    },
+  );
+  // A few setImmediate turns settle a queued event without a real sleep: the shared server replays
+  // nothing, so the iterator stays pending and `first` stays undefined.
+  for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r));
   lateController.abort();
-  assert.equal(first, 'none', 'the shared server does not replay');
+  assert.equal(first, undefined, 'the shared server does not replay');
 });
 
 test('emit takes an explicit created value and omits it for null', async () => {

@@ -6,10 +6,15 @@ import { after, test } from 'node:test';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { readHarnessConfig } from '../../../src/shared/lib/config.mts';
 import { ASSETS } from '../../support/assets.mts';
 import { fakeOpencodeCtx, fakeOpencodeServer } from '../../support/opencode.mts';
-import { runNode, until } from '../../support/process.mts';
+import { HANG_GUARD_MS, runNode, until } from '../../support/process.mts';
 import { installBoth, markAgentEdited, toolStateDir, verifyRepo } from '../../support/verify.mts';
+import { slowClockEnv, withStretchedTimers, stretchChildTimeouts } from '../../support/test-clock.mts';
+
+// This file runs shipped code itself: load must not cut off the gate's 2 s git calls.
+stretchChildTimeouts();
 
 const { createOpencodePlugin } = await import(
   pathToFileURL(join(ASSETS.hookRuntime, 'lib', 'opencode-adapter.mjs')).href
@@ -38,7 +43,11 @@ async function installed() {
 function stop(r: any, { agent, env = {} }: { agent?: string; env?: Record<string, string> } = {}) {
   const p = { ...STOP, cwd: r.dir, background_tasks: [] };
   if (agent) Object.assign(p, { hook_event_name: 'SubagentStop', agent_id: agent, agent_type: 'general-purpose' });
-  return runNode(CLAUDE_MJS, [], { cwd: r.dir, input: JSON.stringify(p), env: { CLAUDE_PROJECT_DIR: r.dir, ...env } });
+  return runNode(CLAUDE_MJS, [], {
+    cwd: r.dir,
+    input: JSON.stringify(p),
+    env: { CLAUDE_PROJECT_DIR: r.dir, ...slowClockEnv(), ...env },
+  });
 }
 const out = (res: any) => (res.stdout ? JSON.parse(res.stdout) : null);
 
@@ -92,7 +101,7 @@ test('an Edit outside editFiles prints nothing and traces edit-skipped', async (
   const res = await runNode(CLAUDE_MJS, [], {
     cwd: r.dir,
     input,
-    env: { CLAUDE_PROJECT_DIR: r.dir, AGENT_HARNESS_TRACE: '1' },
+    env: { CLAUDE_PROJECT_DIR: r.dir, AGENT_HARNESS_TRACE: '1', ...slowClockEnv() },
   });
   assert.equal(res.code, 0, res.stderr);
   assert.equal(res.stdout, '');
@@ -127,7 +136,7 @@ test('a no-change Stop prints nothing and its trace line says no-change', async 
 
 async function opencode(r: any, { synthetic }: { synthetic?: (args: any) => unknown } = {}) {
   const f = fakeOpencodeCtx(r.dir, { sessions: SESSIONS, synthetic });
-  const dispose = await createOpencodePlugin().setup(f.ctx);
+  const dispose = await withStretchedTimers(() => createOpencodePlugin().setup(f.ctx));
   let done = false;
   const close = async () => {
     if (!done) {
@@ -153,7 +162,7 @@ const turn = (emit: any, sid: any) => {
  */
 async function onServer(server: any, dir: any, opts: any = {}, pluginOpts: any = {}) {
   const f = server.ctx(dir, opts);
-  return { ...f, dispose: await createOpencodePlugin(pluginOpts).setup(f.ctx) };
+  return { ...f, dispose: await withStretchedTimers(() => createOpencodePlugin(pluginOpts).setup(f.ctx)) };
 }
 
 // Holds the adapter's 2000 ms lookup budget so a controlled `get` is genuinely the read that drives
@@ -202,7 +211,7 @@ function heldGet(server: any, sid: any) {
   };
 }
 
-/** Waits until `read()` has returned the same value for `ms`, so a detached run that starts late is counted. */
+/** A quiet window: waits until `read()` has returned the same value for `ms`, so a second run is counted. */
 async function unchanged(read: any, ms = 500) {
   let last = read();
   let since = Date.now();
@@ -288,15 +297,14 @@ test("OpenCode: one server, two checkouts: a failing B never blocks A's session"
     );
     await until(() => a.passRecord() !== null, 15000, "A's pass");
     // Both own turns are done and both foreign lookups are in flight; release them. Their settlement is
-    // each foreign turn end's only await before its ownership branch, so after one macrotask the
-    // adapter has consumed the result; a wrong-instance run starts at once and the quiet window stays
-    // as the final backstop.
+    // each foreign turn end's only await before its ownership branch. The wait below is a hang guard for
+    // B's one check; the quiet window only confirms that no second run follows.
     await until(() => bCtx.calls.get.includes(SA) && aCtx.calls.get.includes(SB), 15000, 'both foreign lookups');
     aGet.release();
     bGet.release();
     await until(() => bCtx.calls.settled.includes(SA), 15000, "B's ownership decision for A's session");
     await until(() => aCtx.calls.settled.includes(SB), 15000, "A's ownership decision for B's session");
-    await new Promise((r) => setImmediate(r));
+    await until(() => b.log().length === 1, 15000, "B's check");
     await unchanged(() => `${a.log().length}:${b.log().length}`);
     assert.equal(
       b.log().length,
@@ -369,12 +377,13 @@ test('OpenCode: a checkout used from two folders runs verify once per turn end',
       15000,
       'the committed charge',
     );
-    // Release after the lookup is issued; its settlement proves the root passed SS's ownership branch,
-    // and one macrotask lets the adapter consume it before absence is asserted.
+    // Release after the lookup is issued; its settlement proves the root passed SS's ownership branch.
+    // The wait for the one check is a hang guard, and the quiet window only confirms that no second
+    // run follows.
     await until(() => root.calls.get.includes(CANARY), 15000, 'the root canary lookup');
     canaryGet.release();
     await until(() => root.calls.settled.includes(CANARY), 15000, "the root's SS decision");
-    await new Promise((r) => setImmediate(r));
+    await until(() => a.log().length === 1, 15000, 'the one check');
     await unchanged(() => a.log().length);
     assert.equal(
       a.log().length,
@@ -408,17 +417,18 @@ test('OpenCode: a no-change turn end writes a trace line with hostCreatedAt', as
     const p = await opencode(r);
     turn(p.emit, ROOT);
     await until(() => r.passRecord() !== null, 15000, 'a first full pass');
-    await new Promise((res) => setTimeout(res, 200));
     process.env.AGENT_HARNESS_TRACE = '1';
     const file = join(r.gitDir, 'agent-harness', 'hook-runtime', 'trace.jsonl');
     p.emit('session.execution.started', ROOT);
     p.emit('session.execution.succeeded', ROOT, {});
-    await until(() => existsSync(file) && readFileSync(file, 'utf8').includes('turn.end'), 10000, 'trace line');
-    const t = readFileSync(file, 'utf8')
+    // The first turn end may still be writing its own line, so wait for the line of the second.
+    const traced = () => (existsSync(file) ? readFileSync(file, 'utf8') : '');
+    await until(() => traced().includes('"verify-gate":"no-change"'), HANG_GUARD_MS, 'the no-change trace line');
+    const t = traced()
       .trim()
       .split('\n')
       .map((l) => JSON.parse(l))
-      .find((l) => l.event === 'turn.end');
+      .find((l) => l.event === 'turn.end' && l.outcomes['verify-gate'] === 'no-change');
     assert.deepEqual(t.outcomes, { 'verify-gate': 'no-change' });
     assert.equal(typeof t.hostCreatedAt, 'number');
     assert.ok(t.receivedAt <= t.settledAt);
@@ -430,30 +440,56 @@ test('OpenCode: a no-change turn end writes a trace line with hostCreatedAt', as
   }
 });
 
-test('an OpenCode handler that spawns with default settings gets 5 s of work', async () => {
+// One OpenCode turn end in a child process on the slow clock, which its worker shares: the handler's
+// deadline and its reading of the time come from the same clock. Prints the handler's answer.
+function openCodeTurn(root: string): string {
+  const url = (path: string) => JSON.stringify(pathToFileURL(path).href);
+  return [
+    `const { createOpencodePlugin } = await import(${url(join(ASSETS.hookRuntime, 'lib', 'opencode-adapter.mjs'))});`,
+    `const { fakeOpencodeCtx } = await import(${url(join(import.meta.dirname, '../../support/opencode.mts'))});`,
+    `const root = ${JSON.stringify(ROOT)};`,
+    `const f = fakeOpencodeCtx(${JSON.stringify(root)}, { sessions: { [root]: { id: root } } });`,
+    'const dispose = await createOpencodePlugin().setup(f.ctx);',
+    "f.emit('session.execution.started', root);",
+    "f.emit('session.execution.succeeded', root);",
+    'const answer = () => f.calls.synthetic.find((s) => /spawner window/.test(s.text));',
+    'while (!answer()) await new Promise((resolve) => setTimeout(resolve, 5));',
+    'process.stdout.write(answer().text);',
+    'await dispose();',
+    'process.exit(0);',
+  ].join('\n');
+}
+
+test('an OpenCode handler that spawns with default settings gets 5 s of work', {
+  timeout: HANG_GUARD_MS,
+}, async (t) => {
   const r = await installed();
+  // This test reads the default window itself, so the repo keeps no deadlines of its own.
+  const { 'hook-runtime': _guarded, ...config } = readHarnessConfig(r.dir);
+  writeFileSync(join(r.dir, '.agents', 'harness.json'), `${JSON.stringify(config, null, 2)}\n`);
   const src = join(r.gitDir, 'src-spawner');
   mkdirSync(src, { recursive: true });
   writeFileSync(join(src, 'tool.json'), JSON.stringify({ name: 'spawner', version: '0.1.0', handler: true }));
   writeFileSync(
     join(src, 'handler.mjs'),
     "export default { name: 'spawner', events: ['turn.end'],\n" +
-      '  async handle(e, c) { const room = c.deadline - Date.now(); const t0 = Date.now();\n' +
-      "    const res = await c.spawn([process.execPath, '-e', 'setTimeout(() => {}, 4000)'], { cwd: c.repoRoot });\n" +
+      '  async handle(e, c) {\n' +
+      '    const left = c.deadline - Date.now();\n' +
+      "    const res = await c.spawn([process.execPath, '-e', '0'], { cwd: c.repoRoot });\n" +
       // biome-ignore lint/suspicious/noTemplateCurlyInString: the string is shell or source text that holds ${...} on purpose
-      '    return { context: `spawner room ${room} took ${Date.now() - t0} code ${res.code}` }; } };\n',
+      '    return { context: `spawner window ${left} code ${res.code}` }; } };\n',
   );
   assert.equal(installTool({ sourceDir: src, repoRoot: r.dir }).code, 0);
-  const p = await opencode(r);
-  turn(p.emit, ROOT);
-  await until(() => p.calls.synthetic.some((s) => /spawner room/.test(s.text)), 15000, 'spawner result');
-  const text = p.calls.synthetic.find((s) => /spawner room/.test(s.text)).text;
-  const [, room, took, code] = /spawner room (\d+) took (\d+) code (\d+)/.exec(text)!;
-  assert.ok(Number(room) >= 4500 && Number(room) <= 5000, text);
-  assert.ok(Number(took) >= 3900, text);
+  const script = join(r.gitDir, 'turn.mts');
+  writeFileSync(script, openCodeTurn(r.dir));
+  const out = await runNode(script, [], { cwd: r.dir, env: slowClockEnv(), signal: t.signal });
+  assert.equal(out.code, 0, out.stderr);
+  // The turn end's own deadline is the default 5 s window, counted from the event's receipt. On the
+  // slow clock the 1 000 ms allowed for the way to the handler is 100 s of real time.
+  const [, left, code] = /spawner window (\d+) code (\d+)/.exec(out.stdout)!;
+  assert.ok(Number(left) > 4000 && Number(left) <= 5000, out.stdout);
   assert.equal(code, '0');
-  assert.doesNotMatch(text, /timed out/);
-  await p.close();
+  assert.doesNotMatch(out.stdout, /timed out/);
 });
 
 const fxClaude = (name: any, root: any) =>
@@ -472,7 +508,8 @@ const fxOpencode = (name: any, root: any) =>
 test("Claude Code: a passing edit run's output reaches additionalContext", async () => {
   const r = await installed();
   r.setOut('note from lint\n');
-  const run = (input: any) => runNode(CLAUDE_MJS, [], { cwd: r.dir, input, env: { CLAUDE_PROJECT_DIR: r.dir } });
+  const run = (input: any) =>
+    runNode(CLAUDE_MJS, [], { cwd: r.dir, input, env: { CLAUDE_PROJECT_DIR: r.dir, ...slowClockEnv() } });
   await run(fxClaude('PreToolUse-Edit', r.dir));
   writeFileSync(join(r.dir, 'README.md'), 'hello world\n');
   const res = await run(fxClaude('PostToolUse-Edit', r.dir));
@@ -507,7 +544,7 @@ const traceLines = (r: any) =>
     .map((l) => JSON.parse(l));
 
 const claudeRun = (r: any, input: any, env = {}) =>
-  runNode(CLAUDE_MJS, [], { cwd: r.dir, input, env: { CLAUDE_PROJECT_DIR: r.dir, ...env } });
+  runNode(CLAUDE_MJS, [], { cwd: r.dir, input, env: { CLAUDE_PROJECT_DIR: r.dir, ...slowClockEnv(), ...env } });
 
 test('a Read with only the verify gate loads no handler and traces the skip', async () => {
   const r = await installed();

@@ -12,6 +12,7 @@ import type { CommitCase } from '../../support/commit-cases.mts';
 import { runNode } from '../../support/process.mts';
 import type { RunResult } from '../../support/process.mts';
 import { tempRepo } from '../../support/temp.mts';
+import { childLimitsEnv } from '../../support/test-clock.mts';
 
 const CLI = join(ASSETS.commits, 'cli.mjs');
 const MESSAGE = 'message.txt';
@@ -26,10 +27,10 @@ after(async () => {
 async function lintCase(c: CommitCase): Promise<RunResult> {
   const repo = await tempRepo();
   cleanups.push(repo.cleanup);
-  if (c.mode === 'title') return runNode(CLI, ['lint', '--title', c.text], { cwd: repo.dir });
+  if (c.mode === 'title') return runNode(CLI, ['lint', '--title', c.text], { cwd: repo.dir, env: childLimitsEnv() });
   if (c.commentChar !== undefined) repo.git('config', 'core.commentChar', c.commentChar);
   await repo.write(MESSAGE, c.text);
-  return runNode(CLI, ['lint', '--file', join(repo.dir, MESSAGE)], { cwd: repo.dir });
+  return runNode(CLI, ['lint', '--file', join(repo.dir, MESSAGE)], { cwd: repo.dir, env: childLimitsEnv() });
 }
 
 /** The case's text, shortened by code point so a test name stays readable and valid. */

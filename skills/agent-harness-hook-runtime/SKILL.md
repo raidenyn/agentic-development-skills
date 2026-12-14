@@ -221,7 +221,7 @@ Host behaviour to know when you write a handler:
    - make one edit and let one turn end;
    - run `node .agents/harness/hook-runtime/cli.mjs capabilities`;
    - confirm that the handlers' effects show up and that no `hook ... failed` or `was not loaded` notice appears.
-   - For timings, set `AGENT_HARNESS_TRACE=1` and read `trace.jsonl`.
+   - For timings, set `AGENT_HARNESS_TRACE=1` and read `trace.jsonl`. `AGENT_HARNESS_SEND_BUDGET_MS` (a positive integer of ms that replaces the telemetry send windows) is for tests only; do not set it in a repo in use.
 
 ## Update
 

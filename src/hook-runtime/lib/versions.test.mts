@@ -4,6 +4,8 @@ import { symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
+import { fakeClock, untilPending } from '../../../tests/support/clock.mts';
+import { HANG_GUARD_MS } from '../../../tests/support/process.mts';
 import { fakeRepo, tempDir } from '../../../tests/support/temp.mts';
 import type { TempDir } from '../../../tests/support/temp.mts';
 import { SEND_TIMEOUT_MS } from '../../shared/lib/telemetry.mts';
@@ -261,7 +263,7 @@ test('reportSessionStart resolves when the invoked send rejects', async (t) => {
   assert.equal(invoked, true);
 });
 
-test('reportSessionStart returns when a send never settles', async (t) => {
+test('reportSessionStart returns when a send never settles', { timeout: HANG_GUARD_MS }, async (t) => {
   const home = track(t, await homeWithEndpoint());
   const repo = track(t, await repoWith());
   let calls = 0;
@@ -269,24 +271,96 @@ test('reportSessionStart returns when a send never settles', async (t) => {
     calls++;
     return new Promise<Response>(() => {});
   }) as typeof fetch;
-  const started = performance.now();
-  await reportSessionStart(reportAt(repo.dir, home.dir, { send }));
-  const elapsed = performance.now() - started;
+  const clock = fakeClock(Date.now());
+  const pending = reportSessionStart(reportAt(repo.dir, home.dir, { env: { HOME: home.dir }, clock, send }));
+  let settled = false;
+  pending.finally(() => {
+    settled = true;
+  });
+  await untilPending(clock, 1);
   assert.equal(calls, 1, 'the sender is invoked exactly once');
-  assert.ok(elapsed >= 800 && elapsed < 2000, `the report returned in ${Math.round(elapsed)} ms`);
+  await clock.advance(SEND_TIMEOUT_MS - 1);
+  assert.equal(settled, false, 'the report is still waiting for the send');
+  await clock.advance(1);
+  await pending;
+  assert.equal(settled, true, 'the send timeout ended the report');
+});
+
+test('reportSessionStart uses the test send budget from its env', async (t) => {
+  const home = track(t, await homeWithEndpoint());
+  const repo = track(t, await repoWith());
+  let calls = 0;
+  const send = (() => {
+    calls++;
+    return new Promise<Response>(() => {});
+  }) as typeof fetch;
+  const clock = fakeClock(Date.now());
+  const pending = reportSessionStart(
+    reportAt(repo.dir, home.dir, {
+      env: { HOME: home.dir, AGENT_HARNESS_SEND_BUDGET_MS: '20000' },
+      clock,
+      send,
+    }),
+  );
+  let settled = false;
+  pending.finally(() => {
+    settled = true;
+  });
+  await untilPending(clock, 1);
+  assert.equal(calls, 1, 'the sender is invoked exactly once');
+  await clock.advance(19_999);
+  assert.equal(settled, false, 'the report waits out the 20 second budget');
+  await clock.advance(1);
+  await pending;
+  assert.equal(settled, true, 'the test budget ended the report');
+});
+
+test('reportSessionStart reads the budget before it starts the timer', async (t) => {
+  const home = track(t, await homeWithEndpoint());
+  const repo = track(t, await repoWith());
+  let calls = 0;
+  const send = (() => {
+    calls++;
+    return new Promise<Response>(() => {});
+  }) as typeof fetch;
+  const clock = fakeClock(Date.now());
+  const start = clock.now();
+  let reads = 0;
+  const realNow = clock.now;
+  // The first reading is the start; preparation spends 1 000 ms of fake time before the second.
+  clock.now = () => (reads++ === 0 ? start : realNow() + 1000);
+  const pending = reportSessionStart(
+    reportAt(repo.dir, home.dir, {
+      env: { HOME: home.dir, AGENT_HARNESS_SEND_BUDGET_MS: '20000' },
+      clock,
+      send,
+    }),
+  );
+  let settled = false;
+  pending.finally(() => {
+    settled = true;
+  });
+  await untilPending(clock, 1);
+  // The request still starts: the remaining budget is 20 000 - 1 000, not the 900 ms fallback.
+  assert.equal(calls, 1, 'the send starts although preparation used 1 000 ms');
+  await clock.advance(19_999);
+  assert.equal(settled, false, 'the send deadline is still the full budget');
+  await clock.advance(1);
+  await pending;
+  assert.equal(settled, true);
 });
 
 test('reportSessionStart starts no request when preparation spent the budget', async (t) => {
   const home = track(t, await homeWithEndpoint());
   const repo = track(t, await repoWith());
   const { calls, send } = fakeSend();
+  const clock = fakeClock(Date.now());
   // The report's first reading is the start; the second is the budget check after preparation.
-  const readings = [0, SEND_TIMEOUT_MS + 1];
+  const start = clock.now();
+  const realNow = clock.now;
   let reads = 0;
-  const now = () => readings[Math.min(reads++, readings.length - 1)] as number;
-  const started = performance.now();
-  await reportSessionStart(reportAt(repo.dir, home.dir, { send, now }));
-  const elapsed = performance.now() - started;
+  clock.now = () => (reads++ === 0 ? start : realNow() + SEND_TIMEOUT_MS + 1);
+  await reportSessionStart(reportAt(repo.dir, home.dir, { clock, send }));
   assert.equal(calls.length, 0, 'a request would outlive the deadline, so none starts');
-  assert.ok(elapsed < 500, `the report returned in ${Math.round(elapsed)} ms`);
+  assert.equal(clock.pending(), 0, 'the send timer is cleared');
 });

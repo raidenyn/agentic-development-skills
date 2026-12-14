@@ -5,6 +5,7 @@
 // and not cancelled when the leader exits, and it resolves only once the group is empty.
 
 import type { SpawnOptions, SpawnResult, WorkerContext } from '../../shared/lib/handler.types.mts';
+import type { Clock } from './clock.types.mts';
 
 export type ExitKind = 'spawn-error' | 'aborted' | 'timeout' | 'signal' | 'exit';
 export interface RunOptions {
@@ -18,6 +19,8 @@ export interface RunOptions {
   cleanupDeadline?: number;
   maxBytes?: number;
   tailLines?: number;
+  /** The run's timers and readings; absent uses the real functions read per call. */
+  clock?: Clock;
 }
 export interface RunResult {
   code: number | null;
@@ -33,7 +36,10 @@ const CONFIRM_MS = 1000;
 const POLL_MS = 50;
 const MAX_TIMER_MS = 2 ** 31 - 1;
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+// The real clock, built per call so a test that replaces Date.now or the timer functions is seen.
+const realClock = (): Clock => ({ now: Date.now, setTimer: setTimeout, clearTimer: clearTimeout });
+
+const sleep = (ms: number, clock: Clock) => new Promise<void>((r) => clock.setTimer(() => r(), ms));
 const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 function groupAlive(pgid: number): boolean {
@@ -54,10 +60,15 @@ function signalGroup(pgid: number, sig: NodeJS.Signals): void {
 // Waits until the group is empty. `killStart` is when SIGTERM went out (null after a normal exit,
 // in which case leftover members get SIGTERM now). The wait is bounded by the cleanup deadline, or
 // by 1 s after SIGKILL when that is later, so a member the kernel cannot reap never hangs the gate.
-async function settleGroup(pgid: number, killStart: number | null, cleanupDeadline: number | undefined): Promise<void> {
+async function settleGroup(
+  pgid: number,
+  killStart: number | null,
+  cleanupDeadline: number | undefined,
+  clock: Clock,
+): Promise<void> {
   if (!groupAlive(pgid)) return;
   if (killStart === null) {
-    killStart = Date.now();
+    killStart = clock.now();
     signalGroup(pgid, 'SIGTERM');
   }
   const room = Number.isFinite(cleanupDeadline) ? cleanupDeadline! - killStart - CONFIRM_MS : KILL_AFTER_MS;
@@ -67,13 +78,13 @@ async function settleGroup(pgid: number, killStart: number | null, cleanupDeadli
     Number.isFinite(cleanupDeadline) ? cleanupDeadline! : killAt + KILL_AFTER_MS,
   );
   let killed = false;
-  while (groupAlive(pgid) && Date.now() < giveUpAt) {
-    if (!killed && Date.now() >= killAt) {
+  while (groupAlive(pgid) && clock.now() < giveUpAt) {
+    if (!killed && clock.now() >= killAt) {
       signalGroup(pgid, 'SIGKILL');
       killed = true;
       continue;
     }
-    await sleep(Math.max(1, Math.min(POLL_MS, killed ? POLL_MS : killAt - Date.now())));
+    await sleep(Math.max(1, Math.min(POLL_MS, killed ? POLL_MS : killAt - clock.now())), clock);
   }
 }
 
@@ -95,23 +106,25 @@ interface RunState {
   killStart: number | null;
 }
 
-function stopWith(state: RunState, ctl: AbortController, why: string): void {
+function stopWith(state: RunState, ctl: AbortController, why: string, clock: Clock): void {
   if (state.reason) return;
   state.reason = why;
-  state.killStart = Date.now();
+  state.killStart = clock.now();
   ctl.abort(new Error(why));
 }
 
 // The run's time budget: the smaller of the timeout and the time left before the hook deadline.
-function runLimit(timeoutMs: number | undefined, deadline: number | undefined): number {
+function runLimit(timeoutMs: number | undefined, deadline: number | undefined, clock: Clock): number {
   return Math.min(
     Number.isFinite(timeoutMs) && timeoutMs! > 0 ? timeoutMs! : Infinity,
-    Number.isFinite(deadline) ? deadline! - Date.now() : Infinity,
+    Number.isFinite(deadline) ? deadline! - clock.now() : Infinity,
   );
 }
 
-function startTimer(stop: (why: string) => void, limit: number): NodeJS.Timeout | null {
-  return Number.isFinite(limit) ? setTimeout(() => stop('timeout'), Math.min(MAX_TIMER_MS, Math.max(0, limit))) : null;
+function startTimer(stop: (why: string) => void, limit: number, clock: Clock): unknown {
+  return Number.isFinite(limit)
+    ? clock.setTimer(() => stop('timeout'), Math.min(MAX_TIMER_MS, Math.max(0, limit)))
+    : null;
 }
 
 const spawnTimeoutMs = (limit: number): number | undefined =>
@@ -148,12 +161,13 @@ export async function runCommand({
   cleanupDeadline,
   maxBytes = 1048576,
   tailLines = 60,
+  clock = realClock(),
 }: RunOptions): Promise<RunResult> {
   const ctl = new AbortController();
   const state: RunState = { reason: null, killStart: null };
-  const stop = (why: string) => stopWith(state, ctl, why);
-  const limit = runLimit(timeoutMs, deadline);
-  const timer = startTimer(stop, limit);
+  const stop = (why: string) => stopWith(state, ctl, why, clock);
+  const limit = runLimit(timeoutMs, deadline, clock);
+  const timer = startTimer(stop, limit, clock);
   const onAbort = () => stop('aborted');
   if (signal?.aborted) onAbort();
   else signal?.addEventListener('abort', onAbort, { once: true });
@@ -165,13 +179,13 @@ export async function runCommand({
     maxBytes,
     timeoutMs: spawnTimeoutMs(limit),
   });
-  clearTimeout(timer as NodeJS.Timeout);
+  clock.clearTimer(timer);
   signal?.removeEventListener('abort', onAbort);
   if (res?.timedOut && !state.reason) {
     state.reason = 'timeout';
-    state.killStart = Date.now();
+    state.killStart = clock.now();
   }
-  if (res?.pgid) await settleGroup(res.pgid, state.killStart, cleanupDeadline);
+  if (res?.pgid) await settleGroup(res.pgid, state.killStart, cleanupDeadline, clock);
 
   const exitKind = exitKindOf(spawnError, state.reason, res);
   return {

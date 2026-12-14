@@ -19,13 +19,15 @@ export type Runner = (argv: readonly string[], timeoutMs: number) => Promise<Run
 // The input of one head-review check. `selector` is the PR number, URL or branch (null: the current
 // branch's PR); `ghRepo` the `owner/name` passed to `gh -R` (null: `gh` reads `GH_REPO` or the
 // checkout); `deadline` the epoch ms by which every call must end; `ciDraftPass` makes a draft PR
-// pass with a notice. Type-only: never emitted.
+// pass with a notice; `now` reads the deadline, absent reads `Date.now` per call. Type-only: never
+// emitted.
 export type HeadReviewInput = {
   selector: string | null;
   ghRepo: string | null;
   runner: Runner;
   deadline: number;
   ciDraftPass: boolean;
+  now?: () => number;
 };
 
 // The outcome of one head-review check: a pass, with a notice when the check did not apply, or a

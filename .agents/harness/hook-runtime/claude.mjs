@@ -111,16 +111,19 @@ export async function closeAll(opts = {}) {
 
 // Delivers nothing more when the host signals the hook: release a result that was not written yet
 // (bounded at 1 s), then close the runtimes with a 4.5 s cleanup deadline and exit 0.
-export async function onSignal({ pending: undelivered, closeAll: close, exit }) {
+export async function onSignal({ pending: undelivered, closeAll: close, exit, clock }) {
   const release = undelivered?.release;
   if (release) {
+    // The 1 s release bound runs on the given clock; the 4.5 s cleanup deadline stays real because it
+    // is only exercised across processes (design D1, Context).
+    const bound = clock ?? { now: Date.now, setTimer: setTimeout, clearTimer: clearTimeout };
     await new Promise((resolve) => {
-      const t = setTimeout(resolve, 1000);
+      const t = bound.setTimer(resolve, 1000);
       Promise.resolve()
         .then(release)
         .catch(() => {})
         .finally(() => {
-          clearTimeout(t);
+          bound.clearTimer(t);
           resolve();
         });
     });
@@ -323,7 +326,14 @@ async function dispatchEvent(state, opts) {
     state.handlers = handlers;
     state.orphaned = handlers;
     const handlersLoadedAt = opts.now();
-    const runtime = createRuntime({ repoRoot: opts.repoRoot, host: HOST, handlers, problems, now: opts.now });
+    const runtime = createRuntime({
+      repoRoot: opts.repoRoot,
+      host: HOST,
+      handlers,
+      problems,
+      now: opts.now,
+      env: opts.env,
+    });
     runtimes.add(runtime);
     state.orphaned = undefined;
     state.merged = await runtime.dispatch(opts.event, {

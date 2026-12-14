@@ -6,8 +6,9 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, symlink
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ASSETS } from '../../support/assets.mts';
-import { runNode } from '../../support/process.mts';
+import { runNode, guardDeadlines } from '../../support/process.mts';
 import { tempRepo } from '../../support/temp.mts';
+import { slowClockEnv } from '../../support/test-clock.mts';
 
 const { CLAUDE_EVENTS, crashOutput, toEvent, toOutput } = await import(
   pathToFileURL(join(ASSETS.hookRuntime, 'lib', 'claude-adapter.mjs')).href
@@ -384,16 +385,25 @@ async function repoWithHandler(source: any, { name = 'test-handler' } = {}) {
   writeFileSync(join(src, 'tool.json'), JSON.stringify({ name, version: '0.1.0', handler: true }));
   writeFileSync(join(src, 'handler.mjs'), source);
   assert.equal(installTool({ sourceDir: src, repoRoot: r.dir }).code, 0);
+  guardDeadlines(r.dir);
   return r;
 }
 
 const run = (r: any, payload: any, env = {}) =>
-  runNode(CLAUDE_MJS, [], { cwd: r.dir, input: JSON.stringify(payload), env: { CLAUDE_PROJECT_DIR: r.dir, ...env } });
+  runNode(CLAUDE_MJS, [], {
+    cwd: r.dir,
+    input: JSON.stringify(payload),
+    env: { CLAUDE_PROJECT_DIR: r.dir, ...slowClockEnv(), ...env },
+  });
 
 test('claude.mjs exits 0 with empty stdout on invalid stdin', async () => {
   const r = await tempRepo();
   cleanups.push(r.cleanup);
-  const out = await runNode(CLAUDE_MJS, [], { cwd: r.dir, input: 'not json', env: { CLAUDE_PROJECT_DIR: r.dir } });
+  const out = await runNode(CLAUDE_MJS, [], {
+    cwd: r.dir,
+    input: 'not json',
+    env: { CLAUDE_PROJECT_DIR: r.dir, ...slowClockEnv() },
+  });
   assert.equal(out.code, 0);
   assert.equal(out.stdout, '');
 });
@@ -504,7 +514,11 @@ test('the repo root falls back to payload.cwd through git when CLAUDE_PROJECT_DI
   );
   mkdirSync(join(r.dir, 'sub'), { recursive: true });
   const p = fixture('UserPromptSubmit', join(r.dir, 'sub'));
-  const out = await runNode(CLAUDE_MJS, [], { cwd: '/', input: JSON.stringify(p), env: { CLAUDE_PROJECT_DIR: '' } });
+  const out = await runNode(CLAUDE_MJS, [], {
+    cwd: '/',
+    input: JSON.stringify(p),
+    env: { CLAUDE_PROJECT_DIR: '', ...slowClockEnv() },
+  });
   assert.equal(out.code, 0, out.stderr);
   assert.equal(JSON.parse(out.stdout).hookSpecificOutput.additionalContext, `root ${realpathSync(r.dir)}`);
 });

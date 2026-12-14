@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -19,8 +20,9 @@ import { pathToFileURL } from 'node:url';
 import { after, test } from 'node:test';
 import { ASSETS } from '../../support/assets.mts';
 import { linkedWorktree, tempRepo } from '../../support/temp.mts';
-import { runNode } from '../../support/process.mts';
+import { HANG_GUARD_MS, guardDeadlines, runNode, until } from '../../support/process.mts';
 import { installBoth, markAgentEdited, verifyRepo } from '../../support/verify.mts';
+import { advance, heldClockEnv, slowClockEnv } from '../../support/test-clock.mts';
 
 const { installTool } = await import(pathToFileURL(join(ASSETS.hookRuntime, 'lib', 'install.mjs')).href);
 
@@ -43,6 +45,15 @@ const scratch = (prefix = 'agent-harness-x-') => {
   return dir;
 };
 
+function pidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as any).code !== 'ESRCH';
+  }
+}
+
 // Prints repoRoot and stateDir at `prompt`, and the edit's files at `tool.after`.
 const ECHO =
   "export default { name: 'test-handler', events: ['prompt', 'tool.after'],\n" +
@@ -63,6 +74,7 @@ async function mainRepo({ before }: { before?: (r: any) => Promise<void> } = {})
   cleanups.push(r.cleanup);
   if (before) await before(r);
   installEcho(r.dir);
+  guardDeadlines(r.dir);
   r.git('add', '-A');
   r.git('commit', '-q', '-m', 'harness');
   return r;
@@ -84,11 +96,12 @@ async function installHookedRules(repoRoot: any) {
   }
 }
 
-const prompt = (projectDir: any, cwd: any, env = {}) =>
+const prompt = (projectDir: any, cwd: any, env = {}, signal?: AbortSignal) =>
   runNode(CLAUDE_MJS, [], {
+    signal,
     cwd: '/',
     input: JSON.stringify(fixture('UserPromptSubmit', cwd)),
-    env: { CLAUDE_PROJECT_DIR: projectDir, ...env },
+    env: { CLAUDE_PROJECT_DIR: projectDir, ...slowClockEnv(), ...env },
   });
 const context = (out: any) => JSON.parse(out.stdout).hookSpecificOutput.additionalContext;
 const rootOf = (out: any) => /^root (.*)$/m.exec(context(out))?.[1];
@@ -199,7 +212,11 @@ test('(guard) a symlinked CLAUDE_PROJECT_DIR with cwd at its real path keeps the
   // before this change; this pins only the symlink spelling.
   const p = fixture('PostToolUse-Edit', real);
   p.tool_input.file_path = join(link, 'README.md');
-  const edit = await runNode(CLAUDE_MJS, [], { cwd: '/', input: JSON.stringify(p), env: { CLAUDE_PROJECT_DIR: link } });
+  const edit = await runNode(CLAUDE_MJS, [], {
+    cwd: '/',
+    input: JSON.stringify(p),
+    env: { CLAUDE_PROJECT_DIR: link, ...slowClockEnv() },
+  });
   assert.equal(edit.code, 0, edit.stderr);
   assert.equal(context(edit), 'files README.md');
 });
@@ -218,28 +235,45 @@ test('a worktree reached through a symlink keeps that spelling, so edit paths st
   const edit = await runNode(CLAUDE_MJS, [], {
     cwd: '/',
     input: JSON.stringify(p),
-    env: { CLAUDE_PROJECT_DIR: r.dir },
+    env: { CLAUDE_PROJECT_DIR: r.dir, ...slowClockEnv() },
   });
   assert.equal(edit.code, 0, edit.stderr);
   assert.equal(context(edit), 'files README.md');
 });
 
-test('a git call that hangs in cwd is cut off at about 2 s and keeps CLAUDE_PROJECT_DIR', async () => {
+test('a git call that hangs in cwd is cut off and keeps CLAUDE_PROJECT_DIR', {
+  timeout: HANG_GUARD_MS,
+}, async (t) => {
   const r = await mainRepo();
   const wt = await worktreeOf(r);
   const bin = scratch('agent-harness-bin-');
   const realGit = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  const pidFile = join(bin, 'git.pid');
   writeFileSync(
     join(bin, 'git'),
-    `#!/bin/sh\n[ "$(pwd -P)" = '${wt.dir}' ] && exec sleep 10\nexec '${realGit}' "$@"\n`,
+    [
+      '#!/bin/sh',
+      `[ "$(pwd -P)" = '${wt.dir}' ] || exec '${realGit}' "$@"`,
+      `echo $$ > '${pidFile}'`,
+      'exec sleep 120',
+      '',
+    ].join('\n'),
   );
   chmodSync(join(bin, 'git'), 0o755);
-  const t0 = Date.now();
-  const out = await prompt(r.dir, wt.dir, { PATH: `${bin}:${process.env.PATH}` });
-  const took = Date.now() - t0;
+  // Held until the hung call has started, then time jumps past the 2 s cut-off and stays there, so no
+  // later budget of the run can expire.
+  const clockFile = join(bin, 'clock');
+  const env = { PATH: `${bin}:${process.env.PATH}`, ...heldClockEnv(clockFile) };
+  const running = prompt(r.dir, wt.dir, env, t.signal);
+  await until(() => existsSync(pidFile) && readFileSync(pidFile, 'utf8').endsWith('\n'), HANG_GUARD_MS, 'the call');
+  advance(clockFile, 2000);
+  const out = await running;
   assert.equal(out.code, 0, out.stderr);
   assert.equal(rootOf(out), r.dir);
-  assert.ok(took >= 1900 && took < 5000, `took ${took} ms`);
+  // The hung call started, and the hook returned only after the cut-off killed it: its 120 s sleep
+  // never finished.
+  const hungPid = Number(readFileSync(pidFile, 'utf8'));
+  assert.equal(pidAlive(hungPid), false, 'the hung git call was cut off before its sleep ended');
 });
 
 test('(guard) a missing cwd folder keeps CLAUDE_PROJECT_DIR', async () => {
@@ -274,7 +308,7 @@ test('a nested CLAUDE_PROJECT_DIR still delivers an ordinary rule', async () => 
   const out = await runNode(CLAUDE_MJS, [], {
     cwd: '/',
     input: JSON.stringify(payload),
-    env: { CLAUDE_PROJECT_DIR: nested },
+    env: { CLAUDE_PROJECT_DIR: nested, ...slowClockEnv() },
   });
   assert.equal(out.code, 0, out.stderr);
   const text = JSON.parse(out.stdout).hookSpecificOutput.additionalContext;
@@ -322,7 +356,7 @@ test('a delegated child apply in a linked worktree arms the main checkout Stop',
   const armed = await runNode(CLAUDE_MJS, [], {
     cwd: '/',
     input: JSON.stringify(apply),
-    env: { CLAUDE_PROJECT_DIR: r.dir },
+    env: { CLAUDE_PROJECT_DIR: r.dir, ...slowClockEnv() },
   });
   assert.equal(armed.code, 0, armed.stderr);
 
@@ -334,7 +368,7 @@ test('a delegated child apply in a linked worktree arms the main checkout Stop',
   const recorded = await runNode(CLAUDE_MJS, [], {
     cwd: '/',
     input: JSON.stringify(status),
-    env: { CLAUDE_PROJECT_DIR: r.dir },
+    env: { CLAUDE_PROJECT_DIR: r.dir, ...slowClockEnv() },
   });
   assert.equal(recorded.code, 0, recorded.stderr);
   assert.deepEqual(
@@ -347,7 +381,7 @@ test('a delegated child apply in a linked worktree arms the main checkout Stop',
   const out = await runNode(CLAUDE_MJS, [], {
     cwd: '/',
     input: JSON.stringify(stop),
-    env: { CLAUDE_PROJECT_DIR: r.dir },
+    env: { CLAUDE_PROJECT_DIR: r.dir, ...slowClockEnv() },
   });
   assert.equal(out.code, 0, out.stderr);
   const res = JSON.parse(out.stdout);
@@ -372,7 +406,11 @@ test('Stop in a linked worktree with a failing verify command blocks there', asy
   wt.git('commit', '-q', '-am', 'failing verify');
   const p = { ...fixture('Stop', wt.dir), background_tasks: [] };
   markAgentEdited(wt, { sessionId: p.session_id });
-  const out = await runNode(CLAUDE_MJS, [], { cwd: '/', input: JSON.stringify(p), env: { CLAUDE_PROJECT_DIR: r.dir } });
+  const out = await runNode(CLAUDE_MJS, [], {
+    cwd: '/',
+    input: JSON.stringify(p),
+    env: { CLAUDE_PROJECT_DIR: r.dir, ...slowClockEnv() },
+  });
   assert.equal(out.code, 0, out.stderr);
   const res = JSON.parse(out.stdout);
   assert.equal(res.decision, 'block', out.stdout);
@@ -386,14 +424,16 @@ test('Stop in a linked worktree with a failing verify command blocks there', asy
 // ---- bounded resolution, through main() in a child process --------------------------------------
 
 // Runs the built main() with a scripted spawn in a child that exits itself (main() leaves workers
-// running) and fails on its own after 5 s instead of hanging. `mode` picks the fake spawn.
+// running) and fails on its own at the hang guard instead of hanging. `mode` picks the fake spawn.
 async function runMain(r: any, cwd: any, mode: any) {
   const script = join(scratch('agent-harness-main-'), 'run-main.mjs');
   writeFileSync(
     script,
     [
       `import { main, defaultSpawn } from ${JSON.stringify(CLAUDE_URL)};`,
-      'setTimeout(() => { console.error("self-timeout"); process.exit(1); }, 5000).unref();',
+      // Not the global: the slow clock of this child must not stretch its own self-timeout.
+      "import { setTimeout } from 'node:timers';",
+      `setTimeout(() => { console.error("self-timeout"); process.exit(1); }, ${HANG_GUARD_MS}).unref();`,
       `const mode = ${JSON.stringify(mode)};`,
       `const payloadCwd = ${JSON.stringify(cwd)};`,
       'const calls = []; const waiting = [];',
@@ -409,7 +449,8 @@ async function runMain(r: any, cwd: any, mode: any) {
       'process.stdout.write(JSON.stringify({ text: res.text, calls }), () => process.exit(0));',
     ].join('\n'),
   );
-  const out = await runNode(script, [], { cwd: '/', input: JSON.stringify(fixture('UserPromptSubmit', cwd)) });
+  const input = JSON.stringify(fixture('UserPromptSubmit', cwd));
+  const out = await runNode(script, [], { cwd: '/', input, env: slowClockEnv() });
   assert.equal(out.code, 0, out.stderr);
   const { text, calls } = JSON.parse(out.stdout);
   return { calls, root: /^root (.*)$/m.exec(JSON.parse(text).hookSpecificOutput.additionalContext)?.[1] };

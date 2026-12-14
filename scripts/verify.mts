@@ -4,6 +4,7 @@
 // recorded units whose own diff selects them; only a missing list (unset, empty, or a path that names
 // no file) runs everything.
 // Run by hand with `node .agents/harness/verify-gate/cli.mjs run`.
+// It runs no integration test: CI runs them all, and `pnpm run test:integration` runs them here.
 import { spawnSync } from 'node:child_process';
 import type { SpawnSyncReturns } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
@@ -41,7 +42,22 @@ import { PhaseLog, phaseOf } from './verify-phases.mts';
 
 export { editChecks } from './affected.mts';
 
-export const FULL_CHECKS: string[][] = [VALIDATE, ['pnpm', 'run', 'check'], ...INSTALL_CHECKS, POINTERS, LINT];
+// `pnpm run check` without its integration tests.
+export const FULL_CHECKS: string[][] = [
+  VALIDATE,
+  BUILD_CHECK,
+  TYPECHECK,
+  ['pnpm', 'run', 'lint'],
+  ['pnpm', 'run', 'test:unit'],
+  CONTRACT_CHECK,
+  ...INSTALL_CHECKS,
+  POINTERS,
+  LINT,
+];
+
+/** A `node --test` run of files under tests/integrations/; CI runs those, the verify command does not. */
+const isIntegrationRun = (argv: readonly string[]): boolean =>
+  argv.includes('--test') && argv.some((arg) => arg.startsWith('tests/integrations/'));
 
 function jsonProblem(relPath: string): string | null {
   if (!relPath.endsWith('.json') || !existsSync(relPath)) return null;
@@ -322,7 +338,8 @@ function main(): number {
   const recorder = openRecorder();
   const { checks } = recorder === null ? plainPlan(trigger) : recordedPlan(trigger, recorder, log);
   log.flushCached();
-  for (const argv of checks) if (!runRecorded(argv, trigger === 'edit', recorder, log)) return 1;
+  const local = checks.filter((argv) => !isIntegrationRun(argv));
+  for (const argv of local) if (!runRecorded(argv, trigger === 'edit', recorder, log)) return 1;
   return 0;
 }
 

@@ -5,16 +5,17 @@
 // its own; integration only, it runs the built tools.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { Server } from 'node:http';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { ASSETS } from '../../support/assets.mts';
-import { until } from '../../support/process.mts';
+import { HANG_GUARD_MS, until } from '../../support/process.mts';
 import { tempDir } from '../../support/temp.mts';
 import { installBoth, verifyRepo } from '../../support/verify.mts';
 import type { TempDir } from '../../support/temp.mts';
+import { advance, heldClockEnv, release, slowClockEnv } from '../../support/test-clock.mts';
 
 const FIXTURES = join(import.meta.dirname, '..', '..', 'support', 'fixtures');
 const SETTINGS = ['.config', 'agent-harness', 'telemetry.json'];
@@ -69,11 +70,12 @@ function claudeBounded(
   payload: unknown,
   timeoutMs = 60000,
   signal?: AbortSignal,
+  clock: Record<string, string> = slowClockEnv(),
 ): Promise<HookRun> {
   return new Promise<HookRun>((resolve, reject) => {
     const child = spawn(process.execPath, [CLAUDE_MJS], {
       cwd: r.dir,
-      env: { ...process.env, CLAUDE_PROJECT_DIR: r.dir, HOME: home.dir },
+      env: { ...process.env, CLAUDE_PROJECT_DIR: r.dir, HOME: home.dir, ...clock },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     let stdout = '';
@@ -172,7 +174,7 @@ const named = (receiver: { requests: Received[] }, name: string): any[] =>
 
 const verifyRecords = (receiver: { requests: Received[] }) => named(receiver, 'harness.verify_run');
 
-async function waitForRecords(receiver: { requests: Received[] }, count: number, ms = 8000): Promise<void> {
+async function waitForRecords(receiver: { requests: Received[] }, count: number, ms = HANG_GUARD_MS): Promise<void> {
   await until(() => verifyRecords(receiver).length >= count, ms, `${count} verify_run records`);
 }
 
@@ -223,10 +225,11 @@ test('exit_kind spawn-error: a missing command reports spawn-error and failed', 
   assert.deepEqual(values.status, { stringValue: 'failed' });
 });
 
-test('exit_kind timeout: a command past its timeout reports timeout', async () => {
+test('exit_kind timeout: a command past its timeout reports timeout', { timeout: HANG_GUARD_MS }, async (t) => {
   const r = await installed();
   const script = join(r.gitDir, 'slow.sh');
-  writeFileSync(script, '#!/bin/sh\nsleep 3\nexit 0\n');
+  const started = join(r.gitDir, 'slow.started');
+  writeFileSync(script, `#!/bin/sh\n: > "${started}"\nsleep 30\nexit 0\n`);
   chmodSync(script, 0o755);
   await r.setConfig({ command: ['sh', script], timeoutSeconds: 1 });
   const home = await homeDir();
@@ -234,7 +237,11 @@ test('exit_kind timeout: a command past its timeout reports timeout', async () =
   cleanups.push(receiver.close);
   await withAddress(home, receiver.url);
 
-  const res = await claudeBounded(r, home, stopPayload(r));
+  const clockFile = join(r.gitDir, 'clock');
+  const running = claudeBounded(r, home, stopPayload(r), 60000, t.signal, heldClockEnv(clockFile));
+  await until(() => existsSync(started), HANG_GUARD_MS, 'the verify command to start');
+  advance(clockFile, 1000); // the run limit, timeoutSeconds: 1; nothing later can expire
+  const res = await running;
   assert.equal(res.code, 0, res.stderr);
   await waitForRecords(receiver, 1);
   assert.deepEqual(valuesOf(verifyRecords(receiver)[0]).exit_kind, { stringValue: 'timeout' });
@@ -317,7 +324,7 @@ function groupStopped(pid: number): boolean {
 }
 
 /** Waits until every recorded process group is gone, and returns the ones still alive. */
-async function groupsAliveAfter(pids: number[], ms = 8000): Promise<number[]> {
+async function groupsAliveAfter(pids: number[], ms = HANG_GUARD_MS): Promise<number[]> {
   const end = Date.now() + ms;
   let alive = pids.filter((pid) => !groupStopped(pid));
   while (alive.length > 0 && Date.now() < end) {
@@ -330,8 +337,9 @@ async function groupsAliveAfter(pids: number[], ms = 8000): Promise<number[]> {
 test('aborted: a worker retired at the hook deadline sends no record', async () => {
   const r = await installed();
   const pidFile = join(r.gitDir, 'retire.pids');
+  const doneFile = join(r.gitDir, 'retire.done');
   const script = join(r.gitDir, 'retire.sh');
-  writeFileSync(script, `#!/bin/sh\necho $$ >> "${pidFile}"\ntrap '' TERM\nsleep 300\n`);
+  writeFileSync(script, `#!/bin/sh\necho $$ >> "${pidFile}"\ntrap '' TERM\nsleep 300\necho done > "${doneFile}"\n`);
   chmodSync(script, 0o755);
   await r.setConfig({ command: ['sh', script] });
   await r.write(
@@ -357,9 +365,9 @@ test('aborted: a worker retired at the hook deadline sends no record', async () 
   cleanups.push(receiver.close);
   await withAddress(home, receiver.url);
 
-  const started = Date.now();
   const abort = new AbortController();
-  const run = claudeBounded(r, home, stopPayload(r), 60000, abort.signal);
+  const clockFile = join(r.gitDir, 'clock');
+  const run = claudeBounded(r, home, stopPayload(r), 60000, abort.signal, heldClockEnv(clockFile));
   // This handler is attached before the poll starts, so a spawn error surfaces as an outcome
   // instead of an unhandled rejection. Racing the settled hook against the PID wait means no
   // await below can wait forever on a hook that hung before starting the command.
@@ -383,10 +391,13 @@ test('aborted: a worker retired at the hook deadline sends no record', async () 
     if (!first.outcome.ok) throw first.outcome.error; // a spawn error is reported directly
     assert.ok(pidsOf(pidFile).length > 0, 'the hook returned before the verify command started');
   }
+  // The command runs: jump 9 s, past the 5 s work budget of a 12 s hook timeout, and let time run so the
+  // cleanup can escalate. That far leaves the script, which ignores SIGTERM, 1 s of grace before SIGKILL
+  // instead of 5. The test checks that the retirement stopped the run, not the exact budget.
+  release(clockFile, 9000);
   const res = await run; // the hook has started; its own timeout bounds the rest
-  const elapsed = Date.now() - started;
   assert.equal(res.code, 0, res.stderr);
-  assert.ok(elapsed < 25000, `the hook returned after ${elapsed} ms, before the 300 s command could finish`);
+  assert.equal(existsSync(doneFile), false, 'the hook returned while the 300 s command was still running');
   // The fallback cleanup runs only in `after`, so this proves the deadline retirement stopped the run.
   const alive = await groupsAliveAfter(pidsOf(pidFile));
   assert.deepEqual(alive, [], `verify process groups still running after the hook returned: ${alive.join(', ')}`);
