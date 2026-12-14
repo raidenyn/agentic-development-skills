@@ -1,8 +1,8 @@
 // Generated from src/conductor/lib/ready.mts by scripts/build.mts. Do not edit.
-import { agentLogin, readBoardItems } from './board.mjs';
+import { agentLogin, launchKeyThreads, readBoardItems } from './board.mjs';
 import { attempt, isFailure, startRun } from './ops.mjs';
 import { readProjectEntry } from './projects.mjs';
-import { boardKey, canonicalBoard, runKey } from './run-key.mjs';
+import { boardKey, canonicalBoard, launchKey, runKey } from './run-key.mjs';
 import { gapMessage, parseSettings } from './settings.mjs';
 import { TASK_WORKFLOW, threadShow } from './server.mjs';
 
@@ -191,7 +191,8 @@ function notReadyReason(item) {
   if (item.content.state !== 'OPEN') return 'closed';
   if (!keyed(item)) return 'not-task';
   if (item.phase?.name === 'Outline') return 'outline';
-  if (item.content.blockedBy.nodes.some((blocker) => blocker.state === 'OPEN')) return 'blocker-open';
+  const blockers = item.content.blockedBy.nodes.filter((blocker) => blocker.state === 'OPEN');
+  if (blockers.length > 0) return `blocker-open:${blockers.map((blocker) => `#${blocker.number}`).join(',')}`;
   if (item.status?.name === 'Ready') return null;
   if (item.status?.name === 'Backlog' && hasStartCondition(item.content.body)) return 'waiting-for-ready';
   return 'not-ready';
@@ -209,15 +210,24 @@ function takenOf(item) {
   const closing = content.closedByPullRequestsReferences.nodes.some(
     (pr) => !pr.isCrossRepository || TRUSTED_ASSOCIATIONS.includes(pr.authorAssociation),
   );
-  const flags = [
-    [content.assignees.totalCount > 0, 'assignee'],
-    [set(item.runThread), 'run-thread'],
-    [set(item.attempt), 'attempt'],
-    [set(item.runPhase), 'run-phase'],
-    [content.linkedBranches.totalCount > 0, 'branch'],
-    [closing, 'pr'],
-  ];
-  return flags.filter(([on]) => on).map(([, name]) => name);
+  const facts = [];
+  if (content.assignees.totalCount > 0) facts.push('assignee');
+  if (set(item.runThread)) facts.push('run-thread');
+  if (set(item.attempt)) facts.push('attempt');
+  if (set(item.runPhase)) facts.push('run-phase');
+  if (content.linkedBranches.totalCount > 0) {
+    const names = branchNames(item);
+    facts.push(names.length > 0 ? `branch:${names.join(',')}` : 'branch');
+  }
+  if (closing) facts.push('pr');
+  return facts;
+}
+
+/** The names of the item's linked branches; a branch the read could not name is dropped. */
+function branchNames(item) {
+  return item.content.linkedBranches.nodes.flatMap((node) =>
+    typeof node.ref?.name === 'string' && node.ref.name !== '' ? [node.ref.name] : [],
+  );
 }
 
 /** Whether the item is one the tick cannot run yet: a planning item or a plan item, both skipped while Ready. */
@@ -271,22 +281,35 @@ function retryable(record) {
   return record === undefined || record.claim === 'none' || record.release?.done === 'released';
 }
 
+/** What the item's run key answers: the try to start, or the reason no try is available. */
+
 /**
- * The try the item's run key starts with: 1 for the plain key, one more than every try that ended before its first
- * claim write or was released, and null when a run under the key is unfinished or the owner cancelled or stopped it.
+ * The try the item's run key starts with, or why none: the owner cancelled or stopped it, a run is still unfinished, or
+ * a claim it made is not released.
  */
-export function nextTry(runs, records, item) {
+function tryRead(runs, records, item) {
   const base = readyKey(item);
-  if (base === null) return null;
+  if (base === null) return { kind: 'held', reason: 'not Ready' };
   const prefix = `${base} try `;
   let tries = 0;
   for (const run of runs) {
     if (run.key !== base && !run.key.startsWith(prefix)) continue;
     const record = records.get(run.id);
-    if (ownerHeld(record) || !finished(run) || !retryable(record)) return null;
+    if (ownerHeld(record)) return { kind: 'held', reason: OWNER_HELD };
+    if (!finished(run)) return { kind: 'held', reason: 'a run under the key is unfinished' };
+    if (!retryable(record)) return { kind: 'held', reason: 'the claim is not released' };
     tries += 1;
   }
-  return tries + 1;
+  return { kind: 'try', value: tries + 1 };
+}
+
+/**
+ * The try the item's run key starts with: 1 for the plain key, one more than every try that ended before its first
+ * claim write or was released, and null when a run under the key is unfinished or the owner cancelled or stopped it.
+ */
+export function nextTry(runs, records, item) {
+  const read = tryRead(runs, records, item);
+  return read.kind === 'try' ? read.value : null;
 }
 
 /** Whether a stored value is a run record; the store's failure value is none. */
@@ -359,17 +382,24 @@ function payloadOf(ctx, item, project) {
 
 /** Starts one Ready item under its next try; the caller counts and reports it. */
 function* startOne(ctx, item, project, runs, records) {
-  const attempt = item.attempt?.number ?? 1;
-  if (attempt !== 1) return { kind: 'skipped', reason: `attempt ${attempt} needs a restart` };
-  const tryNumber = nextTry(runs, records, item);
-  if (tryNumber === null) return { kind: 'skipped', reason: OWNER_HELD };
+  const attemptNumber = item.attempt?.number ?? 1;
+  if (attemptNumber !== 1) return { kind: 'skipped', reason: `attempt ${attemptNumber} needs a restart` };
+  const repo = item.content.repository.nameWithOwner;
+  const subject = `start-thread ${itemName(item)} ${boardKey(ctx.board.ref.url)}`;
+  const threads = yield* attempt(subject, () =>
+    launchKeyThreads(ctx.deps.t3, project, launchKey(repo, item.content.number, attemptNumber)),
+  );
+  if (isFailure(threads)) return threads;
+  if (threads.length > 0) return { kind: 'skipped', reason: `taken:thread:${threads.join(',')}` };
+  const read = tryRead(runs, records, item);
+  if (read.kind === 'held') return { kind: 'skipped', reason: read.reason };
   const payload = payloadOf(ctx, item, project);
-  const key = runKey(payload, tryNumber);
+  const key = runKey(payload, read.value);
   const answer = yield* startRun(`start ${itemName(item)} ${boardKey(ctx.board.ref.url)}`, {
     workflow: TASK_WORKFLOW,
     payload,
     key,
-    subject: `https://github.com/${item.content.repository.nameWithOwner}/issues/${item.content.number}`,
+    subject: `https://github.com/${repo}/issues/${item.content.number}`,
   });
   return isFailure(answer) ? answer : { kind: 'started', key, runId: answer.runId };
 }
@@ -399,9 +429,11 @@ function withHint(ctx, report) {
 
 /** One line of Start's report. */
 
-/** Why a Ready candidate is held back before a start is tried: its project gap, its trust, or a full board. */
-function holdReason(item, gap, agent, used, max) {
-  if (gap !== undefined) return gap;
+/** Why a Ready candidate is held back before a start is tried: its repository or project gap, its trust, a full board. */
+function holdReason(item, gapped, projectGap, agent, used, max) {
+  const repo = item.content.repository.nameWithOwner;
+  if (gapped.includes(repo)) return `gap:${repo}`;
+  if (projectGap !== undefined) return projectGap;
   if (!trustedBy(item, agent)) return 'untrusted';
   return used >= max ? NO_SLOT : null;
 }
@@ -412,7 +444,7 @@ function holdReason(item, gap, agent, used, max) {
  * starts nothing, and the hand tick's hint only orders the report.
  */
 export function* start(ctx) {
-  if (wholeBoardGap(ctx.board) !== null) return { started: [], report: [] };
+  if (ctx.boardGaps.length > 0 || wholeBoardGap(ctx.board) !== null) return { started: [], report: [] };
   const board = canonicalBoard(ctx.board.ref.url)?.url ?? ctx.board.ref.url;
   const sources = yield* attempt(`start-read ${boardKey(board)}`, (io) => readStartSources(ctx.deps, io, board));
   if (isFailure(sources)) return sources;
@@ -440,7 +472,7 @@ export function* start(ctx) {
   for (const item of candidates.start) {
     const issue = itemName(item);
     const repo = item.content.repository.nameWithOwner;
-    const reason = holdReason(item, projects.gaps.get(repo), sources.agent, used, max);
+    const reason = holdReason(item, ctx.gapped, projects.gaps.get(repo), sources.agent, used, max);
     if (reason !== null) {
       report.push({ issue, started: false, reason });
       continue;

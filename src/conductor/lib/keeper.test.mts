@@ -42,6 +42,8 @@ async function ctxOf(w: BoardWorld): Promise<TickCtx> {
     input: { trigger: 'timer' },
     board,
     settings: parseSettings(README).settings,
+    boardGaps: [],
+    gapped: [],
     items: [],
     gate: () => (function* () {})(),
     stuck: () => 'unknown',

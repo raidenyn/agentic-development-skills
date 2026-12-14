@@ -196,7 +196,7 @@ function* openBoard(board, deps, result) {
     return null;
   }
   result.phases.push('read');
-  return { settings: pre.settings, read, gapped };
+  return { settings: pre.settings, read, gapped, boardGaps: pre.boardGaps };
 }
 
 /**
@@ -204,9 +204,9 @@ function* openBoard(board, deps, result) {
  * checks. A repository the preflight already reported a gap for runs no helper turn, and a project gap joins the
  * repository's own gaps in the result.
  */
-function* projectPhase(ctx, result, gapped) {
+function* projectPhase(ctx, result) {
   for (const repo of repositoriesOf(ctx.board.items)) {
-    if (gapped.includes(repo)) continue;
+    if (ctx.gapped.includes(repo)) continue;
     const outcome = yield* projectOf(ctx, repo);
     if (isFailure(outcome)) return outcome;
     if ('gap' in outcome) result.gaps.push(projectGapMessage(repo, outcome));
@@ -243,7 +243,7 @@ function* stillOurs(ctx, result) {
  * Every phase after the first board read, in the order the spec fixes: `done` when the whole board ran, `stopped` when
  * an early step ended the board's part, and the failure that ended it otherwise.
  */
-function* phases(ctx, result, gapped) {
+function* phases(ctx, result) {
   const early = [
     ['repair', () => repair(ctx)],
     ['settle', () => settle(ctx)],
@@ -259,7 +259,7 @@ function* phases(ctx, result, gapped) {
   const ours = yield* stillOurs(ctx, result);
   if (isFailure(ours)) return ours;
   if (ours === 'stopped') return 'stopped';
-  const projects = yield* projectPhase(ctx, result, gapped);
+  const projects = yield* projectPhase(ctx, result);
   if (projects !== null) return projects;
   result.phases.push('projects');
   const ended = yield* boardEnded(ctx);
@@ -278,7 +278,7 @@ function* laterPhases(ctx, result, ended) {
   const later = [
     ['reconcile', true, () => reconcile(ctx)],
     ['stuck', !ended, () => stuckAndRestart(ctx)],
-    ['start', !ended, () => startPhase(ctx)],
+    ['start', !ended, () => startPhase(ctx, result)],
     ['parked', true, () => parked(ctx)],
   ];
   for (const [phase, runs, run] of later) {
@@ -290,10 +290,12 @@ function* laterPhases(ctx, result, ended) {
   return null;
 }
 
-/** Start's phase: its answer is a report, and the failure that ended the board's part is the phase's own. */
-function* startPhase(ctx) {
+/** Start's phase: its report lands in the board's result, and a failure ends the board's part. */
+function* startPhase(ctx, result) {
   const value = yield* start(ctx);
-  return isFailure(value) ? value : undefined;
+  if (isFailure(value)) return value;
+  result.start = value;
+  return undefined;
 }
 
 /** The automatic trigger check of a timer tick, on a missed event only, and never on an ended board. */
@@ -335,11 +337,13 @@ function* boardWork(board, input, runId, deps) {
     input,
     board: opened.read,
     settings: opened.settings,
+    boardGaps: opened.boardGaps,
+    gapped: opened.gapped,
     items: [],
     gate: gateStub(),
     stuck: notJudged,
   };
-  const end = yield* phases(ctx, result, opened.gapped);
+  const end = yield* phases(ctx, result);
   if (isFailure(end)) return failed(result, end);
   // A board whose part stopped early is swept by the next tick, not this one.
   if (end === 'stopped') return result;

@@ -364,6 +364,8 @@ export interface BoardResult {
   notes: string[];
   /** The failure that ended this board's part; absent when it went on. */
   failed?: string;
+  /** Start's report, the hand tick's hint first; absent when Start was skipped. */
+  start?: StartReport;
 }
 
 /** What Start did for one board: the runs it started and one line per item it reports. */
@@ -442,6 +444,10 @@ export interface TickCtx {
   /** The board as read again, after Repair and Settle. */
   board: BoardRead;
   settings: Settings;
+  /** The whole-board gaps the preflight found: settings, fields or required models, which skip Start. */
+  boardGaps: string[];
+  /** The repositories the preflight refused: their Ready items and restarts are skipped. */
+  gapped: string[];
   /** One read per claimed item, filled by `readItems` of task 11. */
   items: ItemRead[];
   /** The restart gate of task 15. */

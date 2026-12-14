@@ -565,6 +565,45 @@ test('a board with a task, a planning item and a plan item all Ready starts only
   assert.ok(results[0]?.phases.includes('start'));
   assert.equal(w.runs.size, 1);
   assert.match([...w.runs.values()][0]!.key, /#2 attempt 1 ready/);
+  const reasons = new Map((results[0]?.start?.report ?? []).map((line) => [line.issue, line.reason]));
+  assert.equal(reasons.get(`${repo(w)}#3`), 'skipped:item-run');
+  assert.equal(reasons.get(`${repo(w)}#4`), 'skipped:item-run');
+});
+
+test('a hand tick reports the hinted issue first in the board result', async () => {
+  const w = world();
+  oneSlot(w);
+  w.state.boards[0]!.items.push(readyItem(2), readyItem(3));
+  const results = await driveOne(w, { trigger: 'hand', board: boardUrl(w), issue: `${repo(w)}#3` });
+  assert.equal(w.runs.size, 1);
+  assert.deepEqual(results[0]?.start?.report[0], {
+    issue: `${repo(w)}#3`,
+    started: false,
+    reason: 'no free slot',
+  });
+});
+
+test('a repository the preflight refuses is not started, and the result says why', async () => {
+  const w = world();
+  oneSlot(w);
+  w.state.repo.push = false;
+  w.state.boards[0]!.items.push(readyItem(2));
+  const results = await driveOne(w, { trigger: 'timer' });
+  assert.equal(w.runs.size, 0);
+  assert.equal(results[0]?.start?.report.find((line) => line.issue === `${repo(w)}#2`)?.reason, `gap:${repo(w)}`);
+});
+
+test('an unresolved required model refuses every start on the board', async () => {
+  const w = world();
+  oneSlot(w);
+  w.state.readme = w.state.readme.replace(
+    'model.plan: claudeAgent/claude-opus-5-5#high',
+    'model.plan: claudeAgent/not-a-model#high',
+  );
+  w.state.boards[0]!.items.push(readyItem(2));
+  const results = await driveOne(w, { trigger: 'timer' });
+  assert.equal(w.runs.size, 0);
+  assert.deepEqual(results[0]?.start, { started: [], report: [] });
 });
 
 test('an ended board skips Start, and a reopened milestone starts its Ready task', async () => {
@@ -577,6 +616,7 @@ test('an ended board skips Start, and a reopened milestone starts its Ready task
   const ended = await driveOne(w, { trigger: 'timer' });
   assert.ok(ended[0]?.phases.includes('end-of-board'));
   assert.ok(!ended[0]?.phases.includes('start'));
+  assert.equal(ended[0]?.start, undefined);
   assert.equal(w.runs.size, 0);
 
   item.issue.milestone = { number: 1, state: 'OPEN' };

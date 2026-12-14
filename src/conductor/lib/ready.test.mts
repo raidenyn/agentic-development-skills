@@ -295,6 +295,8 @@ async function ctxOf(w: BoardWorld, input: TickInput = { trigger: 'timer' }): Pr
     input,
     board: await readOf(w),
     settings: parseSettings(w.state.readme).settings,
+    boardGaps: [],
+    gapped: [],
     items: [],
     gate: function* (): Generator<Op, void, unknown> {},
     stuck: () => 'unknown',
@@ -348,13 +350,14 @@ function claimItem(
   w: BoardWorld,
   n: number,
   thread: string,
-  state: 'live' | 'archived' | 'unknown',
+  state: 'live' | 'archived' | 'unknown' | 'unreadable',
   status = 'In progress',
 ): void {
   addItem(w, n, { issue: { assignees: ['agent-bot'] }, fields: { runThread: { text: thread } } }, status);
   const item = w.state.boards[0]!.items.find((i) => i.issue.number === n)!;
   item.fields.status = { name: status === 'Ready' ? 'Ready' : status, updatedAt: READY };
-  if (state !== 'unknown') w.threads.set(thread, fakeThread({ id: thread, archived: state === 'archived' }));
+  if (state === 'unreadable') w.threads.set(thread, fakeThread({ id: thread, unreadable: true }));
+  else if (state !== 'unknown') w.threads.set(thread, fakeThread({ id: thread, archived: state === 'archived' }));
 }
 
 test('Ready items start in repository and issue order', async () => {
@@ -404,9 +407,25 @@ test('the Ready rule reports outline, keyless, closed, blocked, not-ready and wa
   assert.equal(reasons.get(2), 'outline');
   assert.equal(reasons.get(3), 'not-task');
   assert.equal(reasons.get(4), 'closed');
-  assert.equal(reasons.get(5), 'blocker-open');
+  assert.equal(reasons.get(5), 'blocker-open:#9');
   assert.equal(reasons.get(6), 'not-ready');
   assert.equal(reasons.get(7), 'waiting-for-ready');
+});
+
+test('the report names the open blockers and the linked branch', async () => {
+  const w = readyWorld();
+  addItem(w, 2, {
+    issue: {
+      blockedBy: [
+        { number: 9, state: 'OPEN' },
+        { number: 10, state: 'OPEN' },
+      ],
+    },
+  });
+  addItem(w, 3, { issue: { linkedBranches: ['feat/3-greet'] } });
+  const reasons = new Map(readyItems(await readOf(w), SETTINGS).skipped.map((s) => [s.item.content.number, s.reason]));
+  assert.equal(reasons.get(2), 'blocker-open:#9,#10');
+  assert.equal(reasons.get(3), 'taken:branch:feat/3-greet');
 });
 
 test('a Ready item blocked only by closed issues is Ready', async () => {
@@ -592,12 +611,16 @@ test('Refused run retried: a run ended before its first claim write gives the ne
   assert.equal(startOps(ops)[0]?.key, `${plain} try 2`);
 });
 
-test('Assignment undone by the owner: nothing is left to release, and the next try starts', async () => {
+test('Assignment undone by the owner: a partial claim released completely starts under the next try', async () => {
   const w = readyWorld();
   addItem(w, 2);
   const plain = runKey({ repo: REPO, issue: 2, attempt: 1, ready: READY });
   seedRun(w, { id: 'run-gone', key: plain, status: 'stopped' });
-  putRecord(w, 'run-gone', 2, { claim: 'none', outcome: 'stopped' });
+  putRecord(w, 'run-gone', 2, {
+    claim: 'partial',
+    outcome: 'stopped',
+    release: { done: 'released' } as RunRecord['release'],
+  });
   const { ops } = await startOf(w, await ctxOf(w));
   assert.equal(startOps(ops)[0]?.key, `${plain} try 2`);
 });
@@ -611,7 +634,7 @@ test('Owner cancelled before the claim: no start on the same stamp, a start on t
   const first = await startOf(w, await ctxOf(w));
   assert.ok(!('failed' in first.result));
   assert.deepEqual(startOps(first.ops), []);
-  assert.equal(first.result.report.find((r) => r.issue === at(2))?.started, false);
+  assert.equal(first.result.report.find((r) => r.issue === at(2))?.reason, 'the owner cancelled or stopped it');
   // The owner moves it away and back to Ready: a new stamp, a new key, and a start.
   w.state.boards[0]!.items.find((i) => i.issue.number === 2)!.fields.status = {
     name: 'Ready',
@@ -684,17 +707,17 @@ test('a board with a task, a planning item and a plan item all Ready starts only
   }
 });
 
-test('a claimed planning item counts as in use', async () => {
-  const w = readyWorld();
-  claimItem(w, 2, 'thread-2', 'live', 'Ready');
-  addItem(w, 3, { fields: { phase: { name: 'Planning' }, runThread: { text: 'thread-3' } } }, 'Ready');
-  w.state.boards[0]!.items.find((i) => i.issue.number === 3)!.issue.assignees = ['agent-bot'];
-  w.threads.set('thread-3', fakeThread({ id: 'thread-3' }));
-  addItem(w, 4);
-  const { result, ops } = await startOf(w, await ctxOf(w));
-  assert.ok(!('failed' in result));
-  assert.deepEqual(startOps(ops), []);
-  assert.equal(result.report.find((r) => r.issue === at(4))?.reason, 'no free slot');
+test('a claimed planning item alone counts as in use, with a live, missing or unreadable thread', async () => {
+  for (const state of ['live', 'unknown', 'unreadable'] as const) {
+    const w = readyWorld();
+    claimItem(w, 3, 'thread-3', state, 'Ready');
+    w.state.boards[0]!.items.find((i) => i.issue.number === 3)!.fields.phase = { name: 'Planning' };
+    addItem(w, 4);
+    const { result, ops } = await startOf(w, await ctxOf(w));
+    assert.ok(!('failed' in result));
+    assert.deepEqual(startOps(ops), [], state);
+    assert.equal(result.report.find((r) => r.issue === at(4))?.reason, 'no free slot', state);
+  }
 });
 
 test('Trusted issues only: an edit by a stranger stops the start', async () => {
@@ -704,6 +727,78 @@ test('Trusted issues only: an edit by a stranger stops the start', async () => {
   assert.ok(!('failed' in result));
   assert.deepEqual(startOps(ops), []);
   assert.equal(result.report.find((r) => r.issue === at(2))?.reason, 'untrusted');
+});
+
+test('a launch-key thread makes the item taken before any start', async () => {
+  const w = readyWorld();
+  addItem(w, 2);
+  w.threads.set('thread-old', fakeThread({ id: 'thread-old', title: `${REPO}#2 attempt 1` }));
+  const { result, ops } = await startOf(w, await ctxOf(w));
+  assert.ok(!('failed' in result));
+  assert.deepEqual(startOps(ops), []);
+  assert.equal(result.report.find((r) => r.issue === at(2))?.reason, 'taken:thread:thread-old');
+});
+
+test('a thread with another title does not make the item taken', async () => {
+  const w = readyWorld();
+  addItem(w, 2);
+  w.threads.set('thread-other', fakeThread({ id: 'thread-other', title: 'another task' }));
+  const { ops } = await startOf(w, await ctxOf(w));
+  assert.equal(startOps(ops).length, 1);
+});
+
+test('an unfinished run under the key is reported as unfinished, not as the owner’s decision', async () => {
+  const w = readyWorld(2);
+  addItem(w, 2);
+  const plain = runKey({ repo: REPO, issue: 2, attempt: 1, ready: READY });
+  seedRun(w, { id: 'run-waiting', key: plain, status: 'waiting' });
+  const { result, ops } = await startOf(w, await ctxOf(w));
+  assert.ok(!('failed' in result));
+  assert.deepEqual(startOps(ops), []);
+  assert.equal(result.report.find((r) => r.issue === at(2))?.reason, 'a run under the key is unfinished');
+});
+
+test('an unreleased claim under the key is reported as such', async () => {
+  const w = readyWorld();
+  addItem(w, 2);
+  const plain = runKey({ repo: REPO, issue: 2, attempt: 1, ready: READY });
+  seedRun(w, { id: 'run-claimed', key: plain, status: 'stopped' });
+  putRecord(w, 'run-claimed', 2, { claim: 'partial', outcome: 'stopped' });
+  const { result, ops } = await startOf(w, await ctxOf(w));
+  assert.ok(!('failed' in result));
+  assert.deepEqual(startOps(ops), []);
+  assert.equal(result.report.find((r) => r.issue === at(2))?.reason, 'the claim is not released');
+});
+
+test('a whole-board preflight gap skips every start', async () => {
+  const w = readyWorld();
+  addItem(w, 2);
+  const ctx = await ctxOf(w);
+  ctx.boardGaps = ['plan model: the instance `claudeAgent` does not offer `not-a-model`'];
+  const { result, ops } = await startOf(w, ctx);
+  assert.deepEqual(startOps(ops), []);
+  assert.deepEqual(result, { started: [], report: [] });
+});
+
+test('a board field gap skips every start', async () => {
+  const w = readyWorld();
+  addItem(w, 2);
+  const ctx = await ctxOf(w);
+  ctx.board = { ...ctx.board, fields: { gap: 'The board holds no Run thread field.' } };
+  const { result, ops } = await startOf(w, ctx);
+  assert.deepEqual(startOps(ops), []);
+  assert.deepEqual(result, { started: [], report: [] });
+});
+
+test('a repository preflight gap skips its Ready items and names the repository', async () => {
+  const w = readyWorld();
+  addItem(w, 2);
+  const ctx = await ctxOf(w);
+  ctx.gapped = [REPO];
+  const { result, ops } = await startOf(w, ctx);
+  assert.ok(!('failed' in result));
+  assert.deepEqual(startOps(ops), []);
+  assert.equal(result.report.find((r) => r.issue === at(2))?.reason, `gap:${REPO}`);
 });
 
 test('a Ready item whose repository has no T3 project is reported and not started', async () => {

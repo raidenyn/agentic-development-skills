@@ -204,7 +204,7 @@ function* openBoard(
   board: BoardRef,
   deps: Deps,
   result: BoardResult,
-): Generator<Op, { settings: Settings; read: BoardRead; gapped: string[] } | null, unknown> {
+): Generator<Op, { settings: Settings; read: BoardRead; gapped: string[]; boardGaps: string[] } | null, unknown> {
   const pre = yield* attempt(phaseName(board.url, 'preflight'), () => preflight(deps, board));
   if (isFailure(pre)) {
     failed(result, pre);
@@ -225,7 +225,7 @@ function* openBoard(
     return null;
   }
   result.phases.push('read');
-  return { settings: pre.settings, read, gapped };
+  return { settings: pre.settings, read, gapped, boardGaps: pre.boardGaps };
 }
 
 /**
@@ -233,13 +233,9 @@ function* openBoard(
  * checks. A repository the preflight already reported a gap for runs no helper turn, and a project gap joins the
  * repository's own gaps in the result.
  */
-function* projectPhase(
-  ctx: TickCtx,
-  result: BoardResult,
-  gapped: string[],
-): Generator<Op, StoreFailure | null, unknown> {
+function* projectPhase(ctx: TickCtx, result: BoardResult): Generator<Op, StoreFailure | null, unknown> {
   for (const repo of repositoriesOf(ctx.board.items)) {
-    if (gapped.includes(repo)) continue;
+    if (ctx.gapped.includes(repo)) continue;
     const outcome = yield* projectOf(ctx, repo);
     if (isFailure(outcome)) return outcome;
     if ('gap' in outcome) result.gaps.push(projectGapMessage(repo, outcome));
@@ -277,11 +273,7 @@ function* stillOurs(ctx: TickCtx, result: BoardResult): Generator<Op, StepEnd, u
  * Every phase after the first board read, in the order the spec fixes: `done` when the whole board ran, `stopped` when
  * an early step ended the board's part, and the failure that ended it otherwise.
  */
-function* phases(
-  ctx: TickCtx,
-  result: BoardResult,
-  gapped: string[],
-): Generator<Op, StoreFailure | 'done' | 'stopped', unknown> {
+function* phases(ctx: TickCtx, result: BoardResult): Generator<Op, StoreFailure | 'done' | 'stopped', unknown> {
   const early: [string, () => Generator<Op, Phase, unknown>][] = [
     ['repair', () => repair(ctx)],
     ['settle', () => settle(ctx)],
@@ -297,7 +289,7 @@ function* phases(
   const ours = yield* stillOurs(ctx, result);
   if (isFailure(ours)) return ours;
   if (ours === 'stopped') return 'stopped';
-  const projects = yield* projectPhase(ctx, result, gapped);
+  const projects = yield* projectPhase(ctx, result);
   if (projects !== null) return projects;
   result.phases.push('projects');
   const ended = yield* boardEnded(ctx);
@@ -316,7 +308,7 @@ function* laterPhases(ctx: TickCtx, result: BoardResult, ended: boolean): Genera
   const later: [string, boolean, () => Generator<Op, Phase, unknown>][] = [
     ['reconcile', true, () => reconcile(ctx)],
     ['stuck', !ended, () => stuckAndRestart(ctx)],
-    ['start', !ended, () => startPhase(ctx)],
+    ['start', !ended, () => startPhase(ctx, result)],
     ['parked', true, () => parked(ctx)],
   ];
   for (const [phase, runs, run] of later) {
@@ -328,10 +320,12 @@ function* laterPhases(ctx: TickCtx, result: BoardResult, ended: boolean): Genera
   return null;
 }
 
-/** Start's phase: its answer is a report, and the failure that ended the board's part is the phase's own. */
-function* startPhase(ctx: TickCtx): Generator<Op, Phase, unknown> {
+/** Start's phase: its report lands in the board's result, and a failure ends the board's part. */
+function* startPhase(ctx: TickCtx, result: BoardResult): Generator<Op, Phase, unknown> {
   const value = yield* start(ctx);
-  return isFailure(value) ? value : undefined;
+  if (isFailure(value)) return value;
+  result.start = value;
+  return undefined;
 }
 
 /** The automatic trigger check of a timer tick, on a missed event only, and never on an ended board. */
@@ -378,11 +372,13 @@ function* boardWork(board: BoardRef, input: TickInput, runId: string, deps: Deps
     input,
     board: opened.read,
     settings: opened.settings,
+    boardGaps: opened.boardGaps,
+    gapped: opened.gapped,
     items: [],
     gate: gateStub(),
     stuck: notJudged,
   };
-  const end = yield* phases(ctx, result, opened.gapped);
+  const end = yield* phases(ctx, result);
   if (isFailure(end)) return failed(result, end);
   // A board whose part stopped early is swept by the next tick, not this one.
   if (end === 'stopped') return result;
