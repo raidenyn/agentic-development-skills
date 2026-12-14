@@ -21,7 +21,10 @@ export function takeoverText(t, attempt, runId) {
   return render(t.takeover, { attempt: String(attempt), runId }).replace(/\n$/, '');
 }
 
-/** The takeover records the issue's comments hold; a comment whose second line is no attempt is no record. */
+/**
+ * The takeover records the issue's comments hold; a comment whose second line is no attempt is no record. The
+ * author is not checked here, so a caller that needs the agent's own record filters the comments first.
+ */
 export function readTakeovers(comments) {
   const found = [];
   for (const comment of comments) {
@@ -98,7 +101,10 @@ async function takeoverCheck(deps, target, agent, attempt) {
     const comments = await readIssueComments(deps.gh, target.repo, target.issue);
     if (comments === null) return 'refused';
     if (target.restart !== undefined && !restartRecorded(comments, target.restart, agent, attempt)) return 'refused';
-    return readTakeovers(comments).some((t) => t.attempt === attempt) ? 'exists' : 'pass';
+    // Only this agent's own record counts: another account's text is no record of this run.
+    return readTakeovers(comments.filter((c) => c.author === agent)).some((t) => t.attempt === attempt)
+      ? 'exists'
+      : 'pass';
   } catch {
     return 'refused';
   }
@@ -106,7 +112,7 @@ async function takeoverCheck(deps, target, agent, attempt) {
 
 /**
  * Posts the takeover record once per attempt: a refused guard, a failed read or a failed post writes nothing, and
- * a record already on the issue for this attempt is left alone.
+ * the agent's own record for this attempt already on the issue is left alone.
  */
 export async function postTakeover(deps, target, agent, attempt, runId) {
   const check = await takeoverCheck(deps, target, agent, attempt);

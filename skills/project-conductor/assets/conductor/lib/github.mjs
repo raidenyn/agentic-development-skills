@@ -34,7 +34,11 @@ export function commandCaller(file, defaultTimeoutMs, exec = execFile) {
         const child = exec(file, [...args], options, (error, stdout, stderr) => {
           resolve(toResult(file, error, String(stdout), String(stderr)));
         });
-        if (opts.input !== undefined) child.stdin?.end(opts.input);
+        if (opts.input !== undefined) {
+          // A child that exits without reading its input raises EPIPE here; the exit code still comes by the callback.
+          child.stdin?.on('error', () => {});
+          child.stdin?.end(opts.input);
+        }
       } catch (error) {
         resolve({ ...timedOut, timedOut: false, error: error instanceof Error ? error.message : String(error) });
       }

@@ -170,6 +170,17 @@ test('a record already there is not posted again', async () => {
   assert.deepEqual(w.gh.writes(), []);
 });
 
+test("a record written by someone else does not block the agent's own", async () => {
+  const state = claimed();
+  state.issueComments[1] = [{ ...takeoverComment(4, 1, 'run-x'), author: 'o' }];
+  const w = world(state);
+  assert.equal(await postTakeover(w.deps, TARGET, 'agent-bot', 1, 'run-1'), 'posted');
+  assert.deepEqual(
+    w.state.issueComments[1]?.map((c) => c.author),
+    ['o', 'agent-bot'],
+  );
+});
+
 test('a queued restart cancelled by the owner posts for its attempt', async () => {
   const state = claimed();
   state.item.fields.attempt = { number: 2 };

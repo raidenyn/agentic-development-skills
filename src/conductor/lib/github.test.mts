@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { type TestContext, test } from 'node:test';
 import type { ExecFile } from './conductor.types.mts';
 import { CommandError, commandCaller, decodeGraphql, decodeJson, fail, isNotFound, redact } from './github.mts';
@@ -96,7 +97,7 @@ test('a call with standard input writes it into the child and closes it', async 
   const written: string[] = [];
   const exec = ((_f: string, _a: string[], _o: unknown, cb: (e: null, o: string, s: string) => void) => {
     cb(null, '', '');
-    return { stdin: { end: (text: string) => written.push(text) } };
+    return { stdin: { on: () => {}, end: (text: string) => written.push(text) } };
   }) as unknown as ExecFile;
   const r = await commandCaller('t3', 50, exec)(['thread', 'send', 'th-1', '-'], { input: 'hello' });
   assert.equal(r.code, 0);
@@ -109,6 +110,7 @@ test('a call without standard input leaves the child stdin alone', async () => {
     cb(null, '', '');
     return {
       stdin: {
+        on: () => {},
         end: () => {
           ended = true;
         },
@@ -117,6 +119,20 @@ test('a call without standard input leaves the child stdin alone', async () => {
   }) as unknown as ExecFile;
   await commandCaller('gh', 50, exec)(['api']);
   assert.equal(ended, false);
+});
+
+test('a child that refuses its standard input raises no error and still answers', async () => {
+  const stdin = new EventEmitter();
+  const exec = ((_f: string, _a: string[], _o: unknown, cb: (e: null, o: string, s: string) => void) => {
+    const end = () => {
+      stdin.emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }));
+      setImmediate(() => cb(null, 'out', ''));
+    };
+    return { stdin: Object.assign(stdin, { end }) };
+  }) as unknown as ExecFile;
+  const r = await commandCaller('t3', 50, exec)(['thread', 'send', 'th-1', '-'], { input: 'hello' });
+  assert.equal(r.code, 0);
+  assert.equal(r.stdout, 'out');
 });
 
 test('a missing program resolves a spawn error', async () => {
