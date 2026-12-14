@@ -122,6 +122,20 @@ test('an organization login the token cannot resolve is no evidence, and no erro
   );
 });
 
+test('an authorization failure of the organization lookup is no non-membership, and throws', async () => {
+  const w = world('agent', 'agent/repo');
+  w.state.orgErrors['acct'] = { type: 'FORBIDDEN', message: 'Resource not accessible by integration' };
+  const board = refOf('https://github.com/orgs/acct/projects/5', 'acct', 5);
+  await assert.rejects(notListed(w.deps, board, []), /Resource not accessible by integration/);
+});
+
+test('a rate limit of the organization lookup is no non-membership, and throws', async () => {
+  const w = world('agent', 'agent/repo');
+  w.state.orgErrors['acct'] = { type: 'RATE_LIMITED', message: 'API rate limit exceeded' };
+  const board = refOf('https://github.com/orgs/acct/projects/5', 'acct', 5);
+  await assert.rejects(notListed(w.deps, board, []), /rate limit exceeded/);
+});
+
 test('the fake refuses the fragment GitHub refuses: owner login without the inline fragments', async () => {
   const w = world('agent', 'agent/repo');
   const query = `query($cursor: String) {

@@ -1,6 +1,6 @@
-import { CommandError, decodeGraphql, decodeJson, fail, isNotFound } from './github.mts';
+import { CommandError, decodeGraphql, fail, isNotFound, redact } from './github.mts';
 import { canonicalBoard } from './run-key.mts';
-import type { BoardRef, Deps } from './conductor.types.mts';
+import type { BoardRef, CallResult, Deps } from './conductor.types.mts';
 
 const NAME = 'gh api graphql';
 const PAGE = 100;
@@ -164,17 +164,49 @@ async function viewerLogin(deps: Deps): Promise<string> {
   return login;
 }
 
+/** The parsed body of one GraphQL answer, whether or not `gh` exited 0: a GraphQL error comes with exit 1 as well. */
+function graphqlBody(r: CallResult): { data?: any; errors?: unknown } | null {
+  try {
+    const body: unknown = JSON.parse(r.stdout);
+    return typeof body === 'object' && body !== null && !Array.isArray(body)
+      ? (body as { data?: any; errors?: unknown })
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether every GraphQL error of an answer is the organization lookup's own `NOT_FOUND`: no such organization. */
+function organizationMissing(errors: unknown[]): boolean {
+  return (
+    errors.length > 0 &&
+    errors.every(
+      (error: any) => error?.type === 'NOT_FOUND' && (error?.path === undefined || error.path[0] === 'organization'),
+    )
+  );
+}
+
+/** The messages of a GraphQL error answer, for the failure line of a query that is not about a missing organization. */
+function errorText(errors: unknown[]): string {
+  return errors.map((error: any) => String(error?.message ?? error?.type ?? 'error')).join('; ');
+}
+
 /**
  * Whether the viewer belongs to the organization `login`: only a member's organizations' boards are discovered, so a
- * publicly visible organization the viewer is not in proves nothing. A login that names no organization — a personal
- * account, for one — answers GraphQL `NOT_FOUND`, which is `false`; a command that fails otherwise throws.
+ * publicly visible organization the viewer is not in proves nothing. The lookup's own `NOT_FOUND` — a login that names
+ * no organization, such as a personal account — is `false`; an authorization, rate-limit or other failure, and a command
+ * that fails without an answer, throw, so a report is never made from a failed query.
  */
 async function orgMember(deps: Deps, login: string): Promise<boolean> {
   const r = await deps.gh(['api', 'graphql', '-f', `query=${ORG_MEMBER}`, '-f', `login=${login}`]);
+  const body = graphqlBody(r);
+  if (body === null) fail(NAME, r);
+  const errors = Array.isArray(body.errors) ? body.errors : [];
+  if (errors.length > 0) {
+    if (organizationMissing(errors)) return false;
+    throw new CommandError(`${NAME}: the organization lookup failed: ${redact(errorText(errors))}`);
+  }
   if (r.code !== 0) fail(NAME, r);
-  const body = decodeJson(NAME, r) as { data?: any; errors?: unknown } | null;
-  if (body === null || typeof body !== 'object') throw new CommandError(`${NAME}: exit 0: output is not JSON`);
-  if (body.errors !== undefined) return false;
   return body.data?.organization?.viewerIsAMember === true;
 }
 

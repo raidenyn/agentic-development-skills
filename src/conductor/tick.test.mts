@@ -384,11 +384,12 @@ test('no sweep runs after a failed read again, and the board part stops there', 
 test('a t3 command that fails for the keeper check stops the board, and no helper turn runs', async () => {
   const w = world();
   w.store.values.delete(`${PROJECT}${repo(w)}`);
-  w.deps.t3 = fakeCaller([[/thread list --project/, { code: 1, stderr: 't3: the store is locked (EACCES)' }]]);
+  // A diagnostic a loose classifier reads as "no project": the whole message decides, and this one is no project fact.
+  w.deps.t3 = fakeCaller([[/thread list --project/, { code: 1, stderr: 'cannot access database: permission denied' }]]);
   w.answers.agent = anyAgent(() => ({ outcome: 'done', value: { done: true, projects: [] } }));
   const driven = await driveBoard(w, [() => tick({ trigger: 'timer' }, 'run-1', w.deps)]);
   const end = driven.scripts[0]?.end as Extract<RunEnd, { results: BoardResult[] }>;
-  assert.match(end.results[0]?.failed ?? '', /t3 thread list: exit 1/);
+  assert.match(end.results[0]?.failed ?? '', /cannot access database: permission denied/);
   assert.deepEqual(
     driven.scripts[0]?.ops.filter((op) => op.op === 'agent'),
     [],
@@ -420,6 +421,26 @@ test('a failed discoverability check ends the board part of a hand tick', async 
   };
   const results = await driveOne(w, { trigger: 'hand', board: boardUrl(w) });
   assert.match(results[0]?.failed ?? '', /down/);
+  assert.ok(!results[0]?.phases.includes('listed'));
+  assert.deepEqual(w.gh.writes(), []);
+});
+
+test('a rate-limited organization lookup of a hand tick ends the board part, and writes nothing', async () => {
+  const w = boardWorld();
+  const board: FakeBoard = {
+    url: 'https://github.com/orgs/acct/projects/5',
+    id: 'PVT_acct_5',
+    kind: 'orgs',
+    owner: 'acct',
+    number: 5,
+    readme: README,
+    fields: w.state.fields,
+    items: [fakeItem(12, { issue: { repository: 'acct/repo' } })],
+  };
+  w.state.boards = [board];
+  w.state.orgErrors['acct'] = { type: 'RATE_LIMITED', message: 'API rate limit exceeded' };
+  const results = await driveOne(w, { trigger: 'hand', board: board.url });
+  assert.match(results[0]?.failed ?? '', /rate limit exceeded/);
   assert.ok(!results[0]?.phases.includes('listed'));
   assert.deepEqual(w.gh.writes(), []);
 });

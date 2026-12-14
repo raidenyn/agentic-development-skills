@@ -58,26 +58,23 @@ export function* keeper(name, op) {
   });
 }
 
-/** The answers of the command that mean the folder is not a T3 project at all; another failure is the tick's own. */
-const NOT_A_PROJECT = [
-  /No T3 Code project matches/i,
-  /not a T3 (?:Code )?project/i,
-  /no such file or directory/i,
-  /no such (?:file|folder|directory)/i,
-  /cannot (?:change to|find|access)/i,
-  /ENOENT/i,
-];
+/**
+ * The one answer of the command that means the folder is not a T3 project at all: T3's own wording, anchored to the
+ * whole trimmed message so a prefixed or wrapped failure — `cannot access database: permission denied`, an `ENOENT`
+ * naming another file — is never read as a missing project.
+ */
+const NOT_A_PROJECT = /^No T3 Code project matches(?:\s.*)?$/;
 
 /**
  * Whether `t3 thread list --project <folder> --json` answers as it does inside a T3 project, and only then. A nonzero
- * exit that names one of the answers a folder outside a project gives is `false`; any other failure of the command, or
- * an answer that is not a list, throws, so an operational failure never reads as missing configuration.
+ * exit whose message is T3's own "no project matches" is `false`; any other failure of the command, or an answer that is
+ * not a list, throws, so an operational failure never reads as missing configuration.
  */
 export async function folderIsProject(t3, folder) {
   const name = 't3 thread list';
   const r = await t3(['thread', 'list', '--project', folder, '--json']);
   if (r.code !== 0) {
-    if (!r.timedOut && NOT_A_PROJECT.some((pattern) => pattern.test(r.stderr))) return false;
+    if (!r.timedOut && NOT_A_PROJECT.test(r.stderr.trim())) return false;
     fail(name, r);
   }
   let body;

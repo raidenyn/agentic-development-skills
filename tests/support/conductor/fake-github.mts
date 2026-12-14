@@ -142,6 +142,8 @@ export interface FakeBoardState {
   orgs: string[];
   /** Organizations the token can see but the viewer is not a member of, as the targeted check reads one. */
   otherOrgs: string[];
+  /** By login, a GraphQL error type the organization lookup answers instead of a membership: `FORBIDDEN`, `RATE_LIMITED`. */
+  orgErrors: Record<string, { type: string; message: string }>;
   /** The repositories the agent can reach, as discovery lists them; empty derives them from `repo`. */
   reachable: { nameWithOwner: string; owner: string; ownerKind: 'User' | 'Organization' }[];
   /** The URLs of boards whose readme read answers 500, as a failed read does. */
@@ -156,9 +158,12 @@ export interface FakeBoardState {
 class Exit {
   code: number;
   stderr: string;
-  constructor(code: number, stderr: string) {
+  /** The body a failed command still prints, as `gh api graphql` prints a response holding GraphQL errors. */
+  stdout: string;
+  constructor(code: number, stderr: string, stdout = '') {
     this.code = code;
     this.stderr = stderr;
+    this.stdout = stdout;
   }
 }
 type Answer = string | object | Exit;
@@ -324,6 +329,7 @@ export function boardState(over: Partial<FakeBoardState> = {}): FakeBoardState {
     hookAccess: {},
     orgs: [],
     otherOrgs: [],
+    orgErrors: {},
     reachable: [],
     readmeBroken: [],
     labels: {},
@@ -472,24 +478,27 @@ const ownerBoards = (s: FakeBoardState, a: string[]): Answer => {
 /** The viewer's login alone, as the hand tick's targeted discoverability check reads it. */
 const viewerLogin = (s: FakeBoardState): Answer => ({ data: { viewer: { login: s.login } } });
 
+/** One GraphQL error answer, as `gh api graphql` gives it: exit 1 with the response's JSON body on standard output. */
+const graphqlError = (type: string, message: string): Exit =>
+  new Exit(
+    1,
+    '',
+    JSON.stringify({ data: { organization: null }, errors: [{ type, path: ['organization'], message }] }),
+  );
+
 /**
  * One organization as the targeted discoverability check reads it: the viewer's own organization answers its membership,
- * an organization the viewer is not in answers false, and any other login — a personal account, for one — is GitHub's
- * `NOT_FOUND` error, which the check reads as "not an organization the viewer belongs to".
+ * an organization the viewer is not in answers false, a test may make the lookup fail with an authorization or rate
+ * limit error, and any other login — a personal account, for one — is GitHub's `NOT_FOUND`, which is no evidence of
+ * membership either.
  */
 const orgMembership = (s: FakeBoardState, a: string[]): Answer => {
   const login = fieldArg(a, 'login') ?? '';
   if (s.orgs.includes(login)) return { data: { organization: { login, viewerIsAMember: true } } };
   if (s.otherOrgs.includes(login)) return { data: { organization: { login, viewerIsAMember: false } } };
-  return {
-    errors: [
-      {
-        type: 'NOT_FOUND',
-        path: ['organization'],
-        message: `Could not resolve to an Organization with the login of '${login}'.`,
-      },
-    ],
-  };
+  const failure = s.orgErrors[login];
+  if (failure !== undefined) return graphqlError(failure.type, failure.message);
+  return graphqlError('NOT_FOUND', `Could not resolve to an Organization with the login of '${login}'.`);
 };
 
 /** One board as the targeted repository check prints it: its number and its owner, no more. */
@@ -1083,7 +1092,7 @@ function applyJq(value: unknown, expr: string): unknown {
 
 function toResult(answer: Answer, args: string[]): CallResult {
   const base = { code: 0, stdout: '', stderr: '', timedOut: false };
-  if (answer instanceof Exit) return { ...base, code: answer.code, stderr: answer.stderr };
+  if (answer instanceof Exit) return { ...base, code: answer.code, stderr: answer.stderr, stdout: answer.stdout };
   if (typeof answer === 'string') return { ...base, stdout: answer };
   const expr = flag(args, '--jq');
   const shown = expr === undefined ? answer : applyJq(answer, expr);

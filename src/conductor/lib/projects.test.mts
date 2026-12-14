@@ -181,6 +181,32 @@ test('a t3 command that fails is a failure, not the gap no keeper project', asyn
   );
 });
 
+test('a permission-denied message of a failed t3 command is a failure, not the gap', async () => {
+  const w = world();
+  w.deps.t3 = fakeCaller([[/thread list --project/, { code: 1, stderr: 'cannot access database: permission denied' }]]);
+  const done = await driveScript(w, projectOf(await ctxOf(w), REPO));
+  // The message holds words that a loose classifier read as "no project"; the whole message is what decides.
+  assert.match((done.value as { failed: string }).failed, /cannot access database: permission denied/);
+});
+
+test('an ENOENT that is not the project answer is a failure, not the gap', async () => {
+  const w = world();
+  w.deps.t3 = fakeCaller([
+    [/thread list --project/, { code: 1, stderr: "Error: ENOENT: no such file or directory, open '/t3/store'" }],
+  ]);
+  const done = await driveScript(w, projectOf(await ctxOf(w), REPO));
+  assert.match((done.value as { failed: string }).failed, /ENOENT/);
+});
+
+test('T3 answer with a prefix is not the project wording, and so a failure', async () => {
+  const w = world();
+  w.deps.t3 = fakeCaller([
+    [/thread list --project/, { code: 1, stderr: 'Error while listing: No T3 Code project matches this folder' }],
+  ]);
+  const done = await driveScript(w, projectOf(await ctxOf(w), REPO));
+  assert.match((done.value as { failed: string }).failed, /No T3 Code project matches/);
+});
+
 test('a t3 answer that is not a list is a failure, not the gap no keeper project', async () => {
   const w = world();
   w.deps.t3 = fakeCaller([[/thread list --project/, { stdout: 'not json' }]]);
