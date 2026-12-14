@@ -27,7 +27,7 @@ export function checkHeader(header: string, limit: number): string | null {
 
 /** Checks a commit message file (file) or a PR title (title), returning the findings' text or null. */
 export function checkCommitMsg(text: string, mode: 'file' | 'title', commentChar = '#'): string | null {
-  if (mode !== 'file' && mode !== 'title') throw new Error('unknown mode: ' + pyRepr(mode));
+  if (mode !== 'file' && mode !== 'title') throw new Error(`unknown mode: ${pyRepr(mode)}`);
   const findings = lintMessage(text, mode, defaultSettings(), commentChar);
   return findings.length > 0 ? findings.map((finding) => finding.text).join('\n') : null;
 }
