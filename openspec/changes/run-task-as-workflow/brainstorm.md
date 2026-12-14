@@ -66,6 +66,7 @@ Source: criteria
 
 ## Decided without you
 
+- Owner's choice at 8.6 (2026-12-14): the two restart gaps of the guard criterion are accepted ("Accept the gap. Write down an instruction how to recover. It should be really simple step."), so there is one full pull request, no follow-up task, and a one-step recovery in `task-report.md`. For `real-run.md` the owner asked for verification instead of confirmation ("You say me. Verify and put the evidence."): the evidence is in `evidence/` and an independent Opus check is recorded in `real-run.md`.
 - Review mode: per-artifact, by the criteria.
 - Reviewer: GPT-6.3 Astra (`opencode/openai/gpt-6.3-astra`) for all reviews (owner instruction: "Every independent review the process asks for (of the plan, of the change, the head review) is done by GPT-6.3 Astra"). From round 5 of the design review on, by the owner's later instruction ("Use Opus for review", after Astra hit its usage limit): Claude Opus (`claude-opus-5-5`).
 - Body as a pure generator with an engine adapter (Key decision 1, Alternative B).

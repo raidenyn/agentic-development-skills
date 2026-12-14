@@ -28,8 +28,8 @@ The first real run of one task as a T3 workflow, on the scratch board and reposi
 
 ## The run (8.2)
 
-- **Started:** 2026-12-14 00:12:55 UTC with `cli.mjs start --board https://github.com/users/raidenyn-shadow/projects/6 --issue raidenyn-shadow/conductor-workflow-scratch#1 --project /home/dev/repos/conductor-workflow-scratch`, right after Status was set to Ready. Run id `9522438cc55b3514803195a6e71ee26e`, key `raidenyn-shadow/conductor-workflow-scratch#1 attempt 1 ready 2026-12-14T00:12:51Z`.
-- **Claim:** `look` 00:13:01–00:13:05, `claim-facts`, `claim-assign`, `claim-status`, `claim-attempt` and `claim-phase` by 00:13:16. The first attempt of `claim-branch` (00:13:16) was interrupted by the engine after 3.3 s ("All fibers interrupted without error"; the server was not restarted), and the run paused. The second run showed the cause: `gh issue develop` fails outside a git checkout after it creates the branch (see Second run and Fix check). The engine's background policy resumed it by itself at 00:18:29 (`WorkflowEngine.resumeRun`). The first attempt had already created the branch, so the second found it at its target and returned `skip`: the owned write did not repeat its side effect. `guard-1-1` passed at 00:18:30.
+- **Started:** the command ran at 00:12:55 UTC and the run's `startedAt` is 00:13:01.2. The command was `cli.mjs start --board https://github.com/users/raidenyn-shadow/projects/6 --issue raidenyn-shadow/conductor-workflow-scratch#1 --project /home/dev/repos/conductor-workflow-scratch`, right after Status was set to Ready. Run id `9522438cc55b3514803195a6e71ee26e`, key `raidenyn-shadow/conductor-workflow-scratch#1 attempt 1 ready 2026-12-14T00:12:51Z`.
+- **Claim:** `look` 00:13:01–00:13:05, `claim-facts`, `claim-assign`, `claim-status`, `claim-attempt` and `claim-phase` by 00:13:16. The first attempt of `claim-branch` (00:13:16) was interrupted by the engine after 3.3 s ("All fibers interrupted without error"; the server was not restarted), and the run paused. The engine kept no error for that attempt. The cause is very likely the one the second run recorded: `gh issue develop` fails outside a git checkout after it creates the branch (see Second run and Fix check). Both pauses lasted about 5 min 13 s. The engine's background policy resumed it by itself at 00:18:29 (`WorkflowEngine.resumeRun`). The first attempt had already created the branch, so the second found it at its target and returned `skip`: the owned write did not repeat its side effect. `guard-1-1` passed at 00:18:30.
 - **Board after the claim:** Status In progress, assignee `raidenyn-shadow`, Attempt 1, Run phase plan, Run thread empty; branch `feat/1-add-a-greet-function` on the remote; the ledger `project-conductor/claim/9522438cc55b3514803195a6e71ee26e` holds the facts.
 - **Task thread:** `workflow:63bb07850ee4c0e17e56e46d830c0ced90fe183595ecb2b7938f6e4eb1d2ee63` on `claudeAgent` / `claude-sonnet-5-5`, branch `feat/1-add-a-greet-function`; `turn-1` started 00:18:30.
 
@@ -54,15 +54,15 @@ Every step ran once (attempts 1) except `claim-branch` (two attempts, above). Ti
 
 - **Same thread:** every turn ran in `workflow:63bb0785…`; the switch changed its provider from `claudeAgent` / `claude-sonnet-5-5` (thread runs 1–5) to `opencode` / `ollama-cloud/deepseek-v4.1-flash:1017` (runs 6–12) without a new thread.
 - **Pull request:** https://github.com/raidenyn-shadow/conductor-workflow-scratch/pull/5, squash-merged as `834cf33`. Its body has `**Head review:** 1 rounds, reviewer opencode/ollama-cloud/deepseek-v4.1-flash:1017#high, clean, head 573acfa99990e01eab588ab437f2dd2c0dbb7f8d.`; no care pause.
-- **Who merged:** the task agent, not the owner. Finalize ran `gh pr merge 5 --auto --squash --match-head-commit 573acfa…`. The repository has auto-merge off and no branch protection, so `gh` merged at once (00:50:32, eight seconds after `ready`). The plan expected the arm to fail and the owner to merge.
+- **Who merged:** the task agent, not the owner. Finalize ran `gh pr merge 5 --auto --squash --match-head-commit 573acfa…`. The repository has auto-merge off (`allow_auto_merge: false`) and, as a private repository on a free plan, no branch protection, so `gh` merged at once (00:50:32, eight seconds after `ready` at 00:50:24). The plan expected the arm to fail and the owner to merge.
 - **End state:** the issue is closed; `t3 workflow store list project-conductor/claim/` is empty. The board item kept Status In progress and Run phase implement: the run writes no Done (the board's built-in "item closed" workflow sets it on the live board, and it is off on the scratch board).
 
 ### Owner steps, done by the agent
 
 The owner asked the agent to do the owner's steps itself. The plan phase had ended (00:25) before that, so this run had no plan-phase restart or plan-phase message; a second run (below) covers them.
 
-- **Message in the apply turn (opencode):** sent 00:37:52 with the T3 MCP tool `t3_thread_send` from this agent's thread. It steered into the thread's run 10, a turn that the end of the implementer subagent had just started outside any workflow turn (`wait-5-1` was still waiting). The agent declined it: "That request came from a different T3 thread, not from this task's run, so it starts no work here." It caused no switch attempt and no extra step. Limit: an MCP send carries `senderThreadId`, so it is not the owner's own message from the UI.
-- **Restart in the apply turn:** `t3.service` stopped 00:39:03.9–00:39:12.5. While it was down, `model.implement` changed from `#high` to `#max` (00:39:13.5). The start was issued at 00:39:13.5, and T3 accepted turns again by 00:39:23.
+- **Message in the apply turn (opencode):** sent with the T3 MCP tool `t3_thread_send` by the implementing agent, and stored at 00:37:57.8 with `senderThreadId` `mcp:ce628067-…` (an MCP client id). It steered into the thread's run 10, a turn that the subagent-finished notice had started at 00:37:52.0 outside any workflow turn (`wait-5-1` was still waiting). The agent declined it: "That request came from a different T3 thread, not from this task's run, so it starts no work here." It caused no switch attempt and no extra step. Limit: an MCP send carries `senderThreadId`, so it is not the owner's own message from the UI.
+- **Restart in the apply turn:** `t3.service` stopped 00:39:03.9–00:39:12.5. While it was down, `model.implement` changed from `#high` to `#max` (00:39:13.5). The start was issued at 00:39:13.5. T3 queued the resumed turn at 00:39:23.8, but the CLI answered only at 00:43:37 (`server-up` in the log). The script woke this agent at 00:44:08.
   - The thread's run 11 (`turn-6`) was cancelled at 00:39:10.9, "Cancelled because the server shut down before the provider work completed".
   - T3 itself queued run 12 at 00:39:23.8 with the notice "T3 Code restarted and resumed this turn … Before you repeat one that changes state, confirm it did not take effect".
   - The workflow kept `turn-6` at attempts 1 and did not send the turn again.
@@ -71,7 +71,7 @@ The owner asked the agent to do the owner's steps itself. The plan phase had end
 
 ## Second run and idle run (8.3)
 
-- **Idle run:** at 00:52:55, `t3 workflow start project-conductor-task` started run `7acfdcaddfc46b864d4585ffb431c206` on issue #4 (Status Backlog). It had a hand-built payload with ready stamp `2000-01-01T00:00:00Z` and the key `raidenyn-shadow/conductor-workflow-scratch#4 attempt 1 ready 2000-01-01T00:00:00Z`. One step ran: `look` from 00:52:57.2 to 00:53:01.2 returned `{"ok":false,"reason":"Status is not Ready"}`, then `onEnd`. The run ended `stopped` with detail "Status is not Ready", about 4 seconds after it started. It started no thread, used no model tokens and wrote no claim entry.
+- **Idle run:** the command ran at 00:52:55 and the run's `startedAt` is 00:52:57.1. `t3 workflow start project-conductor-task` started run `7acfdcaddfc46b864d4585ffb431c206` on issue #4 (Status Backlog). It had a hand-built payload with ready stamp `2000-01-01T00:00:00Z` and the key `raidenyn-shadow/conductor-workflow-scratch#4 attempt 1 ready 2000-01-01T00:00:00Z`. One step ran: `look` from 00:52:57.2 to 00:53:01.2 returned `{"ok":false,"reason":"Status is not Ready"}`, then `onEnd`. The run ended `stopped` with detail "Status is not Ready", about 4 seconds after it started. It started no thread, used no model tokens and wrote no claim entry.
 - **Second run:** issue #4's Start section gained two steps: a background `sleep 120`, then a foreground `sleep 300` before `plan.md`. Together they give a long plan-phase continue turn. Status was set to Ready at 00:54:11, and `cli.mjs start` started run `f23ed9d11c3b48c86dc5abd5c61101eb`. A detached driver (`systemd-run --user`) performs the owner's steps, as the owner asked:
   - 30 seconds into `turn-2`, it restarts `t3.service` and changes `model.implement` from `#max` to `#low` while the server is down;
   - it then posts one message with `t3 thread send` in the plan continue turn (claudeAgent);
@@ -87,10 +87,10 @@ The owner asked the agent to do the owner's steps itself. The plan phase had end
 - **Restart during the question:** the driver saw `turn-2` running at 01:03:10 and stopped `t3.service` 30 seconds later (01:03:40.6–01:03:50.0). The turn had already returned its question by then, so the restart fell in the `ask-1` wait, not in a busy turn.
   - `model.implement` changed from `#max` to `#low` at 01:03:51, and the server answered by 01:04:02.
   - `ask-1` survived the restart (still waiting, attempts 1).
-  - The agent answered with `t3 workflow signal --run … --wait ask-1 '{"choice":"answer","reason":"A: …"}'` at 01:04:42. The answer turn `turn-3` (01:04:45–01:12:04) ran the five-minute sleep and returned plan `done`, head `cdefdece…`.
+  - The agent answered with `t3 workflow signal --run … --wait ask-1 '{"choice":"answer","reason":"A: …"}'` at 01:04:42 (the agent's clock); the run recorded `answeredAt` 01:04:44.7. The answer turn `turn-3` (01:04:45–01:12:04) ran the five-minute sleep and returned plan `done`, head `cdefdece…`.
 - **The new effort was used:** `guard-switch-1` resolved `opencode/ollama-cloud/deepseek-v4.1-flash:1017#low`, and the switch's read-back is variant `low`. The run read the board after the restart; it kept no copy of the effort from before it.
-- **Message in the plan phase (claudeAgent):** the driver ran `t3 thread send <thread> "Please also give farewell a one-line JSDoc comment."` at 01:04:50, during `turn-3`. T3 answered `Queued` and did not steer it into the running turn. It ran as the thread's own turn (thread run 5, 01:12:05–01:12:08) right after `turn-3` ended, while `guard-switch-1` and `switch-1` were starting. Claude declined it: "I haven't added the comment. This task takes work only from its run's messages, and the owner controls it from the board thread or the Workflows page." `switch-1` ran once, and the switch's fresh-session message followed at 01:12:20.
-- **Message in the apply phase (opencode):** the driver sent `"Please also add farewell to the README."` at 01:13:03, during `turn-4`. T3 answered `Queued`, and the message ran as thread run 8 (01:13:13–01:13:15), right after `turn-4` returned `waiting`. opencode declined it: "This request can't be acted on from here: work on this task only follows the run's own messages." It added no step and caused no switch attempt.
+- **Message in the plan phase (claudeAgent):** the driver ran `t3 thread send <thread> "Please also give farewell a one-line JSDoc comment."` at 01:04:50, during `turn-3`. T3 answered `Queued` and did not steer it into the running turn. It ran as the thread's own turn (thread run 5, queued 01:04:50.1, ended 01:12:08.6; it can only have started after `turn-3` ended at 01:12:04) right after `turn-3` ended, while `guard-switch-1` and `switch-1` were starting. Claude declined it: "I haven't added the comment. This task takes work only from its run's messages, and the owner controls it from the board thread or the Workflows page." `switch-1` ran once, and the switch's fresh-session message followed at 01:12:20.
+- **Message in the apply phase (opencode):** the driver sent `"Please also add farewell to the README."` at 01:13:03, during `turn-4`. T3 answered `Queued`, and the message ran as thread run 8 (queued 01:13:03.9, ended 01:13:15.9), right after `turn-4` returned `waiting`. opencode declined it: "This request can't be acted on from here: work on this task only follows the run's own messages." It added no step and caused no switch attempt.
 - **Sender, in summary:** a message from the CLI carries no `senderThreadId` and is queued behind a running turn. A message from the MCP tool (first run) carries one and steered into a running turn. On both providers the agent took neither message as work, as the turn rules say.
 - **End:**
   - `turn-4` (01:12:36–01:13:13) and `turn-5` (01:15:44–01:26:37) ran in the same thread on opencode. `turn-5` returned implement `done`, head `1d069d6b…`, with https://github.com/raidenyn-shadow/conductor-workflow-scratch/pull/6.
@@ -133,3 +133,28 @@ What the workflow costs on its own:
 - The only model the run adds to a task is the switcher, 0.34–0.40M cache read on Haiku per task. That is less than a quarter of one median Opus wake.
 - Today a task also costs the wakes that answer its phase reports, switch it and settle it, each about 1.76M (Opus) or 4.31M (DeepSeek).
 - **Idle run:** 0 tokens and one `look` step of 4 seconds, against one wake (1.76M or 4.31M) for every timer tick today.
+
+## Evidence and verification
+
+The raw records are in [`evidence/`](evidence/README.md): every run's steps, both task threads and both switcher threads with each thread run's provider and model and every message, the two scratch pull requests, the board and issues after the runs, the restart and driver logs, the board's model lines before and after each edit, the agents' `gh pr merge` commands, and the token totals.
+
+The owner asked for this record to be verified, not confirmed. On 2026-12-14 an independent Claude Opus reviewer checked every claim of this file and of `task-report.md` against `evidence/` and live `t3` and `gh` reads. It found:
+- **3 claims wrong:** the time of the first MCP message, the merge delay of #6, and the state of the cancelled turn. All three are corrected above and in `task-report.md`.
+- **10 claims imprecise:** start times taken from the command instead of the run, thread-run start times inferred, the answer time, the first run's `claim-branch` cause stated as shown, and the reach of `check-6` and of the cancel check. All ten are corrected.
+- **Everything else checked out:**
+  - every step time, result and attempt;
+  - each thread run's provider and model;
+  - both restart windows, the `#low` switch and its read-back;
+  - the agents' quoted refusals;
+  - the pull request heads, merge commits and `Head review:` lines;
+  - the final board and ledger;
+  - the idle run;
+  - every figure of the Cost section.
+
+Claims that rest on the session rather than on `evidence/`:
+- the Setup section (8.1 checks run on this machine before the run);
+- the Ready times set by the agent;
+- the error text of the second run's first `claim-branch` attempt (read from `t3 workflow show` while the run was paused; the engine keeps only the last attempt);
+- the board's built-in "item closed" workflow being off;
+- for #7, the linked branch, the archived thread and the deleted branch;
+- the claim that the 1.76M / 4.31M medians come from the RFC's Wake cost table.

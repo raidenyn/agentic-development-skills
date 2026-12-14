@@ -1,0 +1,37 @@
+{
+ "run": {
+  "runId": "7acfdcaddfc46b864d4585ffb431c206",
+  "title": "raidenyn-shadow/conductor-workflow-scratch#4 attempt 1",
+  "status": "stopped",
+  "detail": "Status is not Ready",
+  "result": null,
+  "subject": "https://github.com/raidenyn-shadow/conductor-workflow-scratch/issues/4",
+  "tags": [
+   "https://github.com/users/raidenyn-shadow/projects/6"
+  ],
+  "startedAt": "2026-12-14T00:52:57.083Z",
+  "endedAt": "2026-12-14T00:53:01.216Z"
+ },
+ "steps": [
+  {
+   "name": "look",
+   "kind": "step",
+   "status": "completed",
+   "attempts": 1,
+   "threadId": null,
+   "startedAt": "2026-12-14T00:52:57.197Z",
+   "endedAt": "2026-12-14T00:53:01.181Z",
+   "result": "{\"ok\":false,\"reason\":\"Status is not Ready\"}"
+  },
+  {
+   "name": "onEnd",
+   "kind": "step",
+   "status": "completed",
+   "attempts": 1,
+   "threadId": null,
+   "startedAt": "2026-12-14T00:53:01.202Z",
+   "endedAt": "2026-12-14T00:53:01.204Z",
+   "result": "null"
+  }
+ ]
+}
