@@ -178,14 +178,14 @@ test('the continue template checks the run and stops on a mismatch before it res
 test('a continue message is checked as the answer is before its reset', async () => {
   const text = await section('Questions');
   assertIncludes(text, [
-    "a continue message is checked as the answer is (below): its `Run:` line equals the mark's `run` and its `Launch key:` line the mark's `launchKey`; when either differs, change nothing and return `stopped` with the reason.",
+    "a continue message is checked as the answer is (below): its `Run:` line equals the mark's `run` and its `Launch key:` line the mark's `launchKey`; when either differs, change nothing, the run mark included (record no hand-off), and return `stopped` with the reason.",
   ]);
 });
 
 test('a mismatched answer changes nothing and a takeover returns stopped', async () => {
   const text = await section('Questions');
   assertIncludes(text, [
-    'When either differs, change nothing and return `stopped` with the reason.',
+    'When either differs, change nothing, the run mark included (record no hand-off), and return `stopped` with the reason.',
     'record the answer, do no further task work, record `step-stopped` and return `{"kind":"stopped","reason":"taken over"}`',
   ]);
 });
