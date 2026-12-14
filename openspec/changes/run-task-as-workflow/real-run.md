@@ -68,3 +68,11 @@ The owner asked the agent to do the owner's steps itself. The plan phase had end
   - The workflow kept `turn-6` at attempts 1 and did not send the turn again.
   - The agent found its tree clean and no leftover process, and reran only the cut, read-only whole-branch reviewer. No side effect repeated.
   - No guard ran after the restart (`turn-6` was the last turn), so this run cannot show whether the new effort was read.
+
+## Second run and idle run (8.3)
+
+- **Idle run:** at 00:52:55, `t3 workflow start project-conductor-task` started run `7acfdcaddfc46b864d4585ffb431c206` on issue #4 (Status Backlog). It had a hand-built payload with ready stamp `2000-01-01T00:00:00Z` and the key `raidenyn-shadow/conductor-workflow-scratch#4 attempt 1 ready 2000-01-01T00:00:00Z`. One step ran: `look` from 00:52:57.2 to 00:53:01.2 returned `{"ok":false,"reason":"Status is not Ready"}`, then `onEnd`. The run ended `stopped` with detail "Status is not Ready", about 4 seconds after it started. It started no thread, used no model tokens and wrote no claim entry.
+- **Second run:** issue #4's Start section gained two steps: a background `sleep 120`, then a foreground `sleep 300` before `plan.md`. Together they give a long plan-phase continue turn. Status was set to Ready at 00:54:11, and `cli.mjs start` started run `f23ed9d11c3b48c86dc5abd5c61101eb`. A detached driver (`systemd-run --user`) performs the owner's steps, as the owner asked:
+  - 30 seconds into `turn-2`, it restarts `t3.service` and changes `model.implement` from `#max` to `#low` while the server is down;
+  - it then posts one message with `t3 thread send` in the plan continue turn (claudeAgent);
+  - it posts one more after the switch, in an apply turn (opencode).
