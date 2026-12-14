@@ -352,12 +352,21 @@ function itemEdit(s: FakeBoardState, a: string[]): Answer {
   return s.item.id;
 }
 
-function issueDevelop(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer {
-  const [name, base] = [m[3]!, m[4]!];
-  if (s.heads[base] === undefined) return new Exit(1, `base branch ${base} not found`);
-  s.heads[name] = s.heads[base];
-  s.item.issue.linkedBranches = [...new Set([...s.item.issue.linkedBranches, name])];
-  return `github.com/${s.repo.nameWithOwner}/tree/${name}`;
+/** `createLinkedBranch`: the issue must be the item's, the oid a known head; a taken name is an error, as on GitHub. */
+function linkedBranch(s: FakeBoardState, a: string[]): Answer {
+  const [issue, oid, name] = ['issue', 'oid', 'name'].map((k) => fieldArg(a, k));
+  if (issue !== s.item.issue.id) return { errors: [{ message: 'Could not resolve to a node' }] };
+  if (!Object.values(s.heads).includes(oid!)) return { errors: [{ message: 'oid not found' }] };
+  if (s.heads[name!] !== undefined) return { errors: [{ message: 'branch already exists' }] };
+  s.heads[name!] = oid!;
+  s.item.issue.linkedBranches = [...new Set([...s.item.issue.linkedBranches, name!])];
+  return { data: { createLinkedBranch: { linkedBranch: { id: `LB_${name}` } } } };
+}
+
+/** The value of a `-f key=value` argument. */
+function fieldArg(args: string[], key: string): string | undefined {
+  const i = args.findIndex((v, n) => args[n - 1] === '-f' && v.startsWith(`${key}=`));
+  return i < 0 ? undefined : args[i]!.slice(key.length + 1);
 }
 
 function deleteRef(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer {
@@ -369,6 +378,12 @@ function deleteRef(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer 
 }
 
 const TABLE: Entry[] = [
+  {
+    name: 'linked-branch',
+    match: /^api graphql -f query=mutation[\s\S]*createLinkedBranch/,
+    writes: true,
+    answer: linkedBranch,
+  },
   { name: 'reread', match: /^api graphql -f query=[\s\S]*projectItems/, answer: rereadIssue },
   {
     name: 'readme-node',
@@ -387,12 +402,6 @@ const TABLE: Entry[] = [
     answer: issueEdit,
   },
   { name: 'item-edit', match: /^project item-edit /, writes: true, answer: itemEdit },
-  {
-    name: 'issue-develop',
-    match: /^issue develop (\d+) --repo (\S+) --name (\S+) --base (\S+)$/,
-    writes: true,
-    answer: issueDevelop,
-  },
   { name: 'ref', match: /^api repos\/(\S+?)\/git\/ref\/heads\/(\S+?)( --jq \S+)?$/, answer: refInfo },
   {
     name: 'delete-ref',

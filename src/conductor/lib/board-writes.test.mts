@@ -20,7 +20,16 @@ const AGENT = 'agent-bot';
 const BRANCH = 'feat/1-add-a-greet-function';
 const ITEM = 'PVTI_lAHOD4ARxs4BvpTSzhQ-7AU';
 const PROJECT = 'PVT_kwHOD4ARxs4BvpTS';
-const facts = { repo: REPO, issue: 1, itemId: ITEM, projectId: PROJECT, branch: BRANCH, defaultBranch: 'main' };
+const ISSUE_ID = 'I_kwDOWRYHIs8AAAABn8cvNw';
+const facts = {
+  repo: REPO,
+  issue: 1,
+  issueId: ISSUE_ID,
+  itemId: ITEM,
+  projectId: PROJECT,
+  branch: BRANCH,
+  defaultBranch: 'main',
+};
 const FIELDS = {
   status: 'PVTSSF_lAHOD4ARxs4BvpTSzhtov10',
   inProgress: '5c6b6863',
@@ -84,13 +93,25 @@ test('clearField writes --clear and the field reads back null', async () => {
 test('createBranch links and creates the branch, deleteBranch undoes both', async () => {
   const gh = fakeGitHub(boardState());
   await createBranch(gh, facts);
-  assert.deepEqual(gh.writes(), [`issue develop 1 --repo ${REPO} --name ${BRANCH} --base main`]);
+  const [linked] = gh.writes();
+  assert.match(linked!, /^api graphql -f query=mutation[\s\S]*createLinkedBranch/);
+  assert.ok(linked!.endsWith(` -f issue=${ISSUE_ID} -f oid=sha-main -f name=${BRANCH}`));
+  assert.ok(gh.calls.indexOf(`api repos/${REPO}/git/ref/heads/main`) < gh.calls.indexOf(linked!));
   await readBack(gh, facts, (i) => i.content.linkedBranches.nodes.some((n) => n.ref?.name === BRANCH), 'branches');
   assert.equal(typeof (await remoteHead(gh, REPO, BRANCH)), 'string');
   await deleteBranch(gh, facts);
   assert.equal(gh.writes()[1], `api -X DELETE repos/${REPO}/git/refs/heads/${BRANCH}`);
   assert.equal(await remoteHead(gh, REPO, BRANCH), null);
   await readBack(gh, facts, (i) => i.content.linkedBranches.nodes.length === 0, 'branches');
+});
+
+test('createBranch throws when GitHub refuses the linked branch or the base is missing', async () => {
+  const taken = boardState();
+  taken.heads[BRANCH] = taken.heads.main!;
+  await assert.rejects(createBranch(fakeGitHub(taken), facts), /createLinkedBranch: exit 0: the answer holds errors/);
+  const noBase = fakeGitHub(boardState());
+  await assert.rejects(createBranch(noBase, { ...facts, defaultBranch: 'trunk' }), /trunk not found/);
+  assert.deepEqual(noBase.writes(), []);
 });
 
 test('readBack throws when the write was not applied', async () => {

@@ -171,7 +171,7 @@ test('a stopped plan turn ends with its reason and writes nothing after the bran
   assert.deepEqual(d.end, stopped(`wrong branch (thread ${THREAD})`));
   const writes = w.gh.writes();
   assert.equal(writes.length, CLAIM_WRITES);
-  assert.match(writes.at(-1)!, /^issue develop /);
+  assert.match(writes.at(-1)!, /createLinkedBranch/);
 });
 
 test('a title edited after the claim keeps the claimed branch everywhere', async () => {

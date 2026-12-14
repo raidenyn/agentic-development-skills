@@ -280,7 +280,7 @@ test('cancel right after the assignee write renews Status and removes the assign
   assert.equal(await releaseOnCancel(w.deps, store), 'released');
   const lines = writeLines(w);
   assert.deepEqual(w.gh.writes(), [lines.r4a, lines.r4b, lines.r6]);
-  assert.ok(!w.gh.calls.some((c) => c.startsWith('api -X DELETE') || c.startsWith('issue develop')));
+  assert.ok(!w.gh.calls.some((c) => c.startsWith('api -X DELETE') || c.includes('createLinkedBranch')));
   assert.deepEqual(w.state.item.fields.status, { name: 'Ready', updatedAt: NOW });
   assert.notEqual(NOW, READY);
   assert.deepEqual(w.state.item.issue.assignees, []);

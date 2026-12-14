@@ -336,14 +336,27 @@ export function clearField(gh: Caller, facts: ItemRef, fieldId: string): Promise
   return editField(gh, facts, fieldId, ['--clear']);
 }
 
-/** Creates the task branch from the default branch and links it to the issue. */
-export function createBranch(
+const LINKED_BRANCH = `mutation($issue: ID!, $oid: GitObjectID!, $name: String!) {
+  createLinkedBranch(input: {issueId: $issue, oid: $oid, name: $name}) { linkedBranch { id } }
+}`;
+
+/**
+ * Creates the task branch at the default branch's head and links it to the issue. `createLinkedBranch` needs no local
+ * git: `gh issue develop` creates the branch, then fails outside a git checkout when it fetches it.
+ */
+export async function createBranch(
   gh: Caller,
-  facts: Pick<ClaimFacts, 'repo' | 'issue' | 'branch' | 'defaultBranch'>,
+  facts: Pick<ClaimFacts, 'repo' | 'issueId' | 'branch' | 'defaultBranch'>,
 ): Promise<void> {
-  const { repo, issue, branch, defaultBranch } = facts;
-  const args = ['issue', 'develop', String(issue), '--repo', repo, '--name', branch, '--base', defaultBranch];
-  return write(gh, 'gh issue develop', args);
+  const { repo, issueId, branch, defaultBranch } = facts;
+  const oid = await remoteHead(gh, repo, defaultBranch);
+  if (oid === null) throw new CommandError(`gh api git/ref: ${defaultBranch} not found`);
+  const name = 'gh api graphql createLinkedBranch';
+  const args = ['api', 'graphql', '-f', `query=${LINKED_BRANCH}`, '-f', `issue=${issueId}`, '-f', `oid=${oid}`];
+  const r = await gh([...args, '-f', `name=${branch}`]);
+  if (r.code !== 0) fail(name, r);
+  const data = decodeGraphql(name, r) as any;
+  if (data?.createLinkedBranch?.linkedBranch == null) throw new CommandError(`${name}: no linked branch`);
 }
 
 /** Deletes the remote branch, which drops its link to the issue. */
