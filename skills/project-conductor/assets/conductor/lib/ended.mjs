@@ -10,6 +10,7 @@ import { readRecord, readRecordRequired, STOP_CODES } from './run-record.mjs';
 import { boardKey, canonicalBoard } from './run-key.mjs';
 import { pauseOf, TASK_WORKFLOW } from './server.mjs';
 import { settleAfterCancel } from './settle.mjs';
+import { exhaustedReason } from './stop.mjs';
 
 /** The pause limit: 60 minutes after the run's last failed attempt, once the engine's retries are used up. */
 const PAUSE_LIMIT_MS = 60 * 60 * 1000;
@@ -234,17 +235,8 @@ function* stateNotice(ctx, read, judged) {
   );
 }
 
-/** Whether the item has used every attempt the board allows, so the gate's stop is the last. */
-function attemptsUsedUp(read, settings) {
-  const used = read.item.attempt?.number ?? 1;
-  const max = settings.maxAttempts;
-  return max !== null && used >= max;
-}
-
 /** The attempts-used-up notice, sent with the gate's stop of the item's last attempt. */
-function* attemptsNotice(ctx, read, judged) {
-  const used = read.item.attempt?.number ?? 1;
-  const text = `attempts used up: ${used} of ${ctx.settings.maxAttempts}`;
+function* attemptsNotice(ctx, read, judged, text) {
   yield* sendNotice(ctx, read, judged, NOTICES.attempts, 'the owner restarts it or closes the item', text);
 }
 
@@ -355,7 +347,8 @@ function* endedOne(ctx, read) {
   const verdict = judgeEnded(filled, ctx.deps.now());
   yield* stateNotice(ctx, filled, judged);
   const dead = verdict === 'gate' || (verdict === 'stuck' && ctx.stuck(read.item) === 'dead');
-  if (dead && attemptsUsedUp(filled, ctx.settings)) yield* attemptsNotice(ctx, filled, judged);
+  const exhausted = exhaustedReason(filled.item, ctx.settings.maxAttempts);
+  if (dead && exhausted !== null) yield* attemptsNotice(ctx, filled, judged, exhausted);
   yield* dispatchEnded(ctx, filled, judged, verdict, dead);
 }
 

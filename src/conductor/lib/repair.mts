@@ -318,11 +318,12 @@ function* branchVerdict(ctx: TickCtx, read: ItemRead, branch: string): Generator
   // the accepted baseline; a branch that is already gone is no branch to delete at all.
   const head = yield* attempt(`${subject} head`, () => remoteHead(ctx.deps.gh, repo, branch));
   if (isFailure(head)) return { kind: 'unknown', detail: head.failed };
-  if (head === null) return { kind: 'clear', head: null };
-  const compare = yield* attempt(`${subject} compare`, () =>
-    compareChanges(ctx.deps.gh, repo, facts.defaultBranch!, branch),
-  );
+  const compare =
+    head === null
+      ? { aheadBy: 0 }
+      : yield* attempt(`${subject} compare`, () => compareChanges(ctx.deps.gh, repo, facts.defaultBranch!, branch));
   if (isFailure(compare)) return { kind: 'unknown', detail: compare.failed };
+  // A deleted ref can still be the source of a pull request.
   const pulls = yield* attempt(`${subject} pulls`, () =>
     countPulls(ctx.deps.gh, repo, item.content.repository.owner.login, branch),
   );
@@ -470,7 +471,9 @@ async function guardedRelease(
   const item = read.item;
   if (!(await stillOurs(ctx.deps, ctx.board.ref.id))) throw new Error(NAMES_OTHER_SERVER);
   const fresh = await rereadOne(ctx, item);
-  if (fresh === null || !entry.still(fresh)) throw new Error(NO_LONGER_NEEDED);
+  if (fresh === null || runThreadOf(fresh) !== runThreadOf(item) || !entry.still(fresh)) {
+    throw new Error(NO_LONGER_NEEDED);
+  }
   if (entry.what === 'delete branch' && branch !== null) {
     // The branch may have moved since the decision: only the head it read is the empty branch to delete.
     const moved = await remoteHead(ctx.deps.gh, item.content.repository.nameWithOwner, branch);

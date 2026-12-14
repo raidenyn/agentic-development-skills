@@ -9,6 +9,7 @@ import { readRecord, readRecordRequired, STOP_CODES } from './run-record.mts';
 import { boardKey, canonicalBoard } from './run-key.mts';
 import { pauseOf, TASK_WORKFLOW } from './server.mts';
 import { settleAfterCancel } from './settle.mts';
+import { exhaustedReason } from './stop.mts';
 import type { EndedVerdict, Io, ItemRead, Op, PauseInfo, RunInfo, RunRecord, TickCtx } from './conductor.types.mts';
 
 /** The pause limit: 60 minutes after the run's last failed attempt, once the engine's retries are used up. */
@@ -245,17 +246,13 @@ function* stateNotice(
   );
 }
 
-/** Whether the item has used every attempt the board allows, so the gate's stop is the last. */
-function attemptsUsedUp(read: ItemRead, settings: TickCtx['settings']): boolean {
-  const used = read.item.attempt?.number ?? 1;
-  const max = settings.maxAttempts;
-  return max !== null && used >= max;
-}
-
 /** The attempts-used-up notice, sent with the gate's stop of the item's last attempt. */
-function* attemptsNotice(ctx: TickCtx, read: ItemRead, judged: { run: RunInfo }): Generator<Op, void, unknown> {
-  const used = read.item.attempt?.number ?? 1;
-  const text = `attempts used up: ${used} of ${ctx.settings.maxAttempts}`;
+function* attemptsNotice(
+  ctx: TickCtx,
+  read: ItemRead,
+  judged: { run: RunInfo },
+  text: string,
+): Generator<Op, void, unknown> {
   yield* sendNotice(ctx, read, judged, NOTICES.attempts, 'the owner restarts it or closes the item', text);
 }
 
@@ -381,7 +378,8 @@ function* endedOne(ctx: TickCtx, read: ItemRead): Generator<Op, void, unknown> {
   const verdict = judgeEnded(filled, ctx.deps.now());
   yield* stateNotice(ctx, filled, judged);
   const dead = verdict === 'gate' || (verdict === 'stuck' && ctx.stuck(read.item) === 'dead');
-  if (dead && attemptsUsedUp(filled, ctx.settings)) yield* attemptsNotice(ctx, filled, judged);
+  const exhausted = exhaustedReason(filled.item, ctx.settings.maxAttempts);
+  if (dead && exhausted !== null) yield* attemptsNotice(ctx, filled, judged, exhausted);
   yield* dispatchEnded(ctx, filled, judged, verdict, dead);
 }
 

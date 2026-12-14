@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import { finishRun } from '../../../src/conductor/engine.mts';
 import { runOwned } from '../../../src/conductor/lib/claim.mts';
 import type {
   AgentOutcome,
@@ -564,8 +565,10 @@ export interface BoardWorld {
   hookPaths: { name: string; path: string }[];
   /** Runs whose end lands only on the second `runs` read after their cancel, as a slow `onEnd` does. */
   lateEnds: Map<string, { end: FakeEnd; polls: number }>;
-  /** By run id: what the run's own end does, run outside any lock, as `onEnd` does. */
-  ends: Map<string, (end: FakeEnd) => void>;
+  /** Opt the fixture's runs into real onEnd cleanup; synthetic runs otherwise just report an end. */
+  onEndRuns: Set<string>;
+  /** Detached onEnd callbacks (a tick's run listing or cancel never waits for them). */
+  ending: Promise<{ error: unknown } | null>[];
   /** Every text `t3 thread send` sent, in order. */
   sent: { thread: string; text: string }[];
 }
@@ -726,7 +729,8 @@ export function boardWorld(): BoardWorld {
     hookPaths,
     sent,
     lateEnds: new Map(),
-    ends: new Map(),
+    onEndRuns: new Set(),
+    ending: [],
   };
 }
 
@@ -863,13 +867,8 @@ function finish(world: BoardWorld, co: Co, end: RunEnd): void {
   co.end = end;
   co.done = true;
   const run = co.runId === null ? undefined : world.runs.get(co.runId);
-  if (run !== undefined) {
-    run.end = end;
-    run.status = end.outcome;
-    run.endedAt = run.startedAt;
-    delete run.detail;
-  }
-  releaseAll(world, co);
+  if (run === undefined) releaseAll(world, co);
+  else endRun(world, run, end);
 }
 
 function pause(world: BoardWorld, co: Co, name: string, error: unknown): void {
@@ -1011,7 +1010,6 @@ function endRun(world: BoardWorld, run: FakeRun, end: FakeEnd): void {
   run.status = end.outcome;
   run.endedAt = run.startedAt;
   delete run.detail;
-  world.ends.get(run.id)?.(end);
   for (const [pool, line] of world.queues)
     world.queues.set(
       pool,
@@ -1022,6 +1020,17 @@ function endRun(world: BoardWorld, run: FakeRun, end: FakeEnd): void {
     co.done = true;
     releaseAll(world, co);
   }
+  if (!world.onEndRuns.has(run.id)) return;
+  const reason = 'reason' in end ? end.reason : undefined;
+  const callback = Promise.resolve().then(() =>
+    finishRun({ id: run.id, outcome: end.outcome, reason }, world.deps, world.store),
+  );
+  world.ending.push(
+    callback.then(
+      () => null,
+      (error: unknown) => ({ error }),
+    ),
+  );
 }
 
 function cancelHandler({ world, co }: StepCtx, op: Op): void {
@@ -1155,6 +1164,9 @@ export async function driveBoard(
     for (const co of [...world.cos.values()]) {
       if (await advance(world, co)) progress = true;
     }
+  }
+  for (const result of await Promise.all(world.ending.splice(0))) {
+    if (result !== null) throw result.error;
   }
   return { scripts: driven.map(toDriven) };
 }

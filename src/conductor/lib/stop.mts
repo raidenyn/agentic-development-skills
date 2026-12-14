@@ -152,3 +152,25 @@ export function* writeStop(
   });
   return isFailure(posted) ? 'refused' : 'written';
 }
+
+/** The exhaustion decision shared by the restart stop and the notice that accompanies it. */
+export function exhaustedReason(item: BoardItem, max: number | null): string | null {
+  const used = item.attempt?.number ?? 1;
+  return max !== null && used >= max ? `attempts used up: ${used} of ${max}` : null;
+}
+
+/** The exhaustion branch of the restart gate: stop a dead attempt rather than start another. */
+export function* stopExhausted(ctx: TickCtx, item: BoardItem): Generator<Op, void, unknown> {
+  const reason = exhaustedReason(item, ctx.settings.maxAttempts);
+  if (reason === null) return;
+  const repo = item.content.repository.nameWithOwner;
+  const issue = item.content.number;
+  const held = yield* attempt(`exhausted ${repo}#${issue} ${boardKey(ctx.board.ref.url)} check`, async () => {
+    const { items } = await rereadIssue(ctx.deps.gh, repo, issue, ctx.board.ref.id);
+    const fresh = items.length === 1 ? items[0] : undefined;
+    return (
+      fresh?.status?.name === 'In progress' && !hasBlocked(fresh) && fresh.attempt?.number === item.attempt?.number
+    );
+  });
+  if (held === true) yield* writeStop(ctx, item, reason, undefined, 'Restart');
+}

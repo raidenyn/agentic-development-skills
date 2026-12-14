@@ -1,4 +1,4 @@
-import { readAllLabels, rereadIssue } from './board.mts';
+import { readAllLabels, readComments, rereadIssue } from './board.mts';
 import { cancelWith } from './cancel.mts';
 import { authoritative, classify, newerRecord } from './classify.mts';
 import { endedRuns } from './ended.mts';
@@ -12,6 +12,7 @@ import { TASK_WORKFLOW } from './server.mts';
 import type {
   BoardItem,
   Io,
+  IssueComment,
   ItemRead,
   Op,
   RecordItem,
@@ -82,20 +83,30 @@ function ownMerge(read: ItemRead, branch: string, number: number | undefined): b
   );
 }
 
-/** The first line of the agent's question comment, which every owner question carries on the issue. */
+/** The first lines of the agent's question and answer comments. */
 const QUESTION_HEAD = 'Question from the task thread.';
+const ANSWER_HEAD = 'Answer from the task thread.';
 
-/** Whether the run waits on the owner's answer: the item carries `blocked` or the agent's question comment. */
-function asksOwner(read: ItemRead): boolean {
-  if (blocked(read)) return true;
-  return (read.comments ?? []).some((comment) => comment.body.replace(/\r/g, '').startsWith(QUESTION_HEAD));
+const commentHead = (comment: IssueComment): string => comment.body.split('\n', 1)[0]!.replace(/\r$/, '');
+
+/** Whether the newest owner handshake comment of this run is an unanswered question. */
+function asksOwner(read: ItemRead, run: RunInfo): boolean {
+  const start = Date.parse(run.startedAt);
+  const handshake = (read.comments ?? []).filter((comment) => {
+    const head = commentHead(comment);
+    return (
+      comment.author === read.agent &&
+      Date.parse(comment.createdAt) >= start &&
+      (head === QUESTION_HEAD || head === ANSWER_HEAD)
+    );
+  });
+  handshake.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || b.id - a.id);
+  return handshake[0] !== undefined && commentHead(handshake[0]) === QUESTION_HEAD;
 }
 
-/** Whether the run may be in a pull-request wait: not asking the owner, not queued for its pool and not paused. */
-function canWaitForPull(read: ItemRead, run: RunInfo): boolean {
-  if (asksOwner(read)) return false;
+/** Whether the run may be at a wait rather than queued for its pool, paused or ended. */
+function canWait(run: RunInfo): boolean {
   if (run.status === 'running') return true;
-  // A queued run waits for the pool, not for a pull request; a paused one does not wait at all.
   return run.status === 'waiting' && !(run.detail ?? '').startsWith('queue ');
 }
 
@@ -104,9 +115,9 @@ function canWaitForPull(read: ItemRead, run: RunInfo): boolean {
  * paused, queued or question-asking run keeps no exemption, so an old marker cannot excuse the cancel.
  */
 function mergeEnds(read: ItemRead, record: RunRecord, run: RunInfo): boolean {
-  if (!canWaitForPull(read, run)) return false;
   const waiting = record.waiting;
   if (waiting === undefined || (waiting.kind !== 'checks' && waiting.kind !== 'merge')) return false;
+  if (!canWait(run) || asksOwner(read, run)) return false;
   const branch = record.facts?.branch ?? '';
   return branch !== '' && ownMerge(read, branch, waiting.pr);
 }
@@ -120,7 +131,7 @@ function rowAction(read: ItemRead, record: RunRecord, run: RunInfo): RowAction {
   if (!claims(read)) return 'released';
   if (blocked(read)) return 'none';
   // A paused or queued run is not waiting on its hold channel, whatever an old marker says.
-  if (run.status !== 'running' || record.waiting?.kind !== 'hold') return 'none';
+  if (!canWait(run) || record.waiting?.kind !== 'hold') return 'none';
   return 'hold';
 }
 
@@ -163,14 +174,20 @@ async function rowHolds(ctx: TickCtx, io: Io, row: RowItem, action: RowAction): 
   if (fresh === undefined || !byTable(record, fresh)) return false;
   const runs = await io.runs({ workflow: TASK_WORKFLOW, tag: boardTag(ctx), statuses: [] });
   const current = runs.find((candidate) => candidate.id === run.id);
-  return current !== undefined && rowAction({ ...read, item: fresh }, record, current) === action;
+  if (current === undefined) return false;
+  const comments =
+    action === 'settled'
+      ? await readComments(ctx.deps, fresh.content.repository.nameWithOwner, fresh.content.number)
+      : read.comments;
+  return rowAction({ ...read, item: fresh, comments }, record, current) === action;
 }
 
 /** The label and the hold marker read fresh: the run still waits on its hold channel on a board that is ours. */
 async function holdHolds(ctx: TickCtx, io: Io, read: ItemRead, run: RunInfo): Promise<boolean> {
   if (!(await stillOurs(ctx.deps, ctx.board.ref.id))) return false;
   const runs = await io.runs({ workflow: TASK_WORKFLOW, tag: boardTag(ctx), statuses: [] });
-  if (runs.find((candidate) => candidate.id === run.id)?.status !== 'running') return false;
+  const current = runs.find((candidate) => candidate.id === run.id);
+  if (current === undefined || !canWait(current)) return false;
   const record = await readRecord(io.store, run.id);
   if (record?.waiting?.kind !== 'hold') return false;
   const labels = await readAllLabels(ctx.deps.gh, read.item.content.repository.nameWithOwner, read.item.content.number);

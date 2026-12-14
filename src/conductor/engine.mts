@@ -403,18 +403,16 @@ export function* drive<T>(gen: Generator<Op, T, unknown>, c: EngineCtx): Generat
   }
 }
 
-async function settleLedger(end: EngineEnd, deps: Deps, io: Io): Promise<void> {
-  const store = ledgerStore(io.store, ledgerKey(end.id));
+/** The asynchronous onEnd callback, independent of the run's (or a tick's) lock. */
+export async function finishRun(end: EngineEnd, deps: Deps, records: Store): Promise<void> {
+  await writeEnd(records, end.id, end.outcome);
+  const store = ledgerStore(records, ledgerKey(end.id));
   const action = onEndAction(end.outcome);
   if (action === 'delete') await store.remove();
-  else if (action === 'release') await releaseOnCancel(deps, store, io.store, end.id, end.reason);
+  else if (action === 'release') await releaseOnCancel(deps, store, records, end.id, end.reason);
 }
 
 /** `onEnd`'s effect: the run's record takes the end before the ledger goes; a record that does not take it keeps the ledger. */
 export function endRun(end: EngineEnd, deps: Deps, g: EngineGlobals): unknown {
-  const settle = async (io: Io): Promise<void> => {
-    await writeEnd(io.store, end.id, end.outcome);
-    await settleLedger(end, deps, io);
-  };
-  return withIo(g, settle);
+  return withIo(g, (io) => finishRun(end, deps, io.store));
 }

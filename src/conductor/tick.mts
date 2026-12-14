@@ -26,6 +26,7 @@ import { projectGapMessage, projectOf, repositoriesOf } from './lib/projects.mts
 import { start } from './lib/ready.mts';
 import { settle } from './lib/settle.mts';
 import { boardKey, boardPool, canonicalBoard } from './lib/run-key.mts';
+import { stopExhausted } from './lib/stop.mts';
 import { boardEnded as endOfBoard, readBoardEnd } from './lib/triggers.mts';
 import { accept, coalesce, isPost, readSecret, recordAccepted, refuse, verify } from './lib/webhook.mts';
 
@@ -417,7 +418,8 @@ function* boardWork(board: BoardRef, input: TickInput, runId: string, deps: Deps
 
 /** Reconcile's phase: the owner table and the ended runs, which answer nothing of their own. */
 function* reconcilePhase(ctx: TickCtx): Generator<Op, Phase, unknown> {
-  yield* reconcile(ctx);
+  // Reconcile can stop an exhausted run now; Task 15 fills in the rest of the restart gate.
+  yield* reconcile({ ...ctx, gate: (item) => stopExhausted(ctx, item) });
   return undefined;
 }
 

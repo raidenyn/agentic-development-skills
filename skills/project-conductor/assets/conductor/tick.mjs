@@ -10,6 +10,7 @@ import { projectGapMessage, projectOf, repositoriesOf } from './lib/projects.mjs
 import { start } from './lib/ready.mjs';
 import { settle } from './lib/settle.mjs';
 import { boardKey, boardPool, canonicalBoard } from './lib/run-key.mjs';
+import { stopExhausted } from './lib/stop.mjs';
 import { boardEnded as endOfBoard, readBoardEnd } from './lib/triggers.mjs';
 import { accept, coalesce, isPost, readSecret, recordAccepted, refuse, verify } from './lib/webhook.mjs';
 
@@ -377,7 +378,8 @@ function* boardWork(board, input, runId, deps) {
 
 /** Reconcile's phase: the owner table and the ended runs, which answer nothing of their own. */
 function* reconcilePhase(ctx) {
-  yield* reconcile(ctx);
+  // Reconcile can stop an exhausted run now; Task 15 fills in the rest of the restart gate.
+  yield* reconcile({ ...ctx, gate: (item) => stopExhausted(ctx, item) });
   return undefined;
 }
 

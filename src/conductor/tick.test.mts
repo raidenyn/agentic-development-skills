@@ -12,6 +12,7 @@ import { fakeItem } from '../../tests/support/conductor/fake-github.mts';
 import { fakeCaller } from '../../tests/support/conductor/fakes.mts';
 import { readBoardItems } from './lib/board.mts';
 import type { BoardResult, Op, RunEnd, TickInput } from './lib/conductor.types.mts';
+import { emptyLedger, ledgerKey } from './lib/ledger.mts';
 import { isFailure, listRuns, within } from './lib/ops.mts';
 import { boardPool, runKey } from './lib/run-key.mts';
 import { TASK_WORKFLOW } from './lib/server.mts';
@@ -856,12 +857,11 @@ test('Important 16: a delayed end runs its cleanup under the board lock, which i
   w.failures.add('cancel-late');
   // The end lands only at the tick's second wait poll, and its own cleanup runs outside any lock.
   w.lateEnds.set('run-open', { end: { outcome: 'cancelled', reason: 'project-conductor released nonce-1' }, polls: 0 });
-  let holderAtEnd: string | undefined;
-  w.ends.set('run-open', () => {
-    holderAtEnd = w.holders.get(boardPool(boardUrl(w)));
-    w.store.values.set('project-conductor/cleanup/run-open', { done: true });
-  });
-  w.store.values.set('project-conductor/run/run-open', {
+  const key = 'project-conductor/run/run-open';
+  const ledger = ledgerKey('run-open');
+  w.onEndRuns.add('run-open');
+  w.store.values.set(ledger, emptyLedger());
+  w.store.values.set(key, {
     board: boardUrl(w),
     repo: repo(w),
     issue: item.issue.number,
@@ -872,13 +872,21 @@ test('Important 16: a delayed end runs its cleanup under the board lock, which i
     isRestart: false,
     claim: 'complete',
   });
+  const cleanup: { status: string; holder: string | undefined }[] = [];
+  const remove = w.store.delete;
+  w.store.delete = async (target) => {
+    if (target === ledger) cleanup.push({ status: open.status, holder: w.holders.get(boardPool(boardUrl(w))) });
+    return remove(target);
+  };
 
   const driven = await driveBoard(w, [() => tick({ trigger: 'timer' }, 'run-1', w.deps)]);
 
   assert.equal(open.status, 'cancelled');
-  assert.notEqual(w.store.values.get('project-conductor/cleanup/run-open'), undefined);
-  // At that moment the tick still held the board's lock: the ending run's cleanup needed no lock of its own.
-  assert.equal(holderAtEnd, 'script-1');
+  assert.equal(w.store.values.has(ledger), false);
+  assert.deepEqual(cleanup, [{ status: 'cancelled', holder: 'script-1' }]);
+  const record = await w.store.get(key);
+  assert.partialDeepStrictEqual(record, { outcome: 'cancelled', cancelPurpose: 'released' });
+  assert.ok(driven.scripts[0]?.names.some((name) => name.includes('cancel-released') && name.endsWith('wait-runs-1')));
   assert.equal(w.cos.get('script-1')?.done, true);
   const end = driven.scripts[0]?.end as Extract<RunEnd, { results: BoardResult[] }> | undefined;
   assert.equal(end?.outcome, 'completed');

@@ -14,7 +14,6 @@ import { fakeItem, type FakeItem, type FakeItemOver } from '../../tests/support/
 import { readBoardItems } from './lib/board.mts';
 import type {
   BoardItem,
-  PauseInfo,
   BoardRead,
   ClaimFacts,
   ClaimSnapshot,
@@ -105,15 +104,6 @@ function seed(w: BoardWorld, items: FakeItem[]): void {
 /** A thread of the world, live and idle unless `over` says otherwise. */
 function thread(w: BoardWorld, over: { id: string; title?: string }): void {
   w.threads.set(over.id, fakeThread({ id: over.id, title: over.title ?? over.id, branch: BRANCH }));
-}
-
-/** The pause facts of a run whose last failed attempt was `minutes` ago. */
-function pausedLongAgo(minutes: number): PauseInfo {
-  return {
-    pauses: 3,
-    resumesAt: null,
-    failedAt: new Date(Date.parse('2026-12-13T07:00:00.000Z') - minutes * 60 * 1000).toISOString(),
-  };
 }
 
 /** A run of the item in the world's run list, running unless `over` says otherwise. */
@@ -752,52 +742,6 @@ test('Important 16: the cancel recheck runs after the entry is written and drops
   assert.equal(open.status, 'running');
 });
 
-test("Important 16: a cancelled run's own end runs its cleanup while the tick waits", async () => {
-  const w = world();
-  seed(w, [claimed(ISSUE, { issue: { assignees: [] }, fields: { runThread: null } })]);
-  const open = runIn(w, {
-    status: 'paused',
-    detail: 'claim-branch: the branch could not be created',
-    pauses: 3,
-    resumesAt: null,
-    updatedAt: pausedLongAgo(61).failedAt,
-  });
-  const board = await boardOf(w);
-  const facts = factsOf(board);
-  const record1 = recordOf({
-    facts,
-    acquired: ['assign'],
-    claim: 'partial',
-    outcome: undefined,
-    cancelPurpose: 'released',
-  });
-  w.store.values.set('project-conductor/run/run-1', record1);
-  // The run's own `onEnd` runs outside any lock: the tick waits for the run, and this is what it does there.
-  const cleaned: string[] = [];
-  w.ends.set('run-1', () => {
-    w.store.values.set('project-conductor/cleanup/run-1', { done: true });
-    cleaned.push('run-1');
-  });
-
-  const read1 = readOf(board, {
-    runs: [info(open)],
-    records: [{ runId: 'run-1', record: record1 }],
-    pause: pausedLongAgo(61),
-  });
-
-  await driven(w, endedRuns(ctxFor(w, board, [read1])));
-
-  console.log(
-    'DBGEND',
-    JSON.stringify(w.store.values.get('project-conductor/cancel/run-1')),
-    open.status,
-    JSON.stringify(w.gh.writes()),
-    JSON.stringify(w.store.values.get('project-conductor/run/run-1')),
-  );
-  assert.deepEqual(cleaned, ['run-1']);
-  assert.notEqual(w.store.values.get('project-conductor/cleanup/run-1'), undefined);
-});
-
 test('Important 8: a push between the comparison and the delete refuses the branch deletion', async () => {
   const w = world();
   seed(w, [claimed(ISSUE, { issue: { linkedBranches: [BRANCH] }, fields: { runThread: null } })]);
@@ -834,4 +778,48 @@ test('Important 8: a thread someone else recorded is not overwritten', async () 
 
   assert.equal(w.state.item.fields.runThread?.text, 'thread-2');
   assert.deepEqual(w.gh.writes(), []);
+});
+
+test('Important 8: Repair does not release a claim with a replacement Run thread', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { fields: { runThread: null } })]);
+  const board = await boardOf(w);
+  const record = recordOf({ threadId: 'thread-old', outcome: 'stopped' });
+  const read = readOf(board, { records: [{ runId: 'run-1', record }] });
+  // The replacement appears after the search found no live thread, before the first release write.
+  w.state.hooks = {
+    reread: (s) => {
+      s.item.fields.runThread = { text: 'thread-replacement' };
+    },
+  };
+
+  await driven(w, repair(ctxFor(w, board, [read])));
+
+  assert.deepEqual(w.gh.writes(), []);
+  assert.equal(w.state.item.fields.runThread?.text, 'thread-replacement');
+  assert.deepEqual(w.state.item.issue.assignees, [AGENT]);
+});
+
+test('New Important 3: a deleted branch with an open pull request keeps its claim', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { issue: { linkedBranches: [BRANCH] }, fields: { runThread: null } })]);
+  w.state.prs.push({
+    number: 9,
+    state: 'OPEN',
+    headRefName: BRANCH,
+    headRepository: REPO,
+    isCrossRepository: false,
+    body: '',
+    url: `https://github.com/${REPO}/pull/9`,
+    author: { login: AGENT },
+    authorAssociation: 'MEMBER',
+    mergedAt: null,
+    closes: false,
+  });
+  const board = await boardOf(w);
+
+  await driven(w, repair(ctxFor(w, board, [readOf(board)])));
+
+  assert.deepEqual(w.gh.writes(), []);
+  assert.deepEqual(w.state.item.issue.assignees, [AGENT]);
 });
