@@ -11,6 +11,18 @@ export interface RunInput {
   project: string;
 }
 
+/** A board URL reduced to the parts that make one lock pool and one run tag. */
+export interface CanonicalBoard {
+  /** The owner path segment of the URL. */
+  kind: 'users' | 'orgs';
+  /** The owner login, lowercased. */
+  login: string;
+  /** The project number as a plain whole number. */
+  number: number;
+  /** The canonical URL, the form of the lock pool and of the run tag. */
+  url: string;
+}
+
 export type Phase = 'plan' | 'implement';
 export type StepResult =
   | { kind: 'done'; phase: Phase | 'item'; head?: string; pullRequest?: string }
