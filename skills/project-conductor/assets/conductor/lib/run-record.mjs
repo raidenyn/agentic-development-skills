@@ -81,12 +81,17 @@ export async function readRecordRequired(store, runId) {
 
 /**
  * The record with `patch` merged into it; a failed read, a missing or malformed record, or a store that does not take
- * the update throws, so a cleanup retry still holds the same evidence. Never deletes the entry.
+ * the update throws, so a cleanup retry still holds the same evidence. The updater validates the value it actually
+ * receives, so a record that vanishes or degrades between the read and the atomic update is a failure too, and never a
+ * no-op that lets the caller drop the evidence.
  */
 export async function patchRecordRequired(store, runId, patch) {
   const before = await readRecordRequired(store, runId);
   if (before === null) throw new Error(`the run record ${runId} is missing`);
-  const written = await store.update(recordKey(runId), (prev) => (isRecordValue(prev) ? { ...prev, ...patch } : prev));
+  const written = await store.update(recordKey(runId), (prev) => {
+    if (!isUsableRecord(prev)) throw new Error(`the run record ${runId} is not usable`);
+    return { ...prev, ...patch };
+  });
   const failure = failureOf(written);
   if (failure !== null) throw new Error(failure);
 }

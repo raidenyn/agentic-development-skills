@@ -732,6 +732,35 @@ test('a failed record read keeps the claim evidence for the retry', async () => 
   assert.equal(w.gh.writes().length, 1);
 });
 
+for (const [label, degrade] of [
+  ['vanishes', (w: World) => w.keys.values.delete(recordKey(RUN))],
+  ['turns malformed', (w: World) => w.keys.values.set(recordKey(RUN), {})],
+] as const) {
+  test(`a record that ${label} between the read and the update keeps the claim evidence`, async () => {
+    const w = world();
+    claimAll(w);
+    w.keys.values.set(cancelKey(RUN), { purpose: 'restart', nonce: 'n1' });
+    const store = trackedStore(w, ledgerOf(w, ALL_INTENTS));
+    const update = w.keys.update.bind(w.keys);
+    let once = true;
+    w.keys.update = async (key, fn) => {
+      if (once && key === recordKey(RUN)) {
+        once = false;
+        degrade(w);
+      }
+      return update(key, fn);
+    };
+    await assert.rejects(releaseOnCancel(w.deps, store, w.keys, RUN, undefined), /the run record run-1 is not usable/);
+    assert.deepEqual(store.value, ledgerOf(w, ALL_INTENTS));
+    assert.deepEqual(await w.keys.get(cancelKey(RUN)), { purpose: 'restart', nonce: 'n1' });
+    storeRecord(w);
+    assert.equal(await releaseOnCancel(w.deps, store, w.keys, RUN, undefined), 'kept');
+    assert.equal(store.value, null);
+    assert.equal(await w.keys.get(cancelKey(RUN)), null);
+    assert.equal(w.gh.writes().length, 1);
+  });
+}
+
 // ---- onEnd ----
 
 test('onEndAction releases a cancelled run, deletes the ledger of a completed, stopped or skipped one, and keeps it otherwise', () => {
