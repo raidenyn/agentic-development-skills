@@ -76,3 +76,19 @@ The owner asked the agent to do the owner's steps itself. The plan phase had end
   - 30 seconds into `turn-2`, it restarts `t3.service` and changes `model.implement` from `#max` to `#low` while the server is down;
   - it then posts one message with `t3 thread send` in the plan continue turn (claudeAgent);
   - it posts one more after the switch, in an apply turn (opencode).
+
+### Second run, as it went
+
+- **Claim:** `claim-branch` failed at 00:54:37 with `gh issue develop: exit 1: failed to run git: fatal: not in a git directory`. `gh` had already created and linked `feat/4-add-a-farewell-function`, then tried to fetch it in the server's working directory, `/home/dev/repos`, which is not a git repository. The run paused. The engine resumed it at 00:59:50, and the second attempt returned `skip` (the branch was at its target). Every claim therefore pauses about five minutes. The first run's "interrupted" first attempt was almost certainly the same failure; the run stopped 3.3 seconds into that step either way. This is a defect of the claim, fixed below.
+- **Plan turns (claudeAgent sonnet):**
+  - `turn-1` (00:59:51–01:01:07) returned `waiting` for the background `sleep 120`; the signal came at 01:03:04.
+  - `turn-2` (01:03:04–01:03:37) returned a question. Claude Code blocks a foreground `sleep 300` ("Blocked: sleep 300 … Do not chain shorter sleeps"), so the agent asked how to do Start step 4, offering A (a Python sleep), B (background) or C (skip).
+  - `ask-1` opened at 01:03:37.
+- **Restart during the question:** the driver saw `turn-2` running at 01:03:10 and stopped `t3.service` 30 seconds later (01:03:40.6–01:03:50.0). The turn had already returned its question by then, so the restart fell in the `ask-1` wait, not in a busy turn.
+  - `model.implement` changed from `#max` to `#low` at 01:03:51, and the server answered by 01:04:02.
+  - `ask-1` survived the restart (still waiting, attempts 1).
+  - The agent answered with `t3 workflow signal --run … --wait ask-1 '{"choice":"answer","reason":"A: …"}'` at 01:04:42. The answer turn `turn-3` (01:04:45–01:12:04) ran the five-minute sleep and returned plan `done`, head `cdefdece…`.
+- **The new effort was used:** `guard-switch-1` resolved `opencode/ollama-cloud/deepseek-v4.1-flash:1017#low`, and the switch's read-back is variant `low`. The run read the board after the restart; it kept no copy of the effort from before it.
+- **Message in the plan phase (claudeAgent):** the driver ran `t3 thread send <thread> "Please also give farewell a one-line JSDoc comment."` at 01:04:50, during `turn-3`. T3 answered `Queued` and did not steer it into the running turn. It ran as the thread's own turn (thread run 5, 01:12:05–01:12:08) right after `turn-3` ended, while `guard-switch-1` and `switch-1` were starting. Claude declined it: "I haven't added the comment. This task takes work only from its run's messages, and the owner controls it from the board thread or the Workflows page." `switch-1` ran once, and the switch's fresh-session message followed at 01:12:20.
+- **Message in the apply phase (opencode):** the driver sent `"Please also add farewell to the README."` at 01:13:03, during `turn-4`. T3 answered `Queued`, and the message ran as thread run 8 (01:13:13–01:13:15), right after `turn-4` returned `waiting`. opencode declined it: "This request can't be acted on from here: work on this task only follows the run's own messages." It added no step and caused no switch attempt.
+- **Sender, in summary:** a message from the CLI carries no `senderThreadId` and is queued behind a running turn. A message from the MCP tool (first run) carries one and steered into a running turn. On both providers the agent took neither message as work, as the turn rules say.
