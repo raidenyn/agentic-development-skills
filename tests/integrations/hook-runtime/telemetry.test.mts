@@ -837,13 +837,21 @@ test('opencode: a SKILL.md whose reported size lies is read only to the cap', as
 // every other limit of the hook, so moving that far expires nothing else.
 const SILENT_BUDGET_MS = 600;
 
-async function runSilent(repo: string, home: string, payload: unknown, silent: { requests: unknown[] }) {
+async function runSilent(
+  repo: string,
+  home: string,
+  payload: unknown,
+  silent: { requests: unknown[]; closed(): number | undefined },
+) {
   const clockFile = join(home, 'clock');
   const running = runClaude(repo, home, payload, {
     ...heldClockEnv(clockFile),
     AGENT_HARNESS_SEND_BUDGET_MS: String(SILENT_BUDGET_MS),
   });
-  await until(() => silent.requests.length === 1, HANG_GUARD_MS, 'the silent request');
+  // A hook that fails before it sends rejects here with its own error, not the guard's.
+  const failed = running.then(() => new Promise<never>(() => {}));
+  await Promise.race([until(() => silent.requests.length === 1, HANG_GUARD_MS, 'the silent request'), failed]);
+  assert.equal(silent.closed(), undefined, 'the send is still open before its budget');
   advance(clockFile, SILENT_BUDGET_MS);
   return running;
 }

@@ -200,7 +200,8 @@ interface Held {
 function holdAbortTimeouts(target: ClockTarget): void {
   const native = target.AbortSignal.timeout;
   target.AbortSignal.timeout = (ms) => {
-    if (ms < LONG_TIMER_MS) return native.call(target.AbortSignal, ms);
+    // The real one rejects a fraction or a delay out of range; let it, so no test accepts what would throw.
+    if (!(Number.isInteger(ms) && ms >= LONG_TIMER_MS && ms <= 2 ** 32 - 1)) return native.call(target.AbortSignal, ms);
     const controller = new AbortController();
     const abort = () => controller.abort(new DOMException('The operation timed out.', 'TimeoutError'));
     target.setTimeout(abort, ms).unref?.();

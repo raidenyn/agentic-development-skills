@@ -205,13 +205,20 @@ test('slow fetch denies with own text', { timeout: HANG_GUARD_MS }, async () => 
   const clock = fakeClock(Date.now());
   const budgetMs = 3500;
   let fetchTimeout: number | undefined;
+  let fetchStarted!: (ms: number) => void;
+  const fetching = new Promise<number>((resolve) => (fetchStarted = resolve));
   const { runner } = fakeRunner(async (line, timeoutMs) => {
     if (!/ fetch /.test(line)) return undefined;
     fetchTimeout = timeoutMs;
-    await new Promise<void>((resolve) => clock.setTimer(() => resolve(), timeoutMs));
+    const expired = new Promise<void>((resolve) => clock.setTimer(() => resolve(), timeoutMs));
+    fetchStarted(timeoutMs);
+    await expired;
     return { code: null, timedOut: true };
   });
-  const { result } = await clock.run(gate('gh pr ready 5', { runner, deadline: clock.now() + budgetMs, clock }));
+  const running = gate('gh pr ready 5', { runner, deadline: clock.now() + budgetMs, clock });
+  // The gate reads files before it fetches, so wait for the fetch itself, not for a few turns.
+  await clock.advance(await fetching);
+  const { result } = await running;
   const deny: string = result?.deny ?? '';
   assert.equal(
     fetchTimeout,

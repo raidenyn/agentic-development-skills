@@ -519,6 +519,7 @@ test('claude, stalled receiver: the same output, and the sender ends within the 
   assert.equal(result.stdout, baseline.stdout);
   assert.equal(stalled.closed(), undefined, 'the hook exited while the request was still open');
   await until(() => stalled.requests.length === 1, HANG_GUARD_MS, 'the send');
+  assert.equal(stalled.closed(), undefined, 'the sender waits for its budget');
   advance(clockFile, 15_000);
   await until(() => stalled.closed() !== undefined, HANG_GUARD_MS, 'the sender to end');
   const closed = stalled.closed() as number;

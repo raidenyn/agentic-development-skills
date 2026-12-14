@@ -153,6 +153,15 @@ test('held: AbortSignal.timeout aborts when the clock is advanced to it, not bef
   assert.equal(target.AbortSignal.timeout, native);
 });
 
+test('held: a delay the real AbortSignal.timeout rejects still reaches it', () => {
+  const { target } = fakeTarget();
+  target.AbortSignal.timeout = (ms) => {
+    throw new RangeError(`out of range: ${ms}`);
+  };
+  installHeld(target, START, () => null);
+  assert.throws(() => target.AbortSignal.timeout(600.5), /out of range: 600.5/);
+});
+
 test('held: an advance expires only what is due by then and leaves time standing', async () => {
   const { real, target, poll } = fakeTarget();
   let moved: string | null = null;
