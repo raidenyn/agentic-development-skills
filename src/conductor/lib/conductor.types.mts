@@ -376,6 +376,39 @@ export interface StartReport {
   report: { issue: string; started: boolean; reason?: string }[];
 }
 
+/** What Repair did for one item, or why it left it alone: one line of Repair's report. */
+export interface RepairResult {
+  /** The item's repository and issue, `<repo>#<n>`. */
+  issue: string;
+  /**
+   * The action of Repair's table: `ok` nothing was needed, `recorded` the launch-key thread was written,
+   * `released` the claim was released, `dead` it went to the restart gate, `stopped` a stop was written,
+   * `unknown` a read or a write was not conclusive, `report-only` Repair could not act, `skipped` it was
+   * left out (a label, or an item run), and `failed` a write did not take.
+   */
+  action: 'ok' | 'recorded' | 'released' | 'dead' | 'stopped' | 'unknown' | 'report-only' | 'skipped' | 'failed';
+  /** The thread, reason or error the action names. */
+  detail?: string;
+}
+
+/** What Settle did for one item, or why it left it: one line of Settle's report. */
+export interface SettleResult {
+  /** The item's repository and issue, `<repo>#<n>`. */
+  issue: string;
+  /**
+   * The outcome Settle's report names: `done` after a trusted merge, `cancelled` for a closed issue with no
+   * trusted merge, `already-settled` when the thread was settled before, `wait` for a merge newer than five
+   * minutes, `none` for nothing to do, `skip` for an item it left, `unknown` for a failed read, and `failed`
+   * for a stop that could not be written.
+   */
+  action: 'done' | 'cancelled' | 'already-settled' | 'wait' | 'none' | 'skip' | 'unknown' | 'failed';
+  /** The merge, close reason, thread or error the action names. */
+  detail?: string;
+}
+
+/** The step a stop's comment names: Repair's, Settle's or a restart's. */
+export type StopStep = 'Repair' | 'Settle' | 'Restart';
+
 /** Start's answer: its report, or the failure that ended the board's part. */
 export type StartResult = StartReport | StoreFailure;
 

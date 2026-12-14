@@ -17,10 +17,13 @@ import type {
   WebhookRefusal,
   WebhookRequest,
 } from './lib/conductor.types.mts';
+import { readItems } from './lib/classify.mts';
 import { attempt, isFailure, skip, within } from './lib/ops.mts';
 import { identityHolds, preflight } from './lib/preflight.mts';
+import { repair } from './lib/repair.mts';
 import { projectGapMessage, projectOf, repositoriesOf } from './lib/projects.mts';
 import { start } from './lib/ready.mts';
+import { settle } from './lib/settle.mts';
 import { boardKey, boardPool, canonicalBoard } from './lib/run-key.mts';
 import { boardEnded as endOfBoard, readBoardEnd } from './lib/triggers.mts';
 import { accept, coalesce, isPost, readSecret, recordAccepted, refuse, verify } from './lib/webhook.mts';
@@ -280,8 +283,8 @@ function* stillOurs(ctx: TickCtx, result: BoardResult): Generator<Op, StepEnd, u
  */
 function* phases(ctx: TickCtx, result: BoardResult): Generator<Op, StoreFailure | 'done' | 'stopped', unknown> {
   const early: [string, () => Generator<Op, Phase, unknown>][] = [
-    ['repair', () => repair(ctx)],
-    ['settle', () => settle(ctx)],
+    ['repair', () => repairPhase(ctx)],
+    ['settle', () => settlePhase(ctx)],
   ];
   for (const [phase, run] of early) {
     const value = yield* run();
@@ -306,6 +309,24 @@ function* phases(ctx: TickCtx, result: BoardResult): Generator<Op, StoreFailure 
   if (missed !== null) return missed;
   const hand = yield* handPhases(ctx, result);
   return hand === null ? 'done' : hand;
+}
+
+/**
+ * Repair's phase: the one read of the board's claimed items, then Repair's rules over them. A failed item read ends
+ * the board's part, as every other read inside the lock does.
+ */
+function* repairPhase(ctx: TickCtx): Generator<Op, Phase, unknown> {
+  const items = yield* attempt(phaseName(ctx.board.ref.url, 'items'), (io) => readItems(ctx.deps, io, ctx.board));
+  if (isFailure(items)) return { failed: `the item read failed: ${items.failed}` };
+  ctx.items = items;
+  yield* repair(ctx);
+  return undefined;
+}
+
+/** Settle's phase: the same item read, over the merged work of every item it covers. */
+function* settlePhase(ctx: TickCtx): Generator<Op, Phase, unknown> {
+  yield* settle(ctx);
+  return undefined;
 }
 
 /** Reconcile, Stuck, Start and Parked in the spec's order; Stuck and Start never run on an ended board. */
@@ -401,12 +422,6 @@ function gateStub(): (item: BoardItem) => Generator<Op, void, unknown> {
 
 /** Task 15 fills Stuck in: nothing is judged dead yet, so every item is `unknown`. */
 const notJudged: TickCtx['stuck'] = () => 'unknown';
-
-/** Task 13 replaces this: Repair's rules over the board's half-made claims. */
-export function* repair(_ctx: TickCtx): Generator<Op, undefined, unknown> {}
-
-/** Task 13 replaces this: Settle's rules over the board's merged and closed items. */
-export function* settle(_ctx: TickCtx): Generator<Op, undefined, unknown> {}
 
 /** Task 14 replaces this: the owner table over the board's open runs and the leftover releases. */
 export function* reconcile(_ctx: TickCtx): Generator<Op, undefined, unknown> {}

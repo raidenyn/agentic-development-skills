@@ -664,3 +664,33 @@ test('a queued run under a Ready item holds the board open though it has no tag 
   assert.ok(results[0]?.phases.includes('start'));
   assert.equal(w.runs.size, 1);
 });
+
+// ---- Repair and Settle on the tick (tasks.md 6.2, 6.3 and 6.7) ----
+
+test('a half-made claim is released by Repair, and Start judges it Ready on the new read', async () => {
+  const w = world();
+  const item = w.state.item;
+  // The claim a wake left half-made: assigned, In progress, Attempt 1, Run phase plan, no thread and no branch.
+  item.issue.body = '<!-- task: o/rfc/1 -->';
+  item.issue.assignees = ['agent-bot'];
+  item.fields.status = { name: 'In progress', updatedAt: READY_STAMP };
+  item.fields.attempt = { number: 1 };
+  item.fields.runPhase = { name: 'plan' };
+
+  const results = await driveOne(w, { trigger: 'timer' });
+
+  assert.deepEqual(results[0]?.phases.slice(0, 5), ['preflight', 'read', 'repair', 'settle', 'read-again']);
+  // The release is in the spec's order and the item is Ready again on the board read after Repair.
+  assert.equal(item.fields.status?.name, 'Ready');
+  assert.equal(item.fields.attempt, null);
+  assert.equal(item.fields.runPhase, null);
+  assert.deepEqual(item.issue.assignees, []);
+  // Start sees the released item on the new read and launches it, so a released claim is not left for a second tick.
+  assert.ok(results[0]?.phases.includes('start'));
+  assert.equal(w.runs.size, 1);
+  assert.match([...w.runs.values()][0]!.key, /#1 attempt 1 ready /);
+  assert.deepEqual(
+    results[0]?.start?.started.map((line) => line.issue),
+    [`${repo(w)}#1`],
+  );
+});

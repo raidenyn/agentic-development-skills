@@ -1,10 +1,13 @@
 // Generated from src/conductor/tick.mts by scripts/build.mts. Do not edit.
 import { parseBoardUrl, readBoardHead, readBoardItems } from './lib/board.mjs';
 import { listBoards, notListed } from './lib/boards.mjs';
+import { readItems } from './lib/classify.mjs';
 import { attempt, isFailure, skip, within } from './lib/ops.mjs';
 import { identityHolds, preflight } from './lib/preflight.mjs';
+import { repair } from './lib/repair.mjs';
 import { projectGapMessage, projectOf, repositoriesOf } from './lib/projects.mjs';
 import { start } from './lib/ready.mjs';
+import { settle } from './lib/settle.mjs';
 import { boardKey, boardPool, canonicalBoard } from './lib/run-key.mjs';
 import { boardEnded as endOfBoard, readBoardEnd } from './lib/triggers.mjs';
 import { accept, coalesce, isPost, readSecret, recordAccepted, refuse, verify } from './lib/webhook.mjs';
@@ -245,8 +248,8 @@ function* stillOurs(ctx, result) {
  */
 function* phases(ctx, result) {
   const early = [
-    ['repair', () => repair(ctx)],
-    ['settle', () => settle(ctx)],
+    ['repair', () => repairPhase(ctx)],
+    ['settle', () => settlePhase(ctx)],
   ];
   for (const [phase, run] of early) {
     const value = yield* run();
@@ -271,6 +274,24 @@ function* phases(ctx, result) {
   if (missed !== null) return missed;
   const hand = yield* handPhases(ctx, result);
   return hand === null ? 'done' : hand;
+}
+
+/**
+ * Repair's phase: the one read of the board's claimed items, then Repair's rules over them. A failed item read ends
+ * the board's part, as every other read inside the lock does.
+ */
+function* repairPhase(ctx) {
+  const items = yield* attempt(phaseName(ctx.board.ref.url, 'items'), (io) => readItems(ctx.deps, io, ctx.board));
+  if (isFailure(items)) return { failed: `the item read failed: ${items.failed}` };
+  ctx.items = items;
+  yield* repair(ctx);
+  return undefined;
+}
+
+/** Settle's phase: the same item read, over the merged work of every item it covers. */
+function* settlePhase(ctx) {
+  yield* settle(ctx);
+  return undefined;
 }
 
 /** Reconcile, Stuck, Start and Parked in the spec's order; Stuck and Start never run on an ended board. */
@@ -361,12 +382,6 @@ function gateStub() {
 
 /** Task 15 fills Stuck in: nothing is judged dead yet, so every item is `unknown`. */
 const notJudged = () => 'unknown';
-
-/** Task 13 replaces this: Repair's rules over the board's half-made claims. */
-export function* repair(_ctx) {}
-
-/** Task 13 replaces this: Settle's rules over the board's merged and closed items. */
-export function* settle(_ctx) {}
 
 /** Task 14 replaces this: the owner table over the board's open runs and the leftover releases. */
 export function* reconcile(_ctx) {}

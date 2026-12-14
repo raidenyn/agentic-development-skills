@@ -115,7 +115,7 @@ function restartRun(read, run) {
 }
 
 /** Row 2: an unfinished run of the current attempt, or an unfinished restart run of the one after it. */
-function openRun(read) {
+export function openRun(read) {
   const current = attemptOf(read.item);
   for (const candidate of read.runs) {
     if (!unfinished(candidate)) continue;
@@ -202,10 +202,18 @@ function unfinishedRestart(read) {
   return false;
 }
 
-/** Row 4: an ended run of the current claim, known by the authoritative record. */
-function endedProtection(read) {
+/**
+ * The item's authoritative record, when it speaks for the board's current claim: the run whose thread and attempt
+ * are the item's. A record of an earlier attempt, or one beside another unfinished run, speaks for no claim.
+ */
+export function currentClaim(read) {
   const auth = authoritative(read.records);
   return auth !== null && recordForClaim(read, auth) ? auth : null;
+}
+
+/** Row 4: an ended run of the current claim, known by the authoritative record. */
+function endedProtection(read) {
+  return currentClaim(read);
 }
 
 /**
@@ -242,7 +250,7 @@ function escapePattern(text) {
  * so `no such thread thread-10` confirms nothing about `thread-1`. Any other failure, such as a missing
  * configuration file, is an unknown read.
  */
-function threadMissing(text, id) {
+export function threadMissing(text, id) {
   if (/(?<![A-Za-z0-9_])thread_not_found(?![A-Za-z0-9_])/i.test(text)) return true;
   // The id's own characters delimit it on both sides: no other letter, digit, `_` or `-` may touch it.
   const name = `(?<![A-Za-z0-9_-])${escapePattern(id)}(?![A-Za-z0-9_-])`;

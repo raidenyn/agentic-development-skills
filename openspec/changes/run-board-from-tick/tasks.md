@@ -49,8 +49,8 @@ The engine probes and both spikes ran on this server before this list was writte
 ## 6. The tick: Repair, Settle, reconcile, ended runs
 
 - [x] 6.1 The classifier of "Protections come before Repair, Stuck and restarts" as one shared function: five rows, the authoritative record, the takeover comment's run line, the unfinished restart.
-- [ ] 6.2 `lib/repair.mts`: today's Repair rules over runs and threads, leaving out items of unfinished runs. A Repair stop on an item whose run is open first uses the `stopped` cancel of 6.4 (see 7.2).
-- [ ] 6.3 `lib/settle.mts`: today's Settle rules, the thread by the run record or the launch-key search, items with an open run left out; the thread settled by the helper turn of 5.3a and read back.
+- [x] 6.2 `lib/repair.mts`: today's Repair rules over runs and threads, leaving out items of unfinished runs. A Repair stop on an item whose run is open first uses the `stopped` cancel of 6.4 (see 7.2).
+- [x] 6.3 `lib/settle.mts`: today's Settle rules, the thread by the run record or the launch-key search, items with an open run left out; the thread settled by the helper turn of 5.3a and read back.
 - [ ] 6.4 `lib/reconcile.mts`: the owner table, the cancel entry and reason, the hold signal, the cancel entry deleted on a failed call and after the run ended.
 - [ ] 6.5 Ended and paused runs: owner-table rows 1 and 2 first, then by outcome, purpose and stop code; the pause limit (`resumesAt` null and `pauses` at 3, then 60 minutes after `updatedAt`); no restart under a foreign `blocked`. The gate and Stuck are called through the interface that 7.1 and 7.2 fill in.
 - [ ] 6.6 Leftover claim of an ended run: the release from the run record with its progress, resumed whatever the eligibility says later, none when the cleanup's ledger holds a release snapshot.
