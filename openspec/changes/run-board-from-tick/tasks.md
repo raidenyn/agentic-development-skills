@@ -8,11 +8,11 @@ The engine probes and both spikes ran on this server before this list was writte
 
 ## 2. Keys, operations, store records
 
-- [ ] 2.1 `lib/run-key.mts`: the canonical board URL and tag, `try <k>`, the restart key, the launch key; tests for the URL forms and "Restart started again by the owner".
-- [ ] 2.2 `lib/ops.mts` and `engine.mts`: the operations `within`, `start`, `runs`, `cancel`, `signal`, `awaitEnd`, `skip`, store `update` and `entries`, and the webhook payload; extend the fake engine so two generators can interleave.
-- [ ] 2.3 Payload schema with the two variants (ordinary: `ready`, attempt 1; restart: `resume`, `restart`, `branch`, optional `worktree` and `takeoversSeen`, attempt of at least 2; optional `admittedBy`); tests for every refused mix. Raise the workflow `version`.
-- [ ] 2.4 Run record `project-conductor/run/<run id>` (spec "Run record"): fields, claim state written with the ledger change, the end written before the ledger is deleted, the thread id, the deletion rule.
-- [ ] 2.5 Stop reason codes: one code per stopped exit, with the test that drives the run to every exit.
+- [x] 2.1 `lib/run-key.mts`: the canonical board URL and tag, `try <k>`, the restart key, the launch key; tests for the URL forms and "Restart started again by the owner".
+- [x] 2.2 `lib/ops.mts` and `engine.mts`: the operations `within`, `start`, `runs`, `cancel`, `signal`, `awaitEnd`, `skip`, store `update` and `entries`, and the webhook payload; extend the fake engine so two generators can interleave.
+- [x] 2.3 Payload schema with the two variants (ordinary: `ready`, attempt 1; restart: `resume`, `restart`, `branch`, optional `worktree` and `takeoversSeen`, attempt of at least 2; optional `admittedBy`); tests for every refused mix. Raise the workflow `version`.
+- [x] 2.4 Run record `project-conductor/run/<run id>` (spec "Run record"): fields, claim state written with the ledger change, the end written before the ledger is deleted, the thread id, the deletion rule.
+- [x] 2.5 Stop reason codes: one code per stopped exit, with the test that drives the run to every exit.
 
 ## 3. Task run changes
 
