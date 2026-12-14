@@ -6,11 +6,15 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ASSETS } from '../../support/assets.mts';
 import { fakeOpencodeCtx } from '../../support/opencode.mts';
-import { runNode, until } from '../../support/process.mts';
+import { HANG_GUARD_MS, runNode, until, guardDeadlines } from '../../support/process.mts';
 import { tempRepo } from '../../support/temp.mts';
+import { slowClockEnv, withStretchedTimers, stretchChildTimeouts } from '../../support/test-clock.mts';
 import { installTool } from '../../../src/shared/lib/install.mts';
 import { createOpencodePlugin } from '../../../src/hook-runtime/lib/opencode-adapter.mts';
 import { sessionStateDir } from '../../../src/shared/lib/state.mts';
+
+// This file runs shipped code itself: load must not cut off the 2 s repo-root lookup.
+stretchChildTimeouts();
 
 const HANDLER_SRC = join(import.meta.dirname, '..', '..', 'support', 'fixtures', 'capability-handler');
 const CLAUDE_MJS = join(ASSETS.hookRuntime, 'claude.mjs');
@@ -31,6 +35,7 @@ async function repoWithFixture() {
   const r = await tempRepo();
   cleanups.push(r.cleanup);
   assert.equal(installTool({ sourceDir: HANDLER_SRC, repoRoot: r.dir }).code, 0);
+  guardDeadlines(r.dir);
   return r;
 }
 
@@ -40,7 +45,7 @@ test('Claude Code: deny, after-text per agent, block then pass, and re-delivery'
     const out = await runNode(CLAUDE_MJS, [], {
       cwd: r.dir,
       input: JSON.stringify(edit(fixture('claude', name, r.dir))),
-      env: { CLAUDE_PROJECT_DIR: r.dir },
+      env: { CLAUDE_PROJECT_DIR: r.dir, ...slowClockEnv() },
     });
     assert.equal(out.code, 0, out.stderr);
     return out.stdout ? JSON.parse(out.stdout) : null;
@@ -64,7 +69,7 @@ test('OpenCode: deny, after-text per agent, block then pass, and re-delivery', a
   const ROOT = 'ses_dedfe7299ffexvwC0QDPgTiOoW';
   const CHILD = 'ses_dedfe4625ffe7X3k5Q6cF7eOyd';
   const f = fakeOpencodeCtx(r.dir, { sessions: { [ROOT]: { id: ROOT }, [CHILD]: { id: CHILD, parentID: ROOT } } });
-  const dispose = await createOpencodePlugin().setup(f.ctx);
+  const dispose = await withStretchedTimers(() => createOpencodePlugin().setup(f.ctx));
   cleanups.push(dispose);
   const fx = (name: any, sessionID: any = undefined) => ({
     ...fixture('opencode', name, r.dir),
@@ -102,7 +107,9 @@ test('OpenCode: deny, after-text per agent, block then pass, and re-delivery', a
   assert.equal(f.calls.synthetic.length, 1, 'the second turn end passes');
 
   f.emit('session.compaction.ended', ROOT);
-  await new Promise((res) => setTimeout(res, 100));
+  // The adapter writes this mark once it has handled the compaction; the next context call takes it.
+  const state = { repoRoot: r.dir, tool: 'hook-runtime', host: 'opencode', sessionId: ROOT, agentId: 'main' };
+  await until(() => existsSync(join(sessionStateDir(state), 'compacted')), HANG_GUARD_MS, 'the compaction mark');
   const input = { sessionID: ROOT, system: [], messages: [] };
   await f.hooks['session.context'](input);
   assert.deepEqual(input.system, [{ type: 'text', text: 'HARNESS_REDELIVER' }]);

@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
-import { after, test } from 'node:test';
+import { after, test, type TestContext } from 'node:test';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ASSETS } from '../../support/assets.mts';
 import { fakeClock } from '../../support/clock.mts';
 import { linkedWorktree, tempRepo } from '../../support/temp.mts';
-import { runNode } from '../../support/process.mts';
+import { HANG_GUARD_MS, runNode, until, guardDeadlines } from '../../support/process.mts';
+import { advance, heldClockEnv, slowClockEnv } from '../../support/test-clock.mts';
 
 const runtimeUrl = pathToFileURL(join(ASSETS.hookRuntime, 'lib', 'runtime.mjs')).href;
 const { createRuntime } = await import(runtimeUrl);
@@ -37,14 +38,16 @@ async function handlerRepo(source: any, name = 'test-handler') {
   const r = await tempRepo();
   created.push(r.cleanup);
   installHandler(r.dir, source, name);
+  guardDeadlines(r.dir);
   return r;
 }
 
-const run = (r: any, payload: any, env = {}) =>
+const run = (r: any, payload: any, env = {}, signal?: AbortSignal) =>
   runNode(CLAUDE_MJS, [], {
+    signal,
     cwd: r.dir,
     input: JSON.stringify(payload),
-    env: { CLAUDE_PROJECT_DIR: r.dir, ...env },
+    env: { CLAUDE_PROJECT_DIR: r.dir, ...slowClockEnv(), ...env },
   });
 
 const hookEntry = (extra = {}) => ({ hooks: [{ type: 'command', command: CMD, ...extra }] });
@@ -58,12 +61,32 @@ const DEADLINE_HANDLER = `
   };
 `;
 
+// The proof round trip is answered after the main thread read the fail-closed message, so the marker
+// means the call is armed.
 const STUCK_HANDLER = `
+  import { writeFileSync } from 'node:fs';
+  import { join } from 'node:path';
   export default {
-    name: 'test-handler', events: ['tool.before'], timeouts: { 'tool.before': 20000 },
-    handle(e, c) { c.failClosed('R'); return new Promise(() => {}); },
+    name: 'test-handler', events: ['tool.before'], timeouts: { 'tool.before': ${HANG_GUARD_MS} },
+    proofs: { sync: () => null },
+    async handle(e, c) {
+      c.failClosed('R');
+      await c.proof('sync');
+      writeFileSync(join(c.repoRoot, 'armed.txt'), '1');
+      return new Promise(() => {});
+    },
   };
 `;
+
+// A spawned PreToolUse run on a held clock: once the handler in `checkout` is armed, time moves to
+// the work deadline, the 10 s of the settings file minus the 7 s margin.
+async function runToDeadline(r: any, checkout: string, signal: AbortSignal) {
+  const clockFile = join(r.dir, '.git', 'clock');
+  const running = run(r, fixture('PreToolUse-Bash', checkout), heldClockEnv(clockFile), signal);
+  await until(() => existsSync(join(checkout, 'armed.txt')), HANG_GUARD_MS, 'the handler to arm');
+  advance(clockFile, 3000);
+  return running;
+}
 
 const repo = await tempRepo();
 after(() => repo.cleanup());
@@ -95,6 +118,10 @@ async function workBudget(
 }
 
 const ids = { sessionId: 's1', agentId: 'main' };
+const farDeadline = () => Date.now() + 2 * HANG_GUARD_MS;
+// In-process main() starts real workers against a 2 s load budget and a work budget from the host
+// timeout. Holding the main thread's timers lets neither expire; the workers run as usual.
+const holdTimers = (t: TestContext) => t.mock.timers.enable({ apis: ['setTimeout'] });
 const rt = (handlers: any, opts: any = {}): any =>
   createRuntime({ repoRoot: repo.dir, host: 'claude-code', handlers, ...opts });
 const never = () => new Promise(() => {});
@@ -154,6 +181,7 @@ test('timeout at tool.after gives the notice in a process with no other live han
     const rt = createRuntime({ repoRoot: process.cwd(), host: 'claude-code', handlers: [
       { name: 'stuck', events: ['tool.after'], timeouts: { 'tool.after': 100 }, handle: () => new Promise(() => {}) },
     ] });
+    // Bounds only the wait for the stuck handler's cleanup, which never ends: passing early changes nothing.
     const out = await rt.dispatch({ type: 'tool.after' }, { sessionId: 's', agentId: 'main', hostDeadline: Date.now() + 1500 });
     process.stdout.write(JSON.stringify(out.notices));
   `,
@@ -374,49 +402,57 @@ test('an armed throwing handler at PreToolUse denies in the spawned entry', asyn
   );
 });
 
-test('a stuck armed handler under a stale settings timeout still denies in the spawned entry', async () => {
+test('a stuck armed handler under a stale settings timeout still denies in the spawned entry', {
+  timeout: HANG_GUARD_MS,
+}, async (t) => {
   const r = await handlerRepo(STUCK_HANDLER);
   await r.write('.claude/settings.json', JSON.stringify({ hooks: { PreToolUse: [hookEntry({ timeout: 10 })] } }));
-  const out = await run(r, fixture('PreToolUse-Bash', r.dir));
+  const out = await runToDeadline(r, r.dir, t.signal);
   assert.equal(out.code, 0, out.stderr);
   const reason = JSON.parse(out.stdout).hookSpecificOutput.permissionDecisionReason;
   assert.match(reason, /^R\n\n/);
   assert.match(reason, /timed out/);
 });
 
-test('a stale settings timeout sets the work deadline: 10 s minus the 7 s margin', async () => {
+test('a stale settings timeout sets the work deadline: 10 s minus the 7 s margin', async (t) => {
+  holdTimers(t);
   const r = await handlerRepo(DEADLINE_HANDLER);
   await r.write('.claude/settings.json', JSON.stringify({ hooks: { PreToolUse: [hookEntry({ timeout: 10 })] } }));
   assert.equal(await workBudget(r, 'PreToolUse-Bash'), 3000);
 });
 
-test('the host timeout counts from process start when the process started before the event was read', async () => {
+test('the host timeout counts from process start when the process started before the event was read', async (t) => {
+  holdTimers(t);
   const r = await handlerRepo(DEADLINE_HANDLER);
   await r.write('.claude/settings.json', JSON.stringify({ hooks: { PreToolUse: [hookEntry({ timeout: 10 })] } }));
   // Node took 500 ms to start: the host's 10 s ran from then, so 500 ms less is left.
   assert.equal(await workBudget(r, 'PreToolUse-Bash', { startedBefore: 500 }), 2500);
 });
 
-test('unparsable settings use the mapped timeout', async () => {
+test('unparsable settings use the mapped timeout', async (t) => {
+  holdTimers(t);
   const r = await handlerRepo(DEADLINE_HANDLER);
   await r.write('.claude/settings.json', '{');
   assert.equal(await workBudget(r, 'PreToolUse-Bash'), 30000 - 7000);
 });
 
-test('a stuck armed handler in a delegated checkout denies in the spawned entry', async () => {
+test('a stuck armed handler in a delegated checkout denies in the spawned entry', {
+  timeout: HANG_GUARD_MS,
+}, async (t) => {
   const r = await handlerRepo(STUCK_HANDLER);
   const wt = await linkedWorktree(r);
   created.push(wt.cleanup);
   assert.equal(installTool({ sourceDir: ASSETS.hookRuntime, repoRoot: wt.dir }).code, 0);
   installHandler(wt.dir, STUCK_HANDLER);
   await r.write('.claude/settings.json', JSON.stringify({ hooks: { PreToolUse: [hookEntry({ timeout: 10 })] } }));
-  const out = await run(r, fixture('PreToolUse-Bash', wt.dir));
+  const out = await runToDeadline(r, wt.dir, t.signal);
   assert.equal(out.code, 0, out.stderr);
   const reason = JSON.parse(out.stdout).hookSpecificOutput.permissionDecisionReason;
   assert.match(reason, /^R\n\n/);
 });
 
-test('delegated checkout uses the session timeout', async () => {
+test('delegated checkout uses the session timeout', async (t) => {
+  holdTimers(t);
   const r = await handlerRepo(DEADLINE_HANDLER);
   const wt = await linkedWorktree(r);
   created.push(wt.cleanup);
@@ -428,26 +464,30 @@ test('delegated checkout uses the session timeout', async () => {
   assert.equal(await workBudget(r, 'PreToolUse-Bash', { payloadRoot: wt.dir }), 3000);
 });
 
-test('missing PreToolUse timeout counts as 10', async () => {
+test('missing PreToolUse timeout counts as 10', async (t) => {
+  holdTimers(t);
   const r = await handlerRepo(DEADLINE_HANDLER);
   await r.write('.claude/settings.json', JSON.stringify({ hooks: { PreToolUse: [hookEntry()], Stop: [hookEntry()] } }));
   assert.equal(await workBudget(r, 'PreToolUse-Bash'), 3000);
   assert.equal(await workBudget(r, 'Stop'), 1800000 - 7000);
 });
 
-test('older delegator at turn end uses the mapped fallback', async () => {
+test('older delegator at turn end uses the mapped fallback', async (t) => {
+  holdTimers(t);
   const r = await handlerRepo(DEADLINE_HANDLER);
   assert.equal(await workBudget(r, 'PreToolUse-Bash', { resolved: true }), 3000);
   assert.equal(await workBudget(r, 'Stop', { resolved: true }), 1800000 - 7000);
 });
 
-test('local settings with permissions only use the mapped timeout', async () => {
+test('local settings with permissions only use the mapped timeout', async (t) => {
+  holdTimers(t);
   const r = await handlerRepo(DEADLINE_HANDLER);
   await r.write('.claude/settings.local.json', JSON.stringify({ permissions: {} }));
   assert.equal(await workBudget(r, 'PreToolUse-Bash'), 30000 - 7000);
 });
 
-test('two handlers armed keep only the later armed text', async () => {
+test('two handlers armed keep only the later armed text', async (t) => {
+  holdTimers(t);
   const r = await handlerRepo(
     `
     export default {
@@ -461,8 +501,8 @@ test('two handlers armed keep only the later armed text', async () => {
     r.dir,
     `
     export default {
-      name: 'b', events: ['tool.before'], timeouts: { 'tool.before': 300 },
-      handle(e, c) { c.failClosed('B'); return new Promise(() => {}); },
+      name: 'b', events: ['tool.before'],
+      handle(e, c) { c.failClosed('B'); throw new Error('b fails'); },
     };
   `,
     'b',
@@ -477,13 +517,16 @@ test('two handlers armed keep only the later armed text', async () => {
     cwd: r.dir,
     env: { CLAUDE_PROJECT_DIR: r.dir },
     now,
+    hostDeadline: farDeadline(),
   });
+  await closeAll({ cleanupDeadline: Date.now() + 1000 });
   const reason = JSON.parse(result.text).hookSpecificOutput.permissionDecisionReason;
   assert.ok(reason.startsWith('B\n\n'), reason);
-  await closeAll({ cleanupDeadline: Date.now() + 1000 });
+  assert.match(reason, /hook-runtime failed on tool\.before: late$/, 'the armed text came from the crash output');
 });
 
-test('main catch returns the armed deny', async () => {
+test('main catch returns the armed deny', async (t) => {
+  holdTimers(t);
   const r = await handlerRepo(`
     export default {
       name: 'a', events: ['tool.before'],
@@ -499,12 +542,14 @@ test('main catch returns the armed deny', async () => {
     cwd: r.dir,
     env: { CLAUDE_PROJECT_DIR: r.dir },
     now,
+    hostDeadline: farDeadline(),
   });
   assert.equal(JSON.parse(result.text).hookSpecificOutput.permissionDecisionReason, 'D');
   await closeAll({ cleanupDeadline: Date.now() + 1000 });
 });
 
-test('main catch releases a merged turn-end block', async () => {
+test('main catch releases a merged turn-end block', async (t) => {
+  holdTimers(t);
   const r = await handlerRepo(`
     import { writeFileSync } from 'node:fs';
     import { join } from 'node:path';
@@ -557,12 +602,13 @@ test('crash after a valid deny before output writes the armed deny once', async 
   assert.match(reason, /^D\n\nhook-runtime failed on tool\.before: test/);
 });
 
-test('slot resets between in-process runs', async () => {
+test('slot resets between in-process runs', async (t) => {
+  holdTimers(t);
   const r = await handlerRepo(`
     export default {
-      name: 'a', events: ['tool.before'], timeouts: { 'tool.before': 100 },
+      name: 'a', events: ['tool.before'],
       handle(e, c) {
-        if (e.command === 'ARM') { c.failClosed('R'); return new Promise(() => {}); }
+        if (e.command === 'ARM') c.failClosed('R');
         throw new Error('boom');
       },
     };
@@ -570,7 +616,7 @@ test('slot resets between in-process runs', async () => {
   const env = { CLAUDE_PROJECT_DIR: r.dir };
   const firstPayload = fixture('PreToolUse-Bash', r.dir);
   firstPayload.tool_input.command = 'ARM';
-  const first = await main({ stdin: JSON.stringify(firstPayload), cwd: r.dir, env });
+  const first = await main({ stdin: JSON.stringify(firstPayload), cwd: r.dir, env, hostDeadline: farDeadline() });
   assert.match(JSON.parse(first.text).hookSpecificOutput.permissionDecisionReason, /^R\n\n/);
   await closeAll({ cleanupDeadline: Date.now() + 1000 });
   const secondPayload = fixture('PreToolUse-Bash', r.dir);
@@ -581,7 +627,13 @@ test('slot resets between in-process runs', async () => {
     if (calls >= 2) throw new Error('now');
     return Date.now();
   };
-  const second = await main({ stdin: JSON.stringify(secondPayload), cwd: r.dir, env, now });
+  const second = await main({
+    stdin: JSON.stringify(secondPayload),
+    cwd: r.dir,
+    env,
+    now,
+    hostDeadline: farDeadline(),
+  });
   const json = JSON.parse(second.text);
   assert.equal(json.hookSpecificOutput.permissionDecision, undefined, 'no armed deny survives the first run');
   assert.match(json.hookSpecificOutput.additionalContext, /hook-runtime failed on tool\.before: now/);

@@ -150,7 +150,9 @@ let idCounter = 0;
 const generations = new Map();
 
 const errText = (err) => (err instanceof Error ? err.message : String(err));
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// The real clock, built per call so a test that replaces Date.now or the timer functions is seen.
+const realClock = () => ({ now: Date.now, setTimer: setTimeout, clearTimer: clearTimeout });
+const sleep = (ms, clock) => new Promise((r) => clock.setTimer(r, Math.max(0, ms)));
 
 // Record a group in a lock the supervisor holds (design D3). The record must still be ours: a lock
 // file that cannot be read is an error, because replacing it with `{ pgids }` would drop `pid` and
@@ -190,18 +192,18 @@ function signalGroup(pgid, sig) {
 // empty, independent of the leaders' exits. With confirmUntil the wait ends at that time and
 // SIGKILL is always sent before returning, because the caller cannot wait for the confirmation
 // window (the reap at lock acquisition).
-export async function killGroups(pgids, { cleanupDeadline, confirmUntil } = {}) {
+export async function killGroups(pgids, { cleanupDeadline, confirmUntil, clock = realClock() } = {}) {
   let live = pgids.filter(groupAlive);
   if (!live.length) return;
   for (const p of live) signalGroup(p, 'SIGTERM');
-  const room = Number.isFinite(cleanupDeadline) ? cleanupDeadline - Date.now() - 1000 : KILL_AFTER_MS;
-  const killAt = Date.now() + Math.max(0, Math.min(KILL_AFTER_MS, room));
+  const room = Number.isFinite(cleanupDeadline) ? cleanupDeadline - clock.now() - 1000 : KILL_AFTER_MS;
+  const killAt = clock.now() + Math.max(0, Math.min(KILL_AFTER_MS, room));
   const confirm = Number.isFinite(confirmUntil) ? confirmUntil : undefined;
   const end = confirm ?? killAt + CONFIRM_MS;
   let killed = false;
-  while (live.length && Date.now() < end) {
-    await sleep(POLL_MS);
-    if (!killed && Date.now() >= killAt) {
+  while (live.length && clock.now() < end) {
+    await sleep(POLL_MS, clock);
+    if (!killed && clock.now() >= killAt) {
       for (const p of live) signalGroup(p, 'SIGKILL');
       killed = true;
     }
@@ -245,6 +247,7 @@ function contextData(ctx) {
 class WorkerRecord {
   constructor(pool, budgetMs) {
     this.pool = pool;
+    this.clock = pool.clock;
     this.gen = ++genCounter;
     this.loaded = false;
     this.dead = false;
@@ -264,7 +267,7 @@ class WorkerRecord {
     this.worker.stdout.on('data', toStderr);
     this.worker.stderr.on('data', toStderr);
     this.ready = new Promise((resolve, reject) => {
-      const t = setTimeout(
+      const t = this.clock.setTimer(
         () => {
           reject(new Error(`still loading after ${budgetMs} ms`));
           this.retire('load timeout');
@@ -272,7 +275,7 @@ class WorkerRecord {
         Math.max(0, budgetMs),
       );
       this.onLoad = (err, meta) => {
-        clearTimeout(t);
+        this.clock.clearTimer(t);
         this.onLoad = null;
         if (err) {
           reject(err);
@@ -538,8 +541,8 @@ class WorkerRecord {
       if (stale.length) {
         const holder = [...this.pending.values()].find((p) => p.requestId === requestId && p.ctx);
         const deadline = holder?.ctx?.deadline;
-        const cleanupDeadline = Number.isFinite(deadline) ? deadline : Date.now() + 2000;
-        await killGroups(stale, { cleanupDeadline, confirmUntil: cleanupDeadline });
+        const cleanupDeadline = Number.isFinite(deadline) ? deadline : this.clock.now() + 2000;
+        await killGroups(stale, { cleanupDeadline, confirmUntil: cleanupDeadline, clock: this.clock });
         if (this.dead || !this.isActive(requestId)) return reply({ error: 'the event has ended' });
         if (stale.some(groupAlive)) return reply({ lockId: null });
       }
@@ -582,7 +585,7 @@ class WorkerRecord {
   async cleanup({ requestId, cleanupDeadline } = {}) {
     const mine = (r) => requestId === undefined || r === requestId;
     const pgids = [...this.groups].filter(([, r]) => mine(r)).map(([p]) => p);
-    await killGroups(pgids, { cleanupDeadline });
+    await killGroups(pgids, { cleanupDeadline, clock: this.clock });
     const survivors = new Set(pgids.filter(groupAlive));
     for (const p of pgids) if (!survivors.has(p)) this.groups.delete(p);
     for (const [id, lock] of this.locks) {
@@ -627,10 +630,11 @@ export function terminateWorker(gen, opts) {
 }
 
 class HandlerPool {
-  constructor(toolDir, tool, loadBudgetMs, createWorker) {
+  constructor(toolDir, tool, loadBudgetMs, clock, createWorker) {
     this.toolDir = toolDir;
     this.tool = tool;
     this.loadBudgetMs = loadBudgetMs;
+    this.clock = clock;
     // Builds one worker of a generation. Tests replace it to make the Worker constructor fail.
     this.createWorker =
       createWorker ??
@@ -692,7 +696,7 @@ class HandlerPool {
       const rec =
         free ??
         (this.workers.length < POOL_SIZE
-          ? this.spawnWorker(Math.min(this.loadBudgetMs, (ctx.deadline ?? Infinity) - Date.now()))
+          ? this.spawnWorker(Math.min(this.loadBudgetMs, (ctx.deadline ?? Infinity) - this.clock.now()))
           : null);
       if (rec) {
         rec.busy = 'reserved';
@@ -771,8 +775,11 @@ class HandlerPool {
 
 // Start the first worker of a handler pool and return its proxy Handler once the worker reports
 // `loaded`. Rejects when the handler is still loading after loadBudgetMs, or fails to load.
-export async function startWorker(toolDir, { loadBudgetMs = 2000, tool = basename(toolDir), createWorker } = {}) {
-  const pool = new HandlerPool(toolDir, tool, loadBudgetMs, createWorker);
+export async function startWorker(
+  toolDir,
+  { loadBudgetMs = 2000, tool = basename(toolDir), createWorker, clock = realClock() } = {},
+) {
+  const pool = new HandlerPool(toolDir, tool, loadBudgetMs, clock, createWorker);
   const rec = pool.spawnWorker();
   rec.busy = 'reserved';
   let meta;

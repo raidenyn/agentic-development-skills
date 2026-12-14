@@ -6,6 +6,7 @@ import { runRecord, timeOf, withRecords } from './report.mts';
 import type { HandlerContext } from '../../shared/lib/handler.types.mts';
 import type { GateResult } from './gate.mts';
 import type { HarnessEventRecord } from '../../shared/lib/telemetry.types.mts';
+import { HANG_GUARD_MS } from '../../../tests/support/process.mts';
 
 const ctx = (extra: Partial<HandlerContext> = {}): HandlerContext =>
   ({
@@ -13,7 +14,7 @@ const ctx = (extra: Partial<HandlerContext> = {}): HandlerContext =>
     host: 'claude-code',
     sessionId: 's-1',
     agentId: 'main',
-    deadline: Date.now() + 10000,
+    deadline: Date.now() + HANG_GUARD_MS,
     signal: new AbortController().signal,
     receivedAt: 1_700_000_000_123,
     config: {},

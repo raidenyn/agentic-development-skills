@@ -14,6 +14,7 @@ import { ASSETS } from '../../support/assets.mts';
 import { runNode } from '../../support/process.mts';
 import { tempRepo } from '../../support/temp.mts';
 import type { TempRepo } from '../../support/temp.mts';
+import { childLimitsEnv } from '../../support/test-clock.mts';
 
 const CLI = join(ASSETS.commits, 'cli.mjs');
 const CONFIG = '.agents/harness.json';
@@ -31,7 +32,8 @@ async function repo(files: Record<string, string> = {}): Promise<TempRepo> {
   return r;
 }
 
-const lint = (dir: string, ...args: string[]) => runNode(CLI, ['lint', ...args], { cwd: dir });
+// The CLI's git calls have a 2 s limit, which a loaded machine must not reach.
+const lint = (dir: string, ...args: string[]) => runNode(CLI, ['lint', ...args], { cwd: dir, env: childLimitsEnv() });
 
 const nonEmptyLines = (text: string): string[] => text.split('\n').filter((line) => line !== '');
 

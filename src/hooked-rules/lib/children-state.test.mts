@@ -21,6 +21,7 @@ import {
 } from './children-state.mts';
 import { readSession, SESSION_FILE, SESSION_LOST, sessionDir, withSession, writeSession } from './session.mts';
 import type { ChildEntry, SessionState, UseSession } from './session.types.mts';
+import { HANG_GUARD_MS } from '../../../tests/support/process.mts';
 
 const cleanups: (() => Promise<void>)[] = [];
 after(async () => {
@@ -89,7 +90,7 @@ function ctx(root: string, { agentId = 'main', host = 'claude-code', receivedAt 
     host,
     sessionId: 's1',
     agentId,
-    deadline: Date.now() + 20000,
+    deadline: Date.now() + HANG_GUARD_MS,
     signal: new AbortController().signal,
     stateDir: join(root, '.state', agentId),
     config: {},

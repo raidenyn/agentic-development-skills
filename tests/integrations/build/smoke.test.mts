@@ -2,7 +2,7 @@
 // tools answer one real Claude Code event.
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { installTool } from '../../../src/shared/lib/install.mts';
@@ -10,6 +10,7 @@ import { ASSETS } from '../../support/assets.mts';
 import { claudePayload } from '../../support/claude-payloads.mts';
 import { runNode } from '../../support/process.mts';
 import { tempRepo } from '../../support/temp.mts';
+import { slowClockEnv } from '../../support/test-clock.mts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 
@@ -24,10 +25,18 @@ function filesUnder(dir: string): string[] {
   return out;
 }
 
+// The detached sender runs on import and exits the process, which would end this file before its
+// tests, so it is imported in a child. The worker entry runs only inside a worker.
+const RUNS_ON_IMPORT = ['send.mjs', 'worker-entry.mjs'];
+
 test('every shipped .mjs is an importable module', async () => {
   const shipped = [...filesUnder(join(root, 'skills')), ...filesUnder(join(root, '.agents', 'harness'))];
-  for (const path of shipped.filter((p) => p.endsWith('.mjs') && !p.endsWith('worker-entry.mjs'))) {
+  for (const path of shipped.filter((p) => p.endsWith('.mjs') && !RUNS_ON_IMPORT.includes(basename(p)))) {
     await import(pathToFileURL(path).href);
+  }
+  for (const path of shipped.filter((p) => basename(p) === 'send.mjs')) {
+    const out = await runNode(path, []);
+    assert.equal(out.code, 0, `${path}: ${out.stderr}`);
   }
 });
 
@@ -42,7 +51,7 @@ test('the three installed tools answer one Claude Code event', async () => {
     const out = await runNode(cli, [], {
       cwd: r.dir,
       input: JSON.stringify(claudePayload('Stop', r.dir)),
-      env: { CLAUDE_PROJECT_DIR: r.dir },
+      env: { CLAUDE_PROJECT_DIR: r.dir, ...slowClockEnv() },
     });
     assert.equal(out.code, 0, out.stderr);
   } finally {

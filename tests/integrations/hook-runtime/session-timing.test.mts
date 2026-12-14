@@ -4,8 +4,9 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { fakeClock, untilPending } from '../../support/clock.mts';
 import { tempRepo } from '../../support/temp.mts';
-import { holdLock } from '../../../src/hooked-rules/lib/ledger.mts';
+import { holdLock, WAIT_MS } from '../../../src/hooked-rules/lib/ledger.mts';
 import { sessionDir, SESSION_FILE, withSession } from '../../../src/hooked-rules/lib/session.mts';
 
 const empty = (): any => ({ version: 1, changes: [], applied: false, stops: [] });
@@ -19,10 +20,17 @@ test('a second holdLock in one process waits its turn no longer than the lock wa
   const r = await repo();
   const first = await holdLock(stateDirOf(r));
   assert.equal(first.locked, true);
-  const start = Date.now();
-  const second = await holdLock(stateDirOf(r));
-  const elapsed = Date.now() - start;
-  assert.ok(elapsed >= 900 && elapsed < 1400, `its queue wait is bounded at about 1 s (${elapsed} ms)`);
+  const clock = fakeClock(Date.now());
+  let settled = false;
+  const waiting = holdLock(stateDirOf(r), { clock: clock.timers });
+  waiting.then(() => {
+    settled = true;
+  });
+  await untilPending(clock, 1);
+  await clock.advance(WAIT_MS - 1);
+  assert.equal(settled, false, 'the turn was still waiting inside the lock wait');
+  await clock.advance(1);
+  const second = await waiting;
   assert.equal(second.locked, false, 'the queue turn could not start in time');
   await second.release();
   await first.release();

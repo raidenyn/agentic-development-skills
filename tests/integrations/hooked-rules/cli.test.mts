@@ -16,8 +16,9 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { ASSETS, importAsset } from '../../support/assets.mts';
-import { runNode } from '../../support/process.mts';
+import { HANG_GUARD_MS, runNode } from '../../support/process.mts';
 import { tempRepo } from '../../support/temp.mts';
+import { slowClockEnv } from '../../support/test-clock.mts';
 
 const HR_CLI = join(ASSETS.hookedRules, 'cli.mjs');
 const RT_CLI = join(ASSETS.hookRuntime, 'cli.mjs');
@@ -684,7 +685,8 @@ function reviewFixture(file: string, isDraft: boolean) {
     run: (...args: string[]) =>
       runNode(HR_CLI, [...args, '--repo', clone], {
         cwd: clone,
-        env: { PATH: `${bin}:${process.env.PATH}`, ...IDENTITY },
+        // The slow clock: a loaded machine must not reach the command's 500 ms ref cleanup.
+        env: { PATH: `${bin}:${process.env.PATH}`, ...IDENTITY, ...slowClockEnv() },
       }),
   };
 }
@@ -739,15 +741,15 @@ const { execRunner } = await importAsset<typeof import('../../../src/hooked-rule
 
 test('execRunner reports a missing program, a timeout and truncated output', async () => {
   const run = execRunner(tmpdir());
-  const missing = await run(['no-such-program-xyz'], 1000);
+  const missing = await run(['no-such-program-xyz'], HANG_GUARD_MS);
   assert.equal(missing.error, 'spawn no-such-program-xyz ENOENT');
   const slow = await run([process.execPath, '-e', 'setTimeout(()=>{},5000)'], 200);
   assert.equal(slow.timedOut, true);
-  const big = await run([process.execPath, '-e', 'process.stdout.write("x".repeat(2097152))'], 5000);
+  const big = await run([process.execPath, '-e', 'process.stdout.write("x".repeat(2097152))'], HANG_GUARD_MS);
   assert.equal(big.truncated, true);
   const ok = await run(
     [process.execPath, '-e', 'process.stdout.write(process.env.GIT_TERMINAL_PROMPT + process.env.GH_PROMPT_DISABLED)'],
-    5000,
+    HANG_GUARD_MS,
   );
   assert.deepEqual([ok.code, ok.stdout, ok.truncated], [0, '01', false]);
 });

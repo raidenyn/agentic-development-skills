@@ -9,6 +9,10 @@ import { ASSETS } from '../../support/assets.mts';
 import { fakeOpencodeCtx } from '../../support/opencode.mts';
 import { runNode } from '../../support/process.mts';
 import { tempRepo } from '../../support/temp.mts';
+import { slowClockEnv, stretchChildTimeouts } from '../../support/test-clock.mts';
+
+// This file runs shipped code itself: load must not cut off the 2 s repo-root lookup.
+stretchChildTimeouts();
 
 const lib = (f: any) => import(pathToFileURL(join(ASSETS.hookRuntime, 'lib', f)).href);
 const { HOST_CAPABILITIES, EVENT_NEEDS, missingCapabilities } = await lib('capabilities.mjs');
@@ -262,7 +266,11 @@ test('the capabilities check at session.start lists a capability that a handler 
       'process.stdout.write(res.text, () => process.exit(0));',
     ].join('\n'),
   );
-  const res = await runNode(join(r2.dir, '.git', 'run-main.mjs'), [], { cwd: r2.dir, input: JSON.stringify(payload) });
+  const res = await runNode(join(r2.dir, '.git', 'run-main.mjs'), [], {
+    cwd: r2.dir,
+    input: JSON.stringify(payload),
+    env: slowClockEnv(),
+  });
   assert.equal(res.code, 0, res.stderr);
   assert.match(
     JSON.parse(res.stdout).hookSpecificOutput.additionalContext,

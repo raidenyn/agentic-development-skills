@@ -3,12 +3,13 @@
 // pass record rules and contention.
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
-import { existsSync, readFileSync, readdirSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, readdirSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ASSETS } from '../../support/assets.mts';
-import { directSpawn } from '../../support/process.mts';
+import { fakeClock, untilPending } from '../../support/clock.mts';
+import { directSpawn, HANG_GUARD_MS, until } from '../../support/process.mts';
 import {
   edit,
   editBefore,
@@ -20,13 +21,17 @@ import {
   turnEnd,
   verifyRepo,
 } from '../../support/verify.mts';
+import { stretchChildTimeouts } from '../../support/test-clock.mts';
+
+// This file runs shipped code itself: load must not cut off the gate's 2 s git calls.
+stretchChildTimeouts();
 
 const vg = (f: any) => import(pathToFileURL(join(ASSETS.verifyGate, f)).href);
 const handlerMod = await vg('handler.mjs');
 const { createVerifyHandler, failureKey, normalizeTail, runGate } = handlerMod;
 const { acquireGateLock } = await vg('lib/state.mjs');
 const { isEdited } = await vg('lib/edits.mjs');
-const { localLock } = await vg('lib/gate.mjs');
+const { localLock, POLL_MS } = await vg('lib/gate.mjs');
 const { toEvent } = await import(pathToFileURL(join(ASSETS.hookRuntime, 'lib', 'claude-adapter.mjs')).href);
 const { toToolEvent } = await import(pathToFileURL(join(ASSETS.hookRuntime, 'lib', 'opencode-adapter.mjs')).href);
 
@@ -374,15 +379,23 @@ test('a shell tool.before and tool.after are matched by tool.callId (Claude tool
 test('an edit during another run waits for the lock and its failure reaches the model', async () => {
   const r = await repo();
   r.fail('lint: nope\n');
+  const clock = fakeClock(Date.now());
+  const gh = createVerifyHandler({ clock });
   const held = acquireGateLock(r.toolDir);
   assert.ok(held);
-  setTimeout(() => held.release(), 700);
-  await r.write('src/a.js', 'b\n');
-  const t0 = Date.now();
-  const { result } = await fire(h, r, edit(['src/a.js']));
-  assert.ok(Date.now() - t0 >= 600, 'waited for the lock');
-  assert.match(result.context, /failed after the edit of src\/a\.js/);
-  assert.match(result.context, /lint: nope/);
+  try {
+    await r.write('src/a.js', 'b\n');
+    const run = fire(gh, r, edit(['src/a.js']));
+    await untilPending(clock, 1); // the gate's lock wait is sleeping on the clock
+    assert.deepEqual(r.log(), [], 'the gate had not started its run while the lock was held');
+    held.release();
+    await clock.advance(POLL_MS); // one poll step: the gate takes the lock and runs
+    const { result } = await run;
+    assert.match(result.context, /failed after the edit of src\/a\.js/);
+    assert.match(result.context, /lint: nope/);
+  } finally {
+    held.release();
+  }
 });
 
 test('a contended run whose deadline passes reports that nothing was checked', async () => {
@@ -907,14 +920,57 @@ test('a full failure deletes the pass record', async () => {
   assert.equal(r.passRecord(), null);
 });
 
-test('a timed-out handler (signal aborted) writes no pass record', async () => {
+// A process group is gone when signalling it finds no member left.
+function groupAlive(pid: number): boolean {
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+test('a timed-out handler (signal aborted) writes no pass record', { timeout: HANG_GUARD_MS }, async () => {
   const r = await repo();
-  r.setSleep(3);
+  const pidFile = join(r.gitDir, 'aborted.pid');
+  writeFileSync(r.script, `#!/bin/sh\necho $$ > "${pidFile}"\nsleep 30\n`);
+  chmodSync(r.script, 0o755);
+  const clock = fakeClock(Date.now());
+  const gh = createVerifyHandler({ clock });
   const ac = new AbortController();
-  setTimeout(() => ac.abort(new Error('deadline')), 300);
-  const t0 = Date.now();
-  await fire(h, r, turnEnd(), { signal: ac.signal });
-  assert.ok(Date.now() - t0 < 2500, 'returned after the abort');
+  const run = fire(gh, r, turnEnd(), { signal: ac.signal });
+  // A whole line: an empty read is pid 0, and `kill(-0)` would signal the test's own group.
+  await until(
+    () => existsSync(pidFile) && readFileSync(pidFile, 'utf8').endsWith('\n'),
+    HANG_GUARD_MS,
+    'the verify command to start',
+  );
+  const pid = Number(readFileSync(pidFile, 'utf8'));
+  cleanups.push(() => {
+    try {
+      process.kill(-pid, 'SIGKILL');
+    } catch {}
+  });
+  ac.abort(new Error('deadline'));
+  // Drive whatever the aborted run left on the clock — the settle polls, including the SIGKILL
+  // escalation at 5 s — until it settles. The wait is a hang guard, and the run's group is gone by
+  // the time it is over.
+  let settled = false;
+  run.then(
+    () => (settled = true),
+    () => (settled = true),
+  );
+  await until(
+    async () => {
+      await clock.advance(100);
+      return settled;
+    },
+    HANG_GUARD_MS,
+    'the aborted run to settle',
+  );
+  const { result } = await run;
+  assert.equal(result, null);
+  assert.equal(groupAlive(pid), false, 'the run group ended');
   assert.equal(r.passRecord(), null);
   const lock = acquireGateLock(r.toolDir);
   assert.ok(lock, 'the gate lock was released');
@@ -923,19 +979,22 @@ test('a timed-out handler (signal aborted) writes no pass record', async () => {
 
 test('runGate: a run whose deadline passes while waiting reports contended', async () => {
   const r = await repo();
+  const clock = fakeClock(Date.now());
   const held = acquireGateLock(r.toolDir);
   try {
-    const t0 = Date.now();
-    const out = await runGate({
+    const out = runGate({
       repoRoot: r.dir,
       trigger: 'turn-end',
       config: JSON.parse(readFileSync(join(r.dir, '.agents/harness.json'), 'utf8'))['verify-gate'],
       stateDir: r.toolDir,
-      deadline: Date.now() + 600,
+      deadline: clock.now() + 600,
+      clock,
     });
-    assert.equal(out.status, 'contended');
-    assert.equal(out.text, 'verify: verification already running; nothing was checked.');
-    assert.ok(Date.now() - t0 >= 500);
+    await untilPending(clock, 1); // the lock wait is sleeping on the clock
+    await clock.advance(600); // past the deadline
+    const result = await out;
+    assert.equal(result.status, 'contended');
+    assert.equal(result.text, 'verify: verification already running; nothing was checked.');
   } finally {
     held.release();
   }

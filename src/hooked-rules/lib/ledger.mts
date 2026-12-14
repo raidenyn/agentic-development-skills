@@ -35,6 +35,7 @@ import {
 } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { writeJsonAtomic } from '../../shared/lib/state.mts';
+import type { Clock } from './clock.types.mts';
 import type { Entry, Ledger } from './deliver.types.mts';
 import type {
   HeldLock,
@@ -52,12 +53,15 @@ import type {
 export const LEDGER_FILE = 'ledger.json';
 export const LOCK_FILE = 'ledger.lock';
 export const COMPACTIONS_FILE = 'compactions.log';
-const WAIT_MS = 1000; // how long to wait for the lock
+export const WAIT_MS = 1000; // how long to wait for the lock
 const RETRY_MS = 20; // the retry interval
 
 const emptyLedger = (): Ledger => ({ version: 1, generation: 0, entries: {}, reported: [] });
 
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+// The real clock, built per call so a test that replaces Date.now or the timer functions is seen.
+const realClock = (): Clock => ({ now: Date.now, setTimer: setTimeout, clearTimer: clearTimeout });
+
+const sleep = (ms: number, clock: Clock) => new Promise<void>((resolve) => clock.setTimer(resolve, Math.max(0, ms)));
 
 let nameCounter = 0;
 const uniqueName = (prefix: string) =>
@@ -168,13 +172,17 @@ function takeOver(path: string, deadToken: string | null): TakeOver {
  * re-created; a live holder keeps it and the call fails open once the wait expires. A takeover that
  * displaced a lock it did not check discards it and gives up rather than restore it.
  */
-export async function acquireLedgerLock(dir: string, hooks: LedgerLockHooks = {}): Promise<LedgerLock | null> {
+export async function acquireLedgerLock(
+  dir: string,
+  hooks: LedgerLockHooks = {},
+  clock: Clock = realClock(),
+): Promise<LedgerLock | null> {
   const { live = () => true } = hooks;
   mkdirSync(dir, { recursive: true });
   const path = join(dir, LOCK_FILE);
-  const end = Date.now() + WAIT_MS;
+  const end = clock.now() + WAIT_MS;
   for (;;) {
-    const lock = await retryLock(dir, path, end, live, hooks);
+    const lock = await retryLock(dir, path, end, live, hooks, clock);
     if (lock !== 'retry') return lock;
   }
 }
@@ -230,15 +238,16 @@ async function retryLock(
   end: number,
   live: () => boolean,
   hooks: LedgerLockHooks,
+  clock: Clock,
 ): Promise<LedgerLock | null | 'retry'> {
   if (!live()) return null;
   const token = newToken();
   const lock = await attemptLock(dir, path, token, hooks);
   if (lock !== null) return lock;
-  if (Date.now() >= end || !live()) return null;
+  if (clock.now() >= end || !live()) return null;
   const state = lockState(path);
   if (state.kind !== 'dead') {
-    await sleep(RETRY_MS);
+    await sleep(RETRY_MS, clock);
     return 'retry';
   }
   return (await staleLock(path, state, hooks)) === 'retry' ? 'retry' : null;
@@ -358,12 +367,12 @@ function enqueue(dir: string): { turn: Promise<void>; leave(): void } {
 // Wait for this call's queue turn, bounded by the same 1 s as a lock acquisition and by `live()`.
 // False means the turn could not start in time; the caller gives its queue slot back rather than
 // waiting behind a holder that outlasts its own window.
-async function waitForTurn(turn: Promise<void>, live: () => boolean): Promise<boolean> {
-  const end = Date.now() + WAIT_MS;
+async function waitForTurn(turn: Promise<void>, live: () => boolean, clock: Clock): Promise<boolean> {
+  const end = clock.now() + WAIT_MS;
   const ready = turn.then(() => true);
   for (;;) {
-    if (!live() || Date.now() >= end) return false;
-    const started = await Promise.race([ready, sleep(Math.min(RETRY_MS, end - Date.now())).then(() => false)]);
+    if (!live() || clock.now() >= end) return false;
+    const started = await Promise.race([ready, sleep(Math.min(RETRY_MS, end - clock.now()), clock).then(() => false)]);
     if (started) return true;
   }
 }
@@ -378,17 +387,18 @@ async function raceRuntimeAcquire(
   pending: Promise<RuntimeHandle | null>,
   end: number,
   live: () => boolean,
+  clock: Clock,
 ): Promise<RacedRuntime> {
   const ready = pending.then((value) => ({ kind: 'value' as const, value }));
   // `ready` is a separate promise from the release chain below; when the window is already closed it
   // is never raced, so its rejection must still be observed.
   void ready.catch(() => {});
   for (;;) {
-    if (!live() || Date.now() >= end) {
+    if (!live() || clock.now() >= end) {
       void pending.then((handle) => handle?.release()).catch(() => {});
       return { kind: 'late' };
     }
-    const raced = await Promise.race([ready, sleep(Math.min(RETRY_MS, end - Date.now())).then(() => null)]);
+    const raced = await Promise.race([ready, sleep(Math.min(RETRY_MS, end - clock.now()), clock).then(() => null)]);
     if (raced !== null) return raced;
   }
 }
@@ -397,17 +407,18 @@ async function acquireRuntimeLock(
   runtimeLock: NonNullable<LedgerOptions['lock']>,
   dir: string,
   live: () => boolean,
+  clock: Clock,
 ): Promise<RuntimeHandle | null> {
-  const end = Date.now() + WAIT_MS;
+  const end = clock.now() + WAIT_MS;
   for (;;) {
     // A window that closed during the retry sleep must not send one more acquire it would only
     // release: check the absolute end here, not only `live()`.
-    if (!live() || Date.now() >= end) return null;
-    const raced = await raceRuntimeAcquire(runtimeLock.acquire(dir), end, live);
+    if (!live() || clock.now() >= end) return null;
+    const raced = await raceRuntimeAcquire(runtimeLock.acquire(dir), end, live, clock);
     if (raced.kind === 'late') return null;
     if (raced.value !== null) return raced.value;
-    if (Date.now() >= end || !live()) return null;
-    await sleep(RETRY_MS);
+    if (clock.now() >= end || !live()) return null;
+    await sleep(RETRY_MS, clock);
   }
 }
 
@@ -424,13 +435,13 @@ interface Acquired {
 // records the host pid and retries on its own, and also stops waiting once `live()` is false.
 async function acquireLock(
   dir: string,
-  { live = () => true, lock: runtimeLock = null }: HoldLockOptions = {},
+  { live = () => true, lock: runtimeLock = null, clock = realClock() }: HoldLockOptions = {},
 ): Promise<Acquired | null> {
   if (runtimeLock) {
-    const runtime = await acquireRuntimeLock(runtimeLock, dir, live);
+    const runtime = await acquireRuntimeLock(runtimeLock, dir, live, clock);
     return runtime === null ? null : { runtime, lock: null };
   }
-  const lock = await acquireLedgerLock(dir, { live });
+  const lock = await acquireLedgerLock(dir, { live }, clock);
   return lock === null ? null : { runtime: null, lock };
 }
 
@@ -476,10 +487,10 @@ function heldLock(acquired: Acquired | null, leave: () => void): HeldLock {
  * is a no-op, because a failed acquisition has already given up the queue turn.
  */
 export async function holdLock(dir: string, options: HoldLockOptions = {}): Promise<HeldLock> {
-  const { live = () => true } = options;
+  const { live = () => true, clock = realClock() } = options;
   const { turn, leave } = enqueue(dir);
   try {
-    if (!(await waitForTurn(turn, live))) return heldLock(null, leave);
+    if (!(await waitForTurn(turn, live, clock))) return heldLock(null, leave);
     if (!live()) return heldLock(null, leave);
     return heldLock(await acquireLock(dir, options), leave);
   } catch (error) {
@@ -539,11 +550,11 @@ export async function withLedger<T>(
   fn: LedgerOperation<T>,
   options: LedgerOptions = {},
 ): Promise<T | null> {
-  const { live = () => true, lock: runtimeLock, skip, hooks } = options;
+  const { live = () => true, lock: runtimeLock, skip, hooks, clock = realClock() } = options;
   const { turn, leave } = enqueue(dir);
   let held: HeldLock | null = null;
   try {
-    if (!(await waitForTurn(turn, live))) {
+    if (!(await waitForTurn(turn, live, clock))) {
       held = heldLock(null, leave);
       return await runLedger(dir, fn, live, held, hooks);
     }
@@ -552,7 +563,7 @@ export async function withLedger<T>(
       const peek = readLedgerState(dir);
       if (!peek.corrupt && skip(peek.ledger, peek.corrupt)) return null;
     }
-    held = heldLock(await acquireLock(dir, { live, lock: runtimeLock }), leave);
+    held = heldLock(await acquireLock(dir, { live, lock: runtimeLock, clock }), leave);
     return await runLedger(dir, fn, live, held, hooks);
   } finally {
     // The handle leaves the turn on release; a skip, a failed acquisition or a throw leaves it here.
@@ -570,11 +581,11 @@ export async function withLedger<T>(
  */
 export async function bump(
   dir: string,
-  { signal, deadline }: { signal?: AbortSignal; deadline?: number } = {},
+  { signal, deadline, clock = realClock() }: { signal?: AbortSignal; deadline?: number; clock?: Clock } = {},
 ): Promise<void> {
-  if (signal?.aborted || (deadline !== undefined && Date.now() >= deadline)) return;
+  if (signal?.aborted || (deadline !== undefined && clock.now() >= deadline)) return;
   mkdirSync(dir, { recursive: true });
   const at = Date.now();
-  if (signal?.aborted || (deadline !== undefined && at >= deadline)) return;
+  if (signal?.aborted || (deadline !== undefined && clock.now() >= deadline)) return;
   appendFileSync(join(dir, COMPACTIONS_FILE), `${at}\n`);
 }

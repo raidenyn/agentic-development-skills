@@ -32,6 +32,7 @@ import type {
   HandlerResult,
   WorkerContext,
 } from '../shared/lib/handler.types.mts';
+import type { Clock } from './lib/clock.types.mts';
 import type { Runner } from './lib/head-review.types.mts';
 import type { LedgerOperation, LedgerOptions } from './lib/ledger.types.mts';
 import type { MarkRead, RunOwner } from './lib/run-mark.types.mts';
@@ -52,7 +53,11 @@ const STOP_CAP = 40;
 const RELEASE_MS = 1000;
 
 const issueKey = (issue: RuleIssue) => `${issue.path}: ${issue.message}`;
-const expired = (ctx: Ctx) => ctx.signal.aborted || Date.now() >= ctx.deadline;
+// The handler's time seam: the factory's clock, else the real functions read per call.
+const realClock = (): Clock => ({ now: Date.now, setTimer: setTimeout, clearTimer: clearTimeout });
+const clockOf = (env: Env): Clock => env.clock ?? realClock();
+const nowOf = (env: Env): number => (env.clock?.now ?? Date.now)();
+const expired = (env: Env, ctx: Ctx) => ctx.signal.aborted || nowOf(env) >= ctx.deadline;
 const isRoot = (ctx: Ctx) => (ctx.agentId ?? 'main') === 'main';
 // The Git-common session directory, shared by every agent context of the session in this repository's
 // worktrees; it is read from the filesystem, so the handler never runs git.
@@ -77,11 +82,11 @@ const errText = (error: unknown): string => (error instanceof Error ? error.mess
  * Both handlers are attached before the race, so a proof that settles after the cutoff can never
  * reject unhandled; the timer is cleared once every race has settled.
  */
-async function resolveProofs(names: string[], ctx: Ctx): Promise<Map<string, string | null>> {
+async function resolveProofs(names: string[], ctx: Ctx, clock: Clock): Promise<Map<string, string | null>> {
   if (names.length === 0) return new Map();
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let timer: unknown;
   const cutoff = new Promise<null>((resolve) => {
-    timer = setTimeout(resolve, Math.max(0, ctx.deadline - PROOF_RESERVE_MS - Date.now()), null);
+    timer = clock.setTimer(() => resolve(null), Math.max(0, ctx.deadline - PROOF_RESERVE_MS - clock.now()));
   });
   try {
     const entries = await Promise.all(
@@ -100,7 +105,7 @@ async function resolveProofs(names: string[], ctx: Ctx): Promise<Map<string, str
     );
     return new Map(entries);
   } finally {
-    clearTimeout(timer);
+    clock.clearTimer(timer);
   }
 }
 
@@ -118,8 +123,9 @@ async function resolveAll(
     resolveProofs(
       names.filter((name) => name !== HEAD_REVIEW),
       ctx,
+      clockOf(env),
     ),
-    builtIn ? resolveHeadReview(applied, command, ctx, proofRunner(env.runner, ctx)) : null,
+    builtIn ? resolveHeadReview(applied, command, ctx, proofRunner(env.runner, ctx, env.clock), clockOf(env)) : null,
   ]);
   if (builtIn) proofs.set(HEAD_REVIEW, headReview);
   return proofs;
@@ -171,12 +177,13 @@ async function deliver(
   const check = (ledger: Ledger): Decision =>
     decide(rules ?? loadChecked(env.load, ctx, options).rules, ledger, event, proofs);
   const operation: LedgerOperation<DecisionResult> = (ledger, locked) =>
-    decideLocked(check(ledger), ledger, ctx, locked);
+    decideLocked(check(ledger), ledger, env, ctx, locked);
   const ledgerOptions: LedgerOptions = {
-    live: () => !expired(ctx),
+    live: () => !expired(env, ctx),
     lock: ctx.lock,
+    clock: env.clock,
     hooks: env.ledgerHooks,
-    skip: (ledger: Ledger, corrupt: boolean) => skipDecision(check, ctx, ledger, corrupt),
+    skip: (ledger: Ledger, corrupt: boolean) => skipDecision(check, env, ctx, ledger, corrupt),
   };
 
   // Only an intact file can prove that nothing changes: a broken one is repaired under its lock.
@@ -188,13 +195,13 @@ async function deliver(
   const ledgerChanges = ledgerPeek.corrupt || decision.ledger !== ledgerPeek.ledger;
   const sessionChanges = sessionPeek.corrupt || recorded !== sessionPeek.state;
   if (!sessionChanges && !ledgerChanges) return resultOf(decision.result);
-  if (expired(ctx)) return null;
+  if (expired(env, ctx)) return null;
   // The session holds the facts that cannot be recovered, and a ledger write lost after it only
   // delivers again, so the session is written first. The lock order is therefore session, then
   // ledger, the only order any path takes, so it cannot deadlock with a turn end that takes only the
   // session lock. An event that changes only the ledger keeps the ledger's own lost-lock behaviour.
   if (!sessionChanges) return resultOf(await withLedger<DecisionResult>(stateDir, operation, ledgerOptions));
-  return writeSessionThenLedger(session, stateDir, event, ctx, operation, ledgerOptions);
+  return writeSessionThenLedger(env, session, stateDir, event, ctx, operation, ledgerOptions);
 }
 
 // The decision a lock run records, and the ledger to write: a lost lock must not swallow a gate, and
@@ -202,6 +209,7 @@ async function deliver(
 function decideLocked(
   decision: Decision,
   ledger: Ledger,
+  env: Env,
   ctx: Ctx,
   locked: boolean,
 ): { ledger: Ledger; value: DecisionResult } | null {
@@ -209,16 +217,22 @@ function decideLocked(
     // A lost lock must not swallow a gate: the runtime's failure notice names the manual. A
     // moment still returns its context, which costs at most a second delivery in that event.
     if (decision.result !== null && 'deny' in decision.result) throw new Error(LOST);
-    if (expired(ctx)) return null;
+    if (expired(env, ctx)) return null;
     return { ledger, value: decision.result };
   }
-  if (expired(ctx)) return null;
+  if (expired(env, ctx)) return null;
   return { ledger: decision.ledger, value: decision.result };
 }
 
 // The unlocked peek: only an intact ledger that no event would change skips the lock.
-function skipDecision(check: (ledger: Ledger) => Decision, ctx: Ctx, ledger: Ledger, corrupt: boolean): boolean {
-  if (expired(ctx)) return true;
+function skipDecision(
+  check: (ledger: Ledger) => Decision,
+  env: Env,
+  ctx: Ctx,
+  ledger: Ledger,
+  corrupt: boolean,
+): boolean {
+  if (expired(env, ctx)) return true;
   if (corrupt) return false;
   const decision = check(ledger);
   return decision.result === null && decision.ledger === ledger;
@@ -226,6 +240,7 @@ function skipDecision(check: (ledger: Ledger) => Decision, ctx: Ctx, ledger: Led
 
 // The session write, then the ledger under the same liveness, in the session-then-ledger order.
 async function writeSessionThenLedger(
+  env: Env,
   session: string,
   stateDir: string,
   event: EventPayload,
@@ -233,7 +248,7 @@ async function writeSessionThenLedger(
   operation: LedgerOperation<DecisionResult>,
   ledgerOptions: LedgerOptions,
 ): Promise<HandlerResult | null> {
-  const held = await holdLock(session, { live: () => !expired(ctx), lock: ctx.lock });
+  const held = await holdLock(session, { live: () => !expired(env, ctx), lock: ctx.lock, clock: env.clock });
   try {
     // Nothing is written under a lost session lock, so the runtime shows the manual notice and both
     // files are left as they were: the rule stays undelivered and delivers at the next matching event.
@@ -246,7 +261,7 @@ async function writeSessionThenLedger(
     // over rejects here, and an event that expired during the lock or the recomputation writes
     // nothing. Liveness is last so a slow ownership read cannot let an expired event write.
     if (!held.owned()) throw new Error(SESSION_LOST);
-    if (expired(ctx)) return null;
+    if (expired(env, ctx)) return null;
     if (current.corrupt || next !== current.state) writeSession(session, next);
     return resultOf(await withLedger<DecisionResult>(stateDir, operation, ledgerOptions));
   } finally {
@@ -346,7 +361,8 @@ function finalizePart(state: SessionState, ctx: Ctx, rules: Rule[]): StopPart | 
 // the records its block wrote, from both lists; a lost lock, whether at acquisition or at the
 // write, keeps them and resolves, which errs toward one missed reminder over a repeated one.
 async function releaseStop(env: Env, session: string, ids: string[], lock: Ctx['lock']): Promise<void> {
-  const until = Date.now() + RELEASE_MS;
+  const now = env.clock?.now ?? Date.now;
+  const until = now() + RELEASE_MS;
   const remove = new Set(ids);
   try {
     await env.useSession(
@@ -358,7 +374,7 @@ async function releaseStop(env: Env, session: string, ids: string[], lock: Ctx['
         if (stops.length === current.stops.length && runStops.length === (current.runStops ?? []).length) return null;
         return { state: { ...current, stops, runStops }, value: undefined };
       },
-      { live: () => Date.now() < until, lock },
+      { live: () => now() < until, lock, clock: env.clock },
     );
   } catch (error) {
     if (!(error instanceof Error && error.message === SESSION_LOST)) throw error;
@@ -376,14 +392,14 @@ function stopWrite(
 ): SessionOperation<StopBlock> {
   return (state, locked) => {
     // An event that expired while its queue turn was pending passes without a block.
-    if (expired(ctx)) return null;
+    if (expired(env, ctx)) return null;
     if (!locked) throw new Error(SESSION_LOST);
     const parts = [conductorPart(state, conductor), finalizePart(state, ctx, finalizeRules)].filter(
       (part): part is StopPart => part !== null,
     );
     if (parts.length === 0) return null;
     // As for a moment, a result the runtime drops is not recorded as delivered.
-    if (expired(ctx)) return null;
+    if (expired(env, ctx)) return null;
     const next = parts.reduce((current, part) => part.add(current), state);
     const ids = parts.flatMap((part) => part.ids);
     return {
@@ -428,8 +444,9 @@ async function stop(env: Env, event: EventPayload, ctx: Ctx, options: RuleOption
   if (!finalizePeek && !conductorPeek) return null;
   const conductor: ConductorInput = { mark, rules: conductorRules };
   return env.useSession<StopBlock>(session, stopWrite(env, session, ctx, finalizeRules, conductor), {
-    live: () => !expired(ctx),
+    live: () => !expired(env, ctx),
     lock: ctx.lock,
+    clock: env.clock,
   });
 }
 
@@ -457,7 +474,7 @@ function claimRun(env: Env, event: EventPayload, ctx: Ctx, options: RuleOptions)
     const read = readRunMarkWithId(ctx.repoRoot);
     if (read === null) return;
     if (ownerMatches(readRunOwner(read.gitDir), read)) return;
-    if (expired(ctx)) return;
+    if (expired(env, ctx)) return;
     const owner: RunOwner = {
       launchKey: read.mark.launchKey,
       phase: read.mark.phase,
@@ -481,7 +498,7 @@ function report(
     stateDir,
     (ledger, locked) => {
       if (!locked) return null;
-      if (expired(ctx)) return null;
+      if (expired(env, ctx)) return null;
       const { errors } = loadChecked(env.load, ctx, { stops: config.stops });
       const issues = [...errors, ...config.errors.map((message) => ({ path: CONFIG, message }))];
       const fresh = issues.filter((issue) => !ledger.reported.includes(issueKey(issue)));
@@ -489,7 +506,7 @@ function report(
       const value: DecisionResult = { context: reportText(fresh) };
       return { ledger: { ...ledger, reported: [...ledger.reported, ...fresh.map(issueKey)] }, value };
     },
-    { live: () => !expired(ctx), lock: ctx.lock },
+    { live: () => !expired(env, ctx), lock: ctx.lock, clock: env.clock },
   ).then(resultOf);
 }
 
@@ -557,7 +574,7 @@ async function sessionStart(
 ): Promise<HandlerResult | null> {
   await childClose(env, event, ctx);
   if (event.afterCompact) {
-    await bump(stateDir, { signal: ctx.signal, deadline: ctx.deadline });
+    await bump(stateDir, { signal: ctx.signal, deadline: ctx.deadline, clock: env.clock });
     return null;
   }
   if (!isRoot(ctx)) return null;
@@ -576,7 +593,7 @@ async function handleEvent(env: Env, event: EventPayload, ctx: Ctx): Promise<Han
   const options: RuleOptions = { stops: config.stops };
   switch (event?.type) {
     case 'compact':
-      await bump(stateDir, { signal: ctx.signal, deadline: ctx.deadline });
+      await bump(stateDir, { signal: ctx.signal, deadline: ctx.deadline, clock: env.clock });
       return null;
     case 'session.start':
       return sessionStart(env, stateDir, event, ctx, config);
@@ -598,21 +615,23 @@ async function handleEvent(env: Env, event: EventPayload, ctx: Ctx): Promise<Han
 /**
  * The hooked-rules handler; `loadRules` lets a test supply the rules it matches, `withSession` lets it
  * drive the session lock's late-takeover path without a real race, `ledgerHooks` passes the
- * ledger's test seam into its locked operation, and `runner` runs the head-review check's processes
- * instead of the supervisor's `ctx.spawn`.
+ * ledger's test seam into its locked operation, `runner` runs the head-review check's processes
+ * instead of the supervisor's `ctx.spawn`, and `clock` replaces the real timers and readings.
  */
 export function createHookedRulesHandler({
   loadRules: load = loadRules,
   withSession: useSession = withSession,
   ledgerHooks,
   runner,
+  clock,
 }: {
   loadRules?: LoadRules;
   withSession?: UseSession;
   ledgerHooks?: LedgerOptions['hooks'];
   runner?: Runner;
+  clock?: Clock;
 } = {}): Handler {
-  const env: Env = { load, useSession, ledgerHooks, runner };
+  const env: Env = { load, useSession, ledgerHooks, runner, clock };
   return {
     name: 'hooked-rules',
     events: [...EVENTS],

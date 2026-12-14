@@ -46,8 +46,8 @@ body.
 ---
 pointer: "Conventional Commits: type(scope): summary, PR titles at most 92 characters"
 skills: ["openspec-apply-change"]
-commands: ["(?:^|[;&|\\n(`])\\s*(?:(?:[A-Za-z_]\\w*=[^\\s;&|()`]*|env|command|sudo|time|nohup|exec|nice(?:\\s+-n\\s*[^-\\s]\\S*|\\s+-\\d+)?|if|elif|while|until|then|do|else|\\{|!|timeout\\s+\\S+)\\s+)*(?:[^\\s;&|()`]*/)?pnpm\\s+run\\s+build\\b"]
-gates: ["(?:^|[;&|\\n(`])\\s*(?:(?:[A-Za-z_]\\w*=[^\\s;&|()`]*|env|command|sudo|time|nohup|exec|nice(?:\\s+-n\\s*[^-\\s]\\S*|\\s+-\\d+)?|if|elif|while|until|then|do|else|\\{|!|timeout\\s+\\S+)\\s+)*(?:[^\\s;&|()`]*/)?git(?:\\s+(?:-[Cc]\\s+(?:\"[^\"]*\"|'[^']*'|[^-\\s\"'=][^\\s\"'=]*(?:=(?:\"[^\"]*\"|'[^']*'|[^\\s\"']*))?)|--(?:git-dir|work-tree|namespace)\\s+[^-\\s]\\S*|--?\\w[\\w-]*(?:=\\S+)?))*\\s+commit\\b"]
+commands: ["(?:^|[;&|\\n(`])[^\\S\\n]*(?:(?:[A-Za-z_]\\w*=(?:[^\\s;&|()`]|\\$\\([^;&|\\n()`]*\\))*|env|command|sudo|time|nohup|exec|nice(?:[^\\S\\n]+-n[^\\S\\n]*(?:[^-\\s;&|()`]|\\$\\([^;&|\\n()`]*\\))(?:[^\\s;&|()`]|\\$\\([^;&|\\n()`]*\\))*|[^\\S\\n]+-\\d+)?|if|elif|while|until|then|do|else|\\{|!|timeout[^\\S\\n]+(?:[^\\s;&|()`]|\\$\\([^;&|\\n()`]*\\))+)[^\\S\\n]+)*(?:(?:(?:[^\\s;&|()`]|\\$\\([^;&|\\n()`]*\\)))*/)?pnpm[^\\S\\n]+run[^\\S\\n]+build\\b"]
+gates: ["(?:^|[;&|\\n(`])[^\\S\\n]*(?:(?:[A-Za-z_]\\w*=(?:[^\\s;&|()`]|\\$\\([^;&|\\n()`]*\\))*|env|command|sudo|time|nohup|exec|nice(?:[^\\S\\n]+-n[^\\S\\n]*(?:[^-\\s;&|()`]|\\$\\([^;&|\\n()`]*\\))(?:[^\\s;&|()`]|\\$\\([^;&|\\n()`]*\\))*|[^\\S\\n]+-\\d+)?|if|elif|while|until|then|do|else|\\{|!|timeout[^\\S\\n]+(?:[^\\s;&|()`]|\\$\\([^;&|\\n()`]*\\))+)[^\\S\\n]+)*(?:(?:(?:[^\\s;&|()`]|\\$\\([^;&|\\n()`]*\\)))*/)?git(?:[^\\S\\n]+(?:-[Cc][^\\S\\n]+(?:\"(?:[^\"\\n;&|()`]|\\$\\([^;&|\\n()`]*\\))*\"|'[^'\\n;&|()`]*'|(?:[^-\\s\"'=;&|()`]|\\$\\([^;&|\\n()`]*\\))(?:[^\\s\"'=;&|()`]|\\$\\([^;&|\\n()`]*\\))*(?:=(?:\"(?:[^\"\\n;&|()`]|\\$\\([^;&|\\n()`]*\\))*\"|'[^'\\n;&|()`]*'|(?:[^\\s\"';&|()`]|\\$\\([^;&|\\n()`]*\\))*))?)|--(?:git-dir|work-tree|namespace)[^\\S\\n]+(?:[^-\\s;&|()`]|\\$\\([^;&|\\n()`]*\\))(?:[^\\s;&|()`]|\\$\\([^;&|\\n()`]*\\))*|--?\\w[\\w-]*(?:=(?:[^\\s;&|()`]|\\$\\([^;&|\\n()`]*\\))+)?))*[^\\S\\n]+commit\\b"]
 ---
 
 Before committing, write `type(scope): summary` with one of `feat`, `fix`, `perf`, `docs`, `chore`,
@@ -328,12 +328,14 @@ matches an unanchored `commit` gate. Start a pattern at a command position with 
 file's doubled backslashes:
 
 ```text
-(?:^|[;&|\\n(`])\\s*(?:(?:[A-Za-z_]\\w*=[^\\s;&|()`]*|env|command|sudo|time|nohup|exec|nice(?:\\s+-n\\s*[^-\\s]\\S*|\\s+-\\d+)?|if|elif|while|until|then|do|else|\\{|!|timeout\\s+\\S+)\\s+)*(?:[^\\s;&|()`]*/)?
+(?:^|[;&|\\n(`])[^\\S\\n]*(?:(?:[A-Za-z_]\\w*=(?:[^\\s;&|()`]|\\$\\([^;&|\\n()`]*\\))*|env|command|sudo|time|nohup|exec|nice(?:[^\\S\\n]+-n[^\\S\\n]*(?:[^-\\s;&|()`]|\\$\\([^;&|\\n()`]*\\))(?:[^\\s;&|()`]|\\$\\([^;&|\\n()`]*\\))*|[^\\S\\n]+-\\d+)?|if|elif|while|until|then|do|else|\\{|!|timeout[^\\S\\n]+(?:[^\\s;&|()`]|\\$\\([^;&|\\n()`]*\\))+)[^\\S\\n]+)*(?:(?:(?:[^\\s;&|()`]|\\$\\([^;&|\\n()`]*\\)))*/)?
 ```
 
 It matches the command start or a position after `;`, `&`, `|`, a newline, `(` or a backtick, past
-assignments, the leading words it lists and a path, so append the program to it. The assignment value
-and the path stop at the next separator instead of using `\S*`, so a long command stays fast.
+assignments, the leading words it lists and a path, so append the program to it. After the anchor
+every repeat excludes the separators and `\n`, so each try stops at the next separator and a long
+command stays fast; a value may instead hold one `$(…)` substitution, which cannot reach another
+start.
 
 These commands stay unseen:
 
@@ -344,6 +346,13 @@ These commands stay unseen:
 - a quoted assignment value, such as `GIT_AUTHOR_DATE="2024-01-01 00:00" git commit`, because masking
   replaces the quoted value with spaces, so the prefix's assignment no longer reaches the program;
 - `xargs git commit`, because `xargs` is not one of the prefix's leading words;
+- a word, option or assignment value holding an unquoted `;`, `&` or `|`, such as `git -C a;b commit`,
+  which the shell splits there;
+- the command's words separated by a newline, such as `git\ncommit`, which the shell runs as
+  separate commands;
+- a value holding a backtick substitution, such as ``git -C `pwd` commit``, or a `$(…)` holding a
+  separator or a nested substitution, such as `gh -R "$(echo $(x))" pr merge`; use `$(…)` without
+  either instead;
 - a nested quoted `-C` value, such as `git -C "$(dirname "$f")" commit`, where the inner quote ends
   the global-option group's quoted value early;
 - a `case` pattern's `)`, such as `echo "$(case $x in a) cmd ;; esac)"`, which the scanner reads as

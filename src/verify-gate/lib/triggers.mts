@@ -3,6 +3,8 @@
 // afterwards. Line positions and hunks do not matter. Swapping which of two identically labelled
 // items is ticked leaves the counts unchanged and is not detected (a stated limit).
 
+import type { StepMeter } from './triggers.types.mts';
+
 export type Counts = { ticked: number; unticked: number };
 
 const escapeRe = (s: string): string => s.replace(/[.+^${}()|[\]\\]/g, '\\$&');
@@ -45,8 +47,9 @@ const segmentRe = (seg: string): RegExp => {
 
 // Segment by segment: a whole `**` segment matches zero or more path segments, any other segment
 // exactly one. In the pattern `\` counts as `/`; the path is split on `/` only. `.` and empty
-// segments are dropped on both sides. Memoized, so repeated `**` cost patterns x path segments.
-export function matchesPathGlob(pattern: unknown, relPath: unknown): boolean {
+// segments are dropped on both sides. Memoized, so repeated `**` cost patterns x path segments; the
+// optional meter counts an evaluated state on a memo miss only, so a matcher without the memo fails.
+export function matchesPathGlob(pattern: unknown, relPath: unknown, meter?: StepMeter): boolean {
   const keep = (s: string) => s !== '' && s !== '.';
   const pat = String(pattern).replace(/\\/g, '/').split('/').filter(keep);
   const path = String(relPath).split('/').filter(keep);
@@ -57,6 +60,7 @@ export function matchesPathGlob(pattern: unknown, relPath: unknown): boolean {
     const key = i * (path.length + 1) + j;
     const hit = memo.get(key);
     if (hit !== undefined) return hit;
+    if (meter !== undefined) meter.steps += 1;
     const re = res[i];
     const ok =
       re === null

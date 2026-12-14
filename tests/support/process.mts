@@ -1,6 +1,8 @@
 // Child-process helpers. `runNode` starts `node` and collects both streams; `directSpawn` is the
 // supervisor's `context.spawn` shape for tests. Both silence Node 24's type-stripping warning when
 // they run a `.mts` file, so a test that asserts an empty stderr holds on the Node 24 floor.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import type { SpawnOptions, SpawnResult } from '../../src/shared/lib/handler.types.mts';
@@ -15,15 +17,25 @@ export interface RunOptions {
   cwd?: string;
   input?: string;
   env?: Record<string, string | undefined>;
+  /** Kills the child, for a test whose hook would hang on a held clock: pass the test's signal. */
+  signal?: AbortSignal;
+  /** Flags for `node` itself, before the script. */
+  nodeArgs?: string[];
 }
 
-export function runNode(script: string, args: string[] = [], { cwd, input, env }: RunOptions = {}): Promise<RunResult> {
+export function runNode(
+  script: string,
+  args: string[] = [],
+  { cwd, input, env, signal, nodeArgs = [] }: RunOptions = {},
+): Promise<RunResult> {
   const argv = script.endsWith('.mts') ? ['--disable-warning=ExperimentalWarning', script, ...args] : [script, ...args];
   return new Promise<RunResult>((resolvePromise, reject) => {
-    const child = spawn(process.execPath, argv, {
+    const child = spawn(process.execPath, [...nodeArgs, ...argv], {
       cwd,
       env: { ...process.env, ...env },
       stdio: ['pipe', 'pipe', 'pipe'],
+      signal,
+      killSignal: 'SIGKILL',
     });
     let stdout = '';
     let stderr = '';
@@ -131,9 +143,36 @@ export function directSpawn(argv: readonly string[], opts: SpawnOptions = {}): P
   });
 }
 
-/** Waits until `fn` is truthy or `ms` elapses (then throws). Integration only: uses the wall clock. */
-export async function until(fn: () => unknown, ms = 4000, what = 'condition'): Promise<void> {
-  const end = Date.now() + ms;
+/**
+ * The hang guard for every wait and child timeout whose expiry fails a test. It only ends a hung
+ * test: no test decides anything from a shorter wall-clock window.
+ */
+export const HANG_GUARD_MS = 30_000;
+
+const EVENT_NAMES = ['tool.before', 'tool.after', 'prompt', 'turn.end', 'compact', 'session.start'];
+
+/**
+ * Gives every event of the repo's hook runtime the hang guard as its handler deadline, for handlers
+ * that declare none, so the default 5 s budget decides nothing in a test.
+ */
+export function guardDeadlines(repoRoot: string): void {
+  const file = join(repoRoot, '.agents', 'harness.json');
+  const config = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
+  const section = config['hook-runtime'];
+  const guard = Object.fromEntries(EVENT_NAMES.map((event) => [event, HANG_GUARD_MS]));
+  const merged = { ...section, deadlines: { ...section?.deadlines, ...guard } };
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, `${JSON.stringify({ ...config, 'hook-runtime': merged }, null, 2)}\n`);
+}
+
+/**
+ * Waits until `fn` is truthy or the limit elapses (then throws). The limit is a hang guard: `ms`
+ * defaults to `HANG_GUARD_MS` and a smaller value is raised to it, so a short argument cannot make
+ * a wait fail working code. Integration only: uses the wall clock.
+ */
+export async function until(fn: () => unknown, ms = HANG_GUARD_MS, what = 'condition'): Promise<void> {
+  const limit = Math.max(ms, HANG_GUARD_MS);
+  const end = Date.now() + limit;
   while (Date.now() < end) {
     if (await fn()) return;
     await new Promise((r) => setTimeout(r, 5));

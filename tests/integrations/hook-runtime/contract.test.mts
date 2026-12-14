@@ -17,6 +17,7 @@ import { ASSETS } from '../../support/assets.mts';
 import { runNode } from '../../support/process.mts';
 import { tempDir, tempRepo } from '../../support/temp.mts';
 import type { TempDir, TempRepo } from '../../support/temp.mts';
+import { slowClockEnv } from '../../support/test-clock.mts';
 
 const FIXTURES = join(import.meta.dirname, '..', '..', 'support', 'fixtures');
 const SETTINGS = ['.config', 'agent-harness', 'telemetry.json'];
@@ -25,8 +26,6 @@ const cleanups: (() => Promise<void> | void)[] = [];
 after(async () => {
   for (const cleanup of cleanups.reverse()) await cleanup();
 });
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function fixture(host: string, name: string, root: string): any {
   return JSON.parse(readFileSync(join(FIXTURES, host, `${name}.json`), 'utf8').replaceAll('/REPO', root));
@@ -112,7 +111,7 @@ async function runInstalledClaude(repo: string, home: string, payload: unknown):
   const out = await runNode(join(repo, '.agents', 'harness', 'hook-runtime', 'claude.mjs'), [], {
     cwd: repo,
     input: JSON.stringify(payload),
-    env: { HOME: home, CLAUDE_PROJECT_DIR: repo },
+    env: { HOME: home, CLAUDE_PROJECT_DIR: repo, ...slowClockEnv() },
   });
   assert.equal(out.code, 0, out.stderr);
 }
@@ -151,8 +150,8 @@ test('a real SessionStart-compact sends no harness.versions record', async () =>
   await withAddress(home, receiver.url);
   const payload = fixture('claude', 'SessionStart-compact', repo.dir);
   await runInstalledClaude(repo.dir, home.dir, payload);
-  // The reporter yields a turn and has a 900 ms send budget: wait past both before asserting.
-  await sleep(1200);
+  // The hook awaits the session-start send before it exits, and a compaction starts none, so no
+  // request can arrive after the exit.
   assert.deepEqual(receiver.requests, []);
 });
 

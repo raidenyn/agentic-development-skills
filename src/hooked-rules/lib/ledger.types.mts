@@ -1,5 +1,6 @@
 // Type-only declarations of the per-context ledger (design D5): the local file lock, its test
 // seams, the runtime lock the supervisor owns, and the operation `withLedger` runs.
+import type { Clock } from './clock.types.mts';
 import type { Ledger } from './deliver.types.mts';
 
 export interface LedgerLock {
@@ -44,6 +45,8 @@ export interface LedgerOptions {
    * record something. The handler uses it to keep events that match no rule off the lock.
    */
   skip?: (ledger: Ledger, corrupt: boolean) => boolean;
+  /** The wait's clock; absent reads the real functions per call. */
+  clock?: Clock;
   /** Test seams inside a locked operation; nothing in the shipped handler passes them. */
   hooks?: { afterRead?(): void };
 }
@@ -54,6 +57,8 @@ export interface HoldLockOptions {
   live?: () => boolean;
   /** The worker's supervisor-owned lock; absent in process, where the local file lock is used. */
   lock?: LedgerRuntimeLock | null;
+  /** The wait's clock; absent reads the real functions per call. */
+  clock?: Clock;
 }
 
 /** The lock `holdLock` hands out. A lost lock writes nothing and has already given up its queue turn. */

@@ -14,6 +14,9 @@ const SETTLE_MS = 100;
 const CHECK_RESERVE_MS = 1100;
 const NO_RUNNER = 'no process runner in this host';
 
+// The real clock, built per call so a test that replaces Date.now or the timer functions is seen.
+const realClock = () => ({ now: Date.now, setTimer: setTimeout, clearTimer: clearTimeout });
+
 const failure = (text) => `${HEAD_REVIEW}: ${text}\n${RECOVERY_NO_PR}`;
 const errText = (error) => (error instanceof Error ? error.message : String(error));
 const TIMED_OUT = { code: null, stdout: '', stderr: '', timedOut: true, truncated: false };
@@ -46,11 +49,11 @@ function toRunResult(argv, result) {
  * for credentials and a 1 MiB output limit. It never rejects, and it settles on its own timer 100 ms
  * after the timeout even when the supervisor has not answered yet.
  */
-export function spawnRunner(ctx) {
+export function spawnRunner(ctx, clock = realClock()) {
   return (argv, timeoutMs) => {
     let timer;
     const settle = new Promise((resolve) => {
-      timer = setTimeout(resolve, timeoutMs + SETTLE_MS, TIMED_OUT);
+      timer = clock.setTimer(() => resolve(TIMED_OUT), timeoutMs + SETTLE_MS);
     });
     const run = Promise.resolve()
       .then(() =>
@@ -66,7 +69,7 @@ export function spawnRunner(ctx) {
         (result) => toRunResult(argv, result),
         (error) => failed(spawnError(argv, errText(error))),
       );
-    return Promise.race([run, settle]).finally(() => clearTimeout(timer));
+    return Promise.race([run, settle]).finally(() => clock.clearTimer(timer));
   };
 }
 
@@ -86,7 +89,7 @@ function targets(rules, command) {
 }
 
 // One target's failure text, or null when it passes.
-async function checkOne(read, runner, deadline) {
+async function checkOne(read, runner, deadline, now) {
   if ('error' in read) return failure(read.error);
   if (runner === null) return failure(NO_RUNNER);
   const result = await checkHeadReview({
@@ -95,14 +98,15 @@ async function checkOne(read, runner, deadline) {
     runner,
     deadline,
     ciDraftPass: false,
+    now,
   });
   return result.ok ? null : result.text;
 }
 
 // Every target checked in parallel; the distinct failures joined in command order, or null.
-async function checkAll(rules, command, ctx, runner) {
+async function checkAll(rules, command, ctx, runner, now) {
   const deadline = ctx.deadline - PROOF_RESERVE_MS - CHECK_RESERVE_MS;
-  const texts = await Promise.all(targets(rules, command).map((read) => checkOne(read, runner, deadline)));
+  const texts = await Promise.all(targets(rules, command).map((read) => checkOne(read, runner, deadline, now)));
   const failures = [...new Set(texts.filter((text) => text !== null))];
   return failures.length === 0 ? null : failures.join('\n\n');
 }
@@ -112,25 +116,28 @@ async function checkAll(rules, command, ctx, runner) {
  * otherwise their failure texts in command order, blank-line separated. It owns the only race for
  * the name, at the proof cutoff; a check still running then is `head-review: proof timed out`.
  */
-export async function resolveHeadReview(rules, command, ctx, runner) {
+export async function resolveHeadReview(rules, command, ctx, runner, clock = realClock()) {
   let timer;
   const cutoff = new Promise((resolve) => {
-    timer = setTimeout(resolve, Math.max(0, ctx.deadline - PROOF_RESERVE_MS - Date.now()), failure('proof timed out'));
+    timer = clock.setTimer(
+      () => resolve(failure('proof timed out')),
+      Math.max(0, ctx.deadline - PROOF_RESERVE_MS - clock.now()),
+    );
   });
   const checks = Promise.resolve()
-    .then(() => checkAll(rules, command, ctx, runner))
+    .then(() => checkAll(rules, command, ctx, runner, clock.now))
     .catch((error) => failure(`unexpected error: ${errText(error)}`));
   try {
     return await Promise.race([checks, cutoff]);
   } finally {
-    clearTimeout(timer);
+    clock.clearTimer(timer);
   }
 }
 
 /** The runner of the built-in proof: the factory's, else one over the supervisor's spawn, else none. */
-export function proofRunner(runner, ctx) {
+export function proofRunner(runner, ctx, clock) {
   if (runner !== undefined) return runner;
   const spawn = ctx.spawn;
   if (spawn === undefined) return null;
-  return spawnRunner({ repoRoot: ctx.repoRoot, signal: ctx.signal, spawn });
+  return spawnRunner({ repoRoot: ctx.repoRoot, signal: ctx.signal, spawn }, clock);
 }

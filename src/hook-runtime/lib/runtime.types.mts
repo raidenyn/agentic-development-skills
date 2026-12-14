@@ -17,6 +17,8 @@ export type Env = {
   now: () => number;
   clock: Clock;
   budgetMs?: number;
+  // The environment the entry got (Claude Code's `env`); unset reads process.env per report.
+  processEnv?: NodeJS.ProcessEnv;
 };
 
 // One handler run's open flag, traced outcome, armed fail-closed text and reports, shared by its ctx

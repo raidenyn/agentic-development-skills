@@ -6,11 +6,15 @@
 //   process.execArgv: under `node --test` on Node 26 it holds flags a Worker rejects
 //   (ERR_WORKER_INVALID_EXEC_ARGV) and a relative --import that breaks after chdir.
 // - Git lookups answer from the file system (Task 4).
+// - The test send budget does not reach a unit test (design D3): isolate-home sets it for integration
+//   tests, so it is deleted here, keeping the real 1 s report and 900 ms session-start windows.
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import type { WorkerOptions } from 'node:worker_threads';
 import { setGitLookup } from '../../src/shared/lib/state.mts';
 import { fsGitLookup } from './git.mts';
 import './isolate-home.mts';
+
+delete process.env.AGENT_HARNESS_SEND_BUDGET_MS;
 
 const require = createRequire(import.meta.url);
 const childProcess = require('node:child_process') as typeof import('node:child_process');

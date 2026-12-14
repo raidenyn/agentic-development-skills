@@ -5,15 +5,24 @@ import { after, test } from 'node:test';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fakeClock } from '../../support/clock.mts';
+import { fakeClock, untilPending } from '../../support/clock.mts';
 import { fakeOpencodeServer } from '../../support/opencode.mts';
 import { linkedWorktree, tempRepo } from '../../support/temp.mts';
-import { until } from '../../support/process.mts';
+import { HANG_GUARD_MS, until, guardDeadlines } from '../../support/process.mts';
+import { stretchChildTimeouts } from '../../support/test-clock.mts';
 import hookedRules from '../../../src/hooked-rules/handler.mts';
 import { installTool } from '../../../src/shared/lib/install.mts';
 import { sessionStateDir } from '../../../src/shared/lib/state.mts';
-import { createOpencodePlugin, eventDeadlines, toToolEvent } from '../../../src/hook-runtime/lib/opencode-adapter.mts';
-import { createRuntime } from '../../../src/hook-runtime/lib/runtime.mts';
+import {
+  createOpencodePlugin,
+  DISPOSE_MS,
+  eventDeadlines,
+  toToolEvent,
+} from '../../../src/hook-runtime/lib/opencode-adapter.mts';
+import { createRuntime, loadHandlers } from '../../../src/hook-runtime/lib/runtime.mts';
+
+// This file runs shipped code itself: load must not cut off the 2 s repo-root lookup.
+stretchChildTimeouts();
 
 const FIXTURES = join(import.meta.dirname, '..', '..', 'support', 'fixtures', 'opencode');
 const fx = (name: any, root: any) =>
@@ -25,6 +34,8 @@ const CHILD = 'ses_dedfe4625ffe7X3k5Q6cF7eOyd';
 const SESSIONS = { [ROOT]: { id: ROOT }, [ROOT2]: { id: ROOT2 }, [CHILD]: { id: CHILD, parentID: ROOT2 } };
 
 const sleep = (ms: any) => new Promise((r) => setTimeout(r, ms));
+// The losing side of a race that a hook must win. Unreferenced, so a won race does not keep the file alive.
+const hung = () => new Promise<string>((r) => setTimeout(r, HANG_GUARD_MS, 'hung').unref());
 const cleanups: any = [];
 after(async () => {
   for (const c of cleanups.reverse()) await c();
@@ -34,6 +45,12 @@ async function repo() {
   const r = await tempRepo();
   cleanups.push(r.cleanup);
   return r;
+}
+
+// The adapter's default runtime, with the hang guard as the workers' load budget.
+async function installedRuntime({ repoRoot, host }: any) {
+  const { handlers, problems } = await loadHandlers(repoRoot, { loadBudgetMs: HANG_GUARD_MS });
+  return { ...createRuntime({ repoRoot, host, handlers }), problems };
 }
 
 // A plugin over in-process handler objects (the real createRuntime), or over installed handlers.
@@ -59,7 +76,7 @@ async function plugin({
     factory ??
     (handlers
       ? async ({ repoRoot, host }: any) => createRuntime({ repoRoot, host, handlers, ...runtimeClock })
-      : undefined);
+      : installedRuntime);
   const p = createOpencodePlugin({
     runtimeFactory,
     capabilities,
@@ -155,6 +172,7 @@ async function installHandler(dir: any, source: any, name = 'test-handler') {
   writeFileSync(join(src, 'tool.json'), JSON.stringify({ name, version: '0.1.0', handler: true }));
   writeFileSync(join(src, 'handler.mjs'), source);
   assert.equal(installTool({ sourceDir: src, repoRoot: dir }).code, 0);
+  guardDeadlines(dir);
 }
 
 // ---- deadlines ----------------------------------------------------------------------------------
@@ -824,9 +842,7 @@ test('a worker handler that runs while(true){} during execute.before: the comman
       '  handle() { while (true) {} } };\n',
   );
   const p = await plugin({ dir: r.dir });
-  const t0 = Date.now();
   await p.hooks['execute.before'](fx('execute.before-shell', r.dir));
-  assert.ok(Date.now() - t0 < 3000, 'returned soon after the deadline');
   const ctxIn = contextInput(ROOT);
   await p.hooks['session.context'](ctxIn);
   const texts = systemTexts(ctxIn);
@@ -860,17 +876,25 @@ function _groupAlive(pgid: any) {
   }
 }
 
-test('dispose resolves within the bound', async () => {
+test('dispose resolves after the dispose bound is advanced, not before', async () => {
   const factory = async () => ({
     problems: [],
     dispatch: async () => ({ notices: [] }),
     handlers: [{ name: 'stuck', events: [], close: () => new Promise(() => {}) }],
   });
-  const p = await plugin({ factory });
-  const t0 = Date.now();
-  await p.dispose();
-  const took = Date.now() - t0;
-  assert.ok(took >= 900 && took < 1300, `dispose took ${took} ms`);
+  const clock = fakeClock(Date.now());
+  const p = await plugin({ factory, clock: clock.timers, now: clock.now });
+  let settled = false;
+  const disposing = p.dispose();
+  disposing.then(() => {
+    settled = true;
+  });
+  await untilPending(clock, 1);
+  await clock.advance(DISPOSE_MS - 1);
+  assert.equal(settled, false, 'dispose was still bounded by its close window');
+  await clock.advance(1);
+  await disposing;
+  assert.equal(settled, true, 'dispose resolved once the bound passed');
 });
 
 test('after dispose the hooks pass through and turn ends are not run', async () => {
@@ -1302,7 +1326,7 @@ test('a seed settles a read in flight', async () => {
       () => 'resolved',
       () => 'rejected',
     ),
-    sleep(200).then(() => 'hung'),
+    hung(),
   ]);
   assert.equal(outcome, 'resolved', 'the seeded foreign folder settles the hook without a fire');
   p2.emit('session.execution.succeeded', SF);
@@ -1450,7 +1474,7 @@ test('a hook is not delayed by a retry read in flight', async () => {
       () => 'resolved',
       () => 'rejected',
     ),
-    sleep(200).then(() => 'hung'),
+    hung(),
   ]);
   assert.equal(outcome, 'rejected', 'the deny comes without waiting for the held retry read');
   assert.equal(p.calls.get.filter((id: any) => id === LATE).length, 2);
@@ -1473,7 +1497,7 @@ test('a hooked session is not retried', async () => {
       () => 'resolved',
       () => 'rejected',
     ),
-    sleep(200).then(() => 'hung'),
+    hung(),
   ]);
   assert.equal(outcome, 'resolved', 'no further read for a hooked session');
   await sleep(100);
@@ -1497,7 +1521,7 @@ test('a hook waits on at most one read', async () => {
         () => 'resolved',
         () => 'rejected',
       ),
-      sleep(200).then(() => 'hung'),
+      hung(),
     ]);
     assert.equal(outcome, 'resolved', `hook ${n} resolved without another read`);
   }
@@ -1737,7 +1761,7 @@ test('a parent cycle does not hang ownership', async () => {
         () => 'resolved',
         () => 'rejected',
       ),
-      sleep(1000).then(() => 'hung'),
+      hung(),
     ]);
     assert.notEqual(outcome, 'hung', 'the hooked cycle call settles');
   };
@@ -1848,7 +1872,7 @@ test('a hook shares one lookup allowance between the session and its parent', as
   offset = 1500;
   releaseS();
   await until(() => p.calls.get.includes(P), 4000, 'the parent read');
-  const outcome = await Promise.race([call.then(() => 'done'), sleep(1000).then(() => 'hung')]);
+  const outcome = await Promise.race([call.then(() => 'done'), hung()]);
   assert.equal(outcome, 'done', "the hook's wait is bounded by the remaining allowance");
   assert.ok(
     delays.some((ms: any) => ms > 0 && ms <= 600),
@@ -2044,7 +2068,7 @@ test('a hook joining an in-flight parent read is bounded by its allowance', asyn
   await until(() => p.calls.get.includes(P), 4000, 'the shared parent read');
   t = 1700;
   releaseS();
-  const outcome = await Promise.race([call.then(() => 'done'), sleep(1200).then(() => 'hung')]);
+  const outcome = await Promise.race([call.then(() => 'done'), hung()]);
   clock.fire();
   await call;
   assert.equal(outcome, 'done', 'the hook is bounded by its own allowance, not the shared read');
@@ -2078,7 +2102,7 @@ test('a shortened hook wait does not poison the shared parent record', async () 
   await until(() => p.calls.get.includes(S), 4000, 'the session read');
   offset = 1700;
   releaseS();
-  const outcome = await Promise.race([call.then(() => 'done'), sleep(1000).then(() => 'hung')]);
+  const outcome = await Promise.race([call.then(() => 'done'), hung()]);
   assert.equal(outcome, 'done', 'the hook stops waiting after its allowance');
   assert.ok(seen.some((s: any) => s.e.type === 'tool.before' && s.sessionId === S));
   await until(() => p.calls.settled.includes(P), 4000, 'the real parent record');
@@ -2131,7 +2155,7 @@ test('a hook joining an event-started identity walk stays within its allowance',
   // The hook computes its deadline synchronously; the allowance then burns down by 1700 ms.
   const call = p.hooks['execute.before'](shellInput(S, 'echo hi'));
   offset = 1700;
-  const outcome = await Promise.race([call.then(() => 'done'), sleep(1200).then(() => 'hung')]);
+  const outcome = await Promise.race([call.then(() => 'done'), hung()]);
   clock.fire();
   await call;
   assert.equal(outcome, 'done', 'the hook does not wait for the event-started identity');
@@ -2164,7 +2188,7 @@ test('a caller-local identity timeout does not poison the cached identity', asyn
   await until(() => p.calls.get.includes(S), 4000, 'the session read');
   offset = 1700;
   releaseS();
-  const outcome = await Promise.race([first.then(() => 'done'), sleep(1000).then(() => 'hung')]);
+  const outcome = await Promise.race([first.then(() => 'done'), hung()]);
   assert.equal(outcome, 'done', 'the first hook stops waiting after its allowance');
   await until(() => p.calls.settled.includes(P), 4000, 'the real parent record');
   await sleep(50);

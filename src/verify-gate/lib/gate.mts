@@ -11,6 +11,7 @@ import { runCommand as defaultRunCommand } from './run.mts';
 import { acquireGateLock, writeJsonAtomic } from '../../shared/lib/state.mts';
 import { changedFiles as defaultChangedFiles, contentKey as defaultContentKey } from './tree.mts';
 import type { LockHandle, SpawnOptions, SpawnResult, WorkerContext } from '../../shared/lib/handler.types.mts';
+import type { Clock } from './clock.types.mts';
 import type { ContentKey } from './tree.mts';
 import type { RunResult } from './run.mts';
 
@@ -79,7 +80,9 @@ const UNSET = 'set verify-gate.command in .agents/harness.json to the verify arg
 
 const isObject = (v: unknown): v is Record<string, any> => v !== null && typeof v === 'object' && !Array.isArray(v);
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
+// The real clock, built per call so a test that replaces Date.now or the timer functions is seen.
+const realClock = (): Clock => ({ now: Date.now, setTimer: setTimeout, clearTimer: clearTimeout });
+const sleep = (ms: number, clock: Clock) => new Promise<void>((r) => clock.setTimer(() => r(), Math.max(0, ms)));
 const strings = (v: unknown): v is string[] =>
   Array.isArray(v) && v.length > 0 && v.every((s) => typeof s === 'string' && s !== '');
 
@@ -178,6 +181,7 @@ function writeTextAtomic(path: string, text: string): void {
 export function localSpawn(
   argv: readonly unknown[],
   { cwd, env, timeoutMs, signal, maxBytes = Infinity }: SpawnOptions = {},
+  clock: Clock = realClock(),
 ): Promise<SpawnResult> {
   return new Promise((resolve, reject) => {
     let child: ReturnType<typeof spawnChild>;
@@ -222,17 +226,17 @@ export function localSpawn(
     };
     const timer =
       timeoutMs! > 0
-        ? setTimeout(() => {
+        ? clock.setTimer(() => {
             timedOut = true;
             term();
-          }, timeoutMs)
+          }, timeoutMs!)
         : null;
     if (signal?.aborted) term();
     else signal?.addEventListener('abort', term, { once: true });
     let done = false;
     const finish = () => {
       done = true;
-      clearTimeout(timer as NodeJS.Timeout);
+      clock.clearTimer(timer);
       signal?.removeEventListener('abort', term);
     };
     child.on('error', (err) => {
@@ -264,20 +268,21 @@ export const localLock: Lock = Object.freeze({
   },
 });
 
-// Polls the lock every `pollMs` until `until`; null if it never came free.
+// Polls the lock every `pollMs` until `until`; null if it never came free. The wait's timer and its
+// reading of the time left come from `clock`, so a test moves the deadline without waiting.
 export async function waitLock(
   lock: Lock,
   dir: string,
   until: number,
-  { pollMs = POLL_MS, signal }: { pollMs?: number; signal?: AbortSignal } = {},
+  { pollMs = POLL_MS, signal, clock = realClock() }: { pollMs?: number; signal?: AbortSignal; clock?: Clock } = {},
 ): Promise<LockHandle | null> {
   mkdirSync(dir, { recursive: true });
   for (;;) {
     const held = await lock.acquire(dir);
     if (held) return held;
-    const left = until - Date.now();
+    const left = until - clock.now();
     if (left <= 0 || signal?.aborted) return null;
-    await sleep(Math.min(pollMs, left));
+    await sleep(Math.min(pollMs, left), clock);
   }
 }
 
@@ -425,6 +430,9 @@ interface GateRun {
   contentKey: typeof defaultContentKey;
   changedFiles: typeof defaultChangedFiles;
   runCommand: typeof defaultRunCommand;
+  clock?: Clock;
+  // The reading the run's duration comes from; production keeps the monotonic one.
+  elapsedNow: () => number;
 }
 
 const passMatches = (pass: any, key: ContentKey, hash: string): boolean =>
@@ -525,7 +533,7 @@ async function attempt(d: GateRun): Promise<GateResult> {
   writeTextAtomic(changedPath, changed.files.map((f) => `${f}\n`).join(''));
   const phasesFile = emptyPhaseFile(d.phasesFile);
   const env = gateEnv(d, changed, changedPath, phasesFile);
-  const started = performance.now();
+  const started = d.elapsedNow();
   const run = await d.runCommand({
     spawn: d.spawn,
     argv: d.cfg.command,
@@ -535,8 +543,9 @@ async function attempt(d: GateRun): Promise<GateResult> {
     signal: d.signal,
     deadline: d.deadline,
     cleanupDeadline: d.cleanupDeadline,
+    clock: d.clock,
   });
-  const durationMs = Math.round(performance.now() - started);
+  const durationMs = Math.round(d.elapsedNow() - started);
   const phases = takePhases(phasesFile);
   const timing = { durationMs, exitKind: run.exitKind, ...(phases ? { phases } : {}) };
   // An aborted run (the handler's deadline) touches no record; its result is discarded anyway.
@@ -546,6 +555,11 @@ async function attempt(d: GateRun): Promise<GateResult> {
     return { ...(await passResult(d, key, hash, passFile, run.tail)), ...timing };
   if (d.trigger !== 'edit') rmSync(passFile, { force: true });
   return { ...(await failedResult(d, cmd, run)), ...timing };
+}
+
+// The local spawn kills its own child on the clock; another spawn (the supervisor's) keeps its own.
+function boundSpawn(spawn: Spawn, clock: Clock | undefined): Spawn {
+  return clock && spawn === localSpawn ? (argv, opts) => localSpawn(argv, opts, clock) : spawn;
 }
 
 // -> {status: 'skipped'|'passed'|'failed'|'contended', text, detail?, tail?, failure?, ...onFailure()}
@@ -569,6 +583,8 @@ export async function runGate({
   contentKey = defaultContentKey,
   changedFiles = defaultChangedFiles,
   runCommand = defaultRunCommand,
+  clock,
+  elapsedNow = () => performance.now(),
 }: {
   repoRoot: string;
   trigger: string;
@@ -585,10 +601,14 @@ export async function runGate({
   contentKey?: typeof defaultContentKey;
   changedFiles?: typeof defaultChangedFiles;
   runCommand?: typeof defaultRunCommand;
+  /** The run's lock wait, its timers and readings; absent uses the real functions read per call. */
+  clock?: Clock;
+  /** The reading `durationMs` comes from; defaults to `performance.now`. */
+  elapsedNow?: () => number;
 }): Promise<GateResult> {
   const cfg = resolveConfig(config);
   const until = Number.isFinite(deadline) ? deadline! : Infinity;
-  const held = await waitLock(lock, stateDir, until, { signal });
+  const held = await waitLock(lock, stateDir, until, { signal, clock });
   if (!held) return { status: 'contended', text: CONTENDED };
   try {
     return await attempt({
@@ -599,13 +619,15 @@ export async function runGate({
       stateDir,
       signal,
       deadline,
-      spawn,
+      spawn: boundSpawn(spawn, clock),
       phasesFile,
       cleanupDeadline,
       onFailure,
       contentKey,
       changedFiles,
       runCommand,
+      clock,
+      elapsedNow,
     });
   } finally {
     await held.release();
@@ -623,6 +645,7 @@ export async function verifyPass({
   signal,
   deadline,
   contentKey = defaultContentKey,
+  clock,
 }: {
   repoRoot: string;
   config: unknown;
@@ -632,9 +655,12 @@ export async function verifyPass({
   signal?: AbortSignal;
   deadline?: number;
   contentKey?: typeof defaultContentKey;
+  /** The proof's lock wait; absent uses the real functions read per call. */
+  clock?: Clock;
 }): Promise<string | null> {
-  const until = Math.min(Date.now() + PROOF_WAIT_MS, Number.isFinite(deadline) ? deadline! - 500 : Infinity);
-  const held = await waitLock(lock, stateDir, until, { signal });
+  const now = (clock?.now ?? Date.now)();
+  const until = Math.min(now + PROOF_WAIT_MS, Number.isFinite(deadline) ? deadline! - 500 : Infinity);
+  const held = await waitLock(lock, stateDir, until, { signal, clock });
   if (!held) return PROOF.running;
   try {
     const pass = readJson(join(stateDir, 'pass.json'));

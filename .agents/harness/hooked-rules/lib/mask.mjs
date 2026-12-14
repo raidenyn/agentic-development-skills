@@ -4,18 +4,35 @@
 // delimiter word and its closing delimiter line keep their place, so `segments()`, `^` and
 // `\n`-anchored patterns see the same layout. Substitutions the shell runs stay unmasked.
 
+// The test's step meter of the running call. Masking is synchronous and never re-enters, so one
+// module slot serves the whole scan; `maskCommand` sets it and restores the previous value.
+let meter;
+
+// One step per character the scanner visits, so a pass that walks the input again per character
+// (quadratic) shows up as more steps than the input length allows.
+const visit = (steps = 1) => {
+  if (meter !== undefined) meter.steps += steps;
+};
+
 /** The command with every character that does not run replaced by a space; same length. */
-export function maskCommand(command) {
-  const output = command.split('');
+export function maskCommand(command, steps) {
+  const outer = meter;
+  meter = steps;
   try {
-    const stack = [{ kind: 'plain', closer: null, depth: 0 }];
-    runScanner(command, output, stack, [], 0, command.length, false);
-  } catch {
-    // Masking never fails (design D1): a pathological nesting returns the raw command, which errs
-    // toward gating and keeps the length and newlines.
-    return command;
+    const output = command.split('');
+    visit(command.length);
+    try {
+      const stack = [{ kind: 'plain', closer: null, depth: 0 }];
+      runScanner(command, output, stack, [], 0, command.length, false);
+    } catch {
+      // Masking never fails (design D1): a pathological nesting returns the raw command, which errs
+      // toward gating and keeps the length and newlines.
+      return command;
+    }
+    return output.join('');
+  } finally {
+    meter = outer;
   }
-  return output.join('');
 }
 
 // Walk the command from start to end, dispatching on the top mode. With stopWhenEmpty a pushed
@@ -23,6 +40,7 @@ export function maskCommand(command) {
 function runScanner(command, output, stack, heredocs, start, end, stopWhenEmpty) {
   let i = start;
   while (i < end && (!stopWhenEmpty || stack.length > 0)) {
+    visit();
     const mode = stack[stack.length - 1];
     const at = i;
     let next = i + 1;
@@ -127,6 +145,7 @@ function scanArith(command, start, end) {
   let depth = 2;
   let i = start + 2;
   while (i < end) {
+    visit();
     const ch = command[i];
     if (ch === '(') depth += 1;
     else if (ch === ')') {
@@ -214,11 +233,15 @@ function stepHeredocStart(command, i, heredocs, mode) {
 // The delimiter word keeps its quotes and escapes in the output so a second pass finds it again.
 function readHeredocWord(command, start) {
   let i = start;
-  while (i < command.length && isHorizontalBlank(command[i])) i += 1;
+  while (i < command.length && isHorizontalBlank(command[i])) {
+    visit();
+    i += 1;
+  }
   if (i >= command.length || isHeredocWordEnd(command[i])) return null;
   let delimiter = '';
   let literal = false;
   while (i < command.length && !isHeredocWordEnd(command[i])) {
+    visit();
     const part = readWordPart(command, i);
     delimiter += part.text;
     if (part.quoted) literal = true;
@@ -240,6 +263,7 @@ function readWordPart(command, i) {
 
 function readSingleWordPart(command, i) {
   const close = command.indexOf("'", i + 1);
+  visit((close === -1 ? command.length : close + 1) - (i + 1));
   if (close === -1) return { text: command.slice(i + 1), quoted: true, next: command.length };
   return { text: command.slice(i + 1, close), quoted: true, next: close + 1 };
 }
@@ -248,6 +272,7 @@ function readDoubleWordPart(command, i) {
   let text = '';
   let j = i + 1;
   while (j < command.length && command[j] !== '"') {
+    visit();
     if (command[j] === '\\' && j + 1 < command.length) {
       text += command[j + 1];
       j += 2;
@@ -284,6 +309,7 @@ function maskHeredocBody(command, output, start, heredoc, end) {
 function findHeredocBodyEnd(command, start, heredoc, end) {
   let i = start;
   while (i < end) {
+    visit();
     const lineEnd = lineEndAt(command, i, end);
     const textEnd = lineEnd > i && command[lineEnd - 1] === '\r' ? lineEnd - 1 : lineEnd;
     const resume = heredocDelimiterEnd(command, i, lineEnd, textEnd, heredoc, end);
@@ -309,21 +335,30 @@ function heredocDelimiterEnd(command, start, lineEnd, textEnd, heredoc, end) {
 // closer. `<<-` strips leading tabs before the delimiter, as the delimiter match does.
 function substitutionCloserEnd(command, start, textEnd, heredoc, closer) {
   let i = start;
-  if (heredoc.stripTabs) while (i < textEnd && command[i] === '\t') i += 1;
+  if (heredoc.stripTabs)
+    while (i < textEnd && command[i] === '\t') {
+      visit();
+      i += 1;
+    }
   if (!command.startsWith(heredoc.delimiter, i)) return null;
   i += heredoc.delimiter.length;
-  while (i < textEnd && isHorizontalBlank(command[i])) i += 1;
+  while (i < textEnd && isHorizontalBlank(command[i])) {
+    visit();
+    i += 1;
+  }
   return i < textEnd && command[i] === closer ? i : null;
 }
 
 function lineEndAt(command, start, end) {
   const found = command.indexOf('\n', start);
+  visit((found === -1 ? command.length : found + 1) - start);
   return found === -1 || found >= end ? end : found;
 }
 
 function maskHeredocRegion(command, output, start, end, literal) {
   let i = start;
   while (i < end) {
+    visit();
     if (literal) {
       maskBodyChar(command, output, i, end);
       i += 1;
@@ -387,6 +422,7 @@ function isEscaped(command, i) {
   let count = 0;
   let j = i - 1;
   while (j >= 0 && command[j] === '\\') {
+    visit();
     count += 1;
     j -= 1;
   }

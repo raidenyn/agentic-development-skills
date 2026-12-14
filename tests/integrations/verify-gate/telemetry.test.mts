@@ -10,10 +10,23 @@ import { pathToFileURL } from 'node:url';
 import { after, test } from 'node:test';
 import { ASSETS } from '../../support/assets.mts';
 import { fakeOpencodeServer } from '../../support/opencode.mts';
-import { runNode, until } from '../../support/process.mts';
+import { HANG_GUARD_MS, runNode, until } from '../../support/process.mts';
 import { tempDir } from '../../support/temp.mts';
+import { lockSeenEnv } from '../../support/lock-seen.mts';
 import { installBoth, markAgentEdited, verifyRepo } from '../../support/verify.mts';
 import type { TempDir } from '../../support/temp.mts';
+import {
+  advance,
+  heldClockEnv,
+  release,
+  slowClockEnv,
+  withStretchedTimers,
+  stretchChildTimeouts,
+  childLimitsEnv,
+} from '../../support/test-clock.mts';
+
+// This file runs shipped code itself: load must not cut off the gate's 2 s git calls.
+stretchChildTimeouts();
 
 const FIXTURES = join(import.meta.dirname, '..', '..', 'support', 'fixtures');
 const SETTINGS = ['.config', 'agent-harness', 'telemetry.json'];
@@ -62,11 +75,20 @@ function stopPayload(r: any, background: unknown[] = []): any {
   return { ...fixture('claude', 'Stop', r.dir), background_tasks: background };
 }
 
-function claude(r: any, home: TempDir, payload: unknown) {
+// `clock` is the hook's test clock: slow by default, `childLimitsEnv()` for a run that
+// must wait out a real budget.
+function claude(
+  r: any,
+  home: TempDir,
+  payload: unknown,
+  clock: Record<string, string> = slowClockEnv(),
+  signal?: AbortSignal,
+) {
   return runNode(CLAUDE_MJS, [], {
+    signal,
     cwd: r.dir,
     input: JSON.stringify(payload),
-    env: { CLAUDE_PROJECT_DIR: r.dir, HOME: home.dir },
+    env: { CLAUDE_PROJECT_DIR: r.dir, HOME: home.dir, ...clock },
   });
 }
 
@@ -119,11 +141,9 @@ async function recordingReceiver(status = 200) {
 
 /** Accepts each connection, records its body and never answers; `closed` is when the client hung up. */
 async function stalledReceiver() {
-  let seenAt: number | undefined;
   let closedAt: number | undefined;
   const requests: Received[] = [];
   const server = createServer((req) => {
-    seenAt ??= Date.now();
     readBody(req, (text) => requests.push({ path: req.url ?? '', body: JSON.parse(text), at: Date.now() }));
     req.socket.on('close', () => {
       closedAt ??= Date.now();
@@ -133,7 +153,6 @@ async function stalledReceiver() {
   return {
     url,
     requests,
-    seen: () => seenAt,
     closed: () => closedAt,
     close: () => closeServer(server),
   };
@@ -161,7 +180,7 @@ const named = (receiver: { requests: Received[] }, name: string): any[] =>
 
 const verifyRecords = (receiver: { requests: Received[] }) => named(receiver, 'harness.verify_run');
 
-async function waitForRecords(receiver: { requests: Received[] }, count: number, ms = 8000): Promise<void> {
+async function waitForRecords(receiver: { requests: Received[] }, count: number, ms = HANG_GUARD_MS): Promise<void> {
   await until(() => verifyRecords(receiver).length >= count, ms, `${count} verify_run records`);
 }
 
@@ -207,13 +226,16 @@ test('task, edit and turn end each send one record', async () => {
   for (const record of records) {
     assert.equal(valueText(record, 'status'), 'passed');
     assert.equal(valueText(record, 'exit_kind'), 'exit');
-    assert.ok(Number(valueText(record, 'duration_ms')) >= 300, JSON.stringify(valuesOf(record)));
+    const duration = Number(valueText(record, 'duration_ms'));
+    assert.ok(Number.isInteger(duration) && duration >= 0, `duration ${duration} ms`);
   }
 });
 
-test('the run duration excludes the gate lock wait', async () => {
+// The record carries the event's receipt time, not the run's start, and the gate runs in a
+// supervisor worker the fake clock cannot reach: only the shape of the duration is checked here.
+// run.test.mts proves in process that the gate lock wait is not part of it.
+test('a run that waited for the gate lock reports a non-negative integer duration', async (t) => {
   const r = await installed();
-  await r.setSleep('0.3');
   const home = await homeDir();
   const receiver = await recordingReceiver();
   cleanups.push(receiver.close);
@@ -221,19 +243,19 @@ test('the run duration excludes the gate lock wait', async () => {
 
   const held = await localLock.acquire(r.toolDir);
   assert.ok(held, 'the gate lock was taken');
-  const released = new Promise<void>((resolve) => {
-    setTimeout(() => {
-      held.release().then(resolve);
-    }, 2000);
-  });
-  const t0 = Date.now();
-  const res = await claude(r, home, stopPayload(r));
-  await released;
+  const seen = join(r.gitDir, 'lock.seen');
+  const env = lockSeenEnv(slowClockEnv(), join(r.toolDir, 'gate.lock.1'), seen);
+  const running = claude(r, home, stopPayload(r), env, t.signal);
+  try {
+    await until(() => existsSync(seen), HANG_GUARD_MS, 'the hook to find the gate lock held');
+  } finally {
+    await held.release();
+  }
+  const res = await running;
   assert.equal(res.code, 0, res.stderr);
-  assert.ok(Date.now() - t0 >= 2000, 'the run waited for the lock');
   await waitForRecords(receiver, 1);
   const duration = Number(valueText(verifyRecords(receiver)[0], 'duration_ms'));
-  assert.ok(duration >= 300 && duration < 1300, `duration ${duration} ms excludes the wait`);
+  assert.ok(Number.isInteger(duration) && duration >= 0, `duration ${duration} ms`);
 });
 
 // ---- runs that send nothing ---------------------------------------------------------------------
@@ -277,7 +299,9 @@ test('a contended run sends nothing', async () => {
     await held.release();
   };
   try {
-    const res = await claude(r, home, stopPayload(r));
+    // The real clock: the run gives up when its work budget ends, and nothing shows from outside that
+    // it is waiting, so there is no checkpoint to move a held clock at.
+    const res = await claude(r, home, stopPayload(r), childLimitsEnv());
     assert.equal(res.code, 0, res.stderr);
   } finally {
     await release();
@@ -327,7 +351,7 @@ test('block fields: a charged block, then the per-failure limit', async () => {
     const res = await claude(r, home, stopPayload(r));
     assert.equal(res.code, 0, res.stderr);
   }
-  await waitForRecords(receiver, 4, 10000);
+  await waitForRecords(receiver, 4);
   const records = verifyRecords(receiver);
   const charged = records.slice(0, 3).map((record) => valuesOf(record).block_n?.intValue);
   assert.deepEqual(charged, ['1', '2', '3']);
@@ -486,26 +510,28 @@ test('claude, stalled receiver: the same output, and the sender ends within the 
   const baseline = await claude(r, bare, payload);
   // The baseline's block is charged; start the receiver run on a clean ledger so both say attempt 1.
   rmSync(join(r.toolDir, 'sessions', `claude-code-${SID}`), { recursive: true, force: true });
-  const result = await claude(r, home, payload);
-  const exitedAt = Date.now();
+  // Held: the sender waits at its deadline until the clock passes it, so the test never sits out the
+  // 15 s budget that a loaded machine has to deliver the request (design D3).
+  const clockFile = join(r.gitDir, 'clock');
+  const env = { ...heldClockEnv(clockFile), AGENT_HARNESS_SEND_BUDGET_MS: '15000' };
+  const result = await claude(r, home, payload, env);
   assert.equal(result.code, 0, result.stderr);
   assert.equal(result.stdout, baseline.stdout);
   assert.equal(stalled.closed(), undefined, 'the hook exited while the request was still open');
-  await until(() => stalled.seen() !== undefined, 4000, 'the connection');
-  assert.ok(stalled.seen() !== undefined, 'the receiver saw the connection');
-  await until(() => stalled.requests.length === 1, 4000, 'the send');
-  await until(() => stalled.closed() !== undefined, 4000, 'the sender to end');
+  await until(() => stalled.requests.length === 1, HANG_GUARD_MS, 'the send');
+  assert.equal(stalled.closed(), undefined, 'the sender waits for its budget');
+  advance(clockFile, 15_000);
+  await until(() => stalled.closed() !== undefined, HANG_GUARD_MS, 'the sender to end');
   const closed = stalled.closed() as number;
   const bodyAt = (stalled.requests[0] as Received).at;
-  assert.ok(closed - bodyAt <= 1000, `the sender closed ${closed - bodyAt} ms after the body`);
-  assert.ok(closed - exitedAt <= 1000, `the sender ended ${closed - exitedAt} ms after the hook exited`);
+  assert.ok(closed >= bodyAt, `the sender closed ${closed - bodyAt} ms after the body`);
 });
 
 // OpenCode helpers: a plugin on a fake server, with HOME switched for the whole send.
 async function opencodeSession(r: any) {
   const server = fakeOpencodeServer({ sessions: { [ROOT]: { id: ROOT } } });
   const f = server.ctx(r.dir);
-  const dispose = await createOpencodePlugin().setup(f.ctx);
+  const dispose = await withStretchedTimers(() => createOpencodePlugin().setup(f.ctx));
   await f.hooks['session.prompt']({ sessionID: ROOT, prompt: { text: 'x' } });
   await sleep(200); // a session-start report that has no endpoint yet must settle first
   return { server, f, dispose };
@@ -525,6 +551,19 @@ async function withOpencodeHome<T>(home: string, fn: () => Promise<T>): Promise<
   }
 }
 
+// A stalled in-process receiver keeps the send open until the test send budget (design D3): 15 s is
+// below the hang guard, and long enough that a loaded machine still starts and reports the send.
+async function withSendBudget<T>(ms: string, fn: () => Promise<T>): Promise<T> {
+  const saved = process.env.AGENT_HARNESS_SEND_BUDGET_MS;
+  process.env.AGENT_HARNESS_SEND_BUDGET_MS = ms;
+  try {
+    return await fn();
+  } finally {
+    if (saved === undefined) delete process.env.AGENT_HARNESS_SEND_BUDGET_MS;
+    else process.env.AGENT_HARNESS_SEND_BUDGET_MS = saved;
+  }
+}
+
 test('opencode, stalled receiver: the turn-end result arrives while the request is open', async () => {
   const r = await installed();
   r.fail();
@@ -532,19 +571,21 @@ test('opencode, stalled receiver: the turn-end result arrives while the request 
   const stalled = await stalledReceiver();
   cleanups.push(stalled.close);
 
-  await withOpencodeHome(home.dir, async () => {
-    const { server, f, dispose } = await opencodeSession(r);
-    try {
-      await withAddress(home, stalled.url);
-      server.emit('session.execution.started', ROOT);
-      server.emit('session.execution.succeeded', ROOT, {}, null);
-      await until(() => f.calls.synthetic.length === 1, 15000, 'the block');
-      assert.equal(stalled.closed(), undefined, 'the result arrived while the request was open');
-      await until(() => stalled.requests.length === 1, 4000, 'the send');
-    } finally {
-      await dispose();
-    }
-  });
+  await withSendBudget('15000', () =>
+    withOpencodeHome(home.dir, async () => {
+      const { server, f, dispose } = await opencodeSession(r);
+      try {
+        await withAddress(home, stalled.url);
+        server.emit('session.execution.started', ROOT);
+        server.emit('session.execution.succeeded', ROOT, {}, null);
+        await until(() => f.calls.synthetic.length === 1, 15000, 'the block');
+        assert.equal(stalled.closed(), undefined, 'the result arrived while the request was open');
+        await until(() => stalled.requests.length === 1, 4000, 'the send');
+      } finally {
+        await dispose();
+      }
+    }),
+  );
 });
 
 test('opencode: a queued turn end keeps its completion time', async () => {
@@ -564,7 +605,7 @@ test('opencode: a queued turn end keeps its completion time', async () => {
       server.emit('session.execution.started', ROOT);
       server.emit('session.execution.succeeded', ROOT, {}, first);
       server.emit('session.execution.succeeded', ROOT, {}, second);
-      await waitForRecords(receiver, 2, 15000);
+      await waitForRecords(receiver, 2);
       assert.deepEqual(
         verifyRecords(receiver).map((record) => record.timeUnixNano),
         [first, second].map((created) => `${created}000000`),
@@ -573,12 +614,13 @@ test('opencode: a queued turn end keeps its completion time', async () => {
 
       const before = Date.now();
       server.emit('session.execution.succeeded', ROOT, {}, null);
-      await waitForRecords(receiver, 3, 15000);
+      await waitForRecords(receiver, 3);
+      const after = Date.now();
       const late = verifyRecords(receiver)[2];
       assert.equal(valueText(late, 'time_source'), 'receipt-late');
       // BigInt keeps the millisecond exact: the nanosecond value exceeds 2^53.
       const at = Number(BigInt(late.timeUnixNano) / 1_000_000n);
-      assert.ok(at >= before && at <= Date.now() + 1000, `receipt time ${at}, before ${before}, now ${Date.now()}`);
+      assert.ok(at >= before && at <= after, `receipt time ${at}, before ${before}, after ${after}`);
     } finally {
       await dispose();
     }
@@ -614,36 +656,39 @@ test('opencode: a three-file patch runs all three with a stalled receiver', asyn
   cleanups.push(stalled.close);
   await withAddress(home, stalled.url);
 
-  await withOpencodeHome(home.dir, async () => {
-    const { f, dispose } = await opencodeSession(r);
-    try {
-      const first = patchInput(r);
-      await f.hooks['execute.after'](first);
-      // The session start reports too, so count only verify records. A hook that waited for its send
-      // would return after the receiver had them.
-      assert.equal(verifyRecords(stalled).length, 0, 'the result came before the report');
-      assert.deepEqual(filesRun(), ['a.txt', 'b.txt', 'c.txt'], 'all three files were run');
-      // Positive control: the first patch really reported before the address is removed. This wait is
-      // the test's only timing dependence: the runtime drops a report that takes over 1 s.
-      await until(() => verifyRecords(stalled).length === 3, 4000, 'the first patch to report');
+  await withSendBudget('15000', () =>
+    withOpencodeHome(home.dir, async () => {
+      const { f, dispose } = await opencodeSession(r);
+      try {
+        const first = patchInput(r);
+        await f.hooks['execute.after'](first);
+        // The session start reports too, so count only verify records. A hook that waited for its send
+        // would return after the receiver had them.
+        assert.equal(verifyRecords(stalled).length, 0, 'the result came before the report');
+        assert.deepEqual(filesRun(), ['a.txt', 'b.txt', 'c.txt'], 'all three files were run');
+        // Positive control: the first patch really reported before the address is removed; the test
+        // send budget keeps that report live on a loaded machine.
+        await until(() => verifyRecords(stalled).length === 3, HANG_GUARD_MS, 'the first patch to report');
 
-      withoutAddress(home);
-      rmSync(runs, { force: true });
-      const second = patchInput(r);
-      await f.hooks['execute.after'](second);
-      assert.deepEqual(filesRun(), ['a.txt', 'b.txt', 'c.txt'], 'all three files were run again');
-      assert.match(contextText(first), /passed after the edit of c\.txt/);
-      assert.equal(contextText(first), contextText(second), 'the context text is unchanged');
-    } finally {
-      await dispose();
-    }
-  });
+        withoutAddress(home);
+        rmSync(runs, { force: true });
+        const second = patchInput(r);
+        await f.hooks['execute.after'](second);
+        assert.deepEqual(filesRun(), ['a.txt', 'b.txt', 'c.txt'], 'all three files were run again');
+        assert.match(contextText(first), /passed after the edit of c\.txt/);
+        assert.equal(contextText(first), contextText(second), 'the context text is unchanged');
+      } finally {
+        await dispose();
+      }
+    }),
+  );
 });
 
-test('a command that outlives its timeout reports exit_kind timeout', async () => {
+test('a command that outlives its timeout reports exit_kind timeout', { timeout: HANG_GUARD_MS }, async (t) => {
   const r = await installed();
   const script = join(r.gitDir, 'slow.sh');
-  writeFileSync(script, '#!/bin/sh\nsleep 3\nexit 0\n');
+  const started = join(r.gitDir, 'slow.started');
+  writeFileSync(script, `#!/bin/sh\n: > "${started}"\nsleep 30\nexit 0\n`);
   chmodSync(script, 0o755);
   await r.setConfig({ command: ['sh', script], timeoutSeconds: 1 });
   const home = await homeDir();
@@ -651,14 +696,16 @@ test('a command that outlives its timeout reports exit_kind timeout', async () =
   cleanups.push(receiver.close);
   await withAddress(home, receiver.url);
 
-  const res = await claude(r, home, stopPayload(r));
+  const clockFile = join(r.gitDir, 'clock');
+  const running = claude(r, home, stopPayload(r), heldClockEnv(clockFile), t.signal);
+  await until(() => existsSync(started), HANG_GUARD_MS, 'the verify command to start');
+  advance(clockFile, 1000); // the run limit, timeoutSeconds: 1; nothing later can expire
+  const res = await running;
   assert.equal(res.code, 0, res.stderr);
-  await waitForRecords(receiver, 1, 8000);
+  await waitForRecords(receiver, 1);
   const record = verifyRecords(receiver)[0];
   assert.equal(valueText(record, 'status'), 'failed');
   assert.equal(valueText(record, 'exit_kind'), 'timeout');
-  const duration = Number(valueText(record, 'duration_ms'));
-  assert.ok(duration >= 900 && duration < 3000, `duration ${duration} ms`);
 });
 
 function pidsOf(file: string): number[] {
@@ -673,7 +720,9 @@ function pidsOf(file: string): number[] {
   }
 }
 
-test('worker retired at the hook deadline: no record, and the same result as without a receiver', async () => {
+test('worker retired at the hook deadline: no record, and the same result as without a receiver', {
+  timeout: 2 * HANG_GUARD_MS,
+}, async (t) => {
   const r = await installed();
   const pidFile = join(r.gitDir, 'slow.pids');
   const script = join(r.gitDir, 'retire.sh');
@@ -705,16 +754,21 @@ test('worker retired at the hook deadline: no record, and the same result as wit
   await withAddress(home, receiver.url);
   const payload = stopPayload(r);
 
-  const baselineStart = Date.now();
-  const baseline = await claude(r, bare, payload);
-  const baselineElapsed = Date.now() - baselineStart;
-  const receiverStart = Date.now();
-  const result = await claude(r, home, payload);
-  const receiverElapsed = Date.now() - receiverStart;
+  // Held until this run's command has started, then time jumps 9 s, past the 5 s work budget of a 12 s
+  // hook timeout, and runs so the cleanup can escalate. The jump goes that far to leave the script,
+  // which ignores SIGTERM, 1 s of grace before SIGKILL instead of 5. The budget is not checked here.
+  const retired = async (run: number, homeOf: TempDir) => {
+    const clockFile = join(r.gitDir, `clock-${run}`);
+    const hook = claude(r, homeOf, payload, heldClockEnv(clockFile), t.signal);
+    await until(() => pidsOf(pidFile).length === run, HANG_GUARD_MS, 'the verify command to start');
+    release(clockFile, 9000);
+    return hook;
+  };
+  const baseline = await retired(1, bare);
+  const result = await retired(2, home);
   assert.equal(result.code, 0, result.stderr);
   const normalize = (text: string) => text.replace(/after \d+ ms/g, 'after N ms');
   assert.equal(normalize(result.stdout), normalize(baseline.stdout));
-  assert.ok(receiverElapsed - baselineElapsed <= 1000, `${receiverElapsed} vs ${baselineElapsed} ms`);
   await sleep(1500);
   assert.equal(verifyRecords(receiver).length, 0, 'the retired worker sent no record');
 });

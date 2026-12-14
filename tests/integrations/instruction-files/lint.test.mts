@@ -13,6 +13,7 @@ import { dirname, join } from 'node:path';
 import { ASSETS, importAsset } from '../../support/assets.mts';
 import { runNode } from '../../support/process.mts';
 import { tempDir, tempRepo } from '../../support/temp.mts';
+import { childLimitsEnv } from '../../support/test-clock.mts';
 
 const CLI = join(ASSETS.instructionFiles, 'cli.mjs');
 const SNAPSHOT = join(ASSETS.instructionFiles, 'lib', 'snapshot.mjs');
@@ -35,7 +36,8 @@ async function repo(files: Record<string, string> = {}) {
   return r;
 }
 
-const lint = (dir: string, ...args: string[]) => runNode(CLI, ['lint', ...args], { cwd: dir });
+// The CLI's git calls have a 2 s limit, which a loaded machine must not reach.
+const lint = (dir: string, ...args: string[]) => runNode(CLI, ['lint', ...args], { cwd: dir, env: childLimitsEnv() });
 
 function write(dir: string, rel: string, content: string | Buffer): void {
   const file = join(dir, rel);
@@ -292,6 +294,7 @@ test('the installed copy run without --repo from the repository root finds the r
   const installed = await runNode(CLI, ['install', '--repo', r.dir], { cwd: r.dir });
   assert.equal(installed.code, 0, installed.stderr);
   const out = await runNode(join(r.dir, '.agents', 'harness', 'instruction-files', 'cli.mjs'), ['lint'], {
+    env: childLimitsEnv(),
     cwd: r.dir,
   });
   assert.equal(out.code, 0, out.stderr);

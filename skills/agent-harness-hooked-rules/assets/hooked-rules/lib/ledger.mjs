@@ -40,12 +40,15 @@ import { writeJsonAtomic } from './state.mjs';
 export const LEDGER_FILE = 'ledger.json';
 export const LOCK_FILE = 'ledger.lock';
 export const COMPACTIONS_FILE = 'compactions.log';
-const WAIT_MS = 1000; // how long to wait for the lock
+export const WAIT_MS = 1000; // how long to wait for the lock
 const RETRY_MS = 20; // the retry interval
 
 const emptyLedger = () => ({ version: 1, generation: 0, entries: {}, reported: [] });
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// The real clock, built per call so a test that replaces Date.now or the timer functions is seen.
+const realClock = () => ({ now: Date.now, setTimer: setTimeout, clearTimer: clearTimeout });
+
+const sleep = (ms, clock) => new Promise((resolve) => clock.setTimer(resolve, Math.max(0, ms)));
 
 let nameCounter = 0;
 const uniqueName = (prefix) => `${prefix}.${process.pid}-${nameCounter++}-${Math.random().toString(36).slice(2)}`;
@@ -155,13 +158,13 @@ function takeOver(path, deadToken) {
  * re-created; a live holder keeps it and the call fails open once the wait expires. A takeover that
  * displaced a lock it did not check discards it and gives up rather than restore it.
  */
-export async function acquireLedgerLock(dir, hooks = {}) {
+export async function acquireLedgerLock(dir, hooks = {}, clock = realClock()) {
   const { live = () => true } = hooks;
   mkdirSync(dir, { recursive: true });
   const path = join(dir, LOCK_FILE);
-  const end = Date.now() + WAIT_MS;
+  const end = clock.now() + WAIT_MS;
   for (;;) {
-    const lock = await retryLock(dir, path, end, live, hooks);
+    const lock = await retryLock(dir, path, end, live, hooks, clock);
     if (lock !== 'retry') return lock;
   }
 }
@@ -202,15 +205,15 @@ async function staleLock(path, state, hooks) {
 
 // One retry iteration: the lock, null when the wait is over, or 'retry' for an immediate new attempt
 // after a dead holder's lock was taken over.
-async function retryLock(dir, path, end, live, hooks) {
+async function retryLock(dir, path, end, live, hooks, clock) {
   if (!live()) return null;
   const token = newToken();
   const lock = await attemptLock(dir, path, token, hooks);
   if (lock !== null) return lock;
-  if (Date.now() >= end || !live()) return null;
+  if (clock.now() >= end || !live()) return null;
   const state = lockState(path);
   if (state.kind !== 'dead') {
-    await sleep(RETRY_MS);
+    await sleep(RETRY_MS, clock);
     return 'retry';
   }
   return (await staleLock(path, state, hooks)) === 'retry' ? 'retry' : null;
@@ -327,12 +330,12 @@ function enqueue(dir) {
 // Wait for this call's queue turn, bounded by the same 1 s as a lock acquisition and by `live()`.
 // False means the turn could not start in time; the caller gives its queue slot back rather than
 // waiting behind a holder that outlasts its own window.
-async function waitForTurn(turn, live) {
-  const end = Date.now() + WAIT_MS;
+async function waitForTurn(turn, live, clock) {
+  const end = clock.now() + WAIT_MS;
   const ready = turn.then(() => true);
   for (;;) {
-    if (!live() || Date.now() >= end) return false;
-    const started = await Promise.race([ready, sleep(Math.min(RETRY_MS, end - Date.now())).then(() => false)]);
+    if (!live() || clock.now() >= end) return false;
+    const started = await Promise.race([ready, sleep(Math.min(RETRY_MS, end - clock.now()), clock).then(() => false)]);
     if (started) return true;
   }
 }
@@ -340,32 +343,32 @@ async function waitForTurn(turn, live) {
 // Race one supervisor acquire against the caller's 1 s/liveness bound. When the acquire lands after
 // the bound, release the late handle as soon as it arrives, so a delayed reply never leaves a lock
 // held, and report `late` so the caller gives up without waiting for it.
-async function raceRuntimeAcquire(pending, end, live) {
+async function raceRuntimeAcquire(pending, end, live, clock) {
   const ready = pending.then((value) => ({ kind: 'value', value }));
   // `ready` is a separate promise from the release chain below; when the window is already closed it
   // is never raced, so its rejection must still be observed.
   void ready.catch(() => {});
   for (;;) {
-    if (!live() || Date.now() >= end) {
+    if (!live() || clock.now() >= end) {
       void pending.then((handle) => handle?.release()).catch(() => {});
       return { kind: 'late' };
     }
-    const raced = await Promise.race([ready, sleep(Math.min(RETRY_MS, end - Date.now())).then(() => null)]);
+    const raced = await Promise.race([ready, sleep(Math.min(RETRY_MS, end - clock.now()), clock).then(() => null)]);
     if (raced !== null) return raced;
   }
 }
 
-async function acquireRuntimeLock(runtimeLock, dir, live) {
-  const end = Date.now() + WAIT_MS;
+async function acquireRuntimeLock(runtimeLock, dir, live, clock) {
+  const end = clock.now() + WAIT_MS;
   for (;;) {
     // A window that closed during the retry sleep must not send one more acquire it would only
     // release: check the absolute end here, not only `live()`.
-    if (!live() || Date.now() >= end) return null;
-    const raced = await raceRuntimeAcquire(runtimeLock.acquire(dir), end, live);
+    if (!live() || clock.now() >= end) return null;
+    const raced = await raceRuntimeAcquire(runtimeLock.acquire(dir), end, live, clock);
     if (raced.kind === 'late') return null;
     if (raced.value !== null) return raced.value;
-    if (Date.now() >= end || !live()) return null;
-    await sleep(RETRY_MS);
+    if (clock.now() >= end || !live()) return null;
+    await sleep(RETRY_MS, clock);
   }
 }
 
@@ -376,12 +379,12 @@ async function acquireRuntimeLock(runtimeLock, dir, live) {
 // A busy supervisor lock is retried like the local file lock, for the same wait or until the caller is
 // no longer live, so a sibling call cannot silently drop a gate. In process the local file lock
 // records the host pid and retries on its own, and also stops waiting once `live()` is false.
-async function acquireLock(dir, { live = () => true, lock: runtimeLock = null } = {}) {
+async function acquireLock(dir, { live = () => true, lock: runtimeLock = null, clock = realClock() } = {}) {
   if (runtimeLock) {
-    const runtime = await acquireRuntimeLock(runtimeLock, dir, live);
+    const runtime = await acquireRuntimeLock(runtimeLock, dir, live, clock);
     return runtime === null ? null : { runtime, lock: null };
   }
-  const lock = await acquireLedgerLock(dir, { live });
+  const lock = await acquireLedgerLock(dir, { live }, clock);
   return lock === null ? null : { runtime: null, lock };
 }
 
@@ -427,10 +430,10 @@ function heldLock(acquired, leave) {
  * is a no-op, because a failed acquisition has already given up the queue turn.
  */
 export async function holdLock(dir, options = {}) {
-  const { live = () => true } = options;
+  const { live = () => true, clock = realClock() } = options;
   const { turn, leave } = enqueue(dir);
   try {
-    if (!(await waitForTurn(turn, live))) return heldLock(null, leave);
+    if (!(await waitForTurn(turn, live, clock))) return heldLock(null, leave);
     if (!live()) return heldLock(null, leave);
     return heldLock(await acquireLock(dir, options), leave);
   } catch (error) {
@@ -480,11 +483,11 @@ async function runLedger(dir, fn, live, held, hooks) {
  * start within the wait or before `live()` turns false runs fn unlocked, as a lost lock does.
  */
 export async function withLedger(dir, fn, options = {}) {
-  const { live = () => true, lock: runtimeLock, skip, hooks } = options;
+  const { live = () => true, lock: runtimeLock, skip, hooks, clock = realClock() } = options;
   const { turn, leave } = enqueue(dir);
   let held = null;
   try {
-    if (!(await waitForTurn(turn, live))) {
+    if (!(await waitForTurn(turn, live, clock))) {
       held = heldLock(null, leave);
       return await runLedger(dir, fn, live, held, hooks);
     }
@@ -493,7 +496,7 @@ export async function withLedger(dir, fn, options = {}) {
       const peek = readLedgerState(dir);
       if (!peek.corrupt && skip(peek.ledger, peek.corrupt)) return null;
     }
-    held = heldLock(await acquireLock(dir, { live, lock: runtimeLock }), leave);
+    held = heldLock(await acquireLock(dir, { live, lock: runtimeLock, clock }), leave);
     return await runLedger(dir, fn, live, held, hooks);
   } finally {
     // The handle leaves the turn on release; a skip, a failed acquisition or a throw leaves it here.
@@ -509,10 +512,10 @@ export async function withLedger(dir, fn, options = {}) {
  * the last thing before the append. It appends without the ledger queue or lock, so a compaction never
  * waits behind a ledger operation: O_APPEND gives it its own atomic line.
  */
-export async function bump(dir, { signal, deadline } = {}) {
-  if (signal?.aborted || (deadline !== undefined && Date.now() >= deadline)) return;
+export async function bump(dir, { signal, deadline, clock = realClock() } = {}) {
+  if (signal?.aborted || (deadline !== undefined && clock.now() >= deadline)) return;
   mkdirSync(dir, { recursive: true });
   const at = Date.now();
-  if (signal?.aborted || (deadline !== undefined && at >= deadline)) return;
+  if (signal?.aborted || (deadline !== undefined && clock.now() >= deadline)) return;
   appendFileSync(join(dir, COMPACTIONS_FILE), `${at}\n`);
 }

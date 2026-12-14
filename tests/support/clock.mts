@@ -87,3 +87,15 @@ export function fakeClock(start = 1_000_000): FakeClock {
   };
   return clock;
 }
+
+/**
+ * Polls `setImmediate` until `clock.pending()` is `n`, so a fake-clock checkpoint waits for the timer
+ * it expects and fails after `turns` turns instead of hanging the test.
+ */
+export async function untilPending(clock: FakeClock, n: number, turns = 1000): Promise<void> {
+  for (let i = 0; i < turns; i++) {
+    if (clock.pending() === n) return;
+    await new Promise((r) => setImmediate(r));
+  }
+  throw new Error(`fake clock: ${clock.pending()} timers pending after ${turns} turns, expected ${n}`);
+}

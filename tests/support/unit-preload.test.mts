@@ -1,4 +1,5 @@
-// Tests for the unit preload: the no-spawn guard in this process and in file workers.
+// Tests for the unit preload: the no-spawn guard in this process and in file workers, and unit tests
+// running with the real send windows.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -18,6 +19,10 @@ async function run(url: URL, opts: WorkerOptions = {}): Promise<{ messages: unkn
   const [code] = (await once(worker, 'exit')) as [number];
   return { messages, code, stderr };
 }
+
+test('unit tests run without the test send budget', () => {
+  assert.equal(process.env.AGENT_HARNESS_SEND_BUDGET_MS, undefined);
+});
 
 test('a named execFileSync import throws', () => {
   assert.throws(() => execFileSync('git', ['status']), /unit test started an outside program: git status/);

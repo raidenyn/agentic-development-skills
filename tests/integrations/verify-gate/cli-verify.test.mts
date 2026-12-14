@@ -9,6 +9,10 @@ import { ASSETS } from '../../support/assets.mts';
 import { runNode } from '../../support/process.mts';
 import { tempRepo } from '../../support/temp.mts';
 import { fire, markAgentEdited, proofCtx, turnEnd, verifyRepo } from '../../support/verify.mts';
+import { stretchChildTimeouts } from '../../support/test-clock.mts';
+
+// This file runs shipped code itself: load must not cut off the gate's 2 s git calls.
+stretchChildTimeouts();
 
 const { createVerifyHandler } = await import(pathToFileURL(join(ASSETS.verifyGate, 'handler.mjs')).href);
 const HR_CLI = join(ASSETS.hookRuntime, 'cli.mjs');

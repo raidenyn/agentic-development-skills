@@ -20,12 +20,18 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { installTool } from '../../../src/shared/lib/install.mts';
 import { createRuntime, loadHandlers } from '../../../src/hook-runtime/lib/runtime.mts';
 import { killGroups, resolveCommand, SPAWN_BARRIER, startWorker } from '../../../src/hook-runtime/lib/supervisor.mts';
-import { until } from '../../support/process.mts';
+import { fakeClock } from '../../support/clock.mts';
+import { HANG_GUARD_MS, until, guardDeadlines } from '../../support/process.mts';
 import { tempRepo } from '../../support/temp.mts';
+import { stretchChildTimeouts } from '../../support/test-clock.mts';
+
+// This file runs shipped code itself: load must not cut off its 2 s `getconf` call.
+stretchChildTimeouts();
 
 const runtime = (...args: any[]): any => (createRuntime as any)(...args);
 
 const repo = await tempRepo();
+guardDeadlines(repo.dir);
 const proxies: any = [];
 const groups: any = [];
 after(async () => {
@@ -48,13 +54,31 @@ function writeTool(dir: any, name: any, source: any) {
   return dir;
 }
 
-async function proxy(name: any, source: any) {
-  const p = await startWorker(writeTool(join(repo.dir, '.agents', 'harness', name), name, source));
+async function proxy(name: any, source: any, clock?: any) {
+  const p = await startWorker(writeTool(join(repo.dir, '.agents', 'harness', name), name, source), {
+    loadBudgetMs: HANG_GUARD_MS,
+    ...(clock ? { clock } : {}),
+  });
   proxies.push(p);
   return p;
 }
 
 const rt = (handlers: any, opts = {}) => runtime({ repoRoot: repo.dir, host: 'claude-code', handlers, ...opts });
+
+// Settles a dispatch that waits on the fake clock for process groups to die: each small step of fake
+// time comes with a real poll interval, so the signalled processes have real time to exit.
+async function driven<T>(clock: ReturnType<typeof fakeClock>, pending: Promise<T>): Promise<T> {
+  let done = false;
+  const watched = pending.finally(() => {
+    done = true;
+  });
+  const settled = async () => {
+    if (!done) await clock.advance(10);
+    return done;
+  };
+  await until(settled, HANG_GUARD_MS, 'the dispatch to settle');
+  return watched;
+}
 
 function groupAlive(pgid: any) {
   try {
@@ -73,12 +97,15 @@ test('a handler that loops synchronously in its import is skipped after 2 s', as
       assert.equal(installTool({ sourceDir: src, repoRoot: r.dir }).code, 0);
     };
     install('aloop', 'while (true) {}\nexport default {};\n');
+    guardDeadlines(r.dir);
     install('bgood', "export default { name: 'bgood', events: ['prompt'], handle: () => ({ context: 'ok' }) };\n");
-    const start = Date.now();
-    const { handlers, problems } = await loadHandlers(r.dir);
-    const elapsed = Date.now() - start;
+    const clock = fakeClock(Date.now());
+    const loading = loadHandlers(r.dir, { clock: clock.timers });
+    // Both load timers start together; only `aloop`'s is left once `bgood` has really loaded.
+    await until(() => clock.pending() === 1, HANG_GUARD_MS, 'bgood to load (one load timer left)');
+    await clock.advance(2000);
+    const { handlers, problems } = await loading;
     proxies.push(...handlers);
-    assert.ok(elapsed >= 1900 && elapsed < 4000, `took ${elapsed} ms`);
     assert.deepEqual(
       handlers.map((h) => h.name),
       ['bgood'],
@@ -113,13 +140,16 @@ test('a handler that loops synchronously in handle before its first await: notic
   `,
   );
   const marker = join(dir, 'looped');
-  const start = Date.now();
-  const first = await rt([p]).dispatch({ type: 'tool.after', marker }, { ...ids, hostDeadline: Date.now() + 8000 });
-  const elapsed = Date.now() - start;
-  assert.ok(elapsed < 1500, `returned after ${elapsed} ms`);
+  const clock = fakeClock(Date.now());
+  const r = rt([p], clock.timers);
+  const pending = r.dispatch({ type: 'tool.after', marker }, { ...ids, hostDeadline: clock.now() + 8000 });
+  // The handler has really entered its loop (and written the marker) before the clock moves.
+  await until(() => existsSync(marker), HANG_GUARD_MS, 'the handler to enter its loop');
+  await clock.advance(300);
+  const first = await pending;
   assert.equal(first.context, undefined);
   assert.match(first.notices[0], /hook spin failed on tool\.after: timed out after 300 ms/);
-  const second = await rt([p]).dispatch({ type: 'tool.after', marker }, ids);
+  const second = await r.dispatch({ type: 'tool.after', marker }, ids);
   assert.match(second.context ?? '', /^fresh \d+$/);
   assert.notEqual(second.context, `fresh ${readFileSync(marker, 'utf8')}`, 'a different worker answered');
 });
@@ -128,6 +158,7 @@ test('a worker terminated during a spawned git add leaves no git process, no hel
   const dir = scratch('git');
   await repo.write('f.txt', 'hello\n');
   await repo.write('.gitattributes', 'f.txt filter=slow\n');
+  const clock = fakeClock(Date.now());
   const p = await proxy(
     'gitter',
     `
@@ -143,6 +174,7 @@ test('a worker terminated during a spawned git add leaves no git process, no hel
       },
     };
   `,
+    clock.timers,
   );
   const ev = {
     type: 'tool.after',
@@ -150,7 +182,10 @@ test('a worker terminated during a spawned git add leaves no git process, no hel
     marker: join(dir, 'filter-ran'),
     index: join(dir, 'index'),
   };
-  const out = await rt([p]).dispatch(ev, { ...ids, hostDeadline: Date.now() + 10000 });
+  const pending = rt([p], clock.timers).dispatch(ev, { ...ids, hostDeadline: clock.now() + 2 * HANG_GUARD_MS });
+  await until(() => existsSync(ev.marker), HANG_GUARD_MS, 'git add to run its clean filter');
+  await clock.advance(1500);
+  const out: any = await driven(clock, pending);
   assert.match(out.notices[0], /timed out/);
   assert.ok(existsSync(ev.marker), 'git add was running its clean filter');
   const locks = readdirSync(ev.gateDir)
@@ -167,6 +202,7 @@ test('a worker terminated during a spawned git add leaves no git process, no hel
 test('a worker terminated right after requesting a spawn leaves no orphan', async () => {
   const dir = scratch('orphan');
   const tag = `orphan-tag-${process.pid}-${Date.now()}`;
+  const clock = fakeClock(Date.now());
   const p = await proxy(
     'orphan',
     `
@@ -178,9 +214,16 @@ test('a worker terminated right after requesting a spawn leaves no orphan', asyn
       },
     };
   `,
+    clock.timers,
   );
   const marker = join(dir, 'started');
-  const out = await rt([p]).dispatch({ type: 'tool.after', marker, tag }, { ...ids, hostDeadline: Date.now() + 10000 });
+  const pending = rt([p], clock.timers).dispatch(
+    { type: 'tool.after', marker, tag },
+    { ...ids, hostDeadline: clock.now() + 2 * HANG_GUARD_MS },
+  );
+  await until(() => existsSync(marker), HANG_GUARD_MS, 'the spawned process to start');
+  await clock.advance(500);
+  const out: any = await driven(clock, pending);
   assert.match(out.notices[0], /timed out/);
   assert.ok(existsSync(marker), 'the spawned process had started');
   const ps = execFileSync('ps', ['-eo', 'pid,args'], { encoding: 'utf8' });
@@ -188,16 +231,20 @@ test('a worker terminated right after requesting a spawn leaves no orphan', asyn
 });
 
 test('a late trace from a terminated event is dropped', async () => {
+  const marker = join(scratch('tracer'), 'spinning');
+  const clock = fakeClock(Date.now());
   const p = await proxy(
     'tracer',
     `
+    import { existsSync, writeFileSync } from 'node:fs';
     export default {
       name: 'tracer', events: ['prompt'], timeouts: { prompt: 1000 },
       async handle(ev, c) {
         if (ev.mode === 'late') { setTimeout(() => c.trace('late-from-ended'), 100); return { context: 'first' }; }
         if (ev.mode === 'spin') {
-          const until = c.deadline + 50;
-          while (Date.now() < until) {}
+          writeFileSync(ev.marker, 'spin');
+          // The test writes this after the deadline passed, so the trace is never an in-time one.
+          while (!existsSync(ev.release)) {}
           c.trace('late-from-terminated');
           while (true) {}
         }
@@ -206,14 +253,23 @@ test('a late trace from a terminated event is dropped', async () => {
       },
     };
   `,
+    clock.timers,
   );
-  const r = rt([p]);
+  const r = rt([p], clock.timers);
   const o1 = await r.dispatch({ type: 'prompt', mode: 'late' }, ids);
   assert.equal(o1.outcomes.tracer, 'result');
   const o2 = await r.dispatch({ type: 'prompt' }, ids);
   assert.equal(o2.context, 'normal');
   assert.equal(o2.outcomes.tracer, 'result', 'a trace of an ended event is not credited to the next one');
-  const o3 = await r.dispatch({ type: 'prompt', mode: 'spin' }, { ...ids, hostDeadline: Date.now() + 8000 });
+  const release = `${marker}.release`;
+  const o3p = r.dispatch(
+    { type: 'prompt', mode: 'spin', marker, release },
+    { ...ids, hostDeadline: clock.now() + 8000 },
+  );
+  await until(() => existsSync(marker), HANG_GUARD_MS, 'the handler to enter its loop');
+  await clock.advance(1000);
+  writeFileSync(release, 'go');
+  const o3 = await o3p;
   assert.equal(o3.outcomes.tracer, 'failed');
   const o4 = await r.dispatch({ type: 'prompt' }, ids);
   assert.equal(o4.outcomes.tracer, 'result', JSON.stringify(o4));
@@ -233,7 +289,7 @@ test('a proof of the same handler is answered while that handler awaits it', asy
   assert.deepEqual(p.events, ['prompt']);
   const out = await rt([p]).dispatch({ type: 'prompt' }, ids);
   assert.equal(out.context, 'mine for main / null');
-  assert.equal(await rt([p]).proof('fine', { ...ids, deadline: Date.now() + 2000 }), null);
+  assert.equal(await rt([p]).proof('fine', { ...ids, deadline: Date.now() + HANG_GUARD_MS }), null);
 });
 
 test('ack and release reach the worker that produced the block', async () => {
@@ -317,10 +373,13 @@ test('config changes between events reach the worker', async () => {
   );
   const r = rt([p]);
   await repo.write('.agents/harness.json', JSON.stringify({ cfg: { n: 1 } }));
+  guardDeadlines(repo.dir);
   assert.equal((await r.dispatch({ type: 'prompt' }, ids)).context, '{"n":1}');
   await repo.write('.agents/harness.json', JSON.stringify({ cfg: { n: 2 } }));
+  guardDeadlines(repo.dir);
   assert.equal((await r.dispatch({ type: 'prompt' }, ids)).context, '{"n":2}');
   await repo.write('.agents/harness.json', '{}');
+  guardDeadlines(repo.dir);
 });
 
 test('the barrier holds the command until go', async () => {
@@ -350,7 +409,7 @@ test('the barrier exits 125 and runs nothing on EOF', () => {
   try {
     const r = spawnSync('/bin/sh', ['-c', SPAWN_BARRIER, 'agent-harness-spawn', 'sh', '-c', 'touch "$0"', mark], {
       stdio: ['ignore', 'pipe', 'pipe', fd],
-      timeout: 5000,
+      timeout: HANG_GUARD_MS,
     });
     assert.equal(r.status, 125);
     assert.equal(existsSync(mark), false);
@@ -790,35 +849,46 @@ test('a command name containing = runs instead of being read as an assignment', 
 
 test('a deadline that passes while the event waits for a worker to load: no post, no leak, lock free', async () => {
   const dir = scratch('loadwait');
+  const block = join(dir, 'block-import');
+  const clock = fakeClock(Date.now());
   const p = await proxy(
     'loadwait',
     `
-    import { writeFileSync } from 'node:fs';
+    import { existsSync, writeFileSync } from 'node:fs';
+    // The replacement worker created for the second event blocks at import, so its load never
+    // finishes while the test's event waits.
+    if (existsSync(${JSON.stringify(block)})) { while (true) {} }
     export default {
       name: 'loadwait', events: ['prompt'],
       async handle(ev, c) {
-        if (ev.mode === 'spin') { while (true) {} }
+        if (ev.mode === 'spin') { writeFileSync(ev.spinMarker, 'spin'); while (true) {} }
         writeFileSync(ev.marker, 'ran');
         await c.lock.acquire(ev.gate);
         await new Promise(() => {});
       },
     };
   `,
+    clock.timers,
   );
-  const r = rt([p]);
+  const r = rt([p], clock.timers);
   const ev = { type: 'prompt', mode: 'hang', gate: join(dir, 'gate'), marker: join(dir, 'ran') };
-  const o1 = await r.dispatch(
-    { type: 'prompt', mode: 'spin' },
-    { ...ids, workDeadline: Date.now() + 200, hostDeadline: Date.now() + 5000 },
+  const spinMarker = join(dir, 'spin');
+  const o1p = r.dispatch(
+    { type: 'prompt', mode: 'spin', spinMarker },
+    { ...ids, workDeadline: clock.now() + 200, hostDeadline: clock.now() + 5000 },
   );
+  await until(() => existsSync(spinMarker), HANG_GUARD_MS, 'the worker to enter its loop');
+  // Only the replacement worker blocks at import, not the one the first event runs on.
+  writeFileSync(block, 'block\n');
+  await clock.advance(200);
+  const o1 = await o1p;
   assert.match(o1.notices[0], /timed out/);
+  await until(() => p.workerGens().length === 1, HANG_GUARD_MS, 'the replacement worker');
   // The replacement worker is still loading now; this event's deadline passes before it is ready.
-  const start = Date.now();
-  const o2 = await r.dispatch(ev, { ...ids, workDeadline: Date.now() + 5, hostDeadline: Date.now() + 5000 });
-  const elapsed = Date.now() - start;
-  assert.ok(elapsed < 1000, `returned after ${elapsed} ms, not at the cleanup deadline`);
+  const o2p = r.dispatch(ev, { ...ids, workDeadline: clock.now() + 5, hostDeadline: clock.now() + 5000 });
+  await clock.advance(5);
+  const o2 = await o2p;
   assert.match(o2.notices[0], /hook loadwait failed on prompt: timed out/);
-  await new Promise((res) => setTimeout(res, 800));
   assert.equal(existsSync(ev.marker), false, 'the event was not posted to the worker');
   const held = existsSync(ev.gate)
     ? readdirSync(ev.gate)
@@ -827,10 +897,12 @@ test('a deadline that passes while the event waits for a worker to load: no post
     : [];
   assert.deepEqual(held, [], 'no gate lock is held');
   assert.equal(p.workerGens().length, 1, 'one live worker, none leaked');
-  const o3 = await r.dispatch(
-    { type: 'prompt', mode: 'spin' },
-    { ...ids, workDeadline: Date.now() + 300, hostDeadline: Date.now() + 5000 },
+  const o3p = r.dispatch(
+    { type: 'prompt', mode: 'spin', spinMarker },
+    { ...ids, workDeadline: clock.now() + 300, hostDeadline: clock.now() + 5000 },
   );
+  await clock.advance(300);
+  const o3 = await o3p;
   assert.match(o3.notices[0], /timed out/);
 });
 
@@ -881,14 +953,21 @@ function seedLock(gate: any, pgids: any) {
 test('killGroups with confirmUntil sends SIGKILL before it returns', async () => {
   const { pgid, ready } = spawnTrappingGroup(scratch('killer')) as any;
   try {
-    await until(() => existsSync(ready), 2000, 'the group to trap TERM');
+    await until(() => existsSync(ready), HANG_GUARD_MS, 'the group to trap TERM');
     assert.equal(groupAlive(pgid), true, 'the group is running');
-    const start = Date.now();
-    await killGroups([pgid], { cleanupDeadline: Date.now() + 10_000, confirmUntil: Date.now() + 300 });
-    const elapsed = Date.now() - start;
-    assert.ok(elapsed < 1000, `killGroups resolved after ${elapsed} ms`);
-    assert.ok(elapsed >= 250, `SIGTERM did not end the group before confirmUntil (${elapsed} ms)`);
-    await until(() => !groupAlive(pgid), 500, `group ${pgid} to die`);
+    const clock = fakeClock(Date.now());
+    const killing = killGroups([pgid], {
+      cleanupDeadline: clock.now() + 10_000,
+      confirmUntil: clock.now() + 300,
+      clock: clock.timers,
+    });
+    // SIGTERM is sent before the first confirm poll; a group that traps TERM is still alive.
+    await until(() => clock.pending() === 1, HANG_GUARD_MS, 'the first confirm poll');
+    await clock.advance(200);
+    assert.equal(groupAlive(pgid), true, 'SIGTERM alone did not end the group');
+    await clock.advance(100);
+    await killing;
+    await until(() => !groupAlive(pgid), HANG_GUARD_MS, `group ${pgid} to die`);
   } finally {
     killGroup(pgid);
   }
@@ -936,6 +1015,7 @@ test('an event that ended during the reap gets an error and leaves no held lock'
   const gate = join(dir, 'gate');
   const file = join(dir, 'acquire');
   const { pgid, ready } = spawnTrappingGroup(dir);
+  const clock = fakeClock(Date.now());
   const p = await proxy(
     'endafter',
     `
@@ -951,17 +1031,24 @@ test('an event that ended during the reap gets an error and leaves no held lock'
       },
     };
   `,
+    clock.timers,
   );
   try {
-    await until(() => existsSync(ready), 2000, 'the group to trap TERM');
+    await until(() => existsSync(ready), HANG_GUARD_MS, 'the group to trap TERM');
     seedLock(gate, [pgid]);
-    const start = Date.now();
-    const out = await rt([p]).dispatch(
+    const start = clock.now();
+    // The handler answers with the clock standing still; only the reap below needs the time to move.
+    const out = await rt([p], clock.timers).dispatch(
       { type: 'prompt', gate, file },
       { ...ids, workDeadline: start + 300, hostDeadline: start + 5000 },
     );
     assert.equal(out.context, 'ok');
-    await until(() => existsSync(file), 4000, 'the acquire to settle');
+    const settled = async () => {
+      await clock.advance(50);
+      // Created is not written: wait for the text.
+      return existsSync(file) && readFileSync(file, 'utf8') !== '';
+    };
+    await until(settled, HANG_GUARD_MS, 'the acquire to settle');
     assert.match(readFileSync(file, 'utf8'), /ended/, 'the acquire failed with the event-ended error');
     await until(() => !groupAlive(pgid), 1000, `group ${pgid} to die`);
     const held = readdirSync(gate)
@@ -974,9 +1061,10 @@ test('an event that ended during the reap gets an error and leaves no held lock'
   }
 });
 
-test('a vanished group is skipped without delay', async () => {
+test('a vanished group is skipped without delay', { timeout: HANG_GUARD_MS }, async () => {
   const dir = scratch('vanished');
   const gate = join(dir, 'gate');
+  const clock = fakeClock(Date.now());
   const p = await proxy(
     'vanished',
     `
@@ -988,13 +1076,14 @@ test('a vanished group is skipped without delay', async () => {
       },
     };
   `,
+    clock.timers,
   );
   seedLock(gate, [deadPid()]);
-  const start = Date.now();
-  const out = await rt([p]).dispatch({ type: 'prompt', gate }, ids);
-  const elapsed = Date.now() - start;
+  const start = clock.now();
+  const out = await rt([p], clock.timers).dispatch({ type: 'prompt', gate }, ids);
   assert.equal(out.context, 'held');
-  assert.ok(elapsed < 1000, `returned after ${elapsed} ms`);
+  assert.equal(clock.now(), start, 'the dispatch settled without the clock moving');
+  assert.equal(clock.pending(), 0, 'the dead pid was filtered before killGroups could wait');
 });
 
 // ---- fail-closed arming through the worker (design "Runtime fail-closed arming") ----------------
@@ -1002,6 +1091,7 @@ test('a vanished group is skipped without delay', async () => {
 const beforeEvent = () => ({ type: 'tool.before', host: 'claude-code', tool: { kind: 'shell' }, command: 'x' });
 
 test('fail-closed message arms the busy event', async () => {
+  const clock = fakeClock(Date.now());
   const p = await proxy(
     'armer',
     `
@@ -1010,8 +1100,19 @@ test('fail-closed message arms the busy event', async () => {
       handle(ev, c) { c.failClosed('R'); return new Promise(() => {}); },
     };
   `,
+    clock.timers,
   );
-  const out = await rt([p]).dispatch(beforeEvent(), { ...ids, hostDeadline: Date.now() + 2000 });
+  let armed = false;
+  const pending = rt([p], clock.timers).dispatch(beforeEvent(), {
+    ...ids,
+    hostDeadline: clock.now() + 2000,
+    onArm: () => {
+      armed = true;
+    },
+  });
+  await until(() => armed, HANG_GUARD_MS, 'the fail-closed message');
+  await clock.advance(300);
+  const out = await pending;
   assert.ok(out.deny.startsWith('R\n\n'), out.deny);
   assert.match(out.deny, /timed out/);
 });
@@ -1026,7 +1127,7 @@ test('worker exit after arming denies', async () => {
     };
   `,
   );
-  const out = await rt([p]).dispatch(beforeEvent(), { ...ids, hostDeadline: Date.now() + 3000 });
+  const out = await rt([p]).dispatch(beforeEvent(), { ...ids, hostDeadline: Date.now() + HANG_GUARD_MS });
   assert.ok(out.deny.startsWith('R\n\n'), out.deny);
 });
 
@@ -1049,7 +1150,10 @@ test('late fail-closed is dropped', async () => {
   const r = rt([p]);
   const first = await r.dispatch({ ...beforeEvent(), mode: 'arm' }, ids);
   assert.equal(first.deny, undefined);
-  const second = await r.dispatch({ ...beforeEvent(), mode: 'throw' }, { ...ids, hostDeadline: Date.now() + 3000 });
+  const second = await r.dispatch(
+    { ...beforeEvent(), mode: 'throw' },
+    { ...ids, hostDeadline: Date.now() + HANG_GUARD_MS },
+  );
   assert.equal(second.deny, undefined, 'the late message must not arm the next event');
   assert.match(second.notices[0], /hook latearm failed on tool\.before: boom/);
 });
@@ -1059,12 +1163,12 @@ test('timer throw after arming denies', async () => {
     'thrower',
     `
     export default {
-      name: 'thrower', events: ['tool.before'], timeouts: { 'tool.before': 2000 },
+      name: 'thrower', events: ['tool.before'], timeouts: { 'tool.before': ${HANG_GUARD_MS} },
       handle(ev, c) { c.failClosed('R'); setTimeout(() => { throw new Error('late'); }, 0); return new Promise(() => {}); },
     };
   `,
   );
-  const out = await rt([p]).dispatch(beforeEvent(), { ...ids, hostDeadline: Date.now() + 4000 });
+  const out = await rt([p]).dispatch(beforeEvent(), { ...ids, hostDeadline: Date.now() + HANG_GUARD_MS });
   assert.ok(out.deny.startsWith('R\n\n'), out.deny);
   assert.match(out.deny, /late/);
 });
@@ -1080,7 +1184,7 @@ test('a proof cannot arm', async () => {
     };
   `,
   );
-  const out = await rt([p]).dispatch(beforeEvent(), { ...ids, hostDeadline: Date.now() + 3000 });
+  const out = await rt([p]).dispatch(beforeEvent(), { ...ids, hostDeadline: Date.now() + HANG_GUARD_MS });
   assert.equal(out.deny, undefined);
   assert.match(out.notices[0], /hook proofarm failed on tool\.before: boom/);
 });
@@ -1101,6 +1205,7 @@ test('replenish survives a Worker constructor failure', async () => {
   let calls = 0;
   const p = await startWorker(dir, {
     tool: 'workerfail',
+    loadBudgetMs: HANG_GUARD_MS,
     createWorker: (gen) => {
       calls += 1;
       if (calls === 2) throw new Error('no second worker');
@@ -1118,7 +1223,7 @@ test('replenish survives a Worker constructor failure', async () => {
   };
   process.on('unhandledRejection', onUnhandled);
   try {
-    const out = await rt([p]).dispatch(beforeEvent(), { ...ids, hostDeadline: Date.now() + 3000 });
+    const out = await rt([p]).dispatch(beforeEvent(), { ...ids, hostDeadline: Date.now() + HANG_GUARD_MS });
     assert.ok(out.deny.startsWith('R\n\n'), out.deny);
     await sleep(100);
     assert.equal(unhandled, undefined, 'the failed replenish must not leak an unhandled rejection');
@@ -1146,15 +1251,12 @@ test('runtime.close with a cleanup deadline kills a TERM-trapping group while it
   const r = rt([p, { name: 'plain', events: [], handle: () => null }]);
   const inFlight = r.dispatch({ type: 'prompt', marker }, ids).catch((err: any) => err);
   const pidText = () => (existsSync(marker) ? readFileSync(marker, 'utf8').trim() : '');
-  await until(() => /^\d+$/.test(pidText()), 2000, 'the spawned group to record its pid');
+  await until(() => /^\d+$/.test(pidText()), HANG_GUARD_MS, 'the spawned group to record its pid');
   const pgid = Number(pidText());
   groups.push(pgid);
   assert.equal(groupAlive(pgid), true, 'the group is running');
-  const start = Date.now();
   await r.close({ cleanupDeadline: Date.now() + 1500 });
-  const elapsed = Date.now() - start;
-  assert.ok(elapsed < 2000, `close resolved after ${elapsed} ms`);
-  await until(() => !groupAlive(pgid), Math.max(200, 2000 - elapsed), `group ${pgid} to die`);
+  await until(() => !groupAlive(pgid), HANG_GUARD_MS, `group ${pgid} to die`);
   await inFlight;
 });
 
@@ -1178,7 +1280,7 @@ test('a handler that throws while importing fails the load with its message', as
     'badload',
     "throw new Error('import boom');\n",
   );
-  await assert.rejects(() => startWorker(dir), /import boom/);
+  await assert.rejects(() => startWorker(dir, { loadBudgetMs: HANG_GUARD_MS }), /import boom/);
 });
 
 test('a spawn aborted after it is recorded kills its process group', async () => {
@@ -1193,7 +1295,7 @@ test('a spawn aborted after it is recorded kills its process group', async () =>
       async handle(ev, c) {
         const controller = new AbortController();
         const pending = c.spawn(['sh', '-c', 'echo $$ > "$0"; sleep 30', ev.marker], { signal: controller.signal });
-        while (!existsSync(ev.marker)) await new Promise((r) => setTimeout(r, 10));
+        while (!existsSync(ev.marker) || !readFileSync(ev.marker, 'utf8').endsWith('\\n')) await new Promise((r) => setTimeout(r, 10));
         const pgid = Number(readFileSync(ev.marker, 'utf8'));
         controller.abort();
         try { await pending; } catch {}
@@ -1220,6 +1322,7 @@ test('an unknown worker message is ignored', async () => {
   let gen: any;
   const p = await startWorker(dir, {
     tool: 'unknownmsg',
+    loadBudgetMs: HANG_GUARD_MS,
     createWorker: (g) => {
       gen = g;
       worker = new Worker(ENTRY, {

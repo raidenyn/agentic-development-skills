@@ -3,7 +3,7 @@
 // The pure cases call decide directly; the handler cases call the built handler in process with one
 // state folder per agent, as the runtime gives it.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import {
   appendFileSync,
   chmodSync,
@@ -21,12 +21,15 @@ import { after, test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ASSETS } from '../../support/assets.mts';
 import { tempRepo } from '../../support/temp.mts';
-import { until } from '../../support/process.mts';
-import { GATE_SOURCE } from '../../support/head-review-gate.mts';
+import { fakeClock, untilPending } from '../../support/clock.mts';
+import { HANG_GUARD_MS, until, guardDeadlines } from '../../support/process.mts';
+import { EXEMPT, GATE_SOURCE } from '../../support/head-review-gate.mts';
+import { hasAnchor, shapeReports } from '../../support/regex-shape.mts';
 
 const lib = (file: any) => import(pathToFileURL(join(ASSETS.hookedRules, 'lib', file)).href);
 const { decide, capped, promptSkill, CONTEXT_CAP, requiredRules, requiresDenial, PROOF_RESERVE_MS } =
   await lib('deliver.mjs');
+const { maskCommand } = await lib('mask.mjs');
 const { acquireLedgerLock, withLedger, readLedger, bump, COMPACTIONS_FILE, LOCK_FILE } = await lib('ledger.mjs');
 const { loadRules, parseRule, RULES_DIR } = await lib('rules.mjs');
 const { sessionDir, SESSION_FILE } = await lib('session.mjs');
@@ -83,6 +86,7 @@ const failingProofs = (text = proofFailed) => new Map([['verify-pass', text]]);
 async function repo(files = {}) {
   const r = await tempRepo({ files });
   cleanups.push(r.cleanup);
+  guardDeadlines(r.dir);
   return r;
 }
 
@@ -103,8 +107,6 @@ function holdLock(r: any, agent = 'main') {
 // the session's agent contexts.
 const sessionDirOf = (r: any) => sessionDir({ repoRoot: r.dir, host: 'claude-code', sessionId: 's1' });
 
-const sleep = (ms: any) => new Promise((resolve) => setTimeout(resolve, ms));
-
 // Seed a lock file with a complete owner record, as acquisition publishes it.
 function lockFile(token: any, pid = process.pid, at = Date.now()) {
   return JSON.stringify({ token, pid, at });
@@ -118,6 +120,7 @@ interface ContextOptions {
   config?: Record<string, any>;
   proof?: (name: string) => Promise<string | null>;
   failClosed?: (text: string) => void;
+  lock?: { acquire(dir: string): Promise<{ release(): Promise<void> } | null> };
 }
 
 function context(
@@ -125,11 +128,12 @@ function context(
   {
     agentId = 'main',
     stateDir,
-    deadline = Date.now() + 20000,
+    deadline = Date.now() + HANG_GUARD_MS,
     signal,
     config = {},
     proof = async () => null,
     failClosed = () => {},
+    lock,
   }: ContextOptions = {},
 ) {
   return {
@@ -143,6 +147,7 @@ function context(
     config,
     proof,
     failClosed,
+    lock,
     trace: () => {},
   };
 }
@@ -461,63 +466,602 @@ test('requires denial is truncated, never dropped', () => {
   assert.equal(requiresDenial(requiredRules([rule], 'git push'), proofs), deny);
 });
 
-test('gate pattern has no backtracking blow-up', () => {
-  const rule = ruleOf(
-    'repo-push.md',
-    `gates: [${JSON.stringify(REPO_PUSH_GATE)}]\nrequires: ["verify-pass"]\nexempt: [${JSON.stringify(REPO_PUSH_EXEMPT)}]`,
-    'Push only what verify passed.\n',
-  );
-  const commands = [
-    `git ${Array(26).fill('--git-dir=a').join(' ')} status`,
-    `git ${Array(26).fill('--git-dir --git-dir').join(' ')} status`,
-    `git ${Array(26).fill('-C -C').join(' ')} status`,
-    `${' '.repeat(60000)}x`,
-  ];
-  for (const command of commands) {
-    const start = performance.now();
-    assert.deepEqual(requiredRules([rule], command), [], `a non-push command must not apply: ${command.slice(0, 40)}`);
-    const elapsed = performance.now() - start;
-    assert.ok(elapsed < 100, `${JSON.stringify(command.slice(0, 40))} took ${elapsed} ms`);
+// ---- the regex speed checks without timing (design D2, task 5.5) --------------------------------
+
+// V8's backtrack budget for the counter. Design D2 starts at 300 000; the rewritten
+// `repo-search-first.md` gate counts about 450 000 backtracks on `';a'.repeat(30000)` (one bounded
+// prefix try at each of the 30 000 separators), the highest of every pattern and input here, so K
+// is more than twice the measured maximum. It stays far below the control's ~2^30 backtracks, so a
+// pattern whose work is exponential in the input cannot hide under it.
+const COUNTER_K = 1_000_000;
+// The one line V8 prints when one execution exceeds the budget and it falls back to the linear
+// engine; the trace prints compile and execution lines too, and only this prefix counts.
+const COUNTER_FALLBACK = 'Experimental execution (oneshot) of regexp';
+
+// The one pattern the counter does not run (design D2), pinned by its exact literal source so that
+// editing `REPO_PUSH_EXEMPT` cannot re-pin a new source silently: the guard below looks for the
+// literal in the rule files only. The tempered token stops the loop at the first `push`, which
+// keeps it linear on the backtracking engine. Every lookahead-free form found
+// (`^.*\bpush\b.*…`, `^.*?\bpush\b.*…`) retries each later `push` on failure and is quadratic on the
+// many-pushes input. An edit to this exact source fails the test until it is reviewed again.
+const PINNED_PUSH_EXEMPT = String.raw`^(?:(?!\bpush\b).)*\bpush\b.*\s(?:--dry-run|-n)(?:\s|=|$)`;
+const PINNED = new Map([
+  [PINNED_PUSH_EXEMPT, 'tempered token stops at the first push; every lookahead-free form is quadratic on many pushes'],
+]);
+
+// Design D2's adversarial inputs: those the old timing tests used, then the ones the rewrite's
+// separator classes must keep linear. Every pattern returns false on each of them except the
+// many-pushes input, where the push-gating sources match.
+const MANY_PUSHES = `git push${' push'.repeat(80000)}`;
+const COUNTER_INPUTS: readonly string[] = [
+  ';a'.repeat(30000),
+  ';a='.repeat(20000),
+  '('.repeat(60000),
+  `git ${'-c a=b '.repeat(26)}status`,
+  `git ${'-c x=" '.repeat(26)}status`,
+  `git ${"-c x=' ".repeat(26)}status`,
+  `gh pr ${'-R x '.repeat(26)}`,
+  `gh ${'-R x '.repeat(26)}`,
+  `git ${Array(26).fill('--git-dir=a').join(' ')} status`,
+  `git ${Array(26).fill('--git-dir --git-dir').join(' ')} status`,
+  `git ${Array(26).fill('-C -C').join(' ')} status`,
+  `${' '.repeat(60000)}x`,
+  MANY_PUSHES,
+  '\n'.repeat(20000),
+  '\n '.repeat(20000),
+  'env\n'.repeat(5000),
+  ' timeout ;env'.repeat(5000),
+  ';git -C x'.repeat(4000),
+  ';git -a=x'.repeat(4000),
+  ';gh -R x'.repeat(4000),
+  ';gh pr -R x'.repeat(4000),
+  '`git -C `'.repeat(8000),
+  '`A=`'.repeat(8000),
+  // A value that could read one `$(…)` two ways doubles its work with each repeat.
+  '$(a)'.repeat(40),
+  `A=${'$(a)'.repeat(40)} x`,
+  `git -C ${'$(a)'.repeat(40)} x`,
+  `timeout ${'$(a)'.repeat(40)} x`,
+  `nice -n ${'$(a)'.repeat(40)} x`,
+  `git --git-dir=${'$(a)'.repeat(40)} x`,
+  `${'$(a)'.repeat(40)}/x`,
+  `${'A=$(x B=) '.repeat(30)}x`,
+];
+
+const RULES_FOLDER = join(ROOT, RULES_DIR);
+const REMINDER_TEMPLATE = join(ROOT, 'skills', 'superspec-setup', 'references', 'superspec-reminder.md');
+const HEAD_REVIEW_EXAMPLE = join(ROOT, 'skills', 'agent-harness-hooked-rules', 'references', 'head-review.md');
+const HOOKED_RULES_GUIDE = join(ROOT, 'skills', 'agent-harness-hooked-rules', 'SKILL.md');
+
+interface PatternSource {
+  label: string;
+  source: string;
+  /** A gate or command starts at a command position and gets the shape check. */
+  gateOrCommand: boolean;
+}
+
+interface PatternLists {
+  gates: string[];
+  commands: string[];
+  exempt: string[];
+}
+
+const LIST_KEYS = ['gates', 'commands', 'exempt'] as const;
+
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** The lines between the first two `---` lines: a rule file's or fenced example's frontmatter. */
+function frontmatterLines(text: string, label: string): string[] {
+  const lines = text.split('\n');
+  const start = lines.indexOf('---');
+  const end = start === -1 ? -1 : lines.indexOf('---', start + 1);
+  assert.ok(end !== -1, `${label}: has a frontmatter block`);
+  return lines.slice(start + 1, end);
+}
+
+/** One `key: [...]` frontmatter line, as the JSON array the handler's own grammar accepts. */
+function parseList(line: string, key: string, label: string): string[] {
+  let value: unknown;
+  try {
+    value = JSON.parse(line.slice(key.length + 2));
+  } catch (error) {
+    assert.fail(`${label}: ${key} does not parse: ${errorText(error)}`);
   }
-  const manyPushes = `git push${' push'.repeat(80000)}`;
-  const start = performance.now();
-  const applied = requiredRules([rule], manyPushes);
-  const elapsed = performance.now() - start;
-  assert.ok(elapsed < 100, `the exempt pattern took ${elapsed} ms`);
+  assert.ok(
+    Array.isArray(value) && value.every((item) => typeof item === 'string'),
+    `${label}: ${key} is a JSON string array`,
+  );
+  return value as string[];
+}
+
+function listLine(fm: string[], key: string, label: string): string[] {
+  const line = fm.find((item) => item.startsWith(`${key}: `));
+  return line === undefined ? [] : parseList(line, key, label);
+}
+
+function patternLists(text: string, label: string): PatternLists {
+  const fm = frontmatterLines(text, label);
+  return {
+    gates: listLine(fm, 'gates', label),
+    commands: listLine(fm, 'commands', label),
+    exempt: listLine(fm, 'exempt', label),
+  };
+}
+
+function patternsOf(
+  label: string,
+  lists: PatternLists,
+  keys: readonly (typeof LIST_KEYS)[number][] = LIST_KEYS,
+): PatternSource[] {
+  return keys.flatMap((key) =>
+    lists[key].map((source, index) => ({
+      label: `${label} ${key}[${index}]`,
+      source,
+      gateOrCommand: key !== 'exempt',
+    })),
+  );
+}
+
+/** Every code fence's body, without its fence markers. */
+function fencedBlocks(text: string): string[] {
+  const blocks: string[] = [];
+  let fence: string | null = null;
+  let body: string[] = [];
+  for (const line of text.split('\n')) {
+    if (fence === null) {
+      const match = /^(`{3,}|~{3,})/.exec(line);
+      if (match) {
+        fence = match[1] as string;
+        body = [];
+      }
+      continue;
+    }
+    if (line.trim() === fence) {
+      blocks.push(body.join('\n'));
+      fence = null;
+      continue;
+    }
+    body.push(line);
+  }
+  return blocks;
+}
+
+/** Every `gates:` or `commands:` line inside a code fence of the hooked-rules guide. */
+function skillExamplePatterns(blocks: string[]): PatternSource[] {
+  const found: PatternSource[] = [];
+  for (const block of blocks) {
+    for (const line of block.split('\n')) {
+      for (const key of ['gates', 'commands'] as const) {
+        if (!line.startsWith(`${key}: `)) continue;
+        const label = `the hooked-rules guide ${key} line`;
+        found.push(
+          ...parseList(line, key, label).map((source, index) => ({
+            label: `${label}[${index}]`,
+            source,
+            gateOrCommand: true,
+          })),
+        );
+      }
+    }
+  }
+  return found;
+}
+
+/** The guide's command-position prefix, in source form: its fence writes a rule file's doubled backslashes. */
+function guidePrefix(): string {
+  const fence = fencedBlocks(readFileSync(HOOKED_RULES_GUIDE, 'utf8')).find((block) =>
+    block.trim().startsWith('(?:^|['),
+  );
+  assert.ok(fence !== undefined, 'the guide shows its command-position prefix');
+  return fence.trim().replaceAll('\\\\', '\\');
+}
+
+function ruleFilePatterns(): PatternSource[] {
+  const found: PatternSource[] = [];
+  for (const name of readdirSync(RULES_FOLDER)
+    .filter((file) => file.endsWith('.md'))
+    .sort()) {
+    const label = `.agents/hooked-rules/${name}`;
+    found.push(...patternsOf(label, patternLists(readFileSync(join(RULES_FOLDER, name), 'utf8'), label)));
+  }
+  return found;
+}
+
+function copyPatterns(): PatternSource[] {
+  const copies: [string, string][] = [
+    [REMINDER_TEMPLATE, 'the superspec reminder template'],
+    [HEAD_REVIEW_EXAMPLE, 'the head-review rule example'],
+  ];
+  return copies.flatMap(([path, label]) => patternsOf(label, patternLists(readFileSync(path, 'utf8'), label)));
+}
+
+function constantPatterns(): PatternSource[] {
+  return [
+    { label: 'GATE_SOURCE', source: GATE_SOURCE, gateOrCommand: true },
+    ...EXEMPT.map((source, index) => ({ label: `EXEMPT[${index}]`, source, gateOrCommand: false })),
+    { label: 'REPO_PUSH_GATE', source: REPO_PUSH_GATE, gateOrCommand: true },
+    { label: 'REPO_PUSH_EXEMPT', source: REPO_PUSH_EXEMPT, gateOrCommand: false },
+  ];
+}
+
+/** Every gate, command and exempt pattern of the rule files, their copies and the test constants. */
+function shippedPatterns(): PatternSource[] {
+  return [
+    ...ruleFilePatterns(),
+    ...copyPatterns(),
+    ...skillExamplePatterns(fencedBlocks(readFileSync(HOOKED_RULES_GUIDE, 'utf8'))),
+    ...constantPatterns(),
+  ];
+}
+
+/** Runs the child once and returns its output lines, in order. */
+function counterRun(patterns: string[], inputs: readonly string[]): string[] {
+  const child = spawnSync(
+    process.execPath,
+    [
+      '--disable-warning=ExperimentalWarning',
+      '--enable-experimental-regexp-engine',
+      '--enable-experimental-regexp-engine-on-excessive-backtracks',
+      `--regexp-backtracks-before-fallback=${COUNTER_K}`,
+      '--trace-experimental-regexp-engine',
+      join(dirname(fileURLToPath(import.meta.url)), 'regex-counter-child.mts'),
+    ],
+    { input: JSON.stringify({ patterns, inputs }), encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
+  );
+  assert.equal(child.status, 0, `the counter child exits 0: ${child.stderr}`);
+  return (child.stdout ?? '').split('\n').filter((line) => line !== '');
+}
+
+function inputLabel(index: number): string {
+  const input = COUNTER_INPUTS[index] ?? '';
+  return `input ${index} (${JSON.stringify(input.slice(0, 24))}, ${input.length} characters)`;
+}
+
+function describeMarker(marker: [number, number] | undefined, patterns: PatternSource[]): string {
+  if (marker === undefined) return 'an input before the first marker';
+  const [patternIndex, inputIndex] = marker;
+  return `${patterns[patternIndex]?.label ?? `pattern ${patternIndex}`} on ${inputLabel(inputIndex)}`;
+}
+
+/** The counter's results, failing the test on a fallback or a rejected compile. */
+function counterResults(lines: string[], patterns: PatternSource[]): (boolean | undefined)[][] {
+  const results: (boolean | undefined)[][] = patterns.map(() => COUNTER_INPUTS.map(() => undefined));
+  let marker: [number, number] | undefined;
+  for (const line of lines) {
+    if (line.startsWith(COUNTER_FALLBACK)) assert.fail(`the counter fell back for ${describeMarker(marker, patterns)}`);
+    const reject = /^REJECT (\d+) (.*)$/.exec(line);
+    if (reject) {
+      const label = patterns[Number(reject[1])]?.label ?? `pattern ${reject[1]}`;
+      assert.fail(`${label} does not compile under the linear engine: ${reject[2]}`);
+    }
+    const mark = /^MARK (\d+) (\d+)$/.exec(line);
+    if (mark) marker = [Number(mark[1]), Number(mark[2])];
+    const result = /^RESULT (\d+) (\d+) (true|false)$/.exec(line);
+    if (result) results[Number(result[1])]![Number(result[2])] = result[3] === 'true';
+  }
+  return results;
+}
+
+/** The sources that match the many-pushes input: the push gate and the reminder's git push command. */
+function pushGatingSources(): Set<string> {
+  const push = patternLists(readFileSync(join(RULES_FOLDER, 'repo-push-verified.md'), 'utf8'), 'repo-push-verified.md');
+  const reminder = patternLists(
+    readFileSync(join(RULES_FOLDER, 'superspec-reminder.md'), 'utf8'),
+    'superspec-reminder.md',
+  );
+  const template = patternLists(readFileSync(REMINDER_TEMPLATE, 'utf8'), 'the superspec reminder template');
+  const sources = [push.gates[0], reminder.commands[0], template.commands[0]];
+  for (const source of sources) assert.ok(source !== undefined, 'the push patterns exist');
+  return new Set(sources as string[]);
+}
+
+/** The two command-position anchors this repository's gates and commands use, one per anchor class. */
+function isAnchored(source: string): boolean {
+  return source.startsWith('(?:^|[') || source.startsWith('(?:(?:^|[');
+}
+
+test('backtrack counter finds no fallback', () => {
+  assert.equal(PINNED.size, 1, 'only the tempered push exempt is pinned');
+  const shipped = ruleFilePatterns();
+  for (const [source, reason] of PINNED) {
+    assert.ok(
+      shipped.some((pattern) => pattern.source === source),
+      `PINNED names an exempt shipped in .agents/hooked-rules: ${reason}`,
+    );
+  }
+  const counted = shippedPatterns().filter((pattern) => !PINNED.has(pattern.source));
+  const results = counterResults(
+    counterRun(
+      counted.map((pattern) => pattern.source),
+      COUNTER_INPUTS,
+    ),
+    counted,
+  );
+  const pushSources = pushGatingSources();
+  counted.forEach((pattern, patternIndex) => {
+    COUNTER_INPUTS.forEach((input, inputIndex) => {
+      const expected = pushSources.has(pattern.source) && input === MANY_PUSHES;
+      assert.equal(results[patternIndex]?.[inputIndex], expected, `${pattern.label} on ${inputLabel(inputIndex)}`);
+    });
+  });
+  // The pinned exempt is not counted, so its result stays checked here, as before: no dry-run
+  // option is present on the many pushes, so it does not exempt the command and the rule applies.
   assert.deepEqual(
-    applied.map((item: any) => item.name),
-    ['repo-push.md'],
-    'no dry-run option is present',
+    requiredRules([repoRule('repo-push-verified.md')], MANY_PUSHES).map((item: any) => item.name),
+    ['repo-push-verified.md'],
   );
 });
 
-test('shipped patterns have no backtracking blow-up', () => {
-  const texts = [
-    ';a'.repeat(30000),
-    ';a='.repeat(20000),
-    '('.repeat(60000),
-    `git ${'-c a=b '.repeat(26)}status`,
-    `git ${'-c x=" '.repeat(26)}status`,
-    `git ${"-c x=' ".repeat(26)}status`,
-  ];
-  const nested = [`gh pr ${'-R x '.repeat(26)}`, `gh ${'-R x '.repeat(26)}`];
-  texts.push(...nested, ';a'.repeat(30000), '('.repeat(60000));
-  for (const name of [
-    'repo-commit-types.md',
-    'superspec-reminder.md',
-    'repo-harness-tools.md',
+test('the counter control falls back', () => {
+  const lines = counterRun(['^(a+)+$'], [`${'a'.repeat(30)}b`]);
+  const mark = lines.indexOf('MARK 0 0');
+  const fallback = lines.findIndex((line) => line.startsWith(COUNTER_FALLBACK));
+  assert.ok(mark !== -1, 'the control prints its marker');
+  assert.ok(fallback !== -1, 'V8 prints the fallback line for the control');
+  assert.ok(fallback > mark, "the fallback follows the control's marker");
+  assert.ok(lines.includes('RESULT 0 0 false'), 'the control does not match');
+});
+
+test('shipped anchored patterns pass the shape check', () => {
+  const push = patternLists(readFileSync(join(RULES_FOLDER, 'repo-push-verified.md'), 'utf8'), 'repo-push-verified.md');
+  const pushGate = push.gates[0];
+  assert.ok(pushGate !== undefined, 'the push rule has a gate');
+  for (const pattern of shippedPatterns().filter((item) => item.gateOrCommand)) {
+    if (!isAnchored(pattern.source)) {
+      assert.ok(
+        pattern.source === pushGate && pattern.source.startsWith('^'),
+        `${pattern.label} starts at a command position`,
+      );
+      continue;
+    }
+    assert.ok(hasAnchor(pattern.source), `${pattern.label} has the anchor the shape check reads`);
+    assert.deepEqual(shapeReports(pattern.source), [], `${pattern.label} crosses no separator`);
+  }
+  const prefix = guidePrefix();
+  assert.ok(isAnchored(prefix), 'the guide prefix starts at a command position');
+  assert.ok(hasAnchor(prefix), 'the guide prefix has the anchor the shape check reads');
+  assert.deepEqual(shapeReports(prefix), [], 'the guide prefix crosses no separator');
+});
+
+test('copies stay identical', () => {
+  const headReview = patternLists(
+    readFileSync(join(RULES_FOLDER, 'repo-head-review-ready.md'), 'utf8'),
     'repo-head-review-ready.md',
-  ]) {
-    const rule = repoRule(name);
-    for (const pattern of [...rule.gates, ...rule.commands]) {
-      for (const text of texts) {
-        const start = performance.now();
-        const matched = pattern.regex.test(text);
-        const elapsed = performance.now() - start;
-        const label = `${name} on ${JSON.stringify(text.slice(0, 24))}`;
-        assert.equal(matched, false, label);
-        assert.ok(elapsed < 100, `${label} took ${elapsed} ms`);
-      }
+  );
+  const example = patternLists(readFileSync(HEAD_REVIEW_EXAMPLE, 'utf8'), 'the head-review rule example');
+  assert.deepEqual(example.gates, headReview.gates, 'the head-review example gate matches its rule file');
+  assert.deepEqual(example.exempt, headReview.exempt, 'the head-review example exempts match their rule file');
+  assert.equal(GATE_SOURCE, headReview.gates[0], 'GATE_SOURCE matches the head-review rule gate');
+  assert.deepEqual(EXEMPT, headReview.exempt, 'EXEMPT matches the head-review rule exempts');
+  const push = patternLists(readFileSync(join(RULES_FOLDER, 'repo-push-verified.md'), 'utf8'), 'repo-push-verified.md');
+  assert.equal(REPO_PUSH_GATE, push.gates[0], 'REPO_PUSH_GATE matches the push rule gate');
+  assert.equal(REPO_PUSH_EXEMPT, push.exempt[0], 'REPO_PUSH_EXEMPT matches the push rule exempt');
+  assert.equal(
+    readFileSync(REMINDER_TEMPLATE, 'utf8'),
+    readFileSync(join(RULES_FOLDER, 'superspec-reminder.md'), 'utf8'),
+    'the reminder template matches its rule file',
+  );
+  const prefix = guidePrefix();
+  const examples = skillExamplePatterns(fencedBlocks(readFileSync(HOOKED_RULES_GUIDE, 'utf8')));
+  assert.ok(examples.length > 0, 'the guide has example rules');
+  for (const exampleSource of examples) {
+    assert.equal(
+      exampleSource.source.slice(0, prefix.length),
+      prefix,
+      `${exampleSource.label} starts with the guide prefix`,
+    );
+  }
+});
+
+// ---- the rewritten patterns (design D2) --------------------------------------------------------
+
+interface PatternRow {
+  command: string;
+  /** Whether the pattern matches after the rewrite. */
+  matches: boolean;
+  /** A row design D2 says the rewrite changes: the only rows allowed to differ between sources. */
+  changes?: true;
+}
+
+interface PatternTable {
+  kind: 'gate' | 'command' | 'requires';
+  rows: PatternRow[];
+}
+
+// Every command design D2 and the hooked-rules-delivery delta spec name for the 9 rewritten
+// patterns (tasks 5.2 to 5.4). `requires` gates run per segment, as `requiredRules` splits them;
+// every other gate and command runs on the whole masked command.
+const PATTERN_TABLES: Record<string, PatternTable> = {
+  'repo-commit-types.md': {
+    kind: 'gate',
+    rows: [
+      { command: 'pnpm run check && git commit -m "fix: x"', matches: true },
+      { command: 'if git commit -m "fix: x"; then :; fi', matches: true },
+      { command: 'git -c user.name="A B" commit -m "fix: x"', matches: true },
+      { command: 'git -C sub commit -m "fix: x"', matches: true },
+      // Masked: the substitution survives, the quoted text around it does not.
+      { command: 'git -C "$(git rev-parse --show-toplevel)" commit -m x', matches: true },
+      { command: 'git -C $(pwd) commit -m x', matches: true },
+      { command: '(git commit -m x)', matches: true },
+      { command: 'x=$(git commit -m x)', matches: true },
+      { command: 'echo; git commit -m x', matches: true },
+      { command: '`git commit -m x`', matches: true },
+      { command: '/usr/bin/git commit -m x', matches: true },
+      { command: 'nice -n 1 git commit -m x', matches: true },
+      { command: 'timeout 5 git commit -m x', matches: true },
+      { command: 'gh pr create --title x', matches: true },
+      { command: 'gh pr edit', matches: true },
+      { command: 'git log --grep commit', matches: false },
+      { command: 'echo "git log, then pick a commit"', matches: false },
+      {
+        command: 'python3 - <<\'EOF\'\nprint("run git log -S X to find the commit")\nEOF',
+        matches: false,
+      },
+      { command: 'gh pr view', matches: false },
+      { command: 'gh pr createx', matches: false },
+      { command: 'nice -n 1;x git commit', matches: false, changes: true },
+      { command: 'timeout 5;x gh pr create', matches: false, changes: true },
+      { command: 'git -C a;b commit', matches: false, changes: true },
+      { command: 'git\ncommit', matches: false, changes: true },
+      { command: 'git -C x\ncommit', matches: false, changes: true },
+      { command: 'gh pr\ncreate', matches: false, changes: true },
+      { command: 'git -C "$(a; b)" commit', matches: false, changes: true },
+      { command: 'git -c x="a\nb" commit', matches: false, changes: true },
+      { command: 'git -C `pwd` commit', matches: false, changes: true },
+      { command: 'git -c x=a(b) commit', matches: false, changes: true },
+      { command: 'env A=$(b) git commit', matches: true, changes: true },
+      { command: ';a'.repeat(30000), matches: false },
+      { command: '('.repeat(60000), matches: false },
+      { command: `git ${'-c a=b '.repeat(26)}status`, matches: false },
+      { command: `git ${'-c x=" '.repeat(26)}status`, matches: false },
+      { command: `git ${"-c x=' ".repeat(26)}status`, matches: false },
+    ],
+  },
+  'repo-harness-event-contract.md': {
+    kind: 'gate',
+    rows: [
+      { command: 'node scripts/harness-contract.mts acknowledge --note "x"', matches: true },
+      { command: '/usr/bin/node scripts/harness-contract.mts acknowledge', matches: true },
+      { command: 'env A=1 node scripts/harness-contract.mts acknowledge', matches: true },
+      { command: 'node scripts/harness-contract.mts check', matches: false },
+      { command: 'echo "node scripts/harness-contract.mts acknowledge"', matches: false },
+      { command: 'node scripts/harness-contract.mts\nacknowledge', matches: false, changes: true },
+    ],
+  },
+  'repo-harness-tools.md': {
+    kind: 'command',
+    rows: [
+      { command: 'pnpm run build', matches: true },
+      { command: 'pnpm build', matches: true },
+      { command: 'pnpm run harness:update', matches: true },
+      { command: 'pnpm run build\npnpm test', matches: true },
+      { command: 'cd x && pnpm run build', matches: true },
+      { command: 'timeout 5 pnpm run build', matches: true },
+      { command: 'pnpm run check', matches: false },
+      { command: "echo 'pnpm run build'", matches: false },
+      { command: 'pnpm run buildx', matches: false },
+      { command: 'pnpm\nrun build', matches: false, changes: true },
+    ],
+  },
+  'repo-head-review-ready.md': {
+    kind: 'requires',
+    rows: [
+      { command: 'gh pr ready 5', matches: true },
+      { command: 'if gh pr ready 5; then :; fi', matches: true },
+      { command: '`gh pr ready 5`', matches: true },
+      { command: 'x=$(gh pr merge 5 --auto)', matches: true },
+      { command: "gh pr -R 'a/b' merge 5 --auto", matches: true },
+      { command: 'gh -R a/b pr merge 5 --auto', matches: true },
+      { command: 'gh -Ra/b pr merge 5', matches: true },
+      { command: 'gh -R=a/b pr merge 5', matches: true },
+      { command: 'gh -Rowner/repo pr merge 5', matches: true },
+      { command: 'gh -R=owner/repo pr merge 5', matches: true },
+      { command: 'gh -R "$(cat r)" pr merge 5', matches: true },
+      { command: "gh -R 'a/b' pr merge 5", matches: true },
+      { command: 'gh --repo a/b pr ready 5', matches: true },
+      { command: 'gh pr --repo=a/b merge 5', matches: true },
+      { command: 'echo --undo $(gh pr merge 5 --auto)', matches: true },
+      { command: 'gh pr ready 5 --undo', matches: false },
+      { command: '$(gh pr ready 5 --undo)', matches: false },
+      { command: '`gh pr ready 5 --undo`', matches: false },
+      { command: 'gh pr merge 5 --disable-auto', matches: false },
+      { command: 'git commit -m "gh pr ready"', matches: false },
+      { command: 'grep "gh pr merge" notes.md', matches: false },
+      { command: 'gh pr view 5', matches: false },
+      { command: 'gh -R `catr` pr merge 5', matches: false, changes: true },
+      { command: 'gh -R `echo a/b` pr merge 5', matches: false },
+      { command: 'gh -R "$(echo $(x))" pr merge 5', matches: false, changes: true },
+      // The head-review "Long command stays fast" scenario.
+      { command: ';a'.repeat(30000), matches: false },
+      { command: '('.repeat(60000), matches: false },
+      { command: `gh pr ${'-R x '.repeat(26)}`, matches: false },
+    ],
+  },
+  'repo-search-first.md': {
+    kind: 'gate',
+    rows: [
+      { command: 'grep -rn foo .', matches: true },
+      { command: 'grep -Rn foo .', matches: true },
+      { command: 'grep --recursive foo .', matches: true },
+      { command: 'rg foo', matches: true },
+      { command: 'git grep foo', matches: true },
+      { command: '/usr/bin/grep -rn foo', matches: true },
+      { command: '/usr/bin/rg foo', matches: true },
+      { command: 'X=1 grep -rn foo', matches: true },
+      { command: 'X=1 rg foo', matches: true },
+      { command: 'echo; /usr/bin/grep -rn foo', matches: true },
+      { command: 'echo; X=1 grep -rn foo', matches: true },
+      { command: 'echo; /usr/bin/rg foo', matches: true },
+      { command: 'echo; X=1 rg foo', matches: true },
+      { command: '(rg foo)', matches: true },
+      { command: 'grep -n foo .', matches: false },
+      { command: 'echo "grep -rn foo"', matches: false },
+      { command: 'git log --grep foo', matches: false },
+      { command: 'A=x;y rg', matches: false, changes: true },
+      // The search-first value classes add only this anchor's separators (`;`, `&`, `|`), so a quote
+      // is still allowed where the old class allowed it; a quoted value spanning a newline is still
+      // dropped, and a backtick is allowed here because this anchor has none.
+      { command: 'nice -n "" rg x', matches: true },
+      { command: "git --git-dir '' grep x", matches: true },
+      { command: 'git -C "x" grep', matches: true },
+      { command: 'git -C "a\nb" grep', matches: false, changes: true },
+      { command: 'git -C `pwd` grep x', matches: true },
+    ],
+  },
+  'superspec-reminder.md': {
+    kind: 'gate',
+    rows: [
+      { command: 'gh pr create --title x', matches: true },
+      { command: 'gh pr ready', matches: true },
+      { command: 'gh pr view', matches: false },
+      { command: 'gh pr createx', matches: false },
+      { command: 'git status', matches: false },
+      { command: 'gh pr\ncreate', matches: false, changes: true },
+    ],
+  },
+};
+
+const REMINDER_COMMANDS: PatternRow[] = [
+  { command: 'git push origin main', matches: true },
+  { command: 'git push', matches: true },
+  { command: 'git -c x=$(y) push', matches: true },
+  { command: 'x=$(git push)', matches: true },
+  { command: 'echo; git push', matches: true },
+  { command: 'git push --dry-run', matches: true },
+  { command: 'echo git push', matches: false },
+  { command: 'git status; echo push', matches: false },
+  { command: 'git -C a;b push', matches: false, changes: true },
+  { command: 'git -C `pwd` push', matches: false, changes: true },
+  { command: 'env A=$(b) git push', matches: true, changes: true },
+  { command: 'openspec instructions apply --change x', matches: true },
+  { command: 'npx openspec instructions apply', matches: true },
+  { command: 'pnpm exec openspec instructions apply', matches: true },
+  { command: 'cd sub && openspec instructions apply', matches: true },
+  { command: "grep -n 'openspec instructions' README.md", matches: false },
+  { command: 'openspec instructionsx', matches: false },
+];
+
+/** Whether the rule's pattern of the table's kind matches, on the masked command as the handler sees it. */
+function patternMatches(rule: any, kind: PatternTable['kind'], command: string): boolean {
+  if (kind === 'requires') return requiredRules([rule], command).length > 0;
+  const patterns = kind === 'gate' ? rule.gates : rule.commands;
+  const masked = maskCommand(command);
+  return patterns.some((pattern: any) => pattern.regex.test(masked));
+}
+
+// The two runs of this table (tasks 5.2 and 5.3): on the old sources it passed with the `changes`
+// rows flipped, and on the rewritten sources every row asserts `matches` as written.
+test('rewritten patterns match the same commands', () => {
+  const tables: (PatternTable & { name: string })[] = Object.entries(PATTERN_TABLES).map(([name, table]) => ({
+    name,
+    ...table,
+  }));
+  tables.push({ name: 'superspec-reminder.md', kind: 'command', rows: REMINDER_COMMANDS });
+  for (const table of tables) {
+    const rule = repoRule(table.name);
+    for (const row of table.rows) {
+      const label = `${table.name} (${table.kind}): ${JSON.stringify(row.command)}`;
+      assert.equal(patternMatches(rule, table.kind, row.command), row.matches, label);
     }
   }
 });
@@ -787,29 +1331,36 @@ test('a requires gate arms fail-closed before resolving a proof', async () => {
   await control(r);
 });
 
-test('a slow proof denies at the cutoff and leaves no unhandled rejection', async () => {
+test('a slow proof denies at the cutoff and leaves no unhandled rejection', { timeout: HANG_GUARD_MS }, async () => {
   const r = await repo();
   const unhandled: any = [];
   const onUnhandled = (reason: any) => unhandled.push(reason);
   process.on('unhandledRejection', onUnhandled);
-  let lateDone: any;
-  const lateSettled = new Promise((resolve) => (lateDone = resolve));
+  const clock = fakeClock(Date.now());
   try {
-    const started = Date.now();
-    const out = await call(gatedHandler([pushRule()]), r, shellBefore('git push'), {
-      deadline: Date.now() + 2500,
+    let settled = false;
+    let late = false;
+    const pending = call(gatedHandler([pushRule()], { clock }), r, shellBefore('git push'), {
+      deadline: clock.now() + 2500,
       proof: () =>
-        sleep(4000).then(() => {
-          lateDone();
-          return proofFailed;
-        }),
-    });
-    const elapsed = Date.now() - started;
+        new Promise<string>((_resolve, reject) =>
+          clock.setTimer(() => {
+            late = true;
+            reject(new Error('the late proof failed'));
+          }, 4000),
+        ),
+    }).finally(() => (settled = true));
+    await untilPending(clock, 2); // the handler's cutoff and the proof's own timer
+    await clock.advance(2500 - PROOF_RESERVE_MS - 1);
+    assert.equal(settled, false, 'the call waits for the proof until the cutoff');
+    await clock.advance(1);
+    assert.equal(settled, true, 'the call returns at the cutoff');
+    const out = await pending;
     assert.ok(out.deny.includes('verify-pass: proof timed out'), out.deny);
-    assert.ok(elapsed >= 800 && elapsed < 2500, `denied at the cutoff (${elapsed} ms)`);
+    assert.equal(late, false, 'the proof is still pending when the gate denies');
     const snapshot = readFileSync(ledgerPath(r));
-    await lateSettled;
-    await sleep(50); // a turn for any handler attached to the late result
+    await clock.advance(4000);
+    assert.equal(late, true, 'the proof settled late');
     assert.deepEqual(readFileSync(ledgerPath(r)), snapshot, 'the late proof wrote nothing');
     assert.deepEqual(unhandled, [], 'the late settle rejected nothing');
   } finally {
@@ -993,7 +1544,7 @@ import handler from ${JSON.stringify(pathToFileURL(join(ASSETS.hookedRules, 'han
 export default {
   name: 'hooked-rules',
   events: [...handler.events],
-  timeouts: handler.timeouts,
+  timeouts: { 'tool.before': ${HANG_GUARD_MS} },
   manual: handler.manual,
   handle(event, ctx) {
     return handler.handle(event, { ...ctx, proof: () => process.exit(1) });
@@ -1011,11 +1562,11 @@ test('a worker exit after arming denies through the runtime', async () => {
   const toolDir = join(r.dir, '.agents', 'harness', 'exit-probe');
   mkdirSync(toolDir, { recursive: true });
   writeFileSync(join(toolDir, 'handler.mjs'), EXIT_PROOF);
-  const probe = await startWorker(toolDir, { tool: 'exit-probe' });
+  const probe = await startWorker(toolDir, { tool: 'exit-probe', loadBudgetMs: HANG_GUARD_MS });
   try {
     const out = await createRuntime({ repoRoot: r.dir, host: 'claude-code', handlers: [probe] }).dispatch(
       structuredClone(shellBefore('git push')),
-      { sessionId: 's1', agentId: 'main', hostDeadline: Date.now() + 10000 },
+      { sessionId: 's1', agentId: 'main', hostDeadline: Date.now() + HANG_GUARD_MS },
     );
     assert.ok(out.deny?.startsWith('Push rule.\n\nhooked-rules could not check verify-pass'), out.deny);
   } finally {
@@ -1204,19 +1755,22 @@ test('an aborted call or a passed deadline records nothing', async () => {
   assert.equal(readFileSync(ledgerPath(late), 'utf8'), JSON.stringify(empty()));
 });
 
-test('a shell event that matches no rule skips the lock instead of waiting for it', async () => {
+test('a shell event that matches no rule skips the lock instead of waiting for it', {
+  timeout: HANG_GUARD_MS,
+}, async () => {
   const r = await repo({ '.agents/hooked-rules/commit.md': RULE(`gates: ["${COMMIT_FILE}"]`, 'Commit types.\n') });
   mkdirSync(stateDirOf(r), { recursive: true });
-  const held = holdLock(r);
-  try {
-    const started = Date.now();
-    assert.equal(await call(h, r, shellAfter('echo hi')), null);
-    const elapsed = Date.now() - started;
-    assert.ok(elapsed < 500, `the unlocked decision skipped the held lock (${elapsed} ms)`);
-    assert.equal(existsSync(ledgerPath(r)), false, 'nothing is written');
-  } finally {
-    rmSync(held, { recursive: true, force: true });
-  }
+  const attempts: string[] = [];
+  // A lock that another dispatch holds for the whole call: it is never granted.
+  const lock = {
+    acquire: async (dir: string) => {
+      attempts.push(dir);
+      return null;
+    },
+  };
+  assert.equal(await call(h, r, shellAfter('echo hi'), { lock }), null);
+  assert.deepEqual(attempts, [], 'the unlocked decision never asks for the held lock');
+  assert.equal(existsSync(ledgerPath(r)), false, 'nothing is written');
 });
 
 test('a held lock returns a moment without recording', async () => {
@@ -1381,7 +1935,7 @@ test('a stray FIFO on the lock path is taken over without being read', async (t)
     if (existsSync(dir + '/ledger.lock')) process.exit(3);
   `;
   execFileSync(process.execPath, ['--input-type=module', '-e', script], {
-    timeout: 10000,
+    timeout: HANG_GUARD_MS,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   assert.equal(existsSync(lockPath(r)), false, 'the stray artifact is unlinked, not left behind');
@@ -1460,7 +2014,9 @@ test('a compaction logged by bump voids the delivered entry', async () => {
   assert.deepEqual(await call(h, r, skill('s')), { context: 'Apply.' }, 'the rule delivers again');
 });
 
-test('a compaction advances the generation while a ledger operation still waits for its lock', async () => {
+test('a compaction advances the generation while a ledger operation still waits for its lock', {
+  timeout: HANG_GUARD_MS,
+}, async () => {
   const r = await repo();
   const dir = stateDirOf(r);
   mkdirSync(dir, { recursive: true });
@@ -1473,14 +2029,9 @@ test('a compaction advances the generation while a ledger operation still waits 
     lock: { acquire: () => blocked },
   });
   try {
-    let done = false;
-    const bumped = bump(dir, { deadline: Date.now() + 5000 }).then(() => {
-      done = true;
-    });
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    assert.equal(done, true, 'bump does not wait behind the ledger queue');
+    // A bump that queued behind the ledger operation would never settle: the test's timeout is the guard.
+    await bump(dir, { deadline: Date.now() + HANG_GUARD_MS });
     assert.equal(readLedger(dir).generation, 1, 'the compaction advanced the generation');
-    await bumped;
   } finally {
     release(null);
     await pending;
@@ -1551,7 +2102,7 @@ test('a retired worker releases its ledger lock so a replacement worker can writ
   mkdirSync(toolDir, { recursive: true });
   writeFileSync(join(toolDir, 'handler.mjs'), LOCKER);
 
-  const first = await startWorker(toolDir, { tool: 'locker' });
+  const first = await startWorker(toolDir, { tool: 'locker', loadBudgetMs: HANG_GUARD_MS });
   const [gen] = first.workerGens();
   const held = first.handle({ type: 'turn.end', hold: true }, context(r, { stateDir })).catch(() => {});
   try {
@@ -1559,9 +2110,12 @@ test('a retired worker releases its ledger lock so a replacement worker can writ
     // Retiring the generation terminates the blocked worker and releases the lock it held. The host
     // pid of the worker is the test process's, so a pid-keyed local lock would stay live forever.
     await terminateWorker(gen);
-    const second = await startWorker(toolDir, { tool: 'locker' });
+    const second = await startWorker(toolDir, { tool: 'locker', loadBudgetMs: HANG_GUARD_MS });
     try {
-      const out = await second.handle({ type: 'turn.end' }, context(r, { stateDir, deadline: Date.now() + 10000 }));
+      const out = await second.handle(
+        { type: 'turn.end' },
+        context(r, { stateDir, deadline: Date.now() + HANG_GUARD_MS }),
+      );
       assert.deepEqual(out, { context: 'wrote' });
       assert.deepEqual(readLedger(stateDir).reported, ['replacement']);
     } finally {
@@ -1573,62 +2127,43 @@ test('a retired worker releases its ledger lock so a replacement worker can writ
   }
 });
 
-// A worker that holds the shared gate lock for a fixed time, so a real hooked-rules worker meets a
-// busy supervisor lock and must retry rather than drop the gate.
-const HOLDER = `
-import { writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { withLedger } from ${JSON.stringify(LOCKER_URL)};
-export default {
-  name: 'holder',
-  events: ['turn.end'],
-  async handle(event, ctx) {
-    await withLedger(ctx.stateDir, () => {
-      writeFileSync(join(ctx.stateDir, 'held'), 'held');
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, event.holdMs ?? 500);
-      return null;
-    }, { lock: ctx.lock });
-    return null;
-  },
-};
-`;
+// The ledger's retry interval for a busy supervisor lock (`RETRY_MS` in lib/ledger.mts).
+const LOCK_RETRY_MS = 20;
 
-test('a contended supervisor lock is retried so the gate still denies within the wait', async () => {
+test('a contended supervisor lock is retried so the gate still denies within the wait', {
+  timeout: HANG_GUARD_MS,
+}, async () => {
   const r = await repo({ '.agents/hooked-rules/commit.md': RULE(`gates: ["${COMMIT_FILE}"]`, 'Commit types.\n') });
-  const stateDir = stateDirOf(r);
-  mkdirSync(stateDir, { recursive: true });
-  const toolDir = join(r.dir, '.agents', 'harness', 'holder');
-  mkdirSync(toolDir, { recursive: true });
-  writeFileSync(join(toolDir, 'handler.mjs'), HOLDER);
+  mkdirSync(stateDirOf(r), { recursive: true });
+  const clock = fakeClock(Date.now());
+  const handler = createHookedRulesHandler({ clock });
+  // The supervisor's lock, busy with another dispatch until the test frees it.
+  let busy = true;
+  let attempts = 0;
+  const lock = {
+    acquire: async () => {
+      attempts += 1;
+      return busy ? null : { release: async () => {} };
+    },
+  };
+  const commit = (message: string) =>
+    call(handler, r, shellBefore(`git commit -m "${message}"`), { lock, deadline: clock.now() + 5000 });
 
-  const holder = await startWorker(toolDir, { tool: 'holder' });
-  const rules = await startWorker(ASSETS.hookedRules, { tool: 'hooked-rules' });
-  try {
-    const held = holder.handle(
-      { type: 'turn.end', holdMs: 500 },
-      context(r, { stateDir, deadline: Date.now() + 10000 }),
-    );
-    await until(() => existsSync(join(stateDir, 'held')), 10000, 'the other worker holds the gate lock');
-    const started = Date.now();
-    const first = await rules.handle(
-      shellBefore('git commit -m "x"'),
-      context(r, { stateDir, deadline: Date.now() + 5000 }),
-    );
-    const elapsed = Date.now() - started;
-    assert.deepEqual(first, { deny: 'Commit types.' }, 'the gate is not skipped while the lock is busy');
-    assert.ok(elapsed >= 400 && elapsed < 3000, `the retry waits for the holder then denies (${elapsed} ms)`);
-    assert.equal(storedLedger(r).entries['commit.md'].state, 'pending', 'the denial is recorded under the lock');
-    await held;
-    const retry = await rules.handle(
-      shellBefore('git commit -m "y"'),
-      context(r, { stateDir, deadline: Date.now() + 5000 }),
-    );
-    assert.equal(retry, null, 'the retry passes');
-    assert.equal(storedLedger(r).entries['commit.md'].state, 'delivered');
-  } finally {
-    await rules.close();
-    await holder.close();
-  }
+  let settled = false;
+  const first = commit('x').finally(() => (settled = true));
+  await until(() => attempts > 0, HANG_GUARD_MS, 'the gate to ask for the busy lock');
+  await clock.advance(LOCK_RETRY_MS);
+  assert.equal(attempts, 2, 'a busy lock is asked for again after the retry interval');
+  assert.equal(settled, false, 'the gate is not skipped while the lock is busy');
+  assert.equal(existsSync(ledgerPath(r)), false, 'nothing is written without the lock');
+  busy = false;
+  await clock.advance(LOCK_RETRY_MS);
+  assert.equal(settled, true, 'the next retry wins the freed lock');
+  assert.deepEqual(await first, { deny: 'Commit types.' });
+  assert.equal(storedLedger(r).entries['commit.md'].state, 'pending', 'the denial is recorded under the lock');
+
+  assert.equal(await commit('y'), null, 'the retry passes');
+  assert.equal(storedLedger(r).entries['commit.md'].state, 'delivered');
 });
 
 test('a denial recorded after a compaction is confirmed by its retry in the same generation', async () => {
@@ -1735,9 +2270,9 @@ test('a compaction logs only a timestamp sampled before its final deadline check
     const before = readFileSync(ledgerPath(r), 'utf8');
     const real = Date.now;
     const start = real.call(Date);
-    // First check, the value sampled for the payload and final check, then a re-read the old code
-    // made after the check. The deadline sits between the sampled value and that late re-read.
-    const stamps = [start, start + 10, start + 99];
+    // The first check, the value sampled for the payload and the final check read the clock in turn.
+    // All three are before the deadline, so the line keeps the sampled value, never the later reading.
+    const stamps = [start, start + 10, start + 40];
     let reads = 0;
     Date.now = () => stamps[Math.min(reads++, stamps.length - 1)];
     try {
@@ -1750,6 +2285,21 @@ test('a compaction logs only a timestamp sampled before its final deadline check
       .filter((line) => line.trim() !== '');
     assert.deepEqual(lines, [String(start + 10)], `${event.type} logged the sampled time, never a later one`);
     assert.equal(readFileSync(ledgerPath(r), 'utf8'), before, `${event.type} wrote no ledger`);
+
+    // The final check reads the clock itself: a reading past the deadline stops the append.
+    let late = 0;
+    const passing = [start, start + 10, start + 99];
+    Date.now = () => passing[Math.min(late++, passing.length - 1)];
+    try {
+      assert.equal(await call(h, r, event, { deadline: start + 50 }), null);
+    } finally {
+      Date.now = real;
+    }
+    assert.equal(
+      readFileSync(join(stateDirOf(r), COMPACTIONS_FILE), 'utf8'),
+      `${start + 10}\n`,
+      `${event.type} logged nothing past its deadline`,
+    );
   }
 });
 
