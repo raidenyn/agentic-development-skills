@@ -13,6 +13,8 @@ import { readBoardItems } from './board.mts';
 import type {
   BoardItem,
   BoardRead,
+  ClaimFacts,
+  FieldIds,
   ItemRead,
   Op,
   PauseInfo,
@@ -583,6 +585,267 @@ test('the attempts-used-up notice is not sent when the run moved on', async () =
   seed(w, [claimed()]);
   runIn(w, { status: 'running', end: null });
   const board = await boardOf(w);
+  const read1 = readOf(board, {
+    runs: [run({ status: 'stopped' })],
+    records: [{ runId: 'run-1', record: record({ stopCode: 'turn-failed' }) }],
+  });
+
+  await driven(w, endedRuns(ctxFor(w, board, [read1], recorder().gate)));
+
+  assert.deepEqual(w.sent, []);
+});
+
+// ---- the release, the settle dispatch and the paused cancel (Critical 1, Important 1, 5, 6, 10, 11) ----
+
+/** A record whose claim is established and whose release has already begun, with the fields the release clears. */
+function begunRecord(over: Partial<RunRecord> = {}): RunRecord {
+  return record({
+    claim: 'complete',
+    outcome: 'stopped',
+    stopCode: 'turn-failed',
+    release: {
+      baseline: {
+        snapshot: {
+          assignees: [AGENT],
+          status: 'In progress',
+          statusStamp: READY,
+          attempt: 1,
+          runPhase: 'plan',
+          runThread: null,
+          branches: [],
+        },
+        acquired: ['assign', 'status', 'attempt', 'phase'],
+      },
+      writes: ['r2', 'r3', 'r4a', 'r4b', 'r6'],
+      entries: [],
+      stamp: null,
+    },
+    ...over,
+  });
+}
+
+/** The claim fields the release's own facts must match, built from the board of the world. */
+function factsOfBoard(board: BoardRead): ClaimFacts {
+  const item = board.items[0]!;
+  return {
+    itemId: item.id,
+    issueId: item.content.id,
+    projectId: board.ref.id,
+    repo: REPO,
+    owner: 'raidenyn-shadow',
+    issue: ISSUE,
+    attempt: 1,
+    agent: AGENT,
+    defaultBranch: 'main',
+    branch: 'feat/1-greet',
+    launchKey: KEY,
+    project: '/work/r',
+    fields: board.fields as FieldIds,
+    revision: { bodySha256: 'sha', lastEditId: null },
+    before: {
+      assignees: [],
+      status: 'Ready',
+      statusStamp: READY,
+      attempt: null,
+      runPhase: null,
+      runThread: null,
+      branches: [],
+    },
+  };
+}
+
+test('Critical 1: a cancel whose end is not confirmed releases nothing', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { issue: { assignees: [] }, fields: { runPhase: { name: 'plan' } } })]);
+  const open = runIn(w, {
+    status: 'paused',
+    detail: 'claim-branch: the branch could not be created',
+    end: null,
+    pauses: 3,
+    resumesAt: null,
+    updatedAt: pause(61).failedAt,
+  });
+  w.failures.add('cancel-late');
+  const board = await boardOf(w);
+  const record1 = record({
+    outcome: undefined,
+    claim: 'partial',
+    acquired: ['assign', 'status'],
+    facts: factsOfBoard(board),
+  });
+  w.store.values.set('project-conductor/run/run-1', record1);
+  const read1 = readOf(board, {
+    runs: [run({ id: 'run-1', status: 'paused', detail: open.detail })],
+    records: [{ runId: 'run-1', record: record1 }],
+    pause: pause(61),
+  });
+
+  await driven(w, endedRuns(ctxFor(w, board, [read1])));
+
+  // The cancel reached the run, but the run has not ended: no field is released and no progress is stored.
+  assert.equal(open.status, 'paused');
+  assert.deepEqual(w.gh.writes(), []);
+  assert.equal((w.store.values.get('project-conductor/run/run-1') as RunRecord).release, undefined);
+});
+
+test('Important 5: a begun release is resumed before the stop code decides', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { fields: { runThread: null } })]);
+  runIn(w, { status: 'stopped' });
+  const board = await boardOf(w);
+  const record1 = begunRecord({ facts: factsOfBoard(board) });
+  w.store.values.set('project-conductor/run/run-1', record1);
+  w.state.now = '2026-12-13T07:00:02Z';
+  const read1 = readOf(board, { runs: [run({ status: 'stopped' })], records: [{ runId: 'run-1', record: record1 }] });
+  const { gate, seen } = recorder();
+
+  await driven(w, endedRuns(ctxFor(w, board, [read1], gate)));
+
+  // The begun release goes on: its Status is cleared and renewed, and the dead item reaches no gate.
+  assert.deepEqual(seen, []);
+  assert.ok(w.gh.writes().length > 0, 'the release wrote nothing');
+  assert.equal(w.state.item.fields.status?.name, 'Ready');
+  assert.equal((w.store.values.get('project-conductor/run/run-1') as RunRecord).release?.done, 'released');
+});
+
+test('Important 6: a paused cancel is not issued once the run resumed', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { issue: { assignees: [] } })]);
+  runIn(w, {
+    status: 'running',
+    detail: undefined,
+    end: null,
+    pauses: 3,
+    resumesAt: null,
+    updatedAt: pause(61).failedAt,
+  });
+  const board = await boardOf(w);
+  const record1 = record({ outcome: undefined, claim: 'partial', acquired: ['assign'], facts: factsOfBoard(board) });
+  w.store.values.set('project-conductor/run/run-1', record1);
+  const read1 = readOf(board, {
+    runs: [run({ status: 'paused', detail: 'claim-branch: the branch could not be created' })],
+    records: [{ runId: 'run-1', record: record1 }],
+    pause: pause(61),
+  });
+
+  await driven(w, endedRuns(ctxFor(w, board, [read1])));
+
+  assert.equal(w.store.values.get('project-conductor/cancel/run-1'), undefined);
+  assert.equal(w.runs.get('run-1')?.status, 'running');
+});
+
+test('Important 6: a paused run with no record is still cancelled with released', async () => {
+  const w = world();
+  seed(w, [
+    claimed(ISSUE, {
+      issue: { assignees: [] },
+      fields: { status: { name: 'Ready', updatedAt: READY }, attempt: null, runPhase: null },
+    }),
+  ]);
+  const open = runIn(w, {
+    status: 'paused',
+    detail: 'claim-assign: the agent could not be assigned',
+    end: null,
+    pauses: 3,
+    resumesAt: null,
+    updatedAt: pause(61).failedAt,
+  });
+  const board = await boardOf(w);
+  const read1 = readOf(board, {
+    runs: [run({ status: 'paused', detail: open.detail })],
+    records: [],
+    pause: pause(61),
+  });
+
+  await driven(w, endedRuns(ctxFor(w, board, [read1])));
+
+  assert.deepEqual(w.store.values.get('project-conductor/cancel/run-1'), { purpose: 'released', nonce: 'nonce-1' });
+  assert.equal(open.status, 'cancelled');
+  assert.deepEqual(w.gh.writes(), []);
+});
+
+test('Important 10: a stopped run with no record still gets its notice only', async () => {
+  const w = world();
+  withThread(w);
+  seed(w, [claimed()]);
+  runIn(w, { status: 'stopped' });
+  const board = await boardOf(w);
+  const read1 = readOf(board, { runs: [run({ status: 'stopped' })], records: [] });
+  const { gate, seen } = recorder();
+
+  await driven(w, endedRuns(ctxFor(w, board, [read1], gate)));
+
+  assert.equal(w.sent.length, 1);
+  assert.match(w.sent[0]!.text, /Reason: stopped\./);
+  assert.deepEqual(seen, []);
+  assert.deepEqual(w.gh.writes(), []);
+});
+
+test('Important 11: a guard stop\u2019s notice names the fact that differed', async () => {
+  const w = world();
+  withThread(w);
+  seed(w, [claimed()]);
+  runIn(w, { status: 'stopped' });
+  const board = await boardOf(w);
+  const read1 = readOf(board, {
+    runs: [run({ status: 'stopped' })],
+    records: [
+      {
+        runId: 'run-1',
+        record: record({ stopCode: 'guard', stopReason: 'Run thread thread-1 is titled something else' }),
+      },
+    ],
+  });
+
+  await driven(w, endedRuns(ctxFor(w, board, [read1])));
+
+  assert.equal(w.sent.length, 1);
+  assert.match(w.sent[0]!.text, /Run thread thread-1 is titled something else/);
+});
+
+test('Important 15: a stopped thread whose blocked label is gone and whose Stuck verdict is dead reaches the gate', async () => {
+  const w = world();
+  withThread(w);
+  seed(w, [claimed()]);
+  runIn(w, { status: 'stopped' });
+  const { gate, seen } = recorder();
+  const board = await boardOf(w);
+  const read1 = readOf(board, {
+    runs: [run({ status: 'stopped' })],
+    records: [{ runId: 'run-1', record: record({ stopCode: 'thread-stopped' }) }],
+    labelEvents: [{ actor: 'o', label: BLOCKED, action: 'unlabeled', createdAt: '2026-12-13T08:00:00Z' }],
+  });
+
+  await driven(w, endedRuns(ctxFor(w, board, [read1], gate, () => 'dead')));
+
+  assert.deepEqual(seen, [board.items[0]!.id]);
+});
+
+test('Important 15: the paused notice is not sent once the run started running again', async () => {
+  const w = world();
+  withThread(w);
+  seed(w, [claimed()]);
+  runIn(w, { status: 'running', end: null });
+  const board = await boardOf(w);
+  const read1 = readOf(board, {
+    runs: [run({ status: 'paused', detail: 'claim-branch: the branch could not be created' })],
+    records: [{ runId: 'run-1', record: record({ outcome: undefined, claim: 'complete' }) }],
+    pause: pause(30),
+  });
+
+  await driven(w, endedRuns(ctxFor(w, board, [read1])));
+
+  assert.deepEqual(w.sent, []);
+});
+
+test('Important 15: the attempts-used-up notice is not sent after a board rename', async () => {
+  const w = world();
+  w.state.readme = w.state.readme.replace('conductor: server:env-1', 'conductor: server:env-1\nmaxAttempts: 1');
+  withThread(w);
+  seed(w, [claimed()]);
+  runIn(w, { status: 'stopped' });
+  const board = await boardOf(w);
+  w.state.hooks = { 'readme-node': (s) => (s.readme = README.replace('server:env-1', 'server:env-2')) };
   const read1 = readOf(board, {
     runs: [run({ status: 'stopped' })],
     records: [{ runId: 'run-1', record: record({ stopCode: 'turn-failed' }) }],

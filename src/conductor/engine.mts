@@ -14,9 +14,10 @@ import type {
   RunsReader,
   SchemaApi,
   Store,
+  WaitingFor,
 } from './lib/conductor.types.mts';
 import { decodeLedger, emptyLedger, ledgerKey, onEndAction, releaseOnCancel } from './lib/ledger.mts';
-import { stateWriter, writeEnd } from './lib/run-record.mts';
+import { patchRecord, stateWriter, writeEnd } from './lib/run-record.mts';
 import { keeperResultSchema, switchResultSchema, taskResultSchema } from './lib/result.mts';
 
 /** The host globals; read only inside functions the engine calls. */
@@ -329,14 +330,30 @@ function* askOp(op: Extract<Op, { op: 'ask' }>, { g }: EngineCtx): Generator<unk
   return orNull(g, answer);
 }
 
-function* waitOp(op: Extract<Op, { op: 'wait' }>, { g }: EngineCtx): Generator<unknown, unknown, unknown> {
+/** Marks the run's record with the wait it is in, or clears it; a failed write is not the wait's failure. */
+function* markWaiting(
+  g: EngineGlobals,
+  runId: string,
+  waiting: WaitingFor | undefined,
+): Generator<unknown, void, unknown> {
+  yield withIo(g, async (io) => {
+    await patchRecord(io.store, runId, { waiting });
+    return null;
+  });
+}
+
+function* waitOp(op: Extract<Op, { op: 'wait' }>, { g, runId }: EngineCtx): Generator<unknown, unknown, unknown> {
+  if (op.waiting !== undefined) yield* markWaiting(g, runId, op.waiting);
   const signal = yield* g.T3.wait(op.name, { returns: g.Schema.Unknown, channel: op.channel, timeout: op.timeout });
+  if (op.waiting !== undefined) yield* markWaiting(g, runId, undefined);
   return orNull(g, signal);
 }
 
-function* prWaitOp(op: Extract<Op, { op: 'prWait' }>, { g }: EngineCtx): Generator<unknown, unknown, unknown> {
+function* prWaitOp(op: Extract<Op, { op: 'prWait' }>, { g, runId }: EngineCtx): Generator<unknown, unknown, unknown> {
+  if (op.waiting !== undefined) yield* markWaiting(g, runId, op.waiting);
   const pr = { project: op.project, url: op.url };
   const standing = yield* g.T3.pullRequests.wait(op.name, pr, { until: op.until, timeout: op.timeout });
+  if (op.waiting !== undefined) yield* markWaiting(g, runId, undefined);
   return orNull(g, standing);
 }
 

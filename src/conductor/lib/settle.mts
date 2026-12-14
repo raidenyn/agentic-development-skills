@@ -1,10 +1,13 @@
+import { rereadIssue } from './board.mts';
 import { decodeJson } from './github.mts';
 import { classify, currentClaim } from './classify.mts';
+import { readRecord } from './run-record.mts';
 import { attempt, isFailure } from './ops.mts';
 import { stillOurs } from './preflight.mts';
 import { organize } from './keeper.mts';
 import { issueName, launchKeyOf, isPlanningItem, launchSearch, readThreadState } from './repair.mts';
-import { boardKey } from './run-key.mts';
+import { boardKey, canonicalBoard } from './run-key.mts';
+import { TASK_WORKFLOW } from './server.mts';
 import { writeStop } from './stop.mts';
 import type {
   BoardItem,
@@ -302,6 +305,39 @@ function* withoutThread(ctx: TickCtx, read: ItemRead): Generator<Op, SettleResul
   if (state.state !== 'CLOSED') return { issue, action: 'none' };
   const reason = state.stateReason === null ? '' : ` (${state.stateReason})`;
   return { issue, action: 'cancelled', detail: `the item run closed without a thread${reason}` };
+}
+
+/** The board's canonical URL, as the run list tags its runs. */
+function boardTag(ctx: TickCtx): string {
+  return canonicalBoard(ctx.board.ref.url)?.url ?? ctx.board.ref.url;
+}
+
+/**
+ * Settle's work for an item the owner table has just cancelled: the issue, the run's record and the run list read
+ * fresh, then the same rules as the phase would have applied had the run ended before this tick began.
+ */
+export function* settleAfterCancel(
+  ctx: TickCtx,
+  read: ItemRead,
+  runId: string,
+): Generator<Op, SettleResult | null, unknown> {
+  const fresh = yield* attempt(`${settleSubject(ctx, read.item)} after-cancel`, async (io) => {
+    const { items } = await rereadIssue(
+      ctx.deps.gh,
+      read.item.content.repository.nameWithOwner,
+      read.item.content.number,
+      ctx.board.ref.id,
+    );
+    const item = items.length === 1 ? items[0]! : null;
+    if (item === null) return { item: null, record: null, runs: [] };
+    const record = await readRecord(io.store, runId);
+    const runs = await io.runs({ workflow: TASK_WORKFLOW, tag: boardTag(ctx), statuses: [] });
+    return { item, record, runs };
+  });
+  if (isFailure(fresh) || fresh.item === null) return null;
+  const records = read.records.filter((entry) => entry.runId !== runId);
+  if (fresh.record !== null) records.push({ runId, record: fresh.record });
+  return yield* settleOne(ctx, { ...read, item: fresh.item, records, runs: fresh.runs });
 }
 
 /** Settles one thread with the keeper turn, unless it is already settled; `undone` leaves the item for the next tick. */

@@ -69,14 +69,23 @@ export async function threadShow(t3, id, messages = 4) {
   };
 }
 
-/** The pause facts of one paused run, as `t3 workflow show --json` reports them; null when the answer lacks them. */
+/** Whether the value is a timestamp, as the engine prints one; an unparsable stamp decides nothing. */
+function isTimestamp(value) {
+  return typeof value === 'string' && value !== '' && Number.isFinite(Date.parse(value));
+}
+
+/**
+ * The pause facts of one paused run, as `t3 workflow show --json` reports them; null when the answer lacks them or
+ * `resumesAt` is neither an explicit null nor a timestamp, since unknown retry information must decide nothing.
+ */
 export async function pauseOf(t3, runId) {
   const name = 't3 workflow show';
   const body = decodeJson(name, await t3(['workflow', 'show', runId, '--json']));
   const pauses = typeof body?.pauses === 'number' && Number.isInteger(body.pauses) ? body.pauses : null;
-  const failedAt = typeof body?.updatedAt === 'string' && body.updatedAt !== '' ? body.updatedAt : null;
-  if (pauses === null || failedAt === null) return null;
-  return { pauses, resumesAt: typeof body?.resumesAt === 'string' ? body.resumesAt : null, failedAt };
+  if (pauses === null || !isTimestamp(body?.updatedAt)) return null;
+  if (body?.resumesAt === null) return { pauses, resumesAt: null, failedAt: body.updatedAt };
+  if (!isTimestamp(body?.resumesAt)) return null;
+  return { pauses, resumesAt: body.resumesAt, failedAt: body.updatedAt };
 }
 
 /** The ids of the active threads of the project folder whose title is exactly `title`. */

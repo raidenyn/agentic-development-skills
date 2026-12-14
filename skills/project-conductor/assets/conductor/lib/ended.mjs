@@ -1,13 +1,15 @@
 // Generated from src/conductor/lib/ended.mts by scripts/build.mts. Do not edit.
+import { rereadIssue } from './board.mjs';
 import { cancelWith } from './cancel.mjs';
-import { classify, currentClaim, openRun } from './classify.mjs';
+import { classify, currentClaim, launchOf, openRun } from './classify.mjs';
 import { leftoverRelease } from './leftover.mjs';
 import { notify } from './owner.mjs';
 import { attempt, awaitEnd, isFailure } from './ops.mjs';
 import { stillOurs } from './preflight.mjs';
-import { STOP_CODES } from './run-record.mjs';
+import { readRecord, STOP_CODES } from './run-record.mjs';
 import { boardKey, canonicalBoard } from './run-key.mjs';
 import { pauseOf, TASK_WORKFLOW } from './server.mjs';
+import { settleAfterCancel } from './settle.mjs';
 
 /** The pause limit: 60 minutes after the run's last failed attempt, once the engine's retries are used up. */
 const PAUSE_LIMIT_MS = 60 * 60 * 1000;
@@ -36,9 +38,34 @@ export function judgedRun(read) {
     return { run: run ?? endedRunOf(current.runId, current.record), record: current.record };
   }
   const open = openRun(read);
-  if (open === null || open.status !== 'paused') return null;
-  const record = read.records.find((candidate) => candidate.runId === open.id)?.record ?? null;
-  return { run: open, record };
+  if (open !== null) {
+    if (open.status !== 'paused') return null;
+    const record = read.records.find((candidate) => candidate.runId === open.id)?.record ?? null;
+    return { run: open, record };
+  }
+  const ended = endedWithoutRecord(read);
+  return ended === null ? null : { run: ended, record: null };
+}
+
+/**
+ * A run of the item's current attempt that ended with no record at all: nothing explains it, so the ended rules may
+ * still send its notice only. A run whose record another claim owns is left alone.
+ */
+function endedWithoutRecord(read) {
+  const attempt = read.item.attempt?.number ?? 1;
+  const found = read.runs.find(
+    (run) =>
+      ENDED_STATUSES.includes(run.status) &&
+      (launchOf(run)?.attempt ?? null) === attempt &&
+      !read.records.some((entry) => entry.runId === run.id),
+  );
+  return found ?? null;
+}
+
+/** The record of a begun leftover release, whose progress the tick resumes before any other rule on this tick. */
+function begunRelease(record) {
+  if (record === null || record.release === undefined || record.release.done !== undefined) return null;
+  return record;
 }
 
 /** The run of a record that the run list no longer names: its status is the outcome the record wrote. */
@@ -174,6 +201,12 @@ function* sendNotice(ctx, read, judged, reason, need, text) {
   return !isFailure(value) && value.sent === 'sent' ? 'sent' : 'skipped';
 }
 
+/** The text the stopped notice quotes: the reason the run recorded, or the code when it recorded none. */
+function stopText(record) {
+  if (record?.stopReason !== undefined && record.stopReason !== '') return `the run stopped: ${record.stopReason}`;
+  return `the run stopped: ${record?.stopCode ?? 'an unreadable reason'}`;
+}
+
 /** The stop or pause notice of a run, the one notice its state always sends before any other decision. */
 function* stateNotice(ctx, read, judged) {
   if (judged.run.status === 'paused') {
@@ -182,14 +215,13 @@ function* stateNotice(ctx, read, judged) {
     return;
   }
   if (judged.record?.outcome !== 'stopped' && judged.run.status !== 'stopped') return;
-  const code = judged.record?.stopCode ?? 'an unreadable reason';
   yield* sendNotice(
     ctx,
     read,
     judged,
     NOTICES.stopped,
     'the owner decides whether to restart it',
-    `the run stopped: ${code}`,
+    stopText(judged.record),
   );
 }
 
@@ -207,22 +239,68 @@ function* attemptsNotice(ctx, read, judged) {
   yield* sendNotice(ctx, read, judged, NOTICES.attempts, 'the owner restarts it or closes the item', text);
 }
 
-/** The ended run's claim given back: a paused run cancelled with `released` first, then the leftover release. */
-function* releaseEnded(ctx, read, judged) {
-  if (judged.record === null) return;
-  if (judged.run.status === 'paused') {
-    const name = `release ${read.item.content.repository.nameWithOwner}#${read.item.content.number} ${boardKey(ctx.board.ref.url)}`;
-    const cancelled = yield* cancelWith(name, judged.run.id, 'released', ctx.deps.nonce());
-    if (!cancelled) return;
-    yield* awaitEnd(`${name} wait`, { runId: judged.run.id, minutes: 1 });
-  }
-  yield* leftoverRelease(ctx, judged.run.id, judged.record);
+/** Whether the paused run still waits, past the pause limit, on a board that still names this server. */
+async function pauseHolds(ctx, io, run) {
+  if (!(await stillOurs(ctx.deps, ctx.board.ref.id))) return false;
+  const runs = await io.runs({ workflow: TASK_WORKFLOW, tag: boardTag(ctx), statuses: [] });
+  const fresh = runs.find((candidate) => candidate.id === run.id);
+  if (fresh?.status !== 'paused' || fresh.detail === undefined || !STEP_DETAIL.test(fresh.detail)) return false;
+  const pause = await pauseOf(ctx.deps.t3, run.id);
+  return pause !== null && pauseOver(pause, ctx.deps.now());
 }
 
-/** What the verdict does besides its notice: the release, the restart gate, or nothing. */
+/** The paused run's own fresh check, in its own step: a resumed or renamed run is never cancelled. */
+function* checkPause(ctx, run, name) {
+  const held = yield* attempt(name, (io) => pauseHolds(ctx, io, run));
+  return held === true;
+}
+
+/** The run's record and the item read again after the cancel: the release works from these, never the pre-cancel read. */
+function* freshAfterCancel(ctx, read, runId, name) {
+  const fresh = yield* attempt(name, async (io) => {
+    const { items } = await rereadIssue(
+      ctx.deps.gh,
+      read.item.content.repository.nameWithOwner,
+      read.item.content.number,
+      ctx.board.ref.id,
+    );
+    if (items.length !== 1) return { record: null };
+    return { record: await readRecord(io.store, runId) };
+  });
+  return isFailure(fresh) ? null : fresh.record;
+}
+
+/**
+ * The ended run's claim given back: a paused run cancelled with `released` and waited for first, then the leftover
+ * release from the record and the item read again. A cancel that is not confirmed, or a reread that fails, releases
+ * nothing this tick.
+ */
+function* releaseEnded(ctx, read, judged) {
+  let record = judged.record;
+  if (judged.run.status === 'paused') {
+    const name = `release ${read.item.content.repository.nameWithOwner}#${read.item.content.number} ${boardKey(ctx.board.ref.url)}`;
+    if (!(yield* checkPause(ctx, judged.run, `${name} check`))) return;
+    const cancelled = yield* cancelWith(name, judged.run.id, 'released', ctx.deps.nonce(), (io) =>
+      pauseHolds(ctx, io, judged.run),
+    );
+    if (!cancelled) return;
+    if (!(yield* awaitEnd(`${name} wait`, { runId: judged.run.id, minutes: 1 }))) return;
+    record = yield* freshAfterCancel(ctx, read, judged.run.id, `${name} read`);
+  }
+  // A run with no record has no claim fields to give back: the cancel alone is its release.
+  if (record === null) return;
+  yield* leftoverRelease(ctx, judged.run.id, record);
+}
+
+/** What the verdict does besides its notice: the release, the settlement, the restart gate, or nothing. */
 function* dispatchEnded(ctx, read, judged, verdict, dead) {
   if (dead) {
     yield* ctx.gate(read.item);
+    return;
+  }
+  if (verdict === 'settle') {
+    // The item's run ended after Settle's phase ran: settle it now, from a fresh read of the issue.
+    yield* settleAfterCancel(ctx, read, judged.run.id);
     return;
   }
   if (verdict === 'leftover') {
@@ -233,13 +311,19 @@ function* dispatchEnded(ctx, read, judged, verdict, dead) {
   if (verdict === 'release') yield* releaseEnded(ctx, read, judged);
 }
 
-/** One ended or paused run of the item's current claim: its pause facts, its verdict, its notice and its dispatch. */
+/** One ended or paused run of the item's current claim: its begun release, or its pause facts, verdict and dispatch. */
 function* endedOne(ctx, read) {
   // A takeover record and an unfinished restart are the protections' and the restart's to decide, never these rules.
   const row = classify(read).row;
-  if (row !== 2 && row !== 4) return;
+  if (row === 1 || row === 3) return;
   const judged = judgedRun(read);
   if (judged === null) return;
+  // A release recorded as begun is resumed before, and whatever, the owner table and the ended rules say on this tick.
+  const begun = begunRelease(judged.record);
+  if (begun !== null) {
+    yield* leftoverRelease(ctx, judged.run.id, begun);
+    return;
+  }
   const issue = `${read.item.content.repository.nameWithOwner}#${read.item.content.number}`;
   const pause = judged.run.status === 'paused' ? yield* pauseStep(ctx, judged.run.id, issue) : null;
   const filled = pause === null ? { ...read, pause: null } : { ...read, pause };

@@ -1,13 +1,14 @@
 // Generated from src/conductor/lib/reconcile.mts by scripts/build.mts. Do not edit.
 import { readAllLabels, rereadIssue } from './board.mjs';
 import { cancelWith } from './cancel.mjs';
-import { authoritative, classify } from './classify.mjs';
+import { authoritative, classify, newerRecord } from './classify.mjs';
 import { endedRuns } from './ended.mjs';
 import { holdChannel } from './claim.mjs';
 import { attempt, awaitEnd, signalRun } from './ops.mjs';
 import { stillOurs } from './preflight.mjs';
-import { recordDeletable } from './run-record.mjs';
+import { readRecord, recordDeletable } from './run-record.mjs';
 import { boardKey, canonicalBoard } from './run-key.mjs';
+import { settleAfterCancel } from './settle.mjs';
 import { TASK_WORKFLOW } from './server.mjs';
 
 /** The prefixes of the store entries the sweep reads. */
@@ -18,6 +19,10 @@ const NOTICE_PREFIX = 'project-conductor/notice/';
 const ENDED = ['completed', 'stopped', 'skipped', 'cancelled'];
 /** The label an item holds while it waits for the owner. */
 const BLOCKED = 'blocked';
+/** The pull request associations whose merge is the owner's, beside the agent's own. */
+const TRUSTED = ['OWNER', 'MEMBER', 'COLLABORATOR'];
+
+/** The owner's item, as the owner table reads it: the item, the agent and the run's record. */
 
 /** The item's repository and issue, `<repo>#<n>`, as every step name reads it. */
 function issueName(item) {
@@ -40,37 +45,46 @@ function blocked(read) {
   return read.item.content.labels.nodes.some((label) => label.name.toLowerCase() === BLOCKED);
 }
 
-/** Whether the run's own pull request merged while the item is in care: the owner's merge ends that run by itself. */
-function mergeEnds(read, record) {
-  if (read.item.runPhase?.name !== 'care') return false;
-  const branch = record.facts?.branch ?? '';
+/** Whether the pull request is a merged one of the run's own branch, in this repository, by a trusted account. */
+function ownMerge(read, branch) {
+  const repo = read.item.content.repository.nameWithOwner;
   return read.item.content.closedByPullRequestsReferences.nodes.some(
-    (pr) => pr.mergedAt !== null && branch !== '' && pr.headRefName === branch,
+    (pr) =>
+      pr.mergedAt !== null &&
+      pr.headRefName === branch &&
+      !pr.isCrossRepository &&
+      pr.headRepository?.nameWithOwner === repo &&
+      (pr.author?.login === read.agent || TRUSTED.includes(pr.authorAssociation)),
   );
 }
 
-/** Whether the item's label events show a `blocked` removed since the run started: the run may be holding. */
-function heldBefore(read, run) {
-  if (read.labelEvents === null) return false;
-  return read.labelEvents.some(
-    (event) =>
-      event.label.toLowerCase() === BLOCKED && event.action === 'unlabeled' && event.createdAt >= run.startedAt,
-  );
+/** Whether the run's own pull request merged while the run waits on its checks or its merge: that wait ends it. */
+function mergeEnds(read, record) {
+  if (record.waiting !== 'checks' && record.waiting !== 'merge') return false;
+  const branch = record.facts?.branch ?? '';
+  return branch !== '' && ownMerge(read, branch);
 }
 
 /** What the owner table's first matching row asks for an open run: a cancel, a hold signal, or nothing. */
 
 /** The first matching row of the owner table for the item's open run, on this read. */
-function rowAction(read, run, record) {
+function rowAction(read, record) {
   if (read.item.content.state !== 'OPEN') return mergeEnds(read, record) ? 'none' : 'settled';
   if (!claims(read)) return 'released';
   if (blocked(read)) return 'none';
-  return heldBefore(read, run) ? 'hold' : 'none';
+  return record.waiting === 'hold' ? 'hold' : 'none';
+}
+
+/** Whether the record speaks for the item's current Attempt, as the table requires. */
+function currentAttempt(record, item) {
+  const attempt = item.attempt?.number ?? null;
+  // A claim stopped between its writes has no Attempt yet and is attempt 1 while the agent is still assigned.
+  return attempt === null ? record.attempt === 1 : record.attempt === attempt;
 }
 
 /** Whether the table applies to the run: its attempt is the item's and its claim is established. */
-function byTable(record) {
-  return record !== null && (record.claim === 'complete' || record.isRestart);
+function byTable(record, item) {
+  return record !== null && (record.claim === 'complete' || record.isRestart) && currentAttempt(record, item);
 }
 
 /** The run of the item's current attempt whose record the table reads, or null. */
@@ -80,49 +94,55 @@ function openWithRecord(read) {
   const row = classify(read);
   if (row.row !== 2 || row.runId === undefined) return null;
   const run = read.runs.find((candidate) => candidate.id === row.runId);
-  if (run === undefined) return null;
-  return { run, record: read.records.find((candidate) => candidate.runId === run.id)?.record ?? null };
+  const record = read.records.find((candidate) => candidate.runId === row.runId)?.record ?? null;
+  if (run === undefined || !byTable(record, read.item)) return null;
+  return { read, run, record };
 }
 
-/**
- * The row's own check, in the step of its cancel: the board still names this server and the fresh item still matches
- * the same row with the same purpose. A changed fact counts as unknown and cancels nothing.
- */
-function* stillRow(ctx, read, run, record, action) {
-  const checked = yield* attempt(`${subject(ctx, read, 'row-check')}`, async () => {
-    if (!(await stillOurs(ctx.deps, ctx.board.ref.id))) return false;
-    const { items } = await rereadIssue(
-      ctx.deps.gh,
-      read.item.content.repository.nameWithOwner,
-      read.item.content.number,
-      ctx.board.ref.id,
-    );
-    const fresh = items.length === 1 ? items[0] : undefined;
-    return fresh !== undefined && rowAction({ ...read, item: fresh }, run, record) === action;
-  });
-  return checked === true;
+/** The item, its record and the labels read fresh: whether the row still holds for the run. */
+async function rowHolds(ctx, io, row, action) {
+  const { read, run } = row;
+  if (!(await stillOurs(ctx.deps, ctx.board.ref.id))) return false;
+  const { items } = await rereadIssue(
+    ctx.deps.gh,
+    read.item.content.repository.nameWithOwner,
+    read.item.content.number,
+    ctx.board.ref.id,
+  );
+  const fresh = items.length === 1 ? items[0] : undefined;
+  const record = await readRecord(io.store, run.id);
+  return fresh !== undefined && byTable(record, fresh) && rowAction({ ...read, item: fresh }, record) === action;
 }
 
-/** Row 1's or row 2's cancel: the guarded entry and cancel, then the wait for the run to end. */
-function* cancelOpen(ctx, read, run, record, purpose) {
-  const name = subject(ctx, read, `cancel-${purpose}`);
-  if (!(yield* stillRow(ctx, read, run, record, purpose))) return;
-  const cancelled = yield* cancelWith(name, run.id, purpose, ctx.deps.nonce());
-  if (cancelled) yield* awaitEnd(`${name} wait`, { runId: run.id, minutes: 1 });
+/** The label read: whether the item still has no `blocked`, on a board that still names this server. */
+async function holdHolds(ctx, read) {
+  if (!(await stillOurs(ctx.deps, ctx.board.ref.id))) return false;
+  const labels = await readAllLabels(ctx.deps.gh, read.item.content.repository.nameWithOwner, read.item.content.number);
+  return labels !== null && !labels.some((label) => label.toLowerCase() === BLOCKED);
+}
+
+/** A plain read whose throw becomes false: a failed check authorizes nothing. */
+function* holds(name, check) {
+  const value = yield* attempt(name, check);
+  return value === true;
+}
+
+/** Row 1's or row 2's cancel: the guarded entry, the cancel with its own recheck, then the wait for the run to end. */
+function* cancelOpen(ctx, row) {
+  const { read, run } = row;
+  const action = rowAction(read, row.record);
+  const name = subject(ctx, read, `cancel-${action}`);
+  if (!(yield* holds(`${name} check`, (io) => rowHolds(ctx, io, row, action)))) return;
+  const cancelled = yield* cancelWith(name, run.id, action, ctx.deps.nonce(), (io) => rowHolds(ctx, io, row, action));
+  if (!cancelled) return;
+  if (!(yield* awaitEnd(`${name} wait`, { runId: run.id, minutes: 1 }))) return;
+  // Row 1's other half: the item is settled after its run ended, from a fresh read of the issue.
+  if (action === 'settled') yield* settleAfterCancel(ctx, read, run.id);
 }
 
 /** Row 4's hold signal: the label read fresh, then `<run id>/hold`. */
 function* holdSignal(ctx, read, run) {
-  const checked = yield* attempt(`${subject(ctx, read, 'hold-check')}`, async () => {
-    if (!(await stillOurs(ctx.deps, ctx.board.ref.id))) return false;
-    const labels = await readAllLabels(
-      ctx.deps.gh,
-      read.item.content.repository.nameWithOwner,
-      read.item.content.number,
-    );
-    return labels !== null && !labels.some((label) => label.toLowerCase() === BLOCKED);
-  });
-  if (checked !== true) return;
+  if (!(yield* holds(subject(ctx, read, 'hold-check'), () => holdHolds(ctx, read)))) return;
   yield* signalRun(subject(ctx, read, 'hold-signal'), {
     workflow: TASK_WORKFLOW,
     channel: holdChannel(run.id),
@@ -133,11 +153,11 @@ function* holdSignal(ctx, read, run) {
 /** The owner table over the board's open runs: row 1's or row 2's cancel, row 4's signal, or nothing. */
 export function* ownerRows(ctx) {
   for (const read of ctx.items) {
-    const open = openWithRecord(read);
-    if (open === null || !byTable(open.record)) continue;
-    const action = rowAction(read, open.run, open.record);
-    if (action === 'settled' || action === 'released') yield* cancelOpen(ctx, read, open.run, open.record, action);
-    else if (action === 'hold') yield* holdSignal(ctx, read, open.run);
+    const row = openWithRecord(read);
+    if (row === null) continue;
+    const action = rowAction(read, row.record);
+    if (action === 'settled' || action === 'released') yield* cancelOpen(ctx, row);
+    else if (action === 'hold') yield* holdSignal(ctx, read, row.run);
   }
 }
 
@@ -185,17 +205,26 @@ function recordItem(read) {
   };
 }
 
+/** Whether the item's authoritative record is a newer one, which superseded this record and its claim. */
+function superseded(read, record) {
+  const newest = authoritative(read.records);
+  return newest !== null && newerRecord(newest.record, record);
+}
+
+/** The notice entry first, then the record: a notice that cannot go leaves the record to retry the pair. */
+async function deletePair(store, runId) {
+  if (failed(await store.delete(`${NOTICE_PREFIX}${runId}`))) return false;
+  return !failed(await store.delete(`${RECORD_PREFIX}${runId}`));
+}
+
 /** Deletes the records and notice entries of the item that `recordDeletable` lets go; a store failure keeps them. */
 async function deleteRecords(ctx, io) {
   let swept = 0;
   for (const read of ctx.items) {
     const item = recordItem(read);
-    const newest = authoritative(read.records)?.runId;
     for (const { runId, record } of read.records) {
-      if (!recordDeletable(record, item, newest !== undefined && newest !== runId)) continue;
-      if (failed(await io.store.delete(`${RECORD_PREFIX}${runId}`))) continue;
-      await io.store.delete(`${NOTICE_PREFIX}${runId}`);
-      swept += 1;
+      if (!recordDeletable(record, item, superseded(read, record))) continue;
+      if (await deletePair(io.store, runId)) swept += 1;
     }
   }
   return { swept };

@@ -133,9 +133,14 @@ export function* named(naming: OpOf<'name'>): Generator<Op, void, unknown> {
   yield { op: 'name', ...naming };
 }
 
-/** Ends the run stopped with `reason` and its code; the record holds the code before the run stops. */
+/** The longest stop reason the record keeps: the detail limit the notices and stops use. */
+const REASON_LIMIT = 500;
+
+/** Ends the run stopped with `reason` and its code; the record holds both before the run stops. */
 export function* stopRun(runId: string, reason: string, code: StopCode): Generator<Op, RunEnd, unknown> {
-  yield* step('stop-record', async (io) => patchRecord(io.store, runId, { stopCode: code }));
+  yield* step('stop-record', async (io) =>
+    patchRecord(io.store, runId, { stopCode: code, stopReason: reason.slice(0, REASON_LIMIT) }),
+  );
   yield { op: 'stop', reason };
   return { outcome: 'stopped', reason };
 }

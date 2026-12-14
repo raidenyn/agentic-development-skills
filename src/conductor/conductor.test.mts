@@ -154,6 +154,16 @@ function runSync(gen: Generator<unknown, unknown, unknown>, answer: (e: Eff) => 
   return r.value;
 }
 
+/** Runs a generator of stub effects and awaits the `Effect.gen` ones it yields; `answer` handles the rest. */
+async function runAsync(gen: Generator<unknown, unknown, unknown>, answer: (e: Eff) => unknown): Promise<unknown> {
+  let r = gen.next();
+  while (!r.done) {
+    const e = r.value as Eff;
+    r = gen.next(e.tag === 'Effect.gen' ? await runGen(e) : answer(e));
+  }
+  return r.value;
+}
+
 /** Runs an `Effect.gen` stub: the context effect gets CONTEXT, a `tryPromise` its promise's value. */
 async function runGen(e: Eff): Promise<unknown> {
   const it = (e.args[0] as () => Generator<unknown, unknown, unknown>)();
@@ -471,6 +481,36 @@ describe('perform: waits, steps and owned writes', () => {
     const op: Op = { op: 'ask', name: 'ask-1', title: 'q', choices: ['a'], data: { x: 1 } };
     assert.equal(runSync(engine.perform(op, ctxOf(g)), answerOf(none)), null);
     assert.deepEqual(calls[0]?.args, ['ask-1', { title: 'q', choices: ['a'], data: { x: 1 } }]);
+  });
+
+  it('a hold wait marks the record with the wait and clears it when the wait ends', async () => {
+    const record = {
+      board: 'b',
+      repo: 'o/r',
+      issue: 1,
+      attempt: 1,
+      launchKey: 'o/r#1 attempt 1',
+      acquired: [],
+      isRestart: false,
+      claim: 'none',
+    };
+    const { g, boxOf } = fakeHost({ 'project-conductor/run/run-1': record });
+    const op: Op = { op: 'wait', name: 'hold-1-1', channel: 'run-1/hold', timeout: '24 hours', waiting: 'hold' };
+    const seen: string[] = [];
+    const value = await runAsync(engine.perform(op, ctxOf(g)), (e) => {
+      if (e.tag === 'T3.wait') {
+        seen.push((boxOf('project-conductor/run/run-1').stored as { value: { waiting?: string } }).value.waiting ?? '');
+        return some({ ok: true });
+      }
+      return undefined;
+    });
+    assert.deepEqual(value, { ok: true });
+    // The record held the wait while the wait was in progress, and the wait's end cleared it again.
+    assert.deepEqual(seen, ['hold']);
+    assert.equal(
+      (boxOf('project-conductor/run/run-1').stored as { value: { waiting?: string } }).value.waiting,
+      undefined,
+    );
   });
 
   it('a prWait sends the pull request and the until', () => {

@@ -37,11 +37,21 @@ export async function readCancelEntry(store, runId) {
   return isCancelEntry(value) ? value : null;
 }
 
+/** Deletes the cancel entry again, so a later cancel by the owner is read as the owner's. */
+function* dropEntry(name, runId) {
+  yield* step(`${name}-cleanup`, async (io) => {
+    await io.store.delete(cancelKey(runId));
+    return null;
+  });
+  return false;
+}
+
 /**
- * The tick's cancel: writes and reads back the entry, cancels with `project-conductor <purpose> <nonce>` and, unless
- * the call confirms it reached the target, deletes the entry again. True only on a confirmed cancel.
+ * The tick's cancel: writes and reads back the entry, checks the run again, cancels with
+ * `project-conductor <purpose> <nonce>` and, unless the call confirms it reached the target, deletes the entry again.
+ * True only on a confirmed cancel; a `recheck` that answers false deletes the entry and cancels nothing.
  */
-export function* cancelWith(name, runId, purpose, nonce) {
+export function* cancelWith(name, runId, purpose, nonce, recheck) {
   const key = cancelKey(runId);
   const recorded = yield* step(name, async (io) => {
     const written = await io.store.put(key, { purpose, nonce });
@@ -50,11 +60,12 @@ export function* cancelWith(name, runId, purpose, nonce) {
     return isCancelEntry(back) && back.purpose === purpose && back.nonce === nonce;
   });
   if (recorded !== true) return false;
+  if (recheck !== undefined) {
+    // The cancel's own fresh check: a changed fact between the entry and the call cancels nothing.
+    const holds = yield* step(`${name}-recheck`, (io) => recheck(io));
+    if (holds !== true) return yield* dropEntry(name, runId);
+  }
   const cancelled = yield* cancelRun(`${name}-cancel`, { runId, reason: cancelReason(purpose, nonce) });
   if (cancelled === true) return true;
-  yield* step(`${name}-cleanup`, async (io) => {
-    await io.store.delete(key);
-    return null;
-  });
-  return false;
+  return yield* dropEntry(name, runId);
 }

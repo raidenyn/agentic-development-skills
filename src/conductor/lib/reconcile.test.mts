@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   README,
+  anyAgent,
   boardWorld,
   driveBoard,
+  fakeThread,
   type BoardWorld,
   type FakeRun,
 } from '../../../tests/support/conductor/fake-driver.mts';
@@ -166,6 +168,9 @@ function ctxFor(
   gate: TickCtx['gate'] = function* (): Generator<Op, void, unknown> {},
   stuck: TickCtx['stuck'] = () => 'unknown',
 ): TickCtx {
+  // Every record the tick judged is also in the store, where the tick's own fresh reads find it.
+  for (const read of reads)
+    for (const { runId, record } of read.records) w.store.values.set(`project-conductor/run/${runId}`, record);
   return {
     deps: w.deps,
     runId: 'run-1',
@@ -249,7 +254,11 @@ test('Merge wait and a trusted merge: the run is not cancelled', async () => {
     records: [
       {
         runId: 'run-1',
-        record: recordOf({ acquired: ['assign', 'status', 'attempt', 'phase', 'branch'], facts: factsOf(board) }),
+        record: recordOf({
+          acquired: ['assign', 'status', 'attempt', 'phase', 'branch'],
+          facts: factsOf(board),
+          waiting: 'merge',
+        }),
       },
     ],
   });
@@ -303,20 +312,16 @@ test('a claimed plan item with a dead thread keeps its slot: nothing is cancelle
   const w = world();
   seed(w, [
     claimed(ISSUE, {
-      issue: { assignees: [] },
-      fields: {
-        status: { name: 'Ready', updatedAt: READY },
-        attempt: null,
-        runPhase: null,
-        phase: { name: 'Planning' },
-      },
+      fields: { runThread: { text: 'thread-gone' }, phase: { name: 'Planning' } },
     }),
   ]);
   const open = runIn(w);
+  w.threads.delete('thread-gone');
   const board = await boardOf(w);
   const read = readOf(board, {
     runs: [info(open)],
-    records: [{ runId: 'run-1', record: recordOf({ claim: 'none', acquired: [] }) }],
+    records: [{ runId: 'run-1', record: recordOf() }],
+    thread: 'missing',
   });
 
   await driven(w, reconcile(ctxFor(w, board, [read])));
@@ -332,7 +337,7 @@ test('Label removed: a run that was holding is signalled on its hold channel', a
   const board = await boardOf(w);
   const read = readOf(board, {
     runs: [info(open)],
-    records: [{ runId: 'run-1', record: recordOf() }],
+    records: [{ runId: 'run-1', record: recordOf({ waiting: 'hold' }) }],
     labelEvents: [{ actor: 'o', label: BLOCKED, action: 'unlabeled', createdAt: LATER }],
   });
 
@@ -349,7 +354,7 @@ test('a blocked item holds: no signal, no cancel', async () => {
   const board = await boardOf(w);
   const read = readOf(board, {
     runs: [info(open)],
-    records: [{ runId: 'run-1', record: recordOf() }],
+    records: [{ runId: 'run-1', record: recordOf({ waiting: 'hold' }) }],
     labelEvents: [{ actor: 'o', label: BLOCKED, action: 'unlabeled', createdAt: LATER }],
   });
 
@@ -411,28 +416,69 @@ test('Cancel call fails: the entry is deleted so a later cancel is read as the o
 
 // ---- one test per run state of the proposal's state table ----
 
-/** The states whose tick is "nothing": no cancel entry, no signal and no gh write. */
-const QUIET: [string, FakeItemOver, Partial<RunRecord>, Partial<FakeRun>][] = [
-  ['waiting on the owner question', { issue: { labels: [BLOCKED] } }, {}, { status: 'running' }],
-  ['held by an owner blocked', { issue: { labels: [BLOCKED] } }, {}, { status: 'running' }],
-  ['waiting for checks or a signal', {}, {}, { status: 'running' }],
-  ['in an agent turn', {}, {}, { status: 'running' }],
-  ['queued in the board pool', {}, { claim: 'none', acquired: [] }, { status: 'waiting', detail: 'queue pool' }],
-  ['started and not yet claimed', {}, { claim: 'none', acquired: [] }, { status: 'running' }],
-  ['ended skipped', {}, { outcome: 'skipped' }, { status: 'skipped' }],
-  ['ended completed', {}, { outcome: 'completed' }, { status: 'completed' }],
-  ['a claim with no run at all', {}, { claim: 'none', acquired: [] }, { status: 'running' }],
+/** A row of the run-state table: what the item looks like, the run, and the record the tick reads. */
+interface QuietState {
+  name: string;
+  item: FakeItemOver;
+  run: { status: string; detail?: string } | null;
+  record: Partial<RunRecord> | null;
+  labelEvents?: { actor: string; label: string; action: 'labeled' | 'unlabeled'; createdAt: string }[];
+}
+
+/** The states whose tick is "nothing": no cancel entry, no signal and no gh write, each with its own fixture. */
+const QUIET: QuietState[] = [
+  {
+    name: 'waiting on the owner question',
+    item: { issue: { labels: [BLOCKED] } },
+    run: { status: 'running' },
+    record: {},
+  },
+  {
+    name: 'held by an owner blocked',
+    item: { issue: { labels: [BLOCKED] } },
+    run: { status: 'running' },
+    record: {},
+  },
+  { name: 'waiting for checks or a signal', item: {}, run: { status: 'running' }, record: {} },
+  {
+    name: 'in an agent turn',
+    item: { fields: { runPhase: { name: 'implement' } } },
+    run: { status: 'running' },
+    record: {},
+  },
+  {
+    name: 'queued in the board pool',
+    item: {
+      issue: { assignees: [] },
+      fields: { status: { name: 'Ready', updatedAt: READY }, attempt: null, runPhase: null },
+    },
+    run: { status: 'waiting', detail: 'queue project-conductor/board/x' },
+    record: { claim: 'none', acquired: [] },
+  },
+  {
+    name: 'started and not yet claimed',
+    item: {
+      issue: { assignees: [] },
+      fields: { status: { name: 'Ready', updatedAt: READY }, attempt: null, runPhase: null },
+    },
+    run: { status: 'running' },
+    record: { claim: 'none', acquired: [] },
+  },
+  { name: 'ended skipped', item: {}, run: { status: 'skipped' }, record: { outcome: 'skipped' } },
+  { name: 'ended completed', item: {}, run: { status: 'completed' }, record: { outcome: 'completed' } },
+  { name: 'a claim with no run at all', item: {}, run: null, record: null },
 ];
 
-for (const [state, itemOver, recordOver, runOver] of QUIET) {
-  test(`run state ${state}: reconcile writes nothing`, async () => {
+for (const state of QUIET) {
+  test(`run state ${state.name}: reconcile writes nothing`, async () => {
     const w = world();
-    seed(w, [claimed(ISSUE, itemOver)]);
-    const open = runIn(w, 'run-1', runOver);
+    seed(w, [claimed(ISSUE, state.item)]);
+    const open = state.run === null ? null : runIn(w, 'run-1', state.run);
     const board = await boardOf(w);
     const read = readOf(board, {
-      runs: [info(open)],
-      records: [{ runId: 'run-1', record: recordOf(recordOver) }],
+      runs: open === null ? [] : [info(open)],
+      records: state.record === null ? [] : [{ runId: 'run-1', record: recordOf(state.record) }],
+      labelEvents: state.labelEvents ?? [],
     });
 
     await driven(w, reconcile(ctxFor(w, board, [read])));
@@ -551,4 +597,180 @@ test('a record is kept during a leftover release and for the owner cancel of an 
   assert.notEqual(w.store.values.get(`${RECORD_KEY}run-1`), undefined);
   assert.notEqual(w.store.values.get(`${RECORD_KEY}run-2`), undefined);
   assert.notEqual(w.store.values.get('project-conductor/notice/run-1'), undefined);
+});
+
+// ---- the owner table's boundaries (Important 1, 2, 3, 4, 12, 14) ----
+
+/** A merged pull request of the run's branch, by the agent, from this repository. */
+function ownMergePr(over: Partial<FakePr> = {}): FakePr {
+  return {
+    number: 9,
+    state: 'MERGED',
+    headRefName: BRANCH,
+    headRepository: REPO,
+    isCrossRepository: false,
+    body: 'Closes #1',
+    url: `https://github.com/${REPO}/pull/9`,
+    author: { login: AGENT },
+    authorAssociation: 'MEMBER',
+    mergedAt: LATER,
+    closes: true,
+    ...over,
+  };
+}
+
+test('Important 1: row 1 settles the item after its run ended, on the same tick', async () => {
+  const w = world();
+  w.store.values.set('project-conductor/keeper', { folder: '/keeper' });
+  w.store.values.set(`project-conductor/project/${REPO}`, { folder: '/work/r' });
+  // The keeper's settle turns the world's threads settled, as `t3_thread_organize` does.
+  w.answers.agent = anyAgent(() => {
+    for (const t of w.threads.values()) t.settled = true;
+    return { outcome: 'done', value: { done: true } };
+  });
+  seed(w, [
+    claimed(ISSUE, {
+      issue: { state: 'CLOSED', closedAt: LATER },
+      fields: { runThread: { text: 'thread-1' } },
+    }),
+  ]);
+  w.threads.set('thread-1', fakeThread({ id: 'thread-1', title: 'title-1', branch: BRANCH }));
+  const open = runIn(w);
+  const board = await boardOf(w);
+  const read = readOf(board, { runs: [info(open)], records: [{ runId: 'run-1', record: recordOf() }] });
+
+  await driven(w, reconcile(ctxFor(w, board, [read])));
+
+  assert.deepEqual(cancelEntry(w), { purpose: 'settled', nonce: 'nonce-1' });
+  assert.equal(w.threads.get('thread-1')?.settled, true);
+});
+
+test('Important 2: a merged own pull request does not exempt a run waiting on an owner question', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { issue: { state: 'CLOSED', closedAt: LATER }, fields: { runPhase: { name: 'care' } } })]);
+  w.state.prs.push(ownMergePr());
+  const open = runIn(w);
+  const board = await boardOf(w);
+  const read = readOf(board, {
+    runs: [info(open)],
+    records: [{ runId: 'run-1', record: recordOf({ facts: factsOf(board) }) }],
+  });
+
+  await driven(w, reconcile(ctxFor(w, board, [read])));
+
+  assert.deepEqual(cancelEntry(w), { purpose: 'settled', nonce: 'nonce-1' });
+  assert.equal(open.status, 'cancelled');
+});
+
+test('Important 2: a fork pull request with the run\u2019s branch does not exempt a merge wait', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { issue: { state: 'CLOSED', closedAt: LATER }, fields: { runPhase: { name: 'care' } } })]);
+  w.state.prs.push(ownMergePr({ isCrossRepository: true, headRepository: 'someone/r', authorAssociation: 'NONE' }));
+  const open = runIn(w);
+  const board = await boardOf(w);
+  const read = readOf(board, {
+    runs: [info(open)],
+    records: [{ runId: 'run-1', record: recordOf({ facts: factsOf(board), waiting: 'merge' }) }],
+  });
+
+  await driven(w, reconcile(ctxFor(w, board, [read])));
+
+  assert.deepEqual(cancelEntry(w), { purpose: 'settled', nonce: 'nonce-1' });
+});
+
+test('Important 3: an old blocked removal no longer signals a run that is not waiting on its hold channel', async () => {
+  const w = world();
+  seed(w, [claimed()]);
+  const open = runIn(w);
+  const board = await boardOf(w);
+  const read = readOf(board, {
+    runs: [info(open)],
+    records: [{ runId: 'run-1', record: recordOf() }],
+    labelEvents: [{ actor: 'o', label: BLOCKED, action: 'unlabeled', createdAt: LATER }],
+  });
+
+  await driven(w, reconcile(ctxFor(w, board, [read])));
+
+  assert.deepEqual(w.signals, []);
+});
+
+test('Important 4: a restart run of the next attempt is not cancelled by the table', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { fields: { status: { name: 'Backlog', updatedAt: LATER }, attempt: { number: 1 } } })]);
+  const restart = runIn(w, 'run-2', { key: `${REPO}#${ISSUE} attempt 2 restart 201 try 1` });
+  restart.title = `${REPO}#${ISSUE} attempt 2`;
+  const board = await boardOf(w);
+  const read = readOf(board, {
+    runs: [info(restart)],
+    records: [{ runId: 'run-2', record: recordOf({ attempt: 2, isRestart: true }) }],
+    comments: [
+      {
+        id: 201,
+        author: AGENT,
+        body: 'Run restarted by the conductor.\nAttempt: 2\nPrevious thread: none\n',
+        createdAt: LATER,
+      },
+    ],
+  });
+
+  await driven(w, reconcile(ctxFor(w, board, [read])));
+
+  assert.equal(cancelEntry(w, 'run-2'), undefined);
+  assert.equal(restart.status, 'running');
+});
+
+test('Important 14: blocked on a task moved off In progress still applies row 2', async () => {
+  const w = world();
+  seed(w, [
+    claimed(ISSUE, {
+      issue: { labels: [BLOCKED] },
+      fields: { status: { name: 'Backlog', updatedAt: LATER } },
+    }),
+  ]);
+  const open = runIn(w);
+  const board = await boardOf(w);
+  const read = readOf(board, { runs: [info(open)], records: [{ runId: 'run-1', record: recordOf() }] });
+
+  await driven(w, reconcile(ctxFor(w, board, [read])));
+
+  assert.deepEqual(cancelEntry(w), { purpose: 'released', nonce: 'nonce-1' });
+});
+
+test('Important 14: attempts used up with an open run: reconcile leaves the cancel to the gate\u2019s stop', async () => {
+  const w = world();
+  w.state.readme = README.replace('conductor: server:env-1', 'conductor: server:env-1\nmaxAttempts: 2');
+  seed(w, [claimed(ISSUE, { fields: { attempt: { number: 2 } } })]);
+  const open = runIn(w, 'run-2', { key: `${REPO}#${ISSUE} attempt 2 ready ${READY}` });
+  open.title = `${REPO}#${ISSUE} attempt 2`;
+  const board = await boardOf(w);
+  const read = readOf(board, {
+    runs: [info(open)],
+    records: [{ runId: 'run-2', record: recordOf({ attempt: 2 }) }],
+  });
+
+  await driven(w, reconcile(ctxFor(w, board, [read])));
+
+  // Row 2 does not hold: the item is still In progress and assigned, so the gate's stop is what closes it.
+  assert.equal(cancelEntry(w, 'run-2'), undefined);
+  assert.equal(open.status, 'running');
+});
+
+test('Important 12: a newer record with no claim intent supersedes nothing', async () => {
+  const w = world();
+  seed(w, [claimed()]);
+  const fresh = recordOf({ ready: LATER, claim: 'none', acquired: [] });
+  storeRecord(w, 'run-1', recordOf({ outcome: 'stopped' }));
+  storeRecord(w, 'run-2', fresh);
+  const board = await boardOf(w);
+  const read = readOf(board, {
+    records: [
+      { runId: 'run-1', record: recordOf({ outcome: 'stopped' }) },
+      { runId: 'run-2', record: fresh },
+    ],
+  });
+
+  await driven(w, sweepRecords(ctxFor(w, board, [read])));
+
+  assert.notEqual(w.store.values.get(`${RECORD_KEY}run-1`), undefined);
+  assert.notEqual(w.store.values.get(`${RECORD_KEY}run-2`), undefined);
 });

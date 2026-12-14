@@ -476,7 +476,7 @@ export function careWorld(pr: FakePr = carePr()): RunWorld {
 // ---- the board a tick drives: pools, runs and store ----
 
 /** The primitives the fake can be told to fail; a failure comes back as `{ failed }`, never as a pause. */
-export type FailName = 'runs' | 'start' | 'cancel' | 'cancel-false' | 'signal' | 'store';
+export type FailName = 'runs' | 'start' | 'cancel' | 'cancel-false' | 'cancel-late' | 'signal' | 'store';
 
 /** A run as the fake lists it and as its end is recorded; `cancelled` is outside `RunEnd`. */
 export type FakeEnd = RunEnd | { outcome: 'cancelled'; reason: string };
@@ -491,6 +491,12 @@ export interface FakeRun {
   startedAt: string;
   endedAt?: string;
   end: FakeEnd | null;
+  /** The engine's retry count, as `t3 workflow show --json` reports it; none when absent. */
+  pauses?: number;
+  /** The engine's next automatic resume, `null` once the retries are used up; none when absent. */
+  resumesAt?: string | null;
+  /** The time of the run's last failed step; the run's start when absent. */
+  updatedAt?: string;
 }
 
 /** One thread of the board world, as `t3 thread show` reports it and as `t3 thread send` changes it. */
@@ -556,6 +562,8 @@ export interface BoardWorld {
   threads: Map<string, FakeThread>;
   /** The paths `t3 workflow hooks --json` lists. */
   hookPaths: { name: string; path: string }[];
+  /** Runs whose end lands only on the second `runs` read after their cancel, as a slow `onEnd` does. */
+  lateEnds: Map<string, { end: FakeEnd; polls: number }>;
   /** Every text `t3 thread send` sent, in order. */
   sent: { thread: string; text: string }[];
 }
@@ -602,11 +610,27 @@ function threadShowJson(t: FakeThread): string {
   });
 }
 
-/** The threads and hook paths the board world's `t3` caller answers from. */
+/** The threads, runs and hook paths the board world's `t3` caller answers from. */
 interface ThreadWorld {
   threads: Map<string, FakeThread>;
+  runs: Map<string, FakeRun>;
   hookPaths: { name: string; path: string }[];
   sent: { thread: string; text: string }[];
+}
+
+/** One run as `t3 workflow show --json` prints it, with the pause facts the tick reads. */
+function workflowShowJson(run: FakeRun): string {
+  return JSON.stringify({
+    runId: run.id,
+    workflow: run.workflow,
+    status: run.status,
+    detail: run.detail ?? null,
+    pauses: run.pauses ?? 0,
+    resumesAt: run.resumesAt === undefined ? null : run.resumesAt,
+    startedAt: run.startedAt,
+    updatedAt: run.updatedAt ?? run.startedAt,
+    endedAt: run.endedAt ?? null,
+  });
 }
 
 /** The `t3` caller of the board world: threads by id, their messages, and the hook paths. */
@@ -646,11 +670,19 @@ function boardT3(world: ThreadWorld) {
       },
     ],
     [/^workflow hooks --json$/, () => ({ stdout: JSON.stringify(world.hookPaths) })],
+    [
+      /^workflow show (\S+) --json$/,
+      (args) => {
+        const run = world.runs.get(args[2]!);
+        return run === undefined ? { code: 1, stderr: `no such run ${args[2]}` } : { stdout: workflowShowJson(run) };
+      },
+    ],
   ]);
 }
 
 export function boardWorld(): BoardWorld {
   const state = boardState();
+  const runs = new Map<string, FakeRun>();
   const threads = new Map<string, FakeThread>();
   const hookPaths = [{ name: 'github', path: '/api/hooks/wf-project-conductor-tick.github/hook-token' }];
   const sent: { thread: string; text: string }[] = [];
@@ -658,7 +690,7 @@ export function boardWorld(): BoardWorld {
   const git = fakeCaller([
     [/remote get-url origin/, { stdout: `https://github.com/${state.repo.nameWithOwner}.git\n` }],
   ]);
-  const t3 = boardT3({ threads, hookPaths, sent });
+  const t3 = boardT3({ threads, runs, hookPaths, sent });
   let nonce = 0;
   const deps: Deps = {
     gh,
@@ -674,7 +706,7 @@ export function boardWorld(): BoardWorld {
   };
   return {
     store: fakeKeyStore(),
-    runs: new Map(),
+    runs,
     starting: new Map(),
     failures: new Set(),
     answers: { agent: {} },
@@ -691,6 +723,7 @@ export function boardWorld(): BoardWorld {
     threads,
     hookPaths,
     sent,
+    lateEnds: new Map(),
   };
 }
 
@@ -942,11 +975,32 @@ function startHandler({ world, co }: StepCtx, op: Op): void {
   setLast(co, { runId: run.id });
 }
 
+/** Applies the ends a late `onEnd` left for this read: one poll first sees the run still running, the next its end. */
+function applyLateEnds(world: BoardWorld): void {
+  for (const [runId, pending] of world.lateEnds) {
+    const run = world.runs.get(runId);
+    if (run === undefined) {
+      world.lateEnds.delete(runId);
+      continue;
+    }
+    if (pending.polls > 0) {
+      run.end = pending.end;
+      run.status = pending.end.outcome;
+      run.endedAt = run.startedAt;
+      delete run.detail;
+      world.lateEnds.delete(runId);
+      continue;
+    }
+    pending.polls += 1;
+  }
+}
+
 function runsHandler({ world, co }: StepCtx, op: Op): void {
   if (world.failures.has('runs')) {
     setLast(co, { failed: 'runs failed' });
     return;
   }
+  applyLateEnds(world);
   const o = op as Extract<Op, { op: 'runs' }>;
   setLast(co, readRuns(world, { workflow: o.workflow, tag: o.tag, keyPrefix: o.keyPrefix, statuses: o.statuses }));
 }
@@ -976,6 +1030,11 @@ function cancelHandler({ world, co }: StepCtx, op: Op): void {
   }
   if (world.failures.has('cancel-false')) {
     setLast(co, false);
+    return;
+  }
+  if (world.failures.has('cancel-late')) {
+    // The call reached the run, but its end has not landed yet: the tick has to wait for it.
+    setLast(co, true);
     return;
   }
   const run = world.runs.get(o.runId);

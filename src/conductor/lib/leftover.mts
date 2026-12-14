@@ -11,7 +11,7 @@ import {
   writeDone,
 } from './ledger.mts';
 import { attempt, isFailure } from './ops.mts';
-import { patchRecord } from './run-record.mts';
+import { patchRecordRequired } from './run-record.mts';
 import { boardKey } from './run-key.mts';
 import type {
   ClaimFacts,
@@ -61,7 +61,10 @@ function withEntry(progress: ReleaseProgress, entry: ReleaseEntry): ReleaseProgr
   return { ...progress, entries: [...progress.entries.filter((e) => e.write !== entry.write), entry] };
 }
 
-/** Saves the progress in the run record: true when the store took it. */
+/**
+ * Saves the progress in the run record: true only when the store durably took it. The required write throws on a
+ * missing, malformed or refused record, so no destructive write can follow a baseline that was never stored.
+ */
 function* save(
   ctx: TickCtx,
   runId: string,
@@ -72,7 +75,7 @@ function* save(
   const saved = yield* attempt(
     stepName(ctx, facts, `save ${progress.entries.map((e) => `${e.write}:${e.state}`).join('-') || 'plan'}${suffix}`),
     async (io) => {
-      await patchRecord(io.store, runId, { release: progress });
+      await patchRecordRequired(io.store, runId, { release: progress });
       return true;
     },
   );
@@ -121,7 +124,28 @@ function* doneEntry(
   return (yield* save(ctx, runId, facts, next)) ? { progress: next } : 'pending';
 }
 
-/** One write made now: the guard on a fresh read, the started entry, the write and its read back. */
+/**
+ * The mutation of one write, in the same step as its own fresh read and guard: an owner edit or a rename between the
+ * started entry and the call refuses the write, which the caller reports as the claim kept.
+ */
+async function guardedWrite(
+  ctx: TickCtx,
+  record: RunRecord,
+  facts: ClaimFacts,
+  progress: ReleaseProgress,
+  write: ReleaseWrite,
+  entry: ReleaseEntry,
+): Promise<{ state: 'written' | 'refused' }> {
+  const read = await readRelease(ctx.deps, facts);
+  const ledger = recordLedger(record, progress);
+  if (releaseMade(write, ledger, read, entry.at) || releaseGuard(write, ledger, read) !== null) {
+    return { state: 'refused' };
+  }
+  await applyReleaseWrite(ctx.deps.gh, facts, write);
+  return { state: 'written' };
+}
+
+/** One write made now: the guard on a fresh read, the started entry, the guarded write and its read back. */
 function* freshWrite(
   ctx: TickCtx,
   runId: string,
@@ -140,11 +164,11 @@ function* freshWrite(
   }
   if (releaseGuard(write, recordLedger(record, started), current) !== null) return 'kept';
   if ((yield* save(ctx, runId, facts, started)) === false) return 'pending';
-  const wrote = yield* attempt(stepName(ctx, facts, `${write} write`), async () => {
-    await applyReleaseWrite(ctx.deps.gh, facts, write);
-    return true;
-  });
+  const wrote = yield* attempt(stepName(ctx, facts, `${write} write`), () =>
+    guardedWrite(ctx, record, facts, started, write, entry),
+  );
   if (isFailure(wrote)) return 'pending';
+  if (wrote.state === 'refused') return 'kept';
   const snap = yield* attempt(stepName(ctx, facts, `${write} back`), () => readBackRelease(ctx.deps, facts, entry));
   if (isFailure(snap)) return 'pending';
   const next = withEntry(started, { ...entry, state: 'done' });
@@ -207,22 +231,22 @@ function* finish(
   return (yield* save(ctx, runId, facts, finished, ` finished ${done}`)) ? done : 'pending';
 }
 
-/** The release's writes in order; the claim kept or the tick to resume later ends the run early. */
+/** The release's writes in order, with the latest progress: the claim kept or the tick to resume later ends it early. */
 function* runWrites(
   ctx: TickCtx,
   runId: string,
   record: RunRecord,
   facts: ClaimFacts,
   start: ReleaseProgress,
-): Generator<Op, WriteOutcome, unknown> {
+): Generator<Op, { progress: ReleaseProgress; state: 'ok' | 'kept' | 'pending' }, unknown> {
   let progress = start;
   for (const write of writesOf(progress)) {
     if (writeDone(recordLedger(record, progress), write)) continue;
     const outcome = yield* oneWrite(ctx, runId, record, facts, progress, write);
-    if (typeof outcome === 'string') return outcome;
+    if (typeof outcome === 'string') return { progress, state: outcome };
     progress = outcome.progress;
   }
-  return { progress };
+  return { progress, state: 'ok' };
 }
 
 /**
@@ -249,8 +273,8 @@ export function* leftoverRelease(
     return planned === 'kept' ? yield* finish(ctx, runId, facts, record.release ?? null, 'kept') : planned;
   }
   const outcome = yield* runWrites(ctx, runId, record, facts, planned.progress);
-  if (typeof outcome === 'string') {
-    return outcome === 'kept' ? yield* finish(ctx, runId, facts, planned.progress, 'kept') : outcome;
-  }
+  // The latest progress is the one the record keeps, so a kept or resumed claim never loses the writes already made.
+  if (outcome.state === 'pending') return 'pending';
+  if (outcome.state === 'kept') return yield* finish(ctx, runId, facts, outcome.progress, 'kept');
   return yield* finish(ctx, runId, facts, outcome.progress, 'released');
 }

@@ -243,7 +243,12 @@ function* guardTurn(s: RunState, spec: TurnSpec): Generator<Op, TurnGuardOutcome
   for (;;) {
     const outcome = yield* guardOnce(s, spec);
     if (outcome.kind !== 'hold') return outcome;
-    yield* wait({ name: `hold-${s.turn}-${s.guards[s.turn]}`, channel: holdChannel(s.runId), timeout: HOLD_TIMEOUT });
+    yield* wait({
+      name: `hold-${s.turn}-${s.guards[s.turn]}`,
+      channel: holdChannel(s.runId),
+      timeout: HOLD_TIMEOUT,
+      waiting: 'hold',
+    });
   }
 }
 
@@ -542,7 +547,12 @@ function* questionGuard(
       turnGuard(s.deps, s.facts!, done, briefBase(s), spec, { ledger: await readLedger(io.store, s.runId) }),
     );
     if (outcome.kind !== 'hold') return outcome;
-    yield* wait({ name: `hold-question-${n}-${g}`, channel: holdChannel(s.runId), timeout: HOLD_TIMEOUT });
+    yield* wait({
+      name: `hold-question-${n}-${g}`,
+      channel: holdChannel(s.runId),
+      timeout: HOLD_TIMEOUT,
+      waiting: 'hold',
+    });
   }
 }
 
@@ -660,6 +670,7 @@ function* checksRoute(s: RunState, phase: Phase, w: WaitingResult): Generator<Op
       url: pr.url,
       until: 'checks',
       timeout: CHECKS_TIMEOUT,
+      waiting: 'checks',
     });
     if (standing?.state === 'merged') return yield* settle(s, pr.url, pr.number, null);
     if (standing?.state === 'closed') return yield* stopRun(s.runId, CLOSED_UNMERGED, 'pr-closed');
@@ -752,7 +763,12 @@ function* switchGuardHeld(
       switchGuard(deps, facts, done, k, threadId, runId, { ledger: await readLedger(io.store, runId) }),
     );
     if (g.kind !== 'hold') return g;
-    yield* wait({ name: `hold-switch-${k}-${h}`, channel: holdChannel(runId), timeout: HOLD_TIMEOUT });
+    yield* wait({
+      name: `hold-switch-${k}-${h}`,
+      channel: holdChannel(runId),
+      timeout: HOLD_TIMEOUT,
+      waiting: 'hold',
+    });
   }
 }
 
@@ -867,11 +883,25 @@ function* careRounds(s: RunState, pr: PrRef, head: string): Generator<Op, RunEnd
   let standing: Standing | null = null;
   for (let n = 1; ; n++) {
     if (standing === null || standing.state === 'open') {
-      yield* prWait({ name: `checks-${n}`, project, url: pr.url, until: 'checks', timeout: CHECKS_TIMEOUT });
+      yield* prWait({
+        name: `checks-${n}`,
+        project,
+        url: pr.url,
+        until: 'checks',
+        timeout: CHECKS_TIMEOUT,
+        waiting: 'checks',
+      });
     }
     const ended = yield* careRound(s, n, pr, head);
     if (ended !== null) return ended;
-    standing = yield* prWait({ name: `merged-${n}`, project, url: pr.url, until: 'merged', timeout: MERGED_TIMEOUT });
+    standing = yield* prWait({
+      name: `merged-${n}`,
+      project,
+      url: pr.url,
+      until: 'merged',
+      timeout: MERGED_TIMEOUT,
+      waiting: 'merge',
+    });
   }
 }
 
@@ -1094,7 +1124,12 @@ function* restartProofs(s: RunState): Generator<Op, PrelaunchPass, unknown> {
       readBlocked(s.deps, { repo: input.repo, issue: input.issue }),
     );
     if (state === 'clear') return { token, threadId: null };
-    yield* wait({ name: `hold-restart-${token}`, channel: holdChannel(s.runId), timeout: HOLD_TIMEOUT });
+    yield* wait({
+      name: `hold-restart-${token}`,
+      channel: holdChannel(s.runId),
+      timeout: HOLD_TIMEOUT,
+      waiting: 'hold',
+    });
   }
 }
 
@@ -1192,7 +1227,12 @@ function* restartFirstGuard(s: RunState, specOf: () => TurnSpec): Generator<Op, 
         : { spec: transitionSpec('run-thread', s.facts!, pass.threadId), intentRecorded: true };
     const g = yield* guardOnce(s, specOf(), pass.token, current);
     if (g.kind !== 'hold') return g;
-    yield* wait({ name: `hold-${s.turn}-${s.guards[s.turn]}`, channel: holdChannel(s.runId), timeout: HOLD_TIMEOUT });
+    yield* wait({
+      name: `hold-${s.turn}-${s.guards[s.turn]}`,
+      channel: holdChannel(s.runId),
+      timeout: HOLD_TIMEOUT,
+      waiting: 'hold',
+    });
   }
 }
 

@@ -7,6 +7,7 @@ import {
   readBack,
   readRepo,
   removeAgent,
+  rereadIssue,
   setOption,
   setText,
 } from './board.mjs';
@@ -27,8 +28,27 @@ const PLAN_KEY = /^<!-- plan: [a-z0-9-]+\/[a-z0-9-]+ -->$/;
 const BLOCKED = 'blocked';
 /** Why a write is refused: the board stopped naming this server after the phase decided. */
 const NAMES_OTHER_SERVER = 'the board no longer names this server';
+/** Why a write is refused: a fresh read shows its target field already written, so the write is someone else's. */
+const NO_LONGER_NEEDED = 'the write is no longer needed on the fresh read';
 /** The launch-key search's page size; an answer this full may hide more matches. */
 const SEARCH_LIMIT = 50;
+
+/** The item as the board holds it now, for a write's own check; a missing or duplicated item is no item. */
+async function rereadOne(ctx, item) {
+  const { items } = await rereadIssue(
+    ctx.deps.gh,
+    item.content.repository.nameWithOwner,
+    item.content.number,
+    ctx.board.ref.id,
+  );
+  return items.length === 1 ? items[0] : null;
+}
+
+/** Whether the write it guarded still has to be made: the fresh item's "Run thread" is still empty. */
+async function threadStillEmpty(ctx, item) {
+  const fresh = await rereadOne(ctx, item);
+  return fresh !== null && (fresh.runThread?.text ?? '') === '';
+}
 
 /** The item's repository and issue, `<repo>#<n>`, as every report names it. */
 export function issueName(item) {
@@ -218,6 +238,8 @@ function* recordThread(ctx, read, threadId) {
   const ref = { repo: item.content.repository.nameWithOwner, issue: item.content.number, projectId: ctx.board.ref.id };
   const written = yield* attempt(`${repairSubject(ctx, item)} record`, async () => {
     if (!(await stillOurs(ctx.deps, ctx.board.ref.id))) throw new Error(NAMES_OTHER_SERVER);
+    // The write's own check of its target field: a "Run thread" someone else wrote stays theirs.
+    if (!(await threadStillEmpty(ctx, item))) throw new Error(NO_LONGER_NEEDED);
     await setText(ctx.deps.gh, { itemId: item.id, projectId: ctx.board.ref.id }, fields.runThread, threadId);
     await readBack(ctx.deps.gh, ref, (shown) => (shown.runThread?.text ?? '') === threadId, 'run-thread');
     return true;
@@ -360,6 +382,13 @@ function* release(ctx, read, branch) {
     const done = yield* attempt(`${repairSubject(ctx, item)} release ${entry.what}`, async () => {
       // The write's own fresh check: a board that stopped naming this server after the board read writes nothing.
       if (!(await stillOurs(ctx.deps, ctx.board.ref.id))) throw new Error(NAMES_OTHER_SERVER);
+      // And its own rule's precondition: the field it clears is still in the state the release decided on.
+      const fresh = await rereadOne(ctx, item);
+      const again =
+        fresh === null
+          ? undefined
+          : releaseWrites(ctx, { ...read, item: fresh }, branch).find((w) => w.what === entry.what);
+      if (again === undefined || !again.needed) throw new Error(NO_LONGER_NEEDED);
       await entry.write();
       await entry.back();
       return true;

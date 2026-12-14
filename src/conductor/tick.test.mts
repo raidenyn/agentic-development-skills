@@ -797,6 +797,9 @@ test('Tick waits for a cancelled run: the cancel ends inside the lock and the bo
     end: null,
   };
   w.runs.set('run-open', open);
+  // The cancel reaches the run, but its end lands only on the second run list read, as a slow `onEnd` does.
+  w.failures.add('cancel-late');
+  w.lateEnds.set('run-open', { end: { outcome: 'cancelled', reason: 'project-conductor released nonce-1' }, polls: 0 });
   w.store.values.set('project-conductor/run/run-open', {
     board: boardUrl(w),
     repo: repo(w),
@@ -816,8 +819,13 @@ test('Tick waits for a cancelled run: the cancel ends inside the lock and the bo
   // The run is cancelled with the purpose the table recorded, and the tick waited for it to end inside the lock.
   assert.equal(open.status, 'cancelled');
   const names = w.cos.get('script-1')?.names ?? [];
+  // The tick polls until the run has ended: the first look still sees it running, the second its end.
   assert.ok(
     names.some((name) => name.includes('cancel-released') && name.endsWith('wait-runs-0')),
+    names.join('\n'),
+  );
+  assert.ok(
+    names.some((name) => name.includes('cancel-released') && name.endsWith('wait-runs-1')),
     names.join('\n'),
   );
   // The cancel entry went with the sweep, and the board's part was not paused inside the lock.

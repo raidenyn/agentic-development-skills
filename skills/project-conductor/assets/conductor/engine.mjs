@@ -1,7 +1,7 @@
 // Generated from src/conductor/engine.mts by scripts/build.mts. Do not edit.
 import { runOwned } from './lib/claim.mjs';
 import { decodeLedger, emptyLedger, ledgerKey, onEndAction, releaseOnCancel } from './lib/ledger.mjs';
-import { stateWriter, writeEnd } from './lib/run-record.mjs';
+import { patchRecord, stateWriter, writeEnd } from './lib/run-record.mjs';
 import { keeperResultSchema, switchResultSchema, taskResultSchema } from './lib/result.mjs';
 
 /** The host globals; read only inside functions the engine calls. */
@@ -314,14 +314,26 @@ function* askOp(op, { g }) {
   return orNull(g, answer);
 }
 
-function* waitOp(op, { g }) {
+/** Marks the run's record with the wait it is in, or clears it; a failed write is not the wait's failure. */
+function* markWaiting(g, runId, waiting) {
+  yield withIo(g, async (io) => {
+    await patchRecord(io.store, runId, { waiting });
+    return null;
+  });
+}
+
+function* waitOp(op, { g, runId }) {
+  if (op.waiting !== undefined) yield* markWaiting(g, runId, op.waiting);
   const signal = yield* g.T3.wait(op.name, { returns: g.Schema.Unknown, channel: op.channel, timeout: op.timeout });
+  if (op.waiting !== undefined) yield* markWaiting(g, runId, undefined);
   return orNull(g, signal);
 }
 
-function* prWaitOp(op, { g }) {
+function* prWaitOp(op, { g, runId }) {
+  if (op.waiting !== undefined) yield* markWaiting(g, runId, op.waiting);
   const pr = { project: op.project, url: op.url };
   const standing = yield* g.T3.pullRequests.wait(op.name, pr, { until: op.until, timeout: op.timeout });
+  if (op.waiting !== undefined) yield* markWaiting(g, runId, undefined);
   return orNull(g, standing);
 }
 

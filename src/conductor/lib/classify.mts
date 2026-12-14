@@ -39,6 +39,11 @@ function holdsClaim(rec: RunRecord): boolean {
 }
 
 /** Whether `a` is the newer record: a later attempt, then the later Ready stamp or restart comment. */
+export function newerRecord(a: RunRecord, b: RunRecord): boolean {
+  return newer(a, b);
+}
+
+/** Whether `a` is the newer record: a later attempt, then the later Ready stamp or restart comment. */
 function newer(a: RunRecord, b: RunRecord): boolean {
   if (a.attempt !== b.attempt) return a.attempt > b.attempt;
   if (a.restart !== undefined || b.restart !== undefined) {
@@ -77,7 +82,7 @@ export function forCurrentClaim(rec: RunRecord, item: BoardItem, otherUnfinished
 }
 
 /** The attempt a run's key or title names; null for a run whose key and title name none. */
-function launchOf(run: RunInfo): { repo: string; issue: number; attempt: number } | null {
+export function launchOf(run: RunInfo): { repo: string; issue: number; attempt: number } | null {
   for (const text of [run.key, run.title]) {
     const m = LAUNCH_KEY.exec(text);
     if (m !== null) return { repo: m[1]!, issue: Number(m[2]), attempt: Number(m[3]) };

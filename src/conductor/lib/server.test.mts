@@ -3,7 +3,16 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fakeCaller } from '../../../tests/support/conductor/fakes.mts';
 import { CommandError } from './github.mts';
-import { claimEntries, environmentId, startRun, t3Home, threadShow, threadsTitled, unfinishedRuns } from './server.mts';
+import {
+  claimEntries,
+  environmentId,
+  pauseOf,
+  startRun,
+  t3Home,
+  threadShow,
+  threadsTitled,
+  unfinishedRuns,
+} from './server.mts';
 
 const fixture = (name: string): string =>
   readFileSync(new URL(`../../../tests/support/fixtures/conductor/${name}`, import.meta.url), 'utf8');
@@ -27,6 +36,23 @@ test('environmentId hides the path of a file it cannot read', async () => {
     assert.equal(e.message, 'the environment id file cannot be read');
     return true;
   });
+});
+
+test('Important 7: pauseOf reads the retry facts, and malformed ones decide nothing', async () => {
+  const show = (body: unknown) => fakeCaller([[/^workflow show run-1 --json$/, { stdout: JSON.stringify(body) }]]);
+  const paused = { pauses: 3, resumesAt: null, updatedAt: '2026-12-13T06:00:00.000Z' };
+  assert.deepEqual(await pauseOf(show(paused), 'run-1'), {
+    pauses: 3,
+    resumesAt: null,
+    failedAt: '2026-12-13T06:00:00.000Z',
+  });
+  const waiting = { ...paused, resumesAt: '2026-12-13T06:05:00.000Z' };
+  assert.equal((await pauseOf(show(waiting), 'run-1'))?.resumesAt, '2026-12-13T06:05:00.000Z');
+  // A missing or non-timestamp `resumesAt`, and a missing failure time, are unknown: the run is never counted.
+  assert.equal(await pauseOf(show({ ...paused, resumesAt: undefined }), 'run-1'), null);
+  assert.equal(await pauseOf(show({ ...paused, resumesAt: 'soon' }), 'run-1'), null);
+  assert.equal(await pauseOf(show({ ...paused, updatedAt: undefined }), 'run-1'), null);
+  assert.equal(await pauseOf(show({ ...paused, pauses: undefined }), 'run-1'), null);
 });
 
 test('threadShow decodes the fixture', async () => {

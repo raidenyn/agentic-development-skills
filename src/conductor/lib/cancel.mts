@@ -1,4 +1,4 @@
-import type { CancelEntry, CancelPurpose, Op, Store } from './conductor.types.mts';
+import type { CancelEntry, CancelPurpose, Io, Op, Store } from './conductor.types.mts';
 import { step } from './ops.mts';
 import { cancelRun } from './ops.mts';
 
@@ -42,15 +42,26 @@ export async function readCancelEntry(store: Store, runId: string): Promise<Canc
   return isCancelEntry(value) ? value : null;
 }
 
+/** Deletes the cancel entry again, so a later cancel by the owner is read as the owner's. */
+function* dropEntry(name: string, runId: string): Generator<Op, false, unknown> {
+  yield* step(`${name}-cleanup`, async (io) => {
+    await io.store.delete(cancelKey(runId));
+    return null;
+  });
+  return false;
+}
+
 /**
- * The tick's cancel: writes and reads back the entry, cancels with `project-conductor <purpose> <nonce>` and, unless
- * the call confirms it reached the target, deletes the entry again. True only on a confirmed cancel.
+ * The tick's cancel: writes and reads back the entry, checks the run again, cancels with
+ * `project-conductor <purpose> <nonce>` and, unless the call confirms it reached the target, deletes the entry again.
+ * True only on a confirmed cancel; a `recheck` that answers false deletes the entry and cancels nothing.
  */
 export function* cancelWith(
   name: string,
   runId: string,
   purpose: CancelPurpose,
   nonce: string,
+  recheck?: (io: Io) => Promise<boolean>,
 ): Generator<Op, boolean, unknown> {
   const key = cancelKey(runId);
   const recorded = yield* step(name, async (io) => {
@@ -60,11 +71,12 @@ export function* cancelWith(
     return isCancelEntry(back) && back.purpose === purpose && back.nonce === nonce;
   });
   if (recorded !== true) return false;
+  if (recheck !== undefined) {
+    // The cancel's own fresh check: a changed fact between the entry and the call cancels nothing.
+    const holds = yield* step(`${name}-recheck`, (io) => recheck(io));
+    if (holds !== true) return yield* dropEntry(name, runId);
+  }
   const cancelled = yield* cancelRun(`${name}-cancel`, { runId, reason: cancelReason(purpose, nonce) });
   if (cancelled === true) return true;
-  yield* step(`${name}-cleanup`, async (io) => {
-    await io.store.delete(key);
-    return null;
-  });
-  return false;
+  return yield* dropEntry(name, runId);
 }

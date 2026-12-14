@@ -167,6 +167,9 @@ function recordOf(over: Partial<RunRecord> = {}): RunRecord {
 
 /** The tick's `ctx` over the one board read and its reads, with `gate` and `stuck` as the later phases give them. */
 function ctxFor(w: BoardWorld, board: BoardRead, reads: ItemRead[]): TickCtx {
+  // Every record the tick judged is also in the store, where the tick's own fresh reads find it.
+  for (const read of reads)
+    for (const { runId, record } of read.records) w.store.values.set(`project-conductor/run/${runId}`, record);
   return {
     deps: w.deps,
     runId: 'run-1',
@@ -386,7 +389,7 @@ test('reconcile signals a held run after its check', async () => {
       ctxFor(w, board, [
         readOf(board, {
           runs: [info(open)],
-          records: [{ runId: 'run-1', record: recordOf() }],
+          records: [{ runId: 'run-1', record: recordOf({ waiting: 'hold' }) }],
           labelEvents: [{ actor: 'o', label: BLOCKED, action: 'unlabeled', createdAt: LATER }],
         }),
       ]),
@@ -410,7 +413,7 @@ test('a competing label add before the signal writes nothing', async () => {
       ctxFor(w, board, [
         readOf(board, {
           runs: [info(open)],
-          records: [{ runId: 'run-1', record: recordOf() }],
+          records: [{ runId: 'run-1', record: recordOf({ waiting: 'hold' }) }],
           labelEvents: [{ actor: 'o', label: BLOCKED, action: 'unlabeled', createdAt: LATER }],
         }),
       ]),
@@ -556,4 +559,96 @@ test('Board renamed between read and write: no notice is sent', async () => {
 
   assert.deepEqual(w.sent, []);
   assert.equal(w.store.values.get('project-conductor/notice/run-1'), undefined);
+});
+
+// ---- a competing change between individual writes (Important 8, 16) ----
+
+/** The shapes of one world's gh writes, against its own board's field ids. */
+const shapesOf = (w: BoardWorld, board: BoardRead): string[] => {
+  const f = fieldsOf(board);
+  return w.gh.writes().map((line) => {
+    if (line.includes('--remove-assignee')) return 'unassign';
+    if (line.endsWith(`--field-id ${f.status} --clear`)) return 'clear status';
+    if (line.endsWith(`--field-id ${f.status} --single-select-option-id 0b1d4ace`)) return 'set Ready';
+    if (line.endsWith(`--field-id ${f.attempt} --clear`)) return 'clear attempt';
+    if (line.endsWith(`--field-id ${f.runPhase} --clear`)) return 'clear run phase';
+    if (line.endsWith(`--field-id ${f.runThread} --clear`)) return 'clear run thread';
+    if (line.startsWith('api -X DELETE')) return 'delete branch';
+    return line;
+  });
+};
+
+test('a competing unassignment before the label write leaves the stop half-written and posts no comment', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { fields: { runThread: { text: 'thread-1' } } })]);
+  thread(w, { id: 'thread-1', title: 'another title' });
+  // The stop's own pre-check and the label's check come first, then the comment's: the owner changes "Run thread" there.
+  let reads = 0;
+  w.state.hooks = {
+    reread: (s) => {
+      reads += 1;
+      if (reads === 3) s.item.fields.runThread = { text: 'thread-9' };
+    },
+  };
+  const board = await boardOf(w);
+
+  await driven(w, repair(ctxFor(w, board, [readOf(board)])));
+
+  const shapes = w.gh
+    .writes()
+    .map((line) =>
+      line.startsWith('issue comment') ? 'comment' : line.startsWith('label create') ? 'create label' : 'label',
+    );
+  assert.deepEqual(shapes, ['create label', 'label']);
+});
+
+test('a competing change between two release writes stops the release at that write', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { fields: { runThread: { text: 'thread-1' } } })]);
+  thread(w, { id: 'thread-1', title: 'another title' });
+  const board = await boardOf(w);
+  // After the label and the comment, nothing else of the stop is missing; the fixture is only here to be driven.
+  await driven(w, repair(ctxFor(w, board, [readOf(board)])));
+
+  const other = world();
+  seed(other, [claimed(ISSUE, { fields: { runThread: null } })]);
+  // The first write's read-back is the second reread; the owner moves the item to Backlog there, so the Status write
+  // finds its target field changed and refuses, and nothing after it runs.
+  let rereads = 0;
+  other.state.hooks = {
+    reread: (s) => {
+      rereads += 1;
+      if (rereads === 2) s.item.fields.status = { name: 'Backlog', updatedAt: LATER };
+    },
+  };
+  const board2 = await boardOf(other);
+
+  await driven(other, repair(ctxFor(other, board2, [readOf(board2)])));
+
+  const shapes = shapesOf(other, board2);
+  assert.deepEqual(shapes, ['clear run phase', 'clear attempt']);
+  assert.equal(other.state.item.fields.status?.name, 'Backlog');
+});
+
+test('a competing edit before the cancel call cancels nothing and drops the entry', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { fields: { status: { name: 'Backlog', updatedAt: LATER } } })]);
+  const open = runIn(w);
+  const board = await boardOf(w);
+  // The recheck is the cancel's own fresh read: the owner moves the item back to In progress there.
+  w.state.hooks = {
+    reread: (s) => {
+      s.item.fields.status = { name: 'In progress', updatedAt: LATER };
+    },
+  };
+
+  await driven(
+    w,
+    reconcile(
+      ctxFor(w, board, [readOf(board, { runs: [info(open)], records: [{ runId: 'run-1', record: recordOf() }] })]),
+    ),
+  );
+
+  assert.equal(cancelEntry(w), undefined);
+  assert.equal(open.status, 'running');
 });

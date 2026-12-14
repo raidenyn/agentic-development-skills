@@ -23,6 +23,7 @@ const BOARD = 'https://github.com/users/raidenyn-shadow/projects/1';
 const REPO = 'raidenyn-shadow/conductor-workflow-scratch';
 const ISSUE = 1;
 const READY = '2026-12-13T04:19:46Z';
+const LATER = '2026-12-13T09:00:00Z';
 const AGENT = 'agent-bot';
 const KEY = launchKey(REPO, ISSUE, 1);
 const BRANCH = 'feat/1-greet';
@@ -342,4 +343,115 @@ test('a release that already finished is not run again', async () => {
 
   assert.equal(outcome, 'released');
   assert.deepEqual(w.gh.writes(), []);
+});
+
+// ---- persistence, guards and recovery (Critical 2, Important 9, 13, 16) ----
+
+test('Critical 2: a progress the record will not take stops the release before any write', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { issue: { assignees: [] }, fields: { runThread: null } })]);
+  const board = await readBoardItems(w.deps, BOARD);
+  const record = recordOf(factsOf(board), { acquired: ['assign', 'status'], claim: 'partial' });
+  // The stored record is malformed, so the required write refuses it: nothing may be released.
+  w.store.values.set(RECORD_KEY, { board: BOARD });
+  const ctx = ctxFor(w, board, [readOf(board, record)]);
+
+  const outcome = (await driveScript(w, leftoverRelease(ctx, 'run-1', record))).value;
+
+  assert.equal(outcome, 'pending');
+  assert.deepEqual(w.gh.writes(), []);
+});
+
+test('Important 9: a competing edit between the started entry and the write releases nothing', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { issue: { assignees: [] }, fields: { runThread: null } })]);
+  // The mutation step's own read is the third reread of the release; the owner moves the item to Backlog there.
+  let reads = 0;
+  w.state.hooks = {
+    reread: (s) => {
+      reads += 1;
+      if (reads === 3) s.item.fields.status = { name: 'Backlog', updatedAt: LATER };
+    },
+  };
+  const board = await readBoardItems(w.deps, BOARD);
+  const record = recordOf(factsOf(board), { acquired: ['assign', 'status', 'attempt', 'phase'] });
+
+  const outcome = await releaseOf(w, record);
+
+  assert.equal(outcome, 'kept');
+  assert.deepEqual(w.gh.writes(), []);
+});
+
+test('Important 13: a kept later write keeps the progress already made', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { issue: { assignees: [] } })]);
+  // After the Run phase and the Attempt writes, the owner moves the item to Backlog: the Status write keeps the claim.
+  w.state.hooks = {
+    reread: (s) => {
+      if (w.gh.writes().length === 2) s.item.fields.status = { name: 'Backlog', updatedAt: LATER };
+    },
+  };
+  const board = await readBoardItems(w.deps, BOARD);
+  const record = recordOf(factsOf(board), { acquired: ['status', 'attempt', 'phase'] });
+
+  const outcome = await releaseOf(w, record);
+
+  assert.equal(outcome, 'kept');
+  const saved = storedRecord(w).release;
+  assert.equal(saved?.done, 'kept');
+  assert.deepEqual(
+    saved?.entries.filter((e) => e.state === 'done').map((e) => e.write),
+    ['r2', 'r3'],
+  );
+  assert.deepEqual(await shapesOf(w), ['clear run phase', 'clear attempt']);
+});
+
+test('Important 16: an empty branch beyond the default is deleted first', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { issue: { assignees: [], linkedBranches: [BRANCH] }, fields: { runThread: null } })]);
+  w.state.heads[BRANCH] = 'sha-branch';
+  w.state.compare[BRANCH] = { aheadBy: 0, files: [] };
+  const board = await readBoardItems(w.deps, BOARD);
+  const record = recordOf(factsOf(board), {
+    acquired: ['assign', 'status', 'attempt', 'phase', 'branch'],
+    claim: 'complete',
+  });
+
+  const outcome = await releaseOf(w, record);
+
+  assert.equal(outcome, 'released');
+  assert.equal(w.gh.writes()[0], `api -X DELETE repos/${REPO}/git/refs/heads/${BRANCH}`);
+  assert.deepEqual(w.state.item.issue.linkedBranches, []);
+});
+
+test('Important 16: a started r4b the board already made resumes as done with its stamp', async () => {
+  const w = world();
+  seed(w, [
+    claimed(ISSUE, {
+      issue: { assignees: [] },
+      fields: { status: { name: 'Ready', updatedAt: '2026-12-13T07:00:02Z' }, attempt: null, runPhase: null },
+    }),
+  ]);
+  const board = await readBoardItems(w.deps, BOARD);
+  const facts = factsOf(board);
+  const progress: ReleaseProgress = {
+    baseline: {
+      snapshot: expectedSnapshot(facts, [{ t: 'status' }, { t: 'attempt' }, { t: 'phase' }]),
+      acquired: ['status', 'attempt', 'phase'],
+    },
+    writes: ['r2', 'r3', 'r4a', 'r4b'],
+    entries: [
+      { write: 'r2', state: 'done', at: '2026-12-13T06:00:00.000Z' },
+      { write: 'r3', state: 'done', at: '2026-12-13T06:00:01.000Z' },
+      { write: 'r4a', state: 'done', at: '2026-12-13T06:00:02.000Z' },
+      { write: 'r4b', state: 'started', at: '2026-12-13T06:59:58.000Z' },
+    ],
+    stamp: null,
+  };
+
+  const outcome = await releaseOf(w, recordOf(facts, { acquired: ['status', 'attempt', 'phase'], release: progress }));
+
+  assert.equal(outcome, 'released');
+  assert.deepEqual(w.gh.writes(), []);
+  assert.equal(storedRecord(w).release?.stamp, '2026-12-13T07:00:02Z');
 });

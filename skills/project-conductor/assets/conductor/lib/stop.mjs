@@ -1,5 +1,5 @@
 // Generated from src/conductor/lib/stop.mts by scripts/build.mts. Do not edit.
-import { addLabel, createLabel, postComment, readBack, readComments } from './board.mjs';
+import { addLabel, createLabel, postComment, readBack, readComments, rereadIssue } from './board.mjs';
 import { cancelWith } from './cancel.mjs';
 import { openRun } from './classify.mjs';
 import { CommandError, fail } from './github.mjs';
@@ -60,15 +60,48 @@ function hasBlocked(item) {
   return item.content.labels.nodes.some((label) => label.name.toLowerCase() === BLOCKED);
 }
 
+/** The item's own read of this tick, which every write of its stop revalidates against. */
+function readOf(ctx, item) {
+  return ctx.items.find((candidate) => candidate.item.id === item.id);
+}
+
+/**
+ * Whether the stop's own rule still holds on a fresh read: the board names this server, the item is still open and in
+ * Repair's scope, and its "Run thread" is the one the decision read. A changed fact refuses the write.
+ */
+async function stopHolds(ctx, read) {
+  const item = read.item;
+  if (!(await stillOurs(ctx.deps, ctx.board.ref.id))) return false;
+  const { items } = await rereadIssue(
+    ctx.deps.gh,
+    item.content.repository.nameWithOwner,
+    item.content.number,
+    ctx.board.ref.id,
+  );
+  const fresh = items.length === 1 ? items[0] : undefined;
+  if (fresh === undefined || fresh.content.state !== 'OPEN' || fresh.isArchived) return false;
+  const assigned = fresh.content.assignees.nodes.some((node) => node.login === read.agent);
+  const thread = fresh.runThread?.text ?? '';
+  return (assigned || thread !== '') && thread === (item.runThread?.text ?? '');
+}
+
+/** One write's own check, in the step of that write: false, or a failed read, refuses it. */
+function* checkStop(ctx, read, name) {
+  const holds = yield* attempt(name, () => stopHolds(ctx, read));
+  return holds === true;
+}
+
 /**
  * The item's own run, cancelled with purpose `stopped` before its stop is written: a stop of Repair or the restart
  * gate must not leave a run working on a claim it is closing. A cancel that does not reach the run writes no stop.
  */
-function* stopOpenRun(ctx, item, subject) {
-  const read = ctx.items.find((candidate) => candidate.item.id === item.id);
-  const run = read === undefined ? null : openRun(read);
+function* stopOpenRun(ctx, read, subject) {
+  const run = openRun(read);
   if (run === null) return 'reached';
-  const cancelled = yield* cancelWith(`${subject} cancel`, run.id, 'stopped', ctx.deps.nonce());
+  if (!(yield* checkStop(ctx, read, `${subject} cancel-check`))) return 'failed';
+  const cancelled = yield* cancelWith(`${subject} cancel`, run.id, 'stopped', ctx.deps.nonce(), () =>
+    stopHolds(ctx, read),
+  );
   return cancelled ? 'reached' : 'failed';
 }
 
@@ -81,13 +114,14 @@ export function* writeStop(ctx, item, reason, command, step = 'Repair') {
   const issue = item.content.number;
   // The step's own name keeps a Repair stop and a Settle stop of one item apart in one tick.
   const subject = `stop ${step} ${repo}#${issue} ${boardKey(ctx.board.ref.url)}`;
-  // The stop's fresh check: a board that stopped naming this server after Repair decided drives no write.
-  const ours = yield* attempt(`${subject} ours`, () => stillOurs(ctx.deps, ctx.board.ref.id));
-  if (isFailure(ours) || !ours) return 'refused';
-  if ((yield* stopOpenRun(ctx, item, subject)) === 'failed') return 'refused';
+  const read = readOf(ctx, item);
+  if (read === undefined) return 'refused';
+  if (!(yield* checkStop(ctx, read, `${subject} check`))) return 'refused';
+  if ((yield* stopOpenRun(ctx, read, subject)) === 'failed') return 'refused';
   if ((yield* ensureLabel(ctx, repo, subject)) === 'refused') return 'refused';
   const ref = { repo, issue, projectId: ctx.board.ref.id };
   const labelled = yield* attempt(`${subject} blocked`, async () => {
+    if (!(await stopHolds(ctx, read))) throw new CommandError('the stop no longer holds');
     await addLabel(ctx.deps, repo, issue, BLOCKED);
     await readBack(ctx.deps.gh, ref, hasBlocked, BLOCKED);
     return true;
@@ -95,6 +129,7 @@ export function* writeStop(ctx, item, reason, command, step = 'Repair') {
   if (isFailure(labelled)) return 'refused';
   const body = stopComment(step, reasonLine(reason, command));
   const posted = yield* attempt(`${subject} comment`, async () => {
+    if (!(await stopHolds(ctx, read))) throw new CommandError('the stop no longer holds');
     const id = await postComment(ctx.deps, repo, issue, body);
     const comments = await readComments(ctx.deps, repo, issue);
     if (comments === null || !comments.some((comment) => comment.id === id)) {

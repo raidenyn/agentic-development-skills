@@ -535,6 +535,9 @@ export interface ItemRead {
   pause?: PauseInfo | null;
 }
 
+/** The wait a run is held in, marked in its record while the wait lasts; the tick reads it and never guesses it. */
+export type WaitingFor = 'hold' | 'checks' | 'merge';
+
 /**
  * A paused run's pause facts, as `t3 workflow show --json` reports them: the engine's retry count, its next automatic
  * resume (null once the retries are used up) and the time of the last failed step.
@@ -600,6 +603,10 @@ export interface RunRecord {
   outcome?: string;
   /** The code of a stopped run. */
   stopCode?: StopCode;
+  /** The reason a stopped run gave, cut to the detail limit: what the stop notice names. */
+  stopReason?: string;
+  /** The wait the run is in while it waits, so the tick tells a hold wait and a merge wait from every other wait. */
+  waiting?: WaitingFor;
   /** The cancel purpose that counted, when one did. */
   cancelPurpose?: string;
   /** The owner cancelled this run. */
@@ -988,7 +995,7 @@ export type Op =
       timeout: string;
     }
   | { op: 'ask'; name: string; title: string; choices: AskChoice[]; data: unknown }
-  | { op: 'wait'; name: string; channel: string; timeout: string }
+  | { op: 'wait'; name: string; channel: string; timeout: string; waiting?: WaitingFor }
   | {
       op: 'prWait';
       name: string;
@@ -996,6 +1003,8 @@ export type Op =
       url: string;
       until: 'checks' | 'merged';
       timeout: string;
+      /** The wait a checks or merge wait is, marked in the run record for as long as it lasts. */
+      waiting?: 'checks' | 'merge';
     }
   | { op: 'sleep'; name: string; duration: string }
   | { op: 'stop'; reason: string }
