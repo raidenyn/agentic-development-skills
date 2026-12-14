@@ -987,12 +987,9 @@ function applyLateEnds(world: BoardWorld): void {
       continue;
     }
     if (pending.polls > 0) {
-      run.end = pending.end;
-      run.status = pending.end.outcome;
-      run.endedAt = run.startedAt;
-      delete run.detail;
       world.lateEnds.delete(runId);
-      world.ends.get(runId)?.(pending.end);
+      // A slow end goes through the same end a prompt cancel does, so the run's own action runs either way.
+      endRun(world, run, pending.end);
       continue;
     }
     pending.polls += 1;

@@ -833,3 +833,53 @@ test('Tick waits for a cancelled run: the cancel ends inside the lock and the bo
   assert.equal(w.cos.get('script-1')?.done, true);
   assert.deepEqual(end.results[0]?.phases.slice(-2), ['missed-event', 'sweep']);
 });
+
+test('Important 16: a delayed end runs its cleanup under the board lock, which it never takes', async () => {
+  const w = world();
+  const item = w.state.item;
+  item.issue.body = '<!-- task: o/rfc/1 -->';
+  item.issue.assignees = ['agent-bot'];
+  item.fields.status = { name: 'Backlog', updatedAt: READY_STAMP };
+  item.fields.attempt = { number: 1 };
+  item.fields.runPhase = { name: 'plan' };
+  const open = {
+    id: 'run-open',
+    workflow: TASK_WORKFLOW,
+    key: `${repo(w)}#1 attempt 1 ready ${READY_STAMP}`,
+    title: `${repo(w)}#1 attempt 1`,
+    status: 'running' as const,
+    tags: [boardUrl(w)],
+    startedAt: READY_STAMP,
+    end: null,
+  };
+  w.runs.set('run-open', open);
+  w.failures.add('cancel-late');
+  // The end lands only at the tick's second wait poll, and its own cleanup runs outside any lock.
+  w.lateEnds.set('run-open', { end: { outcome: 'cancelled', reason: 'project-conductor released nonce-1' }, polls: 0 });
+  let holderAtEnd: string | undefined;
+  w.ends.set('run-open', () => {
+    holderAtEnd = w.holders.get(boardPool(boardUrl(w)));
+    w.store.values.set('project-conductor/cleanup/run-open', { done: true });
+  });
+  w.store.values.set('project-conductor/run/run-open', {
+    board: boardUrl(w),
+    repo: repo(w),
+    issue: item.issue.number,
+    attempt: 1,
+    ready: READY_STAMP,
+    launchKey: `${repo(w)}#${item.issue.number} attempt 1`,
+    acquired: ['assign', 'status', 'attempt', 'phase'],
+    isRestart: false,
+    claim: 'complete',
+  });
+
+  const driven = await driveBoard(w, [() => tick({ trigger: 'timer' }, 'run-1', w.deps)]);
+
+  assert.equal(open.status, 'cancelled');
+  assert.notEqual(w.store.values.get('project-conductor/cleanup/run-open'), undefined);
+  // At that moment the tick still held the board's lock: the ending run's cleanup needed no lock of its own.
+  assert.equal(holderAtEnd, 'script-1');
+  assert.equal(w.cos.get('script-1')?.done, true);
+  const end = driven.scripts[0]?.end as Extract<RunEnd, { results: BoardResult[] }> | undefined;
+  assert.equal(end?.outcome, 'completed');
+});

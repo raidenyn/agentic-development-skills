@@ -67,13 +67,29 @@ function ownMerge(read, branch, number) {
   );
 }
 
+/** The first line of the agent's question comment, which every owner question carries on the issue. */
+const QUESTION_HEAD = 'Question from the task thread.';
+
+/** Whether the run waits on the owner's answer: the item carries `blocked` or the agent's question comment. */
+function asksOwner(read) {
+  if (blocked(read)) return true;
+  return (read.comments ?? []).some((comment) => comment.body.replace(/\r/g, '').startsWith(QUESTION_HEAD));
+}
+
+/** Whether the run may be in a pull-request wait: not asking the owner, not queued for its pool and not paused. */
+function canWaitForPull(read, run) {
+  if (asksOwner(read)) return false;
+  if (run.status === 'running') return true;
+  // A queued run waits for the pool, not for a pull request; a paused one does not wait at all.
+  return run.status === 'waiting' && !(run.detail ?? '').startsWith('queue ');
+}
+
 /**
- * Whether the run's own pull request merged while the run waits on its checks or its merge: that wait ends it. Only a
- * run that is still running can be in such a wait: a paused or queued run keeps no exemption, so a marker a failed
- * clear left behind cannot excuse the cancel.
+ * Whether the run's own pull request merged while the run waits on its checks or its merge: that wait ends it. A
+ * paused, queued or question-asking run keeps no exemption, so an old marker cannot excuse the cancel.
  */
 function mergeEnds(read, record, run) {
-  if (run.status !== 'running') return false;
+  if (!canWaitForPull(read, run)) return false;
   const waiting = record.waiting;
   if (waiting === undefined || (waiting.kind !== 'checks' && waiting.kind !== 'merge')) return false;
   const branch = record.facts?.branch ?? '';
@@ -87,7 +103,9 @@ function rowAction(read, record, run) {
   if (read.item.content.state !== 'OPEN') return mergeEnds(read, record, run) ? 'none' : 'settled';
   if (!claims(read)) return 'released';
   if (blocked(read)) return 'none';
-  return record.waiting?.kind === 'hold' ? 'hold' : 'none';
+  // A paused or queued run is not waiting on its hold channel, whatever an old marker says.
+  if (run.status !== 'running' || record.waiting?.kind !== 'hold') return 'none';
+  return 'hold';
 }
 
 /** Whether the record speaks for the item's current Attempt, as the table requires. */
@@ -135,6 +153,8 @@ async function rowHolds(ctx, io, row, action) {
 /** The label and the hold marker read fresh: the run still waits on its hold channel on a board that is ours. */
 async function holdHolds(ctx, io, read, run) {
   if (!(await stillOurs(ctx.deps, ctx.board.ref.id))) return false;
+  const runs = await io.runs({ workflow: TASK_WORKFLOW, tag: boardTag(ctx), statuses: [] });
+  if (runs.find((candidate) => candidate.id === run.id)?.status !== 'running') return false;
   const record = await readRecord(io.store, run.id);
   if (record?.waiting?.kind !== 'hold') return false;
   const labels = await readAllLabels(ctx.deps.gh, read.item.content.repository.nameWithOwner, read.item.content.number);

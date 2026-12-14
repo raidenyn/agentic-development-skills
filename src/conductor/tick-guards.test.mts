@@ -797,3 +797,41 @@ test("Important 16: a cancelled run's own end runs its cleanup while the tick wa
   assert.deepEqual(cleaned, ['run-1']);
   assert.notEqual(w.store.values.get('project-conductor/cleanup/run-1'), undefined);
 });
+
+test('Important 8: a push between the comparison and the delete refuses the branch deletion', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { issue: { linkedBranches: [BRANCH] }, fields: { runThread: null } })]);
+  w.state.heads[BRANCH] = 'sha-branch';
+  w.state.compare[BRANCH] = { aheadBy: 0, files: [] };
+  const board = await boardOf(w);
+  // The head is read before the comparison; a push seen at the comparison is a moved branch.
+  w.state.hooks = {
+    compare: (s) => {
+      s.heads[BRANCH] = 'sha-pushed';
+    },
+  };
+
+  await driven(w, repair(ctxFor(w, board, [readOf(board)])));
+
+  assert.ok(!w.gh.writes().some((line) => line.startsWith('api -X DELETE')), w.gh.writes().join('\n'));
+});
+
+test('Important 8: a thread someone else recorded is not overwritten', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { fields: { runThread: { text: '' } } })]);
+  thread(w, { id: 'thread-1', title: KEY });
+  const board = await boardOf(w);
+  // The record step's own reread finds "Run thread" already written by another writer.
+  let reads = 0;
+  w.state.hooks = {
+    reread: (s) => {
+      reads += 1;
+      if (reads === 1) s.item.fields.runThread = { text: 'thread-2' };
+    },
+  };
+
+  await driven(w, repair(ctxFor(w, board, [readOf(board)])));
+
+  assert.equal(w.state.item.fields.runThread?.text, 'thread-2');
+  assert.deepEqual(w.gh.writes(), []);
+});

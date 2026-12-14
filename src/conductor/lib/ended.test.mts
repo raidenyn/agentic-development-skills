@@ -987,3 +987,30 @@ test('Important 15: a paused partial claim is cancelled, then the release remove
   assert.notEqual(w.state.item.fields.status?.updatedAt, READY);
   assert.equal((w.store.values.get('project-conductor/run/run-1') as RunRecord).release?.done, 'released');
 });
+
+test('Important 6: a failed record read authorizes no paused cancellation', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { issue: { assignees: [] }, fields: { runThread: null } })]);
+  const open = runIn(w, {
+    status: 'paused',
+    detail: 'claim-assign: the agent could not be assigned',
+    end: null,
+    pauses: 3,
+    resumesAt: null,
+    updatedAt: pause(61).failedAt,
+  });
+  const board = await boardOf(w);
+  const record1 = record({ outcome: undefined, claim: 'partial', acquired: ['assign'], facts: factsOfBoard(board) });
+  // The stored record cannot be used (it names no repository): the claim may be anything, so nothing is cancelled.
+  w.store.values.set('project-conductor/run/run-1', { board: BOARD });
+  const read1 = readOf(board, {
+    runs: [run({ status: 'paused', detail: open.detail })],
+    records: [{ runId: 'run-1', record: record1 }],
+    pause: pause(61),
+  });
+
+  await driven(w, endedRuns(ctxFor(w, board, [read1])));
+
+  assert.equal(w.store.values.get('project-conductor/cancel/run-1'), undefined);
+  assert.equal(open.status, 'paused');
+});

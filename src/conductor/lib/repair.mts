@@ -314,6 +314,11 @@ function* branchVerdict(ctx: TickCtx, read: ItemRead, branch: string): Generator
   if ('unreadable' in facts) return { kind: 'report-only', detail: `the repository ${repo} cannot be read` };
   if (facts.defaultBranch === null)
     return { kind: 'report-only', detail: `the repository ${repo} has no default branch` };
+  // The head is read before the comparison, so a push between the two is a moved branch the delete refuses, never
+  // the accepted baseline; a branch that is already gone is no branch to delete at all.
+  const head = yield* attempt(`${subject} head`, () => remoteHead(ctx.deps.gh, repo, branch));
+  if (isFailure(head)) return { kind: 'unknown', detail: head.failed };
+  if (head === null) return { kind: 'clear', head: null };
   const compare = yield* attempt(`${subject} compare`, () =>
     compareChanges(ctx.deps.gh, repo, facts.defaultBranch!, branch),
   );
@@ -323,9 +328,6 @@ function* branchVerdict(ctx: TickCtx, read: ItemRead, branch: string): Generator
   );
   if (isFailure(pulls)) return { kind: 'unknown', detail: pulls.failed };
   if (compare.aheadBy > 0 || pulls > 0) return { kind: 'work' };
-  // The head the empty branch points at now, so its deletion can be checked against the same branch later.
-  const head = yield* attempt(`${subject} head`, () => remoteHead(ctx.deps.gh, repo, branch));
-  if (isFailure(head)) return { kind: 'unknown', detail: head.failed };
   return { kind: 'clear', head };
 }
 
@@ -374,12 +376,9 @@ function releaseWrites(
   return [
     {
       what: 'delete branch',
-      needed: branch !== null,
-      // The branch the decision read, still linked and still at the head the decision compared.
-      still: (fresh) =>
-        branch !== null &&
-        fresh.content.linkedBranches.nodes.some((b) => b.ref?.name === branch) &&
-        (head === null || fresh.content.linkedBranches.nodes.length > 0),
+      // A branch whose head the decision could not read, or that is already gone, is no branch to delete.
+      needed: branch !== null && head !== null,
+      still: (fresh) => branch !== null && fresh.content.linkedBranches.nodes.some((b) => b.ref?.name === branch),
       write: () => deleteBranch(ctx.deps.gh, { repo, branch: branch! }),
       back: async () => {
         await readBack(
@@ -448,26 +447,38 @@ function* release(
   if ('gap' in ctx.board.fields) return { issue, action: 'unknown', detail: ctx.board.fields.gap };
   for (const entry of releaseWrites(ctx, read, branch, head)) {
     if (!entry.needed) continue;
-    const done = yield* attempt(`${repairSubject(ctx, item)} release ${entry.what}`, async () => {
-      // The write's own fresh check: a board that stopped naming this server after the board read writes nothing.
-      if (!(await stillOurs(ctx.deps, ctx.board.ref.id))) throw new Error(NAMES_OTHER_SERVER);
-      // And its own rule's precondition: the field still holds the value this write means to clear.
-      const fresh = await rereadOne(ctx, item);
-      if (fresh === null || !entry.still(fresh)) throw new Error(NO_LONGER_NEEDED);
-      if (entry.what === 'delete branch' && branch !== null && head !== null) {
-        // The branch may have moved since the decision: only the head it compared is the empty branch to delete.
-        if ((await remoteHead(ctx.deps.gh, item.content.repository.nameWithOwner, branch)) !== head) {
-          throw new Error(NO_LONGER_NEEDED);
-        }
-      }
-      await entry.write();
-      await entry.back();
-      return true;
-    });
+    const done = yield* attempt(`${repairSubject(ctx, item)} release ${entry.what}`, () =>
+      guardedRelease(ctx, read, entry, branch, head),
+    );
     if (isFailure(done))
       return { issue, action: 'failed', detail: `the release write ${entry.what} failed: ${done.failed}` };
   }
   return { issue, action: 'released', detail: 'released' };
+}
+
+/**
+ * One release write behind its own fresh checks: the board still ours, the field still at the value the release
+ * decided on, and a branch still at the head the decision read.
+ */
+async function guardedRelease(
+  ctx: TickCtx,
+  read: ItemRead,
+  entry: ReleaseWrite,
+  branch: string | null,
+  head: string | null,
+): Promise<true> {
+  const item = read.item;
+  if (!(await stillOurs(ctx.deps, ctx.board.ref.id))) throw new Error(NAMES_OTHER_SERVER);
+  const fresh = await rereadOne(ctx, item);
+  if (fresh === null || !entry.still(fresh)) throw new Error(NO_LONGER_NEEDED);
+  if (entry.what === 'delete branch' && branch !== null) {
+    // The branch may have moved since the decision: only the head it read is the empty branch to delete.
+    const moved = await remoteHead(ctx.deps.gh, item.content.repository.nameWithOwner, branch);
+    if (head === null || moved !== head) throw new Error(NO_LONGER_NEEDED);
+  }
+  await entry.write();
+  await entry.back();
+  return true;
 }
 
 /** A dead item: an item run is reported and left; every other item goes to the restart gate, which writes its stop. */

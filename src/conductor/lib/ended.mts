@@ -5,7 +5,7 @@ import { leftoverRelease } from './leftover.mts';
 import { notify } from './owner.mts';
 import { attempt, awaitEnd, isFailure } from './ops.mts';
 import { stillOurs } from './preflight.mts';
-import { readRecord, STOP_CODES } from './run-record.mts';
+import { readRecord, readRecordRequired, STOP_CODES } from './run-record.mts';
 import { boardKey, canonicalBoard } from './run-key.mts';
 import { pauseOf, TASK_WORKFLOW } from './server.mts';
 import { settleAfterCancel } from './settle.mts';
@@ -271,7 +271,8 @@ async function pauseHolds(ctx: TickCtx, io: Io, read: ItemRead, run: RunInfo): P
   if (fresh?.status !== 'paused' || fresh.detail === undefined || !STEP_DETAIL.test(fresh.detail)) return false;
   const pause = await pauseOf(ctx.deps.t3, run.id);
   if (pause === null || !pauseOver(pause, ctx.deps.now())) return false;
-  const record = await readRecord(io.store, run.id);
+  // A failed read must decide nothing: only a record read for certain may show no established claim.
+  const record = await readRecordRequired(io.store, run.id);
   if (record !== null && (record.claim === 'complete' || record.isRestart)) return false;
   const { items } = await rereadIssue(
     ctx.deps.gh,

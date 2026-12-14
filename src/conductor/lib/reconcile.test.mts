@@ -96,6 +96,7 @@ const info = (r: FakeRun): RunInfo => ({
   status: r.status,
   tags: [...r.tags],
   startedAt: r.startedAt,
+  ...(r.detail === undefined ? {} : { detail: r.detail }),
 });
 
 /** The item's claim facts, whose before-state is the claim's own: enough for a rule that reads the run's branch. */
@@ -439,7 +440,7 @@ const QUIET: QuietState[] = [
     name: 'held by an owner blocked',
     item: { issue: { labels: [BLOCKED] } },
     run: { status: 'running' },
-    record: {},
+    record: { waiting: { kind: 'hold' } },
   },
   {
     name: 'waiting for checks or a signal',
@@ -872,7 +873,7 @@ test('Important 1: another issue\u2019s open run of the same attempt does not su
   assert.equal(w.threads.get('thread-1')?.settled, true);
 });
 
-test('Important 14: attempts used up reaches the gate\u2019s stop, which cancels the run and keeps the claim', async () => {
+test('Important 14: attempts used up reaches the gate\u2019s stop, with its label and comment', async () => {
   const w = world();
   w.state.readme = README.replace('conductor: server:env-1', 'conductor: server:env-1\nmaxAttempts: 2');
   seed(w, [claimed(ISSUE, { fields: { attempt: { number: 2 } } })]);
@@ -881,12 +882,94 @@ test('Important 14: attempts used up reaches the gate\u2019s stop, which cancels
   const board = await boardOf(w);
   const read = readOf(board, { runs: [info(open)], records: [{ runId: 'run-2', record: recordOf({ attempt: 2 }) }] });
   const ctx = ctxFor(w, board, [read]);
+  // The gate's own decision: the attempt the item holds against the board's limit.
+  const used = ctx.items[0]!.item.attempt?.number ?? 1;
+  const max = ctx.settings.maxAttempts ?? used;
+  assert.ok(used >= max, `${used} of ${max}`);
 
   // The gate's stop is `writeStop`: it cancels the open run with `stopped` first and keeps the claim.
-  await driven(w, writeStop(ctx, read.item, 'attempts used up: 2 of 2'));
+  await driven(w, writeStop(ctx, read.item, `attempts used up: ${used} of ${max}`));
 
   assert.deepEqual(cancelEntry(w, 'run-2'), { purpose: 'stopped', nonce: 'nonce-1' });
   assert.equal(open.status, 'cancelled');
   assert.deepEqual(w.state.item.fields.status, { name: 'In progress', updatedAt: READY });
   assert.deepEqual(w.state.item.fields.attempt, { number: 2 });
+  // The stop's own mark: the label and the comment naming the step and the reason.
+  assert.deepEqual(w.state.item.issue.labels, [BLOCKED]);
+  const comments = w.state.issueComments[`${REPO}#${ISSUE}`] ?? [];
+  assert.deepEqual(
+    comments.map((c) => c.body),
+    ['Run stopped by the conductor.\nStep: Repair.\nReason: attempts used up: 2 of 2.\n'],
+  );
+});
+
+test('Important 2: a merge marker for a pull request that merged does not exempt an owner-question wait', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { issue: { state: 'CLOSED', closedAt: LATER }, fields: { runPhase: { name: 'care' } } })]);
+  w.state.prs.push(ownMergePr());
+  const open = runIn(w);
+  const board = await boardOf(w);
+  const read = readOf(board, {
+    runs: [info(open)],
+    records: [{ runId: 'run-1', record: recordOf({ facts: factsOf(board), waiting: { kind: 'merge', pr: 9 } }) }],
+    comments: [{ id: 301, author: AGENT, body: 'Question from the task thread.\nWhich name?\n', createdAt: LATER }],
+  });
+
+  await driven(w, reconcile(ctxFor(w, board, [read])));
+
+  assert.deepEqual(cancelEntry(w), { purpose: 'settled', nonce: 'nonce-1' });
+});
+
+test('New Important: a run reported waiting in its pull-request wait is still exempted', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { issue: { state: 'CLOSED', closedAt: LATER }, fields: { runPhase: { name: 'care' } } })]);
+  w.state.prs.push(ownMergePr());
+  const open = runIn(w, 'run-1', { status: 'waiting' });
+  const board = await boardOf(w);
+  const read = readOf(board, {
+    runs: [info(open)],
+    records: [{ runId: 'run-1', record: recordOf({ facts: factsOf(board), waiting: { kind: 'merge', pr: 9 } }) }],
+  });
+
+  await driven(w, reconcile(ctxFor(w, board, [read])));
+
+  assert.equal(cancelEntry(w), undefined);
+  assert.equal(open.status, 'waiting');
+});
+
+test('New Important: a queued run with a merge marker is not exempted', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { issue: { state: 'CLOSED', closedAt: LATER }, fields: { runPhase: { name: 'care' } } })]);
+  w.state.prs.push(ownMergePr());
+  const open = runIn(w, 'run-1', { status: 'waiting', detail: `queue project-conductor/board/${BOARD}` });
+  const board = await boardOf(w);
+  const read = readOf(board, {
+    runs: [info(open)],
+    records: [{ runId: 'run-1', record: recordOf({ facts: factsOf(board), waiting: { kind: 'merge', pr: 9 } }) }],
+  });
+
+  await driven(w, reconcile(ctxFor(w, board, [read])));
+
+  assert.deepEqual(cancelEntry(w), { purpose: 'settled', nonce: 'nonce-1' });
+});
+
+test('Important 3: a paused run with a stale hold marker is not signalled', async () => {
+  const w = world();
+  seed(w, [claimed()]);
+  const open = runIn(w, 'run-1', {
+    status: 'paused',
+    detail: 'claim-branch: the branch could not be created',
+    end: null,
+    pauses: 0,
+    updatedAt: READY,
+  });
+  const board = await boardOf(w);
+  const read = readOf(board, {
+    runs: [info(open)],
+    records: [{ runId: 'run-1', record: recordOf({ waiting: { kind: 'hold' } }) }],
+  });
+
+  await driven(w, reconcile(ctxFor(w, board, [read])));
+
+  assert.deepEqual(w.signals, []);
 });
