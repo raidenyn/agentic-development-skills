@@ -105,6 +105,7 @@ const deps: Deps = {
   t3: async () => call,
   readFile: async () => '',
   now: () => new Date(0),
+  nonce: () => 'nonce-1',
   t3Home: '/h',
   templatesDir: '/t',
 };

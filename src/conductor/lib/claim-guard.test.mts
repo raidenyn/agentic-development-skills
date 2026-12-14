@@ -361,6 +361,7 @@ function depsOn(s: FakeBoardState): Deps {
       return readFile(path, 'utf8');
     },
     now: fakeClock(CLOCK),
+    nonce: () => 'nonce-1',
     t3Home: '/t3',
     templatesDir: 'skills/project-conductor/templates',
   };

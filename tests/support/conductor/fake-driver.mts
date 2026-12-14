@@ -97,6 +97,14 @@ async function endOf(store: LedgerStore, state: DriveState | undefined, end: Run
   await store.remove();
 }
 
+/** The runs a world lists, filtered as the `runs` primitive filters them. */
+function listOf(runs: RunInfo[], q: RunsQuery): RunInfo[] {
+  return runs
+    .filter((run) => q.statuses.length === 0 || q.statuses.includes(run.status))
+    .filter((run) => q.tag === undefined || run.tags.includes(q.tag))
+    .filter((run) => q.keyPrefix === undefined || run.key.startsWith(q.keyPrefix));
+}
+
 /** Runs `step` closures and `owned` ops (through runOwned on `store`, with the op's `record`) for real, answers the rest from `script`; an unscripted name throws, except: `sleep` resolves `undefined` with no script entry, `name` resolves `undefined` and is not added to `names`, and `stop` sets `end` to `{outcome: 'stopped', reason}` and ends the drive. */
 export function drive(
   input: RunInput,
@@ -106,9 +114,10 @@ export function drive(
   script: Script,
   journal: Map<string, unknown> = new Map(),
   keys: Store = fakeKeyStore(),
+  runs: RunInfo[] = [],
 ): Promise<Driven> {
   return driveOps(taskRun(input, runId, deps), store, script, journal, {
-    io: { store: keys, runs: async () => [] },
+    io: { store: keys, runs: async (q) => listOf(runs, q) },
     runId,
   });
 }
@@ -117,13 +126,18 @@ export function drive(
 type Decision = { kind: 'until' } | { kind: 'end'; end: RunEnd } | { kind: 'value'; value: unknown };
 
 /** Takes one op: records it, answers it from the journal or the script; throws on a repeated name. */
-async function take(op: Op, store: LedgerStore, script: Script, driven: Driven, state?: DriveState): Promise<Decision> {
-  const named = op.op !== 'name' && op.op !== 'stop' && op.op !== 'skip' && op.op !== 'within';
+async function take(
+  op: Exclude<Op, { op: 'within' }>,
+  store: LedgerStore,
+  script: Script,
+  driven: Driven,
+  state?: DriveState,
+): Promise<Decision> {
+  const named = op.op !== 'name' && op.op !== 'stop' && op.op !== 'skip';
   if (named && op.name === script.until) return { kind: 'until' };
   driven.ops.push(op);
   if (op.op === 'stop') return { kind: 'end', end: { outcome: 'stopped', reason: op.reason } };
   if (op.op === 'skip') return { kind: 'end', end: { outcome: 'skipped', reason: op.reason } };
-  if (op.op === 'within') throw new Error('fake driver: within needs driveBoard');
   if (op.op === 'name') return { kind: 'value', value: undefined };
   if (driven.names.includes(op.name)) throw new Error(`fake driver: op name ${op.name} used twice`);
   driven.names.push(op.name);
@@ -132,7 +146,16 @@ async function take(op: Op, store: LedgerStore, script: Script, driven: Driven, 
   return { kind: 'value', value };
 }
 
-/** Drives any generator of ops as `drive` does; a name used twice in one drive throws, as the engine's journal would replay it. */
+/** One generator at the top of a drive's stack: the op it is at, and the value fed back. */
+interface Frame {
+  gen: Generator<Op, unknown, unknown>;
+  last: unknown;
+}
+
+/**
+ * Drives any generator of ops as `drive` does; a name used twice in one drive throws, as the engine's journal would
+ * replay it. `within` runs its body as the next frame, so the unshared pool of one run is the same path as the engine's.
+ */
 export async function driveOps(
   gen: Generator<Op, RunEnd, unknown>,
   store: LedgerStore,
@@ -141,12 +164,23 @@ export async function driveOps(
   state?: DriveState,
 ): Promise<Driven> {
   const driven: Driven = { names: [], ops: [], end: null, journal: new Map(journal) };
-  let last: unknown;
+  const stack: Frame[] = [{ gen, last: undefined }];
   for (;;) {
-    const next = gen.next(last);
+    const frame = stack[stack.length - 1]!;
+    const next = frame.gen.next(frame.last);
     if (next.done) {
-      await endOf(store, state, next.value);
-      return { ...driven, end: next.value };
+      stack.pop();
+      if (stack.length > 0) {
+        stack[stack.length - 1]!.last = next.value;
+        continue;
+      }
+      await endOf(store, state, next.value as RunEnd);
+      return { ...driven, end: next.value as RunEnd };
+    }
+    if (next.value.op === 'within') {
+      driven.ops.push(next.value);
+      stack.push({ gen: next.value.body(), last: undefined });
+      continue;
     }
     const decision = await take(next.value, store, script, driven, state);
     if (decision.kind === 'until') return driven;
@@ -154,7 +188,7 @@ export async function driveOps(
       await endOf(store, state, decision.end);
       return { ...driven, end: decision.end };
     }
-    last = decision.value;
+    frame.last = decision.value;
   }
 }
 
@@ -204,6 +238,8 @@ export interface RunWorld {
   store: ReturnType<typeof fakeStore>;
   /** The workflow store a step and an owned write see, where the run record and the cancel entries live. */
   keys: ReturnType<typeof fakeKeyStore>;
+  /** The board's runs, as this world's run list reports them. */
+  runs: RunInfo[];
 }
 
 /** Issue `o/r#7`, Ready at `READY`, on a board this server conducts; nothing claimed yet. */
@@ -289,15 +325,16 @@ export function runWorld(): RunWorld {
     t3,
     readFile: serveFile,
     now: fakeClock(CLOCK),
+    nonce: () => 'nonce-1',
     t3Home: '/t3',
     templatesDir: TEMPLATES,
   };
-  return { state, gh, t3, git, thread, deps, input, store: fakeStore(), keys: fakeKeyStore() };
+  return { state, gh, t3, git, thread, deps, input, store: fakeStore(), keys: fakeKeyStore(), runs: [] };
 }
 
 /** Drives the world's run with `script`, and with `journal` when it replays. */
 export function driveWorld(w: RunWorld, script: Script, journal?: Map<string, unknown>): Promise<Driven> {
-  return drive(w.input, RUN_ID, w.deps, w.store, script, journal, w.keys);
+  return drive(w.input, RUN_ID, w.deps, w.store, script, journal, w.keys, w.runs);
 }
 
 /** A plan turn's `done` with `head`, in thread `THREAD`. */
@@ -444,8 +481,8 @@ export function fakeThread(over: Partial<FakeThread> & { id: string }): FakeThre
 export interface BoardWorld {
   store: ReturnType<typeof fakeKeyStore>;
   runs: Map<string, FakeRun>;
-  /** The generator of a run this world starts, by its key; a run without one stays queued. */
-  starting: Map<string, () => Generator<Op, RunEnd, unknown>>;
+  /** The generator of a run this world starts, by its key, given the run's id; a run without one stays queued. */
+  starting: Map<string, (runId: string) => Generator<Op, RunEnd, unknown>>;
   failures: Set<FailName>;
   answers: Script;
   signals: { workflow: string; channel: string; value: unknown }[];
@@ -567,12 +604,14 @@ export function boardWorld(): BoardWorld {
     [/remote get-url origin/, { stdout: `https://github.com/${state.repo.nameWithOwner}.git\n` }],
   ]);
   const t3 = boardT3({ threads, hookPaths, sent });
+  let nonce = 0;
   const deps: Deps = {
     gh,
     git,
     t3,
     readFile: serveFile,
     now: fakeClock(STAMP),
+    nonce: () => `nonce-${++nonce}`,
     t3Home: '/t3',
     templatesDir: TEMPLATES,
   };
@@ -826,7 +865,11 @@ function startHandler({ world, co }: StepCtx, op: Op): void {
   const run = createRun(world, o);
   world.runs.set(run.id, run);
   const script = world.starting.get(o.key);
-  if (script !== undefined) world.cos.set(run.id, newCo(run.id, run.id, script));
+  if (script !== undefined)
+    world.cos.set(
+      run.id,
+      newCo(run.id, run.id, () => script(run.id)),
+    );
   setLast(co, { runId: run.id });
 }
 

@@ -84,9 +84,10 @@ export function sameModel(a, b) {
 }
 
 /** The guard of switch attempt `k`: Run phase `plan`, or `implement` after phase-implement; both models and the brief. */
-export async function switchGuard(deps, facts, done, k, threadId, runId) {
-  const { outcome, read } = await guarded(deps, facts, done, null);
+export async function switchGuard(deps, facts, done, k, threadId, runId, hold) {
+  const { outcome, read } = await guarded(deps, facts, done, null, hold);
   if (outcome.kind === 'merged') return outcome;
+  if (outcome.kind === 'hold') return outcome;
   if (outcome.kind === 'fail') return { kind: 'fail', reason: outcome.reason };
   const model = read.settings.settings.model;
   const impl = await resolveCell('implement', model.implement, deps.readFile, deps.t3Home);

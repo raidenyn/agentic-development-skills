@@ -1,14 +1,29 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import {
   boardState,
   type FakeBoardState,
   type FakePr,
   fakeGitHub,
+  issueKey,
 } from '../../../tests/support/conductor/fake-github.mts';
-import { fakeCaller, fakeClock, fakeStore } from '../../../tests/support/conductor/fakes.mts';
-import type { ClaimFacts, Deps, FieldIds, Intent, Ledger, ReleaseEntry, Transition } from './conductor.types.mts';
+import { fakeCaller, fakeClock, fakeKeyStore, fakeStore } from '../../../tests/support/conductor/fakes.mts';
+import type {
+  CancelPurpose,
+  ClaimFacts,
+  Deps,
+  FieldIds,
+  Intent,
+  Ledger,
+  ReleaseEntry,
+  RunInput,
+  RunRecord,
+  Transition,
+} from './conductor.types.mts';
+import { cancelKey, cancelReason } from './cancel.mts';
 import { emptyLedger, onEndAction, readRelease, releaseDecision, releaseOnCancel } from './ledger.mts';
+import { newRecord, recordKey } from './run-record.mts';
 import { expectedSnapshot } from './snapshot.mts';
 
 const READY = '2026-12-13T04:19:46Z';
@@ -16,8 +31,11 @@ const CLAIMED_AT = '2026-12-13T04:30:00Z';
 const NOW = '2026-12-13T05:00:00Z';
 const BRANCH = 'feat/1-add-a-greet-function';
 const AGENT = 'agent-bot';
+const RUN = 'run-1';
+const NONCE = 'n1';
 const CLAIM: Transition[] = ['assign', 'status', 'attempt', 'phase', 'branch'];
 const README = ['<!-- project-conductor -->', '```text', 'conductor: server:env-1', '```'].join('\n');
+const TEMPLATES = new URL('../../../skills/project-conductor/templates', import.meta.url).pathname;
 
 interface World {
   state: FakeBoardState;
@@ -26,6 +44,8 @@ interface World {
   facts: ClaimFacts;
   events: string[];
   threads: { threadId: string; title: string }[];
+  /** The workflow store: the run record and the cancel entry. */
+  keys: ReturnType<typeof fakeKeyStore>;
 }
 
 function fieldIds(state: FakeBoardState): FieldIds {
@@ -90,12 +110,53 @@ function world(...clock: string[]): World {
     },
     git: fakeCaller([]),
     t3: fakeCaller([[/^thread list --project \/work\/r --json$/, () => ({ stdout: JSON.stringify(threads) })]]),
-    readFile: async (path) => (path.endsWith('environment-id') ? 'env-1\n' : ''),
+    readFile: async (path) =>
+      path.endsWith('environment-id') ? 'env-1\n' : path.startsWith(TEMPLATES) ? readFile(path, 'utf8') : '',
     now: fakeClock(...(clock.length > 0 ? clock : ['2026-12-13T04:59:00Z'])),
     t3Home: '/t3',
-    templatesDir: '/templates',
+    templatesDir: TEMPLATES,
+    nonce: () => NONCE,
   };
-  return { state, gh, deps, facts: factsOf(state), events, threads };
+  return { state, gh, deps, facts: factsOf(state), events, threads, keys: fakeKeyStore() };
+}
+
+/** The run's input, as the run created its record. */
+function inputOf(w: World): RunInput {
+  return {
+    board: `https://github.com/users/${w.state.repo.owner}/projects/1`,
+    repo: w.facts.repo,
+    issue: w.facts.issue,
+    attempt: 1,
+    ready: READY,
+    project: '/work/r',
+  };
+}
+
+/** A run record for the run, stored in the workflow store. */
+function recordOf(w: World, over: Partial<RunRecord> = {}): RunRecord {
+  return { ...newRecord(inputOf(w)), ...over };
+}
+
+/** The run's record in its store entry. */
+function storeRecord(w: World, record = recordOf(w)): RunRecord {
+  w.keys.values.set(recordKey(RUN), record);
+  return record;
+}
+
+/** The tick's cancel: its entry and the reason naming the entry's purpose and nonce. */
+function cancelAs(w: World, purpose: CancelPurpose, nonce = NONCE): string {
+  w.keys.values.set(cancelKey(RUN), { purpose, nonce });
+  return cancelReason(purpose, nonce);
+}
+
+/** Releases with the tick's `released` purpose, the only purpose that decides a release. */
+function releaseAs(w: World, store: ReturnType<typeof fakeStore>): Promise<string> {
+  return releaseOnCancel(w.deps, store, w.keys, RUN, cancelAs(w, 'released')) as Promise<string>;
+}
+
+/** The owner's cancel: no cancel entry, or one whose reason the engine never named. */
+function ownerCancels(w: World, store: ReturnType<typeof fakeStore>): Promise<string> {
+  return releaseOnCancel(w.deps, store, w.keys, RUN, undefined) as Promise<string>;
 }
 
 /** Every claim write made on the board: agent assigned, In progress, Attempt 1, Run phase plan, the branch linked. */
@@ -171,7 +232,7 @@ test('cancel before any commit deletes the branch, resets Run phase, Attempt and
   const w = world('2026-12-13T04:59:00Z');
   claimAll(w);
   const store = trackedStore(w, ledgerOf(w, ALL_INTENTS));
-  assert.equal(await releaseOnCancel(w.deps, store), 'released');
+  assert.equal(await releaseAs(w, store), 'released');
   const lines = writeLines(w);
   assert.deepEqual(w.gh.writes(), [lines.r1, lines.r2, lines.r3, lines.r4a, lines.r4b, lines.r6]);
   const write = ['store', 'gh', 'store'];
@@ -250,7 +311,7 @@ test('a claim the board does not explain is kept with no write, and the ledger i
     const decided = releaseDecision(ledgerOf(w, ALL_INTENTS), await readRelease(w.deps, w.facts));
     assert.deepEqual(decided, { kind: 'keep', reason, keepLedger: false }, name);
     const store = trackedStore(w, ledgerOf(w, ALL_INTENTS));
-    assert.equal(await releaseOnCancel(w.deps, store), 'kept', name);
+    assert.equal(await releaseAs(w, store), 'kept', name);
     assert.deepEqual(w.gh.writes(), [], name);
     assert.deepEqual(w.events, ['remove'], name);
     assert.equal(store.value, null, name);
@@ -265,7 +326,7 @@ test('commits on an unlinked branch with the branch intent keep the claim with n
   w.state.heads[BRANCH] = 'sha-b';
   w.state.compare[BRANCH] = { aheadBy: 1, files: [] };
   const store = trackedStore(w, ledgerOf(w, ['facts', 'assign', 'branch']));
-  assert.equal(await releaseOnCancel(w.deps, store), 'kept');
+  assert.equal(await releaseAs(w, store), 'kept');
   assert.deepEqual(w.gh.writes(), []);
   assert.equal(store.value, null);
   assert.equal(w.state.heads[BRANCH], 'sha-b');
@@ -277,7 +338,7 @@ test('cancel right after the assignee write renews Status and removes the assign
   const w = world();
   w.state.item.issue.assignees = [AGENT];
   const store = trackedStore(w, ledgerOf(w, ['facts', 'assign']));
-  assert.equal(await releaseOnCancel(w.deps, store), 'released');
+  assert.equal(await releaseAs(w, store), 'released');
   const lines = writeLines(w);
   assert.deepEqual(w.gh.writes(), [lines.r4a, lines.r4b, lines.r6]);
   assert.ok(!w.gh.calls.some((c) => c.startsWith('api -X DELETE') || c.includes('createLinkedBranch')));
@@ -292,7 +353,7 @@ test('cancel right after the assignee write renews Status and removes the assign
 test('cancel before any claim write writes nothing, keeps the stamp and deletes the ledger', async () => {
   const w = world();
   const store = trackedStore(w, ledgerOf(w, ['facts', 'assign']));
-  assert.equal(await releaseOnCancel(w.deps, store), 'nothing');
+  assert.equal(await releaseAs(w, store), 'nothing');
   assert.deepEqual(w.gh.writes(), []);
   assert.deepEqual(w.events, ['remove']);
   assert.equal(store.value, null);
@@ -303,7 +364,7 @@ test('no ledger, or one without facts, writes nothing and deletes the ledger', a
   for (const initial of [null, emptyLedger()]) {
     const w = world();
     const store = trackedStore(w, initial);
-    assert.equal(await releaseOnCancel(w.deps, store), 'nothing');
+    assert.equal(await releaseAs(w, store), 'nothing');
     assert.deepEqual(w.gh.calls, []);
     assert.equal(store.value, null);
   }
@@ -322,7 +383,7 @@ test('a resume between r4a and r4b finds Status empty, guards again and sets Rea
   };
   const entries: ReleaseEntry[] = [done('r4a'), { write: 'r4b', state: 'started', at: '2026-12-13T04:58:10Z' }];
   const store = trackedStore(w, ledgerOf(w, ['facts', 'assign', 'status'], { baseline, entries }));
-  assert.equal(await releaseOnCancel(w.deps, store), 'released');
+  assert.equal(await releaseAs(w, store), 'released');
   const lines = writeLines(w);
   assert.deepEqual(w.gh.writes(), [lines.r4b, lines.r6]);
   const firstWrite = w.gh.calls.indexOf(lines.r4b);
@@ -354,7 +415,7 @@ test('a resume that finds the started r4b made stores its Ready stamp without wr
   const made = '2026-12-13T04:58:12Z';
   w.state.item.fields.status = { name: 'Ready', updatedAt: made };
   const store = r4bStarted(w);
-  assert.equal(await releaseOnCancel(w.deps, store), 'released');
+  assert.equal(await releaseAs(w, store), 'released');
   const lines = writeLines(w);
   assert.deepEqual(w.gh.writes(), [lines.r6]);
   const doneR4b = store.history.find((l) => writeOf(l, 'r4b')?.state === 'done');
@@ -366,7 +427,7 @@ test('a resume that finds the started r4b neither made nor at its before-state k
   const w = world('2026-12-13T04:59:30Z');
   w.state.item.fields.status = { name: 'Backlog', updatedAt: '2026-12-13T04:58:20Z' };
   const store = r4bStarted(w);
-  assert.equal(await releaseOnCancel(w.deps, store), 'kept-ledger');
+  assert.equal(await releaseAs(w, store), 'kept-ledger');
   assert.deepEqual(w.gh.writes(), []);
   assert.ok(!w.events.includes('remove'));
   assert.equal(writeOf(store.value!, 'r4b')?.state, 'started');
@@ -390,7 +451,7 @@ test('a read error after the baseline rejects and leaves the stored ledger as it
       ? { code: 1, stdout: '', stderr: 'HTTP 502', timedOut: false }
       : gh(args, opts);
   const store = trackedStore(w, structuredClone(initial));
-  await assert.rejects(releaseOnCancel(w.deps, store), /gh api graphql: exit 1/);
+  await assert.rejects(releaseAs(w, store), /gh api graphql: exit 1/);
   assert.deepEqual(store.value, initial);
   assert.deepEqual(w.events, []);
   assert.deepEqual(w.gh.writes(), []);
@@ -408,7 +469,7 @@ test('Status moved to Backlog after the baseline stops before r3 and keeps the l
     },
   };
   const store = trackedStore(w, ledgerOf(w, ALL_INTENTS));
-  assert.equal(await releaseOnCancel(w.deps, store), 'kept-ledger');
+  assert.equal(await releaseAs(w, store), 'kept-ledger');
   const lines = writeLines(w);
   assert.deepEqual(w.gh.writes(), [lines.r1, lines.r2]);
   assert.ok(!w.events.includes('remove'));
@@ -438,7 +499,7 @@ test('a failed first reread rejects and leaves the store unchanged', async () =>
   };
   const initial = ledgerOf(w, ALL_INTENTS);
   const store = trackedStore(w, structuredClone(initial));
-  await assert.rejects(releaseOnCancel(w.deps, store), /gh api graphql: exit 1/);
+  await assert.rejects(releaseAs(w, store), /gh api graphql: exit 1/);
   assert.deepEqual(store.value, initial);
   assert.deepEqual(w.events, []);
   assert.deepEqual(w.gh.writes(), []);
@@ -448,10 +509,105 @@ test('a ledger that does not decode rejects and the entry stays', async () => {
   const w = world();
   const bad = { facts: 'x' } as unknown as Ledger;
   const store = trackedStore(w, bad);
-  await assert.rejects(releaseOnCancel(w.deps, store), /not a conductor ledger/);
+  await assert.rejects(releaseAs(w, store), /not a conductor ledger/);
   assert.deepEqual(store.value, { facts: 'x' });
   assert.deepEqual(w.events, []);
   assert.deepEqual(w.gh.calls, []);
+  assert.deepEqual(await w.keys.get(cancelKey(RUN)), { purpose: 'released', nonce: NONCE });
+});
+
+// ---- Cancel purposes ----
+
+const recordAt = async (w: World): Promise<RunRecord> => (await w.keys.get(recordKey(RUN))) as RunRecord;
+const releaseWrites = (w: World): string[] => w.gh.writes().filter((line) => !line.startsWith('issue comment'));
+
+test('Cancelled for release: the record holds the purpose after the entry is deleted', async () => {
+  const w = world();
+  claimAll(w);
+  storeRecord(w);
+  const store = trackedStore(w, ledgerOf(w, ALL_INTENTS));
+  assert.equal(await releaseAs(w, store), 'released');
+  assert.deepEqual(w.gh.writes(), Object.values(writeLines(w)));
+  assert.equal(await w.keys.get(cancelKey(RUN)), null);
+  const record = await recordAt(w);
+  assert.equal(record.cancelPurpose, 'released');
+  assert.notEqual(record.ownerCancel, true);
+});
+
+test("Owner's cancel keeps the claim, marks the record and posts the takeover record", async () => {
+  const w = world();
+  claimAll(w);
+  w.state.compare[BRANCH] = { aheadBy: 1, files: [] };
+  storeRecord(w);
+  const store = trackedStore(w, ledgerOf(w, ALL_INTENTS));
+  assert.equal(await ownerCancels(w, store), 'kept');
+  assert.deepEqual(releaseWrites(w), []);
+  assert.equal(w.gh.writes().length, 1);
+  assert.match(
+    w.gh.writes()[0]!,
+    /^issue comment 1 --repo \S+ --body Taken over by the owner\.\nAttempt: 1\.\nRun: run-1\.$/,
+  );
+  assert.deepEqual(
+    w.state.issueComments[issueKey(w.facts.repo, w.facts.issue)]?.map((c) => [c.author, c.body]),
+    [[AGENT, 'Taken over by the owner.\nAttempt: 1.\nRun: run-1.']],
+  );
+  assert.deepEqual(w.state.item.issue.assignees, [AGENT]);
+  assert.equal(store.value, null);
+  const record = await recordAt(w);
+  assert.equal(record.ownerCancel, true);
+  assert.equal(record.cancelPurpose, undefined);
+});
+
+test('Cancelled for a restart: nothing is released and the claim is kept', async () => {
+  const w = world();
+  claimAll(w);
+  storeRecord(w);
+  const store = trackedStore(w, ledgerOf(w, ALL_INTENTS));
+  assert.equal(await releaseOnCancel(w.deps, store, w.keys, RUN, cancelAs(w, 'restart', 'r1')), 'kept');
+  assert.deepEqual(w.gh.writes(), []);
+  assert.equal(store.value, null);
+  assert.equal((await recordAt(w)).cancelPurpose, 'restart');
+  assert.equal(await w.keys.get(cancelKey(RUN)), null);
+});
+
+test('Owner cancels an empty claim: nothing is released and the takeover record is posted', async () => {
+  const w = world();
+  claimAll(w);
+  storeRecord(w);
+  const store = trackedStore(w, ledgerOf(w, ALL_INTENTS));
+  assert.equal(await ownerCancels(w, store), 'kept');
+  assert.deepEqual(releaseWrites(w), []);
+  assert.equal(w.gh.writes().length, 1);
+  assert.equal((await recordAt(w)).ownerCancel, true);
+  assert.equal(store.value, null);
+});
+
+test('Cancel entry deleted by someone: work that is not empty is never released', async () => {
+  const w = world();
+  claimAll(w);
+  w.state.item.fields.runThread = { text: 'thread-1' };
+  storeRecord(w);
+  const store = trackedStore(w, ledgerOf(w, ALL_INTENTS));
+  assert.equal(await releaseOnCancel(w.deps, store, w.keys, RUN, cancelReason('released', NONCE)), 'kept');
+  assert.deepEqual(releaseWrites(w), []);
+  assert.equal(w.gh.writes().length, 1);
+  const record = await recordAt(w);
+  assert.equal(record.ownerCancel, true);
+  assert.equal(record.cancelPurpose, undefined);
+});
+
+test('Owner cancels while a restart purpose is left over', async () => {
+  const w = world();
+  claimAll(w);
+  w.state.item.fields.runThread = { text: 'thread-1' };
+  storeRecord(w);
+  cancelAs(w, 'restart');
+  const store = trackedStore(w, ledgerOf(w, ALL_INTENTS));
+  assert.equal(await releaseOnCancel(w.deps, store, w.keys, RUN, undefined), 'kept');
+  assert.deepEqual(releaseWrites(w), []);
+  assert.equal(w.gh.writes().length, 1);
+  assert.equal((await recordAt(w)).ownerCancel, true);
+  assert.equal(await w.keys.get(cancelKey(RUN)), null);
 });
 
 // ---- onEnd ----

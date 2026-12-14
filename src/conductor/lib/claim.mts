@@ -41,8 +41,10 @@ import type {
   Deps,
   Done,
   FieldIds,
+  ClaimGuardOutcome,
   GuardOutcome,
   GuardRead,
+  HoldCheck,
   Intent,
   JudgedGuard,
   LookBase,
@@ -408,7 +410,7 @@ async function failed(
   facts: ClaimFacts,
   done: readonly Done[],
   judged: { reason: string; closedOrGone: boolean },
-): Promise<GuardOutcome> {
+): Promise<ClaimGuardOutcome> {
   if (judged.closedOrGone && done.some((d) => d.t === 'phase-implement')) {
     const found = await findPullRequest(deps.gh, facts);
     if (found.kind === 'one' && found.pr.state === 'MERGED') {
@@ -418,19 +420,55 @@ async function failed(
   return { kind: 'fail', reason: judged.reason };
 }
 
-/** The guard with the read it judged, for a caller that renders from the same settings. */
+const BLOCKED = 'blocked';
+
+/** The channel a held run waits on: `<run id>/hold`. */
+export function holdChannel(runId: string): string {
+  return `${runId}/hold`;
+}
+
+/** Whether the ledger records the issue's `blocked` as this run's own question label: only `adding` and `own` are. */
+function ownQuestionLabel(ledger: Ledger): boolean {
+  const state = ledger.question?.label;
+  return state === 'adding' || state === 'own';
+}
+
+/** Whether the issue's `blocked` holds the run: not the run's own question label and not the restart's own label. */
+export function heldByLabel(item: BoardItem, ledger: Ledger): boolean {
+  if (!item.content.labels.nodes.some((l) => l.name === BLOCKED)) return false;
+  if (ledger.restartLabel === 'held') return false;
+  return !ownQuestionLabel(ledger);
+}
+
+/** The guard with the read it judged, for a caller that renders from the same settings; no hold check. */
+async function claimGuard(
+  deps: Deps,
+  facts: ClaimFacts,
+  done: readonly Done[],
+  current: Current | null,
+): Promise<{ outcome: ClaimGuardOutcome; read: GuardRead }> {
+  const read = await readGuard(deps, facts);
+  const judged = judgeGuard(read, facts, done, current);
+  const outcome: ClaimGuardOutcome = judged.ok
+    ? { kind: 'pass', item: judged.item }
+    : await failed(deps, facts, done, judged);
+  return { outcome, read };
+}
+
+/** The guard with the read it judged; with `hold` a `blocked` label outside the pool answers `{ kind: 'hold' }`. */
 export async function guarded(
   deps: Deps,
   facts: ClaimFacts,
   done: readonly Done[],
   current: Current | null,
+  hold?: HoldCheck,
 ): Promise<{ outcome: GuardOutcome; read: GuardRead }> {
-  const read = await readGuard(deps, facts);
-  const judged = judgeGuard(read, facts, done, current);
-  const outcome: GuardOutcome = judged.ok
-    ? { kind: 'pass', item: judged.item }
-    : await failed(deps, facts, done, judged);
-  return { outcome, read };
+  const found = await claimGuard(deps, facts, done, current);
+  const item = found.outcome.kind === 'pass' ? found.outcome.item : null;
+  if (hold !== undefined && item !== null && heldByLabel(item, hold.ledger ?? emptyLedger())) {
+    return { outcome: { kind: 'hold' }, read: found.read };
+  }
+  return found;
 }
 
 /** Rereads the item, the issue and the readme, and judges them against the facts and the done transitions. */
@@ -439,8 +477,8 @@ export async function guard(
   facts: ClaimFacts,
   done: readonly Done[],
   current: Current | null,
-): Promise<GuardOutcome> {
-  return (await guarded(deps, facts, done, current)).outcome;
+): Promise<ClaimGuardOutcome> {
+  return (await claimGuard(deps, facts, done, current)).outcome;
 }
 
 const roleOf = (turn: TurnSpec): Phase => {
@@ -471,8 +509,10 @@ export async function turnGuard(
   done: readonly Done[],
   base: BriefBase,
   turn: TurnSpec,
+  hold?: HoldCheck,
 ): Promise<TurnGuardOutcome> {
-  const { outcome, read } = await guarded(deps, facts, done, null);
+  const check = turn.brief === 'answer' && turn.takeover ? undefined : hold;
+  const { outcome, read } = await guarded(deps, facts, done, null, check);
   if (outcome.kind !== 'pass') return outcome;
   const role = roleOf(turn);
   const settings = read.settings.settings;
@@ -562,7 +602,7 @@ function withAssignees(read: LookBase, item: BoardItem, logins: string[]): LookB
 
 /** Admission on one fresh read, with the assignment counted as not made when its intent is recorded, then the guard. */
 function assignGuard(deps: Deps, facts: ClaimFacts, done: readonly Done[], spec: TransitionSpec, input: OrdinaryInput) {
-  return async (ledger: Ledger): Promise<GuardOutcome> => {
+  return async (ledger: Ledger): Promise<ClaimGuardOutcome> => {
     const read = await readAdmission(deps, input);
     const item = itemOf(read);
     const own =
@@ -583,7 +623,7 @@ function threadMismatch(t: ThreadShow, facts: ClaimFacts): string | null {
 }
 
 function threadGuard(deps: Deps, facts: ClaimFacts, done: readonly Done[], spec: TransitionSpec, id: string) {
-  return async (): Promise<GuardOutcome> => {
+  return async (): Promise<ClaimGuardOutcome> => {
     const reason = threadMismatch(await threadShow(deps.t3, id), facts);
     return reason === null ? guard(deps, facts, done, asCurrent(spec)) : { kind: 'fail', reason };
   };

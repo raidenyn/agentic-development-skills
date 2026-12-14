@@ -373,6 +373,7 @@ function deps(origin: string, threads: unknown[] | 'fail' = []): { deps: Deps; g
       return JSON.stringify({ providers: [] });
     },
     now: () => new Date('2026-12-13T05:00:00Z'),
+    nonce: () => 'nonce-1',
     t3Home: '/t3',
     templatesDir: '/templates',
   };

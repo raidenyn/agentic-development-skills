@@ -5,6 +5,7 @@ import type {
   Confirm,
   Deps,
   Done,
+  HoldCheck,
   ModelSelection,
   Resolved,
   SwitchGuardOutcome,
@@ -110,9 +111,11 @@ export async function switchGuard(
   k: number,
   threadId: string,
   runId: string,
+  hold?: HoldCheck,
 ): Promise<SwitchGuardOutcome> {
-  const { outcome, read } = await guarded(deps, facts, done, null);
+  const { outcome, read } = await guarded(deps, facts, done, null, hold);
   if (outcome.kind === 'merged') return outcome;
+  if (outcome.kind === 'hold') return outcome;
   if (outcome.kind === 'fail') return { kind: 'fail', reason: outcome.reason };
   const model = read.settings.settings.model;
   const impl = await resolveCell('implement', model.implement, deps.readFile, deps.t3Home);

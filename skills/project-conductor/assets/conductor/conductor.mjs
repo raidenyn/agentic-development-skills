@@ -1,4 +1,5 @@
 // Generated from src/conductor/conductor.mts by scripts/build.mts. Do not edit.
+import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -15,6 +16,7 @@ function realDeps() {
     t3: t3Caller(),
     readFile: (path) => readFile(path, 'utf8'),
     now: () => new Date(),
+    nonce: () => randomUUID(),
     t3Home: t3Home(process.env, homedir()),
     templatesDir: fileURLToPath(new URL('./templates/', import.meta.url)),
   };

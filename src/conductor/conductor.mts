@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -15,6 +16,7 @@ function realDeps(): Deps {
     t3: t3Caller(),
     readFile: (path) => readFile(path, 'utf8'),
     now: () => new Date(),
+    nonce: () => randomUUID(),
     t3Home: t3Home(process.env, homedir()),
     templatesDir: fileURLToPath(new URL('./templates/', import.meta.url)),
   };

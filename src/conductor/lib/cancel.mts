@@ -1,0 +1,70 @@
+import type { CancelEntry, CancelPurpose, Op, Store } from './conductor.types.mts';
+import { step } from './ops.mts';
+import { cancelRun } from './ops.mts';
+
+const CANCEL_PREFIX = 'project-conductor/cancel/';
+const REASON_PREFIX = 'project-conductor ';
+const PURPOSES: readonly CancelPurpose[] = ['released', 'settled', 'restart', 'stopped'];
+
+/** The store key of a run's cancel entry. */
+export function cancelKey(runId: string): string {
+  return `${CANCEL_PREFIX}${runId}`;
+}
+
+/** The reason of the tick's cancel: `project-conductor <purpose> <nonce>`. */
+export function cancelReason(purpose: CancelPurpose, nonce: string): string {
+  return `${REASON_PREFIX}${purpose} ${nonce}`;
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** Whether the value is a cancel entry: one of the four purposes and a non-empty nonce. */
+export function isCancelEntry(value: unknown): value is CancelEntry {
+  return (
+    isObject(value) &&
+    PURPOSES.includes(value.purpose as CancelPurpose) &&
+    typeof value.nonce === 'string' &&
+    value.nonce !== ''
+  );
+}
+
+/** The purpose the cleanup may count: only the reason that names the stored entry's purpose and nonce counts. */
+export function purposeOf(entry: CancelEntry | null, reason: string | undefined): CancelPurpose | null {
+  if (entry === null || reason === undefined) return null;
+  return reason === cancelReason(entry.purpose, entry.nonce) ? entry.purpose : null;
+}
+
+/** The run's cancel entry, or null: a missing, failed or malformed entry is no entry. */
+export async function readCancelEntry(store: Store, runId: string): Promise<CancelEntry | null> {
+  const value = await store.get(cancelKey(runId));
+  return isCancelEntry(value) ? value : null;
+}
+
+/**
+ * The tick's cancel: writes and reads back the entry, cancels with `project-conductor <purpose> <nonce>` and, when
+ * the cancel call fails, deletes the entry. True only when the run was reached.
+ */
+export function* cancelWith(
+  name: string,
+  runId: string,
+  purpose: CancelPurpose,
+  nonce: string,
+): Generator<Op, boolean, unknown> {
+  const key = cancelKey(runId);
+  const recorded = yield* step(name, async (io) => {
+    const written = await io.store.put(key, { purpose, nonce });
+    if (written !== null) return false;
+    const back = await io.store.get(key);
+    return isCancelEntry(back) && back.purpose === purpose && back.nonce === nonce;
+  });
+  if (recorded !== true) return false;
+  const cancelled = yield* cancelRun(`${name}-cancel`, { runId, reason: cancelReason(purpose, nonce) });
+  if (typeof cancelled === 'boolean') return cancelled;
+  yield* step(`${name}-cleanup`, async (io) => {
+    await io.store.delete(key);
+    return null;
+  });
+  return false;
+}

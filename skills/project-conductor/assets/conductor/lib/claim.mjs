@@ -366,17 +366,47 @@ async function failed(deps, facts, done, judged) {
   return { kind: 'fail', reason: judged.reason };
 }
 
-/** The guard with the read it judged, for a caller that renders from the same settings. */
-export async function guarded(deps, facts, done, current) {
+const BLOCKED = 'blocked';
+
+/** The channel a held run waits on: `<run id>/hold`. */
+export function holdChannel(runId) {
+  return `${runId}/hold`;
+}
+
+/** Whether the ledger records the issue's `blocked` as this run's own question label: only `adding` and `own` are. */
+function ownQuestionLabel(ledger) {
+  const state = ledger.question?.label;
+  return state === 'adding' || state === 'own';
+}
+
+/** Whether the issue's `blocked` holds the run: not the run's own question label and not the restart's own label. */
+export function heldByLabel(item, ledger) {
+  if (!item.content.labels.nodes.some((l) => l.name === BLOCKED)) return false;
+  if (ledger.restartLabel === 'held') return false;
+  return !ownQuestionLabel(ledger);
+}
+
+/** The guard with the read it judged, for a caller that renders from the same settings; no hold check. */
+async function claimGuard(deps, facts, done, current) {
   const read = await readGuard(deps, facts);
   const judged = judgeGuard(read, facts, done, current);
   const outcome = judged.ok ? { kind: 'pass', item: judged.item } : await failed(deps, facts, done, judged);
   return { outcome, read };
 }
 
+/** The guard with the read it judged; with `hold` a `blocked` label outside the pool answers `{ kind: 'hold' }`. */
+export async function guarded(deps, facts, done, current, hold) {
+  const found = await claimGuard(deps, facts, done, current);
+  const item = found.outcome.kind === 'pass' ? found.outcome.item : null;
+  if (hold !== undefined && item !== null && heldByLabel(item, hold.ledger ?? emptyLedger())) {
+    return { outcome: { kind: 'hold' }, read: found.read };
+  }
+  return found;
+}
+
 /** Rereads the item, the issue and the readme, and judges them against the facts and the done transitions. */
 export async function guard(deps, facts, done, current) {
-  return (await guarded(deps, facts, done, current)).outcome;
+  return (await claimGuard(deps, facts, done, current)).outcome;
 }
 
 const roleOf = (turn) => {
@@ -401,8 +431,9 @@ function briefOf(t, base, model, s, turn) {
 }
 
 /** The guard of a turn: no `current`, then the turn's model and its brief from the same read. */
-export async function turnGuard(deps, facts, done, base, turn) {
-  const { outcome, read } = await guarded(deps, facts, done, null);
+export async function turnGuard(deps, facts, done, base, turn, hold) {
+  const check = turn.brief === 'answer' && turn.takeover ? undefined : hold;
+  const { outcome, read } = await guarded(deps, facts, done, null, check);
   if (outcome.kind !== 'pass') return outcome;
   const role = roleOf(turn);
   const settings = read.settings.settings;

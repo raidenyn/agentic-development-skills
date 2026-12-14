@@ -1,4 +1,5 @@
 import {
+  agentLogin,
   clearField,
   compareChanges,
   deleteBranch,
@@ -10,11 +11,15 @@ import {
   rereadIssue,
   setOption,
 } from './board.mts';
+import { cancelKey, purposeOf, readCancelEntry } from './cancel.mts';
 import { decodeJson } from './github.mts';
+import { postTakeover } from './owner.mts';
+import { patchRecord, readRecord } from './run-record.mts';
 import { environmentId } from './server.mts';
 import type {
   BoardItem,
   Caller,
+  CancelPurpose,
   ClaimFacts,
   ClaimSnapshot,
   Deps,
@@ -27,6 +32,7 @@ import type {
   ReleaseRead,
   ReleaseSpec,
   ReleaseWrite,
+  Store,
   Transition,
 } from './conductor.types.mts';
 import { namesServer, parseSettings } from './settings.mts';
@@ -473,13 +479,36 @@ async function releaseAll(deps: Deps, store: LedgerStore, ledger: Ledger, writes
   return true;
 }
 
-/** `onEnd` of a cancelled run: release only a claim the ledger proves; a read error throws and leaves the store. */
-export async function releaseOnCancel(
+const CLAIM_INTENTS: Transition[] = ['assign', 'status', 'attempt', 'phase', 'branch'];
+
+/** Whether the run holds a claim: a claim write's intent was recorded, or a restart proof established one. */
+function holdsClaim(ledger: Ledger | null): boolean {
+  if (ledger === null) return false;
+  return CLAIM_INTENTS.some((t) => ledger.intents.includes(t) || ledger.established.includes(t));
+}
+
+/** Whether the value is the store's failure value. */
+function isFailure(value: unknown): boolean {
+  return typeof value === 'object' && value !== null && typeof (value as { failed?: unknown }).failed === 'string';
+}
+
+/** The run's ledger from the workflow store, or null; a failed or malformed read is no ledger. */
+export async function readLedger(store: Store, runId: string): Promise<Ledger | null> {
+  const value = await store.get(ledgerKey(runId));
+  if (value === null || isFailure(value)) return null;
+  try {
+    return decodeLedger(value);
+  } catch {
+    return null;
+  }
+}
+
+/** The release of a `released` cancel: today's decision, writes and read-backs; a read error throws and keeps the store. */
+async function releaseClaim(
   deps: Deps,
   store: LedgerStore,
+  ledger: Ledger | null,
 ): Promise<'nothing' | 'released' | 'kept' | 'kept-ledger'> {
-  const stored = await store.read();
-  const ledger = stored === null ? null : decodeLedger(stored);
   const facts = ledger?.facts ?? null;
   const plan = ledger === null || facts === null ? NOTHING : await planOf(deps, ledger, facts);
   if (plan.kind === 'keep' && plan.keepLedger) return 'kept-ledger';
@@ -494,6 +523,63 @@ export async function releaseOnCancel(
   if (!(await releaseAll(deps, store, withBaseline, plan.writes))) return 'kept-ledger';
   await store.remove();
   return 'released';
+}
+
+/** The takeover record of an owner's cancel, when the run holds a claim; the record's owner mark lands first. */
+async function postOwnerTakeover(deps: Deps, records: Store, runId: string, ledger: Ledger | null): Promise<void> {
+  const record = await readRecord(records, runId);
+  if (record === null) return;
+  if (!holdsClaim(ledger) && !record.isRestart) return;
+  const agent = ledger?.facts?.agent ?? (await agentLogin(deps.gh));
+  await postTakeover(
+    deps,
+    { board: record.board, repo: record.repo, issue: record.issue, restart: record.restart },
+    agent,
+    record.attempt,
+    runId,
+  );
+}
+
+/** A cancel that never releases: the claim is kept, the record names its purpose, and the ledger goes. */
+async function keepClaim(
+  deps: Deps,
+  store: LedgerStore,
+  records: Store,
+  runId: string,
+  ledger: Ledger | null,
+  purpose: CancelPurpose | null,
+): Promise<'kept'> {
+  await store.remove();
+  if (purpose !== null) {
+    await patchRecord(records, runId, { cancelPurpose: purpose });
+  } else {
+    await patchRecord(records, runId, { ownerCancel: true });
+    await postOwnerTakeover(deps, records, runId, ledger);
+  }
+  await records.delete(cancelKey(runId));
+  return 'kept';
+}
+
+/**
+ * `onEnd` of a cancelled run: the cancel's purpose decides. `released` runs the release decision; `settled`, `restart`
+ * and `stopped` keep the claim with no write; no purpose is the owner's cancel, which keeps the claim and writes the
+ * takeover record. A read error throws and leaves the store and the cancel entry as they were.
+ */
+export async function releaseOnCancel(
+  deps: Deps,
+  store: LedgerStore,
+  records: Store,
+  runId: string,
+  reason: string | undefined,
+): Promise<'nothing' | 'released' | 'kept' | 'kept-ledger'> {
+  const stored = await store.read();
+  const ledger = stored === null ? null : decodeLedger(stored);
+  const purpose = purposeOf(await readCancelEntry(records, runId), reason);
+  if (purpose !== 'released') return keepClaim(deps, store, records, runId, ledger, purpose);
+  const outcome = await releaseClaim(deps, store, ledger);
+  await records.delete(cancelKey(runId));
+  await patchRecord(records, runId, { cancelPurpose: purpose });
+  return outcome;
 }
 
 const DELETED_ON_END = new Set(['completed', 'stopped', 'skipped']);

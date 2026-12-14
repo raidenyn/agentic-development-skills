@@ -448,6 +448,30 @@ export interface LedgerStore {
   remove(): Promise<void>;
 }
 
+/** What a cancel of the tick is for; the owner's own cancel has no purpose. */
+export type CancelPurpose = 'released' | 'settled' | 'restart' | 'stopped';
+/** The store entry `project-conductor/cancel/<run id>`: what the tick's cancel is for, and a value that identifies it. */
+export interface CancelEntry {
+  purpose: CancelPurpose;
+  nonce: string;
+}
+/** A thread's state as the slot count reads it; `unknown` counts as in use. */
+export type ThreadState = 'live' | 'settled' | 'archived' | 'unknown';
+/** What the slot count reads: the board's items, the state of the threads they name, and the board's runs. */
+export interface InUseRead {
+  items: BoardItem[];
+  /** By thread id; a thread the map lacks counts as `unknown`. */
+  threads: Map<string, ThreadState>;
+  runs: RunInfo[];
+  /** The agent's login: an item counts as assigned only by it; without one any assignment counts. */
+  agent?: string;
+}
+/** The item and the run a recount leaves out: the run itself and the item it claims. */
+export interface RunLeaveOut {
+  runId?: string;
+  item?: string;
+}
+
 /** One row of a run list, the fields the engine returns; `detail` is `queue <pool>` or `<step>: <error>`. */
 export interface RunInfo {
   id: string;
@@ -634,6 +658,8 @@ export interface Deps {
   readFile(path: string): Promise<string>;
   /** The current time. */
   now(): Date;
+  /** A fresh value that tells the tick's cancel reason from any other. */
+  nonce(): string;
   /** The T3 home directory. */
   t3Home: string;
   /** The directory of the message templates. */
@@ -643,12 +669,16 @@ export interface Deps {
 export type GuardOutcome =
   | { kind: 'pass'; item: BoardItem | null } // item null: factsOp's guard, which reads nothing
   | { kind: 'fail'; reason: string }
-  | { kind: 'merged'; url: string; number: number };
+  | { kind: 'merged'; url: string; number: number }
+  /** The issue carries a foreign `blocked`: the run takes no step until the label is gone. */
+  | { kind: 'hold' };
+/** A claim guard never holds: the hold runs only outside the board's pool. */
+export type ClaimGuardOutcome = Exclude<GuardOutcome, { kind: 'hold' }>;
 export interface OwnedResult {
   action: 'write' | 'skip' | 'stop' | 'merged';
   detail: string;
 }
-export type OwnedGuard = (ledger: Ledger) => Promise<GuardOutcome>;
+export type OwnedGuard = (ledger: Ledger) => Promise<ClaimGuardOutcome>;
 export type OwnedCheck = (ledger: Ledger, item: BoardItem | null) => OwnedResult;
 
 export type AskChoice = string | { value: string; description?: string; requireReason?: boolean };
@@ -990,6 +1020,10 @@ export interface GuardRead {
   editIds: string[];
 }
 export type JudgedGuard = { ok: true; item: BoardItem } | { ok: false; reason: string; closedOrGone: boolean };
+/** The ledger a guard reads for the `blocked` hold; passing it asks for the check, which only runs outside the pool. */
+export interface HoldCheck {
+  ledger: Ledger | null;
+}
 /** The turn's brief and model; `cutoff` is set on the first apply turn. */
 export interface TurnGuardValue {
   kind: 'turn';
@@ -1001,7 +1035,8 @@ export type TurnGuardOutcome =
   | TurnGuardValue
   | { kind: 'fail'; reason: string }
   | { kind: 'merged'; url: string; number: number }
-  | { kind: 'reswitch'; model: Resolved; cutoff: string | null };
+  | { kind: 'reswitch'; model: Resolved; cutoff: string | null }
+  | { kind: 'hold' };
 /** The template of a turn and its inputs; a takeover answer is the record-only turn, which no `blocked` hold keeps. */
 export type TurnSpec =
   | { brief: 'start' }
@@ -1017,7 +1052,8 @@ export type SwitchGuardOutcome =
   | { kind: 'ready'; impl: Resolved; switcher: Resolved; brief: string }
   | { kind: 'gap'; reason: string }
   | { kind: 'fail'; reason: string }
-  | { kind: 'merged'; url: string; number: number };
+  | { kind: 'merged'; url: string; number: number }
+  | { kind: 'hold' };
 
 /** How the required checks of a pull request stand, from their buckets. */
 export type ChecksClass = 'failed' | 'pending' | 'passed' | 'none';

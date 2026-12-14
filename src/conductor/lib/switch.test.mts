@@ -295,6 +295,7 @@ function depsOn(s: FakeBoardState): Deps {
       return CACHES[path] ?? readFile(path, 'utf8');
     },
     now: fakeClock('2026-12-13T07:00:00.000Z'),
+    nonce: () => 'nonce-1',
     t3Home: '/t3',
     templatesDir: 'skills/project-conductor/templates',
   };

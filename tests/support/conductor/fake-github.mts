@@ -675,11 +675,12 @@ function itemEdit(s: FakeBoardState, a: string[]): Answer {
 /** `createLinkedBranch`: the issue must be the item's, the oid a known head; a taken name is an error, as on GitHub. */
 function linkedBranch(s: FakeBoardState, a: string[]): Answer {
   const [issue, oid, name] = ['issue', 'oid', 'name'].map((k) => fieldArg(a, k));
-  if (issue !== s.item.issue.id) return { errors: [{ message: 'Could not resolve to a node' }] };
+  const item = allItems(s).find((i) => i.issue.id === issue);
+  if (item === undefined) return { errors: [{ message: 'Could not resolve to a node' }] };
   if (!Object.values(s.heads).includes(oid!)) return { errors: [{ message: 'oid not found' }] };
   if (s.heads[name!] !== undefined) return { errors: [{ message: 'branch already exists' }] };
   s.heads[name!] = oid!;
-  s.item.issue.linkedBranches = [...new Set([...s.item.issue.linkedBranches, name!])];
+  item.issue.linkedBranches = [...new Set([...item.issue.linkedBranches, name!])];
   return { data: { createLinkedBranch: { linkedBranch: { id: `LB_${name}` } } } };
 }
 

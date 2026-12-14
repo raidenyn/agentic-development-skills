@@ -7,13 +7,15 @@ import {
   VIEW_FIELDS,
   viewPullRequest,
 } from './lib/advance.mjs';
-import { assignOp, factsOp, judgeLook, ownedOp, readLook, turnGuard } from './lib/claim.mjs';
-import { agent, ask, named, owned, prWait, sleep, step, stopRun, wait } from './lib/ops.mjs';
+import { assignOp, factsOp, holdChannel, judgeLook, ownedOp, readLook, turnGuard } from './lib/claim.mjs';
+import { readLedger } from './lib/ledger.mjs';
+import { agent, ask, named, owned, prWait, skip, sleep, step, stopRun, wait, within } from './lib/ops.mjs';
 import { postTakeover } from './lib/owner.mjs';
 import { findPullRequest, readRound, unacknowledged } from './lib/pr.mjs';
+import { readInUse } from './lib/ready.mjs';
 import { clip, isRestart, validateResult } from './lib/result.mjs';
 import { newRecord, patchRecord, recordKey } from './lib/run-record.mjs';
-import { runNaming } from './lib/run-key.mjs';
+import { boardPool, runKey, runNaming } from './lib/run-key.mjs';
 import { threadShow } from './lib/server.mjs';
 import { afterSwitcher, confirmSwitch, isIdle, switchGuard, switchId } from './lib/switch.mjs';
 
@@ -27,6 +29,7 @@ const CLAIM_WRITES = [
 const TURN_TIMEOUT = '12 hours';
 const CHECKS_TIMEOUT = '2 hours';
 const CHANNEL_TIMEOUT = '24 hours';
+const HOLD_TIMEOUT = '24 hours';
 const GO_ON = 'go on waiting';
 const NO_REASON = 'no reason given';
 const SWITCH_TIMEOUT = '45 minutes';
@@ -73,15 +76,25 @@ function* transition(s, name, t, value) {
   return null;
 }
 
-/** The run's name, the look, the facts and the five claim writes; true once the task is claimed. */
+/**
+ * The run's name, the look with its admission recount, the facts and the five claim writes; true once the task is
+ * claimed. It runs inside the board's pool, so a run with no free slot ends skipped before any write.
+ */
 function* lookAndClaim(s) {
-  const { input, deps } = s;
+  const { input, deps, runId } = s;
   yield* named(runNaming(input));
-  const look = yield* step('look', async () => judgeLook(await readLook(deps, input), input));
-  if (!look.ok) return yield* stopRun(s.runId, look.reason, 'before-claim');
+  const look = yield* step('look', async (io) => {
+    const read = await readLook(deps, input);
+    const judged = judgeLook(read, input);
+    if (!judged.ok) return judged;
+    const count = await readInUse(deps, io, input.board, [runKey(input)], { runId, item: judged.facts.itemId });
+    return { ...judged, count, max: read.settings.settings.maxParallel ?? 1 };
+  });
+  if (!look.ok) return yield* stopRun(runId, look.reason, 'before-claim');
+  if (look.count >= look.max) return yield* skip('no free slot');
   s.facts = look.facts;
   const recorded = yield* owned(factsOp(look.facts));
-  if (!isDone(recorded)) return yield* stopRun(s.runId, recorded.detail, 'before-claim');
+  if (!isDone(recorded)) return yield* stopRun(runId, recorded.detail, 'before-claim');
   for (const [name, t] of CLAIM_WRITES) {
     const ended = yield* transition(s, name, t);
     if (ended !== null) return ended;
@@ -102,15 +115,21 @@ function briefBase(s) {
   };
 }
 
-/** `guard-<t>-<g>`: the turn's guard, model and brief from one read. */
+/** `guard-<t>-<g>`: the turn's guard, model and brief from one read; a `blocked` label holds it on `<run id>/hold`. */
 function* guardTurn(s, spec) {
-  const t = s.turn;
-  const g = (s.guards[t] ?? 0) + 1;
-  s.guards[t] = g;
-  const base = briefBase(s);
-  const facts = s.facts;
-  const done = [...s.done];
-  return yield* step(`guard-${t}-${g}`, () => turnGuard(s.deps, facts, done, base, spec));
+  for (;;) {
+    const t = s.turn;
+    const g = (s.guards[t] ?? 0) + 1;
+    s.guards[t] = g;
+    const base = briefBase(s);
+    const facts = s.facts;
+    const done = [...s.done];
+    const outcome = yield* step(`guard-${t}-${g}`, async (io) =>
+      turnGuard(s.deps, facts, done, base, spec, { ledger: await readLedger(io.store, s.runId) }),
+    );
+    if (outcome.kind !== 'hold') return outcome;
+    yield* wait({ name: `hold-${t}-${g}`, channel: holdChannel(s.runId), timeout: HOLD_TIMEOUT });
+  }
 }
 
 function guardStop(g) {
@@ -345,13 +364,25 @@ function* confirm(s, k, r, idleEnded, g) {
   );
 }
 
-/** Switch attempt `k`: its guard, the switcher, the idle looks when its turn did not end, then the confirmation. */
-function* switchAttempt(s, k) {
+/** `guard-switch-<k>`: the switch guard; a `blocked` label holds it on `<run id>/hold` until the label is gone. */
+function* switchGuardHeld(s, k) {
   const { deps, runId } = s;
   const facts = s.facts;
   const threadId = s.threadId;
-  const done = [...s.done];
-  const g = yield* step(`guard-switch-${k}`, () => switchGuard(deps, facts, done, k, threadId, runId));
+  for (let h = 0; ; h++) {
+    const name = h === 0 ? `guard-switch-${k}` : `guard-switch-${k}-${h}`;
+    const done = [...s.done];
+    const g = yield* step(name, async (io) =>
+      switchGuard(deps, facts, done, k, threadId, runId, { ledger: await readLedger(io.store, runId) }),
+    );
+    if (g.kind !== 'hold') return g;
+    yield* wait({ name: `hold-switch-${k}-${h}`, channel: holdChannel(runId), timeout: HOLD_TIMEOUT });
+  }
+}
+
+/** Switch attempt `k`: its guard, the switcher, the idle looks when its turn did not end, then the confirmation. */
+function* switchAttempt(s, k) {
+  const g = yield* switchGuardHeld(s, k);
   if (g.kind === 'merged') return yield* settle(s, g.url, g.number, null);
   if (g.kind !== 'ready') return yield* stopRun(s.runId, g.reason, g.kind === 'gap' ? 'switch-failed' : 'guard');
   const out = yield* switcher(s, k, g);
@@ -549,12 +580,15 @@ function* recordStart(runId, input) {
   });
 }
 
-/** The task run: its record, the look, the claim, the plan turn, the Run thread and the routes of its results. */
+/**
+ * The task run: its record, then the look and the claim inside the board's pool, then the plan turn, the Run thread
+ * and the routes of its results.
+ */
 export function* taskRun(input, runId, deps) {
   yield* recordStart(runId, input);
   if (isRestart(input)) return yield* stopRun(runId, 'a restart run must prove its restart first', 'before-claim');
   const s = newState(input, runId, deps);
-  const claimed = yield* lookAndClaim(s);
+  const claimed = yield* within(boardPool(input.board), () => lookAndClaim(s));
   if (claimed !== true) return claimed;
   return yield* planTurn(s);
 }

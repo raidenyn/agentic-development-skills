@@ -86,6 +86,7 @@ function world(state: FakeBoardState = claimed(), existing = ['thread-a', 'threa
     t3,
     readFile: readFileAt,
     now: fakeClock(CLOCK),
+    nonce: () => 'nonce-1',
     t3Home: '/t3',
     templatesDir: DIR,
   };

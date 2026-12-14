@@ -1,0 +1,60 @@
+// Generated from src/conductor/lib/cancel.mts by scripts/build.mts. Do not edit.
+import { step } from './ops.mjs';
+import { cancelRun } from './ops.mjs';
+
+const CANCEL_PREFIX = 'project-conductor/cancel/';
+const REASON_PREFIX = 'project-conductor ';
+const PURPOSES = ['released', 'settled', 'restart', 'stopped'];
+
+/** The store key of a run's cancel entry. */
+export function cancelKey(runId) {
+  return `${CANCEL_PREFIX}${runId}`;
+}
+
+/** The reason of the tick's cancel: `project-conductor <purpose> <nonce>`. */
+export function cancelReason(purpose, nonce) {
+  return `${REASON_PREFIX}${purpose} ${nonce}`;
+}
+
+function isObject(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** Whether the value is a cancel entry: one of the four purposes and a non-empty nonce. */
+export function isCancelEntry(value) {
+  return isObject(value) && PURPOSES.includes(value.purpose) && typeof value.nonce === 'string' && value.nonce !== '';
+}
+
+/** The purpose the cleanup may count: only the reason that names the stored entry's purpose and nonce counts. */
+export function purposeOf(entry, reason) {
+  if (entry === null || reason === undefined) return null;
+  return reason === cancelReason(entry.purpose, entry.nonce) ? entry.purpose : null;
+}
+
+/** The run's cancel entry, or null: a missing, failed or malformed entry is no entry. */
+export async function readCancelEntry(store, runId) {
+  const value = await store.get(cancelKey(runId));
+  return isCancelEntry(value) ? value : null;
+}
+
+/**
+ * The tick's cancel: writes and reads back the entry, cancels with `project-conductor <purpose> <nonce>` and, when
+ * the cancel call fails, deletes the entry. True only when the run was reached.
+ */
+export function* cancelWith(name, runId, purpose, nonce) {
+  const key = cancelKey(runId);
+  const recorded = yield* step(name, async (io) => {
+    const written = await io.store.put(key, { purpose, nonce });
+    if (written !== null) return false;
+    const back = await io.store.get(key);
+    return isCancelEntry(back) && back.purpose === purpose && back.nonce === nonce;
+  });
+  if (recorded !== true) return false;
+  const cancelled = yield* cancelRun(`${name}-cancel`, { runId, reason: cancelReason(purpose, nonce) });
+  if (typeof cancelled === 'boolean') return cancelled;
+  yield* step(`${name}-cleanup`, async (io) => {
+    await io.store.delete(key);
+    return null;
+  });
+  return false;
+}

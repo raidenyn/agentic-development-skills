@@ -351,17 +351,18 @@ export function* drive(gen, c) {
   }
 }
 
-async function settleLedger(outcome, deps, store) {
-  const action = onEndAction(outcome);
+async function settleLedger(end, deps, io) {
+  const store = ledgerStore(io.store, ledgerKey(end.id));
+  const action = onEndAction(end.outcome);
   if (action === 'delete') await store.remove();
-  else if (action === 'release') await releaseOnCancel(deps, store);
+  else if (action === 'release') await releaseOnCancel(deps, store, io.store, end.id, end.reason);
 }
 
 /** `onEnd`'s effect: the run's record takes the end before the ledger goes; a record that does not take it keeps the ledger. */
 export function endRun(end, deps, g) {
   const settle = async (io) => {
     await writeEnd(io.store, end.id, end.outcome);
-    await settleLedger(end.outcome, deps, ledgerStore(io.store, ledgerKey(end.id)));
+    await settleLedger(end, deps, io);
   };
   return withIo(g, settle);
 }
