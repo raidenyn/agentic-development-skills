@@ -23,6 +23,10 @@ const UNFINISHED = ['running', 'waiting', 'paused'];
 const RECORD = 'project-conductor/run/';
 /** The launch key a run's key or title begins with: `<repo>#<n> attempt <n>`, then its Ready stamp or restart. */
 const LAUNCH_KEY = /^(\S+)#(\d+) attempt (\d+)(?:\s|$)/;
+/** The restart key's form after the launch key: ` restart <restart comment id> try <k>`. */
+const RESTART_KEY = / attempt [1-9][0-9]* restart [1-9][0-9]* try [1-9][0-9]*$/;
+/** The store prefix of the tick's own step-14 decisions, keyed by restart comment id. */
+const RESTART_STORE = 'project-conductor/restart/';
 /** The first line of the agent's restart comment and of its completion comment. */
 const RESTART_HEAD = 'Run restarted by the conductor.';
 const RESTART_DONE = 'Run restart complete.';
@@ -109,34 +113,6 @@ function recordForClaim(read: ItemRead, candidate: { runId: string; record: RunR
   return forCurrentClaim(candidate.record, read.item, otherUnfinished(read, candidate.runId));
 }
 
-/** Whether a takeover comment's attempt names the board's attempt, when the item has no run record to check. */
-function attemptOnly(t: Takeover, item: BoardItem): boolean {
-  const attempt = item.attempt?.number ?? null;
-  return attempt === null ? t.attempt === 1 : t.attempt === attempt;
-}
-
-/**
- * Row 1's takeover comment: with a run record it protects only when its `Run:` line names the run whose record is for
- * the current claim; with no run record at all the attempt alone decides. A comment naming an earlier claim of the
- * item protects nothing.
- */
-function takeoverProtection(
-  read: ItemRead,
-): { protects: false } | { protects: true; runId?: string; record?: RunRecord } {
-  if (read.comments === null) return { protects: false };
-  for (const t of readTakeovers(read.comments)) {
-    if (read.records.length === 0) {
-      if (attemptOnly(t, read.item)) return { protects: true };
-      continue;
-    }
-    const named = read.records.find((r) => r.runId === t.runId);
-    if (named !== undefined && recordForClaim(read, named)) {
-      return { protects: true, runId: named.runId, record: named.record };
-    }
-  }
-  return { protects: false };
-}
-
 /** Row 1's other half: the authoritative record says the owner cancelled a run holding a claim or took it over. */
 function markedProtection(read: ItemRead): { runId: string; record: RunRecord } | null {
   const auth = authoritative(read.records);
@@ -145,23 +121,58 @@ function markedProtection(read: ItemRead): { runId: string; record: RunRecord } 
   return marked && recordForClaim(read, auth) ? auth : null;
 }
 
+/** Whether the run is a restart: its key carries the restart form, or its record says so. */
+function restartRun(read: ItemRead, run: RunInfo): boolean {
+  if (RESTART_KEY.test(run.key)) return true;
+  return read.records.some((r) => r.runId === run.id && r.record.isRestart);
+}
+
 /** Row 2: an unfinished run of the current attempt, or an unfinished restart run of the one after it. */
 function openRun(read: ItemRead): RunInfo | null {
   const current = attemptOf(read.item);
   for (const candidate of read.runs) {
     if (!unfinished(candidate)) continue;
     const attempt = launchOf(candidate)?.attempt;
-    if (attempt === current || attempt === current + 1) return candidate;
+    if (attempt === current) return candidate;
+    if (attempt === current + 1 && restartRun(read, candidate)) return candidate;
   }
   return null;
 }
 
-/** Whether the agent's comment with this first line and `Attempt: <attempt>` second line is on the issue. */
-function commentFor(comments: IssueComment[], head: string, attempt: number): boolean {
-  return comments.some((c) => {
-    const lines = c.body.replace(/\r\n/g, '\n').split('\n');
-    return (lines[0] ?? '').replace(/\r$/, '') === head && (lines[1] ?? '').trim() === `Attempt: ${attempt}`;
-  });
+/** Whether the item still assigns the agent. */
+function assigned(item: BoardItem, agent: string): boolean {
+  return item.content.assignees.nodes.some((node) => node.login === agent);
+}
+
+/**
+ * Row 1's comment rule: its `Attempt:` line equals the board's Attempt, or the board's Attempt is empty, it says 1 and
+ * the agent is still assigned (a claim cancelled between its writes). This is the comment's rule; a run record's
+ * empty-Attempt exception needs no assignment.
+ */
+function commentCurrent(t: Takeover, read: ItemRead): boolean {
+  const attempt = read.item.attempt?.number ?? null;
+  if (attempt === null) return t.attempt === 1 && assigned(read.item, read.agent);
+  return t.attempt === attempt;
+}
+
+/**
+ * Row 1's takeover comment: its attempt must be the current one, and with a run record its `Run:` line must name the
+ * run whose record is for the current claim; with no run record at all the attempt alone decides. A comment naming an
+ * earlier claim of the item protects nothing.
+ */
+function takeoverProtection(
+  read: ItemRead,
+): { protects: false } | { protects: true; runId?: string; record?: RunRecord } {
+  if (read.comments === null) return { protects: false };
+  for (const t of readTakeovers(read.comments)) {
+    if (!commentCurrent(t, read)) continue;
+    if (read.records.length === 0) return { protects: true };
+    const named = read.records.find((r) => r.runId === t.runId);
+    if (named !== undefined && recordForClaim(read, named)) {
+      return { protects: true, runId: named.runId, record: named.record };
+    }
+  }
+  return { protects: false };
 }
 
 /** Whether the item carries the `blocked` label, as its one-page item read shows it. */
@@ -169,11 +180,24 @@ function blocked(item: BoardItem): boolean {
   return item.content.labels.nodes.some((label) => label.name === BLOCKED);
 }
 
-/** Whether the restart run of `attempt` recorded its step-14 decision on `blocked`. */
-function decided(read: ItemRead, attempt: number): boolean {
-  return read.records.some(
+/** The id of the agent's comment with this first line and `Attempt: <attempt>` second line, or null. */
+function restartCommentId(comments: IssueComment[], head: string, attempt: number): number | null {
+  const found = comments.find((c) => {
+    const lines = c.body.replace(/\r\n/g, '\n').split('\n');
+    return (lines[0] ?? '').replace(/\r$/, '') === head && (lines[1] ?? '').trim() === `Attempt: ${attempt}`;
+  });
+  return found === undefined ? null : found.id;
+}
+
+/**
+ * Whether the restart's step-14 decision is recorded: by the restart run's own record, or by the tick's entry in
+ * `restart/<restart comment id>` for a restart the tick finished itself.
+ */
+function decided(read: ItemRead, comment: number, attempt: number): boolean {
+  const byRun = read.records.some(
     (r) => r.record.isRestart && r.record.attempt === attempt && r.record.labelDecision !== undefined,
   );
+  return byRun || read.restartDecisions.some((d) => d.comment === comment);
 }
 
 /**
@@ -185,9 +209,10 @@ function unfinishedRestart(read: ItemRead): boolean {
   if (read.comments === null) return false;
   const current = attemptOf(read.item);
   for (const attempt of [current, current + 1]) {
-    if (!commentFor(read.comments, RESTART_HEAD, attempt)) continue;
-    if (!commentFor(read.comments, RESTART_DONE, attempt)) return true;
-    if (blocked(read.item) && !decided(read, attempt)) return true;
+    const restart = restartCommentId(read.comments, RESTART_HEAD, attempt);
+    if (restart === null) continue;
+    if (restartCommentId(read.comments, RESTART_DONE, attempt) === null) return true;
+    if (blocked(read.item) && !decided(read, restart, attempt)) return true;
   }
   return false;
 }
@@ -221,6 +246,21 @@ export function classify(read: ItemRead): { row: 1 | 2 | 3 | 4 | 5; runId?: stri
   return ended === null ? { row: 5 } : { row: 4, runId: ended.runId, record: ended.record };
 }
 
+/** The literal, unescaped text of a regular expression. */
+function escapePattern(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Whether the error is T3's own confirmation that this very thread is gone: `thread_not_found`, `thread <id> not
+ * found` or `no such thread <id>`. Any other failure, such as a missing configuration file, is an unknown read.
+ */
+function threadMissing(text: string, id: string): boolean {
+  if (/thread_not_found/i.test(text)) return true;
+  const escaped = escapePattern(id);
+  return new RegExp(`(thread ${escaped}(?: (?:was )?not found|: not found)|no such thread ${escaped})`, 'i').test(text);
+}
+
 /** `t3 thread show` reduced to the item's thread: null without a thread, `archived`, `missing` or `unknown`. */
 async function readThread(deps: Deps, id: string | undefined): Promise<ItemRead['thread']> {
   if (id === undefined || id === '') return null;
@@ -229,7 +269,7 @@ async function readThread(deps: Deps, id: string | undefined): Promise<ItemRead[
     return show.archived ? 'archived' : show;
   } catch (error) {
     const text = error instanceof Error ? error.message : String(error);
-    return /not found|thread_not_found|no such thread/i.test(text) ? 'missing' : 'unknown';
+    return threadMissing(text, id) ? 'missing' : 'unknown';
   }
 }
 
@@ -258,9 +298,32 @@ async function readRecords(store: Store, board: string): Promise<{ runId: string
   return found;
 }
 
-/** The board's task runs, every status: the run list the classifier reads the unfinished and ended runs from. */
+/** Whether the board's task runs are read by the canonical tag; the classifier reads every status. */
 function readTaskRuns(io: { runs: RunsReader }, board: string): Promise<RunInfo[]> {
   return io.runs({ workflow: TASK_WORKFLOW, tag: board, statuses: [] });
+}
+
+/** One step-14 decision as the tick stored it: `removed` or `kept`, bare or under `decision`. */
+function decisionOf(value: unknown): 'removed' | 'kept' | null {
+  if (value === 'removed' || value === 'kept') return value;
+  const decision = typeof value === 'object' && value !== null ? (value as { decision?: unknown }).decision : undefined;
+  return decision === 'removed' || decision === 'kept' ? decision : null;
+}
+
+/**
+ * The tick's own step-14 decisions, by restart comment id. A failed store read throws, as the run records' does, so the
+ * phase reports it instead of treating a recorded decision as absent.
+ */
+async function readRestartDecisions(store: Store): Promise<{ comment: number; decision: 'removed' | 'kept' }[]> {
+  const entries = await store.entries(RESTART_STORE);
+  if (!Array.isArray(entries)) throw new Error(entries.failed);
+  const found: { comment: number; decision: 'removed' | 'kept' }[] = [];
+  for (const entry of entries) {
+    const comment = Number(entry.key.slice(RESTART_STORE.length));
+    const decision = decisionOf(entry.value);
+    if (Number.isInteger(comment) && comment > 0 && decision !== null) found.push({ comment, decision });
+  }
+  return found;
 }
 
 /**
@@ -285,13 +348,14 @@ function claimed(
   );
 }
 
-/** What one claimed item's reads give: its comments filtered to the agent's own, its label events, its runs and its records. */
+/** What one claimed item's reads give: its own comments, label events, runs, records and the tick's restart decisions. */
 async function readOne(
   deps: Deps,
   item: BoardItem,
   agent: string,
   runs: RunInfo[],
   records: { runId: string; record: RunRecord }[],
+  restartDecisions: { comment: number; decision: 'removed' | 'kept' }[],
 ): Promise<ItemRead> {
   const repo = item.content.repository.nameWithOwner;
   const issue = item.content.number;
@@ -300,19 +364,24 @@ async function readOne(
     readLabelEvents(deps, repo, issue),
     readThread(deps, item.runThread?.text),
   ]);
+  const own = comments === null ? null : comments.filter((c) => c.author === agent);
+  const ids = new Set((own ?? []).map((c) => c.id));
   return {
     item,
-    comments: comments === null ? null : comments.filter((c) => c.author === agent),
+    comments: own,
     labelEvents,
     runs: runs.filter((run) => namesIssue(run, repo, issue)),
     records: records.filter((r) => r.record.repo === repo && r.record.issue === issue),
     thread,
+    agent,
+    restartDecisions: restartDecisions.filter((d) => ids.has(d.comment)),
   };
 }
 
 /**
- * One `ItemRead` per claimed item of the board, and the agent's own comments. A failed comment or label event read is
- * null, a failed thread read `unknown`, and a failed run list or run record read throws, so the phase reports it.
+ * One `ItemRead` per claimed item of the board, the agent's own comments and the tick's restart decisions. A failed
+ * comment or label event read is null, a failed thread read `unknown`, and a failed run list, run record list or
+ * restart decision read throws, so the phase reports it.
  */
 export async function readItems(
   deps: Deps,
@@ -320,11 +389,12 @@ export async function readItems(
   board: BoardRead,
 ): Promise<ItemRead[]> {
   const boardUrl = canonicalBoard(board.ref.url)?.url ?? board.ref.url;
-  const [agent, runs, records] = await Promise.all([
+  const [agent, runs, records, restartDecisions] = await Promise.all([
     agentLogin(deps.gh),
     readTaskRuns(io, boardUrl),
     readRecords(io.store, boardUrl),
+    readRestartDecisions(io.store),
   ]);
   const items = board.items.filter((item) => claimed(item, agent, runs, records));
-  return Promise.all(items.map((item) => readOne(deps, item, agent, runs, records)));
+  return Promise.all(items.map((item) => readOne(deps, item, agent, runs, records, restartDecisions)));
 }

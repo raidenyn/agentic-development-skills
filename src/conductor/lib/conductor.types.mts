@@ -460,6 +460,10 @@ export interface ItemRead {
   runs: RunInfo[];
   records: { runId: string; record: RunRecord }[];
   thread: ThreadShow | 'missing' | 'archived' | 'unknown' | null;
+  /** The agent's login: a takeover record's empty-Attempt exception needs the agent still assigned. */
+  agent: string;
+  /** The tick's own step-14 decisions, by restart comment id, for a restart the tick finished itself. */
+  restartDecisions: { comment: number; decision: 'removed' | 'kept' }[];
 }
 
 /** One `Taken over by the owner.` record: the comment's id, its attempt and the run it names, when it names one. */

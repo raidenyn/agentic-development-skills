@@ -125,9 +125,19 @@ function restartDone(id: number, attempt: number): IssueComment {
   return comment(id, `Run restart complete.\nAttempt: ${attempt}\nThread: thread-2\n`);
 }
 
-/** What the classifier reads of the item; nothing failed, no comments, no runs and no records by default. */
+/** What the classifier reads of the item; nothing failed, no comments, no runs, no records and no tick decision. */
 function read(over: Partial<ItemRead> = {}): ItemRead {
-  return { item: item(), comments: [], labelEvents: [], runs: [], records: [], thread: null, ...over };
+  return {
+    item: item(),
+    comments: [],
+    labelEvents: [],
+    runs: [],
+    records: [],
+    thread: null,
+    agent: AGENT,
+    restartDecisions: [],
+    ...over,
+  };
 }
 
 test('Takeover, then the thread is archived: the takeover record protects the item', () => {
@@ -158,6 +168,33 @@ test('Takeover comment of an earlier claim: the old comment protects nothing and
   assert.equal(verdict.row, 4);
   assert.equal(verdict.runId, 'run-2');
   assert.equal(forCurrentClaim(first.record, item(), true), false);
+});
+
+test('a takeover comment whose attempt differs from the board protects nothing', () => {
+  const verdict = classify(
+    read({
+      comments: [takeover(101, 2, 'run-1')],
+      records: [stored('run-1', { claim: 'complete', outcome: 'stopped' })],
+      runs: [run('run-1', { status: 'stopped' })],
+    }),
+  );
+  assert.equal(verdict.row, 4);
+  assert.equal(verdict.runId, 'run-1');
+});
+
+test('an attempt-1 takeover comment on an empty Attempt protects nothing while the agent is unassigned', () => {
+  const verdict = classify(
+    read({
+      item: item({ attempt: null, assignees: [] }),
+      comments: [takeover(101, 1, 'run-1')],
+    }),
+  );
+  assert.equal(verdict.row, 5);
+});
+
+test('an attempt-1 takeover comment on an empty Attempt protects the claim while the agent is still assigned', () => {
+  const verdict = classify(read({ item: item({ attempt: null }), comments: [takeover(101, 1, 'run-1')] }));
+  assert.equal(verdict.row, 1);
 });
 
 test('Unassigned between two claim writes: the record is for the current claim', () => {
@@ -204,6 +241,21 @@ test('Two attempt-1 runs: the first record authorizes no write and the second cl
   assert.equal(verdict.runId, 'run-2');
 });
 
+test('an ordinary next-attempt run does not suppress Repair, a restart run of the next attempt does', () => {
+  const ordinary = classify(
+    read({ runs: [run('run-2', { status: 'running', key: `${REPO}#${ISSUE} attempt 2 ready ${LATER}` })] }),
+  );
+  assert.equal(ordinary.row, 5);
+  const restartNext = classify(
+    read({
+      comments: [restart(201, 2)],
+      runs: [run('run-2', { status: 'running', key: `${REPO}#${ISSUE} attempt 2 restart 201 try 1` })],
+    }),
+  );
+  assert.equal(restartNext.row, 2);
+  assert.equal(restartNext.runId, 'run-2');
+});
+
 test('Interrupted restart, label removed: the unfinished restart is row 3', () => {
   const verdict = classify(
     read({
@@ -242,6 +294,20 @@ test('a recorded step-14 decision ends the restart', () => {
         }),
       ],
       runs: [run('run-2', { status: 'stopped', key: `${REPO}#${ISSUE} attempt 2 restart 201 try 1` })],
+    }),
+  );
+  assert.equal(verdict.row, 4);
+  assert.equal(verdict.runId, 'run-2');
+});
+
+test('a tick record of step 14 keeps the restart finished, whatever `blocked` says', () => {
+  const verdict = classify(
+    read({
+      item: item({ attempt: 2, labels: ['blocked'] }),
+      comments: [restart(201, 2), restartDone(202, 2)],
+      records: [stored('run-2', { attempt: 2, isRestart: true, claim: 'complete', outcome: 'stopped' })],
+      runs: [run('run-2', { status: 'stopped', key: `${REPO}#${ISSUE} attempt 2 restart 201 try 1` })],
+      restartDecisions: [{ comment: 201, decision: 'kept' }],
     }),
   );
   assert.equal(verdict.row, 4);
@@ -391,6 +457,48 @@ test("readItems reads one ItemRead per claimed item, with the agent's own commen
     ['run-1'],
   );
 });
+
+test("readItems carries the tick's step-14 decision for the item's restart comment", async () => {
+  const w = claimedWorld();
+  w.state.issueComments[issueKey(REPO, ISSUE)] = [
+    { id: 201, author: AGENT, body: restart(201, 2).body, createdAt: READY },
+  ];
+  await w.store.put('project-conductor/restart/201', 'kept');
+  const board = await readBoardItems(w.deps, BOARD);
+  const [read1] = await readItems(w.deps, { store: w.store, runs: async () => [] }, board);
+  assert.deepEqual(read1?.restartDecisions, [{ comment: 201, decision: 'kept' }]);
+});
+
+test('a not-found failure that does not name the thread is unknown, a thread-specific absence is missing', async () => {
+  const w = claimedWorld();
+  w.state.item.fields.runThread = { text: 'thread-1' };
+  w.threads.set('thread-1', fakeThread({ id: 'thread-1' }));
+  const board = await readBoardItems(w.deps, BOARD);
+  const threadOf = async (stderr: string) => {
+    const t3: Caller = async (args, opts) =>
+      /^thread show thread-1\b/.test(args.join(' '))
+        ? { code: 1, stdout: '', stderr, timedOut: false }
+        : w.deps.t3(args, opts);
+    const [read1] = await readItems({ ...w.deps, t3 }, { store: w.store, runs: async () => [] }, board);
+    return read1?.thread;
+  };
+  assert.equal(await threadOf('t3: configuration file not found'), 'unknown');
+  assert.equal(await threadOf('t3: thread_not_found'), 'missing');
+  assert.equal(await threadOf('t3: thread thread-1 not found'), 'missing');
+});
+
+/** A world whose one board item is an attempt-1 claim of the agent: Status "In progress" and assigned. */
+function claimedWorld(): BoardWorld {
+  const w = boardWorld();
+  w.state.readme = README;
+  w.state.repo = { ...w.state.repo, nameWithOwner: REPO, owner: 'o' };
+  w.state.item.issue.number = ISSUE;
+  w.state.item.issue.repository = REPO;
+  w.state.item.fields.status = { name: 'In progress', updatedAt: READY };
+  w.state.item.fields.attempt = { number: 1 };
+  w.state.item.issue.assignees = [AGENT];
+  return w;
+}
 
 /** The world's `gh` and `t3` with the issue's comments, its label events and the thread answering a failure. */
 function failingDeps(w: BoardWorld): Deps {
