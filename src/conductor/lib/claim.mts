@@ -52,6 +52,7 @@ import type {
   JudgedGuard,
   LookBase,
   LookCheck,
+  LookInput,
   LookOutcome,
   LookRead,
   Ledger,
@@ -112,7 +113,10 @@ async function threadsOf(deps: Deps, folder: string, key: string): Promise<strin
 }
 
 /** The look's reads without the thread search and the models. The origin URL never leaves it: only whether it names the repository. */
-export async function readAdmission(deps: Deps, input: OrdinaryInput): Promise<LookBase> {
+export async function readAdmission(
+  deps: Deps,
+  input: Pick<OrdinaryInput, 'board' | 'repo' | 'issue' | 'project'>,
+): Promise<LookBase> {
   const { board, repo, issue, project } = input;
   const [boardRead, env, canonical, agent, matches] = await Promise.all([
     readBoard(deps.gh, board),
@@ -193,7 +197,7 @@ function checkBlockers(r: LookBase): string | null {
   return open.length > 0 ? `blocker open: ${open.map((b) => `#${b.number}`).join(', ')}` : null;
 }
 
-function checkReady(r: LookBase, input: OrdinaryInput): string | null {
+function checkReady(r: LookBase, input: LookInput): string | null {
   const status = itemOf(r)!.status;
   if (status?.name !== 'Ready') return 'Status is not Ready';
   return status.updatedAt === input.ready ? null : `ready stamp changed: ${status.updatedAt}`;
@@ -239,7 +243,7 @@ function checkTrust(r: LookBase): string | null {
   return stranger === undefined ? null : `untrusted: ${stranger}`;
 }
 
-function checkRepository(r: LookBase, input: OrdinaryInput): string | null {
+function checkRepository(r: LookBase, input: LookInput): string | null {
   if ('unreadable' in r.repo) return `repository unreadable: ${input.repo}`;
   if (r.repo.nameWithOwner !== input.repo)
     return `repository spelled ${input.repo}, not ${r.repo.nameWithOwner} as GitHub has it`;
@@ -251,7 +255,7 @@ function checkFields(r: LookBase): string | null {
   return 'gap' in r.fields ? `field gap: ${r.fields.gap}` : null;
 }
 
-function checkOrigin(r: LookBase, input: OrdinaryInput): string | null {
+function checkOrigin(r: LookBase, input: LookInput): string | null {
   return r.originMatches ? null : `origin does not name github.com/${input.repo}`;
 }
 
@@ -269,7 +273,28 @@ const BASE_CHECKS: LookCheck[] = [
   checkOrigin,
 ];
 
-function firstFailure(read: LookBase, input: OrdinaryInput): string | null {
+const RESTART_CHECKS: LookCheck[] = [
+  checkSettings,
+  checkItemKind,
+  checkPhase,
+  checkBlockers,
+  checkOverflow,
+  checkTrust,
+  checkRepository,
+  checkFields,
+  checkOrigin,
+];
+
+/** The look's checks a restart's proof makes: an ordinary task, its trust at this revision, the repository and the origin. */
+export function restartReason(read: LookBase, input: LookInput): string | null {
+  for (const check of RESTART_CHECKS) {
+    const failed = check(read, input);
+    if (failed !== null) return failed;
+  }
+  return null;
+}
+
+function firstFailure(read: LookBase, input: LookInput): string | null {
   for (const check of BASE_CHECKS) {
     const failed = check(read, input);
     if (failed !== null) return failed;
@@ -285,14 +310,14 @@ function modelGap(r: LookRead): string | null {
   return null;
 }
 
-function threadGap(r: LookRead, input: OrdinaryInput): string | null {
+function threadGap(r: LookRead, input: Pick<OrdinaryInput, 'repo' | 'issue' | 'attempt'>): string | null {
   if (!Array.isArray(r.threads)) return `thread search failed: ${r.threads.error}`;
   return r.threads.length > 0 ? `taken: thread ${launchKey(input.repo, input.issue, input.attempt)}` : null;
 }
 
 const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex');
 
-function factsOf(r: LookRead, input: OrdinaryInput): ClaimFacts {
+export function factsOf(r: LookBase, input: Pick<OrdinaryInput, 'repo' | 'issue' | 'attempt' | 'project'>): ClaimFacts {
   const item = itemOf(r)!;
   const repo = r.repo as Exclude<LookRead['repo'], { unreadable: true }>;
   const phase = phaseOf(item);
@@ -328,7 +353,7 @@ export function judgeLook(read: LookRead, input: OrdinaryInput): LookOutcome {
 }
 
 /** The look's checks again, without the thread search and the models, and the issue revision must equal the facts. */
-export function admission(read: LookBase, input: OrdinaryInput, facts: ClaimFacts): string | null {
+export function admission(read: LookBase, input: LookInput, facts: ClaimFacts): string | null {
   const failed = firstFailure(read, input);
   if (failed !== null) return failed;
   const same = sha256(itemOf(read)!.content.body) === facts.revision.bodySha256;
@@ -517,7 +542,7 @@ function briefOf(t: TemplateSet, base: BriefBase, model: Resolved, s: Settings, 
     case 'start':
       return startBrief(t, base, model, s);
     case 'apply':
-      return applyBrief(t, base, model, s, turn.head, turn.change);
+      return applyBrief(t, base, model, s, turn.head, turn.change, turn.folder);
     case 'answer':
       return answerBrief(t, base, turn.phase, turn);
     case 'continue':

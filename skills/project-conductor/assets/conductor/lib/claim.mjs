@@ -224,6 +224,27 @@ const BASE_CHECKS = [
   checkOrigin,
 ];
 
+const RESTART_CHECKS = [
+  checkSettings,
+  checkItemKind,
+  checkPhase,
+  checkBlockers,
+  checkOverflow,
+  checkTrust,
+  checkRepository,
+  checkFields,
+  checkOrigin,
+];
+
+/** The look's checks a restart's proof makes: an ordinary task, its trust at this revision, the repository and the origin. */
+export function restartReason(read, input) {
+  for (const check of RESTART_CHECKS) {
+    const failed = check(read, input);
+    if (failed !== null) return failed;
+  }
+  return null;
+}
+
 function firstFailure(read, input) {
   for (const check of BASE_CHECKS) {
     const failed = check(read, input);
@@ -247,7 +268,7 @@ function threadGap(r, input) {
 
 const sha256 = (text) => createHash('sha256').update(text).digest('hex');
 
-function factsOf(r, input) {
+export function factsOf(r, input) {
   const item = itemOf(r);
   const repo = r.repo;
   const phase = phaseOf(item);
@@ -444,7 +465,7 @@ function briefOf(t, base, model, s, turn) {
     case 'start':
       return startBrief(t, base, model, s);
     case 'apply':
-      return applyBrief(t, base, model, s, turn.head, turn.change);
+      return applyBrief(t, base, model, s, turn.head, turn.change, turn.folder);
     case 'answer':
       return answerBrief(t, base, turn.phase, turn);
     case 'continue':

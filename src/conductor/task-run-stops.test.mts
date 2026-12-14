@@ -271,9 +271,9 @@ const EXITS: Exit[] = [
     script: { agent: { 'turn-1': done(QUESTION), 'turn-2': planDone() }, ask: { 'ask-1': TAKE_OVER } },
   },
   {
-    name: 'a restart run before its proof',
+    name: 'a restart run whose proof refuses',
     code: 'before-claim',
-    last: 'record',
+    last: 'restart-proof-1',
     world: () => {
       const w = runWorld();
       w.input = {

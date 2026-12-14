@@ -130,16 +130,38 @@ export function newRecord(input) {
   return record;
 }
 
-/** The claim fields a ledger change acquired: the ledger's claim intents, a restart's established ones included. */
-function acquiredOf(ledger) {
-  return CLAIM.filter((t) => ledger.intents.includes(t) || ledger.established.includes(t));
+/** The claim field each transition writes: Run phase's three transitions all write the same field. */
+const FIELD_OF = {
+  assign: 'assignees',
+  status: 'status',
+  attempt: 'attempt',
+  phase: 'runPhase',
+  branch: 'branches',
+  'run-thread': 'runThread',
+  'phase-implement': 'runPhase',
+  'phase-care': 'runPhase',
+};
+
+/** The five claim fields of a claim, in the order its writes make them. */
+const CLAIM_FIELDS = ['assignees', 'status', 'attempt', 'runPhase', 'branches'];
+
+/** The claim fields the ledger holds: a claim intent's or a restart's established transition's. */
+function heldFields(ledger) {
+  return new Set([...ledger.intents, ...ledger.established].filter((t) => t !== 'facts').map((t) => FIELD_OF[t]));
 }
 
-/** `none` before the first claim write's intent, `partial` until the last, `complete` after it. */
+/** The claim fields a ledger change acquired: the ledger's claim intents, a restart's established ones included. */
+function acquiredOf(ledger) {
+  const held = heldFields(ledger);
+  return CLAIM.filter((t) => held.has(FIELD_OF[t]));
+}
+
+/** `none` before the first claim field's transition, `partial` until the last, `complete` after it. */
 export function claimState(ledger) {
-  const held = CLAIM.filter((t) => ledger.intents.includes(t) || ledger.established.includes(t));
-  if (held.length === 0) return 'none';
-  return held.length === CLAIM.length ? 'complete' : 'partial';
+  const held = heldFields(ledger);
+  const count = CLAIM_FIELDS.filter((field) => held.has(field)).length;
+  if (count === 0) return 'none';
+  return count === CLAIM_FIELDS.length ? 'complete' : 'partial';
 }
 
 /** The record fields a ledger change implies: the facts, the acquired claim fields and the claim state. */

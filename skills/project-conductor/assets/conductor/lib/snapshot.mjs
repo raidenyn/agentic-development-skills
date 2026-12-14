@@ -72,3 +72,8 @@ export function expectedSnapshot(facts, done) {
     structuredClone(facts.before),
   );
 }
+
+/** The done list a restart's guards compare: every transition its proof found on the board counts as done. */
+export function withEstablished(done, established) {
+  return [...established.map((t) => ({ t })), ...done];
+}

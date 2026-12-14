@@ -35,7 +35,9 @@ import { clip, isRestart, validateResult } from './lib/result.mts';
 import { newRecord, patchRecord, recordKey } from './lib/run-record.mts';
 import { boardPool, runKey, runNaming } from './lib/run-key.mts';
 import { threadShow } from './lib/server.mts';
-import { afterSwitcher, confirmSwitch, isIdle, switchGuard, switchId } from './lib/switch.mts';
+import { finishRestart, guardLedger, proveRestart } from './lib/restart-run.mts';
+import { afterSwitcher, confirmSwitch, isIdle, launchModelChanged, switchGuard, switchId } from './lib/switch.mts';
+import { withEstablished } from './lib/snapshot.mts';
 import type {
   AgentOutcome,
   AskAnswer,
@@ -54,6 +56,9 @@ import type {
   QuestionRecord,
   QuestionResult,
   Resolved,
+  RestartCtx,
+  RestartInput,
+  RestartProof,
   Routed,
   RunEnd,
   OrdinaryInput,
@@ -63,6 +68,7 @@ import type {
   Standing,
   StepResult,
   StopCode,
+  ThreadShow,
   SwitchAttempt,
   SwitchGuardOutcome,
   SwitchResult,
@@ -70,6 +76,7 @@ import type {
   TurnGuardOutcome,
   TurnGuardValue,
   TurnSpec,
+  Ledger,
   WaitingResult,
 } from './lib/conductor.types.mts';
 
@@ -94,12 +101,24 @@ const CARE_TURN = 'the pull request needs a care turn, which this run does not g
 const CLOSED_UNMERGED = 'the pull request was closed without merging';
 
 const isEnd = (r: Routed): r is RunEnd => 'outcome' in r;
+
+/** The ordinary payload a claim write needs; a restart makes none, and a call that asks for one is a mistake. */
+function ordinaryOf(input: RunInput): OrdinaryInput {
+  if (!isRestart(input)) return input;
+  throw new Error('a restart makes no claim write');
+}
 const turnEnded = (o: AgentOutcome<unknown> | RunEnd): o is RunEnd =>
   o.outcome === 'completed' || o.outcome === 'stopped';
 
-function newState(input: OrdinaryInput, runId: string, deps: Deps): RunState {
+function newState(input: RunInput, runId: string, deps: Deps): RunState {
   return {
     input,
+    restart: null,
+    established: [],
+    launchModel: null,
+    restartHead: null,
+    restartChange: null,
+    restartFolder: null,
     runId,
     deps,
     facts: null,
@@ -123,7 +142,9 @@ const isDone = (r: OwnedResult): boolean => r.action === 'write' || r.action ===
 function* transition(s: RunState, name: string, t: Transition, value?: string): Generator<Op, RunEnd | null, unknown> {
   const done = [...s.done];
   const op =
-    t === 'assign' ? assignOp(name, s.facts!, done, s.deps, s.input) : ownedOp(name, t, s.facts!, done, s.deps, value);
+    t === 'assign'
+      ? assignOp(name, s.facts!, done, s.deps, ordinaryOf(s.input))
+      : ownedOp(name, t, s.facts!, done, s.deps, value);
   if (t === 'run-thread' && value !== undefined) op.runRecord = { threadId: value };
   const r = yield* owned(op);
   if (!isDone(r)) return r.detail === NO_SLOT ? yield* skip(r.detail) : yield* stopRun(s.runId, r.detail, 'guard');
@@ -135,8 +156,8 @@ function* transition(s: RunState, name: string, t: Transition, value?: string): 
  * The run's name, the look with its admission recount, the facts and the five claim writes; true once the task is
  * claimed. It runs inside the board's pool, so a run with no free slot ends skipped before any write.
  */
-function* lookAndClaim(s: RunState): Generator<Op, true | RunEnd, unknown> {
-  const { input, deps, runId } = s;
+function* lookAndClaim(s: RunState, input: OrdinaryInput): Generator<Op, true | RunEnd, unknown> {
+  const { deps, runId } = s;
   yield* named(runNaming(input));
   const look = yield* step('look', async (io) => {
     const read = await readLook(deps, input);
@@ -170,6 +191,13 @@ function briefBase(s: RunState): BriefBase {
   };
 }
 
+/** The ledger a guard judges on: a restart's guard reads the label events while its `blocked` is its own. */
+async function guardLedgerOf(s: RunState, io: Io): Promise<Ledger | null> {
+  return s.restart === null
+    ? readLedger(io.store, s.runId)
+    : guardLedger(s.deps, s.facts!, s.restart, io.store, s.runId);
+}
+
 /** `guard-<t>-<g>`: the turn's guard, model and brief from one read; a `blocked` label holds it on `<run id>/hold`. */
 function* guardTurn(s: RunState, spec: TurnSpec): Generator<Op, TurnGuardOutcome, unknown> {
   for (;;) {
@@ -180,7 +208,7 @@ function* guardTurn(s: RunState, spec: TurnSpec): Generator<Op, TurnGuardOutcome
     const facts = s.facts!;
     const done = [...s.done];
     const outcome = yield* step(`guard-${t}-${g}`, async (io) =>
-      turnGuard(s.deps, facts, done, base, spec, { ledger: await readLedger(io.store, s.runId) }),
+      turnGuard(s.deps, facts, done, base, spec, { ledger: await guardLedgerOf(s, io) }),
     );
     if (outcome.kind !== 'hold') return outcome;
     yield* wait({ name: `hold-${t}-${g}`, channel: holdChannel(s.runId), timeout: HOLD_TIMEOUT });
@@ -252,6 +280,8 @@ function* guardedTurn(
   const g = yield* guardTurn(s, spec);
   if (g.kind === 'merged') return yield* settle(s, g.url, g.number, null);
   if (g.kind !== 'turn') return yield* stopRun(s.runId, guardStop(g), guardCode);
+  const ended = yield* restartModelHeld(s, g);
+  if (ended !== null) return ended;
   return yield* agent({
     name: `turn-${s.turn}`,
     kind: 'task',
@@ -815,8 +845,11 @@ function* afterImplement(s: RunState, done: DoneResult): Generator<Op, RunEnd, u
   const check = yield* step(`check-${s.turn}`, () => checkImplementDone(deps, facts, transitions, head, url));
   if (check.route === 'stop') return yield* stopRun(s.runId, check.reason, 'check-failed');
   if (check.route === 'merged') return yield* settled(s, check.pr.url);
-  const cared = yield* phaseCare(s, check.pr);
-  if (cared !== true) return cared;
+  // A care restart's board already holds `care`, which its proof established: it writes no Run phase.
+  if (!s.done.some((d) => d.t === 'phase-care')) {
+    const cared = yield* phaseCare(s, check.pr);
+    if (cared !== true) return cared;
+  }
   return yield* careRounds(s, check.pr, head);
 }
 
@@ -883,6 +916,167 @@ function* planTurn(s: RunState): Generator<Op, RunEnd, unknown> {
   return yield* afterPlanTurn(s, out);
 }
 
+/** Why a restart in implement or care ends when its model moved: it has no plan turn to switch, so it never switches. */
+const MODEL_CHANGED = 'the implement model changed since the restart launched its thread';
+
+/** A restart in implement or care never switches: a model changed since the launch ends the run instead. */
+function* restartModelHeld(s: RunState, g: TurnGuardOutcome): Generator<Op, RunEnd | null, unknown> {
+  if (g.kind !== 'turn' || !launchModelChanged(s.launchModel, g.model)) return null;
+  return yield* stopRun(s.runId, MODEL_CHANGED, 'switch-failed');
+}
+
+/** `restart-proof-<n>`: one proof of the restart, inside the board's pool, with nothing written before it passes. */
+function* restartProof(s: RunState, n: number): Generator<Op, RestartProof, unknown> {
+  const input = s.restart!;
+  return yield* within(boardPool(input.board), () =>
+    step(`restart-proof-${n}`, (io) => proveRestart(s.deps, io, input, s.runId)),
+  );
+}
+
+/** The proof's facts and reads into the run's state: its guards treat the established claim as done. */
+function applyProof(s: RunState, proof: Extract<RestartProof, { ok: true }>): void {
+  s.facts = proof.facts;
+  s.established = proof.established;
+  s.done = withEstablished([], proof.established);
+  s.restartHead = proof.head;
+  s.restartChange = proof.change;
+  s.restartFolder = proof.folder;
+  s.confirmed = proof.model;
+  s.launchModel = s.restart!.resume === 'plan' ? null : proof.model;
+}
+
+/**
+ * The restart's proof loop: inside the pool, then a hold outside it while a foreign `blocked` is on the issue, and the
+ * whole proof again once it is gone, so a claim or worktree changed during the hold is seen before the first turn.
+ */
+function* restartProofs(s: RunState): Generator<Op, RunEnd | null, unknown> {
+  const input = s.restart!;
+  for (let n = 1; ; n++) {
+    const proof = yield* restartProof(s, n);
+    if (!proof.ok) return yield* stopRun(s.runId, proof.reason, 'before-claim');
+    applyProof(s, proof);
+    if (proof.label !== 'foreign') return null;
+    const state = yield* step(`restart-labels-${n}`, () =>
+      readBlocked(s.deps, { repo: input.repo, issue: input.issue }),
+    );
+    if (state === 'clear') return null;
+    yield* wait({ name: `hold-restart-${n}`, channel: holdChannel(s.runId), timeout: HOLD_TIMEOUT });
+  }
+}
+
+/** The thread of a restart's first turn, read back; a failed read is no thread. */
+async function shownThread(deps: Deps, id: string): Promise<ThreadShow | null> {
+  try {
+    return await threadShow(deps.t3, id);
+  } catch {
+    return null;
+  }
+}
+
+/** Why the first turn's thread is not the restart's: another title, another branch, or archived; null when it is. */
+function restartThreadReason(show: ThreadShow | null, facts: ClaimFacts): string | null {
+  if (show === null) return "the first turn's thread cannot be read";
+  if (show.title !== facts.launchKey) return `the thread ${show.id} is titled ${show.title}, not ${facts.launchKey}`;
+  if (show.branch !== facts.branch)
+    return `the thread ${show.id} is on branch ${String(show.branch)}, not ${facts.branch}`;
+  return show.archived ? `the thread ${show.id} is archived` : null;
+}
+
+/** Steps 12 to 14 of the restart's first thread, then the result's routes: a stop or an invalid value ends it stopped. */
+function* afterRestartTurn(s: RunState, out: AgentOutcome<unknown>): Generator<Op, RunEnd, unknown> {
+  const input = s.restart!;
+  const phase: Phase = input.resume === 'plan' ? 'plan' : 'implement';
+  const id = out.threadId;
+  if (id === undefined) {
+    const noThread =
+      out.outcome === 'failed' ? `the ${phase} turn failed: ${failReason(out)}` : 'the first turn returned no thread';
+    return yield* stopRun(s.runId, noThread, 'turn-failed');
+  }
+  s.thread = out.thread;
+  s.threadId = id;
+  const show = yield* step(`restart-thread-${s.turn}`, () => shownThread(s.deps, id));
+  const mismatch = restartThreadReason(show, s.facts!);
+  if (mismatch !== null) return yield* stopRun(s.runId, mismatch, 'check-failed');
+  const ctx: RestartCtx = {
+    deps: s.deps,
+    runId: s.runId,
+    board: s.input.board,
+    facts: s.facts!,
+    restart: input,
+    established: s.established,
+  };
+  yield* finishRestart(ctx, id);
+  s.done.push({ t: 'run-thread', value: id });
+  return yield* restartedResult(s, out, phase);
+}
+
+/** The restart's first result after steps 12 to 14: a stop, a failure or an invalid value ends the run stopped. */
+function* restartedResult(s: RunState, out: AgentOutcome<unknown>, phase: Phase): Generator<Op, RunEnd, unknown> {
+  const at = ` (thread ${s.threadId})`;
+  const stopped = stoppedReason(out);
+  if (stopped !== null) return yield* stopRun(s.runId, `${stopped}${at}`, 'thread-stopped');
+  if (out.outcome === 'failed') {
+    return yield* stopRun(s.runId, `the ${phase} turn failed: ${failReason(out)}${at}`, 'turn-failed');
+  }
+  const result = validateResult(out.value, phase);
+  if (!result.ok) return yield* stopRun(s.runId, `${result.reason}${at}`, 'turn-failed');
+  if (phase === 'plan') return yield* planRoutes(s, result.value);
+  const done = yield* routeResult(s, 'implement', result.value);
+  return 'outcome' in done ? done : yield* afterImplement(s, done);
+}
+
+/** `guard-1-1` of a plan restart, the plan turn on the plan model, then the restart's end and its routes. */
+function* restartPlanTurn(s: RunState): Generator<Op, RunEnd, unknown> {
+  s.turn = 1;
+  const g = yield* guardTurn(s, { brief: 'start' });
+  if (g.kind !== 'turn') return yield* stopRun(s.runId, guardStop(g), 'guard');
+  const out = yield* agent(planTurnOp(s, g));
+  return yield* afterRestartTurn(s, out);
+}
+
+/** The apply instruction of a restart in implement or care: a new thread on the implement model, no switch at all. */
+function* restartApplyTurn(s: RunState): Generator<Op, RunEnd, unknown> {
+  const facts = s.facts!;
+  s.turn = 1;
+  const spec: TurnSpec = {
+    brief: 'apply',
+    head: s.restartHead ?? '',
+    change: s.restartChange ?? '',
+    ...(s.restartFolder === null ? {} : { folder: s.restartFolder }),
+    confirmed: s.confirmed!,
+    first: true,
+  };
+  const g = yield* guardTurn(s, spec);
+  if (g.kind === 'merged') return yield* settle(s, g.url, g.number, null);
+  if (g.kind === 'reswitch') return yield* stopRun(s.runId, MODEL_CHANGED, 'switch-failed');
+  if (g.kind !== 'turn') return yield* stopRun(s.runId, guardStop(g), 'guard');
+  const held = yield* restartModelHeld(s, g);
+  if (held !== null) return held;
+  if (s.cutoff === null) s.cutoff = g.cutoff;
+  s.launchModel = g.model;
+  const out = yield* agent({
+    name: `turn-${s.turn}`,
+    kind: 'task',
+    brief: g.brief,
+    project: facts.project,
+    model: g.model.engine,
+    workspace: { type: 'worktree', baseRef: `origin/${facts.branch}`, startFromOrigin: true, branch: facts.branch },
+    title: facts.launchKey,
+    timeout: TURN_TIMEOUT,
+  });
+  return yield* afterRestartTurn(s, out);
+}
+
+/** A restart run: its proof inside the pool, its hold on a foreign label, then its first turn and the restart's end. */
+function* restartRun(input: RestartInput, runId: string, deps: Deps): Generator<Op, RunEnd, unknown> {
+  const s = newState(input, runId, deps);
+  s.restart = input;
+  yield* named(runNaming(input));
+  const ended = yield* restartProofs(s);
+  if (ended !== null) return ended;
+  return yield* input.resume === 'plan' ? restartPlanTurn(s) : restartApplyTurn(s);
+}
+
 /** `record`: the run's own record, created in its first step. */
 function* recordStart(runId: string, input: RunInput): Generator<Op, void, unknown> {
   yield* step('record', async (io) => {
@@ -898,9 +1092,9 @@ function* recordStart(runId: string, input: RunInput): Generator<Op, void, unkno
  */
 export function* taskRun(input: RunInput, runId: string, deps: Deps): Generator<Op, RunEnd, unknown> {
   yield* recordStart(runId, input);
-  if (isRestart(input)) return yield* stopRun(runId, 'a restart run must prove its restart first', 'before-claim');
+  if (isRestart(input)) return yield* restartRun(input, runId, deps);
   const s = newState(input, runId, deps);
-  const claimed = yield* within(boardPool(input.board), () => lookAndClaim(s));
+  const claimed = yield* within(boardPool(input.board), () => lookAndClaim(s, input));
   if (claimed !== true) return claimed;
   return yield* planTurn(s);
 }

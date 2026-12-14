@@ -107,6 +107,7 @@ export function applyBrief(
   s: Settings,
   head: string,
   change: string,
+  folder = `openspec/changes/${change}/`,
 ): string {
   return render(t.apply, {
     ...common(t, b, 'implement'),
@@ -114,7 +115,7 @@ export function applyBrief(
     c: impl.c,
     head,
     change,
-    changeFolder: `openspec/changes/${change}/`,
+    changeFolder: folder,
   });
 }
 

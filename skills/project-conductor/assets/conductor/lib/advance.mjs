@@ -35,6 +35,8 @@ async function boardItem(deps, facts) {
   return items.length === 1 ? items[0] : 'the issue is not on the board exactly once';
 }
 
+/** The Run phase a `done` expects; a care restart's board holds `care`. */
+
 /** Attempt and Run phase of the item; null when they hold. */
 function phaseReason(item, facts, phase) {
   if (item.attempt?.number !== facts.attempt) return `Attempt is not ${facts.attempt}`;
@@ -119,8 +121,8 @@ function refOf(view) {
   return { number, url, state, headRefName, headRepository, isCrossRepository, closes, mergedAt };
 }
 
-async function openRoute(deps, facts, view, head) {
-  const board = await boardReason(deps, facts, 'implement', null);
+async function openRoute(deps, facts, view, head, phase) {
+  const board = await boardReason(deps, facts, phase, null);
   if (board !== null) return stop(board);
   const identity = mergedIdentity(view, facts, head, null);
   if (identity !== null) return stop(identity);
@@ -128,8 +130,13 @@ async function openRoute(deps, facts, view, head) {
   return branch === null ? { route: 'open', pr: refOf(view) } : stop(branch);
 }
 
+/** The Run phase an implement `done` expects: `care` for a care restart, whose board already holds it. */
+function implementPhase(done) {
+  return done.some((d) => d.t === 'phase-care') ? 'care' : 'implement';
+}
+
 /** The checks of an implement `done`: the pull request's identity, then the route by its state. */
-export async function checkImplementDone(deps, facts, _done, head, url) {
+export async function checkImplementDone(deps, facts, done, head, url) {
   const match = PR_URL.exec(url);
   if (match === null || match[1] !== facts.repo) return stop(`not a pull request of ${facts.repo}: ${url}`);
   const view = await viewPullRequest(deps.gh, url, VIEW_FIELDS);
@@ -138,5 +145,5 @@ export async function checkImplementDone(deps, facts, _done, head, url) {
     return identity === null ? { route: 'merged', pr: refOf(view) } : stop(identity);
   }
   if (view.state === 'CLOSED') return stop('the pull request was closed without merging');
-  return openRoute(deps, facts, view, head);
+  return openRoute(deps, facts, view, head, implementPhase(done));
 }

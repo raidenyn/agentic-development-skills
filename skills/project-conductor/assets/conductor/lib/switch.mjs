@@ -83,6 +83,11 @@ export function sameModel(a, b) {
   return a.engine.instanceId === b.engine.instanceId && a.engine.model === b.engine.model && a.effort === b.effort;
 }
 
+/** Whether a restart run's guard found the model changed since its thread was launched: it ends the run, never switches. */
+export function launchModelChanged(launch, found) {
+  return launch !== null && !sameModel(launch, found);
+}
+
 /** The guard of switch attempt `k`: Run phase `plan`, or `implement` after phase-implement; both models and the brief. */
 export async function switchGuard(deps, facts, done, k, threadId, runId, hold) {
   const { outcome, read } = await guarded(deps, facts, done, null, hold);

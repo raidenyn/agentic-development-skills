@@ -39,6 +39,14 @@ export interface RestartInput {
 /** The run's payload: one of the two validated variants. */
 export type RunInput = OrdinaryInput | RestartInput;
 
+/** What a look check reads of a payload: the repository, the issue and the Ready stamp. */
+export interface LookInput {
+  repo: string;
+  issue: number;
+  /** The Ready stamp of an ordinary start; a restart has none. */
+  ready?: string;
+}
+
 /** A board URL reduced to the parts that make one lock pool and one run tag. */
 export interface CanonicalBoard {
   /** The owner path segment of the URL. */
@@ -779,8 +787,20 @@ export type RunEnd =
 
 /** The run's state, carried between its sub-generators. */
 export interface RunState {
-  /** The ordinary start's payload; a restart run reads its own. */
-  input: OrdinaryInput;
+  /** The run's payload: an ordinary start's or a restart's. */
+  input: RunInput;
+  /** The restart's payload, or null for an ordinary run. */
+  restart: RestartInput | null;
+  /** The transitions a restart's proof found on the board; empty for an ordinary run. */
+  established: Transition[];
+  /** The model the restart's thread was launched on; an implement or care restart ends when it changes. */
+  launchModel: Resolved | null;
+  /** The remote head a restart's apply instruction names, or null. */
+  restartHead: string | null;
+  /** The change a restart's apply instruction names, or null. */
+  restartChange: string | null;
+  /** The change folder a restart's apply instruction names, or null. */
+  restartFolder: string | null;
   runId: string;
   deps: Deps;
   facts: ClaimFacts | null;
@@ -1015,7 +1035,7 @@ export interface LookRead {
 /** The look's reads without the thread search and the models, which `admission` does not repeat. */
 export type LookBase = Omit<LookRead, 'threads' | 'models'>;
 /** One check of the look: null when it passes, else the reason. */
-export type LookCheck = (read: LookBase, input: OrdinaryInput) => string | null;
+export type LookCheck = (read: LookBase, input: LookInput) => string | null;
 /** The look's journaled value holds no BoardItem, so no issue body and no edit history. */
 export type LookOutcome = { ok: true; facts: ClaimFacts } | { ok: false; reason: string };
 
@@ -1059,7 +1079,7 @@ export type TurnGuardOutcome =
 /** The template of a turn and its inputs; a takeover answer is the record-only turn, which no `blocked` hold keeps. */
 export type TurnSpec =
   | { brief: 'start' }
-  | { brief: 'apply'; head: string; change: string; confirmed: Resolved; first: boolean }
+  | { brief: 'apply'; head: string; change: string; folder?: string; confirmed: Resolved; first: boolean }
   | { brief: 'answer'; phase: Phase; question: string; answer: string; answeredBy: string; takeover: boolean }
   | { brief: 'continue'; phase: Phase; waitedFor: string };
 /** The confirmation of a switch: accepted, or the first thing that does not hold. */
@@ -1157,3 +1177,49 @@ export type WaitingResult = Extract<StepResult, { kind: 'waiting' }>;
 
 /** A validated `question` step result. */
 export type QuestionResult = Extract<StepResult, { kind: 'question' }>;
+
+/** What a restart's proof found for the launch: the facts, the label's ownership and the apply instruction's reads. */
+export interface RestartLaunch {
+  facts: ClaimFacts;
+  /** `held` while the restart owns `blocked`; `foreign` once another account changed it, which never turns back. */
+  label: 'held' | 'foreign';
+  /** The model of the resume phase. */
+  model: Resolved;
+  /** The claimed branch's remote head, or null when a plan restart's worktree holds the branch without one. */
+  head: string | null;
+  /** The branch's one change name, or null in plan. */
+  change: string | null;
+  /** The change folder of the apply instruction, or null in plan. */
+  folder: string | null;
+  /** The claim transitions the proof found on the board, which its guards read as done. */
+  established: Transition[];
+}
+
+/** The proof of a restart: what it may launch with, or why it refuses. */
+export type RestartProof = ({ ok: true } & RestartLaunch) | { ok: false; reason: string };
+
+/** What step 12 and the run's later writes need of the restart. */
+export interface RestartCtx {
+  deps: Deps;
+  runId: string;
+  board: string;
+  facts: ClaimFacts;
+  restart: RestartInput;
+  /** The transitions the proof established; the guard of step 12 reads them as done. */
+  established: Transition[];
+}
+
+/** What step 14 read of the issue to decide on `blocked`; a failed read of one list is null. */
+export interface RestartLabelRead {
+  comments: IssueComment[] | null;
+  labels: string[] | null;
+  events: LabelEvent[] | null;
+}
+
+/** What step 14 decided about `blocked`, and why. */
+export interface RestartLabelWrite {
+  /** The decision was recorded; false stops the run. */
+  ok: boolean;
+  decision: 'removed' | 'kept';
+  reason: string;
+}
