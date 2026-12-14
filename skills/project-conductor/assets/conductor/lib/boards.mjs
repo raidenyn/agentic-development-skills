@@ -170,7 +170,11 @@ function organizationMissing(errors) {
   return (
     errors.length > 0 &&
     errors.every(
-      (error) => error?.type === 'NOT_FOUND' && (error?.path === undefined || error.path[0] === 'organization'),
+      (error) =>
+        error?.type === 'NOT_FOUND' &&
+        Array.isArray(error.path) &&
+        error.path.length === 1 &&
+        error.path[0] === 'organization',
     )
   );
 }

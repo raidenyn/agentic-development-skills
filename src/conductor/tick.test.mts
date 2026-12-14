@@ -425,25 +425,44 @@ test('a failed discoverability check ends the board part of a hand tick', async 
   assert.deepEqual(w.gh.writes(), []);
 });
 
-test('a rate-limited organization lookup of a hand tick ends the board part, and writes nothing', async () => {
-  const w = boardWorld();
-  const board: FakeBoard = {
-    url: 'https://github.com/orgs/acct/projects/5',
-    id: 'PVT_acct_5',
-    kind: 'orgs',
-    owner: 'acct',
-    number: 5,
-    readme: README,
-    fields: w.state.fields,
-    items: [fakeItem(12, { issue: { repository: 'acct/repo' } })],
-  };
-  w.state.boards = [board];
-  w.state.orgErrors['acct'] = { type: 'RATE_LIMITED', message: 'API rate limit exceeded' };
-  const results = await driveOne(w, { trigger: 'hand', board: board.url });
-  assert.match(results[0]?.failed ?? '', /rate limit exceeded/);
-  assert.ok(!results[0]?.phases.includes('listed'));
-  assert.deepEqual(w.gh.writes(), []);
-});
+for (const { name, error } of [
+  {
+    name: 'RATE_LIMITED on the organization',
+    error: { type: 'RATE_LIMITED', path: ['organization'], message: 'API rate limit exceeded' },
+  },
+  {
+    name: 'NOT_FOUND on the membership field',
+    error: { type: 'NOT_FOUND', path: ['organization', 'viewerIsAMember'], message: 'Membership field not found' },
+  },
+  {
+    name: 'NOT_FOUND with an empty path',
+    error: { type: 'NOT_FOUND', path: [], message: 'Path is empty' },
+  },
+  {
+    name: 'NOT_FOUND without a path',
+    error: { type: 'NOT_FOUND', message: 'Path is absent' },
+  },
+]) {
+  test(`a hand tick reports ${name} as a failure, not non-membership`, async () => {
+    const w = boardWorld();
+    const board: FakeBoard = {
+      url: 'https://github.com/orgs/acct/projects/5',
+      id: 'PVT_acct_5',
+      kind: 'orgs',
+      owner: 'acct',
+      number: 5,
+      readme: README,
+      fields: w.state.fields,
+      items: [fakeItem(12, { issue: { repository: 'acct/repo' } })],
+    };
+    w.state.boards = [board];
+    w.state.orgErrors['acct'] = error;
+    const results = await driveOne(w, { trigger: 'hand', board: board.url });
+    assert.ok(results[0]?.failed?.includes(error.message), JSON.stringify(results[0]));
+    assert.ok(!results[0]?.phases.includes('listed'));
+    assert.deepEqual(w.gh.writes(), []);
+  });
+}
 
 test('a failed listing ends the tick with a status line and no write', async () => {
   const w = world();
