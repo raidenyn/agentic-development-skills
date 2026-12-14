@@ -517,6 +517,15 @@ const COUNTER_INPUTS: readonly string[] = [
   ';gh pr -R x'.repeat(4000),
   '`git -C `'.repeat(8000),
   '`A=`'.repeat(8000),
+  // A value that could read one `$(…)` two ways doubles its work with each repeat.
+  '$(a)'.repeat(40),
+  `A=${'$(a)'.repeat(40)} x`,
+  `git -C ${'$(a)'.repeat(40)} x`,
+  `timeout ${'$(a)'.repeat(40)} x`,
+  `nice -n ${'$(a)'.repeat(40)} x`,
+  `git --git-dir=${'$(a)'.repeat(40)} x`,
+  `${'$(a)'.repeat(40)}/x`,
+  `${'A=$(x B=) '.repeat(30)}x`,
 ];
 
 const RULES_FOLDER = join(ROOT, RULES_DIR);
@@ -925,6 +934,7 @@ const PATTERN_TABLES: Record<string, PatternTable> = {
       { command: 'pnpm run build', matches: true },
       { command: 'pnpm build', matches: true },
       { command: 'pnpm run harness:update', matches: true },
+      { command: 'pnpm run build\npnpm test', matches: true },
       { command: 'cd x && pnpm run build', matches: true },
       { command: 'timeout 5 pnpm run build', matches: true },
       { command: 'pnpm run check', matches: false },

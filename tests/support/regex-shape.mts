@@ -9,7 +9,13 @@
 // and `)`, and the closing `)`. It cannot run past the next `(` or `)`, so it cannot reach another
 // start; nothing looser is accepted, and a backtick branch is not a substitution (a backtick is an
 // anchor separator itself).
+//
+// What the parser cannot read is reported as it stands, never passed: the escapes `\x`, `\u`, `\c`,
+// `\p`, `\P` and `\k`, the classes `[]` and `[^]`, and an unbounded group that holds the anchor.
 const SUB_BRANCH = '\\$\\([^;&|\\n()`]*\\)';
+// One escape or one empty class; matching escapes whole keeps `\\x` and `\[\]` out of it.
+const TOKEN = /\\.|\[\^?\]/g;
+const UNREADABLE = /^(\\[xucpPk]|\[)/;
 const BRACED_QUANTIFIER = /^\{(\d+)(?:,(\d*))?\}/;
 
 export interface ShapeReport {
@@ -71,9 +77,15 @@ export function shapeReports(source: string): ShapeReport[] {
   const anchor = findAnchor(branches);
   if (!anchor) return [];
   const separators = new Set([...anchor.separators, '\n']);
-  const reports: ShapeReport[] = [];
+  const reports: ShapeReport[] = unreadable(source);
   collectReports(branches, { end: anchor.end, separators }, source, reports);
-  return reports;
+  return reports.sort((a, b) => a.index - b.index);
+}
+
+function unreadable(source: string): ShapeReport[] {
+  return [...source.matchAll(TOKEN)]
+    .filter((token) => UNREADABLE.test(token[0]))
+    .map((token) => ({ index: token.index, repeat: token[0] }));
 }
 
 /**
@@ -213,12 +225,18 @@ function collectReports(branches: Node[][], anchor: Anchor, source: string, repo
   for (const branch of branches) {
     for (const node of branch) {
       const quantifier = node.quantifier;
-      if (quantifier?.unbounded && node.start >= anchor.end && matchesAny(node, anchor.separators, source)) {
+      if (quantifier?.unbounded && crosses(node, anchor, source)) {
         reports.push({ index: node.start, repeat: source.slice(node.start, quantifier.end) });
       }
       collectReports(node.branches, anchor, source, reports);
     }
   }
+}
+
+/** An atom after the anchor that can take a separator, or a group that holds the anchor itself. */
+function crosses(node: Node, anchor: Anchor, source: string): boolean {
+  if (node.start >= anchor.end) return matchesAny(node, anchor.separators, source);
+  return node.end > anchor.end;
 }
 
 function matchesAny(node: Node, targets: ReadonlySet<string>, source: string): boolean {

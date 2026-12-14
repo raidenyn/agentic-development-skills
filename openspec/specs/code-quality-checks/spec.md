@@ -167,7 +167,7 @@ A bare or dynamic `ASSETS.<tool>`, a reference to the tool's `cli.mjs`, or an in
 - **THEN** that test depends on every file of that tool
 
 ### Requirement: The verify gate runs related tests: scripts and build inputs
-A changed script SHALL also select the named integration test of each script that imports it, because a test that spawns a script does not import what the script imports. A changed build input or `.agents/harness/**` path SHALL run `tests/integrations/build/no-tests-shipped.test.mts` and `tests/integrations/build/vendored.test.mts`.
+A changed script SHALL also select the named integration test of each script that imports it, because a test that spawns a script does not import what the script imports. A changed build input or `.agents/harness/**` path SHALL select `tests/integrations/build/no-tests-shipped.test.mts` and `tests/integrations/build/vendored.test.mts`.
 
 #### Scenario: Script name map
 - **WHEN** the changed list contains `scripts/build.mts`
@@ -288,7 +288,7 @@ A change to `tests/support/isolate-home.mts`, which every test loads, SHALL sele
 
 #### Scenario: The isolation file changes
 - **WHEN** the changed list contains `tests/support/isolate-home.mts`
-- **THEN** the plan runs every unit test and, in full mode, every integration test
+- **THEN** the plan selects every unit test and, in full mode, every integration test
 
 ### Requirement: The verify gate keeps a pass record
 Inside a git work tree, `scripts/verify.mts` SHALL keep a pass record in `<git dir>/verify-cache/` of the worktree it runs in, or in `VERIFY_CACHE_DIR` when set. A unit is one test file, one file named in a Biome check, or one other check. Each run SHALL first snapshot the SHA-1 of every tracked or untracked, not ignored file and the Node version, and SHALL record each unit that passes against that snapshot.
