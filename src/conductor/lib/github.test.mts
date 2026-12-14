@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { type TestContext, test } from 'node:test';
 import type { ExecFile } from './conductor.types.mts';
 import { CommandError, commandCaller, decodeGraphql, decodeJson, fail, isNotFound, redact } from './github.mts';
 
@@ -23,9 +23,29 @@ test('redact cuts to 300 characters', () => {
   assert.equal(redact('x'.repeat(1000)).length, 300);
 });
 
-test('a call that never finishes resolves timed out', async () => {
-  const exec = (() => ({})) as unknown as ExecFile;
-  const r = await commandCaller('gh', 50, exec)(['api']);
+const never = (() => ({})) as unknown as ExecFile;
+// The settle timer fires `SETTLE_MS` (100 ms) after the time limit; the held clock moves only on `tick`.
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+/** Starts `call` on a held clock and reports whether it has settled after each tick. */
+async function settlesAt(t: TestContext, call: Promise<unknown>, before: number): Promise<[boolean, boolean]> {
+  let settled = false;
+  void call.then(() => {
+    settled = true;
+  });
+  t.mock.timers.tick(before - 1);
+  await flush();
+  const early = settled;
+  t.mock.timers.tick(1);
+  await flush();
+  return [early, settled];
+}
+
+test('a call that never finishes resolves timed out', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const call = commandCaller('gh', 50, never)(['api']);
+  assert.deepEqual(await settlesAt(t, call, 150), [false, true]);
+  const r = await call;
   assert.equal(r.timedOut, true);
   assert.equal(r.code, null);
 });
@@ -57,12 +77,11 @@ test('every call disables prompts, passes its cwd and takes a per-call time limi
   assert.equal(seen[1].cwd, '/w');
 });
 
-test('a per-call time limit bounds a call that never finishes', async () => {
-  const exec = (() => ({})) as unknown as ExecFile;
-  const started = Date.now();
-  const r = await commandCaller('gh', 60_000, exec)(['api'], { timeoutMs: 10 });
-  assert.equal(r.timedOut, true);
-  assert.ok(Date.now() - started < 5_000);
+test('a per-call time limit bounds a call that never finishes', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const call = commandCaller('gh', 60_000, never)(['api'], { timeoutMs: 10 });
+  assert.deepEqual(await settlesAt(t, call, 110), [false, true]);
+  assert.equal((await call).timedOut, true);
 });
 
 test('an exec that throws synchronously resolves its message, not timed out', async () => {
