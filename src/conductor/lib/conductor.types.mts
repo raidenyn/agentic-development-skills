@@ -1,0 +1,780 @@
+import type { readRepo } from './board.mts';
+import type { TEMPLATE_NAMES } from './messages.mts';
+
+/** The run's payload (D3). `repo` is the canonical nameWithOwner. */
+export interface RunInput {
+  board: string;
+  repo: string;
+  issue: number;
+  attempt: number;
+  ready: string;
+  project: string;
+}
+
+export type Phase = 'plan' | 'implement';
+export type StepResult =
+  | { kind: 'done'; phase: Phase | 'item'; head?: string; pullRequest?: string }
+  | { kind: 'question'; text: string; parked?: string }
+  | { kind: 'waiting'; for: string }
+  | { kind: 'stopped'; reason: string };
+
+export type Validated<T> = { ok: true; value: T } | { ok: false; reason: string };
+
+export interface ModelSelection {
+  instanceId: string;
+  model: string;
+  options: unknown;
+}
+export interface SwitchResult {
+  configured: boolean;
+  readBack: ModelSelection | null;
+  sent: boolean;
+  ended: boolean;
+  detail: string;
+}
+
+export interface EngineModel {
+  instanceId: string;
+  model: string;
+  options: { id: string; value: string }[];
+}
+export interface Resolved {
+  cell: string;
+  effort: string;
+  c: '/' | '$';
+  /** agent.try's `model`. */
+  engine: EngineModel;
+  /** The arguments of t3_thread_configure. */
+  configure: { instanceId: string; model: string; options: Record<string, string> };
+}
+export type ResolveOutcome = { ok: true; value: Resolved } | { ok: false; gap: string };
+export type Workspace = { type: 'root' } | { type: 'worktree'; baseRef: string; startFromOrigin: true; branch: string };
+
+export type Transition =
+  | 'assign'
+  | 'status'
+  | 'attempt'
+  | 'phase'
+  | 'branch'
+  | 'run-thread'
+  | 'phase-implement'
+  | 'phase-care';
+export type Intent = 'facts' | Transition;
+export interface Done {
+  t: Transition;
+  /** The thread id of `run-thread`. */
+  value?: string;
+}
+
+/** The claim as the board and the issue showed it before the run changed anything. */
+export interface ClaimSnapshot {
+  /** Logins assigned to the issue. */
+  assignees: string[];
+  /** Name of the Status option, or null when unset. */
+  status: string | null;
+  /** The `updatedAt` stamp of the Status value, or null. */
+  statusStamp: string | null;
+  /** The Attempt number field, or null. */
+  attempt: number | null;
+  /** Name of the Run phase option, or null. */
+  runPhase: string | null;
+  /** The Run thread text field, or null. */
+  runThread: string | null;
+  /** Names of the linked branches. */
+  branches: string[];
+}
+
+/** One field of `gh project field-list`, with its options when it is a single select. */
+export interface BoardField {
+  id: string;
+  name: string;
+  options?: { id: string; name: string }[];
+}
+
+/** Node ids of the board fields and their options. */
+export interface FieldIds {
+  /** The Status field id. */
+  status: string;
+  /** The Ready option id of Status. */
+  ready: string;
+  /** The In progress option id of Status. */
+  inProgress: string;
+  /** The Run phase field id. */
+  runPhase: string;
+  /** The Plan option id of Run phase. */
+  plan: string;
+  /** The Implement option id of Run phase. */
+  implement: string;
+  /** The Care option id of Run phase. */
+  care: string;
+  /** The Attempt field id. */
+  attempt: string;
+  /** The Run thread field id. */
+  runThread: string;
+}
+
+/** Everything the claim read once and the later writes rely on. */
+export interface ClaimFacts {
+  /** Project item node id. */
+  itemId: string;
+  /** Issue node id. */
+  issueId: string;
+  /** Project node id. */
+  projectId: string;
+  /** Canonical nameWithOwner. */
+  repo: string;
+  /** Repository owner login. */
+  owner: string;
+  /** Issue number. */
+  issue: number;
+  /** The attempt this run claims. */
+  attempt: number;
+  /** The login the issue is assigned to. */
+  agent: string;
+  /** The repository's default branch. */
+  defaultBranch: string;
+  /** The task branch the run works on. */
+  branch: string;
+  /** The key that makes the thread launch idempotent. */
+  launchKey: string;
+  /** The local project path of the repository. */
+  project: string;
+  /** The board's field and option ids. */
+  fields: FieldIds;
+  /** What the issue body looked like at claim time. */
+  revision: { bodySha256: string; lastEditId: string | null };
+  /** The claim as found before the run wrote anything. */
+  before: ClaimSnapshot;
+}
+
+export type ReleaseWrite = 'r1' | 'r2' | 'r3' | 'r4a' | 'r4b' | 'r6';
+export interface ReleaseEntry {
+  /** Which release write. */
+  write: ReleaseWrite;
+  /** `started` before the write is sent, `done` after it is confirmed. */
+  state: 'started' | 'done';
+  /** ISO time of the entry. */
+  at: string;
+}
+export interface ReleaseBaseline {
+  /** The claim as the release found it. */
+  snapshot: ClaimSnapshot;
+  /** The transitions this run had acquired. */
+  acquired: Transition[];
+}
+
+export interface Ledger {
+  /** The claim facts, or null before the facts write. */
+  facts: ClaimFacts | null;
+  /** Intents recorded so far. */
+  intents: Intent[];
+  /** The release's progress. */
+  release: {
+    baseline: ReleaseBaseline | null;
+    entries: ReleaseEntry[];
+    stamp: string | null;
+  };
+}
+
+/** What the release reads on one fresh read; `releaseDecision`, `releaseGuard` and `resumeState` decide on it. */
+export interface ReleaseRead {
+  /** The issue's one board item, or null when it is not on the board (or sits there more than once). */
+  item: BoardItem | null;
+  environmentId: string;
+  settings: ParsedSettings;
+  /** Ids of the project's threads titled with the launch key. */
+  threads: string[];
+  /** How many pull requests, in any state, come from the facts' branch. */
+  branchPrs: number;
+  /** The issue's closing pull requests as read. */
+  closing: { number: number; isCrossRepository: boolean }[];
+  /** True when the closing list's `totalCount` exceeds the nodes read. */
+  closingOverflow: boolean;
+  /** Commits of the facts' branch beyond the default branch, or null when the branch is absent. */
+  aheadBy: number | null;
+  /** The facts' branch's remote head, or null when the branch is absent (404). */
+  branchHead: string | null;
+}
+/** One release write of the D6 table: its field, its authorised before-state and its target. */
+export interface ReleaseSpec {
+  write: ReleaseWrite;
+  field: keyof ClaimSnapshot;
+  before: unknown;
+  target: unknown;
+  /** The Ready stamp the before-state needs, where it is Ready. */
+  beforeStamp: string | null;
+  /** The Ready stamp the target holds, where it is Ready. */
+  targetStamp: string | null;
+}
+export type ReleasePlan =
+  /** No claim field at its target with its intent: write nothing, delete the ledger. */
+  | { kind: 'nothing' }
+  /** `keepLedger`: a baseline was already stored. */
+  | { kind: 'keep'; reason: string; keepLedger: boolean }
+  | { kind: 'release'; baseline: ReleaseBaseline; writes: ReleaseWrite[] };
+
+/** The run's ledger in the workflow store, under the run id. */
+export interface LedgerStore {
+  /** The stored ledger, or null when none was written yet. */
+  read(): Promise<Ledger | null>;
+  /** Applies `f` to the stored ledger (an empty one when none), stores the result and returns it. */
+  update(f: (l: Ledger) => Ledger): Promise<Ledger>;
+  /** Deletes the stored ledger. */
+  remove(): Promise<void>;
+}
+
+export interface Settings {
+  /** The conductor thread id. */
+  conductor: string | null;
+  /** The board thread id. */
+  boardThread: string | null;
+  /** Limit of runs in parallel, or null when unset. */
+  maxParallel: number | null;
+  /** Limit of review rounds, or null when unset. */
+  reviewRounds: number | null;
+  /** Minutes between reconciles, or null when unset. */
+  reconcileMinutes: number | null;
+  /** Limit of attempts per issue, or null when unset. */
+  maxAttempts: number | null;
+  /** Model cells per role; null when the role has no cell. */
+  model: {
+    plan: string | null;
+    review: string | null;
+    implement: string | null;
+    switch: string | null;
+  };
+}
+export interface ParsedSettings {
+  settings: Settings;
+  /** What is missing or unreadable in the settings block. */
+  gaps: string[];
+}
+
+/** The `Value` fragment of a board field value. */
+export interface FieldValue {
+  /** Option name of a single-select value. */
+  name?: string;
+  /** When a single-select value was last set. */
+  updatedAt?: string;
+  /** A text value. */
+  text?: string;
+  /** A number value. */
+  number?: number;
+}
+/** A GraphQL connection reduced to the count and the nodes read. */
+export interface Connection<T> {
+  /** Total on the server; `nodes` may hold fewer. */
+  totalCount: number;
+  nodes: T[];
+}
+
+/** The `IssueFacts` fragment plus `id` and `editIds`. */
+export interface IssueContent {
+  /** Issue node id. */
+  id: string;
+  /** Issue number in its repository. */
+  number: number;
+  title: string;
+  state: 'OPEN' | 'CLOSED';
+  /** When the issue was closed, or null while open. */
+  closedAt: string | null;
+  body: string;
+  /** The repository: canonical nameWithOwner and its owner login. */
+  repository: { nameWithOwner: string; owner: { login: string } };
+  /** The milestone, or null when the issue has none. */
+  milestone: { number: number; state: string } | null;
+  /** The author, or null when the account was deleted. */
+  author: { login: string } | null;
+  assignees: Connection<{ login: string }>;
+  labels: Connection<{ name: string }>;
+  /** Issues that block this one; `stateReason` is null while open. */
+  blockedBy: Connection<{ number: number; state: string; stateReason: string | null }>;
+  /** Linked branches; `ref` is null when the branch was deleted. */
+  linkedBranches: Connection<{ ref: { name: string } | null }>;
+  /** Pull requests that close the issue when merged. */
+  closedByPullRequestsReferences: Connection<{
+    number: number;
+    isCrossRepository: boolean;
+    headRefName: string;
+    headRepository: { nameWithOwner: string } | null;
+    authorAssociation: string;
+    author: { login: string } | null;
+    mergedAt: string | null;
+  }>;
+  /** Body edits; `editor` is null for a deleted account, `deletedAt` is null unless the edit was deleted. */
+  userContentEdits: Connection<{ editor: { login: string } | null; deletedAt: string | null }>;
+  /** Edit ids, newest first, from the reread's `userContentEdits { nodes { id } }`. */
+  editIds: string[];
+}
+
+/** One project item as the board query returns it. */
+export interface BoardItem {
+  /** Project item node id. */
+  id: string;
+  /** Item type, such as `ISSUE`. */
+  type: string;
+  isArchived: boolean;
+  /** The Status value, or null when unset. */
+  status: { name: string; updatedAt: string } | null;
+  /** The Phase field value, or null when unset. */
+  phase: FieldValue | null;
+  /** The Run phase field value, or null when unset. */
+  runPhase: FieldValue | null;
+  /** The Attempt field value, or null when unset. */
+  attempt: FieldValue | null;
+  /** The Run thread field value, or null when unset. */
+  runThread: FieldValue | null;
+  content: IssueContent;
+}
+
+/** The outcome of one program call; a nonzero exit is a result, not a throw. */
+export interface CallResult {
+  /** Exit code, or null when the program did not exit. */
+  code: number | null;
+  /** Captured standard output. */
+  stdout: string;
+  /** Captured standard error. */
+  stderr: string;
+  /** True when the call was cut off at `timeoutMs`. */
+  timedOut: boolean;
+  /** Spawn error message, when the program could not start. */
+  error?: string;
+}
+export type Caller = (args: readonly string[], opts?: { cwd?: string; timeoutMs?: number }) => Promise<CallResult>;
+
+/** What the tool reaches outside itself through, so tests can fake it. */
+export interface Deps {
+  /** Runs the `gh` program. */
+  gh: Caller;
+  /** Runs the `git` program. */
+  git: Caller;
+  /** Runs the `t3` program. */
+  t3: Caller;
+  /** Reads a UTF-8 text file. */
+  readFile(path: string): Promise<string>;
+  /** The current time. */
+  now(): Date;
+  /** The T3 home directory. */
+  t3Home: string;
+  /** The directory of the message templates. */
+  templatesDir: string;
+}
+
+export type GuardOutcome =
+  | { kind: 'pass'; item: BoardItem | null } // item null: factsOp's guard, which reads nothing
+  | { kind: 'fail'; reason: string }
+  | { kind: 'merged'; url: string; number: number };
+export interface OwnedResult {
+  action: 'write' | 'skip' | 'stop' | 'merged';
+  detail: string;
+}
+export type OwnedGuard = (ledger: Ledger) => Promise<GuardOutcome>;
+export type OwnedCheck = (ledger: Ledger, item: BoardItem | null) => OwnedResult;
+
+export type AskChoice = string | { value: string; description?: string; requireReason?: boolean };
+
+export type Op =
+  | { op: 'name'; title: string; subject: string; tags: string[] }
+  | { op: 'step'; name: string; run: () => Promise<unknown> } // the value is JSON by convention
+  | {
+      op: 'owned';
+      name: string;
+      intent: Intent;
+      guard: OwnedGuard;
+      check: OwnedCheck;
+      write: () => Promise<void>;
+      /** Applied in the update that records the intent. */
+      record?: (l: Ledger) => Ledger;
+    }
+  | {
+      op: 'agent';
+      name: string;
+      kind: 'task' | 'switch';
+      brief: string;
+      project?: string;
+      thread?: unknown;
+      model?: EngineModel;
+      workspace?: Workspace;
+      title?: string;
+      timeout: string;
+    }
+  | { op: 'ask'; name: string; title: string; choices: AskChoice[]; data: unknown }
+  | { op: 'wait'; name: string; channel: string; timeout: string }
+  | {
+      op: 'prWait';
+      name: string;
+      project: string;
+      url: string;
+      until: 'checks' | 'merged';
+      timeout: string;
+    }
+  | { op: 'sleep'; name: string; duration: string }
+  | { op: 'stop'; reason: string };
+
+export interface AgentOutcome<V> {
+  outcome: 'done' | 'failed';
+  value?: V;
+  reason?: string;
+  thread?: unknown;
+  threadId?: string;
+}
+export interface AskAnswer {
+  choice: string;
+  reason?: string;
+  answeredBy?: string;
+}
+export interface Standing {
+  state: 'open' | 'merged' | 'closed';
+  checks: 'passing' | 'failing' | 'pending' | 'none';
+  url: string;
+}
+export type RunEnd =
+  | { outcome: 'completed'; issueState: string; pullRequest: string }
+  | { outcome: 'stopped'; reason: string };
+
+/** The run's state, carried between its sub-generators. */
+export interface RunState {
+  input: RunInput;
+  runId: string;
+  deps: Deps;
+  facts: ClaimFacts | null;
+  done: Done[];
+  turn: number;
+  guards: Record<number, number>;
+  ask: number;
+  switches: number;
+  /** The detail of the last failed switch attempt, or null when it gave none. */
+  switchDetail: string | null;
+  thread: unknown;
+  threadId: string | null;
+  confirmed: Resolved | null;
+  cutoff: string | null;
+  acked: string[];
+}
+
+/** The host's API objects, typed `any` at exactly the calls `engine.mts` and `result.mts` make. */
+export interface T3Api {
+  /** Declares the workflow. */
+  workflow: any;
+  /** Runs a named, recorded step. */
+  step: any;
+  /** `try` starts an agent turn and returns its outcome. */
+  agent: { try: any };
+  /** Asks the owner a question. */
+  ask: any;
+  /** Waits on a channel. */
+  wait: any;
+  /** Sleeps for a duration. */
+  sleep: any;
+  /** Ends the run. */
+  stop: any;
+  /** Sets the run title. */
+  title: any;
+  /** Sets the run subject. */
+  subject: any;
+  /** Sets the run tags. */
+  tags: any;
+  /** `wait` waits for a pull request's checks or merge. */
+  pullRequests: { wait: any };
+  /** `entry` opens a keyed store entry. */
+  store: { entry: any };
+}
+export interface EffectApi {
+  /** Builds an Effect function. */
+  fn: any;
+  /** Runs a generator as an Effect. */
+  gen: any;
+  /** Wraps a promise as an Effect. */
+  tryPromise: any;
+  /** Maps an Effect's value. */
+  map: any;
+  /** Reads the current context (T3 0.1.15 has `context`, not `services`). */
+  context: any;
+  /** Runs an Effect with a context as a promise. */
+  runPromiseWith: any;
+}
+export interface SchemaApi {
+  Unknown: any;
+  String: any;
+  Number: any;
+  Boolean: any;
+  Null: any;
+  Struct: any;
+  /** Marks a struct field optional. */
+  optional: any;
+  Literals: any;
+  NullOr: any;
+  Array: any;
+}
+export interface OptionApi {
+  /** True for `Option.none`. */
+  isNone: any;
+}
+/** The host globals; the engine reads them once with `globalThis as unknown as EngineGlobals`. */
+export interface EngineGlobals {
+  T3: T3Api;
+  Effect: EffectApi;
+  Schema: SchemaApi;
+  Option: OptionApi;
+}
+
+/** What the engine hands `onEnd` as its second argument. */
+export interface EngineEnd {
+  /** The run id. */
+  id: string;
+  /** One of these four in T3 0.1.15; any other outcome a later engine adds keeps the ledger. */
+  outcome: 'completed' | 'stopped' | 'cancelled' | 'skipped' | (string & {});
+  reason?: string;
+}
+
+/** What `drive` and `perform` carry: the run id for the ledger key and the globals read once. */
+export interface EngineCtx {
+  runId: string;
+  g: EngineGlobals;
+}
+
+/** `node:child_process` `execFile`, so a test can inject its own. */
+export type ExecFile = typeof import('node:child_process').execFile;
+
+/** What `t3 thread show --json` tells, reduced to the fields the tool reads. */
+export interface ThreadShow {
+  id: string;
+  title: string;
+  /** The thread's branch, or null. */
+  branch: string | null;
+  archived: boolean;
+  providerInstanceId: string;
+  model: string;
+  /** The running turn's id, or null when idle. */
+  activeRunId: string | null;
+  /** How many background tasks the thread still has. */
+  pendingBackgroundTasks: number;
+  /** How many requests wait for an answer. */
+  pendingRequestCount: number;
+  /** The latest messages, oldest first. */
+  messages: { role: 'system' | 'user' | 'assistant'; text: string }[];
+}
+
+/** One line of the settings block: its key and value (null without `: `). */
+export interface Entry {
+  key: string;
+  value: string | null;
+}
+
+export type TemplateName = (typeof TEMPLATE_NAMES)[number];
+export type TemplateSet = Record<TemplateName, string>;
+export interface BriefBase {
+  repo: string;
+  issue: number;
+  attempt: number;
+  branch: string;
+  boardUrl: string;
+  runId: string;
+  turn: number;
+}
+
+/** One pull request of the task's branch, as `gh pr list` reports it. */
+export interface PrRef {
+  number: number;
+  url: string;
+  state: 'OPEN' | 'MERGED' | 'CLOSED';
+  headRefName: string;
+  headRepository: string;
+  isCrossRepository: boolean;
+  /** Numbers of the issues of the task's repository that it closes. */
+  closes: number[];
+  mergedAt: string | null;
+}
+
+/** One pull request as `gh pr view` prints it, with the fields the run asked for. */
+export interface PrView {
+  url: string;
+  number: number;
+  state: 'OPEN' | 'MERGED' | 'CLOSED';
+  isDraft?: boolean;
+  mergeable?: string;
+  headRefOid: string;
+  headRefName: string;
+  headRepository: string;
+  isCrossRepository: boolean;
+  mergedAt: string | null;
+  /** Numbers of the issues of the pull request's own repository that it closes. */
+  closes: number[];
+  autoMergeRequest?: unknown;
+  body?: string;
+  comments?: unknown[];
+  reviews?: unknown[];
+}
+
+/** The checks of a plan `done`: the one change folder, or why the run stops. */
+export type PlanCheck = { ok: true; change: string } | { ok: false; reason: string };
+/** The checks of an implement `done`: the route to take. */
+export type ImplementCheck =
+  | { route: 'open'; pr: PrRef }
+  | { route: 'merged'; pr: PrRef }
+  | { route: 'stop'; reason: string };
+
+export type Found = { kind: 'none' } | { kind: 'many'; count: number } | { kind: 'one'; pr: PrRef };
+/** The settle of a merged pull request: the issue's state, or why the pull request is not the task's. */
+export type Settled = { ok: true; issueState: string } | { ok: false; reason: string };
+/** A turn's validated result, or the end of the run. */
+export type Routed = StepResult | RunEnd;
+
+/** Everything the look read; `judgeLook` decides on it without touching the outside. */
+export interface LookRead {
+  settings: ParsedSettings;
+  environmentId: string;
+  /** The issue's items on the board. */
+  items: BoardItem[];
+  /** Edit ids of the issue body, newest first. */
+  editIds: string[];
+  repo: Awaited<ReturnType<typeof readRepo>>;
+  /** The agent's login. */
+  agent: string;
+  fields: FieldIds | { gap: string };
+  projectId: string;
+  /** Whether the project folder's `origin` names the repository; the URL itself is never kept. */
+  originMatches: boolean;
+  models: { plan: ResolveOutcome; implement: ResolveOutcome; switch: ResolveOutcome };
+  /** Ids of the active threads titled with the launch key, or the search's error. */
+  threads: string[] | { error: string };
+}
+/** The look's reads without the thread search and the models, which `admission` does not repeat. */
+export type LookBase = Omit<LookRead, 'threads' | 'models'>;
+/** One check of the look: null when it passes, else the reason. */
+export type LookCheck = (read: LookBase, input: RunInput) => string | null;
+/** The look's journaled value holds no BoardItem, so no issue body and no edit history. */
+export type LookOutcome = { ok: true; facts: ClaimFacts } | { ok: false; reason: string };
+
+/** One transition of the D6 table: its field, the value before it and the value it writes. */
+export interface TransitionSpec {
+  t: Transition;
+  field: keyof ClaimSnapshot;
+  before: unknown;
+  target: unknown;
+}
+/** The transition an owned step is about to make, and whether its intent is in the ledger. */
+export interface Current {
+  spec: TransitionSpec;
+  intentRecorded: boolean;
+}
+/** What a guard reads: the settings, the server's id and the issue's items with its edit ids. */
+export interface GuardRead {
+  settings: ParsedSettings;
+  environmentId: string;
+  items: BoardItem[];
+  editIds: string[];
+}
+export type JudgedGuard = { ok: true; item: BoardItem } | { ok: false; reason: string; closedOrGone: boolean };
+/** The turn's brief and model; `cutoff` is set on the first apply turn. */
+export interface TurnGuardValue {
+  kind: 'turn';
+  brief: string;
+  model: Resolved;
+  cutoff: string | null;
+}
+export type TurnGuardOutcome =
+  | TurnGuardValue
+  | { kind: 'fail'; reason: string }
+  | { kind: 'merged'; url: string; number: number }
+  | { kind: 'reswitch'; model: Resolved; cutoff: string | null };
+/** The template of a turn and its inputs. */
+export type TurnSpec =
+  | { brief: 'start' }
+  | { brief: 'apply'; head: string; change: string; confirmed: Resolved; first: boolean }
+  | { brief: 'answer'; phase: Phase; question: string; answer: string; answeredBy: string; takeover: boolean }
+  | { brief: 'continue'; phase: Phase; waitedFor: string };
+/** The confirmation of a switch: accepted, or the first thing that does not hold. */
+export type Confirm = { ok: true } | { ok: false; detail: string };
+/** One switch attempt: confirmed, the end of the run, or failed with its detail (null when it gave none). */
+export type SwitchAttempt = true | RunEnd | { failed: string | null };
+/** The guard before a switch attempt: the models and the brief, or a settings gap, a stop, or the merged route. */
+export type SwitchGuardOutcome =
+  | { kind: 'ready'; impl: Resolved; switcher: Resolved; brief: string }
+  | { kind: 'gap'; reason: string }
+  | { kind: 'fail'; reason: string }
+  | { kind: 'merged'; url: string; number: number };
+
+/** How the required checks of a pull request stand, from their buckets. */
+export type ChecksClass = 'failed' | 'pending' | 'passed' | 'none';
+/** A case that would need a care turn; `key` is `<kind>@<head>`. */
+export interface CareCase {
+  kind: 'check' | 'conflict' | 'comment' | 'draft' | 'unreviewed-head' | 'auto-on-unreviewed' | 'auto-off-reviewed';
+  head: string;
+  key: string;
+}
+/** One care round's read of the pull request: terminal, or open with its care cases. */
+export type PrRound = { state: 'merged' } | { state: 'closed' } | { state: 'open'; cases: CareCase[] };
+/** What `careCases` reads of a pull request. */
+export type CareView = Pick<PrView, 'headRefOid' | 'isDraft' | 'mergeable' | 'autoMergeRequest' | 'body'>;
+/** A comment, inline comment or review: its author (null for a deleted account) and when it was made. */
+export interface Remark {
+  author: string | null;
+  at: string | null;
+}
+
+/** Where `install` copies from: the built modules and the skill's templates. */
+export interface InstallSource {
+  modulesDir: string;
+  templatesDir: string;
+}
+
+/** The file writes `install` makes, so a test can record their order. */
+export interface InstallFs {
+  writeFile(path: string, data: string): Promise<void>;
+  rename(from: string, to: string): Promise<void>;
+  mkdir(path: string, opts: { recursive: true }): Promise<unknown>;
+  rm(path: string, opts: { force: true; recursive?: boolean }): Promise<void>;
+}
+
+/** What the command line needs from the outside, so a test passes fakes and a temporary source. */
+export interface CliDeps {
+  gh: Caller;
+  t3: Caller;
+  env: NodeJS.ProcessEnv;
+  home: string;
+  source: InstallSource;
+  out: (s: string) => void;
+  err: (s: string) => void;
+}
+
+/** The parts of a model cell: missing, bare (no instance or effort), or split at the first `/` and the last `#`. */
+export type CellSplit =
+  | { kind: 'missing' }
+  | { kind: 'bare'; cell: string }
+  | { kind: 'split'; instance: string; model: string; effort: string };
+
+/** One `capabilities.optionDescriptors` entry of a provider snapshot, as far as the model match reads it. */
+export interface OptionDescriptor {
+  type?: unknown;
+  id?: unknown;
+  options?: { id?: unknown }[];
+}
+
+/** The settings block of a readme: how many markers it holds, and its lines. */
+export interface SettingsBlock {
+  marks: number;
+  /** The block lines, or null when no block was read. */
+  lines: string[] | null;
+}
+
+/** The error `execFile` passes its callback, with the kill flag of a time limit. */
+export type ExecError = (NodeJS.ErrnoException & { killed?: boolean }) | null;
+
+/** The item and project of a board write. */
+export type ItemRef = Pick<ClaimFacts, 'itemId' | 'projectId'>;
+
+/** Files by relative path, with their text. */
+export type InstallFiles = Record<string, string>;
+
+/** An op's fields without its `op` tag, as the op helpers take them. */
+export type OpOf<K extends Op['op']> = Omit<Extract<Op, { op: K }>, 'op'>;
+
+/** A validated `done` step result. */
+export type DoneResult = Extract<StepResult, { kind: 'done' }>;
+
+/** A validated `waiting` step result. */
+export type WaitingResult = Extract<StepResult, { kind: 'waiting' }>;
+
+/** A validated `question` step result. */
+export type QuestionResult = Extract<StepResult, { kind: 'question' }>;

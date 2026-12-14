@@ -1,0 +1,117 @@
+{
+ "run": {
+  "runId": "4ab8de0bc45089bcae7decbb0ec48e73",
+  "title": "raidenyn-shadow/conductor-workflow-scratch#7 attempt 1",
+  "status": "cancelled",
+  "detail": null,
+  "result": null,
+  "subject": "https://github.com/raidenyn-shadow/conductor-workflow-scratch/issues/7",
+  "tags": [
+   "https://github.com/users/raidenyn-shadow/projects/6"
+  ],
+  "startedAt": "2026-12-14T01:27:43.971Z",
+  "endedAt": "2026-12-14T01:28:13.755Z"
+ },
+ "steps": [
+  {
+   "name": "look",
+   "kind": "step",
+   "status": "completed",
+   "attempts": 1,
+   "threadId": null,
+   "startedAt": "2026-12-14T01:27:44.081Z",
+   "endedAt": "2026-12-14T01:27:48.213Z",
+   "result": "{\"ok\":true,\"facts\":{\"itemId\":\"PVTI_lAHOD4ARxs4BvpTSzhRLi_0\",\"issueId\":\"I_kwDOWRYHIs8AAAABoKMkoA\",\"projectId\":\"PVT_kwHOD4ARxs4BvpTS\",\"repo\":\"raidenyn-shadow/conductor-workflow-scratch\",\"owner\":\"raidenyn-shadow\",\"issue\":7,\"attempt\":1,\"agent\":\"raidenyn-shadow\",\"defaultBranch\":\"main\",\"branch\":\"feat/7-add-a-shout-function\",\"launchKey\":\"raidenyn-shadow/conductor-workflow-scratch#7 attempt 1\",\"project\":\"…"
+  },
+  {
+   "name": "claim-facts",
+   "kind": "step",
+   "status": "completed",
+   "attempts": 1,
+   "threadId": null,
+   "startedAt": "2026-12-14T01:27:48.260Z",
+   "endedAt": "2026-12-14T01:27:48.266Z",
+   "result": "{\"action\":\"write\",\"detail\":\"facts\"}"
+  },
+  {
+   "name": "claim-assign",
+   "kind": "step",
+   "status": "completed",
+   "attempts": 1,
+   "threadId": null,
+   "startedAt": "2026-12-14T01:27:48.302Z",
+   "endedAt": "2026-12-14T01:27:53.435Z",
+   "result": "{\"action\":\"write\",\"detail\":\"assign\"}"
+  },
+  {
+   "name": "claim-status",
+   "kind": "step",
+   "status": "completed",
+   "attempts": 1,
+   "threadId": null,
+   "startedAt": "2026-12-14T01:27:53.461Z",
+   "endedAt": "2026-12-14T01:27:55.222Z",
+   "result": "{\"action\":\"write\",\"detail\":\"status\"}"
+  },
+  {
+   "name": "claim-attempt",
+   "kind": "step",
+   "status": "completed",
+   "attempts": 1,
+   "threadId": null,
+   "startedAt": "2026-12-14T01:27:55.249Z",
+   "endedAt": "2026-12-14T01:27:56.946Z",
+   "result": "{\"action\":\"write\",\"detail\":\"attempt\"}"
+  },
+  {
+   "name": "claim-phase",
+   "kind": "step",
+   "status": "completed",
+   "attempts": 1,
+   "threadId": null,
+   "startedAt": "2026-12-14T01:27:56.977Z",
+   "endedAt": "2026-12-14T01:27:58.867Z",
+   "result": "{\"action\":\"write\",\"detail\":\"phase\"}"
+  },
+  {
+   "name": "claim-branch",
+   "kind": "step",
+   "status": "completed",
+   "attempts": 1,
+   "threadId": null,
+   "startedAt": "2026-12-14T01:27:58.891Z",
+   "endedAt": "2026-12-14T01:28:01.612Z",
+   "result": "{\"action\":\"write\",\"detail\":\"branch\"}"
+  },
+  {
+   "name": "guard-1-1",
+   "kind": "step",
+   "status": "completed",
+   "attempts": 1,
+   "threadId": null,
+   "startedAt": "2026-12-14T01:28:01.645Z",
+   "endedAt": "2026-12-14T01:28:02.251Z",
+   "result": "{\"kind\":\"turn\",\"brief\":\"/openspec-ff-change within /task-run: plan the task of the issue below; follow its Start section; its task file is the design approval. Use opencode/ollama-cloud/deepseek-v4.1-flash:1017#high for review.\\n\\nIssue: https://github.com/raidenyn-shadow/conductor-workflow-scratch/issues/7\\nLaunch key: raidenyn-shadow/conductor-workflow-scratch#7 attempt 1\\nAttempt: 1\\nBranch: fe…"
+  },
+  {
+   "name": "turn-1",
+   "kind": "agent",
+   "status": "failed",
+   "attempts": 1,
+   "threadId": "workflow:6c54f46c764d491f9a1c2cb9e47cdd85d84fa9bfedf81b6eb686ae8fdfa9f256",
+   "startedAt": "2026-12-14T01:28:02.275Z",
+   "endedAt": "2026-12-14T01:28:14.034Z",
+   "result": "null"
+  },
+  {
+   "name": "onEnd",
+   "kind": "step",
+   "status": "completed",
+   "attempts": 1,
+   "threadId": null,
+   "startedAt": "2026-12-14T01:28:14.078Z",
+   "endedAt": "2026-12-14T01:28:16.062Z",
+   "result": "null"
+  }
+ ]
+}

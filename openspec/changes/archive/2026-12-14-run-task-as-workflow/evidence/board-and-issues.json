@@ -1,0 +1,6 @@
+{"assignees":["raidenyn-shadow"],"number":1,"state":"CLOSED","stateReason":"COMPLETED","title":"Add a greet function"}
+{"assignees":["raidenyn-shadow"],"number":4,"state":"CLOSED","stateReason":"COMPLETED","title":"Add a farewell function"}
+{"assignees":["raidenyn-shadow"],"number":7,"state":"CLOSED","stateReason":"NOT_PLANNED","title":"Add a shout function"}
+[{"assignees":["raidenyn-shadow"],"attempt":1,"number":1,"run phase":"implement","run thread":"workflow:63bb07850ee4c0e17e56e46d830c0ced90fe183595ecb2b7938f6e4eb1d2ee63","status":"In progress"},{"assignees":["raidenyn-shadow"],"attempt":1,"number":4,"run phase":"implement","run thread":"workflow:e2f4022282020f209d11bab3644d990fcbc84ea5a672536adf3a057aeab06ec3","status":"In progress"},{"assignees":["raidenyn-shadow"],"attempt":1,"number":7,"run phase":"plan","run thread":null,"status":"In progress"}]
+"claim ledger (t3 workflow store list project-conductor/claim/):"
+""

@@ -1,0 +1,28 @@
+{
+  "thread": {
+    "threadId": "thread-1",
+    "projectId": "project-1",
+    "title": "o/r#1 attempt 1",
+    "status": "completed",
+    "activeRunId": null,
+    "providerInstanceId": "claudeAgent",
+    "model": "claude-haiku-5-5",
+    "branch": "task/1-example",
+    "archived": false,
+    "pendingRequestCount": 0,
+    "pendingBackgroundTasks": []
+  },
+  "messages": [
+    {
+      "role": "user",
+      "runId": "run-1",
+      "text": "message text"
+    },
+    {
+      "role": "assistant",
+      "runId": "run-1",
+      "text": "ok"
+    }
+  ],
+  "error": null
+}

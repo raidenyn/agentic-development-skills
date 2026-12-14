@@ -1,0 +1,73 @@
+{
+  "data": {
+    "repository": {
+      "issue": {
+        "__typename": "Issue",
+        "id": "I_kwDOWRYHIs8AAAABn8cvNw",
+        "number": 1,
+        "title": "Add a greet function",
+        "state": "OPEN",
+        "closedAt": null,
+        "body": "<!-- task: o/rfc/m/1 -->\nGoal: greet.",
+        "repository": {
+          "nameWithOwner": "raidenyn-shadow/conductor-workflow-scratch",
+          "owner": {
+            "login": "raidenyn-shadow"
+          }
+        },
+        "milestone": null,
+        "author": {
+          "login": "raidenyn-shadow"
+        },
+        "assignees": {
+          "totalCount": 0,
+          "nodes": []
+        },
+        "labels": {
+          "totalCount": 0,
+          "nodes": []
+        },
+        "blockedBy": {
+          "totalCount": 0,
+          "nodes": []
+        },
+        "linkedBranches": {
+          "totalCount": 0,
+          "nodes": []
+        },
+        "closedByPullRequestsReferences": {
+          "totalCount": 0,
+          "nodes": []
+        },
+        "userContentEdits": {
+          "totalCount": 0,
+          "nodes": []
+        },
+        "projectItems": {
+          "totalCount": 1,
+          "nodes": [
+            {
+              "project": {
+                "id": "PVT_kwHOD4ARxs4BvpTS"
+              },
+              "id": "PVTI_lAHOD4ARxs4BvpTSzhQ-7AU",
+              "type": "ISSUE",
+              "isArchived": false,
+              "status": {
+                "name": "Backlog",
+                "updatedAt": "2026-12-13T04:19:46Z"
+              },
+              "phase": {
+                "name": "Feature",
+                "updatedAt": "2026-12-13T04:19:47Z"
+              },
+              "runPhase": null,
+              "attempt": null,
+              "runThread": null
+            }
+          ]
+        }
+      }
+    }
+  }
+}

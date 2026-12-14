@@ -1,0 +1,27 @@
+# Claude Code (tokens once per message id; tool calls over all lines)
+## run 1 plan thread
+claude-sonnet-5-5 {"calls":36,"input":88,"cacheRead":4573447,"cacheWrite":141839,"output":19148,"tools":45}
+## run 1 switcher
+claude-haiku-5-5 {"calls":8,"input":16,"cacheRead":395904,"cacheWrite":28990,"output":1687,"tools":7}
+## run 2 plan thread
+claude-sonnet-5-5 {"calls":33,"input":76,"cacheRead":4297336,"cacheWrite":139985,"output":17419,"tools":45}
+## run 2 switcher
+claude-haiku-5-5 {"calls":7,"input":14,"cacheRead":338132,"cacheWrite":27840,"output":1634,"tools":6}
+# OpenCode session_v2: time id parent agent model dir input output reasoning cacheRead cacheWrite | title
+## run 1
+00:22:46 Uu4k42fM - probe-reviewer {"id":"deepseek-v4.1-flash:1017","providerID":"oll -func-db5d498d4af1d4f1 62736 31415 0 1007744 0 | OpenSpec add-greet-function planning art
+00:25:27 D6SbZHNz - null {"id":"deepseek-v4.1-flash:1017","providerID":"oll -func-db5d498d4af1d4f1 258705 52309 0 12029986 0 | raidenyn-shadow/conductor-workflow-scrat
+00:27:05 3dXCYD41 D6SbZHNz coder {"id":"deepseek-v4.1-flash:1017","providerID":"oll -func-db5d498d4af1d4f1 54165 2615 0 167326 0 | Implement Task 1: greet function
+00:28:03 lvuphlfB - probe-reviewer {"id":"deepseek-v4.1-flash:1017","providerID":"oll -func-db5d498d4af1d4f1 19848 2632 0 16256 0 | Task 1 greet function review
+00:32:25 4eDnJBrE D6SbZHNz coder {"id":"deepseek-v4.1-flash:1017","providerID":"oll -func-db5d498d4af1d4f1 12581 4094 0 263138 0 | Implement Task 2: slow check
+00:38:19 5juR1mg7 - probe-reviewer {"id":"deepseek-v4.1-flash:1017","providerID":"oll -func-db5d498d4af1d4f1 20157 3828 0 15766 0 | Task 2 slow-check review
+00:38:53 fNtzOPWo - probe-reviewer {"id":"deepseek-v4.1-flash:1017","providerID":"oll -func-db5d498d4af1d4f1 28404 3916 0 63010 0 | Review greet function change
+00:39:41 q9HApnoq - probe-reviewer {"id":"deepseek-v4.1-flash:1017","providerID":"oll -func-db5d498d4af1d4f1 26946 10947 0 97920 0 | Greet function code review
+00:44:11 Ft4ovz47 - probe-reviewer {"id":"deepseek-v4.1-flash:1017","providerID":"oll -func-db5d498d4af1d4f1 84712 52906 0 636476 0 | Add greet function PR
+## run 2
+01:10:23 5RIgey7b - probe-reviewer {"id":"deepseek-v4.1-flash:1017","providerID":"oll ell-f-806b6ee78502391b 65324 20838 0 890568 0 | add-farewell-function planning artifacts
+01:12:23 uy3dlzUn - null {"id":"deepseek-v4.1-flash:1017","providerID":"oll ell-f-806b6ee78502391b 114068 29827 0 8005760 0 | raidenyn-shadow/conductor-workflow-scrat
+01:13:08 cGmN5T3F uy3dlzUn coder {"id":"deepseek-v4.1-flash:1017","providerID":"oll ell-f-806b6ee78502391b 19407 4148 0 284032 0 | Implement farewell function
+01:16:05 P1bmXljq - probe-reviewer {"id":"deepseek-v4.1-flash:1017","providerID":"oll ell-f-806b6ee78502391b 10628 3287 0 43392 0 | null
+01:16:41 pdN3KBvK - probe-reviewer {"id":"deepseek-v4.1-flash:1017","providerID":"oll ell-f-806b6ee78502391b 56720 11333 0 391680 0 | Farewell function code review
+01:21:17 2ACtHNB4 - probe-reviewer {"id":"deepseek-v4.1-flash:1017","providerID":"oll ell-f-806b6ee78502391b 67671 11794 0 348800 0 | PR #6 farewell function head review

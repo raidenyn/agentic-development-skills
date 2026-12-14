@@ -1,5 +1,7 @@
 # Ask the owner on GitHub
 
+In a workflow run (an instruction with a `Run:` line), ask by [workflow-run.md](workflow-run.md) instead: return `question`; post no comment and add no label.
+
 Without a mark, ask in the thread plainly and wait. `<repo>` and `<issue>` are the `owner/name` and number of `Issue`; `<work>` is a folder made by `mktemp -d`. Write a `'` inside a quoted value as `'\''`.
 
 ## Ask

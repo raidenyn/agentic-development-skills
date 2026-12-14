@@ -1,0 +1,16 @@
+{
+  "command": "gh pr checks <n> --json name,state,bucket",
+  "code": 0,
+  "stdout": [
+    {
+      "bucket": "pass",
+      "name": "pass",
+      "state": "SUCCESS"
+    },
+    {
+      "bucket": "pending",
+      "name": "slow",
+      "state": "IN_PROGRESS"
+    }
+  ]
+}

@@ -130,6 +130,16 @@ test('each handoff value parses', async (t) => {
   }
 });
 
+test('each step- handoff parses', async (t) => {
+  const repo = track(t, await fakeRepo());
+  const gitDir = join(repo.dir, '.git');
+  const handoffs: RunMark['handoff'][] = ['step-done', 'step-question', 'step-waiting', 'step-stopped'];
+  for (const handoff of handoffs) {
+    writeMark(gitDir, { ...VALID, run: '8a0d', handoff });
+    assert.deepEqual(readRunMark(repo.dir), { ...VALID, handoff });
+  }
+});
+
 test('an invalid mark is a StopError', async (t) => {
   const repo = track(t, await fakeRepo());
   const path = MARK_PATH(join(repo.dir, '.git'));

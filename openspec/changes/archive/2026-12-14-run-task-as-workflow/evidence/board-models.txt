@@ -1,0 +1,21 @@
+# model lines of the scratch board readme, read by the restart scripts while the server was down
+## readme.before
+model.plan: claudeAgent/claude-sonnet-5-5#medium
+model.review: opencode/ollama-cloud/deepseek-v4.1-flash:1017#high
+model.implement: opencode/ollama-cloud/deepseek-v4.1-flash:1017#high
+model.switch: claudeAgent/claude-haiku-5-5#low
+## readme.after
+model.plan: claudeAgent/claude-sonnet-5-5#medium
+model.review: opencode/ollama-cloud/deepseek-v4.1-flash:1017#high
+model.implement: opencode/ollama-cloud/deepseek-v4.1-flash:1017#max
+model.switch: claudeAgent/claude-haiku-5-5#low
+## readme2.before
+model.plan: claudeAgent/claude-sonnet-5-5#medium
+model.review: opencode/ollama-cloud/deepseek-v4.1-flash:1017#high
+model.implement: opencode/ollama-cloud/deepseek-v4.1-flash:1017#max
+model.switch: claudeAgent/claude-haiku-5-5#low
+## readme2.after
+model.plan: claudeAgent/claude-sonnet-5-5#medium
+model.review: opencode/ollama-cloud/deepseek-v4.1-flash:1017#high
+model.implement: opencode/ollama-cloud/deepseek-v4.1-flash:1017#low
+model.switch: claudeAgent/claude-haiku-5-5#low

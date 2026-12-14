@@ -1,0 +1,117 @@
+{
+  "models": [
+    {
+      "slug": "claude-opus-5-5",
+      "capabilities": {
+        "optionDescriptors": [
+          {
+            "type": "select",
+            "id": "effort",
+            "options": [
+              {
+                "id": "low"
+              },
+              {
+                "id": "medium"
+              },
+              {
+                "id": "high"
+              },
+              {
+                "id": "xhigh"
+              },
+              {
+                "id": "max"
+              },
+              {
+                "id": "ultrathink"
+              }
+            ]
+          },
+          {
+            "type": "boolean",
+            "id": "ultracode"
+          },
+          {
+            "type": "boolean",
+            "id": "fastMode"
+          }
+        ]
+      }
+    },
+    {
+      "slug": "claude-fable-5-2",
+      "capabilities": {
+        "optionDescriptors": [
+          {
+            "type": "select",
+            "id": "effort",
+            "options": [
+              {
+                "id": "low"
+              },
+              {
+                "id": "medium"
+              },
+              {
+                "id": "high"
+              },
+              {
+                "id": "xhigh"
+              },
+              {
+                "id": "max"
+              },
+              {
+                "id": "ultrathink"
+              }
+            ]
+          },
+          {
+            "type": "boolean",
+            "id": "ultracode"
+          },
+          {
+            "type": "boolean",
+            "id": "fastMode"
+          }
+        ]
+      }
+    },
+    {
+      "slug": "claude-haiku-5-5",
+      "capabilities": {
+        "optionDescriptors": [
+          {
+            "type": "select",
+            "id": "effort",
+            "options": [
+              {
+                "id": "low"
+              },
+              {
+                "id": "medium"
+              },
+              {
+                "id": "high"
+              },
+              {
+                "id": "xhigh"
+              },
+              {
+                "id": "max"
+              },
+              {
+                "id": "ultrathink"
+              }
+            ]
+          },
+          {
+            "type": "boolean",
+            "id": "ultracode"
+          }
+        ]
+      }
+    }
+  ]
+}
