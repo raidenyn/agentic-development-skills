@@ -7,12 +7,12 @@ import {
   driveBoard,
   type BoardWorld,
 } from '../../tests/support/conductor/fake-driver.mts';
-import type { FakeBoard, FakeItem } from '../../tests/support/conductor/fake-github.mts';
+import type { FakeBoard, FakeItem, FakeItemOver } from '../../tests/support/conductor/fake-github.mts';
 import { fakeItem } from '../../tests/support/conductor/fake-github.mts';
 import { fakeCaller } from '../../tests/support/conductor/fakes.mts';
 import type { BoardResult, Op, RunEnd, TickInput } from './lib/conductor.types.mts';
 import { isFailure, listRuns, within } from './lib/ops.mts';
-import { boardPool } from './lib/run-key.mts';
+import { boardPool, runKey } from './lib/run-key.mts';
 import { TASK_WORKFLOW } from './lib/server.mts';
 import { NOT_LISTED, handTickKey, tick, tickInput } from './tick.mts';
 
@@ -472,4 +472,139 @@ test('a failed listing ends the tick with a status line and no write', async () 
   assert.equal(end.outcome, 'stopped');
   assert.match((end as { reason: string }).reason, /board listing failed/);
   assert.deepEqual(w.gh.writes(), []);
+});
+
+// ---- Start on the tick (tasks.md 5.6 and 5.7) ----
+
+const OWNER = 'raidenyn-shadow';
+const READY_STAMP = '2026-12-13T04:19:46Z';
+
+/** The run key of one Ready item of the world's repository. */
+const readyKeyOf = (w: BoardWorld, issue: number): string =>
+  runKey({ repo: repo(w), issue, attempt: 1, ready: READY_STAMP });
+
+/** The world with `maxParallel: 1` in its settings block. */
+function oneSlot(w: BoardWorld): void {
+  w.state.readme = README.replace('conductor: server:env-1', 'conductor: server:env-1\nmaxParallel: 1');
+}
+
+/** One Ready item of the world's repository, with the owner as author. */
+function readyItem(n: number, over: FakeItemOver = {}): FakeItem {
+  return fakeItem(n, {
+    ...over,
+    issue: { author: OWNER, body: `<!-- task: o/rfc/${n} -->`, ...over.issue },
+    fields: { ...over.fields, status: over.fields?.status ?? { name: 'Ready', updatedAt: READY_STAMP } },
+  });
+}
+
+test('a hand start and a timer tick at once with one free slot start one run', async () => {
+  const w = world();
+  oneSlot(w);
+  w.state.boards[0]!.items.push(readyItem(2), readyItem(3));
+  const driven = await driveBoard(w, [
+    () => tick({ trigger: 'timer' }, 'run-timer', w.deps),
+    () => tick({ trigger: 'hand', board: boardUrl(w) }, 'run-hand', w.deps),
+  ]);
+  assert.deepEqual(
+    driven.scripts.map((s) => (s.end as RunEnd).outcome),
+    ['completed', 'completed'],
+  );
+  assert.equal(w.runs.size, 1);
+  assert.match([...w.runs.values()][0]!.key, /#2 attempt 1 ready/);
+});
+
+test('a second tick before and after the first claim write starts nothing new', async () => {
+  // Before: the tick started a run that has not executed, so no tag and no claim on the board.
+  const before = world();
+  oneSlot(before);
+  before.state.boards[0]!.items.push(readyItem(2), readyItem(3));
+  before.runs.set('run-queued', {
+    id: 'run-queued',
+    workflow: TASK_WORKFLOW,
+    key: readyKeyOf(before, 2),
+    title: `${repo(before)}#2 attempt 1`,
+    status: 'waiting',
+    tags: [],
+    startedAt: '2026-12-13T07:00:00.000Z',
+    end: null,
+  });
+  await driveOne(before, { trigger: 'timer' });
+  assert.equal(before.runs.size, 1);
+
+  // After: the run claimed, so the board itself holds the slot.
+  const after = world();
+  oneSlot(after);
+  after.state.boards[0]!.items.push(readyItem(2), readyItem(3));
+  after.runs.set('run-claimed', {
+    id: 'run-claimed',
+    workflow: TASK_WORKFLOW,
+    key: readyKeyOf(after, 2),
+    title: `${repo(after)}#2 attempt 1`,
+    status: 'running',
+    tags: [boardUrl(after)],
+    startedAt: '2026-12-13T07:00:00.000Z',
+    end: null,
+  });
+  const claimed = after.state.boards[0]!.items.find((i) => i.issue.number === 2)!;
+  claimed.issue.assignees = ['agent-bot'];
+  claimed.fields.runThread = { text: 'thread-2' };
+  claimed.fields.status = { name: 'In progress', updatedAt: READY_STAMP };
+  await driveOne(after, { trigger: 'timer' });
+  assert.equal(after.runs.size, 1);
+});
+
+test('a board with a task, a planning item and a plan item all Ready starts only the task', async () => {
+  const w = world();
+  oneSlot(w);
+  w.state.boards[0]!.items.push(
+    readyItem(2),
+    readyItem(3, { fields: { phase: { name: 'Planning' } } }),
+    readyItem(4, { issue: { body: '<!-- plan: scratch-rfc/m1 -->\nPlan.' } }),
+  );
+  const results = await driveOne(w, { trigger: 'timer' });
+  assert.ok(results[0]?.phases.includes('start'));
+  assert.equal(w.runs.size, 1);
+  assert.match([...w.runs.values()][0]!.key, /#2 attempt 1 ready/);
+});
+
+test('an ended board skips Start, and a reopened milestone starts its Ready task', async () => {
+  const w = world();
+  oneSlot(w);
+  w.state.item.issue.milestone = { number: 1, state: 'CLOSED' };
+  w.state.milestones[repo(w)] = [{ number: 1, title: 'M1', state: 'closed' }];
+  const item = readyItem(2, { issue: { milestone: { number: 1, state: 'CLOSED' } } });
+  w.state.boards[0]!.items.push(item);
+  const ended = await driveOne(w, { trigger: 'timer' });
+  assert.ok(ended[0]?.phases.includes('end-of-board'));
+  assert.ok(!ended[0]?.phases.includes('start'));
+  assert.equal(w.runs.size, 0);
+
+  item.issue.milestone = { number: 1, state: 'OPEN' };
+  w.state.milestones[repo(w)] = [{ number: 1, title: 'M1', state: 'open' }];
+  const reopened = await driveOne(w, { trigger: 'timer' });
+  assert.ok(reopened[0]?.phases.includes('start'));
+  assert.equal(w.runs.size, 1);
+  assert.match([...w.runs.values()][0]!.key, /#2 attempt 1 ready/);
+});
+
+test('a queued run under a Ready item holds the board open though it has no tag yet', async () => {
+  const w = world();
+  oneSlot(w);
+  w.state.item.issue.milestone = { number: 1, state: 'CLOSED' };
+  w.state.milestones[repo(w)] = [{ number: 1, title: 'M1', state: 'closed' }];
+  w.state.boards[0]!.items.push(readyItem(2, { issue: { milestone: { number: 1, state: 'CLOSED' } } }));
+  w.runs.set('run-queued', {
+    id: 'run-queued',
+    workflow: TASK_WORKFLOW,
+    key: readyKeyOf(w, 2),
+    title: `${repo(w)}#2 attempt 1`,
+    status: 'waiting',
+    tags: [],
+    startedAt: '2026-12-13T07:00:00.000Z',
+    end: null,
+  });
+  const results = await driveOne(w, { trigger: 'timer' });
+  assert.ok(results[0]?.phases.includes('end-of-board'));
+  assert.ok(results[0]?.phases.includes('start'));
+  assert.equal(w.runs.size, 1);
 });

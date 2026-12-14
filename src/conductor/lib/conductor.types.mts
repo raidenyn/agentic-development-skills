@@ -366,6 +366,32 @@ export interface BoardResult {
   failed?: string;
 }
 
+/** What Start did for one board: the runs it started and one line per item it reports. */
+export interface StartReport {
+  /** The runs started, in start order, with the key each used. */
+  started: { issue: string; key: string; runId: string }[];
+  /** One line per item; the hand tick's hint issue comes first when it names one. */
+  report: { issue: string; started: boolean; reason?: string }[];
+}
+
+/** Start's answer: its report, or the failure that ended the board's part. */
+export type StartResult = StartReport | StoreFailure;
+
+/** What the end-of-board check reads besides the board and its runs: its threads and the agent's login. */
+export interface BoardEnd {
+  /** By thread id; a thread the map lacks is unknown, and so not settled. */
+  threads: Map<string, ThreadState>;
+  /** The conductor's login: an assignment to it, and no other, keeps the board open. */
+  agent: string;
+}
+
+/** The end-of-board reads as a step journals them: JSON, so the thread states are a list. */
+export interface BoardEndRead {
+  runs: RunInfo[];
+  threads: [string, ThreadState][];
+  agent: string;
+}
+
 /** What the preflight of one board found. */
 export interface RepoGaps {
   /** The repository's canonical `nameWithOwner`, the key the phases skip it by. */

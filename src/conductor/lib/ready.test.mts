@@ -1,9 +1,36 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { boardState, fakeGitHub } from '../../../tests/support/conductor/fake-github.mts';
+import {
+  boardWorld,
+  driveBoard,
+  driveOps,
+  fakeThread,
+  keyLedger,
+  type BoardWorld,
+  type FakeRun,
+} from '../../../tests/support/conductor/fake-driver.mts';
+import { boardState, fakeGitHub, fakeItem, type FakeItemOver } from '../../../tests/support/conductor/fake-github.mts';
 import { fakeCaller, fakeClock, fakeKeyStore } from '../../../tests/support/conductor/fakes.mts';
-import type { BoardItem, Deps, RunInfo, ThreadState } from './conductor.types.mts';
-import { inUse, readInUse } from './ready.mts';
+import { readBoardItems } from './board.mts';
+import type {
+  BoardItem,
+  BoardRead,
+  Deps,
+  Io,
+  Op,
+  RunEnd,
+  RunInfo,
+  RunRecord,
+  Settings,
+  StartResult,
+  ThreadState,
+  TickCtx,
+  TickInput,
+} from './conductor.types.mts';
+import { inUse, nextTry, readInUse, readyItems, start } from './ready.mts';
+import { runKey } from './run-key.mts';
+import { TASK_WORKFLOW } from './server.mts';
+import { parseSettings } from './settings.mts';
 
 const AGENT = 'agent-bot';
 const READY = '2026-12-13T04:19:46Z';
@@ -207,3 +234,521 @@ test('a settled thread frees the slot on a fresh board read', async () => {
   const count = await readInUse(depsOf(state, t3), io, `https://github.com/users/o/projects/1`, []);
   assert.equal(count, 0);
 });
+
+// ---- the Ready rule, start order and Start (tasks.md 5.5 to 5.9) ----
+
+const REPO = 'raidenyn-shadow/conductor-workflow-scratch';
+const BOARD = 'https://github.com/users/raidenyn-shadow/projects/1';
+/** The name the report gives one issue. */
+const at = (n: number): string => `${REPO}#${n}`;
+const SETTINGS: Settings = {
+  conductor: 'server:env-1',
+  boardThread: null,
+  maxParallel: 1,
+  reviewRounds: 5,
+  reconcileMinutes: 30,
+  maxAttempts: 2,
+  model: { plan: 'p', review: 'r', implement: 'i', switch: 's' },
+};
+const README_ONE = [
+  '<!-- project-conductor -->',
+  '```text',
+  'conductor: server:env-1',
+  'maxParallel: 1',
+  'model.plan: claudeAgent/claude-opus-5-5#high',
+  'model.review: claudeAgent/claude-opus-5-5#high',
+  'model.implement: claudeAgent/claude-opus-5-5#high',
+  'model.switch: claudeAgent/claude-haiku-5-5#low',
+  '```',
+].join('\n');
+
+/** A board this server conducts, one repository with a verified project and a keeper folder. */
+function readyWorld(maxParallel = 1): BoardWorld {
+  const w = boardWorld();
+  w.state.readme = README_ONE.replace('maxParallel: 1', `maxParallel: ${maxParallel}`);
+  w.store.values.set('project-conductor/keeper', { folder: '/keeper' });
+  w.store.values.set(`project-conductor/project/${REPO}`, { folder: '/work/r' });
+  return w;
+}
+
+/** One item on the world's board, Ready at `READY` unless `status` says otherwise; the author is the owner. */
+function addItem(w: BoardWorld, n: number, over: FakeItemOver = {}, status: string | null = 'Ready'): void {
+  w.state.boards[0]!.items.push(
+    fakeItem(n, {
+      ...over,
+      issue: { author: 'raidenyn-shadow', body: `<!-- task: o/rfc/${n} -->`, ...over.issue },
+      fields: {
+        ...over.fields,
+        status: over.fields?.status ?? (status === null ? null : { name: status, updatedAt: READY }),
+      },
+    }),
+  );
+}
+
+const readOf = (w: BoardWorld): Promise<BoardRead> => readBoardItems(w.deps, BOARD);
+
+/** The `ctx` of one Start over the world's board, as the tick's phase hands it. */
+async function ctxOf(w: BoardWorld, input: TickInput = { trigger: 'timer' }): Promise<TickCtx> {
+  return {
+    deps: w.deps,
+    runId: 'tick-1',
+    input,
+    board: await readOf(w),
+    settings: parseSettings(w.state.readme).settings,
+    items: [],
+    gate: function* (): Generator<Op, void, unknown> {},
+    stuck: () => 'unknown',
+  };
+}
+
+/** Drives `start(ctx)` as the run it is, and answers its result and ops. */
+async function startOf(w: BoardWorld, ctx: TickCtx): Promise<{ result: StartResult; ops: Op[] }> {
+  const driven = await driveBoard(w, [() => start(ctx) as unknown as Generator<Op, RunEnd, unknown>]);
+  const script = driven.scripts[0]!;
+  return { result: script.end as unknown as StartResult, ops: script.ops };
+}
+
+/** The start ops of one drive. */
+const startOps = (ops: Op[]): Extract<Op, { op: 'start' }>[] =>
+  ops.filter((op): op is Extract<Op, { op: 'start' }> => op.op === 'start');
+
+/** One run of the world's run list, as a tick started or found it. */
+function seedRun(w: BoardWorld, over: { id: string; key: string; status?: string; title?: string }): void {
+  const run: FakeRun = {
+    id: over.id,
+    workflow: TASK_WORKFLOW,
+    key: over.key,
+    title: over.title ?? 'raidenyn-shadow/conductor-workflow-scratch#1 attempt 1',
+    status: over.status ?? 'waiting',
+    tags: [],
+    startedAt: CLOCK,
+    end: null,
+  };
+  w.runs.set(run.id, run);
+}
+
+/** One run record of the world's store, holding a claim of no writes unless `over` says otherwise. */
+function putRecord(w: BoardWorld, runId: string, issue: number, over: Partial<RunRecord> = {}): void {
+  const record: RunRecord = {
+    board: BOARD,
+    repo: REPO,
+    issue,
+    attempt: 1,
+    launchKey: `${REPO}#${issue} attempt 1`,
+    acquired: [],
+    isRestart: false,
+    claim: 'none',
+    ...over,
+  };
+  w.store.values.set(`project-conductor/run/${runId}`, record);
+}
+
+/** A claimed item: assigned to the agent, with a live or given thread, in the status it has. */
+function claimItem(
+  w: BoardWorld,
+  n: number,
+  thread: string,
+  state: 'live' | 'archived' | 'unknown',
+  status = 'In progress',
+): void {
+  addItem(w, n, { issue: { assignees: ['agent-bot'] }, fields: { runThread: { text: thread } } }, status);
+  const item = w.state.boards[0]!.items.find((i) => i.issue.number === n)!;
+  item.fields.status = { name: status === 'Ready' ? 'Ready' : status, updatedAt: READY };
+  if (state !== 'unknown') w.threads.set(thread, fakeThread({ id: thread, archived: state === 'archived' }));
+}
+
+test('Ready items start in repository and issue order', async () => {
+  const w = readyWorld();
+  addItem(w, 9);
+  addItem(w, 3);
+  addItem(w, 5, { issue: { repository: 'a/x' } });
+  const result = readyItems(await readOf(w), SETTINGS);
+  assert.deepEqual(
+    result.start.map((item) => `${item.content.repository.nameWithOwner}#${item.content.number}`),
+    ['a/x#5', at(3), at(9)],
+  );
+});
+
+test('a Ready planning item and a Ready plan item are listed as skipped, not started', async () => {
+  const w = readyWorld();
+  addItem(w, 2);
+  addItem(w, 3, { fields: { phase: { name: 'Planning' } } });
+  addItem(w, 4, { issue: { body: '<!-- plan: scratch-rfc/m1 -->\nPlan.' } });
+  const result = readyItems(await readOf(w), SETTINGS);
+  assert.deepEqual(
+    result.start.map((item) => item.content.number),
+    [2],
+  );
+  assert.deepEqual(
+    result.skipped.filter((s) => s.reason === 'skipped:item-run').map((s) => s.item.content.number),
+    [3, 4],
+  );
+});
+
+test('the Ready rule reports outline, keyless, closed, blocked, not-ready and waiting', async () => {
+  const w = readyWorld();
+  addItem(w, 2, { fields: { phase: { name: 'Outline' } } });
+  addItem(w, 3, { issue: { body: 'no task key here' } });
+  addItem(w, 4, { issue: { state: 'CLOSED', closedAt: CLOCK } });
+  addItem(w, 5, { issue: { blockedBy: [{ number: 9, state: 'OPEN' }] } });
+  addItem(w, 6, {}, 'In progress');
+  addItem(
+    w,
+    7,
+    {
+      issue: { body: '<!-- task: o/rfc/7 -->\n**Ready to start when:** the owner agrees.' },
+    },
+    'Backlog',
+  );
+  const reasons = new Map(readyItems(await readOf(w), SETTINGS).skipped.map((s) => [s.item.content.number, s.reason]));
+  assert.equal(reasons.get(2), 'outline');
+  assert.equal(reasons.get(3), 'not-task');
+  assert.equal(reasons.get(4), 'closed');
+  assert.equal(reasons.get(5), 'blocker-open');
+  assert.equal(reasons.get(6), 'not-ready');
+  assert.equal(reasons.get(7), 'waiting-for-ready');
+});
+
+test('a Ready item blocked only by closed issues is Ready', async () => {
+  const w = readyWorld();
+  addItem(w, 2, { issue: { blockedBy: [{ number: 9, state: 'CLOSED' }] } });
+  assert.deepEqual(
+    readyItems(await readOf(w), SETTINGS).start.map((item) => item.content.number),
+    [2],
+  );
+});
+
+test('an overflowing or taken item is skipped with the lists and facts that stop it', async () => {
+  const w = readyWorld();
+  addItem(w, 2, { issue: { labels: Array.from({ length: 21 }, (_, i) => `l${i}`) } });
+  addItem(w, 3, { issue: { assignees: ['agent-bot'] } });
+  const skipped = readyItems(await readOf(w), SETTINGS).skipped;
+  const reasons = new Map(skipped.map((s) => [s.item.content.number, s.reason]));
+  assert.equal(reasons.get(2), 'overflow:labels');
+  assert.equal(reasons.get(3), 'taken:assignee');
+});
+
+test('Taken items are left alone: fork pull requests', async () => {
+  const w = readyWorld();
+  addItem(w, 2);
+  w.state.prs.push({
+    number: 11,
+    state: 'OPEN',
+    headRefName: 'feat/2',
+    headRepository: 'fork/r',
+    isCrossRepository: true,
+    body: '',
+    url: 'https://github.com/fork/r/pull/11',
+    author: { login: 'stranger' },
+    authorAssociation: 'CONTRIBUTOR',
+    mergedAt: null,
+    closes: true,
+  });
+  assert.deepEqual(
+    readyItems(await readOf(w), SETTINGS).start.map((i) => i.content.number),
+    [2],
+  );
+});
+
+test('a pull request from the repository itself makes the item taken', async () => {
+  const w = readyWorld();
+  addItem(w, 2);
+  w.state.prs.push({
+    number: 11,
+    state: 'OPEN',
+    headRefName: 'feat/2',
+    headRepository: REPO,
+    isCrossRepository: false,
+    body: '',
+    url: `https://github.com/${REPO}/pull/11`,
+    author: { login: 'stranger' },
+    authorAssociation: 'CONTRIBUTOR',
+    mergedAt: null,
+    closes: true,
+  });
+  const reasons = new Map(readyItems(await readOf(w), SETTINGS).skipped.map((s) => [s.item.content.number, s.reason]));
+  assert.equal(reasons.get(2), 'taken:pr');
+});
+
+test('nextTry gives 1 with no run, then one more than every try that ended before its claim', () => {
+  const one = item({ number: 7 });
+  const plain = runKey({ repo: 'o/r', issue: 7, attempt: 1, ready: READY });
+  assert.equal(nextTry([], new Map(), one), 1);
+  const first = run({ id: 'run-a', title: 'o/r#7 attempt 1', key: plain, status: 'skipped' });
+  const second = run({ id: 'run-b', title: 'o/r#7 attempt 1', key: `${plain} try 2`, status: 'stopped' });
+  assert.equal(nextTry([first], new Map(), one), 2);
+  assert.equal(nextTry([first, second], new Map(), one), 3);
+  assert.equal(nextTry([first], new Map([['run-a', record({ claim: 'none' })]]), one), 2);
+});
+
+test('nextTry is null after the owner cancelled or stopped the key, and while a run is unfinished', () => {
+  const one = item({ number: 7 });
+  const plain = runKey({ repo: 'o/r', issue: 7, attempt: 1, ready: READY });
+  const ended = run({ id: 'run-a', title: 'o/r#7 attempt 1', key: plain, status: 'cancelled' });
+  const running = run({ id: 'run-b', title: 'o/r#7 attempt 1', key: plain, status: 'waiting' });
+  assert.equal(nextTry([ended], new Map([['run-a', record({ ownerCancel: true })]]), one), null);
+  assert.equal(nextTry([ended], new Map([['run-a', record({ ownerStop: true })]]), one), null);
+  assert.equal(nextTry([ended], new Map([['run-a', record({ stopCode: 'owner-stop' })]]), one), null);
+  assert.equal(nextTry([running], new Map(), one), null);
+});
+
+test('nextTry counts a claimed run only after its leftover release found the claim gone', () => {
+  const one = item({ number: 7 });
+  const plain = runKey({ repo: 'o/r', issue: 7, attempt: 1, ready: READY });
+  const claimed = run({ id: 'run-a', title: 'o/r#7 attempt 1', key: plain, status: 'stopped' });
+  assert.equal(nextTry([claimed], new Map([['run-a', record({ claim: 'partial' })]]), one), null);
+  const released = record({
+    claim: 'complete',
+    release: { done: 'released' } as RunRecord['release'],
+  });
+  assert.equal(nextTry([claimed], new Map([['run-a', released]]), one), 2);
+  const kept = record({ claim: 'complete', release: { done: 'kept' } as RunRecord['release'] });
+  assert.equal(nextTry([claimed], new Map([['run-a', kept]]), one), null);
+});
+
+test('Start starts a Ready task under its run key, its payload and its subject', async () => {
+  const w = readyWorld();
+  addItem(w, 2);
+  const { result, ops } = await startOf(w, await ctxOf(w));
+  assert.ok(!('failed' in result), JSON.stringify(result));
+  assert.deepEqual(
+    result.started.map((s) => s.issue),
+    [at(2)],
+  );
+  const op = startOps(ops)[0]!;
+  assert.equal(op.workflow, TASK_WORKFLOW);
+  assert.equal(op.key, runKey({ repo: REPO, issue: 2, attempt: 1, ready: READY }));
+  assert.equal(op.subject, `https://github.com/${REPO}/issues/2`);
+  assert.deepEqual(op.payload, {
+    board: BOARD,
+    repo: REPO,
+    issue: 2,
+    attempt: 1,
+    ready: READY,
+    project: '/work/r',
+    admittedBy: 'tick-1',
+  });
+  assert.equal(w.runs.size, 1);
+});
+
+test('Limit 1 with an unclaimed run: the second Ready task is not started', async () => {
+  const w = readyWorld();
+  addItem(w, 2);
+  addItem(w, 3);
+  seedRun(w, { id: 'run-2', key: runKey({ repo: REPO, issue: 2, attempt: 1, ready: READY }) });
+  const { result, ops } = await startOf(w, await ctxOf(w));
+  assert.ok(!('failed' in result));
+  assert.deepEqual(startOps(ops), []);
+});
+
+test('Run queued behind another tick: the untagged run is found and counted', async () => {
+  const w = readyWorld();
+  addItem(w, 2);
+  addItem(w, 3);
+  const queued = runKey({ repo: REPO, issue: 2, attempt: 1, ready: READY });
+  seedRun(w, { id: 'run-queued', key: queued, title: `${at(2)} attempt 1` });
+  const { ops } = await startOf(w, await ctxOf(w));
+  assert.deepEqual(startOps(ops), []);
+});
+
+test('Blocked task keeps its slot, and an archived thread frees it', async () => {
+  for (const [state, expected] of [
+    ['live', 0],
+    ['archived', 1],
+  ] as const) {
+    const w = readyWorld();
+    claimItem(w, 2, 'thread-2', state);
+    w.state.boards[0]!.items.find((i) => i.issue.number === 2)!.issue.labels = ['blocked'];
+    addItem(w, 3);
+    const { ops } = await startOf(w, await ctxOf(w));
+    assert.equal(startOps(ops).length, expected, state);
+  }
+});
+
+test('Thread state cannot be read: the item counts and nothing starts', async () => {
+  const w = readyWorld();
+  claimItem(w, 2, 'thread-2', 'unknown');
+  addItem(w, 3);
+  const { ops } = await startOf(w, await ctxOf(w));
+  assert.deepEqual(startOps(ops), []);
+});
+
+test('a stopped run keeps its slot while its thread is live', async () => {
+  const w = readyWorld();
+  claimItem(w, 2, 'thread-2', 'live');
+  putRecord(w, 'run-1', 2, { claim: 'complete', outcome: 'stopped' });
+  addItem(w, 3);
+  const { ops } = await startOf(w, await ctxOf(w));
+  assert.deepEqual(startOps(ops), []);
+});
+
+test('Refused run retried: a run ended before its first claim write gives the next try', async () => {
+  const w = readyWorld();
+  addItem(w, 2);
+  const plain = runKey({ repo: REPO, issue: 2, attempt: 1, ready: READY });
+  seedRun(w, { id: 'run-refused', key: plain, status: 'skipped' });
+  putRecord(w, 'run-refused', 2, { claim: 'none', outcome: 'skipped' });
+  const { ops } = await startOf(w, await ctxOf(w));
+  assert.equal(startOps(ops)[0]?.key, `${plain} try 2`);
+});
+
+test('Assignment undone by the owner: nothing is left to release, and the next try starts', async () => {
+  const w = readyWorld();
+  addItem(w, 2);
+  const plain = runKey({ repo: REPO, issue: 2, attempt: 1, ready: READY });
+  seedRun(w, { id: 'run-gone', key: plain, status: 'stopped' });
+  putRecord(w, 'run-gone', 2, { claim: 'none', outcome: 'stopped' });
+  const { ops } = await startOf(w, await ctxOf(w));
+  assert.equal(startOps(ops)[0]?.key, `${plain} try 2`);
+});
+
+test('Owner cancelled before the claim: no start on the same stamp, a start on the next Ready', async () => {
+  const w = readyWorld();
+  addItem(w, 2);
+  const plain = runKey({ repo: REPO, issue: 2, attempt: 1, ready: READY });
+  seedRun(w, { id: 'run-cancelled', key: plain, status: 'cancelled' });
+  putRecord(w, 'run-cancelled', 2, { claim: 'none', outcome: 'cancelled', ownerCancel: true });
+  const first = await startOf(w, await ctxOf(w));
+  assert.ok(!('failed' in first.result));
+  assert.deepEqual(startOps(first.ops), []);
+  assert.equal(first.result.report.find((r) => r.issue === at(2))?.started, false);
+  // The owner moves it away and back to Ready: a new stamp, a new key, and a start.
+  w.state.boards[0]!.items.find((i) => i.issue.number === 2)!.fields.status = {
+    name: 'Ready',
+    updatedAt: '2026-12-13T05:00:00Z',
+  };
+  const second = await startOf(w, await ctxOf(w));
+  assert.equal(startOps(second.ops).length, 1);
+});
+
+test('three Ready tasks with two slots: exactly the first two start', async () => {
+  const w = readyWorld(2);
+  addItem(w, 2);
+  addItem(w, 3);
+  addItem(w, 4);
+  const { result, ops } = await startOf(w, await ctxOf(w));
+  assert.ok(!('failed' in result));
+  assert.deepEqual(
+    result.started.map((s) => s.issue),
+    [at(2), at(3)],
+  );
+  assert.equal(startOps(ops).length, 2);
+  assert.equal(result.report.find((r) => r.issue === at(4))?.reason, 'no free slot');
+});
+
+test('Hint on the second Ready task: the first starts, and the result says the named one waits', async () => {
+  const w = readyWorld();
+  addItem(w, 2);
+  addItem(w, 3);
+  const { result, ops } = await startOf(w, await ctxOf(w, { trigger: 'hand', board: BOARD, issue: at(3) }));
+  assert.ok(!('failed' in result));
+  assert.deepEqual(
+    result.started.map((s) => s.issue),
+    [at(2)],
+  );
+  assert.deepEqual(result.report[0], { issue: at(3), started: false, reason: 'no free slot' });
+  assert.equal(startOps(ops).length, 1);
+});
+
+test('Hint on a task that is not Ready: nothing starts for it and the result says why', async () => {
+  const w = readyWorld();
+  addItem(w, 2);
+  addItem(
+    w,
+    3,
+    {
+      issue: { body: '<!-- task: o/rfc/3 -->\n**Ready to start when:** the owner agrees.' },
+    },
+    'Backlog',
+  );
+  const { result } = await startOf(w, await ctxOf(w, { trigger: 'hand', board: BOARD, issue: at(3) }));
+  assert.ok(!('failed' in result));
+  assert.deepEqual(result.report[0], { issue: at(3), started: false, reason: 'waiting-for-ready' });
+});
+
+test('a board with a task, a planning item and a plan item all Ready starts only the task', async () => {
+  const w = readyWorld();
+  addItem(w, 2);
+  addItem(w, 3, { fields: { phase: { name: 'Planning' } } });
+  addItem(w, 4, { issue: { body: '<!-- plan: scratch-rfc/m1 -->\nPlan.' } });
+  const { result, ops } = await startOf(w, await ctxOf(w));
+  assert.ok(!('failed' in result));
+  assert.deepEqual(
+    result.started.map((s) => s.issue),
+    [at(2)],
+  );
+  assert.equal(startOps(ops).length, 1);
+  for (const n of [3, 4]) {
+    const line: { reason?: string } | undefined = result.report.find((r) => r.issue === at(n));
+    assert.equal(line?.reason, 'skipped:item-run', at(n));
+  }
+});
+
+test('a claimed planning item counts as in use', async () => {
+  const w = readyWorld();
+  claimItem(w, 2, 'thread-2', 'live', 'Ready');
+  addItem(w, 3, { fields: { phase: { name: 'Planning' }, runThread: { text: 'thread-3' } } }, 'Ready');
+  w.state.boards[0]!.items.find((i) => i.issue.number === 3)!.issue.assignees = ['agent-bot'];
+  w.threads.set('thread-3', fakeThread({ id: 'thread-3' }));
+  addItem(w, 4);
+  const { result, ops } = await startOf(w, await ctxOf(w));
+  assert.ok(!('failed' in result));
+  assert.deepEqual(startOps(ops), []);
+  assert.equal(result.report.find((r) => r.issue === at(4))?.reason, 'no free slot');
+});
+
+test('Trusted issues only: an edit by a stranger stops the start', async () => {
+  const w = readyWorld();
+  addItem(w, 2, { issue: { edits: [{ id: 'e1', editor: 'stranger', deletedAt: null }] } });
+  const { result, ops } = await startOf(w, await ctxOf(w));
+  assert.ok(!('failed' in result));
+  assert.deepEqual(startOps(ops), []);
+  assert.equal(result.report.find((r) => r.issue === at(2))?.reason, 'untrusted');
+});
+
+test('a Ready item whose repository has no T3 project is reported and not started', async () => {
+  const w = readyWorld();
+  w.store.values.delete(`project-conductor/project/${REPO}`);
+  addItem(w, 2);
+  const { result, ops } = await startOf(w, await ctxOf(w));
+  assert.ok(!('failed' in result));
+  assert.deepEqual(startOps(ops), []);
+  assert.equal(result.report.find((r) => r.issue === at(2))?.reason, `no-project:${REPO}`);
+});
+
+test('a failed run lookup starts nothing on this tick', async () => {
+  const w = readyWorld();
+  addItem(w, 2);
+  const ctx = await ctxOf(w);
+  const io: Io = {
+    store: w.store,
+    runs: async () => {
+      throw new Error('runs failed');
+    },
+  };
+  const driven = await driveOps(
+    start(ctx) as unknown as Generator<Op, RunEnd, unknown>,
+    keyLedger(w.store, 'script'),
+    { agent: {} },
+    new Map(),
+    { io, runId: 'script' },
+  );
+  assert.deepEqual(driven.end, { failed: 'runs failed' });
+  assert.deepEqual(startOps(driven.ops), []);
+  assert.equal(w.runs.size, 0);
+});
+
+/** One run record for `nextTry`: a claim of no writes unless `over` replaces it. */
+function record(over: Partial<RunRecord> = {}): RunRecord {
+  return {
+    board: 'https://github.com/users/o/projects/1',
+    repo: 'o/r',
+    issue: 7,
+    attempt: 1,
+    launchKey: 'o/r#7 attempt 1',
+    acquired: [],
+    isRestart: false,
+    claim: 'none',
+    ...over,
+  };
+}

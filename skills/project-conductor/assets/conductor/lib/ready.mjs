@@ -1,9 +1,21 @@
 // Generated from src/conductor/lib/ready.mts by scripts/build.mts. Do not edit.
 import { agentLogin, readBoardItems } from './board.mjs';
-import { canonicalBoard, runKey } from './run-key.mjs';
-import { threadShow } from './server.mjs';
+import { attempt, isFailure, startRun } from './ops.mjs';
+import { readProjectEntry } from './projects.mjs';
+import { boardKey, canonicalBoard, runKey } from './run-key.mjs';
+import { gapMessage, parseSettings } from './settings.mjs';
+import { TASK_WORKFLOW, threadShow } from './server.mjs';
 
-const TASK_WORKFLOW = 'project-conductor-task';
+const TASK_KEY = /^<!-- task: [a-z0-9-]+\/[a-z0-9-]+\/[0-9]+ -->$/;
+const PLAN_KEY = /^<!-- plan: [a-z0-9-]+\/[a-z0-9-]+ -->$/;
+const TRUSTED_ASSOCIATIONS = ['OWNER', 'MEMBER', 'COLLABORATOR'];
+const OVERFLOW_LISTS = ['assignees', 'labels', 'blockedBy', 'linkedBranches', 'closedByPullRequestsReferences'];
+const RECORD_PREFIX = 'project-conductor/run/';
+/** The reason a Ready task waits while the board is full. */
+const NO_SLOT = 'no free slot';
+/** The reason a Ready task is not started again under the same Ready stamp. */
+const OWNER_HELD = 'the owner cancelled or stopped it';
+
 const ENDED = ['completed', 'stopped', 'skipped', 'cancelled'];
 const LAUNCH_KEY = /^(\S+)#(\d+)(?:\s|$)/;
 
@@ -94,7 +106,7 @@ function readyKey(item) {
 }
 
 /** The board's runs by tag and under every Ready item's run key, each once. */
-async function readRuns(io, board, items, readyKeys) {
+export async function readRuns(io, board, items, readyKeys) {
   const tag = canonicalBoard(board)?.url ?? board;
   const keys = new Set(readyKeys);
   for (const item of items) {
@@ -111,7 +123,7 @@ async function readRuns(io, board, items, readyKeys) {
 }
 
 /** The state of every thread the items name; a thread that cannot be read is `unknown`. */
-async function readThreads(deps, items) {
+export async function readThreads(deps, items) {
   const ids = [...new Set(items.map((item) => item.runThread?.text ?? '').filter((id) => id !== ''))];
   const states = await Promise.all(
     ids.map(async (id) => {
@@ -126,15 +138,322 @@ async function readThreads(deps, items) {
   return new Map(states);
 }
 
-/**
- * The board's slots in use, read fresh: the whole board, the state of its threads and its unfinished runs by tag and
- * under the Ready items' run keys. A caller that is itself a run leaves out its run and its item.
- */
-export async function readInUse(deps, io, board, readyKeys, leaveOut) {
+/** A fresh slot read: the board's items, the states of their threads, the runs that may hold a slot, and the agent. */
+
+/** The board's slots in use, read fresh: the whole board, its threads and its runs by tag and under its Ready keys. */
+async function readSlots(deps, io, board, readyKeys) {
   const [read, agent] = await Promise.all([readBoardItems(deps, board), agentLogin(deps.gh)]);
   const [threads, runs] = await Promise.all([
     readThreads(deps, read.items),
     readRuns(io, board, read.items, readyKeys),
   ]);
-  return inUse({ items: read.items, threads, runs, agent }, leaveOut);
+  return { items: read.items, threads, runs, agent };
+}
+
+/**
+ * The board's slots in use, read fresh: the whole board, the state of its threads and its unfinished runs by tag and
+ * under the Ready items' run keys. A caller that is itself a run leaves out its run and its item.
+ */
+export async function readInUse(deps, io, board, readyKeys, leaveOut) {
+  return inUse(await readSlots(deps, io, board, readyKeys), leaveOut);
+}
+
+/** The first line of an issue body, with one carriage return at its end removed: where a task key or plan marker sits. */
+function firstLine(body) {
+  return (body.split('\n')[0] ?? '').replace(/\r$/, '');
+}
+
+/** Whether the issue is a task in the monitored project: its first line is a task key or a plan marker. */
+function keyed(item) {
+  const line = firstLine(item.content.body);
+  return TASK_KEY.test(line) || PLAN_KEY.test(line);
+}
+
+/** Whether the issue is a plan item, which needs no attempt of its own. */
+function planMarked(item) {
+  return PLAN_KEY.test(firstLine(item.content.body));
+}
+
+/** Whether the body names a "Ready to start when" condition a person must confirm: today's start-condition pattern. */
+function hasStartCondition(body) {
+  const match = /\*\*Ready to start when:\*\*([^\n]*(?:\n(?!\n)[^\n]*)*)/.exec(body);
+  if (match === null) return false;
+  const text = match[1]
+    .trim()
+    .toLowerCase()
+    .replace(/[.\s]+$/, '');
+  return !(text === '' || text === 'no conditions' || text === 'none');
+}
+
+/** Whether the item is Ready, and when it is not, the report's reason; the Ready rule's three conditions, in order. */
+function notReadyReason(item) {
+  if (item.isArchived) return 'not-task';
+  if (item.content.state !== 'OPEN') return 'closed';
+  if (!keyed(item)) return 'not-task';
+  if (item.phase?.name === 'Outline') return 'outline';
+  if (item.content.blockedBy.nodes.some((blocker) => blocker.state === 'OPEN')) return 'blocker-open';
+  if (item.status?.name === 'Ready') return null;
+  if (item.status?.name === 'Backlog' && hasStartCondition(item.content.body)) return 'waiting-for-ready';
+  return 'not-ready';
+}
+
+/** The nested lists the board read cut at a page, so their facts are missing and the item cannot be started. */
+function overflowOf(item) {
+  return OVERFLOW_LISTS.filter((name) => item.content[name].totalCount > item.content[name].nodes.length);
+}
+
+/** The facts that make an item taken; a fork pull request by an account without write access is not one. */
+function takenOf(item) {
+  const content = item.content;
+  const set = (value) => value !== null && String(value.name ?? value.text ?? value.number ?? '') !== '';
+  const closing = content.closedByPullRequestsReferences.nodes.some(
+    (pr) => !pr.isCrossRepository || TRUSTED_ASSOCIATIONS.includes(pr.authorAssociation),
+  );
+  const flags = [
+    [content.assignees.totalCount > 0, 'assignee'],
+    [set(item.runThread), 'run-thread'],
+    [set(item.attempt), 'attempt'],
+    [set(item.runPhase), 'run-phase'],
+    [content.linkedBranches.totalCount > 0, 'branch'],
+    [closing, 'pr'],
+  ];
+  return flags.filter(([on]) => on).map(([, name]) => name);
+}
+
+/** Whether the item is one the tick cannot run yet: a planning item or a plan item, both skipped while Ready. */
+function itemRun(item) {
+  return item.phase?.name === 'Planning' || planMarked(item);
+}
+
+/** The reason a Ready item is not started by this filter, or null when it is a start candidate. */
+function startReason(item) {
+  const notReady = notReadyReason(item);
+  if (notReady !== null) return notReady;
+  if (itemRun(item)) return 'skipped:item-run';
+  const overflow = overflowOf(item);
+  if (overflow.length > 0) return `overflow:${overflow.join(',')}`;
+  const taken = takenOf(item);
+  return taken.length > 0 ? `taken:${taken.join(',')}` : null;
+}
+
+/** Today's start order: repository `nameWithOwner` without case, then issue number. */
+function byStartOrder(a, b) {
+  const left = a.content.repository.nameWithOwner.toLowerCase();
+  const right = b.content.repository.nameWithOwner.toLowerCase();
+  if (left !== right) return left < right ? -1 : 1;
+  return a.content.number - b.content.number;
+}
+
+/**
+ * The Ready rule and the start guards, in today's order: the board's start candidates and every other item with the
+ * reason it is not one. Trust and the repository's T3 project need the agent and a fresh read, so Start applies them;
+ * `settings` is part of the interface and no rule here reads it.
+ */
+export function readyItems(board, _settings) {
+  const start = [];
+  const skipped = [];
+  for (const item of board.items) {
+    const reason = startReason(item);
+    if (reason === null) start.push(item);
+    else skipped.push({ item, reason });
+  }
+  start.sort(byStartOrder);
+  return { start, skipped };
+}
+
+/** Whether a run record says the owner cancelled or stopped the run, so its key starts only on a new Ready stamp. */
+function ownerHeld(record) {
+  return record?.ownerCancel === true || record?.ownerStop === true || record?.stopCode === 'owner-stop';
+}
+
+/** Whether a run ended before its first claim write, or its leftover release found the claim completely gone. */
+function retryable(record) {
+  return record === undefined || record.claim === 'none' || record.release?.done === 'released';
+}
+
+/**
+ * The try the item's run key starts with: 1 for the plain key, one more than every try that ended before its first
+ * claim write or was released, and null when a run under the key is unfinished or the owner cancelled or stopped it.
+ */
+export function nextTry(runs, records, item) {
+  const base = readyKey(item);
+  if (base === null) return null;
+  const prefix = `${base} try `;
+  let tries = 0;
+  for (const run of runs) {
+    if (run.key !== base && !run.key.startsWith(prefix)) continue;
+    const record = records.get(run.id);
+    if (ownerHeld(record) || !finished(run) || !retryable(record)) return null;
+    tries += 1;
+  }
+  return tries + 1;
+}
+
+/** Whether a stored value is a run record; the store's failure value is none. */
+function isRunRecord(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) && !('failed' in value);
+}
+
+/** Every run record of the store by run id; a failed read throws, so Start reports it instead of starting. */
+async function readRecords(store) {
+  const entries = await store.entries(RECORD_PREFIX);
+  if (!Array.isArray(entries)) throw new Error(entries.failed);
+  const found = [];
+  for (const entry of entries) {
+    if (isRunRecord(entry.value)) found.push([entry.key.slice(RECORD_PREFIX.length), entry.value]);
+  }
+  return found;
+}
+
+/** A fresh Start read as a step journals it: JSON, so the maps are lists. */
+
+/** The fresh reads Start decides on: the board, its slots, its runs and their records, and the agent's login. */
+async function readStartSources(deps, io, board) {
+  const slots = await readSlots(deps, io, board, []);
+  return {
+    items: slots.items,
+    threads: [...slots.threads],
+    runs: slots.runs,
+    records: await readRecords(io.store),
+    agent: slots.agent,
+  };
+}
+
+/** The whole-board gap that skips Start: a board field, or a settings block this read finds incomplete. */
+function wholeBoardGap(board) {
+  if ('gap' in board.fields) return board.fields.gap;
+  const gaps = parseSettings(board.readme).gaps;
+  return gaps.length === 0 ? null : gapMessage(gaps[0]);
+}
+
+/** Whether the issue's author and every editor are the agent or the owner of its repository; an incomplete read fails. */
+function trustedBy(item, agent) {
+  const content = item.content;
+  const edits = content.userContentEdits;
+  if (edits.totalCount !== edits.nodes.length) return false;
+  if (edits.nodes.some((edit) => edit.deletedAt !== null)) return false;
+  const owner = content.repository.owner.login;
+  const logins = [content.author?.login ?? null, ...edits.nodes.map((edit) => edit.editor?.login ?? null)];
+  return logins.every((login) => login !== null && (login === agent || login === owner));
+}
+
+/** The name a report gives an item: its repository and number. */
+function itemName(item) {
+  return `${item.content.repository.nameWithOwner}#${item.content.number}`;
+}
+
+/** The ordinary start payload of one Ready item. */
+function payloadOf(ctx, item, project) {
+  return {
+    board: canonicalBoard(ctx.board.ref.url)?.url ?? ctx.board.ref.url,
+    repo: item.content.repository.nameWithOwner,
+    issue: item.content.number,
+    attempt: 1,
+    ready: item.status.updatedAt,
+    project,
+    admittedBy: ctx.runId,
+  };
+}
+
+/** The start of one Ready item: the key and run id, the reason it did not start, or the failure that ended the part. */
+
+/** Starts one Ready item under its next try; the caller counts and reports it. */
+function* startOne(ctx, item, project, runs, records) {
+  const attempt = item.attempt?.number ?? 1;
+  if (attempt !== 1) return { kind: 'skipped', reason: `attempt ${attempt} needs a restart` };
+  const tryNumber = nextTry(runs, records, item);
+  if (tryNumber === null) return { kind: 'skipped', reason: OWNER_HELD };
+  const payload = payloadOf(ctx, item, project);
+  const key = runKey(payload, tryNumber);
+  const answer = yield* startRun(`start ${itemName(item)} ${boardKey(ctx.board.ref.url)}`, {
+    workflow: TASK_WORKFLOW,
+    payload,
+    key,
+    subject: `https://github.com/${item.content.repository.nameWithOwner}/issues/${item.content.number}`,
+  });
+  return isFailure(answer) ? answer : { kind: 'started', key, runId: answer.runId };
+}
+
+/** The T3 project folder of every repository of the candidates, or the gap reason that skips its items. */
+function* projectFolders(ctx, repos) {
+  const folders = new Map();
+  const gaps = new Map();
+  for (const repo of repos) {
+    const subject = `start-project ${repo} ${boardKey(ctx.board.ref.url)}`;
+    const folder = yield* attempt(subject, (io) => readProjectEntry(ctx.deps, io.store, repo));
+    if (isFailure(folder)) return folder;
+    if (folder === null) gaps.set(repo, `no-project:${repo}`);
+    else folders.set(repo, folder);
+  }
+  return { folders, gaps };
+}
+
+/** The hand tick's hint first in the report, or its own line when the board holds no such issue. */
+function withHint(ctx, report) {
+  if (ctx.input.trigger !== 'hand' || ctx.input.issue === undefined) return report;
+  const hint = ctx.input.issue;
+  const at = report.findIndex((line) => line.issue === hint);
+  if (at < 0) return [{ issue: hint, started: false, reason: 'not on the board' }, ...report];
+  return [report[at], ...report.slice(0, at), ...report.slice(at + 1)];
+}
+
+/** One line of Start's report. */
+
+/** Why a Ready candidate is held back before a start is tried: its project gap, its trust, or a full board. */
+function holdReason(item, gap, agent, used, max) {
+  if (gap !== undefined) return gap;
+  if (!trustedBy(item, agent)) return 'untrusted';
+  return used >= max ? NO_SLOT : null;
+}
+
+/**
+ * The Ready rule and the starts its free slots allow: the board read fresh, the project and trust guards, the in-use
+ * count, and one run per Ready task in today's order while the count is below `maxParallel`. A failed run lookup
+ * starts nothing, and the hand tick's hint only orders the report.
+ */
+export function* start(ctx) {
+  if (wholeBoardGap(ctx.board) !== null) return { started: [], report: [] };
+  const board = canonicalBoard(ctx.board.ref.url)?.url ?? ctx.board.ref.url;
+  const sources = yield* attempt(`start-read ${boardKey(board)}`, (io) => readStartSources(ctx.deps, io, board));
+  if (isFailure(sources)) return sources;
+  const fresh = { ...ctx.board, items: sources.items };
+  const candidates = readyItems(fresh, ctx.settings);
+  const records = new Map(sources.records);
+  const count = inUse({
+    items: sources.items,
+    threads: new Map(sources.threads),
+    runs: sources.runs,
+    agent: sources.agent,
+  });
+  const projects = yield* projectFolders(ctx, [
+    ...new Set(candidates.start.map((item) => item.content.repository.nameWithOwner)),
+  ]);
+  if (isFailure(projects)) return projects;
+  const report = candidates.skipped.map(({ item, reason }) => ({
+    issue: itemName(item),
+    started: false,
+    reason,
+  }));
+  const started = [];
+  const max = ctx.settings.maxParallel ?? 1;
+  let used = count;
+  for (const item of candidates.start) {
+    const issue = itemName(item);
+    const repo = item.content.repository.nameWithOwner;
+    const reason = holdReason(item, projects.gaps.get(repo), sources.agent, used, max);
+    if (reason !== null) {
+      report.push({ issue, started: false, reason });
+      continue;
+    }
+    const outcome = yield* startOne(ctx, item, projects.folders.get(repo), sources.runs, records);
+    if (isFailure(outcome)) return outcome;
+    if (outcome.kind === 'skipped') {
+      report.push({ issue, started: false, reason: outcome.reason });
+      continue;
+    }
+    used += 1;
+    started.push({ issue, key: outcome.key, runId: outcome.runId });
+    report.push({ issue, started: true });
+  }
+  return { started, report: withHint(ctx, report) };
 }

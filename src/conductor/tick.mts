@@ -19,7 +19,9 @@ import type {
 import { attempt, isFailure, skip, within } from './lib/ops.mts';
 import { identityHolds, preflight } from './lib/preflight.mts';
 import { projectGapMessage, projectOf, repositoriesOf } from './lib/projects.mts';
+import { start } from './lib/ready.mts';
 import { boardKey, boardPool, canonicalBoard } from './lib/run-key.mts';
+import { boardEnded as endOfBoard, readBoardEnd } from './lib/triggers.mts';
 import { accept, coalesce, isPost, readSecret, recordAccepted, refuse, verify } from './lib/webhook.mts';
 
 /** What a hand tick's result says of a board that discovery does not list. */
@@ -299,11 +301,22 @@ function* phases(
   if (projects !== null) return projects;
   result.phases.push('projects');
   const ended = yield* boardEnded(ctx);
+  if (isFailure(ended)) return ended;
   result.phases.push('end-of-board');
+  const later = yield* laterPhases(ctx, result, ended);
+  if (later !== null) return later;
+  const missed = yield* missedPhases(ctx, result, ended);
+  if (missed !== null) return missed;
+  const hand = yield* handPhases(ctx, result);
+  return hand === null ? 'done' : hand;
+}
+
+/** Reconcile, Stuck, Start and Parked in the spec's order; Stuck and Start never run on an ended board. */
+function* laterPhases(ctx: TickCtx, result: BoardResult, ended: boolean): Generator<Op, StoreFailure | null, unknown> {
   const later: [string, boolean, () => Generator<Op, Phase, unknown>][] = [
     ['reconcile', true, () => reconcile(ctx)],
     ['stuck', !ended, () => stuckAndRestart(ctx)],
-    ['start', !ended, () => start(ctx)],
+    ['start', !ended, () => startPhase(ctx)],
     ['parked', true, () => parked(ctx)],
   ];
   for (const [phase, runs, run] of later) {
@@ -312,10 +325,13 @@ function* phases(
     if (isFailure(value)) return value;
     result.phases.push(phase);
   }
-  const missed = yield* missedPhases(ctx, result, ended);
-  if (missed !== null) return missed;
-  const hand = yield* handPhases(ctx, result);
-  return hand === null ? 'done' : hand;
+  return null;
+}
+
+/** Start's phase: its answer is a report, and the failure that ended the board's part is the phase's own. */
+function* startPhase(ctx: TickCtx): Generator<Op, Phase, unknown> {
+  const value = yield* start(ctx);
+  return isFailure(value) ? value : undefined;
 }
 
 /** The automatic trigger check of a timer tick, on a missed event only, and never on an ended board. */
@@ -396,19 +412,19 @@ export function* reconcile(_ctx: TickCtx): Generator<Op, undefined, unknown> {}
 /** Task 15 replaces this: Stuck's judgement and the restart gate. */
 export function* stuckAndRestart(_ctx: TickCtx): Generator<Op, undefined, unknown> {}
 
-/** Task 12 replaces this: the Ready rule and the starts its free slots allow. */
-export function* start(_ctx: TickCtx): Generator<Op, undefined, unknown> {}
-
 /** Task 16 replaces this: the status of the board's parked and taken-over items. */
 export function* parked(_ctx: TickCtx): Generator<Op, undefined, unknown> {}
 
 /** Task 17 replaces this: the automatic trigger check of a timer tick that found a missed event. */
 export function* triggerCheck(_ctx: TickCtx): Generator<Op, undefined, unknown> {}
 
-/** Task 12 replaces this: whether the board has ended, which skips Start, the restarts and the trigger check. */
-export function* boardEnded(ctx: TickCtx): Generator<Op, boolean, unknown> {
-  const ended = yield* attempt(phaseName(ctx.board.ref.url, 'board-ended'), async () => false);
-  return ended === true;
+/** Whether the board has ended, read fresh; a failed read ends the board's part rather than ending the board. */
+export function* boardEnded(ctx: TickCtx): Generator<Op, boolean | StoreFailure, unknown> {
+  const read = yield* attempt(phaseName(ctx.board.ref.url, 'board-ended'), (io) =>
+    readBoardEnd(ctx.deps, io, ctx.board),
+  );
+  if (isFailure(read)) return read;
+  return endOfBoard(ctx.board, read.runs, { threads: new Map(read.threads), agent: read.agent });
 }
 
 /** Task 17 replaces this: whether a close or merge older than 10 minutes came after the last delivery of its hook. */
