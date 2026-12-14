@@ -14,6 +14,7 @@ interface Call {
 interface Eff {
   tag: string;
   args: any[];
+  run?: () => unknown;
   [Symbol.iterator](): Generator<unknown, any, unknown>;
 }
 
@@ -26,6 +27,7 @@ function eff(tag: string, args: any[]): Eff {
   return {
     tag,
     args,
+    run: () => [],
     *[Symbol.iterator]() {
       return yield this;
     },
@@ -63,15 +65,23 @@ function fakeHost(entry: unknown = fakeEntry().entry) {
       calls.push({ tag, args });
       return eff(tag, args);
     };
+  const step = rec('T3.step') as any;
+  step.try = rec('T3.step.try');
   const g = {
     T3: {
       workflow: rec('T3.workflow'),
-      step: rec('T3.step'),
+      step,
       agent: { try: rec('T3.agent.try') },
       ask: rec('T3.ask'),
       wait: rec('T3.wait'),
       sleep: rec('T3.sleep'),
       stop: rec('T3.stop'),
+      skip: rec('T3.skip'),
+      within: rec('T3.within'),
+      start: rec('T3.start'),
+      runs: rec('T3.runs'),
+      cancel: rec('T3.cancel'),
+      signal: rec('T3.signal'),
       title: rec('T3.title'),
       subject: rec('T3.subject'),
       tags: rec('T3.tags'),
@@ -81,7 +91,10 @@ function fakeHost(entry: unknown = fakeEntry().entry) {
           calls.push({ tag: 'T3.store.entry', args });
           return entry;
         },
+        entries: rec('T3.store.entries'),
       },
+      every: rec('T3.every'),
+      webhook: rec('T3.webhook'),
     },
     Effect: {
       fn: (body: unknown) => {
@@ -352,16 +365,128 @@ describe('perform: waits, steps and owned writes', () => {
     ]);
   });
 
-  it('a step runs its promise in T3.step with Schema.Unknown', async () => {
+  it('a step runs its promise in T3.step with Schema.Unknown, with a store and a run list', async () => {
     const { g, calls } = fakeHost();
-    const op: Op = { op: 'step', name: 'look', run: async () => 42 };
+    let io: { store: any; runs: any } | null = null;
+    const op: Op = {
+      op: 'step',
+      name: 'look',
+      run: async (given) => {
+        io = given;
+        await given.store.put('x', 1);
+        return 42;
+      },
+    };
     runSync(engine.perform(op, ctxOf(g)), answerOf(42));
     const step = calls.find((c) => c.tag === 'T3.step');
     assert.deepEqual(step?.args.slice(0, 2), ['look', { returns: g.Schema.Unknown }]);
-    assert.equal(step?.args[2].tag, 'Effect.tryPromise');
-    assert.equal(await step?.args[2].args[0](), 42);
+    const effect = step?.args[2] as Eff;
+    assert.equal(effect.tag, 'Effect.gen');
+    assert.equal(await runGen(effect), 42);
+    assert.equal(typeof io!.store.get, 'function');
+    assert.equal(typeof io!.runs, 'function');
+    assert.deepEqual(await io!.runs({ workflow: 'w', statuses: [] }), []);
+  });
+});
+
+describe('perform: the board operations', () => {
+  it('a within takes one place at limit 1 and drives the body', () => {
+    const { g, calls } = fakeHost();
+    const body = function* body(): Generator<Op, unknown, unknown> {
+      return yield { op: 'wait' as const, name: 'w', channel: 'c', timeout: '1 minute' };
+    };
+    const out = runSync(engine.perform({ op: 'within', pool: 'p', body }, ctxOf(g)), (e) =>
+      e.tag === 'T3.within' ? runSync((e.args[2] as Eff).args[0](), () => some('v')) : undefined,
+    );
+    assert.equal(out, 'v');
+    const call = calls.find((c) => c.tag === 'T3.within');
+    assert.equal(call?.args[0], 'p');
+    assert.deepEqual(call?.args[1], { limit: 1 });
   });
 
+  it('a start is one step.try of T3.start by name', () => {
+    const { g, calls } = fakeHost();
+    const out = runSync(
+      engine.perform(
+        { op: 'start', name: 'start-1', workflow: 'w', payload: { a: 1 }, key: 'k', subject: 's' },
+        ctxOf(g),
+      ),
+      (e) => (e.tag === 'T3.step.try' ? { outcome: 'done', value: { runId: 'run-1' } } : undefined),
+    );
+    assert.deepEqual(out, { runId: 'run-1' });
+    const tried = calls.find((c) => c.tag === 'T3.step.try');
+    assert.equal(tried?.args[0], 'start-1');
+    assert.equal(tried?.args[2].tag, 'T3.start');
+    assert.deepEqual(tried?.args[2].args, [{ name: 'w' }, { a: 1 }, { key: 'k', subject: 's' }]);
+  });
+
+  it('cancel and signal call their primitives', () => {
+    const { g, calls } = fakeHost();
+    const cancel = runSync(
+      engine.perform({ op: 'cancel', name: 'cancel-1', runId: 'run-1', reason: 'why' }, ctxOf(g)),
+      (e) => (e.tag === 'T3.step.try' ? { outcome: 'done', value: undefined } : undefined),
+    );
+    assert.equal(cancel, true);
+    const signal = runSync(
+      engine.perform({ op: 'signal', name: 'signal-1', workflow: 'w', channel: 'c', value: 1 }, ctxOf(g)),
+      (e) => (e.tag === 'T3.step.try' ? { outcome: 'done', value: 'delivered' } : undefined),
+    );
+    assert.equal(signal, null);
+    const tried = calls.filter((c) => c.tag === 'T3.step.try');
+    assert.deepEqual(tried[0]?.args[2].args, ['run-1', 'why']);
+    assert.deepEqual(tried[1]?.args[2].args, [{ workflow: 'w', channel: 'c' }, 1]);
+  });
+
+  it('skip calls T3.skip', () => {
+    const { g, calls } = fakeHost();
+    assert.equal(runSync(engine.perform({ op: 'skip', reason: 'not ours' }, ctxOf(g)), answerOf(undefined)), undefined);
+    assert.deepEqual(calls[0], { tag: 'T3.skip', args: ['not ours'] });
+  });
+
+  it('a failed step.try becomes the failure value', () => {
+    const { g } = fakeHost();
+    const out = runSync(
+      engine.perform({ op: 'cancel', name: 'cancel-1', runId: 'r', reason: 'why' }, ctxOf(g)),
+      answerOf({ outcome: 'failed', reason: 'down' }),
+    );
+    assert.deepEqual(out, { failed: 'down' });
+  });
+
+  it('runs maps each status call and merges the rows', () => {
+    const { g, calls } = fakeHost();
+    const row = { id: 'run-1', key: 'k', title: 't', status: 'running', tags: ['x'], startedAt: 's' };
+    runSync(
+      engine.perform({ op: 'runs', name: 'runs-1', workflow: 'w', statuses: ['running', 'waiting'] }, ctxOf(g)),
+      (e) => {
+        if (e.tag !== 'T3.step.try') return undefined;
+        return { outcome: 'done', value: [] };
+      },
+    );
+    const effect = calls.find((c) => c.tag === 'T3.step.try')?.args[2] as Eff;
+    assert.equal(effect.tag, 'Effect.gen');
+    const rows = runSync((effect.args[0] as () => Generator<unknown, unknown, unknown>)(), (e) =>
+      e.tag === 'T3.runs' ? [row] : undefined,
+    );
+    assert.deepEqual(rows, [{ id: 'run-1', key: 'k', title: 't', status: 'running', tags: ['x'], startedAt: 's' }]);
+    assert.deepEqual(
+      calls.filter((c) => c.tag === 'T3.runs').map((c) => c.args),
+      [[{ workflow: 'w', status: 'running' }], [{ workflow: 'w', status: 'waiting' }]],
+    );
+  });
+});
+
+describe('perform: a start without a run id', () => {
+  it('becomes a failure value', () => {
+    const { g } = fakeHost();
+    const op: Op = { op: 'start', name: 'start-1', workflow: 'w', payload: {}, key: 'k', subject: 's' };
+    const out = runSync(engine.perform(op, ctxOf(g)), (e) =>
+      e.tag === 'T3.step.try' ? { outcome: 'done', value: {} } : undefined,
+    );
+    assert.deepEqual(out, { failed: 'start returned no run id' });
+  });
+});
+
+describe('perform: steps and owned writes', () => {
   it('an owned write runs runOwned on the ledger entry inside one step', async () => {
     const { entry, box } = fakeEntry();
     const { g, calls } = fakeHost(entry);

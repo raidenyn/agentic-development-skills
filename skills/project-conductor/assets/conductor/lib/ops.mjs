@@ -1,7 +1,52 @@
 // Generated from src/conductor/lib/ops.mts by scripts/build.mts. Do not edit.
-/** A named, recorded step; its value is JSON by convention. */
+/** The only workflow the tick waits for: the task run it cancelled. */
+const AWAITED_WORKFLOW = 'project-conductor-task';
+/** One poll a minute, as `sleep` reads. */
+const POLL = '1 minute';
+const ENDED = ['completed', 'stopped', 'skipped', 'cancelled'];
+
+/** A named, recorded step; its value is JSON by convention, and it sees this run's store and run list. */
 export function* step(name, run) {
   return yield { op: 'step', name, run };
+}
+
+/** Holds the board's lock while `body` runs, then gives it back. */
+export function* within(pool, body) {
+  return yield { op: 'within', pool, body };
+}
+
+/** Starts a run and returns its id, or the failure as a value. */
+export function* startRun(name, op) {
+  return yield { op: 'start', name, ...op };
+}
+
+/** Lists runs, or the failure as a value. */
+export function* listRuns(name, op) {
+  return yield { op: 'runs', name, ...op };
+}
+
+/** Cancels another run: true when the call reached it, or the failure as a value. */
+export function* cancelRun(name, op) {
+  return yield { op: 'cancel', name, ...op };
+}
+
+/** Wakes a run's wait: null on success (so the step has a JSON value), or the failure as a value. */
+export function* signalRun(name, op) {
+  return yield { op: 'signal', name, ...op };
+}
+
+function ended(run) {
+  return ENDED.includes(run.status);
+}
+
+/** Polls the run list once a minute until `runId` has ended, or `minutes` have passed; a failed lookup reads as "not ended". */
+export function* awaitEnd(name, op) {
+  for (let minute = 0; minute <= op.minutes; minute++) {
+    const runs = yield* listRuns(`${name}-runs-${minute}`, { workflow: AWAITED_WORKFLOW, statuses: [] });
+    if (Array.isArray(runs) && runs.some((run) => run.id === op.runId && ended(run))) return true;
+    if (minute < op.minutes) yield* sleep({ name: `${name}-sleep-${minute}`, duration: POLL });
+  }
+  return false;
 }
 
 /** An owned write: guard, check, intent and write in one step. */
@@ -43,4 +88,10 @@ export function* named(naming) {
 export function* stopRun(reason) {
   yield { op: 'stop', reason };
   return { outcome: 'stopped', reason };
+}
+
+/** Ends the run skipped with `reason`. */
+export function* skip(reason) {
+  yield { op: 'skip', reason };
+  return { outcome: 'skipped', reason };
 }

@@ -46,14 +46,103 @@ export function promiseStore(entry, run) {
   };
 }
 
-/** An effect that opens the run's ledger entry, bridges it to promises with the effect's context and runs `use`. */
-function withStore(g, runId, use) {
-  const { T3, Effect, Schema } = g;
+/** The workflow store over one effect context: Option values in, JSON values out; `undefined` deletes. */
+function promiseKeyStore(g, run) {
+  const { T3, Schema } = g;
+  const entry = (key) => T3.store.entry(key, Schema.Unknown);
+  return {
+    async get(key) {
+      const found = fromOption(await run(entry(key).get));
+      return found === null ? null : found.value;
+    },
+    async put(key, value) {
+      await run(entry(key).update(() => value));
+    },
+    async delete(key) {
+      await run(entry(key).delete);
+    },
+    async update(key, fn) {
+      const found = fromOption(await run(entry(key).update((prev) => fn(fromOption(prev)?.value ?? null))));
+      return found === null ? null : found.value;
+    },
+    async entries(prefix) {
+      const rows = await run(T3.store.entries(prefix, Schema.Unknown));
+      if (!Array.isArray(rows)) return [];
+      return rows.map((row) => ({ key: String(row.key), value: row.value }));
+    },
+  };
+}
+
+/** One `runs` answer as a `RunInfo`; `id` covers both the engine's and the command line's name. */
+function runInfo(row) {
+  const info = {
+    id: String(row.id ?? row.runId),
+    key: String(row.key ?? ''),
+    title: String(row.title ?? ''),
+    status: String(row.status),
+    tags: Array.isArray(row.tags) ? row.tags.map(String) : [],
+    startedAt: String(row.startedAt ?? ''),
+  };
+  if (typeof row.detail === 'string') info.detail = row.detail;
+  if (typeof row.endedAt === 'string') info.endedAt = row.endedAt;
+  return info;
+}
+
+/** The pages of a run list, each row once by id. */
+function mergeRuns(pages) {
+  const byId = new Map();
+  for (const page of pages) {
+    if (!Array.isArray(page)) continue;
+    for (const row of page) {
+      const info = runInfo(row);
+      byId.set(info.id, info);
+    }
+  }
+  return [...byId.values()];
+}
+
+/** One `T3.runs` filter; the primitive takes one status at a time. */
+function runFilter(q, status) {
+  const filter = { workflow: q.workflow };
+  if (status !== undefined) filter.status = status;
+  if (q.tag !== undefined) filter.tag = q.tag;
+  if (q.keyPrefix !== undefined) filter.keyPrefix = q.keyPrefix;
+  return filter;
+}
+
+/** The promise run list over one effect context: one call per status, merged. */
+function promiseRuns(g, run) {
+  return async (q) => {
+    const statuses = q.statuses.length === 0 ? [undefined] : q.statuses;
+    const pages = await Promise.all(statuses.map((status) => run(g.T3.runs(runFilter(q, status)))));
+    return mergeRuns(pages);
+  };
+}
+
+/** Runs `use` with the step's context: a store and a run list, both bound to this run. */
+function withIo(g, use) {
+  const { Effect } = g;
   return Effect.gen(function* () {
     const context = yield* Effect.context();
-    const store = promiseStore(T3.store.entry(ledgerKey(runId), Schema.Unknown), Effect.runPromiseWith(context));
-    return yield* Effect.tryPromise(() => use(store));
+    const run = Effect.runPromiseWith(context);
+    return yield* Effect.tryPromise(() => use({ store: promiseKeyStore(g, run), runs: promiseRuns(g, run) }));
   });
+}
+
+/** The run's ledger over a JSON store, under `key`. */
+export function ledgerStore(store, key) {
+  return {
+    async read() {
+      const value = await store.get(key);
+      return value === null ? null : decodeLedger(value);
+    },
+    async update(f) {
+      return decodeLedger(await store.update(key, (prev) => f(prev === null ? emptyLedger() : decodeLedger(prev))));
+    },
+    async remove() {
+      await store.delete(key);
+    },
+  };
 }
 
 /** A primitive's Option as its value, or null for None. */
@@ -69,16 +158,67 @@ function* nameOp(op, { g }) {
 }
 
 function* stepOp(op, { g }) {
-  return yield* g.T3.step(
-    op.name,
-    { returns: g.Schema.Unknown },
-    g.Effect.tryPromise(() => op.run()),
-  );
+  return yield* g.T3.step(op.name, { returns: g.Schema.Unknown }, withIo(g, op.run));
 }
 
 function* ownedOp(op, { g, runId }) {
-  const effect = withStore(g, runId, (store) => runOwned(store, op.guard, op.check, op.intent, op.write, op.record));
+  const effect = withIo(g, (io) =>
+    runOwned(ledgerStore(io.store, ledgerKey(runId)), op.guard, op.check, op.intent, op.write, op.record),
+  );
   return yield* g.T3.step(op.name, { returns: g.Schema.Unknown }, effect);
+}
+
+/** `step.try`'s answer as the helper's: the value, or the failure as data. */
+function tried(result) {
+  return result?.outcome === 'failed'
+    ? { failed: String(result.reason ?? 'the step failed') }
+    : { value: result?.value };
+}
+
+function* withinOp(op, c) {
+  const body = c.g.Effect.gen(() => drive(op.body(), c));
+  return yield* c.g.T3.within(op.pool, { limit: 1 }, body);
+}
+
+function* startOp(op, { g }) {
+  // `start` takes a definition; a bare name starts the newest registered version.
+  const start = g.T3.start({ name: op.workflow }, op.payload, { key: op.key, subject: op.subject });
+  const r = tried(yield* g.T3.step.try(op.name, { returns: g.Schema.Unknown }, start));
+  if ('failed' in r) return r;
+  const value = r.value;
+  if (typeof value?.runId !== 'string' || value.runId === '') return { failed: 'start returned no run id' };
+  return { runId: value.runId };
+}
+
+/** The `runs` effect: one call per status, merged into the fields `RunInfo` keeps. */
+function runsEffect(g, op) {
+  return g.Effect.gen(function* () {
+    const statuses = op.statuses.length === 0 ? [undefined] : op.statuses;
+    const pages = [];
+    for (const status of statuses) pages.push(yield* g.T3.runs(runFilter(op, status)));
+    return mergeRuns(pages);
+  });
+}
+
+function* runsOp(op, { g }) {
+  const r = tried(yield* g.T3.step.try(op.name, { returns: g.Schema.Unknown }, runsEffect(g, op)));
+  return 'failed' in r ? r : r.value;
+}
+
+function* cancelOp(op, { g }) {
+  const cancel = g.T3.cancel(op.runId, op.reason);
+  const r = tried(yield* g.T3.step.try(op.name, { returns: g.Schema.Unknown }, cancel));
+  return 'failed' in r ? r : true;
+}
+
+function* signalOp(op, { g }) {
+  const signal = g.T3.signal({ workflow: op.workflow, channel: op.channel }, op.value);
+  const r = tried(yield* g.T3.step.try(op.name, { returns: g.Schema.Unknown }, signal));
+  return 'failed' in r ? r : null;
+}
+
+function* skipOp(op, { g }) {
+  return yield* g.T3.skip(op.reason);
 }
 
 /** `agent.try`'s options: a turn in a thread sends only the thread; a new one its project, model, workspace and title. */
@@ -149,6 +289,12 @@ const PERFORM = {
   prWait: prWaitOp,
   sleep: sleepOp,
   stop: stopOp,
+  skip: skipOp,
+  within: withinOp,
+  start: startOp,
+  runs: runsOp,
+  cancel: cancelOp,
+  signal: signalOp,
 };
 
 /** Exported for its test only: one operation as the matching primitive's effect. */
@@ -174,5 +320,5 @@ async function settleLedger(outcome, deps, store) {
 
 /** `onEnd`'s effect: a cancelled run releases its claim, a completed, stopped or skipped one deletes the ledger, any other end keeps it. */
 export function endRun(end, deps, g) {
-  return withStore(g, end.id, (store) => settleLedger(end.outcome, deps, store));
+  return withIo(g, (io) => settleLedger(end.outcome, deps, ledgerStore(io.store, ledgerKey(end.id))));
 }

@@ -4,15 +4,20 @@ import type {
   AgentOutcome,
   AskAnswer,
   Deps,
+  Io,
   LedgerStore,
   Op,
   RunEnd,
+  RunInfo,
+  RunsQuery,
   RunInput,
   Standing,
 } from '../../../src/conductor/lib/conductor.types.mts';
+import { decodeLedger, emptyLedger, ledgerKey } from '../../../src/conductor/lib/ledger.mts';
+import { boardPool } from '../../../src/conductor/lib/run-key.mts';
 import { taskRun } from '../../../src/conductor/task-run.mts';
 import { boardState, type FakeBoardState, fakeGitHub } from './fake-github.mts';
-import { fakeCaller, fakeClock, fakeStore } from './fakes.mts';
+import { fakeCaller, fakeClock, fakeKeyStore, fakeStore } from './fakes.mts';
 
 export interface Script {
   /** By op name, e.g. `turn-1`, `switch-1`. */
@@ -31,18 +36,30 @@ export interface Driven {
   journal: Map<string, unknown>;
 }
 
-type Named = Exclude<Op, { op: 'name' } | { op: 'stop' }>;
+type Named = Exclude<Op, { op: 'name' } | { op: 'stop' } | { op: 'skip' } | { op: 'within' }>;
 
 function scripted<T>(table: Record<string, T> | undefined, name: string): T {
   if (table === undefined || !(name in table)) throw new Error(`fake driver: no script for ${name}`);
   return table[name] as T;
 }
 
+/** The io an old `drive` hands a step that never reaches for it. */
+const NO_IO: Io = {
+  store: {
+    get: async () => null,
+    put: async () => {},
+    delete: async () => {},
+    update: async () => null,
+    entries: async () => [],
+  },
+  runs: async () => [],
+};
+
 /** Runs a step or an owned op for real; answers the rest from the script. */
 async function answer(op: Named, store: LedgerStore, script: Script): Promise<unknown> {
   switch (op.op) {
     case 'step':
-      return op.run();
+      return op.run(NO_IO);
     case 'owned':
       return runOwned(store, op.guard, op.check, op.intent, op.write, op.record);
     case 'agent':
@@ -70,6 +87,25 @@ export function drive(
   return driveOps(taskRun(input, runId, deps), store, script, journal);
 }
 
+/** The decision one op of a drive leads to: stop early, end, or feed a value back. */
+type Decision = { kind: 'until' } | { kind: 'end'; end: RunEnd } | { kind: 'value'; value: unknown };
+
+/** Takes one op: records it, answers it from the journal or the script; throws on a repeated name. */
+async function take(op: Op, store: LedgerStore, script: Script, driven: Driven): Promise<Decision> {
+  const named = op.op !== 'name' && op.op !== 'stop' && op.op !== 'skip' && op.op !== 'within';
+  if (named && op.name === script.until) return { kind: 'until' };
+  driven.ops.push(op);
+  if (op.op === 'stop') return { kind: 'end', end: { outcome: 'stopped', reason: op.reason } };
+  if (op.op === 'skip') return { kind: 'end', end: { outcome: 'skipped', reason: op.reason } };
+  if (op.op === 'within') throw new Error('fake driver: within needs driveBoard');
+  if (op.op === 'name') return { kind: 'value', value: undefined };
+  if (driven.names.includes(op.name)) throw new Error(`fake driver: op name ${op.name} used twice`);
+  driven.names.push(op.name);
+  const value = driven.journal.has(op.name) ? driven.journal.get(op.name) : await answer(op, store, script);
+  driven.journal.set(op.name, value);
+  return { kind: 'value', value };
+}
+
 /** Drives any generator of ops as `drive` does; a name used twice in one drive throws, as the engine's journal would replay it. */
 export async function driveOps(
   gen: Generator<Op, RunEnd, unknown>,
@@ -82,16 +118,10 @@ export async function driveOps(
   for (;;) {
     const next = gen.next(last);
     if (next.done) return { ...driven, end: next.value };
-    const op = next.value;
-    last = undefined;
-    if (op.op !== 'name' && op.op !== 'stop' && op.name === script.until) return driven;
-    driven.ops.push(op);
-    if (op.op === 'stop') return { ...driven, end: { outcome: 'stopped', reason: op.reason } };
-    if (op.op === 'name') continue;
-    if (driven.names.includes(op.name)) throw new Error(`fake driver: op name ${op.name} used twice`);
-    driven.names.push(op.name);
-    last = driven.journal.has(op.name) ? driven.journal.get(op.name) : await answer(op, store, script);
-    driven.journal.set(op.name, last);
+    const decision = await take(next.value, store, script, driven);
+    if (decision.kind === 'until') return driven;
+    if (decision.kind === 'end') return { ...driven, end: decision.end };
+    last = decision.value;
   }
 }
 
@@ -282,4 +312,462 @@ export function addHook(w: RunWorld, name: string, run: (s: FakeBoardState) => v
     },
   };
   return w;
+}
+
+// ---- the board a tick drives: pools, runs and store ----
+
+/** The primitives the fake can be told to fail; a failure comes back as `{ failed }`, never as a pause. */
+export type FailName = 'runs' | 'start' | 'cancel' | 'signal';
+
+/** A run as the fake lists it and as its end is recorded; `cancelled` is outside `RunEnd`. */
+export type FakeEnd = RunEnd | { outcome: 'cancelled'; reason: string };
+export interface FakeRun {
+  id: string;
+  workflow: string;
+  key: string;
+  title: string;
+  status: string;
+  detail?: string;
+  tags: string[];
+  startedAt: string;
+  endedAt?: string;
+  end: FakeEnd | null;
+}
+
+/** The world a tick is driven in: a JSON store, the run list, the pools and the scripts of started runs. */
+export interface BoardWorld {
+  store: ReturnType<typeof fakeKeyStore>;
+  runs: Map<string, FakeRun>;
+  /** The generator of a run this world starts, by its key; a run without one stays queued. */
+  starting: Map<string, () => Generator<Op, RunEnd, unknown>>;
+  failures: Set<FailName>;
+  answers: Script;
+  signals: { workflow: string; channel: string; value: unknown }[];
+  counter: number;
+  /** Every coroutine, the scripts and the runs they started. */
+  cos: Map<string, Co>;
+  holders: Map<string, string>;
+  queues: Map<string, string[]>;
+}
+
+export interface BoardDriven {
+  scripts: Driven[];
+}
+
+interface Frame {
+  gen: Generator<Op, unknown, unknown>;
+  last: unknown;
+  pool?: string;
+}
+interface Co {
+  id: string;
+  runId: string | null;
+  stack: Frame[];
+  held: string[];
+  blocked: { pool: string; op: Extract<Op, { op: 'within' }> } | null;
+  names: string[];
+  ops: Op[];
+  journal: Map<string, unknown>;
+  end: RunEnd | null;
+  done: boolean;
+}
+interface StepCtx {
+  world: BoardWorld;
+  co: Co;
+}
+
+const STAMP = '2026-12-13T07:00:00.000Z';
+
+export function boardWorld(): BoardWorld {
+  return {
+    store: fakeKeyStore(),
+    runs: new Map(),
+    starting: new Map(),
+    failures: new Set(),
+    answers: { agent: {} },
+    signals: [],
+    counter: 0,
+    cos: new Map(),
+    holders: new Map(),
+    queues: new Map(),
+  };
+}
+
+function newCo(id: string, runId: string | null, script: () => Generator<Op, RunEnd, unknown>): Co {
+  return {
+    id,
+    runId,
+    stack: [{ gen: script(), last: undefined }],
+    held: [],
+    blocked: null,
+    names: [],
+    ops: [],
+    journal: new Map(),
+    end: null,
+    done: false,
+  };
+}
+
+function toDriven(co: Co): Driven {
+  return { names: co.names, ops: co.ops, end: co.end, journal: co.journal };
+}
+
+function toRunInfo(run: FakeRun): RunInfo {
+  const info: RunInfo = {
+    id: run.id,
+    key: run.key,
+    title: run.title,
+    status: run.status,
+    tags: [...run.tags],
+    startedAt: run.startedAt,
+  };
+  if (run.detail !== undefined) info.detail = run.detail;
+  if (run.endedAt !== undefined) info.endedAt = run.endedAt;
+  return info;
+}
+
+function readRuns(world: BoardWorld, q: RunsQuery): RunInfo[] {
+  return [...world.runs.values()]
+    .filter((run) => run.workflow === q.workflow)
+    .filter((run) => q.tag === undefined || run.tags.includes(q.tag))
+    .filter((run) => q.keyPrefix === undefined || run.key.startsWith(q.keyPrefix))
+    .filter((run) => q.statuses.length === 0 || q.statuses.includes(run.status))
+    .map(toRunInfo);
+}
+
+function ioOf(world: BoardWorld): Io {
+  return { store: world.store, runs: async (q) => readRuns(world, q) };
+}
+
+function ledgerOf(world: BoardWorld, co: Co): LedgerStore {
+  const key = ledgerKey(co.id);
+  return {
+    async read() {
+      const value = await world.store.get(key);
+      return value === null ? null : decodeLedger(value);
+    },
+    async update(f) {
+      const value = await world.store.update(key, (prev) => f(prev === null ? emptyLedger() : decodeLedger(prev)));
+      return decodeLedger(value);
+    },
+    async remove() {
+      await world.store.delete(key);
+    },
+  };
+}
+
+function poolOf(payload: unknown): string | null {
+  const board = (payload as { board?: unknown } | null)?.board;
+  if (typeof board !== 'string') return null;
+  try {
+    return boardPool(board);
+  } catch {
+    return null;
+  }
+}
+
+function setLast(co: Co, value: unknown): void {
+  const top = co.stack[co.stack.length - 1];
+  if (top !== undefined) top.last = value;
+}
+
+function markRunning(world: BoardWorld, co: Co): void {
+  const run = co.runId === null ? undefined : world.runs.get(co.runId);
+  if (run?.status === 'waiting') {
+    run.status = 'running';
+    delete run.detail;
+  }
+}
+
+function hold(world: BoardWorld, co: Co, pool: string): void {
+  world.holders.set(pool, co.id);
+  co.held.push(pool);
+}
+
+function release(world: BoardWorld, pool: string): void {
+  world.holders.delete(pool);
+  const nextId = (world.queues.get(pool) ?? []).shift();
+  if (nextId === undefined) return;
+  const next = world.cos.get(nextId);
+  if (next === undefined || next.blocked === null) return;
+  const op = next.blocked.op;
+  next.blocked = null;
+  hold(world, next, pool);
+  next.stack.push({ gen: op.body(), last: undefined, pool });
+  const run = next.runId === null ? undefined : world.runs.get(next.runId);
+  if (run !== undefined) {
+    run.status = 'running';
+    delete run.detail;
+  }
+}
+
+function releaseAll(world: BoardWorld, co: Co): void {
+  for (const pool of co.held) release(world, pool);
+  co.held = [];
+}
+
+function finish(world: BoardWorld, co: Co, end: RunEnd): void {
+  co.end = end;
+  co.done = true;
+  const run = co.runId === null ? undefined : world.runs.get(co.runId);
+  if (run !== undefined) {
+    run.end = end;
+    run.status = end.outcome;
+    run.endedAt = run.startedAt;
+    delete run.detail;
+  }
+  releaseAll(world, co);
+}
+
+function pause(world: BoardWorld, co: Co, name: string, error: unknown): void {
+  co.done = true;
+  const run = co.runId === null ? undefined : world.runs.get(co.runId);
+  if (run !== undefined) {
+    run.status = 'paused';
+    run.detail = `${name}: ${error instanceof Error ? error.message : String(error)}`;
+  }
+  releaseAll(world, co);
+}
+
+function finishFrame(world: BoardWorld, co: Co, value: unknown): void {
+  const frame = co.stack.pop();
+  if (frame?.pool !== undefined) release(world, frame.pool);
+  const parent = co.stack[co.stack.length - 1];
+  if (parent === undefined) finish(world, co, value as RunEnd);
+  else parent.last = value;
+}
+
+function recordOp(co: Co, op: Op): void {
+  co.ops.push(op);
+  const name = (op as { name?: unknown }).name;
+  if (typeof name !== 'string') return;
+  if (co.names.includes(name)) throw new Error(`fake driver: op name ${name} used twice`);
+  co.names.push(name);
+}
+
+type Handler = (ctx: StepCtx, op: Op) => Promise<void> | void;
+
+function nameHandler({ world, co }: StepCtx, op: Op): void {
+  const o = op as Extract<Op, { op: 'name' }>;
+  const run = co.runId === null ? undefined : world.runs.get(co.runId);
+  if (run !== undefined) {
+    run.title = o.title;
+    run.tags = [...o.tags];
+  }
+  setLast(co, undefined);
+}
+
+async function stepHandler({ world, co }: StepCtx, op: Op): Promise<void> {
+  const o = op as Extract<Op, { op: 'step' }>;
+  try {
+    const value = await o.run(ioOf(world));
+    if (value === undefined) throw new Error('the step returned nothing');
+    setLast(co, value);
+  } catch (error) {
+    pause(world, co, o.name, error);
+  }
+}
+
+function withinHandler({ world, co }: StepCtx, op: Op): void {
+  const o = op as Extract<Op, { op: 'within' }>;
+  if (!world.holders.has(o.pool)) {
+    hold(world, co, o.pool);
+    co.stack.push({ gen: o.body(), last: undefined, pool: o.pool });
+    return;
+  }
+  co.blocked = { pool: o.pool, op: o };
+  const line = world.queues.get(o.pool) ?? [];
+  line.push(co.id);
+  world.queues.set(o.pool, line);
+  const run = co.runId === null ? undefined : world.runs.get(co.runId);
+  if (run !== undefined) {
+    run.status = 'waiting';
+    run.detail = `queue ${o.pool}`;
+  }
+}
+
+function createRun(world: BoardWorld, op: Extract<Op, { op: 'start' }>): FakeRun {
+  world.counter += 1;
+  const run: FakeRun = {
+    id: `run-${world.counter}`,
+    workflow: op.workflow,
+    key: op.key,
+    title: `${op.workflow} ${op.key}`,
+    status: 'waiting',
+    tags: [],
+    startedAt: STAMP,
+    end: null,
+  };
+  const pool = poolOf(op.payload);
+  if (pool !== null) run.detail = `queue ${pool}`;
+  return run;
+}
+
+function startHandler({ world, co }: StepCtx, op: Op): void {
+  const o = op as Extract<Op, { op: 'start' }>;
+  if (world.failures.has('start')) {
+    setLast(co, { failed: 'start failed' });
+    return;
+  }
+  const existing = [...world.runs.values()].find((run) => run.workflow === o.workflow && run.key === o.key);
+  if (existing !== undefined) {
+    setLast(co, { runId: existing.id });
+    return;
+  }
+  const run = createRun(world, o);
+  world.runs.set(run.id, run);
+  const script = world.starting.get(o.key);
+  if (script !== undefined) world.cos.set(run.id, newCo(run.id, run.id, script));
+  setLast(co, { runId: run.id });
+}
+
+function runsHandler({ world, co }: StepCtx, op: Op): void {
+  if (world.failures.has('runs')) {
+    setLast(co, { failed: 'runs failed' });
+    return;
+  }
+  const o = op as Extract<Op, { op: 'runs' }>;
+  setLast(co, readRuns(world, { workflow: o.workflow, tag: o.tag, keyPrefix: o.keyPrefix, statuses: o.statuses }));
+}
+
+function endRun(world: BoardWorld, run: FakeRun, end: FakeEnd): void {
+  run.end = end;
+  run.status = end.outcome;
+  run.endedAt = run.startedAt;
+  delete run.detail;
+  for (const [pool, line] of world.queues)
+    world.queues.set(
+      pool,
+      line.filter((id) => id !== run.id),
+    );
+  const co = world.cos.get(run.id);
+  if (co !== undefined) {
+    co.done = true;
+    releaseAll(world, co);
+  }
+}
+
+function cancelHandler({ world, co }: StepCtx, op: Op): void {
+  const o = op as Extract<Op, { op: 'cancel' }>;
+  if (world.failures.has('cancel')) {
+    setLast(co, { failed: 'cancel failed' });
+    return;
+  }
+  const run = world.runs.get(o.runId);
+  if (run === undefined) {
+    setLast(co, { failed: `no run ${o.runId}` });
+    return;
+  }
+  if (run.end === null) endRun(world, run, { outcome: 'cancelled', reason: o.reason });
+  setLast(co, true);
+}
+
+function signalHandler({ world, co }: StepCtx, op: Op): void {
+  const o = op as Extract<Op, { op: 'signal' }>;
+  if (world.failures.has('signal')) {
+    setLast(co, { failed: 'signal failed' });
+    return;
+  }
+  world.signals.push({ workflow: o.workflow, channel: o.channel, value: o.value });
+  setLast(co, null);
+}
+
+function sleepHandler({ co }: StepCtx): void {
+  setLast(co, undefined);
+}
+
+function stopHandler({ world, co }: StepCtx, op: Op): void {
+  const o = op as Extract<Op, { op: 'stop' }>;
+  finish(world, co, { outcome: 'stopped', reason: o.reason });
+}
+
+function skipHandler({ world, co }: StepCtx, op: Op): void {
+  const o = op as Extract<Op, { op: 'skip' }>;
+  finish(world, co, { outcome: 'skipped', reason: o.reason });
+}
+
+async function ownedHandler({ world, co }: StepCtx, op: Op): Promise<void> {
+  const o = op as Extract<Op, { op: 'owned' }>;
+  setLast(co, await runOwned(ledgerOf(world, co), o.guard, o.check, o.intent, o.write, o.record));
+}
+
+function answered<T>(table: Record<string, T> | undefined, name: string): T {
+  return scripted(table, name);
+}
+
+function askHandler({ world, co }: StepCtx, op: Op): void {
+  setLast(co, answered(world.answers.ask, (op as Extract<Op, { op: 'ask' }>).name));
+}
+function waitHandler({ world, co }: StepCtx, op: Op): void {
+  setLast(co, answered(world.answers.wait, (op as Extract<Op, { op: 'wait' }>).name));
+}
+function prWaitHandler({ world, co }: StepCtx, op: Op): void {
+  setLast(co, answered(world.answers.prWait, (op as Extract<Op, { op: 'prWait' }>).name));
+}
+function agentHandler({ world, co }: StepCtx, op: Op): void {
+  setLast(co, answered(world.answers.agent, (op as Extract<Op, { op: 'agent' }>).name));
+}
+
+const HANDLERS: Record<Op['op'], Handler> = {
+  name: nameHandler,
+  step: stepHandler,
+  owned: ownedHandler,
+  agent: agentHandler,
+  ask: askHandler,
+  wait: waitHandler,
+  prWait: prWaitHandler,
+  sleep: sleepHandler,
+  stop: stopHandler,
+  skip: skipHandler,
+  within: withinHandler,
+  start: startHandler,
+  runs: runsHandler,
+  cancel: cancelHandler,
+  signal: signalHandler,
+};
+
+async function perform(ctx: StepCtx, op: Op): Promise<void> {
+  const handler = HANDLERS[op.op];
+  if (handler === undefined) throw new Error(`fake driver: no handler for ${op.op}`);
+  await handler(ctx, op);
+}
+
+async function advance(world: BoardWorld, co: Co): Promise<boolean> {
+  if (co.done || co.blocked !== null) return false;
+  markRunning(world, co);
+  const frame = co.stack[co.stack.length - 1];
+  if (frame === undefined) return false;
+  const next = frame.gen.next(frame.last);
+  if (next.done) {
+    finishFrame(world, co, next.value);
+    return true;
+  }
+  const op = next.value as Op;
+  recordOp(co, op);
+  await perform({ world, co }, op);
+  return true;
+}
+
+/**
+ * Drives scripts as runs on one board: one op each per turn, so two generators on one pool run
+ * one after the other. A run started with `start` runs its script from `world.starting`; a step
+ * that throws, or returns nothing, pauses its run and gives its pool back.
+ */
+export async function driveBoard(
+  world: BoardWorld,
+  scripts: (() => Generator<Op, RunEnd, unknown>)[],
+): Promise<BoardDriven> {
+  const driven = scripts.map((script, i) => {
+    const co = newCo(`script-${i + 1}`, null, script);
+    world.cos.set(co.id, co);
+    return co;
+  });
+  let progress = true;
+  while (progress) {
+    progress = false;
+    for (const co of [...world.cos.values()]) {
+      if (await advance(world, co)) progress = true;
+    }
+  }
+  return { scripts: driven.map(toDriven) };
 }

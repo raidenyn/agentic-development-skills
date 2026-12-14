@@ -235,6 +235,46 @@ export interface LedgerStore {
   remove(): Promise<void>;
 }
 
+/** One row of a run list, the fields the engine returns; `detail` is `queue <pool>` or `<step>: <error>`. */
+export interface RunInfo {
+  id: string;
+  key: string;
+  title: string;
+  status: string;
+  detail?: string;
+  tags: string[];
+  startedAt: string;
+  endedAt?: string;
+}
+
+/** What a run list asks: a workflow, optionally one tag or key prefix, and the statuses to include. */
+export interface RunsQuery {
+  workflow: string;
+  tag?: string;
+  keyPrefix?: string;
+  statuses: string[];
+}
+
+/** Lists runs; a failure throws, so a caller decides how to report it. */
+export type RunsReader = (q: RunsQuery) => Promise<RunInfo[]>;
+
+/** The workflow store, as a step's promise code sees it; a missing key reads as null. */
+export interface Store {
+  get(key: string): Promise<unknown>;
+  put(key: string, value: unknown): Promise<void>;
+  delete(key: string): Promise<void>;
+  /** Atomic read-modify-write; an updater that returns undefined deletes the entry. */
+  update(key: string, fn: (prev: unknown) => unknown): Promise<unknown>;
+  /** Every entry whose key starts with `prefix`, in key order. */
+  entries(prefix: string): Promise<{ key: string; value: unknown }[]>;
+}
+
+/** What the engine binds for a step and for `onEnd`: the store and the run list of this run's context. */
+export interface Io {
+  store: Store;
+  runs: RunsReader;
+}
+
 export interface Settings {
   /** The conductor thread id. */
   conductor: string | null;
@@ -387,7 +427,7 @@ export type AskChoice = string | { value: string; description?: string; requireR
 
 export type Op =
   | { op: 'name'; title: string; subject: string; tags: string[] }
-  | { op: 'step'; name: string; run: () => Promise<unknown> } // the value is JSON by convention
+  | { op: 'step'; name: string; run: (io: Io) => Promise<unknown> } // the value is JSON by convention
   | {
       op: 'owned';
       name: string;
@@ -421,7 +461,20 @@ export type Op =
       timeout: string;
     }
   | { op: 'sleep'; name: string; duration: string }
-  | { op: 'stop'; reason: string };
+  | { op: 'stop'; reason: string }
+  | { op: 'skip'; reason: string }
+  | { op: 'within'; pool: string; body: () => Generator<Op, unknown, unknown> }
+  | { op: 'start'; name: string; workflow: string; payload: unknown; key: string; subject: string }
+  | {
+      op: 'runs';
+      name: string;
+      workflow: string;
+      tag?: string;
+      keyPrefix?: string;
+      statuses: string[];
+    }
+  | { op: 'cancel'; name: string; runId: string; reason: string }
+  | { op: 'signal'; name: string; workflow: string; channel: string; value: unknown };
 
 export interface AgentOutcome<V> {
   outcome: 'done' | 'failed';
@@ -442,7 +495,8 @@ export interface Standing {
 }
 export type RunEnd =
   | { outcome: 'completed'; issueState: string; pullRequest: string }
-  | { outcome: 'stopped'; reason: string };
+  | { outcome: 'stopped'; reason: string }
+  | { outcome: 'skipped'; reason: string };
 
 /** The run's state, carried between its sub-generators. */
 export interface RunState {
@@ -468,7 +522,7 @@ export interface RunState {
 export interface T3Api {
   /** Declares the workflow. */
   workflow: any;
-  /** Runs a named, recorded step. */
+  /** Runs a named, recorded step; `step.try` returns a failure as data. */
   step: any;
   /** `try` starts an agent turn and returns its outcome. */
   agent: { try: any };
@@ -478,8 +532,20 @@ export interface T3Api {
   wait: any;
   /** Sleeps for a duration. */
   sleep: any;
-  /** Ends the run. */
+  /** Ends the run stopped. */
   stop: any;
+  /** Ends the run skipped. */
+  skip: any;
+  /** Holds a place in a named pool while `body` runs. */
+  within: any;
+  /** Starts another run and returns its id. */
+  start: any;
+  /** Lists runs. */
+  runs: any;
+  /** Cancels another run. */
+  cancel: any;
+  /** Wakes a run's wait. */
+  signal: any;
   /** Sets the run title. */
   title: any;
   /** Sets the run subject. */
@@ -488,8 +554,12 @@ export interface T3Api {
   tags: any;
   /** `wait` waits for a pull request's checks or merge. */
   pullRequests: { wait: any };
-  /** `entry` opens a keyed store entry. */
-  store: { entry: any };
+  /** `entry` opens a keyed store entry; `entries` lists them by prefix. */
+  store: { entry: any; entries: any };
+  /** The timer trigger constructor. */
+  every: any;
+  /** The webhook trigger constructor. */
+  webhook: any;
 }
 export interface EffectApi {
   /** Builds an Effect function. */
