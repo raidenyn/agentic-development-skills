@@ -45,21 +45,50 @@ export async function patchRecord(store, runId, patch) {
   return readRecord(store, runId);
 }
 
-/**
- * The record with `patch` merged into it, or a throw when the store does not take the update; a cleanup whose record
- * write may not be lost uses this, so a retry still holds the same evidence.
- */
-export async function patchRecordRequired(store, runId, patch) {
-  const written = await store.update(recordKey(runId), (prev) =>
-    isRecordValue(prev) ? { ...prev, ...patch } : undefined,
-  );
-  const failure = failureOf(written);
-  if (failure !== null) throw new Error(failure);
-}
-
 /** The store's failure value, or null when the value is a real answer. */
 function failureOf(value) {
   return isObject(value) && typeof value.failed === 'string' ? value.failed : null;
+}
+
+/** Whether a value names a run: the identity a cleanup needs to mark the record and to post a takeover. */
+function isUsableRecord(value) {
+  if (!isRecordValue(value)) return false;
+  const { board, repo, issue, attempt } = value;
+  return (
+    typeof board === 'string' &&
+    board !== '' &&
+    typeof repo === 'string' &&
+    repo !== '' &&
+    Number.isInteger(issue) &&
+    issue > 0 &&
+    Number.isInteger(attempt) &&
+    attempt > 0
+  );
+}
+
+/**
+ * The stored record, throwing when the store read fails or the value is not a usable record; null only when none
+ * exists. A cleanup that must not lose its evidence uses this instead of `readRecord`.
+ */
+export async function readRecordRequired(store, runId) {
+  const value = await store.get(recordKey(runId));
+  const failure = failureOf(value);
+  if (failure !== null) throw new Error(failure);
+  if (value === null) return null;
+  if (!isUsableRecord(value)) throw new Error(`the run record ${runId} is malformed`);
+  return value;
+}
+
+/**
+ * The record with `patch` merged into it; a failed read, a missing or malformed record, or a store that does not take
+ * the update throws, so a cleanup retry still holds the same evidence. Never deletes the entry.
+ */
+export async function patchRecordRequired(store, runId, patch) {
+  const before = await readRecordRequired(store, runId);
+  if (before === null) throw new Error(`the run record ${runId} is missing`);
+  const written = await store.update(recordKey(runId), (prev) => (isRecordValue(prev) ? { ...prev, ...patch } : prev));
+  const failure = failureOf(written);
+  if (failure !== null) throw new Error(failure);
 }
 
 /**

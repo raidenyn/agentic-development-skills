@@ -14,7 +14,7 @@ import {
 import { cancelKey, purposeOf, readCancelEntry } from './cancel.mts';
 import { decodeJson } from './github.mts';
 import { postTakeover } from './owner.mts';
-import { patchRecordRequired, readRecord } from './run-record.mts';
+import { patchRecordRequired, readRecordRequired } from './run-record.mts';
 import { environmentId } from './server.mts';
 import type {
   BoardItem,
@@ -32,6 +32,7 @@ import type {
   ReleaseRead,
   ReleaseSpec,
   ReleaseWrite,
+  RunRecord,
   Store,
   Transition,
 } from './conductor.types.mts';
@@ -521,9 +522,7 @@ async function releaseClaim(
 }
 
 /** The takeover record of an owner's cancel, when the run holds a claim; the record's owner mark lands first. */
-async function postOwnerTakeover(deps: Deps, records: Store, runId: string, ledger: Ledger | null): Promise<void> {
-  const record = await readRecord(records, runId);
-  if (record === null) return;
+async function postOwnerTakeover(deps: Deps, runId: string, ledger: Ledger | null, record: RunRecord): Promise<void> {
   if (!holdsClaim(ledger) && !record.isRestart) return;
   const agent = ledger?.facts?.agent ?? (await agentLogin(deps.gh));
   await postTakeover(
@@ -535,33 +534,47 @@ async function postOwnerTakeover(deps: Deps, records: Store, runId: string, ledg
   );
 }
 
+/** Whether a ledger holds claim evidence worth a record: its facts, a claim intent or a restart's established fields. */
+function hasEvidence(ledger: Ledger | null): boolean {
+  return ledger !== null && (ledger.facts !== null || ledger.intents.length > 0 || ledger.established.length > 0);
+}
+
 /**
- * A cancel that never releases: the record names its purpose or the owner's mark (both throws on a failed store write),
- * the takeover record is posted while the claim evidence is still in place, and only then do the ledger and the entry go.
+ * The end of the cleanup: the record must name the purpose or the owner's mark (a failed read, a missing record or a
+ * failed write throws), the owner's takeover is posted while the claim evidence is still in place, and only then do the
+ * ledger and the cancel entry go. A run with no evidence and no record simply loses its entry.
  */
-async function keepClaim(
+async function finishCleanup(
   deps: Deps,
   store: LedgerStore,
   records: Store,
   runId: string,
   ledger: Ledger | null,
+  record: RunRecord | null,
   purpose: CancelPurpose | null,
-): Promise<'kept'> {
+  outcome: 'nothing' | 'released' | 'kept' | 'kept-ledger',
+): Promise<void> {
+  if (record === null) {
+    if (hasEvidence(ledger)) throw new Error(`the run record ${runId} is missing`);
+    if (outcome !== 'kept-ledger') await store.remove();
+    await records.delete(cancelKey(runId));
+    return;
+  }
   if (purpose !== null) {
     await patchRecordRequired(records, runId, { cancelPurpose: purpose });
   } else {
     await patchRecordRequired(records, runId, { ownerCancel: true });
-    await postOwnerTakeover(deps, records, runId, ledger);
+    await postOwnerTakeover(deps, runId, ledger, record);
   }
-  await store.remove();
+  if (outcome !== 'kept-ledger') await store.remove();
   await records.delete(cancelKey(runId));
-  return 'kept';
 }
 
 /**
  * `onEnd` of a cancelled run: the cancel's purpose decides. `released` runs the release decision; `settled`, `restart`
  * and `stopped` keep the claim with no write; no purpose is the owner's cancel, which keeps the claim and writes the
- * takeover record. A read error throws and leaves the store and the cancel entry as they were.
+ * takeover record. A failed record read, a missing record for a run that holds evidence, or a failed write throws and
+ * leaves the evidence and the cancel entry as they were.
  */
 export async function releaseOnCancel(
   deps: Deps,
@@ -572,13 +585,10 @@ export async function releaseOnCancel(
 ): Promise<'nothing' | 'released' | 'kept' | 'kept-ledger'> {
   const stored = await store.read();
   const ledger = stored === null ? null : decodeLedger(stored);
+  const record = await readRecordRequired(records, runId);
   const purpose = purposeOf(await readCancelEntry(records, runId), reason);
-  if (purpose !== 'released') return keepClaim(deps, store, records, runId, ledger, purpose);
-  const outcome = await releaseClaim(deps, store, ledger);
-  // The purpose is recorded before the entry and the ledger go, so a failed write leaves a retry its reason.
-  await patchRecordRequired(records, runId, { cancelPurpose: purpose });
-  if (outcome !== 'kept-ledger') await store.remove();
-  await records.delete(cancelKey(runId));
+  const outcome = purpose === 'released' ? await releaseClaim(deps, store, ledger) : 'kept';
+  await finishCleanup(deps, store, records, runId, ledger, record, purpose, outcome);
   return outcome;
 }
 

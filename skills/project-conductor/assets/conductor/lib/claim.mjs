@@ -16,7 +16,7 @@ import {
   setText,
 } from './board.mjs';
 import { fail } from './github.mjs';
-import { emptyLedger } from './ledger.mjs';
+import { acquired, emptyLedger } from './ledger.mjs';
 import { launchKey, branchName, runKey } from './run-key.mjs';
 import { answerBrief, applyBrief, continueBrief, loadTemplates, startBrief } from './messages.mjs';
 import { resolveCell } from './models.mjs';
@@ -536,8 +536,6 @@ function withAssignees(read, item, logins) {
 
 /** The reason of a run refused admission, from the look or from the recount at the first claim write. */
 export const NO_SLOT = 'no free slot';
-/** The claim transitions; a run that recorded one of them is already taking its slot. */
-const CLAIM_TRANSITIONS = ['assign', 'status', 'attempt', 'phase', 'branch'];
 
 /** Whether the board holds no free slot on a fresh recount, leaving out this run's item. */
 async function boardIsFull(deps, io, read, facts, input) {
@@ -560,8 +558,10 @@ function assignGuard(deps, facts, done, spec, input) {
       holds('assignees', snapshotOf(item, []), spec.target, null);
     const refused = admission(own ? withAssignees(read, item, facts.before.assignees) : read, input, facts);
     if (refused !== null) return { kind: 'fail', reason: refused };
-    const claiming = CLAIM_TRANSITIONS.some((t) => ledger.intents.includes(t));
-    if (!claiming && io !== undefined && (await boardIsFull(deps, io, read, facts, input))) {
+    // An intent alone is not a claim: only a field at its target with its intent holds the run's slot. A run retried
+    // after recording the assignment intent but before the assignment still recounts.
+    const holdsSlot = item !== undefined && acquired(facts, ledger, item).length > 0;
+    if (!holdsSlot && io !== undefined && (await boardIsFull(deps, io, read, facts, input))) {
       return { kind: 'fail', reason: NO_SLOT };
     }
     const judged = judgeGuard(guardReadOf(read), facts, done, asCurrent(spec));

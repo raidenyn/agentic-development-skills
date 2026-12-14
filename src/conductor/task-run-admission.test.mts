@@ -66,6 +66,19 @@ test('a run paused after the look recounts before its first claim write', async 
   assert.deepEqual(w.gh.writes(), []);
 });
 
+test('an assignment intent alone does not keep a retried run from the recount', async () => {
+  const w = withParallel(runWorld(), 1);
+  const first = await driveWorld(w, { agent: {}, until: 'claim-assign' });
+  assert.deepEqual(first.names, ['record', 'look', 'claim-facts']);
+  // The intent was recorded before a failed assignment; the agent is not assigned.
+  await w.store.update((l) => ({ ...l, intents: [...l.intents, 'assign'] }));
+  w.runs.push(otherRun(8));
+  const d = await driveWorld(w, { agent: {} }, first.journal);
+  assert.deepEqual(d.end, { outcome: 'skipped', reason: 'no free slot' });
+  assert.deepEqual(d.names, ['record', 'look', 'claim-facts', 'claim-assign']);
+  assert.deepEqual(w.gh.writes(), []);
+});
+
 /** The board of a tick: issue 1 of the fixture and issue 2, both Ready, with this server's settings. */
 function tickWorld(): BoardWorld {
   const w = boardWorld();
