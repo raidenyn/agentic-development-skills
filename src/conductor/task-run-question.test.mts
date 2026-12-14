@@ -516,14 +516,48 @@ test('a refused adding intent adds no label and the run still asks', async () =>
   assert.ok(d.names.includes('ask-1'));
 });
 
-test('a refused ownership write after the add stops the run instead of going on under a stale label', async () => {
-  const base = noted();
-  const w = refusing(base, (q) => q.label === 'own');
-  const d = await driveWorld(w, script(QUESTION, { ask: { 'ask-1': ANSWER }, until: 'ask-1' }));
-  assert.deepEqual(d.end, { outcome: 'stopped', reason: LOST_OWNERSHIP });
+test('a refused ownership write still sends the notice and asks, and keeps blocked after the answer', async () => {
+  const w = refusing(noted(), (q) => q.label === 'own');
+  const d = await driveWorld(w, script(QUESTION, { ask: { 'ask-1': ANSWER }, until: 'hold-2-1' }));
+  assert.ok(d.names.includes('question-1-notice'), d.names.join(', '));
+  assert.ok(d.names.includes('ask-1'), d.names.join(', '));
+  assert.equal(sentTexts(w).length, 1);
   assert.deepEqual(labels(w), ['blocked']);
-  assert.ok(!d.names.includes('ask-1'), d.names.join(', '));
+  assert.deepEqual(writes(w, '--remove-label'), []);
+  assert.equal((await readRecord(w.keys, RUN_ID))?.labelDecision, 'kept');
+  assert.deepEqual(d.journal.get('question-1-label'), { label: 'own', lost: LOST_OWNERSHIP });
+  assert.equal((await readQuestion(w.keys, RUN_ID))?.label, 'released');
+  assert.equal(d.names.at(-1), 'guard-2-1');
+  assert.ok(!d.names.includes('turn-2'));
+});
+
+test('a refused ownership write that cannot be released stops the run after the answer', async () => {
+  const w = refusing(noted(), (q) => q.label === 'own' || q.label === 'released');
+  const d = await driveWorld(w, script(QUESTION, { ask: { 'ask-1': ANSWER } }));
+  assert.deepEqual(d.end, { outcome: 'stopped', reason: LOST_RELEASE });
+  assert.deepEqual(labels(w), ['blocked']);
+  assert.deepEqual(writes(w, '--remove-label'), []);
   assert.equal((await readRecord(w.keys, RUN_ID))?.stopCode, 'guard');
+  assert.ok(!d.names.includes('guard-2-1'), d.names.join(', '));
+});
+
+test('a replay whose ownership write and release are both refused stops the run after the answer', async () => {
+  const w = noted();
+  const s = script(QUESTION, { ask: { 'ask-1': ANSWER }, until: 'question-1-label' });
+  const d = await resumed(w, s, (world) => {
+    refusing(world, (q) => q.label !== 'adding');
+    const ledger = world.keys.values.get(`project-conductor/claim/${RUN_ID}`) as Record<string, unknown>;
+    const question = ledger.question as Record<string, unknown>;
+    world.keys.values.set(`project-conductor/claim/${RUN_ID}`, {
+      ...ledger,
+      question: { ...question, label: 'adding', addingAt: SINCE },
+    });
+    world.state.item.issue.labels = ['blocked'];
+    world.state.labelEvents[KEY] = [{ actor: 'o', label: 'blocked', action: 'labeled', createdAt: AFTER }];
+  });
+  assert.deepEqual(d.end, { outcome: 'stopped', reason: LOST_RELEASE });
+  assert.deepEqual(labels(w), ['blocked']);
+  assert.equal((await readRecord(w.keys, RUN_ID))?.labelDecision, 'kept');
 });
 
 test('a refused release stops the run instead of letting the answer turn through a stale own label', async () => {

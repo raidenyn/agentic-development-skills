@@ -394,9 +394,10 @@ function* questionHandshake(ctx: QuestionCtx, q: QuestionResult): Generator<Op, 
   });
   const post = yield* questionCommentStep(ctx, target, q, foreign);
   const label = yield* questionLabelStep(ctx, target, post, foreign, recorded);
-  if (label.lost !== undefined) return { lost: label.lost, label: label.label };
+  // A refused ownership write does not fail the run: the notice and the ask still follow, and the answer turn is kept
+  // from running on a label this run could not release.
   yield* questionNoticeStep(ctx, q, post, label);
-  return { lost: null, label: label.label };
+  return { lost: label.lost ?? null, label: label.label };
 }
 
 /**
@@ -419,16 +420,12 @@ function* answerHandshake(ctx: QuestionCtx, answer: string): Generator<Op, void,
 }
 
 /**
- * The six steps of "Owner question on the issue", then the answer's handshake and the label's release. A handshake whose
- * ownership was not recorded, and a release that could not be written, end the run stopped rather than go on under a
- * label its ledger does not own.
+ * The six steps of "Owner question on the issue", then the answer's handshake and the label's release. A refused ownership
+ * write still sends the notice and asks; when its label could not be released afterwards, the run ends stopped rather than
+ * give the answer turn a label its ledger does not own.
  */
 function* routeQuestion(ctx: QuestionCtx, q: QuestionResult): Generator<Op, AskAnswer | null, unknown> {
   const handshake = yield* questionHandshake(ctx, q);
-  if (handshake.lost !== null) {
-    yield* stopRun(ctx.runId, handshake.lost, 'guard');
-    return null;
-  }
   const a = yield* ask({
     name: `ask-${ctx.ask}`,
     title: `Question from ${ctx.facts.launchKey}`,
@@ -441,8 +438,9 @@ function* routeQuestion(ctx: QuestionCtx, q: QuestionResult): Generator<Op, AskA
     `question-${ctx.ask}-release`,
     async (io) => (await patchQuestion(io.store, ctx.runId, { label: 'released' })) !== null,
   );
-  // A label this run still owns in its ledger is stale from here on: the answer turn's guard must not exempt it.
-  if (handshake.label === 'own' && !released) {
+  // A label this run may still own in its ledger is stale from here on, and the answer turn's guard must not exempt it.
+  const stale = handshake.label === 'own' || handshake.lost !== null;
+  if (stale && !released) {
     yield* stopRun(ctx.runId, LOST_RELEASE, 'guard');
     return null;
   }
