@@ -2,6 +2,7 @@
 import { decodeJson } from './github.mjs';
 import { classify, currentClaim } from './classify.mjs';
 import { attempt, isFailure } from './ops.mjs';
+import { stillOurs } from './preflight.mjs';
 import { organize } from './keeper.mjs';
 import { issueName, launchKeyOf, isPlanningItem, launchSearch, readThreadState } from './repair.mjs';
 import { boardKey } from './run-key.mjs';
@@ -280,6 +281,9 @@ function* withoutThread(ctx, read) {
 function* settleItem(ctx, read, thread, action, detail) {
   const issue = issueName(read.item);
   if (thread.settled) return { issue, action: 'already-settled', detail };
+  // The write's own fresh check: a board that stopped naming this server after Settle decided settles nothing.
+  const ours = yield* attempt(`${settleSubject(ctx, read.item)} ours`, () => stillOurs(ctx.deps, ctx.board.ref.id));
+  if (isFailure(ours) || !ours) return skip(issue, 'the board no longer names this server');
   const outcome = yield* organize(ctx, thread.id, 'settle');
   if (isFailure(outcome)) return unknown(issue, outcome.failed);
   if (outcome === 'undone') return skip(issue, 'thread not settled');

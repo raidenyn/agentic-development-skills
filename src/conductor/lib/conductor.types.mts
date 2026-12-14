@@ -531,7 +531,38 @@ export interface ItemRead {
   agent: string;
   /** The tick's own step-14 decisions, by restart comment id, for a restart the tick finished itself. */
   restartDecisions: { comment: number; decision: 'removed' | 'kept' }[];
+  /** The pause facts of a paused run of the item, read by the tick before it judges it; absent for an ended one. */
+  pause?: PauseInfo | null;
 }
+
+/**
+ * A paused run's pause facts, as `t3 workflow show --json` reports them: the engine's retry count, its next automatic
+ * resume (null once the retries are used up) and the time of the last failed step.
+ */
+export interface PauseInfo {
+  pauses: number;
+  resumesAt: string | null;
+  failedAt: string;
+}
+
+/**
+ * What "Ended and paused runs" decides for one run of the item's current claim that no longer runs: `settle` a closed
+ * item's work, `release` the claim by the leftover release, `explained` by a takeover record or the owner's own stop,
+ * `notice-only` when nothing else may be decided, `gate` the restart gate at once, `stuck` the idle-thread judgement,
+ * `leftover` the release decision alone, and `nothing` when no rule acts.
+ */
+export type EndedVerdict =
+  | 'settle'
+  | 'release'
+  | 'explained'
+  | 'notice-only'
+  | 'gate'
+  | 'stuck'
+  | 'leftover'
+  | 'nothing';
+
+/** What a leftover release came to on this tick: released, finished and kept for the owner, or unfinished. */
+export type LeftoverOutcome = 'released' | 'kept' | 'pending';
 
 /** One `Taken over by the owner.` record: the comment's id, its attempt and the run it names, when it names one. */
 export interface Takeover {

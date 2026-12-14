@@ -69,6 +69,16 @@ export async function threadShow(t3, id, messages = 4) {
   };
 }
 
+/** The pause facts of one paused run, as `t3 workflow show --json` reports them; null when the answer lacks them. */
+export async function pauseOf(t3, runId) {
+  const name = 't3 workflow show';
+  const body = decodeJson(name, await t3(['workflow', 'show', runId, '--json']));
+  const pauses = typeof body?.pauses === 'number' && Number.isInteger(body.pauses) ? body.pauses : null;
+  const failedAt = typeof body?.updatedAt === 'string' && body.updatedAt !== '' ? body.updatedAt : null;
+  if (pauses === null || failedAt === null) return null;
+  return { pauses, resumesAt: typeof body?.resumesAt === 'string' ? body.resumesAt : null, failedAt };
+}
+
 /** The ids of the active threads of the project folder whose title is exactly `title`. */
 export async function threadsTitled(t3, folder, title) {
   const name = 't3 thread list';

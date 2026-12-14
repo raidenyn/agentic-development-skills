@@ -12,6 +12,7 @@ import {
 import { classify, threadMissing } from './classify.mts';
 import { fail } from './github.mts';
 import { attempt, isFailure } from './ops.mts';
+import { stillOurs } from './preflight.mts';
 import { readProjectEntry } from './projects.mts';
 import { launchKey, boardKey } from './run-key.mts';
 import { threadShow } from './server.mts';
@@ -33,6 +34,8 @@ const TASK_KEY = /^<!-- task: [a-z0-9-]+\/[a-z0-9-]+\/[0-9]+ -->$/;
 const PLAN_KEY = /^<!-- plan: [a-z0-9-]+\/[a-z0-9-]+ -->$/;
 /** The label that keeps an item out of Repair. */
 const BLOCKED = 'blocked';
+/** Why a write is refused: the board stopped naming this server after the phase decided. */
+const NAMES_OTHER_SERVER = 'the board no longer names this server';
 /** The launch-key search's page size; an answer this full may hide more matches. */
 const SEARCH_LIMIT = 50;
 
@@ -239,6 +242,7 @@ function* recordThread(ctx: TickCtx, read: ItemRead, threadId: string): Generato
   if ('gap' in fields) return { issue, action: 'unknown', detail: fields.gap };
   const ref = { repo: item.content.repository.nameWithOwner, issue: item.content.number, projectId: ctx.board.ref.id };
   const written = yield* attempt(`${repairSubject(ctx, item)} record`, async () => {
+    if (!(await stillOurs(ctx.deps, ctx.board.ref.id))) throw new Error(NAMES_OTHER_SERVER);
     await setText(ctx.deps.gh, { itemId: item.id, projectId: ctx.board.ref.id }, fields.runThread, threadId);
     await readBack(ctx.deps.gh, ref, (shown) => (shown.runThread?.text ?? '') === threadId, 'run-thread');
     return true;
@@ -391,6 +395,8 @@ function* release(ctx: TickCtx, read: ItemRead, branch: string | null): Generato
   for (const entry of releaseWrites(ctx, read, branch)) {
     if (!entry.needed) continue;
     const done = yield* attempt(`${repairSubject(ctx, item)} release ${entry.what}`, async () => {
+      // The write's own fresh check: a board that stopped naming this server after the board read writes nothing.
+      if (!(await stillOurs(ctx.deps, ctx.board.ref.id))) throw new Error(NAMES_OTHER_SERVER);
       await entry.write();
       await entry.back();
       return true;

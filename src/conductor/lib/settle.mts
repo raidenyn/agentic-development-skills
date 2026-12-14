@@ -1,6 +1,7 @@
 import { decodeJson } from './github.mts';
 import { classify, currentClaim } from './classify.mts';
 import { attempt, isFailure } from './ops.mts';
+import { stillOurs } from './preflight.mts';
 import { organize } from './keeper.mts';
 import { issueName, launchKeyOf, isPlanningItem, launchSearch, readThreadState } from './repair.mts';
 import { boardKey } from './run-key.mts';
@@ -313,6 +314,9 @@ function* settleItem(
 ): Generator<Op, SettleResult, unknown> {
   const issue = issueName(read.item);
   if (thread.settled) return { issue, action: 'already-settled', detail };
+  // The write's own fresh check: a board that stopped naming this server after Settle decided settles nothing.
+  const ours = yield* attempt(`${settleSubject(ctx, read.item)} ours`, () => stillOurs(ctx.deps, ctx.board.ref.id));
+  if (isFailure(ours) || !ours) return skip(issue, 'the board no longer names this server');
   const outcome = yield* organize(ctx, thread.id, 'settle');
   if (isFailure(outcome)) return unknown(issue, outcome.failed);
   if (outcome === 'undone') return skip(issue, 'thread not settled');

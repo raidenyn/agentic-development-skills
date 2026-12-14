@@ -367,6 +367,16 @@ const MADE: Record<
   r6: (a, f) => holds('assignees', a, f.before.assignees, null),
 };
 
+/**
+ * Whether a fresh read shows the write's field already at the target it would make, so the write need not be made: an
+ * agent the owner already unassigned, a branch that is already gone, a Status already cleared.
+ */
+export function releaseMade(write: ReleaseWrite, ledger: Ledger, read: ReleaseRead, at: string): boolean {
+  const facts = ledger.facts;
+  if (facts === null || read.item === null || read.item.id !== facts.itemId) return false;
+  return MADE[write](actualOf(read.item), facts, read.branchHead, { write, state: 'started', at });
+}
+
 /** A started write: done when its field is at the target this write made, retry at its exact before-state, else keep. */
 export function resumeState(entry: ReleaseEntry, ledger: Ledger, read: ReleaseRead): 'done' | 'retry' | 'keep' {
   const { facts } = ledger;
@@ -428,6 +438,11 @@ const RELEASE_WRITES: Record<ReleaseWrite, (gh: Caller, f: ClaimFacts) => Promis
   r6: (gh, f) => removeAgent(gh, f.repo, f.issue, f.agent),
 };
 
+/** One release write of the D6 table as a program call: the tick's leftover release makes the same write. */
+export function applyReleaseWrite(gh: Caller, facts: ClaimFacts, write: ReleaseWrite): Promise<void> {
+  return RELEASE_WRITES[write](gh, facts);
+}
+
 /** Replaces the entry of `write` with one in `state`; after `r4b` done, `stamp` becomes the release stamp. */
 function record(write: ReleaseWrite, state: ReleaseEntry['state'], at: string, stamp?: string | null) {
   return (l: Ledger): Ledger => {
@@ -440,7 +455,7 @@ const doneStamp = (write: ReleaseWrite, snap: ClaimSnapshot): string | null | un
   write === 'r4b' ? snap.statusStamp : undefined;
 
 /** The write's field at the target this write made, on a reread (and the branch's remote head for `r1`). */
-async function readBackRelease(deps: Deps, facts: ClaimFacts, entry: ReleaseEntry): Promise<ClaimSnapshot> {
+export async function readBackRelease(deps: Deps, facts: ClaimFacts, entry: ReleaseEntry): Promise<ClaimSnapshot> {
   const head = entry.write === 'r1' ? await remoteHead(deps.gh, facts.repo, facts.branch) : null;
   const made = (item: BoardItem) => MADE[entry.write](actualOf(item), facts, head, entry);
   return actualOf(await readBack(deps.gh, facts, made, entry.write));

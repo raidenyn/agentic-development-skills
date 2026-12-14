@@ -3,6 +3,7 @@ import { cancelWith } from './cancel.mts';
 import { openRun } from './classify.mts';
 import { CommandError, fail } from './github.mts';
 import { attempt, isFailure } from './ops.mts';
+import { stillOurs } from './preflight.mts';
 import { boardKey } from './run-key.mts';
 import type { BoardItem, Caller, Op, StopStep, TickCtx } from './conductor.types.mts';
 
@@ -86,6 +87,9 @@ export function* writeStop(
   const issue = item.content.number;
   // The step's own name keeps a Repair stop and a Settle stop of one item apart in one tick.
   const subject = `stop ${step} ${repo}#${issue} ${boardKey(ctx.board.ref.url)}`;
+  // The stop's fresh check: a board that stopped naming this server after Repair decided drives no write.
+  const ours = yield* attempt(`${subject} ours`, () => stillOurs(ctx.deps, ctx.board.ref.id));
+  if (isFailure(ours) || !ours) return 'refused';
   if ((yield* stopOpenRun(ctx, item, subject)) === 'failed') return 'refused';
   if ((yield* ensureLabel(ctx, repo, subject)) === 'refused') return 'refused';
   const ref = { repo, issue, projectId: ctx.board.ref.id };

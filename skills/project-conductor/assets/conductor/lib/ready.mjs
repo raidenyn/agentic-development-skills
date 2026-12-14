@@ -1,6 +1,7 @@
 // Generated from src/conductor/lib/ready.mts by scripts/build.mts. Do not edit.
 import { agentLogin, launchKeyThreads, readBoardItems } from './board.mjs';
 import { attempt, isFailure, startRun } from './ops.mjs';
+import { stillOurs } from './preflight.mjs';
 import { readProjectEntry } from './projects.mjs';
 import { boardKey, canonicalBoard, launchKey, runKey } from './run-key.mjs';
 import { gapMessage, parseSettings } from './settings.mjs';
@@ -393,6 +394,12 @@ function* startOne(ctx, item, project, runs, records) {
   if (threads.length > 0) return { kind: 'skipped', reason: `taken:thread:${threads.join(',')}` };
   const read = tryRead(runs, records, item);
   if (read.kind === 'held') return { kind: 'skipped', reason: read.reason };
+  // The start's own fresh check: a board that stopped naming this server after the preflight starts no run.
+  const ours = yield* attempt(`start-ours ${itemName(item)} ${boardKey(ctx.board.ref.url)}`, () =>
+    stillOurs(ctx.deps, ctx.board.ref.id),
+  );
+  if (isFailure(ours)) return ours;
+  if (!ours) return { kind: 'skipped', reason: 'the board no longer names this server' };
   const payload = payloadOf(ctx, item, project);
   const key = runKey(payload, read.value);
   const answer = yield* startRun(`start ${itemName(item)} ${boardKey(ctx.board.ref.url)}`, {

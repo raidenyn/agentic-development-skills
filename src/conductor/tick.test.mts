@@ -10,6 +10,7 @@ import {
 import type { FakeBoard, FakeItem, FakeItemOver } from '../../tests/support/conductor/fake-github.mts';
 import { fakeItem } from '../../tests/support/conductor/fake-github.mts';
 import { fakeCaller } from '../../tests/support/conductor/fakes.mts';
+import { readBoardItems } from './lib/board.mts';
 import type { BoardResult, Op, RunEnd, TickInput } from './lib/conductor.types.mts';
 import { isFailure, listRuns, within } from './lib/ops.mts';
 import { boardPool, runKey } from './lib/run-key.mts';
@@ -36,6 +37,8 @@ const repo = (w: BoardWorld): string => w.state.repo.nameWithOwner;
 function world(): BoardWorld {
   const w = boardWorld();
   w.state.readme = README;
+  // GitHub's own stamp of a write is newer than the tick's clock: the release's renewed Ready is its own.
+  w.state.now = '2026-12-13T07:00:02Z';
   w.store.values.set(KEEPER_KEY, { folder: '/keeper' });
   w.store.values.set(`${PROJECT}${repo(w)}`, { folder: '/work/r' });
   return w;
@@ -693,4 +696,132 @@ test('a half-made claim is released by Repair, and Start judges it Ready on the 
     results[0]?.start?.started.map((line) => line.issue),
     [`${repo(w)}#1`],
   );
+});
+
+// ---- Reconcile and the leftover release on the tick (tasks.md 6.4 to 6.8) ----
+
+test('Run saw the unassignment first: the tick releases the empty claim through the tick itself', async () => {
+  const w = world();
+  const item = w.state.item;
+  item.issue.body = '<!-- task: o/rfc/1 -->';
+  // The run's own guard found the agent unassigned after its claim writes and before the thread: the owner had
+  // already unassigned it, so nothing is left assigned and the claim is empty.
+  item.issue.assignees = [];
+  item.fields.status = { name: 'In progress', updatedAt: READY_STAMP };
+  item.fields.attempt = { number: 1 };
+  item.fields.runPhase = { name: 'plan' };
+  w.runs.set('run-old', {
+    id: 'run-old',
+    workflow: TASK_WORKFLOW,
+    key: `${repo(w)}#1 attempt 1 ready ${READY_STAMP}`,
+    title: `${repo(w)}#1 attempt 1`,
+    status: 'stopped',
+    tags: [boardUrl(w)],
+    startedAt: READY_STAMP,
+    endedAt: READY_STAMP,
+    end: { outcome: 'stopped', reason: 'the guard found the agent unassigned' },
+  });
+  const board = await readBoardItems(w.deps, boardUrl(w));
+  const record = {
+    board: boardUrl(w),
+    repo: repo(w),
+    issue: item.issue.number,
+    attempt: 1,
+    ready: READY_STAMP,
+    launchKey: `${repo(w)}#${item.issue.number} attempt 1`,
+    facts: {
+      itemId: item.id,
+      issueId: item.issue.id,
+      projectId: board.ref.id,
+      repo: repo(w),
+      owner: w.state.repo.owner,
+      issue: item.issue.number,
+      attempt: 1,
+      agent: 'agent-bot',
+      defaultBranch: w.state.repo.defaultBranch,
+      branch: 'feat/1-greet',
+      launchKey: `${repo(w)}#${item.issue.number} attempt 1`,
+      project: '/work/r',
+      fields: board.fields,
+      revision: { bodySha256: 'sha', lastEditId: null },
+      before: {
+        assignees: [],
+        status: 'Ready',
+        statusStamp: READY_STAMP,
+        attempt: null,
+        runPhase: null,
+        runThread: null,
+        branches: [],
+      },
+    },
+    acquired: ['assign', 'status', 'attempt', 'phase'],
+    isRestart: false,
+    claim: 'complete',
+    outcome: 'stopped',
+    stopCode: 'guard',
+  };
+  w.store.values.set('project-conductor/run/run-old', record);
+
+  const results = await driveOne(w, { trigger: 'timer' });
+
+  // Reconcile saw the ended run of the current claim and released the empty claim before Start judged the item Ready.
+  assert.ok(results[0]?.phases.includes('reconcile'));
+  assert.equal(item.fields.status?.name, 'Ready');
+  assert.notEqual(item.fields.status?.updatedAt, READY_STAMP);
+  assert.equal(item.fields.attempt, null);
+  assert.equal(item.fields.runPhase, null);
+  assert.deepEqual(item.issue.assignees, []);
+  // The release finished, so the sweep at the end of the board's part deleted the record it no longer needs.
+  assert.deepEqual(results[0]?.phases.slice(-2), ['missed-event', 'sweep']);
+  assert.equal(w.store.values.get('project-conductor/run/run-old'), undefined);
+  // The release made the item Ready on the read after Repair, so Start launched it under the new stamp.
+  assert.equal(w.runs.size, 2);
+});
+
+test('Tick waits for a cancelled run: the cancel ends inside the lock and the board goes on', async () => {
+  const w = world();
+  const item = w.state.item;
+  item.issue.body = '<!-- task: o/rfc/1 -->';
+  item.issue.assignees = ['agent-bot'];
+  item.fields.status = { name: 'Backlog', updatedAt: READY_STAMP };
+  item.fields.attempt = { number: 1 };
+  item.fields.runPhase = { name: 'plan' };
+  const open = {
+    id: 'run-open',
+    workflow: TASK_WORKFLOW,
+    key: `${repo(w)}#1 attempt 1 ready ${READY_STAMP}`,
+    title: `${repo(w)}#1 attempt 1`,
+    status: 'running' as const,
+    tags: [boardUrl(w)],
+    startedAt: READY_STAMP,
+    end: null,
+  };
+  w.runs.set('run-open', open);
+  w.store.values.set('project-conductor/run/run-open', {
+    board: boardUrl(w),
+    repo: repo(w),
+    issue: item.issue.number,
+    attempt: 1,
+    ready: READY_STAMP,
+    launchKey: `${repo(w)}#${item.issue.number} attempt 1`,
+    acquired: ['assign', 'status', 'attempt', 'phase'],
+    isRestart: false,
+    claim: 'complete',
+  });
+
+  const driven = await driveBoard(w, [() => tick({ trigger: 'timer' }, 'run-1', w.deps)]);
+  const end = driven.scripts[0]?.end as Extract<RunEnd, { results: BoardResult[] }>;
+
+  assert.equal(end.outcome, 'completed');
+  // The run is cancelled with the purpose the table recorded, and the tick waited for it to end inside the lock.
+  assert.equal(open.status, 'cancelled');
+  const names = w.cos.get('script-1')?.names ?? [];
+  assert.ok(
+    names.some((name) => name.includes('cancel-released') && name.endsWith('wait-runs-0')),
+    names.join('\n'),
+  );
+  // The cancel entry went with the sweep, and the board's part was not paused inside the lock.
+  assert.equal(w.store.values.get('project-conductor/cancel/run-open'), undefined);
+  assert.equal(w.cos.get('script-1')?.done, true);
+  assert.deepEqual(end.results[0]?.phases.slice(-2), ['missed-event', 'sweep']);
 });

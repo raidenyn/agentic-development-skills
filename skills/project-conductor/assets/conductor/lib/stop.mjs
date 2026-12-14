@@ -4,6 +4,7 @@ import { cancelWith } from './cancel.mjs';
 import { openRun } from './classify.mjs';
 import { CommandError, fail } from './github.mjs';
 import { attempt, isFailure } from './ops.mjs';
+import { stillOurs } from './preflight.mjs';
 import { boardKey } from './run-key.mjs';
 
 /** The label a stop puts on the issue. */
@@ -80,6 +81,9 @@ export function* writeStop(ctx, item, reason, command, step = 'Repair') {
   const issue = item.content.number;
   // The step's own name keeps a Repair stop and a Settle stop of one item apart in one tick.
   const subject = `stop ${step} ${repo}#${issue} ${boardKey(ctx.board.ref.url)}`;
+  // The stop's fresh check: a board that stopped naming this server after Repair decided drives no write.
+  const ours = yield* attempt(`${subject} ours`, () => stillOurs(ctx.deps, ctx.board.ref.id));
+  if (isFailure(ours) || !ours) return 'refused';
   if ((yield* stopOpenRun(ctx, item, subject)) === 'failed') return 'refused';
   if ((yield* ensureLabel(ctx, repo, subject)) === 'refused') return 'refused';
   const ref = { repo, issue, projectId: ctx.board.ref.id };

@@ -1,4 +1,4 @@
-import { readBoardHead, readBoardItems, readRepo } from './board.mts';
+import { readBoardHead, readBoardItems, readReadmeById, readRepo } from './board.mts';
 import { resolveCell } from './models.mts';
 import { repositoriesOf } from './projects.mts';
 import { environmentId } from './server.mts';
@@ -45,6 +45,18 @@ async function repositoryGaps(deps: Deps, repos: string[]): Promise<RepoGaps[]> 
 export async function identityHolds(deps: Deps, readme: string): Promise<boolean> {
   const env = await thisServer(deps);
   return env !== null && namesServer(parseSettings(readme).settings, env);
+}
+
+/**
+ * Whether the board still names this server, read again by its node id: the fresh check the tick makes in the step of a
+ * write, so a board renamed after a phase decided still drives no write.
+ */
+export async function stillOurs(deps: Deps, projectId: string): Promise<boolean> {
+  try {
+    return await identityHolds(deps, await readReadmeById(deps.gh, projectId));
+  } catch {
+    return false;
+  }
 }
 
 /** The gaps of the models the board needs: the plan and implement cells, by conductor-workflow's resolver. */

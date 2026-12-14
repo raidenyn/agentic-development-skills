@@ -1,5 +1,5 @@
 // Generated from src/conductor/lib/preflight.mts by scripts/build.mts. Do not edit.
-import { readBoardHead, readBoardItems, readRepo } from './board.mjs';
+import { readBoardHead, readBoardItems, readReadmeById, readRepo } from './board.mjs';
 import { resolveCell } from './models.mjs';
 import { repositoriesOf } from './projects.mjs';
 import { environmentId } from './server.mjs';
@@ -45,6 +45,18 @@ async function repositoryGaps(deps, repos) {
 export async function identityHolds(deps, readme) {
   const env = await thisServer(deps);
   return env !== null && namesServer(parseSettings(readme).settings, env);
+}
+
+/**
+ * Whether the board still names this server, read again by its node id: the fresh check the tick makes in the step of a
+ * write, so a board renamed after a phase decided still drives no write.
+ */
+export async function stillOurs(deps, projectId) {
+  try {
+    return await identityHolds(deps, await readReadmeById(deps.gh, projectId));
+  } catch {
+    return false;
+  }
 }
 
 /** The gaps of the models the board needs: the plan and implement cells, by conductor-workflow's resolver. */

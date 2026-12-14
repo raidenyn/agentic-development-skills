@@ -18,6 +18,7 @@ import type {
   WebhookRequest,
 } from './lib/conductor.types.mts';
 import { readItems } from './lib/classify.mts';
+import { reconcile, sweepRecords } from './lib/reconcile.mts';
 import { attempt, isFailure, skip, within } from './lib/ops.mts';
 import { identityHolds, preflight } from './lib/preflight.mts';
 import { repair } from './lib/repair.mts';
@@ -332,7 +333,7 @@ function* settlePhase(ctx: TickCtx): Generator<Op, Phase, unknown> {
 /** Reconcile, Stuck, Start and Parked in the spec's order; Stuck and Start never run on an ended board. */
 function* laterPhases(ctx: TickCtx, result: BoardResult, ended: boolean): Generator<Op, StoreFailure | null, unknown> {
   const later: [string, boolean, () => Generator<Op, Phase, unknown>][] = [
-    ['reconcile', true, () => reconcile(ctx)],
+    ['reconcile', true, () => reconcilePhase(ctx)],
     ['stuck', !ended, () => stuckAndRestart(ctx)],
     ['start', !ended, () => startPhase(ctx, result)],
     ['parked', true, () => parked(ctx)],
@@ -409,10 +410,15 @@ function* boardWork(board: BoardRef, input: TickInput, runId: string, deps: Deps
   if (isFailure(end)) return failed(result, end);
   // A board whose part stopped early is swept by the next tick, not this one.
   if (end === 'stopped') return result;
-  const swept = yield* sweepRecords(ctx);
-  if (isFailure(swept)) return failed(result, swept);
+  yield* sweepRecords(ctx);
   result.phases.push('sweep');
   return result;
+}
+
+/** Reconcile's phase: the owner table and the ended runs, which answer nothing of their own. */
+function* reconcilePhase(ctx: TickCtx): Generator<Op, Phase, unknown> {
+  yield* reconcile(ctx);
+  return undefined;
 }
 
 /** Task 15 fills the gate in: no item is gated for a restart yet, so the gate yields nothing. */
@@ -422,9 +428,6 @@ function gateStub(): (item: BoardItem) => Generator<Op, void, unknown> {
 
 /** Task 15 fills Stuck in: nothing is judged dead yet, so every item is `unknown`. */
 const notJudged: TickCtx['stuck'] = () => 'unknown';
-
-/** Task 14 replaces this: the owner table over the board's open runs and the leftover releases. */
-export function* reconcile(_ctx: TickCtx): Generator<Op, undefined, unknown> {}
 
 /** Task 15 replaces this: Stuck's judgement and the restart gate. */
 export function* stuckAndRestart(_ctx: TickCtx): Generator<Op, undefined, unknown> {}
@@ -449,6 +452,3 @@ export function* missedEvent(ctx: TickCtx): Generator<Op, boolean, unknown> {
   const missed = yield* attempt(phaseName(ctx.board.ref.url, 'missed-event'), async () => false);
   return missed === true;
 }
-
-/** Task 14 replaces this: the cancel entries of ended runs and the run records the item no longer holds. */
-export function* sweepRecords(_ctx: TickCtx): Generator<Op, undefined, unknown> {}
