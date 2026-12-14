@@ -494,6 +494,43 @@ test('readBoardItems reports pull request and draft items without making them it
   ]);
 });
 
+test('readBoardItems skips a null node of a page', async () => {
+  const facts = JSON.parse(fixture('reread.json')).data.repository.issue;
+  const { projectItems: _items, ...content } = facts;
+  const node = {
+    id: 'PVTI_null_page',
+    type: 'ISSUE',
+    isArchived: false,
+    status: { name: 'Backlog', updatedAt: '2026-12-13T04:19:46Z' },
+    phase: null,
+    runPhase: null,
+    attempt: null,
+    runThread: null,
+    content,
+  };
+  const page = JSON.stringify({
+    data: {
+      owner: {
+        projectV2: {
+          readme: 'r',
+          items: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [null, node] },
+        },
+      },
+    },
+  });
+  const gh = fakeCaller([
+    [/^project view /, { stdout: PROJECT }],
+    [/^api graphql /, { stdout: page }],
+    [/^project field-list /, { stdout: fixture('fields.json') }],
+  ]);
+  const read = await readBoardItems(depsOf(gh), PRIMARY);
+  assert.deepEqual(
+    read.items.map((i) => i.content.number),
+    [1],
+  );
+  assert.deepEqual(read.others, []);
+});
+
 test('readBoardItems carries the board fields, or the whole-board gap', async () => {
   const fields = (await readBoardItems(depsOf(fakeGitHub(boardState())), PRIMARY)).fields;
   assert.ok('status' in fields);

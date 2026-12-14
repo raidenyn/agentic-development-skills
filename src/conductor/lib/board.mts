@@ -320,8 +320,10 @@ async function readBoardPage(
   const project = decodeGraphql(name, await gh(page)).owner?.projectV2;
   if (project === null || project === undefined) throw new CommandError(`${name}: the board was not found`);
   if (!Array.isArray(project.items?.nodes)) throw new CommandError(`${name}: unexpected answer`);
-  const items = project.items.nodes.map(toBoardItem).filter((i: BoardItem | null): i is BoardItem => i !== null);
-  const others = project.items.nodes.filter((n: any) => n?.content?.__typename !== 'Issue').map(toBoardOther);
+  // GitHub may answer a hole in a page as null; a null node holds no item to read or report.
+  const nodes = project.items.nodes.filter((n: any) => typeof n === 'object' && n !== null);
+  const items = nodes.map(toBoardItem).filter((i: BoardItem | null): i is BoardItem => i !== null);
+  const others = nodes.filter((n: any) => n?.content?.__typename !== 'Issue').map(toBoardOther);
   return {
     items,
     others,
