@@ -102,11 +102,14 @@ test('edit of an installed copy is not linted', () => {
   assert.ok(!editChecks('.agents/harness/verify-gate/cli.mjs').some((c) => c[0] === BIOME));
 });
 
-test('FULL_CHECKS is the full list and contains the full check', () => {
-  assert.ok(FULL_CHECKS.some((c) => c.join(' ') === 'pnpm run check'));
+test('FULL_CHECKS is the full list: the full check without the integration tests', () => {
   assert.deepEqual(FULL_CHECKS, [
     ['node', 'scripts/skills.mts', 'validate'],
-    ['pnpm', 'run', 'check'],
+    ['node', 'scripts/build.mts', '--check'],
+    ['pnpm', 'run', 'typecheck'],
+    ['pnpm', 'run', 'lint'],
+    ['pnpm', 'run', 'test:unit'],
+    ['node', 'scripts/harness-contract.mts', 'check'],
     ['node', '.agents/harness/hook-runtime/cli.mjs', 'check'],
     ['node', '.agents/harness/verify-gate/cli.mjs', 'check'],
     ['node', '.agents/harness/hooked-rules/cli.mjs', 'check'],
@@ -115,7 +118,7 @@ test('FULL_CHECKS is the full list and contains the full check', () => {
     POINTER_CHECK,
     INSTRUCTION_LINT,
   ]);
-  assert.ok(!FULL_CHECKS.some((c) => c.join(' ') === 'pnpm test'));
+  assert.ok(!FULL_CHECKS.some((c) => /^pnpm (run )?(check|test|test:integration)$/.test(c.join(' '))));
 });
 
 test('edit of a rule file or AGENTS.md runs the pointer check', () => {
