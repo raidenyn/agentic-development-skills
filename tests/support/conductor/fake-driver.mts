@@ -544,6 +544,15 @@ function boardT3(world: ThreadWorld) {
         return {};
       },
     ],
+    [
+      /^thread archive (\S+)$/,
+      (args) => {
+        const thread = world.threads.get(args[2]!);
+        if (thread === undefined) return { code: 1, stderr: `thread ${args[2]} not found` };
+        thread.archived = true;
+        return {};
+      },
+    ],
     [/^workflow hooks --json$/, () => ({ stdout: JSON.stringify(world.hookPaths) })],
   ]);
 }

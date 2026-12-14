@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fakeCaller } from '../../../tests/support/conductor/fakes.mts';
-import { boardState, fakeGitHub, fakeItem } from '../../../tests/support/conductor/fake-github.mts';
+import { boardState, fakeGitHub, fakeItem, issueKey } from '../../../tests/support/conductor/fake-github.mts';
 import {
   addLabel,
   agentLogin,
@@ -443,19 +443,54 @@ test('readBoardItems marks a board truncated when a nested list holds more entri
   assert.equal(read.items[0]!.content.assignees.nodes.length, 10);
 });
 
-test('readBoardItems reads the milestones of every repository of the board', async () => {
+test('readBoardItems names only the milestones that hold an item, each with its own repository', async () => {
   const state = boardState();
-  state.boards[0]!.items.push(fakeItem(2, { issue: { repository: 'other/repo' } }));
+  state.item.issue.milestone = { number: 7, state: 'OPEN' };
+  state.boards[0]!.items.push(
+    fakeItem(2, { issue: { repository: 'other/repo', milestone: { number: 7, state: 'CLOSED' } } }),
+  );
+  state.boards[0]!.items.push(fakeItem(3));
   state.milestones[REPO] = [
-    { title: 'v1', state: 'open' },
-    { title: 'v0', state: 'closed' },
+    { number: 7, title: 'v7', state: 'open' },
+    { number: 8, title: 'unrelated', state: 'open' },
   ];
-  state.milestones['other/repo'] = [{ title: 'ship', state: 'open' }];
+  state.milestones['other/repo'] = [{ number: 7, title: 'ship 7', state: 'closed' }];
   const read = await readBoardItems(depsOf(fakeGitHub(state)), PRIMARY);
   assert.deepEqual(read.milestones, [
-    { title: 'v1', open: true },
-    { title: 'v0', open: false },
-    { title: 'ship', open: true },
+    { title: 'v7', open: true },
+    { title: 'ship 7', open: false },
+  ]);
+});
+
+test('readBoardItems finds a milestone title on a later page', async () => {
+  const state = boardState();
+  state.item.issue.milestone = { number: 101, state: 'OPEN' };
+  state.milestones[REPO] = Array.from({ length: 101 }, (_, i) => ({
+    number: i + 1,
+    title: `m${i + 1}`,
+    state: i + 1 === 101 ? 'open' : 'closed',
+  }));
+  const gh = fakeGitHub(state);
+  const read = await readBoardItems(depsOf(gh), PRIMARY);
+  assert.deepEqual(read.milestones, [{ title: 'm101', open: true }]);
+  const pages = gh.calls.filter((call) => call.includes('/milestones?'));
+  assert.equal(pages.length, 2);
+  assert.match(pages[0]!, /page=1/);
+  assert.match(pages[1]!, /page=2/);
+});
+
+test('readBoardItems reports pull request and draft items without making them items', async () => {
+  const state = boardState();
+  state.boards[0]!.items.push(fakeItem(2, { type: 'PULL_REQUEST', issue: { repository: 'other/repo' } }));
+  state.boards[0]!.items.push(fakeItem(3, { type: 'DRAFT_ISSUE' }));
+  const read = await readBoardItems(depsOf(fakeGitHub(state)), PRIMARY);
+  assert.deepEqual(
+    read.items.map((i) => i.content.number),
+    [1],
+  );
+  assert.deepEqual(read.others, [
+    { id: 'PVTI_item_2', type: 'PULL_REQUEST', isArchived: false, repo: 'other/repo', number: 2 },
+    { id: 'PVTI_item_3', type: 'DRAFT_ISSUE', isArchived: false, repo: null, number: null },
   ]);
 });
 
@@ -469,7 +504,7 @@ test('readBoardItems carries the board fields, or the whole-board gap', async ()
 
 test('readComments reads the issue comments and postComment returns the new id', async () => {
   const state = boardState();
-  state.issueComments[1] = [{ id: 5, author: 'o', body: 'hi', createdAt: NOW }];
+  state.issueComments[issueKey(REPO, 1)] = [{ id: 5, author: 'o', body: 'hi', createdAt: NOW }];
   const gh = fakeGitHub(state);
   const deps = depsOf(gh);
   assert.deepEqual(await readComments(deps, REPO, 1), [{ id: 5, author: 'o', body: 'hi', createdAt: NOW }]);
@@ -508,13 +543,13 @@ test('readComments keeps the comments it can decode and a missing author as empt
 
 test('readLabelEvents maps the label events and is null when unreadable or a full page', async () => {
   const state = boardState();
-  state.labelEvents[1] = [
+  state.labelEvents[issueKey(REPO, 1)] = [
     { actor: 'agent-bot', label: 'blocked', action: 'labeled', createdAt: NOW },
     { actor: 'o', label: 'blocked', action: 'unlabeled', createdAt: NOW },
   ];
   const gh = fakeGitHub(state);
-  assert.deepEqual(await readLabelEvents(depsOf(gh), REPO, 1), state.labelEvents[1]);
-  state.labelEventsBroken = [1];
+  assert.deepEqual(await readLabelEvents(depsOf(gh), REPO, 1), state.labelEvents[issueKey(REPO, 1)]);
+  state.labelEventsBroken = [issueKey(REPO, 1)];
   assert.equal(await readLabelEvents(depsOf(gh), REPO, 1), null);
   const full = Array.from({ length: 100 }, () => ({
     event: 'labeled',

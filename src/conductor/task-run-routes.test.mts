@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { FakePr } from '../../tests/support/conductor/fake-github.mts';
+import { type FakePr, issueKey } from '../../tests/support/conductor/fake-github.mts';
 import {
   BRANCH,
   type Driven,
@@ -140,7 +140,7 @@ test('the choice take over records it, posts the record and ends stopped', async
   assert.equal(record?.takeover, true);
   assert.equal(record?.stopCode, 'takeover');
   assert.deepEqual(
-    w.state.issueComments[7]?.map((c) => c.body),
+    w.state.issueComments[issueKey(w.state.repo.nameWithOwner, 7)]?.map((c) => c.body),
     ['Taken over by the owner.\nAttempt: 1.\nRun: run-1.'],
   );
   assert.equal(d.end?.outcome, 'stopped');

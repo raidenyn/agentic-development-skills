@@ -82,3 +82,15 @@ test('the board world sends a thread message, titles its threads and lists the h
   assert.deepEqual(JSON.parse((await world.t3(['workflow', 'hooks', '--json'])).stdout), world.hookPaths);
   assert.equal((await world.t3(['thread', 'send', 'absent', '-'], { input: 'x' })).code, 1);
 });
+
+test('the board world archives a thread and refuses one it does not hold', async () => {
+  const world = boardWorld();
+  world.threads.set('board', fakeThread({ id: 'board' }));
+  const archived = await world.t3(['thread', 'archive', 'board']);
+  assert.equal(archived.code, 0);
+  assert.equal((await threadShow(world.t3, 'board')).archived, true);
+  const missing = await world.t3(['thread', 'archive', 'absent']);
+  assert.equal(missing.code, 1);
+  assert.match(missing.stderr, /not found/);
+  assert.equal(world.threads.get('board')!.archived, true);
+});

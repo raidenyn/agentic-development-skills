@@ -252,6 +252,19 @@ function toBoardItem(node) {
   };
 }
 
+/** One item that is not an issue, with the identity a report names it by; a draft item has no repository or number. */
+function toBoardOther(node) {
+  const content = node?.content;
+  const repo = content?.repository?.nameWithOwner;
+  return {
+    id: String(node.id),
+    type: String(node.type),
+    isArchived: node.isArchived === true,
+    repo: typeof repo === 'string' ? repo : null,
+    number: typeof content?.number === 'number' ? content.number : null,
+  };
+}
+
 /** The cursor of the next page, or null when the board ends; a page that claims more without one throws. */
 function nextCursor(name, pageInfo) {
   if (pageInfo?.hasNextPage !== true) return null;
@@ -260,7 +273,7 @@ function nextCursor(name, pageInfo) {
   return cursor;
 }
 
-/** One page of the board read: its items, its readme and the cursor of the next page. */
+/** One page of the board read: its items and other items, its readme and the cursor of the next page. */
 async function readBoardPage(gh, root, login, number, cursor) {
   const name = 'gh api graphql';
   const args = [
@@ -278,8 +291,10 @@ async function readBoardPage(gh, root, login, number, cursor) {
   if (project === null || project === undefined) throw new CommandError(`${name}: the board was not found`);
   if (!Array.isArray(project.items?.nodes)) throw new CommandError(`${name}: unexpected answer`);
   const items = project.items.nodes.map(toBoardItem).filter((i) => i !== null);
+  const others = project.items.nodes.filter((n) => n?.content?.__typename !== 'Issue').map(toBoardOther);
   return {
     items,
+    others,
     readme: typeof project.readme === 'string' ? project.readme : '',
     cursor: nextCursor(name, project.items.pageInfo),
   };
@@ -304,40 +319,72 @@ function itemTruncated(item) {
   });
 }
 
-/** The milestones of one repository, open and closed; a 404 is no milestone. */
-async function readRepoMilestones(gh, repo) {
+/** The milestones the items hold, by repository: each number with the state the item's fragment gives it. */
+function itemMilestones(items) {
+  const held = new Map();
+  for (const item of items) {
+    const milestone = item.content.milestone;
+    if (!milestone) continue;
+    const repo = item.content.repository.nameWithOwner;
+    const numbers = held.get(repo) ?? new Map();
+    numbers.set(milestone.number, milestone.state);
+    held.set(repo, numbers);
+  }
+  return held;
+}
+
+/** The titles of one repository's milestones by number, every page; a 404 is no title. */
+async function readMilestoneTitles(gh, repo) {
   const name = 'gh api repos/milestones';
-  const r = await gh(['api', `repos/${repo}/milestones?state=all&per_page=${MILESTONES_PAGE}`]);
-  if (isNotFound(r)) return [];
-  const body = decodeJson(name, r);
-  if (!Array.isArray(body)) throw new CommandError(`${name}: unexpected answer`);
-  return body.map((m) => ({ title: String(m?.title ?? ''), open: m?.state === 'open' }));
+  const titles = new Map();
+  for (let page = 1; ; page += 1) {
+    const path = `repos/${repo}/milestones?state=all&per_page=${MILESTONES_PAGE}&page=${page}`;
+    const r = await gh(['api', path]);
+    if (isNotFound(r)) return titles;
+    const body = decodeJson(name, r);
+    if (!Array.isArray(body)) throw new CommandError(`${name}: unexpected answer`);
+    for (const m of body) titles.set(Number(m?.number), String(m?.title ?? ''));
+    if (body.length < MILESTONES_PAGE) return titles;
+  }
+}
+
+/** The milestones that hold an item of the board, each once with its title; an unrelated milestone is not one. */
+async function readMilestones(gh, items) {
+  const milestones = [];
+  for (const [repo, numbers] of itemMilestones(items)) {
+    const titles = await readMilestoneTitles(gh, repo);
+    for (const [number, state] of numbers) {
+      milestones.push({ title: titles.get(number) ?? '', open: String(state).toUpperCase() === 'OPEN' });
+    }
+  }
+  return milestones;
 }
 
 /**
- * Every page of the board in one paged query, with its readme, fields and items, and the milestones of the items'
- * repositories; `truncated` says a nested list of some item was cut.
+ * Every page of the board in one paged query, with its readme, fields, items and the non-issue items, and the
+ * milestones those items hold; `truncated` says a nested list of some item was cut.
  */
 export async function readBoardItems(deps, board) {
   const { root, login, number } = parseBoardUrl(board);
   const projectId = await readProjectId(deps.gh, login, number);
   const first = await readBoardPage(deps.gh, root, login, number);
   const items = [...first.items];
+  const others = [...first.others];
   let cursor = first.cursor;
   while (cursor !== null) {
     const page = await readBoardPage(deps.gh, root, login, number, cursor);
     items.push(...page.items);
+    others.push(...page.others);
     cursor = page.cursor;
   }
   const fields = await readFields(deps.gh, login, number);
-  const repos = [...new Set(items.map((i) => i.content.repository.nameWithOwner))];
-  const milestones = await Promise.all(repos.map((repo) => readRepoMilestones(deps.gh, repo)));
   return {
     ref: { url: board, id: projectId, owner: login, number },
     readme: first.readme,
     fields,
     items,
-    milestones: milestones.flat(),
+    others,
+    milestones: await readMilestones(deps.gh, items),
     truncated: items.some(itemTruncated),
   };
 }

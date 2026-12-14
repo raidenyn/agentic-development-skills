@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import { boardState, type FakeBoardState, fakeGitHub } from '../../../tests/support/conductor/fake-github.mts';
+import {
+  boardState,
+  type FakeBoardState,
+  fakeGitHub,
+  issueKey,
+} from '../../../tests/support/conductor/fake-github.mts';
 import { fakeCaller, fakeClock, fakeKeyStore } from '../../../tests/support/conductor/fakes.mts';
 import type { CallResult, Deps, IssueComment, TemplateSet } from './conductor.types.mts';
 import { loadTemplates } from './messages.mts';
@@ -136,7 +141,7 @@ test('an owner cancel right after the assignment posts the record', async () => 
   const w = world();
   assert.equal(await postTakeover(w.deps, TARGET, 'agent-bot', 1, 'run-1'), 'posted');
   assert.deepEqual(
-    w.state.issueComments[1]?.map((c) => c.body),
+    w.state.issueComments[issueKey(REPO, 1)]?.map((c) => c.body),
     ['Taken over by the owner.\nAttempt: 1.\nRun: run-1.'],
   );
   assert.deepEqual(w.gh.writes(), [
@@ -149,7 +154,7 @@ test('an owner cancel with Attempt still empty is protected as attempt 1', async
   state.item.fields.attempt = null;
   const w = world(state);
   assert.equal(await postTakeover(w.deps, TARGET, 'agent-bot', 1, 'run-1'), 'posted');
-  assert.equal(w.state.issueComments[1]?.length, 1);
+  assert.equal(w.state.issueComments[issueKey(REPO, 1)]?.length, 1);
 });
 
 test('an owner cancel before the claim writes nothing', async () => {
@@ -158,13 +163,13 @@ test('an owner cancel before the claim writes nothing', async () => {
   state.item.fields.attempt = null;
   const w = world(state);
   assert.equal(await postTakeover(w.deps, TARGET, 'agent-bot', 1, 'run-1'), 'refused');
-  assert.equal(w.state.issueComments[1], undefined);
+  assert.equal(w.state.issueComments[issueKey(REPO, 1)], undefined);
   assert.deepEqual(w.gh.writes(), []);
 });
 
 test('a record already there is not posted again', async () => {
   const state = claimed();
-  state.issueComments[1] = [takeoverComment(4, 1, 'run-1')];
+  state.issueComments[issueKey(REPO, 1)] = [takeoverComment(4, 1, 'run-1')];
   const w = world(state);
   assert.equal(await postTakeover(w.deps, TARGET, 'agent-bot', 1, 'run-1'), 'exists');
   assert.deepEqual(w.gh.writes(), []);
@@ -172,11 +177,11 @@ test('a record already there is not posted again', async () => {
 
 test("a record written by someone else does not block the agent's own", async () => {
   const state = claimed();
-  state.issueComments[1] = [{ ...takeoverComment(4, 1, 'run-x'), author: 'o' }];
+  state.issueComments[issueKey(REPO, 1)] = [{ ...takeoverComment(4, 1, 'run-x'), author: 'o' }];
   const w = world(state);
   assert.equal(await postTakeover(w.deps, TARGET, 'agent-bot', 1, 'run-1'), 'posted');
   assert.deepEqual(
-    w.state.issueComments[1]?.map((c) => c.author),
+    w.state.issueComments[issueKey(REPO, 1)]?.map((c) => c.author),
     ['o', 'agent-bot'],
   );
 });
@@ -184,11 +189,11 @@ test("a record written by someone else does not block the agent's own", async ()
 test('a queued restart cancelled by the owner posts for its attempt', async () => {
   const state = claimed();
   state.item.fields.attempt = { number: 2 };
-  state.issueComments[1] = [restartComment(5, 2)];
+  state.issueComments[issueKey(REPO, 1)] = [restartComment(5, 2)];
   const w = world(state);
   assert.equal(await postTakeover(w.deps, { ...TARGET, restart: 5 }, 'agent-bot', 2, 'run-2'), 'posted');
   assert.deepEqual(
-    w.state.issueComments[1]?.map((c) => c.body),
+    w.state.issueComments[issueKey(REPO, 1)]?.map((c) => c.body),
     [restartComment(5, 2).body, 'Taken over by the owner.\nAttempt: 2.\nRun: run-2.'],
   );
 });
@@ -196,7 +201,7 @@ test('a queued restart cancelled by the owner posts for its attempt', async () =
 test('a fabricated restart gets no record', async () => {
   const state = claimed();
   state.item.fields.attempt = { number: 2 };
-  state.issueComments[1] = [{ ...restartComment(6, 2), author: 'o' }];
+  state.issueComments[issueKey(REPO, 1)] = [{ ...restartComment(6, 2), author: 'o' }];
   const w = world(state);
   assert.equal(await postTakeover(w.deps, { ...TARGET, restart: 5 }, 'agent-bot', 2, 'run-2'), 'refused');
   assert.deepEqual(w.gh.writes(), []);
@@ -205,7 +210,7 @@ test('a fabricated restart gets no record', async () => {
 test('a restart cancelled with Attempt still empty gets no record', async () => {
   const state = claimed();
   state.item.fields.attempt = null;
-  state.issueComments[1] = [restartComment(5, 2)];
+  state.issueComments[issueKey(REPO, 1)] = [restartComment(5, 2)];
   const w = world(state);
   assert.equal(await postTakeover(w.deps, { ...TARGET, restart: 5 }, 'agent-bot', 2, 'run-2'), 'refused');
   assert.deepEqual(w.gh.writes(), []);
@@ -219,7 +224,7 @@ test('a competing unassignment refuses the record', async () => {
     },
   };
   assert.equal(await postTakeover(w.deps, TARGET, 'agent-bot', 1, 'run-1'), 'refused');
-  assert.equal(w.state.issueComments[1], undefined);
+  assert.equal(w.state.issueComments[issueKey(REPO, 1)], undefined);
   assert.deepEqual(w.gh.writes(), []);
 });
 

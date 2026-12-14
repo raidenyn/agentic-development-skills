@@ -300,6 +300,19 @@ export interface BoardRef {
 /** The board's run field ids, or the whole-board gap the preflight reports. */
 export type BoardFields = FieldIds | { gap: string };
 
+/** One board item that is not an issue — a pull request or a draft item — with what a report needs to name it. */
+export interface BoardOther {
+  /** Project item node id. */
+  id: string;
+  /** Item type, such as `PULL_REQUEST` or `DRAFT_ISSUE`. */
+  type: string;
+  isArchived: boolean;
+  /** The repository `nameWithOwner` a pull request item names, or null for a draft item. */
+  repo: string | null;
+  /** The item's number when it has one; a draft item has none. */
+  number: number | null;
+}
+
 /** Everything one board read gives the tick: its identity, readme, fields, items and milestones. */
 export interface BoardRead {
   ref: BoardRef;
@@ -307,7 +320,9 @@ export interface BoardRead {
   fields: BoardFields;
   /** The issue items of every page, in board order; a pull request or draft item is not a task and is left out. */
   items: BoardItem[];
-  /** The milestones of the board's repositories, open and closed. */
+  /** The items that are not issues, in board order, so the tick can report them as not handled. */
+  others: BoardOther[];
+  /** The milestones that hold an item of the board, each once, with its title. */
   milestones: { title: string; open: boolean }[];
   /** True when a nested list of some item holds more entries than the read returned. */
   truncated: boolean;

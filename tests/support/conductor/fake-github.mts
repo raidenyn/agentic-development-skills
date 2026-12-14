@@ -56,6 +56,8 @@ export interface FakeItem {
     linkedBranches: string[];
     /** Issues that block this one; none when absent. */
     blockedBy?: { number: number; state: string }[];
+    /** The milestone the issue is in, by number and GraphQL state; none when absent. */
+    milestone?: { number: number; state: string } | null;
     /** Edits newest first. */
     edits: { id: string; editor: string | null; deletedAt: string | null }[];
   };
@@ -119,14 +121,14 @@ export interface FakeBoardState {
   prs: FakePr[];
   checks: Record<number, Record<string, unknown>[]>;
   comments: Record<number, unknown[]>;
-  /** The issue's own comments, by issue number, in the order they were made. */
-  issueComments: Record<number, FakeIssueComment[]>;
-  /** Label events by issue number, oldest first. */
-  labelEvents: Record<number, FakeLabelEvent[]>;
-  /** Issue numbers whose label event list answers 500, as an unreadable list would. */
-  labelEventsBroken: number[];
-  /** Repository milestones by `nameWithOwner`; `state` is `open` or `closed`. */
-  milestones: Record<string, { title: string; state: string }[]>;
+  /** The issue's own comments, by `issueKey(repo, issue)`, in the order they were made. */
+  issueComments: Record<string, FakeIssueComment[]>;
+  /** Label events by `issueKey(repo, issue)`, oldest first. */
+  labelEvents: Record<string, FakeLabelEvent[]>;
+  /** The `issueKey(repo, issue)` values whose label event list answers 500, as an unreadable list would. */
+  labelEventsBroken: string[];
+  /** Repository milestones by `nameWithOwner`, each with its REST number and `state`; the fake pages them. */
+  milestones: Record<string, { number: number; title: string; state: string }[]>;
   /** Repository hooks by `nameWithOwner`. */
   repoHooks: Record<string, FakeHook[]>;
   /** `admin` reads and writes the repository's hooks; a repository absent here is read as forbidden. */
@@ -170,6 +172,9 @@ const flag = (args: string[], name: string): string | undefined => {
 };
 const fixture = (name: string): any =>
   JSON.parse(readFileSync(new URL(`../fixtures/conductor/${name}`, import.meta.url), 'utf8'));
+
+/** The key of one issue's comments and label events: its repository and number together. */
+export const issueKey = (repo: string, issue: number): string => `${repo}#${issue}`;
 
 /** What a test may replace of an item: its own parts, the issue's parts and the field values. */
 export type FakeItemOver = Partial<Omit<FakeItem, 'issue' | 'fields'>> & {
@@ -229,9 +234,19 @@ const boardBy = (s: FakeBoardState, owner: string, number: number): FakeBoard | 
 const boardOf = (s: FakeBoardState, owner: string, number: number): FakeBoard =>
   boardBy(s, owner, number) ?? s.boards[0]!;
 
-/** The item of issue `number` on either board, or the primary item when no item has it. */
-const itemByNumber = (s: FakeBoardState, number: number): FakeItem =>
-  s.boards.flatMap((b) => b.items).find((i) => i.issue.number === number) ?? s.item;
+/** Every item of every board. */
+const allItems = (s: FakeBoardState): FakeItem[] => s.boards.flatMap((b) => b.items);
+
+/** The repository of an item, as the fake spells it. */
+const repoOf = (s: FakeBoardState, item: FakeItem): string => item.issue.repository ?? s.repo.nameWithOwner;
+
+/** The item of one issue of one repository; two repositories may hold the same number. */
+const itemOf = (s: FakeBoardState, repo: string, number: number): FakeItem | undefined =>
+  allItems(s).find((i) => i.issue.number === number && repoOf(s, i) === repo);
+
+/** The board an item sits on. */
+const boardOfItem = (s: FakeBoardState, item: FakeItem): FakeBoard =>
+  s.boards.find((b) => b.items.includes(item)) ?? s.boards[0]!;
 
 /** Runs `change` just before each call of the handler named `call`, so a test can act as another writer. */
 export function competing(
@@ -318,7 +333,7 @@ function issueFacts(s: FakeBoardState, item: FakeItem): Record<string, unknown> 
     editor: e.editor === null ? null : { login: e.editor },
     deletedAt: e.deletedAt,
   }));
-  const repo = issue.repository ?? s.repo.nameWithOwner;
+  const repo = repoOf(s, item);
   const closedBy = closing.map(
     ({ number, isCrossRepository, headRefName, authorAssociation, author, mergedAt, headRepository }) => ({
       number,
@@ -339,7 +354,7 @@ function issueFacts(s: FakeBoardState, item: FakeItem): Record<string, unknown> 
     closedAt: issue.closedAt,
     body: issue.body,
     repository: { nameWithOwner: repo, owner: { login: s.repo.owner } },
-    milestone: null,
+    milestone: issue.milestone ?? null,
     author: { login: issue.author },
     assignees: conn(
       issue.assignees.map((login) => ({ login })),
@@ -362,19 +377,32 @@ function issueFacts(s: FakeBoardState, item: FakeItem): Record<string, unknown> 
   };
 }
 
+/** The `content` of an item that is not an issue: a pull request keeps its repository and number, a draft keeps none. */
+function otherContent(s: FakeBoardState, item: FakeItem): object {
+  if (item.type !== 'PULL_REQUEST') return { __typename: 'DraftIssue' };
+  return {
+    __typename: 'PullRequest',
+    number: item.issue.number,
+    repository: { nameWithOwner: repoOf(s, item) },
+  };
+}
+
 /** One board item node: its run fields and its issue as `content`, as the board query returns it. */
 const itemNode = (s: FakeBoardState, item: FakeItem): object => ({
   id: item.id,
   type: item.type,
   isArchived: item.isArchived,
   ...item.fields,
-  content: issueFacts(s, item),
+  content: item.type === 'ISSUE' ? issueFacts(s, item) : otherContent(s, item),
 });
 
-function rereadIssue(s: FakeBoardState): object {
-  const node = { project: { id: s.projectId }, ...itemNode(s, s.item) };
-  const facts = { ...issueFacts(s, s.item), projectItems: conn([node]) };
-  return { data: { repository: { issue: facts } } };
+/** The reread of one issue of one repository, or `null` when no item of that repository has it. */
+function rereadIssue(s: FakeBoardState, a: string[]): object {
+  const repo = `${fieldArg(a, 'owner')}/${fieldArg(a, 'name')}`;
+  const item = itemOf(s, repo, Number(fieldArg(a, 'n')));
+  if (item === undefined) return { data: { repository: { issue: null } } };
+  const node = { project: { id: boardOfItem(s, item).id }, ...itemNode(s, item) };
+  return { data: { repository: { issue: { ...issueFacts(s, item), projectItems: conn([node]) } } } };
 }
 
 /** The items of one page of the board query: `items(first: …)` cut at the page the query asks for, after `cursor`. */
@@ -391,14 +419,19 @@ function boardItems(s: FakeBoardState, a: string[]): Answer {
   return { data: { owner: { projectV2: { readme: board.readme, items } } } };
 }
 
-/** The milestones of one repository, `state` as REST spells it. */
-const repoMilestones = (s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer => s.milestones[m[1]!] ?? [];
+/** One page of a repository's milestones, as REST returns them; the page number comes from the query string. */
+function repoMilestones(s: FakeBoardState, a: string[], m: RegExpExecArray): Answer {
+  const query = new URLSearchParams((a[1] ?? '').split('?')[1] ?? '');
+  const page = Number(query.get('page') ?? 1);
+  const size = Number(query.get('per_page') ?? 100);
+  return (s.milestones[m[1]!] ?? []).slice((page - 1) * size, page * size);
+}
 
 /** The label events of one issue; only `labeled` and `unlabeled` are returned, as the timeline holds them. */
 function labelEvents(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer {
-  const issue = Number(m[1]);
-  if (s.labelEventsBroken.includes(issue)) return new Exit(1, 'gh: Server Error (HTTP 500)');
-  return (s.labelEvents[issue] ?? []).map((e) => ({
+  const key = issueKey(m[1]!, Number(m[2]));
+  if (s.labelEventsBroken.includes(key)) return new Exit(1, 'gh: Server Error (HTTP 500)');
+  return (s.labelEvents[key] ?? []).map((e) => ({
     event: e.action,
     actor: { login: e.actor },
     label: { name: e.label },
@@ -432,7 +465,7 @@ const projectView = (s: FakeBoardState, a: string[]): object => ({
   title: 'Board',
 });
 const fieldList = (s: FakeBoardState, a: string[]): object => {
-  const { fields } = boardOf(s, flag(a, '--owner') ?? s.repo.owner, Number(a[1]));
+  const { fields } = boardOf(s, flag(a, '--owner') ?? s.repo.owner, Number(a[2]));
   return { fields, totalCount: fields.length };
 };
 const repoInfo = (s: FakeBoardState): object => ({
@@ -537,32 +570,34 @@ const permission = (s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer
 });
 
 function issueView(s: FakeBoardState, a: string[], m: RegExpExecArray): Answer {
-  const { issue } = itemByNumber(s, Number(m[1]));
+  const { issue } = itemOf(s, m[2]!, Number(m[1])) ?? s.item;
   const labels = issue.labels.map((name) => ({ name }));
   return pick({ state: issue.state, stateReason: issue.stateReason, labels, title: issue.title, body: issue.body }, a);
 }
 
-/** The issue's comments as `gh api` prints them, oldest first. */
+/** The issue's comments as `gh api` prints them, oldest first; the key is the repository and the number. */
 function issueComments(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer {
-  const list = s.issueComments[Number(m[1])] ?? [];
+  const list = s.issueComments[issueKey(m[1]!, Number(m[2]))] ?? [];
   return list.map((c) => ({ id: c.id, body: c.body, user: { login: c.author }, created_at: c.createdAt }));
 }
 
 /** `gh issue comment`: the comment is added as the agent's, with the next id the issue's comments do not use. */
 function issueComment(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer {
-  const issue = Number(m[1]);
+  const key = issueKey(m[2]!, Number(m[1]));
   const held = Object.values(s.issueComments).flat();
   const id = Math.max(0, ...held.map((c) => c.id)) + 1;
-  const list = s.issueComments[issue] ?? [];
-  list.push({ id, author: s.login, body: String(m[2]), createdAt: s.now });
-  s.issueComments[issue] = list;
-  return `https://github.com/${s.repo.nameWithOwner}/issues/${issue}#issuecomment-${id}`;
+  const list = s.issueComments[key] ?? [];
+  list.push({ id, author: s.login, body: String(m[3]), createdAt: s.now });
+  s.issueComments[key] = list;
+  return `https://github.com/${m[2]}/issues/${m[1]}#issuecomment-${id}`;
 }
 
 // ---- writes ----
 
 function issueEdit(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer {
-  const { issue } = itemByNumber(s, Number(m[1]));
+  const item = itemOf(s, m[2]!, Number(m[1]));
+  if (item === undefined) return new Exit(1, `no issue ${m[2]}#${m[1]}`);
+  const { issue } = item;
   const value = m[5]!;
   if (m[4] === 'assignee') {
     issue.assignees =
@@ -570,7 +605,7 @@ function issueEdit(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer 
   } else {
     issue.labels = m[3] === 'add' ? [...new Set([...issue.labels, value])] : issue.labels.filter((l) => l !== value);
   }
-  return `https://github.com/${s.repo.nameWithOwner}/issues/${issue.number}`;
+  return `https://github.com/${m[2]}/issues/${issue.number}`;
 }
 
 /** `gh label create`: a label the repository already holds is an error, as on GitHub. */
@@ -703,13 +738,13 @@ const TABLE: Entry[] = [
   { name: 'pr-checks', match: /^pr checks (\d+|https:\/\/\S+\/pull\/\d+) /, answer: prChecks },
   { name: 'pr-comments', match: /^api --paginate repos\/\S+\/pulls\/(\d+)\/comments/, answer: prComments },
   { name: 'permission', match: /^api repos\/\S+\/collaborators\/(\S+?)\/permission/, answer: permission },
-  { name: 'issue-view', match: /^issue view (\d+) /, answer: issueView },
+  { name: 'issue-view', match: /^issue view (\d+) --repo (\S+)/, answer: issueView },
   {
     name: 'issue-comments',
-    match: /^api repos\/\S+\/issues\/(\d+)\/comments(\?\S*)?$/,
+    match: /^api repos\/(\S+\/\S+)\/issues\/(\d+)\/comments(\?\S*)?$/,
     answer: issueComments,
   },
-  { name: 'label-events', match: /^api repos\/\S+\/issues\/(\d+)\/events(\?\S*)?$/, answer: labelEvents },
+  { name: 'label-events', match: /^api repos\/(\S+\/\S+)\/issues\/(\d+)\/events(\?\S*)?$/, answer: labelEvents },
   { name: 'milestones', match: /^api repos\/(\S+\/\S+)\/milestones\?\S*$/, answer: repoMilestones },
   { name: 'hooks', match: /^api repos\/(\S+\/\S+)\/hooks\?\S*$/, answer: repositoryHooks },
   {
@@ -720,7 +755,7 @@ const TABLE: Entry[] = [
   },
   {
     name: 'issue-comment',
-    match: /^issue comment (\d+) --repo \S+ --body ([\s\S]*)$/,
+    match: /^issue comment (\d+) --repo (\S+) --body ([\s\S]*)$/,
     writes: true,
     answer: issueComment,
   },
