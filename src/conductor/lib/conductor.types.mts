@@ -211,10 +211,10 @@ export interface Ledger {
   /** The claim transitions a restart run's proof found already written. */
   established: Transition[];
   /** The owner question this run asked: its text, its parked reason, its label state and comment, once asked. */
-  question?: Record<string, unknown>;
+  question?: QuestionRecord;
   /** The restart's own label: `held` while this run's ledger owns it, `foreign` when another account touched it. */
   restartLabel?: 'held' | 'foreign';
-  /** The restart's step-14 decision on the label. */
+  /** The last decision on the `blocked` label: the question's answer or the restart's step 14. */
   labelDecision?: 'removed' | 'kept';
   /** The release's progress. */
   release: {
@@ -269,6 +269,24 @@ export interface LabelEvent {
   action: 'labeled' | 'unlabeled';
   /** The ISO time of the event. */
   createdAt: string;
+}
+
+/** The owner question one run asked, as its ledger holds it: the text, its label state and the comment's id. */
+export interface QuestionRecord {
+  /** The question text, cut to the detail limit. */
+  text: string;
+  /** The reason the question was parked, when it was. */
+  parked?: string;
+  /**
+   * The `blocked` label's state: `none` before the run adds it, `adding` from the recorded add time until the read back,
+   * `own` when the label is the run's, `foreign` when another account set it or the read failed, and `released` once the
+   * answer's decision is recorded, whatever that decision was.
+   */
+  label: 'foreign' | 'adding' | 'own' | 'none' | 'released';
+  /** The ISO time the run recorded `adding`; the label events that follow it decide a replay. */
+  addingAt?: string;
+  /** The question comment's id, which the answer's decision needs. */
+  commentId?: number;
 }
 
 /** One repository hook, as the trigger check reads it; the secret is never read back. */
@@ -378,7 +396,7 @@ export interface RunRecord {
   ownerStop?: boolean;
   /** The owner's `take over` choice ended this run. */
   takeover?: boolean;
-  /** The restart's step-14 decision on the label. */
+  /** The last decision on the `blocked` label: the question's answer or the restart's step 14. */
   labelDecision?: 'removed' | 'kept';
   /** The progress of a leftover release of this run. */
   release?: ReleaseProgress;

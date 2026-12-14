@@ -632,6 +632,12 @@ function issueEdit(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer 
   return `https://github.com/${m[2]}/issues/${issue.number}`;
 }
 
+/** `gh api repos/<repo>/labels/<label>`: the label when the repository holds it, 404 otherwise. */
+function labelRead(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer {
+  const [repo, label] = [m[1]!, m[2]!];
+  return (s.labels[repo] ?? []).includes(label) || knownLabels(s, repo).includes(label) ? { name: label } : NOT_FOUND();
+}
+
 /** `gh label create`: a label the repository already holds is an error, as on GitHub. */
 function labelCreate(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer {
   const [label, repo] = [m[1]!, m[2]!];
@@ -752,7 +758,17 @@ const TABLE: Entry[] = [
     writes: true,
     answer: issueEdit,
   },
-  { name: 'label-create', match: /^label create (\S+) --repo (\S+)$/, writes: true, answer: labelCreate },
+  {
+    name: 'label-read',
+    match: /^api repos\/(\S+\/\S+)\/labels\/([^/\s]+)$/,
+    answer: labelRead,
+  },
+  {
+    name: 'label-create',
+    match: /^label create (\S+) --repo (\S+)( --color \S+)?( --description [\s\S]+)?$/,
+    writes: true,
+    answer: labelCreate,
+  },
   { name: 'item-edit', match: /^project item-edit /, writes: true, answer: itemEdit },
   { name: 'ref', match: /^api repos\/(\S+?)\/git\/ref\/heads\/(\S+?)( --jq \S+)?$/, answer: refInfo },
   {

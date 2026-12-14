@@ -35,6 +35,16 @@ const PLAN = [...CLAIM, 'guard-1-1', 'turn-1', 'run-thread', 'check-1'];
 const SWITCHED = [...PLAN, 'guard-switch-1', 'switch-1', 'confirm-1', 'phase-implement'];
 const APPLIED = [...SWITCHED, 'guard-2-1', 'turn-2'];
 const CARED = [...APPLIED, 'check-2', 'phase-care'];
+/** The question's guarded handshake on the issue, and the owner's answer's steps. */
+const QUESTION_STEPS = [
+  'question-1-record',
+  'question-1-labels',
+  'question-1-comment',
+  'question-1-label',
+  'question-1-notice',
+];
+const ASKED = [...APPLIED, 'guard-question', ...QUESTION_STEPS, 'ask-1'];
+const ANSWERED_STEPS = ['answer-1-comment', 'answer-1-label', 'question-1-release'];
 const PR_URL = 'https://github.com/o/r/pull/9';
 const OTHER_HEAD = 'b'.repeat(40);
 const MERGED_AT = '2026-12-13T09:00:00Z';
@@ -122,6 +132,7 @@ test('a failing required check with exit 0 asks once per head and gives no turn'
     ...CARED,
     'checks-1',
     'pr-1',
+    'notice-care-1',
     'ask-1',
     'merged-1',
     'checks-2',
@@ -129,6 +140,7 @@ test('a failing required check with exit 0 asks once per head and gives no turn'
     'merged-2',
     'checks-3',
     'pr-3',
+    'notice-care-2',
     'ask-2',
     'stop-record',
   ]);
@@ -150,6 +162,7 @@ test('no Head review line pauses once for the reported head', async () => {
     ...CARED,
     'checks-1',
     'pr-1',
+    'notice-care-1',
     'ask-1',
     'merged-1',
     'checks-2',
@@ -165,7 +178,7 @@ test('no Head review line pauses once for the reported head', async () => {
 test('a care pause answered with null (the question withdrawn) stops the run', async () => {
   const w = careWorld(carePr({ body: '', autoMergeRequest: null }));
   const d = await driveWorld(w, script({ prWait: { 'checks-1': OPEN }, ask: { 'ask-1': null } }));
-  assert.deepEqual(d.names, [...CARED, 'checks-1', 'pr-1', 'ask-1', 'stop-record']);
+  assert.deepEqual(d.names, [...CARED, 'checks-1', 'pr-1', 'notice-care-1', 'ask-1', 'stop-record']);
   assert.equal(stopped(d), CARE);
 });
 
@@ -234,11 +247,11 @@ test('a merge while an implement question was open ends completed at the answer 
   const answer: AskAnswer = { choice: 'answer', reason: 'greet', answeredBy: 'o' };
   const more = { agent: { 'turn-2': question }, ask: { 'ask-1': answer } };
   const first = await driveWorld(w, script({ ...more, until: 'guard-3-1' }));
-  assert.deepEqual(first.names, [...APPLIED, 'ask-1']);
+  assert.deepEqual(first.names, [...ASKED, ...ANSWERED_STEPS]);
   w.state.prs.push(carePr());
   mergeIt(w.state);
   const d = await driveWorld(w, script(more), first.journal);
-  assert.deepEqual(d.names, [...APPLIED, 'ask-1', 'guard-3-1', 'settled-3']);
+  assert.deepEqual(d.names, [...ASKED, ...ANSWERED_STEPS, 'guard-3-1', 'settled-3']);
   assert.deepEqual(d.end, completed);
 });
 
@@ -252,6 +265,7 @@ test('a checks-wait timeout question and a later care pause have different names
     ...APPLIED,
     'pr-find-2-1',
     'turn-checks-2-1',
+    'notice-wait-timeout-1',
     'ask-1',
     'pr-find-2-2',
     'turn-checks-2-2',
@@ -261,6 +275,7 @@ test('a checks-wait timeout question and a later care pause have different names
     'phase-care',
     'checks-1',
     'pr-1',
+    'notice-care-2',
     'ask-2',
     'stop-record',
   ]);

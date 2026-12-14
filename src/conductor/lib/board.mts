@@ -563,9 +563,17 @@ export function removeLabel(deps: Deps, repo: string, issue: number, label: stri
   return write(deps.gh, 'gh issue edit', ['issue', 'edit', String(issue), '--repo', repo, '--remove-label', label]);
 }
 
-/** `gh label create <label> --repo <repo>`; the caller creates a label only after reading that it is missing. */
-export function createLabel(deps: Deps, repo: string, label: string): Promise<void> {
-  return write(deps.gh, 'gh label create', ['label', 'create', label, '--repo', repo]);
+/** `gh label create <label> --repo <repo>` with its colour and description; the caller creates a label only after reading that it is missing. */
+export function createLabel(
+  deps: Deps,
+  repo: string,
+  label: string,
+  look: { color?: string; description?: string } = {},
+): Promise<void> {
+  const args = ['label', 'create', label, '--repo', repo];
+  if (look.color !== undefined) args.push('--color', look.color);
+  if (look.description !== undefined) args.push('--description', look.description);
+  return write(deps.gh, 'gh label create', args);
 }
 
 // ---- repository hooks ----

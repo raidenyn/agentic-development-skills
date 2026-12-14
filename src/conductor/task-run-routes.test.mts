@@ -27,6 +27,16 @@ const CLAIM = [
   'claim-branch',
 ];
 const STARTED = [...CLAIM, 'guard-1-1', 'turn-1', 'run-thread'];
+/** The question's guarded handshake on the issue, and the owner's answer's steps. */
+const QUESTION_STEPS = [
+  'question-1-record',
+  'question-1-labels',
+  'question-1-comment',
+  'question-1-label',
+  'question-1-notice',
+];
+const ASKED = [...STARTED, 'guard-question', ...QUESTION_STEPS, 'ask-1'];
+const ANSWERED_STEPS = ['answer-1-comment', 'answer-1-label', 'question-1-release'];
 /** The five claim writes and the Run thread write. */
 const WRITES_AT_RUN_THREAD = 6;
 const QUESTION = { kind: 'question', text: 'Which name should the function have?' };
@@ -93,7 +103,7 @@ test('a question asks the owner, and the answer gives an answer turn in the same
     w,
     script(QUESTION, { ask: { 'ask-1': ANSWER }, agent: { 'turn-2': planDone() }, until: 'check-2' }),
   );
-  assert.deepEqual(d.names, [...STARTED, 'ask-1', 'guard-2-1', 'turn-2']);
+  assert.deepEqual(d.names, [...ASKED, ...ANSWERED_STEPS, 'guard-2-1', 'turn-2']);
   assert.deepEqual(opNamed(d, 'ask-1'), {
     op: 'ask',
     name: 'ask-1',
@@ -117,8 +127,8 @@ test('a takeover gives one record-only turn and ends stopped whatever it returns
     script(QUESTION, { ask: { 'ask-1': { choice: 'take over' } }, agent: { 'turn-2': planDone() } }),
   );
   assert.deepEqual(d.names, [
-    ...STARTED,
-    'ask-1',
+    ...ASKED,
+    'question-1-release',
     'takeover-record',
     'takeover-comment',
     'guard-2-1',
@@ -141,20 +151,34 @@ test('the choice take over records it, posts the record and ends stopped', async
   assert.equal(record?.stopCode, 'takeover');
   assert.deepEqual(
     w.state.issueComments[issueKey(w.state.repo.nameWithOwner, 7)]?.map((c) => c.body),
-    ['Taken over by the owner.\nAttempt: 1.\nRun: run-1.'],
+    [
+      'Question from the task thread.\nResume in phase: plan.\n\nWhich name should the function have?\n',
+      'Taken over by the owner.\nAttempt: 1.\nRun: run-1.',
+    ],
   );
   assert.equal(d.end?.outcome, 'stopped');
 });
 
 test('a guard that fails before the record-only turn still ends stopped as taken over', async () => {
   const w = runWorld();
+  let reads = 0;
+  // The question route reads the board four times before the record-only turn's guard, which then sees another server.
   w.state.hooks = {
     'readme-node': (s) => {
-      if (s.item.fields.runThread !== null) s.readme = s.readme.replace('server:env-1', 'server:env-2');
+      if (s.item.fields.runThread === null) return;
+      reads += 1;
+      if (reads === 4) s.readme = s.readme.replace('server:env-1', 'server:env-2');
     },
   };
   const d = await driveWorld(w, script(QUESTION, { ask: { 'ask-1': { choice: 'take over' } } }));
-  assert.deepEqual(d.names, [...STARTED, 'ask-1', 'takeover-record', 'takeover-comment', 'guard-2-1', 'stop-record']);
+  assert.deepEqual(d.names, [
+    ...ASKED,
+    'question-1-release',
+    'takeover-record',
+    'takeover-comment',
+    'guard-2-1',
+    'stop-record',
+  ]);
   const record = await readRecord(w.keys, RUN_ID);
   assert.equal(record?.takeover, true);
   assert.equal(record?.stopCode, 'takeover');
@@ -171,8 +195,8 @@ for (const [label, outcome] of [
       script(QUESTION, { ask: { 'ask-1': { choice: 'take over' } }, agent: { 'turn-2': outcome } }),
     );
     assert.deepEqual(d.names, [
-      ...STARTED,
-      'ask-1',
+      ...ASKED,
+      'question-1-release',
       'takeover-record',
       'takeover-comment',
       'guard-2-1',
@@ -192,7 +216,7 @@ test('a guard that finds the pull request merged settles the run before the turn
   w.state.prs.push(openPr({ state: 'MERGED', mergedAt: '2026-12-13T08:00:00Z' }));
   w.state.item.issue.state = 'CLOSED';
   const d = await driveWorld(w, { ...answered, until: undefined }, first.journal);
-  assert.deepEqual(d.names, [...STARTED, 'ask-1', 'guard-2-1', 'settled-2']);
+  assert.deepEqual(d.names, [...ASKED, ...ANSWERED_STEPS, 'guard-2-1', 'settled-2']);
   assert.deepEqual(d.end, { outcome: 'completed', issueState: 'CLOSED', pullRequest: PR_URL });
 });
 
@@ -217,7 +241,7 @@ test('a long question and a long wait are cut to 500 characters in the question 
 
 test('a withdrawn question ends the run stopped with no further turn', async () => {
   const d = await driveWorld(runWorld(), script(QUESTION, { ask: { 'ask-1': null } }));
-  assert.deepEqual(d.names, [...STARTED, 'ask-1', 'stop-record']);
+  assert.deepEqual(d.names, [...ASKED, 'stop-record']);
   assert.equal(stopped(d), 'question not answered');
 });
 
@@ -247,7 +271,7 @@ test('a wait that times out asks, and going on waiting renews it on the same cha
       until: 'guard-2-1',
     }),
   );
-  assert.deepEqual(d.names, [...STARTED, 'wait-1-1', 'ask-1', 'wait-1-2']);
+  assert.deepEqual(d.names, [...STARTED, 'wait-1-1', 'notice-wait-timeout-1', 'ask-1', 'wait-1-2']);
   const ask = opNamed(d, 'ask-1');
   assert.ok(ask?.op === 'ask');
   assert.deepEqual(ask.choices, ['go on waiting', 'stop']);
@@ -262,14 +286,21 @@ for (const [label, answer] of [
 ] as const) {
   test(`a timed-out wait answered with ${label} ends stopped with no turn`, async () => {
     const d = await driveWorld(runWorld(), script(WAITING, { wait: { 'wait-1-1': null }, ask: { 'ask-1': answer } }));
-    assert.deepEqual(d.names, [...STARTED, 'wait-1-1', 'ask-1', 'stop-record']);
+    assert.deepEqual(d.names, [...STARTED, 'wait-1-1', 'notice-wait-timeout-1', 'ask-1', 'stop-record']);
     assert.equal(stopped(d), 'the wait for the test run timed out and was not renewed');
   });
 
   test(`a timed-out checks wait answered with ${label} ends stopped`, async () => {
     const w = withPrs(runWorld(), openPr());
     const d = await driveWorld(w, script(CHECKS, { prWait: { 'turn-checks-1-1': null }, ask: { 'ask-1': answer } }));
-    assert.deepEqual(d.names, [...STARTED, 'pr-find-1-1', 'turn-checks-1-1', 'ask-1', 'stop-record']);
+    assert.deepEqual(d.names, [
+      ...STARTED,
+      'pr-find-1-1',
+      'turn-checks-1-1',
+      'notice-wait-timeout-1',
+      'ask-1',
+      'stop-record',
+    ]);
     assert.equal(stopped(d), 'the wait for checks timed out and was not renewed');
   });
 }
@@ -285,7 +316,15 @@ test('a timed-out checks wait renewed repeats the lookup with the next number', 
       until: 'guard-2-1',
     }),
   );
-  assert.deepEqual(d.names, [...STARTED, 'pr-find-1-1', 'turn-checks-1-1', 'ask-1', 'pr-find-1-2', 'turn-checks-1-2']);
+  assert.deepEqual(d.names, [
+    ...STARTED,
+    'pr-find-1-1',
+    'turn-checks-1-1',
+    'notice-wait-timeout-1',
+    'ask-1',
+    'pr-find-1-2',
+    'turn-checks-1-2',
+  ]);
 });
 
 test('waiting for checks finds the pull request, waits for its checks, then continues', async () => {
@@ -386,7 +425,7 @@ test('a board that names another server after an answer gives no answer turn and
     },
   };
   const d = await driveWorld(w, script(QUESTION, { ask: { 'ask-1': ANSWER }, agent: { 'turn-2': planDone() } }));
-  assert.deepEqual(d.names, [...STARTED, 'ask-1', 'guard-2-1', 'stop-record']);
+  assert.deepEqual(d.names, [...STARTED, 'guard-question', 'stop-record']);
   assert.equal(stopped(d), 'the board names another conductor: server:env-2');
   assert.equal(w.gh.writes().length, WRITES_AT_RUN_THREAD);
 });

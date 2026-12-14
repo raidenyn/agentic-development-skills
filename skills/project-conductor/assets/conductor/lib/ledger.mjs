@@ -109,6 +109,18 @@ function checkEntry(v) {
   );
 }
 
+const QUESTION_LABELS = ['foreign', 'adding', 'own', 'none', 'released'];
+
+function checkQuestion(v) {
+  expect(isObject(v), 'question');
+  const q = v;
+  expect(isString(q.text), 'question text');
+  expect(isOneOf(QUESTION_LABELS)(q.label), 'question label');
+  expect(q.parked === undefined || isString(q.parked), 'question parked');
+  expect(q.addingAt === undefined || isString(q.addingAt), 'question addingAt');
+  expect(q.commentId === undefined || Number.isInteger(q.commentId), 'question commentId');
+}
+
 function checkRelease(v) {
   expect(isObject(v), 'release');
   const r = v;
@@ -132,6 +144,7 @@ export function decodeLedger(value) {
   const established = l.established ?? [];
   expect(Array.isArray(established) && established.every(isOneOf(TRANSITIONS)), 'established');
   expect(l.question === undefined || isObject(l.question), 'question');
+  if (l.question !== undefined) checkQuestion(l.question);
   expect(l.restartLabel === undefined || isOneOf(['held', 'foreign'])(l.restartLabel), 'restartLabel');
   expect(l.labelDecision === undefined || isOneOf(['removed', 'kept'])(l.labelDecision), 'labelDecision');
   return { ...value, established };
@@ -470,6 +483,26 @@ export async function readLedger(store, runId) {
   } catch {
     return null;
   }
+}
+
+/** The owner question of one run, or null before the run recorded one or when the ledger cannot be read. */
+export async function readQuestion(store, runId) {
+  return (await readLedger(store, runId))?.question ?? null;
+}
+
+/** Records the run's owner question in its ledger, replacing any earlier one; null when the store refuses. */
+export async function recordQuestion(store, runId, question) {
+  const ledger = await readLedger(store, runId);
+  if (ledger === null) return null;
+  return (await store.put(ledgerKey(runId), { ...ledger, question })) === null ? question : null;
+}
+
+/** Replaces the run's question with `patch` merged into it; null when there is no ledger or the store refuses. */
+export async function patchQuestion(store, runId, patch) {
+  const ledger = await readLedger(store, runId);
+  if (ledger === null || ledger.question === undefined) return null;
+  const question = { ...ledger.question, ...patch };
+  return (await store.put(ledgerKey(runId), { ...ledger, question })) === null ? question : null;
 }
 
 /** The release of a `released` cancel: today's decision, writes and read-backs; a read error throws and keeps the store. */

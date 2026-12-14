@@ -8,9 +8,10 @@ import {
   issueKey,
 } from '../../../tests/support/conductor/fake-github.mts';
 import { fakeCaller, fakeClock, fakeKeyStore } from '../../../tests/support/conductor/fakes.mts';
-import type { CallResult, Deps, IssueComment, TemplateSet } from './conductor.types.mts';
+import type { CallResult, Deps, IssueComment, LabelEvent, Ledger, TemplateSet } from './conductor.types.mts';
+import { emptyLedger } from './ledger.mts';
 import { loadTemplates } from './messages.mts';
-import { notify, postTakeover, readTakeovers, takeoverText } from './owner.mts';
+import { decideLabel, labelOwnedByEvents, notify, postTakeover, readTakeovers, takeoverText } from './owner.mts';
 
 const DIR = 'skills/project-conductor/templates';
 const BOARD = 'https://github.com/users/raidenyn-shadow/projects/1';
@@ -326,4 +327,110 @@ test('a failed send is a result, not an exception', async () => {
     ]),
   };
   assert.equal(await notify(deps, w.store, BOARD, 'run-1', 'stopped', noticeValues()), 'failed');
+});
+
+// ---- the answer's label decision ----
+
+const ADDED_AT = '2026-12-13T07:00:00Z';
+const LATER = '2026-12-13T07:10:00Z';
+
+/** The ledger of a run that added its own `blocked` for question 5. */
+function asked(label: 'foreign' | 'adding' | 'own' | 'none' | 'released' = 'own'): Ledger {
+  return {
+    ...emptyLedger(),
+    question: { text: 'Which name?', label, addingAt: ADDED_AT, commentId: 5 },
+  };
+}
+
+const question = (body: string, id = 5, author = 'agent-bot'): IssueComment => ({
+  id,
+  author,
+  body,
+  createdAt: LATER,
+});
+const labelEvent = (actor: string, action: 'labeled' | 'unlabeled', createdAt = LATER): LabelEvent => ({
+  actor,
+  label: 'blocked',
+  action,
+  createdAt,
+});
+
+test('labelOwnedByEvents reads the agent’s add after the recorded time and no other account’s', () => {
+  assert.equal(labelOwnedByEvents(null, 'agent-bot', ADDED_AT), false);
+  assert.equal(labelOwnedByEvents([], 'agent-bot', ADDED_AT), false);
+  assert.equal(labelOwnedByEvents([labelEvent('agent-bot', 'labeled')], 'agent-bot', ADDED_AT), true);
+  assert.equal(
+    labelOwnedByEvents(
+      [labelEvent('agent-bot', 'labeled'), labelEvent('agent-bot', 'unlabeled')],
+      'agent-bot',
+      ADDED_AT,
+    ),
+    true,
+  );
+  assert.equal(labelOwnedByEvents([labelEvent('o', 'labeled')], 'agent-bot', ADDED_AT), false);
+  assert.equal(
+    labelOwnedByEvents([labelEvent('agent-bot', 'labeled'), labelEvent('o', 'labeled')], 'agent-bot', ADDED_AT),
+    false,
+  );
+  assert.equal(labelOwnedByEvents([labelEvent('agent-bot', 'labeled', ADDED_AT)], 'agent-bot', ADDED_AT), false);
+  assert.equal(labelOwnedByEvents([labelEvent('agent-bot', 'labeled')], 'agent-bot', LATER), false);
+});
+
+test('decideLabel removes only on the run’s own question with no other hand since the add', () => {
+  const own = question('Question from the task thread.\nResume in phase: plan.\n\nWhich name?');
+  const read = (
+    over: Partial<{ comments: IssueComment[] | null; labels: string[] | null; events: LabelEvent[] | null }> = {},
+  ) => ({
+    comments: [own],
+    labels: ['blocked'],
+    events: [labelEvent('agent-bot', 'labeled')],
+    ...over,
+  });
+  assert.equal(decideLabel(read(), asked(), 'agent-bot'), 'remove');
+  assert.equal(decideLabel(null, asked(), 'agent-bot'), 'keep');
+  assert.equal(decideLabel(read(), asked('released'), 'agent-bot'), 'keep');
+  assert.equal(decideLabel(read({ comments: null }), asked(), 'agent-bot'), 'keep');
+  assert.equal(decideLabel(read({ labels: null }), asked(), 'agent-bot'), 'keep');
+  assert.equal(decideLabel(read({ events: null }), asked(), 'agent-bot'), 'keep');
+  assert.equal(decideLabel(read({ labels: [] }), asked(), 'agent-bot'), 'keep');
+  assert.equal(decideLabel(read({ events: [labelEvent('o', 'labeled')] }), asked(), 'agent-bot'), 'keep');
+  assert.equal(decideLabel(read({ events: [labelEvent('o', 'unlabeled')] }), asked(), 'agent-bot'), 'keep');
+  assert.equal(
+    decideLabel(
+      read({
+        comments: [
+          question(
+            'Question from the task thread.\nResume in phase: plan.\nLabel blocked was already set.\n\nWhich name?',
+          ),
+        ],
+      }),
+      asked(),
+      'agent-bot',
+    ),
+    'keep',
+  );
+  assert.equal(
+    decideLabel(
+      read({ comments: [own, question('Run stopped by the conductor.\nReason: x.', 6)] }),
+      asked(),
+      'agent-bot',
+    ),
+    'keep',
+  );
+  assert.equal(
+    decideLabel(
+      read({ comments: [question('Question from the task thread.\n\nAnother question?', 6), own] }),
+      asked(),
+      'agent-bot',
+    ),
+    'remove',
+  );
+  assert.equal(
+    decideLabel(
+      read({ comments: [question('Question from the task thread.\n\nWhich name?', 5, 'o')] }),
+      asked(),
+      'agent-bot',
+    ),
+    'keep',
+  );
 });

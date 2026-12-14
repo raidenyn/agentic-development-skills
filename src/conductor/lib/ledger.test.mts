@@ -160,6 +160,21 @@ test('decodeLedger returns an empty and a full ledger as they are', () => {
   assert.deepEqual(decodeLedger(JSON.parse(JSON.stringify(full))), full);
 });
 
+test('decodeLedger keeps a question and refuses one that is not a question record', () => {
+  const asked = {
+    ...ledger(ALL),
+    question: { text: 'Which name?', parked: 'no device', label: 'own', addingAt: READY, commentId: 7 },
+  };
+  assert.deepEqual(decodeLedger(JSON.parse(JSON.stringify(asked))), asked);
+  const bad: unknown[] = [
+    { ...ledger(ALL), question: { label: 'own' } },
+    { ...ledger(ALL), question: { text: 'q', label: 'taken' } },
+    { ...ledger(ALL), question: { text: 'q', label: 'own', addingAt: 3 } },
+    { ...ledger(ALL), question: { text: 'q', label: 'own', commentId: '7' } },
+  ];
+  for (const value of bad) assert.throws(() => decodeLedger(value), /ledger/, JSON.stringify(value));
+});
+
 test('decodeLedger throws on any other shape', () => {
   const bad: unknown[] = [
     null,

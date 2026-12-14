@@ -8,9 +8,23 @@ import {
   viewPullRequest,
 } from './lib/advance.mjs';
 import { assignOp, factsOp, holdChannel, judgeLook, NO_SLOT, ownedOp, readLook, turnGuard } from './lib/claim.mjs';
-import { readLedger } from './lib/ledger.mjs';
+import { emptyLedger, patchQuestion, readLedger, readQuestion, recordQuestion } from './lib/ledger.mjs';
 import { agent, ask, named, owned, prWait, skip, sleep, step, stopRun, wait, within } from './lib/ops.mjs';
-import { postTakeover } from './lib/owner.mjs';
+import {
+  addBlockedLabel,
+  boardOurs,
+  claimHolds,
+  decideAnswerLabel,
+  LABEL_NOTE,
+  notify,
+  parkedText,
+  postAnswer,
+  postQuestion,
+  postTakeover,
+  questionNeed,
+  readBlocked,
+  replayBlocked,
+} from './lib/owner.mjs';
 import { findPullRequest, readRound, unacknowledged } from './lib/pr.mjs';
 import { readInUse } from './lib/ready.mjs';
 import { clip, isRestart, validateResult } from './lib/result.mjs';
@@ -208,14 +222,141 @@ function* nextTurn(s, phase, spec) {
   return turnEnded(out) ? out : yield* turnResult(s, phase, out);
 }
 
-/** `ask-<q>`: the owner's answer gives an answer turn; a takeover one record-only turn, then the stop. */
-function* questionRoute(s, phase, q) {
+/** What the question route needs of the run: its claim, the board and the ask number its steps are named by. */
+
+/** The question comment's own guarded step: what was posted, and the comment's id and marker state in the ledger. */
+function* questionCommentStep(ctx, target, q, foreign) {
+  const n = ctx.ask;
+  return yield* step(`question-${n}-comment`, async (io) => {
+    const post = await postQuestion(ctx.deps, target, ctx.facts, ctx.phase, q, foreign);
+    const patch = post.foreign ? { label: 'foreign' } : {};
+    if (post.commentId !== undefined) patch.commentId = post.commentId;
+    if (Object.keys(patch).length > 0) await patchQuestion(io.store, ctx.runId, patch);
+    return post;
+  });
+}
+
+/** The `blocked` write's own guarded step: `adding` first, a replay by the events, then the add and its read back. */
+function* questionLabelStep(ctx, target, post, foreign) {
+  const n = ctx.ask;
+  return yield* step(`question-${n}-label`, async (io) => {
+    if (foreign || !post.posted) return { label: foreign ? 'foreign' : 'none' };
+    const current = await readQuestion(io.store, ctx.runId);
+    if (current?.label === 'adding') {
+      const replayed = await replayBlocked(ctx.deps, target, current, ctx.facts.agent);
+      await patchQuestion(io.store, ctx.runId, { label: replayed.label });
+      return replayed;
+    }
+    if (!(await claimHolds(ctx.deps, ctx.facts))) return { label: 'none', note: LABEL_NOTE };
+    await patchQuestion(io.store, ctx.runId, { label: 'adding', addingAt: ctx.deps.now().toISOString() });
+    const write = await addBlockedLabel(ctx.deps, target);
+    await patchQuestion(io.store, ctx.runId, { label: write.label });
+    return write;
+  });
+}
+
+/** The notice's own guarded step: the board must still name this server; a failed send is not the run's failure. */
+function* questionNoticeStep(ctx, q, post, label) {
+  const { deps, facts, runId, board } = ctx;
+  yield* step(`question-${ctx.ask}-notice`, async (io) => {
+    if (!(await boardOurs(deps, facts))) return { sent: 'not ours' };
+    const values = {
+      repo: facts.repo,
+      issue: String(facts.issue),
+      attempt: String(facts.attempt),
+      need: questionNeed(post, label),
+      textQuoted: parkedText(q),
+    };
+    try {
+      return { sent: await notify(deps, io.store, board, runId, `question-${ctx.ask}`, values) };
+    } catch {
+      return { sent: 'failed' };
+    }
+  });
+}
+
+/** Steps 1 to 5: record the question, read the labels, post the comment, write `blocked`, then the notice. */
+function* questionHandshake(ctx, q) {
+  const { deps, runId } = ctx;
+  const target = { repo: ctx.facts.repo, issue: ctx.facts.issue };
+  const n = ctx.ask;
+  const question = {
+    text: clip(q.text),
+    label: 'none',
+    ...(q.parked === undefined ? {} : { parked: clip(q.parked) }),
+  };
+  yield* step(`question-${n}-record`, async (io) => (await recordQuestion(io.store, runId, question)) !== null);
+  const foreign = yield* step(`question-${n}-labels`, async (io) => {
+    const state = await readBlocked(deps, target);
+    if (state === 'foreign') await patchQuestion(io.store, runId, { label: 'foreign' });
+    return state === 'foreign';
+  });
+  const post = yield* questionCommentStep(ctx, target, q, foreign);
+  const label = yield* questionLabelStep(ctx, target, post, foreign);
+  yield* questionNoticeStep(ctx, q, post, label);
+}
+
+/** The answer's own steps: its comment, guarded, then the label decision, guarded, recorded in the run record. */
+function* answerHandshake(ctx, answer) {
+  const { deps, facts, runId } = ctx;
+  const target = { repo: facts.repo, issue: facts.issue };
+  const n = ctx.ask;
+  yield* step(`answer-${n}-comment`, () => postAnswer(deps, target, facts, answer));
+  yield* step(`answer-${n}-label`, async (io) => {
+    const ledger = (await readLedger(io.store, runId)) ?? emptyLedger();
+    const decided = await decideAnswerLabel(deps, target, facts, ledger);
+    await patchRecord(io.store, runId, { labelDecision: decided.decision });
+    return decided;
+  });
+}
+
+/** The six steps of "Owner question on the issue", then the answer's handshake and the label's release. */
+function* routeQuestion(ctx, q) {
+  yield* questionHandshake(ctx, q);
   const a = yield* ask({
-    name: `ask-${++s.ask}`,
-    title: `Question from ${s.facts.launchKey}`,
+    name: `ask-${ctx.ask}`,
+    title: `Question from ${ctx.facts.launchKey}`,
     choices: [{ value: 'answer', requireReason: true }, 'take over'],
     data: { question: clip(q.text), parked: q.parked === undefined ? null : clip(q.parked) },
   });
+  if (a === null) return null;
+  if (a.choice === 'answer') yield* answerHandshake(ctx, a.reason ?? '');
+  const released = { label: 'released' };
+  yield* step(
+    `question-${ctx.ask}-release`,
+    async (io) => (await patchQuestion(io.store, ctx.runId, released)) !== null,
+  );
+  return a;
+}
+
+/** `guard-question`: a foreign `blocked` holds the run on `<run id>/hold` until the label is gone, like every guard. */
+function* questionGuard(s, phase, q) {
+  const spec = {
+    brief: 'answer',
+    phase,
+    question: clip(q.text),
+    answer: '',
+    answeredBy: '',
+    takeover: false,
+  };
+  for (let g = 1; ; g++) {
+    const name = g === 1 ? 'guard-question' : `guard-question-${g}`;
+    const done = [...s.done];
+    const outcome = yield* step(name, async (io) =>
+      turnGuard(s.deps, s.facts, done, briefBase(s), spec, { ledger: await readLedger(io.store, s.runId) }),
+    );
+    if (outcome.kind !== 'hold') return outcome;
+    yield* wait({ name: `hold-question-${g}`, channel: holdChannel(s.runId), timeout: HOLD_TIMEOUT });
+  }
+}
+
+/** The guard, the six steps of the question, then the answer turn; a takeover gives one record-only turn, then the stop. */
+function* questionRoute(s, phase, q) {
+  const g = yield* questionGuard(s, phase, q);
+  if (g.kind === 'merged') return yield* settle(s, g.url, g.number, null);
+  if (g.kind !== 'turn') return yield* stopRun(s.runId, guardStop(g), 'guard');
+  const ctx = { deps: s.deps, runId: s.runId, board: s.input.board, facts: s.facts, phase, ask: ++s.ask };
+  const a = yield* routeQuestion(ctx, q);
   if (a === null || (a.choice !== 'answer' && a.choice !== 'take over'))
     return yield* stopRun(s.runId, 'question not answered', 'question-withdrawn');
   const takeover = a.choice === 'take over';
@@ -243,18 +384,41 @@ const answerOf = (a) => (a === null ? 'withdrawn' : a.choice === GO_ON ? 'go-on'
 /** The code of a pause that ends the run: the owner's stop choice, or a question left unanswered. */
 const pauseCode = (answer) => (answer === 'stop' ? 'owner-stop' : 'question-withdrawn');
 
-/** `ask-<q>` after a wait timed out: the owner's choice to go on waiting. */
+const notRenewed = (w) => `the wait for ${clip(w.for)} timed out and was not renewed`;
+
+/** `notice-<reason>`: the board thread learns why the run waits for the owner; a failed send is not the run's failure. */
+function* pauseNotice(s, reason, need, text) {
+  const { deps, runId, input } = s;
+  const facts = s.facts;
+  yield* step(`notice-${reason}`, async (io) => {
+    if (!(await boardOurs(deps, facts))) return { sent: 'not ours' };
+    const values = {
+      repo: facts.repo,
+      issue: String(facts.issue),
+      attempt: String(facts.attempt),
+      need,
+      textQuoted: text,
+    };
+    try {
+      return { sent: await notify(deps, io.store, input.board, runId, reason, values) };
+    } catch {
+      return { sent: 'failed' };
+    }
+  });
+}
+
+/** `ask-<q>` after a wait timed out: the notice, then the owner's choice to go on waiting. */
 function* goOnWaiting(s, w) {
+  const n = ++s.ask;
+  yield* pauseNotice(s, `wait-timeout-${n}`, 'an answer whether to go on waiting', clip(w.for));
   const a = yield* ask({
-    name: `ask-${++s.ask}`,
+    name: `ask-${n}`,
     title: `The wait of ${s.facts.launchKey} timed out`,
     choices: [GO_ON, 'stop'],
     data: { waitingFor: clip(w.for), turn: s.turn },
   });
   return answerOf(a);
 }
-
-const notRenewed = (w) => `the wait for ${clip(w.for)} timed out and was not renewed`;
 
 /** `wait-<t>-<r>` on the turn's channel, renewed only by the owner; a signal gives a continue turn. */
 function* waitRoute(s, phase, w) {
@@ -452,8 +616,10 @@ function* phaseCare(s, pr) {
 
 /** `ask-<q>` on the cases not yet acknowledged: going on acknowledges them; a stop or no answer ends the run. */
 function* carePause(s, pr, cases) {
+  const n = ++s.ask;
+  yield* pauseNotice(s, `care-${n}`, 'a decision on the care cases', cases.map((c) => c.key).join('\n'));
   const a = yield* ask({
-    name: `ask-${++s.ask}`,
+    name: `ask-${n}`,
     title: `The pull request of ${s.facts.launchKey} needs a care turn, which this run does not give`,
     choices: [GO_ON, 'stop'],
     data: { pullRequest: pr.url, cases },

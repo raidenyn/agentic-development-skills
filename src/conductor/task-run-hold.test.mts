@@ -96,16 +96,17 @@ test('a blocked label beyond the label page holds the run', async () => {
 
 test('The run’s own question label', async () => {
   const w = runWorld();
-  w.state.item.issue.labels = ['blocked'];
-  // The run's own ledger entry carries the question; the guard reaches it through the same store its step sees.
-  await w.store.update((l) => ({ ...l, question: { label: 'own' } }));
+  // The question route adds `blocked` for its own question and the answer removes it, so the answer turn’s guard passes.
   const d = await driveWorld(w, {
     agent: { 'turn-1': done(QUESTION), 'turn-2': planDone(HEAD) },
     ask: { 'ask-1': ANSWER },
     until: 'turn-2',
   });
-  assert.deepEqual(d.names, [...CLAIM, 'guard-1-1', 'turn-1', 'run-thread', 'ask-1', 'guard-2-1']);
+  assert.ok(d.names.indexOf('question-1-label') > d.names.indexOf('question-1-comment'), d.names.join(', '));
+  assert.ok(d.names.includes('guard-2-1'), d.names.join(', '));
   assert.ok(!d.names.some((n) => n.startsWith('hold')), d.names.join(', '));
+  assert.deepEqual(w.state.item.issue.labels, []);
+  assert.equal((await w.store.read())?.question?.label, 'released');
 });
 
 test('Take over under the owner’s label', async () => {
