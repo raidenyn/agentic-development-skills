@@ -1,9 +1,9 @@
 {
-  "fingerprint": "bc06591f2e13883bc39ebce5ff06403e27a76a08691c099380574f1e23dfb317",
+  "fingerprint": "d5e3f6ce885aa96f006ff2f2f30b1a0c161676f3a6b7a6fc36d857f480f974ed",
   "files": {
     "contracts/harness-events/contract.json": "8b3a9f487da65d106a31f5c2fb9622527a06941bb01ac8e5413525699759ef84",
     "src/shared/lib/harness-contract.test.mts": "aa744a77909bf0dd29f5caca6a7ded9393feaf56a319d1848c24ba030a61943e",
-    "tests/integrations/verify-gate/contract.test.mts": "a8c4408af137d9d4ebd93d3d4d95073cb4862c09e69b1741bcd6a20a4966d999",
+    "tests/integrations/verify-gate/contract.test.mts": "ee5f78f7366ef3d7f26b6c144989989af6fa16fbfa7fa9163ad0bb1c4f324dbd",
     "tests/integrations/hook-runtime/contract.test.mts": "069680382b2921ebe4bdd0a3e9a939fee0a9f75a02c48980ebe39e80d9f3bb01",
     "scripts/harness-contract.mts": "14db2d1ad9920f2b3f1bda9e67555f31a8f9e92dba68a1de70cc77fd87aa9011",
     "tests/support/fixtures/claude/PreToolUse-Write-agent.json": "ddd5e0758dabede20dd87e545be4193875f6f3af06ebf1b6959464cba6c62c69",
@@ -37,5 +37,5 @@
     "contracts/harness-events/examples/harness.versions/no-optional-fields.json": "584920d21ac2560735e4d25965456473394bfbb62b3c8db54c1ed5b81a969272",
     "contracts/harness-events/examples/index.json": "65d99d75b9bd8a30003171f0112f705fef960ff6bc99e34df2deb8446991eafe"
   },
-  "note": "Test-only change to tests/integrations/hook-runtime/contract.test.mts (its spawned hook runs on the test clock); tests/integrations/verify-gate/contract.test.mts was changed test-only earlier in this PR. contract.json unchanged, no eventVersion bump, stored events and the agent-stats parser unaffected."
+  "note": "Test-only: the retirement test in verify-gate/contract.test.mts jumps the test clock 9 s instead of 5 s, to shorten the kill grace; no event field, value or type changed, so stored events and the agent-stats parser are unaffected. The owner agreed."
 }
