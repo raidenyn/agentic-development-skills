@@ -448,6 +448,8 @@ export interface TickCtx {
   boardGaps: string[];
   /** The repositories the preflight refused: their Ready items and restarts are skipped. */
   gapped: string[];
+  /** The preflight's gap messages of those repositories, in the same repo keys. */
+  repoGaps: RepoGaps[];
   /** One read per claimed item, filled by `readItems` of task 11. */
   items: ItemRead[];
   /** The restart gate of task 15. */

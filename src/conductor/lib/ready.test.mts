@@ -297,6 +297,7 @@ async function ctxOf(w: BoardWorld, input: TickInput = { trigger: 'timer' }): Pr
     settings: parseSettings(w.state.readme).settings,
     boardGaps: [],
     gapped: [],
+    repoGaps: [],
     items: [],
     gate: function* (): Generator<Op, void, unknown> {},
     stuck: () => 'unknown',

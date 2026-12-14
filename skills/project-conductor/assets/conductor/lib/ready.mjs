@@ -429,10 +429,15 @@ function withHint(ctx, report) {
 
 /** One line of Start's report. */
 
+/** The preflight's first gap message of a repository it refused, or `gap:<repo>` when the read gave none. */
+function repoGapReason(repo, gapped, repoGaps) {
+  if (!gapped.includes(repo)) return undefined;
+  return repoGaps.find((gaps) => gaps.repo === repo)?.gaps[0] ?? `gap:${repo}`;
+}
+
 /** Why a Ready candidate is held back before a start is tried: its repository or project gap, its trust, a full board. */
-function holdReason(item, gapped, projectGap, agent, used, max) {
-  const repo = item.content.repository.nameWithOwner;
-  if (gapped.includes(repo)) return `gap:${repo}`;
+function holdReason(item, repoGap, projectGap, agent, used, max) {
+  if (repoGap !== undefined) return repoGap;
   if (projectGap !== undefined) return projectGap;
   if (!trustedBy(item, agent)) return 'untrusted';
   return used >= max ? NO_SLOT : null;
@@ -472,7 +477,8 @@ export function* start(ctx) {
   for (const item of candidates.start) {
     const issue = itemName(item);
     const repo = item.content.repository.nameWithOwner;
-    const reason = holdReason(item, ctx.gapped, projects.gaps.get(repo), sources.agent, used, max);
+    const repoGap = repoGapReason(repo, ctx.gapped, ctx.repoGaps);
+    const reason = holdReason(item, repoGap, projects.gaps.get(repo), sources.agent, used, max);
     if (reason !== null) {
       report.push({ issue, started: false, reason });
       continue;

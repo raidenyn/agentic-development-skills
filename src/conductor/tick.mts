@@ -7,6 +7,7 @@ import type {
   BoardResult,
   Deps,
   Op,
+  RepoGaps,
   RunEnd,
   Settings,
   Store,
@@ -204,7 +205,11 @@ function* openBoard(
   board: BoardRef,
   deps: Deps,
   result: BoardResult,
-): Generator<Op, { settings: Settings; read: BoardRead; gapped: string[]; boardGaps: string[] } | null, unknown> {
+): Generator<
+  Op,
+  { settings: Settings; read: BoardRead; gapped: string[]; boardGaps: string[]; repoGaps: RepoGaps[] } | null,
+  unknown
+> {
   const pre = yield* attempt(phaseName(board.url, 'preflight'), () => preflight(deps, board));
   if (isFailure(pre)) {
     failed(result, pre);
@@ -225,7 +230,7 @@ function* openBoard(
     return null;
   }
   result.phases.push('read');
-  return { settings: pre.settings, read, gapped, boardGaps: pre.boardGaps };
+  return { settings: pre.settings, read, gapped, boardGaps: pre.boardGaps, repoGaps: pre.repoGaps };
 }
 
 /**
@@ -374,6 +379,7 @@ function* boardWork(board: BoardRef, input: TickInput, runId: string, deps: Deps
     settings: opened.settings,
     boardGaps: opened.boardGaps,
     gapped: opened.gapped,
+    repoGaps: opened.repoGaps,
     items: [],
     gate: gateStub(),
     stuck: notJudged,

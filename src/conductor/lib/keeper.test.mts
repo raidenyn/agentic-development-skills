@@ -44,6 +44,7 @@ async function ctxOf(w: BoardWorld): Promise<TickCtx> {
     settings: parseSettings(README).settings,
     boardGaps: [],
     gapped: [],
+    repoGaps: [],
     items: [],
     gate: () => (function* () {})(),
     stuck: () => 'unknown',

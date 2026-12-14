@@ -590,7 +590,23 @@ test('a repository the preflight refuses is not started, and the result says why
   w.state.boards[0]!.items.push(readyItem(2));
   const results = await driveOne(w, { trigger: 'timer' });
   assert.equal(w.runs.size, 0);
-  assert.equal(results[0]?.start?.report.find((line) => line.issue === `${repo(w)}#2`)?.reason, `gap:${repo(w)}`);
+  assert.equal(
+    results[0]?.start?.report.find((line) => line.issue === `${repo(w)}#2`)?.reason,
+    `The agent has no write access to ${repo(w)}: give its account permission to push.`,
+  );
+});
+
+test('a repository with no default branch is not started, and the result gives that gap', async () => {
+  const w = world();
+  oneSlot(w);
+  w.state.repo = { ...w.state.repo, defaultBranch: null as unknown as string };
+  w.state.boards[0]!.items.push(readyItem(2));
+  const results = await driveOne(w, { trigger: 'timer' });
+  assert.equal(w.runs.size, 0);
+  assert.equal(
+    results[0]?.start?.report.find((line) => line.issue === `${repo(w)}#2`)?.reason,
+    `The repository ${repo(w)} has no default branch: set one on GitHub.`,
+  );
 });
 
 test('an unresolved required model refuses every start on the board', async () => {

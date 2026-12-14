@@ -196,7 +196,7 @@ function* openBoard(board, deps, result) {
     return null;
   }
   result.phases.push('read');
-  return { settings: pre.settings, read, gapped, boardGaps: pre.boardGaps };
+  return { settings: pre.settings, read, gapped, boardGaps: pre.boardGaps, repoGaps: pre.repoGaps };
 }
 
 /**
@@ -339,6 +339,7 @@ function* boardWork(board, input, runId, deps) {
     settings: opened.settings,
     boardGaps: opened.boardGaps,
     gapped: opened.gapped,
+    repoGaps: opened.repoGaps,
     items: [],
     gate: gateStub(),
     stuck: notJudged,
