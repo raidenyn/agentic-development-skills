@@ -38,11 +38,13 @@ function codeOf(error: unknown): string | null {
 }
 
 /**
- * Opens `path` without following a symbolic link: `O_NOFOLLOW` refuses a link to an otherwise eligible file, and the
- * identity the checks read with `stat` and the bytes they accept with `read` come from this one handle.
+ * Opens `path` without following a symbolic link: `O_NOFOLLOW` refuses a link to an otherwise eligible file, and
+ * `O_NONBLOCK` keeps the open itself from waiting on a FIFO, whose type the caller then refuses. The identity the
+ * checks read with `stat` and the bytes they accept with `read` come from this one handle.
  */
 export async function openSecretFile(path: string): Promise<OpenedFile> {
-  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+  const handle = await open(path, flags);
   return {
     stat: async () => {
       const file = await handle.stat();

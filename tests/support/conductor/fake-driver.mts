@@ -300,9 +300,9 @@ function threadShowReply(thread: ShownThread, state: FakeBoardState) {
   };
 }
 
-/** The secret file of a world that has none: the open fails, as the real one does when the file is absent. */
+/** The secret file of a world that has none: the open fails as the real one does when the file is absent. */
 const missingFile = async (): Promise<never> => {
-  throw new Error('ENOENT: no such file or directory');
+  throw Object.assign(new Error('ENOENT: no such file or directory'), { code: 'ENOENT' });
 };
 
 /** A fake GitHub, `t3` and `git` for the issue, the real templates, the snapshot fixtures and a fixed clock. */

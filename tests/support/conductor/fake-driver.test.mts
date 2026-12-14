@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import type { Op, RunEnd } from '../../../src/conductor/lib/conductor.types.mts';
 import { within } from '../../../src/conductor/lib/ops.mts';
 import { threadsTitled, threadShow } from '../../../src/conductor/lib/server.mts';
+import { readSecret } from '../../../src/conductor/lib/webhook.mts';
 import { boardWorld, driveBoard, driveOps, fakeThread } from './fake-driver.mts';
 import { fakeStore } from './fakes.mts';
 
@@ -93,4 +94,10 @@ test('the board world archives a thread and refuses one it does not hold', async
   assert.equal(missing.code, 1);
   assert.match(missing.stderr, /not found/);
   assert.equal(world.threads.get('board')!.archived, true);
+});
+
+test('a world with no secret file names it missing, as the real open does', async () => {
+  const world = boardWorld();
+  const read = await readSecret(world.deps, world.deps.t3Home);
+  assert.match(read.ok ? '' : read.reason, /missing/);
 });

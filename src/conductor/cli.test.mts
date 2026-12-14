@@ -203,6 +203,20 @@ test('a replacement that fails keeps the old secret and leaves no temporary file
   assert.equal(s.files.has(TEMP_PATH), false);
 });
 
+test('a temporary create that fails leaves the file already at that path alone', async (t) => {
+  const s = await setup(t);
+  s.files.set(SECRET_PATH, { data: 'an earlier secret', mode: 0o644 });
+  // A file this command did not create already holds the temporary path: the exclusive create fails, and nothing of
+  // this invocation may remove it.
+  const foreign = { data: 'a file this command did not create', mode: 0o600 };
+  s.files.set(TEMP_PATH, foreign);
+  assert.equal(await main(['secret', '--replace'], s.deps), 1);
+  assert.match(s.errs.join('\n'), /cannot be replaced/);
+  assert.deepEqual(s.removed, []);
+  assert.deepEqual(s.files.get(TEMP_PATH), foreign);
+  assert.deepEqual(s.files.get(SECRET_PATH), { data: 'an earlier secret', mode: 0o644 });
+});
+
 test('a file that appears after the check is never overwritten without --replace', async (t) => {
   const s = await setup(t);
   // The check sees no file, and the exclusive create then finds one.

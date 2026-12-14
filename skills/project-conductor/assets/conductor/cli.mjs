@@ -111,15 +111,18 @@ async function createSecret(path, secret, deps) {
 
 /**
  * A replaced secret: a fresh 0600 file renamed over the old one, so the secret never lands in a file whose mode is
- * still open to others, and a replacement that fails leaves the old file as it was.
+ * still open to others, and a replacement that fails leaves the old file as it was. Only a temporary file this
+ * invocation created is removed with the failure.
  */
 async function replaceSecret(path, secret, deps) {
   const temp = `${path}.${deps.random().toString('hex')}.tmp`;
+  let created = false;
   try {
     await deps.writeFile(temp, secret, { mode: 0o600, exclusive: true });
+    created = true;
     await deps.rename(temp, path);
   } catch (error) {
-    await deps.remove(temp).catch(() => null);
+    if (created) await deps.remove(temp).catch(() => null);
     deps.err(`the secret file cannot be replaced: ${messageOf(error)}`);
     return 1;
   }
