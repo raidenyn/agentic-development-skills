@@ -92,3 +92,44 @@ The owner asked the agent to do the owner's steps itself. The plan phase had end
 - **Message in the plan phase (claudeAgent):** the driver ran `t3 thread send <thread> "Please also give farewell a one-line JSDoc comment."` at 01:04:50, during `turn-3`. T3 answered `Queued` and did not steer it into the running turn. It ran as the thread's own turn (thread run 5, 01:12:05–01:12:08) right after `turn-3` ended, while `guard-switch-1` and `switch-1` were starting. Claude declined it: "I haven't added the comment. This task takes work only from its run's messages, and the owner controls it from the board thread or the Workflows page." `switch-1` ran once, and the switch's fresh-session message followed at 01:12:20.
 - **Message in the apply phase (opencode):** the driver sent `"Please also add farewell to the README."` at 01:13:03, during `turn-4`. T3 answered `Queued`, and the message ran as thread run 8 (01:13:13–01:13:15), right after `turn-4` returned `waiting`. opencode declined it: "This request can't be acted on from here: work on this task only follows the run's own messages." It added no step and caused no switch attempt.
 - **Sender, in summary:** a message from the CLI carries no `senderThreadId` and is queued behind a running turn. A message from the MCP tool (first run) carries one and steered into a running turn. On both providers the agent took neither message as work, as the turn rules say.
+- **End:**
+  - `turn-4` (01:12:36–01:13:13) and `turn-5` (01:15:44–01:26:37) ran in the same thread on opencode. `turn-5` returned implement `done`, head `1d069d6b…`, with https://github.com/raidenyn-shadow/conductor-workflow-scratch/pull/6.
+  - `check-5` took route `merged`, `settled` read the issue as `CLOSED`, and the run ended `completed` at 01:26:38.
+  - The pull request body has `Head review: 1 rounds, reviewer opencode/ollama-cloud/deepseek-v4.1-flash:1017#high, clean, head 1d069d6b5c9b63938caa982dfd22b38e91dadc97`. As in the first run, the task agent merged it with `gh pr merge --auto` (01:26:25).
+  - The claim ledger is empty.
+
+## Fix check
+
+`claim-branch` now creates the branch with the GraphQL `createLinkedBranch` at the default branch's head, without `gh issue develop`.
+- It was installed with `cli.mjs install` (36 files, `check` exit 0).
+- Issue #7 "Add a shout function" was made Ready at 01:27:37 and started as run `4ab8de0bc45089bcae7decbb0ec48e73`. Its `claim-branch` wrote the branch on the first attempt (01:27:58–01:28:01, `{"action":"write","detail":"branch"}`) with no pause. `gh issue develop --list 7` shows the linked branch.
+- The run was cancelled in `turn-1`; its `onEnd` left the claim ledger empty.
+- The thread is archived, the issue is closed as not planned, and the branch is deleted.
+
+## Cost
+
+Measured from the session records on this machine: Claude Code transcripts (tokens counted once per message id) and OpenCode's `session_v2` rows. Today's figure is the median wake of the RFC's [Wake cost](../../design/archive/2026-12-workflow-conductor/rfc-run-the-conductor-as-t3-workflows.md#wake-cost): 1.76M cache read on Opus, 4.31M on DeepSeek.
+
+| First run (issue #1) | Model | Tool calls | Cache read | Uncached input | Cache write | Output |
+|---|---|---|---|---|---|---|
+| Plan turns | claude-sonnet-5-5 | 45 | 4.57M | 88 | 142k | 19.1k |
+| Switcher | claude-haiku-5-5 | 7 | 396k | 16 | 29k | 1.7k |
+| Apply turns | deepseek-v4.1-flash | 112 | 12.03M | 259k | 0 | 52.3k |
+| Implementer subagents (2) | deepseek-v4.1-flash | | 430k | 66.7k | 0 | 6.7k |
+
+| Second run (issue #4) | Model | Tool calls | Cache read | Uncached input | Cache write | Output |
+|---|---|---|---|---|---|---|
+| Plan turns | claude-sonnet-5-5 | 45 | 4.30M | 76 | 140k | 17.4k |
+| Switcher | claude-haiku-5-5 | 6 | 338k | 14 | 28k | 1.6k |
+| Apply turns | deepseek-v4.1-flash | | 8.01M | 114k | 0 | 29.8k |
+| Implementer subagent | deepseek-v4.1-flash | | 284k | 19.4k | 0 | 4.1k |
+
+Reviewer children (`opencode run --standalone`, deepseek-v4.1-flash), on their own line:
+- first run: six reviews (planning, task 1, task 2, whole branch twice because the restart cut one, head), 1.84M cache read, 243k uncached input, 106k output;
+- second run: four reviews, 1.67M cache read, 200k uncached input, 47.3k output.
+
+What the workflow costs on its own:
+- The run's own steps (claim, guards, waits, checks, settle) are code and spend no tokens.
+- The only model the run adds to a task is the switcher, 0.34–0.40M cache read on Haiku per task. That is less than a quarter of one median Opus wake.
+- Today a task also costs the wakes that answer its phase reports, switch it and settle it, each about 1.76M (Opus) or 4.31M (DeepSeek).
+- **Idle run:** 0 tokens and one `look` step of 4 seconds, against one wake (1.76M or 4.31M) for every timer tick today.
