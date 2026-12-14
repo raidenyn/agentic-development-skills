@@ -7,6 +7,7 @@ import {
   VIEW_FIELDS,
   viewPullRequest,
 } from './lib/advance.mjs';
+import { rereadIssue } from './lib/board.mjs';
 import { assignOp, factsOp, holdChannel, judgeLook, NO_SLOT, ownedOp, readLook, turnGuard } from './lib/claim.mjs';
 import { emptyLedger, patchQuestion, readLedger, readQuestion, recordQuestion } from './lib/ledger.mjs';
 import { agent, ask, named, owned, prWait, skip, sleep, step, stopRun, wait, within } from './lib/ops.mjs';
@@ -30,7 +31,7 @@ import {
 import { findPullRequest, readRound, unacknowledged } from './lib/pr.mjs';
 import { readInUse } from './lib/ready.mjs';
 import { clip, isRestart, validateResult } from './lib/result.mjs';
-import { newRecord, patchRecord, patchRecordRequired, readRecord, recordKey } from './lib/run-record.mjs';
+import { newRecord, patchRecord, patchRecordRequired, readRecordRequired, recordKey } from './lib/run-record.mjs';
 import { boardPool, runKey, runNaming } from './lib/run-key.mjs';
 import { threadShow } from './lib/server.mjs';
 import { finishRestart, guardLedger, ownThread, proveRestart } from './lib/restart-run.mjs';
@@ -175,9 +176,15 @@ function* guardOnce(s, spec, token, current = null) {
   const facts = s.facts;
   const done = [...s.done];
   const name = token === undefined ? `guard-${t}-${g}` : `guard-${t}-${g}-${token}`;
-  return yield* step(name, async (io) =>
-    turnGuard(s.deps, facts, done, base, spec, { ledger: await guardLedgerOf(s, io) }, current),
-  );
+  return yield* step(name, async (io) => {
+    const outcome = await turnGuard(s.deps, facts, done, base, spec, { ledger: await guardLedgerOf(s, io) }, current);
+    // The fresh first guard has the exact model and cutoff of the pending launch. Persist them before yielding the
+    // agent op; a replay with no launch can prove again, but a replay with a thread must not replace either value.
+    if (token !== undefined && current === null && outcome.kind === 'turn' && outcome.cutoff !== null) {
+      await patchRecordRequired(io.store, s.runId, { restartModel: outcome.model, restartCutoff: outcome.cutoff });
+    }
+    return outcome;
+  });
 }
 
 /** `guard-<t>-<g>`: the turn's guard, model and brief from one read; a `blocked` label holds it on `<run id>/hold`. */
@@ -849,27 +856,46 @@ function* restartModelHeld(s, g) {
 
 /** The end of the prelaunch passes: the run ended, or the token its guard is named with and its own thread, if launched. */
 
+/** An owned phase intent precedes its write. Restore only phases that the board confirms have taken effect. */
+async function confirmedPhases(deps, facts, ledger) {
+  const implement = ledger.intents.includes('phase-implement');
+  const care = ledger.intents.includes('phase-care');
+  if (!implement && !care) return [];
+  const { items } = await rereadIssue(deps.gh, facts.repo, facts.issue, facts.projectId);
+  const phase = items.length === 1 && items[0].id === facts.itemId ? items[0].runPhase?.name : undefined;
+  const confirmed = [];
+  if (implement && (phase === 'implement' || (care && phase === 'care'))) confirmed.push('phase-implement');
+  if (care && phase === 'care') confirmed.push('phase-care');
+  return confirmed;
+}
+
 /**
  * `restart-proof-<token>`: one prelaunch pass inside the board's pool. The token is fresh on every pass, so a run resumed
  * at any step before its first turn — a pause, a server restart or a hold — proves again instead of replaying a stale
  * proof from the journal. Once the run's record holds its thread, the launch has happened: the proof is not made again.
  */
-async function launchedPass(io, deps, runId) {
-  const record = await readRecord(io.store, runId);
+async function launchedPass(io, deps, runId, resume) {
+  const record = await readRecordRequired(io.store, runId);
   const ledger = await readLedger(io.store, runId);
   const facts = ledger?.facts ?? null;
   const threadId = record?.threadId ?? (facts === null ? null : await ownThread(deps, facts, runId));
   if (threadId === null) return null;
   // A recovered thread is recorded at once, so a later pass takes the fast path.
-  if (record?.threadId === undefined) await patchRecord(io.store, runId, { threadId });
+  if (record?.threadId === undefined) await patchRecordRequired(io.store, runId, { threadId });
+  if (ledger === null || facts === null) throw new Error('the launched restart has no readable claim facts');
+  const model = record?.restartModel ?? null;
+  const cutoff = record?.restartCutoff ?? null;
+  if (resume !== 'plan' && (model === null || cutoff === null)) {
+    throw new Error('the launched restart has no recorded implement model or care cutoff');
+  }
   return {
     kind: 'launched',
     facts,
-    established: ledger?.established ?? [],
-    intents: (ledger?.intents ?? []).filter((t) => t !== 'facts'),
+    established: ledger.established,
+    phases: await confirmedPhases(deps, facts, ledger),
     threadId,
-    model: record?.restartModel ?? null,
-    cutoff: record?.restartCutoff ?? null,
+    model,
+    cutoff,
   };
 }
 
@@ -877,7 +903,7 @@ function* restartProof(s, token) {
   const input = s.restart;
   return yield* within(boardPool(input.board), () =>
     step(`restart-proof-${token}`, async (io) => {
-      const launched = await launchedPass(io, s.deps, s.runId);
+      const launched = await launchedPass(io, s.deps, s.runId, input.resume);
       if (launched !== null) return launched;
       const proof = await proveRestart(s.deps, io, input, s.runId);
       return proof.ok ? { kind: 'proved', proof } : { kind: 'refused', reason: proof.reason };
@@ -890,14 +916,12 @@ function* restartProof(s, token) {
  * itself wrote, and the model and care cut-off its launch recorded.
  */
 function restoreLaunch(s, pass) {
-  if (pass.facts !== null) {
-    s.facts = pass.facts;
-    s.established = pass.established;
-    const own = pass.intents
-      .filter((t) => !pass.established.includes(t))
-      .map((t) => (t === 'run-thread' ? { t, value: pass.threadId } : { t }));
-    s.done = withEstablished(own, pass.established);
-  }
+  s.facts = pass.facts;
+  s.established = pass.established;
+  s.done = withEstablished(
+    pass.phases.map((t) => ({ t })),
+    pass.established,
+  );
   s.launchModel = pass.model;
   s.confirmed = pass.model;
   s.cutoff = pass.cutoff;
@@ -975,11 +999,7 @@ function* afterRestartTurn(s, out) {
   // The record names the launched thread at once, so a resume after the launch never mistakes its own thread for a
   // competing launch: the prelaunch pass reads this and skips the proof.
   yield* step('restart-launched', async (io) => {
-    await patchRecordRequired(io.store, s.runId, {
-      threadId: id,
-      ...(s.launchModel === null ? {} : { restartModel: s.launchModel }),
-      ...(s.cutoff === null ? {} : { restartCutoff: s.cutoff }),
-    });
+    await patchRecordRequired(io.store, s.runId, { threadId: id });
     return { threadId: id };
   });
   const show = yield* step(`restart-thread-${s.turn}`, () => shownThread(s.deps, id));
@@ -1064,7 +1084,7 @@ function restartApplySpec(s) {
     change: s.restartChange ?? '',
     ...(s.restartFolder === null ? {} : { folder: s.restartFolder }),
     confirmed: s.confirmed,
-    first: true,
+    first: s.cutoff === null,
   };
 }
 

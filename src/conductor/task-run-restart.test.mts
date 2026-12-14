@@ -135,7 +135,7 @@ function addPr(w: RunWorld): void {
 }
 
 /** A `t3` that lists the run's own thread, whose brief names this run, as the world does after a launch. */
-function listOwnThread(w: RunWorld): void {
+function listOwnThread(w: RunWorld, unreadable = false): void {
   const thread = {
     threadId: 'thread-1',
     title: `o/r#7 attempt ${ATTEMPT}`,
@@ -157,7 +157,12 @@ function listOwnThread(w: RunWorld): void {
   ];
   w.deps.t3 = fakeCaller([
     [/^thread list/, { stdout: JSON.stringify([{ threadId: 'thread-1', title: thread.title }]) }],
-    [/^thread show/, { stdout: JSON.stringify({ thread, messages }) }],
+    [
+      /^thread show/,
+      unreadable
+        ? { code: 1, stderr: 'thread inspection unavailable' }
+        : { stdout: JSON.stringify({ thread, messages }) },
+    ],
   ]);
 }
 
@@ -614,21 +619,58 @@ test('a restart interrupted before its thread is recorded resumes and routes the
 
 test('a resumed launch with a changed implement model ends the run with switch-failed', async () => {
   const w = restartedWorld();
-  const first = await driveWorld(w, script({}, { prWait: {}, until: 'restart-thread-1' }));
+  const first = await driveWorld(w, script({}, { prWait: {}, until: 'restart-launched' }));
+  assert.equal((await readRecord(w.keys, 'run-1'))?.threadId, undefined);
+  listOwnThread(w);
   w.state.readme = w.state.readme.replace(IMPLEMENT_HIGH, IMPLEMENT_MEDIUM);
-  const second = await driveWorld(w, script({}, { prWait: {} }), first.journal);
+  const second = await driveWorld(w, script(), first.journal);
   assert.equal(stopped(second), 'the implement model changed since the restart launched its thread');
+  assert.equal((await readRecord(w.keys, 'run-1'))?.stopCode, 'switch-failed');
 });
 
 test('a resumed restart keeps the care cut-off of its launch', async () => {
   const w = restartedWorld();
-  const first = await driveWorld(w, script({}, { prWait: {}, until: 'checks-1' }));
+  const first = await driveWorld(w, script({}, { prWait: {}, until: 'restart-launched' }));
+  assert.equal((await readRecord(w.keys, 'run-1'))?.threadId, undefined);
+  listOwnThread(w);
   // A writer's comment arrived after the launch, and the clock moved on before the resume.
   w.state.prs[0]!.comments = [{ author: { login: 'o' }, createdAt: '2026-12-13T08:00:00Z', body: 'Please fix' }];
   w.state.permissions.o = 'write';
   w.deps.now = () => new Date('2026-12-13T09:00:00Z');
   const second = await driveWorld(w, script({}, { ask: { 'ask-1': { choice: 'go on waiting' } } }), first.journal);
   assert.ok(second.names.includes('ask-1'), second.names.join(';'));
+});
+
+test('a failed inspection pauses before treating a possibly own thread as taken', async () => {
+  const w = restartedWorld();
+  const first = await driveWorld(w, script({}, { until: 'restart-launched' }));
+  listOwnThread(w, true);
+  await assert.rejects(driveWorld(w, script(), first.journal), /thread inspection unavailable/);
+  assert.equal((await readRecord(w.keys, 'run-1'))?.outcome, undefined);
+
+  listOwnThread(w);
+  const resumed = await driveWorld(w, script(), first.journal);
+  assert.deepEqual(resumed.end, completed);
+  assert.equal((await readRecord(w.keys, 'run-1'))?.threadId, 'thread-1');
+});
+
+test('a restart retries phase-care when interrupted after intent but before the board write', async () => {
+  const w = restartedWorld();
+  const first = await driveWorld(w, script({}, { until: 'phase-care' }));
+  w.deps.gh = (args, opts) => {
+    if (args[0] === 'project' && args[1] === 'item-edit' && args.includes('--single-select-option-id')) {
+      throw new Error('interrupted phase write');
+    }
+    return w.gh(args, opts);
+  };
+  await assert.rejects(driveWorld(w, script(), first.journal), /interrupted phase write/);
+  assert.ok((await readLedger(w.keys, 'run-1'))?.intents.includes('phase-care'));
+  assert.equal(w.state.item.fields.runPhase?.name, 'implement');
+
+  w.deps.gh = w.gh;
+  const resumed = await driveWorld(w, script(), first.journal);
+  assert.equal(w.state.item.fields.runPhase?.name, 'care', stopped(resumed));
+  assert.deepEqual(resumed.end, completed);
 });
 
 test('a resume after the run wrote phase-care keeps the run’s own progress', async () => {

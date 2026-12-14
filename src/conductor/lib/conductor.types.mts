@@ -393,9 +393,9 @@ export interface RunRecord {
   acquired: string[];
   /** The task thread, once a turn returned it. */
   threadId?: string;
-  /** The model a restart launched its thread on, so a resumed run compares against it, not a fresh read. */
+  /** The implement model recorded before a restart launches its thread, so recovery compares against it. */
   restartModel?: Resolved;
-  /** The care cut-off a restart's launch recorded, so a resumed run keeps it. */
+  /** The care cutoff recorded before a restart launches its implement turn, so recovery keeps it. */
   restartCutoff?: string | null;
   isRestart: boolean;
   /** `none` before the first claim write's intent, `partial` until the last, `complete` after it. */
@@ -1094,7 +1094,7 @@ export type TurnSpec =
       head: string;
       change: string;
       folder?: string;
-      /** The model the launch was confirmed on; a resumed launch has none to compare. */
+      /** The model the launch was confirmed on, when one has already been selected. */
       confirmed: Resolved | null;
       first: boolean;
     }

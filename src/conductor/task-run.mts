@@ -6,6 +6,7 @@ import {
   VIEW_FIELDS,
   viewPullRequest,
 } from './lib/advance.mts';
+import { rereadIssue } from './lib/board.mts';
 import { assignOp, factsOp, holdChannel, judgeLook, NO_SLOT, ownedOp, readLook, turnGuard } from './lib/claim.mts';
 import { emptyLedger, patchQuestion, readLedger, readQuestion, recordQuestion } from './lib/ledger.mts';
 import { agent, ask, named, owned, prWait, skip, sleep, step, stopRun, wait, within } from './lib/ops.mts';
@@ -32,7 +33,7 @@ import {
 import { findPullRequest, readRound, unacknowledged } from './lib/pr.mts';
 import { readInUse } from './lib/ready.mts';
 import { clip, isRestart, validateResult } from './lib/result.mts';
-import { newRecord, patchRecord, patchRecordRequired, readRecord, recordKey } from './lib/run-record.mts';
+import { newRecord, patchRecord, patchRecordRequired, readRecordRequired, recordKey } from './lib/run-record.mts';
 import { boardPool, runKey, runNaming } from './lib/run-key.mts';
 import { threadShow } from './lib/server.mts';
 import { finishRestart, guardLedger, ownThread, proveRestart } from './lib/restart-run.mts';
@@ -226,9 +227,15 @@ function* guardOnce(
   const facts = s.facts!;
   const done = [...s.done];
   const name = token === undefined ? `guard-${t}-${g}` : `guard-${t}-${g}-${token}`;
-  return yield* step(name, async (io) =>
-    turnGuard(s.deps, facts, done, base, spec, { ledger: await guardLedgerOf(s, io) }, current),
-  );
+  return yield* step(name, async (io) => {
+    const outcome = await turnGuard(s.deps, facts, done, base, spec, { ledger: await guardLedgerOf(s, io) }, current);
+    // The fresh first guard has the exact model and cutoff of the pending launch. Persist them before yielding the
+    // agent op; a replay with no launch can prove again, but a replay with a thread must not replace either value.
+    if (token !== undefined && current === null && outcome.kind === 'turn' && outcome.cutoff !== null) {
+      await patchRecordRequired(io.store, s.runId, { restartModel: outcome.model, restartCutoff: outcome.cutoff });
+    }
+    return outcome;
+  });
 }
 
 /** `guard-<t>-<g>`: the turn's guard, model and brief from one read; a `blocked` label holds it on `<run id>/hold`. */
@@ -961,10 +968,10 @@ function* restartModelHeld(s: RunState, g: TurnGuardOutcome): Generator<Op, RunE
 /** What one prelaunch pass decided: the run is past its launch, the proof refused, or the proof it found. */
 type Launched = {
   kind: 'launched';
-  facts: ClaimFacts | null;
+  facts: ClaimFacts;
   established: Transition[];
-  /** The claim transitions this run itself wrote, so its own progress is in the resumed guard's snapshot. */
-  intents: Transition[];
+  /** The run's phase writes confirmed against the board, not merely intended. */
+  phases: Transition[];
   threadId: string;
   /** The model the thread was launched on, and the care cut-off of that launch, kept across a recovery. */
   model: Resolved | null;
@@ -976,27 +983,51 @@ type Prelaunch = Launched | { kind: 'refused'; reason: string } | { kind: 'prove
 /** The end of the prelaunch passes: the run ended, or the token its guard is named with and its own thread, if launched. */
 type PrelaunchPass = { ended: RunEnd } | { token: string; threadId: string | null };
 
+/** An owned phase intent precedes its write. Restore only phases that the board confirms have taken effect. */
+async function confirmedPhases(deps: Deps, facts: ClaimFacts, ledger: Ledger): Promise<Transition[]> {
+  const implement = ledger.intents.includes('phase-implement');
+  const care = ledger.intents.includes('phase-care');
+  if (!implement && !care) return [];
+  const { items } = await rereadIssue(deps.gh, facts.repo, facts.issue, facts.projectId);
+  const phase = items.length === 1 && items[0]!.id === facts.itemId ? items[0]!.runPhase?.name : undefined;
+  const confirmed: Transition[] = [];
+  if (implement && (phase === 'implement' || (care && phase === 'care'))) confirmed.push('phase-implement');
+  if (care && phase === 'care') confirmed.push('phase-care');
+  return confirmed;
+}
+
 /**
  * `restart-proof-<token>`: one prelaunch pass inside the board's pool. The token is fresh on every pass, so a run resumed
  * at any step before its first turn — a pause, a server restart or a hold — proves again instead of replaying a stale
  * proof from the journal. Once the run's record holds its thread, the launch has happened: the proof is not made again.
  */
-async function launchedPass(io: Io, deps: Deps, runId: string): Promise<Launched | null> {
-  const record = await readRecord(io.store, runId);
+async function launchedPass(
+  io: Io,
+  deps: Deps,
+  runId: string,
+  resume: RestartInput['resume'],
+): Promise<Launched | null> {
+  const record = await readRecordRequired(io.store, runId);
   const ledger = await readLedger(io.store, runId);
   const facts = ledger?.facts ?? null;
   const threadId = record?.threadId ?? (facts === null ? null : await ownThread(deps, facts, runId));
   if (threadId === null) return null;
   // A recovered thread is recorded at once, so a later pass takes the fast path.
-  if (record?.threadId === undefined) await patchRecord(io.store, runId, { threadId });
+  if (record?.threadId === undefined) await patchRecordRequired(io.store, runId, { threadId });
+  if (ledger === null || facts === null) throw new Error('the launched restart has no readable claim facts');
+  const model = record?.restartModel ?? null;
+  const cutoff = record?.restartCutoff ?? null;
+  if (resume !== 'plan' && (model === null || cutoff === null)) {
+    throw new Error('the launched restart has no recorded implement model or care cutoff');
+  }
   return {
     kind: 'launched',
     facts,
-    established: ledger?.established ?? [],
-    intents: (ledger?.intents ?? []).filter((t): t is Transition => t !== 'facts'),
+    established: ledger.established,
+    phases: await confirmedPhases(deps, facts, ledger),
     threadId,
-    model: record?.restartModel ?? null,
-    cutoff: record?.restartCutoff ?? null,
+    model,
+    cutoff,
   };
 }
 
@@ -1004,7 +1035,7 @@ function* restartProof(s: RunState, token: string): Generator<Op, Prelaunch, unk
   const input = s.restart!;
   return yield* within(boardPool(input.board), () =>
     step<Prelaunch>(`restart-proof-${token}`, async (io): Promise<Prelaunch> => {
-      const launched = await launchedPass(io, s.deps, s.runId);
+      const launched = await launchedPass(io, s.deps, s.runId, input.resume);
       if (launched !== null) return launched;
       const proof = await proveRestart(s.deps, io, input, s.runId);
       return proof.ok ? { kind: 'proved', proof } : { kind: 'refused', reason: proof.reason };
@@ -1017,14 +1048,12 @@ function* restartProof(s: RunState, token: string): Generator<Op, Prelaunch, unk
  * itself wrote, and the model and care cut-off its launch recorded.
  */
 function restoreLaunch(s: RunState, pass: Launched): void {
-  if (pass.facts !== null) {
-    s.facts = pass.facts;
-    s.established = pass.established;
-    const own = pass.intents
-      .filter((t) => !pass.established.includes(t))
-      .map((t) => (t === 'run-thread' ? { t, value: pass.threadId } : { t }));
-    s.done = withEstablished(own, pass.established);
-  }
+  s.facts = pass.facts;
+  s.established = pass.established;
+  s.done = withEstablished(
+    pass.phases.map((t) => ({ t })),
+    pass.established,
+  );
   s.launchModel = pass.model;
   s.confirmed = pass.model;
   s.cutoff = pass.cutoff;
@@ -1102,11 +1131,7 @@ function* afterRestartTurn(s: RunState, out: AgentOutcome<unknown>): Generator<O
   // The record names the launched thread at once, so a resume after the launch never mistakes its own thread for a
   // competing launch: the prelaunch pass reads this and skips the proof.
   yield* step('restart-launched', async (io) => {
-    await patchRecordRequired(io.store, s.runId, {
-      threadId: id,
-      ...(s.launchModel === null ? {} : { restartModel: s.launchModel }),
-      ...(s.cutoff === null ? {} : { restartCutoff: s.cutoff }),
-    });
+    await patchRecordRequired(io.store, s.runId, { threadId: id });
     return { threadId: id };
   });
   const show = yield* step(`restart-thread-${s.turn}`, () => shownThread(s.deps, id));
@@ -1191,7 +1216,7 @@ function restartApplySpec(s: RunState): TurnSpec {
     change: s.restartChange ?? '',
     ...(s.restartFolder === null ? {} : { folder: s.restartFolder }),
     confirmed: s.confirmed,
-    first: true,
+    first: s.cutoff === null,
   };
 }
 

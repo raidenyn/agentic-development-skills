@@ -150,16 +150,12 @@ function namesRun(text, runId) {
 /**
  * The live thread this run launched: titled with its launch key and carrying its run id in a message. A run resumed
  * after its launch but before the thread was recorded recognises its own thread with this, never a competing launch.
+ * If inspection fails, throw so the recovery step pauses rather than treating an unknown thread as someone else's.
  */
 export async function ownThread(deps, facts, runId) {
   const threads = await launchKeyThreads(deps.t3, facts.project, facts.launchKey);
   for (const id of threads) {
-    let show;
-    try {
-      show = await threadShow(deps.t3, id);
-    } catch {
-      continue;
-    }
+    const show = await threadShow(deps.t3, id);
     if (show.messages.some((m) => m.role === 'user' && namesRun(m.text, runId))) return id;
   }
   return null;

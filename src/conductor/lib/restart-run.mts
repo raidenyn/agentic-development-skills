@@ -37,7 +37,6 @@ import type {
   RestartProof,
   RunInfo,
   Store,
-  ThreadShow,
   Transition,
 } from './conductor.types.mts';
 
@@ -183,16 +182,12 @@ function namesRun(text: string, runId: string): boolean {
 /**
  * The live thread this run launched: titled with its launch key and carrying its run id in a message. A run resumed
  * after its launch but before the thread was recorded recognises its own thread with this, never a competing launch.
+ * If inspection fails, throw so the recovery step pauses rather than treating an unknown thread as someone else's.
  */
 export async function ownThread(deps: Deps, facts: ClaimFacts, runId: string): Promise<string | null> {
   const threads = await launchKeyThreads(deps.t3, facts.project, facts.launchKey);
   for (const id of threads) {
-    let show: ThreadShow;
-    try {
-      show = await threadShow(deps.t3, id);
-    } catch {
-      continue;
-    }
+    const show = await threadShow(deps.t3, id);
     if (show.messages.some((m) => m.role === 'user' && namesRun(m.text, runId))) return id;
   }
   return null;
