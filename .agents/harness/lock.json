@@ -2,7 +2,7 @@
   "version": 1,
   "tools": {
     "commits": {
-      "version": "0.1.0",
+      "version": "0.1.1",
       "files": {
         "cli.mjs": "4680fe8c261f3cd78c82152e9530963601e3b813003e6cd1282e6efcd0eb7797",
         "lib/base.mjs": "9f7c230c8dcf0b2f30058d3e9a46fe46b5d920ff0e3dd4d9ba7a226192273db0",
@@ -21,7 +21,7 @@
         "lib/state.mjs": "c025d951d0bfc85d7f5d39ec7bbf818553eb6171f1fd8050583d4b03fdeeea10",
         "lib/subject-case.mjs": "050db51b771bcb7460b777de33b5f9e8bd6972806b44759a137344c7c0a2bef0",
         "lib/telemetry.mjs": "048a6185db44c1cd34d099b7856df1018dcbcbb03bd5347571c623769caf9c64",
-        "tool.json": "0ed277fb58a13aea95f535335a9fa0dfc1d013cb546daca3e4dc41d2af659327"
+        "tool.json": "433b2a88d9ab0cdc1f97bee948068f063d1d03cb7510e0ce29aaf95affe577b9"
       }
     },
     "hook-runtime": {
