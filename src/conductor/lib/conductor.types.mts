@@ -393,6 +393,10 @@ export interface RunRecord {
   acquired: string[];
   /** The task thread, once a turn returned it. */
   threadId?: string;
+  /** The model a restart launched its thread on, so a resumed run compares against it, not a fresh read. */
+  restartModel?: Resolved;
+  /** The care cut-off a restart's launch recorded, so a resumed run keeps it. */
+  restartCutoff?: string | null;
   isRestart: boolean;
   /** `none` before the first claim write's intent, `partial` until the last, `complete` after it. */
   claim: 'none' | 'partial' | 'complete';

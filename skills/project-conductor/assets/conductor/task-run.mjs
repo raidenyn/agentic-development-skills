@@ -33,7 +33,7 @@ import { clip, isRestart, validateResult } from './lib/result.mjs';
 import { newRecord, patchRecord, patchRecordRequired, readRecord, recordKey } from './lib/run-record.mjs';
 import { boardPool, runKey, runNaming } from './lib/run-key.mjs';
 import { threadShow } from './lib/server.mjs';
-import { finishRestart, guardLedger, proveRestart } from './lib/restart-run.mjs';
+import { finishRestart, guardLedger, ownThread, proveRestart } from './lib/restart-run.mjs';
 import {
   afterSwitcher,
   confirmSwitch,
@@ -854,28 +854,53 @@ function* restartModelHeld(s, g) {
  * at any step before its first turn — a pause, a server restart or a hold — proves again instead of replaying a stale
  * proof from the journal. Once the run's record holds its thread, the launch has happened: the proof is not made again.
  */
+async function launchedPass(io, deps, runId) {
+  const record = await readRecord(io.store, runId);
+  const ledger = await readLedger(io.store, runId);
+  const facts = ledger?.facts ?? null;
+  const threadId = record?.threadId ?? (facts === null ? null : await ownThread(deps, facts, runId));
+  if (threadId === null) return null;
+  // A recovered thread is recorded at once, so a later pass takes the fast path.
+  if (record?.threadId === undefined) await patchRecord(io.store, runId, { threadId });
+  return {
+    kind: 'launched',
+    facts,
+    established: ledger?.established ?? [],
+    intents: (ledger?.intents ?? []).filter((t) => t !== 'facts'),
+    threadId,
+    model: record?.restartModel ?? null,
+    cutoff: record?.restartCutoff ?? null,
+  };
+}
+
 function* restartProof(s, token) {
   const input = s.restart;
   return yield* within(boardPool(input.board), () =>
     step(`restart-proof-${token}`, async (io) => {
-      const record = await readRecord(io.store, s.runId);
-      const threadId = record?.threadId;
-      if (threadId !== undefined) {
-        const ledger = await readLedger(io.store, s.runId);
-        return { kind: 'launched', facts: ledger?.facts ?? null, established: ledger?.established ?? [], threadId };
-      }
+      const launched = await launchedPass(io, s.deps, s.runId);
+      if (launched !== null) return launched;
       const proof = await proveRestart(s.deps, io, input, s.runId);
       return proof.ok ? { kind: 'proved', proof } : { kind: 'refused', reason: proof.reason };
     }),
   );
 }
 
-/** The state a resumed run's skip needs: the facts and the established claim from its ledger, and its own thread. */
-function restoreFacts(s, facts, established, threadId) {
-  if (facts === null) return;
-  s.facts = facts;
-  s.established = established;
-  s.done = withEstablished([{ t: 'run-thread', value: threadId }], established);
+/**
+ * The state a resumed run's skip needs: the facts and the established claim from its ledger, the transitions the run
+ * itself wrote, and the model and care cut-off its launch recorded.
+ */
+function restoreLaunch(s, pass) {
+  if (pass.facts !== null) {
+    s.facts = pass.facts;
+    s.established = pass.established;
+    const own = pass.intents
+      .filter((t) => !pass.established.includes(t))
+      .map((t) => (t === 'run-thread' ? { t, value: pass.threadId } : { t }));
+    s.done = withEstablished(own, pass.established);
+  }
+  s.launchModel = pass.model;
+  s.confirmed = pass.model;
+  s.cutoff = pass.cutoff;
 }
 
 /** The proof's facts and reads into the run's state: its guards treat the established claim as done. */
@@ -901,7 +926,7 @@ function* restartProofs(s) {
     const token = s.deps.nonce();
     const pass = yield* restartProof(s, token);
     if (pass.kind === 'launched') {
-      restoreFacts(s, pass.facts, pass.established, pass.threadId);
+      restoreLaunch(s, pass);
       return { token, threadId: pass.threadId };
     }
     if (pass.kind === 'refused') return { ended: yield* stopRun(s.runId, pass.reason, 'before-claim') };
@@ -950,7 +975,11 @@ function* afterRestartTurn(s, out) {
   // The record names the launched thread at once, so a resume after the launch never mistakes its own thread for a
   // competing launch: the prelaunch pass reads this and skips the proof.
   yield* step('restart-launched', async (io) => {
-    await patchRecordRequired(io.store, s.runId, { threadId: id });
+    await patchRecordRequired(io.store, s.runId, {
+      threadId: id,
+      ...(s.launchModel === null ? {} : { restartModel: s.launchModel }),
+      ...(s.cutoff === null ? {} : { restartCutoff: s.cutoff }),
+    });
     return { threadId: id };
   });
   const show = yield* step(`restart-thread-${s.turn}`, () => shownThread(s.deps, id));

@@ -134,6 +134,33 @@ function addPr(w: RunWorld): void {
   w.state.prs.push(carePr());
 }
 
+/** A `t3` that lists the run's own thread, whose brief names this run, as the world does after a launch. */
+function listOwnThread(w: RunWorld): void {
+  const thread = {
+    threadId: 'thread-1',
+    title: `o/r#7 attempt ${ATTEMPT}`,
+    branch: BRANCH,
+    archived: false,
+    settled: false,
+    status: 'idle',
+    worktreePath: null,
+    projectId: 'project-1',
+    providerInstanceId: 'claudeAgent',
+    model: 'claude-opus-5-5',
+    activeRunId: null,
+    pendingRequestCount: 0,
+    pendingBackgroundTasks: [],
+  };
+  const messages = [
+    { role: 'user', text: `Apply\nRun: run-1\nLaunch key: o/r#7 attempt ${ATTEMPT}` },
+    { role: 'assistant', text: 'ready' },
+  ];
+  w.deps.t3 = fakeCaller([
+    [/^thread list/, { stdout: JSON.stringify([{ threadId: 'thread-1', title: thread.title }]) }],
+    [/^thread show/, { stdout: JSON.stringify({ thread, messages }) }],
+  ]);
+}
+
 /** A `git` that answers the worktree reads of the restart's proof. */
 function gitWorktrees(w: RunWorld, head: string, status = ''): void {
   const list = [
@@ -559,6 +586,58 @@ test('a restart interrupted after its launch resumes and routes the pending ques
   assert.ok(second.names.includes('restart-launched'), second.names.join(';'));
   assert.ok(second.names.includes('restart-label'));
   assert.ok(second.names.includes('guard-question-1'), second.names.join(';'));
+});
+
+test('a restart interrupted before its thread is recorded resumes and routes the pending question', async () => {
+  const w = restartedWorld();
+  const question = {
+    outcome: 'done' as const,
+    value: { kind: 'question', text: 'Which device?' },
+    thread: { id: 'thread-1' },
+    threadId: 'thread-1',
+  };
+  const first = await driveWorld(w, script({ 'turn-1': question }, { prWait: {}, until: 'restart-launched' }));
+  // The interruption is before the record names the thread.
+  assert.equal((await readRecord(w.keys, 'run-1'))?.threadId, undefined);
+  // The launched thread exists and its brief names this run, so the resumed run knows it is its own.
+  listOwnThread(w);
+  const second = await driveWorld(
+    w,
+    script({ 'turn-1': question }, { prWait: {}, until: 'question-1-record' }),
+    first.journal,
+  );
+  assert.equal(second.end, null);
+  assert.ok(second.names.includes('restart-label'), second.names.join(';'));
+  assert.ok(second.names.includes('guard-question-1'), second.names.join(';'));
+  assert.equal((await readRecord(w.keys, 'run-1'))?.threadId, 'thread-1');
+});
+
+test('a resumed launch with a changed implement model ends the run with switch-failed', async () => {
+  const w = restartedWorld();
+  const first = await driveWorld(w, script({}, { prWait: {}, until: 'restart-thread-1' }));
+  w.state.readme = w.state.readme.replace(IMPLEMENT_HIGH, IMPLEMENT_MEDIUM);
+  const second = await driveWorld(w, script({}, { prWait: {} }), first.journal);
+  assert.equal(stopped(second), 'the implement model changed since the restart launched its thread');
+});
+
+test('a resumed restart keeps the care cut-off of its launch', async () => {
+  const w = restartedWorld();
+  const first = await driveWorld(w, script({}, { prWait: {}, until: 'checks-1' }));
+  // A writer's comment arrived after the launch, and the clock moved on before the resume.
+  w.state.prs[0]!.comments = [{ author: { login: 'o' }, createdAt: '2026-12-13T08:00:00Z', body: 'Please fix' }];
+  w.state.permissions.o = 'write';
+  w.deps.now = () => new Date('2026-12-13T09:00:00Z');
+  const second = await driveWorld(w, script({}, { ask: { 'ask-1': { choice: 'go on waiting' } } }), first.journal);
+  assert.ok(second.names.includes('ask-1'), second.names.join(';'));
+});
+
+test('a resume after the run wrote phase-care keeps the run’s own progress', async () => {
+  const w = restartedWorld();
+  const first = await driveWorld(w, script({}, { prWait: {}, until: 'checks-1' }));
+  assert.equal(w.state.item.fields.runPhase?.name, 'care');
+  const second = await driveWorld(w, script(), first.journal);
+  assert.ok(!stopped(second).includes('Run phase'), second.names.join(';'));
+  assert.deepEqual(second.end, completed);
 });
 
 test('an owner who re-added the label during the first turn holds before any of steps 12 to 14', async () => {

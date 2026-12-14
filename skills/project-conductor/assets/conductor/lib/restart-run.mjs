@@ -14,6 +14,7 @@ import { decodeLedger, emptyLedger, ledgerKey, readLedger } from './ledger.mjs';
 import { loadTemplates, render } from './messages.mjs';
 import { resolveCell } from './models.mjs';
 import { owned, step, stopRun, wait } from './ops.mjs';
+import { threadShow } from './server.mjs';
 import { claimHolds as claimStillHolds, readTakeovers } from './owner.mjs';
 import { readInUse } from './ready.mjs';
 import { clip } from './result.mjs';
@@ -139,6 +140,29 @@ function runKeyReason(runs, facts, input, runId) {
   }
   const other = runs.find((r) => r.id !== runId && UNFINISHED.includes(r.status));
   return other === undefined ? null : `another unfinished run has the launch key: ${other.id}`;
+}
+
+/** Whether a message is the launch instruction of `runId`: a line `Run: <run id>`. */
+function namesRun(text, runId) {
+  return text.split('\n').some((line) => line.replace(/\r$/, '').trim() === `Run: ${runId}`);
+}
+
+/**
+ * The live thread this run launched: titled with its launch key and carrying its run id in a message. A run resumed
+ * after its launch but before the thread was recorded recognises its own thread with this, never a competing launch.
+ */
+export async function ownThread(deps, facts, runId) {
+  const threads = await launchKeyThreads(deps.t3, facts.project, facts.launchKey);
+  for (const id of threads) {
+    let show;
+    try {
+      show = await threadShow(deps.t3, id);
+    } catch {
+      continue;
+    }
+    if (show.messages.some((m) => m.role === 'user' && namesRun(m.text, runId))) return id;
+  }
+  return null;
 }
 
 /** Why the launch key is already taken, or null: another unfinished run under it, or a live thread titled with it. */
