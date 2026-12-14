@@ -599,3 +599,48 @@ test('a trusted merge the head filter missed is found through the thread pull re
   assert.equal(w.threads.get('thread-1')?.settled, true);
   assert.ok(w.gh.calls.includes(`api repos/${REPO}/pulls/${pr.number}`), w.gh.calls.join('\n'));
 });
+
+test('a trusted merge into another repository is fetched from its base and counted by its head repository', async () => {
+  const w = world();
+  seed(w, [
+    claimed(ISSUE, {
+      issue: { state: 'CLOSED', closedAt: TEN_MINUTES_AGO },
+      fields: { runThread: { text: 'thread-1' } },
+    }),
+  ]);
+  // The item's branch lives in the item's repository and its pull request targets another one: only its head
+  // repository is the item's, so it counts, and the thread's URL names the repository it must be fetched from.
+  w.state.prs.push({
+    number: 21,
+    state: 'MERGED',
+    headRefName: BRANCH,
+    headRepository: REPO,
+    isCrossRepository: true,
+    body: '',
+    url: 'https://github.com/other/base/pull/21',
+    author: { login: AGENT },
+    authorAssociation: 'MEMBER',
+    mergedAt: TEN_MINUTES_AGO,
+    closes: false,
+  });
+  thread(w, {
+    id: 'thread-1',
+    title: KEY,
+    pullRequests: [{ number: 21, url: 'https://github.com/other/base/pull/21' }],
+  });
+  const inner = w.deps.gh;
+  w.deps.gh = async (args, opts) =>
+    args.join(' ').includes('/pulls?state=closed&head=')
+      ? { code: 0, stdout: '[]', stderr: '', timedOut: false }
+      : inner(args, opts);
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [readOf(board, board.items[0]!.id)]);
+
+  const done = await settleOf(w, ctx);
+
+  assert.deepEqual(actions(done.value), [[`${REPO}#1`, 'done']]);
+  assert.equal(w.threads.get('thread-1')?.settled, true);
+  // The pull request is read from the base repository its URL names, never from the item's repository.
+  assert.ok(w.gh.calls.includes('api repos/other/base/pulls/21'), w.gh.calls.join('\n'));
+  assert.ok(!w.gh.calls.includes(`api repos/${REPO}/pulls/21`), w.gh.calls.join('\n'));
+});

@@ -122,25 +122,30 @@ function trustedMerge(pr, branch, repo, agent) {
   );
 }
 
-/** The number a thread's pull request names for `repo`: its URL's when it has one, else its own number. */
-function threadPullNumber(pr, repo) {
-  return pr.url === null ? pr.number : pullNumberOf(pr.url, repo);
+/** A thread entry's base repository and number: its URL's repository, or the item's for a bare number. */
+
+/** The pull request a thread entry names: its URL's base repository and number, or the item's repository for a bare number. */
+function threadPull(pr, itemRepo) {
+  if (pr.url !== null) return pullOfUrl(pr.url);
+  return pr.number === null ? null : { repo: itemRepo, number: pr.number };
 }
 
-/** The number of a `github.com/<repo>/pull/<n>` URL that names `repo`, or null for any other URL. */
-function pullNumberOf(url, repo) {
+/** The base repository and number of a `github.com/<repo>/pull/<n>` URL, or null for any other URL. */
+function pullOfUrl(url) {
   const m = /^https?:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/pull\/(\d+)\/?(?:[?#].*)?$/i.exec(url.trim());
-  return m !== null && m[1].toLowerCase() === repo.toLowerCase() ? Number(m[2]) : null;
+  return m === null ? null : { repo: m[1], number: Number(m[2]) };
 }
 
-/** The numbers the thread's own pull request list names for `repo`, each once. */
-function threadPulls(thread, repo) {
-  const numbers = [];
+/** The thread's own pull requests, each once by base repository and number. */
+function threadPulls(thread, itemRepo) {
+  const found = [];
   for (const pr of thread.pullRequests ?? []) {
-    const number = threadPullNumber(pr, repo);
-    if (number !== null && !numbers.includes(number)) numbers.push(number);
+    const named = threadPull(pr, itemRepo);
+    if (named !== null && !found.some((held) => held.repo === named.repo && held.number === named.number)) {
+      found.push(named);
+    }
   }
-  return numbers;
+  return found;
 }
 
 /** The closed pull requests of one branch from GitHub's head filter; any failure throws. */
@@ -156,7 +161,11 @@ async function readPull(gh, repo, number) {
   return decodeJson('gh api pull', await gh(['api', `repos/${repo}/pulls/${number}`]));
 }
 
-/** The merged pull requests of one branch: GitHub's head filter and the thread's own list; a failed read is unknown. */
+/**
+ * The merged pull requests of one branch: GitHub's head filter of the item's repository, and every pull request the
+ * thread names, each fetched from the repository its URL names and counted by its head repository; a failed read is
+ * `unknown`. A pull request from the item's branch into another repository therefore counts too.
+ */
 function* mergedPull(ctx, read, thread, branch) {
   const item = read.item;
   const repo = item.content.repository.nameWithOwner;
@@ -165,7 +174,7 @@ function* mergedPull(ctx, read, thread, branch) {
   const found = yield* attempt(`${settleSubject(ctx, item)} pulls`, async () => {
     const listed = await readHeadPulls(ctx.deps.gh, repo, owner, branch);
     const watched = [];
-    for (const number of named) watched.push(await readPull(ctx.deps.gh, repo, number));
+    for (const pull of named) watched.push(await readPull(ctx.deps.gh, pull.repo, pull.number));
     return [...listed, ...watched].filter((pr) => trustedMerge(pr, branch, repo, read.agent));
   });
   if (isFailure(found)) return { unknown: true, detail: found.failed };

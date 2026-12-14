@@ -142,9 +142,10 @@ test('Attempts used up with an open run: the run is cancelled with stopped, the 
   // Attempt 2 of `maxAttempts: 2` is the exhausted attempt the gate stops, and its run is the one that must be cancelled.
   seed(w, [claimed(ISSUE, { fields: { attempt: { number: 2 } } })]);
   const open = run(w, 'run-open', 2);
-  // The first stop write must already see the run cancelled: the fake records the run's state before the label write.
+  // The first stop write is the label's creation (the repository has none yet), and it must already see the run
+  // cancelled: the fake records the run's state before that write.
   const seenAtWrite: string[] = [];
-  w.state.hooks = { 'issue-edit': () => seenAtWrite.push(w.runs.get('run-open')?.status ?? 'none') };
+  w.state.hooks = { 'label-create': () => seenAtWrite.push(w.runs.get('run-open')?.status ?? 'none') };
   const board = await boardOf(w);
   const ctx = ctxFor(w, board, [readOf(board, board.items[0]!.id, { runs: [info(open)] })]);
   const used = ctx.items[0]!.item.attempt?.number ?? 1;
