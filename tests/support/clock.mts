@@ -1,6 +1,7 @@
 // A fake clock for createRuntime, createOpencodePlugin and the supervisor's timers: `now`,
 // `setTimer` and `clearTimer` share one time that moves only when the test moves it, so no result
 // depends on the wall clock.
+import { setTimeout as sleep } from 'node:timers/promises';
 import type { RuntimeOptions } from '../../src/hook-runtime/lib/runtime.mts';
 
 export type Timer = object;
@@ -27,10 +28,11 @@ interface TimerEntry {
 
 /**
  * `advance(ms)` runs every timer due by then, earliest first, moving `now` to each one's moment.
- * `run(promise)` fires the next timer again and again until the promise settles, and fails if it
- * is still pending with no timer left. Promise callbacks settle before each step.
+ * `run(promise)` fires the next timer again and again until the promise settles. With no timer to
+ * fire it waits for the code under test, whose real work may still set one, and fails after
+ * `idlePolls` waits of 1 ms or more. Promise callbacks settle before each step.
  */
-export function fakeClock(start = 1_000_000): FakeClock {
+export function fakeClock(start = 1_000_000, { idlePolls = 5000 } = {}): FakeClock {
   let t = start;
   let seq = 0;
   const timers = new Set<TimerEntry>();
@@ -76,12 +78,15 @@ export function fakeClock(start = 1_000_000): FakeClock {
         done = true;
       });
       watched.catch(() => {});
-      for (;;) {
+      for (let idle = 0; ; ) {
         await settle();
         if (done) return watched;
         const timer = next();
-        if (!timer) throw new Error('fake clock: the promise is pending and no timer is left');
-        fire(timer);
+        if (timer) {
+          fire(timer);
+          idle = 0;
+        } else if (++idle > idlePolls) throw new Error('fake clock: the promise is pending and no timer is left');
+        else await sleep(1);
       }
     },
   };
