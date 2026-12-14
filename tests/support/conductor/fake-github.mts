@@ -34,7 +34,72 @@ export interface FakeIssueComment {
   createdAt: string;
 }
 
-/** Everything the fake answers from: one board item and its issue, the repository, branches, pull requests and more. */
+/** One board item and its issue as the fake keeps them. */
+export interface FakeItem {
+  id: string;
+  type: string;
+  isArchived: boolean;
+  fields: Record<'status' | 'phase' | 'runPhase' | 'attempt' | 'runThread', FieldValue>;
+  issue: {
+    id: string;
+    number: number;
+    title: string;
+    body: string;
+    state: string;
+    stateReason: string | null;
+    closedAt: string | null;
+    /** The repository's `nameWithOwner`; the state's own repository when absent. */
+    repository?: string;
+    author: string;
+    labels: string[];
+    assignees: string[];
+    linkedBranches: string[];
+    /** Issues that block this one; none when absent. */
+    blockedBy?: { number: number; state: string }[];
+    /** Edits newest first. */
+    edits: { id: string; editor: string | null; deletedAt: string | null }[];
+  };
+}
+
+/**
+ * One board the fake holds. The first board is the one of `state.item`, `state.readme`, `state.fields` and
+ * `state.projectId`, so every test of the single-board fake keeps working.
+ */
+export interface FakeBoard {
+  url: string;
+  /** The project node id; the first board reads `state.projectId`. */
+  id: string;
+  /** The owner path segment, as a board URL has it. */
+  kind: 'users' | 'orgs';
+  owner: string;
+  number: number;
+  /** The readme; the first board reads `state.readme`. */
+  readme: string;
+  /** The fields; the first board reads `state.fields`. */
+  fields: BoardField[];
+  /** The items; the first board holds `state.item` first. */
+  items: FakeItem[];
+}
+
+/** One label event of an issue, as the fake keeps it. */
+export interface FakeLabelEvent {
+  actor: string;
+  label: string;
+  action: 'labeled' | 'unlabeled';
+  createdAt: string;
+}
+
+/** One repository hook as GitHub reports it; the secret is never read back. */
+export interface FakeHook {
+  id: number;
+  name: string;
+  active: boolean;
+  events: string[];
+  config: { url: string; content_type: string };
+  secret?: string;
+}
+
+/** Everything the fake answers from: the boards and their items, the repository, branches, pull requests and more. */
 export interface FakeBoardState {
   projectId: string;
   readme: string;
@@ -43,29 +108,10 @@ export interface FakeBoardState {
   login: string;
   /** The `updatedAt` of a single select value the fake writes. */
   now: string;
-  item: {
-    id: string;
-    type: string;
-    isArchived: boolean;
-    fields: Record<'status' | 'phase' | 'runPhase' | 'attempt' | 'runThread', FieldValue>;
-    issue: {
-      id: string;
-      number: number;
-      title: string;
-      body: string;
-      state: string;
-      stateReason: string | null;
-      closedAt: string | null;
-      author: string;
-      labels: string[];
-      assignees: string[];
-      linkedBranches: string[];
-      /** Issues that block this one; none when absent. */
-      blockedBy?: { number: number; state: string }[];
-      /** Edits newest first. */
-      edits: { id: string; editor: string | null; deletedAt: string | null }[];
-    };
-  };
+  /** The first item of the first board; the tests of one issue change it directly. */
+  item: FakeItem;
+  /** Every board the fake knows; the first is the board of the fields above. */
+  boards: FakeBoard[];
   /** Branch name to the sha it points to on the remote. */
   heads: Record<string, string>;
   /** Head branch to what `compare` answers for it. */
@@ -75,6 +121,18 @@ export interface FakeBoardState {
   comments: Record<number, unknown[]>;
   /** The issue's own comments, by issue number, in the order they were made. */
   issueComments: Record<number, FakeIssueComment[]>;
+  /** Label events by issue number, oldest first. */
+  labelEvents: Record<number, FakeLabelEvent[]>;
+  /** Issue numbers whose label event list answers 500, as an unreadable list would. */
+  labelEventsBroken: number[];
+  /** Repository milestones by `nameWithOwner`; `state` is `open` or `closed`. */
+  milestones: Record<string, { title: string; state: string }[]>;
+  /** Repository hooks by `nameWithOwner`. */
+  repoHooks: Record<string, FakeHook[]>;
+  /** `admin` reads and writes the repository's hooks; a repository absent here is read as forbidden. */
+  hookAccess: Record<string, 'admin' | 'none'>;
+  /** Repository labels by `nameWithOwner`; `gh label create` adds to it. */
+  labels: Record<string, string[]>;
   permissions: Record<string, string>;
   /** By handler name (`reread`, `item-edit`, …): runs before each call of that shape, to act as another writer. */
   hooks?: Record<string, (state: FakeBoardState) => void>;
@@ -89,7 +147,7 @@ class Exit {
   }
 }
 type Answer = string | object | Exit;
-type Handler = (state: FakeBoardState, args: string[], m: RegExpExecArray) => Answer;
+type Handler = (state: FakeBoardState, args: string[], m: RegExpExecArray, input?: string) => Answer;
 interface Entry {
   name: string;
   match: RegExp;
@@ -113,12 +171,104 @@ const flag = (args: string[], name: string): string | undefined => {
 const fixture = (name: string): any =>
   JSON.parse(readFileSync(new URL(`../fixtures/conductor/${name}`, import.meta.url), 'utf8'));
 
+/** What a test may replace of an item: its own parts, the issue's parts and the field values. */
+export type FakeItemOver = Partial<Omit<FakeItem, 'issue' | 'fields'>> & {
+  issue?: Partial<FakeItem['issue']>;
+  fields?: Partial<FakeItem['fields']>;
+};
+
+/** A fresh item numbered `number`, as a board of many items needs; `over` replaces its parts. */
+export function fakeItem(number: number, over: FakeItemOver = {}): FakeItem {
+  const item: FakeItem = {
+    id: `PVTI_item_${number}`,
+    type: 'ISSUE',
+    isArchived: false,
+    fields: { status: null, phase: null, runPhase: null, attempt: null, runThread: null },
+    issue: {
+      id: `I_issue_${number}`,
+      number,
+      title: `Task ${number}`,
+      body: `<!-- task: o/rfc/milestone/${number} -->\nGoal: ${number}.`,
+      state: 'OPEN',
+      stateReason: null,
+      closedAt: null,
+      author: 'o',
+      labels: [],
+      assignees: [],
+      linkedBranches: [],
+      edits: [],
+    },
+  };
+  return { ...item, ...over, fields: { ...item.fields, ...over.fields }, issue: { ...item.issue, ...over.issue } };
+}
+
+/** The board `state.item`, `state.readme`, `state.fields` and `state.projectId` belong to; its values are read live. */
+function primaryBoard(state: FakeBoardState): FakeBoard {
+  return {
+    url: `https://github.com/users/${state.repo.owner}/projects/1`,
+    get id() {
+      return state.projectId;
+    },
+    kind: 'users',
+    owner: state.repo.owner,
+    number: 1,
+    get readme() {
+      return state.readme;
+    },
+    get fields() {
+      return state.fields;
+    },
+    items: [state.item],
+  };
+}
+
+/** The board a URL names, matched by owner (any case) and number; `fallback` answers a board the fake does not list. */
+const boardBy = (s: FakeBoardState, owner: string, number: number): FakeBoard | undefined =>
+  s.boards.find((b) => b.number === number && b.owner.toLowerCase() === owner.toLowerCase());
+
+const boardOf = (s: FakeBoardState, owner: string, number: number): FakeBoard =>
+  boardBy(s, owner, number) ?? s.boards[0]!;
+
+/** The item of issue `number` on either board, or the primary item when no item has it. */
+const itemByNumber = (s: FakeBoardState, number: number): FakeItem =>
+  s.boards.flatMap((b) => b.items).find((i) => i.issue.number === number) ?? s.item;
+
+/** Runs `change` just before each call of the handler named `call`, so a test can act as another writer. */
+export function competing(
+  state: FakeBoardState,
+  call: string,
+  change: (state: FakeBoardState) => void,
+): FakeBoardState {
+  const before = state.hooks?.[call];
+  state.hooks = {
+    ...state.hooks,
+    [call]: (s) => {
+      before?.(s);
+      change(s);
+    },
+  };
+  return state;
+}
+
 /** A state for the issue of `reread.json` on the board of `fields.json`; `over` replaces top-level keys. */
 export function boardState(over: Partial<FakeBoardState> = {}): FakeBoardState {
   const issue = fixture('reread.json').data.repository.issue;
-  const item = issue.projectItems.nodes[0];
+  const node = issue.projectItems.nodes[0];
+  const item = fakeItem(issue.number, {
+    id: node.id,
+    type: node.type,
+    fields: { status: node.status, phase: node.phase, runPhase: null, attempt: null, runThread: null },
+    issue: {
+      id: issue.id,
+      number: issue.number,
+      title: issue.title,
+      body: issue.body,
+      state: issue.state,
+      author: issue.author.login,
+    },
+  });
   const state: FakeBoardState = {
-    projectId: item.project.id,
+    projectId: node.project.id,
     readme: '',
     fields: fixture('fields.json').fields,
     repo: {
@@ -130,46 +280,37 @@ export function boardState(over: Partial<FakeBoardState> = {}): FakeBoardState {
     },
     login: 'agent-bot',
     now: '2026-12-13T05:00:00Z',
-    item: {
-      id: item.id,
-      type: item.type,
-      isArchived: false,
-      fields: { status: item.status, phase: item.phase, runPhase: null, attempt: null, runThread: null },
-      issue: {
-        id: issue.id,
-        number: issue.number,
-        title: issue.title,
-        body: issue.body,
-        state: issue.state,
-        stateReason: null,
-        closedAt: null,
-        author: issue.author.login,
-        labels: [],
-        assignees: [],
-        linkedBranches: [],
-        edits: [],
-      },
-    },
+    item,
+    boards: [],
     heads: { main: 'sha-main' },
     compare: {},
     prs: [],
     checks: {},
     comments: {},
     issueComments: {},
+    labelEvents: {},
+    labelEventsBroken: [],
+    milestones: {},
+    repoHooks: {},
+    hookAccess: {},
+    labels: {},
     permissions: {},
   };
-  return Object.assign(state, over);
+  Object.assign(state, over);
+  state.boards = [primaryBoard(state)];
+  return state;
 }
 
 // ---- reads ----
 
-/** `closedByPullRequestsReferences(first: 10, …)` of the reread: `totalCount` counts them all, `nodes` the first ten. */
-const CLOSING_PAGE = 10;
+/** The page sizes of the shared fragments; a list longer than its page keeps its `totalCount` and cuts `nodes`. */
+const PAGES = { assignees: 10, labels: 20, blockedBy: 50, linkedBranches: 10, closing: 10, edits: 100 } as const;
 
 const closingPrs = (s: FakeBoardState): FakePr[] => s.prs.filter((p) => p.closes);
 
-function rereadIssue(s: FakeBoardState): object {
-  const { issue } = s.item;
+/** The `IssueFacts` fragment of one item's issue, as the board read and the reread both return it. */
+function issueFacts(s: FakeBoardState, item: FakeItem): Record<string, unknown> {
+  const { issue } = item;
   const closing = closingPrs(s);
   const linked = issue.linkedBranches.filter((b) => !closing.some((p) => p.headRefName === b));
   const edits = issue.edits.map((e) => ({
@@ -177,13 +318,7 @@ function rereadIssue(s: FakeBoardState): object {
     editor: e.editor === null ? null : { login: e.editor },
     deletedAt: e.deletedAt,
   }));
-  const node = {
-    project: { id: s.projectId },
-    id: s.item.id,
-    type: s.item.type,
-    isArchived: s.item.isArchived,
-    ...s.item.fields,
-  };
+  const repo = issue.repository ?? s.repo.nameWithOwner;
   const closedBy = closing.map(
     ({ number, isCrossRepository, headRefName, authorAssociation, author, mergedAt, headRepository }) => ({
       number,
@@ -195,7 +330,7 @@ function rereadIssue(s: FakeBoardState): object {
       mergedAt,
     }),
   );
-  const facts = {
+  return {
     __typename: 'Issue',
     id: issue.id,
     number: issue.number,
@@ -203,25 +338,103 @@ function rereadIssue(s: FakeBoardState): object {
     state: issue.state,
     closedAt: issue.closedAt,
     body: issue.body,
-    repository: { nameWithOwner: s.repo.nameWithOwner, owner: { login: s.repo.owner } },
+    repository: { nameWithOwner: repo, owner: { login: s.repo.owner } },
     milestone: null,
     author: { login: issue.author },
-    assignees: conn(issue.assignees.map((login) => ({ login }))),
-    labels: conn(issue.labels.map((name) => ({ name }))),
-    blockedBy: conn((issue.blockedBy ?? []).map((b) => ({ ...b, stateReason: null }))),
-    linkedBranches: conn(linked.map((name) => ({ ref: { name } }))),
-    closedByPullRequestsReferences: conn(closedBy, CLOSING_PAGE),
-    userContentEdits: conn(edits),
-    projectItems: conn([node]),
+    assignees: conn(
+      issue.assignees.map((login) => ({ login })),
+      PAGES.assignees,
+    ),
+    labels: conn(
+      issue.labels.map((name) => ({ name })),
+      PAGES.labels,
+    ),
+    blockedBy: conn(
+      (issue.blockedBy ?? []).map((b) => ({ ...b, stateReason: null })),
+      PAGES.blockedBy,
+    ),
+    linkedBranches: conn(
+      linked.map((name) => ({ ref: { name } })),
+      PAGES.linkedBranches,
+    ),
+    closedByPullRequestsReferences: conn(closedBy, PAGES.closing),
+    userContentEdits: conn(edits, PAGES.edits),
   };
+}
+
+/** One board item node: its run fields and its issue as `content`, as the board query returns it. */
+const itemNode = (s: FakeBoardState, item: FakeItem): object => ({
+  id: item.id,
+  type: item.type,
+  isArchived: item.isArchived,
+  ...item.fields,
+  content: issueFacts(s, item),
+});
+
+function rereadIssue(s: FakeBoardState): object {
+  const node = { project: { id: s.projectId }, ...itemNode(s, s.item) };
+  const facts = { ...issueFacts(s, s.item), projectItems: conn([node]) };
   return { data: { repository: { issue: facts } } };
 }
 
-const readmeAnswer = (s: FakeBoardState): object => ({ data: { owner: { projectV2: { readme: s.readme } } } });
+/** The items of one page of the board query: `items(first: …)` cut at the page the query asks for, after `cursor`. */
+function boardItems(s: FakeBoardState, a: string[]): Answer {
+  const board = boardOf(s, fieldArg(a, 'login') ?? s.repo.owner, Number(fieldArg(a, 'number') ?? 1));
+  const size = Number(/items\(first: (\d+)/.exec(fieldArg(a, 'query') ?? '')?.[1] ?? 100);
+  const from = Number((fieldArg(a, 'cursor') ?? '').replace('cursor-', '')) || 0;
+  const page = board.items.slice(from, from + size);
+  const end = from + page.length;
+  const items = {
+    pageInfo: { hasNextPage: end < board.items.length, endCursor: `cursor-${end}` },
+    nodes: page.map((item) => itemNode(s, item)),
+  };
+  return { data: { owner: { projectV2: { readme: board.readme, items } } } };
+}
+
+/** The milestones of one repository, `state` as REST spells it. */
+const repoMilestones = (s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer => s.milestones[m[1]!] ?? [];
+
+/** The label events of one issue; only `labeled` and `unlabeled` are returned, as the timeline holds them. */
+function labelEvents(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer {
+  const issue = Number(m[1]);
+  if (s.labelEventsBroken.includes(issue)) return new Exit(1, 'gh: Server Error (HTTP 500)');
+  return (s.labelEvents[issue] ?? []).map((e) => ({
+    event: e.action,
+    actor: { login: e.actor },
+    label: { name: e.label },
+    created_at: e.createdAt,
+  }));
+}
+
+/** A repository's hooks; a repository the agent is no admin of answers 404, as GitHub does. */
+const repositoryHooks = (s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer => {
+  const repo = m[1]!;
+  return hookAccess(s, repo) === 'admin' ? (s.repoHooks[repo] ?? []) : NOT_FOUND();
+};
+
+/** The access the fake grants the agent on a repository's hooks; the board's own repository has admin. */
+const hookAccess = (s: FakeBoardState, repo: string): 'admin' | 'none' =>
+  s.hookAccess[repo] ?? (repo === s.repo.nameWithOwner ? 'admin' : 'none');
+
+const readmeAnswer = (s: FakeBoardState, a: string[]): object => ({
+  data: {
+    owner: {
+      projectV2: {
+        readme: boardOf(s, fieldArg(a, 'login') ?? s.repo.owner, Number(fieldArg(a, 'number') ?? 1)).readme,
+      },
+    },
+  },
+});
 /** `node(id: $project) { ... on ProjectV2 { readme } }`, as onboarding-github.md reads a board by its node id. */
 const readmeByIdAnswer = (s: FakeBoardState): object => ({ data: { node: { readme: s.readme } } });
-const projectView = (s: FakeBoardState): object => ({ id: s.projectId, title: 'Board' });
-const fieldList = (s: FakeBoardState): object => ({ fields: s.fields, totalCount: s.fields.length });
+const projectView = (s: FakeBoardState, a: string[]): object => ({
+  id: boardOf(s, flag(a, '--owner') ?? s.repo.owner, Number(a[2])).id,
+  title: 'Board',
+});
+const fieldList = (s: FakeBoardState, a: string[]): object => {
+  const { fields } = boardOf(s, flag(a, '--owner') ?? s.repo.owner, Number(a[1]));
+  return { fields, totalCount: fields.length };
+};
 const repoInfo = (s: FakeBoardState): object => ({
   full_name: s.repo.nameWithOwner,
   default_branch: s.repo.defaultBranch,
@@ -323,8 +536,8 @@ const permission = (s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer
   user: { login: m[1] },
 });
 
-function issueView(s: FakeBoardState, a: string[]): Answer {
-  const { issue } = s.item;
+function issueView(s: FakeBoardState, a: string[], m: RegExpExecArray): Answer {
+  const { issue } = itemByNumber(s, Number(m[1]));
   const labels = issue.labels.map((name) => ({ name }));
   return pick({ state: issue.state, stateReason: issue.stateReason, labels, title: issue.title, body: issue.body }, a);
 }
@@ -349,11 +562,53 @@ function issueComment(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answ
 // ---- writes ----
 
 function issueEdit(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer {
-  const { issue } = s.item;
-  const login = m[4]!;
-  if (m[3] === 'add') issue.assignees = [...new Set([...issue.assignees, login])];
-  else issue.assignees = issue.assignees.filter((l) => l !== login);
+  const { issue } = itemByNumber(s, Number(m[1]));
+  const value = m[5]!;
+  if (m[4] === 'assignee') {
+    issue.assignees =
+      m[3] === 'add' ? [...new Set([...issue.assignees, value])] : issue.assignees.filter((l) => l !== value);
+  } else {
+    issue.labels = m[3] === 'add' ? [...new Set([...issue.labels, value])] : issue.labels.filter((l) => l !== value);
+  }
   return `https://github.com/${s.repo.nameWithOwner}/issues/${issue.number}`;
+}
+
+/** `gh label create`: a label the repository already holds is an error, as on GitHub. */
+function labelCreate(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer {
+  const [label, repo] = [m[1]!, m[2]!];
+  const held = new Set([...(s.labels[repo] ?? []), ...knownLabels(s, repo)]);
+  if (held.has(label)) return new Exit(1, `label ${label} already exists`);
+  s.labels[repo] = [...(s.labels[repo] ?? []), label];
+  return label;
+}
+
+/** Every label the issues of `repo` carry, so a creation of a label in use is refused. */
+const knownLabels = (s: FakeBoardState, repo: string): string[] =>
+  s.boards
+    .flatMap((b) => b.items)
+    .filter((item) => (item.issue.repository ?? s.repo.nameWithOwner) === repo)
+    .flatMap((item) => item.issue.labels);
+
+/** `gh api -X POST|PATCH repos/<repo>/hooks[/<id>] --input -`: a hook is created with a fresh id, or updated. */
+function hookWrite(s: FakeBoardState, _a: string[], m: RegExpExecArray, body?: string): Answer {
+  const repo = m[2]!;
+  if (hookAccess(s, repo) !== 'admin') return NOT_FOUND();
+  const input = JSON.parse(body ?? '{}');
+  const list = s.repoHooks[repo] ?? [];
+  const id = m[3] === undefined ? Math.max(0, ...list.map((h) => h.id)) + 1 : Number(m[3]);
+  const hook: FakeHook = {
+    id,
+    name: String(input.name ?? 'web'),
+    active: input.active === true,
+    events: Array.isArray(input.events) ? input.events.map(String) : [],
+    config: {
+      url: String(input.config?.url ?? ''),
+      content_type: String(input.config?.content_type ?? ''),
+    },
+  };
+  if (typeof input.config?.secret === 'string') hook.secret = input.config.secret;
+  s.repoHooks[repo] = [hook, ...list.filter((h) => h.id !== id)];
+  return hook;
 }
 
 function newFieldValue(s: FakeBoardState, field: BoardField, args: string[]): FieldValue | Exit {
@@ -370,14 +625,16 @@ function newFieldValue(s: FakeBoardState, field: BoardField, args: string[]): Fi
 }
 
 function itemEdit(s: FakeBoardState, a: string[]): Answer {
-  if (flag(a, '--id') !== s.item.id) return new Exit(1, 'item not found');
-  if (flag(a, '--project-id') !== s.projectId) return new Exit(1, 'project not found');
-  const field = s.fields.find((f) => f.id === flag(a, '--field-id'));
+  const item = s.boards.flatMap((b) => b.items).find((i) => i.id === flag(a, '--id'));
+  if (item === undefined) return new Exit(1, 'item not found');
+  const board = s.boards.find((b) => b.items.includes(item))!;
+  if (flag(a, '--project-id') !== board.id) return new Exit(1, 'project not found');
+  const field = board.fields.find((f) => f.id === flag(a, '--field-id'));
   if (field === undefined) return new Exit(1, 'field not found');
   const value = newFieldValue(s, field, a);
   if (value instanceof Exit) return value;
-  s.item.fields[FIELD_KEYS[field.name]!] = value;
-  return s.item.id;
+  item.fields[FIELD_KEYS[field.name]!] = value;
+  return item.id;
 }
 
 /** `createLinkedBranch`: the issue must be the item's, the oid a known head; a taken name is an error, as on GitHub. */
@@ -391,9 +648,9 @@ function linkedBranch(s: FakeBoardState, a: string[]): Answer {
   return { data: { createLinkedBranch: { linkedBranch: { id: `LB_${name}` } } } };
 }
 
-/** The value of a `-f key=value` argument. */
+/** The value of a `-f key=value` or `-F key=value` argument. */
 function fieldArg(args: string[], key: string): string | undefined {
-  const i = args.findIndex((v, n) => args[n - 1] === '-f' && v.startsWith(`${key}=`));
+  const i = args.findIndex((v, n) => (args[n - 1] === '-f' || args[n - 1] === '-F') && v.startsWith(`${key}=`));
   return i < 0 ? undefined : args[i]!.slice(key.length + 1);
 }
 
@@ -412,6 +669,7 @@ const TABLE: Entry[] = [
     writes: true,
     answer: linkedBranch,
   },
+  { name: 'board-items', match: /^api graphql -f query=[\s\S]*items\(first:[\s\S]*pageInfo/, answer: boardItems },
   { name: 'reread', match: /^api graphql -f query=[\s\S]*projectItems/, answer: rereadIssue },
   {
     name: 'readme-node',
@@ -425,10 +683,11 @@ const TABLE: Entry[] = [
   { name: 'user', match: /^api user( --jq \S+)?$/, answer: userInfo },
   {
     name: 'issue-edit',
-    match: /^issue edit (\d+) --repo (\S+) --(add|remove)-assignee (\S+)$/,
+    match: /^issue edit (\d+) --repo (\S+) --(add|remove)-(assignee|label) (\S+)$/,
     writes: true,
     answer: issueEdit,
   },
+  { name: 'label-create', match: /^label create (\S+) --repo (\S+)$/, writes: true, answer: labelCreate },
   { name: 'item-edit', match: /^project item-edit /, writes: true, answer: itemEdit },
   { name: 'ref', match: /^api repos\/(\S+?)\/git\/ref\/heads\/(\S+?)( --jq \S+)?$/, answer: refInfo },
   {
@@ -444,11 +703,20 @@ const TABLE: Entry[] = [
   { name: 'pr-checks', match: /^pr checks (\d+|https:\/\/\S+\/pull\/\d+) /, answer: prChecks },
   { name: 'pr-comments', match: /^api --paginate repos\/\S+\/pulls\/(\d+)\/comments/, answer: prComments },
   { name: 'permission', match: /^api repos\/\S+\/collaborators\/(\S+?)\/permission/, answer: permission },
-  { name: 'issue-view', match: /^issue view \d+ /, answer: issueView },
+  { name: 'issue-view', match: /^issue view (\d+) /, answer: issueView },
   {
     name: 'issue-comments',
     match: /^api repos\/\S+\/issues\/(\d+)\/comments(\?\S*)?$/,
     answer: issueComments,
+  },
+  { name: 'label-events', match: /^api repos\/\S+\/issues\/(\d+)\/events(\?\S*)?$/, answer: labelEvents },
+  { name: 'milestones', match: /^api repos\/(\S+\/\S+)\/milestones\?\S*$/, answer: repoMilestones },
+  { name: 'hooks', match: /^api repos\/(\S+\/\S+)\/hooks\?\S*$/, answer: repositoryHooks },
+  {
+    name: 'hook-write',
+    match: /^api -X (POST|PATCH) repos\/(\S+\/\S+)\/hooks(?:\/(\d+))? --input -$/,
+    writes: true,
+    answer: hookWrite,
   },
   {
     name: 'issue-comment',
@@ -484,14 +752,14 @@ function toResult(answer: Answer, args: string[]): CallResult {
 export function fakeGitHub(state: FakeBoardState): Caller & { calls: string[]; writes(): string[] } {
   const calls: string[] = [];
   const written: string[] = [];
-  const caller = async (args: readonly string[]): Promise<CallResult> => {
+  const caller = async (args: readonly string[], opts?: { input?: string }): Promise<CallResult> => {
     const line = args.join(' ');
     calls.push(line);
     const entry = TABLE.find((e) => e.match.test(line));
     if (entry === undefined) throw new Error(`fake gh: no handler for: ${line}`);
     state.hooks?.[entry.name]?.(state);
     if (entry.writes) written.push(line);
-    const answer = entry.answer(state, [...args], entry.match.exec(line)!);
+    const answer = entry.answer(state, [...args], entry.match.exec(line)!, opts?.input);
     return toResult(answer, [...args]);
   };
   return Object.assign(caller, { calls, writes: () => [...written] });

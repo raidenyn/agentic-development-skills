@@ -403,7 +403,44 @@ export interface FakeRun {
   end: FakeEnd | null;
 }
 
-/** The world a tick is driven in: a JSON store, the run list, the pools and the scripts of started runs. */
+/** One thread of the board world, as `t3 thread show` reports it and as `t3 thread send` changes it. */
+export interface FakeThread {
+  id: string;
+  title: string;
+  branch: string | null;
+  /** The thread's own status: `running`, `idle` or `stopped`. */
+  status: string;
+  settled: boolean;
+  archived: boolean;
+  worktreePath: string | null;
+  projectId: string;
+  providerInstanceId: string;
+  model: string;
+  activeRunId: string | null;
+  messages: { role: 'user' | 'assistant' | 'system'; text: string }[];
+  /** `t3 thread show` exits 1 for this thread, as for one this server cannot reach. */
+  unreadable?: boolean;
+}
+
+/** A thread the board world holds: live by default; `settled` and `archived` are the states the tick tells apart. */
+export function fakeThread(over: Partial<FakeThread> & { id: string }): FakeThread {
+  return {
+    title: over.id,
+    branch: null,
+    status: 'idle',
+    settled: false,
+    archived: false,
+    worktreePath: null,
+    projectId: 'project-1',
+    providerInstanceId: 'claudeAgent',
+    model: 'claude-opus-5-5',
+    activeRunId: null,
+    messages: [],
+    ...over,
+  };
+}
+
+/** The world a tick is driven in: a JSON store, the run list, the pools, the GitHub state and the threads. */
 export interface BoardWorld {
   store: ReturnType<typeof fakeKeyStore>;
   runs: Map<string, FakeRun>;
@@ -417,6 +454,18 @@ export interface BoardWorld {
   cos: Map<string, Co>;
   holders: Map<string, string>;
   queues: Map<string, string[]>;
+  /** The GitHub state, its caller, and the caller of every other program the world's `deps` hold. */
+  state: FakeBoardState;
+  gh: ReturnType<typeof fakeGitHub>;
+  git: ReturnType<typeof fakeCaller>;
+  t3: ReturnType<typeof fakeCaller>;
+  deps: Deps;
+  /** The threads by id, as `t3 thread show` reports them. */
+  threads: Map<string, FakeThread>;
+  /** The paths `t3 workflow hooks --json` lists. */
+  hookPaths: { name: string; path: string }[];
+  /** Every text `t3 thread send` sent, in order. */
+  sent: { thread: string; text: string }[];
 }
 
 export interface BoardDriven {
@@ -447,7 +496,77 @@ interface StepCtx {
 
 const STAMP = '2026-12-13T07:00:00.000Z';
 
+/** The JSON `t3 thread show` prints for one thread of the world. */
+function threadShowJson(t: FakeThread): string {
+  const { messages, unreadable: _unreadable, id, ...rest } = t;
+  return JSON.stringify({
+    thread: {
+      ...rest,
+      threadId: id,
+      pendingRequestCount: 0,
+      pendingBackgroundTasks: [],
+    },
+    messages,
+  });
+}
+
+/** The threads and hook paths the board world's `t3` caller answers from. */
+interface ThreadWorld {
+  threads: Map<string, FakeThread>;
+  hookPaths: { name: string; path: string }[];
+  sent: { thread: string; text: string }[];
+}
+
+/** The `t3` caller of the board world: threads by id, their messages, and the hook paths. */
+function boardT3(world: ThreadWorld) {
+  return fakeCaller([
+    [
+      /^thread list( --project \S+)? --json$/,
+      () => ({ stdout: JSON.stringify([...world.threads.values()].map((t) => ({ threadId: t.id, title: t.title }))) }),
+    ],
+    [
+      /^thread show (\S+) --json( --messages \d+)?$/,
+      (args) => {
+        const thread = world.threads.get(args[2]!);
+        return thread === undefined || thread.unreadable === true
+          ? { code: 1, stderr: `thread ${args[2]} not found` }
+          : { stdout: threadShowJson(thread) };
+      },
+    ],
+    [
+      /^thread send (\S+) -$/,
+      (args, opts) => {
+        const thread = world.threads.get(args[2]!);
+        if (thread === undefined) return { code: 1, stderr: `thread ${args[2]} not found` };
+        const text = opts?.input ?? '';
+        world.sent.push({ thread: thread.id, text });
+        thread.messages.push({ role: 'user', text });
+        return {};
+      },
+    ],
+    [/^workflow hooks --json$/, () => ({ stdout: JSON.stringify(world.hookPaths) })],
+  ]);
+}
+
 export function boardWorld(): BoardWorld {
+  const state = boardState();
+  const threads = new Map<string, FakeThread>();
+  const hookPaths = [{ name: 'github', path: '/api/hooks/wf-project-conductor-tick.github/hook-token' }];
+  const sent: { thread: string; text: string }[] = [];
+  const gh = fakeGitHub(state);
+  const git = fakeCaller([
+    [/remote get-url origin/, { stdout: `https://github.com/${state.repo.nameWithOwner}.git\n` }],
+  ]);
+  const t3 = boardT3({ threads, hookPaths, sent });
+  const deps: Deps = {
+    gh,
+    git,
+    t3,
+    readFile: serveFile,
+    now: fakeClock(STAMP),
+    t3Home: '/t3',
+    templatesDir: TEMPLATES,
+  };
   return {
     store: fakeKeyStore(),
     runs: new Map(),
@@ -459,6 +578,14 @@ export function boardWorld(): BoardWorld {
     cos: new Map(),
     holders: new Map(),
     queues: new Map(),
+    state,
+    gh,
+    git,
+    t3,
+    deps,
+    threads,
+    hookPaths,
+    sent,
   };
 }
 

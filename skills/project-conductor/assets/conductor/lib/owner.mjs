@@ -1,6 +1,5 @@
 // Generated from src/conductor/lib/owner.mts by scripts/build.mts. Do not edit.
-import { readBoardHead, rereadIssue } from './board.mjs';
-import { fail } from './github.mjs';
+import { postComment, readBoardHead, readComments, rereadIssue } from './board.mjs';
 import { loadTemplates, render } from './messages.mjs';
 import { threadShow } from './server.mjs';
 import { namesServer, parseSettings } from './settings.mjs';
@@ -9,8 +8,6 @@ import { namesServer, parseSettings } from './settings.mjs';
 const NOTICE_PREFIX = 'project-conductor/notice/';
 /** The board thread's turn starts with a message; a send that takes longer than this has failed. */
 const SEND_TIMEOUT_MS = 60_000;
-/** One page of the issue's comments; a full page may hide more, so its read is no read. */
-const COMMENTS_PAGE = 100;
 const TAKEN = 'Taken over by the owner.';
 const RESTARTED = 'Run restarted by the conductor.';
 const ATTEMPT = /^Attempt: ([1-9][0-9]*)\.$/;
@@ -36,38 +33,6 @@ export function readTakeovers(comments) {
     found.push({ id: comment.id, attempt: Number(attempt[1]), runId: run === null ? null : run[1] });
   }
   return found;
-}
-
-/** One comment of `gh api`, reduced to the fields a record is read from. */
-function toComment(raw) {
-  const id = Number(raw?.id);
-  if (!Number.isInteger(id)) return null;
-  return {
-    id,
-    author: String(raw?.user?.login ?? ''),
-    body: String(raw?.body ?? ''),
-    createdAt: String(raw?.created_at ?? ''),
-  };
-}
-
-/** The issue's comments, or null when they cannot be read or a full page may hide more. */
-async function readIssueComments(gh, repo, issue) {
-  const r = await gh(['api', `repos/${repo}/issues/${issue}/comments?per_page=${COMMENTS_PAGE}`]);
-  if (r.code !== 0) return null;
-  let body;
-  try {
-    body = JSON.parse(r.stdout);
-  } catch {
-    return null;
-  }
-  if (!Array.isArray(body) || body.length >= COMMENTS_PAGE) return null;
-  return body.map(toComment).filter((c) => c !== null);
-}
-
-/** Posts one comment on the issue; a refusal throws, so the caller decides what a failed write means. */
-async function writeIssueComment(gh, repo, issue, body) {
-  const r = await gh(['issue', 'comment', String(issue), '--repo', repo, '--body', body]);
-  if (r.code !== 0) fail('gh issue comment', r);
 }
 
 /** The claim the record is posted under: the issue open, the agent assigned and Attempt the run's. */
@@ -98,7 +63,7 @@ async function takeoverCheck(deps, target, agent, attempt) {
     if (gaps.length > 0 || !namesServer(settings, environmentId)) return 'refused';
     const { items } = await rereadIssue(deps.gh, target.repo, target.issue, projectId);
     if (items.length !== 1 || !holdsAttempt(items[0], agent, attempt)) return 'refused';
-    const comments = await readIssueComments(deps.gh, target.repo, target.issue);
+    const comments = await readComments(deps, target.repo, target.issue);
     if (comments === null) return 'refused';
     if (target.restart !== undefined && !restartRecorded(comments, target.restart, agent, attempt)) return 'refused';
     // Only this agent's own record counts: another account's text is no record of this run.
@@ -119,7 +84,7 @@ export async function postTakeover(deps, target, agent, attempt, runId) {
   if (check !== 'pass') return check;
   const templates = await loadTemplates(deps.readFile, deps.templatesDir);
   try {
-    await writeIssueComment(deps.gh, target.repo, target.issue, takeoverText(templates, attempt, runId));
+    await postComment(deps, target.repo, target.issue, takeoverText(templates, attempt, runId));
   } catch {
     return 'refused';
   }

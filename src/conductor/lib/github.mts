@@ -93,3 +93,8 @@ export function decodeGraphql(name: string, r: CallResult): any {
 export function isNotFound(r: CallResult): boolean {
   return r.code === 1 && r.stderr.includes('HTTP 404');
 }
+
+/** True for the 403 and 404 answers GitHub gives when the token may not read the repository's hooks. */
+export function isForbidden(r: CallResult): boolean {
+  return r.code === 1 && (r.stderr.includes('HTTP 403') || isNotFound(r));
+}

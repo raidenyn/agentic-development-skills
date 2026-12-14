@@ -1,7 +1,14 @@
 import { emptyLedger } from '../../../src/conductor/lib/ledger.mts';
-import type { CallResult, Caller, Ledger, LedgerStore, Store } from '../../../src/conductor/lib/conductor.types.mts';
+import type {
+  CallOptions,
+  CallResult,
+  Caller,
+  Ledger,
+  LedgerStore,
+  Store,
+} from '../../../src/conductor/lib/conductor.types.mts';
 
-type Reply = Partial<CallResult> | ((args: string[]) => Partial<CallResult>);
+type Reply = Partial<CallResult> | ((args: string[], opts?: CallOptions) => Partial<CallResult>);
 
 /**
  * A caller that answers by the first entry whose pattern matches the joined arguments; unmatched calls exit 0
@@ -10,15 +17,12 @@ type Reply = Partial<CallResult> | ((args: string[]) => Partial<CallResult>);
 export function fakeCaller(entries: [RegExp, Reply][]): Caller & { calls: string[]; inputs: (string | undefined)[] } {
   const calls: string[] = [];
   const inputs: (string | undefined)[] = [];
-  const caller = async (
-    args: readonly string[],
-    opts?: { cwd?: string; timeoutMs?: number; input?: string },
-  ): Promise<CallResult> => {
+  const caller = async (args: readonly string[], opts?: CallOptions): Promise<CallResult> => {
     const line = args.join(' ');
     calls.push(line);
     inputs.push(opts?.input);
     const hit = entries.find(([pattern]) => pattern.test(line));
-    const reply = hit === undefined ? {} : typeof hit[1] === 'function' ? hit[1]([...args]) : hit[1];
+    const reply = hit === undefined ? {} : typeof hit[1] === 'function' ? hit[1]([...args], opts) : hit[1];
     return { code: 0, stdout: '', stderr: '', timedOut: false, ...reply };
   };
   return Object.assign(caller, { calls, inputs });

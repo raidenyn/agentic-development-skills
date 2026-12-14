@@ -36,6 +36,10 @@ test('threadShow decodes the fixture', async () => {
   assert.equal(show.title, 'o/r#1 attempt 1');
   assert.equal(show.branch, 'task/1-example');
   assert.equal(show.archived, false);
+  assert.equal(show.settled, false);
+  assert.equal(show.status, 'completed');
+  assert.equal(show.worktreePath, null);
+  assert.equal(show.projectId, 'project-1');
   assert.equal(show.providerInstanceId, 'claudeAgent');
   assert.equal(show.activeRunId, null);
   assert.equal(show.pendingBackgroundTasks, 0);
@@ -44,6 +48,18 @@ test('threadShow decodes the fixture', async () => {
     show.messages.map((m) => m.role),
     ['user', 'assistant'],
   );
+});
+
+test('threadShow decodes a settled thread, its status and its worktree', async () => {
+  const shown = JSON.parse(fixture('t3-thread-show.json'));
+  shown.thread.settled = true;
+  shown.thread.status = 'stopped';
+  shown.thread.worktreePath = '/t3/worktrees/r/task-1-example';
+  const show = await threadShow(fakeCaller([[/./, { stdout: JSON.stringify(shown) }]]), 'thread-1');
+  assert.equal(show.settled, true);
+  assert.equal(show.status, 'stopped');
+  assert.equal(show.worktreePath, '/t3/worktrees/r/task-1-example');
+  assert.equal(show.projectId, 'project-1');
 });
 
 test('threadShow fails closed', async () => {

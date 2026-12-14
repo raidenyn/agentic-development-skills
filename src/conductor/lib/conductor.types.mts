@@ -261,6 +261,68 @@ export interface IssueComment {
   createdAt: string;
 }
 
+/** One label event of an issue: who changed which label, when. */
+export interface LabelEvent {
+  /** The login that made the change, or an empty string for a deleted account. */
+  actor: string;
+  label: string;
+  action: 'labeled' | 'unlabeled';
+  /** The ISO time of the event. */
+  createdAt: string;
+}
+
+/** One repository hook, as the trigger check reads it; the secret is never read back. */
+export interface Hook {
+  /** The hook id; null for a hook that is not created yet. */
+  id: number | null;
+  name: string;
+  active: boolean;
+  events: string[];
+  /** `config.url`: the full URL GitHub posts to, which holds the hook's token. */
+  url: string;
+  /** `config.content_type`, `json` for this server's hooks. */
+  contentType: string;
+  /** The secret the hook verifies with; written only, never read. */
+  secret?: string;
+}
+
+/** One board as discovery names it: the URL the tick was given, its node id, its owner and number. */
+export interface BoardRef {
+  url: string;
+  /** The project node id. */
+  id: string;
+  /** The owner's login. */
+  owner: string;
+  /** The project number. */
+  number: number;
+}
+
+/** The board's run field ids, or the whole-board gap the preflight reports. */
+export type BoardFields = FieldIds | { gap: string };
+
+/** Everything one board read gives the tick: its identity, readme, fields, items and milestones. */
+export interface BoardRead {
+  ref: BoardRef;
+  readme: string;
+  fields: BoardFields;
+  /** The issue items of every page, in board order; a pull request or draft item is not a task and is left out. */
+  items: BoardItem[];
+  /** The milestones of the board's repositories, open and closed. */
+  milestones: { title: string; open: boolean }[];
+  /** True when a nested list of some item holds more entries than the read returned. */
+  truncated: boolean;
+}
+
+/** What the classifier reads of one claimed item; a failed read of comments or label events is `null`. */
+export interface ItemRead {
+  item: BoardItem;
+  comments: IssueComment[] | null;
+  labelEvents: LabelEvent[] | null;
+  runs: RunInfo[];
+  records: { runId: string; record: RunRecord }[];
+  thread: ThreadShow | 'missing' | 'archived' | 'unknown' | null;
+}
+
 /** One `Taken over by the owner.` record: the comment's id, its attempt and the run it names, when it names one. */
 export interface Takeover {
   id: number;
@@ -780,7 +842,16 @@ export interface ThreadShow {
   title: string;
   /** The thread's branch, or null. */
   branch: string | null;
+  /** Whether the thread was archived. */
   archived: boolean;
+  /** Whether the thread was settled; a settled thread is never a task's active thread. */
+  settled: boolean;
+  /** The thread's own status, such as `running`, `idle` or `stopped`. */
+  status: string;
+  /** The worktree the thread works in, or null for the project folder. */
+  worktreePath: string | null;
+  /** The T3 project the thread belongs to. */
+  projectId: string;
   providerInstanceId: string;
   model: string;
   /** The running turn's id, or null when idle. */

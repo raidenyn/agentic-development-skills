@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Op, RunEnd } from '../../../src/conductor/lib/conductor.types.mts';
 import { within } from '../../../src/conductor/lib/ops.mts';
-import { boardWorld, driveBoard, driveOps } from './fake-driver.mts';
+import { threadsTitled, threadShow } from '../../../src/conductor/lib/server.mts';
+import { boardWorld, driveBoard, driveOps, fakeThread } from './fake-driver.mts';
 import { fakeStore } from './fakes.mts';
 
 function* twice(name: string): Generator<Op, RunEnd, unknown> {
@@ -46,4 +47,38 @@ test('the scheduler keeps a pool to one run with three contenders', async () => 
     };
   await driveBoard(boardWorld(), [contender('a'), contender('b'), contender('c')]);
   assert.deepEqual(order, ['a-in', 'a-1', 'a-out', 'b-in', 'b-1', 'b-out', 'c-in', 'c-1', 'c-out']);
+});
+
+test('the board world answers thread show with the live, settled, archived and unreadable states', async () => {
+  const world = boardWorld();
+  world.threads.set(
+    'live',
+    fakeThread({ id: 'live', status: 'running', branch: 'feat/x', worktreePath: '/t3/w/live' }),
+  );
+  world.threads.set('settled', fakeThread({ id: 'settled', settled: true }));
+  world.threads.set('archived', fakeThread({ id: 'archived', archived: true }));
+  world.threads.set('broken', fakeThread({ id: 'broken', unreadable: true }));
+  const live = await threadShow(world.t3, 'live');
+  assert.equal(live.settled, false);
+  assert.equal(live.archived, false);
+  assert.equal(live.status, 'running');
+  assert.equal(live.branch, 'feat/x');
+  assert.equal(live.worktreePath, '/t3/w/live');
+  assert.equal(live.projectId, 'project-1');
+  assert.equal((await threadShow(world.t3, 'settled')).settled, true);
+  assert.equal((await threadShow(world.t3, 'archived')).archived, true);
+  await assert.rejects(threadShow(world.t3, 'broken'), /not found/);
+  await assert.rejects(threadShow(world.t3, 'absent'), /not found/);
+});
+
+test('the board world sends a thread message, titles its threads and lists the hook paths', async () => {
+  const world = boardWorld();
+  world.threads.set('board', fakeThread({ id: 'board', title: 'board notice' }));
+  const sent = await world.t3(['thread', 'send', 'board', '-'], { input: 'Notice.' });
+  assert.equal(sent.code, 0);
+  assert.deepEqual(world.sent, [{ thread: 'board', text: 'Notice.' }]);
+  assert.deepEqual(world.threads.get('board')!.messages, [{ role: 'user', text: 'Notice.' }]);
+  assert.deepEqual(await threadsTitled(world.t3, '/p', 'board notice'), ['board']);
+  assert.deepEqual(JSON.parse((await world.t3(['workflow', 'hooks', '--json'])).stdout), world.hookPaths);
+  assert.equal((await world.t3(['thread', 'send', 'absent', '-'], { input: 'x' })).code, 1);
 });
