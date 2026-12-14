@@ -96,7 +96,11 @@ export interface Resolved {
   configure: { instanceId: string; model: string; options: Record<string, string> };
 }
 export type ResolveOutcome = { ok: true; value: Resolved } | { ok: false; gap: string };
-export type Workspace = { type: 'root' } | { type: 'worktree'; baseRef: string; startFromOrigin: true; branch: string };
+export type Workspace =
+  | { type: 'root' }
+  | { type: 'worktree'; baseRef: string; startFromOrigin: true; branch: string }
+  /** The worktree a restart's proof found, whose branch is already checked out: git refuses a second one. */
+  | { type: 'existing_worktree'; worktreePath: string };
 
 export type Transition =
   | 'assign'
@@ -684,7 +688,7 @@ export interface Deps {
   readFile(path: string): Promise<string>;
   /** The current time. */
   now(): Date;
-  /** A fresh value that tells the tick's cancel reason from any other. */
+  /** A fresh value: the tick's cancel reason, and the name of a step that must never be replayed. */
   nonce(): string;
   /** The T3 home directory. */
   t3Home: string;
@@ -801,6 +805,8 @@ export interface RunState {
   restartChange: string | null;
   /** The change folder a restart's apply instruction names, or null. */
   restartFolder: string | null;
+  /** The worktree a restart's proof found and the launch reuses, or null for a claim's own worktree. */
+  restartWorktree: string | null;
   runId: string;
   deps: Deps;
   facts: ClaimFacts | null;

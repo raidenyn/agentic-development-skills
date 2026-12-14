@@ -28,7 +28,7 @@ export interface Script {
   /** A signal's JSON value, or null for a timeout. */
   wait?: Record<string, unknown>;
   prWait?: Record<string, Standing | null>;
-  /** Stop before yielding this name. */
+  /** Stop before yielding this name; a name ending in `*` stops at the first name with that prefix. */
   until?: string;
 }
 export interface Driven {
@@ -122,6 +122,12 @@ export function drive(
   });
 }
 
+/** Whether `name` is the `until` op: exactly, or with the prefix a trailing `*` names. */
+function untilMatches(name: string, until: string | undefined): boolean {
+  if (until === undefined) return false;
+  return until.endsWith('*') ? name.startsWith(until.slice(0, -1)) : name === until;
+}
+
 /** The decision one op of a drive leads to: stop early, end, or feed a value back. */
 type Decision = { kind: 'until' } | { kind: 'end'; end: RunEnd } | { kind: 'value'; value: unknown };
 
@@ -134,7 +140,7 @@ async function take(
   state?: DriveState,
 ): Promise<Decision> {
   const named = op.op !== 'name' && op.op !== 'stop' && op.op !== 'skip';
-  if (named && op.name === script.until) return { kind: 'until' };
+  if (named && untilMatches(op.name, script.until)) return { kind: 'until' };
   driven.ops.push(op);
   if (op.op === 'stop') return { kind: 'end', end: { outcome: 'stopped', reason: op.reason } };
   if (op.op === 'skip') return { kind: 'end', end: { outcome: 'skipped', reason: op.reason } };
@@ -325,12 +331,25 @@ export function runWorld(): RunWorld {
     t3,
     readFile: serveFile,
     now: fakeClock(CLOCK),
-    nonce: () => 'nonce-1',
+    // A fresh value for every call, as the server's is: a step named with it is never replayed.
+    nonce: () => `nonce-${++nonce}`,
     t3Home: '/t3',
     templatesDir: TEMPLATES,
   };
   const keys = fakeKeyStore();
-  return { state, gh, t3, git, thread, deps, input, store: keyLedger(keys, ledgerKey(RUN_ID)), keys, runs: [] };
+  let nonce = 0;
+  return {
+    state,
+    gh,
+    t3,
+    git,
+    thread,
+    deps,
+    input,
+    store: keyLedger(keys, ledgerKey(RUN_ID)),
+    keys,
+    runs: [],
+  };
 }
 
 /** Drives the world's run with `script`, and with `journal` when it replays. */

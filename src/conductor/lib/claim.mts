@@ -282,10 +282,9 @@ const RESTART_CHECKS: LookCheck[] = [
   checkTrust,
   checkRepository,
   checkFields,
-  checkOrigin,
 ];
 
-/** The look's checks a restart's proof makes: an ordinary task, its trust at this revision, the repository and the origin. */
+/** The look's checks a restart's proof makes: an ordinary task, its trust at this revision and the repository. */
 export function restartReason(read: LookBase, input: LookInput): string | null {
   for (const check of RESTART_CHECKS) {
     const failed = check(read, input);

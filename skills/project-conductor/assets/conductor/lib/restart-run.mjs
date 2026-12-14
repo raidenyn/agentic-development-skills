@@ -9,13 +9,14 @@ import {
   remoteHead,
 } from './board.mjs';
 import { claimedBranches, factsOf, holdChannel, NO_SLOT, ownedOp, readAdmission, restartReason } from './claim.mjs';
-import { decodeJson, fail } from './github.mjs';
+import { CommandError, decodeJson, fail, isNotFound } from './github.mjs';
 import { decodeLedger, emptyLedger, ledgerKey, readLedger } from './ledger.mjs';
 import { loadTemplates, render } from './messages.mjs';
 import { resolveCell } from './models.mjs';
 import { owned, step, stopRun, wait } from './ops.mjs';
 import { claimHolds as claimStillHolds, readTakeovers } from './owner.mjs';
 import { readInUse } from './ready.mjs';
+import { clip } from './result.mjs';
 import { patchRecord, recordOf } from './run-record.mjs';
 import { launchKey } from './run-key.mjs';
 
@@ -89,16 +90,25 @@ export function otherAccountChanged(events, agent, since) {
 
 // ---- the claim's own state ----
 
+/** Why the claim is not the one the payload expects, or null: n at most maxAttempts, Status "In progress" and the agent. */
 function claimReason(read, facts, input) {
   const item = read.items[0];
   const max = read.settings.settings.maxAttempts;
   if (max !== null && input.attempt > max) return `Attempt ${input.attempt} is beyond maxAttempts ${max}`;
   if (item.attempt?.number !== input.attempt) return `Attempt is not ${input.attempt}`;
   if (item.status?.name !== 'In progress') return `Status is ${item.status?.name ?? 'unset'}, not In progress`;
-  if (!item.content.assignees.nodes.some((n) => n.login === facts.agent)) return 'the agent is not assigned';
-  const phase = item.runPhase?.name ?? null;
-  if (phase !== input.resume) return `Run phase is ${phase ?? 'unset'}, not ${input.resume}`;
-  const branches = claimedBranches(item, facts.repo, true);
+  return item.content.assignees.nodes.some((n) => n.login === facts.agent) ? null : 'the agent is not assigned';
+}
+
+/** Why the board's Run phase is not the resume phase, or null. */
+function phaseReason(read, input) {
+  const phase = read.items[0].runPhase?.name ?? null;
+  return phase === input.resume ? null : `Run phase is ${phase ?? 'unset'}, not ${input.resume}`;
+}
+
+/** Why the payload's branch is not the claimed branch, or null. */
+function branchReason(read, facts, input) {
+  const branches = claimedBranches(read.items[0], facts.repo, true);
   if (branches === 'ambiguous') return 'the claimed branch is ambiguous';
   return branches.length === 1 && branches[0] === input.branch
     ? null
@@ -114,11 +124,19 @@ export function establishedOf(resume) {
   return ['assign', 'status', 'attempt', phase, 'branch'];
 }
 
-/** Why the run may not go on under this launch key, or null: its own key, and no other unfinished run under it. */
+const escapePattern = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Why the run may not go on under this launch key, or null: its own key is exactly the restart key of the payload's
+ * comment with a whole try number, and no other unfinished run carries the launch key.
+ */
 function runKeyReason(runs, facts, input, runId) {
-  const prefix = `${launchKey(facts.repo, facts.issue, facts.attempt)} restart ${input.restart} try `;
+  const head = `${launchKey(facts.repo, facts.issue, facts.attempt)} restart ${input.restart} try `;
+  const key = new RegExp(`^${escapePattern(head)}[1-9][0-9]*$`);
   const mine = runs.find((r) => r.id === runId);
-  if (mine === undefined || !mine.key.startsWith(prefix)) return `the run ${runId} is not under the restart key`;
+  if (mine === undefined || !key.test(mine.key)) {
+    return `the run ${runId} is not under the restart key of comment ${input.restart}`;
+  }
   const other = runs.find((r) => r.id !== runId && UNFINISHED.includes(r.status));
   return other === undefined ? null : `another unfinished run has the launch key: ${other.id}`;
 }
@@ -127,7 +145,8 @@ function runKeyReason(runs, facts, input, runId) {
 async function takenReason(deps, io, facts, input, runId) {
   const runs = await io.runs({
     workflow: TASK_WORKFLOW,
-    keyPrefix: launchKey(facts.repo, facts.issue, facts.attempt),
+    // The space keeps attempt 2 from matching attempt 20, and `try ` from matching a longer try number.
+    keyPrefix: `${launchKey(facts.repo, facts.issue, facts.attempt)} `,
     statuses: [],
   });
   const keyed = runKeyReason(runs, facts, input, runId);
@@ -156,22 +175,27 @@ export function parseWorktrees(text) {
 
 const samePath = (a, b) => a.replace(/\/+$/, '') === b.replace(/\/+$/, '');
 
-/** Why the payload's worktree may not launch, or null: of the project, outside the main checkout, clean and on the branch. */
-async function worktreeReason(deps, facts, input, remote) {
+/** The named worktree as the project lists it, or why it is not a worktree of the project on the claimed branch. */
+async function namedWorktree(deps, facts, input) {
   const path = input.worktree;
-  if (path === undefined) return null;
-  const name = 'git worktree list';
+  if (path === undefined) return { ok: true, entry: null };
   const listed = await deps.git(['-C', facts.project, 'worktree', 'list', '--porcelain']);
-  if (listed.code !== 0) fail(name, listed);
-  const found = parseWorktrees(listed.stdout).find((t) => samePath(t.path, path));
-  if (found === undefined) return `the worktree ${path} is not a worktree of ${facts.project}`;
-  if (samePath(found.path, facts.project)) return `the worktree ${path} is the main checkout`;
-  if (found.branch !== facts.branch)
-    return `the worktree ${path} is on ${found.branch ?? 'no branch'}, not ${facts.branch}`;
-  const status = await deps.git(['-C', found.path, 'status', '--porcelain']);
+  if (listed.code !== 0) fail('git worktree list', listed);
+  const entry = parseWorktrees(listed.stdout).find((t) => samePath(t.path, path));
+  if (entry === undefined) return { ok: false, reason: `the worktree ${path} is not a worktree of ${facts.project}` };
+  return entry.branch === facts.branch
+    ? { ok: true, entry }
+    : { ok: false, reason: `the worktree ${path} is on ${entry.branch ?? 'no branch'}, not ${facts.branch}` };
+}
+
+/** Why the named worktree may not launch, or null: outside the main checkout, clean, and at the remote head if asked. */
+async function worktreeLaunchReason(deps, facts, entry, remote, resume) {
+  const { path } = entry;
+  if (samePath(path, facts.project)) return `the worktree ${path} is the main checkout`;
+  const status = await deps.git(['-C', path, 'status', '--porcelain']);
   if (status.code !== 0) fail('git status', status);
   if (status.stdout.trim() !== '') return `the worktree ${path} is not clean`;
-  return input.resume === 'plan' || (remote !== null && found.head === remote)
+  return resume === 'plan' || (remote !== null && entry.head === remote)
     ? null
     : `the worktree ${path} is not at the remote head of ${facts.branch}`;
 }
@@ -192,7 +216,7 @@ async function readPulls(deps, facts) {
     'number,state,headRepository',
   ]);
   const list = decodeJson(name, r);
-  if (!Array.isArray(list)) throw new Error(`${name}: exit 0: the answer is not a list`);
+  if (!Array.isArray(list)) throw new CommandError(`${name}: exit 0: the answer is not a list`);
   const mine = list.filter((p) => String(p?.headRepository?.nameWithOwner ?? '') === facts.repo);
   return { total: mine.length, open: mine.filter((p) => p.state === 'OPEN').length };
 }
@@ -210,32 +234,58 @@ export function changeOfFile(filename) {
   return name === undefined ? null : { name, folder: `openspec/changes/${name}/` };
 }
 
-/** The one change the branch adds at `head`, or why there is not exactly one. */
+/** Whether `folder` is in the tree at `ref`; a 404 is no, any other failure throws. */
+async function folderAt(deps, facts, folder, ref) {
+  const name = 'gh api contents';
+  const path = `repos/${facts.repo}/contents/${folder.replace(/\/+$/, '')}?ref=${ref}`;
+  const r = await deps.gh(['api', path]);
+  if (isNotFound(r)) return false;
+  if (r.code !== 0) fail(name, r);
+  return true;
+}
+
+/** The folders the changed files name, each once, at the head and at the merge base alike. */
+function changedFolders(files) {
+  const folders = new Map();
+  for (const file of files) {
+    for (const name of [file.filename, file.previous_filename]) {
+      const change = changeOfFile(String(name ?? ''));
+      if (change !== null) folders.set(change.folder, change);
+    }
+  }
+  return folders;
+}
+
+/**
+ * The one change the branch adds at `head`: a folder the tree of `head` holds and the tree of its merge base with the
+ * default branch does not, or why there is not exactly one.
+ */
 async function readChange(deps, facts, head) {
   const name = 'gh api compare';
   const r = await deps.gh(['api', `repos/${facts.repo}/compare/${facts.defaultBranch}...${head}?per_page=100`]);
   const body = decodeJson(name, r);
   const files = Array.isArray(body?.files) ? body.files : [];
   if (files.length >= COMPARE_FILES) return { ok: false, reason: 'the branch changes 300 files or more' };
-  const changes = files
-    .filter((f) => f?.status === 'added')
-    .map((f) => changeOfFile(String(f?.filename ?? '')))
-    .filter((c) => c !== null);
-  const folders = new Map(changes.map((c) => [c.folder, c]));
-  if (folders.size === 0) return { ok: false, reason: 'the branch adds no change folder' };
-  if (folders.size > 1) return { ok: false, reason: `the branch adds ${folders.size} change folders, not one` };
-  const one = [...folders.values()][0];
+  const base = body?.merge_base_commit?.sha;
+  if (typeof base !== 'string' || base === '') throw new CommandError(`${name}: exit 0: no merge base commit`);
+  const added = [];
+  for (const change of changedFolders(files).values()) {
+    if (!(await folderAt(deps, facts, change.folder, base))) added.push(change);
+  }
+  if (added.length === 0) return { ok: false, reason: 'the branch adds no change folder' };
+  if (added.length > 1) return { ok: false, reason: `the branch adds ${added.length} change folders, not one` };
+  const one = added[0];
   return { ok: true, change: one.name, folder: one.folder };
 }
 
-/** What the launch needs, or why it may not launch: the worktree, the remote head, the pull request and the change. */
-async function launchReasons(deps, facts, input) {
+/** The launch-only checks: the remote head, the named worktree, the pull requests and the change folder. */
+async function launchReasons(deps, facts, input, entry) {
   const remote = await remoteHead(deps.gh, facts.repo, facts.branch);
-  const worktree = await worktreeReason(deps, facts, input, remote);
+  const worktree = entry === null ? null : await worktreeLaunchReason(deps, facts, entry, remote, input.resume);
   if (worktree !== null) return { ok: false, reason: worktree };
   if (input.resume === 'plan') {
     if (remote !== null) return { ok: true, head: remote, change: null, folder: null };
-    return input.worktree === undefined
+    return entry === null
       ? { ok: false, reason: `the branch ${facts.branch} has no remote head and no worktree holds it` }
       : { ok: true, head: null, change: null, folder: null };
   }
@@ -244,7 +294,7 @@ async function launchReasons(deps, facts, input) {
   if (pulls.total > 0 && pulls.open === 0)
     return { ok: false, reason: `the branch ${facts.branch} has no open pull request` };
   if (input.resume === 'care' && pulls.open === 0) {
-    return { ok: false, reason: `Run phase is care and the branch has no open pull request` };
+    return { ok: false, reason: 'Run phase is care and the branch has no open pull request' };
   }
   const change = await readChange(deps, facts, remote);
   return change.ok ? { ok: true, head: remote, change: change.change, folder: change.folder } : change;
@@ -253,72 +303,108 @@ async function launchReasons(deps, facts, input) {
 // ---- the proof ----
 
 /** Records the proof's facts, established transitions and label in the ledger, and the claim state in the record. */
-async function storeProof(store, runId, facts, label, established) {
+async function storeProof(store, runId, proof) {
   let written = null;
   const value = await store.update(ledgerKey(runId), (prev) => {
     const before = ledgerFrom(prev);
     const next = {
       ...before,
-      facts,
-      established,
-      restartLabel: before.restartLabel === 'foreign' ? 'foreign' : label,
+      facts: proof.facts,
+      established: proof.established,
+      restartLabel: before.restartLabel === 'foreign' ? 'foreign' : proof.label,
     };
     written = next;
     return next;
   });
   if (failureOf(value) !== null || written === null) return { reason: 'the restart proof could not be recorded' };
   await patchRecord(store, runId, recordOf(written));
-  return { label: written.restartLabel ?? label };
+  return { label: written.restartLabel ?? proof.label };
 }
 
-/**
- * The bullets of the spec's "Restart run" in order, on fresh reads: the board, the task, its trust, the claim, the
- * restart comment, the launch key, the slots, the resume model, the launch-only checks and the label's events. The
- * facts, the established transitions and the label land in the run's ledger, never as a claim write.
- */
-export async function proveRestart(deps, io, input, runId) {
-  if (!Number.isInteger(input.attempt) || input.attempt < 2) {
-    return { ok: false, reason: 'a restart needs a whole-number attempt of at least 2' };
-  }
-  const read = await readAdmission(deps, input);
-  const settings = read.settings.settings;
-  const refused = restartReason(read, input);
-  if (refused !== null) return { ok: false, reason: refused };
-  const facts = factsOf(read, input);
-  const claim = claimReason(read, facts, input);
-  if (claim !== null) return { ok: false, reason: claim };
+/** Why the proof refuses after a failed read: the read's own message, cut to the detail limit. */
+function readFailure(error) {
+  return `the restart cannot be proven: ${clip(error instanceof Error ? error.message : String(error))}`;
+}
+
+/** The restart comment and its exclusions: the agent's comment for attempt n, no completion, no unlisted takeover. */
+async function commentProof(deps, input, facts) {
   const comments = await readComments(deps, facts.repo, facts.issue);
   if (comments === null) return { ok: false, reason: 'the issue comments cannot be read' };
   const templates = await loadTemplates(deps.readFile, deps.templatesDir);
   const restart = restartCommentIn(comments, templates, facts.agent, input.restart, input.attempt);
-  if (restart === null)
+  if (restart === null) {
     return { ok: false, reason: `the issue holds no restart comment ${input.restart} for this attempt` };
+  }
   const commented = commentReasons(comments, templates, input, facts.agent);
-  if (commented !== null) return { ok: false, reason: commented };
-  const taken = await takenReason(deps, io, facts, input, runId);
+  return commented === null ? { ok: true, restart } : { ok: false, reason: commented };
+}
+
+/**
+ * The bullets of the spec's "Restart run" in order, on fresh reads: the board and the ordinary task, its trust, the
+ * restart comment and its exclusions, the claim's attempt and phase, the launch key, the claimed branch, the origin and
+ * the named worktree, a slot, the resume model, the launch-only checks and the label's events. The facts, the
+ * established transitions and the label land in the run's ledger, never as a claim write.
+ */
+async function proof(deps, io, input, runId) {
+  const read = await readAdmission(deps, input);
+  const settings = read.settings.settings;
+  const admitted = restartReason(read, input);
+  if (admitted !== null) return { ok: false, reason: admitted };
+  const facts0 = factsOf(read, input);
+  const comments = await commentProof(deps, input, facts0);
+  if (!comments.ok) return { ok: false, reason: comments.reason };
+  const restart = comments.restart;
+  const claim = claimReason(read, facts0, input);
+  if (claim !== null) return { ok: false, reason: claim };
+  const phase = phaseReason(read, input);
+  if (phase !== null) return { ok: false, reason: phase };
+  const taken = await takenReason(deps, io, facts0, input, runId);
   if (taken !== null) return { ok: false, reason: taken };
+  const branch = branchReason(read, facts0, input);
+  if (branch !== null) return { ok: false, reason: branch };
+  // The branch the proof verified is the branch the run works on, whatever the issue's title says now.
+  const facts = { ...facts0, branch: input.branch };
+  if (!read.originMatches) return { ok: false, reason: `origin does not name github.com/${input.repo}` };
+  const worktree = await namedWorktree(deps, facts, input);
+  if (!worktree.ok) return { ok: false, reason: worktree.reason };
   const slots = await readInUse(deps, io, input.board, [], { runId, item: facts.itemId });
   if (slots >= (settings.maxParallel ?? 1)) return { ok: false, reason: NO_SLOT };
   const role = input.resume === 'plan' ? 'plan' : 'implement';
   const model = await resolveCell(role, settings.model[role], deps.readFile, deps.t3Home);
   if (!model.ok) return { ok: false, reason: `${role} model: ${model.gap}` };
-  const launch = await launchReasons(deps, facts, input);
+  const launch = await launchReasons(deps, facts, input, worktree.entry);
   if (!launch.ok) return { ok: false, reason: launch.reason };
   const events = await readLabelEvents(deps, facts.repo, facts.issue);
   const label = otherAccountChanged(events, facts.agent, restart.createdAt) ? 'foreign' : 'held';
   const established = establishedOf(input.resume);
-  const stored = await storeProof(io.store, runId, facts, label, established);
-  if ('reason' in stored) return { ok: false, reason: stored.reason };
-  return {
+  const result = {
     ok: true,
     facts,
-    label: stored.label,
+    label,
     model: model.value,
     head: launch.head,
     change: launch.change,
     folder: launch.folder,
     established,
   };
+  const stored = await storeProof(io.store, runId, result);
+  if ('reason' in stored) return { ok: false, reason: stored.reason };
+  return { ...result, label: stored.label };
+}
+
+/**
+ * The proof of a restart: every refused read, failed thread search, failed Git command or malformed answer becomes the
+ * refusal value the run stops with, never a thrown step that would bypass the `before-claim` stop.
+ */
+export async function proveRestart(deps, io, input, runId) {
+  if (!Number.isInteger(input.attempt) || input.attempt < 2) {
+    return { ok: false, reason: 'a restart needs a whole-number attempt of at least 2' };
+  }
+  try {
+    return await proof(deps, io, input, runId);
+  } catch (error) {
+    return { ok: false, reason: readFailure(error) };
+  }
 }
 
 /**
@@ -424,6 +510,9 @@ async function recordDecision(ctx, store, decision) {
 /** Step 14's decision on `blocked`, by "lock kept for a question" and the issue's label events. */
 async function decideRestartLabel(ctx, store) {
   if (!(await claimHolds(ctx))) return { ok: false, decision: 'kept', reason: 'the claim is gone' };
+  // A label another account changed, or one whose events were unreadable when the proof ran, is never removed.
+  const ledger = await readLedger(store, ctx.runId);
+  if (ledger?.restartLabel === 'foreign') return recordDecision(ctx, store, 'kept');
   const read = {
     comments: await readComments(ctx.deps, ctx.facts.repo, ctx.facts.issue),
     labels: await labelsNow(ctx.deps, ctx.facts),
@@ -467,7 +556,10 @@ function* restartGuard(ctx, k) {
 /** Step 12: the thread id in "Run thread", as an owned write whose guard reads the established transitions as done. */
 function* restartThread(ctx, thread) {
   const done = ctx.established.map((t) => ({ t }));
-  const written = yield* owned(ownedOp('restart-thread', 'run-thread', ctx.facts, done, ctx.deps, thread));
+  const op = ownedOp('restart-thread', 'run-thread', ctx.facts, done, ctx.deps, thread);
+  // The record keeps the thread as the ordinary transitions do, so a recovery reads it without the ledger.
+  op.runRecord = { threadId: thread };
+  const written = yield* owned(op);
   if (written.action === 'write' || written.action === 'skip') return;
   yield* stopRun(ctx.runId, written.detail, 'guard');
 }

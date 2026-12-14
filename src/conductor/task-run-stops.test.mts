@@ -273,7 +273,7 @@ const EXITS: Exit[] = [
   {
     name: 'a restart run whose proof refuses',
     code: 'before-claim',
-    last: 'restart-proof-1',
+    last: 'restart-proof',
     world: () => {
       const w = runWorld();
       w.input = {
@@ -434,7 +434,8 @@ for (const exit of EXITS) {
     const d = await driveWorld(w, exit.script);
     assert.equal(d.end?.outcome, 'stopped', `${exit.name}: ${JSON.stringify(d.end)}`);
     assert.equal(d.names.at(-1), 'stop-record', exit.name);
-    assert.equal(d.names.at(-2), exit.last, exit.name);
+    const before = d.names.at(-2)?.replace(/^restart-proof-.*$/, 'restart-proof');
+    assert.equal(before, exit.last, exit.name);
     const record = await readRecord(w.keys, RUN_ID);
     assert.equal(record?.outcome, 'stopped', exit.name);
     assert.equal(record?.stopCode, exit.code, exit.name);

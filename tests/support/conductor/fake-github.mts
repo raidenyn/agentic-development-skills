@@ -116,8 +116,13 @@ export interface FakeBoardState {
   boards: FakeBoard[];
   /** Branch name to the sha it points to on the remote. */
   heads: Record<string, string>;
-  /** Head branch to what `compare` answers for it. */
-  compare: Record<string, { aheadBy: number; files: { filename: string; status: string }[] }>;
+  /** Head branch to what `compare` answers for it; `mergeBase` is the sha of its merge base commit. */
+  compare: Record<
+    string,
+    { aheadBy: number; files: { filename: string; status: string; previous_filename?: string }[]; mergeBase?: string }
+  >;
+  /** Which `ref:path` entries the tree holds, for `gh api repos/<repo>/contents/<path>?ref=<ref>`. */
+  contents: Record<string, boolean>;
   prs: FakePr[];
   checks: Record<number, Record<string, unknown>[]>;
   comments: Record<number, unknown[]>;
@@ -299,6 +304,7 @@ export function boardState(over: Partial<FakeBoardState> = {}): FakeBoardState {
     boards: [],
     heads: { main: 'sha-main' },
     compare: {},
+    contents: {},
     prs: [],
     checks: {},
     comments: {},
@@ -512,14 +518,21 @@ const compareBranch = (s: FakeBoardState, name: string): string | undefined =>
 function compareInfo(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer {
   const branch = compareBranch(s, m[3]!);
   if (branch === undefined) return NOT_FOUND();
-  const { aheadBy, files } = s.compare[branch] ?? { aheadBy: 0, files: [] };
+  const { aheadBy, files, mergeBase } = s.compare[branch] ?? { aheadBy: 0, files: [] };
   return {
     status: aheadBy > 0 ? 'ahead' : 'identical',
     ahead_by: aheadBy,
     behind_by: 0,
     total_commits: aheadBy,
+    merge_base_commit: { sha: mergeBase ?? 'merge-base' },
     files,
   };
+}
+
+/** `gh api repos/<repo>/contents/<path>?ref=<ref>`: the entry when the tree at `ref` holds it, 404 otherwise. */
+function contentsInfo(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer {
+  const held = s.contents[`${m[3]}:${m[2]}`] === true;
+  return held ? [{ name: m[2]!.split('/').at(-1) ?? '', type: 'dir' }] : NOT_FOUND();
 }
 
 // ---- pull requests, checks, comments, permission, issue view ----
@@ -778,6 +791,11 @@ const TABLE: Entry[] = [
     answer: deleteRef,
   },
   { name: 'compare', match: /^api repos\/(\S+?)\/compare\/(\S+?)\.\.\.(\S+?)\?\S*( --jq \S+)?$/, answer: compareInfo },
+  {
+    name: 'contents',
+    match: /^api repos\/(\S+\/\S+)\/contents\/(\S+)\?ref=(\S+)$/,
+    answer: contentsInfo,
+  },
   { name: 'pulls', match: /^api repos\/\S+\/pulls\?/, answer: restPulls },
   { name: 'pr-list', match: /^pr list /, answer: prList },
   { name: 'pr-view', match: /^pr view (\S+) /, answer: prView },

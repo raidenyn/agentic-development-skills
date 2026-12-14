@@ -297,6 +297,26 @@ describe('proveRestart: the run and the slots', () => {
     assert.match(refused(await proveRestart(w.deps, ioOf(w), restartPayload(), RUN_ID)), /restart key/);
   });
 
+  for (const key of [
+    `o/r#7 attempt 2 restart ${RESTART_ID} try x`,
+    `o/r#7 attempt 2 restart ${RESTART_ID} try 01`,
+    `o/r#7 attempt 2 restart ${RESTART_ID} try `,
+    `o/r#7 attempt 2 restart ${RESTART_ID} try 1 extra`,
+  ]) {
+    it(`refuses the malformed restart key ${JSON.stringify(key)}`, async () => {
+      const w = restartWorld();
+      w.runs[0] = thisRun({ key });
+      assert.match(refused(await proveRestart(w.deps, ioOf(w), restartPayload(), RUN_ID)), /restart key/);
+    });
+  }
+
+  it('does not match an unfinished run of attempt 20', async () => {
+    const w = restartWorld();
+    w.runs.push(thisRun({ id: 'run-20', key: `o/r#7 attempt 20 restart ${RESTART_ID} try 1` }));
+    const proof = await proveRestart(w.deps, ioOf(w), restartPayload(), RUN_ID);
+    assert.equal(proof.ok, true);
+  });
+
   it('refuses a live thread already titled with the launch key', async () => {
     const w = restartWorld();
     w.deps.t3 = fakeCaller([
@@ -315,12 +335,32 @@ describe('proveRestart: the run and the slots', () => {
   });
 });
 
+describe('proveRestart: the claimed branch', () => {
+  it('keeps the verified claimed branch when the issue title changed', async () => {
+    const w = restartWorld();
+    w.state.item.issue.title = 'Fix something else entirely';
+    const proof = await proveRestart(w.deps, ioOf(w), restartPayload(), RUN_ID);
+    assert.equal(proof.ok, true);
+    if (proof.ok) assert.equal(proof.facts.branch, BRANCH);
+    assert.equal((await readRecord(w.keys, RUN_ID))?.facts?.branch, BRANCH);
+  });
+});
+
 describe('proveRestart: the launch-only checks', () => {
   it('refuses a named worktree that is the main checkout', async () => {
     const w = restartWorld();
-    worktreeAt(w);
+    // The main checkout holds the claimed branch, so only the launch-only check can refuse it.
+    gitState(w, [{ path: '/work/r', head: HEAD, branch: BRANCH }]);
     const p = await proveRestart(w.deps, ioOf(w), restartPayload({ worktree: '/work/r' }), RUN_ID);
     assert.match(refused(p), /main checkout/);
+  });
+});
+
+describe('proveRestart: the project worktree', () => {
+  it('refuses a project whose origin names another repository', async () => {
+    const w = restartWorld();
+    w.deps.git = fakeCaller([[/remote get-url origin/, { stdout: 'https://github.com/other/repo.git\n' }]]);
+    assert.match(refused(await proveRestart(w.deps, ioOf(w), restartPayload(), RUN_ID)), /origin does not name/);
   });
 
   it('refuses a named worktree that is not a worktree of the project', async () => {
@@ -409,7 +449,37 @@ describe('proveRestart: the launch-only checks', () => {
   });
 });
 
-describe('proveRestart: the label and the ledger', () => {
+describe('proveRestart: the change folder', () => {
+  it('does not count a new file in an existing change folder', async () => {
+    const w = restartWorld();
+    w.state.compare[BRANCH] = {
+      aheadBy: 1,
+      mergeBase: 'base-1',
+      files: [{ filename: 'openspec/changes/greet/notes.md', status: 'added' }],
+    };
+    w.state.contents['base-1:openspec/changes/greet'] = true;
+    assert.match(refused(await proveRestart(w.deps, ioOf(w), restartPayload(), RUN_ID)), /adds no change folder/);
+  });
+
+  it('names a change folder a rename moved into a new one', async () => {
+    const w = restartWorld();
+    w.state.compare[BRANCH] = {
+      aheadBy: 1,
+      mergeBase: 'base-1',
+      files: [
+        {
+          filename: 'openspec/changes/new-home/proposal.md',
+          previous_filename: 'openspec/changes/greet/proposal.md',
+          status: 'renamed',
+        },
+      ],
+    };
+    w.state.contents['base-1:openspec/changes/greet'] = true;
+    const proof = await proveRestart(w.deps, ioOf(w), restartPayload(), RUN_ID);
+    assert.equal(proof.ok, true);
+    if (proof.ok) assert.equal(proof.change, 'new-home');
+  });
+
   it('names an archived change folder without its date prefix', async () => {
     const w = restartWorld();
     w.state.compare[BRANCH] = {
@@ -440,12 +510,96 @@ describe('proveRestart: the label and the ledger', () => {
     assert.equal((await readLedger(w.keys, RUN_ID))?.restartLabel, 'foreign');
   });
 
+  it('refuses when the launch-key thread search fails, instead of throwing', async () => {
+    const w = restartWorld();
+    w.deps.t3 = fakeCaller([[/^thread list/, { code: 1, stderr: 'gh: the search failed' }]]);
+    assert.match(refused(await proveRestart(w.deps, ioOf(w), restartPayload(), RUN_ID)), /cannot be proven/);
+  });
+
+  it('refuses when the worktree cannot be read, instead of throwing', async () => {
+    const w = restartWorld();
+    w.deps.git = fakeCaller([
+      [/remote get-url origin/, { stdout: 'https://github.com/o/r.git\n' }],
+      [/worktree list --porcelain/, { code: 128, stderr: 'fatal: not a git repository' }],
+    ]);
+    assert.match(
+      refused(await proveRestart(w.deps, ioOf(w), restartPayload({ worktree: '/work/r-7' }), RUN_ID)),
+      /cannot be proven/,
+    );
+  });
+
   it('stores foreign when the label events cannot be read', async () => {
     const w = restartWorld();
     w.state.labelEventsBroken = [issueKey('o/r', 7)];
     const proof = await proveRestart(w.deps, ioOf(w), restartPayload(), RUN_ID);
     assert.equal(proof.ok, true);
     if (proof.ok) assert.equal(proof.label, 'foreign');
+  });
+});
+
+describe('proveRestart: the order of the refusals', () => {
+  /** A board with one slot and another assigned item, so no slot is free for this run. */
+  function fullBoard(w: RunWorld): RunWorld {
+    w.state.readme = w.state.readme.replace('conductor: server:env-1', 'conductor: server:env-1\nmaxParallel: 1');
+    w.state.boards[0]!.items.push({
+      ...w.state.item,
+      id: 'PVTI_item_8',
+      issue: { ...w.state.item.issue, id: 'I_issue_8', number: 8, assignees: ['agent-bot'] },
+    });
+    return w;
+  }
+
+  it('refuses an untrusted edit before a restart comment', async () => {
+    const w = restartWorld();
+    w.state.item.issue.edits = [{ id: 'edit-1', editor: 'stranger', deletedAt: null }];
+    assert.match(refused(await proveRestart(w.deps, ioOf(w), restartPayload({ restart: 999 }), RUN_ID)), /^untrusted/);
+  });
+
+  it('refuses the completion comment before the Run phase', async () => {
+    const w = restartWorld();
+    w.state.issueComments[issueKey('o/r', 7)]!.push({
+      id: 556,
+      author: 'agent-bot',
+      body: `Run restart complete.\nAttempt: ${ATTEMPT}\nThread: thread-2`,
+      createdAt: '2026-12-13T06:10:00Z',
+    });
+    w.state.item.fields.runPhase = { name: 'plan' };
+    assert.match(refused(await proveRestart(w.deps, ioOf(w), restartPayload(), RUN_ID)), /completion comment/);
+  });
+
+  it('refuses the restart comment before the origin', async () => {
+    const w = restartWorld();
+    w.deps.git = fakeCaller([[/remote get-url origin/, { stdout: 'https://github.com/other/repo.git\n' }]]);
+    assert.match(
+      refused(await proveRestart(w.deps, ioOf(w), restartPayload({ restart: 999 }), RUN_ID)),
+      /restart comment/,
+    );
+  });
+
+  it('refuses the Run phase before another unfinished run', async () => {
+    const w = restartWorld();
+    w.state.item.fields.runPhase = { name: 'plan' };
+    w.runs.push(thisRun({ id: 'run-2', key: restartKey('o/r', 7, ATTEMPT, RESTART_ID, 2) }));
+    assert.match(refused(await proveRestart(w.deps, ioOf(w), restartPayload(), RUN_ID)), /Run phase/);
+  });
+
+  it('refuses a worktree that is not the project’s before the slot', async () => {
+    const w = fullBoard(restartWorld());
+    worktreeAt(w);
+    assert.match(
+      refused(await proveRestart(w.deps, ioOf(w), restartPayload({ worktree: '/elsewhere/r-7' }), RUN_ID)),
+      /not a worktree/,
+    );
+  });
+
+  it('refuses an unresolved model before the launch-only checks', async () => {
+    const w = restartWorld();
+    w.state.readme = w.state.readme.replace('model.implement: claudeAgent/claude-opus-5-5#high\n', '');
+    worktreeAt(w, HEAD, ' M src/greet.ts\n');
+    assert.match(
+      refused(await proveRestart(w.deps, ioOf(w), restartPayload({ worktree: '/work/r-7' }), RUN_ID)),
+      /^implement model:/,
+    );
   });
 });
 
