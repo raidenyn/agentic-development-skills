@@ -11,11 +11,11 @@
 // anchor separator itself).
 //
 // What the parser cannot read is reported as it stands, never passed: the escapes `\x`, `\u`, `\c`,
-// `\p`, `\P` and `\k`, the classes `[]` and `[^]`, and an unbounded group that holds the anchor.
+// `\p`, `\P`, `\k` and backreferences, the classes `[]` and `[^]`, and an unbounded group that holds the anchor.
 const SUB_BRANCH = '\\$\\([^;&|\\n()`]*\\)';
 // One escape or one empty class; matching escapes whole keeps `\\x` and `\[\]` out of it.
 const TOKEN = /\\.|\[\^?\]/g;
-const UNREADABLE = /^(\\[xucpPk]|\[)/;
+const UNREADABLE = /^(\\[xucpPk1-9]|\[)/;
 const BRACED_QUANTIFIER = /^\{(\d+)(?:,(\d*))?\}/;
 
 export interface ShapeReport {

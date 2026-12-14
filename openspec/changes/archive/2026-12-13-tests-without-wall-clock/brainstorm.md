@@ -411,6 +411,11 @@ Source: criteria
 - Follow-ups found on the way, not fixed here: `VERIFY_NO_CACHE=1 node scripts/verify.mts` fails at
   `tests/integrations/scripts/verify.test.mts:393` (pre-existing: the spawned turn end inherits the flag);
   `waitForTurn` in `ledger.mts` never clears the losing timer.
+- Head review (opus, owner instruction "Use Opus for review."). Round 1: 0 critical, 1 high, 3 low. High:
+  `repo-search-first.md` took exponential time on repeated `$(…)`; fixed in 269e4340 with `$` branches that
+  cannot overlap, which drops values ending in a lone `$`. Lows fixed there too. Round 2: 0 critical,
+  0 high, 2 low (spec wording; backreferences in the shape check), both fixed after the round.
+- Merge despite a full test run about 4.5 s slower than `main`: the owner's answer "Approve. Merge it."
 
 ## Open Questions
 

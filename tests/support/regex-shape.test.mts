@@ -96,7 +96,14 @@ test('reads the quantifier forms: unbounded reports, bounded does not', () => {
 
 // What the parser cannot read must be reported, or a repeat over a separator passes unseen.
 test('reports the forms it cannot read, and a repeat around the anchor', () => {
-  const forms = ['[^]*', String.raw`\x3b*`, String.raw`\u{3b}*`, String.raw`[\cJ]*`, String.raw`\P{L}*`];
+  const forms = [
+    '[^]*',
+    String.raw`\x3b*`,
+    String.raw`\u{3b}*`,
+    String.raw`[\cJ]*`,
+    String.raw`\P{L}*`,
+    String.raw`(;)\1*`,
+  ];
   for (const form of forms) {
     assert.notDeepEqual(shapeReports(`${ANCHOR}${form}rg`), [], form);
   }
