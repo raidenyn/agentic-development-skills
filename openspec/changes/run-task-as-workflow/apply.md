@@ -6,7 +6,7 @@
 > Its times are those of the commits that changed it (`git log --follow --format=%cI -- <file>`).
 
 **Change**: `run-task-as-workflow`
-**Iteration**: `1`
+**Iteration**: `2`
 **Executor**: `subagent-driven-development`
 
 ---
@@ -22,8 +22,8 @@
 
 ## Commits
 
-- **Range**: `7f2fe95a..da713074`
-- **Count**: `136`
+- **Range**: `7f2fe95a..6f139b2f`
+- **Count**: `140`
 
 ---
 
@@ -33,6 +33,10 @@
 - **Remaining**: none
 
 ---
+
+## Iteration 2
+
+After verify iteration 1 began: merged `origin/main` (#191, tests without wall-clock time) at the owner's request, and moved the two `commandCaller` time-limit tests in `src/conductor/lib/github.test.mts` onto mock timers (`6f139b2f`), so no test of this change waits on or asserts elapsed real time.
 
 ## Next step
 
