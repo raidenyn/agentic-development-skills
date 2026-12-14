@@ -105,11 +105,11 @@ test('one task from claim to merge', async () => {
     url: PR_URL,
     until: 'checks',
     timeout: '2 hours',
-    waiting: 'checks',
+    waiting: { kind: 'checks', pr: 9 },
   });
   const merged = opNamed(d, 'merged-1');
   assert.ok(merged?.op === 'prWait');
-  assert.deepEqual([merged.until, merged.timeout, merged.waiting], ['merged', '24 hours', 'merge']);
+  assert.deepEqual([merged.until, merged.timeout, merged.waiting], ['merged', '24 hours', { kind: 'merge', pr: 9 }]);
   assert.equal(w.state.item.fields.runPhase?.name, 'care');
   assert.equal(d.journal.get('settled'), 'CLOSED');
 });

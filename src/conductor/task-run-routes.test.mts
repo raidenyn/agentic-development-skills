@@ -342,7 +342,7 @@ test('waiting for checks finds the pull request, waits for its checks, then cont
     url: PR_URL,
     until: 'checks',
     timeout: '2 hours',
-    waiting: 'checks',
+    waiting: { kind: 'checks', pr: 9 },
   });
 });
 

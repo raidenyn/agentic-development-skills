@@ -1,6 +1,6 @@
 import { rereadIssue } from './board.mts';
 import { cancelWith } from './cancel.mts';
-import { classify, currentClaim, launchOf, openRun } from './classify.mts';
+import { authoritative, classify, currentClaim, launchOf, openRun } from './classify.mts';
 import { leftoverRelease } from './leftover.mts';
 import { notify } from './owner.mts';
 import { attempt, awaitEnd, isFailure } from './ops.mts';
@@ -48,24 +48,33 @@ export function judgedRun(read: ItemRead): { run: RunInfo; record: RunRecord | n
 }
 
 /**
- * A run of the item's current attempt that ended with no record at all: nothing explains it, so the ended rules may
- * still send its notice only. A run whose record another claim owns is left alone.
+ * A stopped run of the item's current attempt with no record at all: nothing explains it, so the ended rules send its
+ * notice only. A completed or skipped run of the same attempt is no such case, and a run whose record another claim
+ * owns is left alone.
  */
 function endedWithoutRecord(read: ItemRead): RunInfo | null {
   const attempt = read.item.attempt?.number ?? 1;
   const found = read.runs.find(
     (run) =>
-      ENDED_STATUSES.includes(run.status) &&
+      run.status === 'stopped' &&
       (launchOf(run)?.attempt ?? null) === attempt &&
       !read.records.some((entry) => entry.runId === run.id),
   );
   return found ?? null;
 }
 
-/** The record of a begun leftover release, whose progress the tick resumes before any other rule on this tick. */
-function begunRelease(record: RunRecord | null): RunRecord | null {
-  if (record === null || record.release === undefined || record.release.done !== undefined) return null;
-  return record;
+/**
+ * The item's authoritative record with an unfinished release, whatever its attempt: after `r3` clears Attempt the
+ * current-claim test no longer sees it, and its own progress has to go first all the same. The owner's marks protect
+ * the item, and an older record the item's newest claim superseded authorizes nothing.
+ */
+function begunRelease(read: ItemRead): { runId: string; record: RunRecord } | null {
+  const auth = authoritative(read.records);
+  if (auth === null) return null;
+  const { record } = auth;
+  if (record.release === undefined || record.release.done !== undefined) return null;
+  if (record.ownerCancel === true || record.takeover === true) return null;
+  return auth;
 }
 
 /** The run of a record that the run list no longer names: its status is the outcome the record wrote. */
@@ -250,19 +259,34 @@ function* attemptsNotice(ctx: TickCtx, read: ItemRead, judged: { run: RunInfo })
   yield* sendNotice(ctx, read, judged, NOTICES.attempts, 'the owner restarts it or closes the item', text);
 }
 
-/** Whether the paused run still waits, past the pause limit, on a board that still names this server. */
-async function pauseHolds(ctx: TickCtx, io: Io, run: RunInfo): Promise<boolean> {
+/**
+ * Whether the paused run may still be cancelled: the board still names this server, the run still waits past the pause
+ * limit, and the claim it left is still unestablished, on the item and in its record, read fresh. A run that
+ * established its claim in the meantime is the gate's, never a `released` cancel.
+ */
+async function pauseHolds(ctx: TickCtx, io: Io, read: ItemRead, run: RunInfo): Promise<boolean> {
   if (!(await stillOurs(ctx.deps, ctx.board.ref.id))) return false;
   const runs = await io.runs({ workflow: TASK_WORKFLOW, tag: boardTag(ctx), statuses: [] });
   const fresh = runs.find((candidate) => candidate.id === run.id);
   if (fresh?.status !== 'paused' || fresh.detail === undefined || !STEP_DETAIL.test(fresh.detail)) return false;
   const pause = await pauseOf(ctx.deps.t3, run.id);
-  return pause !== null && pauseOver(pause, ctx.deps.now());
+  if (pause === null || !pauseOver(pause, ctx.deps.now())) return false;
+  const record = await readRecord(io.store, run.id);
+  if (record !== null && (record.claim === 'complete' || record.isRestart)) return false;
+  const { items } = await rereadIssue(
+    ctx.deps.gh,
+    read.item.content.repository.nameWithOwner,
+    read.item.content.number,
+    ctx.board.ref.id,
+  );
+  const item = items.length === 1 ? items[0] : undefined;
+  if (item === undefined || item.content.state !== 'OPEN') return false;
+  return record?.facts === undefined || item.id === record.facts.itemId;
 }
 
-/** The paused run's own fresh check, in its own step: a resumed or renamed run is never cancelled. */
-function* checkPause(ctx: TickCtx, run: RunInfo, name: string): Generator<Op, boolean, unknown> {
-  const held = yield* attempt(name, (io) => pauseHolds(ctx, io, run));
+/** The paused run's own fresh check, in its own step: a resumed, renamed or now-claimed run is never cancelled. */
+function* checkPause(ctx: TickCtx, read: ItemRead, run: RunInfo, name: string): Generator<Op, boolean, unknown> {
+  const held = yield* attempt(name, (io) => pauseHolds(ctx, io, read, run));
   return held === true;
 }
 
@@ -299,9 +323,9 @@ function* releaseEnded(
   let record = judged.record;
   if (judged.run.status === 'paused') {
     const name = `release ${read.item.content.repository.nameWithOwner}#${read.item.content.number} ${boardKey(ctx.board.ref.url)}`;
-    if (!(yield* checkPause(ctx, judged.run, `${name} check`))) return;
+    if (!(yield* checkPause(ctx, read, judged.run, `${name} check`))) return;
     const cancelled = yield* cancelWith(name, judged.run.id, 'released', ctx.deps.nonce(), (io) =>
-      pauseHolds(ctx, io, judged.run),
+      pauseHolds(ctx, io, read, judged.run),
     );
     if (!cancelled) return;
     if (!(yield* awaitEnd(`${name} wait`, { runId: judged.run.id, minutes: 1 }))) return;
@@ -342,14 +366,14 @@ function* endedOne(ctx: TickCtx, read: ItemRead): Generator<Op, void, unknown> {
   // A takeover record and an unfinished restart are the protections' and the restart's to decide, never these rules.
   const row = classify(read).row;
   if (row === 1 || row === 3) return;
-  const judged = judgedRun(read);
-  if (judged === null) return;
   // A release recorded as begun is resumed before, and whatever, the owner table and the ended rules say on this tick.
-  const begun = begunRelease(judged.record);
+  const begun = begunRelease(read);
   if (begun !== null) {
-    yield* leftoverRelease(ctx, judged.run.id, begun);
+    yield* leftoverRelease(ctx, begun.runId, begun.record);
     return;
   }
+  const judged = judgedRun(read);
+  if (judged === null) return;
   const issue = `${read.item.content.repository.nameWithOwner}#${read.item.content.number}`;
   const pause = judged.run.status === 'paused' ? yield* pauseStep(ctx, judged.run.id, issue) : null;
   const filled: ItemRead = pause === null ? { ...read, pause: null } : { ...read, pause };

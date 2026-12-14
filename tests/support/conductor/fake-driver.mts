@@ -564,6 +564,8 @@ export interface BoardWorld {
   hookPaths: { name: string; path: string }[];
   /** Runs whose end lands only on the second `runs` read after their cancel, as a slow `onEnd` does. */
   lateEnds: Map<string, { end: FakeEnd; polls: number }>;
+  /** By run id: what the run's own end does, run outside any lock, as `onEnd` does. */
+  ends: Map<string, (end: FakeEnd) => void>;
   /** Every text `t3 thread send` sent, in order. */
   sent: { thread: string; text: string }[];
 }
@@ -724,6 +726,7 @@ export function boardWorld(): BoardWorld {
     hookPaths,
     sent,
     lateEnds: new Map(),
+    ends: new Map(),
   };
 }
 
@@ -989,6 +992,7 @@ function applyLateEnds(world: BoardWorld): void {
       run.endedAt = run.startedAt;
       delete run.detail;
       world.lateEnds.delete(runId);
+      world.ends.get(runId)?.(pending.end);
       continue;
     }
     pending.polls += 1;
@@ -1010,6 +1014,7 @@ function endRun(world: BoardWorld, run: FakeRun, end: FakeEnd): void {
   run.status = end.outcome;
   run.endedAt = run.startedAt;
   delete run.detail;
+  world.ends.get(run.id)?.(end);
   for (const [pool, line] of world.queues)
     world.queues.set(
       pool,

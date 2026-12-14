@@ -855,3 +855,135 @@ test('Important 15: the attempts-used-up notice is not sent after a board rename
 
   assert.deepEqual(w.sent, []);
 });
+
+// ---- the re-review's remaining boundaries (Important 5, 6, 10, 15) ----
+
+test('Important 5: a begun release whose Attempt was cleared resumes from the authoritative record', async () => {
+  const w = world();
+  // `r3` cleared the Attempt: the item has none, while the record is attempt 2 with its release begun.
+  seed(w, [
+    claimed(ISSUE, {
+      fields: { status: { name: 'In progress', updatedAt: READY }, attempt: null, runPhase: null, runThread: null },
+    }),
+  ]);
+  const open = runIn(w, { status: 'stopped', endedAt: READY });
+  open.title = `${REPO}#${ISSUE} attempt 2`;
+  w.state.now = '2026-12-13T07:00:02Z';
+  const board = await boardOf(w);
+  const record1 = record({
+    attempt: 2,
+    facts: { ...factsOfBoard(board), attempt: 2 } as never,
+    claim: 'complete',
+    outcome: 'stopped',
+    stopCode: 'guard',
+    release: {
+      baseline: {
+        snapshot: {
+          assignees: [AGENT],
+          status: 'In progress',
+          statusStamp: READY,
+          attempt: null,
+          runPhase: null,
+          runThread: null,
+          branches: [],
+        },
+        acquired: ['status'],
+      },
+      writes: ['r4a', 'r4b'],
+      entries: [],
+      stamp: null,
+    },
+  });
+  w.store.values.set('project-conductor/run/run-1', record1);
+  const read1 = readOf(board, { runs: [run({ status: 'stopped' })], records: [{ runId: 'run-1', record: record1 }] });
+  const { gate, seen } = recorder();
+
+  await driven(w, endedRuns(ctxFor(w, board, [read1], gate)));
+
+  assert.deepEqual(seen, []);
+  assert.equal(w.state.item.fields.status?.name, 'Ready');
+  assert.equal((w.store.values.get('project-conductor/run/run-1') as RunRecord).release?.done, 'released');
+});
+
+test('Important 6: a paused cancel is refused once the claim is established', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { issue: { assignees: [] } })]);
+  const open = runIn(w, {
+    status: 'paused',
+    detail: 'claim-branch: the branch could not be created',
+    end: null,
+    pauses: 3,
+    resumesAt: null,
+    updatedAt: pause(61).failedAt,
+  });
+  const board = await boardOf(w);
+  const read1 = readOf(board, {
+    runs: [run({ status: 'paused', detail: open.detail })],
+    records: [{ runId: 'run-1', record: record({ outcome: undefined, claim: 'partial', acquired: ['assign'] }) }],
+    pause: pause(61),
+  });
+  // The run established its claim between the tick's read and the cancel: the gate's, never a `released` cancel.
+  w.store.values.set('project-conductor/run/run-1', record({ outcome: undefined, claim: 'complete' }));
+
+  await driven(w, endedRuns(ctxFor(w, board, [read1])));
+
+  assert.equal(w.store.values.get('project-conductor/cancel/run-1'), undefined);
+  assert.equal(open.status, 'paused');
+});
+
+test('Important 10: a stopped recordless run is not masked by a completed or skipped one', async () => {
+  const w = world();
+  withThread(w);
+  seed(w, [claimed()]);
+  runIn(w, { id: 'run-done', status: 'completed', endedAt: READY });
+  runIn(w, { id: 'run-skip', status: 'skipped', endedAt: READY });
+  runIn(w, { id: 'run-stop', status: 'stopped', endedAt: READY });
+  const board = await boardOf(w);
+  const read1 = readOf(board, {
+    runs: [
+      run({ id: 'run-done', status: 'completed' }),
+      run({ id: 'run-skip', status: 'skipped' }),
+      run({ id: 'run-stop', status: 'stopped' }),
+    ],
+    records: [],
+  });
+
+  await driven(w, endedRuns(ctxFor(w, board, [read1])));
+
+  assert.equal(w.sent.length, 1);
+  assert.match(w.sent[0]!.text, /Run: run-stop/);
+});
+
+test('Important 15: a paused partial claim is cancelled, then the release removes the assignment and renews Ready', async () => {
+  const w = world();
+  w.state.now = '2026-12-13T07:00:02Z';
+  seed(w, [claimed(ISSUE, { fields: { runPhase: { name: 'plan' }, runThread: null } })]);
+  const open = runIn(w, {
+    status: 'paused',
+    detail: 'claim-assign: the agent could not be assigned',
+    end: null,
+    pauses: 3,
+    resumesAt: null,
+    updatedAt: pause(61).failedAt,
+  });
+  const board = await boardOf(w);
+  const facts = factsOfBoard(board);
+  const acquired = ['assign', 'status', 'attempt', 'phase'];
+  const record1 = record({ outcome: undefined, claim: 'partial', acquired, facts });
+  w.store.values.set('project-conductor/run/run-1', record1);
+  const read1 = readOf(board, {
+    runs: [run({ status: 'paused', detail: open.detail })],
+    records: [{ runId: 'run-1', record: record1 }],
+    pause: pause(61),
+  });
+
+  await driven(w, endedRuns(ctxFor(w, board, [read1])));
+
+  // The cancel is `released` and the leftover release finishes the partial claim in the same tick.
+  assert.equal(open.status, 'cancelled');
+  assert.deepEqual(w.store.values.get('project-conductor/cancel/run-1'), { purpose: 'released', nonce: 'nonce-1' });
+  assert.deepEqual(w.state.item.issue.assignees, []);
+  assert.equal(w.state.item.fields.status?.name, 'Ready');
+  assert.notEqual(w.state.item.fields.status?.updatedAt, READY);
+  assert.equal((w.store.values.get('project-conductor/run/run-1') as RunRecord).release?.done, 'released');
+});

@@ -29,6 +29,7 @@ import type {
   TickCtx,
 } from './conductor.types.mts';
 import { reconcile, sweepRecords } from './reconcile.mts';
+import { writeStop } from './stop.mts';
 import { parseSettings } from './settings.mts';
 import { TASK_WORKFLOW } from './server.mts';
 
@@ -257,7 +258,7 @@ test('Merge wait and a trusted merge: the run is not cancelled', async () => {
         record: recordOf({
           acquired: ['assign', 'status', 'attempt', 'phase', 'branch'],
           facts: factsOf(board),
-          waiting: 'merge',
+          waiting: { kind: 'merge', pr: 9 },
         }),
       },
     ],
@@ -337,7 +338,7 @@ test('Label removed: a run that was holding is signalled on its hold channel', a
   const board = await boardOf(w);
   const read = readOf(board, {
     runs: [info(open)],
-    records: [{ runId: 'run-1', record: recordOf({ waiting: 'hold' }) }],
+    records: [{ runId: 'run-1', record: recordOf({ waiting: { kind: 'hold' } }) }],
     labelEvents: [{ actor: 'o', label: BLOCKED, action: 'unlabeled', createdAt: LATER }],
   });
 
@@ -354,7 +355,7 @@ test('a blocked item holds: no signal, no cancel', async () => {
   const board = await boardOf(w);
   const read = readOf(board, {
     runs: [info(open)],
-    records: [{ runId: 'run-1', record: recordOf({ waiting: 'hold' }) }],
+    records: [{ runId: 'run-1', record: recordOf({ waiting: { kind: 'hold' } }) }],
     labelEvents: [{ actor: 'o', label: BLOCKED, action: 'unlabeled', createdAt: LATER }],
   });
 
@@ -432,6 +433,7 @@ const QUIET: QuietState[] = [
     item: { issue: { labels: [BLOCKED] } },
     run: { status: 'running' },
     record: {},
+    labelEvents: [{ actor: 'o', label: BLOCKED, action: 'labeled', createdAt: READY }],
   },
   {
     name: 'held by an owner blocked',
@@ -439,7 +441,12 @@ const QUIET: QuietState[] = [
     run: { status: 'running' },
     record: {},
   },
-  { name: 'waiting for checks or a signal', item: {}, run: { status: 'running' }, record: {} },
+  {
+    name: 'waiting for checks or a signal',
+    item: {},
+    run: { status: 'running' },
+    record: { waiting: { kind: 'checks', pr: 9 } },
+  },
   {
     name: 'in an agent turn',
     item: { fields: { runPhase: { name: 'implement' } } },
@@ -670,7 +677,7 @@ test('Important 2: a fork pull request with the run\u2019s branch does not exemp
   const board = await boardOf(w);
   const read = readOf(board, {
     runs: [info(open)],
-    records: [{ runId: 'run-1', record: recordOf({ facts: factsOf(board), waiting: 'merge' }) }],
+    records: [{ runId: 'run-1', record: recordOf({ facts: factsOf(board), waiting: { kind: 'merge', pr: 9 } }) }],
   });
 
   await driven(w, reconcile(ctxFor(w, board, [read])));
@@ -773,4 +780,113 @@ test('Important 12: a newer record with no claim intent supersedes nothing', asy
 
   assert.notEqual(w.store.values.get(`${RECORD_KEY}run-1`), undefined);
   assert.notEqual(w.store.values.get(`${RECORD_KEY}run-2`), undefined);
+});
+
+test('Important 2: a merge marker for another pull request exempts nothing', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { issue: { state: 'CLOSED', closedAt: LATER }, fields: { runPhase: { name: 'care' } } })]);
+  w.state.prs.push(ownMergePr());
+  const open = runIn(w);
+  const board = await boardOf(w);
+  const read = readOf(board, {
+    runs: [info(open)],
+    records: [{ runId: 'run-1', record: recordOf({ facts: factsOf(board), waiting: { kind: 'merge', pr: 10 } }) }],
+  });
+
+  await driven(w, reconcile(ctxFor(w, board, [read])));
+
+  assert.deepEqual(cancelEntry(w), { purpose: 'settled', nonce: 'nonce-1' });
+});
+
+test('Important 2: a stale merge marker on a paused run exempts nothing', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { issue: { state: 'CLOSED', closedAt: LATER }, fields: { runPhase: { name: 'care' } } })]);
+  w.state.prs.push(ownMergePr());
+  const open = runIn(w, 'run-1', {
+    status: 'paused',
+    detail: 'claim-branch: the branch could not be created',
+    end: null,
+    pauses: 0,
+    updatedAt: READY,
+  });
+  const board = await boardOf(w);
+  const read = readOf(board, {
+    runs: [info(open)],
+    records: [{ runId: 'run-1', record: recordOf({ facts: factsOf(board), waiting: { kind: 'merge', pr: 9 } }) }],
+  });
+
+  await driven(w, reconcile(ctxFor(w, board, [read])));
+
+  assert.deepEqual(cancelEntry(w), { purpose: 'settled', nonce: 'nonce-1' });
+});
+
+test('Important 3: a run that left its hold before the check is not signalled', async () => {
+  const w = world();
+  seed(w, [claimed()]);
+  const open = runIn(w);
+  const board = await boardOf(w);
+  // The tick's read still says hold, but the store's record (the fresh read) no longer does.
+  const held = recordOf({ waiting: { kind: 'hold' } });
+  const read = readOf(board, {
+    runs: [info(open)],
+    records: [{ runId: 'run-1', record: held }],
+    labelEvents: [{ actor: 'o', label: BLOCKED, action: 'unlabeled', createdAt: LATER }],
+  });
+  const ctx = ctxFor(w, board, [read]);
+  w.store.values.set('project-conductor/run/run-1', recordOf());
+
+  await driven(w, reconcile(ctx));
+
+  assert.deepEqual(w.signals, []);
+});
+
+test('Important 1: another issue\u2019s open run of the same attempt does not suppress the settlement', async () => {
+  const w = world();
+  w.store.values.set('project-conductor/keeper', { folder: '/keeper' });
+  w.store.values.set(`project-conductor/project/${REPO}`, { folder: '/work/r' });
+  w.answers.agent = anyAgent(() => {
+    for (const t of w.threads.values()) t.settled = true;
+    return { outcome: 'done', value: { done: true } };
+  });
+  seed(w, [
+    claimed(ISSUE, { issue: { state: 'CLOSED', closedAt: LATER }, fields: { runThread: { text: 'thread-1' } } }),
+  ]);
+  w.threads.set('thread-1', fakeThread({ id: 'thread-1', title: 'title-1', branch: BRANCH }));
+  const open = runIn(w);
+  // Another issue's run of the same attempt: the classifier's open-run test counts attempt, not issue.
+  w.runs.set('run-other', {
+    id: 'run-other',
+    workflow: TASK_WORKFLOW,
+    key: `${REPO}#2 attempt 1 ready ${READY}`,
+    title: `${REPO}#2 attempt 1`,
+    status: 'running',
+    tags: [BOARD],
+    startedAt: READY,
+    end: null,
+  });
+  const board = await boardOf(w);
+  const read = readOf(board, { runs: [info(open)], records: [{ runId: 'run-1', record: recordOf() }] });
+
+  await driven(w, reconcile(ctxFor(w, board, [read])));
+
+  assert.equal(w.threads.get('thread-1')?.settled, true);
+});
+
+test('Important 14: attempts used up reaches the gate\u2019s stop, which cancels the run and keeps the claim', async () => {
+  const w = world();
+  w.state.readme = README.replace('conductor: server:env-1', 'conductor: server:env-1\nmaxAttempts: 2');
+  seed(w, [claimed(ISSUE, { fields: { attempt: { number: 2 } } })]);
+  const open = runIn(w, 'run-2', { key: `${REPO}#${ISSUE} attempt 2 ready ${READY}` });
+  open.title = `${REPO}#${ISSUE} attempt 2`;
+  const board = await boardOf(w);
+  const read = readOf(board, { runs: [info(open)], records: [{ runId: 'run-2', record: recordOf({ attempt: 2 }) }] });
+  const ctx = ctxFor(w, board, [read]);
+
+  // The gate's stop is `writeStop`: it cancels the open run with `stopped` first and keeps the claim.
+  await driven(w, writeStop(ctx, read.item, 'attempts used up: 2 of 2'));
+
+  assert.deepEqual(cancelEntry(w, 'run-2'), { purpose: 'stopped', nonce: 'nonce-1' });
+  assert.equal(open.status, 'cancelled');
+  assert.deepEqual(w.state.item.fields.status, { name: 'In progress', updatedAt: READY });
+  assert.deepEqual(w.state.item.fields.attempt, { number: 2 });
 });

@@ -1,6 +1,6 @@
 import { rereadIssue } from './board.mts';
 import { decodeJson } from './github.mts';
-import { classify, currentClaim } from './classify.mts';
+import { classify, currentClaim, launchOf } from './classify.mts';
 import { readRecord } from './run-record.mts';
 import { attempt, isFailure } from './ops.mts';
 import { stillOurs } from './preflight.mts';
@@ -332,7 +332,15 @@ export function* settleAfterCancel(
     if (item === null) return { item: null, record: null, runs: [] };
     const record = await readRecord(io.store, runId);
     const runs = await io.runs({ workflow: TASK_WORKFLOW, tag: boardTag(ctx), statuses: [] });
-    return { item, record, runs };
+    // The classifier's open-run test counts attempt, not issue: the board's other issues' runs would suppress this
+    // item's settlement, so only the runs that name this item go in.
+    const mine = runs.filter((run) => {
+      const named = launchOf(run);
+      return (
+        named !== null && named.repo === item.content.repository.nameWithOwner && named.issue === item.content.number
+      );
+    });
+    return { item, record, runs: mine };
   });
   if (isFailure(fresh) || fresh.item === null) return null;
   const records = read.records.filter((entry) => entry.runId !== runId);

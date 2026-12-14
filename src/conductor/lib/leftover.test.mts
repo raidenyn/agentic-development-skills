@@ -424,14 +424,9 @@ test('Important 16: an empty branch beyond the default is deleted first', async 
   assert.deepEqual(w.state.item.issue.linkedBranches, []);
 });
 
-test('Important 16: a started r4b the board already made resumes as done with its stamp', async () => {
+test('Important 16: a started r4b with Status still empty is written again', async () => {
   const w = world();
-  seed(w, [
-    claimed(ISSUE, {
-      issue: { assignees: [] },
-      fields: { status: { name: 'Ready', updatedAt: '2026-12-13T07:00:02Z' }, attempt: null, runPhase: null },
-    }),
-  ]);
+  seed(w, [claimed(ISSUE, { issue: { assignees: [] }, fields: { status: null, attempt: null, runPhase: null } })]);
   const board = await readBoardItems(w.deps, BOARD);
   const facts = factsOf(board);
   const progress: ReleaseProgress = {
@@ -452,6 +447,8 @@ test('Important 16: a started r4b the board already made resumes as done with it
   const outcome = await releaseOf(w, recordOf(facts, { acquired: ['status', 'attempt', 'phase'], release: progress }));
 
   assert.equal(outcome, 'released');
-  assert.deepEqual(w.gh.writes(), []);
+  // The started write found its field still at the before-state, so it was made again and read back.
+  assert.deepEqual(await shapesOf(w), ['set Ready']);
+  assert.equal(w.state.item.fields.status?.name, 'Ready');
   assert.equal(storedRecord(w).release?.stamp, '2026-12-13T07:00:02Z');
 });

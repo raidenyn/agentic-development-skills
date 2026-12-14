@@ -89,3 +89,32 @@ test('an entry that cannot be written cancels nothing', async () => {
   assert.equal(w.runs.get(RUN)?.end, null);
   assert.ok(!scripts[0]?.names.includes('cancel-1-cancel'));
 });
+
+/** A script that cancels `RUN` with `cancelWith` and a recheck answering `recheck`. */
+function recheckedScript(recheck: () => Promise<boolean>) {
+  return function* (): Generator<Op, RunEnd, unknown> {
+    const cancelled = yield* cancelWith('cancel-1', RUN, 'released', 'n1', () => recheck());
+    return { outcome: 'skipped', reason: cancelled ? 'cancelled' : 'not cancelled' };
+  };
+}
+
+test('a recheck that answers false cancels nothing and drops the entry', async () => {
+  const w = boardWorld();
+  w.runs.set(RUN, fakeRun());
+  const { scripts } = await driveBoard(w, [recheckedScript(async () => false)]);
+  assert.deepEqual(scripts[0]?.end, { outcome: 'skipped', reason: 'not cancelled' });
+  assert.equal(w.runs.get(RUN)?.end, null);
+  assert.equal(await w.store.get(cancelKey(RUN)), null);
+});
+
+test('New Important: a recheck that throws is a value: the entry is dropped and the tick does not pause', async () => {
+  const w = boardWorld();
+  w.runs.set(RUN, fakeRun());
+  const { scripts } = await driveBoard(w, [
+    recheckedScript(async () => {
+      throw new Error('the issue read failed');
+    }),
+  ]);
+  assert.deepEqual(scripts[0]?.end, { outcome: 'skipped', reason: 'not cancelled' });
+  assert.equal(await w.store.get(cancelKey(RUN)), null);
+});

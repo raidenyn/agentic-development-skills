@@ -187,6 +187,12 @@ function* guardOnce(s, spec, token, current = null) {
   });
 }
 
+/** The number of a pull request URL, as a wait's marker records it; undefined for a URL that names none. */
+function pullNumber(url) {
+  const m = /\/pull\/(\d+)/.exec(url);
+  return m === null ? undefined : Number(m[1]);
+}
+
 /** `guard-<t>-<g>`: the turn's guard, model and brief from one read; a `blocked` label holds it on `<run id>/hold`. */
 function* guardTurn(s, spec) {
   for (;;) {
@@ -196,7 +202,7 @@ function* guardTurn(s, spec) {
       name: `hold-${s.turn}-${s.guards[s.turn]}`,
       channel: holdChannel(s.runId),
       timeout: HOLD_TIMEOUT,
-      waiting: 'hold',
+      waiting: { kind: 'hold' },
     });
   }
 }
@@ -457,7 +463,7 @@ function* questionGuard(s, phase, q, n) {
       name: `hold-question-${n}-${g}`,
       channel: holdChannel(s.runId),
       timeout: HOLD_TIMEOUT,
-      waiting: 'hold',
+      waiting: { kind: 'hold' },
     });
   }
 }
@@ -574,7 +580,7 @@ function* checksRoute(s, phase, w) {
       url: pr.url,
       until: 'checks',
       timeout: CHECKS_TIMEOUT,
-      waiting: 'checks',
+      waiting: { kind: 'checks', pr: pullNumber(pr.url) },
     });
     if (standing?.state === 'merged') return yield* settle(s, pr.url, pr.number, null);
     if (standing?.state === 'closed') return yield* stopRun(s.runId, CLOSED_UNMERGED, 'pr-closed');
@@ -658,7 +664,7 @@ function* switchGuardHeld(s, k) {
       name: `hold-switch-${k}-${h}`,
       channel: holdChannel(runId),
       timeout: HOLD_TIMEOUT,
-      waiting: 'hold',
+      waiting: { kind: 'hold' },
     });
   }
 }
@@ -776,7 +782,7 @@ function* careRounds(s, pr, head) {
         url: pr.url,
         until: 'checks',
         timeout: CHECKS_TIMEOUT,
-        waiting: 'checks',
+        waiting: { kind: 'checks', pr: pullNumber(pr.url) },
       });
     }
     const ended = yield* careRound(s, n, pr, head);
@@ -787,7 +793,7 @@ function* careRounds(s, pr, head) {
       url: pr.url,
       until: 'merged',
       timeout: MERGED_TIMEOUT,
-      waiting: 'merge',
+      waiting: { kind: 'merge', pr: pullNumber(pr.url) },
     });
   }
 }
@@ -996,7 +1002,7 @@ function* restartProofs(s) {
       name: `hold-restart-${token}`,
       channel: holdChannel(s.runId),
       timeout: HOLD_TIMEOUT,
-      waiting: 'hold',
+      waiting: { kind: 'hold' },
     });
   }
 }
@@ -1099,7 +1105,7 @@ function* restartFirstGuard(s, specOf) {
       name: `hold-${s.turn}-${s.guards[s.turn]}`,
       channel: holdChannel(s.runId),
       timeout: HOLD_TIMEOUT,
-      waiting: 'hold',
+      waiting: { kind: 'hold' },
     });
   }
 }

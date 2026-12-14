@@ -1,5 +1,5 @@
 import type { CancelEntry, CancelPurpose, Io, Op, Store } from './conductor.types.mts';
-import { step } from './ops.mts';
+import { attempt, step } from './ops.mts';
 import { cancelRun } from './ops.mts';
 
 const CANCEL_PREFIX = 'project-conductor/cancel/';
@@ -73,7 +73,8 @@ export function* cancelWith(
   if (recorded !== true) return false;
   if (recheck !== undefined) {
     // The cancel's own fresh check: a changed fact between the entry and the call cancels nothing.
-    const holds = yield* step(`${name}-recheck`, (io) => recheck(io));
+    // A failed lookup is a value, never a throw: the entry is always dropped and the tick never pauses inside the lock.
+    const holds = yield* attempt(`${name}-recheck`, (io) => recheck(io));
     if (holds !== true) return yield* dropEntry(name, runId);
   }
   const cancelled = yield* cancelRun(`${name}-cancel`, { runId, reason: cancelReason(purpose, nonce) });

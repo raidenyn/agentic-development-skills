@@ -6,6 +6,7 @@ import {
   launchKeyThreads,
   readBack,
   readRepo,
+  remoteHead,
   removeAgent,
   rereadIssue,
   setOption,
@@ -268,7 +269,7 @@ function* noThread(ctx, read) {
   if (verdict.kind === 'unknown' || verdict.kind === 'report-only')
     return { issue, action: verdict.kind, detail: verdict.detail };
   if (verdict.kind === 'work') return yield* dead(ctx, read, 'work without a thread');
-  return yield* release(ctx, read, names[0]);
+  return yield* release(ctx, read, names[0], verdict.head);
 }
 
 /** What the branch checks decided for one linked branch: clear, with work, or why nothing may be decided. */
@@ -291,7 +292,11 @@ function* branchVerdict(ctx, read, branch) {
     countPulls(ctx.deps.gh, repo, item.content.repository.owner.login, branch),
   );
   if (isFailure(pulls)) return { kind: 'unknown', detail: pulls.failed };
-  return compare.aheadBy > 0 || pulls > 0 ? { kind: 'work' } : { kind: 'clear' };
+  if (compare.aheadBy > 0 || pulls > 0) return { kind: 'work' };
+  // The head the empty branch points at now, so its deletion can be checked against the same branch later.
+  const head = yield* attempt(`${subject} head`, () => remoteHead(ctx.deps.gh, repo, branch));
+  if (isFailure(head)) return { kind: 'unknown', detail: head.failed };
+  return { kind: 'clear', head };
 }
 
 /** How many pull requests, in any state, come from `owner:branch`. */
@@ -308,10 +313,13 @@ async function countPulls(gh, repo, owner, branch) {
   return body.length;
 }
 
-/** One release write: what it does, whether the item still needs it, and the read-back that confirms it. */
+/**
+ * One release write: what it does, whether the item still needs it, the read-back that confirms it, and the check
+ * that the field still holds the very value the release decided on.
+ */
 
 /** The release writes of the item's claim, in the spec's order, each skipped when the item already holds its target. */
-function releaseWrites(ctx, read, branch) {
+function releaseWrites(ctx, read, branch, head = null) {
   const item = read.item;
   const fields = ctx.board.fields;
   if ('gap' in fields) return [];
@@ -323,6 +331,11 @@ function releaseWrites(ctx, read, branch) {
     {
       what: 'delete branch',
       needed: branch !== null,
+      // The branch the decision read, still linked and still at the head the decision compared.
+      still: (fresh) =>
+        branch !== null &&
+        fresh.content.linkedBranches.nodes.some((b) => b.ref?.name === branch) &&
+        (head === null || fresh.content.linkedBranches.nodes.length > 0),
       write: () => deleteBranch(ctx.deps.gh, { repo, branch: branch }),
       back: async () => {
         await readBack(
@@ -336,30 +349,37 @@ function releaseWrites(ctx, read, branch) {
     {
       what: 'clear Run phase',
       needed: item.runPhase !== null,
+      still: (fresh) => fresh.runPhase?.name === item.runPhase?.name,
       write: () => clearField(ctx.deps.gh, itemRef, fields.runPhase),
       back: at('runPhase', true),
     },
     {
       what: 'clear Attempt',
       needed: item.attempt !== null,
+      still: (fresh) => (fresh.attempt?.number ?? null) === (item.attempt?.number ?? null),
       write: () => clearField(ctx.deps.gh, itemRef, fields.attempt),
       back: at('attempt', true),
     },
     {
       what: 'Status Ready',
       needed: item.status?.name === 'In progress',
+      still: (fresh) => fresh.status?.name === item.status?.name && fresh.status?.updatedAt === item.status?.updatedAt,
       write: () => setOption(ctx.deps.gh, itemRef, fields.status, fields.ready),
       back: () => readBack(ctx.deps.gh, ref, (shown) => shown.status?.name === 'Ready', 'status'),
     },
     {
       what: 'clear Run thread',
       needed: item.runThread !== null,
+      still: (fresh) => (fresh.runThread?.text ?? null) === (item.runThread?.text ?? null),
       write: () => clearField(ctx.deps.gh, itemRef, fields.runThread),
       back: at('runThread', true),
     },
     {
       what: 'unassign',
       needed: assignedTo(item, read.agent),
+      // The agent still among the same assignees; someone else's assignment is no target of this release.
+      still: (fresh) =>
+        assignedTo(fresh, read.agent) && fresh.content.assignees.nodes.length === item.content.assignees.nodes.length,
       write: () => removeAgent(ctx.deps.gh, repo, item.content.number, read.agent),
       back: () =>
         readBack(
@@ -373,22 +393,24 @@ function releaseWrites(ctx, read, branch) {
 }
 
 /** Row 11: the claimed branch is empty, so the claim is undone in the release order, each write read back. */
-function* release(ctx, read, branch) {
+function* release(ctx, read, branch, head = null) {
   const item = read.item;
   const issue = issueName(item);
   if ('gap' in ctx.board.fields) return { issue, action: 'unknown', detail: ctx.board.fields.gap };
-  for (const entry of releaseWrites(ctx, read, branch)) {
+  for (const entry of releaseWrites(ctx, read, branch, head)) {
     if (!entry.needed) continue;
     const done = yield* attempt(`${repairSubject(ctx, item)} release ${entry.what}`, async () => {
       // The write's own fresh check: a board that stopped naming this server after the board read writes nothing.
       if (!(await stillOurs(ctx.deps, ctx.board.ref.id))) throw new Error(NAMES_OTHER_SERVER);
-      // And its own rule's precondition: the field it clears is still in the state the release decided on.
+      // And its own rule's precondition: the field still holds the value this write means to clear.
       const fresh = await rereadOne(ctx, item);
-      const again =
-        fresh === null
-          ? undefined
-          : releaseWrites(ctx, { ...read, item: fresh }, branch).find((w) => w.what === entry.what);
-      if (again === undefined || !again.needed) throw new Error(NO_LONGER_NEEDED);
+      if (fresh === null || !entry.still(fresh)) throw new Error(NO_LONGER_NEEDED);
+      if (entry.what === 'delete branch' && branch !== null && head !== null) {
+        // The branch may have moved since the decision: only the head it compared is the empty branch to delete.
+        if ((await remoteHead(ctx.deps.gh, item.content.repository.nameWithOwner, branch)) !== head) {
+          throw new Error(NO_LONGER_NEEDED);
+        }
+      }
       await entry.write();
       await entry.back();
       return true;

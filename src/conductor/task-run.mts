@@ -238,6 +238,12 @@ function* guardOnce(
   });
 }
 
+/** The number of a pull request URL, as a wait's marker records it; undefined for a URL that names none. */
+function pullNumber(url: string): number | undefined {
+  const m = /\/pull\/(\d+)/.exec(url);
+  return m === null ? undefined : Number(m[1]);
+}
+
 /** `guard-<t>-<g>`: the turn's guard, model and brief from one read; a `blocked` label holds it on `<run id>/hold`. */
 function* guardTurn(s: RunState, spec: TurnSpec): Generator<Op, TurnGuardOutcome, unknown> {
   for (;;) {
@@ -247,7 +253,7 @@ function* guardTurn(s: RunState, spec: TurnSpec): Generator<Op, TurnGuardOutcome
       name: `hold-${s.turn}-${s.guards[s.turn]}`,
       channel: holdChannel(s.runId),
       timeout: HOLD_TIMEOUT,
-      waiting: 'hold',
+      waiting: { kind: 'hold' },
     });
   }
 }
@@ -551,7 +557,7 @@ function* questionGuard(
       name: `hold-question-${n}-${g}`,
       channel: holdChannel(s.runId),
       timeout: HOLD_TIMEOUT,
-      waiting: 'hold',
+      waiting: { kind: 'hold' },
     });
   }
 }
@@ -670,7 +676,7 @@ function* checksRoute(s: RunState, phase: Phase, w: WaitingResult): Generator<Op
       url: pr.url,
       until: 'checks',
       timeout: CHECKS_TIMEOUT,
-      waiting: 'checks',
+      waiting: { kind: 'checks', pr: pullNumber(pr.url) },
     });
     if (standing?.state === 'merged') return yield* settle(s, pr.url, pr.number, null);
     if (standing?.state === 'closed') return yield* stopRun(s.runId, CLOSED_UNMERGED, 'pr-closed');
@@ -767,7 +773,7 @@ function* switchGuardHeld(
       name: `hold-switch-${k}-${h}`,
       channel: holdChannel(runId),
       timeout: HOLD_TIMEOUT,
-      waiting: 'hold',
+      waiting: { kind: 'hold' },
     });
   }
 }
@@ -889,7 +895,7 @@ function* careRounds(s: RunState, pr: PrRef, head: string): Generator<Op, RunEnd
         url: pr.url,
         until: 'checks',
         timeout: CHECKS_TIMEOUT,
-        waiting: 'checks',
+        waiting: { kind: 'checks', pr: pullNumber(pr.url) },
       });
     }
     const ended = yield* careRound(s, n, pr, head);
@@ -900,7 +906,7 @@ function* careRounds(s: RunState, pr: PrRef, head: string): Generator<Op, RunEnd
       url: pr.url,
       until: 'merged',
       timeout: MERGED_TIMEOUT,
-      waiting: 'merge',
+      waiting: { kind: 'merge', pr: pullNumber(pr.url) },
     });
   }
 }
@@ -1128,7 +1134,7 @@ function* restartProofs(s: RunState): Generator<Op, PrelaunchPass, unknown> {
       name: `hold-restart-${token}`,
       channel: holdChannel(s.runId),
       timeout: HOLD_TIMEOUT,
-      waiting: 'hold',
+      waiting: { kind: 'hold' },
     });
   }
 }
@@ -1231,7 +1237,7 @@ function* restartFirstGuard(s: RunState, specOf: () => TurnSpec): Generator<Op, 
       name: `hold-${s.turn}-${s.guards[s.turn]}`,
       channel: holdChannel(s.runId),
       timeout: HOLD_TIMEOUT,
-      waiting: 'hold',
+      waiting: { kind: 'hold' },
     });
   }
 }

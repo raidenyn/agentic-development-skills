@@ -44,6 +44,11 @@ function issueName(item: BoardItem): string {
   return `${item.content.repository.nameWithOwner}#${item.content.number}`;
 }
 
+/** The board's canonical URL, as the run list tags its runs. */
+function boardTag(ctx: TickCtx): string {
+  return canonicalBoard(ctx.board.ref.url)?.url ?? ctx.board.ref.url;
+}
+
 /** The item's subject for one phase's steps: the issue and the board, unique in one tick. */
 function subject(ctx: TickCtx, read: ItemRead, phase: string): string {
   return `${phase} ${issueName(read.item)} ${boardKey(ctx.board.ref.url)}`;
@@ -60,12 +65,16 @@ function blocked(read: ItemRead): boolean {
   return read.item.content.labels.nodes.some((label) => label.name.toLowerCase() === BLOCKED);
 }
 
-/** Whether the pull request is a merged one of the run's own branch, in this repository, by a trusted account. */
-function ownMerge(read: ItemRead, branch: string): boolean {
+/**
+ * Whether the pull request the run waits on is the one that merged: its own branch, in this repository, by a trusted
+ * account. A merge of any other pull request, a fork, or an untrusted author ends no wait.
+ */
+function ownMerge(read: ItemRead, branch: string, number: number | undefined): boolean {
   const repo = read.item.content.repository.nameWithOwner;
   return read.item.content.closedByPullRequestsReferences.nodes.some(
     (pr) =>
       pr.mergedAt !== null &&
+      pr.number === number &&
       pr.headRefName === branch &&
       !pr.isCrossRepository &&
       pr.headRepository?.nameWithOwner === repo &&
@@ -73,22 +82,28 @@ function ownMerge(read: ItemRead, branch: string): boolean {
   );
 }
 
-/** Whether the run's own pull request merged while the run waits on its checks or its merge: that wait ends it. */
-function mergeEnds(read: ItemRead, record: RunRecord): boolean {
-  if (record.waiting !== 'checks' && record.waiting !== 'merge') return false;
+/**
+ * Whether the run's own pull request merged while the run waits on its checks or its merge: that wait ends it. Only a
+ * run that is still running can be in such a wait: a paused or queued run keeps no exemption, so a marker a failed
+ * clear left behind cannot excuse the cancel.
+ */
+function mergeEnds(read: ItemRead, record: RunRecord, run: RunInfo): boolean {
+  if (run.status !== 'running') return false;
+  const waiting = record.waiting;
+  if (waiting === undefined || (waiting.kind !== 'checks' && waiting.kind !== 'merge')) return false;
   const branch = record.facts?.branch ?? '';
-  return branch !== '' && ownMerge(read, branch);
+  return branch !== '' && ownMerge(read, branch, waiting.pr);
 }
 
 /** What the owner table's first matching row asks for an open run: a cancel, a hold signal, or nothing. */
 type RowAction = 'settled' | 'released' | 'hold' | 'none';
 
 /** The first matching row of the owner table for the item's open run, on this read. */
-function rowAction(read: ItemRead, record: RunRecord): RowAction {
-  if (read.item.content.state !== 'OPEN') return mergeEnds(read, record) ? 'none' : 'settled';
+function rowAction(read: ItemRead, record: RunRecord, run: RunInfo): RowAction {
+  if (read.item.content.state !== 'OPEN') return mergeEnds(read, record, run) ? 'none' : 'settled';
   if (!claims(read)) return 'released';
   if (blocked(read)) return 'none';
-  return record.waiting === 'hold' ? 'hold' : 'none';
+  return record.waiting?.kind === 'hold' ? 'hold' : 'none';
 }
 
 /** Whether the record speaks for the item's current Attempt, as the table requires. */
@@ -127,12 +142,17 @@ async function rowHolds(ctx: TickCtx, io: Io, row: RowItem, action: RowAction): 
   );
   const fresh = items.length === 1 ? items[0] : undefined;
   const record = await readRecord(io.store, run.id);
-  return fresh !== undefined && byTable(record, fresh) && rowAction({ ...read, item: fresh }, record!) === action;
+  if (fresh === undefined || !byTable(record, fresh)) return false;
+  const runs = await io.runs({ workflow: TASK_WORKFLOW, tag: boardTag(ctx), statuses: [] });
+  const current = runs.find((candidate) => candidate.id === run.id);
+  return current !== undefined && rowAction({ ...read, item: fresh }, record, current) === action;
 }
 
-/** The label read: whether the item still has no `blocked`, on a board that still names this server. */
-async function holdHolds(ctx: TickCtx, read: ItemRead): Promise<boolean> {
+/** The label and the hold marker read fresh: the run still waits on its hold channel on a board that is ours. */
+async function holdHolds(ctx: TickCtx, io: Io, read: ItemRead, run: RunInfo): Promise<boolean> {
   if (!(await stillOurs(ctx.deps, ctx.board.ref.id))) return false;
+  const record = await readRecord(io.store, run.id);
+  if (record?.waiting?.kind !== 'hold') return false;
   const labels = await readAllLabels(ctx.deps.gh, read.item.content.repository.nameWithOwner, read.item.content.number);
   return labels !== null && !labels.some((label) => label.toLowerCase() === BLOCKED);
 }
@@ -146,7 +166,7 @@ function* holds(name: string, check: (io: Io) => Promise<boolean>): Generator<Op
 /** Row 1's or row 2's cancel: the guarded entry, the cancel with its own recheck, then the wait for the run to end. */
 function* cancelOpen(ctx: TickCtx, row: RowItem): Generator<Op, void, unknown> {
   const { read, run } = row;
-  const action = rowAction(read, row.record) as 'settled' | 'released';
+  const action = rowAction(read, row.record, row.run) as 'settled' | 'released';
   const name = subject(ctx, read, `cancel-${action}`);
   if (!(yield* holds(`${name} check`, (io) => rowHolds(ctx, io, row, action)))) return;
   const cancelled = yield* cancelWith(name, run.id, action, ctx.deps.nonce(), (io) => rowHolds(ctx, io, row, action));
@@ -158,7 +178,7 @@ function* cancelOpen(ctx: TickCtx, row: RowItem): Generator<Op, void, unknown> {
 
 /** Row 4's hold signal: the label read fresh, then `<run id>/hold`. */
 function* holdSignal(ctx: TickCtx, read: ItemRead, run: RunInfo): Generator<Op, void, unknown> {
-  if (!(yield* holds(subject(ctx, read, 'hold-check'), () => holdHolds(ctx, read)))) return;
+  if (!(yield* holds(subject(ctx, read, 'hold-check'), (io) => holdHolds(ctx, io, read, run)))) return;
   yield* signalRun(subject(ctx, read, 'hold-signal'), {
     workflow: TASK_WORKFLOW,
     channel: holdChannel(run.id),
@@ -171,7 +191,7 @@ export function* ownerRows(ctx: TickCtx): Generator<Op, void, unknown> {
   for (const read of ctx.items) {
     const row = openWithRecord(read);
     if (row === null) continue;
-    const action = rowAction(read, row.record);
+    const action = rowAction(read, row.record, row.run);
     if (action === 'settled' || action === 'released') yield* cancelOpen(ctx, row);
     else if (action === 'hold') yield* holdSignal(ctx, read, row.run);
   }

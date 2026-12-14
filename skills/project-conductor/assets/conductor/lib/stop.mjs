@@ -42,11 +42,13 @@ async function labelExists(gh, repo) {
  * The label `blocked` in the repository, created the first time a stop needs it: a lookup or a creation that fails
  * refuses the stop, and a second lookup must confirm the label the creation claims.
  */
-function* ensureLabel(ctx, repo, subject) {
+function* ensureLabel(ctx, read, repo, subject) {
   const found = yield* attempt(`${subject} label`, () => labelExists(ctx.deps.gh, repo));
   if (isFailure(found)) return 'refused';
   if (found) return 'ok';
   const made = yield* attempt(`${subject} create-label`, async () => {
+    // The label's own fresh check: a stop whose rule stopped holding creates no label.
+    if (!(await stopHolds(ctx, read))) throw new CommandError('the stop no longer holds');
     await createLabel(ctx.deps, repo, BLOCKED, BLOCKED_LOOK);
     return true;
   });
@@ -118,7 +120,7 @@ export function* writeStop(ctx, item, reason, command, step = 'Repair') {
   if (read === undefined) return 'refused';
   if (!(yield* checkStop(ctx, read, `${subject} check`))) return 'refused';
   if ((yield* stopOpenRun(ctx, read, subject)) === 'failed') return 'refused';
-  if ((yield* ensureLabel(ctx, repo, subject)) === 'refused') return 'refused';
+  if ((yield* ensureLabel(ctx, read, repo, subject)) === 'refused') return 'refused';
   const ref = { repo, issue, projectId: ctx.board.ref.id };
   const labelled = yield* attempt(`${subject} blocked`, async () => {
     if (!(await stopHolds(ctx, read))) throw new CommandError('the stop no longer holds');

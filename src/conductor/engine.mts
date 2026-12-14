@@ -14,10 +14,10 @@ import type {
   RunsReader,
   SchemaApi,
   Store,
-  WaitingFor,
+  Waiting,
 } from './lib/conductor.types.mts';
 import { decodeLedger, emptyLedger, ledgerKey, onEndAction, releaseOnCancel } from './lib/ledger.mts';
-import { patchRecord, stateWriter, writeEnd } from './lib/run-record.mts';
+import { patchRecordRequired, stateWriter, writeEnd } from './lib/run-record.mts';
 import { keeperResultSchema, switchResultSchema, taskResultSchema } from './lib/result.mts';
 
 /** The host globals; read only inside functions the engine calls. */
@@ -330,14 +330,17 @@ function* askOp(op: Extract<Op, { op: 'ask' }>, { g }: EngineCtx): Generator<unk
   return orNull(g, answer);
 }
 
-/** Marks the run's record with the wait it is in, or clears it; a failed write is not the wait's failure. */
+/**
+ * Marks the run's record with the wait it is in, or clears it. The write is required: a wait without a marker, and a
+ * marker a failed clear could leave behind, both lie to the tick, so a failed write throws and the engine retries.
+ */
 function* markWaiting(
   g: EngineGlobals,
   runId: string,
-  waiting: WaitingFor | undefined,
+  waiting: Waiting | undefined,
 ): Generator<unknown, void, unknown> {
   yield withIo(g, async (io) => {
-    await patchRecord(io.store, runId, { waiting });
+    await patchRecordRequired(io.store, runId, { waiting });
     return null;
   });
 }

@@ -36,8 +36,9 @@ function eff(tag: string, args: any[]): Eff {
 }
 
 /** A store entry whose effects are `{run}` objects; `seen` holds what each update's callback received. */
-function fakeEntry(initial?: unknown) {
+function fakeEntry(initial?: unknown, failUpdate?: number) {
   const box: { stored: unknown; seen: unknown[] } = { stored: initial === undefined ? none : some(initial), seen: [] };
+  let updates = 0;
   const entry = {
     get: { run: () => box.stored },
     delete: {
@@ -47,6 +48,8 @@ function fakeEntry(initial?: unknown) {
     },
     update: (f: (o: unknown) => unknown) => ({
       run: () => {
+        updates += 1;
+        if (updates === failUpdate) throw new Error('store down');
         box.seen.push(box.stored);
         const v = f(box.stored);
         box.stored = v === undefined ? none : some(v);
@@ -66,12 +69,13 @@ function throwingEntry() {
   return { get: { run: failed }, delete: { run: failed }, update: () => ({ run: failed }) };
 }
 
-/** A fake host whose store entries are made per key; `initial` is the value each key starts with. */
-function fakeHost(initial: Record<string, unknown> = {}) {
+/** A fake host whose store entries are made per key; `initial` is the value each key starts with and `failUpdate`
+ * the one-based update of that key which throws, as a failed T3 store call does. */
+function fakeHost(initial: Record<string, unknown> = {}, failUpdate: Record<string, number> = {}) {
   const calls: Call[] = [];
   const boxes = new Map<string, ReturnType<typeof fakeEntry>>();
   const entryOf = (key: string) => {
-    if (!boxes.has(key)) boxes.set(key, fakeEntry(initial[key]));
+    if (!boxes.has(key)) boxes.set(key, fakeEntry(initial[key], failUpdate[key]));
     return boxes.get(key)!.entry;
   };
   const boxOf = (key: string) => {
@@ -152,6 +156,25 @@ function runSync(gen: Generator<unknown, unknown, unknown>, answer: (e: Eff) => 
   let r = gen.next();
   while (!r.done) r = gen.next(answer(r.value as Eff));
   return r.value;
+}
+
+/** The wait marker a stored store value holds, or undefined. */
+function waitingOf(stored: unknown): unknown {
+  return (stored as { value: { waiting?: unknown } }).value.waiting;
+}
+
+/** A run record with nothing in it, for the wait's marker writes. */
+function bareRecord(): Record<string, unknown> {
+  return {
+    board: 'b',
+    repo: 'o/r',
+    issue: 1,
+    attempt: 1,
+    launchKey: 'o/r#1 attempt 1',
+    acquired: [],
+    isRestart: false,
+    claim: 'none',
+  };
 }
 
 /** Runs a generator of stub effects and awaits the `Effect.gen` ones it yields; `answer` handles the rest. */
@@ -464,6 +487,45 @@ describe('perform: agent', () => {
   });
 });
 
+describe('perform: a wait that marks its wait in the record', () => {
+  it('a hold wait marks the record with the wait and clears it when the wait ends', async () => {
+    const { g, boxOf } = fakeHost({ 'project-conductor/run/run-1': bareRecord() });
+    const op: Op = {
+      op: 'wait',
+      name: 'hold-1-1',
+      channel: 'run-1/hold',
+      timeout: '24 hours',
+      waiting: { kind: 'hold' },
+    };
+    const seen: unknown[] = [];
+    const value = await runAsync(engine.perform(op, ctxOf(g)), (e) => {
+      if (e.tag === 'T3.wait') {
+        seen.push(waitingOf(boxOf('project-conductor/run/run-1').stored) ?? null);
+        return some({ ok: true });
+      }
+      return undefined;
+    });
+    assert.deepEqual(value, { ok: true });
+    // The record held the wait while the wait was in progress, and the wait's end cleared it again.
+    assert.deepEqual(seen, [{ kind: 'hold' }]);
+    assert.equal(waitingOf(boxOf('project-conductor/run/run-1').stored), undefined);
+  });
+
+  it('a marker that cannot be cleared fails the wait instead of exempting a later one', async () => {
+    const key = 'project-conductor/run/run-1';
+    // The second update of the record is the clear; a store that refuses it must fail the wait, not leave a marker.
+    const { g } = fakeHost({ [key]: bareRecord() }, { [key]: 2 });
+    const op: Op = {
+      op: 'wait',
+      name: 'hold-1-1',
+      channel: 'run-1/hold',
+      timeout: '24 hours',
+      waiting: { kind: 'hold' },
+    };
+    await assert.rejects(runAsync(engine.perform(op, ctxOf(g)), (e) => (e.tag === 'T3.wait' ? some(null) : undefined)));
+  });
+});
+
 describe('perform: waits, steps and owned writes', () => {
   it('a wait sends exactly returns, channel and timeout; None is null, Some its value', () => {
     const { g, calls } = fakeHost();
@@ -481,36 +543,6 @@ describe('perform: waits, steps and owned writes', () => {
     const op: Op = { op: 'ask', name: 'ask-1', title: 'q', choices: ['a'], data: { x: 1 } };
     assert.equal(runSync(engine.perform(op, ctxOf(g)), answerOf(none)), null);
     assert.deepEqual(calls[0]?.args, ['ask-1', { title: 'q', choices: ['a'], data: { x: 1 } }]);
-  });
-
-  it('a hold wait marks the record with the wait and clears it when the wait ends', async () => {
-    const record = {
-      board: 'b',
-      repo: 'o/r',
-      issue: 1,
-      attempt: 1,
-      launchKey: 'o/r#1 attempt 1',
-      acquired: [],
-      isRestart: false,
-      claim: 'none',
-    };
-    const { g, boxOf } = fakeHost({ 'project-conductor/run/run-1': record });
-    const op: Op = { op: 'wait', name: 'hold-1-1', channel: 'run-1/hold', timeout: '24 hours', waiting: 'hold' };
-    const seen: string[] = [];
-    const value = await runAsync(engine.perform(op, ctxOf(g)), (e) => {
-      if (e.tag === 'T3.wait') {
-        seen.push((boxOf('project-conductor/run/run-1').stored as { value: { waiting?: string } }).value.waiting ?? '');
-        return some({ ok: true });
-      }
-      return undefined;
-    });
-    assert.deepEqual(value, { ok: true });
-    // The record held the wait while the wait was in progress, and the wait's end cleared it again.
-    assert.deepEqual(seen, ['hold']);
-    assert.equal(
-      (boxOf('project-conductor/run/run-1').stored as { value: { waiting?: string } }).value.waiting,
-      undefined,
-    );
   });
 
   it('a prWait sends the pull request and the until', () => {

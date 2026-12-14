@@ -14,6 +14,7 @@ import { fakeItem, type FakeItem, type FakeItemOver } from '../../tests/support/
 import { readBoardItems } from './lib/board.mts';
 import type {
   BoardItem,
+  PauseInfo,
   BoardRead,
   ClaimFacts,
   ClaimSnapshot,
@@ -106,6 +107,15 @@ function thread(w: BoardWorld, over: { id: string; title?: string }): void {
   w.threads.set(over.id, fakeThread({ id: over.id, title: over.title ?? over.id, branch: BRANCH }));
 }
 
+/** The pause facts of a run whose last failed attempt was `minutes` ago. */
+function pausedLongAgo(minutes: number): PauseInfo {
+  return {
+    pauses: 3,
+    resumesAt: null,
+    failedAt: new Date(Date.parse('2026-12-13T07:00:00.000Z') - minutes * 60 * 1000).toISOString(),
+  };
+}
+
 /** A run of the item in the world's run list, running unless `over` says otherwise. */
 function runIn(w: BoardWorld, over: Partial<FakeRun> = {}): FakeRun {
   const stored: FakeRun = {
@@ -130,6 +140,7 @@ const info = (r: FakeRun): RunInfo => ({
   status: r.status,
   tags: [...r.tags],
   startedAt: r.startedAt,
+  ...(r.detail === undefined ? {} : { detail: r.detail }),
 });
 
 const boardOf = (w: BoardWorld): Promise<BoardRead> => readBoardItems(w.deps, BOARD);
@@ -389,7 +400,7 @@ test('reconcile signals a held run after its check', async () => {
       ctxFor(w, board, [
         readOf(board, {
           runs: [info(open)],
-          records: [{ runId: 'run-1', record: recordOf({ waiting: 'hold' }) }],
+          records: [{ runId: 'run-1', record: recordOf({ waiting: { kind: 'hold' } }) }],
           labelEvents: [{ actor: 'o', label: BLOCKED, action: 'unlabeled', createdAt: LATER }],
         }),
       ]),
@@ -413,7 +424,7 @@ test('a competing label add before the signal writes nothing', async () => {
       ctxFor(w, board, [
         readOf(board, {
           runs: [info(open)],
-          records: [{ runId: 'run-1', record: recordOf({ waiting: 'hold' }) }],
+          records: [{ runId: 'run-1', record: recordOf({ waiting: { kind: 'hold' } }) }],
           labelEvents: [{ actor: 'o', label: BLOCKED, action: 'unlabeled', createdAt: LATER }],
         }),
       ]),
@@ -582,12 +593,13 @@ test('a competing unassignment before the label write leaves the stop half-writt
   const w = world();
   seed(w, [claimed(ISSUE, { fields: { runThread: { text: 'thread-1' } } })]);
   thread(w, { id: 'thread-1', title: 'another title' });
-  // The stop's own pre-check and the label's check come first, then the comment's: the owner changes "Run thread" there.
-  let reads = 0;
+  // Once the label is on the issue, the next fresh check is the comment's: the owner changes "Run thread" there.
+  let changed = false;
   w.state.hooks = {
     reread: (s) => {
-      reads += 1;
-      if (reads === 3) s.item.fields.runThread = { text: 'thread-9' };
+      if (changed || !w.gh.writes().some((line) => line.includes('--add-label'))) return;
+      changed = true;
+      s.item.fields.runThread = { text: 'thread-9' };
     },
   };
   const board = await boardOf(w);
@@ -600,6 +612,26 @@ test('a competing unassignment before the label write leaves the stop half-writt
       line.startsWith('issue comment') ? 'comment' : line.startsWith('label create') ? 'create label' : 'label',
     );
   assert.deepEqual(shapes, ['create label', 'label']);
+});
+
+test('a competing change before the label creation creates no label', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { fields: { runThread: { text: 'thread-1' } } })]);
+  thread(w, { id: 'thread-1', title: 'another title' });
+  // The stop's pre-check is the first reread, the label creation's check the second: the owner changes the thread.
+  let reads = 0;
+  w.state.hooks = {
+    reread: (s) => {
+      reads += 1;
+      if (reads === 2) s.item.fields.runThread = { text: 'thread-9' };
+    },
+  };
+  const board = await boardOf(w);
+
+  await driven(w, repair(ctxFor(w, board, [readOf(board)])));
+
+  assert.ok(!w.gh.writes().some((line) => line.startsWith('label create')), w.gh.writes().join('\n'));
+  assert.deepEqual(w.state.item.issue.labels, []);
 });
 
 test('a competing change between two release writes stops the release at that write', async () => {
@@ -651,4 +683,117 @@ test('a competing edit before the cancel call cancels nothing and drops the entr
 
   assert.equal(cancelEntry(w), undefined);
   assert.equal(open.status, 'running');
+});
+
+// ---- the re-review's remaining guard boundaries (Important 8, 16) ----
+
+test('a replaced Attempt stops the release before the Attempt write', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { fields: { runThread: null } })]);
+  const board = await boardOf(w);
+  // After the Run phase write landed, a restart advances the Attempt: the release must not clear the new one.
+  w.state.hooks = {
+    reread: (s) => {
+      if (w.gh.writes().length === 1) s.item.fields.attempt = { number: 2 };
+    },
+  };
+
+  await driven(w, repair(ctxFor(w, board, [readOf(board)])));
+
+  assert.deepEqual(shapesOf(w, board), ['clear run phase']);
+  assert.deepEqual(w.state.item.fields.attempt, { number: 2 });
+});
+
+test('a branch that moved after the decision is not deleted', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { issue: { linkedBranches: [BRANCH] }, fields: { runThread: null } })]);
+  w.state.heads[BRANCH] = 'sha-branch';
+  w.state.compare[BRANCH] = { aheadBy: 0, files: [] };
+  const board = await boardOf(w);
+  // The decision reads the head first; the delete's own read sees a moved branch.
+  let heads = 0;
+  w.state.hooks = {
+    ref: (s) => {
+      heads += 1;
+      if (heads === 2) s.heads[BRANCH] = 'sha-moved';
+    },
+  };
+
+  await driven(w, repair(ctxFor(w, board, [readOf(board)])));
+
+  assert.ok(!w.gh.writes().some((line) => line.startsWith('api -X DELETE')), w.gh.writes().join('\n'));
+});
+
+test('Important 16: the cancel recheck runs after the entry is written and drops it on a rename', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { fields: { status: { name: 'Backlog', updatedAt: LATER } } })]);
+  const open = runIn(w);
+  const board = await boardOf(w);
+  let entryAtCheck: boolean | null = null;
+  let reads = 0;
+  w.state.hooks = {
+    'readme-node': (s) => {
+      reads += 1;
+      if (reads !== 2) return;
+      entryAtCheck = w.store.values.get('project-conductor/cancel/run-1') !== undefined;
+      s.readme = OTHER_SERVER;
+    },
+  };
+
+  await driven(
+    w,
+    reconcile(
+      ctxFor(w, board, [readOf(board, { runs: [info(open)], records: [{ runId: 'run-1', record: recordOf() }] })]),
+    ),
+  );
+
+  assert.equal(entryAtCheck, true);
+  assert.equal(cancelEntry(w), undefined);
+  assert.equal(open.status, 'running');
+});
+
+test("Important 16: a cancelled run's own end runs its cleanup while the tick waits", async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { issue: { assignees: [] }, fields: { runThread: null } })]);
+  const open = runIn(w, {
+    status: 'paused',
+    detail: 'claim-branch: the branch could not be created',
+    pauses: 3,
+    resumesAt: null,
+    updatedAt: pausedLongAgo(61).failedAt,
+  });
+  const board = await boardOf(w);
+  const facts = factsOf(board);
+  const record1 = recordOf({
+    facts,
+    acquired: ['assign'],
+    claim: 'partial',
+    outcome: undefined,
+    cancelPurpose: 'released',
+  });
+  w.store.values.set('project-conductor/run/run-1', record1);
+  // The run's own `onEnd` runs outside any lock: the tick waits for the run, and this is what it does there.
+  const cleaned: string[] = [];
+  w.ends.set('run-1', () => {
+    w.store.values.set('project-conductor/cleanup/run-1', { done: true });
+    cleaned.push('run-1');
+  });
+
+  const read1 = readOf(board, {
+    runs: [info(open)],
+    records: [{ runId: 'run-1', record: record1 }],
+    pause: pausedLongAgo(61),
+  });
+
+  await driven(w, endedRuns(ctxFor(w, board, [read1])));
+
+  console.log(
+    'DBGEND',
+    JSON.stringify(w.store.values.get('project-conductor/cancel/run-1')),
+    open.status,
+    JSON.stringify(w.gh.writes()),
+    JSON.stringify(w.store.values.get('project-conductor/run/run-1')),
+  );
+  assert.deepEqual(cleaned, ['run-1']);
+  assert.notEqual(w.store.values.get('project-conductor/cleanup/run-1'), undefined);
 });

@@ -1,7 +1,7 @@
 // Generated from src/conductor/engine.mts by scripts/build.mts. Do not edit.
 import { runOwned } from './lib/claim.mjs';
 import { decodeLedger, emptyLedger, ledgerKey, onEndAction, releaseOnCancel } from './lib/ledger.mjs';
-import { patchRecord, stateWriter, writeEnd } from './lib/run-record.mjs';
+import { patchRecordRequired, stateWriter, writeEnd } from './lib/run-record.mjs';
 import { keeperResultSchema, switchResultSchema, taskResultSchema } from './lib/result.mjs';
 
 /** The host globals; read only inside functions the engine calls. */
@@ -314,10 +314,13 @@ function* askOp(op, { g }) {
   return orNull(g, answer);
 }
 
-/** Marks the run's record with the wait it is in, or clears it; a failed write is not the wait's failure. */
+/**
+ * Marks the run's record with the wait it is in, or clears it. The write is required: a wait without a marker, and a
+ * marker a failed clear could leave behind, both lie to the tick, so a failed write throws and the engine retries.
+ */
 function* markWaiting(g, runId, waiting) {
   yield withIo(g, async (io) => {
-    await patchRecord(io.store, runId, { waiting });
+    await patchRecordRequired(io.store, runId, { waiting });
     return null;
   });
 }

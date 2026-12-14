@@ -78,7 +78,7 @@ test('Hold released', async () => {
   assert.equal(waited?.channel, `${RUN_ID}/hold`);
   assert.equal(waited?.timeout, '24 hours');
   // The hold wait carries the wait the record holds, so the tick tells it from a turn.
-  assert.equal(waited?.waiting, 'hold');
+  assert.deepEqual(waited?.waiting, { kind: 'hold' });
 });
 
 test('a blocked label beyond the label page holds the run', async () => {
