@@ -19,7 +19,6 @@ const REPO = 'raidenyn-shadow/conductor-workflow-scratch';
 const ISSUE = 1;
 const READY = '2026-12-13T04:19:46Z';
 const AGENT = 'agent-bot';
-const KEY = `${REPO}#${ISSUE} attempt 1`;
 const BLOCKED = 'blocked';
 
 /** A board this server conducts, with the keeper folder recorded. */
@@ -51,13 +50,14 @@ function seed(w: BoardWorld, items: FakeItem[]): void {
   w.state.item = items[0]!;
 }
 
-/** A run of the item, running unless `over` says otherwise, stored in the world's run list. */
-function run(w: BoardWorld, id: string, over: Partial<FakeRun> = {}): FakeRun {
+/** A run of the item's `attempt`, running unless `over` says otherwise, stored in the world's run list. */
+function run(w: BoardWorld, id: string, attempt = 1, over: Partial<FakeRun> = {}): FakeRun {
+  const key = `${REPO}#${ISSUE} attempt ${attempt}`;
   const run: FakeRun = {
     id,
     workflow: TASK_WORKFLOW,
-    key: `${KEY} ready ${READY}`,
-    title: KEY,
+    key: `${key} ready ${READY}`,
+    title: key,
     status: 'running',
     tags: [BOARD],
     startedAt: READY,
@@ -84,7 +84,7 @@ function ctxFor(w: BoardWorld, board: BoardRead, reads: ItemRead[]): TickCtx {
     runId: 'run-1',
     input: { trigger: 'timer' },
     board: { ...board, items: reads.map((r) => r.item) },
-    settings: parseSettings(README).settings,
+    settings: parseSettings(w.state.readme).settings,
     boardGaps: [],
     gapped: [],
     repoGaps: [],
@@ -138,14 +138,23 @@ function shapes(lines: string[]): string[] {
 
 test('Attempts used up with an open run: the run is cancelled with stopped, the claim kept and the stop written', async () => {
   const w = world();
-  seed(w, [claimed()]);
-  const open = run(w, 'run-open');
+  w.state.readme = README.replace('conductor: server:env-1', 'conductor: server:env-1\nmaxAttempts: 2');
+  // Attempt 2 of `maxAttempts: 2` is the exhausted attempt the gate stops, and its run is the one that must be cancelled.
+  seed(w, [claimed(ISSUE, { fields: { attempt: { number: 2 } } })]);
+  const open = run(w, 'run-open', 2);
+  // The first stop write must already see the run cancelled: the fake records the run's state before the label write.
+  const seenAtWrite: string[] = [];
+  w.state.hooks = { 'issue-edit': () => seenAtWrite.push(w.runs.get('run-open')?.status ?? 'none') };
   const board = await boardOf(w);
   const ctx = ctxFor(w, board, [readOf(board, board.items[0]!.id, { runs: [info(open)] })]);
+  const used = ctx.items[0]!.item.attempt?.number ?? 1;
+  const max = ctx.settings.maxAttempts ?? used;
 
-  const value = await stopOf(w, writeStop(ctx, ctx.items[0]!.item, 'attempts used up: 2 of 2'));
+  const value = await stopOf(w, writeStop(ctx, ctx.items[0]!.item, `attempts used up: ${used} of ${max}`));
 
   assert.equal(value, 'written');
+  assert.equal(open.title, `${REPO}#${ISSUE} attempt 2`);
+  assert.deepEqual(seenAtWrite, ['cancelled']);
   // The cancel entry is written and read back, and the cancel names its purpose and nonce.
   assert.deepEqual(w.store.values.get('project-conductor/cancel/run-open'), {
     purpose: 'stopped',
@@ -156,7 +165,7 @@ test('Attempts used up with an open run: the run is cancelled with stopped, the 
   assert.equal((open.end as { reason?: string }).reason, 'project-conductor stopped nonce-1');
   // The claim itself is kept: nothing of the board's claim fields changes.
   assert.deepEqual(w.state.item.fields.status, { name: 'In progress', updatedAt: READY });
-  assert.deepEqual(w.state.item.fields.attempt, { number: 1 });
+  assert.deepEqual(w.state.item.fields.attempt, { number: 2 });
   assert.deepEqual(w.state.item.issue.assignees, [AGENT]);
   // The label is created first because the repository has none, then added, then the comment is posted.
   assert.deepEqual(shapes(w.gh.writes()), ['create label', `label ${BLOCKED}`, 'comment']);

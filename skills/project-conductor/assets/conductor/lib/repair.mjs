@@ -152,6 +152,8 @@ export function* repair(ctx) {
 /** One item's line, or null when Repair's scope leaves the item untouched and unlisted. */
 function* repairOne(ctx, read) {
   const item = read.item;
+  // Repair's scope is the board's open issues: a closed claim is Settle's, and is never released or restarted here.
+  if (item.content.state !== 'OPEN') return null;
   if (!keyed(item)) return null;
   const issue = issueName(item);
   // A labelled issue is skipped and listed whatever its run: its label waits for the owner.
@@ -230,9 +232,10 @@ function* noThread(ctx, read) {
   const names = linked.nodes.flatMap((branch) => (branch.ref === null ? [] : [branch.ref.name]));
   if (names.length > 1) return yield* stopped(ctx, read, `several linked branches: ${names.join(' ')}`);
   if (names.length === 0) {
-    if (item.content.closedByPullRequestsReferences.nodes.some((pr) => !pr.isCrossRepository)) {
-      return yield* dead(ctx, read, 'work without a thread');
-    }
+    const closing = item.content.closedByPullRequestsReferences;
+    if (closing.nodes.some((pr) => !pr.isCrossRepository)) return yield* dead(ctx, read, 'work without a thread');
+    // A cut closing list cannot establish that no pull request closes the issue: a release could delete its work.
+    if (overflow(closing)) return { issue, action: 'unknown', detail: 'the closing pull requests overflow their page' };
     return yield* release(ctx, read, null);
   }
   const verdict = yield* branchVerdict(ctx, read, names[0]);

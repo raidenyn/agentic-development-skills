@@ -1143,6 +1143,14 @@ export interface EngineCtx {
 /** `node:child_process` `execFile`, so a test can inject its own. */
 export type ExecFile = typeof import('node:child_process').execFile;
 
+/** One pull request a thread watches, as `t3 thread show --json` names it: its number and its URL, each when present. */
+export interface ThreadPullRequest {
+  /** The pull request's number, or null when the thread's list names only its URL. */
+  number: number | null;
+  /** The pull request's URL, or null when the thread's list names only its number. */
+  url: string | null;
+}
+
 /** What `t3 thread show --json` tells, reduced to the fields the tool reads. */
 export interface ThreadShow {
   id: string;
@@ -1167,6 +1175,8 @@ export interface ThreadShow {
   pendingBackgroundTasks: number;
   /** How many requests wait for an answer. */
   pendingRequestCount: number;
+  /** The pull requests the thread watches; absent from an older answer, which watches none this tool can read. */
+  pullRequests?: ThreadPullRequest[];
   /** The latest messages, oldest first. */
   messages: { role: 'system' | 'user' | 'assistant'; text: string }[];
 }

@@ -1,11 +1,20 @@
 import { decodeJson } from './github.mts';
-import { currentClaim, openRun } from './classify.mts';
+import { classify, currentClaim } from './classify.mts';
 import { attempt, isFailure } from './ops.mts';
 import { organize } from './keeper.mts';
 import { issueName, launchKeyOf, isPlanningItem, launchSearch, readThreadState } from './repair.mts';
 import { boardKey } from './run-key.mts';
 import { writeStop } from './stop.mts';
-import type { BoardItem, ItemRead, Op, SettleResult, StoreFailure, ThreadShow, TickCtx } from './conductor.types.mts';
+import type {
+  BoardItem,
+  Caller,
+  ItemRead,
+  Op,
+  SettleResult,
+  StoreFailure,
+  ThreadShow,
+  TickCtx,
+} from './conductor.types.mts';
 
 /** An issue closed longer ago than this is outside Settle's scope. */
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
@@ -76,7 +85,10 @@ function* settleOne(ctx: TickCtx, read: ItemRead): Generator<Op, SettleResult | 
   const item = read.item;
   const issue = issueName(item);
   if (!inScope(item, ctx.deps.now())) return null;
-  if (openRun(read) !== null) return skip(issue, 'its run is still open');
+  // Rows 4 and 5 only: a takeover record and an unfinished restart are the protections' and the restart's to decide,
+  // and an item with a run still open is left to its run by the owner table.
+  const row = classify(read).row;
+  if (row !== 4 && row !== 5) return row === 2 ? skip(issue, 'its run is still open') : null;
   const chosen = yield* threadOf(ctx, read);
   if ('result' in chosen) return chosen.result;
   if (chosen.thread === null) return yield* withoutThread(ctx, read);
@@ -126,16 +138,51 @@ function trustedMerge(pr: any, branch: string, repo: string, agent: string): boo
   );
 }
 
-/** The merged pull requests of one branch, from GitHub's head filter, or the failure of the lookup. */
-function* mergedPull(ctx: TickCtx, read: ItemRead, branch: string): Generator<Op, Merged, unknown> {
+/** The number a thread's pull request names for `repo`: its URL's when it has one, else its own number. */
+function threadPullNumber(pr: { number: number | null; url: string | null }, repo: string): number | null {
+  return pr.url === null ? pr.number : pullNumberOf(pr.url, repo);
+}
+
+/** The number of a `github.com/<repo>/pull/<n>` URL that names `repo`, or null for any other URL. */
+function pullNumberOf(url: string, repo: string): number | null {
+  const m = /^https?:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/pull\/(\d+)\/?(?:[?#].*)?$/i.exec(url.trim());
+  return m !== null && m[1]!.toLowerCase() === repo.toLowerCase() ? Number(m[2]) : null;
+}
+
+/** The numbers the thread's own pull request list names for `repo`, each once. */
+function threadPulls(thread: ThreadShow, repo: string): number[] {
+  const numbers: number[] = [];
+  for (const pr of thread.pullRequests ?? []) {
+    const number = threadPullNumber(pr, repo);
+    if (number !== null && !numbers.includes(number)) numbers.push(number);
+  }
+  return numbers;
+}
+
+/** The closed pull requests of one branch from GitHub's head filter; any failure throws. */
+async function readHeadPulls(gh: Caller, repo: string, owner: string, branch: string): Promise<any[]> {
+  const r = await gh(['api', `repos/${repo}/pulls?state=closed&head=${owner}:${branch}`]);
+  const body = decodeJson('gh api pulls', r);
+  if (!Array.isArray(body)) throw new Error('gh api pulls: exit 0: the answer is not a list');
+  return body;
+}
+
+/** One pull request as `gh api repos/<repo>/pulls/<n>` prints it; a failed read throws and is never read as none. */
+async function readPull(gh: Caller, repo: string, number: number): Promise<any> {
+  return decodeJson('gh api pull', await gh(['api', `repos/${repo}/pulls/${number}`]));
+}
+
+/** The merged pull requests of one branch: GitHub's head filter and the thread's own list; a failed read is unknown. */
+function* mergedPull(ctx: TickCtx, read: ItemRead, thread: ThreadShow, branch: string): Generator<Op, Merged, unknown> {
   const item = read.item;
   const repo = item.content.repository.nameWithOwner;
   const owner = item.content.repository.owner.login;
+  const named = threadPulls(thread, repo);
   const found = yield* attempt(`${settleSubject(ctx, item)} pulls`, async () => {
-    const r = await ctx.deps.gh(['api', `repos/${repo}/pulls?state=closed&head=${owner}:${branch}`]);
-    const body = decodeJson('gh api pulls', r);
-    if (!Array.isArray(body)) throw new Error('gh api pulls: exit 0: the answer is not a list');
-    return body.filter((pr: any) => trustedMerge(pr, branch, repo, read.agent));
+    const listed = await readHeadPulls(ctx.deps.gh, repo, owner, branch);
+    const watched: any[] = [];
+    for (const number of named) watched.push(await readPull(ctx.deps.gh, repo, number));
+    return [...listed, ...watched].filter((pr: any) => trustedMerge(pr, branch, repo, read.agent));
   });
   if (isFailure(found)) return { unknown: true, detail: found.failed };
   if (found.length === 0) return { none: true };
@@ -189,7 +236,7 @@ function* outcomeOf(ctx: TickCtx, read: ItemRead, thread: ThreadShow): Generator
   const issue = issueName(read.item);
   const branch = (thread.branch ?? '').trim();
   if (branch === '') return skip(issue, 'the thread has no branch');
-  const merged = yield* mergedPull(ctx, read, branch);
+  const merged = yield* mergedPull(ctx, read, thread, branch);
   if ('unknown' in merged) return unknown(issue, merged.detail);
   if ('none' in merged) return yield* noMerge(ctx, read, thread);
   return yield* withMerge(ctx, read, thread, merged.at);

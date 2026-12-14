@@ -507,6 +507,8 @@ export interface FakeThread {
   providerInstanceId: string;
   model: string;
   activeRunId: string | null;
+  /** The pull requests the thread watches, as `t3 thread show --json` lists them; none unless a test says so. */
+  pullRequests?: { number: number; url?: string }[];
   messages: { role: 'user' | 'assistant' | 'system'; text: string }[];
   /** `t3 thread show` exits 1 for this thread, as for one this server cannot reach. */
   unreadable?: boolean;

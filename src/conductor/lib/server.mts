@@ -1,5 +1,5 @@
 import { CommandError, decodeJson, fail } from './github.mts';
-import type { Caller, RunInput, ThreadShow } from './conductor.types.mts';
+import type { Caller, RunInput, ThreadPullRequest, ThreadShow } from './conductor.types.mts';
 
 /** The task run's workflow: one run per task, admitted inside its board's lock. */
 export const TASK_WORKFLOW = 'project-conductor-task';
@@ -25,6 +25,16 @@ export async function environmentId(readFile: (path: string) => Promise<string>,
   const id = text.trim();
   if (id === '') throw new Error('the environment id file is empty');
   return id;
+}
+
+/** The thread's own pull request list, each entry's number and URL when it has them; anything else names none. */
+function toThreadPullRequests(raw: unknown): ThreadPullRequest[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((entry: any) => {
+    const number = typeof entry?.number === 'number' && Number.isInteger(entry.number) ? entry.number : null;
+    const url = typeof entry?.url === 'string' && entry.url !== '' ? entry.url : null;
+    return number === null && url === null ? [] : [{ number, url }];
+  });
 }
 
 function rows(name: string, value: unknown): Record<string, any>[] {
@@ -54,6 +64,7 @@ export async function threadShow(t3: Caller, id: string, messages = 4): Promise<
     activeRunId: typeof t.activeRunId === 'string' ? t.activeRunId : null,
     pendingBackgroundTasks: Array.isArray(t.pendingBackgroundTasks) ? t.pendingBackgroundTasks.length : 0,
     pendingRequestCount: Number(t.pendingRequestCount ?? 0),
+    pullRequests: toThreadPullRequests(t.pullRequests),
     messages: body.messages.map((m: any) => ({ role: m.role, text: String(m.text) })),
   };
 }

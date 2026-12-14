@@ -515,3 +515,87 @@ test('an item closed more than seven days ago is outside Settle and is left alon
   assert.deepEqual(done.value, []);
   assert.equal(w.threads.get('thread-1')?.settled, false);
 });
+
+test('a takeover-protected item is left to the protections: Settle settles nothing and writes nothing', async () => {
+  const w = world();
+  seed(w, [
+    claimed(ISSUE, {
+      issue: { state: 'CLOSED', closedAt: TEN_MINUTES_AGO },
+      fields: { runThread: { text: 'thread-1' } },
+    }),
+  ]);
+  thread(w, { id: 'thread-1', title: KEY });
+  merged(w);
+  const board = await boardOf(w);
+  const comments = [
+    { id: 101, author: AGENT, body: 'Taken over by the owner.\nAttempt: 1.\nRun: run-1.', createdAt: READY },
+  ];
+  const records = [{ runId: 'run-1', record: recordOf({ takeover: true, claim: 'complete', outcome: 'stopped' }) }];
+  const ctx = ctxFor(w, board, [readOf(board, board.items[0]!.id, { comments, records })]);
+
+  const done = await settleOf(w, ctx);
+
+  // Row 1 is the protections': the owner's takeover explains the claim, so Settle neither stops nor settles.
+  assert.deepEqual(done.value, []);
+  assert.equal(w.threads.get('thread-1')?.settled, false);
+  assert.deepEqual(w.gh.writes(), []);
+});
+
+test('an unfinished restart is left to the restart: Settle settles nothing and writes nothing', async () => {
+  const w = world();
+  seed(w, [
+    claimed(ISSUE, {
+      issue: { state: 'CLOSED', closedAt: TEN_MINUTES_AGO },
+      fields: { runThread: { text: 'thread-1' } },
+    }),
+  ]);
+  thread(w, { id: 'thread-1', title: KEY });
+  merged(w);
+  const board = await boardOf(w);
+  const comments = [
+    {
+      id: 201,
+      author: AGENT,
+      body: 'Run restarted by the conductor.\nAttempt: 1\nPrevious thread: none\nReason: dead\n',
+      createdAt: READY,
+    },
+  ];
+  const ctx = ctxFor(w, board, [readOf(board, board.items[0]!.id, { comments })]);
+
+  const done = await settleOf(w, ctx);
+
+  // Row 3 is the restart's alone: with no completion comment the restart decides, not Settle.
+  assert.deepEqual(done.value, []);
+  assert.equal(w.threads.get('thread-1')?.settled, false);
+  assert.deepEqual(w.gh.writes(), []);
+});
+
+test('a trusted merge the head filter missed is found through the thread pull request list', async () => {
+  const w = world();
+  seed(w, [
+    claimed(ISSUE, {
+      issue: { state: 'CLOSED', closedAt: TEN_MINUTES_AGO },
+      fields: { runThread: { text: 'thread-1' } },
+    }),
+  ]);
+  const pr = merged(w);
+  thread(w, {
+    id: 'thread-1',
+    title: KEY,
+    pullRequests: [{ number: pr.number, url: `https://github.com/${REPO}/pull/${pr.number}` }],
+  });
+  const inner = w.deps.gh;
+  // The head filter's page holds no pull request for the branch; the thread's own list is the only way to it.
+  w.deps.gh = async (args, opts) =>
+    args.join(' ').includes('/pulls?state=closed&head=')
+      ? { code: 0, stdout: '[]', stderr: '', timedOut: false }
+      : inner(args, opts);
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [readOf(board, board.items[0]!.id)]);
+
+  const done = await settleOf(w, ctx);
+
+  assert.deepEqual(actions(done.value), [[`${REPO}#1`, 'done']]);
+  assert.equal(w.threads.get('thread-1')?.settled, true);
+  assert.ok(w.gh.calls.includes(`api repos/${REPO}/pulls/${pr.number}`), w.gh.calls.join('\n'));
+});

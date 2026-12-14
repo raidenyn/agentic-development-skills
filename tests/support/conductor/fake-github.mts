@@ -761,6 +761,12 @@ function restPulls(s: FakeBoardState, a: string[]): Answer {
   return shown.map(restPr);
 }
 
+/** One pull request as REST prints it, or 404 when the repository holds none with that number. */
+function singlePull(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer {
+  const pr = s.prs.find((p) => p.number === Number(m[2]));
+  return pr === undefined ? NOT_FOUND() : restPr(pr);
+}
+
 /** The keys of `--json a,b` taken from `object`; without `--json` the whole object. */
 function pick(object: Record<string, unknown>, args: string[]): object {
   const keys = flag(args, '--json')?.split(',');
@@ -1049,6 +1055,7 @@ const TABLE: Entry[] = [
     answer: contentsInfo,
   },
   { name: 'pulls', match: /^api repos\/\S+\/pulls\?/, answer: restPulls },
+  { name: 'pull', match: /^api repos\/(\S+\/\S+)\/pulls\/(\d+)$/, answer: singlePull },
   { name: 'pr-list', match: /^pr list /, answer: prList },
   { name: 'pr-view', match: /^pr view (\S+) /, answer: prView },
   { name: 'pr-checks', match: /^pr checks (\d+|https:\/\/\S+\/pull\/\d+) /, answer: prChecks },

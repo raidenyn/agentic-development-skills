@@ -27,6 +27,16 @@ export async function environmentId(readFile, home) {
   return id;
 }
 
+/** The thread's own pull request list, each entry's number and URL when it has them; anything else names none. */
+function toThreadPullRequests(raw) {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((entry) => {
+    const number = typeof entry?.number === 'number' && Number.isInteger(entry.number) ? entry.number : null;
+    const url = typeof entry?.url === 'string' && entry.url !== '' ? entry.url : null;
+    return number === null && url === null ? [] : [{ number, url }];
+  });
+}
+
 function rows(name, value) {
   if (!Array.isArray(value)) throw new CommandError(`${name}: the answer is not a list`);
   return value;
@@ -54,6 +64,7 @@ export async function threadShow(t3, id, messages = 4) {
     activeRunId: typeof t.activeRunId === 'string' ? t.activeRunId : null,
     pendingBackgroundTasks: Array.isArray(t.pendingBackgroundTasks) ? t.pendingBackgroundTasks.length : 0,
     pendingRequestCount: Number(t.pendingRequestCount ?? 0),
+    pullRequests: toThreadPullRequests(t.pullRequests),
     messages: body.messages.map((m) => ({ role: m.role, text: String(m.text) })),
   };
 }

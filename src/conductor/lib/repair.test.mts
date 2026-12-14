@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   README,
+  anyAgent,
   boardWorld,
   driveScript,
   fakeThread,
@@ -29,6 +30,7 @@ import type {
 } from './conductor.types.mts';
 import { repair } from './repair.mts';
 import { parseSettings } from './settings.mts';
+import { settle } from './settle.mts';
 import { writeStop } from './stop.mts';
 
 const BOARD = 'https://github.com/users/raidenyn-shadow/projects/1';
@@ -41,6 +43,7 @@ const BRANCH = 'feat/1-greet';
 const BLOCKED = 'blocked';
 const PROJECT_KEY = `project-conductor/project/${REPO}`;
 const KEEPER_KEY = 'project-conductor/keeper';
+const TEN_MINUTES_AGO = '2026-12-13T06:50:00.000Z';
 
 /** A board this server conducts, with the keeper folder and, unless `project` is false, the project entry recorded. */
 function world(project = true): BoardWorld {
@@ -136,7 +139,7 @@ function ctxFor(w: BoardWorld, board: BoardRead, reads: ItemRead[], gate = noGat
     runId: 'run-1',
     input: { trigger: 'timer' },
     board: { ...board, items: reads.map((r) => r.item) },
-    settings: parseSettings(README).settings,
+    settings: parseSettings(w.state.readme).settings,
     boardGaps: [],
     gapped: [],
     repoGaps: [],
@@ -327,24 +330,63 @@ test('Run thread missing with attempts left: the item is dead and goes to the ga
 
 test('Run thread missing with the attempts used up: the gate stops the item with Step: Repair. and attempts used up', async () => {
   const w = world();
-  seed(w, [claimed(ISSUE, { fields: { runThread: { text: 'thread-1' } } })]);
+  w.state.readme = README.replace('conductor: server:env-1', 'conductor: server:env-1\nmaxAttempts: 2');
+  // Attempt 2 of `maxAttempts: 2` is what "attempts used up" means; the launch key names attempt 2.
+  seed(w, [claimed(ISSUE, { fields: { attempt: { number: 2 }, runThread: { text: 'thread-1' } } })]);
   const board = await boardOf(w);
   let ctx: TickCtx;
   const gate: TickCtx['gate'] = function* (item: BoardItem): Generator<Op, void, unknown> {
-    yield* writeStop(ctx, item, 'Run thread thread-1 is missing; attempts used up: 2 of 2');
+    const used = item.attempt?.number ?? 1;
+    const max = ctx.settings.maxAttempts ?? used;
+    yield* writeStop(ctx, item, `Run thread thread-1 is missing; attempts used up: ${used} of ${max}`);
   };
   ctx = ctxFor(w, board, [readOf(board, board.items[0]!.id)], gate);
 
   const done = await driveScript(w, repair(ctx));
 
   assert.deepEqual(actions(done.value), [[`${REPO}#1`, 'dead']]);
+  assert.equal(done.value[0]?.detail, 'Run thread thread-1 is missing');
   assert.deepEqual(w.state.item.issue.labels, [BLOCKED]);
   const comments = w.state.issueComments[`${REPO}#${ISSUE}`] ?? [];
   assert.match(comments[0]?.body ?? '', /Step: Repair\./);
   assert.match(comments[0]?.body ?? '', /attempts used up: 2 of 2/);
-  // The stop keeps the claim: no claim field was cleared and the thread is still named.
-  assert.deepEqual(w.state.item.fields.attempt, { number: 1 });
+  // The stop keeps the exhausted claim: no claim field was cleared and the thread is still named.
+  assert.deepEqual(w.state.item.fields.attempt, { number: 2 });
   assert.deepEqual(w.state.item.fields.runThread, { text: 'thread-1' });
+});
+
+test('a closed claim is left to Settle: Repair writes nothing and Settle settles its thread', async () => {
+  const w = world();
+  seed(w, [
+    claimed(ISSUE, {
+      issue: { state: 'CLOSED', closedAt: TEN_MINUTES_AGO },
+      fields: { runThread: { text: 'thread-1' } },
+    }),
+  ]);
+  thread(w, { id: 'thread-1', title: KEY });
+  const board = await boardOf(w);
+  const read = readOf(board, board.items[0]!.id);
+  const ctx = ctxFor(w, board, [read]);
+
+  const repaired = await driveScript(w, repair(ctx));
+  const settled = await driveScript(w, settle(ctx), {
+    agent: anyAgent(() => {
+      for (const shown of w.threads.values()) shown.settled = true;
+      return { outcome: 'done', value: { done: true } };
+    }),
+  });
+
+  // Repair's scope is open issues only: the closed claim keeps its branch, Status and assignment.
+  assert.deepEqual(repaired.value, []);
+  assert.deepEqual(w.gh.writes(), []);
+  assert.equal(w.state.item.fields.status?.name, 'In progress');
+  assert.deepEqual(w.state.item.issue.assignees, [AGENT]);
+  // Settle, whose scope the closed issue is in, settles the thread with no trusted merge.
+  assert.deepEqual(
+    settled.value.map((line) => [line.issue, line.action]),
+    [[`${REPO}#1`, 'cancelled']],
+  );
+  assert.equal(w.threads.get('thread-1')?.settled, true);
 });
 
 test('Thread launched, Run thread empty: the one exact match is recorded and no second thread starts', async () => {
@@ -481,6 +523,51 @@ test('Wake dies during a release: the next Repair finishes the remaining writes'
     `issue edit 1 --repo ${REPO} --remove-assignee ${AGENT}`,
   ]);
   assert.deepEqual(w.state.item.issue.assignees, []);
+});
+
+test('a closing pull request list cut by its page cannot establish that no pull request holds the work', async () => {
+  const w = world();
+  seed(w, [claimed()]);
+  // Ten cross-repository pull requests fill the capped closing list; the eleventh, of this repository, is not read.
+  for (let number = 1; number <= 10; number++) {
+    w.state.prs.push({
+      number,
+      state: 'OPEN',
+      headRefName: `other/${number}`,
+      headRepository: 'other/repository',
+      isCrossRepository: true,
+      body: '',
+      url: `https://github.com/other/repository/pull/${number}`,
+      author: { login: 'stranger' },
+      authorAssociation: 'NONE',
+      mergedAt: null,
+      closes: true,
+    });
+  }
+  w.state.prs.push({
+    number: 11,
+    state: 'OPEN',
+    headRefName: BRANCH,
+    headRepository: REPO,
+    isCrossRepository: false,
+    body: '',
+    url: `https://github.com/${REPO}/pull/11`,
+    author: { login: AGENT },
+    authorAssociation: 'MEMBER',
+    mergedAt: null,
+    closes: true,
+  });
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [readOf(board, board.items[0]!.id)]);
+
+  const done = await driveScript(w, repair(ctx));
+
+  assert.deepEqual(actions(done.value), [[`${REPO}#1`, 'unknown']]);
+  assert.equal(done.value[0]?.detail, 'the closing pull requests overflow their page');
+  // Nothing is released: the cut list may hide the pull request that holds the work.
+  assert.deepEqual(w.gh.writes(), []);
+  assert.equal(w.state.item.fields.status?.name, 'In progress');
+  assert.deepEqual(w.state.item.issue.assignees, [AGENT]);
 });
 
 test('a claimed planning item with a dead thread is reported as skipped and gets no stop', async () => {
