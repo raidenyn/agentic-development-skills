@@ -1,19 +1,25 @@
 // Generated from src/conductor/cli.mts by scripts/build.mts. Do not edit.
-import { access } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+import { access, chmod, mkdir, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { realpathSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { commandCaller } from './lib/github.mjs';
 import { check, install, remove, startPayload, workflowsDir } from './lib/install.mjs';
-import { startRun } from './lib/server.mjs';
+import { startRun, t3Home } from './lib/server.mjs';
+import { secretPath } from './lib/webhook.mjs';
 
 const USAGE =
-  'usage: cli.mjs install|check|remove [--dir <d>] | start --board <url> --issue <owner/name#n> --project <folder>';
+  'usage: cli.mjs install|check|remove [--dir <d>] | secret [--stdin] [--replace] | start --board <url> --issue <owner/name#n> --project <folder>';
 const RESTART = 'If a run does not use the new code, restart the T3 server.';
 const GH_TIMEOUT_MS = 60_000;
 const T3_TIMEOUT_MS = 30_000;
+/** The shortest value `secret --stdin` stores, as the spec's "at least 32 characters" says. */
+const SECRET_MIN = 32;
+
+/** The parsed command line: `--dir <d>` and the other string options, and the flags. */
 
 const exists = (path) =>
   access(path).then(
@@ -39,7 +45,7 @@ async function runCheck(dir, deps) {
 
 async function runStart(values, deps) {
   const { board, issue, project } = values;
-  if (board === undefined || issue === undefined || project === undefined) {
+  if (typeof board !== 'string' || typeof issue !== 'string' || typeof project !== 'string') {
     deps.err(USAGE);
     return 2;
   }
@@ -52,13 +58,47 @@ async function runStart(values, deps) {
   return 0;
 }
 
+/** Whether the path exists; any other answer of `stat` is a failure to write over the file and is not an existence. */
+async function fileExists(path, deps) {
+  return deps.stat(path).then(
+    () => true,
+    () => false,
+  );
+}
+
+/** The secret to store: 32 random bytes as hex, or the value the owner pipes in; null when the value is too short. */
+async function secretValue(values, deps) {
+  if (values.stdin !== true) return deps.random().toString('hex');
+  const value = (await deps.stdin()).trim();
+  if (value.length < SECRET_MIN) {
+    deps.err(`the secret from standard input is shorter than ${SECRET_MIN} characters`);
+    return null;
+  }
+  return value;
+}
+
+/** `secret`: writes the webhook secret with mode 0600 and prints none of it; an existing file needs `--replace`. */
+async function runSecret(values, deps) {
+  const path = secretPath(t3Home(deps.env, deps.home));
+  if ((await fileExists(path, deps)) && values.replace !== true) {
+    deps.err(`${path} already exists; use --replace to replace it`);
+    return 1;
+  }
+  const secret = await secretValue(values, deps);
+  if (secret === null) return 1;
+  await deps.writeFile(path, secret, { mode: 0o600 });
+  deps.out(`wrote ${path}`);
+  return 0;
+}
+
 async function dispatch(command, values, deps) {
   if (command === 'start') return runStart(values, deps);
+  if (command === 'secret') return runSecret(values, deps);
   if (command !== 'install' && command !== 'check' && command !== 'remove') {
     deps.err(USAGE);
     return 2;
   }
-  const dir = values.dir ?? workflowsDir(deps.env, deps.home);
+  const dir = typeof values.dir === 'string' ? values.dir : workflowsDir(deps.env, deps.home);
   if (command === 'install') return runInstall(dir, deps);
   if (command === 'check') return runCheck(dir, deps);
   await remove(dir, deps.t3);
@@ -71,6 +111,8 @@ const OPTIONS = {
   board: { type: 'string' },
   issue: { type: 'string' },
   project: { type: 'string' },
+  stdin: { type: 'boolean' },
+  replace: { type: 'boolean' },
 };
 
 function parse(argv) {
@@ -96,6 +138,13 @@ export async function main(argv, deps) {
   }
 }
 
+/** The whole of standard input, read to its end; the terminal does not echo a secret the owner pipes in. */
+async function readStdin() {
+  const chunks = [];
+  for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk));
+  return Buffer.concat(chunks).toString('utf8');
+}
+
 // Resolved from the built cli.mjs in skills/project-conductor/assets/conductor/.
 function realCliDeps() {
   return {
@@ -109,6 +158,19 @@ function realCliDeps() {
     },
     out: (s) => process.stdout.write(`${s}\n`),
     err: (s) => process.stderr.write(`${s}\n`),
+    writeFile: async (path, data, opts) => {
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, data, opts);
+      // `mode` applies only to a new file, so a replaced secret gets its mode back as well.
+      await chmod(path, 0o600);
+    },
+    stat: async (path) => {
+      const file = await stat(path);
+      return { isFile: file.isFile(), uid: file.uid, mode: file.mode };
+    },
+    now: () => new Date(),
+    random: () => randomBytes(32),
+    stdin: readStdin,
   };
 }
 

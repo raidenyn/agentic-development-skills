@@ -26,6 +26,10 @@ async function setup(t: TestContext) {
   state.repo.nameWithOwner = 'o/r';
   state.item.issue.number = 7;
   state.item.fields.status = { name: 'Ready', updatedAt: '2026-12-13T04:00:00Z' };
+  // The files the secret command reads and writes, and the standard input it may read.
+  const files = new Map<string, string>();
+  const wrote: { path: string; data: string; mode: number }[] = [];
+  const stdin = { text: '' };
   const deps = {
     gh: fakeGitHub(state),
     t3,
@@ -34,10 +38,23 @@ async function setup(t: TestContext) {
     source,
     out: (s: string) => outs.push(s),
     err: (s: string) => errs.push(s),
+    writeFile: async (path: string, data: string, opts: { mode: number }) => {
+      wrote.push({ path, data, mode: opts.mode });
+      files.set(path, data);
+    },
+    stat: async (path: string) => {
+      if (!files.has(path)) throw new Error(`ENOENT: ${path}`);
+      return { isFile: true, uid: 1000, mode: 0o600 };
+    },
+    now: () => new Date('2026-12-13T07:00:00Z'),
+    random: () => Buffer.from('ab'.repeat(32), 'hex'),
+    stdin: async () => stdin.text,
   };
   t.after(tmp.cleanup);
-  return { t3, target, outs, errs, deps };
+  return { t3, target, outs, errs, deps, files, wrote, stdin };
 }
+
+const SECRET_PATH = '/nowhere/.t3/userdata/secrets/project-conductor-webhook';
 
 test('install copies the source and prints the count, then check passes', async (t) => {
   const s = await setup(t);
@@ -114,6 +131,60 @@ test('start refuses a task that is not Ready', async (t) => {
     s.t3.calls.some((c) => c.startsWith('workflow start')),
     false,
   );
+});
+
+test('secret writes 32 random bytes as hex with mode 0600 and prints none of it', async (t) => {
+  const s = await setup(t);
+  assert.equal(await main(['secret'], s.deps), 0);
+  const hex = 'ab'.repeat(32);
+  assert.deepEqual(s.wrote, [{ path: SECRET_PATH, data: hex, mode: 0o600 }]);
+  assert.equal(s.files.get(SECRET_PATH), hex);
+  assert.deepEqual(s.errs, []);
+  assert.doesNotMatch(s.outs.join('\n'), new RegExp(hex));
+});
+
+test('secret refuses an existing file and names --replace, leaving the file unchanged', async (t) => {
+  const s = await setup(t);
+  s.files.set(SECRET_PATH, 'an earlier secret');
+  assert.equal(await main(['secret'], s.deps), 1);
+  assert.match(s.errs.join('\n'), /--replace/);
+  assert.deepEqual(s.wrote, []);
+  assert.equal(s.files.get(SECRET_PATH), 'an earlier secret');
+});
+
+test('secret --replace replaces an existing file', async (t) => {
+  const s = await setup(t);
+  s.files.set(SECRET_PATH, 'an earlier secret');
+  assert.equal(await main(['secret', '--replace'], s.deps), 0);
+  assert.deepEqual(
+    s.wrote.map((w) => w.path),
+    [SECRET_PATH],
+  );
+  assert.equal(s.files.get(SECRET_PATH), 'ab'.repeat(32));
+});
+
+test('secret --stdin stores the owner value with mode 0600 and prints none of it', async (t) => {
+  const s = await setup(t);
+  const value = 'k'.repeat(40);
+  s.stdin.text = `${value}\n`;
+  assert.equal(await main(['secret', '--stdin'], s.deps), 0);
+  assert.deepEqual(s.wrote, [{ path: SECRET_PATH, data: value, mode: 0o600 }]);
+  assert.doesNotMatch(`${s.outs.join('\n')}\n${s.errs.join('\n')}`, new RegExp(value));
+});
+
+test('secret --stdin refuses a value shorter than 32 characters', async (t) => {
+  const s = await setup(t);
+  s.stdin.text = 'too short\n';
+  assert.equal(await main(['secret', '--stdin'], s.deps), 1);
+  assert.match(s.errs.join('\n'), /32 characters/);
+  assert.deepEqual(s.wrote, []);
+});
+
+test('secret writes under the T3 home the environment names', async (t) => {
+  const s = await setup(t);
+  s.deps.env = { T3CODE_HOME: '/other' };
+  assert.equal(await main(['secret'], s.deps), 0);
+  assert.equal(s.wrote[0]?.path, '/other/userdata/secrets/project-conductor-webhook');
 });
 
 test('an unknown command returns 2 with a usage line', async (t) => {

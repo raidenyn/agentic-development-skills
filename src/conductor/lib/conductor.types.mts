@@ -680,6 +680,38 @@ export interface CallOptions {
 }
 export type Caller = (args: readonly string[], opts?: CallOptions) => Promise<CallResult>;
 
+/** A file's identity, as the webhook secret's checks read it. */
+export interface FileStat {
+  /** Whether the path is a regular file. */
+  isFile: boolean;
+  /** The owner's uid. */
+  uid: number;
+  /** The mode, the file type's bits included; the permission bits are the low nine. */
+  mode: number;
+}
+
+/** The file reads `readSecret` makes, so a test fakes them; the secret stays a Buffer and never becomes text. */
+export interface SecretFiles {
+  stat(path: string): Promise<FileStat>;
+  readFile(path: string): Promise<Buffer>;
+  /** The uid the secret file must belong to: the server's own. */
+  uid: number;
+}
+
+/** The webhook secret's bytes, or why the file cannot be used. */
+export type SecretRead = { ok: true; secret: Buffer } | { ok: false; reason: string };
+
+/** What the webhook gate takes from a delivery that passed the filter and age checks, or why it refused it. */
+export type WebhookAccepted =
+  | { ok: true; repo: string; hookId: string; delivery: string }
+  | { ok: false; reason: string };
+
+/** Why the webhook gate refused a delivery; only a refusal of the secret or the signature is counted. */
+export interface WebhookRefusal {
+  kind: 'secret' | 'signature' | 'filter' | 'age' | 'other';
+  reason: string;
+}
+
 /** What the tool reaches outside itself through, so tests can fake it. */
 export interface Deps {
   /** Runs the `gh` program. */
@@ -690,6 +722,10 @@ export interface Deps {
   t3: Caller;
   /** Reads a UTF-8 text file. */
   readFile(path: string): Promise<string>;
+  /** Reads a file's identity: whether it is a regular file, its owner and its mode. */
+  stat(path: string): Promise<FileStat>;
+  /** The uid of the process that runs this workflow: the webhook secret must belong to it. */
+  uid: number;
   /** The current time. */
   now(): Date;
   /** A fresh value: the tick's cancel reason, and the name of a step that must never be replayed. */
@@ -1153,6 +1189,16 @@ export interface CliDeps {
   source: InstallSource;
   out: (s: string) => void;
   err: (s: string) => void;
+  /** Writes a file with `mode`, creating its folder; a file that was already there gets the mode too. */
+  writeFile(path: string, data: string, opts: { mode: number }): Promise<void>;
+  /** Reads a file's identity: whether it is a regular file, its owner and its mode. */
+  stat(path: string): Promise<FileStat>;
+  /** The current time. */
+  now(): Date;
+  /** 32 fresh random bytes: the webhook secret when the owner supplies none. */
+  random(): Buffer;
+  /** The whole of standard input, read without echo. */
+  stdin(): Promise<string>;
 }
 
 /** The parts of a model cell: missing, bare (no instance or effort), or split at the first `/` and the last `#`. */

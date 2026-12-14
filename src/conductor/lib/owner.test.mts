@@ -88,6 +88,8 @@ function world(state: FakeBoardState = claimed(), existing = ['thread-a', 'threa
     readFile: readFileAt,
     now: fakeClock(CLOCK),
     nonce: () => 'nonce-1',
+    stat: async () => ({ isFile: true, uid: 0, mode: 0o600 }),
+    uid: 0,
     t3Home: '/t3',
     templatesDir: DIR,
   };

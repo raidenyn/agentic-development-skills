@@ -300,6 +300,11 @@ function threadShowReply(thread: ShownThread, state: FakeBoardState) {
   };
 }
 
+/** The secret file of a world that has none: its `stat` fails, as the real one does when the file is absent. */
+const missingFile = async (): Promise<never> => {
+  throw new Error('ENOENT: no such file or directory');
+};
+
 /** A fake GitHub, `t3` and `git` for the issue, the real templates, the snapshot fixtures and a fixed clock. */
 export function runWorld(): RunWorld {
   const state = readyState();
@@ -333,6 +338,9 @@ export function runWorld(): RunWorld {
     now: fakeClock(CLOCK),
     // A fresh value for every call, as the server's is: a step named with it is never replayed.
     nonce: () => `nonce-${++nonce}`,
+    // A world has no webhook secret file until a test gives it one, so every delivery is refused.
+    stat: missingFile,
+    uid: 0,
     t3Home: '/t3',
     templatesDir: TEMPLATES,
   };
@@ -632,6 +640,8 @@ export function boardWorld(): BoardWorld {
     readFile: serveFile,
     now: fakeClock(STAMP),
     nonce: () => `nonce-${++nonce}`,
+    stat: missingFile,
+    uid: 0,
     t3Home: '/t3',
     templatesDir: TEMPLATES,
   };
