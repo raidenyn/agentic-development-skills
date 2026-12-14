@@ -483,6 +483,8 @@ test('a not-found failure that does not name the thread is unknown, a thread-spe
     return read1?.thread;
   };
   assert.equal(await threadOf('t3: configuration file not found'), 'unknown');
+  assert.equal(await threadOf('t3: no such thread thread-10'), 'unknown');
+  assert.equal(await threadOf('t3: thread thread-10 not found'), 'unknown');
   assert.equal(await threadOf('t3: thread_not_found'), 'missing');
   assert.equal(await threadOf('t3: thread thread-1 not found'), 'missing');
 });

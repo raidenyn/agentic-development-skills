@@ -238,12 +238,15 @@ function escapePattern(text) {
 
 /**
  * Whether the error is T3's own confirmation that this very thread is gone: `thread_not_found`, `thread <id> not
- * found` or `no such thread <id>`. Any other failure, such as a missing configuration file, is an unknown read.
+ * found` or `no such thread <id>`. The id must be the complete identifier, not a prefix or a substring of a longer one,
+ * so `no such thread thread-10` confirms nothing about `thread-1`. Any other failure, such as a missing
+ * configuration file, is an unknown read.
  */
 function threadMissing(text, id) {
-  if (/thread_not_found/i.test(text)) return true;
-  const escaped = escapePattern(id);
-  return new RegExp(`(thread ${escaped}(?: (?:was )?not found|: not found)|no such thread ${escaped})`, 'i').test(text);
+  if (/(?<![A-Za-z0-9_])thread_not_found(?![A-Za-z0-9_])/i.test(text)) return true;
+  // The id's own characters delimit it on both sides: no other letter, digit, `_` or `-` may touch it.
+  const name = `(?<![A-Za-z0-9_-])${escapePattern(id)}(?![A-Za-z0-9_-])`;
+  return new RegExp(`thread ${name}(?: (?:was )?not found|: not found)|no such thread ${name}`, 'i').test(text);
 }
 
 /** `t3 thread show` reduced to the item's thread: null without a thread, `archived`, `missing` or `unknown`. */
