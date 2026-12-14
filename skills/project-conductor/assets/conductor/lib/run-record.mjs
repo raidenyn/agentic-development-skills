@@ -45,6 +45,18 @@ export async function patchRecord(store, runId, patch) {
   return readRecord(store, runId);
 }
 
+/**
+ * The record with `patch` merged into it, or a throw when the store does not take the update; a cleanup whose record
+ * write may not be lost uses this, so a retry still holds the same evidence.
+ */
+export async function patchRecordRequired(store, runId, patch) {
+  const written = await store.update(recordKey(runId), (prev) =>
+    isRecordValue(prev) ? { ...prev, ...patch } : undefined,
+  );
+  const failure = failureOf(written);
+  if (failure !== null) throw new Error(failure);
+}
+
 /** The store's failure value, or null when the value is a real answer. */
 function failureOf(value) {
   return isObject(value) && typeof value.failed === 'string' ? value.failed : null;

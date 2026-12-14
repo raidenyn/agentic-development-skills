@@ -678,7 +678,8 @@ export interface OwnedResult {
   action: 'write' | 'skip' | 'stop' | 'merged';
   detail: string;
 }
-export type OwnedGuard = (ledger: Ledger) => Promise<ClaimGuardOutcome>;
+/** A claim guard; the optional `io` lets the first claim write recount the board's slots on a fresh read. */
+export type OwnedGuard = (ledger: Ledger, io?: Io) => Promise<ClaimGuardOutcome>;
 export type OwnedCheck = (ledger: Ledger, item: BoardItem | null) => OwnedResult;
 
 export type AskChoice = string | { value: string; description?: string; requireReason?: boolean };

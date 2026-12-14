@@ -406,6 +406,30 @@ function rereadIssue(s: FakeBoardState, a: string[]): object {
 }
 
 /** The items of one page of the board query: `items(first: …)` cut at the page the query asks for, after `cursor`. */
+/** The guard's full label read: every label of the issue, paged as the query asks. */
+function issueLabels(s: FakeBoardState, a: string[]): Answer {
+  const repo = `${fieldArg(a, 'owner')}/${fieldArg(a, 'name')}`;
+  const item = itemOf(s, repo, Number(fieldArg(a, 'n')));
+  if (item === undefined) return { data: { repository: { issue: null } } };
+  const size = Number(/labels\(first: (\d+)/.exec(fieldArg(a, 'query') ?? '')?.[1] ?? 100);
+  const from = Number((fieldArg(a, 'cursor') ?? '').replace('cursor-', '')) || 0;
+  const page = item.issue.labels.slice(from, from + size);
+  const end = from + page.length;
+  return {
+    data: {
+      repository: {
+        issue: {
+          labels: {
+            totalCount: item.issue.labels.length,
+            pageInfo: { hasNextPage: end < item.issue.labels.length, endCursor: `cursor-${end}` },
+            nodes: page.map((name) => ({ name })),
+          },
+        },
+      },
+    },
+  };
+}
+
 function boardItems(s: FakeBoardState, a: string[]): Answer {
   const board = boardOf(s, fieldArg(a, 'login') ?? s.repo.owner, Number(fieldArg(a, 'number') ?? 1));
   const size = Number(/items\(first: (\d+)/.exec(fieldArg(a, 'query') ?? '')?.[1] ?? 100);
@@ -707,6 +731,11 @@ const TABLE: Entry[] = [
   },
   { name: 'board-items', match: /^api graphql -f query=[\s\S]*items\(first:[\s\S]*pageInfo/, answer: boardItems },
   { name: 'reread', match: /^api graphql -f query=[\s\S]*projectItems/, answer: rereadIssue },
+  {
+    name: 'issue-labels',
+    match: /^api graphql -f query=[\s\S]*labels\(first:[\s\S]*pageInfo/,
+    answer: issueLabels,
+  },
   {
     name: 'readme-node',
     match: /^api graphql -f query=[\s\S]*node\(id: \$project\)[\s\S]*readme/,

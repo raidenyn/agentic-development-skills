@@ -216,7 +216,16 @@ function* stepOp(op: Extract<Op, { op: 'step' }>, { g }: EngineCtx): Generator<u
 function* ownedOp(op: Extract<Op, { op: 'owned' }>, { g, runId }: EngineCtx): Generator<unknown, unknown, unknown> {
   const effect = withIo(g, (io) => {
     const state = stateWriter(io.store, runId, op.runRecord);
-    return runOwned(ledgerStore(io.store, ledgerKey(runId)), op.guard, op.check, op.intent, op.write, op.record, state);
+    return runOwned(
+      ledgerStore(io.store, ledgerKey(runId)),
+      op.guard,
+      op.check,
+      op.intent,
+      op.write,
+      op.record,
+      state,
+      io,
+    );
   });
   return yield* g.T3.step(op.name, { returns: g.Schema.Unknown }, effect);
 }

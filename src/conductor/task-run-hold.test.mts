@@ -14,7 +14,6 @@ import {
   THREAD,
 } from '../../tests/support/conductor/fake-driver.mts';
 import type { AgentOutcome, AskAnswer, Op } from './lib/conductor.types.mts';
-import { emptyLedger, ledgerKey } from './lib/ledger.mts';
 
 const CLAIM = [
   'record',
@@ -80,13 +79,26 @@ test('Hold released', async () => {
   assert.equal(waited?.timeout, '24 hours');
 });
 
+test('a blocked label beyond the label page holds the run', async () => {
+  const w = switchWorld();
+  const crowded = [...Array.from({ length: 20 }, (_, i) => `label-${i}`), 'blocked'];
+  addHook(w, 'reread', (s) => {
+    if (s.item.fields.runThread !== null) s.item.issue.labels = crowded;
+  });
+  const d = await driveWorld(w, {
+    agent: { 'turn-1': planDone(HEAD), 'switch-1': switchOk() },
+    until: 'hold-switch-1-0',
+  });
+  assert.ok(d.names.includes('guard-switch-1'), d.names.join(', '));
+  assert.ok(!d.names.includes('switch-1'), d.names.join(', '));
+  assert.deepEqual(w.state.item.issue.labels, crowded);
+});
+
 test('The run’s own question label', async () => {
   const w = runWorld();
   w.state.item.issue.labels = ['blocked'];
-  const seeded = { ...emptyLedger(), question: { label: 'own' } };
-  w.store.value = structuredClone(seeded);
-  // The guard reads the ledger from its step's store, which the engine shares with the ledger's own entry.
-  w.keys.values.set(ledgerKey(RUN_ID), structuredClone(seeded));
+  // The run's own ledger entry carries the question; the guard reaches it through the same store its step sees.
+  await w.store.update((l) => ({ ...l, question: { label: 'own' } }));
   const d = await driveWorld(w, {
     agent: { 'turn-1': done(QUESTION), 'turn-2': planDone(HEAD) },
     ask: { 'ask-1': ANSWER },

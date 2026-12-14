@@ -96,7 +96,7 @@ test('replay walks the same path, and a journal runs no step again', async () =>
   assert.deepEqual(w.gh.calls, []);
   assert.deepEqual(w.t3.calls, []);
   assert.deepEqual(w.git.calls, []);
-  assert.equal(w.store.value, null);
+  assert.equal(await w.store.read(), null);
 });
 
 test('a stopped plan turn with an empty reason stops without the Run thread', async () => {

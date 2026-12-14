@@ -43,13 +43,23 @@ function holdsByItem(item: BoardItem, read: InUseRead): boolean {
   return assignedTo(item, read.agent) || (item.runThread?.text ?? '') !== '';
 }
 
-/** The item of the board a run names, when the board read holds it. */
-function itemOfRun(read: InUseRead, run: RunInfo): BoardItem | undefined {
-  const at = issueOf(run);
-  if (at === null) return undefined;
+/** The item of the board an issue belongs to; a run and the item are told apart by the repository and the number. */
+function itemOfIssue(read: InUseRead, at: { repo: string; issue: number }): BoardItem | undefined {
   return read.items.find(
     (item) => item.content.repository.nameWithOwner === at.repo && item.content.number === at.issue,
   );
+}
+
+/**
+ * The key an unfinished run adds to the count: its board item, the issue it names when the board read no longer holds
+ * it, or the run itself when it names nothing; null for the item a recount leaves out.
+ */
+function countedKeyOf(read: InUseRead, run: RunInfo, leaveOut: RunLeaveOut | undefined): string | null {
+  const at = issueOf(run);
+  if (at === null) return `run:${run.id}`;
+  const item = itemOfIssue(read, at);
+  if (item === undefined) return `issue:${at.repo}#${at.issue}`;
+  return item.id === leaveOut?.item ? null : item.id;
 }
 
 /**
@@ -61,13 +71,12 @@ function itemOfRun(read: InUseRead, run: RunInfo): BoardItem | undefined {
 export function inUse(read: InUseRead, leaveOut?: RunLeaveOut): number {
   const counted = new Set<string>();
   for (const item of read.items) {
-    if (item.id === leaveOut?.item) continue;
-    if (holdsByItem(item, read)) counted.add(item.id);
+    if (item.id !== leaveOut?.item && holdsByItem(item, read)) counted.add(item.id);
   }
   for (const run of read.runs) {
     if (finished(run) || run.id === leaveOut?.runId) continue;
-    const item = itemOfRun(read, run);
-    counted.add(item === undefined || item.id === leaveOut?.item ? `run:${run.id}` : item.id);
+    const key = countedKeyOf(read, run, leaveOut);
+    if (key !== null) counted.add(key);
   }
   return counted.size;
 }

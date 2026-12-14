@@ -610,6 +610,75 @@ test('Owner cancels while a restart purpose is left over', async () => {
   assert.equal(await w.keys.get(cancelKey(RUN)), null);
 });
 
+// ---- the cleanup retries after a failed record write or a failed takeover read ----
+
+/** Makes the store's next update answer the failure value, as a store outage does. */
+function failNextUpdate(store: ReturnType<typeof fakeKeyStore>): void {
+  const update = store.update.bind(store);
+  let left = 1;
+  store.update = async (key, fn) => {
+    if (left-- > 0) return { failed: 'store down' };
+    return update(key, fn);
+  };
+}
+
+test('a failed record write keeps the ledger and the cancel entry for the retry', async () => {
+  const w = world();
+  claimAll(w);
+  storeRecord(w);
+  w.keys.values.set(cancelKey(RUN), { purpose: 'restart', nonce: 'n1' });
+  const store = trackedStore(w, ledgerOf(w, ALL_INTENTS));
+  failNextUpdate(w.keys);
+  await assert.rejects(releaseOnCancel(w.deps, store, w.keys, RUN, undefined), /store down/);
+  assert.deepEqual(store.value, ledgerOf(w, ALL_INTENTS));
+  assert.deepEqual(await w.keys.get(cancelKey(RUN)), { purpose: 'restart', nonce: 'n1' });
+  assert.equal(await releaseOnCancel(w.deps, store, w.keys, RUN, undefined), 'kept');
+  assert.equal(store.value, null);
+  assert.equal(await w.keys.get(cancelKey(RUN)), null);
+  assert.equal(w.gh.writes().length, 1);
+});
+
+test('a takeover read that throws keeps the claim evidence for the retry', async () => {
+  const w = world();
+  claimAll(w);
+  storeRecord(w);
+  w.keys.values.set(cancelKey(RUN), { purpose: 'restart', nonce: 'n1' });
+  const store = trackedStore(w, ledgerOf(w, ALL_INTENTS));
+  const readFile = w.deps.readFile;
+  let fail = true;
+  w.deps.readFile = async (path) => {
+    if (fail && path.startsWith(TEMPLATES)) throw new Error('template unreadable');
+    return readFile(path);
+  };
+  await assert.rejects(releaseOnCancel(w.deps, store, w.keys, RUN, undefined), /template unreadable/);
+  assert.deepEqual(store.value, ledgerOf(w, ALL_INTENTS));
+  assert.deepEqual(await w.keys.get(cancelKey(RUN)), { purpose: 'restart', nonce: 'n1' });
+  fail = false;
+  assert.equal(await releaseOnCancel(w.deps, store, w.keys, RUN, undefined), 'kept');
+  assert.equal(store.value, null);
+  assert.equal(await w.keys.get(cancelKey(RUN)), null);
+  assert.equal(w.gh.writes().length, 1);
+  assert.match(w.gh.writes()[0]!, /^issue comment 1 --repo \S+ --body Taken over by the owner\./);
+});
+
+test('a released cancel records its purpose before the entry is deleted, and the retry resumes', async () => {
+  const w = world();
+  claimAll(w);
+  storeRecord(w);
+  w.keys.values.set(cancelKey(RUN), { purpose: 'released', nonce: NONCE });
+  const store = trackedStore(w, ledgerOf(w, ALL_INTENTS));
+  failNextUpdate(w.keys);
+  await assert.rejects(releaseOnCancel(w.deps, store, w.keys, RUN, cancelReason('released', NONCE)), /store down/);
+  assert.deepEqual(w.gh.writes(), Object.values(writeLines(w)));
+  assert.notEqual(store.value, null);
+  assert.deepEqual(await w.keys.get(cancelKey(RUN)), { purpose: 'released', nonce: NONCE });
+  assert.equal(await releaseOnCancel(w.deps, store, w.keys, RUN, cancelReason('released', NONCE)), 'released');
+  assert.deepEqual(w.gh.writes(), Object.values(writeLines(w)));
+  assert.equal((await recordAt(w)).cancelPurpose, 'released');
+  assert.equal(await w.keys.get(cancelKey(RUN)), null);
+  assert.equal(store.value, null);
+});
+
 // ---- onEnd ----
 
 test('onEndAction releases a cancelled run, deletes the ledger of a completed, stopped or skipped one, and keeps it otherwise', () => {

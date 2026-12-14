@@ -19,7 +19,7 @@ import { decodeLedger, emptyLedger, ledgerKey } from '../../../src/conductor/lib
 import { patchRecord, recordOf } from '../../../src/conductor/lib/run-record.mts';
 import { taskRun } from '../../../src/conductor/task-run.mts';
 import { boardState, type FakeBoardState, type FakePr, fakeGitHub } from './fake-github.mts';
-import { fakeCaller, fakeClock, fakeKeyStore, fakeStore } from './fakes.mts';
+import { fakeCaller, fakeClock, fakeKeyStore } from './fakes.mts';
 
 export interface Script {
   /** By op name, e.g. `turn-1`, `switch-1`. */
@@ -77,7 +77,7 @@ async function answer(op: Named, store: LedgerStore, script: Script, state?: Dri
     case 'step':
       return op.run(state?.io ?? NO_IO);
     case 'owned':
-      return runOwned(store, op.guard, op.check, op.intent, op.write, op.record, stateWriterOf(state, op));
+      return runOwned(store, op.guard, op.check, op.intent, op.write, op.record, stateWriterOf(state, op), state?.io);
     case 'agent':
       return scripted(script.agent, op.name);
     case 'ask':
@@ -234,8 +234,8 @@ export interface RunWorld {
   thread: ShownThread;
   deps: Deps;
   input: RunInput;
-  /** The ledger's store. */
-  store: ReturnType<typeof fakeStore>;
+  /** The run's ledger, bound to the same claim entry its steps see. */
+  store: LedgerStore;
   /** The workflow store a step and an owned write see, where the run record and the cancel entries live. */
   keys: ReturnType<typeof fakeKeyStore>;
   /** The board's runs, as this world's run list reports them. */
@@ -329,7 +329,8 @@ export function runWorld(): RunWorld {
     t3Home: '/t3',
     templatesDir: TEMPLATES,
   };
-  return { state, gh, t3, git, thread, deps, input, store: fakeStore(), keys: fakeKeyStore(), runs: [] };
+  const keys = fakeKeyStore();
+  return { state, gh, t3, git, thread, deps, input, store: keyLedger(keys, ledgerKey(RUN_ID)), keys, runs: [] };
 }
 
 /** Drives the world's run with `script`, and with `journal` when it replays. */
@@ -423,7 +424,7 @@ export function careWorld(pr: FakePr = carePr()): RunWorld {
 // ---- the board a tick drives: pools, runs and store ----
 
 /** The primitives the fake can be told to fail; a failure comes back as `{ failed }`, never as a pause. */
-export type FailName = 'runs' | 'start' | 'cancel' | 'signal' | 'store';
+export type FailName = 'runs' | 'start' | 'cancel' | 'cancel-false' | 'signal' | 'store';
 
 /** A run as the fake lists it and as its end is recorded; `cancelled` is outside `RunEnd`. */
 export type FakeEnd = RunEnd | { outcome: 'cancelled'; reason: string };
@@ -697,18 +698,30 @@ const FAILING_STORE: Store = {
 };
 
 function ledgerOf(world: BoardWorld, co: Co): LedgerStore {
-  const key = ledgerKey(co.id);
+  return keyLedger(world.store, ledgerKey(co.id));
+}
+
+/** Whether the value is a store's failure value. */
+function isFailureValue(value: unknown): value is { failed: string } {
+  return typeof value === 'object' && value !== null && typeof (value as { failed?: unknown }).failed === 'string';
+}
+
+/** A ledger store over one key of a JSON store: the same entry the steps' store reads and writes. */
+export function keyLedger(store: Store, key: string): LedgerStore {
   return {
     async read() {
-      const value = await world.store.get(key);
-      return value === null ? null : decodeLedger(value);
+      const value = await store.get(key);
+      return value === null || isFailureValue(value) ? null : decodeLedger(value);
     },
     async update(f) {
-      const value = await world.store.update(key, (prev) => f(prev === null ? emptyLedger() : decodeLedger(prev)));
+      const value = await store.update(key, (prev) =>
+        f(prev === null || isFailureValue(prev) ? emptyLedger() : decodeLedger(prev)),
+      );
+      if (isFailureValue(value)) throw new Error(value.failed);
       return decodeLedger(value);
     },
     async remove() {
-      await world.store.delete(key);
+      await store.delete(key);
     },
   };
 }
@@ -905,6 +918,10 @@ function cancelHandler({ world, co }: StepCtx, op: Op): void {
     setLast(co, { failed: 'cancel failed' });
     return;
   }
+  if (world.failures.has('cancel-false')) {
+    setLast(co, false);
+    return;
+  }
   const run = world.runs.get(o.runId);
   if (run === undefined) {
     setLast(co, { failed: `no run ${o.runId}` });
@@ -941,7 +958,7 @@ function skipHandler({ world, co }: StepCtx, op: Op): void {
 async function ownedHandler({ world, co }: StepCtx, op: Op): Promise<void> {
   const o = op as Extract<Op, { op: 'owned' }>;
   const state = stateWriterOf({ io: ioOf(world), runId: co.id }, o);
-  setLast(co, await runOwned(ledgerOf(world, co), o.guard, o.check, o.intent, o.write, o.record, state));
+  setLast(co, await runOwned(ledgerOf(world, co), o.guard, o.check, o.intent, o.write, o.record, state, ioOf(world)));
 }
 
 function answered<T>(table: Record<string, T> | undefined, name: string): T {

@@ -43,8 +43,8 @@ export async function readCancelEntry(store: Store, runId: string): Promise<Canc
 }
 
 /**
- * The tick's cancel: writes and reads back the entry, cancels with `project-conductor <purpose> <nonce>` and, when
- * the cancel call fails, deletes the entry. True only when the run was reached.
+ * The tick's cancel: writes and reads back the entry, cancels with `project-conductor <purpose> <nonce>` and, unless
+ * the call confirms it reached the target, deletes the entry again. True only on a confirmed cancel.
  */
 export function* cancelWith(
   name: string,
@@ -61,7 +61,7 @@ export function* cancelWith(
   });
   if (recorded !== true) return false;
   const cancelled = yield* cancelRun(`${name}-cancel`, { runId, reason: cancelReason(purpose, nonce) });
-  if (typeof cancelled === 'boolean') return cancelled;
+  if (cancelled === true) return true;
   yield* step(`${name}-cleanup`, async (io) => {
     await io.store.delete(key);
     return null;

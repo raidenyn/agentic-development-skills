@@ -60,6 +60,16 @@ test('cancelWith writes the entry, cancels with the purpose and nonce, and delet
   assert.deepEqual(await w.store.get(cancelKey(RUN)), { purpose: 'released', nonce: 'n1' });
 });
 
+test('a cancel the engine does not confirm gives false and removes the entry', async () => {
+  const w = boardWorld();
+  w.runs.set(RUN, fakeRun());
+  w.failures.add('cancel-false');
+  const { scripts } = await driveBoard(w, [cancelScript()]);
+  assert.deepEqual(scripts[0]?.end, { outcome: 'skipped', reason: 'not cancelled' });
+  assert.equal(w.runs.get(RUN)?.end, null);
+  assert.equal(await w.store.get(cancelKey(RUN)), null);
+});
+
 test('a failed cancel call gives false and removes the entry', async () => {
   const w = boardWorld();
   w.runs.set(RUN, fakeRun());

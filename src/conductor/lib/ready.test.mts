@@ -131,6 +131,20 @@ test('leaveOut leaves out the run and its item', () => {
   assert.equal(inUse(read, { runId: own.id, item: claimed.id }), 0);
 });
 
+test('a run of the item left out is left out too', () => {
+  const claimed = item({ number: 7, assigned: true, runThread: 'thread-7' });
+  const own = run({ title: 'o/r#7 attempt 1', tags: ['board'] });
+  const again = run({ id: 'run-again', title: 'o/r#7 attempt 2', tags: ['board'] });
+  const read = { items: [claimed], threads: live([['thread-7', 'live']]), runs: [own, again], agent: AGENT };
+  assert.equal(inUse(read, { item: claimed.id }), 0);
+});
+
+test('several runs of one absent issue count once', () => {
+  const first = run({ title: 'o/r#99 attempt 1' });
+  const second = run({ id: 'run-other', title: 'o/r#99 attempt 1', key: 'o/r#99 attempt 1 ready x' });
+  assert.equal(inUse({ items: [], threads: live([]), runs: [first, second], agent: AGENT }), 1);
+});
+
 /** A board whose only item is the fixture issue 1, Ready at `READY`. */
 function board() {
   const state = boardState();

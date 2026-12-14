@@ -432,6 +432,33 @@ function toComment(raw) {
   };
 }
 
+const LABELS = `query($owner: String!, $name: String!, $n: Int!, $cursor: String) {
+  repository(owner: $owner, name: $name) { issue(number: $n) {
+    labels(first: 100, after: $cursor) {
+      totalCount pageInfo { hasNextPage endCursor } nodes { name } } } }
+}`;
+
+/**
+ * Every label of the issue, every page: the guard's full read for an item whose one-page board read may hide a label.
+ * Null when the read fails or a page claims more without a cursor, so the caller can refuse rather than guess.
+ */
+export async function readAllLabels(gh, repo, issue) {
+  const name = 'gh api graphql';
+  const [owner, repoName] = splitRepo(repo);
+  const names = [];
+  let cursor = null;
+  for (;;) {
+    const args = ['api', 'graphql', '-f', `query=${LABELS}`, '-f', `owner=${owner}`, '-f', `name=${repoName}`];
+    const page = cursor === null ? args : [...args, '-f', `cursor=${cursor}`];
+    const labels = decodeGraphql(name, await gh([...page, '-F', `n=${issue}`])).repository?.issue?.labels;
+    if (!Array.isArray(labels?.nodes)) return null;
+    names.push(...labels.nodes.map((node) => String(node.name)));
+    if (labels.pageInfo?.hasNextPage !== true) return names;
+    if (typeof labels.pageInfo.endCursor !== 'string' || labels.pageInfo.endCursor === '') return null;
+    cursor = labels.pageInfo.endCursor;
+  }
+}
+
 /** The issue's comments, or null when they cannot be read or a full page may hide more. */
 export async function readComments(deps, repo, issue) {
   const r = await deps.gh(['api', `repos/${repo}/issues/${issue}/comments?per_page=${COMMENTS_PAGE}`]);

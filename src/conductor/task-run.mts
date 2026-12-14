@@ -6,7 +6,7 @@ import {
   VIEW_FIELDS,
   viewPullRequest,
 } from './lib/advance.mts';
-import { assignOp, factsOp, holdChannel, judgeLook, ownedOp, readLook, turnGuard } from './lib/claim.mts';
+import { assignOp, factsOp, holdChannel, judgeLook, NO_SLOT, ownedOp, readLook, turnGuard } from './lib/claim.mts';
 import { readLedger } from './lib/ledger.mts';
 import { agent, ask, named, owned, prWait, skip, sleep, step, stopRun, wait, within } from './lib/ops.mts';
 import { postTakeover } from './lib/owner.mts';
@@ -104,7 +104,7 @@ function* transition(s: RunState, name: string, t: Transition, value?: string): 
     t === 'assign' ? assignOp(name, s.facts!, done, s.deps, s.input) : ownedOp(name, t, s.facts!, done, s.deps, value);
   if (t === 'run-thread' && value !== undefined) op.runRecord = { threadId: value };
   const r = yield* owned(op);
-  if (!isDone(r)) return yield* stopRun(s.runId, r.detail, 'guard');
+  if (!isDone(r)) return r.detail === NO_SLOT ? yield* skip(r.detail) : yield* stopRun(s.runId, r.detail, 'guard');
   s.done.push(value === undefined ? { t } : { t, value });
   return null;
 }
@@ -124,7 +124,7 @@ function* lookAndClaim(s: RunState): Generator<Op, true | RunEnd, unknown> {
     return { ...judged, count, max: read.settings.settings.maxParallel ?? 1 };
   });
   if (!look.ok) return yield* stopRun(runId, look.reason, 'before-claim');
-  if (look.count >= look.max) return yield* skip('no free slot');
+  if (look.count >= look.max) return yield* skip(NO_SLOT);
   s.facts = look.facts;
   const recorded = yield* owned(factsOp(look.facts));
   if (!isDone(recorded)) return yield* stopRun(runId, recorded.detail, 'before-claim');

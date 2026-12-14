@@ -4,6 +4,7 @@ import {
   assignAgent,
   createBranch,
   launchKeyThreads,
+  readAllLabels,
   readBack,
   readBoard,
   readReadmeById,
@@ -15,10 +16,11 @@ import {
 } from './board.mts';
 import { fail } from './github.mts';
 import { emptyLedger } from './ledger.mts';
-import { launchKey, branchName } from './run-key.mts';
+import { launchKey, branchName, runKey } from './run-key.mts';
 import { answerBrief, applyBrief, continueBrief, loadTemplates, startBrief } from './messages.mts';
 import { resolveCell } from './models.mts';
 import { findPullRequest } from './pr.mts';
+import { readInUse } from './ready.mts';
 import { environmentId, threadShow } from './server.mts';
 import { gapMessage, namesServer, parseSettings } from './settings.mts';
 import {
@@ -46,6 +48,7 @@ import type {
   GuardRead,
   HoldCheck,
   Intent,
+  Io,
   JudgedGuard,
   LookBase,
   LookCheck,
@@ -433,9 +436,14 @@ function ownQuestionLabel(ledger: Ledger): boolean {
   return state === 'adding' || state === 'own';
 }
 
-/** Whether the issue's `blocked` holds the run: not the run's own question label and not the restart's own label. */
+/**
+ * Whether the issue's `blocked` holds the run: not the run's own question label and not the restart's own label. An
+ * incomplete label list is never read as "no blocked": a caller that has not resolved it refuses the turn.
+ */
 export function heldByLabel(item: BoardItem, ledger: Ledger): boolean {
-  if (!item.content.labels.nodes.some((l) => l.name === BLOCKED)) return false;
+  const labels = item.content.labels;
+  if (labels.totalCount > labels.nodes.length) return true;
+  if (!labels.nodes.some((l) => l.name === BLOCKED)) return false;
   if (ledger.restartLabel === 'held') return false;
   return !ownQuestionLabel(ledger);
 }
@@ -455,6 +463,21 @@ async function claimGuard(
   return { outcome, read };
 }
 
+/**
+ * The item with every label when the guard's one-page read cut the list; null when the full read fails, so the caller
+ * refuses the turn rather than guessing that `blocked` is absent.
+ */
+async function withAllLabels(deps: Deps, facts: ClaimFacts, item: BoardItem): Promise<BoardItem | null> {
+  const labels = item.content.labels;
+  if (labels.totalCount <= labels.nodes.length) return item;
+  const names = await readAllLabels(deps.gh, facts.repo, facts.issue).catch(() => null);
+  if (names === null) return null;
+  return {
+    ...item,
+    content: { ...item.content, labels: { totalCount: names.length, nodes: names.map((name) => ({ name })) } },
+  };
+}
+
 /** The guard with the read it judged; with `hold` a `blocked` label outside the pool answers `{ kind: 'hold' }`. */
 export async function guarded(
   deps: Deps,
@@ -465,10 +488,10 @@ export async function guarded(
 ): Promise<{ outcome: GuardOutcome; read: GuardRead }> {
   const found = await claimGuard(deps, facts, done, current);
   const item = found.outcome.kind === 'pass' ? found.outcome.item : null;
-  if (hold !== undefined && item !== null && heldByLabel(item, hold.ledger ?? emptyLedger())) {
-    return { outcome: { kind: 'hold' }, read: found.read };
-  }
-  return found;
+  if (hold === undefined || item === null) return found;
+  const labelled = await withAllLabels(deps, facts, item);
+  const held = labelled === null || heldByLabel(labelled, hold.ledger ?? emptyLedger());
+  return held ? { outcome: { kind: 'hold' }, read: found.read } : found;
 }
 
 /** Rereads the item, the issue and the readme, and judges them against the facts and the done transitions. */
@@ -559,9 +582,10 @@ export async function runOwned(
   write: () => Promise<void>,
   record?: (l: Ledger) => Ledger,
   writeState?: StateWriter,
+  io?: Io,
 ): Promise<OwnedResult> {
   const ledger = (await store.read()) ?? emptyLedger();
-  const read = await guard(ledger);
+  const read = await guard(ledger, io);
   if (read.kind === 'fail') return { action: 'stop', detail: read.reason };
   if (read.kind === 'merged') return { action: 'merged', detail: String(read.number) };
   const decided = check(ledger, read.item);
@@ -600,9 +624,30 @@ function withAssignees(read: LookBase, item: BoardItem, logins: string[]): LookB
   return { ...read, items: [{ ...item, content: { ...item.content, assignees } }] };
 }
 
-/** Admission on one fresh read, with the assignment counted as not made when its intent is recorded, then the guard. */
+/** The reason of a run refused admission, from the look or from the recount at the first claim write. */
+export const NO_SLOT = 'no free slot';
+/** The claim transitions; a run that recorded one of them is already taking its slot. */
+const CLAIM_TRANSITIONS: Transition[] = ['assign', 'status', 'attempt', 'phase', 'branch'];
+
+/** Whether the board holds no free slot on a fresh recount, leaving out this run's item. */
+async function boardIsFull(
+  deps: Deps,
+  io: Io,
+  read: LookBase,
+  facts: ClaimFacts,
+  input: OrdinaryInput,
+): Promise<boolean> {
+  const max = read.settings.settings.maxParallel ?? 1;
+  return (await readInUse(deps, io, input.board, [runKey(input)], { item: facts.itemId })) >= max;
+}
+
+/**
+ * Admission on one fresh read, with the assignment counted as not made when its intent is recorded, then the guard.
+ * With the step's `io` it recounts the slots here too: a run paused after its look replays that result, so only a
+ * fresh count at the first claim write keeps it from claiming past `maxParallel`.
+ */
 function assignGuard(deps: Deps, facts: ClaimFacts, done: readonly Done[], spec: TransitionSpec, input: OrdinaryInput) {
-  return async (ledger: Ledger): Promise<ClaimGuardOutcome> => {
+  return async (ledger: Ledger, io?: Io): Promise<ClaimGuardOutcome> => {
     const read = await readAdmission(deps, input);
     const item = itemOf(read);
     const own =
@@ -611,6 +656,10 @@ function assignGuard(deps: Deps, facts: ClaimFacts, done: readonly Done[], spec:
       holds('assignees', snapshotOf(item, []), spec.target, null);
     const refused = admission(own ? withAssignees(read, item, facts.before.assignees) : read, input, facts);
     if (refused !== null) return { kind: 'fail', reason: refused };
+    const claiming = CLAIM_TRANSITIONS.some((t) => ledger.intents.includes(t));
+    if (!claiming && io !== undefined && (await boardIsFull(deps, io, read, facts, input))) {
+      return { kind: 'fail', reason: NO_SLOT };
+    }
     const judged = judgeGuard(guardReadOf(read), facts, done, asCurrent(spec));
     return judged.ok ? { kind: 'pass', item: judged.item } : { kind: 'fail', reason: judged.reason };
   };

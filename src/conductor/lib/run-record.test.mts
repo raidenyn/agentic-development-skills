@@ -189,7 +189,7 @@ test('Stopped run, ledger gone: the record keeps the attempt, the claim state, t
   };
   const d = await driveWorld(w, CLOSED);
   assert.equal(d.end?.outcome, 'stopped');
-  assert.equal(w.store.value, null);
+  assert.equal(await w.store.read(), null);
   const r = await recordOf(w);
   assert.equal(r?.attempt, 1);
   assert.equal(r?.claim, 'complete');

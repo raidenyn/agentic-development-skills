@@ -15,7 +15,7 @@ import {
 import { cancelKey, purposeOf, readCancelEntry } from './cancel.mjs';
 import { decodeJson } from './github.mjs';
 import { postTakeover } from './owner.mjs';
-import { patchRecord, readRecord } from './run-record.mjs';
+import { patchRecordRequired, readRecord } from './run-record.mjs';
 import { environmentId } from './server.mjs';
 import { namesServer, parseSettings } from './settings.mjs';
 import {
@@ -477,17 +477,12 @@ async function releaseClaim(deps, store, ledger) {
   const facts = ledger?.facts ?? null;
   const plan = ledger === null || facts === null ? NOTHING : await planOf(deps, ledger, facts);
   if (plan.kind === 'keep' && plan.keepLedger) return 'kept-ledger';
-  if (plan.kind !== 'release') {
-    await store.remove();
-    return plan.kind === 'keep' ? 'kept' : 'nothing';
-  }
+  if (plan.kind !== 'release') return plan.kind === 'keep' ? 'kept' : 'nothing';
   const withBaseline =
     ledger.release.baseline !== null
       ? ledger
       : await store.update((l) => ({ ...l, release: { ...l.release, baseline: plan.baseline } }));
-  if (!(await releaseAll(deps, store, withBaseline, plan.writes))) return 'kept-ledger';
-  await store.remove();
-  return 'released';
+  return (await releaseAll(deps, store, withBaseline, plan.writes)) ? 'released' : 'kept-ledger';
 }
 
 /** The takeover record of an owner's cancel, when the run holds a claim; the record's owner mark lands first. */
@@ -505,15 +500,18 @@ async function postOwnerTakeover(deps, records, runId, ledger) {
   );
 }
 
-/** A cancel that never releases: the claim is kept, the record names its purpose, and the ledger goes. */
+/**
+ * A cancel that never releases: the record names its purpose or the owner's mark (both throws on a failed store write),
+ * the takeover record is posted while the claim evidence is still in place, and only then do the ledger and the entry go.
+ */
 async function keepClaim(deps, store, records, runId, ledger, purpose) {
-  await store.remove();
   if (purpose !== null) {
-    await patchRecord(records, runId, { cancelPurpose: purpose });
+    await patchRecordRequired(records, runId, { cancelPurpose: purpose });
   } else {
-    await patchRecord(records, runId, { ownerCancel: true });
+    await patchRecordRequired(records, runId, { ownerCancel: true });
     await postOwnerTakeover(deps, records, runId, ledger);
   }
+  await store.remove();
   await records.delete(cancelKey(runId));
   return 'kept';
 }
@@ -529,8 +527,10 @@ export async function releaseOnCancel(deps, store, records, runId, reason) {
   const purpose = purposeOf(await readCancelEntry(records, runId), reason);
   if (purpose !== 'released') return keepClaim(deps, store, records, runId, ledger, purpose);
   const outcome = await releaseClaim(deps, store, ledger);
+  // The purpose is recorded before the entry and the ledger go, so a failed write leaves a retry its reason.
+  await patchRecordRequired(records, runId, { cancelPurpose: purpose });
+  if (outcome !== 'kept-ledger') await store.remove();
   await records.delete(cancelKey(runId));
-  await patchRecord(records, runId, { cancelPurpose: purpose });
   return outcome;
 }
 
