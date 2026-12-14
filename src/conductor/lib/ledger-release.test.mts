@@ -113,7 +113,9 @@ function world(...clock: string[]): World {
     readFile: async (path) =>
       path.endsWith('environment-id') ? 'env-1\n' : path.startsWith(TEMPLATES) ? readFile(path, 'utf8') : '',
     now: fakeClock(...(clock.length > 0 ? clock : ['2026-12-13T04:59:00Z'])),
-    stat: async () => ({ isFile: true, uid: 0, mode: 0o600 }),
+    open: async () => {
+      throw new Error('no secret file');
+    },
     uid: 0,
     t3Home: '/t3',
     templatesDir: TEMPLATES,

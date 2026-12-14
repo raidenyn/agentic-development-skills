@@ -26,10 +26,13 @@ async function setup(t: TestContext) {
   state.repo.nameWithOwner = 'o/r';
   state.item.issue.number = 7;
   state.item.fields.status = { name: 'Ready', updatedAt: '2026-12-13T04:00:00Z' };
-  // The files the secret command reads and writes, and the standard input it may read.
-  const files = new Map<string, string>();
-  const wrote: { path: string; data: string; mode: number }[] = [];
+  // The files the secret command reads and writes, the standard input it may read, and the failures to raise.
+  const files = new Map<string, { data: string; mode: number }>();
+  const wrote: { path: string; data: string; mode: number; exclusive: boolean }[] = [];
+  const renamed: { from: string; to: string }[] = [];
+  const removed: string[] = [];
   const stdin = { text: '' };
+  const faults = { stat: null as NodeJS.ErrnoException | null, rename: null as NodeJS.ErrnoException | null };
   const deps = {
     gh: fakeGitHub(state),
     t3,
@@ -38,23 +41,47 @@ async function setup(t: TestContext) {
     source,
     out: (s: string) => outs.push(s),
     err: (s: string) => errs.push(s),
-    writeFile: async (path: string, data: string, opts: { mode: number }) => {
-      wrote.push({ path, data, mode: opts.mode });
-      files.set(path, data);
+    writeFile: async (path: string, data: string, opts: { mode: number; exclusive?: boolean }) => {
+      // A file that appeared between the check and the write is refused, as an exclusive create does.
+      if (opts.exclusive === true && files.has(path)) throw fault('EEXIST', path);
+      wrote.push({ path, data, mode: opts.mode, exclusive: opts.exclusive === true });
+      files.set(path, { data, mode: opts.mode });
+    },
+    rename: async (from: string, to: string) => {
+      if (faults.rename !== null) throw faults.rename;
+      renamed.push({ from, to });
+      const file = files.get(from);
+      if (file === undefined) throw fault('ENOENT', from);
+      files.delete(from);
+      files.set(to, file);
+    },
+    remove: async (path: string) => {
+      removed.push(path);
+      files.delete(path);
     },
     stat: async (path: string) => {
-      if (!files.has(path)) throw new Error(`ENOENT: ${path}`);
-      return { isFile: true, uid: 1000, mode: 0o600 };
+      if (faults.stat !== null) throw faults.stat;
+      const file = files.get(path);
+      if (file === undefined) throw fault('ENOENT', path);
+      return { isFile: true, uid: 1000, mode: file.mode };
     },
     now: () => new Date('2026-12-13T07:00:00Z'),
-    random: () => Buffer.from('ab'.repeat(32), 'hex'),
+    random: () => Buffer.from(TEMP_SUFFIX, 'hex'),
     stdin: async () => stdin.text,
   };
   t.after(tmp.cleanup);
-  return { t3, target, outs, errs, deps, files, wrote, stdin };
+  return { t3, target, outs, errs, deps, files, wrote, renamed, removed, stdin, faults };
 }
 
 const SECRET_PATH = '/nowhere/.t3/userdata/secrets/project-conductor-webhook';
+/** The hex this file's fake `random` gives: the secret it generates and the suffix of its replacement's temp file. */
+const TEMP_SUFFIX = 'ab'.repeat(32);
+const TEMP_PATH = `${SECRET_PATH}.${TEMP_SUFFIX}.tmp`;
+
+/** A file-system failure the fakes raise, with the `code` the command reads. */
+function fault(code: string, path: string = SECRET_PATH): NodeJS.ErrnoException {
+  return Object.assign(new Error(`${code}: ${path}`), { code, path });
+}
 
 test('install copies the source and prints the count, then check passes', async (t) => {
   const s = await setup(t);
@@ -136,31 +163,63 @@ test('start refuses a task that is not Ready', async (t) => {
 test('secret writes 32 random bytes as hex with mode 0600 and prints none of it', async (t) => {
   const s = await setup(t);
   assert.equal(await main(['secret'], s.deps), 0);
-  const hex = 'ab'.repeat(32);
-  assert.deepEqual(s.wrote, [{ path: SECRET_PATH, data: hex, mode: 0o600 }]);
-  assert.equal(s.files.get(SECRET_PATH), hex);
+  // One exclusive create, so a file that appears after the check is never written over.
+  assert.deepEqual(s.wrote, [{ path: SECRET_PATH, data: TEMP_SUFFIX, mode: 0o600, exclusive: true }]);
+  assert.deepEqual(s.renamed, []);
+  assert.deepEqual(s.files.get(SECRET_PATH), { data: TEMP_SUFFIX, mode: 0o600 });
   assert.deepEqual(s.errs, []);
-  assert.doesNotMatch(s.outs.join('\n'), new RegExp(hex));
+  assert.doesNotMatch(s.outs.join('\n'), new RegExp(TEMP_SUFFIX));
 });
 
 test('secret refuses an existing file and names --replace, leaving the file unchanged', async (t) => {
   const s = await setup(t);
-  s.files.set(SECRET_PATH, 'an earlier secret');
+  s.files.set(SECRET_PATH, { data: 'an earlier secret', mode: 0o644 });
   assert.equal(await main(['secret'], s.deps), 1);
   assert.match(s.errs.join('\n'), /--replace/);
   assert.deepEqual(s.wrote, []);
-  assert.equal(s.files.get(SECRET_PATH), 'an earlier secret');
+  assert.deepEqual(s.renamed, []);
+  assert.deepEqual(s.files.get(SECRET_PATH), { data: 'an earlier secret', mode: 0o644 });
 });
 
-test('secret --replace replaces an existing file', async (t) => {
+test('secret --replace puts a fresh 0600 file over the old one, never writing into it', async (t) => {
   const s = await setup(t);
-  s.files.set(SECRET_PATH, 'an earlier secret');
+  s.files.set(SECRET_PATH, { data: 'an earlier secret', mode: 0o644 });
   assert.equal(await main(['secret', '--replace'], s.deps), 0);
-  assert.deepEqual(
-    s.wrote.map((w) => w.path),
-    [SECRET_PATH],
-  );
-  assert.equal(s.files.get(SECRET_PATH), 'ab'.repeat(32));
+  // The secret is created in a new 0600 file and renamed over the permissive one, so it is never open to others.
+  assert.deepEqual(s.wrote, [{ path: TEMP_PATH, data: TEMP_SUFFIX, mode: 0o600, exclusive: true }]);
+  assert.deepEqual(s.renamed, [{ from: TEMP_PATH, to: SECRET_PATH }]);
+  assert.deepEqual(s.files.get(SECRET_PATH), { data: TEMP_SUFFIX, mode: 0o600 });
+  assert.equal(s.files.has(TEMP_PATH), false);
+});
+
+test('a replacement that fails keeps the old secret and leaves no temporary file', async (t) => {
+  const s = await setup(t);
+  s.files.set(SECRET_PATH, { data: 'an earlier secret', mode: 0o644 });
+  s.faults.rename = fault('EACCES');
+  assert.equal(await main(['secret', '--replace'], s.deps), 1);
+  assert.match(s.errs.join('\n'), /cannot be replaced/);
+  assert.deepEqual(s.files.get(SECRET_PATH), { data: 'an earlier secret', mode: 0o644 });
+  assert.deepEqual(s.removed, [TEMP_PATH]);
+  assert.equal(s.files.has(TEMP_PATH), false);
+});
+
+test('a file that appears after the check is never overwritten without --replace', async (t) => {
+  const s = await setup(t);
+  // The check sees no file, and the exclusive create then finds one.
+  s.files.set(SECRET_PATH, { data: 'appeared meanwhile', mode: 0o644 });
+  s.faults.stat = fault('ENOENT');
+  assert.equal(await main(['secret'], s.deps), 1);
+  assert.match(s.errs.join('\n'), /--replace/);
+  assert.deepEqual(s.wrote, []);
+  assert.deepEqual(s.files.get(SECRET_PATH), { data: 'appeared meanwhile', mode: 0o644 });
+});
+
+test('a check that fails for another reason is reported, never read as absence', async (t) => {
+  const s = await setup(t);
+  s.faults.stat = fault('EACCES');
+  assert.equal(await main(['secret'], s.deps), 1);
+  assert.match(s.errs.join('\n'), /cannot be checked/);
+  assert.deepEqual(s.wrote, []);
 });
 
 test('secret --stdin stores the owner value with mode 0600 and prints none of it', async (t) => {
@@ -168,7 +227,7 @@ test('secret --stdin stores the owner value with mode 0600 and prints none of it
   const value = 'k'.repeat(40);
   s.stdin.text = `${value}\n`;
   assert.equal(await main(['secret', '--stdin'], s.deps), 0);
-  assert.deepEqual(s.wrote, [{ path: SECRET_PATH, data: value, mode: 0o600 }]);
+  assert.deepEqual(s.wrote, [{ path: SECRET_PATH, data: value, mode: 0o600, exclusive: true }]);
   assert.doesNotMatch(`${s.outs.join('\n')}\n${s.errs.join('\n')}`, new RegExp(value));
 });
 

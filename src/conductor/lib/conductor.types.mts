@@ -690,11 +690,21 @@ export interface FileStat {
   mode: number;
 }
 
-/** The file reads `readSecret` makes, so a test fakes them; the secret stays a Buffer and never becomes text. */
+/** One open file: the identity the checks read and the bytes they accept come from this very handle. */
+export interface OpenedFile {
+  /** The open file's own identity, never the path's, which may name another file by then. */
+  stat(): Promise<FileStat>;
+  /** The whole file's bytes, read from the same handle. */
+  read(): Promise<Buffer>;
+  /** Closes the handle; it never decides whether the read was good. */
+  close(): Promise<void>;
+}
+
+/** The file opens `readSecret` makes, so a test fakes them; the secret stays a Buffer and never becomes text. */
 export interface SecretFiles {
-  stat(path: string): Promise<FileStat>;
-  readFile(path: string): Promise<Buffer>;
-  /** The uid the secret file must belong to: the server's own. */
+  /** Opens the path without following a symbolic link, or throws: `ENOENT` for none, `ELOOP` for a link. */
+  open(path: string): Promise<OpenedFile>;
+  /** The uid the opened file must belong to: the server's own. */
   uid: number;
 }
 
@@ -722,8 +732,8 @@ export interface Deps {
   t3: Caller;
   /** Reads a UTF-8 text file. */
   readFile(path: string): Promise<string>;
-  /** Reads a file's identity: whether it is a regular file, its owner and its mode. */
-  stat(path: string): Promise<FileStat>;
+  /** Opens a file without following a symbolic link, so its identity and its bytes are the same file. */
+  open(path: string): Promise<OpenedFile>;
   /** The uid of the process that runs this workflow: the webhook secret must belong to it. */
   uid: number;
   /** The current time. */
@@ -1189,8 +1199,12 @@ export interface CliDeps {
   source: InstallSource;
   out: (s: string) => void;
   err: (s: string) => void;
-  /** Writes a file with `mode`, creating its folder; a file that was already there gets the mode too. */
-  writeFile(path: string, data: string, opts: { mode: number }): Promise<void>;
+  /** Writes a file with `mode`; `exclusive` refuses a path that already exists. */
+  writeFile(path: string, data: string, opts: { mode: number; exclusive?: boolean }): Promise<void>;
+  /** Moves `from` over `to` in one step, so a reader never sees a half-written file. */
+  rename(from: string, to: string): Promise<void>;
+  /** Removes a file, and is silent when it is already gone. */
+  remove(path: string): Promise<void>;
   /** Reads a file's identity: whether it is a regular file, its owner and its mode. */
   stat(path: string): Promise<FileStat>;
   /** The current time. */

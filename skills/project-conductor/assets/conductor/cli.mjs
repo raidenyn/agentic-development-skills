@@ -1,6 +1,6 @@
 // Generated from src/conductor/cli.mts by scripts/build.mts. Do not edit.
 import { randomBytes } from 'node:crypto';
-import { access, chmod, mkdir, stat, writeFile } from 'node:fs/promises';
+import { access, mkdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { realpathSync } from 'node:fs';
@@ -58,12 +58,28 @@ async function runStart(values, deps) {
   return 0;
 }
 
-/** Whether the path exists; any other answer of `stat` is a failure to write over the file and is not an existence. */
-async function fileExists(path, deps) {
-  return deps.stat(path).then(
-    () => true,
-    () => false,
-  );
+/** The `code` of a file-system error, or null when the failure is not one. */
+function errnoOf(error) {
+  const code = error?.code;
+  return typeof code === 'string' ? code : null;
+}
+
+/** The message of a failure, for a line the owner reads. */
+function messageOf(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** What `secret` found at the secret's path: absent, there, or a failure that must not be read as either. */
+
+/** Whether the secret file is there; only `ENOENT` is absence, and another failure is reported, never written over. */
+async function secretState(path, deps) {
+  try {
+    await deps.stat(path);
+    return 'present';
+  } catch (error) {
+    if (errnoOf(error) === 'ENOENT') return 'absent';
+    return { error: messageOf(error) };
+  }
 }
 
 /** The secret to store: 32 random bytes as hex, or the value the owner pipes in; null when the value is too short. */
@@ -77,18 +93,56 @@ async function secretValue(values, deps) {
   return value;
 }
 
+/** A secret no file holds yet: one exclusive create with mode 0600, so a file that appeared meanwhile is not replaced. */
+async function createSecret(path, secret, deps) {
+  try {
+    await deps.writeFile(path, secret, { mode: 0o600, exclusive: true });
+  } catch (error) {
+    if (errnoOf(error) === 'EEXIST') {
+      deps.err(`${path} already exists; use --replace to replace it`);
+      return 1;
+    }
+    deps.err(`the secret file cannot be written: ${messageOf(error)}`);
+    return 1;
+  }
+  deps.out(`wrote ${path}`);
+  return 0;
+}
+
+/**
+ * A replaced secret: a fresh 0600 file renamed over the old one, so the secret never lands in a file whose mode is
+ * still open to others, and a replacement that fails leaves the old file as it was.
+ */
+async function replaceSecret(path, secret, deps) {
+  const temp = `${path}.${deps.random().toString('hex')}.tmp`;
+  try {
+    await deps.writeFile(temp, secret, { mode: 0o600, exclusive: true });
+    await deps.rename(temp, path);
+  } catch (error) {
+    await deps.remove(temp).catch(() => null);
+    deps.err(`the secret file cannot be replaced: ${messageOf(error)}`);
+    return 1;
+  }
+  deps.out(`wrote ${path}`);
+  return 0;
+}
+
 /** `secret`: writes the webhook secret with mode 0600 and prints none of it; an existing file needs `--replace`. */
 async function runSecret(values, deps) {
   const path = secretPath(t3Home(deps.env, deps.home));
-  if ((await fileExists(path, deps)) && values.replace !== true) {
+  const state = await secretState(path, deps);
+  if (typeof state === 'object') {
+    deps.err(`the secret file cannot be checked: ${state.error}`);
+    return 1;
+  }
+  const replace = values.replace === true;
+  if (state === 'present' && !replace) {
     deps.err(`${path} already exists; use --replace to replace it`);
     return 1;
   }
   const secret = await secretValue(values, deps);
   if (secret === null) return 1;
-  await deps.writeFile(path, secret, { mode: 0o600 });
-  deps.out(`wrote ${path}`);
-  return 0;
+  return replace ? replaceSecret(path, secret, deps) : createSecret(path, secret, deps);
 }
 
 async function dispatch(command, values, deps) {
@@ -160,10 +214,11 @@ function realCliDeps() {
     err: (s) => process.stderr.write(`${s}\n`),
     writeFile: async (path, data, opts) => {
       await mkdir(dirname(path), { recursive: true });
-      await writeFile(path, data, opts);
-      // `mode` applies only to a new file, so a replaced secret gets its mode back as well.
-      await chmod(path, 0o600);
+      // Mode 0600 is the file's from its creation, so a replaced secret is never briefly open to others.
+      await writeFile(path, data, { mode: opts.mode, flag: opts.exclusive === true ? 'wx' : 'w' });
     },
+    rename: (from, to) => rename(from, to),
+    remove: (path) => rm(path, { force: true }),
     stat: async (path) => {
       const file = await stat(path);
       return { isFile: file.isFile(), uid: file.uid, mode: file.mode };

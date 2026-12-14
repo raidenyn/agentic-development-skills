@@ -1,8 +1,10 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { constants } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { join } from 'node:path';
 import type {
-  Deps,
   FileStat,
+  OpenedFile,
   SecretFiles,
   SecretRead,
   Store,
@@ -29,36 +31,53 @@ export function secretPath(home: string): string {
   return join(home, 'userdata', 'secrets', SECRET_FILE);
 }
 
-/** The file reads `readSecret` makes of the tool's deps, so the tick reads the secret with no extra seam. */
-export function secretFiles(deps: Deps): SecretFiles {
+/** The `code` of a file-system error, or null when the failure is not one. */
+function codeOf(error: unknown): string | null {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  return typeof code === 'string' ? code : null;
+}
+
+/**
+ * Opens `path` without following a symbolic link: `O_NOFOLLOW` refuses a link to an otherwise eligible file, and the
+ * identity the checks read with `stat` and the bytes they accept with `read` come from this one handle.
+ */
+export async function openSecretFile(path: string): Promise<OpenedFile> {
+  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
   return {
-    stat: (path) => deps.stat(path),
-    // The secret is hex or a value the owner typed, so its UTF-8 round trip is its bytes; it stays in this module.
-    readFile: async (path) => Buffer.from(await deps.readFile(path), 'utf8'),
-    uid: deps.uid,
+    stat: async () => {
+      const file = await handle.stat();
+      return { isFile: file.isFile(), uid: file.uid, mode: file.mode };
+    },
+    read: () => handle.readFile(),
+    close: () => handle.close(),
   };
 }
 
 /**
- * The secret file's bytes, or why they cannot be used: the file is missing, is not a regular file, belongs to another
- * user, or has any group or other permission bit.
+ * The secret file's bytes, or why they cannot be used: the file is missing, is a symbolic link, is not a regular file,
+ * belongs to another user, or has any group or other permission bit. The file that is checked is the one that is read,
+ * so a path that changes after the checks cannot supply the secret.
  */
 export async function readSecret(files: SecretFiles, home: string): Promise<SecretRead> {
-  const path = secretPath(home);
-  let stat: FileStat;
+  let file: OpenedFile;
   try {
-    stat = await files.stat(path);
-  } catch {
-    return { ok: false, reason: 'the webhook secret file is missing' };
+    file = await files.open(secretPath(home));
+  } catch (error) {
+    if (codeOf(error) === 'ELOOP') return { ok: false, reason: 'the webhook secret file is a symbolic link' };
+    if (codeOf(error) === 'ENOENT') return { ok: false, reason: 'the webhook secret file is missing' };
+    return { ok: false, reason: 'the webhook secret file cannot be opened' };
   }
-  if (!stat.isFile) return { ok: false, reason: 'the webhook secret file is not a regular file' };
-  if (stat.uid !== files.uid) return { ok: false, reason: 'the webhook secret file is not owned by this user' };
-  if ((stat.mode & 0o077) !== 0)
-    return { ok: false, reason: 'the webhook secret file is open to group or other users' };
   try {
-    return { ok: true, secret: await files.readFile(path) };
+    const stat: FileStat = await file.stat();
+    if (!stat.isFile) return { ok: false, reason: 'the webhook secret file is not a regular file' };
+    if (stat.uid !== files.uid) return { ok: false, reason: 'the webhook secret file is not owned by this user' };
+    if ((stat.mode & 0o077) !== 0)
+      return { ok: false, reason: 'the webhook secret file is open to group or other users' };
+    return { ok: true, secret: await file.read() };
   } catch {
     return { ok: false, reason: 'the webhook secret file cannot be read' };
+  } finally {
+    await file.close().catch(() => null);
   }
 }
 
@@ -122,7 +141,9 @@ export function accept(headers: Record<string, unknown>, body: string, now: Date
   if (closedAt === null) return { ok: false, reason: 'the delivery has no closing time' };
   const time = Date.parse(closedAt);
   if (Number.isNaN(time)) return { ok: false, reason: 'the delivery closing time is not a valid time' };
-  if (now.getTime() - time > AGE_LIMIT_MS) return { ok: false, reason: 'the delivery is older than 10 minutes' };
+  const age = now.getTime() - time;
+  if (age < 0) return { ok: false, reason: 'the delivery closing time is in the future' };
+  if (age > AGE_LIMIT_MS) return { ok: false, reason: 'the delivery is older than 10 minutes' };
   const repo = repoOf(payload);
   if (repo === null) return { ok: false, reason: 'the delivery names no repository' };
   const delivery = headerOf(headers, 'x-github-delivery');
@@ -163,15 +184,22 @@ function lastTick(prev: unknown): number | null {
   return Number.isNaN(time) ? null : time;
 }
 
+/** The store's failure value, or null when the value is a real answer. */
+function failureOf(value: unknown): string | null {
+  const failed = (value as { failed?: unknown } | null)?.failed;
+  return typeof failed === 'string' ? failed : null;
+}
+
 /**
  * One atomic update of the hook's entry, made only after the secret, the signature, the filter and the age passed: a
  * delivery within 120 seconds after the last one of that hook that started a tick is coalesced, and any other records
- * its time and goes on as a tick. A store that does not take the update never swallows a delivery: it goes on.
+ * its time and goes on as a tick. A store that does not take the update — by throwing or by answering its failure
+ * value — never swallows a delivery: it goes on as a tick.
  */
 export async function coalesce(store: Store, hookId: string, now: Date): Promise<'tick' | 'coalesced'> {
   let verdict: 'tick' | 'coalesced' = 'tick';
   try {
-    await store.update(`${HOOK_PREFIX}${hookId}`, (prev) => {
+    const written = await store.update(`${HOOK_PREFIX}${hookId}`, (prev) => {
       const last = lastTick(prev);
       if (last !== null && now.getTime() - last <= COALESCE_MS) {
         verdict = 'coalesced';
@@ -180,6 +208,7 @@ export async function coalesce(store: Store, hookId: string, now: Date): Promise
       verdict = 'tick';
       return { at: now.toISOString() };
     });
+    if (failureOf(written) !== null) return 'tick';
   } catch {
     return 'tick';
   }

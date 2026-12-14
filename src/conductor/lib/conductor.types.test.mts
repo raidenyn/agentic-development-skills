@@ -106,7 +106,9 @@ const deps: Deps = {
   readFile: async () => '',
   now: () => new Date(0),
   nonce: () => 'nonce-1',
-  stat: async () => ({ isFile: true, uid: 0, mode: 0o600 }),
+  open: async () => {
+    throw new Error('no secret file');
+  },
   uid: 0,
   t3Home: '/h',
   templatesDir: '/t',

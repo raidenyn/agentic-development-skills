@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
+import { chmod, rename, symlink, unlink, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { fakeKeyStore } from '../../../tests/support/conductor/fakes.mts';
+import { tempDir } from '../../../tests/support/temp.mts';
 import type {
-  Deps,
   FileStat,
+  OpenedFile,
   SecretFiles,
   SecretRead,
   Store,
@@ -19,10 +22,10 @@ import {
   coalesce,
   countRefusal,
   isPost,
+  openSecretFile,
   readSecret,
   recordAccepted,
   refuse,
-  secretFiles,
   secretPath,
   verify,
 } from './webhook.mts';
@@ -92,27 +95,28 @@ function secretOf(read: SecretRead): Buffer {
   return read.secret;
 }
 
-/** The secret file's read of `stat` over one regular file with `secret`. */
-function secretFilesOf(stat: FileStat, secret = Buffer.from('t'.repeat(64))): SecretFiles {
-  return { stat: async () => stat, readFile: async () => secret, uid: 1000 };
+/** The open file `readSecret` sees: the identity and the bytes from one handle, as the real adapter gives them. */
+function openedFile(stat: FileStat, secret = Buffer.from('t'.repeat(64))): OpenedFile {
+  return { stat: async () => stat, read: async () => secret, close: async () => undefined };
 }
 
-/** The deps of `readSecret`'s bridge: only the secret file is reached. */
-function depsOf(over: { stat?: Deps['stat']; readFile?: Deps['readFile']; uid?: number } = {}): Deps {
-  const call = { code: 0, stdout: '', stderr: '', timedOut: false };
-  const caller = async () => call;
+/** The opens of a fake: one eligible file with `secret`, or the file-system error `error` names. */
+function secretFilesOf(stat: FileStat, secret = Buffer.from('t'.repeat(64))): SecretFiles {
+  return { open: async () => openedFile(stat, secret), uid: 1000 };
+}
+
+/** The file-system error `code` names, as the real calls raise it. */
+function errno(code: string): NodeJS.ErrnoException {
+  return Object.assign(new Error(`${code}: the secret file`), { code });
+}
+
+/** The opens of a fake that fails: every open raises `code`. */
+function failingFiles(code: string): SecretFiles {
   return {
-    gh: caller,
-    git: caller,
-    t3: caller,
-    readFile: async () => '',
-    now: () => T0,
-    nonce: () => 'nonce-1',
-    stat: async () => ({ isFile: true, uid: 1000, mode: 0o600 }),
+    open: async () => {
+      throw errno(code);
+    },
     uid: 1000,
-    t3Home: '/t3',
-    templatesDir: '',
-    ...over,
   };
 }
 
@@ -164,6 +168,13 @@ test('a delivery exactly 10 minutes old is still accepted', () => {
     hookId: HOOK,
     delivery: DELIVERY,
   });
+});
+
+test('a closing time in the future is refused, not read as a negative age', () => {
+  const body = issueBody({}, '2026-12-13T07:05:00Z');
+  assert.match(reasonOf(accept(headers(), body, T0)), /future/);
+  const justAhead = issueBody({}, '2026-12-13T07:00:00.001Z');
+  assert.match(reasonOf(accept(headers(), justAhead, T0)), /future/);
 });
 
 test('No closing time: a signed closed delivery with no closed_at is refused', () => {
@@ -250,6 +261,24 @@ test('a store that does not take the update never swallows a delivery', async ()
   assert.equal(await coalesce(downStore(), HOOK, T0), 'tick');
 });
 
+test('a store that answers its failure value after the update never swallows a delivery', async () => {
+  // The updater would coalesce, but the store reports that it did not keep the entry, so the delivery goes on.
+  let asked = '';
+  const failing: Store = {
+    get: async () => null,
+    put: async () => null,
+    delete: async () => null,
+    update: async (key, fn) => {
+      asked = key;
+      fn({ at: T0.toISOString() });
+      return { failed: 'the store is down' };
+    },
+    entries: async () => [],
+  };
+  assert.equal(await coalesce(failing, HOOK, T0), 'tick');
+  assert.equal(asked, `${HOOK_PREFIX}${HOOK}`);
+});
+
 test('an entry that is not a time counts as no window', async () => {
   const store = fakeKeyStore({ [`${HOOK_PREFIX}${HOOK}`]: { at: 'not a time' } });
   assert.equal(await coalesce(store, HOOK, T0), 'tick');
@@ -280,28 +309,26 @@ test('Owner supplies the secret: a 0600 file owned by this user is read', async 
   assert.equal(ownerOnly.ok, true);
 });
 
-test('a missing file, a non-regular file, another owner and an unreadable file are refused', async () => {
-  const missing = await readSecret(
-    {
-      stat: async () => {
-        throw new Error('ENOENT');
-      },
-      readFile: async () => Buffer.from(''),
-      uid: 1000,
-    },
-    '/t3',
-  );
+test('a missing file, a symbolic link, a non-regular file, another owner and an unreadable file are refused', async () => {
+  const missing = await readSecret(failingFiles('ENOENT'), '/t3');
   assert.match(missing.ok ? '' : missing.reason, /missing/);
+  // A link to an otherwise eligible file is refused at the open, so its target never supplies the secret.
+  const link = await readSecret(failingFiles('ELOOP'), '/t3');
+  assert.match(link.ok ? '' : link.reason, /symbolic link/);
+  const unopenable = await readSecret(failingFiles('EACCES'), '/t3');
+  assert.match(unopenable.ok ? '' : unopenable.reason, /cannot be opened/);
   const directory = await readSecret(secretFilesOf({ isFile: false, uid: 1000, mode: 0o700 }), '/t3');
   assert.match(directory.ok ? '' : directory.reason, /regular file/);
   const foreign = await readSecret(secretFilesOf({ isFile: true, uid: 0, mode: 0o600 }), '/t3');
   assert.match(foreign.ok ? '' : foreign.reason, /owned/);
   const unreadable = await readSecret(
     {
-      stat: async () => ({ isFile: true, uid: 1000, mode: 0o600 }),
-      readFile: async () => {
-        throw new Error('EACCES');
-      },
+      open: async () => ({
+        ...openedFile({ isFile: true, uid: 1000, mode: 0o600 }),
+        read: async () => {
+          throw new Error('EIO');
+        },
+      }),
       uid: 1000,
     },
     '/t3',
@@ -309,18 +336,62 @@ test('a missing file, a non-regular file, another owner and an unreadable file a
   assert.match(unreadable.ok ? '' : unreadable.reason, /cannot be read/);
 });
 
-test('the workflow deps give readSecret the secret file its checks read', async () => {
-  const text = `${'z'.repeat(64)}\n`;
-  const deps = depsOf({
-    stat: async () => ({ isFile: true, uid: 7, mode: 0o600 }),
-    readFile: async () => text,
-    uid: 7,
-  });
-  assert.deepEqual(secretOf(await readSecret(secretFiles(deps), deps.t3Home)), Buffer.from(text));
-  // The default deps' file belongs to uid 1000, so a server running as 7 refuses it.
-  const otherUser = depsOf({ uid: 7 });
-  const refused = await readSecret(secretFiles(otherUser), otherUser.t3Home);
-  assert.match(refused.ok ? '' : refused.reason, /owned/);
+test('the opened file is the one whose bytes are taken, and it is closed after the read', async () => {
+  let closed = 0;
+  const secret = Buffer.from('k'.repeat(64));
+  const files: SecretFiles = {
+    open: async () => ({
+      stat: async () => ({ isFile: true, uid: 1000, mode: 0o600 }),
+      read: async () => secret,
+      close: async () => {
+        closed += 1;
+      },
+    }),
+    uid: 1000,
+  };
+  assert.deepEqual(secretOf(await readSecret(files, '/t3')), secret);
+  assert.equal(closed, 1);
+  const refused = await readSecret({ ...secretFilesOf({ isFile: false, uid: 1000, mode: 0o700 }), uid: 999 }, '/t3');
+  assert.equal(refused.ok, false);
+});
+
+test('the real opener reads the file it checked even when the path is another file by then', async (t) => {
+  const tmp = await tempDir({ files: { secret: 'the file the checks saw', other: 'another secret' } });
+  t.after(tmp.cleanup);
+  const path = join(tmp.dir, 'secret');
+  await chmod(path, 0o600);
+  const file = await openSecretFile(path);
+  const stat = await file.stat();
+  assert.equal(stat.isFile, true);
+  assert.equal(stat.mode & 0o077, 0);
+  // A rename puts another file at the path; the handle still reads the one the checks saw.
+  await rename(join(tmp.dir, 'other'), path);
+  assert.deepEqual(await file.read(), Buffer.from('the file the checks saw'));
+  await file.close();
+});
+
+test('the real opener of the secret path refuses a symbolic link and reads a 0600 file', async (t) => {
+  const tmp = await tempDir({ files: { 'userdata/secrets/project-conductor-webhook': 'k'.repeat(64) } });
+  t.after(tmp.cleanup);
+  const home = tmp.dir;
+  const path = secretPath(home);
+  await chmod(path, 0o600);
+  const real = { open: openSecretFile, uid: process.getuid?.() ?? 0 };
+  assert.deepEqual(secretOf(await readSecret(real, home)), Buffer.from('k'.repeat(64)));
+  const target = join(home, 'target');
+  await writeFile(target, 'another secret', { mode: 0o600 });
+  await unlink(path);
+  await symlink(target, path);
+  const linked = await readSecret(real, home);
+  assert.match(linked.ok ? '' : linked.reason, /symbolic link/);
+  // The permission bits come from the opened file's own identity, not from the path.
+  await unlink(path);
+  await rename(target, path);
+  await chmod(path, 0o644);
+  const open = await readSecret(real, home);
+  assert.match(open.ok ? '' : open.reason, /group or other/);
+  await chmod(path, 0o600);
+  assert.equal((await readSecret(real, home)).ok, true);
 });
 
 // ---- Refusals and accepted deliveries in the store ----
@@ -351,15 +422,18 @@ test('refusals of the secret or the signature are counted, filter and age refusa
 
 test('an accepted delivery records its time, a coalesced one too, and a refusal never changes it', async () => {
   const store = fakeKeyStore();
+  // The gate records every accepted delivery before it coalesces, so a coalesced one records too.
   await recordAccepted(store, REPO, T0);
   assert.deepEqual(store.values.get(`${REPO_PREFIX}${REPO}`), { at: T0.toISOString() });
-  // A delivery that is then coalesced was accepted first, so it records too.
-  await recordAccepted(store, REPO, later(T0, 1_000));
-  assert.equal(await coalesce(store, HOOK, later(T0, 1_000)), 'tick');
-  assert.equal(await coalesce(store, HOOK, later(T0, 2_000)), 'coalesced');
-  assert.deepEqual(store.values.get(`${REPO_PREFIX}${REPO}`), { at: later(T0, 1_000).toISOString() });
+  const first = later(T0, 1_000);
+  await recordAccepted(store, REPO, first);
+  assert.equal(await coalesce(store, HOOK, first), 'tick');
+  const coalescedAt = later(T0, 2_000);
+  await recordAccepted(store, REPO, coalescedAt);
+  assert.equal(await coalesce(store, HOOK, coalescedAt), 'coalesced');
+  assert.deepEqual(store.values.get(`${REPO_PREFIX}${REPO}`), { at: coalescedAt.toISOString() });
   await refuse(store, { kind: 'signature', reason: 'the signature does not match the body' }, later(T0, 3_000));
-  assert.deepEqual(store.values.get(`${REPO_PREFIX}${REPO}`), { at: later(T0, 1_000).toISOString() });
+  assert.deepEqual(store.values.get(`${REPO_PREFIX}${REPO}`), { at: coalescedAt.toISOString() });
 });
 
 test('countRefusal and recordAccepted name the entry by the injected clock and never throw', async () => {
