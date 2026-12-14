@@ -95,6 +95,33 @@ test('a targeted check follows a linked board and 404s a repository the token ca
   assert.equal(await notListed(w.deps, board, ['someone/else']), true);
 });
 
+test('a personal owner is never asked of organization, and a failed lookup would not stop the check', async () => {
+  const w = world('agent', 'agent/repo');
+  const personal = refOf('https://github.com/users/personal/projects/8', 'personal', 8);
+  assert.equal(await notListed(w.deps, personal, []), true);
+  assert.ok(!w.gh.calls.some((call) => call.includes('organization(login:')), w.gh.calls.join('\n'));
+});
+
+test('an organization the viewer does not belong to is no evidence, and membership is', async () => {
+  const w = world('agent', 'agent/repo');
+  w.state.otherOrgs = ['acct'];
+  const board = refOf('https://github.com/orgs/acct/projects/5', 'acct', 5);
+  assert.equal(await notListed(w.deps, board, []), true);
+  w.state.orgs = ['acct'];
+  assert.equal(await notListed(w.deps, board, []), false);
+});
+
+test('an organization login the token cannot resolve is no evidence, and no error of the tick', async () => {
+  const w = world('agent', 'agent/repo');
+  // The URL says `orgs`, but the login names no organization: GitHub answers GraphQL NOT_FOUND.
+  const ghost = refOf('https://github.com/orgs/ghost/projects/6', 'ghost', 6);
+  assert.equal(await notListed(w.deps, ghost, []), true);
+  assert.ok(
+    w.gh.calls.some((call) => call.includes('organization(login:')),
+    w.gh.calls.join('\n'),
+  );
+});
+
 test('the fake refuses the fragment GitHub refuses: owner login without the inline fragments', async () => {
   const w = world('agent', 'agent/repo');
   const query = `query($cursor: String) {

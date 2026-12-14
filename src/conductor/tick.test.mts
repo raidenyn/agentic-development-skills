@@ -358,9 +358,43 @@ test('a board renamed during the tick is rechecked and drives no further write',
   const results = await driveOne(w, { trigger: 'timer' });
   assert.ok((results[0]?.notes.join('\n') ?? '').includes('no longer names this server'));
   assert.ok(!results[0]?.phases.includes('projects'));
-  assert.deepEqual(results[0]?.phases.slice(-2), ['identity-again', 'sweep']);
+  // An early stop leaves the sweep to the next tick.
+  assert.deepEqual(results[0]?.phases.slice(-1), ['identity-again']);
   assert.deepEqual(w.gh.writes(), []);
   assert.equal(w.store.values.has(`${PROJECT}${repo(w)}`), false);
+});
+
+test('no sweep runs after a failed read again, and the board part stops there', async () => {
+  const w = world();
+  let reads = 0;
+  w.state.hooks = {
+    'board-items': () => {
+      reads += 1;
+      if (reads === 3) throw new Error('the board read broke');
+    },
+  };
+  const results = await driveOne(w, { trigger: 'timer' });
+  assert.match(results[0]?.failed ?? '', /the board read broke/);
+  assert.ok(!results[0]?.phases.includes('read-again'));
+  assert.ok(!results[0]?.phases.includes('projects'));
+  assert.ok(!results[0]?.phases.includes('sweep'));
+  assert.deepEqual(results[0]?.phases.slice(-1), ['settle']);
+});
+
+test('a t3 command that fails for the keeper check stops the board, and no helper turn runs', async () => {
+  const w = world();
+  w.store.values.delete(`${PROJECT}${repo(w)}`);
+  w.deps.t3 = fakeCaller([[/thread list --project/, { code: 1, stderr: 't3: the store is locked (EACCES)' }]]);
+  w.answers.agent = anyAgent(() => ({ outcome: 'done', value: { done: true, projects: [] } }));
+  const driven = await driveBoard(w, [() => tick({ trigger: 'timer' }, 'run-1', w.deps)]);
+  const end = driven.scripts[0]?.end as Extract<RunEnd, { results: BoardResult[] }>;
+  assert.match(end.results[0]?.failed ?? '', /t3 thread list: exit 1/);
+  assert.deepEqual(
+    driven.scripts[0]?.ops.filter((op) => op.op === 'agent'),
+    [],
+  );
+  assert.ok(!end.results[0]?.phases.includes('sweep'));
+  assert.deepEqual(w.gh.writes(), []);
 });
 
 test('a store failure ends the board part at its first read, with no helper turn and no write', async () => {

@@ -212,36 +212,35 @@ function* projectPhase(ctx, result, gapped) {
   return null;
 }
 
-/** The board's read again and its identity rechecked, so a board renamed mid-tick drives no further write. */
+/** How a step that can stop the board's part early ends: it holds, it stopped the part, or it failed. */
+
+/** The board's read again, so a board renamed mid-tick drives no further write. */
 function* readAgain(ctx, result) {
   const again = yield* attempt(phaseName(ctx.board.ref.url, 'read-again'), () =>
     readBoardItems(ctx.deps, ctx.board.ref.url),
   );
-  if (isFailure(again)) {
-    failed(result, again);
-    return false;
-  }
+  if (isFailure(again)) return again;
   result.phases.push('read-again');
   ctx.board = again;
-  return true;
+  return 'ok';
 }
 
-/** Whether the board still names this server, asked of the read again; false ends the board's part with a note. */
+/** Whether the board still names this server, asked of the read again; false stops the board's part with a note. */
 function* stillOurs(ctx, result) {
   const holds = yield* attempt(phaseName(ctx.board.ref.url, 'identity-again'), () =>
     identityHolds(ctx.deps, ctx.board.readme),
   );
-  if (isFailure(holds)) {
-    failed(result, holds);
-    return false;
-  }
+  if (isFailure(holds)) return holds;
   result.phases.push('identity-again');
-  if (holds) return true;
+  if (holds) return 'ok';
   result.notes.push(`${ctx.board.ref.url} no longer names this server`);
-  return false;
+  return 'stopped';
 }
 
-/** The board's read again, its tasks' reads and every phase after it, in the order the spec fixes. */
+/**
+ * Every phase after the first board read, in the order the spec fixes: `done` when the whole board ran, `stopped` when
+ * an early step ended the board's part, and the failure that ended it otherwise.
+ */
 function* phases(ctx, result, gapped) {
   const early = [
     ['repair', () => repair(ctx)],
@@ -252,8 +251,12 @@ function* phases(ctx, result, gapped) {
     if (isFailure(value)) return value;
     result.phases.push(phase);
   }
-  if (!(yield* readAgain(ctx, result))) return null;
-  if (!(yield* stillOurs(ctx, result))) return null;
+  const again = yield* readAgain(ctx, result);
+  if (isFailure(again)) return again;
+  if (again === 'stopped') return 'stopped';
+  const ours = yield* stillOurs(ctx, result);
+  if (isFailure(ours)) return ours;
+  if (ours === 'stopped') return 'stopped';
   const projects = yield* projectPhase(ctx, result, gapped);
   if (projects !== null) return projects;
   result.phases.push('projects');
@@ -273,7 +276,8 @@ function* phases(ctx, result, gapped) {
   }
   const missed = yield* missedPhases(ctx, result, ended);
   if (missed !== null) return missed;
-  return yield* handPhases(ctx, result);
+  const hand = yield* handPhases(ctx, result);
+  return hand === null ? 'done' : hand;
 }
 
 /** The automatic trigger check of a timer tick, on a missed event only, and never on an ended board. */
@@ -319,8 +323,10 @@ function* boardWork(board, input, runId, deps) {
     gate: gateStub(),
     stuck: notJudged,
   };
-  const failure = yield* phases(ctx, result, opened.gapped);
-  if (failure !== null) return failed(result, failure);
+  const end = yield* phases(ctx, result, opened.gapped);
+  if (isFailure(end)) return failed(result, end);
+  // A board whose part stopped early is swept by the next tick, not this one.
+  if (end === 'stopped') return result;
   const swept = yield* sweepRecords(ctx);
   if (isFailure(swept)) return failed(result, swept);
   result.phases.push('sweep');

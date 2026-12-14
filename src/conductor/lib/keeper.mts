@@ -1,3 +1,4 @@
+import { CommandError, fail } from './github.mts';
 import { render } from './messages.mts';
 import { resolveCell } from './models.mts';
 import { agent, attempt, isFailure } from './ops.mts';
@@ -69,15 +70,36 @@ export function* keeper(
   });
 }
 
-/** Whether `t3 thread list --project <folder> --json` answers as it does inside a T3 project, and only then. */
+/** The answers of the command that mean the folder is not a T3 project at all; another failure is the tick's own. */
+const NOT_A_PROJECT = [
+  /No T3 Code project matches/i,
+  /not a T3 (?:Code )?project/i,
+  /no such file or directory/i,
+  /no such (?:file|folder|directory)/i,
+  /cannot (?:change to|find|access)/i,
+  /ENOENT/i,
+];
+
+/**
+ * Whether `t3 thread list --project <folder> --json` answers as it does inside a T3 project, and only then. A nonzero
+ * exit that names one of the answers a folder outside a project gives is `false`; any other failure of the command, or
+ * an answer that is not a list, throws, so an operational failure never reads as missing configuration.
+ */
 export async function folderIsProject(t3: Deps['t3'], folder: string): Promise<boolean> {
+  const name = 't3 thread list';
   const r = await t3(['thread', 'list', '--project', folder, '--json']);
-  if (r.code !== 0) return false;
-  try {
-    return Array.isArray(JSON.parse(r.stdout));
-  } catch {
-    return false;
+  if (r.code !== 0) {
+    if (!r.timedOut && NOT_A_PROJECT.some((pattern) => pattern.test(r.stderr))) return false;
+    fail(name, r);
   }
+  let body: unknown;
+  try {
+    body = JSON.parse(r.stdout);
+  } catch {
+    throw new CommandError(`${name}: exit 0: output is not JSON`);
+  }
+  if (!Array.isArray(body)) throw new CommandError(`${name}: exit 0: the answer is not a list`);
+  return true;
 }
 
 /**

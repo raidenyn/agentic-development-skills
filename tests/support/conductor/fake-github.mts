@@ -138,8 +138,10 @@ export interface FakeBoardState {
   repoHooks: Record<string, FakeHook[]>;
   /** `admin` reads and writes the repository's hooks; a repository absent here is read as forbidden. */
   hookAccess: Record<string, 'admin' | 'none'>;
-  /** The viewer's organizations, by login, as discovery lists them. */
+  /** The viewer's organizations, by login, as discovery lists them: the ones the viewer is a member of. */
   orgs: string[];
+  /** Organizations the token can see but the viewer is not a member of, as the targeted check reads one. */
+  otherOrgs: string[];
   /** The repositories the agent can reach, as discovery lists them; empty derives them from `repo`. */
   reachable: { nameWithOwner: string; owner: string; ownerKind: 'User' | 'Organization' }[];
   /** The URLs of boards whose readme read answers 500, as a failed read does. */
@@ -321,6 +323,7 @@ export function boardState(over: Partial<FakeBoardState> = {}): FakeBoardState {
     repoHooks: {},
     hookAccess: {},
     orgs: [],
+    otherOrgs: [],
     reachable: [],
     readmeBroken: [],
     labels: {},
@@ -469,10 +472,24 @@ const ownerBoards = (s: FakeBoardState, a: string[]): Answer => {
 /** The viewer's login alone, as the hand tick's targeted discoverability check reads it. */
 const viewerLogin = (s: FakeBoardState): Answer => ({ data: { viewer: { login: s.login } } });
 
-/** One organization, or null when it is not one of the viewer's, as the targeted check reads it. */
-const orgLogin = (s: FakeBoardState, a: string[]): Answer => {
+/**
+ * One organization as the targeted discoverability check reads it: the viewer's own organization answers its membership,
+ * an organization the viewer is not in answers false, and any other login — a personal account, for one — is GitHub's
+ * `NOT_FOUND` error, which the check reads as "not an organization the viewer belongs to".
+ */
+const orgMembership = (s: FakeBoardState, a: string[]): Answer => {
   const login = fieldArg(a, 'login') ?? '';
-  return { data: { org: s.orgs.includes(login) ? { login } : null } };
+  if (s.orgs.includes(login)) return { data: { organization: { login, viewerIsAMember: true } } };
+  if (s.otherOrgs.includes(login)) return { data: { organization: { login, viewerIsAMember: false } } };
+  return {
+    errors: [
+      {
+        type: 'NOT_FOUND',
+        path: ['organization'],
+        message: `Could not resolve to an Organization with the login of '${login}'.`,
+      },
+    ],
+  };
 };
 
 /** One board as the targeted repository check prints it: its number and its owner, no more. */
@@ -923,9 +940,10 @@ function deleteRef(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer 
 const TABLE: Entry[] = [
   { name: 'viewer-login', match: /^api graphql -f query=query \{ viewer \{ login \} \}$/, answer: viewerLogin },
   {
-    name: 'org-login',
-    match: /^api graphql -f query=query\(\$login: String!\) \{ org: organization\(login: \$login\) \{ login \} \}/,
-    answer: orgLogin,
+    name: 'org-membership',
+    match:
+      /^api graphql -f query=query\(\$login: String!\) \{ organization\(login: \$login\) \{ login viewerIsAMember \} \}/,
+    answer: orgMembership,
   },
   {
     name: 'repo-access',

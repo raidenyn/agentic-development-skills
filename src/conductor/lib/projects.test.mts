@@ -169,17 +169,30 @@ test('a store that fails the entry read is a failure, not a missing entry, and r
   );
 });
 
-test('a t3 that fails the keeper folder check is a failure, not the gap no keeper project', async () => {
+test('a t3 command that fails is a failure, not the gap no keeper project', async () => {
   const w = world();
-  w.deps.t3 = async () => {
-    throw new Error('t3 down');
-  };
+  // A failed command result, as the real caller hands one: the folder is not named as a non-project, so it is no fact.
+  w.deps.t3 = fakeCaller([[/thread list --project/, { code: 1, stderr: 't3: the store is locked (EACCES)' }]]);
   const done = await driveScript(w, projectOf(await ctxOf(w), REPO));
-  assert.deepEqual(done.value, { failed: 't3 down' });
+  assert.match((done.value as { failed: string }).failed, /t3 thread list: exit 1/);
   assert.deepEqual(
     done.ops.filter((op) => op.op === 'agent'),
     [],
   );
+});
+
+test('a t3 answer that is not a list is a failure, not the gap no keeper project', async () => {
+  const w = world();
+  w.deps.t3 = fakeCaller([[/thread list --project/, { stdout: 'not json' }]]);
+  const done = await driveScript(w, projectOf(await ctxOf(w), REPO));
+  assert.match((done.value as { failed: string }).failed, /output is not JSON/);
+});
+
+test('a t3 answer that names no project is the gap, not a failure', async () => {
+  const w = world();
+  w.deps.t3 = fakeCaller([[/thread list --project/, { code: 1, stderr: 'No T3 Code project matches this folder' }]]);
+  const done = await driveScript(w, projectOf(await ctxOf(w), REPO));
+  assert.deepEqual(done.value, { gap: 'no keeper project' });
 });
 
 test('checkFolder: the origin must name the repository and t3 must list the folder', async () => {

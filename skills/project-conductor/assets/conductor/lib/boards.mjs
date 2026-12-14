@@ -1,5 +1,6 @@
 // Generated from src/conductor/lib/boards.mts by scripts/build.mts. Do not edit.
-import { CommandError, decodeGraphql, isNotFound } from './github.mjs';
+import { CommandError, decodeGraphql, decodeJson, fail, isNotFound } from './github.mjs';
+import { canonicalBoard } from './run-key.mjs';
 
 const NAME = 'gh api graphql';
 const PAGE = 100;
@@ -31,7 +32,7 @@ const REPO_BOARDS = `query($owner: String!, $name: String!, $cursor: String) {
 
 const VIEWER = `query { viewer { login } }`;
 
-const ORG_VISIBLE = `query($login: String!) { org: organization(login: $login) { login } }`;
+const ORG_MEMBER = `query($login: String!) { organization(login: $login) { login viewerIsAMember } }`;
 
 /** One repository as the targeted discoverability check reads it: its owner, the agent's permission and its boards. */
 const REPO_ACCESS = `query($owner: String!, $name: String!, $cursor: String) {
@@ -154,11 +155,18 @@ async function viewerLogin(deps) {
   return login;
 }
 
-/** Whether `login` is an organization the token can see, which is how the viewer's organizations' boards are found. */
-async function orgVisible(deps, login) {
-  const args = ['api', 'graphql', '-f', `query=${ORG_VISIBLE}`, '-f', `login=${login}`];
-  const data = decodeGraphql(NAME, await deps.gh(args));
-  return typeof data?.org?.login === 'string';
+/**
+ * Whether the viewer belongs to the organization `login`: only a member's organizations' boards are discovered, so a
+ * publicly visible organization the viewer is not in proves nothing. A login that names no organization — a personal
+ * account, for one — answers GraphQL `NOT_FOUND`, which is `false`; a command that fails otherwise throws.
+ */
+async function orgMember(deps, login) {
+  const r = await deps.gh(['api', 'graphql', '-f', `query=${ORG_MEMBER}`, '-f', `login=${login}`]);
+  if (r.code !== 0) fail(NAME, r);
+  const body = decodeJson(NAME, r);
+  if (body === null || typeof body !== 'object') throw new CommandError(`${NAME}: exit 0: output is not JSON`);
+  if (body.errors !== undefined) return false;
+  return body.data?.organization?.viewerIsAMember === true;
 }
 
 /** The owner login a repository node prints, or null when the answer holds none. */
@@ -228,7 +236,8 @@ async function repoAccess(deps, repo) {
 export async function notListed(deps, board, repos) {
   const owner = board.owner.toLowerCase();
   if ((await viewerLogin(deps)).toLowerCase() === owner) return false;
-  if (await orgVisible(deps, board.owner)) return false;
+  // The kind of the owner is in the board's own URL: a personal account is never asked of `organization`.
+  if (canonicalBoard(board.url)?.kind === 'orgs' && (await orgMember(deps, board.owner))) return false;
   for (const repo of repos) {
     const access = await repoAccess(deps, repo);
     if (access === null) continue;
