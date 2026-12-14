@@ -196,6 +196,10 @@ const PROTOCOL_HEADS = [STOPPED_HEAD, QUESTION_HEAD];
 /** What the notice says a question needs, and what it adds when the label could not be written. */
 const ANSWER_NEED = 'an answer to its question';
 export const LABEL_NOTE = '`blocked` could not be added';
+/** Why a run cannot go on when its label's ownership was not recorded, though the label may be on the issue. */
+export const LOST_OWNERSHIP = "the question's label ownership could not be recorded";
+/** Why a run cannot go on when the answer's label decision was not released from its ledger. */
+export const LOST_RELEASE = "the question's label could not be released";
 
 /** The issue a question is asked on. */
 export interface QuestionTarget {
@@ -208,10 +212,12 @@ export interface QuestionPost {
   commentId?: number;
   foreign: boolean;
 }
-/** What the `blocked` write recorded, and what the notice must say about it. */
+/** What the `blocked` write recorded, what the notice must say about it, and why its ownership is lost, if it is. */
 export interface QuestionLabelWrite {
   label: 'foreign' | 'own' | 'none';
   note?: string;
+  /** Set when the ledger could not record the label's ownership after it may have been added. */
+  lost?: string;
 }
 /** What the answer's label decision read of the issue; a failed read of one list is null. */
 export interface LabelRead {

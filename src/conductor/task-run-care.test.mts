@@ -43,7 +43,7 @@ const QUESTION_STEPS = [
   'question-1-label',
   'question-1-notice',
 ];
-const ASKED = [...APPLIED, 'guard-question', ...QUESTION_STEPS, 'ask-1'];
+const ASKED = [...APPLIED, 'guard-question-1', ...QUESTION_STEPS, 'ask-1'];
 const ANSWERED_STEPS = ['answer-1-comment', 'answer-1-label', 'question-1-release'];
 const PR_URL = 'https://github.com/o/r/pull/9';
 const OTHER_HEAD = 'b'.repeat(40);

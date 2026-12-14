@@ -15,6 +15,8 @@ import {
   claimHolds,
   decideAnswerLabel,
   LABEL_NOTE,
+  LOST_OWNERSHIP,
+  LOST_RELEASE,
   notify,
   parkedText,
   postAnswer,
@@ -43,6 +45,7 @@ import type {
   Confirm,
   Deps,
   DoneResult,
+  Io,
   Op,
   OwnedResult,
   Phase,
@@ -292,28 +295,51 @@ function* questionCommentStep(
   });
 }
 
-/** The `blocked` write's own guarded step: `adding` first, a replay by the events, then the add and its read back. */
+/**
+ * The `blocked` write's own guarded step: `adding` first, a replay by the events, then the add and its read back. The label
+ * is never added without a recorded ownership intent, and a refused ownership write is reported as `lost`, so the run
+ * cannot go on under a label its ledger does not own.
+ */
 function* questionLabelStep(
   ctx: QuestionCtx,
   target: QuestionTarget,
   post: QuestionPost,
   foreign: boolean,
+  recorded: boolean,
 ): Generator<Op, QuestionLabelWrite, unknown> {
   const n = ctx.ask;
   return yield* step<QuestionLabelWrite>(`question-${n}-label`, async (io) => {
-    if (foreign || !post.posted) return { label: foreign ? 'foreign' : 'none' };
+    if (foreign || post.foreign) return { label: 'foreign' };
+    if (!post.posted) return { label: 'none' };
+    if (!recorded) return { label: 'none', note: LABEL_NOTE };
     const current = await readQuestion(io.store, ctx.runId);
-    if (current?.label === 'adding') {
-      const replayed = await replayBlocked(ctx.deps, target, current, ctx.facts.agent);
-      await patchQuestion(io.store, ctx.runId, { label: replayed.label });
-      return replayed;
-    }
-    if (!(await claimHolds(ctx.deps, ctx.facts))) return { label: 'none', note: LABEL_NOTE };
-    await patchQuestion(io.store, ctx.runId, { label: 'adding', addingAt: ctx.deps.now().toISOString() });
-    const write = await addBlockedLabel(ctx.deps, target);
-    await patchQuestion(io.store, ctx.runId, { label: write.label });
-    return write;
+    return current?.label === 'adding' ? replayLabel(ctx, target, current, io) : addLabel(ctx, target, io);
   });
+}
+
+/** The label of a step 4 replay: the events decide, and a refused write is a lost ownership. */
+async function replayLabel(
+  ctx: QuestionCtx,
+  target: QuestionTarget,
+  current: QuestionRecord,
+  io: Io,
+): Promise<QuestionLabelWrite> {
+  const replayed = await replayBlocked(ctx.deps, target, current, ctx.facts.agent);
+  const saved = await patchQuestion(io.store, ctx.runId, { label: replayed.label });
+  return saved === null ? { ...replayed, lost: LOST_OWNERSHIP } : replayed;
+}
+
+/** A fresh step 4: the claim guard, `adding`, the add and its read back; a refused ownership write is a lost ownership. */
+async function addLabel(ctx: QuestionCtx, target: QuestionTarget, io: Io): Promise<QuestionLabelWrite> {
+  if (!(await claimHolds(ctx.deps, ctx.facts))) return { label: 'none', note: LABEL_NOTE };
+  const adding = await patchQuestion(io.store, ctx.runId, {
+    label: 'adding',
+    addingAt: ctx.deps.now().toISOString(),
+  });
+  if (adding === null) return { label: 'none', note: LABEL_NOTE };
+  const write = await addBlockedLabel(ctx.deps, target);
+  const saved = await patchQuestion(io.store, ctx.runId, { label: write.label });
+  return saved === null ? { ...write, lost: LOST_OWNERSHIP } : write;
 }
 
 /** The notice's own guarded step: the board must still name this server; a failed send is not the run's failure. */
@@ -341,8 +367,14 @@ function* questionNoticeStep(
   });
 }
 
+/** What the handshake left behind: why the label's ownership was lost, when it was, and the label state it recorded. */
+interface HandshakeResult {
+  lost: string | null;
+  label: QuestionLabelWrite['label'];
+}
+
 /** Steps 1 to 5: record the question, read the labels, post the comment, write `blocked`, then the notice. */
-function* questionHandshake(ctx: QuestionCtx, q: QuestionResult): Generator<Op, void, unknown> {
+function* questionHandshake(ctx: QuestionCtx, q: QuestionResult): Generator<Op, HandshakeResult, unknown> {
   const { deps, runId } = ctx;
   const target: QuestionTarget = { repo: ctx.facts.repo, issue: ctx.facts.issue };
   const n = ctx.ask;
@@ -351,34 +383,52 @@ function* questionHandshake(ctx: QuestionCtx, q: QuestionResult): Generator<Op, 
     label: 'none',
     ...(q.parked === undefined ? {} : { parked: clip(q.parked) }),
   };
-  yield* step(`question-${n}-record`, async (io) => (await recordQuestion(io.store, runId, question)) !== null);
-  const foreign = yield* step(`question-${n}-labels`, async (io) => {
+  const recorded = yield* step<boolean>(
+    `question-${n}-record`,
+    async (io) => (await recordQuestion(io.store, runId, question)) !== null,
+  );
+  const foreign = yield* step<boolean>(`question-${n}-labels`, async (io) => {
     const state = await readBlocked(deps, target);
     if (state === 'foreign') await patchQuestion(io.store, runId, { label: 'foreign' });
     return state === 'foreign';
   });
   const post = yield* questionCommentStep(ctx, target, q, foreign);
-  const label = yield* questionLabelStep(ctx, target, post, foreign);
+  const label = yield* questionLabelStep(ctx, target, post, foreign, recorded);
+  if (label.lost !== undefined) return { lost: label.lost, label: label.label };
   yield* questionNoticeStep(ctx, q, post, label);
+  return { lost: null, label: label.label };
 }
 
-/** The answer's own steps: its comment, guarded, then the label decision, guarded, recorded in the run record. */
+/**
+ * The answer's own steps: its comment, guarded, then the label decision, guarded, recorded in the run record. A failed
+ * post keeps the label: the reference's safeguards never remove it against a comment that is not on the issue.
+ */
 function* answerHandshake(ctx: QuestionCtx, answer: string): Generator<Op, void, unknown> {
   const { deps, facts, runId } = ctx;
   const target: QuestionTarget = { repo: facts.repo, issue: facts.issue };
   const n = ctx.ask;
-  yield* step(`answer-${n}-comment`, () => postAnswer(deps, target, facts, answer));
+  const posted = yield* step<boolean>(`answer-${n}-comment`, () => postAnswer(deps, target, facts, answer));
   yield* step(`answer-${n}-label`, async (io) => {
     const ledger = (await readLedger(io.store, runId)) ?? emptyLedger();
-    const decided = await decideAnswerLabel(deps, target, facts, ledger);
+    const decided = posted
+      ? await decideAnswerLabel(deps, target, facts, ledger)
+      : { decision: 'kept' as const, reason: 'the answer comment was not posted' };
     await patchRecord(io.store, runId, { labelDecision: decided.decision });
     return decided;
   });
 }
 
-/** The six steps of "Owner question on the issue", then the answer's handshake and the label's release. */
+/**
+ * The six steps of "Owner question on the issue", then the answer's handshake and the label's release. A handshake whose
+ * ownership was not recorded, and a release that could not be written, end the run stopped rather than go on under a
+ * label its ledger does not own.
+ */
 function* routeQuestion(ctx: QuestionCtx, q: QuestionResult): Generator<Op, AskAnswer | null, unknown> {
-  yield* questionHandshake(ctx, q);
+  const handshake = yield* questionHandshake(ctx, q);
+  if (handshake.lost !== null) {
+    yield* stopRun(ctx.runId, handshake.lost, 'guard');
+    return null;
+  }
   const a = yield* ask({
     name: `ask-${ctx.ask}`,
     title: `Question from ${ctx.facts.launchKey}`,
@@ -387,19 +437,27 @@ function* routeQuestion(ctx: QuestionCtx, q: QuestionResult): Generator<Op, AskA
   });
   if (a === null) return null;
   if (a.choice === 'answer') yield* answerHandshake(ctx, a.reason ?? '');
-  const released = { label: 'released' as const };
-  yield* step(
+  const released = yield* step<boolean>(
     `question-${ctx.ask}-release`,
-    async (io) => (await patchQuestion(io.store, ctx.runId, released)) !== null,
+    async (io) => (await patchQuestion(io.store, ctx.runId, { label: 'released' })) !== null,
   );
+  // A label this run still owns in its ledger is stale from here on: the answer turn's guard must not exempt it.
+  if (handshake.label === 'own' && !released) {
+    yield* stopRun(ctx.runId, LOST_RELEASE, 'guard');
+    return null;
+  }
   return a;
 }
 
-/** `guard-question`: a foreign `blocked` holds the run on `<run id>/hold` until the label is gone, like every guard. */
+/**
+ * `guard-question-<q>`: a foreign `blocked` holds the run on `<run id>/hold` until the label is gone, like every guard.
+ * The question's number is in the guard's and the wait's names, so a later question never replays an earlier one's pass.
+ */
 function* questionGuard(
   s: RunState,
   phase: Phase,
   q: QuestionResult,
+  n: number,
 ): Generator<Op, Exclude<TurnGuardOutcome, { kind: 'hold' }>, unknown> {
   const spec: TurnSpec = {
     brief: 'answer',
@@ -410,22 +468,23 @@ function* questionGuard(
     takeover: false,
   };
   for (let g = 1; ; g++) {
-    const name = g === 1 ? 'guard-question' : `guard-question-${g}`;
+    const name = g === 1 ? `guard-question-${n}` : `guard-question-${n}-${g}`;
     const done = [...s.done];
     const outcome = yield* step(name, async (io) =>
       turnGuard(s.deps, s.facts!, done, briefBase(s), spec, { ledger: await readLedger(io.store, s.runId) }),
     );
     if (outcome.kind !== 'hold') return outcome;
-    yield* wait({ name: `hold-question-${g}`, channel: holdChannel(s.runId), timeout: HOLD_TIMEOUT });
+    yield* wait({ name: `hold-question-${n}-${g}`, channel: holdChannel(s.runId), timeout: HOLD_TIMEOUT });
   }
 }
 
 /** The guard, the six steps of the question, then the answer turn; a takeover gives one record-only turn, then the stop. */
 function* questionRoute(s: RunState, phase: Phase, q: QuestionResult): Generator<Op, Routed, unknown> {
-  const g = yield* questionGuard(s, phase, q);
+  const n = ++s.ask;
+  const g = yield* questionGuard(s, phase, q, n);
   if (g.kind === 'merged') return yield* settle(s, g.url, g.number, null);
   if (g.kind !== 'turn') return yield* stopRun(s.runId, guardStop(g), 'guard');
-  const ctx: QuestionCtx = { deps: s.deps, runId: s.runId, board: s.input.board, facts: s.facts!, phase, ask: ++s.ask };
+  const ctx: QuestionCtx = { deps: s.deps, runId: s.runId, board: s.input.board, facts: s.facts!, phase, ask: n };
   const a = yield* routeQuestion(ctx, q);
   if (a === null || (a.choice !== 'answer' && a.choice !== 'take over'))
     return yield* stopRun(s.runId, 'question not answered', 'question-withdrawn');

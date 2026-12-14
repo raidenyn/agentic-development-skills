@@ -35,7 +35,7 @@ const QUESTION_STEPS = [
   'question-1-label',
   'question-1-notice',
 ];
-const ASKED = [...STARTED, 'guard-question', ...QUESTION_STEPS, 'ask-1'];
+const ASKED = [...STARTED, 'guard-question-1', ...QUESTION_STEPS, 'ask-1'];
 const ANSWERED_STEPS = ['answer-1-comment', 'answer-1-label', 'question-1-release'];
 /** The five claim writes and the Run thread write. */
 const WRITES_AT_RUN_THREAD = 6;
@@ -425,7 +425,7 @@ test('a board that names another server after an answer gives no answer turn and
     },
   };
   const d = await driveWorld(w, script(QUESTION, { ask: { 'ask-1': ANSWER }, agent: { 'turn-2': planDone() } }));
-  assert.deepEqual(d.names, [...STARTED, 'guard-question', 'stop-record']);
+  assert.deepEqual(d.names, [...STARTED, 'guard-question-1', 'stop-record']);
   assert.equal(stopped(d), 'the board names another conductor: server:env-2');
   assert.equal(w.gh.writes().length, WRITES_AT_RUN_THREAD);
 });

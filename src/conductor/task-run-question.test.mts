@@ -18,6 +18,7 @@ import {
 } from '../../tests/support/conductor/fake-driver.mts';
 import type { AgentOutcome, AskAnswer, CallResult, Op } from './lib/conductor.types.mts';
 import { readQuestion } from './lib/ledger.mts';
+import { LOST_OWNERSHIP, LOST_RELEASE } from './lib/owner.mts';
 import { readRecord } from './lib/run-record.mts';
 
 const QUESTION = { kind: 'question', text: 'Which name should the function have?' };
@@ -85,6 +86,22 @@ function failing(w: RunWorld, match: (line: string) => boolean): RunWorld {
   return w;
 }
 
+/** A world whose claim-ledger writes are refused when the stored question matches `refuse`; reads stay intact. */
+function refusing(w: RunWorld, refuse: (q: Record<string, unknown>) => boolean): RunWorld {
+  const store = w.keys;
+  w.keys = {
+    ...store,
+    async put(key, value) {
+      const question = (value as { question?: Record<string, unknown> } | null)?.question;
+      if (key.startsWith('project-conductor/claim/') && question !== undefined && refuse(question)) {
+        return { failed: 'store failed' };
+      }
+      return store.put(key, value);
+    },
+  };
+  return w;
+}
+
 /** Drives `s` up to its `until`, changes the world, and goes on from the journal to `until`: a server that stopped there. */
 async function resumed(
   w: RunWorld,
@@ -119,7 +136,7 @@ function unassignedAt(w: RunWorld, nth: number): RunWorld {
 test('Question mirrored: the issue gets the question comment and blocked, the board thread one notice, and the run waits', async () => {
   const w = noted();
   const d = await driveWorld(w, script(QUESTION, { ask: { 'ask-1': null }, until: 'stop-record' }));
-  assert.deepEqual(d.names, [...STARTED, 'guard-question', ...STEPS, 'ask-1']);
+  assert.deepEqual(d.names, [...STARTED, 'guard-question-1', ...STEPS, 'ask-1']);
   assert.deepEqual(bodies(w), [COMMENT]);
   assert.deepEqual(labels(w), ['blocked']);
   assert.deepEqual(writes(w, 'label create'), [
@@ -223,13 +240,13 @@ test('Question returned under the owner’s label: nothing is posted until the l
     reads += 1;
     s.item.issue.labels = reads === 2 ? ['blocked'] : [];
   });
-  const d = await driveWorld(w, script(QUESTION, { wait: { 'hold-question-1': 'held' }, ask: { 'ask-1': null } }));
+  const d = await driveWorld(w, script(QUESTION, { wait: { 'hold-question-1-1': 'held' }, ask: { 'ask-1': null } }));
   assert.deepEqual(bodies(w), [COMMENT]);
   assert.deepEqual(labels(w), ['blocked']);
   assert.deepEqual(d.names.slice(STARTED.length, STARTED.length + 4), [
-    'guard-question',
-    'hold-question-1',
-    'guard-question-2',
+    'guard-question-1',
+    'hold-question-1-1',
+    'guard-question-1-2',
     'question-1-record',
   ]);
   assert.ok(d.names.includes('ask-1'));
@@ -421,4 +438,106 @@ test('a withdrawn question posts no answer and keeps the label', async () => {
   assert.equal(d.end?.outcome, 'stopped');
   assert.ok(!d.names.includes('question-1-release'));
   assert.ok(!d.names.includes('answer-1-comment'));
+});
+
+test('a failed answer post keeps blocked and records the label as not touched', async () => {
+  const w = noted();
+  const s = script(QUESTION, { ask: { 'ask-1': ANSWER }, until: 'answer-1-comment' });
+  const d = await resumed(w, s, (world) => failing(world, (line) => line.startsWith('issue comment ')), 'hold-2-1');
+  assert.deepEqual(bodies(w), [COMMENT]);
+  assert.deepEqual(labels(w), ['blocked']);
+  assert.deepEqual(writes(w, '--remove-label'), []);
+  assert.equal((await readRecord(w.keys, RUN_ID))?.labelDecision, 'kept');
+  assert.deepEqual(d.journal.get('answer-1-label'), {
+    decision: 'kept',
+    reason: 'the answer comment was not posted',
+  });
+  assert.equal(d.names.at(-1), 'guard-2-1');
+});
+
+test('a label seen by the comment’s read is never added by the label step', async () => {
+  const w = noted();
+  let reads = 0;
+  addHook(w, 'issue-labels', (s) => {
+    reads += 1;
+    s.item.issue.labels = reads === 2 ? ['blocked'] : [];
+  });
+  const d = await driveWorld(w, script(QUESTION, { ask: { 'ask-1': ANSWER }, until: 'guard-2-1' }));
+  assert.deepEqual(bodies(w), [MARKED, ANSWERED]);
+  assert.deepEqual(writes(w, '--add-label'), []);
+  assert.deepEqual(writes(w, 'label create'), []);
+  assert.deepEqual(d.journal.get('question-1-label'), { label: 'foreign' });
+  assert.deepEqual(writes(w, '--remove-label'), []);
+});
+
+test('two questions in one run guard and hold under their own names', async () => {
+  const w = noted();
+  let reads = 0;
+  addHook(w, 'reread', (s) => {
+    if (s.item.fields.runThread === null) return;
+    reads += 1;
+    s.item.issue.labels = reads === 8 ? ['blocked'] : [];
+  });
+  const second = { kind: 'question', text: 'Which second name?' };
+  const d = await driveWorld(
+    w,
+    script(QUESTION, {
+      ask: { 'ask-1': ANSWER },
+      agent: { 'turn-2': done(second) },
+      until: 'hold-question-2-1',
+    }),
+  );
+  assert.deepEqual(d.names.slice(-3), ['guard-2-1', 'turn-2', 'guard-question-2']);
+  assert.ok(!d.names.includes('question-2-record'), d.names.join(', '));
+  assert.ok(!d.names.includes('ask-2'), d.names.join(', '));
+  assert.deepEqual(bodies(w), [COMMENT, ANSWERED]);
+  assert.ok(!bodies(w).some((body) => body.includes(second.text)));
+});
+
+test('a refused question record adds no label and the run still asks', async () => {
+  const base = noted();
+  const w = refusing(base, (q) => q.label === 'none' && q.commentId === undefined && q.addingAt === undefined);
+  const d = await driveWorld(w, script(QUESTION, { ask: { 'ask-1': null }, until: 'stop-record' }));
+  assert.deepEqual(writes(w, '--add-label'), []);
+  assert.deepEqual(writes(w, 'label create'), []);
+  assert.equal(d.journal.get('question-1-record'), false);
+  assert.deepEqual(d.journal.get('question-1-label'), { label: 'none', note: '`blocked` could not be added' });
+  assert.ok(d.names.includes('ask-1'));
+  assert.deepEqual(await readQuestion(w.keys, RUN_ID), null);
+});
+
+test('a refused adding intent adds no label and the run still asks', async () => {
+  const base = noted();
+  const w = refusing(base, (q) => q.label === 'adding');
+  const d = await driveWorld(w, script(QUESTION, { ask: { 'ask-1': null }, until: 'stop-record' }));
+  assert.deepEqual(writes(w, '--add-label'), []);
+  assert.deepEqual(writes(w, 'label create'), []);
+  assert.deepEqual(d.journal.get('question-1-label'), { label: 'none', note: '`blocked` could not be added' });
+  assert.ok(d.names.includes('ask-1'));
+});
+
+test('a refused ownership write after the add stops the run instead of going on under a stale label', async () => {
+  const base = noted();
+  const w = refusing(base, (q) => q.label === 'own');
+  const d = await driveWorld(w, script(QUESTION, { ask: { 'ask-1': ANSWER }, until: 'ask-1' }));
+  assert.deepEqual(d.end, { outcome: 'stopped', reason: LOST_OWNERSHIP });
+  assert.deepEqual(labels(w), ['blocked']);
+  assert.ok(!d.names.includes('ask-1'), d.names.join(', '));
+  assert.equal((await readRecord(w.keys, RUN_ID))?.stopCode, 'guard');
+});
+
+test('a refused release stops the run instead of letting the answer turn through a stale own label', async () => {
+  const base = noted();
+  const w = refusing(base, (q) => q.label === 'released');
+  const s = script(QUESTION, { ask: { 'ask-1': ANSWER }, until: 'question-1-notice' });
+  const d = await resumed(w, s, (world) => {
+    world.state.labelEvents[KEY] = [
+      { actor: 'o', label: 'blocked', action: 'unlabeled', createdAt: AFTER },
+      { actor: 'o', label: 'blocked', action: 'labeled', createdAt: '2026-12-13T07:10:00Z' },
+    ];
+  });
+  assert.deepEqual(d.end, { outcome: 'stopped', reason: LOST_RELEASE });
+  assert.deepEqual(labels(w), ['blocked']);
+  assert.equal((await readRecord(w.keys, RUN_ID))?.labelDecision, 'kept');
+  assert.ok(!d.names.includes('guard-2-1'), d.names.join(', '));
 });
