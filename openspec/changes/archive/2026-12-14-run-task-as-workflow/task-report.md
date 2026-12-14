@@ -45,7 +45,7 @@ A possible later improvement: ask T3 for a hook that sends a resumed agent step 
   - Step result: `done`, `question`, `waiting`, `stopped`.
   - Board registration: `conductor: server:<environment id>`, optional `boardThread`, and a new `model.switch` line.
 - **`task-run`:** `SKILL.md` and the references `workflow-run.md` (new), `run-mark.md`, `ask-owner-github.md` and `follow-up-github.md` gain the workflow path, whose `step-*` hand-offs go into the run mark. The `Conductor thread:` path is unchanged.
-- **`hooked-rules` 0.12.0 → 0.13.0:** `run-mark.mts` accepts the `step-*` hand-offs; the stop hook treats them as ended turns.
+- **`hooked-rules` 0.13.0 → 0.14.0:** `run-mark.mts` accepts the `step-*` hand-offs; the stop hook treats them as ended turns. (The branch first bumped 0.12.0 → 0.13.0; #191 then released 0.13.0 on `main`, so after the merge of `main` this pull request bumps to 0.14.0.)
 - **Specs:** a new capability `conductor-workflow`; changes to `task-run-thread` and `conductor-phase-stop`.
 - **Unchanged:** `skills/project-conductor/SKILL.md`, `references/run-github.md`, `references/triggers-github.md` and the old conductor's triggers.
 
@@ -93,7 +93,7 @@ The issue copy of a question and its answer, and the label `blocked`, as the tas
 ## Deviations
 
 - **Existing tests changed:**
-  - `tests/integrations/hooked-rules/cli.test.mts`: five version pins `0.12.0` → `0.13.0`, because `hooked-rules` got a new version. No assertion's logic changed.
+  - `tests/integrations/hooked-rules/cli.test.mts`: the version pins `0.13.0` → `0.14.0` (against `main`), because `hooked-rules` got a new version. No assertion's logic changed.
   - `src/hooked-rules/conductor-stop.test.mts` and `src/hooked-rules/lib/run-mark.test.mts` only gained cases.
   - No other test that exists on `main` changed.
   - Tests written in this branch were changed in its own review rounds (the whole-branch fixes B1, B2, B4, 4.1, A11, 3.1) and by the claim fix: `board-writes`, `task-run-claim` and `ledger-release` now expect `createLinkedBranch` instead of `gh issue develop`.

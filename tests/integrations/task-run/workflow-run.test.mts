@@ -15,6 +15,7 @@ const workflow = () => read(REFS, 'workflow-run.md');
 const mark = () => read(REFS, 'run-mark.md');
 const skill = () => read(SKILLS, 'task-run', 'SKILL.md');
 const answer = () => read(SKILLS, 'project-conductor', 'templates', 'answer.md');
+const continueTemplate = () => read(SKILLS, 'project-conductor', 'templates', 'continue.md');
 
 /** The text from `from` up to `to`, both of which must be there. */
 function between(doc: string, from: string, to: string): string {
@@ -165,6 +166,20 @@ test('the answer template checks the run, then resets the mark, then goes on', a
     'Post no answer comment and change no label.',
   ]);
   assertOrder(text, "then set the run mark's hand-off back to null", 'The owner answered the question of this run.');
+});
+
+test('the continue template checks the run and stops on a mismatch before it resets the mark', async () => {
+  const text = await continueTemplate();
+  assertOrder(text, "Check that this message is your run's", 'when either differs, change nothing');
+  assertOrder(text, 'return the result `stopped` with the reason', "then set the run mark's hand-off back to null");
+  assertIncludes(text, ['Launch key: {{repo}}#{{issue}} attempt {{attempt}}', 'Run: {{runId}}']);
+});
+
+test('a continue message is checked as the answer is before its reset', async () => {
+  const text = await section('Questions');
+  assertIncludes(text, [
+    "a continue message is checked as the answer is (below): its `Run:` line equals the mark's `run` and its `Launch key:` line the mark's `launchKey`; when either differs, change nothing and return `stopped` with the reason.",
+  ]);
 });
 
 test('a mismatched answer changes nothing and a takeover returns stopped', async () => {

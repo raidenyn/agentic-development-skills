@@ -62,7 +62,7 @@
       }
     },
     "hooked-rules": {
-      "version": "0.13.0",
+      "version": "0.14.0",
       "files": {
         "cli.mjs": "929c135fb6e71f28c51991018b20352bb7292f57262dd515d8eecc6872fe35fc",
         "handler.mjs": "5ccf19317d12a4ce38c8e4080da2688986a5a9197f5a105051d1985f1b1fc0f1",
@@ -87,7 +87,7 @@
         "lib/stops-config.mjs": "0ef7eb22493df499216f42a483c8b0bdc5cca858116f57f04623fc796250636f",
         "lib/stops.mjs": "5a3125ef526ae3da877b591ae970d78c104dbf5b077d007f452323f8aecb06f9",
         "lib/telemetry.mjs": "048a6185db44c1cd34d099b7856df1018dcbcbb03bd5347571c623769caf9c64",
-        "tool.json": "6e34f2cde2d1d6f9155cb1e563b854320c027f228d797bb3b269ce45939cf099"
+        "tool.json": "fe7b6ed88d8d3889706a82cf0030a4ec1ac743b941ab403d154756eb60e60845"
       }
     },
     "instruction-files": {

@@ -15,7 +15,7 @@
 ## Plan deviations
 
 - `createBranch` uses `createLinkedBranch`, not the planned `gh issue develop` (`plan.md:418-419`).
-- The `cli.test.mts` version pins moved from `0.12.0` to `0.13.0` for the hooked-rules bump; listed in the task report.
+- The `cli.test.mts` version pins moved for the hooked-rules bump, finally to `0.14.0`: #191 released `0.13.0` on `main` while this branch had bumped to the same number, which the head review caught; listed in the task report.
 
 ## Skill/workflow compliance
 
