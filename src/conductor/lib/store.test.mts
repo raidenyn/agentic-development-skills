@@ -50,6 +50,32 @@ test('entries lists the prefix', async () => {
   assert.deepEqual(t3.calls, ['workflow store list project-conductor/run/ --json']);
 });
 
+test('entries are sorted by key', async () => {
+  const rows = [
+    { key: 'project-conductor/run/b', value: 2 },
+    { key: 'project-conductor/run/a', value: 1 },
+  ];
+  const t3 = fakeCaller([[/^workflow store list project-conductor\/run\/ --json$/, { stdout: JSON.stringify(rows) }]]);
+  const found = await commandStore(t3).entries('project-conductor/run/');
+  assert.equal(Array.isArray(found), true);
+  assert.deepEqual(
+    (found as { key: string }[]).map((row) => row.key),
+    ['project-conductor/run/a', 'project-conductor/run/b'],
+  );
+});
+
+test('runs of another workflow are left out', async () => {
+  const rows = [
+    { runId: 'run-1', workflow: 'project-conductor-task', status: 'running' },
+    { runId: 'run-2', workflow: 'project-conductor-tick', status: 'running' },
+  ];
+  const t3 = fakeCaller([[/./, { stdout: JSON.stringify(rows) }]]);
+  assert.deepEqual(
+    (await commandRuns(t3)({ workflow: 'project-conductor-task', statuses: [] })).map((run) => run.id),
+    ['run-1'],
+  );
+});
+
 test('runs queries each status with the tag and maps the rows', async () => {
   const row = {
     runId: 'run-1',
@@ -102,6 +128,7 @@ test('runs queries each status with the tag and maps the rows', async () => {
 test('an empty status list asks once without a status and keeps one row per id', async () => {
   const row = {
     id: 'run-1',
+    workflow: 'project-conductor-task',
     key: 'k',
     title: 't',
     status: 'completed',

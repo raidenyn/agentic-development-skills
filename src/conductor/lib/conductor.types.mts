@@ -258,15 +258,23 @@ export interface RunsQuery {
 /** Lists runs; a failure throws, so a caller decides how to report it. */
 export type RunsReader = (q: RunsQuery) => Promise<RunInfo[]>;
 
-/** The workflow store, as a step's promise code sees it; a missing key reads as null. */
+/** A store call that failed, as data, like the other helpers' failure variant. */
+export interface StoreFailure {
+  failed: string;
+}
+
+/** The workflow store, as a step's promise code sees it; a missing key reads as null, a failed call `{ failed }`. */
 export interface Store {
+  /** The stored value, null when absent, or `{ failed }` when the call failed. */
   get(key: string): Promise<unknown>;
-  put(key: string, value: unknown): Promise<void>;
-  delete(key: string): Promise<void>;
-  /** Atomic read-modify-write; an updater that returns undefined deletes the entry. */
+  /** null on success, or `{ failed }`. */
+  put(key: string, value: unknown): Promise<StoreFailure | null>;
+  /** null on success, or `{ failed }`. */
+  delete(key: string): Promise<StoreFailure | null>;
+  /** Atomic read-modify-write; an updater that returns undefined deletes the entry. A failure is `{ failed }`. */
   update(key: string, fn: (prev: unknown) => unknown): Promise<unknown>;
-  /** Every entry whose key starts with `prefix`, in key order. */
-  entries(prefix: string): Promise<{ key: string; value: unknown }[]>;
+  /** Every entry whose key starts with `prefix`, in key order, or `{ failed }`. */
+  entries(prefix: string): Promise<{ key: string; value: unknown }[] | StoreFailure>;
 }
 
 /** What the engine binds for a step and for `onEnd`: the store and the run list of this run's context. */

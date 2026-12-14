@@ -56,9 +56,11 @@ export function fakeKeyStore(initial: Record<string, unknown> = {}): Store & { v
     },
     async put(key, value) {
       values.set(key, value);
+      return null;
     },
     async delete(key) {
       values.delete(key);
+      return null;
     },
     update(key, fn) {
       const previous = tails.get(key) ?? Promise.resolve(null);

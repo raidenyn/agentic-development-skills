@@ -27,16 +27,19 @@ export function commandStore(t3) {
     async put(key, value) {
       const r = await t3(['workflow', 'store', 'set', key, JSON.stringify(value)]);
       if (r.code !== 0) fail(SET, r);
+      return null;
     },
     async delete(key) {
       const r = await t3(['workflow', 'store', 'delete', key]);
       if (r.code !== 0) fail(DELETE, r);
+      return null;
     },
     async update() {
       throw new CommandError('the command line store has no update; start a tick');
     },
-    entries(prefix) {
-      return list(t3, prefix);
+    async entries(prefix) {
+      const found = await list(t3, prefix);
+      return found.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
     },
   };
 }
@@ -75,6 +78,7 @@ export function commandRuns(t3) {
     for (const status of statuses) {
       const body = rows(RUNS, decodeJson(RUNS, await t3(listArgs(q, status))));
       for (const row of body) {
+        if (row.workflow !== q.workflow) continue;
         const info = runInfo(row);
         seen.set(info.id, info);
       }

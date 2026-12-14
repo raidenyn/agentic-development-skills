@@ -60,29 +60,56 @@ export function promiseStore(entry: any, run: (effect: any) => Promise<any>): Le
   };
 }
 
-/** The workflow store over one effect context: Option values in, JSON values out; `undefined` deletes. */
+/** An error as the store's failure value. */
+function storeFailure(error: unknown): { failed: string } {
+  return { failed: error instanceof Error ? error.message : String(error) };
+}
+
+/** The workflow store over one effect context: Option values in, JSON values out, a failure as `{ failed }`. */
 function promiseKeyStore(g: EngineGlobals, run: (effect: any) => Promise<any>): Store {
   const { T3, Schema } = g;
   const entry = (key: string) => T3.store.entry(key, Schema.Unknown);
   return {
     async get(key) {
-      const found = fromOption(await run(entry(key).get));
-      return found === null ? null : found.value;
+      try {
+        const found = fromOption(await run(entry(key).get));
+        return found === null ? null : found.value;
+      } catch (error) {
+        return storeFailure(error);
+      }
     },
     async put(key, value) {
-      await run(entry(key).update(() => value));
+      try {
+        await run(entry(key).update(() => value));
+        return null;
+      } catch (error) {
+        return storeFailure(error);
+      }
     },
     async delete(key) {
-      await run(entry(key).delete);
+      try {
+        await run(entry(key).delete);
+        return null;
+      } catch (error) {
+        return storeFailure(error);
+      }
     },
     async update(key, fn) {
-      const found = fromOption(await run(entry(key).update((prev: unknown) => fn(fromOption(prev)?.value ?? null))));
-      return found === null ? null : found.value;
+      try {
+        const found = fromOption(await run(entry(key).update((prev: unknown) => fn(fromOption(prev)?.value ?? null))));
+        return found === null ? null : found.value;
+      } catch (error) {
+        return storeFailure(error);
+      }
     },
     async entries(prefix) {
-      const rows = await run(T3.store.entries(prefix, Schema.Unknown));
-      if (!Array.isArray(rows)) return [];
-      return rows.map((row: any) => ({ key: String(row.key), value: row.value }));
+      try {
+        const rows = await run(T3.store.entries(prefix, Schema.Unknown));
+        if (!Array.isArray(rows)) return [];
+        return rows.map((row: any) => ({ key: String(row.key), value: row.value }));
+      } catch (error) {
+        return storeFailure(error);
+      }
     },
   };
 }
@@ -143,18 +170,28 @@ function withIo<T>(g: EngineGlobals, use: (io: Io) => Promise<T>): unknown {
   });
 }
 
+/** A store answer that is a failure throws, for a caller with no failure variant (the ledger). */
+function stored(value: unknown): unknown {
+  if (value !== null && typeof value === 'object' && 'failed' in value) {
+    throw new Error(String((value as { failed: unknown }).failed));
+  }
+  return value;
+}
+
 /** The run's ledger over a JSON store, under `key`. */
 export function ledgerStore(store: Store, key: string): LedgerStore {
   return {
     async read() {
-      const value = await store.get(key);
+      const value = stored(await store.get(key));
       return value === null ? null : decodeLedger(value);
     },
     async update(f) {
-      return decodeLedger(await store.update(key, (prev) => f(prev === null ? emptyLedger() : decodeLedger(prev))));
+      return decodeLedger(
+        stored(await store.update(key, (prev) => f(prev === null ? emptyLedger() : decodeLedger(prev)))),
+      );
     },
     async remove() {
-      await store.delete(key);
+      stored(await store.delete(key));
     },
   };
 }

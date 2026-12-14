@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { before, describe, it } from 'node:test';
-import type { EngineCtx, EngineGlobals, Ledger, Op, RunEnd } from './lib/conductor.types.mts';
+import type { EngineCtx, EngineGlobals, Ledger, Op, RunEnd, Store } from './lib/conductor.types.mts';
 import { emptyLedger, ledgerKey } from './lib/ledger.mts';
 import { taskResultSchema } from './lib/result.mts';
 
@@ -56,6 +56,14 @@ function fakeEntry(initial?: unknown) {
   return { entry, box };
 }
 const runEffect = async (e: any) => e.run();
+
+/** A store entry whose every effect throws, as a failed T3 store call does. */
+function throwingEntry() {
+  const failed = () => {
+    throw new Error('store down');
+  };
+  return { get: { run: failed }, delete: { run: failed }, update: () => ({ run: failed }) };
+}
 
 function fakeHost(entry: unknown = fakeEntry().entry) {
   const calls: Call[] = [];
@@ -528,6 +536,58 @@ describe('perform: steps and owned writes', () => {
         ['T3.stop', 'r'],
       ],
     );
+  });
+});
+
+describe('perform: the store io', () => {
+  it('a failed store call becomes a failure value', async () => {
+    const { g, calls } = fakeHost(throwingEntry());
+    g.T3.store.entries = () => ({
+      run: () => {
+        throw new Error('store down');
+      },
+    });
+    const callsOfIo = [
+      (io: { store: any }) => io.store.get('k'),
+      (io: { store: any }) => io.store.put('k', 1),
+      (io: { store: any }) => io.store.delete('k'),
+      (io: { store: any }) => io.store.update('k', () => 1),
+      (io: { store: any }) => io.store.entries('k'),
+    ];
+    for (const [i, use] of callsOfIo.entries()) {
+      const op: Op = { op: 'step', name: `store-${i}`, run: use };
+      runSync(engine.perform(op, ctxOf(g)), answerOf(undefined));
+      const effect = calls.find((c) => c.tag === 'T3.step' && c.args[0] === `store-${i}`)?.args[2] as Eff;
+      assert.deepEqual(await runGen(effect), { failed: 'store down' });
+    }
+  });
+
+  it('a store update returning undefined deletes the entry', async () => {
+    const { entry, box } = fakeEntry('x');
+    const { g, calls } = fakeHost(entry);
+    const op: Op = { op: 'step', name: 'store-1', run: async (io) => io.store.update('k', () => undefined) };
+    runSync(engine.perform(op, ctxOf(g)), answerOf(undefined));
+    const effect = calls.find((c) => c.tag === 'T3.step')?.args[2] as Eff;
+    assert.equal(await runGen(effect), null);
+    assert.deepEqual(box.stored, none);
+  });
+
+  it('the ledger store reports a failed store call as an error', async () => {
+    const failed = { failed: 'store down' };
+    const store: Store = {
+      get: async () => failed,
+      put: async () => failed,
+      delete: async () => failed,
+      update: async () => failed,
+      entries: async () => failed,
+    };
+    const ledger = engine.ledgerStore(store, 'k');
+    await assert.rejects(ledger.read(), /store down/);
+    await assert.rejects(
+      ledger.update((l) => l),
+      /store down/,
+    );
+    await assert.rejects(ledger.remove(), /store down/);
   });
 });
 

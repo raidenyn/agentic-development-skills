@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { boardWorld, driveBoard, type FakeEnd } from '../../../tests/support/conductor/fake-driver.mts';
 import type { Op, RunEnd } from './conductor.types.mts';
-import { awaitEnd, cancelRun, listRuns, signalRun, skip, startRun, step, within } from './ops.mts';
+import { awaitEnd, cancelRun, listRuns, signalRun, skip, sleep, startRun, step, within } from './ops.mts';
 
 const BOARD = 'https://github.com/orgs/o/projects/1';
 const POOL = 'project-conductor/board/https://github.com/orgs/o/projects/1';
@@ -47,15 +47,26 @@ test('two generators on one pool run one after the other', async () => {
   );
 });
 
-test('a start is listed as waiting with its pool before it executes', async () => {
+test('a start is waiting with no detail until it queues on a held pool', async () => {
   const world = boardWorld();
   let ran = false;
   world.starting.set('key-1', function* () {
-    yield* record([], 'child-1');
-    ran = true;
+    yield* within(POOL, function* () {
+      ran = true;
+      yield* record([], 'child-1');
+    });
     return completed();
   });
-  let listed: unknown;
+  let fresh: unknown;
+  let queued: unknown;
+  const holder: Gen = function* () {
+    yield* within(POOL, function* () {
+      yield* sleep({ name: 'hold-1', duration: '1 minute' });
+      yield* sleep({ name: 'hold-2', duration: '1 minute' });
+      yield* sleep({ name: 'hold-3', duration: '1 minute' });
+    });
+    return stopped('holder');
+  };
   const board: Gen = function* () {
     const started = yield* startRun('start-1', {
       workflow: TASK,
@@ -64,18 +75,49 @@ test('a start is listed as waiting with its pool before it executes', async () =
       subject: 's',
     });
     if ('failed' in started) return stopped(started.failed);
-    listed = yield* listRuns('runs-1', { workflow: TASK, statuses: ['waiting'] });
+    fresh = yield* listRuns('runs-1', { workflow: TASK, statuses: ['waiting'] });
+    yield* sleep({ name: 'board-1', duration: '1 minute' });
+    queued = yield* listRuns('runs-2', { workflow: TASK, statuses: ['waiting'] });
     assert.equal(ran, false);
     return stopped('board');
   };
-  await driveBoard(world, [board]);
+  await driveBoard(world, [holder, board]);
   assert.equal(ran, true);
-  assert.equal(Array.isArray(listed), true);
-  const rows = listed as { id: string; key: string; status: string; detail?: string }[];
-  assert.equal(rows.length, 1);
-  assert.equal(rows[0]?.key, 'key-1');
-  assert.equal(rows[0]?.status, 'waiting');
-  assert.equal(rows[0]?.detail, `queue ${POOL}`);
+  type Row = { key: string; status: string; detail?: string };
+  const row = (value: unknown): Row | undefined => (value as Row[])[0];
+  assert.equal(row(fresh)?.key, 'key-1');
+  assert.equal(row(fresh)?.status, 'waiting');
+  assert.equal(row(fresh) !== undefined && 'detail' in row(fresh)!, false);
+  assert.equal(row(queued)?.detail, `queue ${POOL}`);
+});
+
+test('three contenders on one pool never run inside together', async () => {
+  const order: string[] = [];
+  const contender = (tag: string): Gen =>
+    function* () {
+      yield* within(POOL, function* () {
+        order.push(`${tag}-in`);
+        yield* record(order, `${tag}-1`);
+        yield* record(order, `${tag}-2`);
+        order.push(`${tag}-out`);
+      });
+      return stopped(tag);
+    };
+  await driveBoard(boardWorld(), [contender('a'), contender('b'), contender('c')]);
+  assert.deepEqual(order, [
+    'a-in',
+    'a-1',
+    'a-2',
+    'a-out',
+    'b-in',
+    'b-1',
+    'b-2',
+    'b-out',
+    'c-in',
+    'c-1',
+    'c-2',
+    'c-out',
+  ]);
 });
 
 test('a run that pauses inside a pool lets the next one in', async () => {
@@ -216,6 +258,39 @@ test('awaitEnd stops at its bound and a failed lookup reads as not ended', async
     scripts[0]?.names.filter((name) => name.startsWith('wait-1')),
     ['wait-1-runs-0', 'wait-1-sleep-0', 'wait-1-runs-1', 'wait-1-sleep-1', 'wait-1-runs-2'],
   );
+});
+
+test('a failing store call inside a pool yields the failure and leaves no run paused', async () => {
+  const world = boardWorld();
+  world.failures.add('store');
+  const results: unknown[] = [];
+  const board: Gen = function* () {
+    yield* within(POOL, function* () {
+      results.push(yield* step('store-get', async (io) => io.store.get('k')));
+      results.push(yield* step('store-put', async (io) => io.store.put('k', 1)));
+      results.push(yield* step('store-delete', async (io) => io.store.delete('k')));
+      results.push(yield* step('store-update', async (io) => io.store.update('k', () => 1)));
+      results.push(yield* step('store-entries', async (io) => io.store.entries('k')));
+    });
+    return stopped('board');
+  };
+  const { scripts } = await driveBoard(world, [board]);
+  assert.deepEqual(
+    results,
+    Array.from({ length: 5 }, () => ({ failed: 'store failed' })),
+  );
+  assert.equal(
+    [...world.runs.values()].some((run) => run.status === 'paused'),
+    false,
+  );
+  assert.deepEqual(scripts[0]?.end, stopped('board'));
+});
+
+test('a store update that returns undefined deletes the entry', async () => {
+  const world = boardWorld();
+  await world.store.put('k', 1);
+  await world.store.update('k', () => undefined);
+  assert.equal(await world.store.get('k'), null);
 });
 
 test('update is atomic for two writers', async () => {

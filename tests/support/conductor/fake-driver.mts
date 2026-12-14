@@ -12,9 +12,9 @@ import type {
   RunsQuery,
   RunInput,
   Standing,
+  Store,
 } from '../../../src/conductor/lib/conductor.types.mts';
 import { decodeLedger, emptyLedger, ledgerKey } from '../../../src/conductor/lib/ledger.mts';
-import { boardPool } from '../../../src/conductor/lib/run-key.mts';
 import { taskRun } from '../../../src/conductor/task-run.mts';
 import { boardState, type FakeBoardState, fakeGitHub } from './fake-github.mts';
 import { fakeCaller, fakeClock, fakeKeyStore, fakeStore } from './fakes.mts';
@@ -47,8 +47,8 @@ function scripted<T>(table: Record<string, T> | undefined, name: string): T {
 const NO_IO: Io = {
   store: {
     get: async () => null,
-    put: async () => {},
-    delete: async () => {},
+    put: async () => null,
+    delete: async () => null,
     update: async () => null,
     entries: async () => [],
   },
@@ -317,7 +317,7 @@ export function addHook(w: RunWorld, name: string, run: (s: FakeBoardState) => v
 // ---- the board a tick drives: pools, runs and store ----
 
 /** The primitives the fake can be told to fail; a failure comes back as `{ failed }`, never as a pause. */
-export type FailName = 'runs' | 'start' | 'cancel' | 'signal';
+export type FailName = 'runs' | 'start' | 'cancel' | 'signal' | 'store';
 
 /** A run as the fake lists it and as its end is recorded; `cancelled` is outside `RunEnd`. */
 export type FakeEnd = RunEnd | { outcome: 'cancelled'; reason: string };
@@ -436,8 +436,21 @@ function readRuns(world: BoardWorld, q: RunsQuery): RunInfo[] {
 }
 
 function ioOf(world: BoardWorld): Io {
-  return { store: world.store, runs: async (q) => readRuns(world, q) };
+  return {
+    store: world.failures.has('store') ? FAILING_STORE : world.store,
+    runs: async (q) => readRuns(world, q),
+  };
 }
+
+const STORE_FAILED = { failed: 'store failed' };
+/** The store a world hands a step when `failures` holds `store`; every call is the failure variant. */
+const FAILING_STORE: Store = {
+  get: async () => STORE_FAILED,
+  put: async () => STORE_FAILED,
+  delete: async () => STORE_FAILED,
+  update: async () => STORE_FAILED,
+  entries: async () => STORE_FAILED,
+};
 
 function ledgerOf(world: BoardWorld, co: Co): LedgerStore {
   const key = ledgerKey(co.id);
@@ -454,16 +467,6 @@ function ledgerOf(world: BoardWorld, co: Co): LedgerStore {
       await world.store.delete(key);
     },
   };
-}
-
-function poolOf(payload: unknown): string | null {
-  const board = (payload as { board?: unknown } | null)?.board;
-  if (typeof board !== 'string') return null;
-  try {
-    return boardPool(board);
-  } catch {
-    return null;
-  }
 }
 
 function setLast(co: Co, value: unknown): void {
@@ -484,7 +487,8 @@ function hold(world: BoardWorld, co: Co, pool: string): void {
   co.held.push(pool);
 }
 
-function release(world: BoardWorld, pool: string): void {
+function release(world: BoardWorld, pool: string, co: Co): void {
+  if (world.holders.get(pool) !== co.id) return;
   world.holders.delete(pool);
   const nextId = (world.queues.get(pool) ?? []).shift();
   if (nextId === undefined) return;
@@ -502,7 +506,7 @@ function release(world: BoardWorld, pool: string): void {
 }
 
 function releaseAll(world: BoardWorld, co: Co): void {
-  for (const pool of co.held) release(world, pool);
+  for (const pool of [...co.held]) release(world, pool, co);
   co.held = [];
 }
 
@@ -531,7 +535,10 @@ function pause(world: BoardWorld, co: Co, name: string, error: unknown): void {
 
 function finishFrame(world: BoardWorld, co: Co, value: unknown): void {
   const frame = co.stack.pop();
-  if (frame?.pool !== undefined) release(world, frame.pool);
+  if (frame?.pool !== undefined) {
+    co.held = co.held.filter((pool) => pool !== frame.pool);
+    release(world, frame.pool, co);
+  }
   const parent = co.stack[co.stack.length - 1];
   if (parent === undefined) finish(world, co, value as RunEnd);
   else parent.last = value;
@@ -588,7 +595,7 @@ function withinHandler({ world, co }: StepCtx, op: Op): void {
 
 function createRun(world: BoardWorld, op: Extract<Op, { op: 'start' }>): FakeRun {
   world.counter += 1;
-  const run: FakeRun = {
+  return {
     id: `run-${world.counter}`,
     workflow: op.workflow,
     key: op.key,
@@ -598,9 +605,6 @@ function createRun(world: BoardWorld, op: Extract<Op, { op: 'start' }>): FakeRun
     startedAt: STAMP,
     end: null,
   };
-  const pool = poolOf(op.payload);
-  if (pool !== null) run.detail = `queue ${pool}`;
-  return run;
 }
 
 function startHandler({ world, co }: StepCtx, op: Op): void {
