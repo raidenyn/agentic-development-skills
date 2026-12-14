@@ -1,6 +1,6 @@
 Closes raidenyn/agentic-development-skills#187
 
-A T3 workflow, `project-conductor-task`, runs one Ready task of a board that names this server: claim, plan turn, switch to the implement model in the same thread, apply turn, wait for the merge, end. No conductor thread takes part. It is installed by hand with `node skills/project-conductor/assets/conductor/cli.mjs install`. Nothing runs until a person installs it and a board's settings block says `conductor: server:<environment id>`, so live boards, which name the old conductor's thread, are not touched. The real run on the scratch board is in [`real-run.md`](REAL_RUN_LINK).
+A T3 workflow, `project-conductor-task`, runs one Ready task of a board that names this server: claim, plan turn, switch to the implement model in the same thread, apply turn, wait for the merge, end. No conductor thread takes part. It is installed by hand with `node skills/project-conductor/assets/conductor/cli.mjs install`. Nothing runs until a person installs it and a board's settings block says `conductor: server:<environment id>`, so live boards, which name the old conductor's thread, are not touched. The real run on the scratch board is in [`real-run.md`](https://github.com/raidenyn/agentic-development-skills/blob/main/openspec/changes/archive/2026-12-14-run-task-as-workflow/real-run.md).
 
 ## Acceptance criteria
 
@@ -13,7 +13,7 @@ A T3 workflow, `project-conductor-task`, runs one Ready task of a board that nam
 | Templates: every placeholder filled or the render fails, outside text put in once; all fifteen in `skills/project-conductor/templates/` | done | `messages.test.mts` renders each of the fifteen |
 | `task-run` with a `Run:` line: one step result per agent turn, none for the signal-only turn and the fresh-session reply, no watch, no report, plain stop as `stopped`, no task work on a person's message; stop hook accepts the new hand-offs; `Conductor thread:` unchanged | done, with one recorded limit (Sender, below) | `tests/integrations/task-run/workflow-run.test.mts` (24 tests), the added cases in `src/hooked-rules/conductor-stop.test.mts` and `run-mark.test.mts`; existing `task-run`, conductor and stop-hook tests pass, the only change to them being the version pins listed under Deviations |
 | Install: entry file, modules and templates written; a second install removes dropped files; check reports a differing file | done | `src/conductor/lib/install.test.mts`, `cli.test.mts`; `pnpm run build:check` inside `pnpm run check` |
-| Real run on the scratch board: claim to merged pull request, no conductor thread, two providers, a `waiting` turn; the record; Restart, Sender and Cost answered | done; needs the owner's confirmation of `real-run.md` | [`real-run.md`](REAL_RUN_LINK): two full runs (scratch pull requests #5 and #6), an idle run, a claim check after the fix |
+| Real run on the scratch board: claim to merged pull request, no conductor thread, two providers, a `waiting` turn; the record; Restart, Sender and Cost answered | done; `real-run.md` checked claim by claim against the recorded evidence in `evidence/` | [`real-run.md`](https://github.com/raidenyn/agentic-development-skills/blob/main/openspec/changes/archive/2026-12-14-run-task-as-workflow/real-run.md): two full runs (scratch pull requests #5 and #6), an idle run, a claim check after the fix |
 | The guard holds before going on, after a wait, an answer, a retry and a server restart | done, with two restart gaps the owner accepted (Guard gaps) | Unit tests, each asserting nothing more is sent or written: `task-run-routes.test.mts` ("a board that names another server after an answer gives no answer turn and writes nothing"), `task-run-switch.test.mts` ("an apply guard that fails stops with its reason and gives no turn", "the agent unassigned before the second switch guard stops the run with no further write", "a restart before the apply turn runs phase-implement and its guard as new ops"), `task-run-claim.test.mts` ("replay walks the same path, and a journal runs no step again") |
 | One pull request and follow-ups on the workflow path | done | `workflow-run.test.mts`: "one pull request is reused and the follow-up comes before it", "plain stops return stopped, and a failed branch check writes no mark" |
 | Standard checks pass | done | `pnpm run check`, `node scripts/skills.mts validate` (0 errors; the 2 length warnings are on files this change does not touch), `claude plugin validate .` |
@@ -57,7 +57,7 @@ Actual: 21 modules and 27 test files in `src/conductor/` (14,074 lines added in 
 
 ## Open questions of the RFC
 
-Answered in [`real-run.md`](REAL_RUN_LINK):
+Answered in [`real-run.md`](https://github.com/raidenyn/agentic-development-skills/blob/main/openspec/changes/archive/2026-12-14-run-task-as-workflow/real-run.md):
 
 - **Restart:**
   - A turn cut by a restart is resumed by T3 once, without the run.
