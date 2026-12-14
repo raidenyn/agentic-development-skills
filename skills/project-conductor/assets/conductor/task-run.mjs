@@ -30,7 +30,7 @@ import {
 import { findPullRequest, readRound, unacknowledged } from './lib/pr.mjs';
 import { readInUse } from './lib/ready.mjs';
 import { clip, isRestart, validateResult } from './lib/result.mjs';
-import { newRecord, patchRecord, readRecord, recordKey } from './lib/run-record.mjs';
+import { newRecord, patchRecord, patchRecordRequired, readRecord, recordKey } from './lib/run-record.mjs';
 import { boardPool, runKey, runNaming } from './lib/run-key.mjs';
 import { threadShow } from './lib/server.mjs';
 import { finishRestart, guardLedger, proveRestart } from './lib/restart-run.mjs';
@@ -43,7 +43,7 @@ import {
   switchGuard,
   switchId,
 } from './lib/switch.mjs';
-import { withEstablished } from './lib/snapshot.mjs';
+import { transitionSpec, withEstablished } from './lib/snapshot.mjs';
 
 const CLAIM_WRITES = [
   ['claim-assign', 'assign'],
@@ -163,16 +163,20 @@ async function guardLedgerOf(s, io) {
     : guardLedger(s.deps, s.facts, s.restart, io.store, s.runId);
 }
 
-/** `guard-<t>-<g>` once: the turn's guard, model and brief from one read, which may answer `hold`. */
-function* guardOnce(s, spec) {
+/**
+ * `guard-<t>-<g>` once: the turn's guard, model and brief from one read, which may answer `hold`. A restart's first
+ * guard is named with its proof's token, so a fresh proof never replays an old brief.
+ */
+function* guardOnce(s, spec, token, current = null) {
   const t = s.turn;
   const g = (s.guards[t] ?? 0) + 1;
   s.guards[t] = g;
   const base = briefBase(s);
   const facts = s.facts;
   const done = [...s.done];
-  return yield* step(`guard-${t}-${g}`, async (io) =>
-    turnGuard(s.deps, facts, done, base, spec, { ledger: await guardLedgerOf(s, io) }),
+  const name = token === undefined ? `guard-${t}-${g}` : `guard-${t}-${g}-${token}`;
+  return yield* step(name, async (io) =>
+    turnGuard(s.deps, facts, done, base, spec, { ledger: await guardLedgerOf(s, io) }, current),
   );
 }
 
@@ -843,6 +847,8 @@ function* restartModelHeld(s, g) {
 
 /** What one prelaunch pass decided: the run is past its launch, the proof refused, or the proof it found. */
 
+/** The end of the prelaunch passes: the run ended, or the token its guard is named with and its own thread, if launched. */
+
 /**
  * `restart-proof-<token>`: one prelaunch pass inside the board's pool. The token is fresh on every pass, so a run resumed
  * at any step before its first turn — a pause, a server restart or a hold — proves again instead of replaying a stale
@@ -853,9 +859,10 @@ function* restartProof(s, token) {
   return yield* within(boardPool(input.board), () =>
     step(`restart-proof-${token}`, async (io) => {
       const record = await readRecord(io.store, s.runId);
-      if (record?.threadId !== undefined) {
+      const threadId = record?.threadId;
+      if (threadId !== undefined) {
         const ledger = await readLedger(io.store, s.runId);
-        return { kind: 'launched', facts: ledger?.facts ?? null, established: ledger?.established ?? [] };
+        return { kind: 'launched', facts: ledger?.facts ?? null, established: ledger?.established ?? [], threadId };
       }
       const proof = await proveRestart(s.deps, io, input, s.runId);
       return proof.ok ? { kind: 'proved', proof } : { kind: 'refused', reason: proof.reason };
@@ -863,12 +870,12 @@ function* restartProof(s, token) {
   );
 }
 
-/** The state a resumed run's skip needs: the facts and the established claim from its ledger. */
-function restoreFacts(s, facts, established) {
+/** The state a resumed run's skip needs: the facts and the established claim from its ledger, and its own thread. */
+function restoreFacts(s, facts, established, threadId) {
   if (facts === null) return;
   s.facts = facts;
   s.established = established;
-  s.done = withEstablished([], established);
+  s.done = withEstablished([{ t: 'run-thread', value: threadId }], established);
 }
 
 /** The proof's facts and reads into the run's state: its guards treat the established claim as done. */
@@ -894,18 +901,18 @@ function* restartProofs(s) {
     const token = s.deps.nonce();
     const pass = yield* restartProof(s, token);
     if (pass.kind === 'launched') {
-      restoreFacts(s, pass.facts, pass.established);
-      return null;
+      restoreFacts(s, pass.facts, pass.established, pass.threadId);
+      return { token, threadId: pass.threadId };
     }
-    if (pass.kind === 'refused') return yield* stopRun(s.runId, pass.reason, 'before-claim');
+    if (pass.kind === 'refused') return { ended: yield* stopRun(s.runId, pass.reason, 'before-claim') };
     const proof = pass.proof;
-    if (!proof.ok) return yield* stopRun(s.runId, proof.reason, 'before-claim');
+    if (!proof.ok) return { ended: yield* stopRun(s.runId, proof.reason, 'before-claim') };
     applyProof(s, proof);
-    if (proof.label !== 'foreign') return null;
+    if (proof.label !== 'foreign') return { token, threadId: null };
     const state = yield* step(`restart-labels-${token}`, () =>
       readBlocked(s.deps, { repo: input.repo, issue: input.issue }),
     );
-    if (state === 'clear') return null;
+    if (state === 'clear') return { token, threadId: null };
     yield* wait({ name: `hold-restart-${token}`, channel: holdChannel(s.runId), timeout: HOLD_TIMEOUT });
   }
 }
@@ -940,6 +947,12 @@ function* afterRestartTurn(s, out) {
   }
   s.thread = out.thread;
   s.threadId = id;
+  // The record names the launched thread at once, so a resume after the launch never mistakes its own thread for a
+  // competing launch: the prelaunch pass reads this and skips the proof.
+  yield* step('restart-launched', async (io) => {
+    await patchRecordRequired(io.store, s.runId, { threadId: id });
+    return { threadId: id };
+  });
   const show = yield* step(`restart-thread-${s.turn}`, () => shownThread(s.deps, id));
   const mismatch = restartThreadReason(show, s.facts);
   if (mismatch !== null) return yield* stopRun(s.runId, mismatch, 'check-failed');
@@ -989,9 +1002,14 @@ function* restartedResult(s, out, phase) {
  */
 function* restartFirstGuard(s, specOf) {
   for (;;) {
-    const ended = yield* restartProofs(s);
-    if (ended !== null) return ended;
-    const g = yield* guardOnce(s, specOf());
+    const pass = yield* restartProofs(s);
+    if ('ended' in pass) return pass.ended;
+    // A resumed launch may be before or after step 12: "Run thread" is the launched thread or still empty.
+    const current =
+      pass.threadId === null
+        ? null
+        : { spec: transitionSpec('run-thread', s.facts, pass.threadId), intentRecorded: true };
+    const g = yield* guardOnce(s, specOf(), pass.token, current);
     if (g.kind !== 'hold') return g;
     yield* wait({ name: `hold-${s.turn}-${s.guards[s.turn]}`, channel: holdChannel(s.runId), timeout: HOLD_TIMEOUT });
   }

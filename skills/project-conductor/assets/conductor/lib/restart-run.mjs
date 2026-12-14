@@ -510,9 +510,6 @@ async function recordDecision(ctx, store, decision) {
 /** Step 14's decision on `blocked`, by "lock kept for a question" and the issue's label events. */
 async function decideRestartLabel(ctx, store) {
   if (!(await claimHolds(ctx))) return { ok: false, decision: 'kept', reason: 'the claim is gone' };
-  // A label another account changed, or one whose events were unreadable when the proof ran, is never removed.
-  const ledger = await readLedger(store, ctx.runId);
-  if (ledger?.restartLabel === 'foreign') return recordDecision(ctx, store, 'kept');
   const read = {
     comments: await readComments(ctx.deps, ctx.facts.repo, ctx.facts.issue),
     labels: await labelsNow(ctx.deps, ctx.facts),
@@ -520,9 +517,11 @@ async function decideRestartLabel(ctx, store) {
   };
   const restart = read.comments?.find((c) => c.id === ctx.restart.restart);
   if (restart === undefined) return { ok: false, decision: 'kept', reason: NO_COMMENT };
-  const decision =
-    restartLabelDecision(read, restart, ctx.facts.agent) === 'remove' ? await removeBlocked(ctx) : 'kept';
-  return recordDecision(ctx, store, decision);
+  // A label another account changed, or one whose events were unreadable when the proof ran, is never removed.
+  const ledger = await readLedger(store, ctx.runId);
+  const removable =
+    ledger?.restartLabel !== 'foreign' && restartLabelDecision(read, restart, ctx.facts.agent) === 'remove';
+  return recordDecision(ctx, store, removable ? await removeBlocked(ctx) : 'kept');
 }
 
 /** Step 14, guarded: a refused read or a refused write stops the run, and the label stays. */

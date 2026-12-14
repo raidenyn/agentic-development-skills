@@ -557,9 +557,10 @@ export async function turnGuard(
   base: BriefBase,
   turn: TurnSpec,
   hold?: HoldCheck,
+  current: Current | null = null,
 ): Promise<TurnGuardOutcome> {
   const check = turn.brief === 'answer' && turn.takeover ? undefined : hold;
-  const { outcome, read } = await guarded(deps, facts, done, null, check);
+  const { outcome, read } = await guarded(deps, facts, done, current, check);
   if (outcome.kind !== 'pass') return outcome;
   const role = roleOf(turn);
   const settings = read.settings.settings;
@@ -567,7 +568,9 @@ export async function turnGuard(
   if (!resolved.ok) return { kind: 'fail', reason: `${role} model: ${resolved.gap}` };
   const model = resolved.value;
   const cutoff = turn.brief === 'apply' && turn.first ? deps.now().toISOString() : null;
-  if (turn.brief === 'apply' && changed(model, turn.confirmed)) return { kind: 'reswitch', model, cutoff };
+  if (turn.brief === 'apply' && turn.confirmed !== null && changed(model, turn.confirmed)) {
+    return { kind: 'reswitch', model, cutoff };
+  }
   const templates = await loadTemplates(deps.readFile, deps.templatesDir);
   return { kind: 'turn', brief: briefOf(templates, base, model, settings, turn), model, cutoff };
 }

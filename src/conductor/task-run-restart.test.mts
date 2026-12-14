@@ -40,8 +40,9 @@ const RESTART_COMMENT = [
 /** `record` and the proof: a restart run skips look and every claim write. */
 const PROVED = ['record', 'restart-proof'];
 
-/** Every proof round's fresh name folded to one token, so an exact list stays readable. */
-const folded = (names: string[]): string[] => names.map((name) => name.replace(/^restart-proof-.*$/, 'restart-proof'));
+/** Every proof round's and first guard's fresh name folded, so an exact list stays readable. */
+const folded = (names: string[]): string[] =>
+  names.map((name) => name.replace(/^restart-proof-.*$/, 'restart-proof').replace(/^(guard-\d+-\d+)-.*$/, '$1'));
 
 function restartPayload(over: Partial<RestartInput> = {}): RestartInput {
   return {
@@ -159,6 +160,7 @@ test('an implement restart makes no plan turn and no switch, and finishes itself
     ...PROVED,
     'guard-1-1',
     'turn-1',
+    'restart-launched',
     'restart-thread-1',
     'restart-guard-1',
     'restart-thread',
@@ -288,6 +290,24 @@ test('a model.implement changed after the launch ends the run stopped with switc
   assert.equal(stopped(d), 'the implement model changed since the restart launched its thread');
 });
 
+test('a successful proof after a replay sends a brief for the new head and change folder', async () => {
+  const w = restartedWorld();
+  const first = await driveWorld(w, script({}, { prWait: {}, until: 'turn-1' }));
+  // While the server was down the branch got a commit and a new change folder.
+  const head = 'c'.repeat(40);
+  w.state.heads[BRANCH] = head;
+  w.state.compare[BRANCH] = {
+    aheadBy: 1,
+    files: [{ filename: 'openspec/changes/other/proposal.md', status: 'added' }],
+  };
+  const second = await driveWorld(w, script({ 'turn-1': implementDone(PR_URL, head) }), first.journal);
+  assert.ok(second.names.includes('guard-1-1-nonce-2'), second.names.join(';'));
+  const turn = opNamed(second, 'turn-1');
+  assert.ok(turn?.op === 'agent');
+  assert.ok(turn.brief.includes(`Head: ${head}`), turn.brief);
+  assert.ok(turn.brief.includes('Change folder: openspec/changes/other/'), turn.brief);
+});
+
 test('a model.implement edited during a successful apply turn ends the run with switch-failed', async () => {
   const w = mergeAfterRead(restartedWorld());
   let reads = 0;
@@ -331,6 +351,7 @@ test('a stopped first turn still finishes the restart and then ends stopped with
     ...PROVED,
     'guard-1-1',
     'turn-1',
+    'restart-launched',
     'restart-thread-1',
     'restart-guard-1',
     'restart-thread',
@@ -373,7 +394,14 @@ test('a first thread on another branch writes none of steps 12 to 14 and stops w
   const w = restartedWorld();
   w.thread.branch = 'fix/7-other';
   const d = await driveWorld(w, script({}, { prWait: {} }), undefined);
-  assert.deepEqual(folded(d.names), [...PROVED, 'guard-1-1', 'turn-1', 'restart-thread-1', 'stop-record']);
+  assert.deepEqual(folded(d.names), [
+    ...PROVED,
+    'guard-1-1',
+    'turn-1',
+    'restart-launched',
+    'restart-thread-1',
+    'stop-record',
+  ]);
   assert.match(stopped(d), /is on branch fix\/7-other/);
   assert.equal(w.state.item.fields.runThread, null);
   assert.deepEqual(w.state.item.issue.labels, ['blocked']);
@@ -503,12 +531,34 @@ test('a first-guard hold proves the restart again before it launches', async () 
   assert.equal(opNamed(first, 'turn-1'), undefined);
   assert.equal((await readLedger(w.keys, 'run-1'))?.restartLabel, 'foreign');
   w.state.item.issue.labels = [];
-  // The journaled hold is replayed, waited out, and the proof after it is made again.
-  const second = await driveWorld(w, script({}, { wait: { 'hold-1-1': null } }), first.journal);
+  // The resumed run proves again and its first guard is named with the new proof, so no old brief is replayed.
+  const second = await driveWorld(w, script(), first.journal);
   assert.ok(second.names.includes('restart-proof-nonce-2'), second.names.join(';'));
-  assert.ok(second.names.includes('restart-proof-nonce-3'), second.names.join(';'));
+  assert.ok(second.names.includes('guard-1-1-nonce-2'), second.names.join(';'));
   assert.ok(second.names.includes('turn-1'));
   assert.deepEqual(second.end, completed);
+});
+
+test('a restart interrupted after its launch resumes and routes the pending question', async () => {
+  const w = restartedWorld();
+  const question = {
+    outcome: 'done' as const,
+    value: { kind: 'question', text: 'Which device?' },
+    thread: { id: 'thread-1' },
+    threadId: 'thread-1',
+  };
+  const first = await driveWorld(w, script({ 'turn-1': question }, { prWait: {}, until: 'restart-thread-1' }));
+  // The record already names the launched thread, so the resumed run knows the thread is its own.
+  assert.equal((await readRecord(w.keys, 'run-1'))?.threadId, 'thread-1');
+  const second = await driveWorld(
+    w,
+    script({ 'turn-1': question }, { prWait: {}, until: 'question-1-record' }),
+    first.journal,
+  );
+  assert.equal(second.end, null);
+  assert.ok(second.names.includes('restart-launched'), second.names.join(';'));
+  assert.ok(second.names.includes('restart-label'));
+  assert.ok(second.names.includes('guard-question-1'), second.names.join(';'));
 });
 
 test('an owner who re-added the label during the first turn holds before any of steps 12 to 14', async () => {
@@ -643,20 +693,25 @@ test('a foreign label the owner already removed is kept by step 14 and recorded 
   assert.deepEqual(w.state.item.issue.labels, []);
 });
 
-test('step 14 keeps a label the ledger recorded as foreign even when the events now read clean', async () => {
+test('step 14 keeps a present label the ledger recorded as foreign, though the events now read clean', async () => {
   const w = restartedWorld();
+  // The proof and the guards see no label, so nothing holds; the ledger still says the label is another account's.
   w.state.item.issue.labels = [];
   w.keys.values.set(ledgerKey('run-1'), { ...emptyLedger(), restartLabel: 'foreign' });
+  let reads = 0;
+  addHook(w, 'issue-labels', (s) => {
+    // After step 13's completion comment, step 14's guard reads the labels and then step 14 decides.
+    const posted = (s.issueComments[issueKey('o/r', 7)] ?? []).some((c) => c.body.startsWith('Run restart complete.'));
+    if (!posted || ++reads !== 2) return;
+    s.item.issue.labels = ['blocked'];
+  });
   const before = w.gh.writes().length;
   const d = await driveWorld(w, script());
   assert.ok(d.names.includes('restart-label'));
+  assert.deepEqual(w.state.item.issue.labels, ['blocked']);
   assert.equal((await readRecord(w.keys, 'run-1'))?.labelDecision, 'kept');
-  assert.ok(
-    !w.gh
-      .writes()
-      .slice(before)
-      .some((line) => line.includes('--remove-label')),
-  );
+  const writes = w.gh.writes().slice(before);
+  assert.ok(!writes.some((line) => line.includes('--remove-label')), writes.join(';'));
 });
 
 test('the record keeps the ledger decision before restartLabel is cleared', async () => {

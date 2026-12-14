@@ -1085,7 +1085,15 @@ export type TurnGuardOutcome =
 /** The template of a turn and its inputs; a takeover answer is the record-only turn, which no `blocked` hold keeps. */
 export type TurnSpec =
   | { brief: 'start' }
-  | { brief: 'apply'; head: string; change: string; folder?: string; confirmed: Resolved; first: boolean }
+  | {
+      brief: 'apply';
+      head: string;
+      change: string;
+      folder?: string;
+      /** The model the launch was confirmed on; a resumed launch has none to compare. */
+      confirmed: Resolved | null;
+      first: boolean;
+    }
   | { brief: 'answer'; phase: Phase; question: string; answer: string; answeredBy: string; takeover: boolean }
   | { brief: 'continue'; phase: Phase; waitedFor: string };
 /** The confirmation of a switch: accepted, or the first thing that does not hold. */

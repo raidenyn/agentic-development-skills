@@ -473,9 +473,9 @@ function briefOf(t, base, model, s, turn) {
 }
 
 /** The guard of a turn: no `current`, then the turn's model and its brief from the same read. */
-export async function turnGuard(deps, facts, done, base, turn, hold) {
+export async function turnGuard(deps, facts, done, base, turn, hold, current = null) {
   const check = turn.brief === 'answer' && turn.takeover ? undefined : hold;
-  const { outcome, read } = await guarded(deps, facts, done, null, check);
+  const { outcome, read } = await guarded(deps, facts, done, current, check);
   if (outcome.kind !== 'pass') return outcome;
   const role = roleOf(turn);
   const settings = read.settings.settings;
@@ -483,7 +483,9 @@ export async function turnGuard(deps, facts, done, base, turn, hold) {
   if (!resolved.ok) return { kind: 'fail', reason: `${role} model: ${resolved.gap}` };
   const model = resolved.value;
   const cutoff = turn.brief === 'apply' && turn.first ? deps.now().toISOString() : null;
-  if (turn.brief === 'apply' && changed(model, turn.confirmed)) return { kind: 'reswitch', model, cutoff };
+  if (turn.brief === 'apply' && turn.confirmed !== null && changed(model, turn.confirmed)) {
+    return { kind: 'reswitch', model, cutoff };
+  }
   const templates = await loadTemplates(deps.readFile, deps.templatesDir);
   return { kind: 'turn', brief: briefOf(templates, base, model, settings, turn), model, cutoff };
 }
