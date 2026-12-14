@@ -12,6 +12,29 @@ export function* step(name, run) {
   return yield { op: 'step', name, run };
 }
 
+/** Whether a value is the store's or a step's failure variant. */
+export function isFailure(value) {
+  return typeof value === 'object' && value !== null && typeof value.failed === 'string';
+}
+
+/**
+ * A named, recorded step whose throw becomes the failure value: the tick's steps run inside a board's lock, where a
+ * failed step would pause the run and let the next tick in, so every one of them answers with a value instead.
+ */
+export function* attempt(name, run) {
+  return yield {
+    op: 'step',
+    name,
+    run: async (io) => {
+      try {
+        return await run(io);
+      } catch (error) {
+        return { failed: error instanceof Error ? error.message : String(error) };
+      }
+    },
+  };
+}
+
 /** Holds the board's lock while `body` runs, then gives it back. */
 export function* within(pool, body) {
   return yield { op: 'within', pool, body };

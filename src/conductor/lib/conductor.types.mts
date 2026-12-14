@@ -330,6 +330,92 @@ export interface BoardRef {
 /** The board's run field ids, or the whole-board gap the preflight reports. */
 export type BoardFields = FieldIds | { gap: string };
 
+/** One webhook delivery as the trigger hands it: lowercase header names, and the body as its raw text. */
+export interface WebhookRequest {
+  method: string;
+  headers: Record<string, unknown>;
+  query: Record<string, unknown>;
+  body: string;
+}
+
+/** What a tick was started by: the shared timer, one webhook delivery, or a hand start for one named board. */
+export type TickInput =
+  | { trigger: 'timer' }
+  | { trigger: 'webhook'; request: WebhookRequest }
+  | {
+      trigger: 'hand';
+      /** The board the hand tick conducts, and the only one it reads. */
+      board: string;
+      /** The issue the command named as a hint; it changes only what the result reports first. */
+      issue?: string;
+      /** The owner's restart request. */
+      restart?: { repo: string; issue: number; attempt: number };
+    };
+
+/** What one board's part of a tick came to, for the run's result and the status. */
+export interface BoardResult {
+  /** The board as the tick was given it. */
+  board: string;
+  /** The phases this tick ran for the board, in order. */
+  phases: string[];
+  /** The gap messages the preflight and the project check found. */
+  gaps: string[];
+  /** What the result reports besides the gaps, such as a hand tick's board that discovery does not list. */
+  notes: string[];
+  /** The failure that ended this board's part; absent when it went on. */
+  failed?: string;
+}
+
+/** What the preflight of one board found. */
+export interface Preflight {
+  /** The board's settings block names this server; nothing runs for it otherwise. */
+  identity: boolean;
+  /** The gaps of the whole board: its settings block, its fields and the models it needs. */
+  boardGaps: string[];
+  /** The gaps of one repository, by its `nameWithOwner`; a repository without a gap is absent. */
+  repoGaps: Map<string, string[]>;
+  /** The board's settings, or null when its block cannot be read. */
+  settings: Settings | null;
+}
+
+/** Why a repository has no usable T3 project. */
+export type ProjectGap = 'no project' | 'no keeper project' | 'no switch model' | 'several projects';
+
+/** The T3 project of one repository: the one folder whose origin names it, or the gap. */
+export type ProjectOutcome = { folder: string } | { gap: ProjectGap; named?: string[] };
+
+/** The one call a keeper turn makes, and nothing else. */
+export type KeeperCall =
+  | { tool: 't3_project_list' }
+  | { tool: 't3_thread_organize'; threadId: string; action: 'settle' | 'archive' }
+  | { tool: 't3_thread_interrupt'; threadId: string };
+
+/** The keeper turn's validated answer; its content is never trusted, since code checks every folder and flag again. */
+export interface KeeperResult {
+  /** The call the turn was asked to make succeeded, as the turn reports it. */
+  done: boolean;
+  /** At most 500 characters: the call's answer or error. */
+  detail?: string;
+  /** Every project `t3_project_list` returned, every page of it; absent for another call. */
+  projects?: { id?: string; folder: string; repository: string }[];
+}
+
+/** The `ctx` of every phase of one board's tick, as the brief of tasks 12 to 17 hands it. */
+export interface TickCtx {
+  deps: Deps;
+  runId: string;
+  input: TickInput;
+  /** The board as read again, after Repair and Settle. */
+  board: BoardRead;
+  settings: Settings;
+  /** One read per claimed item, filled by `readItems` of task 11. */
+  items: ItemRead[];
+  /** The restart gate of task 15. */
+  gate: (item: BoardItem) => Generator<Op, void, unknown>;
+  /** Stuck's judgement of task 15. */
+  stuck: (item: BoardItem) => 'ok' | 'dead' | 'unknown';
+}
+
 /** One board item that is not an issue — a pull request or a draft item — with what a report needs to name it. */
 export interface BoardOther {
   /** Project item node id. */
@@ -782,7 +868,7 @@ export type Op =
   | {
       op: 'agent';
       name: string;
-      kind: 'task' | 'switch';
+      kind: 'task' | 'switch' | 'keeper';
       brief: string;
       project?: string;
       thread?: unknown;
@@ -836,6 +922,8 @@ export interface Standing {
 }
 export type RunEnd =
   | { outcome: 'completed'; issueState: string; pullRequest: string }
+  /** The tick's end: what each board it conducted came to. */
+  | { outcome: 'completed'; results: BoardResult[] }
   | { outcome: 'stopped'; reason: string }
   | { outcome: 'skipped'; reason: string };
 

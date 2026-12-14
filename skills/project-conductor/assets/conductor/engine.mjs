@@ -2,7 +2,7 @@
 import { runOwned } from './lib/claim.mjs';
 import { decodeLedger, emptyLedger, ledgerKey, onEndAction, releaseOnCancel } from './lib/ledger.mjs';
 import { stateWriter, writeEnd } from './lib/run-record.mjs';
-import { switchResultSchema, taskResultSchema } from './lib/result.mjs';
+import { keeperResultSchema, switchResultSchema, taskResultSchema } from './lib/result.mjs';
 
 /** The host globals; read only inside functions the engine calls. */
 export function host() {
@@ -269,9 +269,16 @@ function* skipOp(op, { g }) {
   return yield* g.T3.skip(op.reason);
 }
 
+/** The `returns` schema of each kind of agent turn: the turn's answer, validated by the engine. */
+const RETURNS = {
+  task: taskResultSchema,
+  switch: switchResultSchema,
+  keeper: keeperResultSchema,
+};
+
 /** `agent.try`'s options: a turn in a thread sends only the thread; a new one its project, model, workspace and title. */
 function agentOptions(op, g) {
-  const returns = op.kind === 'task' ? taskResultSchema(g.Schema) : switchResultSchema(g.Schema);
+  const returns = RETURNS[op.kind](g.Schema);
   const o = { brief: op.brief, returns, timeout: op.timeout };
   if (op.thread !== undefined) {
     o.thread = op.thread;

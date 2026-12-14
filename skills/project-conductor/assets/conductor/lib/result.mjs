@@ -26,6 +26,16 @@ export function switchResultSchema(S) {
   });
 }
 
+/** The keeper turn's answer: whether the one call succeeded, and the projects a `t3_project_list` named. */
+export function keeperResultSchema(S) {
+  const project = S.Struct({ id: S.optional(S.String), folder: S.String, repository: S.String });
+  return S.Struct({
+    done: S.Boolean,
+    detail: S.optional(S.String),
+    projects: S.optional(S.Array(project)),
+  });
+}
+
 /** The run's payload: the union of the two variants, `project` in both, `admittedBy` optional in both. */
 export function payloadSchema(S) {
   const text = S.optional(S.String);

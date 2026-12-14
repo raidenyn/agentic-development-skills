@@ -7,8 +7,14 @@ import { ctx, drive, endRun, host } from './engine.mjs';
 import { ghCaller, gitCaller, t3Caller } from './lib/github.mjs';
 import { payloadSchema } from './lib/result.mjs';
 import { t3Home } from './lib/server.mjs';
+import { payloadDeliveryKey, tick, tickInput } from './tick.mjs';
 import { openSecretFile } from './lib/webhook.mjs';
 import { taskRun } from './task-run.mjs';
+
+/** The timer's interval: the fixed value of the plan and of the trigger check. */
+const TIMER = '10 minutes';
+/** The webhook trigger's name, which the hook's path and the trigger check name too. */
+const WEBHOOK = 'github';
 
 function realDeps() {
   return {
@@ -31,7 +37,7 @@ function onEnd(_payload, end) {
 }
 
 /** The task run's workflow: `T3.workflow(definition.name, definition.options(), definition.body())`. */
-export const definition = {
+export const taskDefinition = {
   name: 'project-conductor-task',
   options: () => ({ version: 2, payload: payloadSchema(host().Schema), onEnd }),
   body: () =>
@@ -39,3 +45,21 @@ export const definition = {
       return yield* drive(taskRun(payload, run.id, realDeps()), ctx(run.id));
     }),
 };
+
+/** The tick's workflow: a timer, one GitHub webhook, and the command line's own start, all with one payload shape. */
+export const tickDefinition = {
+  name: 'project-conductor-tick',
+  options: () => {
+    const { T3, Schema } = host();
+    return {
+      version: 1,
+      payload: Schema.Unknown,
+      triggers: [T3.every(TIMER), T3.webhook(WEBHOOK, { key: payloadDeliveryKey })],
+      onEnd,
+    };
+  },
+  body: () => host().Effect.fn((payload, run) => drive(tick(tickInput(payload), run.id, realDeps()), ctx(run.id))),
+};
+
+/** Both workflows the installed entry file registers, in one list. */
+export const definitions = [taskDefinition, tickDefinition];

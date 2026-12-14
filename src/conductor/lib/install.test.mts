@@ -7,7 +7,17 @@ import { fakeCaller } from '../../../tests/support/conductor/fakes.mts';
 import { boardState, fakeGitHub } from '../../../tests/support/conductor/fake-github.mts';
 import { tempDir } from '../../../tests/support/temp.mts';
 import type { InstallFs, InstallSource } from './conductor.types.mts';
-import { check, ENTRY, install, refusal, remove, startPayload, workflowsDir } from './install.mts';
+import {
+  check,
+  ENTRY,
+  install,
+  keeperEntry,
+  recordKeeper,
+  refusal,
+  remove,
+  startPayload,
+  workflowsDir,
+} from './install.mts';
 
 const idle = () =>
   fakeCaller([
@@ -56,13 +66,13 @@ const exists = (p: string) =>
     () => false,
   );
 
-test('ENTRY is the three rendered lines', () => {
+test('ENTRY registers both workflows of the one definition file', () => {
   assert.equal(
     ENTRY,
     [
       '// Installed by project-conductor. Do not edit.',
-      "import { definition } from './project-conductor/conductor.mjs';",
-      'export default T3.workflow(definition.name, definition.options(), definition.body());',
+      "import { definitions } from './project-conductor/conductor.mjs';",
+      'export default definitions.map((definition) => T3.workflow(definition.name, definition.options(), definition.body()));',
       '',
     ].join('\n'),
   );
@@ -214,6 +224,41 @@ function readyState(status: string) {
   state.item.fields.status = { name: status, updatedAt: '2026-12-13T04:00:00Z' };
   return state;
 }
+
+test('install --project records the verified keeper folder in the store', async () => {
+  const t3 = fakeCaller([
+    [/^thread list --project \/keeper --json$/, { stdout: '[]' }],
+    [/^workflow store set project-conductor\/keeper /, { stdout: '' }],
+    [/^workflow store list project-conductor\/keeper --json$/, { stdout: JSON.stringify([]) }],
+  ]);
+  assert.equal(await recordKeeper(t3, '/keeper'), 'written');
+  assert.deepEqual(
+    t3.calls.filter((call) => call.startsWith('workflow store set')),
+    ['workflow store set project-conductor/keeper {"folder":"/keeper"}'],
+  );
+  // A plain install keeps the recorded entry: reading it does not write.
+  assert.equal(await keeperEntry(t3), null);
+});
+
+test('install --project refuses a folder t3 does not list as a project', async () => {
+  const t3 = fakeCaller([[/thread list --project/, { code: 1, stderr: 'No T3 Code project matches this folder' }]]);
+  const kept = await recordKeeper(t3, '/not-a-project');
+  assert.match((kept as { refused: string }).refused, /is not a T3 project/);
+  assert.deepEqual(
+    t3.calls.filter((call) => call.startsWith('workflow store set')),
+    [],
+  );
+});
+
+test('keeperEntry reads the recorded folder', async () => {
+  const t3 = fakeCaller([
+    [
+      /^workflow store list project-conductor\/keeper --json$/,
+      { stdout: JSON.stringify([{ key: 'project-conductor/keeper', value: { folder: '/keeper' } }]) },
+    ],
+  ]);
+  assert.equal(await keeperEntry(t3), '/keeper');
+});
 
 test('startPayload builds the payload and key with the canonical repository name', async () => {
   const gh = fakeGitHub(readyState('Ready'));

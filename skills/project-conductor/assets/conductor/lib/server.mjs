@@ -1,7 +1,12 @@
 // Generated from src/conductor/lib/server.mts by scripts/build.mts. Do not edit.
 import { CommandError, decodeJson, fail } from './github.mjs';
 
-const WORKFLOW = 'project-conductor-task';
+/** The task run's workflow: one run per task, admitted inside its board's lock. */
+export const TASK_WORKFLOW = 'project-conductor-task';
+/** The tick's workflow: one run per timer, webhook delivery or hand start. */
+export const TICK_WORKFLOW = 'project-conductor-tick';
+/** The workflows this server installs, and the ones an install must find no unfinished run of. */
+export const WORKFLOWS = [TASK_WORKFLOW, TICK_WORKFLOW];
 const CLAIM_PREFIX = 'project-conductor/claim/';
 const UNFINISHED = ['running', 'waiting', 'paused'];
 
@@ -60,13 +65,17 @@ export async function threadsTitled(t3, folder, title) {
   return list.filter((t) => t.title === title).map((t) => String(t.threadId));
 }
 
-/** Ids of the runs of `workflow` that are running, waiting or paused (three calls, since the unfiltered list is cut at 500). */
+/**
+ * Ids of the unfinished runs of `workflow` (or of any of them, for an install), running, waiting or paused; three
+ * calls, since the unfiltered list is cut at 500.
+ */
 export async function unfinishedRuns(t3, workflow) {
   const name = 't3 workflow list';
+  const wanted = typeof workflow === 'string' ? [workflow] : [...workflow];
   const answers = await Promise.all(UNFINISHED.map((s) => t3(['workflow', 'list', '--status', s, '--json'])));
   const ids = answers
     .flatMap((r) => rows(name, decodeJson(name, r)))
-    .filter((run) => run.workflow === workflow)
+    .filter((run) => wanted.includes(String(run.workflow)))
     .map((run) => String(run.runId));
   return [...new Set(ids)];
 }
@@ -80,7 +89,7 @@ export async function claimEntries(t3) {
 
 /** Starts the task workflow and returns the command's raw stdout, trimmed. */
 export async function startRun(t3, input, key) {
-  const r = await t3(['workflow', 'start', WORKFLOW, '--input', JSON.stringify(input), '--key', key]);
+  const r = await t3(['workflow', 'start', TASK_WORKFLOW, '--input', JSON.stringify(input), '--key', key]);
   if (r.code !== 0) fail('t3 workflow start', r);
   return r.stdout.trim();
 }

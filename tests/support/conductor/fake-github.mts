@@ -138,6 +138,12 @@ export interface FakeBoardState {
   repoHooks: Record<string, FakeHook[]>;
   /** `admin` reads and writes the repository's hooks; a repository absent here is read as forbidden. */
   hookAccess: Record<string, 'admin' | 'none'>;
+  /** The viewer's organizations, by login, as discovery lists them. */
+  orgs: string[];
+  /** The repositories the agent can reach, as discovery lists them; empty derives them from `repo`. */
+  reachable: { nameWithOwner: string; owner: string; ownerKind: 'User' | 'Organization' }[];
+  /** The URLs of boards whose readme read answers 500, as a failed read does. */
+  readmeBroken: string[];
   /** Repository labels by `nameWithOwner`; `gh label create` adds to it. */
   labels: Record<string, string[]>;
   permissions: Record<string, string>;
@@ -314,6 +320,9 @@ export function boardState(over: Partial<FakeBoardState> = {}): FakeBoardState {
     milestones: {},
     repoHooks: {},
     hookAccess: {},
+    orgs: [],
+    reachable: [],
+    readmeBroken: [],
     labels: {},
     permissions: {},
   };
@@ -321,6 +330,117 @@ export function boardState(over: Partial<FakeBoardState> = {}): FakeBoardState {
   state.boards = [primaryBoard(state)];
   return state;
 }
+
+// ---- discovery ----
+
+/** One page of a GraphQL list with `first:` and `after: $cursor`, as the discovery queries ask for it. */
+function pageOf<T>(nodes: T[], args: string[]): { pageInfo: { hasNextPage: boolean; endCursor: string }; nodes: T[] } {
+  const size = Number(/first: (\d+)/.exec(fieldArg(args, 'query') ?? '')?.[1] ?? 100);
+  const from = Number((fieldArg(args, 'cursor') ?? '').replace('cursor-', '')) || 0;
+  const page = nodes.slice(from, from + size);
+  const end = from + page.length;
+  return { pageInfo: { hasNextPage: end < nodes.length, endCursor: `cursor-${end}` }, nodes: page };
+}
+
+/** One board as a discovery query returns it: its node id, number, URL and the owner's kind and login. */
+const boardNode = (b: FakeBoard) => ({
+  id: b.id,
+  number: b.number,
+  url: b.url,
+  owner: { __typename: b.kind === 'orgs' ? 'Organization' : 'User', login: b.owner },
+});
+
+/** One page of boards, as every discovery query's `boards` or `repository.projectsV2` prints it. */
+const boardPage = (boards: FakeBoard[], args: string[]) => {
+  const page = pageOf(boards, args);
+  return { pageInfo: page.pageInfo, nodes: page.nodes.map(boardNode) };
+};
+
+/** The repositories the agent can reach: what a test named, or the state's own repository, owned by its first path part. */
+const reachableOf = (s: FakeBoardState) =>
+  s.reachable.length > 0
+    ? s.reachable
+    : [
+        {
+          nameWithOwner: s.repo.nameWithOwner,
+          owner: s.repo.nameWithOwner.split('/')[0] ?? s.repo.owner,
+          ownerKind: 'User' as const,
+        },
+      ];
+
+const viewerBoards = (s: FakeBoardState, a: string[]): Answer => ({
+  data: {
+    viewer: {
+      login: s.login,
+      boards: boardPage(
+        s.boards.filter((b) => b.owner === s.login),
+        a,
+      ),
+    },
+  },
+});
+
+const viewerOrgs = (s: FakeBoardState, a: string[]): Answer => ({
+  data: {
+    viewer: {
+      organizations: pageOf(
+        s.orgs.map((login) => ({ login })),
+        a,
+      ),
+    },
+  },
+});
+
+const orgBoards = (s: FakeBoardState, a: string[]): Answer => ({
+  data: {
+    org: {
+      boards: boardPage(
+        s.boards.filter((b) => b.owner === fieldArg(a, 'login')),
+        a,
+      ),
+    },
+  },
+});
+
+const viewerRepos = (s: FakeBoardState, a: string[]): Answer => ({
+  data: {
+    viewer: {
+      repositories: pageOf(
+        reachableOf(s).map((r) => ({
+          nameWithOwner: r.nameWithOwner,
+          owner: { __typename: r.ownerKind, login: r.owner },
+        })),
+        a,
+      ),
+    },
+  },
+});
+
+/** The boards a repository is linked to, as the fake reads the link: a board that holds one of its items. */
+const repoBoards = (s: FakeBoardState, a: string[]): Answer => {
+  const repo = `${fieldArg(a, 'owner')}/${fieldArg(a, 'name')}`;
+  return {
+    data: {
+      repository: {
+        boards: boardPage(
+          s.boards.filter((b) => b.items.some((i) => repoOf(s, i) === repo)),
+          a,
+        ),
+      },
+    },
+  };
+};
+
+const ownerBoards = (s: FakeBoardState, a: string[]): Answer => ({
+  data: {
+    owner: {
+      boards: boardPage(
+        s.boards.filter((b) => b.owner === fieldArg(a, 'login')),
+        a,
+      ),
+    },
+  },
+});
 
 // ---- reads ----
 
@@ -479,15 +599,12 @@ const repositoryHooks = (s: FakeBoardState, _a: string[], m: RegExpExecArray): A
 const hookAccess = (s: FakeBoardState, repo: string): 'admin' | 'none' =>
   s.hookAccess[repo] ?? (repo === s.repo.nameWithOwner ? 'admin' : 'none');
 
-const readmeAnswer = (s: FakeBoardState, a: string[]): object => ({
-  data: {
-    owner: {
-      projectV2: {
-        readme: boardOf(s, fieldArg(a, 'login') ?? s.repo.owner, Number(fieldArg(a, 'number') ?? 1)).readme,
-      },
-    },
-  },
-});
+/** The board's readme, or a 500 for a board a test marked as unreadable. */
+function readmeAnswer(s: FakeBoardState, a: string[]): Answer {
+  const board = boardOf(s, fieldArg(a, 'login') ?? s.repo.owner, Number(fieldArg(a, 'number') ?? 1));
+  if (s.readmeBroken.includes(board.url)) return new Exit(1, 'gh: Server Error (HTTP 500)');
+  return { data: { owner: { projectV2: { readme: board.readme } } } };
+}
 /** `node(id: $project) { ... on ProjectV2 { readme } }`, as onboarding-github.md reads a board by its node id. */
 const readmeByIdAnswer = (s: FakeBoardState): object => ({ data: { node: { readme: s.readme } } });
 const projectView = (s: FakeBoardState, a: string[]): object => ({
@@ -742,6 +859,41 @@ function deleteRef(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer 
 }
 
 const TABLE: Entry[] = [
+  {
+    name: 'viewer-boards',
+    match: /^api graphql -f query=[\s\S]*viewer \{ login boards: projectsV2\(first: \d+, after: \$cursor\)/,
+    answer: viewerBoards,
+  },
+  {
+    name: 'viewer-orgs',
+    match: /^api graphql -f query=[\s\S]*organizations\(first: \d+, after: \$cursor\)/,
+    answer: viewerOrgs,
+  },
+  {
+    name: 'org-boards',
+    match: /^api graphql -f query=[\s\S]*org: organization\(login: \$login\) \{ boards: projectsV2\(/,
+    answer: orgBoards,
+  },
+  {
+    name: 'viewer-repos',
+    match: /^api graphql -f query=[\s\S]*repositories\(first: \d+, after: \$cursor, affiliations:/,
+    answer: viewerRepos,
+  },
+  {
+    name: 'repo-boards',
+    match: /^api graphql -f query=[\s\S]*repository\(owner: \$owner, name: \$name\) \{ boards: projectsV2\(/,
+    answer: repoBoards,
+  },
+  {
+    name: 'owner-user-boards',
+    match: /^api graphql -f query=[\s\S]*owner: user\(login: \$login\) \{ boards: projectsV2\(/,
+    answer: ownerBoards,
+  },
+  {
+    name: 'owner-org-boards',
+    match: /^api graphql -f query=[\s\S]*owner: organization\(login: \$login\) \{ boards: projectsV2\(/,
+    answer: ownerBoards,
+  },
   {
     name: 'linked-branch',
     match: /^api graphql -f query=mutation[\s\S]*createLinkedBranch/,

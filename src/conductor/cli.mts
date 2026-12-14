@@ -7,12 +7,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { commandCaller } from './lib/github.mts';
 import type { CliDeps } from './lib/conductor.types.mts';
-import { check, install, remove, startPayload, workflowsDir } from './lib/install.mts';
+import { check, install, recordKeeper, remove, startPayload, workflowsDir } from './lib/install.mts';
 import { startRun, t3Home } from './lib/server.mts';
 import { secretPath } from './lib/webhook.mts';
 
 const USAGE =
-  'usage: cli.mjs install|check|remove [--dir <d>] | secret [--stdin] [--replace] | start --board <url> --issue <owner/name#n> --project <folder>';
+  'usage: cli.mjs install [--project <folder>] | check | remove [--dir <d>] | secret [--stdin] [--replace] | start --board <url> --issue <owner/name#n> --project <folder>';
 const RESTART = 'If a run does not use the new code, restart the T3 server.';
 const GH_TIMEOUT_MS = 60_000;
 const T3_TIMEOUT_MS = 30_000;
@@ -28,10 +28,22 @@ const exists = (path: string): Promise<boolean> =>
     () => false,
   );
 
-async function runInstall(dir: string, deps: CliDeps): Promise<number> {
+/** Records the keeper folder `--project` names, verified; a folder that fails is refused before anything is said of it. */
+async function recordProject(project: string, deps: CliDeps): Promise<number> {
+  const kept = await recordKeeper(deps.t3, project);
+  if (kept !== 'written') {
+    deps.err(kept.refused);
+    return 1;
+  }
+  deps.out(`keeper project: ${project}`);
+  return 0;
+}
+
+async function runInstall(dir: string, deps: CliDeps, project: string | undefined): Promise<number> {
   const upgrade = await exists(join(dir, 'project-conductor', 'install.json'));
   const { written } = await install(dir, deps.source, deps.t3);
   deps.out(`installed ${written.length} files`);
+  if (project !== undefined && (await recordProject(project, deps)) !== 0) return 1;
   if (upgrade) deps.out(RESTART);
   return 0;
 }
@@ -158,7 +170,8 @@ async function dispatch(command: string | undefined, values: Values, deps: CliDe
     return 2;
   }
   const dir = typeof values.dir === 'string' ? values.dir : workflowsDir(deps.env, deps.home);
-  if (command === 'install') return runInstall(dir, deps);
+  if (command === 'install')
+    return runInstall(dir, deps, typeof values.project === 'string' ? values.project : undefined);
   if (command === 'check') return runCheck(dir, deps);
   await remove(dir, deps.t3);
   deps.out('removed');

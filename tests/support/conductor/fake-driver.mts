@@ -360,6 +360,31 @@ export function runWorld(): RunWorld {
   };
 }
 
+/** An agent script that answers every turn with `answer(name)`, for a test that does not know the op names beforehand. */
+export function anyAgent(answer: (name: string) => AgentOutcome<unknown>): Record<string, AgentOutcome<unknown>> {
+  return new Proxy({} as Record<string, AgentOutcome<unknown>>, {
+    get: (_target, name) => answer(String(name)),
+    has: () => true,
+  });
+}
+
+/** One generator of any kind, driven as a run of the world: its value, the op names and the ops it yielded. */
+export async function driveScript<T>(
+  world: BoardWorld,
+  gen: Generator<Op, T, unknown>,
+  script: Script = { agent: {} },
+): Promise<{ value: T; names: string[]; ops: Op[]; journal: Map<string, unknown> }> {
+  const state = { io: ioOf(world), runId: 'script' };
+  const driven = await driveOps(
+    gen as unknown as Generator<Op, RunEnd, unknown>,
+    keyLedger(world.store, 'script'),
+    script,
+    new Map(),
+    state,
+  );
+  return { value: driven.end as unknown as T, names: driven.names, ops: driven.ops, journal: driven.journal };
+}
+
 /** Drives the world's run with `script`, and with `journal` when it replays. */
 export function driveWorld(w: RunWorld, script: Script, journal?: Map<string, unknown>): Promise<Driven> {
   return drive(w.input, RUN_ID, w.deps, w.store, script, journal, w.keys, w.runs);

@@ -3,10 +3,11 @@ import { createHash } from 'node:crypto';
 import * as nodeFs from 'node:fs/promises';
 import { dirname, join, relative, isAbsolute, resolve } from 'node:path';
 import { readBoard, readRepo, rereadIssue } from './board.mjs';
+import { decodeJson, fail } from './github.mjs';
+import { folderIsProject } from './keeper.mjs';
 import { runKey } from './run-key.mjs';
-import { claimEntries, t3Home, unfinishedRuns } from './server.mjs';
+import { WORKFLOWS, claimEntries, t3Home, unfinishedRuns } from './server.mjs';
 
-const WORKFLOW = 'project-conductor-task';
 const FOLDER = 'project-conductor';
 const ENTRY_FILE = `${FOLDER}.mjs`;
 const ENTRY_TMP = `.${ENTRY_FILE}.tmp`;
@@ -16,7 +17,8 @@ const DEFINITION_FILE = /\.(ts|mts|js|mjs)$/;
 const ISSUE_REF = /^([^/\s#]+\/[^/\s#]+)#(\d+)$/;
 // The quotes sit inside the value, so no quote follows `from` in this source (the build's specifier scan).
 const ENTRY_SPECIFIER = "'./project-conductor/conductor.mjs'";
-export const ENTRY = `// Installed by project-conductor. Do not edit.\nimport { definition } from ${ENTRY_SPECIFIER};\nexport default T3.workflow(definition.name, definition.options(), definition.body());\n`;
+const KEEPER_KEY = 'project-conductor/keeper';
+export const ENTRY = `// Installed by project-conductor. Do not edit.\nimport { definitions } from ${ENTRY_SPECIFIER};\nexport default definitions.map((definition) => T3.workflow(definition.name, definition.options(), definition.body()));\n`;
 
 /** `T3CODE_WORKFLOWS`, else `<T3 home>/workflows`; the variable must name a folder, not one definition file. */
 export function workflowsDir(env, home) {
@@ -73,11 +75,11 @@ async function oldRecord(base) {
   }
 }
 
-/** Unfinished runs, then claim entries, each named; null when there are none. */
+/** Unfinished runs of either workflow, then claim entries, each named; null when there are none. */
 export async function refusal(t3) {
   const parts = [];
-  const runs = await unfinishedRuns(t3, WORKFLOW);
-  if (runs.length > 0) parts.push(`unfinished runs of ${WORKFLOW}: ${runs.join(', ')}`);
+  const runs = await unfinishedRuns(t3, WORKFLOWS);
+  if (runs.length > 0) parts.push(`unfinished runs: ${runs.join(', ')}`);
   const claims = await claimEntries(t3);
   if (claims.length > 0) parts.push(`claim entries in the store: ${claims.join(', ')}`);
   return parts.length === 0 ? null : parts.join('; ');
@@ -148,6 +150,33 @@ export async function remove(dir, t3) {
   await refuseIfBusy(t3);
   await nodeFs.rm(join(dir, ENTRY_FILE), { force: true });
   await nodeFs.rm(join(dir, FOLDER), { force: true, recursive: true });
+}
+
+/** The keeper folder a plain install keeps as it is, or null when none is recorded; a failed read is null too. */
+export async function keeperEntry(t3) {
+  try {
+    const rows = decodeJson('t3 workflow store list', await t3(['workflow', 'store', 'list', KEEPER_KEY, '--json']));
+    const found = Array.isArray(rows) ? rows.find((row) => row?.key === KEEPER_KEY) : undefined;
+    const folder = found?.value?.folder;
+    return typeof folder === 'string' && folder !== '' ? folder : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * `install --project <folder>`: records this server's keeper folder, the T3 project a helper turn runs in, verified
+ * first with `t3 thread list --project`; a folder that fails is refused and nothing is written.
+ */
+export async function recordKeeper(t3, folder) {
+  if (!(await folderIsProject(t3, folder))) {
+    return {
+      refused: `the keeper folder ${folder} is not a T3 project: open that folder in T3 Code, or name the right one`,
+    };
+  }
+  const r = await t3(['workflow', 'store', 'set', KEEPER_KEY, JSON.stringify({ folder })]);
+  if (r.code !== 0) fail('t3 workflow store set', r);
+  return 'written';
 }
 
 /** The payload and key of a hand-started run, from the item as GitHub holds it; `refused` says why not. */

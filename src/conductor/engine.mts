@@ -12,11 +12,12 @@ import type {
   RunInfo,
   RunsQuery,
   RunsReader,
+  SchemaApi,
   Store,
 } from './lib/conductor.types.mts';
 import { decodeLedger, emptyLedger, ledgerKey, onEndAction, releaseOnCancel } from './lib/ledger.mts';
 import { stateWriter, writeEnd } from './lib/run-record.mts';
-import { switchResultSchema, taskResultSchema } from './lib/result.mts';
+import { keeperResultSchema, switchResultSchema, taskResultSchema } from './lib/result.mts';
 
 /** The host globals; read only inside functions the engine calls. */
 export function host(): EngineGlobals {
@@ -283,9 +284,16 @@ function* skipOp(op: Extract<Op, { op: 'skip' }>, { g }: EngineCtx): Generator<u
   return yield* g.T3.skip(op.reason);
 }
 
+/** The `returns` schema of each kind of agent turn: the turn's answer, validated by the engine. */
+const RETURNS: Record<Extract<Op, { op: 'agent' }>['kind'], (S: SchemaApi) => unknown> = {
+  task: taskResultSchema,
+  switch: switchResultSchema,
+  keeper: keeperResultSchema,
+};
+
 /** `agent.try`'s options: a turn in a thread sends only the thread; a new one its project, model, workspace and title. */
 function agentOptions(op: Extract<Op, { op: 'agent' }>, g: EngineGlobals): Record<string, unknown> {
-  const returns = op.kind === 'task' ? taskResultSchema(g.Schema) : switchResultSchema(g.Schema);
+  const returns = RETURNS[op.kind](g.Schema);
   const o: Record<string, unknown> = { brief: op.brief, returns, timeout: op.timeout };
   if (op.thread !== undefined) {
     o.thread = op.thread;

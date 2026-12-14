@@ -203,16 +203,23 @@ before(async () => {
 const ctxOf = (g: EngineGlobals): EngineCtx => ({ runId: 'run-1', g });
 const answerOf = (value: unknown) => () => value;
 
+/** The task run's definition and the tick's, in the order `definitions` lists them. */
+const taskOf = () => conductor.definitions[0]!;
+const tickOf = () => conductor.definitions[1]!;
+
 describe('definition', () => {
-  it('imports without touching a host global', () => {
+  it('imports without touching a host global, and lists both workflows', () => {
     assert.deepEqual(touched, []);
-    assert.equal(conductor.definition.name, 'project-conductor-task');
+    assert.deepEqual(
+      conductor.definitions.map((d) => d.name),
+      ['project-conductor-task', 'project-conductor-tick'],
+    );
   });
 
   it('options gives version 2, the payload union and onEnd', (t) => {
     const { g } = fakeHost();
     withGlobals(t, g);
-    const o = conductor.definition.options() as { version: number; payload: any; onEnd: unknown };
+    const o = taskOf().options() as { version: number; payload: any; onEnd: unknown };
     assert.equal(o.version, 2);
     assert.equal(typeof o.onEnd, 'function');
     assert.deepEqual(
@@ -239,14 +246,14 @@ describe('definition', () => {
   it('body calls Effect.fn once', (t) => {
     const { g, calls } = fakeHost();
     withGlobals(t, g);
-    conductor.definition.body();
+    taskOf().body();
     assert.equal(calls.filter((c) => c.tag === 'Effect.fn').length, 1);
   });
 
   it('body runs the task run, whose first step creates the run record', (t) => {
     const { g } = fakeHost();
     withGlobals(t, g);
-    const fn = conductor.definition.body() as unknown as (p: unknown, run: { id: string }) => Generator<unknown>;
+    const fn = taskOf().body() as unknown as (p: unknown, run: { id: string }) => Generator<unknown>;
     const payload = {
       board: 'https://github.com/orgs/o/projects/1',
       repo: 'o/r',
@@ -267,7 +274,7 @@ describe('definition', () => {
       [recordKey('run-9')]: { claim: 'complete' },
     });
     withGlobals(t, g);
-    const { onEnd } = conductor.definition.options() as { onEnd: (p: unknown, end: unknown) => Eff };
+    const { onEnd } = taskOf().options() as { onEnd: (p: unknown, end: unknown) => Eff };
     await runGen(onEnd({}, { id: 'run-9', outcome: 'completed' }));
     assert.deepEqual(boxOf(recordKey('run-9')).stored, some({ claim: 'complete', outcome: 'completed' }));
     assert.deepEqual(boxOf(ledgerKey('run-9')).stored, none);
@@ -280,11 +287,46 @@ describe('definition', () => {
   });
 });
 
+describe('the tick definition', () => {
+  it('registers the timer and the github webhook, the fixed key and an unknown payload', (t) => {
+    const { g, calls } = fakeHost();
+    withGlobals(t, g);
+    const o = tickOf().options() as { version: number; payload: unknown; triggers: Eff[]; onEnd: unknown };
+    assert.equal(tickOf().name, 'project-conductor-tick');
+    assert.equal(o.version, 1);
+    assert.deepEqual(o.payload, { unknown: true });
+    assert.equal(o.triggers.length, 2);
+    assert.deepEqual(
+      o.triggers.map((e) => [e.tag, e.args[0]]),
+      [
+        ['T3.every', '10 minutes'],
+        ['T3.webhook', 'github'],
+      ],
+    );
+    const key = o.triggers[1]?.args[1].key as (payload: unknown) => string;
+    assert.equal(key({ method: 'POST', headers: { 'x-github-delivery': 'd-1' }, body: '{}' }), 'github/d-1');
+    assert.equal(key({ method: 'POST', headers: {}, body: '{}' }), 'github/none');
+    assert.equal(key({ scheduledAt: 'x' }), 'github/none');
+    assert.ok(calls.some((c) => c.tag === 'T3.webhook'));
+  });
+
+  it('body runs the tick, whose first step is the discovery of a timer tick', (t) => {
+    const { g } = fakeHost();
+    withGlobals(t, g);
+    const fn = tickOf().body() as unknown as (p: unknown, run: { id: string }) => Generator<unknown>;
+    const first = fn({ scheduledAt: '2026-12-14T00:00:00Z' }, { id: 'run-1' }).next();
+    assert.equal(first.done, false);
+    const value = first.value as Eff;
+    assert.equal(value.tag, 'T3.step');
+    assert.equal(value.args[0], 'discover');
+  });
+});
+
 describe('onEnd outcomes', () => {
   it('onEnd of a cancelled run goes through releaseOnCancel: an empty ledger proves nothing and is deleted', async (t) => {
     const { g, boxOf } = fakeHost({ [ledgerKey('run-9')]: emptyLedger() });
     withGlobals(t, g);
-    const { onEnd } = conductor.definition.options() as { onEnd: (p: unknown, end: unknown) => Eff };
+    const { onEnd } = taskOf().options() as { onEnd: (p: unknown, end: unknown) => Eff };
     await runGen(onEnd({}, { id: 'run-9', outcome: 'cancelled' }));
     assert.deepEqual(boxOf(ledgerKey('run-9')).stored, none);
   });
@@ -315,7 +357,7 @@ describe('onEnd outcomes', () => {
   for (const fail of ['read', 'write', 'both'] as const) {
     it(`onEnd throws and keeps the ledger when the run record's end does not land (${fail})`, async (t) => {
       const { boxOf } = hostWithRecordFailure(t, fail);
-      const { onEnd } = conductor.definition.options() as { onEnd: (p: unknown, end: unknown) => Eff };
+      const { onEnd } = taskOf().options() as { onEnd: (p: unknown, end: unknown) => Eff };
       await assert.rejects(runGen(onEnd({}, { id: 'run-9', outcome: 'completed' })), /store down/);
       assert.deepEqual(boxOf(ledgerKey('run-9')).stored, some(emptyLedger()));
     });
@@ -324,7 +366,7 @@ describe('onEnd outcomes', () => {
   it('onEnd settles a run that has no record, as a run cancelled before its first step', async (t) => {
     const { g, boxOf } = fakeHost({ [ledgerKey('run-9')]: emptyLedger() });
     withGlobals(t, g);
-    const { onEnd } = conductor.definition.options() as { onEnd: (p: unknown, end: unknown) => Eff };
+    const { onEnd } = taskOf().options() as { onEnd: (p: unknown, end: unknown) => Eff };
     await runGen(onEnd({}, { id: 'run-9', outcome: 'stopped' }));
     assert.deepEqual(boxOf(ledgerKey('run-9')).stored, none);
   });
@@ -332,7 +374,7 @@ describe('onEnd outcomes', () => {
   it('onEnd of a cancelled run with a ledger that does not decode throws and keeps the entry', async (t) => {
     const { g, boxOf } = fakeHost({ [ledgerKey('run-9')]: { facts: 1 } });
     withGlobals(t, g);
-    const { onEnd } = conductor.definition.options() as { onEnd: (p: unknown, end: unknown) => Eff };
+    const { onEnd } = taskOf().options() as { onEnd: (p: unknown, end: unknown) => Eff };
     await assert.rejects(runGen(onEnd({}, { id: 'run-9', outcome: 'cancelled' })), /not a conductor ledger/);
     assert.deepEqual(boxOf(ledgerKey('run-9')).stored, some({ facts: 1 }));
   });
@@ -341,7 +383,7 @@ describe('onEnd outcomes', () => {
     const stored = { ...emptyLedger(), intents: ['facts'] };
     const { g, boxOf } = fakeHost({ [ledgerKey('run-9')]: stored });
     withGlobals(t, g);
-    const { onEnd } = conductor.definition.options() as { onEnd: (p: unknown, end: unknown) => Eff };
+    const { onEnd } = taskOf().options() as { onEnd: (p: unknown, end: unknown) => Eff };
     await runGen(onEnd({}, { id: 'run-9', outcome: 'failed' }));
     assert.deepEqual(boxOf(ledgerKey('run-9')).stored, some(stored));
   });

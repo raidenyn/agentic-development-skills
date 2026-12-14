@@ -1,0 +1,337 @@
+import { parseBoardUrl, readBoardHead, readBoardItems } from './lib/board.mts';
+import { listBoards, notListed } from './lib/boards.mts';
+import type {
+  BoardItem,
+  BoardRead,
+  BoardRef,
+  BoardResult,
+  Deps,
+  Op,
+  RunEnd,
+  Settings,
+  Store,
+  StoreFailure,
+  TickCtx,
+  TickInput,
+  WebhookRefusal,
+  WebhookRequest,
+} from './lib/conductor.types.mts';
+import { attempt, isFailure, skip, within } from './lib/ops.mts';
+import { preflight } from './lib/preflight.mts';
+import { projectGapMessage, projectOf, repositoriesOf } from './lib/projects.mts';
+import { boardKey, boardPool, canonicalBoard } from './lib/run-key.mts';
+import { accept, coalesce, isPost, readSecret, recordAccepted, refuse, verify } from './lib/webhook.mts';
+
+/** What a hand tick's result says of a board that discovery does not list. */
+export const NOT_LISTED =
+  'Timer and webhook ticks will not find this board until it is linked to one of its repositories: link it in the board settings.';
+
+/** What one phase of a board's tick answers: nothing, or the failure that ends the board's part. */
+type Phase = StoreFailure | undefined;
+
+/** A webhook delivery that passed the gate: the parsed hint, which decides nothing. */
+interface GatePass {
+  verdict: 'tick';
+  hint: { repo: string; hookId: string; delivery: string };
+}
+/** A delivery (or a hand or timer tick) that ends the run `skipped`, with the reason. */
+interface GateSkip {
+  verdict: 'skip';
+  reason: string;
+}
+
+function objectOf(value: unknown): Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+}
+
+/** A hand start's payload, or one that names no board, which is refused. */
+type HandInput = Extract<TickInput, { trigger: 'hand' }>;
+
+function restartOf(value: unknown): HandInput['restart'] | null {
+  const r = objectOf(value);
+  const { repo, issue, attempt } = r;
+  if (typeof repo !== 'string' || repo === '' || !Number.isInteger(issue) || !Number.isInteger(attempt)) return null;
+  return { repo, issue: issue as number, attempt: attempt as number };
+}
+
+function handInput(p: Record<string, unknown>): HandInput {
+  const board = typeof p.board === 'string' ? p.board : '';
+  if (board === '') throw new Error('a hand tick needs the board it conducts');
+  const input: HandInput = { trigger: 'hand', board };
+  if (typeof p.issue === 'string' && p.issue !== '') input.issue = p.issue;
+  const restart = restartOf(p.restart);
+  if (restart !== null) input.restart = restart;
+  return input;
+}
+
+function requestOf(p: Record<string, unknown>): WebhookRequest {
+  return {
+    method: typeof p.method === 'string' ? p.method : '',
+    headers: objectOf(p.headers),
+    query: objectOf(p.query),
+    body: typeof p.body === 'string' ? p.body : '',
+  };
+}
+
+/** The tick's input from what the engine or the command line hands the workflow: the timer, a delivery or a hand start. */
+export function tickInput(payload: unknown): TickInput {
+  const p = objectOf(payload);
+  if (p.manual === true) return handInput(p);
+  if (typeof p.scheduledAt === 'string') return { trigger: 'timer' };
+  if (typeof p.method === 'string') return { trigger: 'webhook', request: requestOf(p) };
+  throw new Error('the tick payload names no trigger: the timer, a webhook request or a manual start');
+}
+
+/** The trigger key of a delivery: `github/<x-github-delivery>`, or the fixed `github/none` with no clock read. */
+export function deliveryKey(request: WebhookRequest): string {
+  const delivery = request.headers['x-github-delivery'];
+  return typeof delivery === 'string' && delivery !== '' ? `github/${delivery}` : 'github/none';
+}
+
+/** The trigger key of the workflow's payload, before the run exists: a delivery's id, or the fixed `github/none`. */
+export function payloadDeliveryKey(payload: unknown): string {
+  return deliveryKey(requestOf(objectOf(payload)));
+}
+
+/** The key of a hand start: every command passes a fresh nonce, so no two commands are one run. */
+export function handTickKey(board: string, now: Date, nonce: string): string {
+  const parsed = canonicalBoard(board);
+  if (parsed === null) throw new Error(`not a GitHub Project board URL: ${board.slice(0, 100)}`);
+  return `hand/${parsed.url}/${now.toISOString()}/${nonce}`;
+}
+
+function headerOf(headers: Record<string, unknown>, name: string): string | undefined {
+  const value = headers[name];
+  return typeof value === 'string' ? value : undefined;
+}
+
+/** Why the filter or the age refused a delivery: only a secret's or a signature's refusal is counted by the gate. */
+function acceptRefusal(reason: string): WebhookRefusal {
+  const age = /older than|closing time|in the future/.test(reason);
+  return { kind: age ? 'age' : 'filter', reason };
+}
+
+/** Counts a refusal the spec counts, when the gate refuses a delivery for it. */
+async function refused(store: Store, refusal: WebhookRefusal, deps: Deps) {
+  await refuse(store, refusal, deps.now());
+  return { verdict: 'skip' as const, reason: refusal.reason };
+}
+
+/**
+ * The gate of one delivery, in one step: the method first, then the secret file, the signature, the filter and the age;
+ * a secret or signature refusal is counted, an accepted delivery's time is recorded, and a delivery inside the
+ * coalescing window of its hook is coalesced. Only a verdict and the parsed hint leave the step.
+ */
+async function gateRequest(request: WebhookRequest, deps: Deps, store: Store): Promise<GatePass | GateSkip> {
+  if (!isPost(request.method)) return { verdict: 'skip', reason: 'the webhook request is not a POST' };
+  const secret = await readSecret(deps, deps.t3Home);
+  if (!secret.ok) return refused(store, { kind: 'secret', reason: secret.reason }, deps);
+  const body = Buffer.from(request.body, 'utf8');
+  if (!verify(secret.secret, body, headerOf(request.headers, 'x-hub-signature-256'))) {
+    return refused(store, { kind: 'signature', reason: 'the webhook signature does not match its body' }, deps);
+  }
+  const accepted = accept(request.headers, request.body, deps.now());
+  if (!accepted.ok) return refused(store, acceptRefusal(accepted.reason), deps);
+  await recordAccepted(store, accepted.repo, deps.now());
+  if ((await coalesce(store, accepted.hookId, deps.now())) === 'coalesced') {
+    return { verdict: 'skip', reason: 'a delivery of this hook was accepted within 120 seconds' };
+  }
+  return { verdict: 'tick', hint: { repo: accepted.repo, hookId: accepted.hookId, delivery: accepted.delivery } };
+}
+
+/** The webhook gate: `tick` to go on, or the run's `skipped` end, before any GitHub read of a board. */
+export function* webhookGate(input: TickInput, deps: Deps): Generator<Op, 'tick' | RunEnd, unknown> {
+  if (input.trigger !== 'webhook') return 'tick';
+  const request = input.request;
+  const gate = yield* attempt('webhook-gate', (io) => gateRequest(request, deps, io.store));
+  if (isFailure(gate)) return yield* skip(`the webhook gate failed: ${gate.failed}`);
+  return gate.verdict === 'tick' ? 'tick' : yield* skip(gate.reason);
+}
+
+/**
+ * The board a hand tick names, as discovery names one: its parsed parts and its project node id. The URL is taken in
+ * its canonical form, so a view suffix, another letter case or leading zeroes read and lock the same board.
+ */
+async function boardRef(deps: Deps, given: string): Promise<BoardRef> {
+  const url = canonicalBoard(given)?.url ?? given;
+  const { login, number } = parseBoardUrl(url);
+  const head = await readBoardHead(deps.gh, url);
+  return { url, id: head.projectId, owner: login, number };
+}
+
+/** The boards this tick conducts: the one a hand tick names, or every candidate discovery lists for a timer or delivery. */
+function* discover(input: TickInput, deps: Deps): Generator<Op, { boards: BoardRef[] } | StoreFailure, unknown> {
+  if (input.trigger !== 'hand') {
+    const listed = yield* attempt('discover', () => listBoards(deps));
+    return isFailure(listed) ? { failed: `the board listing failed: ${listed.failed}` } : { boards: listed };
+  }
+  const ref = yield* attempt('hand-board', () => boardRef(deps, input.board));
+  return isFailure(ref) ? { failed: `the board ${input.board} cannot be read: ${ref.failed}` } : { boards: [ref] };
+}
+
+/**
+ * The tick: the webhook gate first, then the boards. A timer or a delivery conducts every board whose settings block
+ * names this server; a hand tick conducts only the board it names. A failed listing ends the tick with no write.
+ */
+export function* tick(input: TickInput, runId: string, deps: Deps): Generator<Op, RunEnd, unknown> {
+  const gated = yield* webhookGate(input, deps);
+  if (gated !== 'tick') return gated;
+  const boards = yield* discover(input, deps);
+  if (isFailure(boards)) return { outcome: 'stopped', reason: boards.failed };
+  const results: BoardResult[] = [];
+  for (const board of boards.boards) results.push(yield* conductBoard(board, input, runId, deps));
+  return { outcome: 'completed', results };
+}
+
+/** A phase's step name, unique in one run: the board's canonical URL and the phase. */
+function phaseName(url: string, phase: string): string {
+  return `${phase} ${boardKey(url)}`;
+}
+
+/** Ends the board's part with the failure that a step answered, so the tick never pauses inside the lock. */
+function failed(result: BoardResult, failure: StoreFailure): BoardResult {
+  result.failed = failure.failed;
+  return result;
+}
+
+/** The preflight and the first board read: null when the board is not this server's or a read failed. */
+function* openBoard(
+  board: BoardRef,
+  deps: Deps,
+  result: BoardResult,
+): Generator<Op, { settings: Settings; read: BoardRead } | null, unknown> {
+  const pre = yield* attempt(phaseName(board.url, 'preflight'), () => preflight(deps, board));
+  if (isFailure(pre)) {
+    failed(result, pre);
+    return null;
+  }
+  result.phases.push('preflight');
+  result.gaps.push(...pre.boardGaps);
+  if (!pre.identity || pre.settings === null) {
+    result.notes.push(`${board.url} does not name this server`);
+    return null;
+  }
+  const read = yield* attempt(phaseName(board.url, 'read'), () => readBoardItems(deps, board.url));
+  if (isFailure(read)) {
+    failed(result, read);
+    return null;
+  }
+  result.phases.push('read');
+  return { settings: pre.settings, read };
+}
+
+/** The repository gaps of the board's items, by `projectOf`: the entry, or one keeper turn, then the code's checks. */
+function* projectPhase(ctx: TickCtx, result: BoardResult): Generator<Op, StoreFailure | null, unknown> {
+  for (const repo of repositoriesOf(ctx.board.items)) {
+    const outcome = yield* projectOf(ctx, repo);
+    if (isFailure(outcome)) return outcome;
+    if ('gap' in outcome) result.gaps.push(projectGapMessage(repo, outcome));
+  }
+  return null;
+}
+
+/** The board's read again, its tasks' reads and every phase after it, in the order the spec fixes. */
+function* phases(ctx: TickCtx, result: BoardResult): Generator<Op, StoreFailure | null, unknown> {
+  const early: [string, () => Generator<Op, Phase, unknown>][] = [
+    ['repair', () => repair(ctx)],
+    ['settle', () => settle(ctx)],
+  ];
+  for (const [phase, run] of early) {
+    const value = yield* run();
+    if (isFailure(value)) return value;
+    result.phases.push(phase);
+  }
+  const again = yield* attempt(phaseName(ctx.board.ref.url, 'read-again'), () =>
+    readBoardItems(ctx.deps, ctx.board.ref.url),
+  );
+  if (isFailure(again)) return again;
+  result.phases.push('read-again');
+  ctx.board = again;
+  const projects = yield* projectPhase(ctx, result);
+  if (projects !== null) return projects;
+  result.phases.push('projects');
+  const later: [string, () => Generator<Op, Phase, unknown>][] = [
+    ['reconcile', () => reconcile(ctx)],
+    ['stuck', () => stuckAndRestart(ctx)],
+    ['start', () => start(ctx)],
+    ['parked', () => parked(ctx)],
+  ];
+  for (const [phase, run] of later) {
+    const value = yield* run();
+    if (isFailure(value)) return value;
+    result.phases.push(phase);
+  }
+  if (ctx.input.trigger === 'timer') {
+    const value = yield* triggerCheck(ctx);
+    if (isFailure(value)) return value;
+    result.phases.push('trigger');
+  }
+  if (ctx.input.trigger === 'hand') yield* listedNote(ctx, result);
+  return null;
+}
+
+/** A hand tick's report: whether discovery lists its board, which timer and webhook ticks need. */
+function* listedNote(ctx: TickCtx, result: BoardResult): Generator<Op, void, unknown> {
+  const listed = yield* attempt(phaseName(ctx.board.ref.url, 'listed'), () =>
+    notListed(ctx.deps, ctx.board.ref.url).then((missing) => !missing),
+  );
+  result.phases.push('listed');
+  if (listed === false) result.notes.push(NOT_LISTED);
+}
+
+/** One board's part of a tick, inside the board's lock `project-conductor/board/<canonical board URL>`. */
+export function* conductBoard(
+  board: BoardRef,
+  input: TickInput,
+  runId: string,
+  deps: Deps,
+): Generator<Op, BoardResult, unknown> {
+  return yield* within(boardPool(board.url), () => boardWork(board, input, runId, deps));
+}
+
+function* boardWork(board: BoardRef, input: TickInput, runId: string, deps: Deps): Generator<Op, BoardResult, unknown> {
+  const result: BoardResult = { board: board.url, phases: [], gaps: [], notes: [] };
+  const opened = yield* openBoard(board, deps, result);
+  if (opened === null) return result;
+  const ctx: TickCtx = {
+    deps,
+    runId,
+    input,
+    board: opened.read,
+    settings: opened.settings,
+    items: [],
+    gate: gateStub(),
+    stuck: notJudged,
+  };
+  const failure = yield* phases(ctx, result);
+  return failure === null ? result : failed(result, failure);
+}
+
+/** Task 15 fills the gate in: no item is gated for a restart yet, so the gate yields nothing. */
+function gateStub(): (item: BoardItem) => Generator<Op, void, unknown> {
+  return function* (): Generator<Op, void, unknown> {};
+}
+
+/** Task 15 fills Stuck in: nothing is judged dead yet, so every item is `unknown`. */
+const notJudged: TickCtx['stuck'] = () => 'unknown';
+
+/** Task 13 replaces this: Repair's rules over the board's half-made claims. */
+export function* repair(_ctx: TickCtx): Generator<Op, undefined, unknown> {}
+
+/** Task 13 replaces this: Settle's rules over the board's merged and closed items. */
+export function* settle(_ctx: TickCtx): Generator<Op, undefined, unknown> {}
+
+/** Task 14 replaces this: the owner table over the board's open runs and the leftover releases. */
+export function* reconcile(_ctx: TickCtx): Generator<Op, undefined, unknown> {}
+
+/** Task 15 replaces this: Stuck's judgement and the restart gate. */
+export function* stuckAndRestart(_ctx: TickCtx): Generator<Op, undefined, unknown> {}
+
+/** Task 12 replaces this: the Ready rule and the starts its free slots allow. */
+export function* start(_ctx: TickCtx): Generator<Op, undefined, unknown> {}
+
+/** Task 16 replaces this: the status of the board's parked and taken-over items. */
+export function* parked(_ctx: TickCtx): Generator<Op, undefined, unknown> {}
+
+/** Task 17 replaces this: the automatic trigger check of a timer tick that found a missed event. */
+export function* triggerCheck(_ctx: TickCtx): Generator<Op, undefined, unknown> {}

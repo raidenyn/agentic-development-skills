@@ -1,0 +1,75 @@
+// Generated from src/conductor/lib/preflight.mts by scripts/build.mts. Do not edit.
+import { readBoardHead, readBoardItems, readRepo } from './board.mjs';
+import { resolveCell } from './models.mjs';
+import { repositoriesOf } from './projects.mjs';
+import { environmentId } from './server.mjs';
+import { gapMessage, namesServer, parseSettings } from './settings.mjs';
+
+/** The models a task run and the tick need resolved; `model.review` may be absent, and `model.switch` is a restart gap. */
+const ROLES = ['plan', 'implement'];
+
+/** The server's own environment id, or null when its file cannot be read: then no board can be told to be ours. */
+async function thisServer(deps) {
+  try {
+    return await environmentId(deps.readFile, deps.t3Home);
+  } catch {
+    return null;
+  }
+}
+
+/** The preflight of a board that is not this server's: nothing is read further and nothing is known of it. */
+function notOurs() {
+  return { identity: false, boardGaps: [], repoGaps: new Map(), settings: null };
+}
+
+/** The gaps of one repository's read: it cannot be read, it has no default branch, or the agent cannot push to it. */
+async function repositoryGap(deps, repo) {
+  const read = await readRepo(deps.gh, repo);
+  if ('unreadable' in read) return [`The repository ${repo} cannot be read: check that the agent account sees it.`];
+  const gaps = [];
+  if (read.defaultBranch === null) gaps.push(`The repository ${repo} has no default branch: set one on GitHub.`);
+  if (!read.push) gaps.push(`The agent has no write access to ${repo}: give its account permission to push.`);
+  return gaps;
+}
+
+/** The gaps of every repository of the board, by its `nameWithOwner`; a repository without a gap is absent. */
+async function repositoryGaps(deps, repos) {
+  const gaps = new Map();
+  const found = await Promise.all(repos.map((repo) => repositoryGap(deps, repo)));
+  repos.forEach((repo, i) => {
+    const list = found[i];
+    if (list.length > 0) gaps.set(repo, list);
+  });
+  return gaps;
+}
+
+/** The gaps of the models the board needs: the plan and implement cells, by conductor-workflow's resolver. */
+async function modelGaps(deps, settings) {
+  const outcomes = await Promise.all(
+    ROLES.map((role) => resolveCell(role, settings.model[role], deps.readFile, deps.t3Home)),
+  );
+  return outcomes.flatMap((outcome) => (outcome.ok ? [] : [outcome.gap]));
+}
+
+/**
+ * One board's preflight, identity first: its settings block names this server, else nothing else is read. Then the gaps
+ * of the whole board (its settings block, its fields and its models) and of each repository. A repository's T3 project
+ * is checked by `projects.mts`, which needs the store and the helper turn, so its gap is the tick's to add.
+ */
+export async function preflight(deps, board) {
+  const head = await readBoardHead(deps.gh, board.url);
+  const env = await thisServer(deps);
+  if (env === null || !namesServer(parseSettings(head.readme).settings, env)) return notOurs();
+  const read = await readBoardItems(deps, board.url);
+  const parsed = parseSettings(read.readme);
+  if (!namesServer(parsed.settings, env)) return notOurs();
+  const boardGaps = [...parsed.gaps.map(gapMessage)];
+  if ('gap' in read.fields) boardGaps.push(read.fields.gap);
+  boardGaps.push(...(await modelGaps(deps, parsed.settings)));
+  return {
+    identity: true,
+    boardGaps,
+    repoGaps: await repositoryGaps(deps, repositoriesOf(read.items)),
+    settings: parsed.settings,
+  };
+}

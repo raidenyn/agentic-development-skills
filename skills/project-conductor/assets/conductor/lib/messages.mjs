@@ -10,6 +10,7 @@ export const TEMPLATE_NAMES = [
   'close',
   'continue',
   'fresh-session',
+  'keeper',
   'planning',
   'question',
   'refresh',

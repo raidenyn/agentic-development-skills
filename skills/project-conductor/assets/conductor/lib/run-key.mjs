@@ -21,6 +21,11 @@ export function boardPool(url) {
   return `${POOL_PREFIX}${board.url}`;
 }
 
+/** The canonical URL of a board, or the URL as given when it is not a board URL: what names a board in an op's name. */
+export function boardKey(url) {
+  return canonicalBoard(url)?.url ?? url;
+}
+
 export function launchKey(repo, issue, attempt) {
   return `${repo}#${issue} attempt ${attempt}`;
 }

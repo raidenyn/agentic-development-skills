@@ -9,6 +9,7 @@ import type {
   RunInfo,
   Standing,
   StopCode,
+  StoreFailure,
 } from './conductor.types.mts';
 import { patchRecord } from './run-record.mts';
 
@@ -21,6 +22,29 @@ const ENDED = ['completed', 'stopped', 'skipped', 'cancelled'];
 /** A named, recorded step; its value is JSON by convention, and it sees this run's store and run list. */
 export function* step<T>(name: string, run: (io: Io) => Promise<T>): Generator<Op, T, unknown> {
   return (yield { op: 'step', name, run }) as T;
+}
+
+/** Whether a value is the store's or a step's failure variant. */
+export function isFailure(value: unknown): value is StoreFailure {
+  return typeof value === 'object' && value !== null && typeof (value as { failed?: unknown }).failed === 'string';
+}
+
+/**
+ * A named, recorded step whose throw becomes the failure value: the tick's steps run inside a board's lock, where a
+ * failed step would pause the run and let the next tick in, so every one of them answers with a value instead.
+ */
+export function* attempt<T>(name: string, run: (io: Io) => Promise<T>): Generator<Op, T | StoreFailure, unknown> {
+  return (yield {
+    op: 'step',
+    name,
+    run: async (io: Io): Promise<T | StoreFailure> => {
+      try {
+        return await run(io);
+      } catch (error) {
+        return { failed: error instanceof Error ? error.message : String(error) };
+      }
+    },
+  }) as T | StoreFailure;
 }
 
 /** Holds the board's lock while `body` runs, then gives it back. */
