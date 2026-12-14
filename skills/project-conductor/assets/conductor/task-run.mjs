@@ -10,7 +10,8 @@ import {
 import { assignOp, factsOp, judgeLook, ownedOp, readLook, turnGuard } from './lib/claim.mjs';
 import { agent, ask, named, owned, prWait, sleep, step, stopRun, wait } from './lib/ops.mjs';
 import { findPullRequest, readRound, unacknowledged } from './lib/pr.mjs';
-import { clip, validateResult } from './lib/result.mjs';
+import { clip, isRestart, validateResult } from './lib/result.mjs';
+import { newRecord, recordKey } from './lib/run-record.mjs';
 import { runNaming } from './lib/run-key.mjs';
 import { threadShow } from './lib/server.mjs';
 import { afterSwitcher, confirmSwitch, isIdle, switchGuard, switchId } from './lib/switch.mjs';
@@ -64,8 +65,9 @@ function* transition(s, name, t, value) {
   const done = [...s.done];
   const op =
     t === 'assign' ? assignOp(name, s.facts, done, s.deps, s.input) : ownedOp(name, t, s.facts, done, s.deps, value);
+  if (t === 'run-thread' && value !== undefined) op.runRecord = { threadId: value };
   const r = yield* owned(op);
-  if (!isDone(r)) return yield* stopRun(r.detail);
+  if (!isDone(r)) return yield* stopRun(s.runId, r.detail, 'guard');
   s.done.push(value === undefined ? { t } : { t, value });
   return null;
 }
@@ -75,10 +77,10 @@ function* lookAndClaim(s) {
   const { input, deps } = s;
   yield* named(runNaming(input));
   const look = yield* step('look', async () => judgeLook(await readLook(deps, input), input));
-  if (!look.ok) return yield* stopRun(look.reason);
+  if (!look.ok) return yield* stopRun(s.runId, look.reason, 'before-claim');
   s.facts = look.facts;
   const recorded = yield* owned(factsOp(look.facts));
-  if (!isDone(recorded)) return yield* stopRun(recorded.detail);
+  if (!isDone(recorded)) return yield* stopRun(s.runId, recorded.detail, 'before-claim');
   for (const [name, t] of CLAIM_WRITES) {
     const ended = yield* transition(s, name, t);
     if (ended !== null) return ended;
@@ -150,7 +152,7 @@ function* settle(s, url, number, head) {
     const reason = mergedIdentity(view, facts, head, number);
     return reason === null ? { ok: true, issueState: await issueState(deps.gh, facts) } : { ok: false, reason };
   });
-  if (!r.ok) return yield* stopRun(r.reason);
+  if (!r.ok) return yield* stopRun(s.runId, r.reason, 'check-failed');
   return { outcome: 'completed', issueState: r.issueState, pullRequest: url };
 }
 
@@ -159,9 +161,10 @@ function* turnResult(s, phase, out) {
   const stopped = stoppedReason(out);
   if (stopped !== null) return { kind: 'stopped', reason: stopped };
   const at = ` (thread ${s.threadId})`;
-  if (out.outcome === 'failed') return yield* stopRun(`the ${phase} turn failed: ${failReason(out)}${at}`);
+  if (out.outcome === 'failed')
+    return yield* stopRun(s.runId, `the ${phase} turn failed: ${failReason(out)}${at}`, 'turn-failed');
   const result = validateResult(out.value, phase);
-  return result.ok ? result.value : yield* stopRun(`${result.reason}${at}`);
+  return result.ok ? result.value : yield* stopRun(s.runId, `${result.reason}${at}`, 'turn-failed');
 }
 
 /** `guard-<t>-<g>`, then turn `t` in the run's thread: its raw outcome, or the guard's end (merged settles). */
@@ -169,7 +172,7 @@ function* guardedTurn(s, spec) {
   s.turn += 1;
   const g = yield* guardTurn(s, spec);
   if (g.kind === 'merged') return yield* settle(s, g.url, g.number, null);
-  if (g.kind !== 'turn') return yield* stopRun(guardStop(g));
+  if (g.kind !== 'turn') return yield* stopRun(s.runId, guardStop(g), 'guard');
   return yield* agent({
     name: `turn-${s.turn}`,
     kind: 'task',
@@ -193,16 +196,24 @@ function* questionRoute(s, phase, q) {
     choices: [{ value: 'answer', requireReason: true }, 'take over'],
     data: { question: clip(q.text), parked: q.parked === undefined ? null : clip(q.parked) },
   });
-  if (a === null || (a.choice !== 'answer' && a.choice !== 'take over')) return yield* stopRun('question not answered');
+  if (a === null || (a.choice !== 'answer' && a.choice !== 'take over'))
+    return yield* stopRun(s.runId, 'question not answered', 'question-withdrawn');
   const takeover = a.choice === 'take over';
   const answer = { question: q.text, answer: a.reason ?? '', answeredBy: a.answeredBy ?? '', takeover };
   const spec = { brief: 'answer', phase, ...answer };
   if (!takeover) return yield* nextTurn(s, phase, spec);
   const out = yield* guardedTurn(s, spec);
-  return turnEnded(out) ? out : yield* stopRun('taken over by the owner');
+  return turnEnded(out) ? out : yield* stopRun(s.runId, 'taken over by the owner', 'takeover');
 }
 
-/** `ask-<q>` after a wait timed out: true when the owner chose to go on waiting. */
+/** The owner's answer to a pause: going on, the stop choice, or none at all. */
+
+const answerOf = (a) => (a === null ? 'withdrawn' : a.choice === GO_ON ? 'go-on' : 'stop');
+
+/** The code of a pause that ends the run: the owner's stop choice, or a question left unanswered. */
+const pauseCode = (answer) => (answer === 'stop' ? 'owner-stop' : 'question-withdrawn');
+
+/** `ask-<q>` after a wait timed out: the owner's choice to go on waiting. */
 function* goOnWaiting(s, w) {
   const a = yield* ask({
     name: `ask-${++s.ask}`,
@@ -210,7 +221,7 @@ function* goOnWaiting(s, w) {
     choices: [GO_ON, 'stop'],
     data: { waitingFor: clip(w.for), turn: s.turn },
   });
-  return a?.choice === GO_ON;
+  return answerOf(a);
 }
 
 const notRenewed = (w) => `the wait for ${clip(w.for)} timed out and was not renewed`;
@@ -221,7 +232,8 @@ function* waitRoute(s, phase, w) {
   for (let r = 1; ; r++) {
     const signal = yield* wait({ name: `wait-${t}-${r}`, channel: `${s.runId}/turn-${t}`, timeout: CHANNEL_TIMEOUT });
     if (signal !== null) return yield* nextTurn(s, phase, { brief: 'continue', phase, waitedFor: w.for });
-    if (!(yield* goOnWaiting(s, w))) return yield* stopRun(notRenewed(w));
+    const answer = yield* goOnWaiting(s, w);
+    if (answer !== 'go-on') return yield* stopRun(s.runId, notRenewed(w), pauseCode(answer));
   }
 }
 
@@ -230,12 +242,17 @@ function* findOpenPr(s, r) {
   const facts = s.facts;
   const gh = s.deps.gh;
   const found = yield* step(`pr-find-${s.turn}-${r}`, () => findPullRequest(gh, facts));
-  if (found.kind === 'none') return yield* stopRun(`no pull request of ${facts.branch} closes issue ${facts.issue}`);
+  if (found.kind === 'none')
+    return yield* stopRun(s.runId, `no pull request of ${facts.branch} closes issue ${facts.issue}`, 'check-failed');
   if (found.kind === 'many') {
-    return yield* stopRun(`${found.count} pull requests of ${facts.branch} close issue ${facts.issue}`);
+    return yield* stopRun(
+      s.runId,
+      `${found.count} pull requests of ${facts.branch} close issue ${facts.issue}`,
+      'check-failed',
+    );
   }
   if (found.pr.state === 'MERGED') return yield* settle(s, found.pr.url, found.pr.number, null);
-  if (found.pr.state === 'CLOSED') return yield* stopRun(CLOSED_UNMERGED);
+  if (found.pr.state === 'CLOSED') return yield* stopRun(s.runId, CLOSED_UNMERGED, 'pr-closed');
   return found.pr;
 }
 
@@ -252,9 +269,10 @@ function* checksRoute(s, phase, w) {
       timeout: CHECKS_TIMEOUT,
     });
     if (standing?.state === 'merged') return yield* settle(s, pr.url, pr.number, null);
-    if (standing?.state === 'closed') return yield* stopRun(CLOSED_UNMERGED);
+    if (standing?.state === 'closed') return yield* stopRun(s.runId, CLOSED_UNMERGED, 'pr-closed');
     if (standing !== null) return yield* nextTurn(s, phase, { brief: 'continue', phase, waitedFor: w.for });
-    if (!(yield* goOnWaiting(s, w))) return yield* stopRun(notRenewed(w));
+    const answer = yield* goOnWaiting(s, w);
+    if (answer !== 'go-on') return yield* stopRun(s.runId, notRenewed(w), pauseCode(answer));
   }
 }
 
@@ -263,7 +281,8 @@ function* routeResult(s, phase, result) {
   let current = result;
   for (;;) {
     if (current.kind === 'done') return current;
-    if (current.kind === 'stopped') return yield* stopRun(`${current.reason} (thread ${s.threadId})`);
+    if (current.kind === 'stopped')
+      return yield* stopRun(s.runId, `${current.reason} (thread ${s.threadId})`, 'thread-stopped');
     let next;
     if (current.kind === 'question') next = yield* questionRoute(s, phase, current);
     else if (current.for === 'checks') next = yield* checksRoute(s, phase, current);
@@ -323,7 +342,7 @@ function* switchAttempt(s, k) {
   const done = [...s.done];
   const g = yield* step(`guard-switch-${k}`, () => switchGuard(deps, facts, done, k, threadId, runId));
   if (g.kind === 'merged') return yield* settle(s, g.url, g.number, null);
-  if (g.kind !== 'ready') return yield* stopRun(g.reason);
+  if (g.kind !== 'ready') return yield* stopRun(s.runId, g.reason, g.kind === 'gap' ? 'switch-failed' : 'guard');
   const out = yield* switcher(s, k, g);
   const route = afterSwitcher(out);
   const failed = { failed: switcherDetail(out) };
@@ -343,7 +362,7 @@ function* switchModel(s) {
     if (r === true || 'outcome' in r) return r;
     s.switchDetail = r.failed;
   }
-  return yield* stopRun(`the switch did not succeed: ${s.switchDetail ?? 'no detail'}`);
+  return yield* stopRun(s.runId, `the switch did not succeed: ${s.switchDetail ?? 'no detail'}`, 'switch-failed');
 }
 
 /** `guard-<t>-<g>` of the apply turn until it gives the turn; a reswitch switches again first. */
@@ -353,7 +372,7 @@ function* applyGuarded(s, change, head) {
     const g = yield* guardTurn(s, { brief: 'apply', head, change, confirmed: s.confirmed, first });
     if ((g.kind === 'turn' || g.kind === 'reswitch') && s.cutoff === null) s.cutoff = g.cutoff;
     if (g.kind === 'merged') return yield* settle(s, g.url, g.number, null);
-    if (g.kind === 'fail') return yield* stopRun(g.reason);
+    if (g.kind === 'fail') return yield* stopRun(s.runId, g.reason, 'guard');
     if (g.kind === 'turn') {
       return yield* agent({
         name: `turn-${s.turn}`,
@@ -383,13 +402,13 @@ function* phaseCare(s, pr) {
     s.done.push({ t: 'phase-care' });
     return true;
   }
-  if (r.action !== 'merged') return yield* stopRun(r.detail);
+  if (r.action !== 'merged') return yield* stopRun(s.runId, r.detail, 'guard');
   if (r.detail !== String(pr.number))
-    return yield* stopRun(`the merged pull request #${r.detail} is not #${pr.number}`);
+    return yield* stopRun(s.runId, `the merged pull request #${r.detail} is not #${pr.number}`, 'check-failed');
   return yield* settled(s, pr.url);
 }
 
-/** `ask-<q>` on the cases not yet acknowledged: true when the owner chose to go on waiting, which acknowledges them. */
+/** `ask-<q>` on the cases not yet acknowledged: going on acknowledges them; a stop or no answer ends the run. */
 function* carePause(s, pr, cases) {
   const a = yield* ask({
     name: `ask-${++s.ask}`,
@@ -397,9 +416,10 @@ function* carePause(s, pr, cases) {
     choices: [GO_ON, 'stop'],
     data: { pullRequest: pr.url, cases },
   });
-  if (a?.choice !== GO_ON) return false;
+  const answer = answerOf(a);
+  if (answer !== 'go-on') return answer;
   s.acked.push(...cases.map((c) => c.key));
-  return true;
+  return answer;
 }
 
 /** `pr-<n>`: merged settles, closed stops, an open pull request with new cases pauses; null goes on to the merged wait. */
@@ -409,10 +429,12 @@ function* careRound(s, n, pr, head) {
   const cutoff = s.cutoff;
   const round = yield* step(`pr-${n}`, () => readRound(deps.gh, facts, pr.url, cutoff, head));
   if (round.state === 'merged') return yield* settled(s, pr.url);
-  if (round.state === 'closed') return yield* stopRun(CLOSED_UNMERGED);
+  if (round.state === 'closed') return yield* stopRun(s.runId, CLOSED_UNMERGED, 'pr-closed');
   const cases = unacknowledged(round.cases, s.acked);
-  if (cases.length === 0 || (yield* carePause(s, pr, cases))) return null;
-  return yield* stopRun(CARE_TURN);
+  if (cases.length === 0) return null;
+  const answer = yield* carePause(s, pr, cases);
+  if (answer === 'go-on') return null;
+  return yield* stopRun(s.runId, CARE_TURN, pauseCode(answer));
 }
 
 /** Rounds `n` of `checks-<n>`, `pr-<n>` and `merged-<n>` until the pull request merges or the run stops. */
@@ -437,7 +459,7 @@ function* afterImplement(s, done) {
   const head = done.head;
   const url = done.pullRequest;
   const check = yield* step(`check-${s.turn}`, () => checkImplementDone(deps, facts, transitions, head, url));
-  if (check.route === 'stop') return yield* stopRun(check.reason);
+  if (check.route === 'stop') return yield* stopRun(s.runId, check.reason, 'check-failed');
   if (check.route === 'merged') return yield* settled(s, check.pr.url);
   const cared = yield* phaseCare(s, check.pr);
   if (cared !== true) return cared;
@@ -472,7 +494,7 @@ function* planRoutes(s, result) {
   const transitions = [...s.done];
   const head = done.head;
   const check = yield* step(`check-${s.turn}`, () => checkPlanDone(deps, facts, transitions, threadId, head));
-  if (!check.ok) return yield* stopRun(check.reason);
+  if (!check.ok) return yield* stopRun(s.runId, check.reason, 'check-failed');
   return yield* applyTurn(s, check, head);
 }
 
@@ -481,15 +503,20 @@ function* afterPlanTurn(s, out) {
   const id = out.threadId;
   const failure = `the plan turn failed: ${failReason(out)}`;
   const stopped = stoppedReason(out);
-  if (stopped !== null) return yield* stopRun(`${stopped} (thread ${id ?? 'unknown'})`);
-  if (id === undefined) return yield* stopRun(out.outcome === 'failed' ? failure : 'the plan turn returned no thread');
+  if (stopped !== null) return yield* stopRun(s.runId, `${stopped} (thread ${id ?? 'unknown'})`, 'thread-stopped');
+  if (id === undefined)
+    return yield* stopRun(
+      s.runId,
+      out.outcome === 'failed' ? failure : 'the plan turn returned no thread',
+      'turn-failed',
+    );
   s.thread = out.thread;
   s.threadId = id;
   const ended = yield* transition(s, 'run-thread', 'run-thread', id);
   if (ended !== null) return ended;
-  if (out.outcome === 'failed') return yield* stopRun(`${failure} (thread ${id})`);
+  if (out.outcome === 'failed') return yield* stopRun(s.runId, `${failure} (thread ${id})`, 'turn-failed');
   const result = validateResult(out.value, 'plan');
-  if (!result.ok) return yield* stopRun(`${result.reason} (thread ${id})`);
+  if (!result.ok) return yield* stopRun(s.runId, `${result.reason} (thread ${id})`, 'turn-failed');
   return yield* planRoutes(s, result.value);
 }
 
@@ -497,13 +524,24 @@ function* afterPlanTurn(s, out) {
 function* planTurn(s) {
   s.turn = 1;
   const g = yield* guardTurn(s, { brief: 'start' });
-  if (g.kind !== 'turn') return yield* stopRun(guardStop(g));
+  if (g.kind !== 'turn') return yield* stopRun(s.runId, guardStop(g), 'guard');
   const out = yield* agent(planTurnOp(s, g));
   return yield* afterPlanTurn(s, out);
 }
 
-/** The task run: look, claim, the plan turn, the Run thread and the routes of its results. */
+/** `record`: the run's own record, created in its first step. */
+function* recordStart(runId, input) {
+  yield* step('record', async (io) => {
+    const record = newRecord(input);
+    await io.store.put(recordKey(runId), record);
+    return record;
+  });
+}
+
+/** The task run: its record, the look, the claim, the plan turn, the Run thread and the routes of its results. */
 export function* taskRun(input, runId, deps) {
+  yield* recordStart(runId, input);
+  if (isRestart(input)) return yield* stopRun(runId, 'a restart run must prove its restart first', 'before-claim');
   const s = newState(input, runId, deps);
   const claimed = yield* lookAndClaim(s);
   if (claimed !== true) return claimed;

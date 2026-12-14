@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { before, describe, it } from 'node:test';
 import type { EngineCtx, EngineGlobals, Ledger, Op, RunEnd, Store } from './lib/conductor.types.mts';
 import { emptyLedger, ledgerKey } from './lib/ledger.mts';
+import { recordKey } from './lib/run-record.mts';
 import { taskResultSchema } from './lib/result.mts';
 
 type Conductor = typeof import('./conductor.mts');
@@ -65,8 +66,18 @@ function throwingEntry() {
   return { get: { run: failed }, delete: { run: failed }, update: () => ({ run: failed }) };
 }
 
-function fakeHost(entry: unknown = fakeEntry().entry) {
+/** A fake host whose store entries are made per key; `initial` is the value each key starts with. */
+function fakeHost(initial: Record<string, unknown> = {}) {
   const calls: Call[] = [];
+  const boxes = new Map<string, ReturnType<typeof fakeEntry>>();
+  const entryOf = (key: string) => {
+    if (!boxes.has(key)) boxes.set(key, fakeEntry(initial[key]));
+    return boxes.get(key)!.entry;
+  };
+  const boxOf = (key: string) => {
+    entryOf(key);
+    return boxes.get(key)!.box;
+  };
   const rec =
     (tag: string) =>
     (...args: any[]) => {
@@ -97,7 +108,7 @@ function fakeHost(entry: unknown = fakeEntry().entry) {
       store: {
         entry: (...args: any[]) => {
           calls.push({ tag: 'T3.store.entry', args });
-          return entry;
+          return entryOf(String(args[0]));
         },
         entries: rec('T3.store.entries'),
       },
@@ -129,10 +140,11 @@ function fakeHost(entry: unknown = fakeEntry().entry) {
       Literals: (values: unknown) => ({ literals: values }),
       NullOr: (inner: unknown) => ({ nullOr: inner }),
       Array: (inner: unknown) => ({ array: inner }),
+      Union: (...variants: unknown[]) => ({ union: variants }),
     },
     Option: { isNone: (o: any) => o._tag === 'None' },
   };
-  return { g: g as unknown as EngineGlobals, calls };
+  return { g: g as unknown as EngineGlobals, calls, boxOf };
 }
 
 /** Runs a generator of stub effects, answering each with `answer`. */
@@ -197,13 +209,31 @@ describe('definition', () => {
     assert.equal(conductor.definition.name, 'project-conductor-task');
   });
 
-  it('options gives version 1, the payload schema and onEnd', (t) => {
+  it('options gives version 2, the payload union and onEnd', (t) => {
     const { g } = fakeHost();
     withGlobals(t, g);
     const o = conductor.definition.options() as { version: number; payload: any; onEnd: unknown };
-    assert.equal(o.version, 1);
+    assert.equal(o.version, 2);
     assert.equal(typeof o.onEnd, 'function');
-    assert.deepEqual(Object.keys(o.payload.struct), ['board', 'repo', 'issue', 'attempt', 'ready', 'project']);
+    assert.deepEqual(
+      o.payload.union.map((variant: any) => Object.keys(variant.struct)),
+      [
+        ['board', 'repo', 'issue', 'attempt', 'ready', 'project', 'admittedBy'],
+        [
+          'board',
+          'repo',
+          'issue',
+          'attempt',
+          'project',
+          'resume',
+          'restart',
+          'branch',
+          'worktree',
+          'takeoversSeen',
+          'admittedBy',
+        ],
+      ],
+    );
   });
 
   it('body calls Effect.fn once', (t) => {
@@ -213,8 +243,8 @@ describe('definition', () => {
     assert.equal(calls.filter((c) => c.tag === 'Effect.fn').length, 1);
   });
 
-  it('body runs the task run, whose first effect names the run by its launch key', (t) => {
-    const { g, calls } = fakeHost();
+  it('body runs the task run, whose first step creates the run record', (t) => {
+    const { g } = fakeHost();
     withGlobals(t, g);
     const fn = conductor.definition.body() as unknown as (p: unknown, run: { id: string }) => Generator<unknown>;
     const payload = {
@@ -227,53 +257,53 @@ describe('definition', () => {
     };
     const first = fn(payload, { id: 'run-1' }).next();
     assert.equal(first.done, false);
-    assert.equal((first.value as Eff).tag, 'T3.title');
-    assert.deepEqual((first.value as Eff).args, ['o/r#7 attempt 1']);
-    assert.deepEqual(
-      calls.map((c) => c.tag),
-      ['Effect.fn', 'T3.title'],
-    );
+    assert.equal((first.value as Eff).tag, 'T3.step');
+    assert.deepEqual((first.value as Eff).args.slice(0, 1), ['record']);
   });
 
-  it('onEnd of a completed run deletes the ledger through the store bridge', async (t) => {
-    const { entry, box } = fakeEntry(emptyLedger());
-    const { g, calls } = fakeHost(entry);
+  it('onEnd of a completed run writes the end and deletes the ledger through the store bridge', async (t) => {
+    const { g, calls, boxOf } = fakeHost({
+      [ledgerKey('run-9')]: emptyLedger(),
+      [recordKey('run-9')]: { claim: 'complete' },
+    });
     withGlobals(t, g);
     const { onEnd } = conductor.definition.options() as { onEnd: (p: unknown, end: unknown) => Eff };
     await runGen(onEnd({}, { id: 'run-9', outcome: 'completed' }));
-    assert.deepEqual(box.stored, none);
-    assert.deepEqual(calls.find((c) => c.tag === 'T3.store.entry')?.args, [ledgerKey('run-9'), g.Schema.Unknown]);
+    assert.deepEqual(boxOf(recordKey('run-9')).stored, some({ claim: 'complete', outcome: 'completed' }));
+    assert.deepEqual(boxOf(ledgerKey('run-9')).stored, none);
+    const keys = calls.filter((c) => c.tag === 'T3.store.entry').map((c) => c.args[0]);
+    assert.equal(keys[0], recordKey('run-9'));
+    assert.ok(keys.indexOf(recordKey('run-9')) < keys.indexOf(ledgerKey('run-9')));
+    assert.equal(keys.filter((key) => key === ledgerKey('run-9')).length, 1);
+    assert.equal(keys.at(-1), ledgerKey('run-9'));
     assert.deepEqual(calls.find((c) => c.tag === 'Effect.runPromiseWith')?.args, [CONTEXT]);
   });
 });
 
 describe('onEnd outcomes', () => {
   it('onEnd of a cancelled run goes through releaseOnCancel: an empty ledger proves nothing and is deleted', async (t) => {
-    const { entry, box } = fakeEntry(emptyLedger());
-    const { g } = fakeHost(entry);
+    const { g, boxOf } = fakeHost({ [ledgerKey('run-9')]: emptyLedger() });
     withGlobals(t, g);
     const { onEnd } = conductor.definition.options() as { onEnd: (p: unknown, end: unknown) => Eff };
     await runGen(onEnd({}, { id: 'run-9', outcome: 'cancelled' }));
-    assert.deepEqual(box.stored, none);
+    assert.deepEqual(boxOf(ledgerKey('run-9')).stored, none);
   });
 
   it('onEnd of a cancelled run with a ledger that does not decode throws and keeps the entry', async (t) => {
-    const { entry, box } = fakeEntry({ facts: 1 });
-    const { g } = fakeHost(entry);
+    const { g, boxOf } = fakeHost({ [ledgerKey('run-9')]: { facts: 1 } });
     withGlobals(t, g);
     const { onEnd } = conductor.definition.options() as { onEnd: (p: unknown, end: unknown) => Eff };
     await assert.rejects(runGen(onEnd({}, { id: 'run-9', outcome: 'cancelled' })), /not a conductor ledger/);
-    assert.deepEqual(box.stored, some({ facts: 1 }));
+    assert.deepEqual(boxOf(ledgerKey('run-9')).stored, some({ facts: 1 }));
   });
 
   it('onEnd of an unknown outcome keeps the ledger', async (t) => {
     const stored = { ...emptyLedger(), intents: ['facts'] };
-    const { entry, box } = fakeEntry(stored);
-    const { g } = fakeHost(entry);
+    const { g, boxOf } = fakeHost({ [ledgerKey('run-9')]: stored });
     withGlobals(t, g);
     const { onEnd } = conductor.definition.options() as { onEnd: (p: unknown, end: unknown) => Eff };
     await runGen(onEnd({}, { id: 'run-9', outcome: 'failed' }));
-    assert.deepEqual(box.stored, some(stored));
+    assert.deepEqual(boxOf(ledgerKey('run-9')).stored, some(stored));
   });
 });
 
@@ -496,8 +526,7 @@ describe('perform: a start without a run id', () => {
 
 describe('perform: steps and owned writes', () => {
   it('an owned write runs runOwned on the ledger entry inside one step', async () => {
-    const { entry, box } = fakeEntry();
-    const { g, calls } = fakeHost(entry);
+    const { g, calls, boxOf } = fakeHost();
     const written: string[] = [];
     const op: Op = {
       op: 'owned',
@@ -514,7 +543,7 @@ describe('perform: steps and owned writes', () => {
     assert.equal(step?.args[0], 'claim-facts');
     assert.deepEqual(await runGen(step?.args[2]), { action: 'write', detail: 'facts' });
     assert.deepEqual(written, ['w']);
-    assert.deepEqual((box.stored as { value: Ledger }).value.intents, ['facts']);
+    assert.deepEqual((boxOf(ledgerKey('run-1')).stored as { value: Ledger }).value.intents, ['facts']);
     assert.deepEqual(calls.find((c) => c.tag === 'T3.store.entry')?.args, [ledgerKey('run-1'), g.Schema.Unknown]);
   });
 
@@ -541,7 +570,11 @@ describe('perform: steps and owned writes', () => {
 
 describe('perform: the store io', () => {
   it('a failed store call becomes a failure value', async () => {
-    const { g, calls } = fakeHost(throwingEntry());
+    const { g, calls } = fakeHost();
+    g.T3.store.entry = (key: string) => {
+      calls.push({ tag: 'T3.store.entry', args: [key] });
+      return throwingEntry();
+    };
     g.T3.store.entries = () => ({
       run: () => {
         throw new Error('store down');
@@ -563,13 +596,12 @@ describe('perform: the store io', () => {
   });
 
   it('a store update returning undefined deletes the entry', async () => {
-    const { entry, box } = fakeEntry('x');
-    const { g, calls } = fakeHost(entry);
+    const { g, calls, boxOf } = fakeHost({ k: 'x' });
     const op: Op = { op: 'step', name: 'store-1', run: async (io) => io.store.update('k', () => undefined) };
     runSync(engine.perform(op, ctxOf(g)), answerOf(undefined));
     const effect = calls.find((c) => c.tag === 'T3.step')?.args[2] as Eff;
     assert.equal(await runGen(effect), null);
-    assert.deepEqual(box.stored, none);
+    assert.deepEqual(boxOf('k').stored, none);
   });
 
   it('the ledger store reports a failed store call as an error', async () => {

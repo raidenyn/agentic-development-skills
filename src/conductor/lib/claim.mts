@@ -52,13 +52,14 @@ import type {
   Ledger,
   LedgerStore,
   Op,
+  OrdinaryInput,
   OwnedCheck,
   OwnedGuard,
   OwnedResult,
   Phase,
   Resolved,
-  RunInput,
   Settings,
+  StateWriter,
   TemplateSet,
   ThreadShow,
   Transition,
@@ -106,7 +107,7 @@ async function threadsOf(deps: Deps, folder: string, key: string): Promise<strin
 }
 
 /** The look's reads without the thread search and the models. The origin URL never leaves it: only whether it names the repository. */
-export async function readAdmission(deps: Deps, input: RunInput): Promise<LookBase> {
+export async function readAdmission(deps: Deps, input: OrdinaryInput): Promise<LookBase> {
   const { board, repo, issue, project } = input;
   const [boardRead, env, canonical, agent, matches] = await Promise.all([
     readBoard(deps.gh, board),
@@ -130,7 +131,7 @@ export async function readAdmission(deps: Deps, input: RunInput): Promise<LookBa
 }
 
 /** Every read of the look: the admission reads, then the models and the launch key's threads. */
-export async function readLook(deps: Deps, input: RunInput): Promise<LookRead> {
+export async function readLook(deps: Deps, input: OrdinaryInput): Promise<LookRead> {
   const base = await readAdmission(deps, input);
   const settings = base.settings.settings;
   const cell = (role: 'plan' | 'implement' | 'switch') =>
@@ -187,7 +188,7 @@ function checkBlockers(r: LookBase): string | null {
   return open.length > 0 ? `blocker open: ${open.map((b) => `#${b.number}`).join(', ')}` : null;
 }
 
-function checkReady(r: LookBase, input: RunInput): string | null {
+function checkReady(r: LookBase, input: OrdinaryInput): string | null {
   const status = itemOf(r)!.status;
   if (status?.name !== 'Ready') return 'Status is not Ready';
   return status.updatedAt === input.ready ? null : `ready stamp changed: ${status.updatedAt}`;
@@ -233,7 +234,7 @@ function checkTrust(r: LookBase): string | null {
   return stranger === undefined ? null : `untrusted: ${stranger}`;
 }
 
-function checkRepository(r: LookBase, input: RunInput): string | null {
+function checkRepository(r: LookBase, input: OrdinaryInput): string | null {
   if ('unreadable' in r.repo) return `repository unreadable: ${input.repo}`;
   if (r.repo.nameWithOwner !== input.repo)
     return `repository spelled ${input.repo}, not ${r.repo.nameWithOwner} as GitHub has it`;
@@ -245,7 +246,7 @@ function checkFields(r: LookBase): string | null {
   return 'gap' in r.fields ? `field gap: ${r.fields.gap}` : null;
 }
 
-function checkOrigin(r: LookBase, input: RunInput): string | null {
+function checkOrigin(r: LookBase, input: OrdinaryInput): string | null {
   return r.originMatches ? null : `origin does not name github.com/${input.repo}`;
 }
 
@@ -263,7 +264,7 @@ const BASE_CHECKS: LookCheck[] = [
   checkOrigin,
 ];
 
-function firstFailure(read: LookBase, input: RunInput): string | null {
+function firstFailure(read: LookBase, input: OrdinaryInput): string | null {
   for (const check of BASE_CHECKS) {
     const failed = check(read, input);
     if (failed !== null) return failed;
@@ -279,14 +280,14 @@ function modelGap(r: LookRead): string | null {
   return null;
 }
 
-function threadGap(r: LookRead, input: RunInput): string | null {
+function threadGap(r: LookRead, input: OrdinaryInput): string | null {
   if (!Array.isArray(r.threads)) return `thread search failed: ${r.threads.error}`;
   return r.threads.length > 0 ? `taken: thread ${launchKey(input.repo, input.issue, input.attempt)}` : null;
 }
 
 const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex');
 
-function factsOf(r: LookRead, input: RunInput): ClaimFacts {
+function factsOf(r: LookRead, input: OrdinaryInput): ClaimFacts {
   const item = itemOf(r)!;
   const repo = r.repo as Exclude<LookRead['repo'], { unreadable: true }>;
   const phase = phaseOf(item);
@@ -316,13 +317,13 @@ function factsOf(r: LookRead, input: RunInput): ClaimFacts {
 }
 
 /** The look's decision: the first failing check as `reason`, or the claim facts alone (no body, no edit history). */
-export function judgeLook(read: LookRead, input: RunInput): LookOutcome {
+export function judgeLook(read: LookRead, input: OrdinaryInput): LookOutcome {
   const reason = firstFailure(read, input) ?? modelGap(read) ?? threadGap(read, input);
   return reason === null ? { ok: true, facts: factsOf(read, input) } : { ok: false, reason };
 }
 
 /** The look's checks again, without the thread search and the models, and the issue revision must equal the facts. */
-export function admission(read: LookBase, input: RunInput, facts: ClaimFacts): string | null {
+export function admission(read: LookBase, input: OrdinaryInput, facts: ClaimFacts): string | null {
   const failed = firstFailure(read, input);
   if (failed !== null) return failed;
   const same = sha256(itemOf(read)!.content.body) === facts.revision.bodySha256;
@@ -509,7 +510,7 @@ export function recordIntent(intent: Intent, record?: (l: Ledger) => Ledger): (l
   };
 }
 
-/** One owned write: read the ledger, guard, check, record the intent, then write and read back. */
+/** One owned write: read the ledger, guard, check, record the intent and the run record, then write and read back. */
 export async function runOwned(
   store: LedgerStore,
   guard: OwnedGuard,
@@ -517,6 +518,7 @@ export async function runOwned(
   intent: Intent,
   write: () => Promise<void>,
   record?: (l: Ledger) => Ledger,
+  writeState?: StateWriter,
 ): Promise<OwnedResult> {
   const ledger = (await store.read()) ?? emptyLedger();
   const read = await guard(ledger);
@@ -524,7 +526,8 @@ export async function runOwned(
   if (read.kind === 'merged') return { action: 'merged', detail: String(read.number) };
   const decided = check(ledger, read.item);
   if (decided.action !== 'write') return decided;
-  await store.update(recordIntent(intent, record));
+  const updated = await store.update(recordIntent(intent, record));
+  await writeState?.(updated);
   await write();
   return { action: 'write', detail: intent };
 }
@@ -558,7 +561,7 @@ function withAssignees(read: LookBase, item: BoardItem, logins: string[]): LookB
 }
 
 /** Admission on one fresh read, with the assignment counted as not made when its intent is recorded, then the guard. */
-function assignGuard(deps: Deps, facts: ClaimFacts, done: readonly Done[], spec: TransitionSpec, input: RunInput) {
+function assignGuard(deps: Deps, facts: ClaimFacts, done: readonly Done[], spec: TransitionSpec, input: OrdinaryInput) {
   return async (ledger: Ledger): Promise<GuardOutcome> => {
     const read = await readAdmission(deps, input);
     const item = itemOf(read);
@@ -637,7 +640,7 @@ export function assignOp(
   facts: ClaimFacts,
   done: readonly Done[],
   deps: Deps,
-  input: RunInput,
+  input: OrdinaryInput,
 ): Extract<Op, { op: 'owned' }> {
   const spec = transitionSpec('assign', facts);
   return opOf(name, spec, facts, deps, assignGuard(deps, facts, done, spec, input));

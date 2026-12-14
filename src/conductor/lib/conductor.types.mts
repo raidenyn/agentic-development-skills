@@ -1,15 +1,43 @@
 import type { readRepo } from './board.mts';
 import type { TEMPLATE_NAMES } from './messages.mts';
 
-/** The run's payload (D3). `repo` is the canonical nameWithOwner. */
-export interface RunInput {
+/** An ordinary start's payload (D3): the ready stamp the run claims. `repo` is the canonical nameWithOwner. */
+export interface OrdinaryInput {
   board: string;
   repo: string;
   issue: number;
+  /** Exactly 1: later attempts come with a restart. */
   attempt: number;
   ready: string;
   project: string;
+  /** The tick's run id, for the journal only. */
+  admittedBy?: string;
 }
+
+/** A restart's payload (D3): the resume phase and the restart comment in place of the ready stamp. */
+export interface RestartInput {
+  board: string;
+  repo: string;
+  issue: number;
+  /** At least 2. */
+  attempt: number;
+  project: string;
+  /** The phase the restarted item is in. */
+  resume: 'plan' | 'implement' | 'care';
+  /** The restart comment id. */
+  restart: number;
+  /** The claimed branch. */
+  branch: string;
+  /** The worktree the restart found, when it found one. */
+  worktree?: string;
+  /** The takeover comment ids the owner's restart passed. */
+  takeoversSeen?: number[];
+  /** The tick's run id, for the journal only. */
+  admittedBy?: string;
+}
+
+/** The run's payload: one of the two validated variants. */
+export type RunInput = OrdinaryInput | RestartInput;
 
 /** A board URL reduced to the parts that make one lock pool and one run tag. */
 export interface CanonicalBoard {
@@ -180,6 +208,14 @@ export interface Ledger {
   facts: ClaimFacts | null;
   /** Intents recorded so far. */
   intents: Intent[];
+  /** The claim transitions a restart run's proof found already written. */
+  established: Transition[];
+  /** The owner question this run asked: its text, its parked reason, its label state and comment, once asked. */
+  question?: Record<string, unknown>;
+  /** The restart's own label: `held` while this run's ledger owns it, `foreign` when another account touched it. */
+  restartLabel?: 'held' | 'foreign';
+  /** The restart's step-14 decision on the label. */
+  labelDecision?: 'removed' | 'kept';
   /** The release's progress. */
   release: {
     baseline: ReleaseBaseline | null;
@@ -187,6 +223,89 @@ export interface Ledger {
     stamp: string | null;
   };
 }
+
+/** Every code a stopped task run carries beside its reason (spec, "Stop reason codes"). */
+export type StopCode =
+  | 'takeover'
+  | 'owner-stop'
+  | 'guard'
+  | 'before-claim'
+  | 'turn-failed'
+  | 'thread-stopped'
+  | 'question-withdrawn'
+  | 'pr-closed'
+  | 'switch-failed'
+  | 'check-failed';
+
+/** The progress of a leftover release the tick resumed from a run record, kept so a later tick goes on with it. */
+export interface ReleaseProgress {
+  /** The claim as the release found it. */
+  baseline: ReleaseBaseline;
+  /** The release writes still to make, in order. */
+  writes: ReleaseWrite[];
+  /** The entries recorded so far. */
+  entries: ReleaseEntry[];
+  /** The renewed Ready stamp `r4b` wrote, or null. */
+  stamp: string | null;
+  /** What the release ended as; absent while it is unfinished. */
+  done?: 'released' | 'kept';
+}
+
+/** The run's own record in the store, under `project-conductor/run/<run id>`; it outlives its ledger. */
+export interface RunRecord {
+  board: string;
+  repo: string;
+  issue: number;
+  attempt: number;
+  /** The ready stamp of an ordinary start. */
+  ready?: string;
+  /** The restart comment id of a restart. */
+  restart?: number;
+  /** The launch key `o/r#n attempt <n>`. */
+  launchKey: string;
+  /** The claim facts, once the claim recorded them. */
+  facts?: ClaimFacts;
+  /** The claim fields the run acquired. */
+  acquired: string[];
+  /** The task thread, once a turn returned it. */
+  threadId?: string;
+  isRestart: boolean;
+  /** `none` before the first claim write's intent, `partial` until the last, `complete` after it. */
+  claim: 'none' | 'partial' | 'complete';
+  /** The run's outcome, written by `onEnd`. */
+  outcome?: string;
+  /** The code of a stopped run. */
+  stopCode?: StopCode;
+  /** The cancel purpose that counted, when one did. */
+  cancelPurpose?: string;
+  /** The owner cancelled this run. */
+  ownerCancel?: boolean;
+  /** The owner's `stop` choice ended this run. */
+  ownerStop?: boolean;
+  /** The owner's `take over` choice ended this run. */
+  takeover?: boolean;
+  /** The restart's step-14 decision on the label. */
+  labelDecision?: 'removed' | 'kept';
+  /** The progress of a leftover release of this run. */
+  release?: ReleaseProgress;
+}
+
+/** What `recordDeletable` reads on an item: its issue, the assignment, the Run thread and the Ready stamp. */
+export interface RecordItem {
+  /** The issue is closed. */
+  closed: boolean;
+  /** The agent is assigned to the issue. */
+  assigned: boolean;
+  /** The item's "Run thread" text, or null when unset. */
+  runThread: string | null;
+  /** The item's Ready stamp, or null when its Status is not Ready. */
+  readyStamp: string | null;
+  /** The thread the item names is settled or archived. */
+  settled: boolean;
+}
+
+/** Writes the run's record in the step of the ledger change it follows. */
+export type StateWriter = (ledger: Ledger) => Promise<void>;
 
 /** What the release reads on one fresh read; `releaseDecision`, `releaseGuard` and `resumeState` decide on it. */
 export interface ReleaseRead {
@@ -445,6 +564,8 @@ export type Op =
       write: () => Promise<void>;
       /** Applied in the update that records the intent. */
       record?: (l: Ledger) => Ledger;
+      /** The run-record fields this write adds, in the same step as the ledger change. */
+      runRecord?: Partial<RunRecord>;
     }
   | {
       op: 'agent';
@@ -508,7 +629,8 @@ export type RunEnd =
 
 /** The run's state, carried between its sub-generators. */
 export interface RunState {
-  input: RunInput;
+  /** The ordinary start's payload; a restart run reads its own. */
+  input: OrdinaryInput;
   runId: string;
   deps: Deps;
   facts: ClaimFacts | null;
@@ -595,6 +717,8 @@ export interface SchemaApi {
   Literals: any;
   NullOr: any;
   Array: any;
+  /** One of several variants. */
+  Union: any;
 }
 export interface OptionApi {
   /** True for `Option.none`. */
@@ -732,7 +856,7 @@ export interface LookRead {
 /** The look's reads without the thread search and the models, which `admission` does not repeat. */
 export type LookBase = Omit<LookRead, 'threads' | 'models'>;
 /** One check of the look: null when it passes, else the reason. */
-export type LookCheck = (read: LookBase, input: RunInput) => string | null;
+export type LookCheck = (read: LookBase, input: OrdinaryInput) => string | null;
 /** The look's journaled value holds no BoardItem, so no issue body and no edit history. */
 export type LookOutcome = { ok: true; facts: ClaimFacts } | { ok: false; reason: string };
 

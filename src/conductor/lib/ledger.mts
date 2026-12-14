@@ -42,7 +42,7 @@ import {
 } from './snapshot.mts';
 
 export function emptyLedger(): Ledger {
-  return { facts: null, intents: [], release: { baseline: null, entries: [], stamp: null } };
+  return { facts: null, intents: [], established: [], release: { baseline: null, entries: [], stamp: null } };
 }
 
 /** The store key of the run's ledger. */
@@ -137,14 +137,19 @@ function checkRelease(v: unknown): void {
   expect(isStringOrNull(r.stamp), 'release stamp');
 }
 
-/** The stored value as a ledger; throws on any other shape. */
+/** The stored value as a ledger; throws on any other shape. A ledger stored before `established` existed reads as holding none. */
 export function decodeLedger(value: unknown): Ledger {
   expect(isObject(value), 'not an object');
   const l = value as Record<string, unknown>;
   checkFacts(l.facts);
   expect(Array.isArray(l.intents) && l.intents.every(isOneOf(INTENTS)), 'intents');
   checkRelease(l.release);
-  return value as unknown as Ledger;
+  const established = l.established ?? [];
+  expect(Array.isArray(established) && established.every(isOneOf(TRANSITIONS)), 'established');
+  expect(l.question === undefined || isObject(l.question), 'question');
+  expect(l.restartLabel === undefined || isOneOf(['held', 'foreign'])(l.restartLabel), 'restartLabel');
+  expect(l.labelDecision === undefined || isOneOf(['removed', 'kept'])(l.labelDecision), 'labelDecision');
+  return { ...(value as Record<string, unknown>), established } as unknown as Ledger;
 }
 
 // ---- acquisition ----

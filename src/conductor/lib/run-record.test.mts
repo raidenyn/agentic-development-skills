@@ -1,0 +1,220 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+  BRANCH,
+  driveWorld,
+  HEAD,
+  planDone,
+  RUN_ID,
+  type RunWorld,
+  runWorld,
+  type Script,
+  THREAD,
+} from '../../../tests/support/conductor/fake-driver.mts';
+import { fakeKeyStore } from '../../../tests/support/conductor/fakes.mts';
+import type { ClaimFacts, ReleaseProgress, RunRecord, StopCode, Store } from './conductor.types.mts';
+import { patchRecord, readRecord, recordDeletable, recordKey, STOP_CODES } from './run-record.mts';
+
+const PR_URL = 'https://github.com/o/r/pull/9';
+const CHECKS = { kind: 'waiting', for: 'checks' };
+const HAPPY: Script = { agent: { 'turn-1': planDone(HEAD) }, until: 'check-1' };
+const CLOSED: Script = {
+  agent: { 'turn-1': { outcome: 'done', value: CHECKS, thread: { id: THREAD }, threadId: THREAD } },
+  prWait: { 'turn-checks-1-1': { state: 'closed', checks: 'none', url: PR_URL } },
+};
+
+/** The run record the world's store holds, or null. */
+async function recordOf(w: RunWorld): Promise<RunRecord | null> {
+  return readRecord(w.keys, RUN_ID);
+}
+
+const record: RunRecord = {
+  board: 'b',
+  repo: 'o/r',
+  issue: 7,
+  attempt: 1,
+  ready: 'r',
+  launchKey: 'o/r#7 attempt 1',
+  acquired: [],
+  isRestart: false,
+  claim: 'none',
+};
+
+const facts: ClaimFacts = {
+  itemId: 'i',
+  issueId: 'is',
+  projectId: 'p',
+  repo: 'o/r',
+  owner: 'o',
+  issue: 7,
+  attempt: 1,
+  agent: 'a',
+  defaultBranch: 'main',
+  branch: 'task/7',
+  launchKey: 'o/r#7 attempt 1',
+  project: '/p',
+  fields: {
+    status: 'f',
+    ready: 'o',
+    inProgress: 'i',
+    runPhase: 'rp',
+    plan: 'p',
+    implement: 'i',
+    care: 'c',
+    attempt: 'a',
+    runThread: 'rt',
+  },
+  revision: { bodySha256: 'x', lastEditId: null },
+  before: {
+    assignees: [],
+    status: 'Ready',
+    statusStamp: 'r',
+    attempt: null,
+    runPhase: null,
+    runThread: null,
+    branches: [],
+  },
+};
+
+const release: ReleaseProgress = {
+  baseline: { snapshot: facts.before, acquired: ['assign'] },
+  writes: ['r1', 'r6'],
+  entries: [],
+  stamp: null,
+};
+
+/** An item no claim of `record` holds any more: unassigned, no Run thread, another Ready stamp. */
+const freeItem = { closed: false, assigned: false, runThread: '', readyStamp: 'other', settled: false };
+
+test('the record lives under project-conductor/run/<run id>', () => {
+  assert.equal(recordKey('run-1'), 'project-conductor/run/run-1');
+  assert.deepEqual([...STOP_CODES], [
+    'takeover',
+    'owner-stop',
+    'guard',
+    'before-claim',
+    'turn-failed',
+    'thread-stopped',
+    'question-withdrawn',
+    'pr-closed',
+    'switch-failed',
+    'check-failed',
+  ] satisfies StopCode[]);
+});
+
+test('reading a key with no record gives null, and a patch adds nothing', async () => {
+  const store = fakeKeyStore();
+  assert.equal(await readRecord(store, 'run-1'), null);
+  assert.equal(await patchRecord(store, 'run-1', { claim: 'partial' }), null);
+  assert.equal(store.values.size, 0);
+});
+
+test('a failed store read reads as no record', async () => {
+  const failed: Store = {
+    get: async () => ({ failed: 'store down' }),
+    put: async () => ({ failed: 'store down' }),
+    delete: async () => ({ failed: 'store down' }),
+    update: async () => ({ failed: 'store down' }),
+    entries: async () => ({ failed: 'store down' }),
+  };
+  assert.equal(await readRecord(failed, 'run-1'), null);
+  assert.equal(await patchRecord(failed, 'run-1', { claim: 'partial' }), null);
+});
+
+test('a patch merges into the stored record and leaves the other fields', async () => {
+  const store = fakeKeyStore({ [recordKey('run-1')]: record });
+  const patched = await patchRecord(store, 'run-1', { claim: 'complete', outcome: 'stopped', stopCode: 'pr-closed' });
+  assert.deepEqual(patched, { ...record, claim: 'complete', outcome: 'stopped', stopCode: 'pr-closed' });
+  assert.deepEqual(await readRecord(store, 'run-1'), patched);
+});
+
+test('the run creates its record in its first step, before the look', async () => {
+  const w = runWorld();
+  const d = await driveWorld(w, { agent: {}, until: 'look' });
+  assert.deepEqual(d.names, ['record']);
+  assert.deepEqual(await recordOf(w), {
+    board: w.input.board,
+    repo: 'o/r',
+    issue: 7,
+    attempt: 1,
+    ready: '2026-12-13T04:19:46Z',
+    launchKey: 'o/r#7 attempt 1',
+    acquired: [],
+    isRestart: false,
+    claim: 'none',
+  });
+});
+
+test('the claim state is written with the ledger change it follows', async () => {
+  const partial = runWorld();
+  await driveWorld(partial, { agent: {}, until: 'claim-status' });
+  const afterOne = await recordOf(partial);
+  assert.equal(afterOne?.claim, 'partial');
+  assert.deepEqual(afterOne?.acquired, ['assign']);
+  assert.equal(afterOne?.facts?.branch, BRANCH);
+
+  const complete = runWorld();
+  await driveWorld(complete, { agent: {}, until: 'guard-1-1' });
+  const afterAll = await recordOf(complete);
+  assert.equal(afterAll?.claim, 'complete');
+  assert.deepEqual(afterAll?.acquired, ['assign', 'status', 'attempt', 'phase', 'branch']);
+});
+
+test('the record names the task thread once the Run thread write recorded it', async () => {
+  const w = runWorld();
+  await driveWorld(w, HAPPY);
+  assert.equal((await recordOf(w))?.threadId, THREAD);
+});
+
+test('Stopped run, ledger gone: the record keeps the attempt, the claim state, the outcome and the code', async () => {
+  const w = runWorld();
+  w.state.hooks = {
+    'pr-list': (s) => {
+      if (s.prs.length === 0) {
+        s.prs.push({
+          number: 9,
+          state: 'OPEN',
+          headRefName: BRANCH,
+          headRepository: 'o/r',
+          isCrossRepository: false,
+          body: '',
+          url: PR_URL,
+          author: { login: 'agent-bot' },
+          authorAssociation: 'MEMBER',
+          mergedAt: null,
+          closes: true,
+        });
+      }
+    },
+  };
+  const d = await driveWorld(w, CLOSED);
+  assert.equal(d.end?.outcome, 'stopped');
+  assert.equal(w.store.value, null);
+  const r = await recordOf(w);
+  assert.equal(r?.attempt, 1);
+  assert.equal(r?.claim, 'complete');
+  assert.equal(r?.outcome, 'stopped');
+  assert.equal(r?.stopCode, 'pr-closed');
+});
+
+test('Record during a leftover release: the record is kept until the release has finished or kept the claim', () => {
+  const ended: RunRecord = { ...record, outcome: 'cancelled' };
+  assert.equal(recordDeletable(ended, freeItem, false), true);
+  assert.equal(recordDeletable({ ...ended, release }, freeItem, false), false);
+  assert.equal(recordDeletable({ ...ended, release }, freeItem, true), false);
+  assert.equal(recordDeletable({ ...ended, release: { ...release, done: 'kept' } }, freeItem, false), true);
+  assert.equal(recordDeletable({ ...ended, release: { ...release, done: 'released' } }, freeItem, false), true);
+});
+
+test('a record is deletable only once its run ended, by one of the three conditions', () => {
+  const running: RunRecord = { ...record, claim: 'complete' };
+  assert.equal(recordDeletable(running, { ...freeItem, closed: true, settled: true }, true), false);
+  const ended: RunRecord = { ...running, outcome: 'stopped', stopCode: 'pr-closed' };
+  assert.equal(recordDeletable(ended, freeItem, true), true);
+  assert.equal(recordDeletable(ended, freeItem, false), true);
+  assert.equal(recordDeletable(ended, { ...freeItem, closed: true, settled: true }, false), true);
+  assert.equal(recordDeletable(ended, { ...freeItem, closed: true, settled: false }, false), true);
+  assert.equal(recordDeletable(ended, { ...freeItem, readyStamp: record.ready ?? null }, false), false);
+  assert.equal(recordDeletable(ended, { ...freeItem, assigned: true }, false), false);
+  assert.equal(recordDeletable(ended, { ...freeItem, runThread: THREAD }, false), false);
+});

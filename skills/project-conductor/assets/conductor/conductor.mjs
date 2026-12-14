@@ -27,7 +27,7 @@ function onEnd(_payload, end) {
 /** The task run's workflow: `T3.workflow(definition.name, definition.options(), definition.body())`. */
 export const definition = {
   name: 'project-conductor-task',
-  options: () => ({ version: 1, payload: payloadSchema(host().Schema), onEnd }),
+  options: () => ({ version: 2, payload: payloadSchema(host().Schema), onEnd }),
   body: () =>
     host().Effect.fn(function* (payload, run) {
       return yield* drive(taskRun(payload, run.id, realDeps()), ctx(run.id));

@@ -4,10 +4,10 @@ import { test } from 'node:test';
 import { boardState, fakeGitHub } from '../../../tests/support/conductor/fake-github.mts';
 import { fakeCaller } from '../../../tests/support/conductor/fakes.mts';
 import { admission, judgeLook, originMatches, readLook } from './claim.mts';
-import type { BoardItem, ClaimFacts, Deps, FieldIds, LookRead, Resolved, RunInput } from './conductor.types.mts';
+import type { BoardItem, ClaimFacts, Deps, FieldIds, LookRead, OrdinaryInput, Resolved } from './conductor.types.mts';
 
 const READY = '2026-12-13T04:19:46Z';
-const INPUT: RunInput = {
+const INPUT: OrdinaryInput = {
   board: 'https://github.com/orgs/o/projects/1',
   repo: 'o/r',
   issue: 7,

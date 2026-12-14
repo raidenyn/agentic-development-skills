@@ -440,15 +440,16 @@ export function recordIntent(intent, record) {
   };
 }
 
-/** One owned write: read the ledger, guard, check, record the intent, then write and read back. */
-export async function runOwned(store, guard, check, intent, write, record) {
+/** One owned write: read the ledger, guard, check, record the intent and the run record, then write and read back. */
+export async function runOwned(store, guard, check, intent, write, record, writeState) {
   const ledger = (await store.read()) ?? emptyLedger();
   const read = await guard(ledger);
   if (read.kind === 'fail') return { action: 'stop', detail: read.reason };
   if (read.kind === 'merged') return { action: 'merged', detail: String(read.number) };
   const decided = check(ledger, read.item);
   if (decided.action !== 'write') return decided;
-  await store.update(recordIntent(intent, record));
+  const updated = await store.update(recordIntent(intent, record));
+  await writeState?.(updated);
   await write();
   return { action: 'write', detail: intent };
 }

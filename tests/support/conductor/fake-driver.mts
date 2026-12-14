@@ -12,11 +12,13 @@ import type {
   RunsQuery,
   RunInput,
   Standing,
+  StateWriter,
   Store,
 } from '../../../src/conductor/lib/conductor.types.mts';
 import { decodeLedger, emptyLedger, ledgerKey } from '../../../src/conductor/lib/ledger.mts';
+import { patchRecord, recordOf } from '../../../src/conductor/lib/run-record.mts';
 import { taskRun } from '../../../src/conductor/task-run.mts';
-import { boardState, type FakeBoardState, fakeGitHub } from './fake-github.mts';
+import { boardState, type FakeBoardState, type FakePr, fakeGitHub } from './fake-github.mts';
 import { fakeCaller, fakeClock, fakeKeyStore, fakeStore } from './fakes.mts';
 
 export interface Script {
@@ -55,13 +57,27 @@ const NO_IO: Io = {
   runs: async () => [],
 };
 
+/** What the old `drive` gives a step and an owned write: the run's store and run list, and the run id of its record. */
+interface DriveState {
+  io: Io;
+  runId: string;
+}
+
+/** The run record fields an owned write leaves behind, as the engine's `ownedOp` does in the same step. */
+function stateWriterOf(state: DriveState | undefined, op: Extract<Op, { op: 'owned' }>): StateWriter | undefined {
+  if (state === undefined) return undefined;
+  return async (ledger) => {
+    await patchRecord(state.io.store, state.runId, { ...recordOf(ledger), ...op.runRecord });
+  };
+}
+
 /** Runs a step or an owned op for real; answers the rest from the script. */
-async function answer(op: Named, store: LedgerStore, script: Script): Promise<unknown> {
+async function answer(op: Named, store: LedgerStore, script: Script, state?: DriveState): Promise<unknown> {
   switch (op.op) {
     case 'step':
-      return op.run(NO_IO);
+      return op.run(state?.io ?? NO_IO);
     case 'owned':
-      return runOwned(store, op.guard, op.check, op.intent, op.write, op.record);
+      return runOwned(store, op.guard, op.check, op.intent, op.write, op.record, stateWriterOf(state, op));
     case 'agent':
       return scripted(script.agent, op.name);
     case 'ask':
@@ -75,6 +91,12 @@ async function answer(op: Named, store: LedgerStore, script: Script): Promise<un
   }
 }
 
+/** Mirrors `endRun`: the run's record takes the outcome, then the ledger goes. */
+async function endOf(store: LedgerStore, state: DriveState | undefined, end: RunEnd): Promise<void> {
+  if (state !== undefined) await patchRecord(state.io.store, state.runId, { outcome: end.outcome });
+  await store.remove();
+}
+
 /** Runs `step` closures and `owned` ops (through runOwned on `store`, with the op's `record`) for real, answers the rest from `script`; an unscripted name throws, except: `sleep` resolves `undefined` with no script entry, `name` resolves `undefined` and is not added to `names`, and `stop` sets `end` to `{outcome: 'stopped', reason}` and ends the drive. */
 export function drive(
   input: RunInput,
@@ -83,15 +105,19 @@ export function drive(
   store: LedgerStore,
   script: Script,
   journal: Map<string, unknown> = new Map(),
+  keys: Store = fakeKeyStore(),
 ): Promise<Driven> {
-  return driveOps(taskRun(input, runId, deps), store, script, journal);
+  return driveOps(taskRun(input, runId, deps), store, script, journal, {
+    io: { store: keys, runs: async () => [] },
+    runId,
+  });
 }
 
 /** The decision one op of a drive leads to: stop early, end, or feed a value back. */
 type Decision = { kind: 'until' } | { kind: 'end'; end: RunEnd } | { kind: 'value'; value: unknown };
 
 /** Takes one op: records it, answers it from the journal or the script; throws on a repeated name. */
-async function take(op: Op, store: LedgerStore, script: Script, driven: Driven): Promise<Decision> {
+async function take(op: Op, store: LedgerStore, script: Script, driven: Driven, state?: DriveState): Promise<Decision> {
   const named = op.op !== 'name' && op.op !== 'stop' && op.op !== 'skip' && op.op !== 'within';
   if (named && op.name === script.until) return { kind: 'until' };
   driven.ops.push(op);
@@ -101,7 +127,7 @@ async function take(op: Op, store: LedgerStore, script: Script, driven: Driven):
   if (op.op === 'name') return { kind: 'value', value: undefined };
   if (driven.names.includes(op.name)) throw new Error(`fake driver: op name ${op.name} used twice`);
   driven.names.push(op.name);
-  const value = driven.journal.has(op.name) ? driven.journal.get(op.name) : await answer(op, store, script);
+  const value = driven.journal.has(op.name) ? driven.journal.get(op.name) : await answer(op, store, script, state);
   driven.journal.set(op.name, value);
   return { kind: 'value', value };
 }
@@ -112,15 +138,22 @@ export async function driveOps(
   store: LedgerStore,
   script: Script,
   journal: Map<string, unknown> = new Map(),
+  state?: DriveState,
 ): Promise<Driven> {
   const driven: Driven = { names: [], ops: [], end: null, journal: new Map(journal) };
   let last: unknown;
   for (;;) {
     const next = gen.next(last);
-    if (next.done) return { ...driven, end: next.value };
-    const decision = await take(next.value, store, script, driven);
+    if (next.done) {
+      await endOf(store, state, next.value);
+      return { ...driven, end: next.value };
+    }
+    const decision = await take(next.value, store, script, driven, state);
     if (decision.kind === 'until') return driven;
-    if (decision.kind === 'end') return { ...driven, end: decision.end };
+    if (decision.kind === 'end') {
+      await endOf(store, state, decision.end);
+      return { ...driven, end: decision.end };
+    }
     last = decision.value;
   }
 }
@@ -167,7 +200,10 @@ export interface RunWorld {
   thread: ShownThread;
   deps: Deps;
   input: RunInput;
+  /** The ledger's store. */
   store: ReturnType<typeof fakeStore>;
+  /** The workflow store a step and an owned write see, where the run record and the cancel entries live. */
+  keys: ReturnType<typeof fakeKeyStore>;
 }
 
 /** Issue `o/r#7`, Ready at `READY`, on a board this server conducts; nothing claimed yet. */
@@ -256,12 +292,12 @@ export function runWorld(): RunWorld {
     t3Home: '/t3',
     templatesDir: TEMPLATES,
   };
-  return { state, gh, t3, git, thread, deps, input, store: fakeStore() };
+  return { state, gh, t3, git, thread, deps, input, store: fakeStore(), keys: fakeKeyStore() };
 }
 
 /** Drives the world's run with `script`, and with `journal` when it replays. */
 export function driveWorld(w: RunWorld, script: Script, journal?: Map<string, unknown>): Promise<Driven> {
-  return drive(w.input, RUN_ID, w.deps, w.store, script, journal);
+  return drive(w.input, RUN_ID, w.deps, w.store, script, journal, w.keys);
 }
 
 /** A plan turn's `done` with `head`, in thread `THREAD`. */
@@ -312,6 +348,39 @@ export function addHook(w: RunWorld, name: string, run: (s: FakeBoardState) => v
     },
   };
   return w;
+}
+
+/** The review body of a pull request the care reads find reviewed at `HEAD`. */
+export const REVIEWED = `Summary\n\nHead review: Claude Opus, clean, head ${HEAD}\n`;
+
+/** The open closing pull request #9 at `HEAD`, reviewed, with auto-merge on. */
+export function carePr(over: Partial<FakePr> = {}): FakePr {
+  return {
+    number: 9,
+    state: 'OPEN',
+    headRefName: BRANCH,
+    headRepository: 'o/r',
+    isCrossRepository: false,
+    body: REVIEWED,
+    url: 'https://github.com/o/r/pull/9',
+    author: { login: 'agent-bot' },
+    authorAssociation: 'MEMBER',
+    mergedAt: null,
+    closes: true,
+    headRefOid: HEAD,
+    autoMergeRequest: { enabledAt: '2026-12-13T08:00:00Z' },
+    ...over,
+  };
+}
+
+/** A world that passes `check-1` and switch 1, and gains `pr` on the first pull request read after the plan. */
+export function careWorld(pr: FakePr = carePr()): RunWorld {
+  const w = switchWorld();
+  const gain = (s: FakeBoardState) => {
+    if (s.item.fields.runPhase?.name === 'implement' && s.prs.length === 0) s.prs.push(pr);
+  };
+  addHook(w, 'pr-view', gain);
+  return addHook(w, 'pr-list', gain);
 }
 
 // ---- the board a tick drives: pools, runs and store ----
@@ -692,7 +761,8 @@ function skipHandler({ world, co }: StepCtx, op: Op): void {
 
 async function ownedHandler({ world, co }: StepCtx, op: Op): Promise<void> {
   const o = op as Extract<Op, { op: 'owned' }>;
-  setLast(co, await runOwned(ledgerOf(world, co), o.guard, o.check, o.intent, o.write, o.record));
+  const state = stateWriterOf({ io: ioOf(world), runId: co.id }, o);
+  setLast(co, await runOwned(ledgerOf(world, co), o.guard, o.check, o.intent, o.write, o.record, state));
 }
 
 function answered<T>(table: Record<string, T> | undefined, name: string): T {

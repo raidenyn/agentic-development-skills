@@ -16,7 +16,16 @@ import {
 } from '../../tests/support/conductor/fake-driver.mts';
 import type { AgentOutcome, Op } from './lib/conductor.types.mts';
 
-const CLAIM = ['look', 'claim-facts', 'claim-assign', 'claim-status', 'claim-attempt', 'claim-phase', 'claim-branch'];
+const CLAIM = [
+  'record',
+  'look',
+  'claim-facts',
+  'claim-assign',
+  'claim-status',
+  'claim-attempt',
+  'claim-phase',
+  'claim-branch',
+];
 const PLAN = [...CLAIM, 'guard-1-1', 'turn-1', 'run-thread', 'check-1'];
 const SWITCHED = [...PLAN, 'guard-switch-1', 'switch-1', 'confirm-1', 'phase-implement'];
 const APPLIED = [...SWITCHED, 'guard-2-1', 'turn-2'];
@@ -107,7 +116,7 @@ test('an apply guard that fails stops with its reason and gives no turn', async 
     if (implementing(s)) s.item.issue.assignees = [];
   });
   const d = await driveWorld(w, script({}, undefined));
-  assert.deepEqual(d.names, [...SWITCHED, 'guard-2-1']);
+  assert.deepEqual(d.names, [...SWITCHED, 'guard-2-1', 'stop-record']);
   assert.equal(stopped(d), 'assignees is [], expected ["agent-bot"]');
 });
 
@@ -181,7 +190,7 @@ for (const [detail, reason] of [
   test(`three failed switches stop the run: ${reason}`, async () => {
     const agents = { 'switch-1': halfDone('first'), 'switch-2': halfDone('second'), 'switch-3': halfDone(detail) };
     const d = await driveWorld(switchWorld(), script(agents, undefined));
-    assert.deepEqual(d.names, FAILING);
+    assert.deepEqual(d.names, [...FAILING, 'stop-record']);
     assert.equal(stopped(d), reason);
   });
 }
@@ -190,7 +199,7 @@ test('a switcher detail over 500 characters is cut to 500 in the stop reason', a
   const long = 'd'.repeat(600);
   const agents = { 'switch-1': halfDone(long), 'switch-2': halfDone(long), 'switch-3': halfDone(long) };
   const d = await driveWorld(switchWorld(), script(agents, undefined));
-  assert.deepEqual(d.names, FAILING);
+  assert.deepEqual(d.names, [...FAILING, 'stop-record']);
   assert.equal(stopped(d), `the switch did not succeed: ${'d'.repeat(500)}`);
 });
 
@@ -200,7 +209,7 @@ test('no switch model stops at the first switch guard before any switcher', asyn
       s.readme = s.readme.replace('model.switch: claudeAgent/claude-haiku-5-5#low\n', '');
   });
   const d = await driveWorld(w, script({}, undefined));
-  assert.deepEqual(d.names, [...PLAN, 'guard-switch-1']);
+  assert.deepEqual(d.names, [...PLAN, 'guard-switch-1', 'stop-record']);
   assert.match(stopped(d), /^switch model: /);
 });
 
@@ -257,6 +266,7 @@ test('a reswitch after all three switches were used stops with the last failed d
     'confirm-3',
     'phase-implement',
     'guard-2-1',
+    'stop-record',
   ]);
   assert.equal(stopped(d), 'the switch did not succeed: second');
 });
@@ -267,7 +277,7 @@ test('the agent unassigned before the second switch guard stops the run with no 
   const writes = w.gh.writes();
   w.state.item.issue.assignees = [];
   const d = await driveWorld(w, script({ 'switch-1': halfDone() }, undefined), first.journal);
-  assert.deepEqual(d.names, [...PLAN, 'guard-switch-1', 'switch-1', 'guard-switch-2']);
+  assert.deepEqual(d.names, [...PLAN, 'guard-switch-1', 'switch-1', 'guard-switch-2', 'stop-record']);
   assert.equal(stopped(d), 'assignees is [], expected ["agent-bot"]');
   assert.deepEqual(w.gh.writes(), writes);
 });
@@ -296,7 +306,7 @@ for (const [label, change] of [
     const writes = w.gh.writes();
     change(w.state);
     const d = await driveWorld(w, script({}, undefined), first.journal);
-    assert.deepEqual(d.names, SWITCHED);
+    assert.deepEqual(d.names, [...SWITCHED, 'stop-record']);
     assert.equal(d.end?.outcome, 'stopped');
     assert.deepEqual(w.gh.writes(), writes);
   });
@@ -306,7 +316,7 @@ test('a head moved at check-1 stops the run before any switch or write', async (
   const w = switchWorld();
   w.state.hooks = {};
   const d = await driveWorld(w, script({}, undefined));
-  assert.deepEqual(d.names, PLAN);
+  assert.deepEqual(d.names, [...PLAN, 'stop-record']);
   assert.equal(stopped(d), 'the branch head is not the reported head');
   assert.equal(w.gh.writes().length, WRITES_AT_RUN_THREAD);
 });

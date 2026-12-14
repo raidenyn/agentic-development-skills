@@ -1,6 +1,7 @@
 // Generated from src/conductor/engine.mts by scripts/build.mts. Do not edit.
 import { runOwned } from './lib/claim.mjs';
 import { decodeLedger, emptyLedger, ledgerKey, onEndAction, releaseOnCancel } from './lib/ledger.mjs';
+import { patchRecord, stateWriter } from './lib/run-record.mjs';
 import { switchResultSchema, taskResultSchema } from './lib/result.mjs';
 
 /** The host globals; read only inside functions the engine calls. */
@@ -199,9 +200,10 @@ function* stepOp(op, { g }) {
 }
 
 function* ownedOp(op, { g, runId }) {
-  const effect = withIo(g, (io) =>
-    runOwned(ledgerStore(io.store, ledgerKey(runId)), op.guard, op.check, op.intent, op.write, op.record),
-  );
+  const effect = withIo(g, (io) => {
+    const state = stateWriter(io.store, runId, op.runRecord);
+    return runOwned(ledgerStore(io.store, ledgerKey(runId)), op.guard, op.check, op.intent, op.write, op.record, state);
+  });
   return yield* g.T3.step(op.name, { returns: g.Schema.Unknown }, effect);
 }
 
@@ -355,7 +357,11 @@ async function settleLedger(outcome, deps, store) {
   else if (action === 'release') await releaseOnCancel(deps, store);
 }
 
-/** `onEnd`'s effect: a cancelled run releases its claim, a completed, stopped or skipped one deletes the ledger, any other end keeps it. */
+/** `onEnd`'s effect: the run's record takes the end, then a cancelled run releases and any other end settles the ledger. */
 export function endRun(end, deps, g) {
-  return withIo(g, (io) => settleLedger(end.outcome, deps, ledgerStore(io.store, ledgerKey(end.id))));
+  const settle = async (io) => {
+    await patchRecord(io.store, end.id, { outcome: end.outcome });
+    await settleLedger(end.outcome, deps, ledgerStore(io.store, ledgerKey(end.id)));
+  };
+  return withIo(g, settle);
 }

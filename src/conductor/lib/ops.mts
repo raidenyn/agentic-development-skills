@@ -8,7 +8,9 @@ import type {
   RunEnd,
   RunInfo,
   Standing,
+  StopCode,
 } from './conductor.types.mts';
+import { patchRecord } from './run-record.mts';
 
 /** The only workflow the tick waits for: the task run it cancelled. */
 const AWAITED_WORKFLOW = 'project-conductor-task';
@@ -107,8 +109,9 @@ export function* named(naming: OpOf<'name'>): Generator<Op, void, unknown> {
   yield { op: 'name', ...naming };
 }
 
-/** Ends the run stopped with `reason`. */
-export function* stopRun(reason: string): Generator<Op, RunEnd, unknown> {
+/** Ends the run stopped with `reason` and its code; the record holds the code before the run stops. */
+export function* stopRun(runId: string, reason: string, code: StopCode): Generator<Op, RunEnd, unknown> {
+  yield* step('stop-record', async (io) => patchRecord(io.store, runId, { stopCode: code }));
   yield { op: 'stop', reason };
   return { outcome: 'stopped', reason };
 }

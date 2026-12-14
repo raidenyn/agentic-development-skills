@@ -1,0 +1,102 @@
+// Generated from src/conductor/lib/run-record.mts by scripts/build.mts. Do not edit.
+import { isRestart } from './result.mjs';
+import { launchKey } from './run-key.mjs';
+
+/** Every stop code a stopped task run can carry, in the spec's order. */
+export const STOP_CODES = [
+  'takeover',
+  'owner-stop',
+  'guard',
+  'before-claim',
+  'turn-failed',
+  'thread-stopped',
+  'question-withdrawn',
+  'pr-closed',
+  'switch-failed',
+  'check-failed',
+];
+
+/** The five claim writes of an ordinary start, in the order they are made. */
+const CLAIM = ['assign', 'status', 'attempt', 'phase', 'branch'];
+
+/** The store key of the run's record. */
+export function recordKey(runId) {
+  return `project-conductor/run/${runId}`;
+}
+
+function isObject(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** A stored value as a record; the store's failure value is no record. */
+function isRecordValue(value) {
+  return isObject(value) && !('failed' in value);
+}
+
+/** The stored record, or null when the store holds none (a failed read reads as none). */
+export async function readRecord(store, runId) {
+  const value = await store.get(recordKey(runId));
+  return isRecordValue(value) ? value : null;
+}
+
+/** The record with `patch` merged into it; null when there is no record to patch. */
+export async function patchRecord(store, runId, patch) {
+  await store.update(recordKey(runId), (prev) => (isRecordValue(prev) ? { ...prev, ...patch } : undefined));
+  return readRecord(store, runId);
+}
+
+/** The record a run creates in its first step: the payload's identity and an empty claim. */
+export function newRecord(input) {
+  const record = {
+    board: input.board,
+    repo: input.repo,
+    issue: input.issue,
+    attempt: input.attempt,
+    launchKey: launchKey(input.repo, input.issue, input.attempt),
+    acquired: [],
+    isRestart: isRestart(input),
+    claim: 'none',
+  };
+  if (isRestart(input)) record.restart = input.restart;
+  else record.ready = input.ready;
+  return record;
+}
+
+/** The claim fields a ledger change acquired: the ledger's claim intents, a restart's established ones included. */
+function acquiredOf(ledger) {
+  return CLAIM.filter((t) => ledger.intents.includes(t) || ledger.established.includes(t));
+}
+
+/** `none` before the first claim write's intent, `partial` until the last, `complete` after it. */
+export function claimState(ledger) {
+  const held = CLAIM.filter((t) => ledger.intents.includes(t) || ledger.established.includes(t));
+  if (held.length === 0) return 'none';
+  return held.length === CLAIM.length ? 'complete' : 'partial';
+}
+
+/** The record fields a ledger change implies: the facts, the acquired claim fields and the claim state. */
+export function recordOf(ledger) {
+  const record = { claim: claimState(ledger), acquired: acquiredOf(ledger) };
+  if (ledger.facts !== null) record.facts = ledger.facts;
+  return record;
+}
+
+/** The writer that keeps the record in the step of the ledger change it follows. */
+export function stateWriter(store, runId, extra) {
+  return async (ledger) => {
+    await patchRecord(store, runId, { ...recordOf(ledger), ...extra });
+  };
+}
+
+/**
+ * Whether the tick may delete a record: its run ended, no leftover release of it is unfinished, and either a
+ * newer run of the item superseded it, or the issue is closed with its thread settled, or the agent is not
+ * assigned, "Run thread" is empty and the Ready stamp is not the run's.
+ */
+export function recordDeletable(record, item, superseded) {
+  if (record.outcome === undefined) return false;
+  if (record.release !== undefined && record.release.done === undefined) return false;
+  if (superseded) return true;
+  if (item.closed && item.settled) return true;
+  return !item.assigned && (item.runThread ?? '') === '' && item.readyStamp !== record.ready;
+}

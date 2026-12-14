@@ -11,7 +11,7 @@ import type {
   Ledger,
   OwnedResult,
   Resolved,
-  RunInput,
+  OrdinaryInput,
   Transition,
 } from './conductor.types.mts';
 import { emptyLedger } from './ledger.mts';
@@ -33,7 +33,7 @@ interface World {
   state: FakeBoardState;
   gh: ReturnType<typeof fakeGitHub>;
   deps: Deps;
-  input: RunInput;
+  input: OrdinaryInput;
   events: string[];
 }
 
@@ -43,7 +43,7 @@ function world(thread: { title?: string; branch?: string; archived?: boolean } =
   state.item.issue.body = '<!-- task: o/rfc/1 -->\nGoal: greet.';
   const events: string[] = [];
   const gh = fakeGitHub(state);
-  const input: RunInput = {
+  const input: OrdinaryInput = {
     board: 'https://github.com/orgs/raidenyn-shadow/projects/1',
     repo: state.repo.nameWithOwner,
     issue: 1,

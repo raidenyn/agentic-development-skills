@@ -14,7 +14,16 @@ import {
 } from '../../tests/support/conductor/fake-driver.mts';
 import type { AgentOutcome, Op } from './lib/conductor.types.mts';
 
-const CLAIM = ['look', 'claim-facts', 'claim-assign', 'claim-status', 'claim-attempt', 'claim-phase', 'claim-branch'];
+const CLAIM = [
+  'record',
+  'look',
+  'claim-facts',
+  'claim-assign',
+  'claim-status',
+  'claim-attempt',
+  'claim-phase',
+  'claim-branch',
+];
 const PLAN_TURN = [...CLAIM, 'guard-1-1', 'turn-1'];
 const STARTED = [...PLAN_TURN, 'run-thread'];
 const HAPPY: Script = { agent: { 'turn-1': planDone(HEAD) }, until: 'check-1' };
@@ -35,20 +44,23 @@ const runThreadWrites = (w: RunWorld): string[] => {
 
 test('the run is named by its launch key, the issue URL and the board', async () => {
   const d = await driveWorld(runWorld(), { agent: {}, until: 'look' });
-  assert.deepEqual(d.ops[0], {
-    op: 'name',
-    title: 'o/r#7 attempt 1',
-    subject: 'https://github.com/o/r/issues/7',
-    tags: ['https://github.com/orgs/o/projects/1'],
-  });
-  assert.deepEqual(d.names, []);
+  assert.deepEqual(
+    d.ops.find((o) => o.op === 'name'),
+    {
+      op: 'name',
+      title: 'o/r#7 attempt 1',
+      subject: 'https://github.com/o/r/issues/7',
+      tags: ['https://github.com/orgs/o/projects/1'],
+    },
+  );
+  assert.deepEqual(d.names, ['record']);
 });
 
 test('a board that names another server stops at the look and writes nothing', async () => {
   const w = runWorld();
   w.state.readme = w.state.readme.replace('server:env-1', 'server:env-2');
   const d = await driveWorld(w, { agent: {} });
-  assert.deepEqual(d.names, ['look']);
+  assert.deepEqual(d.names, ['record', 'look', 'stop-record']);
   assert.equal(d.end?.outcome, 'stopped');
   assert.deepEqual(w.gh.writes(), []);
 });
@@ -90,13 +102,13 @@ test('replay walks the same path, and a journal runs no step again', async () =>
 test('a stopped plan turn with an empty reason stops without the Run thread', async () => {
   const w = runWorld();
   const d = await driveWorld(w, turn({ kind: 'stopped', reason: '' }));
-  assert.deepEqual(d.names, PLAN_TURN);
+  assert.deepEqual(d.names, [...PLAN_TURN, 'stop-record']);
   assert.deepEqual(d.end, stopped(`no reason given (thread ${THREAD})`));
 });
 
 test('a failed plan turn without a thread stops without the Run thread', async () => {
   const d = await driveWorld(runWorld(), { agent: { 'turn-1': { outcome: 'failed', reason: 'crashed' } } });
-  assert.deepEqual(d.names, PLAN_TURN);
+  assert.deepEqual(d.names, [...PLAN_TURN, 'stop-record']);
   assert.deepEqual(d.end, stopped('the plan turn failed: crashed'));
 });
 
@@ -105,7 +117,7 @@ test('a plan done without a thread stops as returning no thread, without the Run
   const d = await driveWorld(w, {
     agent: { 'turn-1': { outcome: 'done', value: { kind: 'done', phase: 'plan', head: HEAD } } },
   });
-  assert.deepEqual(d.names, PLAN_TURN);
+  assert.deepEqual(d.names, [...PLAN_TURN, 'stop-record']);
   assert.deepEqual(d.end, stopped('the plan turn returned no thread'));
   assert.equal(w.state.item.fields.runThread, null);
 });
@@ -114,7 +126,7 @@ test('a stopped plan turn without a thread names the thread unknown', async () =
   const d = await driveWorld(runWorld(), {
     agent: { 'turn-1': { outcome: 'done', value: { kind: 'stopped', reason: 'no' } } },
   });
-  assert.deepEqual(d.names, PLAN_TURN);
+  assert.deepEqual(d.names, [...PLAN_TURN, 'stop-record']);
   assert.deepEqual(d.end, stopped('no (thread unknown)'));
 });
 
@@ -129,14 +141,14 @@ test('a long stop or failure reason is cut to 500 characters', async () => {
 test('a failed plan turn with a thread records the Run thread, then stops', async () => {
   const w = runWorld();
   const d = await driveWorld(w, turn(undefined, { outcome: 'failed', reason: 'crashed' }));
-  assert.deepEqual(d.names, STARTED);
+  assert.deepEqual(d.names, [...STARTED, 'stop-record']);
   assert.deepEqual(d.end, stopped(`the plan turn failed: crashed (thread ${THREAD})`));
   assert.deepEqual(w.state.item.fields.runThread, { text: THREAD });
 });
 
 test('a plan done without a head records the Run thread, then stops', async () => {
   const d = await driveWorld(runWorld(), turn({ kind: 'done', phase: 'plan' }));
-  assert.deepEqual(d.names, STARTED);
+  assert.deepEqual(d.names, [...STARTED, 'stop-record']);
   assert.deepEqual(d.end, stopped(`a plan done needs a 40-character head (thread ${THREAD})`));
 });
 
@@ -144,7 +156,7 @@ test('a plan thread on another branch stops without the Run thread write', async
   const w = runWorld();
   w.thread.branch = 'feat/other';
   const d = await driveWorld(w, PLANNED);
-  assert.deepEqual(d.names, STARTED);
+  assert.deepEqual(d.names, [...STARTED, 'stop-record']);
   assert.deepEqual(d.end, stopped(`thread ${THREAD} is on branch "feat/other", not "${BRANCH}"`));
   assert.deepEqual(runThreadWrites(w), []);
   assert.equal(w.state.item.fields.runThread, null);
@@ -159,7 +171,7 @@ test('a Run thread set by someone else during planning stops the run', async () 
     },
   };
   const d = await driveWorld(w, PLANNED);
-  assert.deepEqual(d.names, STARTED);
+  assert.deepEqual(d.names, [...STARTED, 'stop-record']);
   assert.deepEqual(d.end, stopped(`Run thread is "other", expected null or "${THREAD}"`));
   assert.deepEqual(runThreadWrites(w), []);
 });
@@ -167,7 +179,7 @@ test('a Run thread set by someone else during planning stops the run', async () 
 test('a stopped plan turn ends with its reason and writes nothing after the branch', async () => {
   const w = runWorld();
   const d = await driveWorld(w, turn({ kind: 'stopped', reason: 'wrong branch' }));
-  assert.deepEqual(d.names, PLAN_TURN);
+  assert.deepEqual(d.names, [...PLAN_TURN, 'stop-record']);
   assert.deepEqual(d.end, stopped(`wrong branch (thread ${THREAD})`));
   const writes = w.gh.writes();
   assert.equal(writes.length, CLAIM_WRITES);

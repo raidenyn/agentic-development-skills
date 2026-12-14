@@ -15,7 +15,16 @@ import {
 } from '../../tests/support/conductor/fake-driver.mts';
 import type { AgentOutcome, AskAnswer, Op } from './lib/conductor.types.mts';
 
-const CLAIM = ['look', 'claim-facts', 'claim-assign', 'claim-status', 'claim-attempt', 'claim-phase', 'claim-branch'];
+const CLAIM = [
+  'record',
+  'look',
+  'claim-facts',
+  'claim-assign',
+  'claim-status',
+  'claim-attempt',
+  'claim-phase',
+  'claim-branch',
+];
 const STARTED = [...CLAIM, 'guard-1-1', 'turn-1', 'run-thread'];
 /** The five claim writes and the Run thread write. */
 const WRITES_AT_RUN_THREAD = 6;
@@ -105,7 +114,7 @@ test('a takeover gives one record-only turn and ends stopped whatever it returns
     runWorld(),
     script(QUESTION, { ask: { 'ask-1': { choice: 'take over' } }, agent: { 'turn-2': planDone() } }),
   );
-  assert.deepEqual(d.names, [...STARTED, 'ask-1', 'guard-2-1', 'turn-2']);
+  assert.deepEqual(d.names, [...STARTED, 'ask-1', 'guard-2-1', 'turn-2', 'stop-record']);
   const t2 = opNamed(d, 'turn-2');
   assert.ok(t2?.op === 'agent' && t2.brief.includes('do no further task work'));
   assert.equal(stopped(d), 'taken over by the owner');
@@ -120,7 +129,7 @@ for (const [label, outcome] of [
       runWorld(),
       script(QUESTION, { ask: { 'ask-1': { choice: 'take over' } }, agent: { 'turn-2': outcome } }),
     );
-    assert.deepEqual(d.names, [...STARTED, 'ask-1', 'guard-2-1', 'turn-2']);
+    assert.deepEqual(d.names, [...STARTED, 'ask-1', 'guard-2-1', 'turn-2', 'stop-record']);
     assert.equal(stopped(d), 'taken over by the owner');
   });
 }
@@ -159,7 +168,7 @@ test('a long question and a long wait are cut to 500 characters in the question 
 
 test('a withdrawn question ends the run stopped with no further turn', async () => {
   const d = await driveWorld(runWorld(), script(QUESTION, { ask: { 'ask-1': null } }));
-  assert.deepEqual(d.names, [...STARTED, 'ask-1']);
+  assert.deepEqual(d.names, [...STARTED, 'ask-1', 'stop-record']);
   assert.equal(stopped(d), 'question not answered');
 });
 
@@ -204,14 +213,14 @@ for (const [label, answer] of [
 ] as const) {
   test(`a timed-out wait answered with ${label} ends stopped with no turn`, async () => {
     const d = await driveWorld(runWorld(), script(WAITING, { wait: { 'wait-1-1': null }, ask: { 'ask-1': answer } }));
-    assert.deepEqual(d.names, [...STARTED, 'wait-1-1', 'ask-1']);
+    assert.deepEqual(d.names, [...STARTED, 'wait-1-1', 'ask-1', 'stop-record']);
     assert.equal(stopped(d), 'the wait for the test run timed out and was not renewed');
   });
 
   test(`a timed-out checks wait answered with ${label} ends stopped`, async () => {
     const w = withPrs(runWorld(), openPr());
     const d = await driveWorld(w, script(CHECKS, { prWait: { 'turn-checks-1-1': null }, ask: { 'ask-1': answer } }));
-    assert.deepEqual(d.names, [...STARTED, 'pr-find-1-1', 'turn-checks-1-1', 'ask-1']);
+    assert.deepEqual(d.names, [...STARTED, 'pr-find-1-1', 'turn-checks-1-1', 'ask-1', 'stop-record']);
     assert.equal(stopped(d), 'the wait for checks timed out and was not renewed');
   });
 }
@@ -251,7 +260,7 @@ test('waiting for checks finds the pull request, waits for its checks, then cont
 test('two matching pull requests stop the run before any wait', async () => {
   const w = withPrs(runWorld(), openPr(), openPr({ number: 10, url: 'https://github.com/o/r/pull/10' }));
   const d = await driveWorld(w, script(CHECKS));
-  assert.deepEqual(d.names, [...STARTED, 'pr-find-1-1']);
+  assert.deepEqual(d.names, [...STARTED, 'pr-find-1-1', 'stop-record']);
   assert.equal(stopped(d), `2 pull requests of ${BRANCH} close issue 7`);
   assert.ok(!d.ops.some((o) => o.op === 'prWait'));
 });
@@ -289,7 +298,7 @@ test('a merged pull request whose identity does not hold stops the run', async (
     },
   };
   const d = await driveWorld(w, script(CHECKS));
-  assert.deepEqual(d.names, [...STARTED, 'pr-find-1-1', 'settled-1']);
+  assert.deepEqual(d.names, [...STARTED, 'pr-find-1-1', 'settled-1', 'stop-record']);
   assert.equal(stopped(d), 'the pull request does not close issue 7');
 });
 
@@ -297,7 +306,7 @@ test('a pull request closed during the checks wait stops the run', async () => {
   const w = withPrs(runWorld(), openPr());
   const closed = { state: 'closed', checks: 'none', url: PR_URL } as const;
   const d = await driveWorld(w, script(CHECKS, { prWait: { 'turn-checks-1-1': closed } }));
-  assert.deepEqual(d.names, [...STARTED, 'pr-find-1-1', 'turn-checks-1-1']);
+  assert.deepEqual(d.names, [...STARTED, 'pr-find-1-1', 'turn-checks-1-1', 'stop-record']);
   assert.equal(stopped(d), 'the pull request was closed without merging');
 });
 
@@ -306,7 +315,7 @@ test('a turn that returns stopped ends the run with its reason', async () => {
     runWorld(),
     script(WAITING, { wait: { 'wait-1-1': 1 }, agent: { 'turn-2': done({ kind: 'stopped', reason: 'blocked' }) } }),
   );
-  assert.deepEqual(d.names, [...STARTED, 'wait-1-1', 'guard-2-1', 'turn-2']);
+  assert.deepEqual(d.names, [...STARTED, 'wait-1-1', 'guard-2-1', 'turn-2', 'stop-record']);
   assert.equal(stopped(d), `blocked (thread ${THREAD})`);
 });
 
@@ -315,7 +324,7 @@ test('the agent unassigned during a wait fails the next guard: no turn and no wr
     s.item.issue.assignees = [];
   });
   const d = await driveWorld(w, script(WAITING, { wait: { 'wait-1-1': 1 }, agent: { 'turn-2': planDone() } }));
-  assert.deepEqual(d.names, [...STARTED, 'wait-1-1', 'guard-2-1']);
+  assert.deepEqual(d.names, [...STARTED, 'wait-1-1', 'guard-2-1', 'stop-record']);
   assert.equal(stopped(d), 'assignees is [], expected ["agent-bot"]');
   assert.equal(w.gh.writes().length, WRITES_AT_RUN_THREAD);
 });
@@ -328,14 +337,14 @@ test('a board that names another server after an answer gives no answer turn and
     },
   };
   const d = await driveWorld(w, script(QUESTION, { ask: { 'ask-1': ANSWER }, agent: { 'turn-2': planDone() } }));
-  assert.deepEqual(d.names, [...STARTED, 'ask-1', 'guard-2-1']);
+  assert.deepEqual(d.names, [...STARTED, 'ask-1', 'guard-2-1', 'stop-record']);
   assert.equal(stopped(d), 'the board names another conductor: server:env-2');
   assert.equal(w.gh.writes().length, WRITES_AT_RUN_THREAD);
 });
 
 test('a plan done whose head is not the branch head fails check-1 and stops', async () => {
   const d = await driveWorld(runWorld(), { agent: { 'turn-1': planDone(HEAD) } });
-  assert.deepEqual(d.names, [...STARTED, 'check-1']);
+  assert.deepEqual(d.names, [...STARTED, 'check-1', 'stop-record']);
   assert.equal(stopped(d), 'the branch head is not the reported head');
 });
 

@@ -1,4 +1,4 @@
-import type { CanonicalBoard, RunInput } from './conductor.types.mts';
+import type { CanonicalBoard, OrdinaryInput, RunInput } from './conductor.types.mts';
 
 const BOARD = /^https:\/\/github\.com\/(users|orgs)\/([^/\s]+)\/projects\/(\d+)(?:\/views\/\d+)?\/?$/i;
 const PLAN_ITEM = /^<!-- plan: [a-z0-9-]+\/[a-z0-9-]+ -->$/;
@@ -31,7 +31,7 @@ function trySuffix(tryNumber: number | undefined): string {
   return tryNumber === undefined || tryNumber <= 1 ? '' : ` try ${tryNumber}`;
 }
 
-export function runKey(i: Pick<RunInput, 'repo' | 'issue' | 'attempt' | 'ready'>, tryNumber?: number): string {
+export function runKey(i: Pick<OrdinaryInput, 'repo' | 'issue' | 'attempt' | 'ready'>, tryNumber?: number): string {
   return `${launchKey(i.repo, i.issue, i.attempt)} ready ${i.ready}${trySuffix(tryNumber)}`;
 }
 

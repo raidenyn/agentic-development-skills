@@ -1,4 +1,12 @@
-import type { Phase, SchemaApi, StepResult, SwitchResult, Validated } from './conductor.types.mts';
+import type {
+  Phase,
+  RestartInput,
+  RunInput,
+  SchemaApi,
+  StepResult,
+  SwitchResult,
+  Validated,
+} from './conductor.types.mts';
 
 const HEAD = /^[0-9a-f]{40}$/i;
 const DETAIL_LIMIT = 500;
@@ -27,16 +35,34 @@ export function switchResultSchema(S: SchemaApi): unknown {
   });
 }
 
-/** The run's payload: the six fields of `RunInput`. */
+/** The run's payload: the union of the two variants, `project` in both, `admittedBy` optional in both. */
 export function payloadSchema(S: SchemaApi): unknown {
-  return S.Struct({
-    board: S.String,
-    repo: S.String,
-    issue: S.Number,
-    attempt: S.Number,
+  const text = S.optional(S.String);
+  const base = { board: S.String, repo: S.String, issue: S.Number };
+  const ordinary = S.Struct({
+    ...base,
+    attempt: S.Literals([1]),
     ready: S.String,
     project: S.String,
+    admittedBy: text,
   });
+  const restart = S.Struct({
+    ...base,
+    attempt: S.Number,
+    project: S.String,
+    resume: S.Literals(['plan', 'implement', 'care']),
+    restart: S.Number,
+    branch: S.String,
+    worktree: text,
+    takeoversSeen: S.optional(S.Array(S.Number)),
+    admittedBy: text,
+  });
+  return S.Union(ordinary, restart);
+}
+
+/** Whether the payload is a restart's; its `resume` field is the one the ordinary variant does not have. */
+export function isRestart(input: RunInput): input is RestartInput {
+  return 'resume' in input;
 }
 
 /** Agent text cut to 500 characters, as it goes into a stop reason, a question or the journal. */
