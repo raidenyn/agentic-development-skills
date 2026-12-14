@@ -49,18 +49,27 @@ export async function checkFolder(deps, repo, folder) {
   return folderIsProject(deps.t3, folder);
 }
 
-/** The stored project folder when it still passes the check, or null; a missing or failed entry is null. */
+/**
+ * The stored project folder when it still passes the check, or null; a missing entry is null. A store that fails the
+ * read throws, so the tick ends the board's part instead of taking the failure for a missing entry and replacing it.
+ */
 export async function readProjectEntry(deps, store, repo) {
   const value = await store.get(projectKey(repo));
-  const folder = isFailure(value) ? null : value?.folder;
+  if (isFailure(value)) throw new Error(value.failed);
+  const folder = value?.folder;
   if (typeof folder !== 'string' || folder === '') return null;
   return (await checkFolder(deps, repo, folder)) ? folder : null;
 }
 
-/** The folders the listing turn named for `repo`, as it claims them; code checks each one itself. */
+/**
+ * The folders the listing turn named for `repo`, as it claims them; code checks each one itself. Only a turn that
+ * reports its one call done counts, so a partial listing is never cached as a repository's project.
+ */
 function namedFor(outcome, repo) {
   if (outcome.outcome !== 'done') return [];
-  const projects = outcome.value?.projects;
+  const value = outcome.value;
+  if (value?.done !== true) return [];
+  const projects = value.projects;
   if (!Array.isArray(projects)) return [];
   const wanted = repo.toLowerCase();
   return projects.flatMap((p) =>
@@ -89,8 +98,10 @@ export function* projectOf(ctx, repo) {
   if (isFailure(known)) return known;
   if (known !== null) return { folder: known };
   const keeperEntry = yield* keeperFolder(ctx, subject);
+  if (isFailure(keeperEntry)) return keeperEntry;
   if ('gap' in keeperEntry) return { gap: keeperEntry.gap };
   const model = yield* keeperModel(ctx, subject);
+  if (isFailure(model)) return model;
   if ('gap' in model) return { gap: model.gap };
   const listed = yield* keeper(`${subject} list`, {
     project: keeperEntry.folder,

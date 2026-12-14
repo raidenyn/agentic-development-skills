@@ -18,6 +18,15 @@ import { NOT_LISTED, handTickKey, tick, tickInput } from './tick.mts';
 
 const PROJECT = 'project-conductor/project/';
 const KEEPER_KEY = 'project-conductor/keeper';
+/** The shape of each discovery query: none of them may be sent for a hand tick. */
+const DISCOVERY_QUERIES = [
+  'viewer { login boards: projectsV2(',
+  'organizations(first:',
+  'repositories(first:',
+  'org: organization(login: $login) { boards:',
+  'owner: user(login: $login) { boards:',
+  'owner: organization(login: $login) { boards:',
+];
 
 /** The board of the world's first board, by its URL. */
 const boardUrl = (w: BoardWorld): string => `https://github.com/users/${w.state.repo.owner}/projects/1`;
@@ -93,18 +102,23 @@ test('Idle board: a timer tick writes nothing, sends no notice and starts no run
   assert.equal(end.outcome, 'completed');
   assert.equal(end.results.length, 1);
   assert.equal(end.results[0]?.failed, undefined);
+  // The order of the spec, with the end-of-board check, the missed-event condition and the sweep's place kept even
+  // though the later tasks fill them in: a timer tick with no missed event runs no trigger check.
   assert.deepEqual(end.results[0]?.phases, [
     'preflight',
     'read',
     'repair',
     'settle',
     'read-again',
+    'identity-again',
     'projects',
+    'end-of-board',
     'reconcile',
     'stuck',
     'start',
     'parked',
-    'trigger',
+    'missed-event',
+    'sweep',
   ]);
   assert.deepEqual(w.gh.writes(), []);
   assert.equal(w.runs.size, 0);
@@ -119,7 +133,12 @@ test('Hand tick for one board: nothing is read or started on the other', async (
   w.state.boards.push(second);
   const results = await driveOne(w, { trigger: 'hand', board: boardUrl(w) });
   assert.equal(results.length, 1);
-  assert.deepEqual(results[0]?.phases.slice(-1), ['listed']);
+  assert.deepEqual(results[0]?.phases.slice(-2), ['listed', 'sweep']);
+  // A hand tick runs no discovery: none of the enumeration queries of design D4 is sent, and the other board is
+  // neither read nor started.
+  for (const enumeration of DISCOVERY_QUERIES) {
+    assert.ok(!w.gh.calls.some((call) => call.includes(enumeration)), `${enumeration} was sent`);
+  }
   assert.ok(!w.gh.calls.some((call) => call.includes('number=2')), w.gh.calls.join('\n'));
   assert.ok(!w.gh.calls.some((call) => call.startsWith('project view 2 ')));
   assert.deepEqual(w.gh.writes(), []);
@@ -306,6 +325,68 @@ test('a hand tick of a URL that is not a board stops before any read', async () 
   assert.equal(end.outcome, 'stopped');
   assert.match((end as { reason: string }).reason, /cannot be read: not a GitHub Project board URL/);
   assert.deepEqual(w.gh.calls, []);
+  assert.deepEqual(w.gh.writes(), []);
+});
+
+test('a repository gap of the preflight is kept, and its project runs no helper turn', async () => {
+  const w = world();
+  w.state.repo.push = false;
+  w.store.values.delete(`${PROJECT}${repo(w)}`);
+  const driven = await driveBoard(w, [() => tick({ trigger: 'timer' }, 'run-1', w.deps)]);
+  const end = driven.scripts[0]?.end as Extract<RunEnd, { results: BoardResult[] }>;
+  const gaps = end.results[0]?.gaps.join('\n') ?? '';
+  assert.ok(gaps.includes('push'), gaps);
+  assert.deepEqual(
+    driven.scripts[0]?.ops.filter((op) => op.op === 'agent'),
+    [],
+  );
+  assert.equal(w.store.values.has(`${PROJECT}${repo(w)}`), false);
+});
+
+test('a board renamed during the tick is rechecked and drives no further write', async () => {
+  const w = world();
+  w.store.values.delete(`${PROJECT}${repo(w)}`);
+  // The first board read is the preflight's, the second the tick's, the third the read again.
+  let reads = 0;
+  w.state.hooks = {
+    'board-items': (state) => {
+      reads += 1;
+      if (reads === 3) state.readme = README.replace('server:env-1', 'server:env-2');
+    },
+  };
+  w.answers.agent = anyAgent(() => ({ outcome: 'done', value: { done: true, projects: [] } }));
+  const results = await driveOne(w, { trigger: 'timer' });
+  assert.ok((results[0]?.notes.join('\n') ?? '').includes('no longer names this server'));
+  assert.ok(!results[0]?.phases.includes('projects'));
+  assert.deepEqual(results[0]?.phases.slice(-2), ['identity-again', 'sweep']);
+  assert.deepEqual(w.gh.writes(), []);
+  assert.equal(w.store.values.has(`${PROJECT}${repo(w)}`), false);
+});
+
+test('a store failure ends the board part at its first read, with no helper turn and no write', async () => {
+  const w = world();
+  w.store.values.delete(`${PROJECT}${repo(w)}`);
+  w.failures.add('store');
+  w.answers.agent = anyAgent(() => ({ outcome: 'done', value: { done: true, projects: [] } }));
+  const results = await driveOne(w, { trigger: 'timer' });
+  assert.match(results[0]?.failed ?? '', /store failed/);
+  const driven = await driveBoard(w, [() => tick({ trigger: 'timer' }, 'run-1', w.deps)]);
+  assert.equal((driven.scripts[0]?.ops ?? []).filter((op) => op.op === 'agent').length, 0);
+  assert.deepEqual(w.gh.writes(), []);
+  assert.ok(!results[0]?.phases.includes('start'));
+});
+
+test('a failed discoverability check ends the board part of a hand tick', async () => {
+  const w = world();
+  const inner = w.deps.gh;
+  w.deps.gh = async (args, opts) => {
+    const line = args.join(' ');
+    if (line.includes('viewer { login }')) return { code: 1, stdout: '', stderr: 'down', timedOut: false };
+    return inner(args, opts);
+  };
+  const results = await driveOne(w, { trigger: 'hand', board: boardUrl(w) });
+  assert.match(results[0]?.failed ?? '', /down/);
+  assert.ok(!results[0]?.phases.includes('listed'));
   assert.deepEqual(w.gh.writes(), []);
 });
 

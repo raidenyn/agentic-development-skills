@@ -4,6 +4,7 @@ import { boardWorld, type BoardWorld } from '../../../tests/support/conductor/fa
 import { fakeCaller } from '../../../tests/support/conductor/fakes.mts';
 import { type FakeBoard, fakeItem } from '../../../tests/support/conductor/fake-github.mts';
 import { listBoards, notListed } from './boards.mts';
+import type { BoardRef } from './conductor.types.mts';
 
 /** One board of `owner`, numbered `number`, with no items. */
 function boardAt(owner: string, number: number): FakeBoard {
@@ -58,11 +59,50 @@ test('a linked board of a third account is found through its repository', async 
   );
 });
 
+/** The board a URL names, as the hand tick holds it. */
+const refOf = (url: string, owner: string, number: number): BoardRef => ({
+  url,
+  id: `PVT_${owner}_${number}`,
+  owner,
+  number,
+});
+
 test('an unlinked board of a third account is not listed', async () => {
   const w = world('agent', 'another-account/repo');
   w.state.boards = [boardAt('another-account', 1)];
-  assert.equal(await notListed(w.deps, 'https://github.com/users/third/projects/10'), true);
-  assert.equal(await notListed(w.deps, 'https://github.com/users/another-account/projects/1/'), false);
+  const third = refOf('https://github.com/users/third/projects/10', 'third', 10);
+  const own = refOf('https://github.com/users/another-account/projects/1', 'another-account', 1);
+  // The third account owns none of its repositories and the board links none of the agent's.
+  assert.equal(await notListed(w.deps, third, ['third/other']), true);
+  assert.equal(await notListed(w.deps, own, ['another-account/repo']), false);
+});
+
+test('a targeted check lists the viewer own board without asking for any listing', async () => {
+  const w = world('agent', 'another-account/repo');
+  w.state.boards = [boardAt('agent', 4)];
+  const own = refOf('https://github.com/users/agent/projects/4', 'agent', 4);
+  assert.equal(await notListed(w.deps, own, []), false);
+  assert.ok(!w.gh.calls.some((call) => call.includes('viewer { login boards:')), w.gh.calls.join('\n'));
+});
+
+test('a targeted check follows a linked board and 404s a repository the token cannot see', async () => {
+  const w = world('agent', 'agent/repo');
+  const linked = boardAt('acct', 9);
+  linked.items = [fakeItem(3, { issue: { repository: 'agent/repo' } })];
+  w.state.boards = [linked];
+  const board = refOf('https://github.com/users/acct/projects/9', 'acct', 9);
+  assert.equal(await notListed(w.deps, board, ['agent/repo']), false);
+  assert.equal(await notListed(w.deps, board, ['someone/else']), true);
+});
+
+test('the fake refuses the fragment GitHub refuses: owner login without the inline fragments', async () => {
+  const w = world('agent', 'agent/repo');
+  const query = `query($cursor: String) {
+  viewer { login boards: projectsV2(first: 100, after: $cursor) { pageInfo { hasNextPage endCursor } nodes { id number url owner { __typename login } } } }
+}`;
+  const r = await w.deps.gh(['api', 'graphql', '-f', `query=${query}`]);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /Field login does not exist on ProjectV2Owner/);
 });
 
 test('a failed listing throws, so the tick can end with it and write nothing', async () => {

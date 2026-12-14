@@ -19,7 +19,7 @@ async function thisServer(deps) {
 
 /** The preflight of a board that is not this server's: nothing is read further and nothing is known of it. */
 function notOurs() {
-  return { identity: false, boardGaps: [], repoGaps: new Map(), settings: null };
+  return { identity: false, boardGaps: [], repoGaps: [], settings: null };
 }
 
 /** The gaps of one repository's read: it cannot be read, it has no default branch, or the agent cannot push to it. */
@@ -32,15 +32,19 @@ async function repositoryGap(deps, repo) {
   return gaps;
 }
 
-/** The gaps of every repository of the board, by its `nameWithOwner`; a repository without a gap is absent. */
+/** The gaps of every repository of the board; a repository without a gap is absent, and the list is JSON. */
 async function repositoryGaps(deps, repos) {
-  const gaps = new Map();
   const found = await Promise.all(repos.map((repo) => repositoryGap(deps, repo)));
-  repos.forEach((repo, i) => {
-    const list = found[i];
-    if (list.length > 0) gaps.set(repo, list);
-  });
-  return gaps;
+  return repos.flatMap((repo, i) => (found[i].length > 0 ? [{ repo, gaps: found[i] }] : []));
+}
+
+/**
+ * Whether the board's settings block names this server: the identity check, on any readme of the board. The tick asks it
+ * again after it reads the board a second time, so a board renamed mid-tick drives no further write.
+ */
+export async function identityHolds(deps, readme) {
+  const env = await thisServer(deps);
+  return env !== null && namesServer(parseSettings(readme).settings, env);
 }
 
 /** The gaps of the models the board needs: the plan and implement cells, by conductor-workflow's resolver. */

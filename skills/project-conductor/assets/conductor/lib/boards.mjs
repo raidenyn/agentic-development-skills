@@ -1,11 +1,13 @@
 // Generated from src/conductor/lib/boards.mts by scripts/build.mts. Do not edit.
-import { CommandError, decodeGraphql } from './github.mjs';
-import { canonicalBoard } from './run-key.mjs';
+import { CommandError, decodeGraphql, isNotFound } from './github.mjs';
 
 const NAME = 'gh api graphql';
 const PAGE = 100;
 const PAGE_INFO = 'pageInfo { hasNextPage endCursor }';
-const FRAGMENT = `fragment BoardRef on ProjectV2 { id number url owner { __typename login } }`;
+// `ProjectV2.owner` is a `ProjectV2Owner`, which does not expose `login` itself: only User and Organization do, so the
+// selection goes through their inline fragments. GitHub refuses the whole query otherwise.
+const OWNER = 'owner { __typename ... on User { login } ... on Organization { login } }';
+const FRAGMENT = `fragment BoardRef on ProjectV2 { id number url ${OWNER} }`;
 
 const VIEWER_BOARDS = `query($cursor: String) {
   viewer { login boards: projectsV2(first: ${PAGE}, after: $cursor) { ${PAGE_INFO} nodes { ...BoardRef } } }
@@ -26,6 +28,19 @@ const VIEWER_REPOS = `query($cursor: String) {
 const REPO_BOARDS = `query($owner: String!, $name: String!, $cursor: String) {
   repository(owner: $owner, name: $name) { boards: projectsV2(first: ${PAGE}, after: $cursor) { ${PAGE_INFO} nodes { ...BoardRef } } }
 }${FRAGMENT}`;
+
+const VIEWER = `query { viewer { login } }`;
+
+const ORG_VISIBLE = `query($login: String!) { org: organization(login: $login) { login } }`;
+
+/** One repository as the targeted discoverability check reads it: its owner, the agent's permission and its boards. */
+const REPO_ACCESS = `query($owner: String!, $name: String!, $cursor: String) {
+  repository(owner: $owner, name: $name) {
+    viewerPermission
+    ${OWNER}
+    access: projectsV2(first: ${PAGE}, after: $cursor) { ${PAGE_INFO} nodes { number ${OWNER} } }
+  }
+}`;
 
 const USER_BOARDS = `query($login: String!, $cursor: String) {
   owner: user(login: $login) { boards: projectsV2(first: ${PAGE}, after: $cursor) { ${PAGE_INFO} nodes { ...BoardRef } } }
@@ -131,9 +146,95 @@ export async function listBoards(deps) {
   return [...found.values()].sort((a, b) => (a.url < b.url ? -1 : a.url > b.url ? 1 : 0));
 }
 
-/** Whether discovery does not list `board`: a hand tick's report names the link that timer and webhook ticks need. */
-export async function notListed(deps, board) {
-  const wanted = canonicalBoard(board)?.url ?? board;
-  const listed = await listBoards(deps);
-  return !listed.some((ref) => (canonicalBoard(ref.url)?.url ?? ref.url) === wanted);
+/** The viewer's own login, in one small query. */
+async function viewerLogin(deps) {
+  const data = decodeGraphql(NAME, await deps.gh(['api', 'graphql', '-f', `query=${VIEWER}`]));
+  const login = data?.viewer?.login;
+  if (typeof login !== 'string') throw new CommandError(`${NAME}: exit 0: no viewer login`);
+  return login;
+}
+
+/** Whether `login` is an organization the token can see, which is how the viewer's organizations' boards are found. */
+async function orgVisible(deps, login) {
+  const args = ['api', 'graphql', '-f', `query=${ORG_VISIBLE}`, '-f', `login=${login}`];
+  const data = decodeGraphql(NAME, await deps.gh(args));
+  return typeof data?.org?.login === 'string';
+}
+
+/** The owner login a repository node prints, or null when the answer holds none. */
+function nodeOwner(node) {
+  const login = node?.owner?.login;
+  return typeof login === 'string' ? login : null;
+}
+
+/** One repository as the targeted check reads it: its owner, the agent's permission on it, and the boards it links. */
+
+/** One page's `linked` boards, appended to `into`. */
+function addLinked(into, nodes) {
+  for (const node of nodes) {
+    if (typeof node?.number === 'number') into.push({ owner: nodeOwner(node), number: node.number });
+  }
+}
+
+/** One access page's owner, permission and linked boards; null when the page names no owner. */
+function readAccess(repository) {
+  const owner = nodeOwner(repository);
+  if (owner === null) return null;
+  const page = repository.access;
+  if (!Array.isArray(page?.nodes)) throw new CommandError(`${NAME}: unexpected answer`);
+  const linked = [];
+  addLinked(linked, page.nodes);
+  return { owner, permission: String(repository.viewerPermission ?? 'NONE'), linked };
+}
+
+/** The cursor of the next access page, or null at the end; a page that claims more without one throws. */
+function nextAccess(repository) {
+  const pageInfo = repository?.access?.pageInfo;
+  if (pageInfo?.hasNextPage !== true) return null;
+  const next = pageInfo.endCursor;
+  if (typeof next !== 'string' || next === '') throw new CommandError(`${NAME}: the next page has no cursor`);
+  return next;
+}
+
+/**
+ * One repository, in one targeted query and every page of it: the boards it links, its owner and whether the agent may
+ * see it. A repository the token cannot see is null, as GitHub answers 404, and never an error of the tick.
+ */
+async function repoAccess(deps, repo) {
+  const [owner, name, extra] = repo.split('/');
+  if (!owner || !name || extra !== undefined) return null;
+  const args = ['api', 'graphql', '-f', `query=${REPO_ACCESS}`, '-f', `owner=${owner}`, '-f', `name=${name}`];
+  const linked = [];
+  let head = null;
+  let cursor = null;
+  for (;;) {
+    const r = await deps.gh(cursor === null ? args : [...args, '-f', `cursor=${cursor}`]);
+    if (isNotFound(r)) return null;
+    const repository = decodeGraphql(NAME, r)?.repository;
+    const page = repository == null ? null : readAccess(repository);
+    if (page === null) return null;
+    head ??= { owner: page.owner, permission: page.permission };
+    linked.push(...page.linked);
+    cursor = nextAccess(repository);
+    if (cursor === null) return { ...head, linked };
+  }
+}
+
+/**
+ * Whether discovery does not list `board`, asked of the named board only: a hand tick runs no discovery. The answer comes
+ * from three targeted checks, no account-wide enumeration: the board is the viewer's own, it is one of its
+ * organization's, or one of the repositories it holds links it or belongs to its owner, who the agent can reach.
+ */
+export async function notListed(deps, board, repos) {
+  const owner = board.owner.toLowerCase();
+  if ((await viewerLogin(deps)).toLowerCase() === owner) return false;
+  if (await orgVisible(deps, board.owner)) return false;
+  for (const repo of repos) {
+    const access = await repoAccess(deps, repo);
+    if (access === null) continue;
+    if (access.linked.some((b) => b.number === board.number && b.owner?.toLowerCase() === owner)) return false;
+    const repoOwner = repo.split('/')[0]?.toLowerCase() ?? '';
+    if (repoOwner === owner && access.permission !== 'NONE') return false;
+  }
+  return true;
 }

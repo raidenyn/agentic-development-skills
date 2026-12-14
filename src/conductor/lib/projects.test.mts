@@ -146,6 +146,42 @@ test('Repository with two projects: both are named and nothing is started for it
   assert.equal(w.store.values.has(projectKey(REPO)), false);
 });
 
+test('a failed listing is no project, even when it carries one valid folder', async () => {
+  const w = world();
+  const answer = anyAgent(() => ({
+    outcome: 'done',
+    value: { done: false, projects: [{ folder: '/one', repository: REPO }] },
+  }));
+  const done = await driveScript(w, projectOf(await ctxOf(w), REPO), { agent: answer });
+  assert.deepEqual(done.value, { gap: 'no project' });
+  assert.equal(w.store.values.has(projectKey(REPO)), false);
+});
+
+test('a store that fails the entry read is a failure, not a missing entry, and runs no helper turn', async () => {
+  const w = world();
+  w.store.values.set(projectKey(REPO), { folder: '/work/r' });
+  w.failures.add('store');
+  const done = await driveScript(w, projectOf(await ctxOf(w), REPO));
+  assert.deepEqual(done.value, { failed: 'store failed' });
+  assert.deepEqual(
+    done.ops.filter((op) => op.op === 'agent'),
+    [],
+  );
+});
+
+test('a t3 that fails the keeper folder check is a failure, not the gap no keeper project', async () => {
+  const w = world();
+  w.deps.t3 = async () => {
+    throw new Error('t3 down');
+  };
+  const done = await driveScript(w, projectOf(await ctxOf(w), REPO));
+  assert.deepEqual(done.value, { failed: 't3 down' });
+  assert.deepEqual(
+    done.ops.filter((op) => op.op === 'agent'),
+    [],
+  );
+});
+
 test('checkFolder: the origin must name the repository and t3 must list the folder', async () => {
   const w = world();
   gitByFolder(w, { '/mine': 'https://github.com/raidenyn-shadow/conductor-workflow-scratch.git' });

@@ -342,6 +342,16 @@ function pageOf<T>(nodes: T[], args: string[]): { pageInfo: { hasNextPage: boole
   return { pageInfo: { hasNextPage: end < nodes.length, endCursor: `cursor-${end}` }, nodes: page };
 }
 
+/**
+ * The real schema's rule: `ProjectV2.owner` is a `ProjectV2Owner`, which does not expose `login` itself, so only the
+ * inline fragments on User and Organization select it. A query without them is refused before it answers any board.
+ */
+function ownerSelection(query: string | undefined): Exit | null {
+  const text = query ?? '';
+  const ok = text.includes('... on User { login }') && text.includes('... on Organization { login }');
+  return ok ? null : new Exit(1, 'gh: GraphQL: Field login does not exist on ProjectV2Owner (HTTP 422)');
+}
+
 /** One board as a discovery query returns it: its node id, number, URL and the owner's kind and login. */
 const boardNode = (b: FakeBoard) => ({
   id: b.id,
@@ -368,17 +378,21 @@ const reachableOf = (s: FakeBoardState) =>
         },
       ];
 
-const viewerBoards = (s: FakeBoardState, a: string[]): Answer => ({
-  data: {
-    viewer: {
-      login: s.login,
-      boards: boardPage(
-        s.boards.filter((b) => b.owner === s.login),
-        a,
-      ),
+const viewerBoards = (s: FakeBoardState, a: string[]): Answer => {
+  const bad = ownerSelection(fieldArg(a, 'query'));
+  if (bad !== null) return bad;
+  return {
+    data: {
+      viewer: {
+        login: s.login,
+        boards: boardPage(
+          s.boards.filter((b) => b.owner === s.login),
+          a,
+        ),
+      },
     },
-  },
-});
+  };
+};
 
 const viewerOrgs = (s: FakeBoardState, a: string[]): Answer => ({
   data: {
@@ -391,16 +405,20 @@ const viewerOrgs = (s: FakeBoardState, a: string[]): Answer => ({
   },
 });
 
-const orgBoards = (s: FakeBoardState, a: string[]): Answer => ({
-  data: {
-    org: {
-      boards: boardPage(
-        s.boards.filter((b) => b.owner === fieldArg(a, 'login')),
-        a,
-      ),
+const orgBoards = (s: FakeBoardState, a: string[]): Answer => {
+  const bad = ownerSelection(fieldArg(a, 'query'));
+  if (bad !== null) return bad;
+  return {
+    data: {
+      org: {
+        boards: boardPage(
+          s.boards.filter((b) => b.owner === fieldArg(a, 'login')),
+          a,
+        ),
+      },
     },
-  },
-});
+  };
+};
 
 const viewerRepos = (s: FakeBoardState, a: string[]): Answer => ({
   data: {
@@ -418,6 +436,8 @@ const viewerRepos = (s: FakeBoardState, a: string[]): Answer => ({
 
 /** The boards a repository is linked to, as the fake reads the link: a board that holds one of its items. */
 const repoBoards = (s: FakeBoardState, a: string[]): Answer => {
+  const bad = ownerSelection(fieldArg(a, 'query'));
+  if (bad !== null) return bad;
   const repo = `${fieldArg(a, 'owner')}/${fieldArg(a, 'name')}`;
   return {
     data: {
@@ -431,16 +451,58 @@ const repoBoards = (s: FakeBoardState, a: string[]): Answer => {
   };
 };
 
-const ownerBoards = (s: FakeBoardState, a: string[]): Answer => ({
-  data: {
-    owner: {
-      boards: boardPage(
-        s.boards.filter((b) => b.owner === fieldArg(a, 'login')),
-        a,
-      ),
+const ownerBoards = (s: FakeBoardState, a: string[]): Answer => {
+  const bad = ownerSelection(fieldArg(a, 'query'));
+  if (bad !== null) return bad;
+  return {
+    data: {
+      owner: {
+        boards: boardPage(
+          s.boards.filter((b) => b.owner === fieldArg(a, 'login')),
+          a,
+        ),
+      },
     },
-  },
+  };
+};
+
+/** The viewer's login alone, as the hand tick's targeted discoverability check reads it. */
+const viewerLogin = (s: FakeBoardState): Answer => ({ data: { viewer: { login: s.login } } });
+
+/** One organization, or null when it is not one of the viewer's, as the targeted check reads it. */
+const orgLogin = (s: FakeBoardState, a: string[]): Answer => {
+  const login = fieldArg(a, 'login') ?? '';
+  return { data: { org: s.orgs.includes(login) ? { login } : null } };
+};
+
+/** One board as the targeted repository check prints it: its number and its owner, no more. */
+const accessNode = (b: FakeBoard) => ({
+  number: b.number,
+  owner: { __typename: b.kind === 'orgs' ? 'Organization' : 'User', login: b.owner },
 });
+
+/**
+ * One repository as the targeted check reads it: 404 when the agent cannot reach it, otherwise its owner, the agent's
+ * permission and the boards that link it.
+ */
+const repoAccessAnswer = (s: FakeBoardState, a: string[]): Answer => {
+  const bad = ownerSelection(fieldArg(a, 'query'));
+  if (bad !== null) return bad;
+  const repo = `${fieldArg(a, 'owner')}/${fieldArg(a, 'name')}`;
+  const reachable = reachableOf(s).find((r) => r.nameWithOwner === repo);
+  if (reachable === undefined) return NOT_FOUND();
+  const linked = s.boards.filter((b) => b.items.some((i) => repoOf(s, i) === repo));
+  const page = pageOf(linked, a);
+  return {
+    data: {
+      repository: {
+        viewerPermission: 'WRITE',
+        owner: { __typename: reachable.ownerKind, login: reachable.owner },
+        access: { pageInfo: page.pageInfo, nodes: page.nodes.map(accessNode) },
+      },
+    },
+  };
+};
 
 // ---- reads ----
 
@@ -859,6 +921,17 @@ function deleteRef(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer 
 }
 
 const TABLE: Entry[] = [
+  { name: 'viewer-login', match: /^api graphql -f query=query \{ viewer \{ login \} \}$/, answer: viewerLogin },
+  {
+    name: 'org-login',
+    match: /^api graphql -f query=query\(\$login: String!\) \{ org: organization\(login: \$login\) \{ login \} \}/,
+    answer: orgLogin,
+  },
+  {
+    name: 'repo-access',
+    match: /^api graphql -f query=[\s\S]*access: projectsV2\(/,
+    answer: repoAccessAnswer,
+  },
   {
     name: 'viewer-boards',
     match: /^api graphql -f query=[\s\S]*viewer \{ login boards: projectsV2\(first: \d+, after: \$cursor\)/,

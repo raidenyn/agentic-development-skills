@@ -367,13 +367,21 @@ export interface BoardResult {
 }
 
 /** What the preflight of one board found. */
+export interface RepoGaps {
+  /** The repository's canonical `nameWithOwner`, the key the phases skip it by. */
+  repo: string;
+  /** The gaps of that repository; never empty. */
+  gaps: string[];
+}
+
+/** One board's preflight, as the step journals it: only JSON, so its repository gaps are a list and never a Map. */
 export interface Preflight {
   /** The board's settings block names this server; nothing runs for it otherwise. */
   identity: boolean;
   /** The gaps of the whole board: its settings block, its fields and the models it needs. */
   boardGaps: string[];
-  /** The gaps of one repository, by its `nameWithOwner`; a repository without a gap is absent. */
-  repoGaps: Map<string, string[]>;
+  /** The gaps of one repository each; a repository without a gap is absent. */
+  repoGaps: RepoGaps[];
   /** The board's settings, or null when its block cannot be read. */
   settings: Settings | null;
 }

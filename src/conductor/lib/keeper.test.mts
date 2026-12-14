@@ -118,6 +118,13 @@ test('a thread the read-back shows settled or archived is done', async () => {
   }
 });
 
+test('a store failure in organize is a failure of the tick, not an undone step', async () => {
+  const w = world();
+  w.failures.add('store');
+  const done = await driveScript(w, organize(await ctxOf(w), 'th-1', 'settle'));
+  assert.deepEqual(done.value, { failed: 'store failed' });
+});
+
 test('a failed read-back leaves the step undone', async () => {
   const w = world();
   w.threads.set('th-1', fakeThread({ id: 'th-1', unreadable: true }));

@@ -113,6 +113,27 @@ test('a GET on the hook URL ends skipped before the secret is read or a board is
   assert.deepEqual(refusals(w), []);
 });
 
+test('a POST without a delivery id ends skipped before the secret and without reading the clock', async () => {
+  const w = world();
+  let opened = false;
+  w.deps.open = async () => {
+    opened = true;
+    return secretFile()();
+  };
+  w.deps.now = () => {
+    throw new Error('the clock was read');
+  };
+  const request = delivery();
+  const headers = { ...request.headers };
+  delete (headers as Record<string, unknown>)['x-github-delivery'];
+  const { end } = await driveWebhook(w, { ...request, headers });
+  assert.equal(end.outcome, 'skipped');
+  assert.match((end as { reason: string }).reason, /no id/);
+  assert.equal(opened, false);
+  assert.deepEqual(w.gh.calls, []);
+  assert.deepEqual(refusals(w), []);
+});
+
 test('Old delivery: a closing time 11 minutes old ends skipped and is not counted', async () => {
   const w = world();
   const { end } = await driveWebhook(w, delivery({ closedAt: '2026-12-13T06:49:00Z' }));

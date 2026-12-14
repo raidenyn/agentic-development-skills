@@ -29,7 +29,7 @@ test('identity first: a board that names a conductor thread is read no further',
   const pre = await preflight(w.deps, boardOf(w));
   assert.equal(pre.identity, false);
   assert.equal(pre.settings, null);
-  assert.deepEqual([...pre.repoGaps.keys()], []);
+  assert.deepEqual(pre.repoGaps, []);
   assert.deepEqual(calls(w, 'project field-list'), []);
   assert.deepEqual(calls(w, 'api repos/'), []);
   assert.ok(!w.gh.calls.some((c) => c.includes('items(first:')));
@@ -68,7 +68,7 @@ test('Stop label missing: a repository without the label blocked is no gap', asy
   const w = world();
   const pre = await preflight(w.deps, boardOf(w));
   assert.deepEqual(pre.boardGaps, []);
-  assert.deepEqual([...pre.repoGaps.values()].flat(), []);
+  assert.deepEqual(pre.repoGaps, []);
   assert.deepEqual(w.state.labels[REPO] ?? [], []);
 });
 
@@ -82,16 +82,22 @@ test('a model cell that does not resolve is a gap of the whole board', async () 
   );
 });
 
-test('a repository the agent cannot push to is a gap of that repository', async () => {
+test('a repository the agent cannot push to is a gap of that repository, in a serializable step value', async () => {
   const w = world();
   w.state.repo.push = false;
   const pre = await preflight(w.deps, boardOf(w));
   assert.deepEqual(pre.boardGaps, []);
-  const gaps = pre.repoGaps.get(REPO) ?? [];
+  assert.deepEqual(
+    pre.repoGaps.map((gaps) => gaps.repo),
+    [REPO],
+  );
+  const [gaps = []] = pre.repoGaps.map((repo) => repo.gaps);
   assert.ok(
     gaps.some((gap) => gap.includes('push')),
     gaps.join('\n'),
   );
+  // The step's value is journaled as JSON: a Map would arrive as `{}` and the gaps would vanish.
+  assert.deepEqual(JSON.parse(JSON.stringify(pre.repoGaps)), pre.repoGaps);
 });
 
 test('a readme that cannot be read rejects, so the tick reports the board and goes on', async () => {

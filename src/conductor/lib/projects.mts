@@ -59,18 +59,27 @@ export async function checkFolder(deps: Deps, repo: string, folder: string): Pro
   return folderIsProject(deps.t3, folder);
 }
 
-/** The stored project folder when it still passes the check, or null; a missing or failed entry is null. */
+/**
+ * The stored project folder when it still passes the check, or null; a missing entry is null. A store that fails the
+ * read throws, so the tick ends the board's part instead of taking the failure for a missing entry and replacing it.
+ */
 export async function readProjectEntry(deps: Deps, store: Store, repo: string): Promise<string | null> {
   const value = await store.get(projectKey(repo));
-  const folder = isFailure(value) ? null : (value as { folder?: unknown } | null)?.folder;
+  if (isFailure(value)) throw new Error(value.failed);
+  const folder = (value as { folder?: unknown } | null)?.folder;
   if (typeof folder !== 'string' || folder === '') return null;
   return (await checkFolder(deps, repo, folder)) ? folder : null;
 }
 
-/** The folders the listing turn named for `repo`, as it claims them; code checks each one itself. */
+/**
+ * The folders the listing turn named for `repo`, as it claims them; code checks each one itself. Only a turn that
+ * reports its one call done counts, so a partial listing is never cached as a repository's project.
+ */
 function namedFor(outcome: AgentOutcome<unknown>, repo: string): string[] {
   if (outcome.outcome !== 'done') return [];
-  const projects = (outcome.value as { projects?: unknown } | undefined)?.projects;
+  const value = outcome.value as { done?: unknown; projects?: unknown } | undefined;
+  if (value?.done !== true) return [];
+  const projects = value.projects;
   if (!Array.isArray(projects)) return [];
   const wanted = repo.toLowerCase();
   return projects.flatMap((p: { folder?: unknown; repository?: unknown }) =>
@@ -104,8 +113,10 @@ export function* projectOf(ctx: TickCtx, repo: string): Generator<Op, ProjectOut
   if (isFailure(known)) return known;
   if (known !== null) return { folder: known };
   const keeperEntry = yield* keeperFolder(ctx, subject);
+  if (isFailure(keeperEntry)) return keeperEntry;
   if ('gap' in keeperEntry) return { gap: keeperEntry.gap };
   const model = yield* keeperModel(ctx, subject);
+  if (isFailure(model)) return model;
   if ('gap' in model) return { gap: model.gap };
   const listed = yield* keeper(`${subject} list`, {
     project: keeperEntry.folder,

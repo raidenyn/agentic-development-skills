@@ -68,21 +68,30 @@ export async function folderIsProject(t3, folder) {
   }
 }
 
-/** The stored keeper folder, or why there is none: the entry must hold a folder that `t3` still lists as a project. */
+/**
+ * The stored keeper folder, or why there is none: the entry must hold a folder that `t3` still lists as a project. A
+ * store that fails reading the entry, or a `t3` call that fails, is a failure of the tick, never a gap.
+ */
 export function* keeperFolder(ctx, subject) {
   const value = yield* attempt(`${subject} keeper-entry`, (io) => io.store.get(KEEPER_KEY));
-  const folder = isFailure(value) ? null : value?.folder;
+  if (isFailure(value)) return value;
+  const folder = value?.folder;
   if (typeof folder !== 'string' || folder === '') return { gap: 'no keeper project' };
   const ok = yield* attempt(`${subject} keeper-check`, () => folderIsProject(ctx.deps.t3, folder));
-  return ok === true ? { folder } : { gap: 'no keeper project' };
+  if (isFailure(ok)) return ok;
+  return ok ? { folder } : { gap: 'no keeper project' };
 }
 
-/** The keepers' model: `model.switch` of the board, resolved by the conductor's resolver, or the gap. */
+/**
+ * The keepers' model: `model.switch` of the board, resolved by the conductor's resolver, or the gap. A resolver call
+ * that throws is a failure of the tick; an unresolved cell is the board's configuration and so the gap.
+ */
 export function* keeperModel(ctx, subject) {
   const outcome = yield* attempt(`${subject} switch-model`, () =>
     resolveCell('switch', ctx.settings.model.switch, ctx.deps.readFile, ctx.deps.t3Home),
   );
-  if (isFailure(outcome) || !outcome.ok) return { gap: 'no switch model' };
+  if (isFailure(outcome)) return outcome;
+  if (!outcome.ok) return { gap: 'no switch model' };
   return outcome.value;
 }
 
@@ -98,15 +107,16 @@ function flagSet(thread, action) {
 export function* organize(ctx, threadId, action) {
   const subject = `organize ${action} ${threadId}`;
   const folder = yield* keeperFolder(ctx, subject);
-  if ('gap' in folder) return 'undone';
+  if (isFailure(folder) || 'gap' in folder) return isFailure(folder) ? folder : 'undone';
   const model = yield* keeperModel(ctx, subject);
-  if ('gap' in model) return 'undone';
+  if (isFailure(model) || 'gap' in model) return isFailure(model) ? model : 'undone';
   const outcome = yield* keeper(`${subject} turn`, {
     project: folder.folder,
     model: model.engine,
     call: { tool: 't3_thread_organize', threadId, action },
   });
   if (outcome.outcome !== 'done') return 'undone';
+  // A read-back that cannot be made, or a flag that is not set, leaves the step undone: code never trusts the turn.
   const shown = yield* attempt(`${subject} read-back`, () => threadShow(ctx.deps.t3, threadId));
   return isFailure(shown) || !flagSet(shown, action) ? 'undone' : 'done';
 }
