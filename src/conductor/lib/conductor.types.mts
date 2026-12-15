@@ -370,6 +370,69 @@ export interface BoardResult {
   restart?: RestartReport;
   /** Every restart report of the board's part, in the order they were made. */
   restarts?: RestartReport[];
+  /** The board's parked and taken-over tasks, as Parked's phase found them. */
+  parked?: ParkedEntry[];
+}
+
+/** One parked or taken-over task as the status lists it. */
+export interface ParkedEntry {
+  /** The repository and issue, `<repo>#<n>`. */
+  issue: string;
+  /** The attempt the question's run holds. */
+  attempt: number;
+  /** The parked reason, one line; absent for a task the owner took over. */
+  reason?: string;
+  /** The phase the task resumes in, `plan` when "Run phase" is empty; absent for a taken-over task. */
+  phase?: Phase;
+  /** The owner took it over: listed as taken over, never as parked. */
+  takenOver: boolean;
+}
+
+/** The store and run reads a parked list needs, or null when the run records cannot be read. */
+export interface StatusIo {
+  store: Store;
+  runs: RunsReader;
+}
+
+/** The parked and taken-over tasks, and why the run records could not complete them. */
+export interface ParkedRead {
+  parked: ParkedEntry[];
+  /** The reason the run records could not be read; null when they were. */
+  noRecords: string | null;
+}
+
+/** One open run as the status lists it. */
+export interface StatusRun {
+  id: string;
+  /** The run's state: running, waiting or paused. */
+  state: string;
+  /** The item it works, `<repo>#<n> attempt <n>`, or its title when it names no item. */
+  name: string;
+}
+
+/** A refusal of the secret or the signature, as the status lists it. */
+export interface StatusRefusal {
+  at: string;
+  reason: string;
+}
+
+/** Everything one board's status text renders; a list the server could not read says so. */
+export interface StatusRead {
+  board: string;
+  /** The board's settings block names this server. */
+  ours: boolean;
+  /** The reason the run list could not be read; absent when it could. */
+  noRunList?: string;
+  /** The reason the run records could not be read; absent when they could. */
+  noRecords?: string;
+  runs: StatusRun[];
+  parked: ParkedEntry[];
+  gaps: string[];
+  /** The Ready planning and plan items Start skipped, each named as `<repo>#<n> (planning item|plan item)`. */
+  skipped: string[];
+  /** The trigger check's findings, where it has run. */
+  triggers: string[];
+  refused: StatusRefusal[];
 }
 
 /** Which row of "Restart" holds for one attempt: 1 to 6, or `unknown` for a read that decided nothing. */
@@ -1098,7 +1161,10 @@ export interface AgentOutcome<V> {
 export interface AskAnswer {
   choice: string;
   reason?: string;
+  /** Who answered, as the engine labels it: a client, a thread title or `t3 workflow signal`; never checked. */
   answeredBy?: string;
+  /** The session a page answer records; never checked, and kept in the journal beside `answeredBy`. */
+  answeredBySession?: string;
 }
 export interface Standing {
   state: 'open' | 'merged' | 'closed';

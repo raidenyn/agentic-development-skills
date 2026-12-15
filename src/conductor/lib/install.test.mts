@@ -4,20 +4,9 @@ import * as nodeFs from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fakeCaller } from '../../../tests/support/conductor/fakes.mts';
-import { boardState, fakeGitHub } from '../../../tests/support/conductor/fake-github.mts';
 import { tempDir } from '../../../tests/support/temp.mts';
 import type { InstallFs, InstallSource } from './conductor.types.mts';
-import {
-  check,
-  ENTRY,
-  install,
-  keeperEntry,
-  recordKeeper,
-  refusal,
-  remove,
-  startPayload,
-  workflowsDir,
-} from './install.mts';
+import { check, ENTRY, install, keeperEntry, recordKeeper, refusal, remove, workflowsDir } from './install.mts';
 
 const idle = () =>
   fakeCaller([
@@ -217,14 +206,6 @@ test('remove takes away the entry, the folder and the record', async (t) => {
   assert.deepEqual(await nodeFs.readdir(dir.dir), []);
 });
 
-function readyState(status: string) {
-  const state = boardState();
-  state.repo.nameWithOwner = 'o/r';
-  state.item.issue.number = 7;
-  state.item.fields.status = { name: status, updatedAt: '2026-12-13T04:00:00Z' };
-  return state;
-}
-
 test('install --project records the verified keeper folder in the store', async () => {
   const t3 = fakeCaller([
     [/^thread list --project \/keeper --json$/, { stdout: '[]' }],
@@ -258,23 +239,6 @@ test('keeperEntry reads the recorded folder', async () => {
     ],
   ]);
   assert.equal(await keeperEntry(t3), '/keeper');
-});
-
-test('startPayload builds the payload and key with the canonical repository name', async () => {
-  const gh = fakeGitHub(readyState('Ready'));
-  const board = 'https://github.com/users/u/projects/6';
-  const got = await startPayload(gh, board, 'O/R#7', '/work/p');
-  assert.deepEqual(got, {
-    input: { board, repo: 'o/r', issue: 7, attempt: 1, ready: '2026-12-13T04:00:00Z', project: '/work/p' },
-    key: 'o/r#7 attempt 1 ready 2026-12-13T04:00:00Z',
-  });
-});
-
-test('startPayload refuses an item that is not Ready', async () => {
-  const gh = fakeGitHub(readyState('Backlog'));
-  assert.deepEqual(await startPayload(gh, 'https://github.com/users/u/projects/6', 'O/R#7', '/p'), {
-    refused: 'not Ready: Status is Backlog',
-  });
 });
 
 test('workflowsDir picks the variable, then the T3 home, then the default', () => {

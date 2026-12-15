@@ -9,7 +9,7 @@ import {
   type BoardWorld,
 } from '../../tests/support/conductor/fake-driver.mts';
 import type { FakeBoard, FakeItem, FakeItemOver } from '../../tests/support/conductor/fake-github.mts';
-import { fakeItem } from '../../tests/support/conductor/fake-github.mts';
+import { fakeItem, issueKey } from '../../tests/support/conductor/fake-github.mts';
 import { fakeCaller } from '../../tests/support/conductor/fakes.mts';
 import { readBoardItems } from './lib/board.mts';
 import type { BoardResult, Op, RunEnd, TickInput } from './lib/conductor.types.mts';
@@ -1065,4 +1065,31 @@ test('a dead thread with no keeper folder and attempts used up stops, and Start 
     [`${repo(w)}#2`],
   );
   assert.match(results[0]?.notes.join('\n') ?? '', /no keeper project/);
+});
+
+test('Parked: the tick’s result lists the board’s parked tasks', async () => {
+  const w = world();
+  w.state.item.issue.labels = ['blocked'];
+  w.state.item.issue.assignees = [];
+  w.state.item.fields.attempt = null;
+  const issue = w.state.item.issue.number;
+  w.state.issueComments[issueKey(repo(w), issue)] = [
+    {
+      id: 1,
+      author: 'agent-bot',
+      body: 'Question from the task thread.\nResume in phase: implement.\n\nParked: no iPhone is reachable.\nWhich screen?\n',
+      createdAt: '2026-12-13T06:59:00Z',
+    },
+  ];
+  const results = await driveOne(w, { trigger: 'hand', board: boardUrl(w) });
+  assert.ok(results[0]?.phases.includes('parked'));
+  assert.deepEqual(results[0]?.parked, [
+    {
+      issue: `${repo(w)}#${issue}`,
+      attempt: 1,
+      reason: 'no iPhone is reachable',
+      phase: 'plan',
+      takenOver: false,
+    },
+  ]);
 });

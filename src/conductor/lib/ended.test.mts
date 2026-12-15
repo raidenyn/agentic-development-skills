@@ -1014,3 +1014,22 @@ test('Important 6: a failed record read authorizes no paused cancellation', asyn
   assert.equal(w.store.values.get('project-conductor/cancel/run-1'), undefined);
   assert.equal(open.status, 'paused');
 });
+
+test('Stop older than a week: the claim still on the board is not announced twice', async () => {
+  const w = world();
+  withThread(w);
+  seed(w, [claimed()]);
+  runIn(w);
+  // The stop's notice was sent when it happened; eight days later the item still holds the claim.
+  w.deps.now = () => new Date('2026-12-21T07:00:00.000Z');
+  w.store.values.set('project-conductor/notice/run-1', ['run-1/stopped']);
+  const board = await boardOf(w);
+  const read1 = readOf(board, {
+    runs: [run({ status: 'stopped' })],
+    records: [{ runId: 'run-1', record: record({ stopCode: 'turn-failed' }) }],
+  });
+
+  await driven(w, endedRuns(ctxFor(w, board, [read1], recorder().gate)));
+
+  assert.deepEqual(w.sent, []);
+});

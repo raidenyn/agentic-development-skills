@@ -8,7 +8,6 @@ import {
   environmentId,
   pauseOf,
   runView,
-  startRun,
   t3Home,
   threadShow,
   threadsTitled,
@@ -165,14 +164,6 @@ test('claimEntries lists the keys', async () => {
   ]);
   assert.deepEqual(await claimEntries(t3), ['project-conductor/claim/fixture']);
   assert.deepEqual(await claimEntries(fakeCaller([[/./, { stdout: '[]' }]])), []);
-});
-
-test('startRun passes the input as one argument and returns trimmed stdout', async () => {
-  const t3 = fakeCaller([[/./, { stdout: 'run abc started\n' }]]);
-  const input = { board: 'b', repo: 'o/r', issue: 1, attempt: 1, ready: 'Ready', project: '/p' };
-  assert.equal(await startRun(t3, input, 'k1'), 'run abc started');
-  assert.equal(t3.calls[0], `workflow start project-conductor-task --input ${JSON.stringify(input)} --key k1`);
-  await assert.rejects(startRun(fakeCaller([[/./, { code: 1 }]]), input, 'k'), CommandError);
 });
 
 test('threadShow reads the thread’s newest activity and its newest turn, never its own updatedAt', async () => {

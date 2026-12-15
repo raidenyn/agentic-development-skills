@@ -1,21 +1,30 @@
 import { randomBytes } from 'node:crypto';
-import { access, mkdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { realpathSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { commandCaller, decodeJson } from './lib/github.mts';
-import type { CliDeps } from './lib/conductor.types.mts';
-import { check, install, recordKeeper, remove, startPayload, workflowsDir } from './lib/install.mts';
-import { runView, startRun, TICK_WORKFLOW, t3Home } from './lib/server.mts';
+import type { CliDeps, Deps } from './lib/conductor.types.mts';
+import { check, install, recordKeeper, remove, workflowsDir } from './lib/install.mts';
+import { runView, TICK_WORKFLOW, t3Home } from './lib/server.mts';
 import { recordKey } from './lib/run-record.mts';
+import {
+  controlCheck,
+  openQuestion,
+  readStatus,
+  redactHookUrls,
+  statusText,
+  tickResults,
+  tickText,
+} from './lib/status.mts';
 import { handTickKey, restartLine } from './tick.mts';
 import type { BoardResult, RestartReport } from './lib/conductor.types.mts';
-import { secretPath } from './lib/webhook.mts';
+import { openSecretFile, secretPath } from './lib/webhook.mts';
 
 const USAGE =
-  'usage: cli.mjs install [--project <folder>] | check | remove [--dir <d>] | secret [--stdin] [--replace] | start --board <url> --issue <owner/name#n> --project <folder> | restart --board <url> <owner/name#n> attempt <n>';
+  'usage: cli.mjs install [--project <folder>] | check | remove [--dir <d>] | secret [--stdin] [--replace] | status --board <url> | tick --board <url> | start --board <url> --issue <owner/name#n> | answer <run id> [--choice <name> | --take-over] | cancel <run id> | resume <run id> | restart --board <url> <owner/name#n> attempt <n>';
 const RESTART = 'If a run does not use the new code, restart the T3 server.';
 const GH_TIMEOUT_MS = 60_000;
 const T3_TIMEOUT_MS = 30_000;
@@ -64,21 +73,6 @@ async function runCheck(dir: string, deps: CliDeps): Promise<number> {
   return missing.length + differing.length + extra.length === 0 ? 0 : 1;
 }
 
-async function runStart(values: Values, deps: CliDeps): Promise<number> {
-  const { board, issue, project } = values;
-  if (typeof board !== 'string' || typeof issue !== 'string' || typeof project !== 'string') {
-    deps.err(USAGE);
-    return 2;
-  }
-  const payload = await startPayload(deps.gh, board, issue, project);
-  if ('refused' in payload) {
-    deps.err(payload.refused);
-    return 1;
-  }
-  deps.out(await startRun(deps.t3, payload.input, payload.key));
-  return 0;
-}
-
 /** An issue written `<owner>/<name>#<n>`, as the restart command takes it. */
 const ISSUE_REF = /^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#([1-9][0-9]*)$/;
 
@@ -104,7 +98,7 @@ function runIdOf(stdout: string): string {
 /** What one read of a started run says: still going, ended (with its status and results), or asking the owner. */
 type RunWait =
   | { kind: 'running' }
-  | { kind: 'ended'; status: string; results: BoardResult[] | null }
+  | { kind: 'ended'; status: string; value: unknown; results: BoardResult[] | null }
   | { kind: 'asked' };
 
 /** One read of a run as `restart` waits on it. */
@@ -121,7 +115,9 @@ async function runWait(deps: CliDeps, runId: string): Promise<RunWait> {
   return {
     kind: 'ended',
     status: view.status,
-    results: Array.isArray(view.result) ? (view.result as BoardResult[]) : null,
+    value: view.result,
+    // A tick's `RunEnd` holds its boards under `results`; only an older caller hands a bare array.
+    results: tickResults(view.result),
   };
 }
 
@@ -356,8 +352,164 @@ async function runSecret(values: Values, deps: CliDeps): Promise<number> {
   return replace ? replaceSecret(path, secret, deps) : createSecret(path, secret, deps);
 }
 
+/** The conductor's own dependencies for the reads the status and the controls make. */
+function conductorDeps(deps: CliDeps): Deps {
+  return {
+    gh: deps.gh,
+    git: commandCaller('git', GH_TIMEOUT_MS),
+    t3: deps.t3,
+    readFile: (path) => readFile(path, 'utf8'),
+    open: openSecretFile,
+    uid: process.getuid?.() ?? 0,
+    now: deps.now,
+    nonce: () => deps.random().toString('hex'),
+    t3Home: t3Home(deps.env, deps.home),
+    templatesDir: deps.source.templatesDir,
+  };
+}
+
+/** A command's outcome as the line the owner reads, or the failure on standard error. */
+async function commandLine(deps: CliDeps, args: string[], done: string): Promise<number> {
+  const r = await deps.t3(args);
+  if (r.code !== 0) {
+    deps.err(redactHookUrls(`the command failed: ${r.stderr.trim() || `exit ${r.code}`}`));
+    return 1;
+  }
+  deps.out(redactHookUrls(done));
+  return 0;
+}
+
+/** What a tick's result says, or how far it got when it is still running or waiting for the owner. */
+async function tickResult(deps: CliDeps, board: string, runId: string): Promise<number> {
+  const tick = await waitRun(deps, runId);
+  if (tick.kind === 'ended') {
+    deps.out(tickText(tick.value));
+    return 0;
+  }
+  if (tick.kind === 'asked') {
+    deps.out(redactHookUrls(`tick ${runId} asks the owner; answer it with cli.mjs answer ${runId}`));
+    return 0;
+  }
+  deps.out(redactHookUrls(`tick ${runId} is still running; read the board with cli.mjs status --board ${board}`));
+  return 0;
+}
+
+/**
+ * `tick` and `start`: a tick for the board under a fresh hand key, then its result. `start` adds the issue as the
+ * tick's hint, which orders what the result reports first and decides nothing.
+ */
+async function runTick(values: Values, deps: CliDeps, hint: boolean): Promise<number> {
+  const board = values.board;
+  // The keeper folder belongs to `install --project`; a tick reads it from the store.
+  if (typeof board !== 'string' || values.project !== undefined) {
+    deps.err(USAGE);
+    return 2;
+  }
+  const payload: Record<string, unknown> = { manual: true, board };
+  if (hint) {
+    const issue = values.issue;
+    if (typeof issue !== 'string' || ISSUE_REF.exec(issue) === null) {
+      deps.err(USAGE);
+      return 2;
+    }
+    payload.issue = issue;
+  }
+  const key = handTickKey(board, deps.now(), deps.random().toString('hex'));
+  const r = await deps.t3(['workflow', 'start', TICK_WORKFLOW, '--input', JSON.stringify(payload), '--key', key]);
+  if (r.code !== 0) {
+    deps.err(redactHookUrls(`the tick could not be started: ${r.stderr.trim() || `exit ${r.code}`}`));
+    return 1;
+  }
+  const runId = runIdOf(r.stdout);
+  if (runId === '') {
+    deps.out(redactHookUrls(r.stdout.trim()));
+    return 0;
+  }
+  return tickResult(deps, board, runId);
+}
+
+/** `status`: one board's runs, parked and taken-over tasks, gaps, skipped items and refused deliveries. */
+async function runStatus(values: Values, deps: CliDeps): Promise<number> {
+  const board = values.board;
+  if (typeof board !== 'string') {
+    deps.err(USAGE);
+    return 2;
+  }
+  deps.out(statusText(await readStatus(conductorDeps(deps), board)));
+  return 0;
+}
+
+/** The choice an `answer` names: `--take-over`, `--choice <name>`, or none for the answer itself. */
+function answerChoice(values: Values): { ok: true; choice?: string } | { ok: false } {
+  const chosen = values.choice;
+  if (values['take-over'] === true)
+    return typeof chosen === 'string' ? { ok: false } : { ok: true, choice: 'take over' };
+  return typeof chosen === 'string' ? { ok: true, choice: chosen } : { ok: true };
+}
+
+/** The answer's signal value: its choice, and for the answer itself the text the owner pipes in. */
+async function answerValue(deps: CliDeps, choice: string): Promise<Record<string, unknown> | null> {
+  if (choice !== 'answer') return { choice };
+  const text = (await deps.stdin()).trim();
+  if (text === '') {
+    deps.err('the answer text is read from standard input');
+    return null;
+  }
+  return { choice, reason: text };
+}
+
+/** `answer`: the choice the run's open question offers, signalled to it; no cancel entry is written. */
+async function runAnswer(values: Values, deps: CliDeps, runId: string): Promise<number> {
+  const wanted = answerChoice(values);
+  if (!wanted.ok) {
+    deps.err(USAGE);
+    return 2;
+  }
+  const question = await openQuestion(deps.t3, runId);
+  if (question === null) {
+    deps.err(`the run ${runId} has no open question`);
+    return 1;
+  }
+  const choice = wanted.choice ?? 'answer';
+  if (!question.choices.includes(choice)) {
+    const offers = question.choices.length === 0 ? 'none' : question.choices.join(', ');
+    deps.err(`the run ${runId} does not offer the choice ${choice}: its question offers ${offers}`);
+    return 1;
+  }
+  const value = await answerValue(deps, choice);
+  if (value === null) return 1;
+  const args = ['workflow', 'signal', '--run', runId, '--wait', question.name, JSON.stringify(value)];
+  return commandLine(deps, args, `answered ${runId}`);
+}
+
+/**
+ * `answer`, `cancel` and `resume`: each first checks that the run is an unfinished task run whose board, read fresh,
+ * names this server; a refusal changes nothing.
+ */
+async function runControl(command: string, values: Values, positionals: string[], deps: CliDeps): Promise<number> {
+  const runId = positionals[1] ?? '';
+  if (runId === '') {
+    deps.err(USAGE);
+    return 2;
+  }
+  const kind = command === 'answer' ? 'answer' : command === 'cancel' ? 'cancel' : 'resume';
+  const target = await controlCheck(conductorDeps(deps), runId, kind);
+  if (!target.ok) {
+    deps.err(target.reason);
+    return 1;
+  }
+  if (command === 'cancel') return commandLine(deps, ['workflow', 'cancel', runId], `cancelled ${runId}`);
+  if (command === 'resume') return commandLine(deps, ['workflow', 'resume', runId], `resumed ${runId}`);
+  return runAnswer(values, deps, runId);
+}
+
 async function dispatch(command: string | undefined, values: Values, positionals: string[], deps: CliDeps) {
-  if (command === 'start') return runStart(values, deps);
+  if (command === 'tick') return runTick(values, deps, false);
+  if (command === 'start') return runTick(values, deps, true);
+  if (command === 'status') return runStatus(values, deps);
+  if (command === 'answer' || command === 'cancel' || command === 'resume') {
+    return runControl(command, values, positionals, deps);
+  }
   if (command === 'restart') return runRestart(values, positionals, deps);
   if (command === 'secret') return runSecret(values, deps);
   if (command !== 'install' && command !== 'check' && command !== 'remove') {
@@ -380,6 +532,8 @@ const OPTIONS = {
   project: { type: 'string' },
   stdin: { type: 'boolean' },
   replace: { type: 'boolean' },
+  choice: { type: 'string' },
+  'take-over': { type: 'boolean' },
 } as const;
 
 function parse(argv: string[]) {
@@ -400,7 +554,7 @@ export async function main(argv: string[], deps: CliDeps): Promise<number> {
     const { positionals, values } = parsed;
     return await dispatch(positionals[0], values, positionals, deps);
   } catch (e) {
-    deps.err(e instanceof Error ? e.message : String(e));
+    deps.err(redactHookUrls(e instanceof Error ? e.message : String(e)));
     return 1;
   }
 }

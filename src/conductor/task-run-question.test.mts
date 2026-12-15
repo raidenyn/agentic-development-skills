@@ -575,3 +575,31 @@ test('a refused release stops the run instead of letting the answer turn through
   assert.equal((await readRecord(w.keys, RUN_ID))?.labelDecision, 'kept');
   assert.ok(!d.names.includes('guard-2-1'), d.names.join(', '));
 });
+
+test('Answers to a parked question: the board thread’s relay resumes the task, and both labels stay in the journal', async () => {
+  const w = noted();
+  const parked = { kind: 'question', text: 'Which screen?', parked: 'no home device' };
+  const answer: AskAnswer = {
+    choice: 'answer',
+    reason: 'The phone.',
+    answeredBy: 'Conductor Tick Runs Board Autonomously',
+    answeredBySession: 'b4468a89-facf-4441-bcfc-93ac2432ad2a',
+  };
+  const d = await driveWorld(w, script(parked, { ask: { 'ask-1': answer }, until: 'turn-2' }));
+  assert.equal(d.end, null);
+  assert.ok(d.names.includes('answer-1-comment'));
+  assert.equal(d.names.at(-1), 'guard-2-1');
+  assert.deepEqual(d.journal.get('ask-1'), answer);
+});
+
+test('Answers to a parked question: an answer with no label resumes the task and the journal shows it unlabelled', async () => {
+  const w = noted();
+  const parked = { kind: 'question', text: 'Which screen?', parked: 'no home device' };
+  const d = await driveWorld(
+    w,
+    script(parked, { ask: { 'ask-1': { choice: 'answer', reason: 'The phone.' } }, until: 'turn-2' }),
+  );
+  assert.equal(d.end, null);
+  assert.equal(d.names.at(-1), 'guard-2-1');
+  assert.deepEqual(d.journal.get('ask-1'), { choice: 'answer', reason: 'The phone.' });
+});

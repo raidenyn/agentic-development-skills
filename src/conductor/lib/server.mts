@@ -1,5 +1,5 @@
-import { CommandError, decodeJson, fail } from './github.mts';
-import type { Caller, PauseInfo, RunInput, RunView, ThreadPullRequest, ThreadShow } from './conductor.types.mts';
+import { CommandError, decodeJson } from './github.mts';
+import type { Caller, PauseInfo, RunView, ThreadPullRequest, ThreadShow } from './conductor.types.mts';
 
 /** The task run's workflow: one run per task, admitted inside its board's lock. */
 export const TASK_WORKFLOW = 'project-conductor-task';
@@ -199,11 +199,4 @@ export async function claimEntries(t3: Caller): Promise<string[]> {
   const name = 't3 workflow store list';
   const list = rows(name, decodeJson(name, await t3(['workflow', 'store', 'list', CLAIM_PREFIX, '--json'])));
   return list.map((e) => String(e.key));
-}
-
-/** Starts the task workflow and returns the command's raw stdout, trimmed. */
-export async function startRun(t3: Caller, input: RunInput, key: string): Promise<string> {
-  const r = await t3(['workflow', 'start', TASK_WORKFLOW, '--input', JSON.stringify(input), '--key', key]);
-  if (r.code !== 0) fail('t3 workflow start', r);
-  return r.stdout.trim();
 }

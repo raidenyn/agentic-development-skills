@@ -2,10 +2,8 @@
 import { createHash } from 'node:crypto';
 import * as nodeFs from 'node:fs/promises';
 import { dirname, join, relative, isAbsolute, resolve } from 'node:path';
-import { readBoard, readRepo, rereadIssue } from './board.mjs';
 import { decodeJson, fail } from './github.mjs';
 import { folderIsProject } from './keeper.mjs';
-import { runKey } from './run-key.mjs';
 import { WORKFLOWS, claimEntries, t3Home, unfinishedRuns } from './server.mjs';
 
 const FOLDER = 'project-conductor';
@@ -14,7 +12,6 @@ const ENTRY_TMP = `.${ENTRY_FILE}.tmp`;
 const RECORD = 'install.json';
 const NOT_SHIPPED = 'cli.mjs';
 const DEFINITION_FILE = /\.(ts|mts|js|mjs)$/;
-const ISSUE_REF = /^([^/\s#]+\/[^/\s#]+)#(\d+)$/;
 // The quotes sit inside the value, so no quote follows `from` in this source (the build's specifier scan).
 const ENTRY_SPECIFIER = "'./project-conductor/conductor.mjs'";
 const KEEPER_KEY = 'project-conductor/keeper';
@@ -177,27 +174,4 @@ export async function recordKeeper(t3, folder) {
   const r = await t3(['workflow', 'store', 'set', KEEPER_KEY, JSON.stringify({ folder })]);
   if (r.code !== 0) fail('t3 workflow store set', r);
   return 'written';
-}
-
-/** The payload and key of a hand-started run, from the item as GitHub holds it; `refused` says why not. */
-export async function startPayload(gh, board, issueRef, project) {
-  const match = ISSUE_REF.exec(issueRef);
-  if (match === null) return { refused: `the issue must be written owner/name#n, not ${issueRef}` };
-  const repo = await readRepo(gh, match[1]);
-  if ('unreadable' in repo) return { refused: `the repository ${match[1]} cannot be read` };
-  const issue = Number(match[2]);
-  const { projectId } = await readBoard(gh, board);
-  const { items } = await rereadIssue(gh, repo.nameWithOwner, issue, projectId);
-  const item = items[0];
-  if (item === undefined) return { refused: `${repo.nameWithOwner}#${issue} is not on the board` };
-  if (item.status?.name !== 'Ready') return { refused: `not Ready: Status is ${item.status?.name ?? 'unset'}` };
-  const input = {
-    board,
-    repo: repo.nameWithOwner,
-    issue,
-    attempt: 1,
-    ready: item.status.updatedAt,
-    project,
-  };
-  return { input, key: runKey(input) };
 }

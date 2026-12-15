@@ -479,6 +479,8 @@ function* questionRoute(s, phase, q) {
   if (a === null || (a.choice !== 'answer' && a.choice !== 'take over'))
     return yield* stopRun(s.runId, 'question not answered', 'question-withdrawn');
   const takeover = a.choice === 'take over';
+  // The engine's label is kept, never checked: any answer resumes a parked question (design D10). `answeredBy` and
+  // `answeredBySession` stay in the `ask` step's journal, which is the engine's answer as it delivered it.
   const answer = { question: q.text, answer: a.reason ?? '', answeredBy: a.answeredBy ?? '', takeover };
   const spec = { brief: 'answer', phase, ...answer };
   if (!takeover) return yield* nextTurn(s, phase, spec);

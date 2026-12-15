@@ -27,6 +27,7 @@ import { restartGate, stuckAndRestart } from './lib/restart.mts';
 import { judgeStuck } from './lib/stuck.mts';
 import { projectGapMessage, projectOf, repositoriesOf } from './lib/projects.mts';
 import { start } from './lib/ready.mts';
+import { parkedItems } from './lib/status.mts';
 import { settle } from './lib/settle.mts';
 import { boardKey, boardPool, canonicalBoard } from './lib/run-key.mts';
 import { boardEnded as endOfBoard, readBoardEnd } from './lib/triggers.mts';
@@ -339,7 +340,7 @@ function* laterPhases(ctx: TickCtx, result: BoardResult, ended: boolean): Genera
     ['reconcile', true, () => reconcilePhase(ctx)],
     ['stuck', !ended, () => stuckPhase(ctx)],
     ['start', !ended, () => startPhase(ctx, result)],
-    ['parked', true, () => parked(ctx)],
+    ['parked', true, () => parkedPhase(ctx, result)],
   ];
   for (const [phase, runs, run] of later) {
     if (!runs) continue;
@@ -463,8 +464,13 @@ function reportRestarts(ctx: TickCtx, input: TickInput, result: BoardResult): vo
   );
 }
 
-/** Task 16 replaces this: the status of the board's parked and taken-over items. */
-export function* parked(_ctx: TickCtx): Generator<Op, undefined, unknown> {}
+/** Parked's phase: the board's parked and taken-over items, the list the status prints. */
+function* parkedPhase(ctx: TickCtx, result: BoardResult): Generator<Op, Phase, unknown> {
+  const read = yield* attempt(phaseName(ctx.board.ref.url, 'parked'), (io) => parkedItems(ctx.deps, ctx.board, io));
+  if (isFailure(read)) return { failed: `the parked list cannot be read: ${read.failed}` };
+  result.parked = read.parked;
+  return undefined;
+}
 
 /** Task 17 replaces this: the automatic trigger check of a timer tick that found a missed event. */
 export function* triggerCheck(_ctx: TickCtx): Generator<Op, undefined, unknown> {}
