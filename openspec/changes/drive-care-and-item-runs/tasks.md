@@ -29,9 +29,9 @@ Every code task is test-first: write the failing unit tests named by the spec sc
 
 ## 5. Refresh
 
-- [ ] 5.1 The told cell written with the first plan or item brief, never by a guard replayed after the launch, and removed at the check of its `done`; the wait for the refresh turn before the first switch (D9, specs "Review cell and rounds travel unresolved", "Switch with a fresh session").
-- [ ] 5.2 `lib/refresh.mts` and its phase between Stuck and Start: the conditions, the message, the two marks, a failed send (spec "Refresh the review model of a planning run").
-- [ ] 5.3 Guard tests of this change's tick writes: the care signal, the refresh and the two new notices, each made and each refused after a change (spec "Tick writes are guarded").
+- [x] 5.1 The told cell written with the first plan or item brief, never by a guard replayed after the launch, and removed at the check of its `done`; the wait for the refresh turn before the first switch (D9, specs "Review cell and rounds travel unresolved", "Switch with a fresh session").
+- [x] 5.2 `lib/refresh.mts` and its phase between Stuck and Start: the conditions, the message, the two marks, a failed send (spec "Refresh the review model of a planning run").
+- [x] 5.3 Guard tests of this change's tick writes: the care signal, the refresh and the two new notices, each made and each refused after a change (spec "Tick writes are guarded").
 
 ## 6. Skill texts
 
