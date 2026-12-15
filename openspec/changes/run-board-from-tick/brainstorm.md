@@ -313,6 +313,11 @@ Source: criteria
   - the probe tasks left tasks.md and plan.md;
   - the agent's token got `admin:repo_hook` on 2026-12-14, so `register-hook` can write the pilot repository's hook.
 
+- Whole-branch review (Opus, round 1 over the whole branch): 3 critical, 7 high, 6 low; all fixed in `c32ac2ab` by one fix subagent. Round 2 (scoped re-review on Opus): 0 critical, 2 high, 2 low; fixed in `2a8a99d2`. Round 3 (scoped re-review on Opus): 0 critical, 0 high, 1 low; fixed in `5f0a7ca0`. Round 4 (scoped re-review on Opus via T3 `delegate_task`): 0 critical, 0 high, 1 residual low. The whole-branch loop ended clean after round 4; the residual low is ledgered as a deferred minor: `endedWithoutRecord` counts Status "In progress" alone as claim evidence, so an unassigned "In progress" item whose `before-claim` record was swept can send one false "unreadable reason" notice (no restart or issue write, once per run).
+- The reviewer's "fix before merge" deferred minors were fixed in the whole-branch wave (owner-text escaping, `workflow-run.md` Start list, `hookPath`, unknown `--replace-hook`, `recordTrigger`, ended-tick `restart` line, `acceptedTakeover` record write); `DBGEND` was already absent.
+- Pilot answers of 2026-12-15, from the owner: the public origin is T3's generated URL (found in T3's server trace / T3 Connect tunnel record and the scheduled-task table: `https://prod-8e65538a31c6ba7b.t3coderelay.com`); the `boardThread` `mcp:2b5dd4dd-bb41-4cd1-af32-fce7416379cb` was created in the scratch project and written to the board README; the Workflows-page answer was given (`agoda-ff`, session `9402f111-9c2b-48ee-b9eb-55fbff27fdb0`); the phone notice is recorded "not supported: no notice reached the phone"; the owner reviewed the scratch board with #8 (timer-started) and #9 (webhook-started) In progress and assigned, confirmed against the spec/design/plan as the expected pilot state.
+- Owner instruction (2026-12-15): follow-up delegations use the T3 `delegate_task` tool (used for the round 4 re-review, the low fix and the post-fix pilot rerun; the head review follows).
+
 ## Open Questions
 
 - **A notice on the phone:** measured on the pilot board.
