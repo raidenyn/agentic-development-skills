@@ -8,6 +8,7 @@ import { fakeCaller } from '../../tests/support/conductor/fakes.mts';
 import { tempDir } from '../../tests/support/temp.mts';
 import { main } from './cli.mts';
 import type { InstallSource } from './lib/conductor.types.mts';
+import { CLOSE_TITLE } from './lib/owner.mts';
 
 async function setup(t: TestContext) {
   const tmp = await tempDir({
@@ -839,6 +840,45 @@ test('answer names the answer on standard input for a plain answer', async (t) =
   assert.deepEqual(signals(w), [
     'workflow signal --run run-1 --wait ask-1 {"choice":"answer","reason":"Use the phone."}',
   ]);
+});
+
+test('Answer to a close question exits 1, signals nothing and names the Workflows page', async (t) => {
+  const w = await conductorWorld(t);
+  w.store.set('project-conductor/run/run-1', recordOf());
+  w.shown['run-1'] = showOf('waiting', true);
+  w.questions.push({
+    runId: 'run-1',
+    name: 'ask-1',
+    request: {
+      title: `Question from o/r#7 attempt 1: ${CLOSE_TITLE}`,
+      choices: ['answer', 'take over'],
+    },
+  });
+  w.stdin.text = 'Yes, close it.\n';
+  assert.equal(await main(['answer', 'run-1'], w.deps), 1);
+  assert.match(w.errs.join('\n'), /Workflows page/);
+  assert.deepEqual(signals(w), []);
+  assert.deepEqual(cancelWrites(w), []);
+  w.errs.length = 0;
+  assert.equal(await main(['answer', 'run-1', '--choice', 'stop'], w.deps), 1);
+  assert.match(w.errs.join('\n'), /does not offer/);
+  assert.deepEqual(signals(w), []);
+});
+
+test('Answer to a close question allows --take-over and signals it', async (t) => {
+  const w = await conductorWorld(t);
+  w.store.set('project-conductor/run/run-1', recordOf());
+  w.shown['run-1'] = showOf('waiting', true);
+  w.questions.push({
+    runId: 'run-1',
+    name: 'ask-1',
+    request: {
+      title: `Question from o/r#7 attempt 1: ${CLOSE_TITLE}`,
+      choices: ['answer', 'take over'],
+    },
+  });
+  assert.equal(await main(['answer', 'run-1', '--take-over'], w.deps), 0);
+  assert.deepEqual(signals(w), ['workflow signal --run run-1 --wait ask-1 {"choice":"take over"}']);
 });
 
 test('answer fails with a message when the run asks nothing', async (t) => {

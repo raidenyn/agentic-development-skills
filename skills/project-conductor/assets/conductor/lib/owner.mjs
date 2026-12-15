@@ -166,6 +166,12 @@ const QUESTION_HEAD = 'Question from the task thread.';
 const PROTOCOL_HEADS = [STOPPED_HEAD, QUESTION_HEAD];
 /** What the notice says a question needs, and what it adds when the label could not be written. */
 const ANSWER_NEED = 'an answer to its question';
+/** What only the Workflows page can give a close question: an answer with the engine's `answeredBySession`. */
+export const CLOSE_TITLE = 'answer on the Workflows page only';
+/** Whether a question is a close run's consent question: its text starts `Close question:`. */
+export function isCloseQuestion(text) {
+  return text.startsWith('Close question:');
+}
 export const LABEL_NOTE = '`blocked` could not be added';
 /** Why a run cannot go on when its label's ownership was not recorded, though the label may be on the issue. */
 export const LOST_OWNERSHIP = "the question's label ownership could not be recorded";

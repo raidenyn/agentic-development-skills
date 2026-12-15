@@ -13,7 +13,9 @@ import {
   runWorld,
   THREAD,
 } from '../../tests/support/conductor/fake-driver.mts';
+import { TAKEN_OVER } from './lib/claim.mts';
 import type { AgentOutcome, AskAnswer, Op } from './lib/conductor.types.mts';
+import { CLOSE_TITLE } from './lib/owner.mts';
 import { readRecord } from './lib/run-record.mts';
 
 const CLAIM = [
@@ -29,6 +31,18 @@ const CLAIM = [
 const KEY = issueKey('o/r', 7);
 const ANSWER: AskAnswer = { choice: 'answer', reason: 'Call it greet.', answeredBy: 'o' };
 const QUESTION = { kind: 'question', text: 'Which name should the function have?' };
+const CLOSE_QUESTION = {
+  kind: 'question',
+  text: 'Close question: o/rfc/m1.\n```md\n- closed\n```',
+};
+const CLOSE_CHECK = { kind: 'question', text: 'Close check: follow up?\nShould I add a task?' };
+const SIGNAL_ANSWER: AskAnswer = { choice: 'answer', reason: 'Signal yes.', answeredBy: 't3 workflow signal' };
+const PAGE_ANSWER: AskAnswer = {
+  choice: 'answer',
+  reason: 'Yes, close it.',
+  answeredBy: 'Workflows page',
+  answeredBySession: 'sess-1',
+};
 
 const turn = (value: unknown): AgentOutcome<unknown> => ({
   outcome: 'done',
@@ -40,6 +54,9 @@ const opNamed = (d: Driven, name: string): Op | undefined => d.ops.find((o) => '
 const bodies = (w: RunWorld): string[] => (w.state.issueComments[KEY] ?? []).map((c) => c.body);
 const sentTexts = (w: RunWorld): string[] =>
   w.t3.calls.flatMap((line, i) => (line === 'thread send thread-1 -' ? [w.t3.inputs[i] ?? ''] : []));
+const noticesFor = (w: RunWorld, reason: string): string[] =>
+  sentTexts(w).filter((text) => text.includes(`Reason: ${reason}.\n`));
+const questionComment = (text: string): string => `Question from the task thread.\nResume in phase: plan.\n\n${text}\n`;
 
 /** A world whose board names its board thread, so its notices can be sent. */
 function noted(w: RunWorld): RunWorld {
@@ -143,7 +160,172 @@ test('Question in an item run', async () => {
   assert.ok(t2?.op === 'agent');
   assert.deepEqual(t2.thread, { id: THREAD });
   assert.ok(t2.brief.includes('--- answer ---\nCall it greet.\n--- end of answer ---'));
+  assert.ok(t2.brief.includes('Answered on the Workflows page: no'));
   assert.ok(t2.brief.includes('{"kind":"done","phase":"item"}'));
+});
+
+test('Yes on the Workflows page', async () => {
+  const w = noted(itemWorld('close'));
+  const d = await driveWorld(w, {
+    agent: { 'turn-1': turn(CLOSE_QUESTION), 'turn-2': itemDone() },
+    ask: { 'ask-1': PAGE_ANSWER },
+    until: 'item-check-2',
+  });
+  const ask = opNamed(d, 'ask-1');
+  assert.ok(ask?.op === 'ask');
+  assert.ok(ask.title.endsWith(CLOSE_TITLE), ask.title);
+  assert.ok(d.names.includes('answer-1-comment'));
+  assert.ok(d.names.includes('answer-1-label'));
+  assert.ok(d.names.includes('question-1-release'));
+  const t2 = opNamed(d, 'turn-2');
+  assert.ok(t2?.op === 'agent');
+  assert.ok(t2.brief.includes('Answered on the Workflows page: yes'));
+  assert.ok(t2.brief.includes('Yes, close it.'));
+  assert.deepEqual(bodies(w), [
+    questionComment(CLOSE_QUESTION.text),
+    'Answer from the task thread.\n> Yes, close it.\n',
+  ]);
+  assert.deepEqual(noticesFor(w, 'close-answer-1-1'), []);
+});
+
+test('Yes by a signal', async () => {
+  const w = noted(itemWorld('close'));
+  const base = {
+    agent: { 'turn-1': turn(CLOSE_QUESTION), 'turn-2': itemDone() },
+    ask: { 'ask-1': SIGNAL_ANSWER, 'ask-1-2': PAGE_ANSWER } as Record<string, AskAnswer | null>,
+  };
+  const first = await driveWorld(w, { ...base, until: 'ask-1-2' });
+  assert.equal(first.end, null);
+  assert.ok(!first.names.includes('turn-2'));
+  assert.ok(!first.names.includes('answer-1-comment'));
+  assert.deepEqual(bodies(w), [questionComment(CLOSE_QUESTION.text)]);
+  assert.deepEqual(w.state.item.issue.labels, ['blocked']);
+  const notices = noticesFor(w, 'close-answer-1-1');
+  assert.equal(notices.length, 1);
+  assert.ok(notices[0]!.includes('Workflows page'));
+  assert.equal(first.names.at(-1), 'close-answer-1-1-notice');
+  const d = await driveWorld(w, { ...base, until: 'item-check-2' }, first.journal);
+  const ask1 = opNamed(d, 'ask-1');
+  const ask2 = opNamed(d, 'ask-1-2');
+  assert.ok(ask1?.op === 'ask' && ask2?.op === 'ask');
+  assert.equal(ask2.name, 'ask-1-2');
+  assert.equal(ask2.title, ask1.title);
+  assert.ok(ask2.title.endsWith(CLOSE_TITLE));
+  assert.deepEqual(ask2.data, ask1.data);
+  assert.equal(d.names.filter((name) => name === 'turn-2').length, 1);
+  const t2 = opNamed(d, 'turn-2');
+  assert.ok(t2?.op === 'agent');
+  assert.ok(t2.brief.includes('Answered on the Workflows page: yes'));
+  assert.ok(t2.brief.includes('Yes, close it.'));
+  assert.ok(!t2.brief.includes('Signal yes.'));
+  const after = bodies(w);
+  assert.equal(after.length, 2);
+  assert.ok(after[1]!.includes('> Yes, close it.'));
+  assert.ok(!after.some((body) => body.includes('Signal yes.')));
+  assert.equal(noticesFor(w, 'close-answer-1-1').length, 1);
+});
+
+test('Two refused close answers get a notice each and a new ask number', async () => {
+  const w = noted(itemWorld('close'));
+  const d = await driveWorld(w, {
+    agent: { 'turn-1': turn(CLOSE_QUESTION), 'turn-2': itemDone() },
+    ask: { 'ask-1': SIGNAL_ANSWER, 'ask-1-2': SIGNAL_ANSWER, 'ask-1-3': PAGE_ANSWER },
+    until: 'item-check-2',
+  });
+  assert.equal(noticesFor(w, 'close-answer-1-1').length, 1);
+  assert.equal(noticesFor(w, 'close-answer-1-2').length, 1);
+  assert.ok(d.names.includes('close-answer-1-2-notice'));
+  assert.ok(d.names.includes('ask-1-3'));
+  const t2 = opNamed(d, 'turn-2');
+  assert.ok(t2?.op === 'agent');
+  assert.ok(t2.brief.includes('Answered on the Workflows page: yes'));
+});
+
+test('Takeover by a signal', async () => {
+  const w = noted(itemWorld('close'));
+  const d = await driveWorld(w, {
+    agent: { 'turn-1': turn(CLOSE_QUESTION), 'turn-2': itemDone() },
+    ask: { 'ask-1': { choice: 'take over', answeredBy: 't3 workflow signal' } },
+  });
+  const record = await readRecord(w.keys, RUN_ID);
+  assert.equal(record?.takeover, true);
+  assert.equal(record?.stopCode, 'takeover');
+  assert.deepEqual(d.end, { outcome: 'stopped', reason: TAKEN_OVER });
+  assert.ok(d.names.includes('takeover-record'));
+  assert.ok(d.names.includes('takeover-comment'));
+  assert.ok(!d.names.includes('close-answer-1-1-notice'));
+  assert.equal(d.names.filter((name) => name === 'turn-2').length, 1);
+});
+
+test('a withdrawn close question ends with question-withdrawn', async () => {
+  const w = noted(itemWorld('close'));
+  const d = await driveWorld(w, {
+    agent: { 'turn-1': turn(CLOSE_QUESTION) },
+    ask: { 'ask-1': null },
+  });
+  assert.deepEqual(d.end, { outcome: 'stopped', reason: 'question not answered' });
+  assert.equal((await readRecord(w.keys, RUN_ID))?.stopCode, 'question-withdrawn');
+  assert.deepEqual(bodies(w), [questionComment(CLOSE_QUESTION.text)]);
+  assert.deepEqual(w.state.item.issue.labels, ['blocked']);
+  assert.ok(!d.names.includes('answer-1-comment'));
+  assert.ok(!d.names.includes('question-1-release'));
+  assert.ok(d.names.includes('ask-1'));
+});
+
+test('Close check', async () => {
+  const w = noted(itemWorld('close'));
+  const d = await driveWorld(w, {
+    agent: { 'turn-1': turn(CLOSE_CHECK), 'turn-2': itemDone() },
+    ask: { 'ask-1': SIGNAL_ANSWER },
+    until: 'item-check-2',
+  });
+  const ask = opNamed(d, 'ask-1');
+  assert.ok(ask?.op === 'ask');
+  assert.equal(ask.title, 'Question from o/r#7 attempt 1');
+  assert.ok(!ask.title.endsWith(CLOSE_TITLE));
+  assert.ok(d.names.includes('answer-1-comment'));
+  assert.ok(d.names.includes('question-1-release'));
+  assert.deepEqual(bodies(w), [questionComment(CLOSE_CHECK.text), 'Answer from the task thread.\n> Signal yes.\n']);
+  const t2 = opNamed(d, 'turn-2');
+  assert.ok(t2?.op === 'agent');
+  assert.ok(t2.brief.includes('Answered on the Workflows page: no'));
+  assert.ok(!t2.brief.includes('Answered on the Workflows page: yes'));
+  assert.deepEqual(noticesFor(w, 'close-answer-1-1'), []);
+});
+
+test('a close question in a planning item is ordinary', async () => {
+  const w = noted(itemWorld('planning'));
+  const d = await driveWorld(w, {
+    agent: { 'turn-1': turn(CLOSE_QUESTION), 'turn-2': itemDone() },
+    ask: { 'ask-1': SIGNAL_ANSWER },
+    until: 'item-check-2',
+  });
+  const ask = opNamed(d, 'ask-1');
+  assert.ok(ask?.op === 'ask');
+  assert.equal(ask.title, 'Question from o/r#7 attempt 1');
+  assert.ok(!ask.title.endsWith(CLOSE_TITLE));
+  assert.ok(d.names.includes('answer-1-comment'));
+  assert.deepEqual(bodies(w), [questionComment(CLOSE_QUESTION.text), 'Answer from the task thread.\n> Signal yes.\n']);
+  const t2 = opNamed(d, 'turn-2');
+  assert.ok(t2?.op === 'agent');
+  assert.ok(t2.brief.includes('Answered on the Workflows page: no'));
+  assert.deepEqual(noticesFor(w, 'close-answer-1-1'), []);
+});
+
+test('a close question in a task is ordinary', async () => {
+  const w = noted(runWorld());
+  const d = await driveWorld(w, {
+    agent: { 'turn-1': turn(CLOSE_QUESTION) },
+    ask: { 'ask-1': SIGNAL_ANSWER },
+    until: 'guard-2-1',
+  });
+  const ask = opNamed(d, 'ask-1');
+  assert.ok(ask?.op === 'ask');
+  assert.equal(ask.title, 'Question from o/r#7 attempt 1');
+  assert.ok(!ask.title.endsWith(CLOSE_TITLE));
+  assert.ok(d.names.includes('answer-1-comment'));
+  assert.deepEqual(bodies(w), [questionComment(CLOSE_QUESTION.text), 'Answer from the task thread.\n> Signal yes.\n']);
+  assert.deepEqual(noticesFor(w, 'close-answer-1-1'), []);
 });
 
 test('waiting for checks in an item run waits on the run turn channel', async () => {

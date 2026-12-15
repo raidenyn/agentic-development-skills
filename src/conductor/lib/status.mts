@@ -238,9 +238,11 @@ function choiceName(choice: unknown): string | null {
   return typeof value === 'string' ? value : null;
 }
 
-/** A question as the commands read it: the wait's name and the choices it offers. */
+/** A question as the commands read it: the wait's name, its title and the choices it offers. */
 export interface OpenQuestion {
   name: string;
+  /** The ask's title, which ends with `CLOSE_TITLE` for a close run's consent question; empty when absent. */
+  title: string;
   choices: string[];
 }
 
@@ -253,7 +255,8 @@ export async function openQuestion(t3: Caller, runId: string): Promise<OpenQuest
   if (found === undefined || typeof found.name !== 'string' || found.name === '') return null;
   const raw: unknown[] = Array.isArray(found.request?.choices) ? found.request.choices : [];
   const choices = raw.map(choiceName).filter((choice): choice is string => choice !== null);
-  return { name: found.name, choices };
+  const title = typeof found.request?.title === 'string' ? found.request.title : '';
+  return { name: found.name, title, choices };
 }
 
 /** The line a parked task or a taken-over one makes in the status text. */

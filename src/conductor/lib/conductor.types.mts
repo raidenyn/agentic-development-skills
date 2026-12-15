@@ -1279,7 +1279,10 @@ export interface AskAnswer {
   reason?: string;
   /** Who answered, as the engine labels it: a client, a thread title or `t3 workflow signal`; never checked. */
   answeredBy?: string;
-  /** The session a page answer records; never checked, and kept in the journal beside `answeredBy`. */
+  /**
+   * The session a page answer records, kept in the journal beside `answeredBy`. It sets the answer's page line, and
+   * a close question's answer counts only when it is present; it never decides an ordinary parked answer.
+   */
   answeredBySession?: string;
 }
 export interface Standing {

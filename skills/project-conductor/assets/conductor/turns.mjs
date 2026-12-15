@@ -7,6 +7,7 @@ import {
   addBlockedLabel,
   boardOurs,
   claimHolds,
+  CLOSE_TITLE,
   decideAnswerLabel,
   LABEL_NOTE,
   LOST_OWNERSHIP,
@@ -16,6 +17,7 @@ import {
   postAnswer,
   postQuestion,
   postTakeover,
+  isCloseQuestion,
   questionNeed,
   readBlocked,
   replayBlocked,
@@ -41,6 +43,7 @@ export const CLOSED_UNMERGED = 'the pull request was closed without merging';
 const CHANNEL_TIMEOUT = '24 hours';
 const NO_REASON = 'no reason given';
 const IDLE_LOOKS = 30;
+const PAGE_NEED = 'an answer on the Workflows page';
 
 export const isEnd = (r) => 'outcome' in r;
 
@@ -402,19 +405,19 @@ function questionClip(phase, text) {
 }
 
 /** The notice's own guarded step: the board must still name this server; a failed send is not the run's failure. */
-function* questionNoticeStep(ctx, q, post, label) {
+function* questionNoticeStep(ctx, name, reason, need, text) {
   const { deps, facts, runId, board } = ctx;
-  yield* step(`question-${ctx.ask}-notice`, async (io) => {
+  yield* step(name, async (io) => {
     if (!(await boardOurs(deps, facts))) return { sent: 'not ours' };
     const values = {
       repo: facts.repo,
       issue: String(facts.issue),
       attempt: String(facts.attempt),
-      need: questionNeed(post, label),
-      textQuoted: parkedText(q),
+      need,
+      textQuoted: text,
     };
     try {
-      return { sent: await notify(deps, io.store, board, runId, `question-${ctx.ask}`, values) };
+      return { sent: await notify(deps, io.store, board, runId, reason, values) };
     } catch {
       return { sent: 'failed' };
     }
@@ -444,7 +447,13 @@ function* questionHandshake(ctx, q) {
   const label = yield* questionLabelStep(ctx, target, post, foreign, recorded);
   // A refused ownership write does not fail the run: the notice and the ask still follow, and the answer turn is kept
   // from running on a label this run could not release.
-  yield* questionNoticeStep(ctx, q, post, label);
+  yield* questionNoticeStep(
+    ctx,
+    `question-${ctx.ask}-notice`,
+    `question-${ctx.ask}`,
+    questionNeed(post, label),
+    parkedText(q),
+  );
   return { lost: label.lost ?? null, label: label.label };
 }
 
@@ -467,24 +476,54 @@ function* answerHandshake(ctx, answer) {
   });
 }
 
+/** Whether a question is a close run's consent question: only an answer on the Workflows page counts. */
+function isConsent(ctx, q) {
+  return ctx.facts.item === 'close' && isCloseQuestion(q.text);
+}
+
+/** The ask's title: a consent question's ends with `CLOSE_TITLE`, by which the CLI refuses an answer to it. */
+function askTitle(ctx, consent) {
+  const base = `Question from ${ctx.facts.launchKey}`;
+  return consent ? `${base}: ${CLOSE_TITLE}` : base;
+}
+
+/** The ask's data: the question text (uncut in an item run) and its parked reason, or null. */
+function askData(ctx, q) {
+  return {
+    question: questionClip(ctx.phase, q.text),
+    parked: q.parked === undefined ? null : questionClip(ctx.phase, q.parked),
+  };
+}
+
+/** The board thread's notice of an answer to a close question that did not come from the Workflows page. */
+function* closeAnswerNotice(ctx, answer, k) {
+  const reason = `close-answer-${ctx.ask}-${k}`;
+  yield* questionNoticeStep(ctx, `${reason}-notice`, reason, PAGE_NEED, clip(answer));
+}
+
 /**
  * The six steps of "Owner question on the issue", then the answer's handshake. The label is released by
  * `releaseQuestion`, after a take-over is recorded so an interruption never leaves the label released without its record.
+ * A close run's consent question asks again as `ask-<n>-<k>` after an answer without a session, with one notice each.
  */
 function* routeQuestion(ctx, q) {
   const handshake = yield* questionHandshake(ctx, q);
-  const a = yield* ask({
-    name: `ask-${ctx.ask}`,
-    title: `Question from ${ctx.facts.launchKey}`,
-    choices: [{ value: 'answer', requireReason: true }, 'take over'],
-    data: {
-      question: questionClip(ctx.phase, q.text),
-      parked: q.parked === undefined ? null : questionClip(ctx.phase, q.parked),
-    },
-  });
-  if (a === null) return null;
-  if (a.choice === 'answer') yield* answerHandshake(ctx, a.reason ?? '');
-  return [a, handshake];
+  const consent = isConsent(ctx, q);
+  const title = askTitle(ctx, consent);
+  const data = askData(ctx, q);
+  const choices = [{ value: 'answer', requireReason: true }, 'take over'];
+  for (let k = 1; ; k++) {
+    const name = k === 1 ? `ask-${ctx.ask}` : `ask-${ctx.ask}-${k}`;
+    const a = yield* ask({ name, title, choices, data });
+    if (a === null) return null;
+    if (a.choice !== 'answer') return [a, handshake];
+    if (consent && a.answeredBySession === undefined) {
+      yield* closeAnswerNotice(ctx, a.reason ?? '', k);
+      continue;
+    }
+    yield* answerHandshake(ctx, a.reason ?? '');
+    return [a, handshake];
+  }
 }
 
 /** The label's release step: a refused ownership write stops the run before the answer turn. */
@@ -551,8 +590,9 @@ export function* questionRoute(s, phase, q) {
   if (takeover) yield* acceptedTakeover(s);
   if (!(yield* releaseQuestion(ctx, handshake))) return { outcome: 'stopped', reason: LOST_RELEASE };
   if (a.choice !== 'answer' && !takeover) return yield* stopRun(s.runId, 'question not answered', 'question-withdrawn');
-  // The engine's label is kept, never checked: any answer resumes a parked question (design D10). `answeredBy` and
-  // `answeredBySession` stay in the `ask` step's journal, which is the engine's answer as it delivered it.
+  // The engine's label is kept, never checked: any answer resumes an ordinary parked question (design D10).
+  // `answeredBy` stays in the `ask` step's journal, never checked; `answeredBySession` sets the answer's page line
+  // and lets a close question's answer count.
   const answer = {
     question: q.text,
     answer: a.reason ?? '',

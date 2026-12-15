@@ -217,7 +217,7 @@ function choiceName(choice) {
   return typeof value === 'string' ? value : null;
 }
 
-/** A question as the commands read it: the wait's name and the choices it offers. */
+/** A question as the commands read it: the wait's name, its title and the choices it offers. */
 
 /** The run's open question, with the choices it offers; null when it has none. A failed call throws. */
 export async function openQuestion(t3, runId) {
@@ -228,7 +228,8 @@ export async function openQuestion(t3, runId) {
   if (found === undefined || typeof found.name !== 'string' || found.name === '') return null;
   const raw = Array.isArray(found.request?.choices) ? found.request.choices : [];
   const choices = raw.map(choiceName).filter((choice) => choice !== null);
-  return { name: found.name, choices };
+  const title = typeof found.request?.title === 'string' ? found.request.title : '';
+  return { name: found.name, title, choices };
 }
 
 /** The line a parked task or a taken-over one makes in the status text. */
