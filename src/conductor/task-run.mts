@@ -23,6 +23,7 @@ import {
 import { transitionSpec, withEstablished } from './lib/snapshot.mts';
 import {
   failReason,
+  firstTurn,
   guardOnce,
   guardStop,
   guardTurn,
@@ -310,37 +311,12 @@ function* planRoutes(s: RunState, result: StepResult): Generator<Op, RunEnd, unk
   return yield* applyTurn(s, check, head);
 }
 
-/** After the plan turn: a stop, the Run thread, then the failure, the invalid result or the route. */
-function* afterPlanTurn(s: RunState, out: AgentOutcome<unknown>): Generator<Op, RunEnd, unknown> {
-  const id = out.threadId;
-  const failure = `the plan turn failed: ${failReason(out)}`;
-  const stopped = stoppedReason(out);
-  if (stopped !== null) return yield* stopRun(s.runId, `${stopped} (thread ${id ?? 'unknown'})`, 'thread-stopped');
-  if (id === undefined)
-    return yield* stopRun(
-      s.runId,
-      out.outcome === 'failed' ? failure : 'the plan turn returned no thread',
-      'turn-failed',
-    );
-  s.thread = out.thread;
-  s.threadId = id;
-  const ended = yield* transition(s, 'run-thread', 'run-thread', id);
-  if (ended !== null) return ended;
-  if (out.outcome === 'failed') return yield* stopRun(s.runId, `${failure} (thread ${id})`, 'turn-failed');
-  const result = validateResult(out.value, 'plan');
-  if (!result.ok) return yield* stopRun(s.runId, `${result.reason} (thread ${id})`, 'turn-failed');
-  return yield* planRoutes(s, result.value);
-}
-
 /** `guard-1-1`, the plan turn `turn-1` (or the item run), and what follows it. */
 function* planTurn(s: RunState): Generator<Op, RunEnd, unknown> {
   if (s.facts!.item !== undefined) return yield* itemRun(s);
-  s.turn = 1;
-  const g = yield* guardTurn(s, { brief: 'start' });
-  if (g.kind === 'taken-over') return yield* stopRun(s.runId, TAKEN_OVER, 'takeover');
-  if (g.kind !== 'turn') return yield* stopRun(s.runId, guardStop(g), 'guard');
-  const out = yield* agent(planTurnOp(s, g));
-  return yield* afterPlanTurn(s, out);
+  const first = yield* firstTurn(s, 'plan', { brief: 'start' });
+  if ('ended' in first) return first.ended;
+  return yield* planRoutes(s, first.result);
 }
 
 /** What one prelaunch pass decided: the run is past its launch, the proof refused, or the proof it found. */

@@ -174,6 +174,20 @@ test('Item done with the issue open', async () => {
   assert.equal((await readRecord(w.keys, RUN_ID))?.stopCode, 'check-failed');
 });
 
+test('a failed first item turn with a thread records Run thread and ends turn-failed', async () => {
+  const w = itemWorld('planning');
+  const d = await driveWorld(w, {
+    agent: {
+      'turn-1': { outcome: 'failed', reason: 'crashed', thread: { id: THREAD }, threadId: THREAD },
+    },
+  });
+  assert.deepEqual(d.names, [...CLAIM, 'guard-1-1', 'turn-1', 'run-thread', 'stop-record']);
+  assert.deepEqual(d.end, { outcome: 'stopped', reason: `the item turn failed: crashed (thread ${THREAD})` });
+  assert.deepEqual(w.state.item.fields.runThread, { text: THREAD });
+  const record = await readRecord(w.keys, RUN_ID);
+  assert.equal(record?.stopCode, 'turn-failed');
+});
+
 test('Item done after the owner closed the issue', async () => {
   const w = closedInTurn(itemWorld('planning'), 'NOT_PLANNED');
   const d = await driveWorld(w, { agent: { 'turn-1': itemDone() } });

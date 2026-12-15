@@ -167,6 +167,41 @@ export function planTurnOp(s, g) {
   };
 }
 
+/**
+ * A first turn of a plan or item run: `guard-1-1`, `turn-1`, then the shared stop, missing-thread, Run thread,
+ * failure and validation sequence. Run thread is written before a failure or a valid result is routed.
+ */
+export function* firstTurn(s, phase, spec) {
+  s.turn = 1;
+  const g = yield* guardTurn(s, spec);
+  if (g.kind === 'taken-over') return { ended: yield* stopRun(s.runId, TAKEN_OVER, 'takeover') };
+  if (g.kind !== 'turn') return { ended: yield* stopRun(s.runId, guardStop(g), 'guard') };
+  const out = yield* agent(planTurnOp(s, g));
+  const id = out.threadId;
+  const failure = `the ${phase} turn failed: ${failReason(out)}`;
+  const stopped = stoppedReason(out);
+  if (stopped !== null) {
+    return { ended: yield* stopRun(s.runId, `${stopped} (thread ${id ?? 'unknown'})`, 'thread-stopped') };
+  }
+  if (id === undefined) {
+    return {
+      ended: yield* stopRun(
+        s.runId,
+        out.outcome === 'failed' ? failure : `the ${phase} turn returned no thread`,
+        'turn-failed',
+      ),
+    };
+  }
+  s.thread = out.thread;
+  s.threadId = id;
+  const ended = yield* transition(s, 'run-thread', 'run-thread', id);
+  if (ended !== null) return { ended };
+  if (out.outcome === 'failed') return { ended: yield* stopRun(s.runId, `${failure} (thread ${id})`, 'turn-failed') };
+  const result = validateResult(out.value, phase);
+  if (!result.ok) return { ended: yield* stopRun(s.runId, `${result.reason} (thread ${id})`, 'turn-failed') };
+  return { result: result.value };
+}
+
 /** The ledger a guard judges on: a restart's guard reads the label events while its `blocked` is its own. */
 async function guardLedgerOf(s, io) {
   return s.restart === null
