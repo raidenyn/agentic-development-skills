@@ -28,7 +28,7 @@ import { CommandError } from './github.mjs';
 import { keeper, keeperFolder, keeperModel, organize } from './keeper.mjs';
 import { loadTemplates } from './messages.mjs';
 import { resolveCell } from './models.mjs';
-import { attempt as attemptOp, awaitEnd, isFailure, sleep, startRun } from './ops.mjs';
+import { attempt as attemptOp, isFailure, listRuns, sleep, startRun } from './ops.mjs';
 import { ensureBlocked, notify, readTakeovers } from './owner.mjs';
 import { stillOurs } from './preflight.mjs';
 import { readProjectEntry } from './projects.mjs';
@@ -270,9 +270,15 @@ function itemRef(ctx, item) {
 
 const assignedTo = (item, agent) => item.content.assignees.nodes.some((node) => node.login === agent);
 
-/** The assignees other than the agent, each once. */
+/** The assignees other than the agent, sorted, so two sets compare by identity and not by count. */
 const othersOf = (item, agent) =>
-  item.content.assignees.nodes.map((node) => node.login).filter((login) => login !== agent);
+  item.content.assignees.nodes
+    .map((node) => node.login)
+    .filter((login) => login !== agent)
+    .sort();
+
+/** Whether two assignee sets hold the same identities. */
+const sameOthers = (a, b) => a.length === b.length && a.every((login, i) => login === b[i]);
 
 /** Whether the item's one-page read shows `blocked`, whatever its case. */
 function hasBlocked(item) {
@@ -337,7 +343,8 @@ function* restartCommentStep(run, reason) {
     if (!assignedTo(fresh, read.agent)) throw new CommandError(CHANGED);
     const comments = await readComments(ctx.deps, repo, issue);
     if (comments === null) throw new CommandError('the issue comments cannot be read');
-    if (restartCommentOf(comments, attempt) !== null) return 'skipped';
+    const mine = comments.filter((c) => c.author === read.agent);
+    if (restartCommentOf(mine, attempt) !== null) return 'skipped';
     const templates = await loadTemplates(ctx.deps.readFile, ctx.deps.templatesDir);
     await postComment(
       ctx.deps,
@@ -346,7 +353,13 @@ function* restartCommentStep(run, reason) {
       renderRestartComment(templates['restart-comment'], attempt, previous, reason),
     );
     const after = await readComments(ctx.deps, repo, issue);
-    if (after === null || restartCommentOf(after, attempt) === null) {
+    if (
+      after === null ||
+      restartCommentOf(
+        after.filter((c) => c.author === read.agent),
+        attempt,
+      ) === null
+    ) {
       throw new CommandError('the restart comment could not be read back');
     }
     return 'written';
@@ -378,14 +391,14 @@ function* unassignStep(run) {
   const item = read.item;
   const repo = item.content.repository.nameWithOwner;
   const issue = item.content.number;
-  const before = othersOf(item, read.agent).length;
+  const before = othersOf(item, read.agent);
   return yield* guardedWrite(
     ctx,
     read,
     `${tag} step4`,
     (fresh) => {
       if (!assignedTo(fresh, read.agent)) return 'skip';
-      return othersOf(fresh, read.agent).length === before ? 'write' : 'refuse';
+      return sameOthers(othersOf(fresh, read.agent), before) ? 'write' : 'refuse';
     },
     () => removeAgent(ctx.deps.gh, repo, issue, read.agent),
     () => readBack(ctx.deps.gh, itemRef(ctx, item), (shown) => !assignedTo(shown, read.agent), 'assignee'),
@@ -447,7 +460,8 @@ function* keepPhaseStep(run) {
     `${tag} step7`,
     (fresh) => {
       const now = fresh.runPhase?.name ?? null;
-      if (now === null) return 'write';
+      // An empty phase was written as plan; a phase the owner cleared since the read is never replaced.
+      if (now === null) return before === null ? 'write' : 'refuse';
       return now === before ? 'skip' : 'refuse';
     },
     () => setOption(ctx.deps.gh, { itemId: item.id, projectId: ctx.board.ref.id }, ids.runPhase, ids.plan),
@@ -482,14 +496,14 @@ function* assignStep(run) {
   const item = read.item;
   const repo = item.content.repository.nameWithOwner;
   const issue = item.content.number;
-  const before = othersOf(item, read.agent).length;
+  const before = othersOf(item, read.agent);
   return yield* guardedWrite(
     ctx,
     read,
     `${tag} step9`,
     (fresh) => {
       if (assignedTo(fresh, read.agent)) return 'skip';
-      return othersOf(fresh, read.agent).length === before ? 'write' : 'refuse';
+      return sameOthers(othersOf(fresh, read.agent), before) ? 'write' : 'refuse';
     },
     () => assignAgent(ctx.deps.gh, repo, issue, read.agent),
     () => readBack(ctx.deps.gh, itemRef(ctx, item), (shown) => assignedTo(shown, read.agent), 'assignee'),
@@ -510,8 +524,9 @@ function* claimedBranch(ctx, read, tag) {
   if (branches === 'ambiguous') return { reason: 'the claimed branch is ambiguous' };
   if (branches.length > 1) return { reason: `several linked branches: ${branches.join(' ')}` };
   if (branches.length === 1) return { branch: branches[0] };
-  // In implement and care a missing claimed branch stops the restart; only plan may name a fresh branch.
-  if ((item.runPhase?.name ?? '') !== 'plan') return { reason: 'the item has no claimed branch to restart' };
+  // In implement and care a missing claimed branch stops the restart; plan (and an empty phase, which plan recovers)
+  // may name a fresh branch.
+  if ((item.runPhase?.name ?? 'plan') !== 'plan') return { reason: 'the item has no claimed branch to restart' };
   const name = branchName({
     number: item.content.number,
     title: item.content.title,
@@ -523,8 +538,11 @@ function* claimedBranch(ctx, read, tag) {
   return isFailure(facts) || facts === null ? { reason: 'the repository cannot be read' } : { branch: name };
 }
 
-/** Step 10: the branch kept, or linked as the claim links one when there is none; another branch is never replaced. */
-function* branchStep(run, branch) {
+/**
+ * Step 10: the branch kept, or linked as the claim links one when there was none; a branch the restart verified and
+ * another writer removed is never recreated, and another branch is never replaced.
+ */
+function* branchStep(run, branch, hadClaim) {
   const { ctx, read, tag } = run;
   const item = read.item;
   const facts = yield* attemptOp(`${tag} step10 repo`, () => repoFacts(ctx, item));
@@ -538,7 +556,7 @@ function* branchStep(run, branch) {
       const names = claimedBranches(fresh, fresh.content.repository.nameWithOwner, true);
       if (names === 'ambiguous' || names.length > 1) return 'refuse';
       if (names.length === 1) return names[0] === branch ? 'skip' : 'refuse';
-      return 'write';
+      return hadClaim ? 'refuse' : 'write';
     },
     () => createBranch(ctx.deps.gh, { ...facts, branch }),
     () =>
@@ -584,15 +602,15 @@ async function oldRunHolds(ctx, io, runId) {
 
 /** What one poll of a thread's state came to: not running, still running, or a state this tick could not read. */
 
-/** Polls the thread once a minute until it no longer reports `running`, or `minutes` have passed. */
+/** Polls the thread once a minute until it no longer reports `running`, within `minutes`, answering the minutes used. */
 function* waitNotRunning(ctx, threadId, tag, minutes) {
   for (let i = 0; i <= minutes; i++) {
     const shown = yield* attemptOp(`${tag}-${i}`, () => threadShow(ctx.deps.t3, threadId));
-    if (isFailure(shown)) return 'unknown';
-    if (shown.status !== 'running') return 'quiet';
+    if (isFailure(shown)) return { state: 'unknown', used: i };
+    if (shown.status !== 'running') return { state: 'quiet', used: i };
     if (i < minutes) yield* sleep({ name: `${tag}-sleep-${i}`, duration: POLL });
   }
-  return 'running';
+  return { state: 'running', used: minutes };
 }
 
 /** The keeper turn that interrupts one still-running thread; false when the turn could not make it. */
@@ -609,16 +627,31 @@ function* interruptThread(ctx, threadId, tag) {
   return outcome.outcome === 'done';
 }
 
-/** The old run cancelled with purpose `restart`, then waited for; `ended` false when it did not end. */
-function* endOldRun(ctx, read, tag) {
+/** The statuses of a run that has ended. */
+const ENDED_STATUSES = ['completed', 'stopped', 'skipped', 'cancelled'];
+
+/** Polls the run list once a minute until `runId` has ended, within `minutes`, answering the minutes it used. */
+function* pollEnd(runId, tag, minutes) {
+  for (let minute = 0; minute <= minutes; minute++) {
+    const runs = yield* listRuns(`${tag} wait-runs-${minute}`, { workflow: TASK_WORKFLOW, statuses: [] });
+    if (Array.isArray(runs) && runs.some((run) => run.id === runId && ENDED_STATUSES.includes(run.status))) {
+      return { ended: true, used: minute };
+    }
+    if (minute < minutes) yield* sleep({ name: `${tag} wait-sleep-${minute}`, duration: POLL });
+  }
+  return { ended: false, used: minutes };
+}
+
+/** The old run cancelled with purpose `restart`, then waited for within `budget`; `used` is its share of the deadline. */
+function* endOldRun(ctx, read, tag, budget) {
   const open = openRun(read);
-  if (open === null) return { cancelled: false, ended: true };
+  if (open === null) return { cancelled: false, ended: true, used: 0 };
   const cancelled = yield* cancelWith(`${tag} cancel`, open.id, 'restart', ctx.deps.nonce(), (io) =>
     oldRunHolds(ctx, io, open.id),
   );
-  if (!cancelled) return { cancelled: false, ended: false };
-  const ended = yield* awaitEnd(`${tag} wait`, { runId: open.id, minutes: MAX_POLLS });
-  return { cancelled: true, ended };
+  if (!cancelled) return { cancelled: false, ended: false, used: 0 };
+  const waited = yield* pollEnd(open.id, `${tag} wait`, budget);
+  return { cancelled: true, ended: waited.ended, used: waited.used };
 }
 
 /** What the old thread's read came to: the live thread, null when it is already gone, or why the restart stops. */
@@ -641,11 +674,12 @@ function* readOldThread(ctx, read, previous, tag) {
 }
 
 /** One wait of step 3's deadline: quiet, still running, or unreadable, each answered with the reason it stops. */
-function* settleThread(ctx, previous, tag, phase) {
-  const state = yield* waitNotRunning(ctx, previous, `${tag} ${phase}`, MAX_POLLS);
-  if (state === 'quiet') return { ok: true };
-  if (state === 'unknown')
+function* settleThread(ctx, previous, tag, phase, budget) {
+  const waited = yield* waitNotRunning(ctx, previous, `${tag} ${phase}`, budget);
+  if (waited.state === 'quiet') return { ok: true };
+  if (waited.state === 'unknown') {
     return { ok: false, reason: `the old thread ${previous} could not be read while it stopped` };
+  }
   return {
     ok: false,
     reason: `the old thread ${previous} is still running${phase === 'after' ? ' after the interrupt' : ''}`,
@@ -656,13 +690,14 @@ function* settleThread(ctx, previous, tag, phase) {
  * The wait of step 3 for a thread that still runs: a thread no unfinished run owns and this step cancelled none is
  * interrupted at once, then waited for; every other one is waited for and never interrupted.
  */
-function* quietOldThread(ctx, read, previous, cancelled, wasRunning, tag) {
-  if (!wasRunning) return { ok: true };
-  if (cancelled || openRun(read) !== null) return yield* settleThread(ctx, previous, tag, 'poll');
+function* quietOldThread(ctx, read, previous, cancelled, wasRunning, tag, budget) {
+  // A cancelled run may leave a turn behind, so its thread is checked again even when the earlier read was quiet.
+  if (!wasRunning && !cancelled) return { ok: true };
+  if (cancelled || openRun(read) !== null) return yield* settleThread(ctx, previous, tag, 'poll', budget);
   if (!(yield* interruptThread(ctx, previous, `${tag} interrupt`))) {
     return { ok: false, reason: `the old thread ${previous} could not be interrupted` };
   }
-  return yield* settleThread(ctx, previous, tag, 'after');
+  return yield* settleThread(ctx, previous, tag, 'after', budget);
 }
 
 /**
@@ -675,11 +710,11 @@ function* oldThreadStep(run, comment, branch) {
   const old = yield* readOldThread(ctx, read, previous, tag);
   if (!old.ok) return old;
   const worktree = yield* findWorktree(ctx, read, branch, old.live, tag);
-  const ended = yield* endOldRun(ctx, read, tag);
+  const ended = yield* endOldRun(ctx, read, tag, MAX_POLLS);
   if (!ended.ended) return { ok: false, reason: `the old run did not end within ${MAX_POLLS} minutes` };
   if (old.live === null) return { ok: true, previous: previous === '' ? null : previous, worktree };
   const wasRunning = old.live.status === 'running' || old.live.activeRunId !== null;
-  const quiet = yield* quietOldThread(ctx, read, previous, ended.cancelled, wasRunning, tag);
+  const quiet = yield* quietOldThread(ctx, read, previous, ended.cancelled, wasRunning, tag, MAX_POLLS - ended.used);
   if (!quiet.ok) return quiet;
   const archived = yield* organize(ctx, previous, 'archive');
   if (isFailure(archived)) return { ok: false, reason: `the old thread could not be archived: ${archived.failed}` };
@@ -697,8 +732,10 @@ function* competingTakeover(run, oldRunId, markBefore) {
     const comments = await readComments(ctx.deps, repo, issue);
     if (comments === null) return 'the issue comments could not be read before the claim reset';
     const seen = readTakeovers(comments.filter((c) => c.author === read.agent));
-    if (seen.some((t) => t.attempt === attempt && !snapshot.includes(t.id))) {
-      return 'a takeover record for this attempt appeared after the restart began';
+    // A takeover of the attempt being restarted or of the claim it replaces is the owner's competing decision.
+    const competing = [attempt, attempt - 1];
+    if (seen.some((t) => competing.includes(t.attempt) && !snapshot.includes(t.id))) {
+      return 'a takeover record for this claim appeared after the restart began';
     }
     if (oldRunId === null) return null;
     const record = await readRecord(io.store, oldRunId);
@@ -720,7 +757,7 @@ function recordOfRun(read, runId) {
 }
 
 /** Steps 4 to 10, each skipped when its state already holds; `includeUnassign` is false once Attempt is `n`. */
-function* resetSteps(run, branch, includeUnassign) {
+function* resetSteps(run, branch, includeUnassign, hadClaim) {
   const steps = [];
   if (includeUnassign) steps.push(() => unassignStep(run));
   steps.push(
@@ -729,7 +766,7 @@ function* resetSteps(run, branch, includeUnassign) {
     () => keepPhaseStep(run),
     () => setStatusStep(run),
     () => assignStep(run),
-    () => branchStep(run, branch),
+    () => branchStep(run, branch, hadClaim),
   );
   for (const step of steps) {
     const outcome = yield* step();
@@ -915,11 +952,12 @@ export function* labelDecision(ctx, item, commentId) {
   const tag = `restart label ${issueName(item)} ${commentId} ${boardKey(ctx.board.ref.url)}`;
   const value = yield* attemptOp(`${tag} label`, async () => {
     if (!(await stillOurs(ctx.deps, ctx.board.ref.id))) return 'kept';
-    const [labels, events] = await Promise.all([
+    // One read of all three: no read of the label's facts sits between the other reads and the removal.
+    const [comments, labels, events] = await Promise.all([
+      readComments(ctx.deps, repo, issue),
       readAllLabels(ctx.deps.gh, repo, issue),
       readLabelEvents(ctx.deps, repo, issue),
     ]);
-    const comments = await readComments(ctx.deps, repo, issue);
     const comment = comments?.find((c) => c.id === commentId);
     if (comment === undefined) return 'kept';
     if (restartLabelDecision({ comments, labels, events }, comment, read.agent) !== 'remove') return 'kept';
@@ -1082,7 +1120,8 @@ function* resumeRow(run) {
   const branch = run.branch;
   if (branch === undefined)
     return reportOf(ctx, read.item, attempt, command, 'stopped', 'the claimed branch was not read');
-  const oldRunId = openRun(read)?.id ?? null;
+  // The old claim's run: the open one, else the current claim's record, whose owner marks are compared after the end.
+  const oldRunId = openRun(read)?.id ?? currentClaim(read)?.runId ?? null;
   const markBefore = oldRunId === null ? false : ownerMarked(recordOfRun(read, oldRunId));
   const comment = restartCommentOf(read.comments ?? [], attempt);
   const old = yield* oldThreadStep(run, comment, branch);
@@ -1094,7 +1133,9 @@ function* resumeRow(run) {
     });
   }
   const includeUnassign = !searchesNow(read, attempt);
-  if ((yield* resetSteps(run, branch, includeUnassign)) === 'failed') {
+  const claimed = claimedBranches(read.item, read.item.content.repository.nameWithOwner, true);
+  const hadClaim = Array.isArray(claimed) && claimed.length > 0;
+  if ((yield* resetSteps(run, branch, includeUnassign, hadClaim)) === 'failed') {
     return reportOf(ctx, read.item, attempt, command, 'stopped', 'a restart write was refused', {
       previousThread: old.previous ?? undefined,
     });
@@ -1202,7 +1243,9 @@ function ownerBounds(run) {
   if (isPlanningItem(item)) return 'an item run is never restarted';
   const max = ctx.settings.maxAttempts;
   if (max !== null && attempt > max) return `Attempt ${attempt} is beyond maxAttempts ${max}`;
-  const current = attemptOf(item);
+  // The raw Attempt, never the launch key's default: an empty Attempt has no attempt to restart.
+  const current = item.attempt?.number ?? null;
+  if (current === null) return 'Attempt is empty';
   return attempt === current || attempt === current + 1
     ? null
     : `Attempt is ${current}, so attempt ${attempt} cannot be restarted`;
@@ -1310,33 +1353,52 @@ export function* restartGate(ctx, item) {
     return;
   }
   const built = yield* restartRead(ctx, read, attempt, `gate ${issueName(item)} ${attempt}`);
-  if (restartRow(built) !== 1) {
-    note(ctx, `${issueName(item)}: only a fresh restart begins automatically; ${command}`);
-    return;
-  }
+  const row = restartRow(built);
+  // The restart gap is read beside the stops so the exhaustion stop can name it; the gap itself is step 7.
   const availability = yield* availabilityGap(ctx, `gate ${issueName(item)} ${attempt}`);
-  const exhausted = exhaustedReason(item, ctx.settings.maxAttempts);
-  if (exhausted !== null) {
-    // The stop's own recheck of the run's pause: a run that resumed or got a retry is never cancelled.
-    yield* stopExhausted(ctx, item);
-    const report = reportOf(ctx, item, attempt, command, 'stopped', exhausted);
-    if (availability !== null) note(ctx, `${issueName(item)}: ${availability}`);
-    yield* restartNotice(ctx, read, report);
-    return;
-  }
+  if (yield* gateStops(ctx, read, item, attempt, command, availability)) return;
   if (availability !== null) {
     note(ctx, `${issueName(item)}: the restart is not made: ${availability}`);
     yield* restartNotice(ctx, read, reportOf(ctx, item, attempt, command, 'reported', availability));
     return;
   }
-  const held = preconditions(read);
-  if (held !== null) {
-    yield* writeStop(ctx, item, held, command, 'Restart');
-    const report = reportOf(ctx, item, attempt, command, 'stopped', held);
-    yield* restartNotice(ctx, read, report);
+  if (row !== 1) {
+    yield* reportNonFresh(ctx, read, item, attempt, command, row);
     return;
   }
   yield* restart(ctx, item, attempt, 'gate');
+}
+
+/** The gate's steps 5 and 6: the attempts-used-up stop first, then the preconditions, each reporting the gap too. */
+function* gateStops(ctx, read, item, attempt, command, availability) {
+  const exhausted = exhaustedReason(item, ctx.settings.maxAttempts);
+  const held = exhausted === null ? preconditions(read) : null;
+  if (exhausted !== null) {
+    // The stop's own recheck of the run's pause: a run that resumed or got a retry is never cancelled.
+    yield* stopExhausted(ctx, item);
+  } else if (held !== null) {
+    yield* writeStop(ctx, item, held, command, 'Restart');
+  } else {
+    return false;
+  }
+  const report = reportOf(ctx, item, attempt, command, 'stopped', exhausted ?? held ?? '');
+  if (availability !== null) note(ctx, `${issueName(item)}: ${availability}`);
+  yield* restartNotice(ctx, read, report);
+  return true;
+}
+
+/** A row that is not the fresh one, reported as the row's state; only a fresh restart begins automatically. */
+function* reportNonFresh(ctx, read, item, attempt, command, row) {
+  const outcome = row === 2 ? 'pending' : row === 4 ? 'already' : 'stopped';
+  const reason =
+    row === 2
+      ? 'an unfinished run finishes the restart'
+      : row === 4
+        ? `attempt ${attempt} was already restarted`
+        : 'more than one live thread has the new launch key';
+  note(ctx, `${issueName(item)}: only a fresh restart begins automatically; ${command}`);
+  const report = reportOf(ctx, item, attempt, command, outcome, reason, { runId: openRun(read)?.id });
+  if (outcome === 'stopped') yield* restartNotice(ctx, read, report);
 }
 
 // ---- Stuck and the unfinished restart ----

@@ -98,15 +98,33 @@ function runIdOf(stdout) {
   return stdout.trim().split(/\s+/).at(-1) ?? '';
 }
 
-/** The board results a finished tick recorded, or null while its run has not ended or its result cannot be read. */
-async function finishedTick(deps, runId) {
+/** What one read of a started run says: still going, ended (with its results when readable), or asking the owner. */
+
+/** One read of a run as `restart` waits on it. */
+async function runWait(deps, runId) {
+  let view;
   try {
-    const view = await runView(deps.t3, runId);
-    if (!ENDED.includes(view.status)) return null;
-    return Array.isArray(view.result) ? view.result : [];
+    view = await runView(deps.t3, runId);
   } catch {
-    return null;
+    return { kind: 'running' };
   }
+  if (!ENDED.includes(view.status)) {
+    // A run that waits anywhere but for its board's pool is asking the owner, and the command stops waiting.
+    return view.status === 'waiting' && !(view.detail ?? '').startsWith('queue ')
+      ? { kind: 'asked' }
+      : { kind: 'running' };
+  }
+  return { kind: 'ended', results: Array.isArray(view.result) ? view.result : null };
+}
+
+/** The restart report of a tick's results for the requested item, or null when it names none. */
+function reportOfResults(results, request) {
+  const found = (results ?? []).map((result) => result.restart).find((report) => report !== undefined);
+  return found !== undefined &&
+    found.issue.toLowerCase() === `${request.repo}#${request.issue}`.toLowerCase() &&
+    found.attempt === request.attempt
+    ? found
+    : (found ?? null);
 }
 
 /** The command that makes this restart again, as the reports print it. */
@@ -114,16 +132,29 @@ function commandOf(board, request) {
   return `cli.mjs restart --board ${board} ${request.repo}#${request.issue} attempt ${request.attempt}`;
 }
 
-/** The final report the tick recorded for the item: its restart line, or the absence of one. */
-function printFinal(deps, results, board, request) {
-  const report = results.map((result) => result.restart).find((found) => found !== undefined);
-  if (report !== undefined) {
-    deps.out(restartLine(report));
-    return;
+/** The pending report: the run that still finishes the restart, and the command that makes it again. */
+function pendingLine(board, request, runId) {
+  return `restart ${request.repo}#${request.issue} attempt ${request.attempt}: pending, the run ${runId} has not finished; ${commandOf(board, request)}`;
+}
+
+/** The final report of a restart, or the line that says the tick reported nothing for the item. */
+function finalLine(board, request, report) {
+  if (report !== null) return restartLine(report);
+  return `restart ${request.repo}#${request.issue} attempt ${request.attempt}: the tick reports nothing for this item; ${commandOf(board, request)}`;
+}
+
+/**
+ * Waits for one started run up to the restart deadline: its final results, or null when it asked, ended without a
+ * readable result, or the ten minutes passed.
+ */
+async function waitRun(deps, runId) {
+  for (let minute = 0; minute <= RESTART_WAIT_MINUTES; minute++) {
+    const wait = await runWait(deps, runId);
+    // A run that ended, or one that waits for an answer, ends the wait; asking is reported as pending by the caller.
+    if (wait.kind === 'ended' || wait.kind === 'asked') return wait;
+    if (minute < RESTART_WAIT_MINUTES) await deps.sleep(RESTART_POLL_MS);
   }
-  deps.out(
-    `restart ${request.repo}#${request.issue} attempt ${request.attempt}: the tick reports nothing for this item; ${commandOf(board, request)}`,
-  );
+  return { kind: 'running' };
 }
 
 /**
@@ -154,17 +185,18 @@ async function runRestart(values, positionals, deps) {
     deps.out(r.stdout.trim());
     return 0;
   }
-  for (let minute = 0; minute <= RESTART_WAIT_MINUTES; minute++) {
-    const results = await finishedTick(deps, runId);
-    if (results !== null) {
-      printFinal(deps, results, board, request);
-      return 0;
-    }
-    if (minute < RESTART_WAIT_MINUTES) await deps.sleep(RESTART_POLL_MS);
+  const tick = await waitRun(deps, runId);
+  if (tick.kind !== 'ended' || tick.results === null) {
+    deps.out(pendingLine(board, request, runId));
+    return 0;
   }
-  deps.out(
-    `restart ${request.repo}#${request.issue} attempt ${request.attempt}: pending, the tick run ${runId} has not finished; ${commandOf(board, request)}`,
-  );
+  const report = reportOfResults(tick.results, request);
+  deps.out(finalLine(board, request, report));
+  // A launched restart is finished by its own run: wait for it, and report it as pending while it has not ended.
+  if (report?.outcome === 'restarted' && report.runId !== undefined) {
+    const replacement = await waitRun(deps, report.runId);
+    if (replacement.kind !== 'ended') deps.out(pendingLine(board, request, report.runId));
+  }
   return 0;
 }
 

@@ -57,17 +57,34 @@ function newestOf(values: unknown[]): string | null {
   return newest;
 }
 
+/** A list the answer holds, or an empty one; the evidenced shape is the answer's own `items` and `recentRuns`. */
+function listOf(...candidates: unknown[]): any[] {
+  for (const candidate of candidates) if (Array.isArray(candidate)) return candidate;
+  return [];
+}
+
+/** The newest run of the answer's `recentRuns`: by its `requestedAt`, and the last one when no time orders them. */
+function newestRun(runs: any[]): any | null {
+  let newest: any = null;
+  for (const run of runs) {
+    if (newest === null || (timeOf(run?.requestedAt) ?? '') >= (timeOf(newest?.requestedAt) ?? '')) newest = run;
+  }
+  return newest;
+}
+
 /**
- * The thread's newest activity and its newest turn, as `t3 thread show --json` reports them: every activity item's
- * time and every turn's start and end time, and the last turn's status. The thread's own `updatedAt` is never read.
+ * The thread's newest activity and its newest turn, as the `t3_thread_read` answer reports them: the thread's own
+ * `createdAt`, every activity item's `updatedAt`, and every recent run's `requestedAt`, `startedAt` and `completedAt`;
+ * the newest turn is the run whose `requestedAt` is newest. The thread's own `updatedAt` is never read.
  */
-export function activityOf(t: any): { lastActivityAt: string | null; newestTurn: ThreadShow['newestTurn'] } {
-  const activity = Array.isArray(t?.activity) ? t.activity : Array.isArray(t?.activityItems) ? t.activityItems : [];
-  const turns = Array.isArray(t?.turns) ? t.turns : Array.isArray(t?.runs) ? t.runs : [];
-  const times: unknown[] = [];
-  for (const item of activity) times.push(item?.createdAt ?? item?.at ?? item?.updatedAt);
-  for (const turn of turns) times.push(turn?.startedAt, turn?.endedAt ?? turn?.finishedAt);
-  return { lastActivityAt: newestOf(times), newestTurn: turnState(turns.at(-1)?.status) };
+export function activityOf(body: any): { lastActivityAt: string | null; newestTurn: ThreadShow['newestTurn'] } {
+  const thread = body?.thread;
+  const activity = listOf(body?.items, thread?.activity, thread?.activityItems);
+  const runs = listOf(body?.recentRuns, thread?.turns, thread?.runs);
+  const times: unknown[] = [thread?.createdAt];
+  for (const item of activity) times.push(item?.updatedAt, item?.createdAt, item?.at);
+  for (const run of runs) times.push(run?.requestedAt, run?.startedAt, run?.completedAt, run?.endedAt, run?.finishedAt);
+  return { lastActivityAt: newestOf(times), newestTurn: turnState(newestRun(runs)?.status) };
 }
 
 /** The state of the newest turn: failed, running, stopped as T3 reports them; every other state is a finished turn. */
@@ -84,7 +101,7 @@ export async function threadShow(t3: Caller, id: string, messages = 4): Promise<
   if (typeof t?.threadId !== 'string' || typeof t.archived !== 'boolean' || !Array.isArray(body.messages)) {
     throw new CommandError(`${name}: unexpected answer`);
   }
-  const activity = activityOf(t);
+  const activity = activityOf(body);
   return {
     id: t.threadId,
     title: String(t.title),
@@ -114,7 +131,11 @@ export async function runView(t3: Caller, runId: string): Promise<RunView> {
   const name = 't3 workflow show';
   const body = decodeJson(name, await t3(['workflow', 'show', runId, '--json'])) as any;
   if (typeof body?.status !== 'string') throw new CommandError(`${name}: exit 0: no status`);
-  return { status: body.status, result: body.result ?? null };
+  return {
+    status: body.status,
+    detail: typeof body.detail === 'string' ? body.detail : null,
+    result: body.result ?? null,
+  };
 }
 
 /** Whether the value is a timestamp, as the engine prints one; an unparsable stamp decides nothing. */

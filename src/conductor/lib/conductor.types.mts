@@ -1506,9 +1506,11 @@ export interface CliDeps {
   sleep(ms: number): Promise<void>;
 }
 
-/** One run as `t3 workflow show --json` reports it: its status and the result it recorded at its end. */
+/** One run as `t3 workflow show --json` reports it: its status, its detail and the result it recorded at its end. */
 export interface RunView {
   status: string;
+  /** The status's detail, such as `queue <pool>` for a queued run or a step's error; null when the answer holds none. */
+  detail: string | null;
   /** The run's recorded result, as the engine left it; null when the answer holds none. */
   result: unknown;
 }

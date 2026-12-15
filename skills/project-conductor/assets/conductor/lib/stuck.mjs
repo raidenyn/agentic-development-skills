@@ -25,22 +25,44 @@ function judgedPhase(read) {
   return STUCK_PHASES.includes(read.item.runPhase?.name ?? '');
 }
 
+/** The agent's comment whose first two lines are `head` and `Attempt: <attempt>`, when the issue holds one. */
+function commentFor(comments, head, attempt) {
+  return (comments ?? []).find(
+    (c) => (lines(c.body)[0] ?? '') === head && (lines(c.body)[1] ?? '').trim() === `Attempt: ${attempt}`,
+  );
+}
+
+/** Whether step 14's decision is recorded: by a restart run's record, or by the tick's entry for the comment. */
+function decided(read, commentId, attempt) {
+  const byRun = read.records.some(
+    (entry) => entry.record.isRestart && entry.record.attempt === attempt && entry.record.labelDecision !== undefined,
+  );
+  return byRun || read.restartDecisions.some((decision) => decision.comment === commentId);
+}
+
+/** Whether another account added or removed `blocked` after the restart comment; unreadable events are no evidence. */
+function foreignEvent(read, since) {
+  return (read.labelEvents ?? []).some(
+    (event) => event.label.toLowerCase() === BLOCKED && event.actor !== read.agent && event.createdAt > since,
+  );
+}
+
 /**
- * Whether the `blocked` the item carries is the restart's own: the agent's restart comment for the board's Attempt or
- * the one after it is on the issue and has no completion comment. Such a label is never an exemption.
+ * Whether the `blocked` the item carries is the restart's own, by the same evidence as the classifier's row 3: the
+ * agent's restart comment for the board's Attempt or the one after it, without a completion comment, or with one while
+ * the label is still set and step 14's decision is not recorded; and no other account touched `blocked` after it.
  */
 export function restartLabelOwned(read) {
-  const comments = read.comments ?? [];
+  if (read.comments === null || read.labelEvents === null) return false;
   const current = Math.trunc(read.item.attempt?.number ?? 1);
-  return [current, current + 1].some((attempt) => {
-    const restart = comments.some(
-      (c) => (lines(c.body)[0] ?? '') === RESTART_HEAD && (lines(c.body)[1] ?? '').trim() === `Attempt: ${attempt}`,
-    );
-    const done = comments.some(
-      (c) => (lines(c.body)[0] ?? '') === RESTART_DONE && (lines(c.body)[1] ?? '').trim() === `Attempt: ${attempt}`,
-    );
-    return restart && !done;
-  });
+  for (const attempt of [current, current + 1]) {
+    const restart = commentFor(read.comments, RESTART_HEAD, attempt);
+    if (restart === undefined) continue;
+    const done = commentFor(read.comments, RESTART_DONE, attempt);
+    const unfinished = done === undefined || (blocked(read) && !decided(read, restart.id, attempt));
+    if (unfinished && !foreignEvent(read, restart.createdAt)) return true;
+  }
+  return false;
 }
 
 /**

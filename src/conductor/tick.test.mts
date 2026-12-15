@@ -1005,3 +1005,64 @@ test('a dead thread with no keeper folder starts no restart, and Start still run
   );
   assert.match(results[0]?.notes.join('\n') ?? '', /no keeper project/);
 });
+
+test('a dead thread with no keeper folder and attempts used up stops, and Start still runs', async () => {
+  const w = world();
+  w.store.values.delete(KEEPER_KEY);
+  w.state.readme = README.replace('conductor: server:env-1', 'conductor: server:env-1\nmaxParallel: 2\nmaxAttempts: 1');
+  const item = w.state.item;
+  item.issue.body = '<!-- task: o/rfc/1 -->';
+  item.issue.assignees = ['agent-bot'];
+  item.fields.status = { name: 'In progress', updatedAt: READY_STAMP };
+  item.fields.attempt = { number: 1 };
+  item.fields.runPhase = { name: 'implement' };
+  item.fields.runThread = { text: 'thread-1' };
+  w.threads.set(
+    'thread-1',
+    fakeThread({
+      id: 'thread-1',
+      title: `${repo(w)}#1 attempt 1`,
+      branch: 'feat/1-greet',
+      activity: ['2026-12-13T05:00:00.000Z'],
+    }),
+  );
+  w.runs.set('run-old', {
+    id: 'run-old',
+    workflow: TASK_WORKFLOW,
+    key: `${repo(w)}#1 attempt 1 ready ${READY_STAMP}`,
+    title: `${repo(w)}#1 attempt 1`,
+    status: 'stopped',
+    tags: [boardUrl(w)],
+    startedAt: '2026-12-13T05:00:00.000Z',
+    end: { outcome: 'stopped', reason: 'the turn failed' },
+  });
+  // The run's record names its failure, so the ended-run rules send the item to the restart gate.
+  w.store.values.set('project-conductor/run/run-old', {
+    board: boardUrl(w),
+    repo: repo(w),
+    issue: item.issue.number,
+    attempt: 1,
+    ready: READY_STAMP,
+    launchKey: `${repo(w)}#${item.issue.number} attempt 1`,
+    acquired: ['assign', 'status', 'attempt', 'phase', 'branch'],
+    isRestart: false,
+    claim: 'complete',
+    outcome: 'stopped',
+    stopCode: 'turn-failed',
+  });
+  w.state.boards[0]!.items.push(readyItem(2));
+
+  const results = await driveOne(w, { trigger: 'timer' });
+
+  // The exhaustion stop is written for the dead item, the gap is in the notes, and Start launched the other task.
+  assert.deepEqual(item.issue.labels, ['blocked']);
+  assert.match(
+    w.state.issueComments[`${repo(w)}#1`]?.at(-1)?.body ?? '',
+    /Step: Restart\.\nReason: attempts used up: 1 of 1/,
+  );
+  assert.deepEqual(
+    results[0]?.start?.started.map((line) => line.issue),
+    [`${repo(w)}#2`],
+  );
+  assert.match(results[0]?.notes.join('\n') ?? '', /no keeper project/);
+});

@@ -208,14 +208,18 @@ test('the restart’s own label does not exempt the item', () => {
   assert.equal(judgeStuck(read1, NOW), 'dead');
 });
 
-test('a finished restart’s label is foreign again', () => {
+test('a finished restart’s label is foreign again once step 14 decided', () => {
   const done = {
     id: 902,
     author: AGENT,
     body: `${RESTART_DONE}\nAttempt: 2\nThread: thread-2`,
     createdAt: RECENT,
   };
-  const read1 = read({ item: item({ labels: ['blocked'] }), comments: [restartComment(2), done] });
+  const read1 = read({
+    item: item({ labels: ['blocked'] }),
+    comments: [restartComment(2), done],
+    restartDecisions: [{ comment: 901, decision: 'kept' as const }],
+  });
   assert.equal(restartLabelOwned(read1), false);
   assert.equal(judgeStuck(read1, NOW), 'ok');
 });
@@ -226,4 +230,63 @@ test('a thread that reports no activity at all decides nothing', () => {
 
 test('an unparsable activity stamp is no activity', () => {
   assert.equal(verdictOf({ thread: thread({ lastActivityAt: 'not-a-time' }) }), 'unknown');
+});
+
+// ---- re-review: the restart-label ownership uses classify's evidence ----
+
+test('Important 5 (r2): a foreign label event after the restart comment makes the label foreign', () => {
+  const read1 = read({
+    item: item({ labels: ['blocked'] }),
+    comments: [restartComment(2)],
+    labelEvents: [{ actor: 'owner', label: 'blocked', action: 'unlabeled', createdAt: '2026-12-13T06:40:00Z' }],
+  });
+  assert.equal(restartLabelOwned(read1), false);
+  assert.equal(judgeStuck(read1, NOW), 'ok');
+});
+
+test('Important 5 (r2): a completion comment before step 14 keeps the label the restart’s own', () => {
+  const done = {
+    id: 902,
+    author: AGENT,
+    body: `${RESTART_DONE}\nAttempt: 2\nThread: thread-2`,
+    createdAt: RECENT,
+  };
+  const pending = read({ item: item({ labels: ['blocked'] }), comments: [restartComment(2), done] });
+  assert.equal(restartLabelOwned(pending), true);
+  assert.equal(judgeStuck(pending, NOW), 'dead');
+  // Once step 14's decision is recorded, the label that stays is foreign.
+  const decided = { ...pending, restartDecisions: [{ comment: 901, decision: 'kept' as const }] };
+  assert.equal(restartLabelOwned(decided), false);
+  assert.equal(judgeStuck(decided, NOW), 'ok');
+});
+
+test('Important 5 (r2): a completion comment whose decision the run recorded is foreign too', () => {
+  const done = {
+    id: 902,
+    author: AGENT,
+    body: `${RESTART_DONE}\nAttempt: 2\nThread: thread-2`,
+    createdAt: RECENT,
+  };
+  const read1 = read({
+    item: item({ labels: ['blocked'] }),
+    comments: [restartComment(2), done],
+    records: [
+      {
+        runId: 'run-2',
+        record: {
+          board: 'b',
+          repo: 'o/r',
+          issue: 7,
+          attempt: 2,
+          restart: 901,
+          launchKey: 'o/r#7 attempt 2',
+          acquired: [],
+          isRestart: true,
+          claim: 'complete',
+          labelDecision: 'kept',
+        },
+      },
+    ],
+  });
+  assert.equal(restartLabelOwned(read1), false);
 });

@@ -214,6 +214,45 @@ test('runView reads a run’s status and its recorded result', async () => {
     [/^workflow show run-1 --json$/, { stdout: JSON.stringify({ status: 'completed', result: [{ board: 'b' }] }) }],
     [/^workflow show run-2 --json$/, { stdout: JSON.stringify({ status: 'running' }) }],
   ]);
-  assert.deepEqual(await runView(t3, 'run-1'), { status: 'completed', result: [{ board: 'b' }] });
-  assert.deepEqual(await runView(t3, 'run-2'), { status: 'running', result: null });
+  assert.deepEqual(await runView(t3, 'run-1'), { status: 'completed', detail: null, result: [{ board: 'b' }] });
+  assert.deepEqual(await runView(t3, 'run-2'), { status: 'running', detail: null, result: null });
+});
+
+test('threadShow reads the evidenced activity items and recent runs, newest by requestedAt', async () => {
+  const body = {
+    thread: {
+      threadId: 'thread-1',
+      title: 'o/r#1 attempt 1',
+      archived: false,
+      status: 'idle',
+      createdAt: '2026-12-13T04:00:00Z',
+      updatedAt: '2026-12-13T07:00:00Z',
+    },
+    items: [{ updatedAt: '2026-12-13T06:00:00Z' }],
+    recentRuns: [
+      {
+        requestedAt: '2026-12-13T06:30:00Z',
+        startedAt: '2026-12-13T06:31:00Z',
+        completedAt: '2026-12-13T06:40:00Z',
+        status: 'failed',
+      },
+      {
+        requestedAt: '2026-12-13T05:00:00Z',
+        startedAt: '2026-12-13T05:01:00Z',
+        completedAt: '2026-12-13T05:10:00Z',
+        status: 'completed',
+      },
+    ],
+    messages: [],
+  };
+  const show = await threadShow(fakeCaller([[/./, { stdout: JSON.stringify(body) }]]), 'thread-1');
+  assert.equal(show.lastActivityAt, '2026-12-13T06:40:00Z');
+  assert.equal(show.newestTurn, 'failed');
+});
+
+test('threadShow reports no activity when the answer holds no activity at all', async () => {
+  const body = { thread: { threadId: 'thread-1', title: 't', archived: false, status: 'idle' }, messages: [] };
+  const show = await threadShow(fakeCaller([[/./, { stdout: JSON.stringify(body) }]]), 'thread-1');
+  assert.equal(show.lastActivityAt, null);
+  assert.equal(show.newestTurn, null);
 });

@@ -172,6 +172,19 @@ function finishedTick(results: unknown): ReturnType<typeof fakeCaller> {
   ]);
 }
 
+/** A finished tick whose replacement run `run-2` answers `statuses` on its successive reads. */
+function replacingTick(statuses: string[], results: unknown = reportedRestart()): ReturnType<typeof fakeCaller> {
+  let polled = 0;
+  return fakeCaller([
+    [/^workflow start project-conductor-tick /, { stdout: ' started run-1\n' }],
+    [/^workflow show run-1 --json$/, { stdout: JSON.stringify({ status: 'completed', result: results }) }],
+    [
+      /^workflow show run-2 --json$/,
+      () => ({ stdout: JSON.stringify({ status: statuses[Math.min(polled++, statuses.length - 1)] }) }),
+    ],
+  ]);
+}
+
 /** One board result holding the restart report the tick made for the hinted item. */
 function reportedRestart(over: Record<string, unknown> = {}) {
   return [
@@ -233,6 +246,41 @@ test('restart prints a pending report naming the tick run when ten minutes pass'
   assert.match(text, /pending/);
   assert.match(text, /run-1/);
   assert.equal(s.deps.t3.calls.filter((call) => call === 'workflow show run-1 --json').length, 11);
+});
+
+test('restart waits for the replacement run and then prints the final report', async (t) => {
+  const s = await setup(t);
+  const board = 'https://github.com/users/u/projects/6';
+  s.deps.t3 = replacingTick(['running', 'completed']);
+  assert.equal(await main(['restart', '--board', board, 'o/r#7', 'attempt', '2'], s.deps), 0);
+  const text = s.outs.join('\n');
+  assert.match(text, /restart o\/r#7 attempt 2: restarted/);
+  assert.match(text, /run run-2/);
+  assert.equal(s.deps.t3.calls.filter((call) => call === 'workflow show run-2 --json').length, 2);
+});
+
+test('restart prints a pending report when the replacement run asks', async (t) => {
+  const s = await setup(t);
+  const board = 'https://github.com/users/u/projects/6';
+  s.deps.t3 = replacingTick(['waiting']);
+  assert.equal(await main(['restart', '--board', board, 'o/r#7', 'attempt', '2'], s.deps), 0);
+  const text = s.outs.join('\n');
+  assert.match(text, /pending/);
+  assert.match(text, /run-2/);
+  assert.equal(s.deps.t3.calls.filter((call) => call === 'workflow show run-2 --json').length, 1);
+});
+
+test('an ended tick without a result prints the pending fallback naming the tick run', async (t) => {
+  const s = await setup(t);
+  const board = 'https://github.com/users/u/projects/6';
+  s.deps.t3 = fakeCaller([
+    [/^workflow start project-conductor-tick /, { stdout: ' started run-1\n' }],
+    [/^workflow show run-1 --json$/, { stdout: JSON.stringify({ status: 'completed' }) }],
+  ]);
+  assert.equal(await main(['restart', '--board', board, 'o/r#7', 'attempt', '2'], s.deps), 0);
+  const text = s.outs.join('\n');
+  assert.match(text, /pending/);
+  assert.match(text, /run-1/);
 });
 
 test('restart says so when the tick ended without a report for the item', async (t) => {

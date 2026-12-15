@@ -222,7 +222,8 @@ function startOp(ops: Op[]): { key: string; payload: Record<string, unknown> } {
 }
 
 /** The agent comments now on the issue. */
-const commentsOf = (w: BoardWorld): { id: number; body: string }[] => w.state.issueComments[`${REPO}#${ISSUE}`] ?? [];
+const commentsOf = (w: BoardWorld): { id: number; author: string; body: string }[] =>
+  w.state.issueComments[`${REPO}#${ISSUE}`] ?? [];
 
 /** The restart run the world started, if any. */
 function restartedRun(w: BoardWorld): FakeRun | undefined {
@@ -1664,4 +1665,321 @@ test('an item with no Run phase is reset to plan and restarted in plan', async (
   assert.equal(w.state.item.fields.runPhase?.name, 'plan');
   const start = startOf(ops);
   assert.equal((start?.payload as { resume?: string } | undefined)?.resume, 'plan');
+});
+
+// ---- re-review round: competing decisions, raw facts, budgets and fixtures ----
+
+test('Critical 1 (r2): a takeover of the current attempt during the cancellation stops the restart', async () => {
+  const w = world();
+  seed(w, [claimed()]);
+  threadIn(w, 'thread-1', KEY);
+  const open = runIn(w, { id: 'run-old', status: 'running', end: null });
+  w.failures.add('cancel-late');
+  w.lateEnds.set('run-old', { end: { outcome: 'cancelled', reason: 'project-conductor nonce-1' }, polls: 0 });
+  keeperScript(w, [], () => {
+    w.threads.get('thread-1')!.archived = true;
+  });
+  // The owner's takeover of the claim being ended appears after the restart comment's read-back.
+  let served = 0;
+  w.state.hooks = {
+    'issue-comments': (s) => {
+      served += 1;
+      if (served === 2) {
+        s.issueComments[`${REPO}#${ISSUE}`] = [
+          ...(s.issueComments[`${REPO}#${ISSUE}`] ?? []),
+          takeoverComment(1, 'run-old'),
+        ];
+      }
+    },
+  };
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [readOf(board, { runs: [open], thread: showOf(w, 'thread-1') })]);
+
+  const { ops } = await drivenWith(w, restart(ctx, board.items[0]!, 2, 'owner'));
+
+  assert.equal(w.runs.get('run-old')?.status, 'cancelled');
+  assert.equal(w.state.item.fields.attempt?.number, 1);
+  assert.equal(startOf(ops), undefined);
+  assert.match(ctx.reports?.[0]?.reason ?? '', /takeover/i);
+});
+
+test('Critical 1 (r2): an owner mark recorded after the read stops a restart whose old run already ended', async () => {
+  const w = world();
+  seed(w, [claimed()]);
+  threadIn(w, 'thread-1', KEY);
+  runIn(w, { id: 'run-old', status: 'stopped' });
+  const record: RunRecord = {
+    ...recordOfRun(),
+    launchKey: KEY,
+    ready: READY,
+    outcome: 'stopped',
+    stopCode: 'turn-failed',
+  };
+  w.store.values.set('project-conductor/run/run-old', record);
+  keeperScript(w, [], () => {
+    w.threads.get('thread-1')!.archived = true;
+  });
+  // The owner marks the old run after the tick read it, while the restart is ending the old run's step.
+  let served = 0;
+  w.state.hooks = {
+    'issue-comments': () => {
+      served += 1;
+      if (served === 1) w.store.values.set('project-conductor/run/run-old', { ...record, takeover: true });
+    },
+  };
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [
+    readOf(board, {
+      runs: [runIn(w, { id: 'run-old', status: 'stopped' })],
+      records: [{ runId: 'run-old', record }],
+      thread: showOf(w, 'thread-1'),
+    }),
+  ]);
+
+  const { ops } = await drivenWith(w, restartGate(ctx, board.items[0]!));
+
+  assert.equal(w.state.item.fields.attempt?.number, 1);
+  assert.equal(startOf(ops), undefined);
+  assert.match(ctx.reports?.[0]?.reason ?? '', /took the old run over|takeover/i);
+});
+
+test('Critical 3 (r2): an assigned item with no Attempt gets no owner restart', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { fields: { attempt: null } })]);
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [readOf(board, { thread: 'archived' })]);
+
+  const report = await driven(w, restart(ctx, board.items[0]!, 2, 'owner'));
+
+  assert.equal(report.outcome, 'reported', JSON.stringify(report));
+  assert.match(report.reason ?? '', /Attempt is empty/);
+  assert.deepEqual(w.gh.writes(), []);
+});
+
+test('Critical 5 (r2): step 4 compares assignee identities, not their count', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { issue: { assignees: [AGENT, 'owner-helper'] } })]);
+  threadIn(w, 'thread-1', KEY);
+  runIn(w);
+  keeperScript(w, [], () => {
+    w.threads.get('thread-1')!.archived = true;
+  });
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [readOf(board, { runs: [], thread: showOf(w, 'thread-1') })]);
+  rereadAt(w, 4, (world) => {
+    world.state.item.issue.assignees = [AGENT, 'another-helper'];
+  });
+
+  await driven(w, restartGate(ctx, board.items[0]!));
+
+  assert.deepEqual(w.state.item.issue.assignees, [AGENT, 'another-helper']);
+  assert.equal(restartedRun(w), undefined);
+  assert.match(ctx.reports?.[0]?.reason ?? '', /refused/);
+});
+
+test('Critical 5 (r2): step 7 does not replace a phase the owner cleared meanwhile', async () => {
+  const { w, ctx } = await guardedRestart(7, (world) => {
+    world.state.item.fields.runPhase = null;
+  });
+  assert.equal(w.state.item.fields.runPhase, null);
+  assert.equal(restartedRun(w), undefined);
+  assert.match(ctx.reports?.[0]?.reason ?? '', /refused/);
+});
+
+test('Critical 5 (r2): step 10 does not create a branch whose verified branch disappeared', async () => {
+  const w = world();
+  seed(w, [claimed()]);
+  threadIn(w, 'thread-1', KEY);
+  runIn(w);
+  keeperScript(w, [], () => {
+    w.threads.get('thread-1')!.archived = true;
+  });
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [readOf(board, { runs: [], thread: showOf(w, 'thread-1') })]);
+  rereadAt(w, 10, (world) => {
+    world.state.item.issue.linkedBranches = [];
+  });
+
+  await driven(w, restartGate(ctx, board.items[0]!));
+
+  assert.deepEqual(w.state.item.issue.linkedBranches, []);
+  assert.equal(
+    w.gh.calls.some((call) => call.includes('createLinkedBranch')),
+    false,
+  );
+  assert.equal(restartedRun(w), undefined);
+});
+
+test('Critical 5 (r2): the label decision sees an ownership change made before its own reads', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { fields: { attempt: { number: 2 } }, issue: { labels: [BLOCKED] } })]);
+  w.state.item.fields.runThread = { text: 'thread-2' };
+  threadIn(w, 'thread-2', `${REPO}#${ISSUE} attempt 2`);
+  const comment = seedRestart(w, 2);
+  const done = {
+    id: 902,
+    author: AGENT,
+    body: `${DONE_HEAD}\nAttempt: 2\nThread: thread-2`,
+    createdAt: '2026-12-13T06:10:00Z',
+  };
+  w.state.issueComments[`${REPO}#${ISSUE}`] = [comment, done];
+  // Another account takes the label over just before the decision's reads start.
+  w.state.hooks = {
+    'issue-comments': (s) => {
+      s.item.issue.labels = [];
+      s.labelEvents[`${REPO}#${ISSUE}`] = [
+        ...(s.labelEvents[`${REPO}#${ISSUE}`] ?? []),
+        { actor: 'owner', label: BLOCKED, action: 'unlabeled', createdAt: '2026-12-13T06:30:00Z' },
+      ];
+    },
+  };
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [readOf(board, { comments: [comment, done], thread: showOf(w, 'thread-2') })]);
+
+  const report = await driven(w, restart(ctx, board.items[0]!, 2, 'owner'));
+
+  assert.equal(report.outcome, 'finished');
+  assert.equal(w.store.values.get('project-conductor/restart/901'), 'kept');
+  assert.equal(
+    w.gh.writes().some((call) => call.includes('--remove-label')),
+    false,
+  );
+});
+
+test('Important 2 (r2): the old run and its thread share one ten minute budget, and a cancel rechecks the thread', async () => {
+  const w = world();
+  seed(w, [claimed()]);
+  threadIn(w, 'thread-1', KEY);
+  const open = runIn(w, { id: 'run-old', status: 'running', end: null });
+  w.failures.add('cancel-late');
+  w.lateEnds.set('run-old', { end: { outcome: 'cancelled', reason: 'project-conductor nonce-1' }, polls: 0 });
+  keeperScript(w, []);
+  // The thread looks idle before the cancel and runs afterwards: step 3 must check it again.
+  const inner = w.deps.t3;
+  let shown = 0;
+  w.deps.t3 = (async (args: readonly string[], opts?: { input?: string }) => {
+    const answer = await inner(args, opts);
+    if (args.join(' ').startsWith('thread show thread-1')) {
+      shown += 1;
+      if (shown === 1) w.threads.get('thread-1')!.status = 'running';
+    }
+    return answer;
+  }) as never;
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [readOf(board, { runs: [open], thread: showOf(w, 'thread-1') })]);
+
+  const report = await driven(w, restart(ctx, board.items[0]!, 2, 'owner'));
+
+  assert.match(report.reason ?? '', /still running/);
+  assert.equal(w.threads.get('thread-1')?.archived, false);
+  assert.equal(namesOf(w).filter((name) => name.includes('sleep')).length <= 10, true, namesOf(w).join(', '));
+});
+
+test('Important 8 (r2): a missing keeper does not suppress the precondition stop', async () => {
+  const w = world();
+  w.store.values.delete(KEEPER);
+  seed(w, [claimed(ISSUE, { fields: { attempt: null } })]);
+  threadIn(w, 'thread-1', KEY);
+  runIn(w);
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [readOf(board, { runs: [runIn(w)], thread: showOf(w, 'thread-1') })]);
+
+  await driven(w, restartGate(ctx, board.items[0]!));
+
+  const stop = commentsOf(w).at(-1)!;
+  assert.match(stop.body, /Step: Restart\.\nReason: Attempt is empty/);
+  assert.match(ctx.notes?.join('\n') ?? '', /no keeper project/);
+});
+
+test('Important 8 (r2): a run under the new launch key is reported as pending with its run', async () => {
+  const w = world();
+  seed(w, [claimed()]);
+  threadIn(w, 'thread-1', KEY);
+  runIn(w);
+  // A run of attempt 2 under the new launch key finishes the restart.
+  const next = runIn(w, {
+    id: 'run-next',
+    key: `${REPO}#${ISSUE} attempt 2 restart 901 try 1`,
+    title: `${REPO}#${ISSUE} attempt 2`,
+    status: 'running',
+    end: null,
+  });
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [readOf(board, { runs: [runIn(w), next], thread: showOf(w, 'thread-1') })]);
+
+  await driven(w, restartGate(ctx, board.items[0]!));
+
+  assert.deepEqual(w.gh.writes(), []);
+  assert.equal(ctx.reports?.[0]?.outcome, 'pending');
+  assert.equal(ctx.reports?.[0]?.runId, 'run-next');
+});
+
+test('Important 7 (r2): a live replacement recorded after discovery is not overwritten', async () => {
+  const w = world();
+  seed(w, [
+    claimed(ISSUE, {
+      issue: { labels: [BLOCKED] },
+      fields: { attempt: { number: 2 }, runThread: { text: 'thread-9' } },
+    }),
+  ]);
+  threadIn(w, 'thread-2', `${REPO}#${ISSUE} attempt 2`);
+  threadIn(w, 'thread-9', `${REPO}#${ISSUE} attempt 2`);
+  const comment = seedRestart(w, 2);
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [readOf(board, { comments: [comment], thread: 'missing' })]);
+  // Another writer records the live thread-9 before the "Run thread" write.
+  rereadAt(w, 5, (world) => {
+    world.state.item.fields.runThread = { text: 'thread-9' };
+  });
+
+  const report = await driven(w, restart(ctx, board.items[0]!, 2, 'owner'));
+
+  assert.equal(report.outcome, 'stopped', JSON.stringify(report));
+  assert.equal(w.state.item.fields.runThread?.text, 'thread-9');
+});
+
+test('New Important 1 (r2): an item with no phase recovers in plan without a linked branch', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { issue: { linkedBranches: [] }, fields: { runPhase: null } })]);
+  threadIn(w, 'thread-1', KEY);
+  runIn(w);
+  keeperScript(w, [], () => {
+    w.threads.get('thread-1')!.archived = true;
+  });
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [readOf(board, { runs: [], thread: showOf(w, 'thread-1') })]);
+
+  const { ops } = await drivenWith(w, restartGate(ctx, board.items[0]!));
+
+  assert.equal(w.state.item.fields.runPhase?.name, 'plan');
+  assert.equal(w.state.item.issue.linkedBranches.length, 1);
+  const start = startOf(ops);
+  assert.equal((start?.payload as { resume?: string } | undefined)?.resume, 'plan');
+  assert.equal((start?.payload as { branch?: string } | undefined)?.branch, w.state.item.issue.linkedBranches[0]);
+});
+
+test('New Important 2 (r2): another account’s restart comment does not suppress the agent’s own', async () => {
+  const w = world();
+  seed(w, [claimed()]);
+  threadIn(w, 'thread-1', KEY);
+  runIn(w);
+  keeperScript(w, [], () => {
+    w.threads.get('thread-1')!.archived = true;
+  });
+  // Another account's comment has the restart comment's exact first two lines.
+  w.state.issueComments[`${REPO}#${ISSUE}`] = [
+    {
+      id: 901,
+      author: 'someone-else',
+      body: `${RESTART_HEAD}\nAttempt: 2\nPrevious thread: thread-1\nReason: owner`,
+      createdAt: '2026-12-13T06:00:00Z',
+    },
+  ];
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [readOf(board, { runs: [], thread: showOf(w, 'thread-1') })]);
+
+  await driven(w, restartGate(ctx, board.items[0]!));
+
+  const mine = commentsOf(w).filter((c) => c.author === AGENT && c.body.startsWith(RESTART_HEAD));
+  assert.equal(mine.length, 1, JSON.stringify(commentsOf(w)));
 });
