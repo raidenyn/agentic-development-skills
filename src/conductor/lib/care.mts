@@ -245,6 +245,6 @@ export function writeCondition(write: CareWrite, read: CareRead, fresh: FreshCar
     case 'auto-off':
       return fresh.autoMerge;
     case 'reviewer':
-      return true;
+      return fresh.reviewerAsked !== true;
   }
 }

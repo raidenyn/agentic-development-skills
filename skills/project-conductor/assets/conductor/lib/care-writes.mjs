@@ -20,9 +20,26 @@ async function freshBehind(deps, repo, head, base) {
   return body.ahead_by;
 }
 
+/** Whether the fresh view already holds a review request or a review that is not the agent's. */
+function freshReviewerAsked(view, agent) {
+  const requests = Array.isArray(view.reviewRequests) ? view.reviewRequests : [];
+  if (requests.length > 0) return true;
+  const self = agent.toLowerCase();
+  const reviews = Array.isArray(view.reviews) ? view.reviews : [];
+  return reviews.some((raw) => {
+    const login = typeof raw?.author?.login === 'string' ? raw.author.login : null;
+    return login === null || login.toLowerCase() !== self;
+  });
+}
+
 /** One care write's fresh read of the pull request; any failed read throws. */
 async function readFresh(deps, facts, write, read) {
-  const fields = write === 'update' ? `${FRESH_FIELDS},baseRefName` : FRESH_FIELDS;
+  const fields =
+    write === 'update'
+      ? `${FRESH_FIELDS},baseRefName`
+      : write === 'reviewer'
+        ? `${FRESH_FIELDS},reviewRequests,reviews`
+        : FRESH_FIELDS;
   const r = await deps.gh(['pr', 'view', read.url, '--json', fields]);
   const view = decodeJson('gh pr view', r);
   const ok =
@@ -41,6 +58,7 @@ async function readFresh(deps, facts, write, read) {
     mergeable,
     autoMerge: view.autoMergeRequest !== null && view.autoMergeRequest !== undefined,
     behindBy,
+    ...(write === 'reviewer' ? { reviewerAsked: freshReviewerAsked(view, facts.agent) } : {}),
   };
 }
 

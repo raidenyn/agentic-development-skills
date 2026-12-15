@@ -1,10 +1,10 @@
+import { careLoop } from './care-run.mts';
 import { checkImplementDone, checkPlanDone } from './lib/advance.mts';
 import { rereadIssue } from './lib/board.mts';
 import { factsOp, holdChannel, judgeLook, NO_SLOT, ownedOp, readLook, TAKEN_OVER } from './lib/claim.mts';
 import { readLedger } from './lib/ledger.mts';
-import { agent, ask, named, owned, prWait, skip, step, stopRun, wait, within } from './lib/ops.mts';
+import { agent, named, owned, skip, step, stopRun, wait, within } from './lib/ops.mts';
 import { readBlocked } from './lib/owner.mts';
-import { readRound, unacknowledged } from './lib/pr.mts';
 import { readInUse } from './lib/ready.mts';
 import { clip, isRestart, validateResult } from './lib/result.mts';
 import { newRecord, patchRecordRequired, readRecordRequired, recordKey } from './lib/run-record.mts';
@@ -21,11 +21,7 @@ import {
 } from './lib/switch.mts';
 import { transitionSpec, withEstablished } from './lib/snapshot.mts';
 import {
-  answerOf,
-  CHECKS_TIMEOUT,
-  CLOSED_UNMERGED,
   failReason,
-  GO_ON,
   guardOnce,
   guardStop,
   guardTurn,
@@ -35,9 +31,6 @@ import {
   isEnd,
   MODEL_CHANGED,
   newState,
-  pauseCode,
-  pauseNotice,
-  pullNumber,
   restartModelHeld,
   routeResult,
   seenOf,
@@ -51,14 +44,12 @@ import {
 } from './turns.mts';
 import type {
   AgentOutcome,
-  CareCase,
   ClaimFacts,
   Confirm,
   Deps,
   DoneResult,
   Io,
   Op,
-  PauseAnswer,
   Phase,
   PlanCheck,
   PrRef,
@@ -70,7 +61,6 @@ import type {
   OrdinaryInput,
   RunInput,
   RunState,
-  Standing,
   StepResult,
   ThreadShow,
   SwitchAttempt,
@@ -94,8 +84,6 @@ const CLAIM_WRITES: [string, Transition][] = [
 ];
 const SWITCH_TIMEOUT = '45 minutes';
 const MAX_SWITCHES = 3;
-const MERGED_TIMEOUT = '24 hours';
-const CARE_TURN = 'the pull request needs a care turn, which this run does not give';
 
 /**
  * The run's name, the look with its admission recount, the facts and the five claim writes; true once the task is
@@ -294,66 +282,7 @@ function* phaseCare(s: RunState, pr: PrRef): Generator<Op, true | RunEnd, unknow
   return yield* settled(s, pr.url);
 }
 
-/** `ask-<q>` on the cases not yet acknowledged: going on acknowledges them; a stop or no answer ends the run. */
-function* carePause(s: RunState, pr: PrRef, cases: CareCase[]): Generator<Op, PauseAnswer, unknown> {
-  const n = ++s.ask;
-  yield* pauseNotice(s, `care-${n}`, 'a decision on the care cases', cases.map((c) => c.key).join('\n'));
-  const a = yield* ask({
-    name: `ask-${n}`,
-    title: `The pull request of ${s.facts!.launchKey} needs a care turn, which this run does not give`,
-    choices: [GO_ON, 'stop'],
-    data: { pullRequest: pr.url, cases },
-  });
-  const answer = answerOf(a);
-  if (answer !== 'go-on') return answer;
-  s.acked.push(...cases.map((c) => c.key));
-  return answer;
-}
-
-/** `pr-<n>`: merged settles, closed stops, an open pull request with new cases pauses; null goes on to the merged wait. */
-function* careRound(s: RunState, n: number, pr: PrRef, head: string): Generator<Op, RunEnd | null, unknown> {
-  const { deps } = s;
-  const facts = s.facts!;
-  const cutoff = s.cutoff!;
-  const round = yield* step(`pr-${n}`, () => readRound(deps.gh, facts, pr.url, cutoff, head));
-  if (round.state === 'merged') return yield* settled(s, pr.url);
-  if (round.state === 'closed') return yield* stopRun(s.runId, CLOSED_UNMERGED, 'pr-closed');
-  const cases = unacknowledged(round.cases, s.acked);
-  if (cases.length === 0) return null;
-  const answer = yield* carePause(s, pr, cases);
-  if (answer === 'go-on') return null;
-  return yield* stopRun(s.runId, CARE_TURN, pauseCode(answer));
-}
-
-/** Rounds `n` of `checks-<n>`, `pr-<n>` and `merged-<n>` until the pull request merges or the run stops. */
-function* careRounds(s: RunState, pr: PrRef, head: string): Generator<Op, RunEnd, unknown> {
-  const { project } = s.facts!;
-  let standing: Standing | null = null;
-  for (let n = 1; ; n++) {
-    if (standing === null || standing.state === 'open') {
-      yield* prWait({
-        name: `checks-${n}`,
-        project,
-        url: pr.url,
-        until: 'checks',
-        timeout: CHECKS_TIMEOUT,
-        waiting: { kind: 'checks', pr: pullNumber(pr.url) },
-      });
-    }
-    const ended = yield* careRound(s, n, pr, head);
-    if (ended !== null) return ended;
-    standing = yield* prWait({
-      name: `merged-${n}`,
-      project,
-      url: pr.url,
-      until: 'merged',
-      timeout: MERGED_TIMEOUT,
-      waiting: { kind: 'merge', pr: pullNumber(pr.url) },
-    });
-  }
-}
-
-/** `check-<t>` of the implement `done`: merged settles, open writes `phase-care` and waits in care rounds. */
+/** `check-<t>` of the implement `done`: merged settles, open writes `phase-care` and runs the care loop. */
 function* afterImplement(s: RunState, done: DoneResult): Generator<Op, RunEnd, unknown> {
   const { deps } = s;
   const facts = s.facts!;
@@ -368,7 +297,7 @@ function* afterImplement(s: RunState, done: DoneResult): Generator<Op, RunEnd, u
     const cared = yield* phaseCare(s, check.pr);
     if (cared !== true) return cared;
   }
-  return yield* careRounds(s, check.pr, head);
+  return yield* careLoop(s, check.pr, head);
 }
 
 /** The switch, `phase-implement`, the apply turn and the routes of its results. */
@@ -630,11 +559,16 @@ function* afterRestartTurn(s: RunState, out: AgentOutcome<unknown>): Generator<O
 /** A fresh read of the implement model after the first turn: a change since the launch ends the run, as before it. */
 function* modelAfterTurn(s: RunState): Generator<Op, RunEnd | null, unknown> {
   if (s.launchModel === null) return null;
-  const model = yield* step(`restart-model-${s.turn}`, () => implementModelOf(s.deps, s.facts!));
-  if (!model.ok) return yield* stopRun(s.runId, `implement model: ${model.gap}`, 'switch-failed');
-  return launchModelChanged(s.launchModel, model.value)
-    ? yield* stopRun(s.runId, MODEL_CHANGED, 'switch-failed')
-    : null;
+  const read = yield* step(`restart-model-${s.turn}`, async (io) => {
+    const model = await implementModelOf(s.deps, s.facts!);
+    if (!model.ok) return { kind: 'gap' as const, gap: model.gap };
+    if (launchModelChanged(s.launchModel, model.value)) return { kind: 'changed' as const };
+    await patchRecordRequired(io.store, s.runId, { modelSettled: true });
+    return { kind: 'ok' as const };
+  });
+  if (read.kind === 'gap') return yield* stopRun(s.runId, `implement model: ${read.gap}`, 'switch-failed');
+  if (read.kind === 'changed') return yield* stopRun(s.runId, MODEL_CHANGED, 'switch-failed');
+  return null;
 }
 
 /** The restart's first result after steps 12 to 14: a stop, a failure or an invalid value ends the run stopped. */
@@ -683,6 +617,7 @@ function* restartPlanTurn(s: RunState): Generator<Op, RunEnd, unknown> {
   s.turn = 1;
   const g = yield* restartFirstGuard(s, () => ({ brief: 'start' }));
   if (endedGuard(g)) return g;
+  if (g.kind === 'merged') return yield* settle(s, g.url, g.number, null);
   if (g.kind === 'taken-over') return yield* stopRun(s.runId, TAKEN_OVER, 'takeover');
   if (g.kind !== 'turn') return yield* stopRun(s.runId, guardStop(g), 'guard');
   const out = yield* agent(planTurnOp(s, g));

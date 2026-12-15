@@ -482,6 +482,15 @@ test('after phase-implement a closed issue with a merged pull request is merged'
   });
 });
 
+test('after phase-care a closed issue with a merged pull request is merged', async () => {
+  const { s, deps, f } = merged('MERGED');
+  assert.deepEqual(await guard(deps, f, CARING, null), {
+    kind: 'merged',
+    url: `https://github.com/${s.repo.nameWithOwner}/pull/12`,
+    number: 12,
+  });
+});
+
 test('an answer turn after auto-merge takes the merged route', async () => {
   const { deps, f } = merged('MERGED');
   const answer = {

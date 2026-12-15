@@ -230,6 +230,6 @@ export function writeCondition(write, read, fresh) {
     case 'auto-off':
       return fresh.autoMerge;
     case 'reviewer':
-      return true;
+      return fresh.reviewerAsked !== true;
   }
 }

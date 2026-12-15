@@ -831,6 +831,8 @@ export interface RunRecord {
   restartModel?: Resolved;
   /** The care cutoff recorded before a restart launches its implement turn, so recovery keeps it. */
   restartCutoff?: string | null;
+  /** The implement model was unchanged after a restart's apply turn, so a replayed first guard compares no model. */
+  modelSettled?: true;
   isRestart: boolean;
   /** `none` before the first claim write's intent, `partial` until the last, `complete` after it. */
   claim: 'none' | 'partial' | 'complete';
@@ -1557,9 +1559,11 @@ export interface TakeoverCheck extends TakeoverRule {
 export type CareWrite = 'update' | 'arm' | 'auto-off' | 'reviewer';
 /** The outcome of one care write: done, changed under it, refused, held, taken over, failed or merged. */
 export type WriteOutcome =
-  | { kind: 'done' | 'changed' }
+  | { kind: 'done' }
+  | { kind: 'changed' }
   | { kind: 'refused'; reason: string }
-  | { kind: 'hold' | 'taken-over' }
+  | { kind: 'hold' }
+  | { kind: 'taken-over' }
   | { kind: 'fail'; reason: string }
   | { kind: 'merged'; url: string; number: number };
 /** One care write's fresh read of the pull request. */
@@ -1571,6 +1575,8 @@ export interface FreshCare {
   autoMerge: boolean;
   /** Behind its base, or null when the write does not read it. */
   behindBy: number | null;
+  /** Whether a reviewer was already asked, on a reviewer write's fresh read. */
+  reviewerAsked?: boolean;
 }
 
 /** The care state of an open pull request: its merge readiness, checks, remarks and the head's coverage. */

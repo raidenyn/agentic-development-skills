@@ -49,6 +49,7 @@ const sha256 = (text: string): string => createHash('sha256').update(text).diges
 
 const done = (...ts: Transition[]): Done[] => ts.map((t) => (t === 'run-thread' ? { t, value: 'thread-1' } : { t }));
 const CARING = done('assign', 'status', 'attempt', 'phase', 'branch', 'run-thread', 'phase-implement', 'phase-care');
+const CARE_RESTART = done('assign', 'status', 'attempt', 'phase', 'branch', 'run-thread', 'phase-care');
 
 const WRITES: CareWrite[] = ['update', 'arm', 'auto-off', 'reviewer'];
 const LINES: Record<CareWrite, string> = {
@@ -203,6 +204,7 @@ async function runWrite(
     record?: Partial<RunRecord>;
     change?: (s: FakeBoardState) => void;
     read?: Partial<CareRead>;
+    done?: Done[];
     gh?: (state: FakeBoardState, base: Deps['gh']) => Deps['gh'];
   } = {},
 ): Promise<{
@@ -220,7 +222,7 @@ async function runWrite(
   const outcome = await careWrite(deps, io, {
     write,
     facts: factsOf(s),
-    done: CARING,
+    done: input.done ?? CARING,
     runId: RUN_ID,
     seen: null,
     read: { ...needed, ...input.read },
@@ -426,5 +428,29 @@ test('a care write whose guard finds the pull request merged takes the merged ro
     },
   });
   assert.deepEqual(outcome, { kind: 'merged', url: PR_URL, number: 9 });
+  assert.deepEqual(gh.writes(), []);
+});
+
+test('a care write of a run restarted in care whose pull request merged and closed the issue gives merged', async () => {
+  const { outcome, gh } = await runWrite('update', {
+    done: CARE_RESTART,
+    change: (s) => {
+      s.item.issue.state = 'CLOSED';
+      s.item.issue.closedAt = CLOCK;
+      s.prs[0]!.state = 'MERGED';
+      s.prs[0]!.mergedAt = CLOCK;
+    },
+  });
+  assert.deepEqual(outcome, { kind: 'merged', url: PR_URL, number: 9 });
+  assert.deepEqual(gh.writes(), []);
+});
+
+test('a reviewer write whose fresh read shows the reviewer already asked is changed with no write', async () => {
+  const { outcome, gh } = await runWrite('reviewer', {
+    change: (s) => {
+      s.prs[0]!.reviewRequests = [{ login: 'o' }];
+    },
+  });
+  assert.deepEqual(outcome, { kind: 'changed' });
   assert.deepEqual(gh.writes(), []);
 });

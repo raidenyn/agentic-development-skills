@@ -75,6 +75,7 @@ import type {
   OwnedCheck,
   OwnedGuard,
   OwnedResult,
+  ResolveOutcome,
   Resolved,
   Settings,
   StateWriter,
@@ -408,14 +409,15 @@ async function readGuard(deps: Deps, facts: ClaimFacts): Promise<GuardRead> {
   return { settings: parseSettings(readme), environmentId: env, items: reread.items, editIds: reread.editIds };
 }
 
-/** After phase-implement, a closed issue or a gone branch whose pull request merged is the merged route. */
+/** After phase-implement or phase-care, a closed issue or gone branch whose pull request merged is the merged route. */
 async function failed(
   deps: Deps,
   facts: ClaimFacts,
   done: readonly Done[],
   judged: { reason: string; closedOrGone: boolean },
 ): Promise<ClaimGuardOutcome> {
-  if (judged.closedOrGone && done.some((d) => d.t === 'phase-implement')) {
+  const phased = done.some((d) => d.t === 'phase-implement' || d.t === 'phase-care');
+  if (judged.closedOrGone && phased) {
     const found = await findPullRequest(deps.gh, facts);
     if (found.kind === 'one' && found.pr.state === 'MERGED') {
       return { kind: 'merged', url: found.pr.url, number: found.pr.number };
@@ -603,6 +605,7 @@ export async function turnGuard(
   hold?: HoldCheck,
   current: Current | null = null,
   takeover?: TakeoverCheck,
+  fixedModel?: Resolved,
 ): Promise<TurnGuardOutcome> {
   const exempt = turn.brief === 'answer' && turn.takeover;
   let skipHold = exempt;
@@ -616,7 +619,10 @@ export async function turnGuard(
   if (outcome.kind !== 'pass') return outcome;
   const role = roleOf(turn);
   const settings = read.settings.settings;
-  const resolved = await resolveCell(role, settings.model[role], deps.readFile, deps.t3Home);
+  const resolved: ResolveOutcome =
+    fixedModel === undefined
+      ? await resolveCell(role, settings.model[role], deps.readFile, deps.t3Home)
+      : { ok: true, value: fixedModel };
   if (!resolved.ok) return { kind: 'fail', reason: `${role} model: ${resolved.gap}` };
   const model = resolved.value;
   const cutoff = turn.brief === 'apply' && turn.first ? deps.now().toISOString() : null;

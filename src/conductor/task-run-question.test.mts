@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { issueKey } from '../../tests/support/conductor/fake-github.mts';
 import {
   addHook,
+  careDone,
   carePr,
   careWorld,
   driveWorld,
@@ -24,7 +25,6 @@ import { readRecord } from './lib/run-record.mts';
 const QUESTION = { kind: 'question', text: 'Which name should the function have?' };
 const ANSWER: AskAnswer = { choice: 'answer', reason: 'Call it greet.', answeredBy: 'o' };
 const GO_ON: AskAnswer = { choice: 'go on waiting' };
-const STOP: AskAnswer = { choice: 'stop' };
 const PR_URL = 'https://github.com/o/r/pull/9';
 const KEY = issueKey('o/r', 7);
 const FIRST = 'Question from the task thread.\nResume in phase: plan.';
@@ -417,17 +417,17 @@ test('a wait that times out sends its notice through the board thread', async ()
   assert.ok(sentTexts(w)[0]!.includes('the test run'));
 });
 
-test('a care pause sends its notice through the board thread', async () => {
-  const w = noted(careWorld(carePr({ body: '', autoMergeRequest: null })));
-  const agent = { 'turn-1': planDone(), 'switch-1': switchOk(), 'turn-2': implementDone(PR_URL) };
-  await driveWorld(w, {
-    agent,
-    prWait: { 'checks-1': { state: 'open', checks: 'passing', url: PR_URL } },
-    ask: { 'ask-1': STOP },
-    until: 'ask-1',
-  });
+test('a care case still open sends its notice through the board thread', async () => {
+  const w = noted(careWorld(carePr({ mergeable: 'CONFLICTING', reviewRequests: [{ login: 'owner' }] })));
+  const agent = {
+    'turn-1': planDone(),
+    'switch-1': switchOk(),
+    'turn-2': implementDone(PR_URL),
+    'turn-3': careDone(),
+  };
+  await driveWorld(w, { agent, until: 'care-2-wait' });
   assert.equal(sentTexts(w).length, 1);
-  assert.ok(sentTexts(w)[0]!.includes('Reason: care-1.'));
+  assert.ok(sentTexts(w)[0]!.includes('Reason: care-case-1.'), sentTexts(w)[0]);
 });
 
 test('a withdrawn question posts no answer and keeps the label', async () => {

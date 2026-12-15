@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import {
   addHook,
   BRANCH,
+  careDone,
   carePr,
   type Driven,
   driveWorld,
@@ -207,11 +208,9 @@ test('an implement restart makes no plan turn and no switch, and finishes itself
     'restart-model-1',
     'check-1',
     'phase-care',
-    'checks-1',
-    'pr-1',
-    'merged-1',
-    'pr-2',
-    'settled',
+    'care-1',
+    'care-1-reviewer',
+    'settled-1',
   ]);
   assert.deepEqual(d.end, completed);
   assert.ok(!has(d, 'guard-switch-1') && !has(d, 'switch-1') && !has(d, 'look'));
@@ -289,7 +288,7 @@ test('a care restart expects Run phase care, writes no Run phase and waits for t
   const w = mergeAfterRead(restartedWorld('care'));
   const d = await driveWorld(w, script());
   assert.ok(!has(d, 'switch-1') && !has(d, 'phase-care') && !has(d, 'phase-implement'));
-  assert.deepEqual(d.names.slice(-6), ['check-1', 'checks-1', 'pr-1', 'merged-1', 'pr-2', 'settled']);
+  assert.deepEqual(d.names.slice(-4), ['check-1', 'care-1', 'care-1-reviewer', 'settled-1']);
   assert.deepEqual(d.end, completed);
 });
 
@@ -633,16 +632,30 @@ test('a resumed launch with a changed implement model ends the run with switch-f
 });
 
 test('a resumed restart keeps the care cut-off of its launch', async () => {
-  const w = restartedWorld();
-  const first = await driveWorld(w, script({}, { prWait: {}, until: 'restart-launched' }));
+  const w = careWaitWorld('implement');
+  const first = await driveWorld(w, script({}, { until: 'restart-launched' }));
   assert.equal((await readRecord(w.keys, 'run-1'))?.threadId, undefined);
   listOwnThread(w);
   // A writer's comment arrived after the launch, and the clock moved on before the resume.
-  w.state.prs[0]!.comments = [{ author: { login: 'o' }, createdAt: '2026-12-13T08:00:00Z', body: 'Please fix' }];
+  w.state.prComments[9] = [
+    {
+      id: 1,
+      user: { login: 'o' },
+      created_at: '2026-12-13T08:00:00Z',
+      body: 'Please fix',
+      html_url: 'https://github.com/o/r/pull/9#issuecomment-1',
+    },
+  ];
   w.state.permissions.o = 'write';
   w.deps.now = () => new Date('2026-12-13T09:00:00Z');
-  const second = await driveWorld(w, script({}, { ask: { 'ask-1': { choice: 'go on waiting' } } }), first.journal);
-  assert.ok(second.names.includes('ask-1'), second.names.join(';'));
+  const second = await driveWorld(w, script({ 'turn-2': careDone() }, { until: 'care-2' }), first.journal);
+  assert.ok(second.names.includes('turn-2'), second.names.join(';'));
+  const round = second.journal.get('care-1') as { action: { kind: string; cases: { key: string }[] } };
+  assert.equal(round.action.kind, 'turn');
+  assert.ok(
+    round.action.cases.some((c) => c.key.startsWith('comment/')),
+    JSON.stringify(round.action),
+  );
 });
 
 test('a failed inspection pauses before treating a possibly own thread as taken', async () => {
@@ -678,12 +691,16 @@ test('a restart retries phase-care when interrupted after intent but before the 
 });
 
 test('a resume after the run wrote phase-care keeps the run’s own progress', async () => {
-  const w = restartedWorld();
-  const first = await driveWorld(w, script({}, { prWait: {}, until: 'checks-1' }));
+  const w = careWaitWorld('implement');
+  const first = await driveWorld(w, careScript('implement', { until: 'care-1-wait' }));
   assert.equal(w.state.item.fields.runPhase?.name, 'care');
-  const second = await driveWorld(w, script(), first.journal);
-  assert.ok(!stopped(second).includes('Run phase'), second.names.join(';'));
-  assert.deepEqual(second.end, completed);
+  const second = await driveWorld(
+    w,
+    careScript('implement', { wait: { 'care-1-wait': null }, until: 'care-2-wait' }),
+    first.journal,
+  );
+  assert.ok(second.names.includes('care-2'), second.names.join(';'));
+  assert.equal(second.end, null, JSON.stringify(second.end));
 });
 
 test('an owner who re-added the label during the first turn holds before any of steps 12 to 14', async () => {
@@ -951,4 +968,97 @@ test('a restarted run interrupted before takeover-record after the take-over ans
   assert.equal((await readRecord(w.keys, 'run-1'))?.takeover, true);
   assert.equal((await readRecord(w.keys, 'run-1'))?.stopCode, 'takeover');
   assert.equal(stopped(d), 'taken over by the owner');
+});
+
+/** A restarted world whose pull request stays open and waits in care with the reviewer already asked. */
+function careWaitWorld(resume: RestartInput['resume'], over: Partial<RestartInput> = {}): RunWorld {
+  const w = restartedWorld(resume, over);
+  w.state.hooks = undefined;
+  const pr = w.state.prs[0]!;
+  pr.reviewRequests = [{ login: 'owner' }];
+  return w;
+}
+
+/** The first turn's `done` and the later turns of a restart driven into care. */
+function careScript(resume: RestartInput['resume'], more: Partial<Script> = {}): Script {
+  if (resume === 'plan') {
+    return script(
+      { 'turn-1': planDone(), 'switch-1': switchOk(), 'turn-2': implementDone(PR_URL), ...more.agent },
+      more,
+    );
+  }
+  return script(more.agent ?? {}, more);
+}
+
+/** The pull request merged and the issue closed by it. */
+function mergeRestarted(w: RunWorld): void {
+  const pr = w.state.prs[0]!;
+  pr.state = 'MERGED';
+  pr.mergedAt = '2026-12-13T09:00:00Z';
+  w.state.item.issue.state = 'CLOSED';
+  w.state.item.issue.closedAt = '2026-12-13T09:00:00Z';
+}
+
+for (const resume of ['plan', 'implement', 'care'] as const) {
+  test(`Merge of a restarted run in ${resume} settles completed`, async () => {
+    const w = careWaitWorld(resume);
+    if (resume === 'plan') w.thread.switch = 1;
+    const first = await driveWorld(w, careScript(resume, { until: 'care-1-wait' }));
+    assert.ok(first.names.includes('care-1'), first.names.join(';'));
+    mergeRestarted(w);
+    const second = await driveWorld(w, { agent: {} }, first.journal);
+    assert.deepEqual(second.end, {
+      outcome: 'completed',
+      issueState: 'CLOSED',
+      pullRequest: PR_URL,
+    });
+  });
+}
+
+for (const resume of ['implement', 'care'] as const) {
+  test(`a restart in ${resume} whose model changes during a care wait goes on when replayed`, async () => {
+    const w = careWaitWorld(resume);
+    const first = await driveWorld(w, careScript(resume, { until: 'care-1-wait' }));
+    assert.ok(first.names.includes('care-1'), first.names.join(';'));
+    assert.equal((await readRecord(w.keys, 'run-1'))?.modelSettled, true);
+    w.state.readme = w.state.readme.replace(IMPLEMENT_HIGH, IMPLEMENT_MEDIUM);
+    const second = await driveWorld(
+      w,
+      careScript(resume, { wait: { 'care-1-wait': null }, until: 'care-2-wait' }),
+      first.journal,
+    );
+    assert.equal(second.end, null, JSON.stringify(second.end));
+    assert.ok(second.names.includes('care-2'), second.names.join(';'));
+    assert.ok(!second.names.includes('stop-record'), second.names.join(';'));
+  });
+
+  test(`a model change before the apply turn returns still ends a ${resume} restart with switch-failed`, async () => {
+    const w = restartedWorld(resume);
+    addHook(w, 'readme-node', (s) => {
+      s.readme = s.readme.replace(IMPLEMENT_HIGH, IMPLEMENT_MEDIUM);
+    });
+    const d = await driveWorld(w, careScript(resume), undefined);
+    assert.deepEqual(folded(d.names), [...PROVED, 'guard-1-1', 'stop-record']);
+    assert.equal(stopped(d), 'the implement model changed since the restart launched its thread');
+  });
+}
+
+test('a restarted run that waits in care restores the care mark when the hold is gone', async () => {
+  const w = careWaitWorld('implement');
+  const first = await driveWorld(w, careScript('implement', { until: 'care-1-wait' }));
+  const careMark = (await readRecord(w.keys, 'run-1'))?.waiting;
+  assert.equal((careMark as { kind?: string })?.kind, 'care');
+  w.state.item.issue.labels = ['blocked'];
+  const hold = await driveWorld(w, careScript('implement', { until: 'hold-1-1' }), first.journal);
+  assert.equal(hold.end, null);
+  // The engine marks the hold wait with the care mark as its before; the fake driver does not run mark steps.
+  await patchRecord(w.keys, 'run-1', {
+    waiting: { kind: 'hold', wait: 'hold-1-1', before: careMark },
+  });
+  w.state.item.issue.labels = [];
+  const second = await driveWorld(w, careScript('implement', { until: 'care-1-wait' }), hold.journal);
+  assert.equal(second.end, null);
+  const mark = (await readRecord(w.keys, 'run-1'))?.waiting;
+  assert.equal((mark as { kind?: string; pr?: number })?.kind, 'care');
+  assert.equal((mark as { pr?: number })?.pr, 9);
 });

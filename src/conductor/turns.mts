@@ -24,7 +24,7 @@ import {
 } from './lib/owner.mts';
 import { findPullRequest } from './lib/pr.mts';
 import { clip, isRestart, validateResult } from './lib/result.mts';
-import { patchRecord, patchRecordRequired } from './lib/run-record.mts';
+import { patchRecord, patchRecordRequired, readRecordRequired, recordKey } from './lib/run-record.mts';
 import { guardLedger } from './lib/restart-run.mts';
 import { threadShow } from './lib/server.mts';
 import { isIdle, launchModelChanged } from './lib/switch.mts';
@@ -59,6 +59,7 @@ import type {
   TurnGuardOutcome,
   TurnGuardValue,
   TurnSpec,
+  Waiting,
   WaitingResult,
 } from './lib/conductor.types.mts';
 
@@ -72,6 +73,63 @@ const NO_REASON = 'no reason given';
 const IDLE_LOOKS = 30;
 
 export const isEnd = (r: Routed): r is RunEnd => 'outcome' in r;
+
+type Marked = Record<string, unknown>;
+
+const isObject = (value: unknown): value is Marked =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+function storeFailure(value: unknown): string | null {
+  return isObject(value) && typeof value.failed === 'string' ? value.failed : null;
+}
+
+/** Sets the wait marker in the run record directly; the caller's step is recorded, so a replay writes nothing. */
+export async function setWaitMark(io: Io, runId: string, wait: string, waiting: Waiting): Promise<void> {
+  await patchRecordRequired(io.store, runId, { waiting: { ...waiting, wait } });
+}
+
+/** Removes the marker `wait` wrote when it is still the current one, putting its `before` back or leaving none. */
+export async function unmarkWaitMark(io: Io, runId: string, wait: string): Promise<void> {
+  const written = await io.store.update(recordKey(runId), (prev) => {
+    if (!isObject(prev)) throw new Error(`the run record ${runId} is missing`);
+    const prior = prev.waiting;
+    if (!isObject(prior) || prior.wait !== wait) return prev;
+    const next: Marked = { ...prev };
+    if (isObject(prior.before)) next.waiting = prior.before;
+    else delete next.waiting;
+    return next;
+  });
+  const failure = storeFailure(written);
+  if (failure !== null) throw new Error(failure);
+}
+
+/** Whether a stored hold wait is one a restart's first guard replay no longer reaches the unmark step of. */
+function ownHoldWait(wait: string, turn: number): boolean {
+  if (wait.startsWith('hold-restart-')) return true;
+  const m = /^hold-(\d+)-(\d+)$/.exec(wait);
+  return m !== null && Number(m[1]) === turn;
+}
+
+/** Puts back the `before` of a stored hold wait whose unmark step the replay never reaches. */
+async function restoreHoldMark(io: Io, runId: string, turn: number): Promise<void> {
+  const record = await readRecordRequired(io.store, runId);
+  const waiting = record?.waiting as unknown;
+  if (!isObject(waiting) || waiting.kind !== 'hold' || typeof waiting.wait !== 'string') return;
+  if (!ownHoldWait(waiting.wait, turn)) return;
+  const written = await io.store.update(recordKey(runId), (prev) => {
+    if (!isObject(prev)) throw new Error(`the run record ${runId} is missing`);
+    const prior = prev.waiting;
+    if (!isObject(prior) || prior.kind !== 'hold' || typeof prior.wait !== 'string' || !ownHoldWait(prior.wait, turn)) {
+      return prev;
+    }
+    const next: Marked = { ...prev };
+    if (isObject(prior.before)) next.waiting = prior.before;
+    else delete next.waiting;
+    return next;
+  });
+  const failure = storeFailure(written);
+  if (failure !== null) throw new Error(failure);
+}
 
 /** The ordinary payload a claim write needs; a restart makes none, and a call that asks for one is a mistake. */
 function ordinaryOf(input: RunInput): OrdinaryInput {
@@ -168,43 +226,68 @@ async function guardLedgerOf(s: RunState, io: Io): Promise<Ledger | null> {
  * `guard-<t>-<g>` once: the turn's guard, model and brief from one read, which may answer `hold`. A restart's first
  * guard is named with its proof's token, so a fresh proof never replays an old brief.
  */
+interface GuardStep {
+  s: RunState;
+  spec: TurnSpec;
+  token?: string;
+  current: Current | null;
+  opts: { clearWait?: string };
+  io: Io;
+  base: BriefBase;
+  facts: RunState['facts'];
+  done: RunState['done'];
+}
+
+/** The guard's one step: the guard, the launch record it keeps and the marks it clears or restores. */
+async function guardStep(v: GuardStep): Promise<TurnGuardOutcome> {
+  const { s, spec, token, current, io } = v;
+  const launched = token !== undefined && current !== null;
+  const takeover = {
+    io,
+    runId: s.runId,
+    seen: seenOf(s),
+    ...(launched ? { own: true } : {}),
+  };
+  const record = launched ? await readRecordRequired(io.store, s.runId) : null;
+  const fixed = record?.modelSettled === true && s.launchModel !== null ? s.launchModel : undefined;
+  const outcome = await turnGuard(
+    s.deps,
+    v.facts!,
+    v.done,
+    v.base,
+    spec,
+    { ledger: await guardLedgerOf(s, io) },
+    current,
+    takeover,
+    fixed,
+  );
+  // The fresh first guard has the exact model and cutoff of the pending launch. Persist them before yielding the
+  // agent op; a replay with no launch can prove again, but a replay with a thread must not replace either value.
+  if (token !== undefined && current === null && outcome.kind === 'turn' && outcome.cutoff !== null) {
+    await patchRecordRequired(io.store, s.runId, { restartModel: outcome.model, restartCutoff: outcome.cutoff });
+  }
+  if (launched && outcome.kind === 'turn') await restoreHoldMark(io, s.runId, s.turn);
+  if (v.opts.clearWait !== undefined && outcome.kind === 'turn') {
+    await unmarkWaitMark(io, s.runId, v.opts.clearWait);
+  }
+  return outcome;
+}
+
 export function* guardOnce(
   s: RunState,
   spec: TurnSpec,
   token?: string,
   current: Current | null = null,
+  opts: { clearWait?: string } = {},
 ): Generator<Op, TurnGuardOutcome, unknown> {
   const t = s.turn;
   const g = (s.guards[t] ?? 0) + 1;
   s.guards[t] = g;
   const base = briefBase(s);
-  const facts = s.facts!;
+  const facts = s.facts;
   const done = [...s.done];
   const name = token === undefined ? `guard-${t}-${g}` : `guard-${t}-${g}-${token}`;
-  return yield* step(name, async (io) => {
-    const takeover = {
-      io,
-      runId: s.runId,
-      seen: seenOf(s),
-      ...(token !== undefined && current !== null ? { own: true } : {}),
-    };
-    const outcome = await turnGuard(
-      s.deps,
-      facts,
-      done,
-      base,
-      spec,
-      { ledger: await guardLedgerOf(s, io) },
-      current,
-      takeover,
-    );
-    // The fresh first guard has the exact model and cutoff of the pending launch. Persist them before yielding the
-    // agent op; a replay with no launch can prove again, but a replay with a thread must not replace either value.
-    if (token !== undefined && current === null && outcome.kind === 'turn' && outcome.cutoff !== null) {
-      await patchRecordRequired(io.store, s.runId, { restartModel: outcome.model, restartCutoff: outcome.cutoff });
-    }
-    return outcome;
-  });
+  return yield* step(name, (io) => guardStep({ s, spec, token, current, opts, io, base, facts, done }));
 }
 
 /** The number of a pull request URL, as a wait's marker records it; undefined for a URL that names none. */
@@ -214,9 +297,13 @@ export function pullNumber(url: string): number | undefined {
 }
 
 /** `guard-<t>-<g>`: the turn's guard, model and brief from one read; a `blocked` label holds it on `<run id>/hold`. */
-export function* guardTurn(s: RunState, spec: TurnSpec): Generator<Op, TurnGuardOutcome, unknown> {
+export function* guardTurn(
+  s: RunState,
+  spec: TurnSpec,
+  opts: { clearWait?: string } = {},
+): Generator<Op, TurnGuardOutcome, unknown> {
   for (;;) {
-    const outcome = yield* guardOnce(s, spec);
+    const outcome = yield* guardOnce(s, spec, undefined, null, opts);
     if (outcome.kind !== 'hold') return outcome;
     yield* wait({
       name: `hold-${s.turn}-${s.guards[s.turn]}`,
@@ -274,14 +361,17 @@ export function* guardedTurn(
   s: RunState,
   spec: TurnSpec,
   guardCode: StopCode = 'guard',
+  holdModel = true,
 ): Generator<Op, AgentOutcome<unknown> | RunEnd, unknown> {
   s.turn += 1;
   const g = yield* guardTurn(s, spec);
   if (g.kind === 'merged') return yield* settle(s, g.url, g.number, null);
   if (g.kind === 'taken-over') return yield* stopRun(s.runId, TAKEN_OVER, 'takeover');
   if (g.kind !== 'turn') return yield* stopRun(s.runId, guardStop(g), guardCode);
-  const ended = yield* restartModelHeld(s, g);
-  if (ended !== null) return ended;
+  if (holdModel) {
+    const ended = yield* restartModelHeld(s, g);
+    if (ended !== null) return ended;
+  }
   return yield* agent({
     name: `turn-${s.turn}`,
     kind: 'task',
@@ -293,7 +383,7 @@ export function* guardedTurn(
 
 /** The next turn and its validated result, or the end of the run. */
 export function* nextTurn(s: RunState, phase: Phase, spec: TurnSpec): Generator<Op, Routed, unknown> {
-  const out = yield* guardedTurn(s, spec);
+  const out = yield* guardedTurn(s, spec, 'guard', phase !== 'care');
   return turnEnded(out) ? out : yield* turnResult(s, phase, out);
 }
 
@@ -532,7 +622,7 @@ export function* questionRoute(s: RunState, phase: Phase, q: QuestionResult): Ge
   };
   const spec: TurnSpec = { brief: 'answer', phase, ...answer };
   if (!takeover) return yield* nextTurn(s, phase, spec);
-  const out = yield* guardedTurn(s, spec, 'takeover');
+  const out = yield* guardedTurn(s, spec, 'takeover', phase !== 'care');
   return turnEnded(out) ? out : yield* stopRun(s.runId, TAKEN_OVER, 'takeover');
 }
 

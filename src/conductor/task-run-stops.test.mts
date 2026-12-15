@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import type { FakePr } from '../../tests/support/conductor/fake-github.mts';
 import {
@@ -28,13 +27,9 @@ const MERGED_AT = '2026-12-13T08:00:00Z';
 const QUESTION = { kind: 'question', text: 'Which name should the function have?' };
 const WAITING = { kind: 'waiting', for: 'the test run' };
 const CHECKS = { kind: 'waiting', for: 'checks' };
-const OPEN: Standing = { state: 'open', checks: 'passing', url: PR_URL };
 const CLOSED: Standing = { state: 'closed', checks: 'none', url: PR_URL };
 const STOP: AskAnswer = { choice: 'stop' };
 const TAKE_OVER: AskAnswer = { choice: 'take over' };
-const FAILING_CHECKS = JSON.parse(
-  readFileSync(new URL('../../tests/support/fixtures/conductor/gh-pr-checks-fail.json', import.meta.url), 'utf8'),
-).stdout;
 
 const done = (value: unknown): AgentOutcome<unknown> => ({
   outcome: 'done',
@@ -91,11 +86,12 @@ function noSwitchModel(): RunWorld {
       s.readme = s.readme.replace('model.switch: claudeAgent/claude-haiku-5-5#low\n', '');
   });
 }
-/** The care world with one failing required check, so the care pause has a case to pause on. */
-function careCheck(): RunWorld {
-  const w = careWorld();
-  w.state.checks[9] = FAILING_CHECKS;
-  return w;
+/** The care world where auto-merge cannot be turned off, so its refusal asks the owner. */
+function autoOffRefused(): RunWorld {
+  const w = careWorld(carePr({ body: '' }));
+  return addHook(w, 'pr-view', (s) => {
+    s.prs[0]!.autoMergeRequest = { enabledAt: '2026-12-13T08:00:00Z' };
+  });
 }
 
 /** Adds `change` on the `n`-th reread that happens once the Run thread is recorded. */
@@ -253,13 +249,12 @@ const EXITS: Exit[] = [
     script: { agent: { 'turn-1': done(WAITING) }, wait: { 'wait-1-1': null }, ask: { 'ask-1': STOP } },
   },
   {
-    name: "the owner's stop at a care pause",
+    name: "the owner's stop at an auto-merge question",
     code: 'owner-stop',
     last: 'ask-1',
-    world: careCheck,
+    world: autoOffRefused,
     script: {
       agent: { 'turn-1': planDone(), 'switch-1': switchOk(), 'turn-2': implementDone(PR_URL) },
-      prWait: { 'checks-1': OPEN },
       ask: { 'ask-1': STOP },
     },
   },
@@ -351,14 +346,14 @@ const EXITS: Exit[] = [
       afterImplementReads(careWorld(), 4, (s) => {
         s.item.fields.runPhase = { name: 'care', updatedAt: '2026-12-13T07:01:00Z' };
       }),
-    script: { ...IMPLEMENT, prWait: { 'checks-1': OPEN } },
+    script: IMPLEMENT,
   },
   {
     name: 'a merged pull request at phase-care that is not the checked one',
     code: 'check-failed',
     last: 'phase-care',
     world: mergedElsewhere,
-    script: { ...IMPLEMENT, prWait: { 'checks-1': OPEN } },
+    script: IMPLEMENT,
   },
   {
     name: 'a failed check of the implement done',
@@ -368,7 +363,7 @@ const EXITS: Exit[] = [
       addHook(careWorld(), 'ref', (s) => {
         if (s.item.fields.runPhase?.name === 'implement') delete s.heads[BRANCH];
       }),
-    script: { ...IMPLEMENT, prWait: { 'checks-1': OPEN } },
+    script: IMPLEMENT,
   },
   {
     name: 'several pull requests closing the issue',
@@ -387,16 +382,16 @@ const EXITS: Exit[] = [
   {
     name: 'a pull request closed in a care round',
     code: 'pr-closed',
-    last: 'pr-1',
+    last: 'care-1',
     world: closedInCare,
-    script: { ...IMPLEMENT, prWait: { 'checks-1': OPEN } },
+    script: IMPLEMENT,
   },
   {
-    name: 'a withdrawn care pause',
+    name: 'a withdrawn auto-merge question',
     code: 'question-withdrawn',
     last: 'ask-1',
-    world: () => careWorld(carePr({ body: '', autoMergeRequest: null })),
-    script: { ...IMPLEMENT, prWait: { 'checks-1': OPEN }, ask: { 'ask-1': null } },
+    world: autoOffRefused,
+    script: { ...IMPLEMENT, ask: { 'ask-1': null } },
   },
   {
     name: 'an invalid result of a later turn',

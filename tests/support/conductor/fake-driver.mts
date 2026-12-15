@@ -411,6 +411,12 @@ export function implementDone(url: string, head: string = HEAD): AgentOutcome<un
   return { outcome: 'done', value, thread: { id: THREAD }, threadId: THREAD };
 }
 
+/** A care turn's `done` with `head`, in thread `THREAD`. */
+export function careDone(head: string = HEAD): AgentOutcome<unknown> {
+  const value = { kind: 'done', phase: 'care', head };
+  return { outcome: 'done', value, thread: { id: THREAD }, threadId: THREAD };
+}
+
 /** A world whose plan turn passes `check-1` at `HEAD` and whose thread answered switch `k` on the implement model. */
 export function switchWorld(k = 1): RunWorld {
   const w = runWorld();

@@ -455,4 +455,5 @@ test('turning auto-merge off holds only while auto-merge is on; a reviewer is as
   assert.equal(holds('auto-off', { autoMerge: true }), true);
   assert.equal(holds('auto-off', { autoMerge: false }), false);
   assert.equal(holds('reviewer'), true);
+  assert.equal(holds('reviewer', { reviewerAsked: true }), false);
 });
