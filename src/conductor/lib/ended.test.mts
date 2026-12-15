@@ -1088,3 +1088,32 @@ test('Unknown reason: an open item whose Attempt is empty and whose stopped run 
   assert.deepEqual(seen, []);
   assert.deepEqual(w.gh.writes(), []);
 });
+
+test('Round 3 low: an open item released and swept with empty Attempt sends no stopped notice', async () => {
+  const w = world();
+  withThread(w);
+  seed(w, [
+    claimed(ISSUE, {
+      issue: { assignees: [] },
+      fields: {
+        status: { name: 'Ready', updatedAt: STAMP },
+        attempt: null,
+        runPhase: null,
+        runThread: { text: '' },
+      },
+    }),
+  ]);
+  runIn(w, { status: 'stopped' });
+  const board = await boardOf(w);
+  const read1 = readOf(board, {
+    runs: [run({ status: 'stopped' })],
+    records: [],
+  });
+  const { gate, seen } = recorder();
+
+  await driven(w, endedRuns(ctxFor(w, board, [read1], gate)));
+
+  assert.deepEqual(w.sent, []);
+  assert.deepEqual(seen, []);
+  assert.deepEqual(w.gh.writes(), []);
+});

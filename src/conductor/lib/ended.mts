@@ -42,16 +42,24 @@ export function judgedRun(read: ItemRead): { run: RunInfo; record: RunRecord | n
   return ended === null ? null : { run: ended, record: null };
 }
 
+/** Whether an open item still shows its claim: Status "In progress", the agent assigned, or a non-empty Run thread. */
+function showsClaim(read: ItemRead): boolean {
+  const item = read.item;
+  const assigned = item.content.assignees.nodes.some((node) => node.login === read.agent);
+  return item.status?.name === 'In progress' || assigned || (item.runThread?.text ?? '') !== '';
+}
+
 /**
  * A stopped run of the item's current attempt with no record at all: nothing explains it, so the ended rules send its
  * notice only. A completed or skipped run of the same attempt is no such case, and a run whose record another claim
  * owns is left alone.
  */
 function endedWithoutRecord(read: ItemRead): RunInfo | null {
-  // A closed item holds no claim for the run: a swept record is never announced again. An empty Attempt is
-  // attempt 1, so an open item with a stopped recordless attempt-1 run still gets its one notice.
+  // A closed item holds no claim for the run: a swept record is never announced again. An empty Attempt is attempt 1
+  // only while the item still shows its claim, so a released item whose record was swept does not announce it again.
   if (read.item.content.state !== 'OPEN') return null;
-  const attempt = read.item.attempt?.number ?? 1;
+  const attempt = read.item.attempt?.number ?? (showsClaim(read) ? 1 : null);
+  if (attempt === null) return null;
   const found = read.runs.find(
     (run) =>
       run.status === 'stopped' &&
