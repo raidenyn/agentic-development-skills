@@ -120,6 +120,31 @@ test('the start instruction is accepted by its Run line and role before the mark
   assertOrder(text, 'must print `Branch`', 'Write the mark with `run`');
 });
 
+test('the first message may be the apply instruction of a restarted thread', async () => {
+  assertIncludes(await section('Start'), [
+    'In a thread of attempt 2 or more, the first message may be the apply instruction of [Restarted attempt](#restarted-attempt) instead.',
+  ]);
+  assertIncludes(await section('Restarted attempt'), [
+    'The first message of a thread may be the apply instruction of an attempt of 2 or more, not only the start instruction.',
+    "`Head` must be the branch's remote head",
+    'writes the mark with phase `implement`',
+    'resume `finalize` of the schema at its first step that is not done',
+  ]);
+});
+
+test("an earlier attempt's mark is replaced and any other mark stops the thread", async () => {
+  const restarted = await section('Restarted attempt');
+  assertIncludes(restarted, [
+    'replaces the mark an earlier attempt of the same issue left in the worktree',
+    'never matches it against this `Run:` line',
+    'Any other mark stops the thread and stays unchanged',
+    'holds another `Run:`',
+    'another issue',
+    'a later attempt',
+    "no `step-stopped` is recorded in an earlier attempt's mark",
+  ]);
+});
+
 test('the fresh-session message is answered ready with no tool', async () => {
   const text = await section("Only the run's messages");
   assertIncludes(text, [

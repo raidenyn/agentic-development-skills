@@ -559,3 +559,51 @@ Webhook owner steps: <repo>, <repo>
 ```
 
 When the webhook trigger was created in this run, or no webhook trigger exists after the run (the secret was refused, or the create failed), the list starts from every repository of the board, minus those registered or reused in this run, compared without case and sorted, as step 1 of [Webhook owner steps](triggers-github.md#webhook-owner-steps) says. When it was reused, updated or re-enabled, it is the carried list above. `none` when empty. In a dry run, it is the list the run would leave: the repositories without `admin`, or the carried list.
+
+## Onboarding report
+
+Every run ends with this report, a dry run included. (Spec: Report and repeatability.)
+
+```markdown
+## Onboarding: board <board URL>
+
+Mode: <dry run | written after agreement | written without asking>
+Conductor: <this thread's id>, titled `<board title> Conductor`, launch line `<first line as read>`
+
+### Created
+- <what, with its link or id>
+
+### Changed
+- <what, old value → new value>
+
+### Reused
+- <what>
+
+### Pending
+- <issues skipped because they changed during the run: keyed by the next run>
+
+### Could not do (owner step)
+- <what, why, and the owner's exact command or page>
+
+### Triggers
+- Timer: <created <scheduledTaskId> | updated <fields> | re-enabled | reused | several | failed <error>>
+- Webhook trigger: <created <scheduledTaskId>, URL <webhookUrl> | updated <fields> | re-enabled | reused | several | failed <error>>
+- Webhooks: <repo>: <registered <id> | reused <id> | owner step>; … or "not run: the trigger was reused"
+
+Webhook owner steps: <repo>, <repo>
+
+### Repositories
+- <repo>: T3 project <id | none | several: <ids>>, push <yes | no>, approval rule <yes | no | unknown>, keys <n> identified, <n> keyed in this run, <n> without a key
+
+### Skills to confirm
+- Confirm that `project-conductor` and `task-run` are installed at account level, and `openspec-ff-change` and `openspec-apply-change` at account level or in each repository's project skills, for <each provider instance of the models>.
+
+<Nothing changed.>
+```
+
+- Every list is printed, with "none" when it is empty.
+- Under Created, Changed and Reused, name each item of steps 2 to 7: the thread title, each field and the options added, the settings block (the keys added and the lines changed), each key with its issue, each trigger and each hook.
+- Pending and Could not do are listed on every run, also when nothing changed: a conductor search that was not exhaustive, a repository without a T3 project or with several, a repository without push, a case-only field collision, a field of the wrong type, a settings block with a gap, an implement model not confirmed, a model line that does not resolve, a refused readme write with the block to paste, the approval rule of each repository when it is not "yes", each repository's webhook owner steps block, every plan item the person dropped, and every open issue without a key with its reason (malformed, untrusted, no marked milestone, RFC slugs differ, changed during the run, key taken meanwhile).
+- The line `Webhook owner steps:` is a line of its own, with the full list or `none`: the wakes' automatic check reads the newest one, and finds this report by its heading `## Onboarding:`.
+- In a dry run, the plan's creates and changes are listed under Pending as "would create" and "would change". Run outside the conductor thread, Pending also says: "Steps 2, 6 and 7 (the rename, the secret, the triggers and webhooks) need the conductor thread: run the onboarding there without dry run."
+- End with the line `Nothing changed.` exactly when the run made no successful write. A dry run always ends with it. A run that wrote anything never does.

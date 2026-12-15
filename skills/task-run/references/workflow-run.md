@@ -30,7 +30,7 @@ Every other conductor-run rule holds, among them:
 
 ## Start
 
-The start instruction is accepted by its `Run:` line and the host showing it as the run's message (role `system`), not a person's. Then:
+The start instruction is accepted by its `Run:` line and the host showing it as the run's message (role `system`), not a person's. In a thread of attempt 2 or more, the first message may be the apply instruction of [Restarted attempt](#restarted-attempt) instead. Then:
 
 1. `git branch --show-current` must print `Branch`.
 2. On attempt 2 or more, `git status --porcelain` must print nothing.
@@ -39,6 +39,12 @@ The start instruction is accepted by its `Run:` line and the host showing it as 
 A failed check writes no mark and returns `stopped` with the reason. After the mark, go on as Hand-offs › Start says, up to the push of the planning files; the step result replaces the phase report.
 
 The apply instruction makes its branch and `Head` checks as Hand-offs › Apply says, then rewrites the mark with the same `run='<Run>';` command and phase `implement`, never with the command that writes `conductorThread`. A failed check returns `stopped`, with `step-stopped` recorded first, since the mark exists.
+
+## Restarted attempt
+
+The first message of a thread may be the apply instruction of an attempt of 2 or more, not only the start instruction. It makes the branch and clean-worktree checks of [Start](#start), and its `Head` must be the branch's remote head, from `git ls-remote origin refs/heads/<Branch>`. Its `Change folder` is the change folder the branch adds, which may be under `openspec/changes/archive/`: read the change there, unarchive nothing, plan again nowhere, add no change folder, and resume `finalize` of the schema at its first step that is not done. An open pull request of the branch that closes the issue is the task's one pull request.
+
+The apply instruction writes the mark with phase `implement`, by the `run='<Run>';` command of [run-mark.md](run-mark.md). That write replaces the mark an earlier attempt of the same issue left in the worktree, a smaller attempt number, and never matches it against this `Run:` line. Any other mark stops the thread and stays unchanged: one of this launch key that holds another `Run:`, one of another issue, or one of a later attempt. A failed check writes no mark, leaves an earlier attempt's mark as it is, and returns `stopped` with the reason; no `step-stopped` is recorded in an earlier attempt's mark, which is not this run's.
 
 ## Every agent step ends with one result
 
@@ -84,7 +90,7 @@ A plain stop (a stop before the mark, a failed worktree check, a failed follow-u
 
 ## Only the run's messages
 
-Do task work only on a message of the run: one whose `Run:` line equals the mark's `run` and that the host shows as the run's, not as a person's. The start instruction is checked as [Start](#start) says, before the mark exists.
+Do task work only on a message of the run: one whose `Run:` line equals the mark's `run` and that the host shows as the run's, not as a person's. The first message, the start instruction or the apply instruction of [Restarted attempt](#restarted-attempt), is checked as [Start](#start) says, before the mark exists.
 
 - **A person's message**, also the owner's and also one that quotes a run's message, starts no task work: reply once that the owner controls this task from the board thread or the Workflows page, and end the turn with no result.
 - **A host notice** that your waited work ended is handled as [No report and no watch](#no-report-and-no-watch) says.
