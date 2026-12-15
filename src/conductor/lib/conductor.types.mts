@@ -1560,6 +1560,49 @@ export interface CareRead {
 /** One care round's read: a merged or closed pull request, or the full state of an open one. */
 export type CareRound = { state: 'merged' } | { state: 'closed' } | CareRead;
 
+/** The kind of an open care case. */
+export type CareKind = 'check' | 'conflict' | 'comment' | 'draft' | 'unreviewed';
+
+/** One open care case, with the one line the care brief quotes. */
+export interface CareItem {
+  kind: CareKind;
+  key: string;
+  /** One line for the brief: the check's name and link, the remark's link, or the head and base. */
+  text: string;
+}
+
+/** The care loop's state across rounds, rebuilt by replay. */
+export interface CareState {
+  /** Key -> care turns that returned done. */
+  handled: Record<string, number>;
+  /** Heads already tried for arming auto-merge. */
+  armTried: string[];
+  /** `<head>/<base tip>` pairs already tried for a branch update. */
+  updateTried: string[];
+  /** Whether the reviewer request was tried in this run. */
+  reviewerTried: boolean;
+  /** Keys the board thread has been notified of. */
+  notified: string[];
+  /** Head -> checks waits on `<run id>/care`. */
+  shortWaits: Record<string, number>;
+  /** Heads whose pull request checks wait returned early with a required check still pending. */
+  instantWait: string[];
+  /** When the last care turn ended, ISO, or null. */
+  lastTurnEnded: string | null;
+}
+
+/** One care round's action: the first row of the care decision that holds. */
+export type CareAction =
+  | { kind: 'merged' }
+  | { kind: 'closed' }
+  | { kind: 'auto-off' }
+  | { kind: 'turn'; cases: CareItem[] }
+  | { kind: 'checks'; wait: 'engine' | 'short' | 'long' }
+  | { kind: 'update' }
+  | { kind: 'arm' }
+  | { kind: 'reviewer' }
+  | { kind: 'wait'; short: boolean; notify: CareItem[] };
+
 /** The checks of a plan `done`: the one change folder, or why the run stops. */
 export type PlanCheck = { ok: true; change: string } | { ok: false; reason: string };
 /** The checks of an implement `done`: the route to take. */
