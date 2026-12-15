@@ -1,6 +1,6 @@
 import { rereadIssue } from './board.mts';
 import { decodeJson } from './github.mts';
-import { classify, currentClaim, launchOf } from './classify.mts';
+import { classify, currentClaim, launchOf, openRun } from './classify.mts';
 import { readRecord } from './run-record.mts';
 import { attempt, isFailure } from './ops.mts';
 import { stillOurs } from './preflight.mts';
@@ -90,10 +90,13 @@ function* settleOne(ctx: TickCtx, read: ItemRead): Generator<Op, SettleResult | 
   const item = read.item;
   const issue = issueName(item);
   if (!inScope(item, ctx.deps.now())) return null;
-  // A takeover protects from Repair and restarts, not from Settle: a closed taken-over task still settles its thread.
-  // An unfinished restart (row 3) is the restart's to decide, and an item with a run still open is left to its run.
+  // An item with a run still open is left to its run, whatever protects it or hides its comments.
+  if (openRun(read) !== null) return skip(issue, 'its run is still open');
   const row = classify(read).row;
-  if (row === 2) return skip(issue, 'its run is still open');
+  // A takeover or unreadable comments (row 1) is only settled for a closed item whose comments were readable:
+  // neither an open item nor an unreadable comment read may lead Settle to stop or settle a live claim.
+  if (row === 1 && (!closedOnBoard(item) || read.comments === null)) return null;
+  // An unfinished restart (row 3) is the restart's to decide.
   if (row === 3) return null;
   const chosen = yield* threadOf(ctx, read);
   if ('result' in chosen) return chosen.result;

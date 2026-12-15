@@ -354,10 +354,23 @@ test('the reset command sets handoff and question to null', async () => {
 });
 
 test('the apply instruction rewrites the mark with the run= command', async () => {
-  assertIncludes(await section('Restarted attempt'), [
+  const start = await section('Start');
+  assertIncludes(start, [
+    "The apply instruction makes its branch and `Head` checks as Hand-offs › Apply says, then rewrites the mark with the same `run='<Run>';` command and phase `implement`, never with the command that writes `conductorThread`.",
+    'A failed check returns `stopped`, with `step-stopped` recorded first, since the mark exists.',
+  ]);
+  assertOrder(start, 'Write the mark with `run`', 'The apply instruction makes its branch and `Head` checks');
+  const restarted = await section('Restarted attempt');
+  assertIncludes(restarted, [
     "writes the mark with phase `implement`, by the `run='<Run>';` command",
     'never rewrites the mark with the command that writes `conductorThread`',
+    "no `step-stopped` is recorded in an earlier attempt's mark",
+    "A failed check writes no mark, leaves an earlier attempt's mark as it is, and returns `stopped` with the reason",
   ]);
+  assert.ok(
+    !restarted.includes('A failed check returns `stopped`, with `step-stopped` recorded first, since the mark exists.'),
+    'a restarted attempt must not record step-stopped in an earlier attempt mark',
+  );
 });
 
 test('each workflow command starts exactly one fence, after the existing ones', async () => {

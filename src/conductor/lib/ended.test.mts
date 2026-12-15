@@ -1068,3 +1068,23 @@ test('Minor 1: a swept closed task record never sends a second stopped notice wi
   await driven(w, endedRuns(ctxFor(w, board, [read2], recorder().gate)));
   assert.equal(w.sent.length, 1);
 });
+
+test('Unknown reason: an open item whose Attempt is empty and whose stopped run has no record still sends one notice', async () => {
+  const w = world();
+  withThread(w);
+  seed(w, [claimed(ISSUE, { fields: { attempt: null } })]);
+  runIn(w, { status: 'stopped' });
+  const board = await boardOf(w);
+  const read1 = readOf(board, {
+    runs: [run({ status: 'stopped' })],
+    records: [],
+  });
+  const { gate, seen } = recorder();
+
+  await driven(w, endedRuns(ctxFor(w, board, [read1], gate)));
+
+  assert.equal(w.sent.length, 1);
+  assert.match(w.sent[0]!.text, /Reason: stopped\./);
+  assert.deepEqual(seen, []);
+  assert.deepEqual(w.gh.writes(), []);
+});

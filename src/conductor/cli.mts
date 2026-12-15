@@ -37,6 +37,8 @@ const SECRET_MIN = 32;
 /** How long `restart` waits outside any lock for the restart to finish: ten one-minute polls. */
 const RESTART_WAIT_MINUTES = 10;
 const RESTART_POLL_MS = 60_000;
+/** Failed run reads in a row that end a wait as an error; a shorter failure is retried on the next poll. */
+const READ_FAILURES = 3;
 /** The statuses of a run that has ended. */
 const ENDED = ['completed', 'stopped', 'skipped', 'cancelled'];
 
@@ -245,12 +247,18 @@ type RestartWait = { end: 'ended' | 'asked' | 'decided' | 'timeout' | 'error'; s
 
 /** Waits for a replacement run up to ten minutes: its end, step 14's decision, an asking run, or the deadline. */
 async function waitRestart(deps: CliDeps, runId: string): Promise<RestartWait> {
+  let failures = 0;
   for (let minute = 0; minute <= RESTART_WAIT_MINUTES; minute++) {
     if (await decisionRecorded(deps, runId)) return { end: 'decided' };
     const wait = await runWait(deps, runId);
     if (wait.kind === 'ended') return { end: 'ended', status: wait.status };
     if (wait.kind === 'asked') return { end: 'asked' };
-    if (wait.kind === 'error') return { end: 'error', reason: wait.reason };
+    if (wait.kind === 'error') {
+      failures += 1;
+      if (failures >= READ_FAILURES) return { end: 'error', reason: wait.reason };
+    } else {
+      failures = 0;
+    }
     if (minute < RESTART_WAIT_MINUTES) await deps.sleep(RESTART_POLL_MS);
   }
   return { end: 'timeout' };
@@ -258,13 +266,20 @@ async function waitRestart(deps: CliDeps, runId: string): Promise<RestartWait> {
 
 /**
  * Waits for one started run up to the restart deadline: its final results, or null when it asked, ended without a
- * readable result, or the ten minutes passed.
+ * readable result, or the ten minutes passed. A failed read is retried on the next poll; reads that keep failing
+ * end the wait as an error.
  */
 async function waitRun(deps: CliDeps, runId: string): Promise<RunWait> {
+  let failures = 0;
   for (let minute = 0; minute <= RESTART_WAIT_MINUTES; minute++) {
     const wait = await runWait(deps, runId);
-    // A run that ended, asked or cannot be read ends the wait; asking is reported as pending by the caller.
-    if (wait.kind === 'ended' || wait.kind === 'asked' || wait.kind === 'error') return wait;
+    if (wait.kind === 'ended' || wait.kind === 'asked') return wait;
+    if (wait.kind === 'error') {
+      failures += 1;
+      if (failures >= READ_FAILURES) return wait;
+    } else {
+      failures = 0;
+    }
     if (minute < RESTART_WAIT_MINUTES) await deps.sleep(RESTART_POLL_MS);
   }
   return { kind: 'running' };

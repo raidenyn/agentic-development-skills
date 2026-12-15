@@ -334,6 +334,96 @@ test('Run still open: Settle writes nothing for the item on this tick', async ()
   assert.deepEqual(w.gh.writes(), []);
 });
 
+test('Settle rule: a closed item with an open run and unreadable comments is left to its run', async () => {
+  const w = world();
+  seed(w, [
+    claimed(ISSUE, {
+      issue: { state: 'CLOSED', closedAt: TEN_MINUTES_AGO },
+      fields: { runThread: { text: 'thread-1' } },
+    }),
+  ]);
+  thread(w, { id: 'thread-1', title: KEY });
+  merged(w);
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [
+    readOf(board, board.items[0]!.id, { runs: [run('run-open', 'running')], comments: null }),
+  ]);
+
+  const done = await settleOf(w, ctx);
+
+  assert.deepEqual(actions(done.value), [[`${REPO}#1`, 'skip']]);
+  assert.equal(done.value[0]?.detail, 'its run is still open');
+  assert.equal(w.threads.get('thread-1')?.settled, false);
+  assert.deepEqual(w.gh.writes(), []);
+});
+
+test('Settle rule: an open item with a merge and unreadable comments writes no stop', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { fields: { runThread: { text: 'thread-1' } } })]);
+  thread(w, { id: 'thread-1', title: KEY });
+  merged(w);
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [
+    readOf(board, board.items[0]!.id, { runs: [run('run-1', 'stopped')], comments: null }),
+  ]);
+
+  const done = await settleOf(w, ctx);
+
+  assert.deepEqual(done.value, []);
+  assert.deepEqual(w.gh.writes(), []);
+  assert.equal(w.threads.get('thread-1')?.settled, false);
+  assert.deepEqual(w.state.item.issue.labels, []);
+  assert.deepEqual(w.state.issueComments[`${REPO}#${ISSUE}`] ?? [], []);
+});
+
+test('Settle rule: an open taken-over item with a merge is not stopped', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { fields: { runThread: { text: 'thread-1' } } })]);
+  thread(w, { id: 'thread-1', title: KEY });
+  merged(w);
+  const board = await boardOf(w);
+  const comments = [
+    { id: 101, author: AGENT, body: 'Taken over by the owner.\nAttempt: 1.\nRun: run-1.', createdAt: READY },
+  ];
+  const records = [{ runId: 'run-1', record: recordOf({ takeover: true, claim: 'complete', outcome: 'stopped' }) }];
+  const ctx = ctxFor(w, board, [
+    readOf(board, board.items[0]!.id, { runs: [run('run-1', 'stopped')], comments, records }),
+  ]);
+
+  const done = await settleOf(w, ctx);
+
+  assert.deepEqual(done.value, []);
+  assert.deepEqual(w.gh.writes(), []);
+  assert.equal(w.threads.get('thread-1')?.settled, false);
+  assert.deepEqual(w.state.item.issue.labels, []);
+});
+
+test('Settle rule: a closed taken-over item with an ended run still settles its thread', async () => {
+  const w = world();
+  seed(w, [
+    claimed(ISSUE, {
+      issue: { state: 'CLOSED', closedAt: TEN_MINUTES_AGO },
+      fields: { runThread: { text: 'thread-1' } },
+    }),
+  ]);
+  thread(w, { id: 'thread-1', title: KEY });
+  merged(w);
+  const board = await boardOf(w);
+  const comments = [
+    { id: 101, author: AGENT, body: 'Taken over by the owner.\nAttempt: 1.\nRun: run-1.', createdAt: READY },
+  ];
+  const records = [{ runId: 'run-1', record: recordOf({ takeover: true, claim: 'complete', outcome: 'stopped' }) }];
+  const ctx = ctxFor(w, board, [
+    readOf(board, board.items[0]!.id, { runs: [run('run-1', 'stopped')], comments, records }),
+  ]);
+
+  const done = await settleOf(w, ctx);
+
+  assert.deepEqual(actions(done.value), [[`${REPO}#1`, 'done']]);
+  assert.equal(w.threads.get('thread-1')?.settled, true);
+  assert.deepEqual(w.gh.writes(), []);
+});
+
 test('a closed planning item with a closed issue settles its thread and keeps the close reason', async () => {
   const w = world();
   seed(w, [

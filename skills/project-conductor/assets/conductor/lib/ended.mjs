@@ -48,9 +48,10 @@ export function judgedRun(read) {
  * owns is left alone.
  */
 function endedWithoutRecord(read) {
-  // A closed item or one without an Attempt holds no claim for the run: a swept record is never announced again.
-  const attempt = read.item.attempt?.number ?? null;
-  if (attempt === null || read.item.content.state !== 'OPEN') return null;
+  // A closed item holds no claim for the run: a swept record is never announced again. An empty Attempt is
+  // attempt 1, so an open item with a stopped recordless attempt-1 run still gets its one notice.
+  if (read.item.content.state !== 'OPEN') return null;
+  const attempt = read.item.attempt?.number ?? 1;
   const found = read.runs.find(
     (run) =>
       run.status === 'stopped' &&

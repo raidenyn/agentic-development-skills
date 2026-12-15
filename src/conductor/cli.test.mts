@@ -340,16 +340,95 @@ test('a start answer without run.runId is an error, not a started run', async (t
   assert.doesNotMatch(s.outs.join('\n'), /still running/);
 });
 
-test('a failed show read of the tick run is an error, not a ten minute wait', async (t) => {
+test('show reads that keep failing end a tick wait as an error after repeated polls', async (t) => {
   const s = await setup(t);
   const board = 'https://github.com/users/u/projects/6';
+  let sleeps = 0;
+  s.deps.sleep = async () => {
+    sleeps += 1;
+  };
   s.deps.t3 = fakeCaller([
     [/^workflow start project-conductor-tick /, { stdout: STARTED }],
     [/^workflow show run-1 --json$/, { code: 1, stderr: 'no such run' }],
   ]);
   assert.equal(await main(['tick', '--board', board], s.deps), 1);
   assert.match(s.errs.join('\n'), /cannot be read/);
-  assert.equal(s.deps.t3.calls.filter((call) => call === 'workflow show run-1 --json').length, 1);
+  assert.equal(s.deps.t3.calls.filter((call) => call === 'workflow show run-1 --json').length, 3);
+  assert.equal(sleeps, 2);
+});
+
+test('a transient show failure is retried on the next poll, not treated as the end', async (t) => {
+  const s = await setup(t);
+  const board = 'https://github.com/users/u/projects/6';
+  let reads = 0;
+  const result = { outcome: 'completed', results: reportedRestart() };
+  s.deps.t3 = fakeCaller([
+    [/^workflow start project-conductor-tick /, { stdout: STARTED }],
+    [
+      /^workflow show run-1 --json$/,
+      () => {
+        reads += 1;
+        if (reads === 1) return { code: 1, stderr: 'no such run' };
+        return { stdout: JSON.stringify({ run: { status: 'completed', result }, steps: [] }) };
+      },
+    ],
+    [/^workflow show run-2 --json$/, { stdout: JSON.stringify({ run: { status: 'completed' }, steps: [] }) }],
+  ]);
+  assert.equal(await main(['tick', '--board', board], s.deps), 0);
+  assert.equal(reads, 2);
+  assert.deepEqual(s.errs, []);
+  assert.match(s.outs.join('\n'), /board https:\/\/github\.com\/users\/u\/projects\/6/);
+});
+
+test('restart retries a transient show failure and still reports the started replacement', async (t) => {
+  const s = await setup(t);
+  const board = 'https://github.com/users/u/projects/6';
+  let reads = 0;
+  const result = { outcome: 'completed', results: reportedRestart() };
+  s.deps.t3 = fakeCaller([
+    [/^workflow start project-conductor-tick /, { stdout: STARTED }],
+    [/^workflow show run-1 --json$/, { stdout: JSON.stringify({ run: { status: 'completed', result }, steps: [] }) }],
+    [
+      /^workflow show run-2 --json$/,
+      () => {
+        reads += 1;
+        if (reads === 1) return { code: 1, stderr: 'transient failure' };
+        return { stdout: JSON.stringify({ run: { status: 'completed' }, steps: [] }) };
+      },
+    ],
+  ]);
+  assert.equal(await main(['restart', '--board', board, 'o/r#7', 'attempt', '2'], s.deps), 0);
+  const text = s.outs.join('\n');
+  assert.match(text, /restart o\/r#7 attempt 2: restarted/);
+  assert.match(text, /run run-2/);
+  assert.equal(reads, 2);
+  assert.deepEqual(s.errs, []);
+});
+
+test('restart reports an error only after the replacement run keeps failing to read', async (t) => {
+  const s = await setup(t);
+  const board = 'https://github.com/users/u/projects/6';
+  let reads = 0;
+  let sleeps = 0;
+  s.deps.sleep = async () => {
+    sleeps += 1;
+  };
+  const result = { outcome: 'completed', results: reportedRestart() };
+  s.deps.t3 = fakeCaller([
+    [/^workflow start project-conductor-tick /, { stdout: STARTED }],
+    [/^workflow show run-1 --json$/, { stdout: JSON.stringify({ run: { status: 'completed', result }, steps: [] }) }],
+    [
+      /^workflow show run-2 --json$/,
+      () => {
+        reads += 1;
+        return { code: 1, stderr: 'no such run' };
+      },
+    ],
+  ]);
+  assert.equal(await main(['restart', '--board', board, 'o/r#7', 'attempt', '2'], s.deps), 1);
+  assert.match(s.errs.join('\n'), /run run-2 cannot be read/);
+  assert.equal(reads, 3);
+  assert.equal(sleeps, 2);
 });
 
 test('restart keeps waiting for a newly started run that waits without a detail', async (t) => {
