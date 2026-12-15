@@ -70,15 +70,15 @@ The engine probes and both spikes ran on this server before this list was writte
 - [x] 8.2 `lib/status.mts` and `cli.mjs status --board`: runs, parked tasks, taken-over tasks, gaps, trigger diagnosis, refused deliveries, skipped kinds; the report from the board alone; one test per requirement of the proposal's Parked list.
 - [x] 8.3 `cli.mjs tick`, `start --issue` (a tick with a hint), `answer` with `--choice` and `--take-over`, `cancel`, `resume`, each refusing a run of another board or server; the hook URL redacted.
 - [x] 8.4 "Answers to a parked question": any answer resumes; `answeredBy` and `answeredBySession` kept in the journal; the two scenarios.
-- [ ] 8.5 `cli.mjs register-hook --board <url> <repo> --origin <url>`: full-URL match, the secret set on every run, `--replace-hook`, `--confirmed`, the owner's steps without admin or without the token scope `admin:repo_hook` (naming `gh auth refresh -h github.com -s admin:repo_hook`), the origin stored.
-- [ ] 8.6 `lib/triggers.mts`: the trigger check and its remedies, `status --board <url> --check-triggers` in the unattended form and `--check-triggers --repair` after a fresh board read, the missed-event diagnosis with its bounds in `triggers/<repo>`; one test per requirement of the proposal's Triggers list, "events that do not count" included.
-- [ ] 8.7 Install and remove: both workflows, the refusals, `remove` keeping the hooks, the secret file and the `run/` and `restart/` records.
+- [x] 8.5 `cli.mjs register-hook --board <url> <repo> --origin <url>`: full-URL match, the secret set on every run, `--replace-hook`, `--confirmed`, the owner's steps without admin or without the token scope `admin:repo_hook` (naming `gh auth refresh -h github.com -s admin:repo_hook`), the origin stored.
+- [x] 8.6 `lib/triggers.mts`: the trigger check and its remedies, `status --board <url> --check-triggers` in the unattended form and `--check-triggers --repair` after a fresh board read, the missed-event diagnosis with its bounds in `triggers/<repo>`; one test per requirement of the proposal's Triggers list, "events that do not count" included.
+- [x] 8.7 Install and remove: both workflows, the refusals, `remove` keeping the hooks, the secret file and the `run/` and `restart/` records.
 
 ## 9. Skill, references and specs in the repository
 
-- [ ] 9.1 `skills/project-conductor/references/board-thread.md` and `workflow-triggers.md`; an integration test that the board-thread reference names only the seven commands.
-- [ ] 9.2 Update `skills/project-conductor/SKILL.md`: its description with the board-thread control triggers, and links to `board-thread.md` and `workflow-triggers.md`. Add tests of the four device-first skill-text outcomes of design D10, and in `tests/integrations/task-run` skill-text tests for the apply instruction as the first message of a restarted thread and for replacing an earlier attempt's mark. Update `skills/task-run/references/workflow-run.md` for the restart apply instruction and the mark rule of task-run-thread.
-- [ ] 9.3 `pnpm run build`; `node scripts/skills.mts validate`, `claude plugin validate .` and `pnpm run check` pass.
+- [x] 9.1 `skills/project-conductor/references/board-thread.md` and `workflow-triggers.md`; an integration test that the board-thread reference names only the seven commands.
+- [x] 9.2 Update `skills/project-conductor/SKILL.md`: its description with the board-thread control triggers, and links to `board-thread.md` and `workflow-triggers.md`. Add tests of the four device-first skill-text outcomes of design D10, and in `tests/integrations/task-run` skill-text tests for the apply instruction as the first message of a restarted thread and for replacing an earlier attempt's mark. Update `skills/task-run/references/workflow-run.md` for the restart apply instruction and the mark rule of task-run-thread.
+- [x] 9.3 `pnpm run build`; `node scripts/skills.mts validate`, `claude plugin validate .` and `pnpm run check` pass.
 
 ## 10. Pilot proof before the merge
 
