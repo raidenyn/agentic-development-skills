@@ -6,6 +6,7 @@ import type {
   AskAnswer,
   Deps,
   Io,
+  ItemKind,
   LedgerStore,
   Op,
   RunEnd,
@@ -206,6 +207,7 @@ export const RUN_ID = 'run-1';
 export const THREAD = 'thread-1';
 export const HEAD = 'a'.repeat(40);
 export const BRANCH = 'feat/7-add-a-greet-function';
+export const ITEM_BRANCH = 'chore/7-add-a-greet-function';
 export const CLOCK = '2026-12-13T07:00:00.000Z';
 export const README = [
   '<!-- project-conductor -->',
@@ -394,6 +396,20 @@ export function driveWorld(w: RunWorld, script: Script, journal?: Map<string, un
 /** A plan turn's `done` with `head`, in thread `THREAD`. */
 export function planDone(head: string = HEAD): AgentOutcome<unknown> {
   return { outcome: 'done', value: { kind: 'done', phase: 'plan', head }, thread: { id: THREAD }, threadId: THREAD };
+}
+
+/** A world of one Ready item run: a planning item, or a plan item when `kind` is `close`. */
+export function itemWorld(kind: ItemKind = 'planning'): RunWorld {
+  const w = runWorld();
+  if (kind === 'planning') w.state.item.fields.phase = { name: 'Planning' };
+  else w.state.item.issue.body = '<!-- plan: o/rfc -->\nPlan.';
+  w.thread.branch = ITEM_BRANCH;
+  return w;
+}
+
+/** An item turn's `done` without a head, in thread `THREAD`. */
+export function itemDone(): AgentOutcome<unknown> {
+  return { outcome: 'done', value: { kind: 'done', phase: 'item' }, thread: { id: THREAD }, threadId: THREAD };
 }
 
 /** The implement model of `README`, as the switcher reads it back with `effort`. */

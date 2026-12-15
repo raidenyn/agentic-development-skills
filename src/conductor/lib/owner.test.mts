@@ -11,7 +11,16 @@ import { fakeCaller, fakeClock, fakeKeyStore } from '../../../tests/support/cond
 import type { CallResult, Deps, IssueComment, LabelEvent, Ledger, TemplateSet } from './conductor.types.mts';
 import { emptyLedger } from './ledger.mts';
 import { loadTemplates } from './messages.mts';
-import { decideLabel, labelOwnedByEvents, notify, postTakeover, readTakeovers, takeoverText } from './owner.mts';
+import {
+  decideLabel,
+  labelOwnedByEvents,
+  notify,
+  parkedText,
+  postTakeover,
+  questionComment,
+  readTakeovers,
+  takeoverText,
+} from './owner.mts';
 
 const DIR = 'skills/project-conductor/templates';
 const BOARD = 'https://github.com/users/raidenyn-shadow/projects/1';
@@ -123,6 +132,25 @@ const restartComment = (id: number, attempt: number): IssueComment => ({
 
 test('the takeover text is the three lines of the record', () => {
   assert.equal(takeoverText(templates, 2, 'run-1'), 'Taken over by the owner.\nAttempt: 2.\nRun: run-1.');
+});
+
+test('parkedText clips to the limit it is given and defaults to 500', () => {
+  const long = 'x'.repeat(600);
+  assert.equal(parkedText({ kind: 'question', text: long }), 'x'.repeat(500));
+  assert.equal(parkedText({ kind: 'question', text: long }, 10), 'x'.repeat(10));
+  assert.equal(parkedText({ kind: 'question', text: 'Q', parked: long }, 10), 'Parked: xxxxxxxxxx.\nQ');
+});
+
+test('questionComment prints the board phase and keeps an item run question uncut', () => {
+  const long = `\`\`\`\r\n{{runId}}\r\n${'y'.repeat(700)}`;
+  const item = questionComment(templates, 'item', { kind: 'question', text: long }, false);
+  assert.ok(item.startsWith('Question from the task thread.\nResume in phase: plan.\n\n'));
+  assert.ok(item.includes(long));
+  const task = questionComment(templates, 'implement', { kind: 'question', text: long }, false);
+  assert.ok(task.startsWith('Question from the task thread.\nResume in phase: implement.\n\n'));
+  assert.ok(task.includes(long.slice(0, 500)));
+  assert.ok(!task.includes(long.slice(0, 501)));
+  assert.ok(!task.includes(long));
 });
 
 test('readTakeovers reads every record and skips a comment that is no record', () => {

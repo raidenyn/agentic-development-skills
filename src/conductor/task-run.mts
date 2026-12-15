@@ -1,4 +1,5 @@
 import { careLoop } from './care-run.mts';
+import { itemRun } from './item-run.mts';
 import { checkImplementDone, checkPlanDone } from './lib/advance.mts';
 import { rereadIssue } from './lib/board.mts';
 import { factsOp, holdChannel, judgeLook, NO_SLOT, ownedOp, readLook, TAKEN_OVER } from './lib/claim.mts';
@@ -29,8 +30,10 @@ import {
   idleWait,
   isDone,
   isEnd,
+  launchWorkspace,
   MODEL_CHANGED,
   newState,
+  planTurnOp,
   restartModelHeld,
   routeResult,
   seenOf,
@@ -68,11 +71,9 @@ import type {
   SwitchResult,
   Transition,
   TurnGuardOutcome,
-  TurnGuardValue,
   TurnSpec,
   Current,
   Ledger,
-  Workspace,
 } from './lib/conductor.types.mts';
 
 const CLAIM_WRITES: [string, Transition][] = [
@@ -109,29 +110,6 @@ function* lookAndClaim(s: RunState, input: OrdinaryInput): Generator<Op, true | 
     if (ended !== null) return ended;
   }
   return true;
-}
-
-/** The worktree a launch asks for: the one a restart's proof found, or a claim's own worktree on the branch. */
-function launchWorkspace(s: RunState): Workspace {
-  const { branch } = s.facts!;
-  return s.restartWorktree === null
-    ? { type: 'worktree', baseRef: `origin/${branch}`, startFromOrigin: true, branch }
-    : { type: 'existing_worktree', worktreePath: s.restartWorktree };
-}
-
-/** The plan turn: a new thread in a worktree on the task branch, with the plan model. */
-function planTurnOp(s: RunState, g: TurnGuardValue): Parameters<typeof agent>[0] {
-  const { project, launchKey } = s.facts!;
-  return {
-    name: `turn-${s.turn}`,
-    kind: 'task',
-    brief: g.brief,
-    project,
-    model: g.model.engine,
-    workspace: launchWorkspace(s),
-    title: launchKey,
-    timeout: TURN_TIMEOUT,
-  };
 }
 
 /** The switcher's own detail, or the agent's failure reason; null when empty. */
@@ -354,8 +332,9 @@ function* afterPlanTurn(s: RunState, out: AgentOutcome<unknown>): Generator<Op, 
   return yield* planRoutes(s, result.value);
 }
 
-/** `guard-1-1`, the plan turn `turn-1`, and what follows it. */
+/** `guard-1-1`, the plan turn `turn-1` (or the item run), and what follows it. */
 function* planTurn(s: RunState): Generator<Op, RunEnd, unknown> {
+  if (s.facts!.item !== undefined) return yield* itemRun(s);
   s.turn = 1;
   const g = yield* guardTurn(s, { brief: 'start' });
   if (g.kind === 'taken-over') return yield* stopRun(s.runId, TAKEN_OVER, 'takeover');

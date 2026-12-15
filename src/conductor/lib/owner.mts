@@ -12,7 +12,7 @@ import {
 } from './board.mts';
 import { fail, isNotFound } from './github.mts';
 import { loadTemplates, render } from './messages.mts';
-import { clip } from './result.mts';
+import { boardPhase } from './result.mts';
 import { environmentId, threadShow } from './server.mts';
 import { namesServer, parseSettings } from './settings.mts';
 import type {
@@ -32,6 +32,8 @@ import type {
 
 /** The store entry that holds the notice keys already sent for one run. */
 const NOTICE_PREFIX = 'project-conductor/notice/';
+/** Agent text in a notice, or in a task's comment or ask, is cut to this many characters. */
+const DETAIL_LIMIT = 500;
 /** The board thread's turn starts with a message; a send that takes longer than this has failed. */
 const SEND_TIMEOUT_MS = 60_000;
 const TAKEN = 'Taken over by the owner.';
@@ -273,11 +275,16 @@ async function eventsNow(deps: Deps, target: QuestionTarget): Promise<LabelEvent
   }
 }
 
+/** Text cut to `limit` characters; an infinite limit leaves it uncut. */
+function clipTo(text: string, limit: number): string {
+  return Number.isFinite(limit) && text.length > limit ? text.slice(0, limit) : text;
+}
+
 /** The question as the comment and the notice hold it: the `Parked: <reason>.` line first when it was parked. */
-export function parkedText(q: QuestionResult): string {
-  const text = clip(q.text);
+export function parkedText(q: QuestionResult, limit: number = DETAIL_LIMIT): string {
+  const text = clipTo(q.text, limit);
   if (q.parked === undefined) return text;
-  const reason = clip(q.parked)
+  const reason = clipTo(q.parked, limit)
     .trim()
     .replace(/[.\s]+$/, '');
   return reason === '' ? text : `Parked: ${reason}.\n${text}`;
@@ -285,7 +292,12 @@ export function parkedText(q: QuestionResult): string {
 
 /** The question comment in the form of `ask-owner-github.md`; the marker line says a `blocked` was already there. */
 export function questionComment(t: TemplateSet, phase: Phase, q: QuestionResult, foreign: boolean): string {
-  return render(t.question, { phase, marker: foreign ? ALREADY_SET : '', textQuoted: parkedText(q) });
+  const limit = phase === 'item' ? Number.POSITIVE_INFINITY : DETAIL_LIMIT;
+  return render(t.question, {
+    phase: boardPhase(phase),
+    marker: foreign ? ALREADY_SET : '',
+    textQuoted: parkedText(q, limit),
+  });
 }
 
 /** The answer comment: the answer quoted line by line under the handshake's first line. */

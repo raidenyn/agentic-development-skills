@@ -67,6 +67,7 @@ import type {
   TurnSpec,
   Waiting,
   WaitingResult,
+  Workspace,
 } from './lib/conductor.types.mts';
 
 export const TURN_TIMEOUT = '12 hours';
@@ -183,6 +184,29 @@ export function briefBase(s: RunState): BriefBase {
     boardUrl: s.input.board,
     runId: s.runId,
     turn: s.turn,
+  };
+}
+
+/** The worktree a launch asks for: the one a restart's proof found, or a claim's own worktree on the branch. */
+export function launchWorkspace(s: RunState): Workspace {
+  const { branch } = s.facts!;
+  return s.restartWorktree === null
+    ? { type: 'worktree', baseRef: `origin/${branch}`, startFromOrigin: true, branch }
+    : { type: 'existing_worktree', worktreePath: s.restartWorktree };
+}
+
+/** The first turn of a plan or item run: a worktree on the branch, on the plan model, with the guard's brief. */
+export function planTurnOp(s: RunState, g: TurnGuardValue): Parameters<typeof agent>[0] {
+  const { project, launchKey } = s.facts!;
+  return {
+    name: `turn-${s.turn}`,
+    kind: 'task',
+    brief: g.brief,
+    project,
+    model: g.model.engine,
+    workspace: launchWorkspace(s),
+    title: launchKey,
+    timeout: TURN_TIMEOUT,
   };
 }
 
@@ -422,6 +446,11 @@ async function addLabel(ctx: QuestionCtx, target: QuestionTarget, io: Io): Promi
   return saved === null ? { ...write, lost: LOST_OWNERSHIP } : write;
 }
 
+/** Question text in a task's record and ask is cut to 500 characters; an item run's is kept uncut. */
+function questionClip(phase: Phase, text: string): string {
+  return phase === 'item' ? text : clip(text);
+}
+
 /** The notice's own guarded step: the board must still name this server; a failed send is not the run's failure. */
 function* questionNoticeStep(
   ctx: QuestionCtx,
@@ -453,9 +482,9 @@ function* questionHandshake(ctx: QuestionCtx, q: QuestionResult): Generator<Op, 
   const target: QuestionTarget = { repo: ctx.facts.repo, issue: ctx.facts.issue };
   const n = ctx.ask;
   const question: QuestionRecord = {
-    text: clip(q.text),
+    text: questionClip(ctx.phase, q.text),
     label: 'none',
-    ...(q.parked === undefined ? {} : { parked: clip(q.parked) }),
+    ...(q.parked === undefined ? {} : { parked: questionClip(ctx.phase, q.parked) }),
   };
   const recorded = yield* step<boolean>(
     `question-${n}-record`,
@@ -506,7 +535,10 @@ function* routeQuestion(
     name: `ask-${ctx.ask}`,
     title: `Question from ${ctx.facts.launchKey}`,
     choices: [{ value: 'answer', requireReason: true }, 'take over'],
-    data: { question: clip(q.text), parked: q.parked === undefined ? null : clip(q.parked) },
+    data: {
+      question: questionClip(ctx.phase, q.text),
+      parked: q.parked === undefined ? null : questionClip(ctx.phase, q.parked),
+    },
   });
   if (a === null) return null;
   if (a.choice === 'answer') yield* answerHandshake(ctx, a.reason ?? '');
@@ -541,7 +573,7 @@ function* questionGuard(
   const spec: TurnSpec = {
     brief: 'answer',
     phase,
-    question: clip(q.text),
+    question: questionClip(phase, q.text),
     answer: '',
     answeredBy: '',
     takeover: false,
@@ -715,7 +747,7 @@ export function* routeResult(
       return yield* stopRun(s.runId, `${current.reason} (thread ${s.threadId})`, 'thread-stopped');
     let next: Routed;
     if (current.kind === 'question') next = yield* questionRoute(s, phase, current);
-    else if (current.for === 'checks') next = yield* checksRoute(s, phase, current);
+    else if (current.for === 'checks' && phase !== 'item') next = yield* checksRoute(s, phase, current);
     else next = yield* waitRoute(s, phase, current);
     if (isEnd(next)) return next;
     current = next;
