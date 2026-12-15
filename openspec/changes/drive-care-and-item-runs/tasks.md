@@ -8,7 +8,7 @@ Every code task is test-first: write the failing unit tests named by the spec sc
 
 ## 2. Care: reads and decision
 
-- [ ] 2.1 `lib/coverage.mts`: the covered head, with private refs that are always deleted; an integration test on a real repository for a clean merge, a conflict merge, a merge with an extra change and another branch (D3, spec "Covered head").
+- [x] 2.1 `lib/coverage.mts`: the covered head, with private refs that are always deleted; an integration test on a real repository for a clean merge, a conflict merge, a merge with an extra change and another branch (D3, spec "Covered head").
 - [ ] 2.2 `lib/pr.mts`: the full care read with the names the base requires, check results with name, link and completion time, each remark with its id, `behind_by` and the base tip; a failed read throws (D2, D4).
 - [ ] 2.3 `lib/care.mts` `decideCare`: one test per case and per action of spec "Care decision", with the keys, the tried heads and the handled cases.
 
