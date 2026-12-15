@@ -2,7 +2,7 @@ Every code task is test-first: write the failing unit tests named by the spec sc
 
 ## 1. Shared pieces
 
-- [ ] 1.1 Move the state helpers, the turn guard loop, the turn, the result routes, the question route and the takeover from `task-run.mts` to a new `turns.mts`, unchanged and as its own commit (D1). The existing tests prove it with no edit but import paths.
+- [x] 1.1 Move the state helpers, the turn guard loop, the turn, the result routes, the question route and the takeover from `task-run.mts` to a new `turns.mts`, unchanged and as its own commit (D1). The existing tests prove it with no edit but import paths.
 - [ ] 1.2 Types and the step result: the phases `care` and `item`, `validateResult` for both, the waiting kind `care`, the optional `item` in the claim facts, and `told` and `refreshing` in the run record (specs "Step result", "Run record"). In `engine.mts` the marks of a wait are written and removed in recorded steps, with the test "Replay after an earlier hold".
 - [ ] 1.3 Templates and briefs for care, planning, close and refresh, the two restart paragraphs, and the line `Answered on the Workflows page: yes|no` in the answer message (spec "Message templates"). `care.md` tells the thread never to turn auto-merge on.
 
