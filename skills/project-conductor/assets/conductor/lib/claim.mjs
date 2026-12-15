@@ -416,19 +416,24 @@ export async function takenOver(deps, io, facts, runId, seen) {
 }
 
 /** A restart's first guard after its thread launched: its own accepted take-over waits for the record-only turn. */
-async function takenOverOwn(deps, io, facts, runId, seen) {
+async function ownTakeoverState(deps, io, facts, runId, seen) {
   const record = await readRecordRequired(io.store, runId);
-  if (record?.ownerCancel === true) return true;
+  if (record?.ownerCancel === true) return { takenOver: true, ownOnly: false };
   const own = record?.takeover === true;
   const found = await takeoverComments(deps, facts);
-  return found.some((t) => matchesTakeover(t, facts, runId, seen) && !(own && t.runId === runId));
+  const other = found.some((t) => matchesTakeover(t, facts, runId, seen) && !(own && t.runId === runId));
+  return { takenOver: other, ownOnly: own && !other };
+}
+
+/** The guard's take-over answer, and whether a launched restart's first guard skips the hold for its own take-over. */
+export async function takeoverStatus(deps, check, facts) {
+  if (check.own === true) return ownTakeoverState(deps, check.io, facts, check.runId, check.seen ?? []);
+  return { takenOver: await takenOver(deps, check.io, facts, check.runId, check.seen), ownOnly: false };
 }
 
 /** A guard's take-over check, with the exception a launched restart's first guard takes. */
 export async function takenOverFor(deps, check, facts) {
-  return check.own === true
-    ? takenOverOwn(deps, check.io, facts, check.runId, check.seen ?? [])
-    : takenOver(deps, check.io, facts, check.runId, check.seen);
+  return (await takeoverStatus(deps, check, facts)).takenOver;
 }
 
 /** The guard with the read it judged, for a caller that renders from the same settings; no hold check. */
@@ -498,10 +503,13 @@ function briefOf(t, base, model, s, turn) {
 /** The guard of a turn: no `current`, then the turn's model and its brief from the same read. */
 export async function turnGuard(deps, facts, done, base, turn, hold, current = null, takeover) {
   const exempt = turn.brief === 'answer' && turn.takeover;
-  if (!exempt && takeover !== undefined && (await takenOverFor(deps, takeover, facts))) {
-    return { kind: 'taken-over' };
+  let skipHold = exempt;
+  if (!exempt && takeover !== undefined) {
+    const status = await takeoverStatus(deps, takeover, facts);
+    if (status.takenOver) return { kind: 'taken-over' };
+    skipHold = status.ownOnly;
   }
-  const check = exempt ? undefined : hold;
+  const check = skipHold ? undefined : hold;
   const { outcome, read } = await guarded(deps, facts, done, current, check);
   if (outcome.kind !== 'pass') return outcome;
   const role = roleOf(turn);

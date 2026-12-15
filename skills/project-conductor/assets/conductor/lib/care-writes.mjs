@@ -65,7 +65,7 @@ async function readHead(deps, url) {
   return view.headRefOid;
 }
 
-/** The turn guard's claim check without a brief, then the takeover check; null when the write may go on. */
+/** The takeover check first, then the turn guard's claim check without a brief; null when the write may go on. */
 async function writeGuard(deps, io, v) {
   if (await takenOver(deps, io, v.facts, v.runId, v.seen)) return { kind: 'taken-over' };
   const ledger = (await readLedger(io.store, v.runId)) ?? emptyLedger();

@@ -128,9 +128,9 @@ test('a takeover gives one record-only turn and ends stopped whatever it returns
   );
   assert.deepEqual(d.names, [
     ...ASKED,
-    'question-1-release',
     'takeover-record',
     'takeover-comment',
+    'question-1-release',
     'guard-2-1',
     'turn-2',
     'stop-record',
@@ -187,9 +187,9 @@ test('a guard that fails before the record-only turn still ends stopped as taken
   const d = await driveWorld(w, script(QUESTION, { ask: { 'ask-1': { choice: 'take over' } } }));
   assert.deepEqual(d.names, [
     ...ASKED,
-    'question-1-release',
     'takeover-record',
     'takeover-comment',
+    'question-1-release',
     'guard-2-1',
     'stop-record',
   ]);
@@ -210,9 +210,9 @@ for (const [label, outcome] of [
     );
     assert.deepEqual(d.names, [
       ...ASKED,
-      'question-1-release',
       'takeover-record',
       'takeover-comment',
+      'question-1-release',
       'guard-2-1',
       'turn-2',
       'stop-record',
@@ -464,7 +464,7 @@ test('a plan done that passes check-1 goes on past it', async () => {
   assert.deepEqual(d.journal.get('check-1'), { ok: true, change: 'greet' });
 });
 
-test('a restarted run interrupted after takeover-record still gives its record-only turn, posts one takeover comment and ends with takeover', async () => {
+test('an ordinary run interrupted after takeover-record still gives its record-only turn, posts one takeover comment and ends with takeover', async () => {
   const w = runWorld();
   const more = { ask: { 'ask-1': { choice: 'take over' } }, agent: { 'turn-2': planDone() } };
   const first = await driveWorld(w, script(QUESTION, { ...more, until: 'takeover-record' }));

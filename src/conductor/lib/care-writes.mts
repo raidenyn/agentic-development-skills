@@ -75,7 +75,7 @@ async function readHead(deps: Deps, url: string): Promise<string> {
   return view.headRefOid;
 }
 
-/** The turn guard's claim check without a brief, then the takeover check; null when the write may go on. */
+/** The takeover check first, then the turn guard's claim check without a brief; null when the write may go on. */
 async function writeGuard(
   deps: Deps,
   io: Io,

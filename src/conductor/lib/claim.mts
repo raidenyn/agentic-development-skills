@@ -481,25 +481,34 @@ export async function takenOver(
 }
 
 /** A restart's first guard after its thread launched: its own accepted take-over waits for the record-only turn. */
-async function takenOverOwn(
+async function ownTakeoverState(
   deps: Deps,
   io: Io,
   facts: ClaimFacts,
   runId: string,
   seen: readonly number[],
-): Promise<boolean> {
+): Promise<{ takenOver: boolean; ownOnly: boolean }> {
   const record = await readRecordRequired(io.store, runId);
-  if (record?.ownerCancel === true) return true;
+  if (record?.ownerCancel === true) return { takenOver: true, ownOnly: false };
   const own = record?.takeover === true;
   const found = await takeoverComments(deps, facts);
-  return found.some((t) => matchesTakeover(t, facts, runId, seen) && !(own && t.runId === runId));
+  const other = found.some((t) => matchesTakeover(t, facts, runId, seen) && !(own && t.runId === runId));
+  return { takenOver: other, ownOnly: own && !other };
+}
+
+/** The guard's take-over answer, and whether a launched restart's first guard skips the hold for its own take-over. */
+export async function takeoverStatus(
+  deps: Deps,
+  check: TakeoverCheck,
+  facts: ClaimFacts,
+): Promise<{ takenOver: boolean; ownOnly: boolean }> {
+  if (check.own === true) return ownTakeoverState(deps, check.io, facts, check.runId, check.seen ?? []);
+  return { takenOver: await takenOver(deps, check.io, facts, check.runId, check.seen), ownOnly: false };
 }
 
 /** A guard's take-over check, with the exception a launched restart's first guard takes. */
 export async function takenOverFor(deps: Deps, check: TakeoverCheck, facts: ClaimFacts): Promise<boolean> {
-  return check.own === true
-    ? takenOverOwn(deps, check.io, facts, check.runId, check.seen ?? [])
-    : takenOver(deps, check.io, facts, check.runId, check.seen);
+  return (await takeoverStatus(deps, check, facts)).takenOver;
 }
 
 /** The guard with the read it judged, for a caller that renders from the same settings; no hold check. */
@@ -596,10 +605,13 @@ export async function turnGuard(
   takeover?: TakeoverCheck,
 ): Promise<TurnGuardOutcome> {
   const exempt = turn.brief === 'answer' && turn.takeover;
-  if (!exempt && takeover !== undefined && (await takenOverFor(deps, takeover, facts))) {
-    return { kind: 'taken-over' };
+  let skipHold = exempt;
+  if (!exempt && takeover !== undefined) {
+    const status = await takeoverStatus(deps, takeover, facts);
+    if (status.takenOver) return { kind: 'taken-over' };
+    skipHold = status.ownOnly;
   }
-  const check = exempt ? undefined : hold;
+  const check = skipHold ? undefined : hold;
   const { outcome, read } = await guarded(deps, facts, done, current, check);
   if (outcome.kind !== 'pass') return outcome;
   const role = roleOf(turn);

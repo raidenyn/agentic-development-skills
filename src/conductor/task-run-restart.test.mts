@@ -114,6 +114,8 @@ const completed = { outcome: 'completed', issueState: 'CLOSED', pullRequest: PR_
 const has = (d: Driven, name: string): boolean => d.names.includes(name);
 const comments = (w: RunWorld): { id: number; author: string; body: string }[] =>
   w.state.issueComments[issueKey('o/r', 7)] ?? [];
+const takeoverCount = (w: RunWorld): number =>
+  comments(w).filter((c) => c.body.startsWith('Taken over by the owner.')).length;
 
 /** After the first read of the care view, the pull request merges and closes the issue. */
 function mergeAfterRead(w: RunWorld): RunWorld {
@@ -884,8 +886,69 @@ test("a launched restart's first guard counts ownerCancel and another takeover c
     body: `Taken over by the owner.\nAttempt: ${ATTEMPT}.\nRun: other-run.`,
     createdAt: COMMENT_AT,
   });
+  await patchRecord(commented.keys, 'run-1', { takeover: true });
   const d2 = await driveWorld(commented, script(), firstComment.journal);
   assert.ok(d2.names.includes('guard-1-1-nonce-2'), d2.names.join(';'));
   assert.ok(!d2.names.includes('turn-1'), d2.names.join(';'));
   assert.equal((await readRecord(commented.keys, 'run-1'))?.stopCode, 'takeover');
+});
+
+const QUESTION_TAKEOVER = {
+  outcome: 'done' as const,
+  value: { kind: 'question', text: 'Which device?' },
+  thread: { id: 'thread-1' },
+  threadId: 'thread-1',
+};
+const TAKEOVER_AGENTS = { 'turn-1': QUESTION_TAKEOVER, 'turn-2': implementDone(PR_URL) };
+const TAKEOVER_MORE = { prWait: {}, ask: { 'ask-1': { choice: 'take over' } } };
+
+test('a restarted run interrupted after takeover-record replays its record-only turn, posts one takeover comment and ends with takeover', async () => {
+  const w = restartedWorld();
+  const first = await driveWorld(w, script(TAKEOVER_AGENTS, { ...TAKEOVER_MORE, until: 'takeover-comment' }));
+  assert.ok(first.names.includes('takeover-record'), first.names.join(';'));
+  assert.equal((await readRecord(w.keys, 'run-1'))?.takeover, true);
+  assert.equal(takeoverCount(w), 0);
+  const d = await driveWorld(w, script(TAKEOVER_AGENTS, TAKEOVER_MORE), first.journal);
+  assert.ok(d.names.includes('takeover-record'), d.names.join(';'));
+  assert.ok(d.names.includes('takeover-comment'), d.names.join(';'));
+  assert.ok(d.names.includes('question-1-release'), d.names.join(';'));
+  assert.ok(d.names.includes('guard-2-1'), d.names.join(';'));
+  assert.ok(d.names.includes('turn-2'), d.names.join(';'));
+  assert.ok(!d.names.some((n) => n.startsWith('hold')), d.names.join(';'));
+  assert.equal(takeoverCount(w), 1);
+  assert.equal((await readRecord(w.keys, 'run-1'))?.stopCode, 'takeover');
+  assert.equal(stopped(d), 'taken over by the owner');
+});
+
+test('a restarted run interrupted before guard-2-1 after its accepted takeover still gives its record-only turn and never holds', async () => {
+  const w = restartedWorld();
+  const first = await driveWorld(w, script(TAKEOVER_AGENTS, { ...TAKEOVER_MORE, until: 'guard-2-1' }));
+  assert.ok(first.names.includes('takeover-comment'), first.names.join(';'));
+  assert.equal(takeoverCount(w), 1);
+  const d = await driveWorld(w, script(TAKEOVER_AGENTS, TAKEOVER_MORE), first.journal);
+  assert.ok(d.names.includes('guard-2-1'), d.names.join(';'));
+  assert.ok(d.names.includes('turn-2'), d.names.join(';'));
+  assert.ok(!d.names.some((n) => n.startsWith('hold')), d.names.join(';'));
+  assert.equal(takeoverCount(w), 1);
+  assert.equal((await readRecord(w.keys, 'run-1'))?.stopCode, 'takeover');
+  assert.equal(stopped(d), 'taken over by the owner');
+});
+
+test('a restarted run interrupted before takeover-record after the take-over answer still records takeover and ends with takeover', async () => {
+  const w = restartedWorld();
+  const first = await driveWorld(w, script(TAKEOVER_AGENTS, { ...TAKEOVER_MORE, until: 'takeover-record' }));
+  assert.ok(!first.names.includes('takeover-record'), first.names.join(';'));
+  assert.deepEqual(w.state.item.issue.labels, ['blocked']);
+  assert.equal(takeoverCount(w), 0);
+  const d = await driveWorld(w, script(TAKEOVER_AGENTS, TAKEOVER_MORE), first.journal);
+  assert.ok(d.names.includes('takeover-record'), d.names.join(';'));
+  assert.ok(d.names.includes('takeover-comment'), d.names.join(';'));
+  assert.ok(d.names.includes('question-1-release'), d.names.join(';'));
+  assert.ok(d.names.includes('guard-2-1'), d.names.join(';'));
+  assert.ok(d.names.includes('turn-2'), d.names.join(';'));
+  assert.ok(!d.names.some((n) => n.startsWith('hold')), d.names.join(';'));
+  assert.equal(takeoverCount(w), 1);
+  assert.equal((await readRecord(w.keys, 'run-1'))?.takeover, true);
+  assert.equal((await readRecord(w.keys, 'run-1'))?.stopCode, 'takeover');
+  assert.equal(stopped(d), 'taken over by the owner');
 });

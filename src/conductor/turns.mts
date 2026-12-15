@@ -433,11 +433,13 @@ function* answerHandshake(ctx: QuestionCtx, answer: string): Generator<Op, void,
 }
 
 /**
- * The six steps of "Owner question on the issue", then the answer's handshake and the label's release. A refused ownership
- * write still sends the notice and asks; when its label could not be released afterwards, the run ends stopped rather than
- * give the answer turn a label its ledger does not own.
+ * The six steps of "Owner question on the issue", then the answer's handshake. The label is released by
+ * `releaseQuestion`, after a take-over is recorded so an interruption never leaves the label released without its record.
  */
-function* routeQuestion(ctx: QuestionCtx, q: QuestionResult): Generator<Op, AskAnswer | null, unknown> {
+function* routeQuestion(
+  ctx: QuestionCtx,
+  q: QuestionResult,
+): Generator<Op, readonly [AskAnswer, HandshakeResult] | null, unknown> {
   const handshake = yield* questionHandshake(ctx, q);
   const a = yield* ask({
     name: `ask-${ctx.ask}`,
@@ -447,6 +449,11 @@ function* routeQuestion(ctx: QuestionCtx, q: QuestionResult): Generator<Op, AskA
   });
   if (a === null) return null;
   if (a.choice === 'answer') yield* answerHandshake(ctx, a.reason ?? '');
+  return [a, handshake];
+}
+
+/** The label's release step: a refused ownership write stops the run before the answer turn. */
+function* releaseQuestion(ctx: QuestionCtx, handshake: HandshakeResult): Generator<Op, boolean, unknown> {
   const released = yield* step<boolean>(
     `question-${ctx.ask}-release`,
     async (io) => (await patchQuestion(io.store, ctx.runId, { label: 'released' })) !== null,
@@ -455,9 +462,9 @@ function* routeQuestion(ctx: QuestionCtx, q: QuestionResult): Generator<Op, AskA
   const stale = handshake.label === 'own' || handshake.lost !== null;
   if (stale && !released) {
     yield* stopRun(ctx.runId, LOST_RELEASE, 'guard');
-    return null;
+    return false;
   }
-  return a;
+  return true;
 }
 
 /**
@@ -507,10 +514,13 @@ export function* questionRoute(s: RunState, phase: Phase, q: QuestionResult): Ge
   if (g.kind === 'taken-over') return yield* stopRun(s.runId, TAKEN_OVER, 'takeover');
   if (g.kind !== 'turn') return yield* stopRun(s.runId, guardStop(g), 'guard');
   const ctx: QuestionCtx = { deps: s.deps, runId: s.runId, board: s.input.board, facts: s.facts!, phase, ask: n };
-  const a = yield* routeQuestion(ctx, q);
-  if (a === null || (a.choice !== 'answer' && a.choice !== 'take over'))
-    return yield* stopRun(s.runId, 'question not answered', 'question-withdrawn');
+  const asked = yield* routeQuestion(ctx, q);
+  if (asked === null) return yield* stopRun(s.runId, 'question not answered', 'question-withdrawn');
+  const [a, handshake] = asked;
   const takeover = a.choice === 'take over';
+  if (takeover) yield* acceptedTakeover(s);
+  if (!(yield* releaseQuestion(ctx, handshake))) return { outcome: 'stopped', reason: LOST_RELEASE };
+  if (a.choice !== 'answer' && !takeover) return yield* stopRun(s.runId, 'question not answered', 'question-withdrawn');
   // The engine's label is kept, never checked: any answer resumes a parked question (design D10). `answeredBy` and
   // `answeredBySession` stay in the `ask` step's journal, which is the engine's answer as it delivered it.
   const answer = {
@@ -522,7 +532,6 @@ export function* questionRoute(s: RunState, phase: Phase, q: QuestionResult): Ge
   };
   const spec: TurnSpec = { brief: 'answer', phase, ...answer };
   if (!takeover) return yield* nextTurn(s, phase, spec);
-  yield* acceptedTakeover(s);
   const out = yield* guardedTurn(s, spec, 'takeover');
   return turnEnded(out) ? out : yield* stopRun(s.runId, TAKEN_OVER, 'takeover');
 }
