@@ -112,6 +112,33 @@ test('a failed check and a pending one together give a turn', () => {
   assert.deepEqual(decideCare(r, s), { kind: 'turn', cases: [checkItem('a')] });
 });
 
+test('a handled failed check beside a pending check still waits for checks', () => {
+  const r = read({
+    required: ['a', 'b'],
+    checks: [check('a', 'fail'), check('b', 'pending')],
+  });
+  const s = newCareState();
+  s.handled[`check@${HEAD}/a/${CHECK_TIME}`] = 1;
+  assert.deepEqual(decideCare(r, s), { kind: 'checks', wait: 'engine' });
+  const instant = newCareState();
+  instant.handled[`check@${HEAD}/a/${CHECK_TIME}`] = 1;
+  instant.instantWait.push(HEAD);
+  assert.deepEqual(decideCare(r, instant), { kind: 'checks', wait: 'short' });
+  instant.shortWaits[HEAD] = 5;
+  assert.deepEqual(decideCare(r, instant), { kind: 'checks', wait: 'long' });
+});
+
+test('a handled failed check beside an unreported required check waits short with no notice or reviewer', () => {
+  const r = read({
+    reviewerAsked: false,
+    required: ['a', 'b'],
+    checks: [check('a', 'fail')],
+  });
+  const s = newCareState();
+  s.handled[`check@${HEAD}/a/${CHECK_TIME}`] = 1;
+  assert.deepEqual(decideCare(r, s), { kind: 'checks', wait: 'short' });
+});
+
 test('a checks wait is short after an instant wait and long after five short waits', () => {
   const pending = read({ checks: [check('test', 'pending')] });
   const instant = newCareState();
