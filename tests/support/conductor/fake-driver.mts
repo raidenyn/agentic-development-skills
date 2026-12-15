@@ -514,6 +514,10 @@ export interface FakeThread {
   providerInstanceId: string;
   model: string;
   activeRunId: string | null;
+  /** How many requests the thread waits on, as a thread waiting for an answer holds; none unless a test says so. */
+  pendingRequestCount?: number;
+  /** How many background tasks the thread holds; none unless a test says so. */
+  pendingBackgroundTasks?: number;
   /** The pull requests the thread watches, as `t3 thread show --json` lists them; none unless a test says so. */
   pullRequests?: { number: number; url?: string }[];
   messages: { role: 'user' | 'assistant' | 'system'; text: string }[];
@@ -603,13 +607,13 @@ const STAMP = '2026-12-13T07:00:00.000Z';
 
 /** The JSON `t3 thread show` prints for one thread of the world. */
 function threadShowJson(t: FakeThread): string {
-  const { messages, unreadable: _unreadable, id, ...rest } = t;
+  const { messages, unreadable: _unreadable, id, pendingRequestCount = 0, pendingBackgroundTasks = 0, ...rest } = t;
   return JSON.stringify({
     thread: {
       ...rest,
       threadId: id,
-      pendingRequestCount: 0,
-      pendingBackgroundTasks: [],
+      pendingRequestCount,
+      pendingBackgroundTasks: Array.from({ length: pendingBackgroundTasks }, (_, i) => `task-${i}`),
     },
     messages,
   });

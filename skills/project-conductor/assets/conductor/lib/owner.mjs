@@ -276,7 +276,7 @@ export async function postQuestion(deps, target, facts, phase, q, foreign) {
  * Creates `blocked` in the repository when the lookup answers 404, with the reference's colour and description, and
  * checks the lookup again; any other failure throws, so the caller records the label as not added.
  */
-async function ensureBlocked(deps, repo) {
+export async function ensureBlocked(deps, repo) {
   const name = 'gh api repos/labels';
   const lookup = ['api', `repos/${repo}/labels/${BLOCKED}`];
   const found = await deps.gh(lookup);

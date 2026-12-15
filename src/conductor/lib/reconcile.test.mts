@@ -875,7 +875,7 @@ test('Important 1: another issue\u2019s open run of the same attempt does not su
 
 test('Important 14: attempts used up reaches the gate\u2019s stop, with its label and comment', async () => {
   const w = world();
-  w.state.readme = README.replace('conductor: server:env-1', 'conductor: server:env-1\nmaxAttempts: 3');
+  w.state.readme = README.replace('conductor: server:env-1', 'conductor: server:env-1\nmaxAttempts: 2');
   w.store.values.set('project-conductor/keeper', { folder: '/keeper' });
   w.store.values.set(`project-conductor/project/${REPO}`, { folder: '/work/r' });
   seed(w, [claimed(ISSUE, { fields: { attempt: { number: 2 } } })]);
@@ -891,12 +891,7 @@ test('Important 14: attempts used up reaches the gate\u2019s stop, with its labe
   });
   w.store.values.set(`${RECORD_KEY}run-2`, recordOf({ attempt: 2, launchKey: title }));
 
-  await driveBoard(w, [() => tick({ trigger: 'timer' }, 'tick-1', w.deps)]);
-  assert.equal(open.status, 'paused');
-  assert.deepEqual(w.gh.writes(), []);
-
-  w.state.readme = w.state.readme.replace('maxAttempts: 3', 'maxAttempts: 2');
-  const result = await driveBoard(w, [() => tick({ trigger: 'timer' }, 'tick-2', w.deps)]);
+  const result = await driveBoard(w, [() => tick({ trigger: 'timer' }, 'tick-1', w.deps)]);
 
   assert.equal(result.scripts[0]?.end?.outcome, 'completed');
   assert.equal(open.status, 'cancelled');

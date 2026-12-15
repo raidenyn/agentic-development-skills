@@ -8,6 +8,7 @@ import type {
   Deps,
   Op,
   RepoGaps,
+  RestartReport,
   RunEnd,
   Settings,
   Store,
@@ -22,11 +23,12 @@ import { reconcile, sweepRecords } from './lib/reconcile.mts';
 import { attempt, isFailure, skip, within } from './lib/ops.mts';
 import { identityHolds, preflight } from './lib/preflight.mts';
 import { repair } from './lib/repair.mts';
+import { restartGate, stuckAndRestart } from './lib/restart.mts';
+import { judgeStuck } from './lib/stuck.mts';
 import { projectGapMessage, projectOf, repositoriesOf } from './lib/projects.mts';
 import { start } from './lib/ready.mts';
 import { settle } from './lib/settle.mts';
 import { boardKey, boardPool, canonicalBoard } from './lib/run-key.mts';
-import { stopExhausted } from './lib/stop.mts';
 import { boardEnded as endOfBoard, readBoardEnd } from './lib/triggers.mts';
 import { accept, coalesce, isPost, readSecret, recordAccepted, refuse, verify } from './lib/webhook.mts';
 
@@ -335,7 +337,7 @@ function* settlePhase(ctx: TickCtx): Generator<Op, Phase, unknown> {
 function* laterPhases(ctx: TickCtx, result: BoardResult, ended: boolean): Generator<Op, StoreFailure | null, unknown> {
   const later: [string, boolean, () => Generator<Op, Phase, unknown>][] = [
     ['reconcile', true, () => reconcilePhase(ctx)],
-    ['stuck', !ended, () => stuckAndRestart(ctx)],
+    ['stuck', !ended, () => stuckPhase(ctx)],
     ['start', !ended, () => startPhase(ctx, result)],
     ['parked', true, () => parked(ctx)],
   ];
@@ -404,10 +406,16 @@ function* boardWork(board: BoardRef, input: TickInput, runId: string, deps: Deps
     gapped: opened.gapped,
     repoGaps: opened.repoGaps,
     items: [],
-    gate: gateStub(),
-    stuck: notJudged,
+    gate: (item: BoardItem) => restartGate(ctx, item),
+    stuck: (item: BoardItem) => {
+      const read = ctx.items.find((candidate) => candidate.item.id === item.id);
+      return read === undefined ? 'unknown' : judgeStuck(read, ctx.deps.now());
+    },
+    reports: [],
+    notes: [],
   };
   const end = yield* phases(ctx, result);
+  reportRestarts(ctx, input, result);
   if (isFailure(end)) return failed(result, end);
   // A board whose part stopped early is swept by the next tick, not this one.
   if (end === 'stopped') return result;
@@ -416,23 +424,38 @@ function* boardWork(board: BoardRef, input: TickInput, runId: string, deps: Deps
   return result;
 }
 
-/** Reconcile's phase: the owner table and the ended runs, which answer nothing of their own. */
-function* reconcilePhase(ctx: TickCtx): Generator<Op, Phase, unknown> {
-  // Reconcile can stop an exhausted run now; Task 15 fills in the rest of the restart gate.
-  yield* reconcile({ ...ctx, gate: (item) => stopExhausted(ctx, item) });
+/** Stuck's phase: the idle threads and the restart gate. */
+function* stuckPhase(ctx: TickCtx): Generator<Op, Phase, unknown> {
+  yield* stuckAndRestart(ctx);
   return undefined;
 }
 
-/** Task 15 fills the gate in: no item is gated for a restart yet, so the gate yields nothing. */
-function gateStub(): (item: BoardItem) => Generator<Op, void, unknown> {
-  return function* (): Generator<Op, void, unknown> {};
+/** Reconcile's phase: the owner table and the ended runs, which answer nothing of their own. */
+function* reconcilePhase(ctx: TickCtx): Generator<Op, Phase, unknown> {
+  yield* reconcile(ctx);
+  return undefined;
 }
 
-/** Task 15 fills Stuck in: nothing is judged dead yet, so every item is `unknown`. */
-const notJudged: TickCtx['stuck'] = () => 'unknown';
+/** One restart report as the result prints it: the item, its attempt, what it came to and the owner's command. */
+export function restartLine(report: RestartReport): string {
+  const said = report.reason === undefined ? report.outcome : `${report.outcome}: ${report.reason}`;
+  return `restart ${report.issue} attempt ${report.attempt}: ${said}; ${report.command}`;
+}
 
-/** Task 15 replaces this: Stuck's judgement and the restart gate. */
-export function* stuckAndRestart(_ctx: TickCtx): Generator<Op, undefined, unknown> {}
+/** The restarts Stuck and the gate made, in the result; a hand tick's restart hint takes its own report. */
+function reportRestarts(ctx: TickCtx, input: TickInput, result: BoardResult): void {
+  if (ctx.notes !== undefined) result.notes.push(...ctx.notes);
+  const reports = ctx.reports ?? [];
+  if (reports.length === 0) return;
+  result.restarts = reports;
+  result.notes.push(...reports.map(restartLine));
+  if (input.trigger !== 'hand' || input.restart === undefined) return;
+  const hint = input.restart;
+  result.restart = reports.find(
+    (report) =>
+      report.issue.toLowerCase() === `${hint.repo}#${hint.issue}`.toLowerCase() && report.attempt === hint.attempt,
+  );
+}
 
 /** Task 16 replaces this: the status of the board's parked and taken-over items. */
 export function* parked(_ctx: TickCtx): Generator<Op, undefined, unknown> {}

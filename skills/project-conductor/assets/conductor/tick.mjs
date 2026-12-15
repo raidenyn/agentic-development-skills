@@ -6,11 +6,12 @@ import { reconcile, sweepRecords } from './lib/reconcile.mjs';
 import { attempt, isFailure, skip, within } from './lib/ops.mjs';
 import { identityHolds, preflight } from './lib/preflight.mjs';
 import { repair } from './lib/repair.mjs';
+import { restartGate, stuckAndRestart } from './lib/restart.mjs';
+import { judgeStuck } from './lib/stuck.mjs';
 import { projectGapMessage, projectOf, repositoriesOf } from './lib/projects.mjs';
 import { start } from './lib/ready.mjs';
 import { settle } from './lib/settle.mjs';
 import { boardKey, boardPool, canonicalBoard } from './lib/run-key.mjs';
-import { stopExhausted } from './lib/stop.mjs';
 import { boardEnded as endOfBoard, readBoardEnd } from './lib/triggers.mjs';
 import { accept, coalesce, isPost, readSecret, recordAccepted, refuse, verify } from './lib/webhook.mjs';
 
@@ -300,7 +301,7 @@ function* settlePhase(ctx) {
 function* laterPhases(ctx, result, ended) {
   const later = [
     ['reconcile', true, () => reconcilePhase(ctx)],
-    ['stuck', !ended, () => stuckAndRestart(ctx)],
+    ['stuck', !ended, () => stuckPhase(ctx)],
     ['start', !ended, () => startPhase(ctx, result)],
     ['parked', true, () => parked(ctx)],
   ];
@@ -364,10 +365,16 @@ function* boardWork(board, input, runId, deps) {
     gapped: opened.gapped,
     repoGaps: opened.repoGaps,
     items: [],
-    gate: gateStub(),
-    stuck: notJudged,
+    gate: (item) => restartGate(ctx, item),
+    stuck: (item) => {
+      const read = ctx.items.find((candidate) => candidate.item.id === item.id);
+      return read === undefined ? 'unknown' : judgeStuck(read, ctx.deps.now());
+    },
+    reports: [],
+    notes: [],
   };
   const end = yield* phases(ctx, result);
+  reportRestarts(ctx, input, result);
   if (isFailure(end)) return failed(result, end);
   // A board whose part stopped early is swept by the next tick, not this one.
   if (end === 'stopped') return result;
@@ -376,23 +383,38 @@ function* boardWork(board, input, runId, deps) {
   return result;
 }
 
-/** Reconcile's phase: the owner table and the ended runs, which answer nothing of their own. */
-function* reconcilePhase(ctx) {
-  // Reconcile can stop an exhausted run now; Task 15 fills in the rest of the restart gate.
-  yield* reconcile({ ...ctx, gate: (item) => stopExhausted(ctx, item) });
+/** Stuck's phase: the idle threads and the restart gate. */
+function* stuckPhase(ctx) {
+  yield* stuckAndRestart(ctx);
   return undefined;
 }
 
-/** Task 15 fills the gate in: no item is gated for a restart yet, so the gate yields nothing. */
-function gateStub() {
-  return function* () {};
+/** Reconcile's phase: the owner table and the ended runs, which answer nothing of their own. */
+function* reconcilePhase(ctx) {
+  yield* reconcile(ctx);
+  return undefined;
 }
 
-/** Task 15 fills Stuck in: nothing is judged dead yet, so every item is `unknown`. */
-const notJudged = () => 'unknown';
+/** One restart report as the result prints it: the item, its attempt, what it came to and the owner's command. */
+export function restartLine(report) {
+  const said = report.reason === undefined ? report.outcome : `${report.outcome}: ${report.reason}`;
+  return `restart ${report.issue} attempt ${report.attempt}: ${said}; ${report.command}`;
+}
 
-/** Task 15 replaces this: Stuck's judgement and the restart gate. */
-export function* stuckAndRestart(_ctx) {}
+/** The restarts Stuck and the gate made, in the result; a hand tick's restart hint takes its own report. */
+function reportRestarts(ctx, input, result) {
+  if (ctx.notes !== undefined) result.notes.push(...ctx.notes);
+  const reports = ctx.reports ?? [];
+  if (reports.length === 0) return;
+  result.restarts = reports;
+  result.notes.push(...reports.map(restartLine));
+  if (input.trigger !== 'hand' || input.restart === undefined) return;
+  const hint = input.restart;
+  result.restart = reports.find(
+    (report) =>
+      report.issue.toLowerCase() === `${hint.repo}#${hint.issue}`.toLowerCase() && report.attempt === hint.attempt,
+  );
+}
 
 /** Task 16 replaces this: the status of the board's parked and taken-over items. */
 export function* parked(_ctx) {}

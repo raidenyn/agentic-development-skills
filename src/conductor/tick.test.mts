@@ -5,6 +5,7 @@ import {
   anyAgent,
   boardWorld,
   driveBoard,
+  fakeThread,
   type BoardWorld,
 } from '../../tests/support/conductor/fake-driver.mts';
 import type { FakeBoard, FakeItem, FakeItemOver } from '../../tests/support/conductor/fake-github.mts';
@@ -890,4 +891,55 @@ test('Important 16: a delayed end runs its cleanup under the board lock, which i
   assert.equal(w.cos.get('script-1')?.done, true);
   const end = driven.scripts[0]?.end as Extract<RunEnd, { results: BoardResult[] }> | undefined;
   assert.equal(end?.outcome, 'completed');
+});
+
+// ---- Stuck and the restart on the tick (tasks.md 7.1 to 7.4) ----
+
+test('an idle thread past the limit is restarted by the tick, which starts the restart run', async () => {
+  const w = world();
+  const item = w.state.item;
+  item.issue.body = '<!-- task: o/rfc/1 -->';
+  item.issue.assignees = ['agent-bot'];
+  item.fields.status = { name: 'In progress', updatedAt: READY_STAMP };
+  item.fields.attempt = { number: 1 };
+  item.fields.runPhase = { name: 'implement' };
+  item.fields.runThread = { text: 'thread-1' };
+  w.threads.set(
+    'thread-1',
+    fakeThread({ id: 'thread-1', title: `${repo(w)}#1 attempt 1`, branch: 'feat/1-greet', status: 'idle' }),
+  );
+  // The thread's run is in an agent turn whose newest activity is two hours old.
+  w.runs.set('run-old', {
+    id: 'run-old',
+    workflow: TASK_WORKFLOW,
+    key: `${repo(w)}#1 attempt 1 ready ${READY_STAMP}`,
+    title: `${repo(w)}#1 attempt 1`,
+    status: 'running',
+    tags: [boardUrl(w)],
+    startedAt: '2026-12-13T05:00:00.000Z',
+    end: null,
+  });
+  w.answers.agent = anyAgent((name) => {
+    if (name.includes('organize archive')) w.threads.get('thread-1')!.archived = true;
+    return { outcome: 'done', value: { done: true } };
+  });
+
+  const driven = await driveBoard(w, [() => tick({ trigger: 'timer' }, 'run-1', w.deps)]);
+  const end = driven.scripts[0]?.end as Extract<RunEnd, { results: BoardResult[] }>;
+
+  assert.equal(end.outcome, 'completed');
+  assert.ok(end.results[0]?.phases.includes('stuck'), end.results[0]?.phases.join(', '));
+  // The gate read the dead thread, and Stuck's own write: the restart comment and the two claims' fields.
+  const report = end.results[0]?.restarts?.[0];
+  assert.equal(report?.outcome, 'restarted', JSON.stringify(report));
+  assert.equal(report?.issue, `${repo(w)}#1`);
+  assert.equal(report?.attempt, 2);
+  assert.equal(item.fields.attempt?.number, 2);
+  assert.equal(item.fields.runThread, null);
+  assert.deepEqual(item.issue.labels, ['blocked']);
+  const started = [...w.runs.values()].find((run) => run.key.includes(' restart '));
+  assert.equal(started?.key, `${repo(w)}#1 attempt 2 restart 1 try 1`);
+  assert.equal(w.threads.get('thread-1')?.archived, true);
+  assert.equal(w.runs.get('run-old')?.status, 'cancelled');
+  assert.match(end.results[0]?.notes.join('\n') ?? '', /restart .* attempt 2: restarted/);
 });

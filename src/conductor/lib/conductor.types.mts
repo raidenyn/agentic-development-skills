@@ -366,6 +366,59 @@ export interface BoardResult {
   failed?: string;
   /** Start's report, the hand tick's hint first; absent when Start was skipped. */
   start?: StartReport;
+  /** The restart the hand tick's hint named, when it named one; absent otherwise. */
+  restart?: RestartReport;
+  /** Every restart report of the board's part, in the order they were made. */
+  restarts?: RestartReport[];
+}
+
+/** Which row of "Restart" holds for one attempt: 1 to 6, or `unknown` for a read that decided nothing. */
+export type RestartRow = 1 | 2 | 3 | 4 | 5 | 6 | 'unknown';
+
+/** What one restart attempt's reads give; `restartRow` decides from it without touching the outside. */
+export interface RestartRead {
+  /** The item as the tick read it. */
+  item: BoardItem;
+  /** The attempt this restart makes; at least 2. */
+  attempt: number;
+  /** The agent's own comments, or null when the read failed. */
+  comments: IssueComment[] | null;
+  /** The issue's label events, or null when the read failed. */
+  labelEvents: LabelEvent[] | null;
+  /** The item's runs. */
+  runs: RunInfo[];
+  /** The live threads titled with the new launch key, or why the search decided nothing. */
+  search: string[] | { unknown: string };
+  /** The thread "Run thread" names, as the tick read it; null when it names none. */
+  named: ThreadShow | 'missing' | 'archived' | 'unknown' | null;
+}
+
+/** Where one restart write stands: made, not needed, or refused. */
+export type StepOutcome = 'written' | 'skipped' | 'failed';
+
+/** What one restart came to, for the status, the board thread's notice and the command line. */
+export interface RestartReport {
+  /** The item, `<repo>#<n>`. */
+  issue: string;
+  /** The attempt the restart makes. */
+  attempt: number;
+  /**
+   * What it came to: `restarted` a restart run was started, `finished` the tick made the last steps itself,
+   * `already` the attempt was already restarted, `stopped` a stop was written or a read refused, `reported` the
+   * item was only reported with its owner step, `no-slot` the board was full, and `pending` a run of the attempt
+   * finishes it.
+   */
+  outcome: 'restarted' | 'finished' | 'already' | 'stopped' | 'reported' | 'no-slot' | 'pending';
+  /** Why the restart stopped, or what it found; absent when it went on. */
+  reason?: string;
+  /** The old thread the restart stopped. */
+  previousThread?: string;
+  /** The replacement thread it reused. */
+  thread?: string;
+  /** The restart run it started. */
+  runId?: string;
+  /** The owner's command that resumes this attempt. */
+  command: string;
 }
 
 /** What Start did for one board: the runs it started and one line per item it reports. */
@@ -489,6 +542,10 @@ export interface TickCtx {
   gate: (item: BoardItem) => Generator<Op, void, unknown>;
   /** Stuck's judgement of task 15. */
   stuck: (item: BoardItem) => 'ok' | 'dead' | 'unknown';
+  /** The restart reports of this board's part, filled by the gate and the restart phase. */
+  reports?: RestartReport[];
+  /** The lines this board's part reports besides the phases, such as an item Stuck skipped. */
+  notes?: string[];
 }
 
 /** One board item that is not an issue — a pull request or a draft item — with what a report needs to name it. */

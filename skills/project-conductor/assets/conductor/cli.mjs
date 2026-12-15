@@ -8,11 +8,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { commandCaller } from './lib/github.mjs';
 import { check, install, recordKeeper, remove, startPayload, workflowsDir } from './lib/install.mjs';
-import { startRun, t3Home } from './lib/server.mjs';
+import { startRun, TICK_WORKFLOW, t3Home } from './lib/server.mjs';
+import { handTickKey } from './tick.mjs';
 import { secretPath } from './lib/webhook.mjs';
 
 const USAGE =
-  'usage: cli.mjs install [--project <folder>] | check | remove [--dir <d>] | secret [--stdin] [--replace] | start --board <url> --issue <owner/name#n> --project <folder>';
+  'usage: cli.mjs install [--project <folder>] | check | remove [--dir <d>] | secret [--stdin] [--replace] | start --board <url> --issue <owner/name#n> --project <folder> | restart --board <url> <owner/name#n> attempt <n>';
 const RESTART = 'If a run does not use the new code, restart the T3 server.';
 const GH_TIMEOUT_MS = 60_000;
 const T3_TIMEOUT_MS = 30_000;
@@ -67,6 +68,49 @@ async function runStart(values, deps) {
     return 1;
   }
   deps.out(await startRun(deps.t3, payload.input, payload.key));
+  return 0;
+}
+
+/** An issue written `<owner>/<name>#<n>`, as the restart command takes it. */
+const ISSUE_REF = /^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#([1-9][0-9]*)$/;
+
+/** The restart the command names: its repository, issue and attempt, or the reason it names none. */
+function restartRequest(positionals) {
+  const ref = positionals[1] ?? '';
+  const match = ISSUE_REF.exec(ref);
+  if (match === null) return `the issue must be written owner/name#n, not ${ref}`;
+  if (positionals[2] !== 'attempt') return 'the restart needs `attempt <n>` after the issue';
+  const text = positionals[3] ?? '';
+  const attempt = Number(text);
+  if (!/^[1-9][0-9]*$/.test(text) || attempt < 2) {
+    return `the attempt must be a whole number of 2 or more, not ${text}`;
+  }
+  return { repo: match[1], issue: Number(match[2]), attempt };
+}
+
+/**
+ * `restart`: a tick for the board with the owner's restart request as its hint, under a fresh hand key. The tick makes
+ * the restart's writes inside the board's lock; this command prints what the server answered.
+ */
+async function runRestart(values, positionals, deps) {
+  const board = values.board;
+  if (typeof board !== 'string') {
+    deps.err(USAGE);
+    return 2;
+  }
+  const request = restartRequest(positionals);
+  if (typeof request === 'string') {
+    deps.err(request);
+    return 1;
+  }
+  const payload = { manual: true, board, restart: request };
+  const key = handTickKey(board, deps.now(), deps.random().toString('hex'));
+  const r = await deps.t3(['workflow', 'start', TICK_WORKFLOW, '--input', JSON.stringify(payload), '--key', key]);
+  if (r.code !== 0) {
+    deps.err(`the tick could not be started: ${r.stderr.trim() || `exit ${r.code}`}`);
+    return 1;
+  }
+  deps.out(r.stdout.trim());
   return 0;
 }
 
@@ -160,8 +204,9 @@ async function runSecret(values, deps) {
   return replace ? replaceSecret(path, secret, deps) : createSecret(path, secret, deps);
 }
 
-async function dispatch(command, values, deps) {
+async function dispatch(command, values, positionals, deps) {
   if (command === 'start') return runStart(values, deps);
+  if (command === 'restart') return runRestart(values, positionals, deps);
   if (command === 'secret') return runSecret(values, deps);
   if (command !== 'install' && command !== 'check' && command !== 'remove') {
     deps.err(USAGE);
@@ -201,7 +246,7 @@ export async function main(argv, deps) {
       return 2;
     }
     const { positionals, values } = parsed;
-    return await dispatch(positionals[0], values, deps);
+    return await dispatch(positionals[0], values, positionals, deps);
   } catch (e) {
     deps.err(e instanceof Error ? e.message : String(e));
     return 1;

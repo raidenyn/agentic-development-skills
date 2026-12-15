@@ -160,6 +160,37 @@ test('start refuses a task that is not Ready', async (t) => {
   );
 });
 
+test('restart starts a tick for the board under a fresh hand key', async (t) => {
+  const s = await setup(t);
+  const board = 'https://github.com/users/u/projects/6';
+  // Each command passes a value of its own, so two commands are never one run.
+  let n = 0;
+  s.deps.random = () => Buffer.from(`${(++n).toString(16).padStart(2, '0')}`.repeat(32), 'hex');
+  assert.equal(await main(['restart', '--board', board, 'O/R#7', 'attempt', '2'], s.deps), 0);
+  assert.equal(await main(['restart', '--board', board, 'o/r#7', 'attempt', '2'], s.deps), 0);
+  const starts = s.t3.calls.filter((call) => call.startsWith('workflow start project-conductor-tick'));
+  assert.equal(starts.length, 2, s.t3.calls.join('\n'));
+  const payload = { manual: true, board, restart: { repo: 'O/R', issue: 7, attempt: 2 } };
+  const prefix = `workflow start project-conductor-tick --input ${JSON.stringify(payload)} --key hand/${board}/2026-12-13T07:00:00.000Z/`;
+  assert.ok(starts[0]!.startsWith(prefix), starts[0]);
+  assert.notEqual(starts[0], starts[1]);
+  assert.deepEqual(s.outs, ['started run-1', 'started run-1']);
+});
+
+test('restart refuses an issue that is not written owner/name#n and an attempt below 2', async (t) => {
+  const s = await setup(t);
+  const board = 'https://github.com/users/u/projects/6';
+  assert.equal(await main(['restart', '--board', board, 'o/r', 'attempt', '2'], s.deps), 1);
+  assert.match(s.errs.join('\n'), /owner\/name#n/);
+  assert.equal(await main(['restart', '--board', board, 'o/r#7', 'attempt', '1'], s.deps), 1);
+  assert.match(s.errs.join('\n'), /2 or more/);
+  assert.equal(await main(['restart', 'o/r#7', 'attempt', '2'], s.deps), 2);
+  assert.equal(
+    s.t3.calls.some((call) => call.startsWith('workflow start project-conductor-tick')),
+    false,
+  );
+});
+
 test('secret writes 32 random bytes as hex with mode 0600 and prints none of it', async (t) => {
   const s = await setup(t);
   assert.equal(await main(['secret'], s.deps), 0);
