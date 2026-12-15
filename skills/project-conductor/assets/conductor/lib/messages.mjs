@@ -59,13 +59,22 @@ export function reviewValues(cell, rounds) {
   };
 }
 
-export function resultRules(t, v) {
+function doneResult(phase) {
   const head = '"head":"<the pushed sha, 40 characters>"';
-  const doneResult =
-    v.phase === 'plan'
-      ? `{"kind":"done","phase":"plan",${head}}`
-      : `{"kind":"done","phase":"implement",${head},"pullRequest":"<its URL>"}`;
-  return render(t.result, { doneResult, waitChannel: v.waitChannel });
+  switch (phase) {
+    case 'plan':
+      return `{"kind":"done","phase":"plan",${head}}`;
+    case 'implement':
+      return `{"kind":"done","phase":"implement",${head},"pullRequest":"<its URL>"}`;
+    case 'care':
+      return `{"kind":"done","phase":"care",${head}}`;
+    case 'item':
+      return '{"kind":"done","phase":"item"}';
+  }
+}
+
+export function resultRules(t, v) {
+  return render(t.result, { doneResult: doneResult(v.phase), waitChannel: v.waitChannel });
 }
 
 function common(t, b, phase) {
@@ -109,12 +118,53 @@ export function applyBrief(t, b, impl, s, head, change, folder = `openspec/chang
   });
 }
 
+export function careBrief(t, b, impl, v) {
+  return render(t.care, {
+    ...common(t, b, 'care'),
+    c: impl.c,
+    head: v.head,
+    pullRequestUrl: v.pullRequest,
+    reasonQuoted: v.reasons,
+  });
+}
+
+export function planningBrief(t, b, plan, s) {
+  return render(t.planning, {
+    ...common(t, b, 'item'),
+    ...reviewOf(s),
+    c: plan.c,
+    restartParagraph: restartParagraph(t, 'restart-planning', b.attempt),
+  });
+}
+
+export function closeBrief(t, b, plan, s) {
+  return render(t.close, {
+    ...common(t, b, 'item'),
+    ...reviewOf(s),
+    c: plan.c,
+    restartParagraph: restartParagraph(t, 'restart-close', b.attempt),
+  });
+}
+
+export function refreshMessage(t, b, cell) {
+  const { reviewModel, startReviewSentence } = reviewValues(cell, 0);
+  return render(t.refresh, {
+    repo: b.repo,
+    issue: String(b.issue),
+    attempt: String(b.attempt),
+    runId: b.runId,
+    reviewModel,
+    startReviewSentence,
+  });
+}
+
 export function answerBrief(t, b, phase, a) {
   return render(t.answer, {
     ...common(t, b, phase),
     questionQuoted: a.question,
     answerQuoted: a.answer,
     answeredBy: a.answeredBy === '' ? 'the owner' : a.answeredBy,
+    answeredOnPage: a.page ? 'yes' : 'no',
     nextStep: a.takeover ? TAKEOVER : GO_ON,
   });
 }

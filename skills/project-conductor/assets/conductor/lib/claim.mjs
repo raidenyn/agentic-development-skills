@@ -19,7 +19,16 @@ import { ADMISSION_ROLES, overflowNames, phaseAdmission, takenReasons, trustReas
 import { fail } from './github.mjs';
 import { acquired, emptyLedger } from './ledger.mjs';
 import { launchKey, branchName, runKey } from './run-key.mjs';
-import { answerBrief, applyBrief, continueBrief, loadTemplates, startBrief } from './messages.mjs';
+import {
+  answerBrief,
+  applyBrief,
+  careBrief,
+  closeBrief,
+  continueBrief,
+  loadTemplates,
+  planningBrief,
+  startBrief,
+} from './messages.mjs';
 import { resolveCell } from './models.mjs';
 import { findPullRequest } from './pr.mjs';
 import { readInUse } from './ready.mjs';
@@ -420,8 +429,8 @@ export async function guard(deps, facts, done, current) {
 }
 
 const roleOf = (turn) => {
-  if (turn.brief === 'start') return 'plan';
-  if (turn.brief === 'apply') return 'implement';
+  if (turn.brief === 'apply' || turn.brief === 'care') return 'implement';
+  if (turn.brief === 'start' || turn.brief === 'item') return 'plan';
   return turn.phase === 'implement' || turn.phase === 'care' ? 'implement' : 'plan';
 };
 
@@ -434,6 +443,10 @@ function briefOf(t, base, model, s, turn) {
       return startBrief(t, base, model, s);
     case 'apply':
       return applyBrief(t, base, model, s, turn.head, turn.change, turn.folder);
+    case 'care':
+      return careBrief(t, base, model, turn);
+    case 'item':
+      return turn.item === 'planning' ? planningBrief(t, base, model, s) : closeBrief(t, base, model, s);
     case 'answer':
       return answerBrief(t, base, turn.phase, turn);
     case 'continue':

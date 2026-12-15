@@ -18,7 +18,16 @@ import { ADMISSION_ROLES, overflowNames, phaseAdmission, takenReasons, trustReas
 import { fail } from './github.mts';
 import { acquired, emptyLedger } from './ledger.mts';
 import { launchKey, branchName, runKey } from './run-key.mts';
-import { answerBrief, applyBrief, continueBrief, loadTemplates, startBrief } from './messages.mts';
+import {
+  answerBrief,
+  applyBrief,
+  careBrief,
+  closeBrief,
+  continueBrief,
+  loadTemplates,
+  planningBrief,
+  startBrief,
+} from './messages.mts';
 import { resolveCell } from './models.mts';
 import { findPullRequest } from './pr.mts';
 import { readInUse } from './ready.mts';
@@ -490,8 +499,8 @@ export async function guard(
 }
 
 const roleOf = (turn: TurnSpec): 'plan' | 'implement' => {
-  if (turn.brief === 'start') return 'plan';
-  if (turn.brief === 'apply') return 'implement';
+  if (turn.brief === 'apply' || turn.brief === 'care') return 'implement';
+  if (turn.brief === 'start' || turn.brief === 'item') return 'plan';
   return turn.phase === 'implement' || turn.phase === 'care' ? 'implement' : 'plan';
 };
 
@@ -504,6 +513,10 @@ function briefOf(t: TemplateSet, base: BriefBase, model: Resolved, s: Settings, 
       return startBrief(t, base, model, s);
     case 'apply':
       return applyBrief(t, base, model, s, turn.head, turn.change, turn.folder);
+    case 'care':
+      return careBrief(t, base, model, turn);
+    case 'item':
+      return turn.item === 'planning' ? planningBrief(t, base, model, s) : closeBrief(t, base, model, s);
     case 'answer':
       return answerBrief(t, base, turn.phase, turn);
     case 'continue':

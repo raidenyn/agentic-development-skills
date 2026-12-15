@@ -458,6 +458,7 @@ function* questionGuard(
     answer: '',
     answeredBy: '',
     takeover: false,
+    page: false,
   };
   for (let g = 1; ; g++) {
     const name = g === 1 ? `guard-question-${n}` : `guard-question-${n}-${g}`;
@@ -488,7 +489,13 @@ export function* questionRoute(s: RunState, phase: Phase, q: QuestionResult): Ge
   const takeover = a.choice === 'take over';
   // The engine's label is kept, never checked: any answer resumes a parked question (design D10). `answeredBy` and
   // `answeredBySession` stay in the `ask` step's journal, which is the engine's answer as it delivered it.
-  const answer = { question: q.text, answer: a.reason ?? '', answeredBy: a.answeredBy ?? '', takeover };
+  const answer = {
+    question: q.text,
+    answer: a.reason ?? '',
+    answeredBy: a.answeredBy ?? '',
+    takeover,
+    page: a.answeredBySession !== undefined,
+  };
   const spec: TurnSpec = { brief: 'answer', phase, ...answer };
   if (!takeover) return yield* nextTurn(s, phase, spec);
   yield* acceptedTakeover(s);

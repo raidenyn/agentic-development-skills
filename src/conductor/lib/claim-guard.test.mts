@@ -485,6 +485,7 @@ test('an answer turn after auto-merge takes the merged route', async () => {
     answer: 'a',
     answeredBy: 'o',
     takeover: false,
+    page: false,
   } as const;
   assert.equal((await turnGuard(deps, f, IMPLEMENTING, BASE, answer)).kind, 'merged');
 });

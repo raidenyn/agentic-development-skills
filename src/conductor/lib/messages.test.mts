@@ -6,9 +6,13 @@ import {
   TEMPLATE_NAMES,
   answerBrief,
   applyBrief,
+  careBrief,
+  closeBrief,
   continueBrief,
   freshSessionMessage,
   loadTemplates,
+  planningBrief,
+  refreshMessage,
   render,
   resultRules,
   reviewValues,
@@ -106,6 +110,77 @@ describe('resultRules', () => {
     assert.ok(out.includes('"phase":"implement"'));
     assert.ok(out.includes('"pullRequest":"<its URL>"'));
   });
+  test('care turn names phase care with the head', () => {
+    const out = resultRules(templates, { phase: 'care', waitChannel: 'r1/turn-3' });
+    assert.ok(out.includes('{"kind":"done","phase":"care","head":"<the pushed sha, 40 characters>"}'));
+  });
+  test('item turn names the item done without a head', () => {
+    const out = resultRules(templates, { phase: 'item', waitChannel: 'r1/turn-3' });
+    assert.ok(out.includes('{"kind":"done","phase":"item"}'));
+    assert.ok(!out.includes('"phase":"item","head"'));
+  });
+});
+
+describe('careBrief', () => {
+  test('holds the head, the pull request and the reasons unchanged and the care result rule', () => {
+    const head = `{{runId}}${'a'.repeat(32)}`;
+    const pullRequest = 'https://github.com/o/r/pull/{{runId}}';
+    const reasons = '- check `check@{{runId}}` https://github.com/o/r/pull/12/checks';
+    const out = careBrief(templates, base, impl, { head, pullRequest, reasons });
+    assert.ok(out.startsWith('$task-run: care turn for the pull request below'));
+    assert.ok(out.includes('Phase: care\n'));
+    assert.ok(out.includes(`Head: ${head}\n`));
+    assert.ok(out.includes(`Pull request: ${pullRequest}\n`));
+    assert.ok(out.includes(`--- reason ---\n${reasons}\n--- end of reason ---\n`));
+    assert.ok(out.includes('{"kind":"done","phase":"care","head":"<the pushed sha, 40 characters>"}'));
+    assert.ok(out.includes('Turn auto-merge off before your first push, and never turn it on: the run does that.'));
+  });
+});
+
+describe('planningBrief and closeBrief', () => {
+  const itemDone = '{"kind":"done","phase":"item"}';
+  test('attempt 1 has no restart paragraph and attempt 2 has its own', () => {
+    const p1 = planningBrief(templates, base, plan, settings(REVIEW, 5));
+    const p2 = planningBrief(templates, { ...base, attempt: 2 }, plan, settings(REVIEW, 5));
+    assert.ok(!p1.includes('This is attempt'));
+    assert.ok(p1.includes(itemDone));
+    assert.ok(p1.includes(`Review model: ${REVIEW}\n`));
+    assert.ok(
+      p2.includes(
+        "This is attempt 2; the worktree's tasks folder and the tracker hold the earlier attempts' work. Continue from the folder when it is there, restore it only when it is gone, and continue: task-publishing continues at the first step not yet true.",
+      ),
+    );
+    const c1 = closeBrief(templates, base, plan, settings(REVIEW, 5));
+    const c2 = closeBrief(templates, { ...base, attempt: 2 }, plan, settings(REVIEW, 5));
+    assert.ok(!c1.includes('This is attempt'));
+    assert.ok(c1.includes(itemDone));
+    assert.ok(
+      c2.includes(
+        "This is attempt 2; the worktree's tasks folder and the tracker hold the earlier attempts' work. Continue from the folder when it is there and restore it only when it is gone. A closing entry already in the plan item's body counts as the owner's yes only as task-run says.",
+      ),
+    );
+  });
+  test('close brief has no for review sentence', () => {
+    const out = closeBrief(templates, base, plan, settings(REVIEW, 5));
+    assert.ok(!out.includes('for review'));
+    assert.ok(out.startsWith('/milestone-breakdown within /task-run'));
+  });
+});
+
+describe('refreshMessage', () => {
+  test('null names Review model: none and has no reviewer sentence', () => {
+    const out = refreshMessage(templates, base, null);
+    assert.ok(out.includes('Run: r1\n'));
+    assert.ok(out.includes('Launch key: o/r#7 attempt 1\n'));
+    assert.ok(out.includes('Phase: plan\n'));
+    assert.ok(out.includes('Review model: none\n'));
+    assert.ok(!out.includes('for review'));
+  });
+  test('a cell names the review model and the reviewer sentence', () => {
+    const out = refreshMessage(templates, base, REVIEW);
+    assert.ok(out.includes(`Review model: ${REVIEW}\n`));
+    assert.ok(out.includes(` Use ${REVIEW} for review.`));
+  });
 });
 
 describe('startBrief', () => {
@@ -153,7 +228,13 @@ describe('applyBrief', () => {
 });
 
 describe('answerBrief and continueBrief', () => {
-  const answer = { question: 'q {{runId}}', answer: 'use {{runId}} here $& $1', answeredBy: '', takeover: false };
+  const answer = {
+    question: 'q {{runId}}',
+    answer: 'use {{runId}} here $& $1',
+    answeredBy: '',
+    takeover: false,
+    page: false,
+  };
   test('the answer reaches the message unchanged', () => {
     const out = answerBrief(templates, base, 'plan', answer);
     assert.ok(out.startsWith('Load the task-run skill.'));
@@ -168,6 +249,16 @@ describe('answerBrief and continueBrief', () => {
     assert.ok(out.includes('do no further task work'));
     assert.ok(out.includes('the reason `taken over`'));
     assert.ok(out.includes('Answered by: bob\n'));
+  });
+  test('An answer with a session holds the Workflows page line yes', () => {
+    const out = answerBrief(templates, base, 'plan', { ...answer, page: true });
+    assert.ok(out.includes('Answered by: the owner\nAnswered on the Workflows page: yes\n'));
+    assert.ok(!out.includes('Answered on the Workflows page: no'));
+  });
+  test('Answer without a session', () => {
+    const out = answerBrief(templates, base, 'plan', answer);
+    assert.ok(out.includes('Answered by: the owner\nAnswered on the Workflows page: no\n'));
+    assert.ok(!out.includes('Answered on the Workflows page: yes'));
   });
   test('continue quotes what was waited for', () => {
     const out = continueBrief(templates, base, 'implement', 'jobs $& {{head}}');

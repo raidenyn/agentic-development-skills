@@ -1612,7 +1612,17 @@ export type TurnSpec =
       confirmed: Resolved | null;
       first: boolean;
     }
-  | { brief: 'answer'; phase: Phase; question: string; answer: string; answeredBy: string; takeover: boolean }
+  | { brief: 'care'; head: string; pullRequest: string; reasons: string }
+  | { brief: 'item'; item: ItemKind }
+  | {
+      brief: 'answer';
+      phase: Phase;
+      question: string;
+      answer: string;
+      answeredBy: string;
+      takeover: boolean;
+      page: boolean;
+    }
   | { brief: 'continue'; phase: Phase; waitedFor: string };
 /** The confirmation of a switch: accepted, or the first thing that does not hold. */
 export type Confirm = { ok: true } | { ok: false; detail: string };
