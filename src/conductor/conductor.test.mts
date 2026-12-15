@@ -281,11 +281,11 @@ describe('definition', () => {
     );
   });
 
-  it('options gives version 2, the payload union and onEnd', (t) => {
+  it('options gives version 3, the payload union and onEnd', (t) => {
     const { g } = fakeHost();
     withGlobals(t, g);
     const o = taskOf().options() as { version: number; payload: any; onEnd: unknown };
-    assert.equal(o.version, 2);
+    assert.equal(o.version, 3);
     assert.equal(typeof o.onEnd, 'function');
     assert.deepEqual(
       o.payload.union.map((variant: any) => Object.keys(variant.struct)),
@@ -358,7 +358,7 @@ describe('the tick definition', () => {
     withGlobals(t, g);
     const o = tickOf().options() as { version: number; payload: unknown; triggers: Eff[]; onEnd: unknown };
     assert.equal(tickOf().name, 'project-conductor-tick');
-    assert.equal(o.version, 1);
+    assert.equal(o.version, 2);
     assert.deepEqual(o.payload, { unknown: true });
     assert.equal(o.triggers.length, 2);
     assert.deepEqual(

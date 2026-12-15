@@ -37,7 +37,7 @@ function onEnd(_payload: RunInput, end: EngineEnd): unknown {
 /** The task run's workflow: `T3.workflow(definition.name, definition.options(), definition.body())`. */
 export const taskDefinition = {
   name: 'project-conductor-task',
-  options: () => ({ version: 2, payload: payloadSchema(host().Schema), onEnd }),
+  options: () => ({ version: 3, payload: payloadSchema(host().Schema), onEnd }),
   body: () =>
     host().Effect.fn(function* (payload: RunInput, run: { id: string }) {
       return yield* drive(taskRun(payload, run.id, realDeps()), ctx(run.id));
@@ -50,7 +50,7 @@ export const tickDefinition = {
   options: () => {
     const { T3, Schema } = host();
     return {
-      version: 1,
+      version: 2,
       payload: Schema.Unknown,
       // The literals stay in the file the trigger check reads: the timer's 10 minutes and the `github` webhook.
       triggers: [T3.every('10 minutes'), T3.webhook('github', { key: payloadDeliveryKey })],
