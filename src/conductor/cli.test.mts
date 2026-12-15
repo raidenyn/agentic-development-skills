@@ -174,7 +174,7 @@ function finishedTick(results: unknown): ReturnType<typeof fakeCaller> {
 
 /** A finished tick whose replacement run `run-2` answers `replies` on its successive reads. */
 function replacingTick(
-  replies: ({ status: string; detail?: string } | string)[],
+  replies: (Record<string, unknown> | string)[],
   results: unknown = reportedRestart(),
 ): ReturnType<typeof fakeCaller> {
   let polled = 0;
@@ -268,13 +268,41 @@ test('restart waits for the replacement run and then prints the final report', a
 test('restart prints a pending report when the replacement run asks', async (t) => {
   const s = await setup(t);
   const board = 'https://github.com/users/u/projects/6';
-  s.deps.t3 = replacingTick([{ status: 'waiting', detail: 'step-13: the owner must answer' }]);
+  s.deps.t3 = replacingTick([
+    {
+      run: { status: 'waiting', detail: null },
+      steps: [{ name: 'ask-1', kind: 'ask', status: 'waiting', endedAt: null }],
+    },
+    'completed',
+  ]);
   assert.equal(await main(['restart', '--board', board, 'o/r#7', 'attempt', '2'], s.deps), 0);
   const text = s.outs.join('\n');
   assert.match(text, /pending/);
   assert.match(text, /run-2/);
   assert.equal(s.deps.t3.calls.filter((call) => call === 'workflow show run-2 --json').length, 1);
 });
+
+for (const kind of ['checks', 'merge']) {
+  test(`restart keeps waiting while the replacement waits for ${kind}`, async (t) => {
+    const s = await setup(t);
+    const board = 'https://github.com/users/u/projects/6';
+    s.deps.t3 = replacingTick([
+      {
+        status: 'waiting',
+        detail: `pull request ${kind}`,
+        steps: [
+          { name: 'ask-1', kind: 'ask', status: 'completed', endedAt: '2026-12-13T06:00:00Z' },
+          { name: `pr-${kind}`, kind: 'pr-wait', status: 'waiting', endedAt: null },
+        ],
+      },
+      'completed',
+    ]);
+
+    assert.equal(await main(['restart', '--board', board, 'o/r#7', 'attempt', '2'], s.deps), 0);
+    assert.match(s.outs.join('\n'), /restart o\/r#7 attempt 2: restarted/);
+    assert.equal(s.deps.t3.calls.filter((call) => call === 'workflow show run-2 --json').length, 2);
+  });
+}
 
 test('an ended tick without a result prints the pending fallback naming the tick run', async (t) => {
   const s = await setup(t);
@@ -312,29 +340,39 @@ test('restart waits for a pending replacement and prints the final report', asyn
   assert.equal(s.deps.t3.calls.filter((call) => call === 'workflow show run-2 --json').length, 2);
 });
 
-test('restart stops waiting once step 14’s decision is recorded', async (t) => {
+test('restart stops waiting once the replacement records step 14, even without a comment id in the report', async (t) => {
   const s = await setup(t);
   const board = 'https://github.com/users/u/projects/6';
-  const inner = replacingTick(['running']);
   let reads = 0;
   s.deps.t3 = fakeCaller([
     [/^workflow start project-conductor-tick /, { stdout: ' started run-1\n' }],
-    [
-      /^workflow show run-1 --json$/,
-      { stdout: JSON.stringify({ status: 'completed', result: reportedRestart({ comment: 901 }) }) },
-    ],
+    [/^workflow show run-1 --json$/, { stdout: JSON.stringify({ status: 'completed', result: reportedRestart() }) }],
     [/^workflow show run-2 --json$/, () => ({ stdout: JSON.stringify({ status: 'running' }) })],
     [
-      /^workflow store list project-conductor\/restart\/901 --json$/,
+      /^workflow store list project-conductor\/run\/run-2 --json$/,
       () => {
         reads += 1;
         return {
-          stdout: JSON.stringify(reads >= 2 ? [{ key: 'project-conductor/restart/901', value: 'removed' }] : []),
+          stdout: JSON.stringify([
+            {
+              key: 'project-conductor/run/run-2',
+              value: {
+                board,
+                repo: 'o/r',
+                issue: 7,
+                attempt: 2,
+                isRestart: true,
+                launchKey: 'o/r#7 attempt 2',
+                acquired: ['assign', 'status', 'attempt', 'phase', 'branch'],
+                claim: 'complete',
+                ...(reads >= 2 ? { labelDecision: 'removed' } : {}),
+              },
+            },
+          ]),
         };
       },
     ],
   ]);
-  void inner;
   assert.equal(await main(['restart', '--board', board, 'o/r#7', 'attempt', '2'], s.deps), 0);
   const text = s.outs.join('\n');
   assert.equal(text.includes('pending'), false, text);

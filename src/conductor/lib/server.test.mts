@@ -211,11 +211,14 @@ test('threadShow reads a turn list without times and reports no activity for it'
 
 test('runView reads a run’s status and its recorded result', async () => {
   const t3 = fakeCaller([
-    [/^workflow show run-1 --json$/, { stdout: JSON.stringify({ status: 'completed', result: [{ board: 'b' }] }) }],
+    [
+      /^workflow show run-1 --json$/,
+      { stdout: JSON.stringify({ run: { status: 'completed', result: [{ board: 'b' }] }, steps: [] }) },
+    ],
     [/^workflow show run-2 --json$/, { stdout: JSON.stringify({ status: 'running' }) }],
   ]);
-  assert.deepEqual(await runView(t3, 'run-1'), { status: 'completed', detail: null, result: [{ board: 'b' }] });
-  assert.deepEqual(await runView(t3, 'run-2'), { status: 'running', detail: null, result: null });
+  assert.deepEqual(await runView(t3, 'run-1'), { status: 'completed', asking: false, result: [{ board: 'b' }] });
+  assert.deepEqual(await runView(t3, 'run-2'), { status: 'running', asking: false, result: null });
 });
 
 test('threadShow reads the evidenced activity items and recent runs, newest by requestedAt', async () => {

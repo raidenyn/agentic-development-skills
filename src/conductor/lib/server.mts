@@ -130,11 +130,16 @@ export async function threadShow(t3: Caller, id: string, messages = 4): Promise<
 export async function runView(t3: Caller, runId: string): Promise<RunView> {
   const name = 't3 workflow show';
   const body = decodeJson(name, await t3(['workflow', 'show', runId, '--json'])) as any;
-  if (typeof body?.status !== 'string') throw new CommandError(`${name}: exit 0: no status`);
+  const run = body?.run ?? body;
+  if (typeof run?.status !== 'string') throw new CommandError(`${name}: exit 0: no status`);
+  const asking =
+    run.status === 'waiting' &&
+    Array.isArray(body.steps) &&
+    body.steps.some((step: any) => step?.kind === 'ask' && step.status === 'waiting');
   return {
-    status: body.status,
-    detail: typeof body.detail === 'string' ? body.detail : null,
-    result: body.result ?? null,
+    status: run.status,
+    asking,
+    result: run.result ?? null,
   };
 }
 

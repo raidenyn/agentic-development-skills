@@ -1206,18 +1206,20 @@ test('Critical 5: the completion comment is refused when the fresh claim is not 
   seed(w, [claimed(ISSUE, { fields: { attempt: { number: 2 } }, issue: { labels: [BLOCKED] } })]);
   w.state.item.fields.runThread = { text: 'thread-2' };
   threadIn(w, 'thread-2', `${REPO}#${ISSUE} attempt 2`);
-  threadIn(w, 'thread-9', `${REPO}#${ISSUE} attempt 2`);
   const restartComment = seedRestart(w, 2);
-  // The Run thread is recorded as another live thread just before the completion comment.
+  // The other live thread appears only at the completion guard's read, not during discovery.
   rereadAt(w, 6, (world) => {
+    threadIn(world, 'thread-9', `${REPO}#${ISSUE} attempt 2`);
     world.state.item.fields.runThread = { text: 'thread-9' };
   });
   const board = await boardOf(w);
   const ctx = ctxFor(w, board, [readOf(board, { comments: [restartComment], thread: showOf(w, 'thread-2') })]);
 
-  const report = await driven(w, restart(ctx, board.items[0]!, 2, 'owner'));
+  const { value: report, ops } = await drivenWith(w, restart(ctx, board.items[0]!, 2, 'owner'));
 
-  assert.equal(report.outcome, 'stopped');
+  assert.ok(ops.some((op) => op.op === 'step' && op.name.endsWith(' step13')));
+  assert.equal(w.state.item.fields.runThread?.text, 'thread-9');
+  assert.equal(report.outcome, 'stopped', JSON.stringify(report));
   assert.equal(commentsOf(w).filter((c) => c.body.startsWith(DONE_HEAD)).length, 0);
 });
 
@@ -2066,12 +2068,15 @@ test('Important 7 (r3): a live replacement recorded between discovery and the wr
   assert.equal(w.state.item.fields.runThread?.text, 'thread-8');
 });
 
-test('Important 8 (r3): a nonfresh row whose restart comment exists is stopped once per attempt', async () => {
+async function oncePerAttemptFixture(
+  thread: 'dead' | 'stuck',
+  constraints: { keeper?: boolean; exhausted?: boolean; emptyAttempt?: boolean } = {},
+) {
   const w = world();
-  seed(w, [claimed()]);
-  threadIn(w, 'thread-1', KEY);
-  runIn(w);
-  // A completed restart comment for the attempt the gate would start: once per attempt forbids it.
+  if (constraints.keeper === false) w.store.values.delete(KEEPER);
+  if (constraints.exhausted) w.state.readme = w.state.readme.replace('```text\n', '```text\nmaxAttempts: 1\n');
+  seed(w, [claimed(ISSUE, constraints.emptyAttempt ? { fields: { attempt: null } } : {})]);
+  threadIn(w, 'thread-1', KEY, { archived: thread === 'dead' });
   const comment = seedRestart(w, 2);
   const done = {
     id: 902,
@@ -2081,17 +2086,63 @@ test('Important 8 (r3): a nonfresh row whose restart comment exists is stopped o
   };
   w.state.issueComments[`${REPO}#${ISSUE}`] = [comment, done];
   const board = await boardOf(w);
-  const ctx = ctxFor(w, board, [
-    readOf(board, { comments: [comment, done], runs: [runIn(w)], thread: showOf(w, 'thread-1') }),
-  ]);
+  return { w, board, comment, done, thread: thread === 'dead' ? ('archived' as const) : showOf(w, 'thread-1') };
+}
+
+for (const { state, constraints, step } of [
+  { state: 'stuck', constraints: { keeper: false }, step: 'Restart' },
+  { state: 'dead', constraints: {}, step: 'Repair' },
+  { state: 'stuck', constraints: { exhausted: true }, step: 'Restart' },
+  { state: 'stuck', constraints: { emptyAttempt: true }, step: 'Restart' },
+] as const) {
+  test(`once per attempt stops a ${state} item before later gate checks (${JSON.stringify(constraints)})`, async () => {
+    const { w, board, comment, done, thread } = await oncePerAttemptFixture(state, constraints);
+    const ctx = ctxFor(w, board, [readOf(board, { comments: [comment, done], thread })]);
+
+    await driven(w, restartGate(ctx, board.items[0]!));
+
+    const stop = commentsOf(w).at(-1)?.body ?? '';
+    assert.ok(stop.startsWith(`Run stopped by the conductor.\nStep: ${step}.\n`), stop);
+    assert.match(stop, /Reason: the restart of attempt 2 exists/);
+    assert.match(stop, /cli\.mjs restart --board .* attempt 2/);
+    assert.deepEqual(w.state.item.issue.labels, [BLOCKED]);
+    assert.equal(restartedRun(w), undefined);
+  });
+}
+
+test('once per attempt leaves an unfinished replacement run alone after the label is cleared', async () => {
+  const { w, board, comment, done, thread } = await oncePerAttemptFixture('stuck');
+  const replacement = runIn(w, {
+    id: 'run-next',
+    key: `${REPO}#${ISSUE} attempt 2 restart 901 try 1`,
+    title: `${REPO}#${ISSUE} attempt 2`,
+    status: 'running',
+    end: null,
+  });
+  const ctx = ctxFor(w, board, [readOf(board, { comments: [comment, done], runs: [replacement], thread })]);
+
+  const { ops } = await drivenWith(w, restartGate(ctx, board.items[0]!));
+
+  assert.ok(!ops.some((op) => op.op === 'cancel'), JSON.stringify(ops));
+  assert.deepEqual(w.gh.writes(), []);
+  assert.equal(w.runs.get(replacement.id)?.status, 'running');
+  assert.equal(ctx.reports?.[0]?.runId, replacement.id);
+});
+
+test('once per attempt does not stop a stuck thread that recovers before the label write', async () => {
+  const { w, board, comment, done, thread } = await oncePerAttemptFixture('stuck');
+  const ctx = ctxFor(w, board, [readOf(board, { comments: [comment, done], thread })]);
+  // The repository label lookup is part of the stop's preparation, after the initial stop check.
+  const gh = w.deps.gh;
+  w.deps.gh = (args, opts) => {
+    if (args[1] === `repos/${REPO}/labels/blocked`) w.threads.get('thread-1')!.activity = [STAMP];
+    return gh(args, opts);
+  };
 
   await driven(w, restartGate(ctx, board.items[0]!));
 
-  const stop = commentsOf(w).at(-1)!;
-  assert.match(stop.body, /^Run stopped by the conductor\.\nStep: Restart\./);
-  assert.match(stop.body, /cli\.mjs restart --board .* attempt 2/);
-  assert.deepEqual(w.state.item.issue.labels, [BLOCKED]);
-  assert.equal(restartedRun(w), undefined);
+  assert.deepEqual(w.gh.writes(), []);
+  assert.deepEqual(w.state.item.issue.labels, []);
 });
 
 test('New Important (r3): an unknown row writes nothing, not even a stop', async () => {

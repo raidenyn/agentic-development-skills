@@ -5,10 +5,11 @@ import { dirname, join } from 'node:path';
 import { realpathSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { commandCaller } from './lib/github.mts';
+import { commandCaller, decodeJson } from './lib/github.mts';
 import type { CliDeps } from './lib/conductor.types.mts';
 import { check, install, recordKeeper, remove, startPayload, workflowsDir } from './lib/install.mts';
 import { runView, startRun, TICK_WORKFLOW, t3Home } from './lib/server.mts';
+import { recordKey } from './lib/run-record.mts';
 import { handTickKey, restartLine } from './tick.mts';
 import type { BoardResult, RestartReport } from './lib/conductor.types.mts';
 import { secretPath } from './lib/webhook.mts';
@@ -115,12 +116,7 @@ async function runWait(deps: CliDeps, runId: string): Promise<RunWait> {
     return { kind: 'running' };
   }
   if (!ENDED.includes(view.status)) {
-    // A run that waits for its board's pool carries `queue <pool>`; a run with no detail has just started. Only a
-    // wait with another detail is the run asking the owner, which ends this command's wait.
-    const detail = view.detail ?? '';
-    return view.status === 'waiting' && detail !== '' && !detail.startsWith('queue ')
-      ? { kind: 'asked' }
-      : { kind: 'running' };
+    return view.asking ? { kind: 'asked' } : { kind: 'running' };
   }
   return {
     kind: 'ended',
@@ -170,14 +166,14 @@ function endedLine(
   return `restart ${request.repo}#${request.issue} attempt ${request.attempt}: the restart run ${runId} ${state}; ${commandOf(board, request)}`;
 }
 
-/** Whether step 14's decision for the restart comment is recorded in the tick's `restart/<comment>` entry. */
-async function decisionRecorded(deps: CliDeps, comment: number): Promise<boolean> {
-  const key = `project-conductor/restart/${comment}`;
+/** Whether the replacement run has recorded its own step-14 label decision. */
+async function decisionRecorded(deps: CliDeps, runId: string): Promise<boolean> {
+  const key = recordKey(runId);
   try {
-    const r = await deps.t3(['workflow', 'store', 'list', key, '--json']);
-    if (r.code !== 0) return false;
-    const body: unknown = JSON.parse(r.stdout);
-    return Array.isArray(body) && body.some((entry: any) => String(entry?.key ?? '') === key);
+    const body = decodeJson('t3 workflow store list', await deps.t3(['workflow', 'store', 'list', key, '--json']));
+    if (!Array.isArray(body)) return false;
+    const decision: unknown = body.find((entry) => entry?.key === key)?.value?.labelDecision;
+    return decision === 'removed' || decision === 'kept';
   } catch {
     return false;
   }
@@ -187,9 +183,9 @@ async function decisionRecorded(deps: CliDeps, comment: number): Promise<boolean
 type RestartWait = { end: 'ended' | 'asked' | 'decided' | 'timeout'; status?: string };
 
 /** Waits for a replacement run up to ten minutes: its end, step 14's decision, an asking run, or the deadline. */
-async function waitRestart(deps: CliDeps, runId: string, comment: number | undefined): Promise<RestartWait> {
+async function waitRestart(deps: CliDeps, runId: string): Promise<RestartWait> {
   for (let minute = 0; minute <= RESTART_WAIT_MINUTES; minute++) {
-    if (comment !== undefined && (await decisionRecorded(deps, comment))) return { end: 'decided' };
+    if (await decisionRecorded(deps, runId)) return { end: 'decided' };
     const wait = await runWait(deps, runId);
     if (wait.kind === 'ended') return { end: 'ended', status: wait.status };
     if (wait.kind === 'asked') return { end: 'asked' };
@@ -261,7 +257,7 @@ async function restartReport(
   const target = report.outcome === 'restarted' || report.outcome === 'pending' ? report.runId : undefined;
   if (target === undefined) return restartLine(report);
   // The wait ends at the run's end or step 14's decision; anything else is pending, naming the run.
-  const waited = await waitRestart(deps, target, report.comment);
+  const waited = await waitRestart(deps, target);
   if (waited.end === 'ended' || waited.end === 'decided') {
     if (report.outcome === 'restarted') return restartLine(report);
     return endedLine(board, request, target, waited.end === 'decided' ? 'finished' : (waited.status ?? 'ended'));

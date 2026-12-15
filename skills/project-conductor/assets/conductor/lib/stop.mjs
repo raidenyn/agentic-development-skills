@@ -43,13 +43,13 @@ async function labelExists(gh, repo) {
  * The label `blocked` in the repository, created the first time a stop needs it: a lookup or a creation that fails
  * refuses the stop, and a second lookup must confirm the label the creation claims.
  */
-function* ensureLabel(ctx, read, repo, subject) {
+function* ensureLabel(ctx, read, repo, subject, canWrite) {
   const found = yield* attempt(`${subject} label`, () => labelExists(ctx.deps.gh, repo));
   if (isFailure(found)) return 'refused';
   if (found) return 'ok';
   const made = yield* attempt(`${subject} create-label`, async () => {
     // The label's own fresh check: a stop whose rule stopped holding creates no label.
-    if (!(await stopHolds(ctx, read))) throw new CommandError('the stop no longer holds');
+    if (!(await stopHolds(ctx, read, canWrite))) throw new CommandError('the stop no longer holds');
     await createLabel(ctx.deps, repo, BLOCKED, BLOCKED_LOOK);
     return true;
   });
@@ -72,7 +72,7 @@ function readOf(ctx, item) {
  * Whether the stop's own rule still holds on a fresh read: the board names this server, the item is still open and in
  * Repair's scope, and its "Run thread" is the one the decision read. A changed fact refuses the write.
  */
-async function stopHolds(ctx, read) {
+async function stopHolds(ctx, read, canWrite) {
   const item = read.item;
   if (!(await stillOurs(ctx.deps, ctx.board.ref.id))) return false;
   const { items } = await rereadIssue(
@@ -85,7 +85,8 @@ async function stopHolds(ctx, read) {
   if (fresh === undefined || fresh.content.state !== 'OPEN' || fresh.isArchived) return false;
   const assigned = fresh.content.assignees.nodes.some((node) => node.login === read.agent);
   const thread = fresh.runThread?.text ?? '';
-  return (assigned || thread !== '') && thread === (item.runThread?.text ?? '');
+  if ((!assigned && thread === '') || thread !== (item.runThread?.text ?? '')) return false;
+  return canWrite === undefined || (await canWrite(fresh));
 }
 
 /** One write's own check, in the step of that write: false, or a failed read, refuses it. */
@@ -98,7 +99,7 @@ function* checkStop(ctx, read, name) {
  * The item's own run, cancelled with purpose `stopped` before its stop is written: a stop of Repair or the restart
  * gate must not leave a run working on a claim it is closing. A cancel that does not reach the run writes no stop.
  */
-function* stopOpenRun(ctx, read, subject, canCancel) {
+function* stopOpenRun(ctx, read, subject, { canCancel, canWrite }) {
   const run = openRun(read);
   if (run === null) return 'reached';
   if (!(yield* checkStop(ctx, read, `${subject} cancel-check`))) return 'failed';
@@ -107,7 +108,7 @@ function* stopOpenRun(ctx, read, subject, canCancel) {
     run.id,
     'stopped',
     ctx.deps.nonce(),
-    async (io) => (await stopHolds(ctx, read)) && (canCancel === undefined || (await canCancel(run, io))),
+    async (io) => (await stopHolds(ctx, read, canWrite)) && (canCancel === undefined || (await canCancel(run, io))),
   );
   return cancelled ? 'reached' : 'failed';
 }
@@ -116,7 +117,7 @@ function* stopOpenRun(ctx, read, subject, canCancel) {
  * One stop: the item's open run cancelled with purpose `stopped` first, then the label `blocked` and the agent's
  * comment read back. A failed write refuses the stop instead of throwing, so one item never stops the tick.
  */
-export function* writeStop(ctx, item, reason, command, step = 'Repair', canCancel) {
+export function* writeStop(ctx, item, reason, command, step = 'Repair', guards = {}) {
   const repo = item.content.repository.nameWithOwner;
   const issue = item.content.number;
   // The step's own name keeps a Repair stop and a Settle stop of one item apart in one tick.
@@ -124,11 +125,11 @@ export function* writeStop(ctx, item, reason, command, step = 'Repair', canCance
   const read = readOf(ctx, item);
   if (read === undefined) return 'refused';
   if (!(yield* checkStop(ctx, read, `${subject} check`))) return 'refused';
-  if ((yield* stopOpenRun(ctx, read, subject, canCancel)) === 'failed') return 'refused';
-  if ((yield* ensureLabel(ctx, read, repo, subject)) === 'refused') return 'refused';
+  if ((yield* stopOpenRun(ctx, read, subject, guards)) === 'failed') return 'refused';
+  if ((yield* ensureLabel(ctx, read, repo, subject, guards.canWrite)) === 'refused') return 'refused';
   const ref = { repo, issue, projectId: ctx.board.ref.id };
   const labelled = yield* attempt(`${subject} blocked`, async () => {
-    if (!(await stopHolds(ctx, read))) throw new CommandError('the stop no longer holds');
+    if (!(await stopHolds(ctx, read, guards.canWrite))) throw new CommandError('the stop no longer holds');
     await addLabel(ctx.deps, repo, issue, BLOCKED);
     await readBack(ctx.deps.gh, ref, hasBlocked, BLOCKED);
     return true;
@@ -177,5 +178,7 @@ export function* stopExhausted(ctx, item) {
     );
   });
   if (held !== true) return;
-  yield* writeStop(ctx, item, reason, undefined, 'Restart', (run, io) => exhaustedPauseHolds(ctx, io, run));
+  yield* writeStop(ctx, item, reason, undefined, 'Restart', {
+    canCancel: (run, io) => exhaustedPauseHolds(ctx, io, run),
+  });
 }

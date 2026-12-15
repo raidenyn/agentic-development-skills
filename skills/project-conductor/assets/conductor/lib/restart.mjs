@@ -125,7 +125,7 @@ export function readFailureOf(read) {
 
 /** Whether an unfinished run of `attempt` exists; only a restart run can carry an attempt above 1. */
 function openAttemptRun(read) {
-  return read.runs.some((run) => UNFINISHED.includes(run.status) && launchOf(run)?.attempt === read.attempt);
+  return read.runs.find((run) => UNFINISHED.includes(run.status) && launchOf(run)?.attempt === read.attempt);
 }
 
 /** Whether the item's Attempt is already the restart's: its claim was reset. */
@@ -1215,7 +1215,7 @@ function* actByRow(run, built, tag) {
   const commented = restartCommentOf(built.comments ?? [], attempt);
   if (row === 2) {
     return reportOf(ctx, read.item, attempt, command, 'pending', 'an unfinished run finishes the restart', {
-      runId: openRun(read)?.id,
+      runId: openAttemptRun(built)?.id,
       comment: commented?.id,
     });
   }
@@ -1374,10 +1374,6 @@ export function* restartGate(ctx, item) {
     note(ctx, `${issueName(item)}: taken over by the owner, so no automatic restart; ${command}`);
     return;
   }
-  if (unfinishedRestartNamed(read)) {
-    yield* unfinishedRestart(ctx, read);
-    return;
-  }
   const built = yield* restartRead(ctx, read, attempt, `gate ${issueName(item)} ${attempt}`);
   const row = restartRow(built);
   // Gate step 2: a read that failed or a changed fact decides nothing, and no stop is written on it.
@@ -1385,16 +1381,24 @@ export function* restartGate(ctx, item) {
     note(ctx, `${issueName(item)}: the restart decided nothing: ${readFailureOf(built) ?? 'a read failed'}`);
     return;
   }
-  // The restart gap is read beside the stops so the exhaustion stop can name it; the gap itself is step 7.
+  if (row === 2) {
+    reportOf(ctx, item, attempt, command, 'pending', 'an unfinished run finishes the restart', {
+      runId: openAttemptRun(built)?.id,
+      comment: restartCommentOf(built.comments ?? [], attempt)?.id,
+    });
+    return;
+  }
+  // The restart gap is read beside the stops so they can name it; the gap itself is step 7.
   const availability = yield* availabilityGap(ctx, `gate ${issueName(item)} ${attempt}`);
+  if (row !== 1 || unfinishedRestartNamed(read)) {
+    if (availability !== null) note(ctx, `${issueName(item)}: ${availability}`);
+    yield* gatePriorRestart(ctx, read, attempt, row);
+    return;
+  }
   if (yield* gateStops(ctx, read, item, attempt, command, availability)) return;
   if (availability !== null) {
     note(ctx, `${issueName(item)}: the restart is not made: ${availability}`);
     yield* restartNotice(ctx, read, reportOf(ctx, item, attempt, command, 'reported', availability));
-    return;
-  }
-  if (row !== 1) {
-    yield* reportNonFresh(ctx, read, item, attempt, command, row);
     return;
   }
   yield* restart(ctx, item, attempt, 'gate');
@@ -1418,32 +1422,40 @@ function* gateStops(ctx, read, item, attempt, command, availability) {
   return true;
 }
 
-/** A row that is not the fresh one, reported as the row's state; only a fresh restart begins automatically. */
-function* reportNonFresh(ctx, read, item, attempt, command, row) {
-  const outcome = row === 2 ? 'pending' : row === 4 ? 'already' : 'stopped';
-  const reason =
-    row === 2
-      ? 'an unfinished run finishes the restart'
-      : row === 4
-        ? `attempt ${attempt} was already restarted`
-        : 'more than one live thread has the new launch key';
+/** Gate step 4: a restart comment forbids another automatic restart, regardless of later gate checks. */
+function* gatePriorRestart(ctx, read, attempt, row) {
+  if (unfinishedRestartNamed(read)) return yield* unfinishedRestart(ctx, read);
+  const { item } = read;
+  const command = restartCommand(ctx, item, attempt);
   note(ctx, `${issueName(item)}: only a fresh restart begins automatically; ${command}`);
   const comment = restartCommentOf(read.comments ?? [], attempt);
-  // "Once per attempt" forbids starting attempt n again: a dead item whose restart comment exists is stopped once.
-  if (comment !== null && !hasBlocked(item)) {
-    yield* writeStop(
-      ctx,
-      item,
-      `the restart of attempt ${attempt} exists, so no second restart begins`,
-      command,
-      'Restart',
-    );
+  const meta = { comment: comment?.id };
+  if (comment === null || hasBlocked(item)) {
+    if (row === 4) reportOf(ctx, item, attempt, command, 'already', `attempt ${attempt} was already restarted`, meta);
+    return;
   }
-  const report = reportOf(ctx, item, attempt, command, outcome, reason, {
-    runId: openRun(read)?.id,
-    comment: comment?.id,
+  const reason = `the restart of attempt ${attempt} exists, so no second restart begins`;
+  if ((yield* oncePerAttemptStop(ctx, read, reason, command)) === 'written') {
+    yield* restartNotice(ctx, read, reportOf(ctx, item, attempt, command, 'stopped', reason, meta));
+  } else {
+    note(ctx, `${issueName(item)}: the once-per-attempt stop was refused on the fresh read or write`);
+  }
+}
+
+/** Rejudge a stuck thread at the stop's writes, not just at the initial gate decision. */
+async function stillStuck(ctx, read, item) {
+  const id = (item.runThread?.text ?? '').trim();
+  if (id === '' || hasBlocked(item) || item.attempt?.number !== read.item.attempt?.number) return false;
+  const thread = await threadShow(ctx.deps.t3, id);
+  return judgeStuck({ ...read, item, thread }, ctx.deps.now()) === 'dead';
+}
+
+/** The once-per-attempt stop is Repair for a dead claim, Restart for a live but stuck or failed thread. */
+function* oncePerAttemptStop(ctx, read, reason, command) {
+  if (reasonOf(ctx, read, 'gate') === 'dead') return yield* writeStop(ctx, read.item, reason, command, 'Repair');
+  return yield* writeStop(ctx, read.item, reason, command, 'Restart', {
+    canWrite: (item) => stillStuck(ctx, read, item),
   });
-  if (outcome === 'stopped') yield* restartNotice(ctx, read, report);
 }
 
 // ---- Stuck and the unfinished restart ----
@@ -1464,7 +1476,7 @@ function* unfinishedRestart(ctx, read) {
   const command = restartCommand(ctx, read.item, attempt);
   note(ctx, `${issueName(read.item)}: the restart of attempt ${attempt} is unfinished; ${command}`);
   if (hasBlocked(read.item) || ctx.stuck(read.item) !== 'dead') return;
-  yield* writeStop(ctx, read.item, `the restart of attempt ${attempt} is unfinished`, command, 'Restart');
+  yield* oncePerAttemptStop(ctx, read, `the restart of attempt ${attempt} is unfinished`, command);
 }
 
 /** Whether a restart of the board's Attempt or the one after it is written and not completed. */
