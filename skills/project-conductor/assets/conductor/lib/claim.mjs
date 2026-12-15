@@ -16,7 +16,7 @@ import {
   setOption,
   setText,
 } from './board.mjs';
-import { ADMISSION_ROLES, overflowNames, phaseAdmission, takenReasons, trustReason } from './admission.mjs';
+import { ADMISSION_ROLES, itemKind, overflowNames, phaseAdmission, takenReasons, trustReason } from './admission.mjs';
 import { CommandError, fail } from './github.mjs';
 import { acquired, emptyLedger } from './ledger.mjs';
 import { readTakeovers } from './owner.mjs';
@@ -90,12 +90,14 @@ export async function readAdmission(deps, input) {
     agentLogin(deps.gh),
     originOf(deps, project, repo),
   ]);
-  const { items, editIds } = await rereadIssue(deps.gh, repo, issue, boardRead.projectId);
+  const { items, editIds, edits, editsComplete } = await rereadIssue(deps.gh, repo, issue, boardRead.projectId);
   return {
     settings: parseSettings(boardRead.readme),
     environmentId: env,
     items,
     editIds,
+    edits,
+    editsComplete,
     repo: canonical,
     agent,
     fields: boardRead.fields,
@@ -119,7 +121,14 @@ export async function readLook(deps, input) {
 
 /** The guard's part of an admission read. */
 export function guardReadOf(read) {
-  return { settings: read.settings, environmentId: read.environmentId, items: read.items, editIds: read.editIds };
+  return {
+    settings: read.settings,
+    environmentId: read.environmentId,
+    items: read.items,
+    editIds: read.editIds,
+    edits: read.edits,
+    editsComplete: read.editsComplete,
+  };
 }
 
 const itemOf = (r) => (r.items.length === 1 ? r.items[0] : undefined);
@@ -259,6 +268,7 @@ export function factsOf(r, input) {
     body: item.content.body,
     phase,
   });
+  const kind = itemKind(item);
   return {
     itemId: item.id,
     issueId: item.content.id,
@@ -272,6 +282,7 @@ export function factsOf(r, input) {
     branch,
     launchKey: launchKey(input.repo, input.issue, input.attempt),
     project: input.project,
+    ...(kind === null ? {} : { item: kind }),
     fields: r.fields,
     revision: { bodySha256: sha256(item.content.body), lastEditId: r.editIds[0] ?? null },
     before: snapshotOf(item, linkedNames(item)),
@@ -304,22 +315,40 @@ export function claimedBranches(item, repo, branchDone) {
   return heads.length > 1 ? 'ambiguous' : heads;
 }
 
-function fieldReason(actual, expected, current) {
+function fieldSpecReason(actual, expected, current, field, label) {
   const stamp = expected.statusStamp;
+  const spec = current?.spec.field === field ? current.spec : null;
+  if (spec === null) {
+    return holds(field, actual, expected[field], stamp)
+      ? null
+      : `${label} is ${show(actual[field])}, expected ${show(expected[field])}`;
+  }
+  if (holds(field, actual, spec.before, stamp)) return null;
+  if (current.intentRecorded && holds(field, actual, spec.target, stamp)) return null;
+  const allowed = current.intentRecorded ? ` or ${show(spec.target)}` : '';
+  return `${label} is ${show(actual[field])}, expected ${show(spec.before)}${allowed}`;
+}
+
+function fieldReason(actual, expected, current, skipStatus = false) {
   for (const [field, label] of GUARD_FIELDS) {
-    const spec = current?.spec.field === field ? current.spec : null;
-    if (spec === null) {
-      if (!holds(field, actual, expected[field], stamp)) {
-        return `${label} is ${show(actual[field])}, expected ${show(expected[field])}`;
-      }
-      continue;
-    }
-    if (holds(field, actual, spec.before, stamp)) continue;
-    if (current.intentRecorded && holds(field, actual, spec.target, stamp)) continue;
-    const allowed = current.intentRecorded ? ` or ${show(spec.target)}` : '';
-    return `${label} is ${show(actual[field])}, expected ${show(spec.before)}${allowed}`;
+    if (skipStatus && field === 'status') continue;
+    const reason = fieldSpecReason(actual, expected, current, field, label);
+    if (reason !== null) return reason;
   }
   return null;
+}
+
+/**
+ * Whether a close run's changed body passes: the edit history is complete, every edit after the facts' revision was
+ * made by the agent and none was deleted; with no edit at the look, the oldest entry (the original text) is left out.
+ */
+function closeEditAllowed(read, facts) {
+  if (!read.editsComplete) return false;
+  const older = facts.revision.lastEditId;
+  const at = older === null ? read.edits.length - 1 : read.edits.findIndex((e) => e.id === older);
+  if (older !== null && at < 0) return false;
+  const after = read.edits.slice(0, Math.max(0, at));
+  return after.length > 0 && after.every((e) => e.editor === facts.agent && !e.deleted);
 }
 
 function identityReason(read, item, facts) {
@@ -327,18 +356,20 @@ function identityReason(read, item, facts) {
   if (item.content.id !== facts.issueId) return 'not the claimed issue';
   if (item.isArchived) return 'item archived';
   const same = sha256(item.content.body) === facts.revision.bodySha256;
-  return same && (read.editIds[0] ?? null) === facts.revision.lastEditId ? null : BODY_CHANGED;
+  if (same && (read.editIds[0] ?? null) === facts.revision.lastEditId) return null;
+  return facts.item === 'close' && closeEditAllowed(read, facts) ? null : BODY_CHANGED;
 }
 
 const refuse = (reason, closedOrGone = false) => ({ ok: false, reason, closedOrGone });
 
 /** Pure: closed or gone first, then the item, the revision, the settings and every claim field. */
-export function judgeGuard(read, facts, done, current) {
+export function judgeGuard(read, facts, done, current, opts = {}) {
   if (read.items.length !== 1) {
     return refuse(read.items.length === 0 ? 'item not on the board' : 'issue sits on the board more than once');
   }
   const item = read.items[0];
-  if (item.content.state !== 'OPEN') return refuse('issue is closed', true);
+  const closed = item.content.state !== 'OPEN';
+  if (closed && opts.closedOk !== true) return refuse('issue is closed', true);
   const branchDone = done.some((d) => d.t === 'branch');
   const branches = claimedBranches(item, facts.repo, branchDone);
   if (branches === 'ambiguous') return refuse('the claimed branch is ambiguous');
@@ -346,7 +377,7 @@ export function judgeGuard(read, facts, done, current) {
   const reason =
     identityReason(read, item, facts) ??
     checkSettings(read) ??
-    fieldReason(snapshotOf(item, branches), expectedSnapshot(facts, done), current);
+    fieldReason(snapshotOf(item, branches), expectedSnapshot(facts, done), current, closed && opts.closedOk === true);
   return reason === null ? { ok: true, item } : refuse(reason);
 }
 
@@ -356,7 +387,14 @@ async function readGuard(deps, facts) {
     environmentId(deps.readFile, deps.t3Home),
     rereadIssue(deps.gh, facts.repo, facts.issue, facts.projectId),
   ]);
-  return { settings: parseSettings(readme), environmentId: env, items: reread.items, editIds: reread.editIds };
+  return {
+    settings: parseSettings(readme),
+    environmentId: env,
+    items: reread.items,
+    editIds: reread.editIds,
+    edits: reread.edits,
+    editsComplete: reread.editsComplete,
+  };
 }
 
 /** After phase-implement or phase-care, a closed issue or gone branch whose pull request merged is the merged route. */
@@ -443,9 +481,9 @@ export async function takenOverFor(deps, check, facts) {
 }
 
 /** The guard with the read it judged, for a caller that renders from the same settings; no hold check. */
-async function claimGuard(deps, facts, done, current) {
+async function claimGuard(deps, facts, done, current, opts = {}) {
   const read = await readGuard(deps, facts);
-  const judged = judgeGuard(read, facts, done, current);
+  const judged = judgeGuard(read, facts, done, current, opts);
   const outcome = judged.ok ? { kind: 'pass', item: judged.item } : await failed(deps, facts, done, judged);
   return { outcome, read };
 }
@@ -476,8 +514,8 @@ export async function guarded(deps, facts, done, current, hold) {
 }
 
 /** Rereads the item, the issue and the readme, and judges them against the facts and the done transitions. */
-export async function guard(deps, facts, done, current) {
-  return (await claimGuard(deps, facts, done, current)).outcome;
+export async function guard(deps, facts, done, current, opts = {}) {
+  return (await claimGuard(deps, facts, done, current, opts)).outcome;
 }
 
 const roleOf = (turn) => {
@@ -647,22 +685,24 @@ async function takenOverBy(deps, facts, rule, io) {
   return takenOverFor(deps, { ...rule, io }, facts);
 }
 
-function threadGuard(deps, facts, done, spec, id, takeover) {
+function threadGuard(deps, facts, done, spec, id, takeover, closedOk = false) {
+  const opts = closedOk ? { closedOk: true } : {};
   return async (_ledger, io) => {
     if (takeover !== undefined && (await takenOverBy(deps, facts, takeover, io))) return { kind: 'taken-over' };
     const reason = threadMismatch(await threadShow(deps.t3, id), facts);
-    return reason === null ? guard(deps, facts, done, asCurrent(spec)) : { kind: 'fail', reason };
+    return reason === null ? guard(deps, facts, done, asCurrent(spec), opts) : { kind: 'fail', reason };
   };
 }
 
-function guardOf(deps, facts, done, spec, value, takeover) {
+function guardOf(deps, facts, done, spec, value, takeover, closedOk = false) {
   if (spec.t === 'run-thread') {
     if (value === undefined) throw new Error('run-thread needs the thread id');
-    return threadGuard(deps, facts, done, spec, value, takeover);
+    return threadGuard(deps, facts, done, spec, value, takeover, closedOk);
   }
+  const opts = closedOk ? { closedOk: true } : {};
   return async (_ledger, io) => {
     if (takeover !== undefined && (await takenOverBy(deps, facts, takeover, io))) return { kind: 'taken-over' };
-    return guard(deps, facts, done, asCurrent(spec));
+    return guard(deps, facts, done, asCurrent(spec), opts);
   };
 }
 
@@ -680,7 +720,8 @@ function opOf(name, spec, facts, deps, guardFn, value) {
 /** The Op for one transition other than `assign`: its guard (with `current`), its check, and its write with read-back. */
 export function ownedOp(name, t, facts, done, deps, value, takeover) {
   const spec = transitionSpec(t, facts, value);
-  return opOf(name, spec, facts, deps, guardOf(deps, facts, done, spec, value, takeover), value);
+  const closedOk = t === 'run-thread' && facts.item !== undefined;
+  return opOf(name, spec, facts, deps, guardOf(deps, facts, done, spec, value, takeover, closedOk), value);
 }
 
 /** The Op of `claim-assign`: admission on the run input, then the guard, the check and the assignment with read-back. */

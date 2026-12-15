@@ -9,13 +9,15 @@ import {
   fakeGitHub,
   issueKey,
 } from '../../../tests/support/conductor/fake-github.mts';
-import { fakeCaller, fakeClock, fakeKeyStore } from '../../../tests/support/conductor/fakes.mts';
+import { fakeCaller, fakeClock, fakeKeyStore, fakeStore } from '../../../tests/support/conductor/fakes.mts';
 import {
   claimedBranches,
   expectedSnapshot,
   guard,
   heldByLabel,
   judgeGuard,
+  ownedOp,
+  runOwned,
   takenOver,
   transitionSpec,
   turnGuard,
@@ -32,6 +34,7 @@ import type {
   FieldIds,
   GuardRead,
   Io,
+  Ledger,
   Resolved,
   RunRecord,
   Transition,
@@ -129,7 +132,9 @@ function item(over: Partial<BoardItem> = {}, content: Partial<BoardItem['content
   };
 }
 
-function guardRead(it: BoardItem | null = item()): GuardRead {
+type GuardEdits = Partial<Pick<GuardRead, 'editIds' | 'edits' | 'editsComplete'>>;
+
+function guardRead(it: BoardItem | null = item(), over: GuardEdits = {}): GuardRead {
   return {
     settings: {
       settings: {
@@ -146,8 +151,18 @@ function guardRead(it: BoardItem | null = item()): GuardRead {
     environmentId: 'env-1',
     items: it === null ? [] : [it],
     editIds: [],
+    edits: [],
+    editsComplete: true,
+    ...over,
   };
 }
+
+const bodyEdit = (id: string, editor: string | null = AGENT, deleted = false) => ({ id, editor, deleted });
+const PLAN_BODY = '<!-- plan: o/rfc/m1 -->\nPlan.';
+const EDITED_PLAN_BODY = `${PLAN_BODY}\n\nClosing entry.`;
+const CHANGED = { ok: false, reason: 'the issue body changed since the look', closedOrGone: false } as const;
+const closeFacts = (lastEditId: string | null): ClaimFacts =>
+  facts({ item: 'close', revision: { bodySha256: sha256(PLAN_BODY), lastEditId } });
 
 const unlinked = (prs: Pr[], totalCount = prs.length): BoardItem =>
   item({}, { linkedBranches: list([]), closedByPullRequestsReferences: list(prs, totalCount) });
@@ -250,6 +265,60 @@ test('the status write fails at Backlog', () => {
   });
 });
 
+// ---- a close run's body edit ----
+
+test('Close run edited its own plan item', () => {
+  const read = guardRead(item({}, { body: EDITED_PLAN_BODY }), {
+    editIds: ['E2', 'E1'],
+    edits: [bodyEdit('E2'), bodyEdit('E1')],
+  });
+  assert.equal(judgeGuard(read, closeFacts('E1'), IMPLEMENTING, null).ok, true);
+});
+
+test('Close run edited its own plan item when the body had no edit at the look', () => {
+  const read = guardRead(item({}, { body: EDITED_PLAN_BODY }), {
+    editIds: ['E2', 'E1'],
+    edits: [bodyEdit('E2'), bodyEdit('E1', 'o')],
+  });
+  assert.equal(judgeGuard(read, closeFacts(null), IMPLEMENTING, null).ok, true);
+});
+
+test('Someone else edited the plan item', () => {
+  const read = guardRead(item({}, { body: EDITED_PLAN_BODY }), {
+    editIds: ['E2', 'E3', 'E1'],
+    edits: [bodyEdit('E2'), bodyEdit('E3', 'mallory'), bodyEdit('E1')],
+  });
+  assert.deepEqual(judgeGuard(read, closeFacts('E1'), IMPLEMENTING, null), CHANGED);
+});
+
+test('a deleted edit on a close run fails the guard', () => {
+  const read = guardRead(item({}, { body: EDITED_PLAN_BODY }), {
+    editIds: ['E2', 'E1'],
+    edits: [bodyEdit('E2', AGENT, true), bodyEdit('E1')],
+  });
+  assert.deepEqual(judgeGuard(read, closeFacts('E1'), IMPLEMENTING, null), CHANGED);
+});
+
+test('an incomplete edit history on a close run fails the guard', () => {
+  const read = guardRead(item({}, { body: EDITED_PLAN_BODY }), {
+    editIds: ['E2', 'E1'],
+    edits: [bodyEdit('E2'), bodyEdit('E1')],
+    editsComplete: false,
+  });
+  assert.deepEqual(judgeGuard(read, closeFacts('E1'), IMPLEMENTING, null), CHANGED);
+});
+
+test('Task body edited by the agent fails the guard', () => {
+  const read = guardRead(item({}, { body: EDITED_PLAN_BODY }), {
+    editIds: ['E2', 'E1'],
+    edits: [bodyEdit('E2'), bodyEdit('E1')],
+  });
+  const task = facts({ revision: { bodySha256: sha256(PLAN_BODY), lastEditId: 'E1' } });
+  assert.deepEqual(judgeGuard(read, task, IMPLEMENTING, null), CHANGED);
+  const planning = facts({ item: 'planning', revision: { bodySha256: sha256(PLAN_BODY), lastEditId: 'E1' } });
+  assert.deepEqual(judgeGuard(read, planning, IMPLEMENTING, null), CHANGED);
+});
+
 // ---- closed issue and gone branch ----
 
 test('a closed issue with Status Done is closedOrGone, not a Status mismatch', () => {
@@ -258,6 +327,18 @@ test('a closed issue with Status Done is closedOrGone, not a Status mismatch', (
     ok: false,
     reason: 'issue is closed',
     closedOrGone: true,
+  });
+});
+
+test('closedOk accepts a closed issue and skips Status only while it is closed', () => {
+  const closed = item({ status: { name: 'Done', updatedAt: 'x' } }, { state: 'CLOSED' });
+  const itemFacts = facts({ item: 'planning' });
+  assert.equal(judgeGuard(guardRead(closed), itemFacts, IMPLEMENTING, null, { closedOk: true }).ok, true);
+  const open = item({ status: { name: 'Done', updatedAt: 'x' } }, { state: 'OPEN' });
+  assert.deepEqual(judgeGuard(guardRead(open), itemFacts, IMPLEMENTING, null, { closedOk: true }), {
+    ok: false,
+    reason: 'Status is "Done", expected "In progress"',
+    closedOrGone: false,
   });
 });
 
@@ -565,6 +646,125 @@ test('the guard of the care write passes on a branch its open pull request unlin
   const current: Current = { spec: transitionSpec('phase-care', factsOn(s)), intentRecorded: false };
   const out = await guard(depsOn(s), factsOn(s), IMPLEMENTING, current);
   assert.equal(out.kind, 'pass');
+});
+
+// ---- close run body edits read through the fake GitHub ----
+
+test('a close run guard reads its own edit from the issue and passes', async () => {
+  const s = implementing();
+  s.item.issue.body = EDITED_PLAN_BODY;
+  s.item.issue.edits = [
+    { id: 'E2', editor: AGENT, deletedAt: null },
+    { id: 'E1', editor: 'o', deletedAt: null },
+  ];
+  const f = facts({ ...factsOn(s), item: 'close', revision: { bodySha256: sha256(PLAN_BODY), lastEditId: null } });
+  assert.equal((await guard(depsOn(s), f, IMPLEMENTING, null)).kind, 'pass');
+});
+
+test('a close run guard fails when the issue read shows a deleted edit', async () => {
+  const s = implementing();
+  s.item.issue.body = EDITED_PLAN_BODY;
+  s.item.issue.edits = [
+    { id: 'E2', editor: AGENT, deletedAt: '2026-12-13T06:00:00Z' },
+    { id: 'E1', editor: 'o', deletedAt: null },
+  ];
+  const f = facts({ ...factsOn(s), item: 'close', revision: { bodySha256: sha256(PLAN_BODY), lastEditId: null } });
+  assert.deepEqual(await guard(depsOn(s), f, IMPLEMENTING, null), {
+    kind: 'fail',
+    reason: 'the issue body changed since the look',
+  });
+});
+
+test('a close run guard reads each edit from its own node and fails on another account', async () => {
+  const s = implementing();
+  s.item.issue.body = EDITED_PLAN_BODY;
+  s.item.issue.edits = [
+    { id: 'E2', editor: AGENT, deletedAt: null },
+    { id: 'E3', editor: 'mallory', deletedAt: null },
+    { id: 'E1', editor: 'o', deletedAt: null },
+  ];
+  const f = facts({ ...factsOn(s), item: 'close', revision: { bodySha256: sha256(PLAN_BODY), lastEditId: 'E1' } });
+  assert.deepEqual(await guard(depsOn(s), f, IMPLEMENTING, null), {
+    kind: 'fail',
+    reason: 'the issue body changed since the look',
+  });
+});
+
+test('a close run guard fails when the issue read shows an incomplete edit history', async () => {
+  const s = implementing();
+  s.item.issue.body = EDITED_PLAN_BODY;
+  s.item.issue.edits = Array.from({ length: 101 }, (_, i) => ({
+    id: `E${i}`,
+    editor: AGENT,
+    deletedAt: null,
+  }));
+  const f = facts({ ...factsOn(s), item: 'close', revision: { bodySha256: sha256(PLAN_BODY), lastEditId: 'E1' } });
+  assert.deepEqual(await guard(depsOn(s), f, IMPLEMENTING, null), {
+    kind: 'fail',
+    reason: 'the issue body changed since the look',
+  });
+});
+
+// ---- an item run and a closed issue ----
+
+function threadDeps(s: FakeBoardState): Deps {
+  const show = {
+    stdout: JSON.stringify({
+      thread: {
+        threadId: 'thread-1',
+        title: 'o/r#7 attempt 1',
+        branch: BRANCH,
+        archived: false,
+        providerInstanceId: 'claudeAgent',
+        model: 'm',
+      },
+      messages: [],
+    }),
+  };
+  return { ...depsOn(s), t3: fakeCaller([[/^thread show/, show]]) };
+}
+
+function closedFirstTurn(kind: 'planning' | 'close' | null = 'planning') {
+  const s = planned();
+  s.item.issue.state = 'CLOSED';
+  s.item.fields.status = { name: 'Done', updatedAt: '2026-12-13T05:05:00Z' };
+  const runThread = s.fields.find((f) => f.name === 'Run thread')!.id;
+  const base = { ...factsOn(s), fields: { ...factsOn(s).fields, runThread } };
+  return { s, deps: threadDeps(s), facts: kind === null ? base : { ...base, item: kind } };
+}
+
+function itemLedger(f: ClaimFacts): Ledger {
+  return { ...emptyLedger(), facts: f, intents: ['facts', ...BRANCHED.map((d) => d.t)] };
+}
+
+test('Issue closed in the first turn: the Run thread write passes with Status Done', async () => {
+  for (const kind of ['planning', 'close'] as const) {
+    const { s, deps, facts: f } = closedFirstTurn(kind);
+    const store = fakeStore(itemLedger(f));
+    const op = ownedOp('run-thread', 'run-thread', f, BRANCHED, deps, 'thread-1');
+    const r = await runOwned(store, op.guard, op.check, op.intent, op.write, op.record);
+    assert.equal(r.action, 'write', kind);
+    assert.equal(s.item.fields.runThread?.text, 'thread-1', kind);
+  }
+});
+
+test('Issue closed in the first turn: the Run thread write fails with the agent unassigned', async () => {
+  const { s, deps, facts: f } = closedFirstTurn();
+  s.item.issue.assignees = [];
+  const store = fakeStore(itemLedger(f));
+  const op = ownedOp('run-thread', 'run-thread', f, BRANCHED, deps, 'thread-1');
+  const r = await runOwned(store, op.guard, op.check, op.intent, op.write, op.record);
+  assert.deepEqual(r, { action: 'stop', detail: `assignees is [], expected ["${AGENT}"]` });
+  assert.equal(s.item.fields.runThread, null);
+});
+
+test('Issue closed in the first turn: an ordinary task still fails the Run thread write', async () => {
+  const { s, deps, facts: f } = closedFirstTurn(null);
+  const store = fakeStore(itemLedger(f));
+  const op = ownedOp('run-thread', 'run-thread', f, BRANCHED, deps, 'thread-1');
+  const r = await runOwned(store, op.guard, op.check, op.intent, op.write, op.record);
+  assert.deepEqual(r, { action: 'stop', detail: 'issue is closed' });
+  assert.equal(s.item.fields.runThread, null);
 });
 
 // ---- the brief and the model ----

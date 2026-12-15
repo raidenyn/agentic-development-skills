@@ -1,5 +1,5 @@
 import { branchName } from './run-key.mts';
-import type { BoardItem } from './conductor.types.mts';
+import type { BoardItem, ItemKind } from './conductor.types.mts';
 
 /** The models a task start needs resolved: `model.review` may be absent, and `model.switch` is needed only later. */
 export const ADMISSION_ROLES = ['plan', 'implement'] as const;
@@ -21,19 +21,25 @@ const PLAN_KEY = /^<!-- plan: [a-z0-9-]+\/[a-z0-9-]+ -->$/;
 const firstLine = (body: string): string => (body.split('\n')[0] ?? '').replace(/\r$/, '');
 
 /** What the shared Phase rule says of one item: admitted, or the kind and reason it is refused. */
-export type PhaseAdmission =
-  | { ok: true }
-  | { ok: false; kind: 'outline' | 'item-run' | 'no-branch-type'; reason: string };
+export type PhaseAdmission = { ok: true } | { ok: false; kind: 'outline' | 'no-branch-type'; reason: string };
 
 /**
- * The one Phase admission rule the look and Start share: Outline and item runs are never started as tasks, a plan
- * marker is an item run, and every other Phase needs a branch type.
+ * The kind of item run an item is: a plan marker is a close run whatever its Phase, and Phase Planning is a planning
+ * item; every other item is an ordinary task.
+ */
+export function itemKind(item: BoardItem): ItemKind | null {
+  if (PLAN_KEY.test(firstLine(item.content.body))) return 'close';
+  return item.phase?.name === 'Planning' ? 'planning' : null;
+}
+
+/**
+ * The one Phase admission rule the look and Start share: Outline is refused first, a planning item or plan item is
+ * admitted, and every other Phase needs a branch type.
  */
 export function phaseAdmission(item: BoardItem): PhaseAdmission {
   const phase = item.phase?.name ?? null;
   if (phase === 'Outline') return { ok: false, kind: 'outline', reason: 'Phase Outline' };
-  if (phase === 'Planning') return { ok: false, kind: 'item-run', reason: 'Phase Planning' };
-  if (PLAN_KEY.test(firstLine(item.content.body))) return { ok: false, kind: 'item-run', reason: 'plan item' };
+  if (itemKind(item) !== null) return { ok: true };
   const name = branchName({ number: item.content.number, title: item.content.title, phase, body: item.content.body });
   return name === null
     ? { ok: false, kind: 'no-branch-type', reason: `no branch type for Phase ${phase}` }

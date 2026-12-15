@@ -1659,6 +1659,12 @@ export type Settled = { ok: true; issueState: string } | { ok: false; reason: st
 /** A turn's validated result, or the end of the run. */
 export type Routed = StepResult | RunEnd;
 
+/** One body edit as a guard read shows it: the editor's login, or null for a deleted account, and whether it was deleted. */
+export interface BodyEdit {
+  id: string;
+  editor: string | null;
+  deleted: boolean;
+}
 /** Everything the look read; `judgeLook` decides on it without touching the outside. */
 export interface LookRead {
   settings: ParsedSettings;
@@ -1667,6 +1673,10 @@ export interface LookRead {
   items: BoardItem[];
   /** Edit ids of the issue body, newest first. */
   editIds: string[];
+  /** The issue body's edits, newest first, each with its editor and deletion. */
+  edits: BodyEdit[];
+  /** True when the edit list holds every edit. */
+  editsComplete: boolean;
   repo: Awaited<ReturnType<typeof readRepo>>;
   /** The agent's login. */
   agent: string;
@@ -1697,12 +1707,19 @@ export interface Current {
   spec: TransitionSpec;
   intentRecorded: boolean;
 }
-/** What a guard reads: the settings, the server's id and the issue's items with its edit ids. */
+/** Options of one guard judgement. */
+export interface GuardOptions {
+  /** Accept a closed issue and then skip Status, for an item run's Run thread write. */
+  closedOk?: boolean;
+}
+/** What a guard reads: the settings, the server's id and the issue's items with its edit ids and edits. */
 export interface GuardRead {
   settings: ParsedSettings;
   environmentId: string;
   items: BoardItem[];
   editIds: string[];
+  edits: BodyEdit[];
+  editsComplete: boolean;
 }
 export type JudgedGuard = { ok: true; item: BoardItem } | { ok: false; reason: string; closedOrGone: boolean };
 /** The ledger a guard reads for the `blocked` hold; passing it asks for the check, which only runs outside the pool. */

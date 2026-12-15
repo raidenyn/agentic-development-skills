@@ -389,6 +389,21 @@ test('a Ready planning item and a Ready plan item are listed as skipped, not sta
   );
 });
 
+test('a Ready plan item in another Phase is still skipped as an item run, and Outline comes first', async () => {
+  const w = readyWorld();
+  addItem(w, 3, {
+    issue: { body: '<!-- plan: scratch-rfc/m1 -->\nPlan.' },
+    fields: { phase: { name: 'Other' } },
+  });
+  addItem(w, 4, {
+    issue: { body: '<!-- plan: scratch-rfc/m2 -->\nPlan.' },
+    fields: { phase: { name: 'Outline' } },
+  });
+  const reasons = new Map(readyItems(await readOf(w), SETTINGS).skipped.map((s) => [s.item.content.number, s.reason]));
+  assert.equal(reasons.get(3), 'skipped:item-run');
+  assert.equal(reasons.get(4), 'outline');
+});
+
 test('the Ready rule reports outline, keyless, closed, blocked, not-ready and waiting', async () => {
   const w = readyWorld();
   addItem(w, 2, { fields: { phase: { name: 'Outline' } } });
