@@ -63,9 +63,10 @@ export function readTakeovers(comments: IssueComment[]): Takeover[] {
   return found;
 }
 
-/** The claim the record is posted under: the issue open, the agent assigned and Attempt the run's. */
-function holdsAttempt(item: BoardItem | undefined, agent: string, attempt: number): boolean {
-  if (item === undefined || item.content.state !== 'OPEN') return false;
+/** The claim the record is posted under: the issue open (or closed with closedOk), the agent assigned and Attempt its. */
+function holdsAttempt(item: BoardItem | undefined, agent: string, attempt: number, closedOk = false): boolean {
+  if (item === undefined) return false;
+  if (item.content.state !== 'OPEN' && !closedOk) return false;
   if (!item.content.assignees.nodes.some((n) => n.login === agent)) return false;
   const field = item.attempt?.number ?? null;
   // A claim cancelled between its writes still has Attempt empty; while the agent is assigned it is attempt 1.
@@ -252,12 +253,15 @@ export async function boardOurs(deps: Deps, facts: ClaimFacts): Promise<boolean>
   }
 }
 
-/** The claim as a fresh read shows it: this server's board, the issue open, the agent assigned and Attempt the run's. */
-export async function claimHolds(deps: Deps, facts: ClaimFacts): Promise<boolean> {
+/**
+ * The claim as a fresh read shows it: this server's board, the issue open (with closedOk, a closed issue is accepted),
+ * the agent assigned and Attempt the run's.
+ */
+export async function claimHolds(deps: Deps, facts: ClaimFacts, opts: { closedOk?: boolean } = {}): Promise<boolean> {
   if (!(await boardOurs(deps, facts))) return false;
   try {
     const { items } = await rereadIssue(deps.gh, facts.repo, facts.issue, facts.projectId);
-    return holdsAttempt(items.length === 1 ? items[0] : undefined, facts.agent, facts.attempt);
+    return holdsAttempt(items.length === 1 ? items[0] : undefined, facts.agent, facts.attempt, opts.closedOk === true);
   } catch {
     return false;
   }

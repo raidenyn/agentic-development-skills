@@ -8,10 +8,19 @@ import {
   issueKey,
 } from '../../../tests/support/conductor/fake-github.mts';
 import { fakeCaller, fakeClock, fakeKeyStore } from '../../../tests/support/conductor/fakes.mts';
-import type { CallResult, Deps, IssueComment, LabelEvent, Ledger, TemplateSet } from './conductor.types.mts';
+import type {
+  CallResult,
+  ClaimFacts,
+  Deps,
+  IssueComment,
+  LabelEvent,
+  Ledger,
+  TemplateSet,
+} from './conductor.types.mts';
 import { emptyLedger } from './ledger.mts';
 import { loadTemplates } from './messages.mts';
 import {
+  claimHolds,
   decideLabel,
   labelOwnedByEvents,
   notify,
@@ -467,4 +476,26 @@ test('decideLabel removes only on the run’s own question with no other hand si
     ),
     'keep',
   );
+});
+
+// ---- the claim guard and a closed issue ----
+
+/** The facts of the claimed issue, enough for `claimHolds` to check the board and the issue. */
+function claimFacts(state: FakeBoardState): ClaimFacts {
+  return { projectId: state.projectId, repo: REPO, issue: 1, agent: 'agent-bot', attempt: 1 } as ClaimFacts;
+}
+
+test('claimHolds: a closed issue fails unless closedOk, and an unassigned item fails either way', async () => {
+  const open = world();
+  open.state.item.issue.number = 1;
+  assert.equal(await claimHolds(open.deps, claimFacts(open.state)), true);
+
+  const closed = world();
+  closed.state.item.issue.number = 1;
+  closed.state.item.issue.state = 'CLOSED';
+  assert.equal(await claimHolds(closed.deps, claimFacts(closed.state)), false);
+  assert.equal(await claimHolds(closed.deps, claimFacts(closed.state), { closedOk: true }), true);
+
+  closed.state.item.issue.assignees = [];
+  assert.equal(await claimHolds(closed.deps, claimFacts(closed.state), { closedOk: true }), false);
 });

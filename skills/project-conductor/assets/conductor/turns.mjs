@@ -229,6 +229,7 @@ async function guardStep(v) {
   };
   const record = launched ? await readRecordRequired(io.store, s.runId) : null;
   const fixed = record?.modelSettled === true && s.launchModel !== null ? s.launchModel : undefined;
+  const opts = launched && v.facts?.item !== undefined ? { closedOk: true } : {};
   const outcome = await turnGuard(
     s.deps,
     v.facts,
@@ -239,6 +240,7 @@ async function guardStep(v) {
     current,
     takeover,
     fixed,
+    opts,
   );
   // The fresh first guard has the exact model and cutoff of the pending launch. Persist them before yielding the
   // agent op; a replay with no launch can prove again, but a replay with a thread must not replace either value.

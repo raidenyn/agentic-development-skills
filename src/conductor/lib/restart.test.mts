@@ -14,7 +14,7 @@ import { classify } from './classify.mts';
 import type { BoardItem, BoardRead, ItemRead, Op, RunEnd, RunRecord, ThreadShow, TickCtx } from './conductor.types.mts';
 import { parseSettings } from './settings.mts';
 import { TASK_WORKFLOW } from './server.mts';
-import { restart, restartGate, stuckAndRestart } from './restart.mts';
+import { itemResume, restart, restartGate, stuckAndRestart } from './restart.mts';
 import { judgeStuck } from './stuck.mts';
 
 const BOARD = 'https://github.com/users/raidenyn-shadow/projects/1';
@@ -380,13 +380,13 @@ test('I1: attempts used up with a running open run cancels it and reports the st
   assert.equal(ctx.reports?.[0]?.reason, 'attempts used up: 1 of 1');
 });
 
-test('a claimed planning item is reported as skipped by Stuck and gets no restart write', async () => {
+test('Stuck judges a claimed planning item like a task', async () => {
   const w = world();
-  seed(w, [claimed(ISSUE, { fields: { phase: { name: 'Planning' } } })]);
-  threadIn(w, 'thread-1', KEY);
-  runIn(w);
+  seed(w, [claimed(ISSUE, { fields: { phase: { name: 'Planning' }, runPhase: { name: 'plan' } } })]);
+  threadIn(w, 'thread-1', KEY, { status: 'idle' });
+  const open = runIn(w, { status: 'running', end: null });
   const board = await boardOf(w);
-  const ctx = ctxFor(w, board, [readOf(board, { runs: [runIn(w)], thread: showOf(w, 'thread-1') })]);
+  const ctx = ctxFor(w, board, [readOf(board, { runs: [open], thread: showOf(w, 'thread-1') })]);
   const gated: string[] = [];
   ctx.gate = (entry) => recordGate(entry, gated);
 
@@ -394,9 +394,8 @@ test('a claimed planning item is reported as skipped by Stuck and gets no restar
 
   assert.deepEqual(w.gh.writes(), []);
   assert.equal(w.runs.size, 1);
-  assert.deepEqual(gated, []);
-  assert.equal(ctx.reports?.length, 0);
-  assert.match(ctx.notes?.join('\n') ?? '', /skipped by Stuck/);
+  assert.deepEqual(gated, [board.items[0]!.id]);
+  assert.ok(!(ctx.notes?.join('\n') ?? '').includes('skipped by Stuck'));
 });
 
 test('Stuck sends an idle thread past the limit to the gate, and a waiting one nowhere', async () => {
@@ -1059,7 +1058,7 @@ test('Critical 3: the owner’s restart refuses an attempt beyond maxAttempts', 
   assert.deepEqual(w.gh.writes(), []);
 });
 
-test('Critical 3: the owner’s restart leaves a planning item alone', async () => {
+test('Item run in implement: the owner’s restart is refused before any write', async () => {
   const w = world();
   seed(w, [claimed(ISSUE, { fields: { phase: { name: 'Planning' } } })]);
   const board = await boardOf(w);
@@ -1068,8 +1067,43 @@ test('Critical 3: the owner’s restart leaves a planning item alone', async () 
   const report = await driven(w, restart(ctx, board.items[0]!, 2, 'owner'));
 
   assert.equal(report.outcome, 'reported');
-  assert.match(report.reason ?? '', /item run/i);
+  assert.equal(report.reason, 'an item run resumes only in plan, not implement');
   assert.deepEqual(w.gh.writes(), []);
+});
+
+test('Item run in implement: the gate refuses before any write', async () => {
+  const w = world();
+  seed(w, [
+    claimed(ISSUE, {
+      fields: { phase: { name: 'Planning' }, runPhase: { name: 'implement' } },
+      issue: { body: '<!-- task: o/rfc/1 -->' },
+    }),
+  ]);
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [readOf(board, { thread: 'archived' })]);
+
+  await driven(w, restartGate(ctx, board.items[0]!));
+
+  assert.deepEqual(w.gh.writes(), []);
+  assert.equal(w.runs.size, 0);
+  assert.match(ctx.notes?.join('\n') ?? '', /an item run resumes only in plan, not implement/);
+  assert.equal(ctx.reports?.[0]?.reason, 'an item run resumes only in plan, not implement');
+});
+
+test('itemResume: only plan or an empty Run phase resumes an item run', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { fields: { phase: { name: 'Planning' }, runPhase: { name: 'plan' } } })]);
+  const plan = (await boardOf(w)).items[0]!;
+  assert.equal(itemResume(plan), null);
+  const empty = { ...plan, runPhase: null } as BoardItem;
+  assert.equal(itemResume(empty), null);
+  for (const phase of ['implement', 'care']) {
+    const item = { ...plan, runPhase: { name: phase } } as BoardItem;
+    assert.equal(itemResume(item), `an item run resumes only in plan, not ${phase}`);
+  }
+  const task = claimed(ISSUE, { fields: { runPhase: { name: 'implement' } } });
+  seed(w, [task]);
+  assert.equal(itemResume((await boardOf(w)).items[0]!), null);
 });
 
 test('Critical 3: the owner’s restart is refused by the repository’s gap', async () => {

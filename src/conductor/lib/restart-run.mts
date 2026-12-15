@@ -18,6 +18,7 @@ import {
   TAKEN_OVER,
   takenOverFor,
 } from './claim.mts';
+import { itemKind, itemResume } from './admission.mts';
 import { CommandError, decodeJson, fail, isNotFound } from './github.mts';
 import { decodeLedger, emptyLedger, ledgerKey, readLedger } from './ledger.mts';
 import { loadTemplates, render } from './messages.mts';
@@ -133,13 +134,20 @@ export function otherAccountChanged(events: LabelEvent[] | null, agent: string, 
 
 // ---- the claim's own state ----
 
-/** Why the claim is not the one the payload expects, or null: n at most maxAttempts, Status "In progress" and the agent. */
+/**
+ * Why the claim is not the one the payload expects, or null: n at most maxAttempts, Status "In progress" and the
+ * agent. A closed item run may carry Status Done, as its first turn sets it; its first guard still refuses the closed
+ * issue before the launch.
+ */
 function claimReason(read: LookBase, facts: ClaimFacts, input: RestartInput): string | null {
   const item = read.items[0]!;
   const max = read.settings.settings.maxAttempts;
   if (max !== null && input.attempt > max) return `Attempt ${input.attempt} is beyond maxAttempts ${max}`;
   if (item.attempt?.number !== input.attempt) return `Attempt is not ${input.attempt}`;
-  if (item.status?.name !== 'In progress') return `Status is ${item.status?.name ?? 'unset'}, not In progress`;
+  const closedItemRun = itemKind(item) !== null && item.content.state !== 'OPEN';
+  if (!closedItemRun && item.status?.name !== 'In progress') {
+    return `Status is ${item.status?.name ?? 'unset'}, not In progress`;
+  }
   return item.content.assignees.nodes.some((n) => n.login === facts.agent) ? null : 'the agent is not assigned';
 }
 
@@ -443,6 +451,18 @@ async function commentProof(
   return commented === null ? { ok: true, restart } : { ok: false, reason: commented };
 }
 
+/** Why a restart of an item run may not resume here, or null: only in plan, and only in Run phase plan or empty. */
+function itemRestartReason(read: LookBase, resume: RestartInput['resume']): string | null {
+  const item = read.items.length === 1 ? read.items[0] : undefined;
+  if (item === undefined || itemKind(item) === null) return null;
+  return itemResume(item) ?? (resume === 'plan' ? null : `an item run resumes only in plan, not ${resume}`);
+}
+
+/** The admission refusals of a restart proof: the ordinary task rules and the item run's resume phase. */
+function restartAdmissionReason(read: LookBase, input: RestartInput): string | null {
+  return restartReason(read, input) ?? itemRestartReason(read, input.resume);
+}
+
 /**
  * The bullets of the spec's "Restart run" in order, on fresh reads: the board and the ordinary task, its trust, the
  * restart comment and its exclusions, the claim's attempt and phase, the launch key, the claimed branch, the origin and
@@ -452,7 +472,7 @@ async function commentProof(
 async function proof(deps: Deps, io: Io, input: RestartInput, runId: string): Promise<RestartProof> {
   const read = await readAdmission(deps, input);
   const settings = read.settings.settings;
-  const admitted = restartReason(read, input);
+  const admitted = restartAdmissionReason(read, input);
   if (admitted !== null) return { ok: false, reason: admitted };
   const facts0 = factsOf(read, input);
   const comments = await commentProof(deps, input, facts0);
@@ -535,9 +555,9 @@ export async function guardLedger(
 
 // ---- steps 12, 13 and 14 ----
 
-/** The claim of the restart as a fresh read shows it: this server's board, the issue open, the agent assigned, attempt n. */
+/** The claim of the restart as a fresh read shows it: this server's board, the issue open (an item run's may be closed), the agent assigned, attempt n. */
 async function claimHolds(ctx: RestartCtx): Promise<boolean> {
-  return claimStillHolds(ctx.deps, ctx.facts);
+  return claimStillHolds(ctx.deps, ctx.facts, { closedOk: ctx.facts.item !== undefined });
 }
 
 /** The completion comment of step 13, guarded by a fresh claim read; a refusal leaves it unposted. */

@@ -8,7 +8,9 @@ import {
   type Driven,
   driveWorld,
   HEAD,
+  ITEM_BRANCH,
   implementDone,
+  itemDone,
   planDone,
   type RunWorld,
   runWorld,
@@ -1061,4 +1063,181 @@ test('a restarted run that waits in care restores the care mark when the hold is
   const mark = (await readRecord(w.keys, 'run-1'))?.waiting;
   assert.equal((mark as { kind?: string; pr?: number })?.kind, 'care');
   assert.equal((mark as { pr?: number })?.pr, 9);
+});
+
+// ---- item runs in a restart (tasks.md 4.4) ----
+
+/** A restart run of attempt 2 for a planning item or a plan item, in Run phase plan and on the item branch. */
+function restartedItemWorld(kind: 'planning' | 'close' = 'planning'): RunWorld {
+  const w = runWorld();
+  const { state } = w;
+  const thread: ShownThread = w.thread;
+  thread.title = `o/r#7 attempt ${ATTEMPT}`;
+  thread.branch = ITEM_BRANCH;
+  thread.model = 'claude-opus-5-5';
+  if (kind === 'planning') state.item.fields.phase = { name: 'Planning' };
+  else state.item.issue.body = '<!-- plan: o/rfc -->\nPlan.';
+  state.item.fields.status = { name: 'In progress', updatedAt: '2026-12-13T05:00:00Z' };
+  state.item.fields.attempt = { number: ATTEMPT };
+  state.item.fields.runPhase = { name: 'plan' };
+  state.item.fields.runThread = null;
+  state.item.issue.assignees = ['agent-bot'];
+  state.item.issue.labels = ['blocked'];
+  state.item.issue.linkedBranches = [ITEM_BRANCH];
+  state.heads[ITEM_BRANCH] = HEAD;
+  state.now = '2026-12-13T08:00:00Z';
+  state.issueComments[issueKey('o/r', 7)] = [
+    { id: RESTART_ID, author: 'agent-bot', body: RESTART_COMMENT, createdAt: COMMENT_AT },
+  ];
+  state.labelEvents[issueKey('o/r', 7)] = [
+    { actor: 'agent-bot', label: 'blocked', action: 'labeled', createdAt: '2026-12-13T05:59:00Z' },
+  ];
+  w.input = restartPayload({ resume: 'plan', branch: ITEM_BRANCH });
+  const run: RunInfo = {
+    id: 'run-1',
+    key: restartKey('o/r', 7, ATTEMPT, RESTART_ID, 1),
+    title: `o/r#7 attempt ${ATTEMPT}`,
+    status: 'running',
+    tags: [],
+    startedAt: COMMENT_AT,
+  };
+  w.runs.push(run);
+  return w;
+}
+
+/** The first turn closes the issue and sets Status Done just before the Run thread write's guard reads it. */
+function itemClosesInTurn(w: RunWorld, reason = 'COMPLETED'): RunWorld {
+  return addHook(w, 'reread', (s) => {
+    if (!w.t3.calls.some((call) => call.startsWith('thread show'))) return;
+    if (s.item.issue.state === 'CLOSED') return;
+    s.item.issue.state = 'CLOSED';
+    s.item.issue.stateReason = reason;
+    s.item.issue.closedAt = '2026-12-13T07:00:01Z';
+    s.item.fields.status = { name: 'Done', updatedAt: '2026-12-13T07:00:01Z' };
+  });
+}
+
+test('Restarted planning item: the planning instruction with its restart paragraph, on the plan model, no switch', async () => {
+  const w = restartedItemWorld('planning');
+  const d = await driveWorld(w, { agent: { 'turn-1': itemDone() }, until: 'item-check-1' });
+
+  const turn = opNamed(d, 'turn-1');
+  assert.ok(turn?.op === 'agent');
+  assert.equal(turn.kind, 'task');
+  assert.equal(turn.model?.model, 'claude-opus-5-5');
+  assert.ok(turn.brief.startsWith('/rfc-breakdown within /task-run'), turn.brief.slice(0, 80));
+  assert.ok(turn.brief.includes("This is attempt 2; the worktree's tasks folder"), 'no restart paragraph');
+  assert.ok(turn.brief.includes('{"kind":"done","phase":"item"}'));
+  assert.ok(!d.names.some((name) => name.startsWith('switch-') || name.startsWith('phase-') || name === 'check-1'));
+  assert.equal(
+    d.ops.some((op) => op.op === 'agent' && op.kind === 'switch'),
+    false,
+  );
+  assert.ok(d.names.includes('restart-label'), d.names.join(';'));
+});
+
+test('Item run in implement: the restart proof refuses before any turn or write', async () => {
+  const w = restartedItemWorld('close');
+  w.state.item.fields.runPhase = { name: 'implement' };
+  w.input = restartPayload({ resume: 'implement', branch: ITEM_BRANCH });
+
+  const d = await driveWorld(w, { agent: { 'turn-1': itemDone() } });
+
+  assert.equal(stopped(d), 'an item run resumes only in plan, not implement');
+  assert.equal((await readRecord(w.keys, 'run-1'))?.stopCode, 'before-claim');
+  assert.equal(opNamed(d, 'turn-1'), undefined);
+  assert.deepEqual(w.gh.writes(), []);
+});
+
+test('Restarted item run closes its issue in its first turn', async () => {
+  const w = itemClosesInTurn(restartedItemWorld('planning'));
+  const d = await driveWorld(w, { agent: { 'turn-1': itemDone() } });
+
+  assert.deepEqual(d.end, { outcome: 'completed', issueState: 'CLOSED', pullRequest: '' });
+  for (const name of ['restart-thread', 'restart-comment', 'restart-label', 'item-check-1']) {
+    assert.ok(d.names.includes(name), d.names.join(';'));
+  }
+  assert.deepEqual(w.state.item.fields.runThread, { text: 'thread-1' });
+  assert.deepEqual(w.state.item.issue.labels, []);
+});
+
+test('Restarted item run interrupted after its first turn resumes to steps 12 to 14 and the item check', async () => {
+  const w = restartedItemWorld('planning');
+  const first = await driveWorld(w, { agent: { 'turn-1': itemDone() }, until: 'restart-guard-1' });
+  assert.ok(first.names.includes('turn-1'));
+  assert.equal((await readRecord(w.keys, 'run-1'))?.threadId, 'thread-1');
+  // The first turn closed the issue and Status Done before the interruption.
+  w.state.item.issue.state = 'CLOSED';
+  w.state.item.issue.stateReason = 'COMPLETED';
+  w.state.item.issue.closedAt = '2026-12-13T07:00:01Z';
+  w.state.item.fields.status = { name: 'Done', updatedAt: '2026-12-13T07:00:01Z' };
+
+  const second = await driveWorld(w, { agent: { 'turn-1': itemDone() } }, first.journal);
+
+  assert.deepEqual(second.end, { outcome: 'completed', issueState: 'CLOSED', pullRequest: '' });
+  for (const name of ['restart-thread', 'restart-comment', 'restart-label', 'item-check-1']) {
+    assert.ok(second.names.includes(name), second.names.join(';'));
+  }
+  assert.deepEqual(w.state.item.fields.runThread, { text: 'thread-1' });
+});
+
+test('Restarted item run with its issue closed before the launch ends with guard', async () => {
+  const w = restartedItemWorld('planning');
+  w.state.item.issue.state = 'CLOSED';
+  w.state.item.issue.closedAt = '2026-12-13T07:00:01Z';
+  w.state.item.fields.status = { name: 'Done', updatedAt: '2026-12-13T07:00:01Z' };
+
+  const d = await driveWorld(w, { agent: { 'turn-1': itemDone() } });
+
+  assert.equal(stopped(d), 'issue is closed');
+  assert.equal((await readRecord(w.keys, 'run-1'))?.stopCode, 'guard');
+  assert.equal(opNamed(d, 'turn-1'), undefined);
+  assert.deepEqual(w.gh.writes(), []);
+});
+
+test('a restarted close run that edited its body and asked passes the guards, also replayed after its ask', async () => {
+  const w = restartedItemWorld('close');
+  let edited = false;
+  addHook(w, 'reread', (s) => {
+    if (edited || !w.t3.calls.some((call) => call.startsWith('thread show'))) return;
+    edited = true;
+    s.item.issue.body = '<!-- plan: o/rfc -->\nPlan.\n\nClosing entry.';
+    s.item.issue.edits = [
+      { id: 'E2', editor: 'agent-bot', deletedAt: null },
+      { id: 'E1', editor: 'o', deletedAt: null },
+    ];
+  });
+  addHook(w, 'issue-view', (s) => {
+    s.item.issue.state = 'CLOSED';
+    s.item.issue.stateReason = 'COMPLETED';
+    s.item.issue.closedAt = '2026-12-13T07:00:01Z';
+  });
+  const question: AgentOutcome<unknown> = {
+    outcome: 'done',
+    value: { kind: 'question', text: 'Is this closing entry right?' },
+    thread: { id: 'thread-1' },
+    threadId: 'thread-1',
+  };
+  const answer = { choice: 'answer' as const, reason: 'Yes.', answeredBy: 'o' };
+  const first = await driveWorld(w, {
+    agent: { 'turn-1': question },
+    ask: { 'ask-1': answer },
+    until: 'ask-1',
+  });
+  assert.equal(first.end, null);
+  assert.equal(edited, true);
+  for (const name of ['restart-label', 'guard-question-1', 'question-1-record']) {
+    assert.ok(first.names.includes(name), first.names.join(';'));
+  }
+
+  const second = await driveWorld(
+    w,
+    { agent: { 'turn-1': question, 'turn-2': itemDone() }, ask: { 'ask-1': answer } },
+    first.journal,
+  );
+
+  assert.deepEqual(second.end, { outcome: 'completed', issueState: 'CLOSED', pullRequest: '' });
+  for (const name of ['guard-2-1', 'turn-2', 'item-check-2']) {
+    assert.ok(second.names.includes(name), second.names.join(';'));
+  }
 });

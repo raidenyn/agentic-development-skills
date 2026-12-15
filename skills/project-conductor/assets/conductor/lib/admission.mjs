@@ -25,6 +25,13 @@ export function itemKind(item) {
   return item.phase?.name === 'Planning' ? 'planning' : null;
 }
 
+/** Why a restart of an item run is refused, or null: an item run resumes only in plan or an empty Run phase. */
+export function itemResume(item) {
+  if (itemKind(item) === null) return null;
+  const phase = item.runPhase?.name ?? '';
+  return phase === '' || phase === 'plan' ? null : `an item run resumes only in plan, not ${phase}`;
+}
+
 /**
  * The one Phase admission rule the look and Start share: Outline is refused first, a planning item or plan item is
  * admitted, and every other Phase needs a branch type.

@@ -1,6 +1,6 @@
 // Generated from src/conductor/task-run.mts by scripts/build.mts. Do not edit.
 import { careLoop } from './care-run.mjs';
-import { itemRun } from './item-run.mjs';
+import { afterItemTurn, itemRun } from './item-run.mjs';
 import { checkImplementDone, checkPlanDone } from './lib/advance.mjs';
 import { rereadIssue } from './lib/board.mjs';
 import { factsOp, holdChannel, judgeLook, NO_SLOT, ownedOp, readLook, TAKEN_OVER } from './lib/claim.mjs';
@@ -413,7 +413,7 @@ function restartThreadReason(show, facts) {
 /** Steps 12 to 14 of the restart's first thread, then the result's routes: a stop or an invalid value ends it stopped. */
 function* afterRestartTurn(s, out) {
   const input = s.restart;
-  const phase = input.resume === 'plan' ? 'plan' : 'implement';
+  const phase = s.facts.item !== undefined ? 'item' : input.resume === 'plan' ? 'plan' : 'implement';
   const id = out.threadId;
   if (id === undefined) {
     const noThread =
@@ -471,6 +471,7 @@ function* restartedResult(s, out, phase) {
   }
   const result = validateResult(out.value, phase);
   if (!result.ok) return yield* stopRun(s.runId, `${result.reason}${at}`, 'turn-failed');
+  if (phase === 'item') return yield* afterItemTurn(s, result.value);
   if (phase === 'plan') return yield* planRoutes(s, result.value);
   const done = yield* routeResult(s, 'implement', result.value);
   return 'outcome' in done ? done : yield* afterImplement(s, done);
@@ -502,10 +503,16 @@ function* restartFirstGuard(s, specOf) {
 
 const endedGuard = (g) => 'outcome' in g;
 
+/** The brief of a plan restart's first guard: the item instruction for an item run, the start instruction otherwise. */
+function restartPlanSpec(s) {
+  const item = s.facts.item;
+  return item === undefined ? { brief: 'start' } : { brief: 'item', item };
+}
+
 /** `guard-1-1` of a plan restart, the plan turn on the plan model, then the restart's end and its routes. */
 function* restartPlanTurn(s) {
   s.turn = 1;
-  const g = yield* restartFirstGuard(s, () => ({ brief: 'start' }));
+  const g = yield* restartFirstGuard(s, () => restartPlanSpec(s));
   if (endedGuard(g)) return g;
   if (g.kind === 'merged') return yield* settle(s, g.url, g.number, null);
   if (g.kind === 'taken-over') return yield* stopRun(s.runId, TAKEN_OVER, 'takeover');

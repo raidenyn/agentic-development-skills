@@ -583,7 +583,7 @@ test('a closing pull request list cut by its page cannot establish that no pull 
   assert.deepEqual(w.state.item.issue.assignees, [AGENT]);
 });
 
-test('a claimed planning item with a dead thread is reported as skipped and gets no stop', async () => {
+test('a claimed planning item with a dead thread goes to the gate like a task', async () => {
   const w = world();
   seed(w, [
     claimed(ISSUE, {
@@ -597,9 +597,9 @@ test('a claimed planning item with a dead thread is reported as skipped and gets
 
   const done = await driveScript(w, repair(ctx));
 
-  assert.deepEqual(actions(done.value), [[`${REPO}#1`, 'skipped']]);
-  assert.equal(done.value[0]?.detail, 'item-run');
-  assert.deepEqual(seen, []);
+  assert.deepEqual(actions(done.value), [[`${REPO}#1`, 'dead']]);
+  assert.equal(done.value[0]?.detail, 'Run thread thread-1 is missing');
+  assert.deepEqual(seen, [board.items[0]!.id]);
   assert.deepEqual(w.gh.writes(), []);
 });
 

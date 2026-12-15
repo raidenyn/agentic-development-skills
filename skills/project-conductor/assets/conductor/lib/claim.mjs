@@ -144,15 +144,19 @@ function checkSettings(r) {
   return null;
 }
 
-function checkItemKind(r) {
+function itemKindReason(r, allowClosed) {
   const item = itemOf(r);
   if (item === undefined)
     return r.items.length === 0 ? 'item not on the board' : 'issue sits on the board more than once';
   if (item.isArchived) return 'item archived';
-  if (item.content.state !== 'OPEN') return 'issue is closed';
+  if (!allowClosed && item.content.state !== 'OPEN') return 'issue is closed';
   const line = firstLine(item.content.body);
   if (!TASK_KEY.test(line) && !PLAN_KEY.test(line)) return 'no task key on the first line';
   return null;
+}
+
+function checkItemKind(r) {
+  return itemKindReason(r, false);
 }
 
 function checkPhase(r) {
@@ -228,8 +232,10 @@ const RESTART_CHECKS = [
 
 /** The look's checks a restart's proof makes: an ordinary task, its trust at this revision and the repository. */
 export function restartReason(read, input) {
+  const item = itemOf(read);
+  const allowClosed = item !== undefined && itemKind(item) !== null;
   for (const check of RESTART_CHECKS) {
-    const failed = check(read, input);
+    const failed = check === checkItemKind ? itemKindReason(read, allowClosed) : check(read, input);
     if (failed !== null) return failed;
   }
   return null;
@@ -504,8 +510,8 @@ async function withAllLabels(deps, facts, item) {
 }
 
 /** The guard with the read it judged; with `hold` a `blocked` label outside the pool answers `{ kind: 'hold' }`. */
-export async function guarded(deps, facts, done, current, hold) {
-  const found = await claimGuard(deps, facts, done, current);
+export async function guarded(deps, facts, done, current, hold, opts = {}) {
+  const found = await claimGuard(deps, facts, done, current, opts);
   const item = found.outcome.kind === 'pass' ? found.outcome.item : null;
   if (hold === undefined || item === null) return found;
   const labelled = await withAllLabels(deps, facts, item);
@@ -545,7 +551,7 @@ function briefOf(t, base, model, s, turn) {
 }
 
 /** The guard of a turn: no `current`, then the turn's model and its brief from the same read. */
-export async function turnGuard(deps, facts, done, base, turn, hold, current = null, takeover, fixedModel) {
+export async function turnGuard(deps, facts, done, base, turn, hold, current = null, takeover, fixedModel, opts = {}) {
   const exempt = turn.brief === 'answer' && turn.takeover;
   let skipHold = exempt;
   if (!exempt && takeover !== undefined) {
@@ -554,7 +560,7 @@ export async function turnGuard(deps, facts, done, base, turn, hold, current = n
     skipHold = status.ownOnly;
   }
   const check = skipHold ? undefined : hold;
-  const { outcome, read } = await guarded(deps, facts, done, current, check);
+  const { outcome, read } = await guarded(deps, facts, done, current, check, opts);
   if (outcome.kind !== 'pass') return outcome;
   const role = roleOf(turn);
   const settings = read.settings.settings;

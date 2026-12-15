@@ -29,7 +29,7 @@ import type {
   RunRecord,
   TickCtx,
 } from './conductor.types.mts';
-import { reconcile, sweepRecords } from './reconcile.mts';
+import { reconcile, sweepRecords, working } from './reconcile.mts';
 import { parseSettings } from './settings.mts';
 import { TASK_WORKFLOW } from './server.mts';
 
@@ -1326,3 +1326,26 @@ for (const mark of ['care', 'checks'] as const) {
     assert.deepEqual(w.signals, []);
   });
 }
+
+// ---- whether an item run is working while its issue is closed ----
+
+test('working: running, an agent turn or a restarted proof again are working; other waits are not', () => {
+  const run = (status: string, detail?: string): RunInfo => ({
+    id: 'run-1',
+    key: KEY,
+    title: KEY,
+    status,
+    tags: [BOARD],
+    startedAt: READY,
+    ...(detail === undefined ? {} : { detail }),
+  });
+  const record = recordOf();
+  assert.equal(working(run('running'), null), true);
+  assert.equal(working(run('waiting', 'agent turn-1'), record), true);
+  assert.equal(working(run('waiting', 'queue board'), { ...record, isRestart: true, claim: 'complete' }), true);
+  assert.equal(working(run('waiting', 'queue board'), { ...record, isRestart: false, claim: 'complete' }), false);
+  assert.equal(working(run('waiting', 'queue board'), { ...record, isRestart: true, claim: 'none' }), false);
+  assert.equal(working(run('waiting', 'ask-1'), record), false);
+  assert.equal(working(run('waiting', 'hold-1-1'), record), false);
+  assert.equal(working(run('paused', 'agent turn-1'), record), false);
+});

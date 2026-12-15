@@ -213,7 +213,6 @@ function status(over: Partial<StatusRead> = {}): StatusRead {
     runs: [],
     parked: [],
     gaps: [],
-    skipped: [],
     triggers: [],
     refused: [],
     ...over,
@@ -229,7 +228,6 @@ test('the status text lists the runs, the parked tasks and the taken-over ones',
         { issue: `${REPO}#9`, attempt: 2, takenOver: true },
       ],
       gaps: ['The board has no Run thread field.'],
-      skipped: [`${REPO}#11 (planning item)`],
     }),
   );
   assert.match(text, /board: https:\/\/github\.com\/users\/u\/projects\/1/);
@@ -238,7 +236,8 @@ test('the status text lists the runs, the parked tasks and the taken-over ones',
   assert.match(text, /- raidenyn-shadow\/conductor-workflow-scratch#7 attempt 1: no iPhone; resumes in implement/);
   assert.match(text, /taken over:[\s\S]*- raidenyn-shadow\/conductor-workflow-scratch#9 attempt 2/);
   assert.match(text, /- The board has no Run thread field\./);
-  assert.match(text, /- raidenyn-shadow\/conductor-workflow-scratch#11 \(planning item\)/);
+  assert.doesNotMatch(text, /skipped:/);
+  assert.doesNotMatch(text, /planning item/);
 });
 
 test('a status with no run list says so and still lists the parked tasks', () => {

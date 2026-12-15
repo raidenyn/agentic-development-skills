@@ -6,6 +6,7 @@ import { endedRuns } from './ended.mjs';
 import { careChannel, holdChannel } from './claim.mjs';
 import { attempt, awaitEnd, signalRun } from './ops.mjs';
 import { stillOurs } from './preflight.mjs';
+import { isPlanningItem } from './repair.mjs';
 import { readRecord, recordDeletable } from './run-record.mjs';
 import { boardKey, canonicalBoard } from './run-key.mjs';
 import { settleAfterCancel } from './settle.mjs';
@@ -99,6 +100,18 @@ export function provingAgain(run, record) {
   return (run.detail ?? '').startsWith('queue ') && record.isRestart && record.claim === 'complete';
 }
 
+/** Whether a run is working: running, in an agent turn or a restarted proof again queued in the pool. */
+export function working(run, record) {
+  if (run.status === 'running') return true;
+  if (run.status === 'waiting' && (run.detail ?? '').startsWith('agent ')) return true;
+  return record !== null && provingAgain(run, record);
+}
+
+/** Whether the item is an item run: a planning item or plan item, or a run whose facts say so. */
+function itemRunOf(read, record) {
+  return record.facts?.item !== undefined || isPlanningItem(read.item);
+}
+
 /**
  * Whether the run's own pull request merged while the run waits on its checks, its merge or its care: that wait ends
  * it. A paused, queued or question-asking run keeps no exemption, so an old marker cannot excuse the cancel, except a
@@ -124,6 +137,7 @@ function careWait(record, run) {
 /** The first matching row of the owner table for the item's open run, on this read. */
 function rowAction(read, record, run) {
   if (read.item.content.state !== 'OPEN') {
+    if (itemRunOf(read, record) && working(run, record)) return 'none';
     if (!mergeEnds(read, record, run)) return 'settled';
     return careWait(record, run) ? 'care' : 'none';
   }

@@ -1027,13 +1027,25 @@ test('a hook URL in an output is redacted, except for the command that registers
   assert.doesNotMatch(text, /secret-token/);
 });
 
-test('status names the Ready planning item as skipped', async (t) => {
+test('status has no skipped list and lists an open item run like a task run', async (t) => {
   const w = await conductorWorld(t);
   w.state.item.fields.phase = { name: 'Planning' };
   w.state.item.fields.status = { name: 'Ready', updatedAt: '2026-12-13T04:19:46Z' };
   w.state.item.issue.body = '<!-- task: o/rfc/7 -->\nGoal: greet.';
+  w.runs.push({
+    runId: 'run-item',
+    workflow: 'project-conductor-task',
+    key: 'o/r#7 attempt 1 ready 2026-12-13T04:19:46Z',
+    title: 'o/r#7 attempt 1',
+    status: 'waiting',
+    tags: [BOARD],
+    startedAt: '2026-12-13T05:00:00Z',
+  });
   assert.equal(await main(['status', '--board', BOARD], w.deps), 0);
-  assert.match(w.outs.join('\n'), /- o\/r#7 \(planning item\)/);
+  const text = w.outs.join('\n');
+  assert.doesNotMatch(text, /skipped:/);
+  assert.doesNotMatch(text, /\(planning item\)/);
+  assert.match(text, /- run-item waiting o\/r#7 attempt 1/);
 });
 
 test('status reads the trigger records for the diagnosis and writes nothing', async (t) => {

@@ -573,7 +573,7 @@ function printTriggerCheck(deps: CliDeps, report: Awaited<ReturnType<typeof chec
   for (const line of triggerText(report)) deps.out(redactHookUrls(line));
 }
 
-/** `status`: one board's runs, parked and taken-over tasks, gaps, skipped items and refused deliveries. */
+/** `status`: one board's runs, parked and taken-over tasks, gaps and refused deliveries. */
 async function runStatus(values: Values, deps: CliDeps): Promise<number> {
   const board = values.board;
   if (typeof board !== 'string') {

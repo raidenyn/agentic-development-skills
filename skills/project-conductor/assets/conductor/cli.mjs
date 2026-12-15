@@ -542,7 +542,7 @@ function printTriggerCheck(deps, report) {
   for (const line of triggerText(report)) deps.out(redactHookUrls(line));
 }
 
-/** `status`: one board's runs, parked and taken-over tasks, gaps, skipped items and refused deliveries. */
+/** `status`: one board's runs, parked and taken-over tasks, gaps and refused deliveries. */
 async function runStatus(values, deps) {
   const board = values.board;
   if (typeof board !== 'string') {

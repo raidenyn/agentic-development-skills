@@ -6,12 +6,10 @@ import { TRIGGERS_PREFIX } from './hooks.mjs';
 import { readTakeovers } from './owner.mjs';
 import { identityHolds, preflight } from './preflight.mjs';
 import { projectGapMessage, readProjectEntry, repositoriesOf } from './projects.mjs';
-import { readyItems } from './ready.mjs';
 import { issueName } from './repair.mjs';
 import { readRecord } from './run-record.mjs';
 import { canonicalBoard } from './run-key.mjs';
 import { TASK_WORKFLOW } from './server.mjs';
-import { parseSettings } from './settings.mjs';
 import { commandRuns, commandStore } from './store.mjs';
 import { REFUSED_PREFIX } from './webhook.mjs';
 
@@ -110,14 +108,6 @@ async function statusGaps(deps, read, settings) {
 const BOARD_THREAD_GAP =
   'The board has no `boardThread`: set `boardThread` in the board readme block so the conductor has a thread for notices.';
 
-/** The Ready planning and plan items Start skips, each named with its kind. */
-function skippedItems(read, settings) {
-  const parsed = settings ?? parseSettings(read.readme).settings;
-  return readyItems(read, parsed)
-    .skipped.filter(({ reason }) => reason === 'skipped:item-run')
-    .map(({ item }) => `${issueName(item)} (${item.phase?.name === 'Planning' ? 'planning item' : 'plan item'})`);
-}
-
 /** One board's status read: the preflight, the board, the open runs and the parked tasks, each failure as a value. */
 export async function readStatus(deps, board) {
   const parsed = canonicalBoard(board);
@@ -131,7 +121,6 @@ export async function readStatus(deps, board) {
     runs: [],
     parked: [],
     gaps: [],
-    skipped: [],
     triggers: [],
     refused: [],
   };
@@ -151,7 +140,6 @@ export async function readStatus(deps, board) {
       ...(await statusGaps(deps, read, pre.settings)),
       ...pre.repoGaps.flatMap((gaps) => gaps.gaps),
     ],
-    skipped: skippedItems(read, pre.settings),
     triggers: await triggerLines(deps, read, parsed.url),
     refused: await refusals(deps.t3),
   };
@@ -259,7 +247,7 @@ function takenSection(read) {
   return section('taken over:', read.parked.filter((entry) => entry.takenOver).map(entryLine));
 }
 
-/** One board's status text: the runs, the parked and taken-over tasks, the gaps, the skipped items and the deliveries. */
+/** One board's status text: the runs, the parked and taken-over tasks, the gaps and the deliveries. */
 export function statusText(read) {
   const lines = [
     `board: ${read.board}`,
@@ -268,7 +256,6 @@ export function statusText(read) {
     ...section('parked:', read.parked.filter((entry) => !entry.takenOver).map(entryLine)),
     ...takenSection(read),
     ...section('gaps:', read.gaps),
-    ...section('skipped:', read.skipped),
     ...section('trigger check:', read.triggers),
     ...section(
       'refused deliveries:',

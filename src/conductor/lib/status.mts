@@ -21,12 +21,10 @@ import { TRIGGERS_PREFIX } from './hooks.mts';
 import { readTakeovers } from './owner.mts';
 import { identityHolds, preflight } from './preflight.mts';
 import { projectGapMessage, readProjectEntry, repositoriesOf } from './projects.mts';
-import { readyItems } from './ready.mts';
 import { issueName } from './repair.mts';
 import { readRecord } from './run-record.mts';
 import { canonicalBoard } from './run-key.mts';
 import { TASK_WORKFLOW } from './server.mts';
-import { parseSettings } from './settings.mts';
 import { commandRuns, commandStore } from './store.mts';
 import { REFUSED_PREFIX } from './webhook.mts';
 
@@ -126,14 +124,6 @@ async function statusGaps(deps: Deps, read: BoardRead, settings: Settings | null
 const BOARD_THREAD_GAP =
   'The board has no `boardThread`: set `boardThread` in the board readme block so the conductor has a thread for notices.';
 
-/** The Ready planning and plan items Start skips, each named with its kind. */
-function skippedItems(read: BoardRead, settings: Settings | null): string[] {
-  const parsed = settings ?? parseSettings(read.readme).settings;
-  return readyItems(read, parsed)
-    .skipped.filter(({ reason }) => reason === 'skipped:item-run')
-    .map(({ item }) => `${issueName(item)} (${item.phase?.name === 'Planning' ? 'planning item' : 'plan item'})`);
-}
-
 /** One board's status read: the preflight, the board, the open runs and the parked tasks, each failure as a value. */
 export async function readStatus(deps: Deps, board: string): Promise<StatusRead> {
   const parsed = canonicalBoard(board);
@@ -147,7 +137,6 @@ export async function readStatus(deps: Deps, board: string): Promise<StatusRead>
     runs: [],
     parked: [],
     gaps: [],
-    skipped: [],
     triggers: [],
     refused: [],
   };
@@ -167,7 +156,6 @@ export async function readStatus(deps: Deps, board: string): Promise<StatusRead>
       ...(await statusGaps(deps, read, pre.settings)),
       ...pre.repoGaps.flatMap((gaps) => gaps.gaps),
     ],
-    skipped: skippedItems(read, pre.settings),
     triggers: await triggerLines(deps, read, parsed.url),
     refused: await refusals(deps.t3),
   };
@@ -286,7 +274,7 @@ function takenSection(read: StatusRead): string[] {
   return section('taken over:', read.parked.filter((entry) => entry.takenOver).map(entryLine));
 }
 
-/** One board's status text: the runs, the parked and taken-over tasks, the gaps, the skipped items and the deliveries. */
+/** One board's status text: the runs, the parked and taken-over tasks, the gaps and the deliveries. */
 export function statusText(read: StatusRead): string {
   const lines = [
     `board: ${read.board}`,
@@ -295,7 +283,6 @@ export function statusText(read: StatusRead): string {
     ...section('parked:', read.parked.filter((entry) => !entry.takenOver).map(entryLine)),
     ...takenSection(read),
     ...section('gaps:', read.gaps),
-    ...section('skipped:', read.skipped),
     ...section('trigger check:', read.triggers),
     ...section(
       'refused deliveries:',

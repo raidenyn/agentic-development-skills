@@ -521,8 +521,6 @@ export interface StatusRead {
   runs: StatusRun[];
   parked: ParkedEntry[];
   gaps: string[];
-  /** The Ready planning and plan items Start skipped, each named as `<repo>#<n> (planning item|plan item)`. */
-  skipped: string[];
   /** The trigger diagnosis from the stored records of each repository, then the command of the full check. */
   triggers: string[];
   refused: StatusRefusal[];

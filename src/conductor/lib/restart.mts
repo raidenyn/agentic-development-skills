@@ -18,6 +18,7 @@ import {
   setOption,
   setText,
 } from './board.mts';
+import { itemKind, itemResume } from './admission.mts';
 import { claimedBranches } from './claim.mts';
 import { cancelWith } from './cancel.mts';
 import { classify, currentClaim, launchOf, openRun } from './classify.mts';
@@ -50,13 +51,15 @@ import { ensureBlocked, notify, readTakeovers } from './owner.mts';
 import { stillOurs } from './preflight.mts';
 import { readProjectEntry } from './projects.mts';
 import { readInUse } from './ready.mts';
-import { attemptOf, isPlanningItem, issueName, readThreadState } from './repair.mts';
+import { attemptOf, issueName, readThreadState } from './repair.mts';
 import { readRecord, readRecordRequired, STOP_CODES } from './run-record.mts';
 import { otherAccountChanged, parseWorktrees, readChange, readPulls, restartLabelDecision } from './restart-run.mts';
 import { boardKey, branchName, canonicalBoard, launchKey, restartKey } from './run-key.mts';
 import { TASK_WORKFLOW, threadShow } from './server.mts';
 import { exhaustedReason, stopExhausted, writeStop } from './stop.mts';
 import { judgeStuck, restartLabelOwned, threadBusy } from './stuck.mts';
+
+export { itemResume };
 
 const BLOCKED = 'blocked';
 /** The first line of the agent's restart comment and of its completion comment, as the templates print them. */
@@ -1246,13 +1249,14 @@ function restartPayload(
   snapshot: number[],
 ): RestartInput {
   const item = read.item;
+  const resume = itemKind(item) !== null ? 'plan' : (item.runPhase?.name ?? 'plan');
   const payload: RestartInput = {
     board: canonicalBoard(ctx.board.ref.url)?.url ?? ctx.board.ref.url,
     repo: item.content.repository.nameWithOwner,
     issue: item.content.number,
     attempt: read.attempt,
     project,
-    resume: (item.runPhase?.name ?? 'plan') as RestartInput['resume'],
+    resume: resume as RestartInput['resume'],
     restart: commentId,
     branch,
     admittedBy: ctx.runId,
@@ -1442,13 +1446,15 @@ function* actByRow(run: Run, built: RestartRead, tag: string): Generator<Op, Res
 
 /**
  * Why the owner's restart command may not go on, or null: its repository's or the board's gap, the attempt's bounds,
- * a planning item, the agent's assignment and the phase. A refused command writes nothing.
+ * an item run's phase, the agent's assignment and the phase. A refused command writes nothing.
  */
 function ownerChecks(run: Run): string | null {
   const bounded = ownerBounds(run);
   if (bounded !== null) return bounded;
   const { read, attempt } = run;
   const item = read.item;
+  const itemPhase = itemResume(item);
+  if (itemPhase !== null) return itemPhase;
   const fresh = restartCommentOf(read.comments ?? [], attempt) === null;
   if (fresh) {
     const current = attemptOf(item);
@@ -1461,7 +1467,7 @@ function ownerChecks(run: Run): string | null {
   return branches === 'ambiguous' ? 'the claimed branch is ambiguous' : null;
 }
 
-/** The owner command's gap and bounds: its repository's gap, the attempt's range, the item kind and maxAttempts. */
+/** The owner command's gap and bounds: its repository's gap, the attempt's range and maxAttempts. */
 function ownerBounds(run: Run): string | null {
   const { ctx, read, attempt } = run;
   const item = read.item;
@@ -1469,7 +1475,6 @@ function ownerBounds(run: Run): string | null {
   const gap = ctx.boardGaps[0] ?? ctx.repoGaps.find((entry) => entry.repo === repo)?.gaps[0];
   if (gap !== undefined) return `the restart is skipped by the gap: ${gap}`;
   if (!Number.isInteger(attempt) || attempt < 2) return 'a restart needs a whole-number attempt of at least 2';
-  if (isPlanningItem(item)) return 'an item run is never restarted';
   const max = ctx.settings.maxAttempts;
   if (max !== null && attempt > max) return `Attempt ${attempt} is beyond maxAttempts ${max}`;
   // The raw Attempt, never the launch key's default: an empty Attempt has no attempt to restart.
@@ -1546,6 +1551,8 @@ function* modelAndLaunchChecks(run: Run): Generator<Op, Run | { reason: string }
 
 /** Whether the item's Run phase is one a restart may resume in. */
 function phaseUsable(item: BoardItem): string | null {
+  const itemRefusal = itemResume(item);
+  if (itemRefusal !== null) return itemRefusal;
   const phase = item.runPhase?.name ?? '';
   return phase === '' || RESUMES.includes(phase) ? null : `Run phase is ${phase}, not plan, implement or care`;
 }
@@ -1612,6 +1619,12 @@ export function* restartGate(ctx: TickCtx, item: BoardItem): Generator<Op, void,
   const gap = gateGap(ctx, item);
   if (gap !== undefined) {
     note(ctx, `${issueName(item)}: the restart is skipped by the gap ${gap}`);
+    return;
+  }
+  const itemPhase = itemResume(item);
+  if (itemPhase !== null) {
+    note(ctx, `${issueName(item)}: ${itemPhase}`);
+    reportOf(ctx, item, attempt, command, 'reported', itemPhase);
     return;
   }
   // Step 3: the owner's own decision explains the item, with the owner step that follows it.
@@ -1772,10 +1785,6 @@ function* stuckOne(ctx: TickCtx, read: ItemRead): Generator<Op, void, unknown> {
   if (item.content.state !== 'OPEN') return;
   const row = classify(read).row;
   if (row === 1) return;
-  if (isPlanningItem(item)) {
-    if (row !== 3) note(ctx, `${issueName(item)}: skipped by Stuck: its run does not run planning or plan items`);
-    return;
-  }
   if (row === 3) return yield* unfinishedRestart(ctx, read);
   if (row === 2) return yield* openRunStuck(ctx, read);
   yield* endedThreadStuck(ctx, read);
@@ -1799,8 +1808,7 @@ function ownerRestart(ctx: TickCtx): { repo: string; issue: number; attempt: num
 
 /**
  * Stuck's phase: the owner's restart request first, then every claimed item in Run phase plan or implement judged with
- * the fixed 60 minute limit, the unfinished restarts reported, and every dead item sent through the restart gate. A
- * claimed planning item is only reported as skipped.
+ * the fixed 60 minute limit, the unfinished restarts reported, and every dead item sent through the restart gate.
  */
 export function* stuckAndRestart(ctx: TickCtx): Generator<Op, void, unknown> {
   const handled = new Set<string>();

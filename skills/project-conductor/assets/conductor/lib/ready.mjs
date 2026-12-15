@@ -1,5 +1,5 @@
 // Generated from src/conductor/lib/ready.mts by scripts/build.mts. Do not edit.
-import { itemKind, overflowNames, phaseAdmission, takenReasons, trustReason } from './admission.mjs';
+import { overflowNames, phaseAdmission, takenReasons, trustReason } from './admission.mjs';
 import { agentLogin, launchKeyThreads, readBoardItems } from './board.mjs';
 import { attempt, isFailure, startRun } from './ops.mjs';
 import { stillOurs } from './preflight.mjs';
@@ -199,7 +199,6 @@ function startReason(item) {
   if (notReady !== null) return notReady;
   const phase = phaseAdmission(item);
   if (!phase.ok) return phase.kind === 'outline' ? 'outline' : phase.reason;
-  if (itemKind(item) !== null) return 'skipped:item-run';
   const overflow = overflowNames(item);
   if (overflow.length > 0) return `overflow:${overflow.join(',')}`;
   const taken = takenReasons(item, true);

@@ -190,15 +190,19 @@ function checkSettings(r: Pick<LookBase, 'settings' | 'environmentId'>): string 
   return null;
 }
 
-function checkItemKind(r: LookBase): string | null {
+function itemKindReason(r: LookBase, allowClosed: boolean): string | null {
   const item = itemOf(r);
   if (item === undefined)
     return r.items.length === 0 ? 'item not on the board' : 'issue sits on the board more than once';
   if (item.isArchived) return 'item archived';
-  if (item.content.state !== 'OPEN') return 'issue is closed';
+  if (!allowClosed && item.content.state !== 'OPEN') return 'issue is closed';
   const line = firstLine(item.content.body);
   if (!TASK_KEY.test(line) && !PLAN_KEY.test(line)) return 'no task key on the first line';
   return null;
+}
+
+function checkItemKind(r: LookBase): string | null {
+  return itemKindReason(r, false);
 }
 
 function checkPhase(r: LookBase): string | null {
@@ -274,8 +278,10 @@ const RESTART_CHECKS: LookCheck[] = [
 
 /** The look's checks a restart's proof makes: an ordinary task, its trust at this revision and the repository. */
 export function restartReason(read: LookBase, input: LookInput): string | null {
+  const item = itemOf(read);
+  const allowClosed = item !== undefined && itemKind(item) !== null;
   for (const check of RESTART_CHECKS) {
-    const failed = check(read, input);
+    const failed = check === checkItemKind ? itemKindReason(read, allowClosed) : check(read, input);
     if (failed !== null) return failed;
   }
   return null;
@@ -607,8 +613,9 @@ export async function guarded(
   done: readonly Done[],
   current: Current | null,
   hold?: HoldCheck,
+  opts: GuardOptions = {},
 ): Promise<{ outcome: GuardOutcome; read: GuardRead }> {
-  const found = await claimGuard(deps, facts, done, current);
+  const found = await claimGuard(deps, facts, done, current, opts);
   const item = found.outcome.kind === 'pass' ? found.outcome.item : null;
   if (hold === undefined || item === null) return found;
   const labelled = await withAllLabels(deps, facts, item);
@@ -664,6 +671,7 @@ export async function turnGuard(
   current: Current | null = null,
   takeover?: TakeoverCheck,
   fixedModel?: Resolved,
+  opts: GuardOptions = {},
 ): Promise<TurnGuardOutcome> {
   const exempt = turn.brief === 'answer' && turn.takeover;
   let skipHold = exempt;
@@ -673,7 +681,7 @@ export async function turnGuard(
     skipHold = status.ownOnly;
   }
   const check = skipHold ? undefined : hold;
-  const { outcome, read } = await guarded(deps, facts, done, current, check);
+  const { outcome, read } = await guarded(deps, facts, done, current, check, opts);
   if (outcome.kind !== 'pass') return outcome;
   const role = roleOf(turn);
   const settings = read.settings.settings;
