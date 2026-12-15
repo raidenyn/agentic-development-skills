@@ -31,19 +31,20 @@ Every other conductor-run rule holds, among them:
 
 ## Start
 
-The start instruction is accepted by its `Run:` line and the host showing it as the run's message (role `system`), not a person's. A thread of attempt 2 or more may open with the apply instruction of [Restarted attempt](#restarted-attempt) instead; that instruction follows that section and never writes a `plan` mark. For the start instruction, then:
+The start, planning and close instructions are each accepted by its `Run:` line and the host showing it as the run's message (role `system`), not a person's. A thread of attempt 2 or more may open with the apply instruction of [Restarted attempt](#restarted-attempt) instead; that instruction follows that section and never writes a `plan` mark. For a start, planning or close instruction, then:
 
 1. `git branch --show-current` must print `Branch`.
-2. On attempt 2 or more, `git status --porcelain` must print nothing.
-3. Write the mark with `run`, by the command of [run-mark.md](run-mark.md) that starts `run='<Run>';`, with phase `plan`.
+2. On attempt 2 or more, `git status --porcelain` must print nothing, else stop plainly with the reason `the worktree holds uncommitted changes of an earlier attempt` (the clean worktree of Restarted attempt: clean worktree).
+3. A planning or close instruction checks its skills as [item-run.md](item-run.md) step 2 or [close-run.md](close-run.md) step 1 says, before the mark.
+4. Write the mark with `run`, by the command of [run-mark.md](run-mark.md) that starts `run='<Run>';`, with phase `plan`.
 
-A failed check writes no mark and returns `stopped` with the reason. After the mark, go on as Hand-offs › Start says, up to the push of the planning files; the step result replaces the phase report.
+A failed check writes no mark and returns `stopped` with the reason. After the mark, a start instruction goes on as Hand-offs › Start says, up to the push of the planning files; the step result replaces the phase report. A planning or close instruction follows [Item runs](#item-runs) and its reference.
 
 The apply instruction makes its branch and `Head` checks as Hand-offs › Apply says, then rewrites the mark with the same `run='<Run>';` command and phase `implement`, never with the command that writes `conductorThread`. A failed check returns `stopped`, with `step-stopped` recorded first, since the mark exists.
 
 ## Restarted attempt
 
-The first message of a thread may be the apply instruction of an attempt of 2 or more, not only the start instruction. It makes the branch and clean-worktree checks of [Start](#start), and its `Head` must be the branch's remote head, from `git ls-remote origin refs/heads/<Branch>`. Its `Change folder` is the change folder the branch adds, which may be under `openspec/changes/archive/`: read the change there, unarchive nothing, plan again nowhere, add no change folder, and resume `finalize` of the schema at its first step that is not done. An open pull request of the branch that closes the issue is the task's one pull request.
+The first message of a thread may be the apply instruction of an attempt of 2 or more, not only the start instruction. The planning or close instruction may be the first message too, as [Start](#start) says. The apply instruction makes the branch and clean-worktree checks of [Start](#start), and its `Head` must be the branch's remote head, from `git ls-remote origin refs/heads/<Branch>`. Its `Change folder` is the change folder the branch adds, which may be under `openspec/changes/archive/`: read the change there, unarchive nothing, plan again nowhere, add no change folder, and resume `finalize` of the schema at its first step that is not done. An open pull request of the branch that closes the issue is the task's one pull request.
 
 The apply instruction writes the mark with phase `implement`, by the `run='<Run>';` command of [run-mark.md](run-mark.md); it never rewrites the mark with the command that writes `conductorThread`. That write replaces the mark an earlier attempt of the same issue left in the worktree, a smaller attempt number, and never matches it against this `Run:` line. Any other mark stops the thread and stays unchanged: one of this launch key that holds another `Run:`, one of another issue, or one of a later attempt. A failed check writes no mark, leaves an earlier attempt's mark as it is, and returns `stopped` with the reason; no `step-stopped` is recorded in an earlier attempt's mark, which is not this run's.
 
@@ -92,7 +93,7 @@ A plain stop (a stop before the mark, a failed worktree check, a failed follow-u
 
 ## Only the run's messages
 
-Do task work only on a message of the run: one whose `Run:` line equals the mark's `run` and that the host shows as the run's, not as a person's. The first message, the start instruction or the apply instruction of [Restarted attempt](#restarted-attempt), is checked as [Start](#start) says, before the mark exists.
+Do task work only on a message of the run: one whose `Run:` line equals the mark's `run` and that the host shows as the run's, not as a person's. The first message SHALL be accepted by its `Run:` line and the host showing it as the run's. It is the start, the planning or the close instruction or, in a thread of attempt 2 or more, the apply instruction of [Restarted attempt: apply instruction](#restarted-attempt). For either, the thread SHALL check its branch and, on attempt 2 or more, the clean worktree of "Restarted attempt: clean worktree" (when `git status --porcelain` prints anything, it stops plainly before the mark with the reason `the worktree holds uncommitted changes of an earlier attempt`), and for a first apply instruction also that `Head` is the branch's remote head; it then writes the mark with that `run`, with phase `plan` for a start, planning or close instruction and `implement` for an apply instruction. A failed check writes no mark, leaves an earlier mark as it is, and returns `stopped` with the reason; no `step-stopped` is recorded in an earlier attempt's mark.
 
 - **A person's message**, also the owner's and also one that quotes a run's message, starts no task work: reply once that the owner controls this task from the board thread or the Workflows page, and end the turn with no result.
 - **A host notice** that your waited work ended is handled as [No report and no watch](#no-report-and-no-watch) says.
@@ -109,12 +110,22 @@ A care message of the run starts a care turn in the same thread, in the phase `c
 
 ```sh
 branch='<branch>'
-git fetch --no-tags --quiet origin "$branch" >/dev/null
+if [ -n "$(git status --porcelain)" ]; then
+  echo "the worktree holds uncommitted changes" >&2
+  exit 1
+fi
+if ! git fetch --no-tags --quiet origin "$branch" >/dev/null; then
+  echo "git fetch failed" >&2
+  exit 1
+fi
 remote="origin/$branch"
 if [ "$(git rev-parse HEAD)" = "$(git rev-parse "$remote")" ]; then
   echo "up to date"
 elif [ -z "$(git rev-list --max-count=1 "$remote..HEAD")" ]; then
-  git merge --ff-only "$remote" >/dev/null
+  if ! git merge --ff-only "$remote" >/dev/null; then
+    echo "fast-forward failed" >&2
+    exit 1
+  fi
   echo "fast-forward"
 elif git merge-base --is-ancestor "$remote" HEAD; then
   echo "up to date"
@@ -122,13 +133,18 @@ else
   if git rebase --rebase-merges "$remote" >/dev/null; then
     echo "rebased"
   else
-    git rebase --abort >/dev/null 2>&1
-    echo "conflict"
+    if [ -n "$(git ls-files -u)" ] && { [ -d "$(git rev-parse --git-path rebase-merge)" ] || [ -d "$(git rev-parse --git-path rebase-apply)" ]; }; then
+      git rebase --abort >/dev/null 2>&1
+      echo "conflict"
+    else
+      echo "git rebase failed" >&2
+      exit 1
+    fi
   fi
 fi
 ```
 
-It fetches the branch, fast-forwards when the worktree has no commit of its own, and otherwise rebases only its unpushed commits onto the remote head with `--rebase-merges`, so local merges stay merges and no pushed commit changes; the branch is never merged into itself. On a conflict it aborts the rebase, leaves the worktree unchanged and prints `conflict`; return a `question` about the conflict, as [Questions](#questions) says, with nothing pushed.
+It refuses to start when the worktree is dirty, and fails non-zero with the error on stderr when the fetch, the fast-forward or a rebase that is not a conflict fails, leaving the worktree unchanged. It fetches the branch, fast-forwards when the worktree has no commit of its own, and otherwise rebases only its unpushed commits onto the remote head with `--rebase-merges`, so local merges stay merges and no pushed commit changes; the branch is never merged into itself. On a conflict it aborts the rebase, leaves the worktree unchanged and prints `conflict`; return a `question` about the conflict, as [Questions](#questions) says, with nothing pushed. On any such non-zero failure return a `question` with the error, as [Questions](#questions) says, and do not go on.
 
 **Auto-merge.** The care turn turns auto-merge off, and reads it back, before its first push and when it finds it on for a head that is not covered ([A covered head](care-github.md#a-covered-head)). It never turns auto-merge on: the run does. It writes no entry line; the fix attempts and their bound, the ready gate, the head review with its `Head review:` line and the trust rule for comments hold as written in [care-github.md](care-github.md).
 

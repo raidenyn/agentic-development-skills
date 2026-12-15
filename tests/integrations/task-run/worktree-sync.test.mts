@@ -10,6 +10,7 @@ import { type FenceRun, runFence } from '../../support/doc-fence.mts';
 
 const REFS = path.join(import.meta.dirname, '..', '..', '..', 'skills', 'task-run', 'references');
 const workflow = () => readFile(path.join(REFS, 'workflow-run.md'), 'utf8');
+const STATUS_WORDS = ['up to date', 'fast-forward', 'rebased', 'conflict'];
 
 /** The text of the `## Care turns` section of workflow-run.md. */
 async function careSection(): Promise<string> {
@@ -105,6 +106,7 @@ async function runCare(fixture: OriginFixture, prepare: (work: Repo, seed: Repo)
     { '<branch>': 'feature' },
     {},
     {
+      errexit: false,
       prepare: async (dir) => {
         work = await prepareWorktree(dir, fixture.origin);
         prepare(work, fixture.seed);
@@ -112,6 +114,10 @@ async function runCare(fixture: OriginFixture, prepare: (work: Repo, seed: Repo)
     },
   );
   return { run, work: work! };
+}
+
+function assertNoStatusWord(out: string): void {
+  for (const word of STATUS_WORDS) assert.ok(!out.includes(word), `unexpected status word ${word}`);
 }
 
 function isAncestor(r: Repo, ancestor: string, descendant: string): boolean {
@@ -139,8 +145,55 @@ test('the Care turns fence takes only branch and prints the four status words', 
   assert.match(fence, /^branch='<branch>'$/m);
   const placeholders = fence.match(/<[A-Za-z][A-Za-z0-9 _-]*>/g) ?? [];
   assert.deepEqual([...new Set(placeholders)], ['<branch>']);
-  for (const status of ['up to date', 'fast-forward', 'rebased', 'conflict']) {
+  for (const status of STATUS_WORDS) {
     assert.ok(fence.includes(`"${status}"`), `fence does not print ${status}`);
+  }
+});
+
+test('a failed fetch exits non-zero, prints no status and leaves the worktree unchanged', async () => {
+  const fixture = await withOrigin();
+  let run: CareRun | undefined;
+  try {
+    let head = '';
+    let status = '';
+    run = await runCare(fixture, (work) => {
+      work.git('remote', 'set-url', 'origin', path.join(work.dir, 'missing-origin.git'));
+      head = work.git('rev-parse', 'HEAD').trim();
+      status = work.git('status', '--porcelain');
+    });
+    assert.notEqual(run.run.code, 0);
+    assertNoStatusWord(run.run.out);
+    assert.equal(run.work.git('rev-parse', 'HEAD').trim(), head);
+    assert.equal(run.work.git('status', '--porcelain'), status);
+    assert.equal(await readFile(path.join(run.work.dir, 'feature.txt'), 'utf8'), 'base\n');
+  } finally {
+    if (run) await cleanup(run, fixture);
+    else await fixture.cleanup();
+  }
+});
+
+test('a dirty worktree exits non-zero, prints no status and leaves the worktree unchanged', async () => {
+  const fixture = await withOrigin();
+  let run: CareRun | undefined;
+  try {
+    let head = '';
+    let status = '';
+    run = await runCare(fixture, (work, seed) => {
+      writeFileSync(path.join(work.dir, 'feature.txt'), 'dirty\n');
+      head = work.git('rev-parse', 'HEAD').trim();
+      status = work.git('status', '--porcelain');
+      commit(seed, { 'remote.txt': 'remote work\n' }, 'remote update');
+      seed.git('push', '-q', 'origin', 'feature');
+    });
+    assert.notEqual(run.run.code, 0);
+    assertNoStatusWord(run.run.out);
+    assert.equal(run.work.git('rev-parse', 'HEAD').trim(), head);
+    assert.equal(run.work.git('status', '--porcelain'), status);
+    assert.equal(await readFile(path.join(run.work.dir, 'feature.txt'), 'utf8'), 'dirty\n');
+    assert.equal(await readFile(path.join(run.work.dir, 'remote.txt'), 'utf8').catch(() => 'absent'), 'absent');
+  } finally {
+    if (run) await cleanup(run, fixture);
+    else await fixture.cleanup();
   }
 });
 
