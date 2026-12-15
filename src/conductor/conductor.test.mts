@@ -177,12 +177,44 @@ function bareRecord(): Record<string, unknown> {
   };
 }
 
-/** Runs a generator of stub effects and awaits the `Effect.gen` ones it yields; `answer` handles the rest. */
-async function runAsync(gen: Generator<unknown, unknown, unknown>, answer: (e: Eff) => unknown): Promise<unknown> {
+/** A recorded step journal: a step named in it answers its recorded value instead of running its effect. */
+type StepJournal = Map<string, unknown>;
+
+/** Runs a recorded step's effect and returns its value. */
+function runStepEffect(step: Eff): Promise<unknown> {
+  return runGen(step.args[2] as Eff);
+}
+
+/**
+ * Runs a generator as the engine does: a recorded `T3.step` returns its journal value; `retry` runs that step's
+ * effect twice before its result is recorded, as a step whose first run was not recorded.
+ */
+async function runRecorded(
+  gen: Generator<unknown, unknown, unknown>,
+  answer: (e: Eff) => unknown,
+  journal: StepJournal,
+  retry?: string,
+): Promise<unknown> {
+  let retried = false;
   let r = gen.next();
   while (!r.done) {
     const e = r.value as Eff;
-    r = gen.next(e.tag === 'Effect.gen' ? await runGen(e) : answer(e));
+    if (e.tag !== 'T3.step') {
+      r = gen.next(e.tag === 'Effect.gen' ? await runGen(e) : answer(e));
+      continue;
+    }
+    const name = String(e.args[0]);
+    if (journal.has(name)) {
+      r = gen.next(journal.get(name));
+      continue;
+    }
+    let value = await runStepEffect(e);
+    if (name === retry && !retried) {
+      retried = true;
+      value = await runStepEffect(e);
+    }
+    journal.set(name, value);
+    r = gen.next(value);
   }
   return r.value;
 }
@@ -488,41 +520,74 @@ describe('perform: agent', () => {
 });
 
 describe('perform: a wait that marks its wait in the record', () => {
+  const key = 'project-conductor/run/run-1';
+  const op: Op = {
+    op: 'wait',
+    name: 'hold-1-1',
+    channel: 'run-1/hold',
+    timeout: '24 hours',
+    waiting: { kind: 'hold' },
+  };
+  const CARE = { kind: 'care', pr: 9 };
+  const waitAnswer = (e: Eff) => (e.tag === 'T3.wait' ? some({ ok: true }) : undefined);
+
   it('a hold wait marks the record with the wait and clears it when the wait ends', async () => {
-    const { g, boxOf } = fakeHost({ 'project-conductor/run/run-1': bareRecord() });
-    const op: Op = {
-      op: 'wait',
-      name: 'hold-1-1',
-      channel: 'run-1/hold',
-      timeout: '24 hours',
-      waiting: { kind: 'hold' },
-    };
+    const { g, boxOf } = fakeHost({ [key]: bareRecord() });
     const seen: unknown[] = [];
-    const value = await runAsync(engine.perform(op, ctxOf(g)), (e) => {
-      if (e.tag === 'T3.wait') {
-        seen.push(waitingOf(boxOf('project-conductor/run/run-1').stored) ?? null);
-        return some({ ok: true });
-      }
-      return undefined;
-    });
+    const value = await runRecorded(
+      engine.perform(op, ctxOf(g)),
+      (e) => {
+        if (e.tag === 'T3.wait') {
+          seen.push(waitingOf(boxOf(key).stored) ?? null);
+          return some({ ok: true });
+        }
+        return undefined;
+      },
+      new Map(),
+    );
     assert.deepEqual(value, { ok: true });
     // The record held the wait while the wait was in progress, and the wait's end cleared it again.
-    assert.deepEqual(seen, [{ kind: 'hold' }]);
-    assert.equal(waitingOf(boxOf('project-conductor/run/run-1').stored), undefined);
+    assert.deepEqual(seen, [{ kind: 'hold', wait: 'hold-1-1' }]);
+    assert.equal(waitingOf(boxOf(key).stored), undefined);
+  });
+
+  it('Replay after an earlier hold', async () => {
+    const { g, boxOf } = fakeHost({ [key]: bareRecord() });
+    const journal: StepJournal = new Map();
+    await runRecorded(engine.perform(op, ctxOf(g)), waitAnswer, journal);
+    assert.equal(waitingOf(boxOf(key).stored), undefined);
+    // A later care round marked the record; replaying the hold with its recorded steps leaves that mark.
+    const record = (boxOf(key).stored as { value: Record<string, unknown> }).value;
+    record.waiting = CARE;
+    await runRecorded(engine.perform(op, ctxOf(g)), waitAnswer, journal);
+    assert.deepEqual(waitingOf(boxOf(key).stored), CARE);
+
+    // A hold not driven before marks with its wait and puts the earlier mark back after its release.
+    const fresh = fakeHost({ [key]: { ...bareRecord(), waiting: CARE } });
+    let during: unknown;
+    await runRecorded(
+      engine.perform(op, ctxOf(fresh.g)),
+      (e) => {
+        if (e.tag === 'T3.wait') during = waitingOf(fresh.boxOf(key).stored);
+        return waitAnswer(e);
+      },
+      new Map(),
+    );
+    assert.deepEqual(during, { kind: 'hold', wait: 'hold-1-1', before: CARE });
+    assert.deepEqual(waitingOf(fresh.boxOf(key).stored), CARE);
+
+    // A retried mark step keeps the mark it replaced, and a retried unmark step changes nothing more.
+    for (const retry of ['hold-1-1-mark', 'hold-1-1-unmark']) {
+      const host = fakeHost({ [key]: { ...bareRecord(), waiting: CARE } });
+      await runRecorded(engine.perform(op, ctxOf(host.g)), waitAnswer, new Map(), retry);
+      assert.deepEqual(waitingOf(host.boxOf(key).stored), CARE, retry);
+    }
   });
 
   it('a marker that cannot be cleared fails the wait instead of exempting a later one', async () => {
-    const key = 'project-conductor/run/run-1';
     // The second update of the record is the clear; a store that refuses it must fail the wait, not leave a marker.
     const { g } = fakeHost({ [key]: bareRecord() }, { [key]: 2 });
-    const op: Op = {
-      op: 'wait',
-      name: 'hold-1-1',
-      channel: 'run-1/hold',
-      timeout: '24 hours',
-      waiting: { kind: 'hold' },
-    };
-    await assert.rejects(runAsync(engine.perform(op, ctxOf(g)), (e) => (e.tag === 'T3.wait' ? some(null) : undefined)));
+    await assert.rejects(runRecorded(engine.perform(op, ctxOf(g)), waitAnswer, new Map()));
   });
 });
 

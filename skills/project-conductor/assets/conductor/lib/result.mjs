@@ -1,12 +1,19 @@
 // Generated from src/conductor/lib/result.mts by scripts/build.mts. Do not edit.
 const HEAD = /^[0-9a-f]{40}$/i;
 const DETAIL_LIMIT = 500;
+/** The longest question an item run may return, about what a GitHub comment holds. */
+export const ITEM_QUESTION_LIMIT = 60_000;
+
+/** The "Run phase" a phase holds: an item run has none of its own and shows `plan`. */
+export function boardPhase(phase) {
+  return phase === 'item' ? 'plan' : phase;
+}
 
 export function taskResultSchema(S) {
   const text = S.optional(S.String);
   return S.Struct({
     kind: S.Literals(['done', 'question', 'waiting', 'stopped']),
-    phase: S.optional(S.Literals(['plan', 'implement', 'item'])),
+    phase: S.optional(S.Literals(['plan', 'implement', 'care', 'item'])),
     head: text,
     pullRequest: text,
     text,
@@ -83,21 +90,29 @@ function nonEmpty(value) {
   return typeof value === 'string' && value !== '';
 }
 
-function validateDone(r, phase) {
-  if (r.phase !== phase) return fail(`a done names the ${phase} phase`);
-  const head = typeof r.head === 'string' && HEAD.test(r.head) ? r.head.toLowerCase() : null;
-  if (head === null) {
-    return fail(
-      phase === 'plan' ? 'a plan done needs a 40-character head' : 'an implement done needs a 40-character head',
-    );
-  }
-  if (phase === 'plan') return { ok: true, value: { kind: 'done', phase, head } };
-  if (!nonEmpty(r.pullRequest)) return fail('an implement done needs the pull request');
-  return { ok: true, value: { kind: 'done', phase, head, pullRequest: r.pullRequest } };
+function headNeeded(phase) {
+  return phase === 'implement'
+    ? 'an implement done needs a 40-character head'
+    : `a ${phase} done needs a 40-character head`;
 }
 
-function validateQuestion(r) {
+function validateDone(r, phase) {
+  if (r.phase !== phase) return fail(`a done names the ${phase} phase`);
+  if (phase === 'item') return { ok: true, value: { kind: 'done', phase } };
+  const head = typeof r.head === 'string' && HEAD.test(r.head) ? r.head.toLowerCase() : null;
+  if (head === null) return fail(headNeeded(phase));
+  if (phase === 'implement') {
+    if (!nonEmpty(r.pullRequest)) return fail('an implement done needs the pull request');
+    return { ok: true, value: { kind: 'done', phase, head, pullRequest: r.pullRequest } };
+  }
+  return { ok: true, value: { kind: 'done', phase, head } };
+}
+
+function validateQuestion(r, phase) {
   if (!nonEmpty(r.text)) return fail('a question needs text');
+  if (phase === 'item' && r.text.length > ITEM_QUESTION_LIMIT) {
+    return fail(`a question of an item run is at most ${ITEM_QUESTION_LIMIT} characters`);
+  }
   if (r.parked !== undefined && typeof r.parked !== 'string') return fail('parked must be a string');
   const value = { kind: 'question', text: r.text };
   if (r.parked !== undefined) value.parked = r.parked;
@@ -110,7 +125,7 @@ export function validateResult(value, phase) {
     case 'done':
       return validateDone(value, phase);
     case 'question':
-      return validateQuestion(value);
+      return validateQuestion(value, phase);
     case 'waiting':
       return nonEmpty(value.for)
         ? { ok: true, value: { kind: 'waiting', for: value.for } }

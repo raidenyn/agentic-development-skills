@@ -1,7 +1,7 @@
 // Generated from src/conductor/engine.mts by scripts/build.mts. Do not edit.
 import { runOwned } from './lib/claim.mjs';
 import { decodeLedger, emptyLedger, ledgerKey, onEndAction, releaseOnCancel } from './lib/ledger.mjs';
-import { patchRecordRequired, stateWriter, writeEnd } from './lib/run-record.mjs';
+import { recordKey, stateWriter, writeEnd } from './lib/run-record.mjs';
 import { keeperResultSchema, switchResultSchema, taskResultSchema } from './lib/result.mjs';
 import { RUN_STATUSES } from './lib/store.mjs';
 
@@ -321,29 +321,78 @@ function* askOp(op, { g }) {
   return orNull(g, answer);
 }
 
-/**
- * Marks the run's record with the wait it is in, or clears it. The write is required: a wait without a marker, and a
- * marker a failed clear could leave behind, both lie to the tick, so a failed write throws and the engine retries.
- */
-function* markWaiting(g, runId, waiting) {
-  yield withIo(g, async (io) => {
-    await patchRecordRequired(io.store, runId, { waiting });
-    return null;
+function isObject(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** A store answer that is a failure throws, since a wait's mark must land. */
+function storedDone(value) {
+  if (isObject(value) && typeof value.failed === 'string') throw new Error(value.failed);
+}
+
+/** The record with its new mark: this wait, the mark it replaced, or that mark's own `before` on a retry. */
+function nextMark(prev, name, waiting) {
+  const prior = prev.waiting;
+  const own = isObject(prior) && prior.wait === name;
+  const before = own ? prior.before : prior;
+  const mark = { ...waiting, wait: name };
+  if (isObject(before)) mark.before = before;
+  return { ...prev, waiting: mark };
+}
+
+/** The record after unmarking `name`: its replaced mark is put back, or none; another wait's mark is left alone. */
+function afterUnmark(prev, name) {
+  const prior = prev.waiting;
+  if (!isObject(prior) || prior.wait !== name) return prev;
+  const next = { ...prev };
+  if (isObject(prior.before)) next.waiting = prior.before;
+  else delete next.waiting;
+  return next;
+}
+
+/** Marks the record in one atomic update, or fails when the record is missing or the store refuses. */
+async function recordMark(io, runId, name, waiting) {
+  const written = await io.store.update(recordKey(runId), (prev) => {
+    if (!isObject(prev)) throw new Error(`the run record ${runId} is missing`);
+    return nextMark(prev, name, waiting);
   });
+  storedDone(written);
+  return null;
+}
+
+/** Unmarks the record in one atomic update, or fails when the record is missing or the store refuses. */
+async function recordUnmark(io, runId, name) {
+  const written = await io.store.update(recordKey(runId), (prev) => {
+    if (!isObject(prev)) throw new Error(`the run record ${runId} is missing`);
+    return afterUnmark(prev, name);
+  });
+  storedDone(written);
+  return null;
+}
+
+/**
+ * Marks the run's record with the wait it is in, or clears it, in its own recorded step (`<wait name>-mark` or
+ * `<wait name>-unmark`). The write is required: a wait without a marker, and a marker a failed clear could leave
+ * behind, both lie to the tick, so a failed write throws and the engine retries. A replay returns the recorded result
+ * and writes nothing.
+ */
+function* markWaiting(g, runId, name, waiting, step) {
+  const use = (io) => (step === 'mark' ? recordMark(io, runId, name, waiting) : recordUnmark(io, runId, name));
+  yield* g.T3.step(`${name}-${step}`, { returns: g.Schema.Unknown }, withIo(g, use));
 }
 
 function* waitOp(op, { g, runId }) {
-  if (op.waiting !== undefined) yield* markWaiting(g, runId, op.waiting);
+  if (op.waiting !== undefined) yield* markWaiting(g, runId, op.name, op.waiting, 'mark');
   const signal = yield* g.T3.wait(op.name, { returns: g.Schema.Unknown, channel: op.channel, timeout: op.timeout });
-  if (op.waiting !== undefined) yield* markWaiting(g, runId, undefined);
+  if (op.waiting !== undefined) yield* markWaiting(g, runId, op.name, op.waiting, 'unmark');
   return orNull(g, signal);
 }
 
 function* prWaitOp(op, { g, runId }) {
-  if (op.waiting !== undefined) yield* markWaiting(g, runId, op.waiting);
+  if (op.waiting !== undefined) yield* markWaiting(g, runId, op.name, op.waiting, 'mark');
   const pr = { project: op.project, url: op.url };
   const standing = yield* g.T3.pullRequests.wait(op.name, pr, { until: op.until, timeout: op.timeout });
-  if (op.waiting !== undefined) yield* markWaiting(g, runId, undefined);
+  if (op.waiting !== undefined) yield* markWaiting(g, runId, op.name, op.waiting, 'unmark');
   return orNull(g, standing);
 }
 

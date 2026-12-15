@@ -23,7 +23,7 @@ export interface RestartInput {
   attempt: number;
   project: string;
   /** The phase the restarted item is in. */
-  resume: 'plan' | 'implement' | 'care';
+  resume: BoardPhase;
   /** The restart comment id. */
   restart: number;
   /** The claimed branch. */
@@ -59,9 +59,11 @@ export interface CanonicalBoard {
   url: string;
 }
 
-export type Phase = 'plan' | 'implement';
+export type Phase = 'plan' | 'implement' | 'care' | 'item';
+/** What "Run phase" holds: every phase but `item`, which a board holds as `plan`. */
+export type BoardPhase = 'plan' | 'implement' | 'care';
 export type StepResult =
-  | { kind: 'done'; phase: Phase | 'item'; head?: string; pullRequest?: string }
+  | { kind: 'done'; phase: Phase; head?: string; pullRequest?: string }
   | { kind: 'question'; text: string; parked?: string }
   | { kind: 'waiting'; for: string }
   | { kind: 'stopped'; reason: string };
@@ -165,6 +167,9 @@ export interface FieldIds {
   runThread: string;
 }
 
+/** The kind of item run a claim belongs to: a planning item or a close run. */
+export type ItemKind = 'planning' | 'close';
+
 /** Everything the claim read once and the later writes rely on. */
 export interface ClaimFacts {
   /** Project item node id. */
@@ -191,6 +196,8 @@ export interface ClaimFacts {
   launchKey: string;
   /** The local project path of the repository. */
   project: string;
+  /** The kind of item run, absent for a task. */
+  item?: ItemKind;
   /** The board's field and option ids. */
   fields: FieldIds;
   /** What the issue body looked like at claim time. */
@@ -745,13 +752,24 @@ export interface ItemRead {
 }
 
 /** The wait a run is held in, marked in its record while the wait lasts; the tick reads it and never guesses it. */
-export type WaitingFor = 'hold' | 'checks' | 'merge';
+export type WaitingFor = 'hold' | 'checks' | 'merge' | 'care';
 
 /** The exact wait a run is in: its kind and, for a pull-request wait, the pull request's number. */
 export interface Waiting {
   kind: WaitingFor;
   /** The pull request a checks or merge wait waits on, as its number in the item's repository. */
   pr?: number;
+}
+
+/**
+ * A wait mark as the run record stores it: the wait, the name of the wait whose recorded step wrote it, and the mark
+ * it replaced, which its unmark step puts back.
+ */
+export interface WaitingMark extends Waiting {
+  /** The wait's name; its recorded steps are `<wait name>-mark` and `<wait name>-unmark`. */
+  wait: string;
+  /** The mark this one replaced, if any. */
+  before?: Waiting;
 }
 
 /**
@@ -822,7 +840,11 @@ export interface RunRecord {
   /** The reason a stopped run gave, cut to the detail limit: what the stop notice names. */
   stopReason?: string;
   /** The wait the run is in while it waits, so the tick tells a hold wait and a merge wait from every other wait. */
-  waiting?: Waiting;
+  waiting?: Waiting | WaitingMark;
+  /** The review cell the run was told last, removed when the plan or item done is checked. */
+  told?: string;
+  /** A refresh sent to the thread: `sending` while it is sent, `sent` once the send is read back. */
+  refreshing?: 'sending' | 'sent';
   /** The cancel purpose that counted, when one did. */
   cancelPurpose?: string;
   /** The owner cancelled this run. */

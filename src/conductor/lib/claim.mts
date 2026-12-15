@@ -63,7 +63,6 @@ import type {
   OwnedCheck,
   OwnedGuard,
   OwnedResult,
-  Phase,
   Resolved,
   Settings,
   StateWriter,
@@ -490,9 +489,10 @@ export async function guard(
   return (await claimGuard(deps, facts, done, current)).outcome;
 }
 
-const roleOf = (turn: TurnSpec): Phase => {
+const roleOf = (turn: TurnSpec): 'plan' | 'implement' => {
   if (turn.brief === 'start') return 'plan';
-  return turn.brief === 'apply' ? 'implement' : turn.phase;
+  if (turn.brief === 'apply') return 'implement';
+  return turn.phase === 'implement' || turn.phase === 'care' ? 'implement' : 'plan';
 };
 
 const changed = (a: Resolved, b: Resolved): boolean =>

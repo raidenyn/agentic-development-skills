@@ -128,6 +128,17 @@ test('a patch merges into the stored record and leaves the other fields', async 
   assert.deepEqual(await readRecord(store, 'run-1'), patched);
 });
 
+test('a record keeps its wait mark, the told cell and the refresh state', async () => {
+  const marked: RunRecord = {
+    ...record,
+    told: 'openai/gpt',
+    refreshing: 'sent',
+    waiting: { kind: 'care', pr: 9, wait: 'care-1', before: { kind: 'hold' } },
+  };
+  const store = fakeKeyStore({ [recordKey('run-1')]: marked });
+  assert.deepEqual(await readRecord(store, 'run-1'), marked);
+});
+
 test('the run creates its record in its first step, before the look', async () => {
   const w = runWorld();
   const d = await driveWorld(w, { agent: {}, until: 'look' });

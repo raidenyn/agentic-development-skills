@@ -421,7 +421,8 @@ export async function guard(deps, facts, done, current) {
 
 const roleOf = (turn) => {
   if (turn.brief === 'start') return 'plan';
-  return turn.brief === 'apply' ? 'implement' : turn.phase;
+  if (turn.brief === 'apply') return 'implement';
+  return turn.phase === 'implement' || turn.phase === 'care' ? 'implement' : 'plan';
 };
 
 const changed = (a, b) =>
