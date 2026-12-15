@@ -43,7 +43,7 @@ Every code task is test-first: write the failing unit tests named by the spec sc
 
 ## 7. Install and pilot
 
-- [ ] 7.1 Raise the task workflow's version to 3 and the tick's to 2, run `pnpm run build`, and pass `pnpm run check`, `node scripts/skills.mts validate` and `claude plugin validate .`.
+- [x] 7.1 Raise the task workflow's version to 3 and the tick's to 2, run `pnpm run build`, and pass `pnpm run check`, `node scripts/skills.mts validate` and `claude plugin validate .`.
 - [ ] 7.2 End the pilot board's open runs, install this branch's build, and record the installed versions.
 - [ ] 7.3 Pilot, care turns: a failed check fixed by a care turn, a comment and a review of `raidenyn` each found by the run, with the run ids and times.
 - [ ] 7.4 Pilot, auto-merge: with the approval withheld, push a commit to the armed pull request from outside the thread. The run turns auto-merge off, a care turn reviews the head, and the run turns it on again; each state is read back.
