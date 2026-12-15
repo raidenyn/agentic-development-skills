@@ -1,50 +1,54 @@
 // Generated from src/conductor/task-run.mts by scripts/build.mts. Do not edit.
-import {
-  checkImplementDone,
-  checkPlanDone,
-  issueState,
-  mergedIdentity,
-  VIEW_FIELDS,
-  viewPullRequest,
-} from './lib/advance.mjs';
+import { checkImplementDone, checkPlanDone } from './lib/advance.mjs';
 import { rereadIssue } from './lib/board.mjs';
-import { assignOp, factsOp, holdChannel, judgeLook, NO_SLOT, ownedOp, readLook, turnGuard } from './lib/claim.mjs';
-import { emptyLedger, patchQuestion, readLedger, readQuestion, recordQuestion } from './lib/ledger.mjs';
-import { agent, ask, named, owned, prWait, skip, sleep, step, stopRun, wait, within } from './lib/ops.mjs';
-import {
-  addBlockedLabel,
-  boardOurs,
-  claimHolds,
-  decideAnswerLabel,
-  LABEL_NOTE,
-  LOST_OWNERSHIP,
-  LOST_RELEASE,
-  notify,
-  parkedText,
-  postAnswer,
-  postQuestion,
-  postTakeover,
-  questionNeed,
-  readBlocked,
-  replayBlocked,
-} from './lib/owner.mjs';
-import { findPullRequest, readRound, unacknowledged } from './lib/pr.mjs';
+import { factsOp, holdChannel, judgeLook, NO_SLOT, ownedOp, readLook } from './lib/claim.mjs';
+import { readLedger } from './lib/ledger.mjs';
+import { agent, ask, named, owned, prWait, skip, step, stopRun, wait, within } from './lib/ops.mjs';
+import { readBlocked } from './lib/owner.mjs';
+import { readRound, unacknowledged } from './lib/pr.mjs';
 import { readInUse } from './lib/ready.mjs';
 import { clip, isRestart, validateResult } from './lib/result.mjs';
-import { newRecord, patchRecord, patchRecordRequired, readRecordRequired, recordKey } from './lib/run-record.mjs';
+import { newRecord, patchRecordRequired, readRecordRequired, recordKey } from './lib/run-record.mjs';
 import { boardPool, runKey, runNaming } from './lib/run-key.mjs';
 import { threadShow } from './lib/server.mjs';
-import { finishRestart, guardLedger, ownThread, proveRestart } from './lib/restart-run.mjs';
+import { finishRestart, ownThread, proveRestart } from './lib/restart-run.mjs';
 import {
   afterSwitcher,
   confirmSwitch,
   implementModelOf,
-  isIdle,
   launchModelChanged,
   switchGuard,
   switchId,
 } from './lib/switch.mjs';
 import { transitionSpec, withEstablished } from './lib/snapshot.mjs';
+import {
+  answerOf,
+  CHECKS_TIMEOUT,
+  CLOSED_UNMERGED,
+  failReason,
+  GO_ON,
+  guardOnce,
+  guardStop,
+  guardTurn,
+  HOLD_TIMEOUT,
+  idleWait,
+  isDone,
+  isEnd,
+  MODEL_CHANGED,
+  newState,
+  pauseCode,
+  pauseNotice,
+  pullNumber,
+  restartModelHeld,
+  routeResult,
+  settle,
+  settled,
+  stoppedReason,
+  transition,
+  TURN_TIMEOUT,
+  turnEnded,
+  turnResult,
+} from './turns.mjs';
 
 const CLAIM_WRITES = [
   ['claim-assign', 'assign'],
@@ -53,70 +57,10 @@ const CLAIM_WRITES = [
   ['claim-phase', 'phase'],
   ['claim-branch', 'branch'],
 ];
-const TURN_TIMEOUT = '12 hours';
-const CHECKS_TIMEOUT = '2 hours';
-const CHANNEL_TIMEOUT = '24 hours';
-const HOLD_TIMEOUT = '24 hours';
-const GO_ON = 'go on waiting';
-const NO_REASON = 'no reason given';
 const SWITCH_TIMEOUT = '45 minutes';
 const MAX_SWITCHES = 3;
-const IDLE_LOOKS = 30;
 const MERGED_TIMEOUT = '24 hours';
 const CARE_TURN = 'the pull request needs a care turn, which this run does not give';
-const CLOSED_UNMERGED = 'the pull request was closed without merging';
-
-const isEnd = (r) => 'outcome' in r;
-
-/** The ordinary payload a claim write needs; a restart makes none, and a call that asks for one is a mistake. */
-function ordinaryOf(input) {
-  if (!isRestart(input)) return input;
-  throw new Error('a restart makes no claim write');
-}
-const turnEnded = (o) => o.outcome === 'completed' || o.outcome === 'stopped';
-
-function newState(input, runId, deps) {
-  return {
-    input,
-    restart: null,
-    established: [],
-    launchModel: null,
-    restartHead: null,
-    restartChange: null,
-    restartFolder: null,
-    restartWorktree: null,
-    runId,
-    deps,
-    facts: null,
-    done: [],
-    turn: 0,
-    guards: {},
-    ask: 0,
-    switches: 0,
-    switchDetail: null,
-    thread: null,
-    threadId: null,
-    confirmed: null,
-    cutoff: null,
-    acked: [],
-  };
-}
-
-const isDone = (r) => r.action === 'write' || r.action === 'skip';
-
-/** One owned transition: a write or a skip makes it done; anything else stops the run. */
-function* transition(s, name, t, value) {
-  const done = [...s.done];
-  const op =
-    t === 'assign'
-      ? assignOp(name, s.facts, done, s.deps, ordinaryOf(s.input))
-      : ownedOp(name, t, s.facts, done, s.deps, value);
-  if (t === 'run-thread' && value !== undefined) op.runRecord = { threadId: value };
-  const r = yield* owned(op);
-  if (!isDone(r)) return r.detail === NO_SLOT ? yield* skip(r.detail) : yield* stopRun(s.runId, r.detail, 'guard');
-  s.done.push(value === undefined ? { t } : { t, value });
-  return null;
-}
 
 /**
  * The run's name, the look with its admission recount, the facts and the five claim writes; true once the task is
@@ -144,73 +88,6 @@ function* lookAndClaim(s, input) {
   return true;
 }
 
-function briefBase(s) {
-  const f = s.facts;
-  return {
-    repo: f.repo,
-    issue: f.issue,
-    attempt: f.attempt,
-    branch: f.branch,
-    boardUrl: s.input.board,
-    runId: s.runId,
-    turn: s.turn,
-  };
-}
-
-/** The ledger a guard judges on: a restart's guard reads the label events while its `blocked` is its own. */
-async function guardLedgerOf(s, io) {
-  return s.restart === null
-    ? readLedger(io.store, s.runId)
-    : guardLedger(s.deps, s.facts, s.restart, io.store, s.runId);
-}
-
-/**
- * `guard-<t>-<g>` once: the turn's guard, model and brief from one read, which may answer `hold`. A restart's first
- * guard is named with its proof's token, so a fresh proof never replays an old brief.
- */
-function* guardOnce(s, spec, token, current = null) {
-  const t = s.turn;
-  const g = (s.guards[t] ?? 0) + 1;
-  s.guards[t] = g;
-  const base = briefBase(s);
-  const facts = s.facts;
-  const done = [...s.done];
-  const name = token === undefined ? `guard-${t}-${g}` : `guard-${t}-${g}-${token}`;
-  return yield* step(name, async (io) => {
-    const outcome = await turnGuard(s.deps, facts, done, base, spec, { ledger: await guardLedgerOf(s, io) }, current);
-    // The fresh first guard has the exact model and cutoff of the pending launch. Persist them before yielding the
-    // agent op; a replay with no launch can prove again, but a replay with a thread must not replace either value.
-    if (token !== undefined && current === null && outcome.kind === 'turn' && outcome.cutoff !== null) {
-      await patchRecordRequired(io.store, s.runId, { restartModel: outcome.model, restartCutoff: outcome.cutoff });
-    }
-    return outcome;
-  });
-}
-
-/** The number of a pull request URL, as a wait's marker records it; undefined for a URL that names none. */
-function pullNumber(url) {
-  const m = /\/pull\/(\d+)/.exec(url);
-  return m === null ? undefined : Number(m[1]);
-}
-
-/** `guard-<t>-<g>`: the turn's guard, model and brief from one read; a `blocked` label holds it on `<run id>/hold`. */
-function* guardTurn(s, spec) {
-  for (;;) {
-    const outcome = yield* guardOnce(s, spec);
-    if (outcome.kind !== 'hold') return outcome;
-    yield* wait({
-      name: `hold-${s.turn}-${s.guards[s.turn]}`,
-      channel: holdChannel(s.runId),
-      timeout: HOLD_TIMEOUT,
-      waiting: { kind: 'hold' },
-    });
-  }
-}
-
-function guardStop(g) {
-  return g.kind === 'fail' ? g.reason : `the turn guard answered ${g.kind}`;
-}
-
 /** The worktree a launch asks for: the one a restart's proof found, or a claim's own worktree on the branch. */
 function launchWorkspace(s) {
   const { branch } = s.facts;
@@ -232,394 +109,6 @@ function planTurnOp(s, g) {
     title: launchKey,
     timeout: TURN_TIMEOUT,
   };
-}
-
-/** The engine's failure reason, cut to 500 characters. */
-function failReason(out) {
-  return out.reason === undefined ? NO_REASON : clip(out.reason);
-}
-
-/** The reason of a `stopped` result, decided before validation, so an empty reason still stops. */
-function stoppedReason(out) {
-  const v = out.value;
-  if (out.outcome !== 'done' || typeof v !== 'object' || v === null || v.kind !== 'stopped') return null;
-  return typeof v.reason === 'string' && v.reason !== '' ? clip(v.reason) : NO_REASON;
-}
-
-/** `settled-<t>`: the merged pull request's identity, then the issue's state; the run ends. */
-function* settle(s, url, number, head) {
-  const { deps } = s;
-  const facts = s.facts;
-  const r = yield* step(`settled-${s.turn}`, async () => {
-    const view = await viewPullRequest(deps.gh, url, VIEW_FIELDS);
-    const reason = mergedIdentity(view, facts, head, number);
-    return reason === null ? { ok: true, issueState: await issueState(deps.gh, facts) } : { ok: false, reason };
-  });
-  if (!r.ok) return yield* stopRun(s.runId, r.reason, 'check-failed');
-  return { outcome: 'completed', issueState: r.issueState, pullRequest: url };
-}
-
-/** A later turn's outcome as a result: a stop, a failure or an invalid value ends the run. */
-function* turnResult(s, phase, out) {
-  const stopped = stoppedReason(out);
-  if (stopped !== null) return { kind: 'stopped', reason: stopped };
-  const at = ` (thread ${s.threadId})`;
-  if (out.outcome === 'failed')
-    return yield* stopRun(s.runId, `the ${phase} turn failed: ${failReason(out)}${at}`, 'turn-failed');
-  const result = validateResult(out.value, phase);
-  return result.ok ? result.value : yield* stopRun(s.runId, `${result.reason}${at}`, 'turn-failed');
-}
-
-/** `guard-<t>-<g>`, then turn `t` in the run's thread: its raw outcome, or the guard's end (merged settles). */
-function* guardedTurn(s, spec, guardCode = 'guard') {
-  s.turn += 1;
-  const g = yield* guardTurn(s, spec);
-  if (g.kind === 'merged') return yield* settle(s, g.url, g.number, null);
-  if (g.kind !== 'turn') return yield* stopRun(s.runId, guardStop(g), guardCode);
-  const ended = yield* restartModelHeld(s, g);
-  if (ended !== null) return ended;
-  return yield* agent({
-    name: `turn-${s.turn}`,
-    kind: 'task',
-    brief: g.brief,
-    thread: s.thread,
-    timeout: TURN_TIMEOUT,
-  });
-}
-
-/** The next turn and its validated result, or the end of the run. */
-function* nextTurn(s, phase, spec) {
-  const out = yield* guardedTurn(s, spec);
-  return turnEnded(out) ? out : yield* turnResult(s, phase, out);
-}
-
-/** What the question route needs of the run: its claim, the board and the ask number its steps are named by. */
-
-/** The question comment's own guarded step: what was posted, and the comment's id and marker state in the ledger. */
-function* questionCommentStep(ctx, target, q, foreign) {
-  const n = ctx.ask;
-  return yield* step(`question-${n}-comment`, async (io) => {
-    const post = await postQuestion(ctx.deps, target, ctx.facts, ctx.phase, q, foreign);
-    const patch = post.foreign ? { label: 'foreign' } : {};
-    if (post.commentId !== undefined) patch.commentId = post.commentId;
-    if (Object.keys(patch).length > 0) await patchQuestion(io.store, ctx.runId, patch);
-    return post;
-  });
-}
-
-/**
- * The `blocked` write's own guarded step: `adding` first, a replay by the events, then the add and its read back. The label
- * is never added without a recorded ownership intent, and a refused ownership write is reported as `lost`, so the run
- * cannot go on under a label its ledger does not own.
- */
-function* questionLabelStep(ctx, target, post, foreign, recorded) {
-  const n = ctx.ask;
-  return yield* step(`question-${n}-label`, async (io) => {
-    if (foreign || post.foreign) return { label: 'foreign' };
-    if (!post.posted) return { label: 'none' };
-    if (!recorded) return { label: 'none', note: LABEL_NOTE };
-    const current = await readQuestion(io.store, ctx.runId);
-    return current?.label === 'adding' ? replayLabel(ctx, target, current, io) : addLabel(ctx, target, io);
-  });
-}
-
-/** The label of a step 4 replay: the events decide, and a refused write is a lost ownership. */
-async function replayLabel(ctx, target, current, io) {
-  const replayed = await replayBlocked(ctx.deps, target, current, ctx.facts.agent);
-  const saved = await patchQuestion(io.store, ctx.runId, { label: replayed.label });
-  return saved === null ? { ...replayed, lost: LOST_OWNERSHIP } : replayed;
-}
-
-/** A fresh step 4: the claim guard, `adding`, the add and its read back; a refused ownership write is a lost ownership. */
-async function addLabel(ctx, target, io) {
-  if (!(await claimHolds(ctx.deps, ctx.facts))) return { label: 'none', note: LABEL_NOTE };
-  const adding = await patchQuestion(io.store, ctx.runId, {
-    label: 'adding',
-    addingAt: ctx.deps.now().toISOString(),
-  });
-  if (adding === null) return { label: 'none', note: LABEL_NOTE };
-  const write = await addBlockedLabel(ctx.deps, target);
-  const saved = await patchQuestion(io.store, ctx.runId, { label: write.label });
-  return saved === null ? { ...write, lost: LOST_OWNERSHIP } : write;
-}
-
-/** The notice's own guarded step: the board must still name this server; a failed send is not the run's failure. */
-function* questionNoticeStep(ctx, q, post, label) {
-  const { deps, facts, runId, board } = ctx;
-  yield* step(`question-${ctx.ask}-notice`, async (io) => {
-    if (!(await boardOurs(deps, facts))) return { sent: 'not ours' };
-    const values = {
-      repo: facts.repo,
-      issue: String(facts.issue),
-      attempt: String(facts.attempt),
-      need: questionNeed(post, label),
-      textQuoted: parkedText(q),
-    };
-    try {
-      return { sent: await notify(deps, io.store, board, runId, `question-${ctx.ask}`, values) };
-    } catch {
-      return { sent: 'failed' };
-    }
-  });
-}
-
-/** What the handshake left behind: why the label's ownership was lost, when it was, and the label state it recorded. */
-
-/** Steps 1 to 5: record the question, read the labels, post the comment, write `blocked`, then the notice. */
-function* questionHandshake(ctx, q) {
-  const { deps, runId } = ctx;
-  const target = { repo: ctx.facts.repo, issue: ctx.facts.issue };
-  const n = ctx.ask;
-  const question = {
-    text: clip(q.text),
-    label: 'none',
-    ...(q.parked === undefined ? {} : { parked: clip(q.parked) }),
-  };
-  const recorded = yield* step(
-    `question-${n}-record`,
-    async (io) => (await recordQuestion(io.store, runId, question)) !== null,
-  );
-  const foreign = yield* step(`question-${n}-labels`, async (io) => {
-    const state = await readBlocked(deps, target);
-    if (state === 'foreign') await patchQuestion(io.store, runId, { label: 'foreign' });
-    return state === 'foreign';
-  });
-  const post = yield* questionCommentStep(ctx, target, q, foreign);
-  const label = yield* questionLabelStep(ctx, target, post, foreign, recorded);
-  // A refused ownership write does not fail the run: the notice and the ask still follow, and the answer turn is kept
-  // from running on a label this run could not release.
-  yield* questionNoticeStep(ctx, q, post, label);
-  return { lost: label.lost ?? null, label: label.label };
-}
-
-/**
- * The answer's own steps: its comment, guarded, then the label decision, guarded, recorded in the run record. A failed
- * post keeps the label: the reference's safeguards never remove it against a comment that is not on the issue.
- */
-function* answerHandshake(ctx, answer) {
-  const { deps, facts, runId } = ctx;
-  const target = { repo: facts.repo, issue: facts.issue };
-  const n = ctx.ask;
-  const posted = yield* step(`answer-${n}-comment`, () => postAnswer(deps, target, facts, answer));
-  yield* step(`answer-${n}-label`, async (io) => {
-    const ledger = (await readLedger(io.store, runId)) ?? emptyLedger();
-    const decided = posted
-      ? await decideAnswerLabel(deps, target, facts, ledger)
-      : { decision: 'kept', reason: 'the answer comment was not posted' };
-    await patchRecord(io.store, runId, { labelDecision: decided.decision });
-    return decided;
-  });
-}
-
-/**
- * The six steps of "Owner question on the issue", then the answer's handshake and the label's release. A refused ownership
- * write still sends the notice and asks; when its label could not be released afterwards, the run ends stopped rather than
- * give the answer turn a label its ledger does not own.
- */
-function* routeQuestion(ctx, q) {
-  const handshake = yield* questionHandshake(ctx, q);
-  const a = yield* ask({
-    name: `ask-${ctx.ask}`,
-    title: `Question from ${ctx.facts.launchKey}`,
-    choices: [{ value: 'answer', requireReason: true }, 'take over'],
-    data: { question: clip(q.text), parked: q.parked === undefined ? null : clip(q.parked) },
-  });
-  if (a === null) return null;
-  if (a.choice === 'answer') yield* answerHandshake(ctx, a.reason ?? '');
-  const released = yield* step(
-    `question-${ctx.ask}-release`,
-    async (io) => (await patchQuestion(io.store, ctx.runId, { label: 'released' })) !== null,
-  );
-  // A label this run may still own in its ledger is stale from here on, and the answer turn's guard must not exempt it.
-  const stale = handshake.label === 'own' || handshake.lost !== null;
-  if (stale && !released) {
-    yield* stopRun(ctx.runId, LOST_RELEASE, 'guard');
-    return null;
-  }
-  return a;
-}
-
-/**
- * `guard-question-<q>`: a foreign `blocked` holds the run on `<run id>/hold` until the label is gone, like every guard.
- * The question's number is in the guard's and the wait's names, so a later question never replays an earlier one's pass.
- */
-function* questionGuard(s, phase, q, n) {
-  const spec = {
-    brief: 'answer',
-    phase,
-    question: clip(q.text),
-    answer: '',
-    answeredBy: '',
-    takeover: false,
-  };
-  for (let g = 1; ; g++) {
-    const name = g === 1 ? `guard-question-${n}` : `guard-question-${n}-${g}`;
-    const done = [...s.done];
-    const outcome = yield* step(name, async (io) =>
-      turnGuard(s.deps, s.facts, done, briefBase(s), spec, { ledger: await readLedger(io.store, s.runId) }),
-    );
-    if (outcome.kind !== 'hold') return outcome;
-    yield* wait({
-      name: `hold-question-${n}-${g}`,
-      channel: holdChannel(s.runId),
-      timeout: HOLD_TIMEOUT,
-      waiting: { kind: 'hold' },
-    });
-  }
-}
-
-/** The guard, the six steps of the question, then the answer turn; a takeover gives one record-only turn, then the stop. */
-function* questionRoute(s, phase, q) {
-  const n = ++s.ask;
-  const g = yield* questionGuard(s, phase, q, n);
-  if (g.kind === 'merged') return yield* settle(s, g.url, g.number, null);
-  if (g.kind !== 'turn') return yield* stopRun(s.runId, guardStop(g), 'guard');
-  const ctx = { deps: s.deps, runId: s.runId, board: s.input.board, facts: s.facts, phase, ask: n };
-  const a = yield* routeQuestion(ctx, q);
-  if (a === null || (a.choice !== 'answer' && a.choice !== 'take over'))
-    return yield* stopRun(s.runId, 'question not answered', 'question-withdrawn');
-  const takeover = a.choice === 'take over';
-  // The engine's label is kept, never checked: any answer resumes a parked question (design D10). `answeredBy` and
-  // `answeredBySession` stay in the `ask` step's journal, which is the engine's answer as it delivered it.
-  const answer = { question: q.text, answer: a.reason ?? '', answeredBy: a.answeredBy ?? '', takeover };
-  const spec = { brief: 'answer', phase, ...answer };
-  if (!takeover) return yield* nextTurn(s, phase, spec);
-  yield* acceptedTakeover(s);
-  const out = yield* guardedTurn(s, spec, 'takeover');
-  return turnEnded(out) ? out : yield* stopRun(s.runId, 'taken over by the owner', 'takeover');
-}
-
-/**
- * The owner's "take over": recorded in the run record before the issue's comment, so a failed post still protects.
- * The record write is required: a refused or unreadable record fails the step before any comment is posted.
- */
-function* acceptedTakeover(s) {
-  yield* step('takeover-record', async (io) => patchRecordRequired(io.store, s.runId, { takeover: true }));
-  const { deps } = s;
-  const { repo, issue, agent, attempt } = s.facts;
-  const target = { board: s.input.board, repo, issue };
-  yield* step('takeover-comment', () => postTakeover(deps, target, agent, attempt, s.runId));
-}
-
-/** The owner's answer to a pause: going on, the stop choice, or none at all. */
-
-const answerOf = (a) => (a === null ? 'withdrawn' : a.choice === GO_ON ? 'go-on' : 'stop');
-
-/** The code of a pause that ends the run: the owner's stop choice, or a question left unanswered. */
-const pauseCode = (answer) => (answer === 'stop' ? 'owner-stop' : 'question-withdrawn');
-
-const notRenewed = (w) => `the wait for ${clip(w.for)} timed out and was not renewed`;
-
-/** `notice-<reason>`: the board thread learns why the run waits for the owner; a failed send is not the run's failure. */
-function* pauseNotice(s, reason, need, text) {
-  const { deps, runId, input } = s;
-  const facts = s.facts;
-  yield* step(`notice-${reason}`, async (io) => {
-    if (!(await boardOurs(deps, facts))) return { sent: 'not ours' };
-    const values = {
-      repo: facts.repo,
-      issue: String(facts.issue),
-      attempt: String(facts.attempt),
-      need,
-      textQuoted: text,
-    };
-    try {
-      return { sent: await notify(deps, io.store, input.board, runId, reason, values) };
-    } catch {
-      return { sent: 'failed' };
-    }
-  });
-}
-
-/** `ask-<q>` after a wait timed out: the notice, then the owner's choice to go on waiting. */
-function* goOnWaiting(s, w) {
-  const n = ++s.ask;
-  yield* pauseNotice(s, `wait-timeout-${n}`, 'an answer whether to go on waiting', clip(w.for));
-  const a = yield* ask({
-    name: `ask-${n}`,
-    title: `The wait of ${s.facts.launchKey} timed out`,
-    choices: [GO_ON, 'stop'],
-    data: { waitingFor: clip(w.for), turn: s.turn },
-  });
-  return answerOf(a);
-}
-
-/** `wait-<t>-<r>` on the turn's channel, renewed only by the owner; a signal gives a continue turn. */
-function* waitRoute(s, phase, w) {
-  const t = s.turn;
-  for (let r = 1; ; r++) {
-    const signal = yield* wait({ name: `wait-${t}-${r}`, channel: `${s.runId}/turn-${t}`, timeout: CHANNEL_TIMEOUT });
-    if (signal !== null) return yield* nextTurn(s, phase, { brief: 'continue', phase, waitedFor: w.for });
-    const answer = yield* goOnWaiting(s, w);
-    if (answer !== 'go-on') return yield* stopRun(s.runId, notRenewed(w), pauseCode(answer));
-  }
-}
-
-/** `pr-find-<t>-<r>`: the one open pull request of the task, or the end of the run. */
-function* findOpenPr(s, r) {
-  const facts = s.facts;
-  const gh = s.deps.gh;
-  const found = yield* step(`pr-find-${s.turn}-${r}`, () => findPullRequest(gh, facts));
-  if (found.kind === 'none')
-    return yield* stopRun(s.runId, `no pull request of ${facts.branch} closes issue ${facts.issue}`, 'check-failed');
-  if (found.kind === 'many') {
-    return yield* stopRun(
-      s.runId,
-      `${found.count} pull requests of ${facts.branch} close issue ${facts.issue}`,
-      'check-failed',
-    );
-  }
-  if (found.pr.state === 'MERGED') return yield* settle(s, found.pr.url, found.pr.number, null);
-  if (found.pr.state === 'CLOSED') return yield* stopRun(s.runId, CLOSED_UNMERGED, 'pr-closed');
-  return found.pr;
-}
-
-/** The lookup and `turn-checks-<t>-<r>`, renewed only by the owner; settled checks give a continue turn. */
-function* checksRoute(s, phase, w) {
-  for (let r = 1; ; r++) {
-    const pr = yield* findOpenPr(s, r);
-    if ('outcome' in pr) return pr;
-    const standing = yield* prWait({
-      name: `turn-checks-${s.turn}-${r}`,
-      project: s.facts.project,
-      url: pr.url,
-      until: 'checks',
-      timeout: CHECKS_TIMEOUT,
-      waiting: { kind: 'checks', pr: pullNumber(pr.url) },
-    });
-    if (standing?.state === 'merged') return yield* settle(s, pr.url, pr.number, null);
-    if (standing?.state === 'closed') return yield* stopRun(s.runId, CLOSED_UNMERGED, 'pr-closed');
-    if (standing !== null) return yield* nextTurn(s, phase, { brief: 'continue', phase, waitedFor: w.for });
-    const answer = yield* goOnWaiting(s, w);
-    if (answer !== 'go-on') return yield* stopRun(s.runId, notRenewed(w), pauseCode(answer));
-  }
-}
-
-/** Routes results until a `done` comes back or the run ends. */
-function* routeResult(s, phase, result) {
-  let current = result;
-  for (;;) {
-    if (current.kind === 'done') return current;
-    if (current.kind === 'stopped')
-      return yield* stopRun(s.runId, `${current.reason} (thread ${s.threadId})`, 'thread-stopped');
-    let next;
-    if (current.kind === 'question') next = yield* questionRoute(s, phase, current);
-    else if (current.for === 'checks') next = yield* checksRoute(s, phase, current);
-    else next = yield* waitRoute(s, phase, current);
-    if (isEnd(next)) return next;
-    current = next;
-  }
-}
-
-/** `idle-<k>-<i>` up to 30 looks, a minute apart: true once the thread is idle. */
-function* idleWait(s, k) {
-  const { t3 } = s.deps;
-  const threadId = s.threadId;
-  for (let i = 1; i <= IDLE_LOOKS; i++) {
-    if (yield* step(`idle-${k}-${i}`, async () => isIdle(await threadShow(t3, threadId)))) return true;
-    yield* sleep({ name: `idle-sleep-${k}-${i}`, duration: '1 minute' });
-  }
-  return false;
 }
 
 /** The switcher's own detail, or the agent's failure reason; null when empty. */
@@ -721,14 +210,6 @@ function* applyGuarded(s, change, head) {
     const switched = yield* switchModel(s);
     if (switched !== true) return switched;
   }
-}
-
-/** `settled`: the issue's state; the run ends completed with the pull request. */
-function* settled(s, url) {
-  const { deps } = s;
-  const facts = s.facts;
-  const state = yield* step('settled', () => issueState(deps.gh, facts));
-  return { outcome: 'completed', issueState: state, pullRequest: url };
 }
 
 /** `phase-care`: written or skipped gives true; a guard that finds `pr` merged settles; anything else stops. */
@@ -882,15 +363,6 @@ function* planTurn(s) {
   if (g.kind !== 'turn') return yield* stopRun(s.runId, guardStop(g), 'guard');
   const out = yield* agent(planTurnOp(s, g));
   return yield* afterPlanTurn(s, out);
-}
-
-/** Why a restart in implement or care ends when its model moved: it has no plan turn to switch, so it never switches. */
-const MODEL_CHANGED = 'the implement model changed since the restart launched its thread';
-
-/** A restart in implement or care never switches: a model changed since the launch ends the run instead. */
-function* restartModelHeld(s, g) {
-  if (g.kind !== 'turn' || !launchModelChanged(s.launchModel, g.model)) return null;
-  return yield* stopRun(s.runId, MODEL_CHANGED, 'switch-failed');
 }
 
 /** What one prelaunch pass decided: the run is past its launch, the proof refused, or the proof it found. */
