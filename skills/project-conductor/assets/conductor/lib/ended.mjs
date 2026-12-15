@@ -6,7 +6,7 @@ import { leftoverRelease } from './leftover.mjs';
 import { notify } from './owner.mjs';
 import { attempt, awaitEnd, isFailure } from './ops.mjs';
 import { stillOurs } from './preflight.mjs';
-import { readRecord, readRecordRequired, recordKey, STOP_CODES } from './run-record.mjs';
+import { readRecordRequired, recordKey, STOP_CODES } from './run-record.mjs';
 import { boardKey, canonicalBoard, launchKey } from './run-key.mjs';
 import { failedStepDetail, pauseOf, pauseOver, TASK_WORKFLOW } from './server.mjs';
 import { settleAfterCancel } from './settle.mjs';
@@ -268,6 +268,8 @@ function* checkPause(ctx, read, run, name) {
   return held === true;
 }
 
+/** What the read after a released cancel found: a record, no record at all, or a read that decided nothing. */
+
 /** The run's record and the item read again after the cancel: the release works from these, never the pre-cancel read. */
 function* freshAfterCancel(ctx, read, runId, name) {
   const fresh = yield* attempt(name, async (io) => {
@@ -277,10 +279,11 @@ function* freshAfterCancel(ctx, read, runId, name) {
       read.item.content.number,
       ctx.board.ref.id,
     );
-    if (items.length !== 1) return { record: null };
-    return { record: await readRecord(io.store, runId) };
+    if (items.length !== 1) return { kind: 'unknown' };
+    const record = await readRecordRequired(io.store, runId);
+    return record === null ? { kind: 'none' } : { kind: 'record', record };
   });
-  return isFailure(fresh) ? null : fresh.record;
+  return isFailure(fresh) ? { kind: 'unknown' } : fresh;
 }
 
 /**
@@ -298,7 +301,9 @@ function* releaseEnded(ctx, read, judged) {
     );
     if (!cancelled) return;
     if (!(yield* awaitEnd(`${name} wait`, { runId: judged.run.id, minutes: 1 }))) return;
-    record = yield* freshAfterCancel(ctx, read, judged.run.id, `${name} read`);
+    const fresh = yield* freshAfterCancel(ctx, read, judged.run.id, `${name} read`);
+    if (fresh.kind === 'unknown') return;
+    record = fresh.kind === 'record' ? fresh.record : null;
   }
   // A run with no record has no claim fields to give back: the cancel alone is its release, and its minimal record
   // keeps the conductor's purpose so a later tick starts the next try instead of holding the key as the owner's.
@@ -328,10 +333,21 @@ function* writeReleasedRecord(ctx, read, runId, name) {
     cancelPurpose: 'released',
   };
   if (item.status?.name === 'Ready') record.ready = item.status.updatedAt;
-  yield* attempt(name, async (io) => {
-    await io.store.put(recordKey(runId), record);
-    return true;
+  const written = yield* attempt(name, async (io) => {
+    let wrote = false;
+    const value = await io.store.update(recordKey(runId), (prev) => {
+      if (prev !== null) return prev;
+      wrote = true;
+      return record;
+    });
+    if (isFailure(value)) throw new Error(value.failed);
+    return wrote;
   });
+  if (isFailure(written)) {
+    ctx.notes?.push(
+      `release ${repo}#${item.content.number}: the minimal record could not be written: ${written.failed}`,
+    );
+  }
 }
 
 /** What the verdict does besides its notice: the release, the settlement, the restart gate, or nothing. */

@@ -1117,3 +1117,91 @@ test('Round 3 low: an open item released and swept with empty Attempt sends no s
   assert.deepEqual(seen, []);
   assert.deepEqual(w.gh.writes(), []);
 });
+
+test('Head review 3: a failed reread after a released cancel leaves the partial record and the next tick releases its claim', async () => {
+  const w = world();
+  w.state.now = '2026-12-13T07:00:02Z';
+  seed(w, [claimed(ISSUE, { fields: { runPhase: { name: 'plan' }, runThread: null } })]);
+  const open = runIn(w, {
+    status: 'paused',
+    detail: 'claim-branch: the branch could not be created',
+    end: null,
+    pauses: 3,
+    resumesAt: null,
+    updatedAt: pause(61).failedAt,
+  });
+  const board = await boardOf(w);
+  const facts = factsOfBoard(board);
+  const acquired = ['assign', 'status', 'attempt', 'phase'];
+  const record1 = record({ outcome: undefined, claim: 'partial', acquired, facts });
+  w.store.values.set('project-conductor/run/run-1', record1);
+  const read1 = readOf(board, {
+    runs: [run({ status: 'paused', detail: open.detail })],
+    records: [{ runId: 'run-1', record: record1 }],
+    pause: pause(61),
+  });
+  let rereads = 0;
+  w.state.hooks = {
+    reread: () => {
+      rereads += 1;
+      if (rereads === 3) throw new Error('GitHub unavailable');
+    },
+  };
+
+  await driven(w, endedRuns(ctxFor(w, board, [read1])));
+
+  // The cancel happened, but the failed reread wrote nothing: the partial record and claim are unchanged.
+  assert.equal(open.status, 'cancelled');
+  assert.equal(rereads, 3);
+  assert.deepEqual(w.store.values.get('project-conductor/run/run-1'), record1);
+  assert.deepEqual(w.state.item.issue.assignees, [AGENT]);
+  assert.equal(w.state.item.fields.status?.name, 'In progress');
+
+  // The next tick sees the cancelled run and its intact partial record: the leftover release finishes the claim.
+  w.state.hooks = {};
+  const read2 = readOf(board, {
+    runs: [run({ status: 'cancelled' })],
+    records: [{ runId: 'run-1', record: record1 }],
+  });
+  await driven(w, endedRuns(ctxFor(w, board, [read2])));
+
+  assert.deepEqual(w.state.item.issue.assignees, []);
+  assert.equal(w.state.item.fields.status?.name, 'Ready');
+  assert.notEqual(w.state.item.fields.status?.updatedAt, READY);
+  assert.equal((w.store.values.get('project-conductor/run/run-1') as RunRecord).release?.done, 'released');
+});
+
+test('Head review 3 minor: a failed minimal record write is reported as a note', async () => {
+  const w = world();
+  seed(w, [
+    claimed(ISSUE, {
+      issue: { assignees: [] },
+      fields: { status: { name: 'Ready', updatedAt: READY }, attempt: null, runPhase: null },
+    }),
+  ]);
+  const open = runIn(w, {
+    status: 'paused',
+    detail: 'claim-assign: the agent could not be assigned',
+    end: null,
+    pauses: 3,
+    resumesAt: null,
+    updatedAt: pause(61).failedAt,
+  });
+  const board = await boardOf(w);
+  const read1 = readOf(board, {
+    runs: [run({ status: 'paused', detail: open.detail })],
+    records: [],
+    pause: pause(61),
+  });
+  const update = w.store.update;
+  w.store.update = async (key, fn) =>
+    key === 'project-conductor/run/run-1' ? { failed: 'store down' } : update(key, fn);
+  const ctx = ctxFor(w, board, [read1]);
+  ctx.notes = [];
+
+  await driven(w, endedRuns(ctx));
+
+  assert.equal(open.status, 'cancelled');
+  assert.equal(w.store.values.get('project-conductor/run/run-1'), undefined);
+  assert.match(ctx.notes.join('\n'), /minimal record could not be written: store down/);
+});
