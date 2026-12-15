@@ -3,7 +3,7 @@ import { readAllLabels, readComments, rereadIssue } from './board.mjs';
 import { cancelWith } from './cancel.mjs';
 import { authoritative, classify, newerRecord } from './classify.mjs';
 import { endedRuns } from './ended.mjs';
-import { holdChannel } from './claim.mjs';
+import { careChannel, holdChannel } from './claim.mjs';
 import { attempt, awaitEnd, signalRun } from './ops.mjs';
 import { stillOurs } from './preflight.mjs';
 import { readRecord, recordDeletable } from './run-record.mjs';
@@ -94,24 +94,41 @@ function canWait(run) {
   return run.status === 'waiting' && !(run.detail ?? '').startsWith('queue ');
 }
 
+/** Whether a restarted run whose proof was stored is queued for its repeated proof, so it is awake already. */
+export function provingAgain(run, record) {
+  return (run.detail ?? '').startsWith('queue ') && record.isRestart && record.claim === 'complete';
+}
+
 /**
- * Whether the run's own pull request merged while the run waits on its checks or its merge: that wait ends it. A
- * paused, queued or question-asking run keeps no exemption, so an old marker cannot excuse the cancel.
+ * Whether the run's own pull request merged while the run waits on its checks, its merge or its care: that wait ends
+ * it. A paused, queued or question-asking run keeps no exemption, so an old marker cannot excuse the cancel, except a
+ * restarted run proving itself again in the pool, which counts as being in the wait its record shows.
  */
 function mergeEnds(read, record, run) {
   const waiting = record.waiting;
-  if (waiting === undefined || (waiting.kind !== 'checks' && waiting.kind !== 'merge')) return false;
-  if (!canWait(run) || asksOwner(read, run)) return false;
+  if (waiting === undefined || (waiting.kind !== 'checks' && waiting.kind !== 'merge' && waiting.kind !== 'care')) {
+    return false;
+  }
+  if (!(canWait(run) || provingAgain(run, record)) || asksOwner(read, run)) return false;
   const branch = record.facts?.branch ?? '';
   return branch !== '' && ownMerge(read, branch, waiting.pr);
 }
 
-/** What the owner table's first matching row asks for an open run: a cancel, a hold signal, or nothing. */
+/** What the owner table's first matching row asks for an open run: a cancel, a hold or care signal, or nothing. */
+
+/** Whether the run's record shows the care wait and the run can be woken from it. */
+function careWait(record, run) {
+  return record.waiting?.kind === 'care' && canWait(run);
+}
 
 /** The first matching row of the owner table for the item's open run, on this read. */
 function rowAction(read, record, run) {
-  if (read.item.content.state !== 'OPEN') return mergeEnds(read, record, run) ? 'none' : 'settled';
+  if (read.item.content.state !== 'OPEN') {
+    if (!mergeEnds(read, record, run)) return 'settled';
+    return careWait(record, run) ? 'care' : 'none';
+  }
   if (!claims(read)) return 'released';
+  if (careWait(record, run)) return 'care';
   if (blocked(read)) return 'none';
   // A paused or queued run is not waiting on its hold channel, whatever an old marker says.
   if (!canWait(run) || record.waiting?.kind !== 'hold') return 'none';
@@ -206,7 +223,28 @@ function* holdSignal(ctx, read, run) {
   });
 }
 
-/** The owner table over the board's open runs: row 1's or row 2's cancel, row 4's signal, or nothing. */
+/** The run's state and record read fresh for the care signal: still wakeable on `<run id>/care`. */
+async function careHolds(ctx, io, run) {
+  if (!(await stillOurs(ctx.deps, ctx.board.ref.id))) return false;
+  const runs = await io.runs({ workflow: TASK_WORKFLOW, tag: boardTag(ctx), statuses: [] });
+  const current = runs.find((candidate) => candidate.id === run.id);
+  if (current === undefined || !canWait(current)) return false;
+  const record = await readRecord(io.store, run.id);
+  return record?.waiting?.kind === 'care';
+}
+
+/** The care signal: the run still wakeable on the fresh read, then `<run id>/care`; a failure is a note. */
+export function* careSignal(ctx, read, run) {
+  if (!(yield* holds(subject(ctx, read, 'care-check'), (io) => careHolds(ctx, io, run)))) return;
+  const result = yield* signalRun(subject(ctx, read, 'care-signal'), {
+    workflow: TASK_WORKFLOW,
+    channel: careChannel(run.id),
+    value: null,
+  });
+  if (result !== null) ctx.notes?.push(`care signal for ${run.id} failed: ${result.failed}`);
+}
+
+/** The owner table over the board's open runs: row 1's or row 2's cancel, row 4's hold or care signal, or nothing. */
 export function* ownerRows(ctx) {
   for (const read of ctx.items) {
     const row = openWithRecord(read);
@@ -214,6 +252,7 @@ export function* ownerRows(ctx) {
     const action = rowAction(read, row.record, row.run);
     if (action === 'settled' || action === 'released') yield* cancelOpen(ctx, row);
     else if (action === 'hold') yield* holdSignal(ctx, read, row.run);
+    else if (action === 'care') yield* careSignal(ctx, read, row.run);
   }
 }
 

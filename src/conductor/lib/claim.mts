@@ -433,6 +433,11 @@ export function holdChannel(runId: string): string {
   return `${runId}/hold`;
 }
 
+/** The channel a run waiting in care is woken on: `<run id>/care`. */
+export function careChannel(runId: string): string {
+  return `${runId}/care`;
+}
+
 /** Whether the ledger records the issue's `blocked` as this run's own question label: only `adding` and `own` are. */
 function ownQuestionLabel(ledger: Ledger): boolean {
   const state = ledger.question?.label;

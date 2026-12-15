@@ -424,6 +424,89 @@ test('a competing label add before the signal writes nothing', async () => {
   assert.deepEqual(w.signals, []);
 });
 
+// ---- section 6: reconcile's care signal ----
+
+test('reconcile signals a run waiting in care after its check', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { fields: { runPhase: { name: 'care' } } })]);
+  const open = runIn(w);
+  const board = await boardOf(w);
+
+  await driven(
+    w,
+    reconcile(
+      ctxFor(w, board, [
+        readOf(board, {
+          runs: [info(open)],
+          records: [{ runId: 'run-1', record: recordOf({ waiting: { kind: 'care', pr: 9 } }) }],
+        }),
+      ]),
+    ),
+  );
+
+  assert.deepEqual(w.signals, [{ workflow: TASK_WORKFLOW, channel: 'run-1/care', value: null }]);
+});
+
+test('Board renamed before the signal: no care signal is sent', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { fields: { runPhase: { name: 'care' } } })]);
+  const open = runIn(w);
+  const board = await boardOf(w);
+  renamed(w);
+
+  await driven(
+    w,
+    reconcile(
+      ctxFor(w, board, [
+        readOf(board, {
+          runs: [info(open)],
+          records: [{ runId: 'run-1', record: recordOf({ waiting: { kind: 'care', pr: 9 } }) }],
+        }),
+      ]),
+    ),
+  );
+
+  assert.deepEqual(w.signals, []);
+});
+
+test('a record that no longer waits in care before the signal check is not signalled', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { fields: { runPhase: { name: 'care' } } })]);
+  const open = runIn(w);
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [
+    readOf(board, {
+      runs: [info(open)],
+      records: [{ runId: 'run-1', record: recordOf({ waiting: { kind: 'care', pr: 9 } }) }],
+    }),
+  ]);
+  w.store.values.set(RECORD_KEY, recordOf({ waiting: { kind: 'checks', pr: 9 } }));
+
+  await driven(w, reconcile(ctx));
+
+  assert.deepEqual(w.signals, []);
+});
+
+for (const state of ['paused', 'queued'] as const) {
+  test(`a run that is ${state} before the care signal check is not signalled`, async () => {
+    const w = world();
+    seed(w, [claimed(ISSUE, { fields: { runPhase: { name: 'care' } } })]);
+    const open = runIn(w);
+    const board = await boardOf(w);
+    const read = readOf(board, {
+      runs: [info(open)],
+      records: [{ runId: 'run-1', record: recordOf({ waiting: { kind: 'care', pr: 9 } }) }],
+    });
+    const ctx = ctxFor(w, board, [read]);
+    open.status = state === 'paused' ? 'paused' : 'waiting';
+    open.detail = state === 'paused' ? 'care-1: the pull request read failed' : 'queue project-conductor/board/board';
+
+    await driven(w, reconcile(ctx));
+
+    assert.deepEqual(w.signals, []);
+  });
+}
+
 // ---- section 6: the leftover release ----
 
 const fieldsOf = (board: BoardRead): FieldIds => board.fields as FieldIds;

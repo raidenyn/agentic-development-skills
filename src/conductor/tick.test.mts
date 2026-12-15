@@ -9,6 +9,7 @@ import {
   driveBoard,
   fakeThread,
   type BoardWorld,
+  type FakeRun,
 } from '../../tests/support/conductor/fake-driver.mts';
 import type { FakeBoard, FakeItem, FakeItemOver } from '../../tests/support/conductor/fake-github.mts';
 import { fakeItem, issueKey } from '../../tests/support/conductor/fake-github.mts';
@@ -894,6 +895,91 @@ test('Important 16: a delayed end runs its cleanup under the board lock, which i
   assert.equal(w.cos.get('script-1')?.done, true);
   const end = driven.scripts[0]?.end as Extract<RunEnd, { results: BoardResult[] }> | undefined;
   assert.equal(end?.outcome, 'completed');
+});
+
+// ---- the care signal on the tick (tasks.md 3.4) ----
+
+/** Claims the world's item in care with an open run whose record shows the wait `care`. */
+function careRun(w: BoardWorld, over: Partial<FakeRun> = {}): FakeRun {
+  const item = w.state.item;
+  item.issue.body = '<!-- task: o/rfc/1 -->';
+  item.issue.assignees = ['agent-bot'];
+  item.fields.status = { name: 'In progress', updatedAt: READY_STAMP };
+  item.fields.attempt = { number: 1 };
+  item.fields.runPhase = { name: 'care' };
+  item.fields.runThread = { text: '' };
+  const run: FakeRun = {
+    id: 'run-1',
+    workflow: TASK_WORKFLOW,
+    key: `${repo(w)}#1 attempt 1 ready ${READY_STAMP}`,
+    title: `${repo(w)}#1 attempt 1`,
+    status: 'waiting',
+    tags: [boardUrl(w)],
+    startedAt: READY_STAMP,
+    end: null,
+    ...over,
+  };
+  w.runs.set('run-1', run);
+  w.store.values.set('project-conductor/run/run-1', {
+    board: boardUrl(w),
+    repo: repo(w),
+    issue: item.issue.number,
+    attempt: 1,
+    ready: READY_STAMP,
+    launchKey: `${repo(w)}#${item.issue.number} attempt 1`,
+    acquired: ['assign', 'status', 'attempt', 'phase'],
+    isRestart: false,
+    claim: 'complete',
+    waiting: { kind: 'care', pr: 9 },
+  });
+  return run;
+}
+
+test('Comment found on a tick: a run waiting in care is signalled', async () => {
+  const w = world();
+  careRun(w);
+  w.state.prComments[9] = [{ id: 1, body: 'Please address this.' }];
+  const results = await driveOne(w, { trigger: 'timer' });
+
+  assert.ok(results[0]?.phases.includes('reconcile'));
+  assert.deepEqual(w.signals, [{ workflow: TASK_WORKFLOW, channel: 'run-1/care', value: null }]);
+  assert.equal(results[0]?.failed, undefined);
+  assert.deepEqual(w.gh.writes(), []);
+});
+
+test('a webhook tick signals a run waiting in care too', async () => {
+  const w = world();
+  careRun(w);
+  withWebhookSecret(w);
+  const delivery = closedDelivery(repo(w));
+  const request = { method: delivery.method, headers: delivery.headers, query: {}, body: delivery.body };
+  const driven = await driveBoard(w, [() => tick({ trigger: 'webhook', request }, 'run-1', w.deps)]);
+  const end = driven.scripts[0]?.end as Extract<RunEnd, { results: BoardResult[] }>;
+
+  assert.equal(end.outcome, 'completed', JSON.stringify(end));
+  assert.deepEqual(w.signals, [{ workflow: TASK_WORKFLOW, channel: 'run-1/care', value: null }]);
+});
+
+test('a failed care signal is reported and the tick goes on', async () => {
+  const w = world();
+  careRun(w);
+  w.failures.add('signal');
+  const results = await driveOne(w, { trigger: 'timer' });
+
+  assert.equal(results[0]?.failed, undefined);
+  assert.ok(results[0]?.phases.includes('reconcile'));
+  assert.deepEqual(w.signals, []);
+  assert.match(results[0]?.notes.join('\n') ?? '', /care signal for run-1 failed: signal failed/);
+});
+
+test('the tick makes no pr view call for the care signal', async () => {
+  const w = world();
+  careRun(w);
+  const results = await driveOne(w, { trigger: 'timer' });
+
+  assert.equal(results[0]?.failed, undefined);
+  assert.deepEqual(w.signals, [{ workflow: TASK_WORKFLOW, channel: 'run-1/care', value: null }]);
+  assert.ok(!w.gh.calls.some((call) => call.startsWith('pr view ')), w.gh.calls.join('\n'));
 });
 
 // ---- Stuck and the restart on the tick (tasks.md 7.1 to 7.4) ----

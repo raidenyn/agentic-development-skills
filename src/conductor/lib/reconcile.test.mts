@@ -1093,3 +1093,236 @@ for (const queued of [false, true]) {
     assert.deepEqual(w.signals, queued ? [] : [{ workflow: TASK_WORKFLOW, channel: 'run-1/hold', value: null }]);
   });
 }
+
+// ---- care signal and the owner table's care row ----
+
+test('Run in a turn: a record with no care wait gets no signal', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { fields: { runPhase: { name: 'care' }, runThread: { text: 'thread-1' } } })]);
+  const open = runIn(w);
+  const board = await boardOf(w);
+  const read = readOf(board, {
+    runs: [info(open)],
+    records: [{ runId: 'run-1', record: recordOf() }],
+  });
+
+  await driven(w, reconcile(ctxFor(w, board, [read])));
+
+  assert.deepEqual(w.signals, []);
+  assert.equal(cancelEntry(w), undefined);
+});
+
+test('Merge wait and a trusted merge: a care wait is signalled and not cancelled', async () => {
+  const w = world();
+  seed(w, [
+    claimed(ISSUE, {
+      issue: { state: 'CLOSED', closedAt: LATER },
+      fields: { runPhase: { name: 'care' }, runThread: { text: 'thread-1' } },
+    }),
+  ]);
+  w.state.prs.push(ownMergePr());
+  const open = runIn(w, 'run-1', { status: 'waiting' });
+  const board = await boardOf(w);
+  const read = readOf(board, {
+    runs: [info(open)],
+    records: [{ runId: 'run-1', record: recordOf({ facts: factsOf(board), waiting: { kind: 'care', pr: 9 } }) }],
+  });
+
+  await driven(w, reconcile(ctxFor(w, board, [read])));
+
+  assert.deepEqual(w.signals, [{ workflow: TASK_WORKFLOW, channel: 'run-1/care', value: null }]);
+  assert.equal(cancelEntry(w), undefined);
+  assert.equal(open.status, 'waiting');
+});
+
+test('Issue closed in care without a merge: the run is cancelled with settled', async () => {
+  const w = world();
+  seed(w, [
+    claimed(ISSUE, {
+      issue: { state: 'CLOSED', closedAt: LATER },
+      fields: { runPhase: { name: 'care' } },
+    }),
+  ]);
+  const open = runIn(w, 'run-1', { status: 'waiting' });
+  const board = await boardOf(w);
+  const read = readOf(board, {
+    runs: [info(open)],
+    records: [{ runId: 'run-1', record: recordOf({ facts: factsOf(board), waiting: { kind: 'care', pr: 9 } }) }],
+  });
+
+  await driven(w, reconcile(ctxFor(w, board, [read])));
+
+  assert.deepEqual(cancelEntry(w), { purpose: 'settled', nonce: 'nonce-1' });
+  assert.equal(open.status, 'cancelled');
+  assert.deepEqual(w.signals, []);
+});
+
+test('Paused run gets no care signal', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { fields: { runPhase: { name: 'care' } } })]);
+  const open = runIn(w, 'run-1', {
+    status: 'paused',
+    detail: 'care-1: the pull request read failed',
+    pauses: 0,
+    updatedAt: READY,
+  });
+  const board = await boardOf(w);
+  const read = readOf(board, {
+    runs: [info(open)],
+    records: [{ runId: 'run-1', record: recordOf({ waiting: { kind: 'care', pr: 9 } }) }],
+  });
+
+  await driven(w, reconcile(ctxFor(w, board, [read])));
+
+  assert.deepEqual(w.signals, []);
+  assert.equal(cancelEntry(w), undefined);
+});
+
+test('a queued run in care gets no signal', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { fields: { runPhase: { name: 'care' } } })]);
+  const open = runIn(w, 'run-1', { status: 'waiting', detail: `queue project-conductor/board/${BOARD}` });
+  const board = await boardOf(w);
+  const read = readOf(board, {
+    runs: [info(open)],
+    records: [{ runId: 'run-1', record: recordOf({ waiting: { kind: 'care', pr: 9 } }) }],
+  });
+
+  await driven(w, reconcile(ctxFor(w, board, [read])));
+
+  assert.deepEqual(w.signals, []);
+  assert.equal(cancelEntry(w), undefined);
+});
+
+test('an open issue in care with blocked is still signalled', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { issue: { labels: [BLOCKED] }, fields: { runPhase: { name: 'care' } } })]);
+  const open = runIn(w);
+  const board = await boardOf(w);
+  const read = readOf(board, {
+    runs: [info(open)],
+    records: [{ runId: 'run-1', record: recordOf({ waiting: { kind: 'care', pr: 9 } }) }],
+    labelEvents: [{ actor: 'o', label: BLOCKED, action: 'labeled', createdAt: READY }],
+  });
+
+  await driven(w, reconcile(ctxFor(w, board, [read])));
+
+  assert.deepEqual(w.signals, [{ workflow: TASK_WORKFLOW, channel: 'run-1/care', value: null }]);
+  assert.equal(cancelEntry(w), undefined);
+});
+
+test('Merged while the run is paused in care: cancelled with settled', async () => {
+  const w = world();
+  seed(w, [
+    claimed(ISSUE, {
+      issue: { state: 'CLOSED', closedAt: LATER },
+      fields: { runPhase: { name: 'care' } },
+    }),
+  ]);
+  w.state.prs.push(ownMergePr());
+  const open = runIn(w, 'run-1', {
+    status: 'paused',
+    detail: 'care-1: the pull request read failed',
+    pauses: 0,
+    updatedAt: READY,
+  });
+  const board = await boardOf(w);
+  const read = readOf(board, {
+    runs: [info(open)],
+    records: [{ runId: 'run-1', record: recordOf({ facts: factsOf(board), waiting: { kind: 'care', pr: 9 } }) }],
+  });
+
+  await driven(w, reconcile(ctxFor(w, board, [read])));
+
+  assert.deepEqual(cancelEntry(w), { purpose: 'settled', nonce: 'nonce-1' });
+  assert.equal(open.status, 'cancelled');
+  assert.deepEqual(w.signals, []);
+});
+
+test('a merge while the run asks about auto-merge: no mark is cancelled with settled', async () => {
+  const w = world();
+  seed(w, [
+    claimed(ISSUE, {
+      issue: { state: 'CLOSED', closedAt: LATER },
+      fields: { runPhase: { name: 'care' } },
+    }),
+  ]);
+  w.state.prs.push(ownMergePr());
+  const open = runIn(w, 'run-1', { status: 'waiting' });
+  const board = await boardOf(w);
+  const read = readOf(board, {
+    runs: [info(open)],
+    records: [{ runId: 'run-1', record: recordOf({ facts: factsOf(board) }) }],
+  });
+
+  await driven(w, reconcile(ctxFor(w, board, [read])));
+
+  assert.deepEqual(cancelEntry(w), { purpose: 'settled', nonce: 'nonce-1' });
+  assert.equal(open.status, 'cancelled');
+  assert.deepEqual(w.signals, []);
+});
+
+for (const mark of ['care', 'checks'] as const) {
+  test(`Merge while a restarted run proves itself again: ${mark} wait is neither cancelled nor signalled`, async () => {
+    const w = world();
+    seed(w, [
+      claimed(ISSUE, {
+        issue: { state: 'CLOSED', closedAt: LATER },
+        fields: { runPhase: { name: 'care' }, attempt: { number: 2 } },
+      }),
+    ]);
+    w.state.prs.push(ownMergePr());
+    const title = `${REPO}#${ISSUE} attempt 2`;
+    const open = runIn(w, 'run-2', {
+      title,
+      key: `${title} restart 201 try 1`,
+      status: 'waiting',
+      detail: `queue project-conductor/board/${BOARD}`,
+    });
+    const board = await boardOf(w);
+    const read = readOf(board, {
+      runs: [info(open)],
+      records: [
+        {
+          runId: 'run-2',
+          record: recordOf({
+            attempt: 2,
+            launchKey: title,
+            isRestart: true,
+            facts: { ...factsOf(board), attempt: 2, launchKey: title },
+            waiting: { kind: mark, pr: 9 },
+          }),
+        },
+      ],
+    });
+
+    await driven(w, reconcile(ctxFor(w, board, [read])));
+
+    assert.equal(cancelEntry(w, 'run-2'), undefined);
+    assert.deepEqual(w.signals, []);
+    assert.equal(open.status, 'waiting');
+  });
+
+  test(`the same for an ordinary queued run: ${mark} wait is cancelled with settled`, async () => {
+    const w = world();
+    seed(w, [
+      claimed(ISSUE, {
+        issue: { state: 'CLOSED', closedAt: LATER },
+        fields: { runPhase: { name: 'care' } },
+      }),
+    ]);
+    w.state.prs.push(ownMergePr());
+    const open = runIn(w, 'run-1', { status: 'waiting', detail: `queue project-conductor/board/${BOARD}` });
+    const board = await boardOf(w);
+    const read = readOf(board, {
+      runs: [info(open)],
+      records: [{ runId: 'run-1', record: recordOf({ facts: factsOf(board), waiting: { kind: mark, pr: 9 } }) }],
+    });
+
+    await driven(w, reconcile(ctxFor(w, board, [read])));
+
+    assert.deepEqual(cancelEntry(w), { purpose: 'settled', nonce: 'nonce-1' });
+    assert.equal(open.status, 'cancelled');
+    assert.deepEqual(w.signals, []);
+  });
+}
