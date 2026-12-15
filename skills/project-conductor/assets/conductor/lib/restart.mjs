@@ -35,7 +35,7 @@ import { readProjectEntry } from './projects.mjs';
 import { readInUse } from './ready.mjs';
 import { attemptOf, isPlanningItem, issueName, readThreadState } from './repair.mjs';
 import { readRecord } from './run-record.mjs';
-import { parseWorktrees, readChange, readPulls, restartLabelDecision } from './restart-run.mjs';
+import { otherAccountChanged, parseWorktrees, readChange, readPulls, restartLabelDecision } from './restart-run.mjs';
 import { boardKey, branchName, canonicalBoard, launchKey, restartKey } from './run-key.mjs';
 import { TASK_WORKFLOW, threadShow } from './server.mjs';
 import { exhaustedReason, stopExhausted, writeStop } from './stop.mjs';
@@ -876,24 +876,37 @@ function* restartNotice(ctx, read, report) {
 
 // ---- the writes of rows 4 and 5, and the launch ----
 
-/** The "Run thread" write of a reused replacement, guarded by a fresh read; a stale recorded id is replaced. */
-function* writeThreadStep(run, thread, stale) {
+/** Whether a thread the item records is live now: a failed read that is not T3's "not found" throws. */
+async function threadLive(ctx, id) {
+  try {
+    const shown = await threadShow(ctx.deps.t3, id);
+    return !shown.archived;
+  } catch (error) {
+    const text = error instanceof Error ? error.message : String(error);
+    if (threadMissing(text, id)) return false;
+    throw new CommandError(`the recorded thread ${id} could not be read`);
+  }
+}
+
+/**
+ * The "Run thread" write of a reused replacement, guarded by a fresh read of the item and of the thread it records: a
+ * live thread another writer recorded since the discovery is never overwritten.
+ */
+function* writeThreadStep(run, thread) {
   const { ctx, read, tag } = run;
   const item = read.item;
   const ids = fieldIds(ctx);
   if (ids === null) return 'failed';
-  return yield* guardedWrite(
-    ctx,
-    read,
-    `${tag} run-thread`,
-    (fresh) => {
-      const now = fresh.runThread?.text ?? '';
-      if (now === thread) return 'skip';
-      return now === '' || stale ? 'write' : 'refuse';
-    },
-    () => setText(ctx.deps.gh, { itemId: item.id, projectId: ctx.board.ref.id }, ids.runThread, thread),
-    () => readBack(ctx.deps.gh, itemRef(ctx, item), (shown) => (shown.runThread?.text ?? '') === thread, 'run-thread'),
-  );
+  const value = yield* attemptOp(`${tag} run-thread`, async () => {
+    const fresh = await freshItem(ctx, read);
+    const now = (fresh.runThread?.text ?? '').trim();
+    if (now === thread) return 'skipped';
+    if (now !== '' && (await threadLive(ctx, now))) throw new CommandError(CHANGED);
+    await setText(ctx.deps.gh, { itemId: item.id, projectId: ctx.board.ref.id }, ids.runThread, thread);
+    await readBack(ctx.deps.gh, itemRef(ctx, item), (shown) => (shown.runThread?.text ?? '') === thread, 'run-thread');
+    return 'written';
+  });
+  return isFailure(value) ? 'failed' : value;
 }
 
 /**
@@ -952,15 +965,22 @@ export function* labelDecision(ctx, item, commentId) {
   const tag = `restart label ${issueName(item)} ${commentId} ${boardKey(ctx.board.ref.url)}`;
   const value = yield* attemptOp(`${tag} label`, async () => {
     if (!(await stillOurs(ctx.deps, ctx.board.ref.id))) return 'kept';
-    // One read of all three: no read of the label's facts sits between the other reads and the removal.
-    const [comments, labels, events] = await Promise.all([
-      readComments(ctx.deps, repo, issue),
+    // The comments come first, so the label's ownership is judged on the comment the removal belongs to.
+    const comments = await readComments(ctx.deps, repo, issue);
+    const comment = comments?.find((c) => c.id === commentId);
+    if (comment === undefined) return 'kept';
+    const [labels, events] = await Promise.all([
       readAllLabels(ctx.deps.gh, repo, issue),
       readLabelEvents(ctx.deps, repo, issue),
     ]);
-    const comment = comments?.find((c) => c.id === commentId);
-    if (comment === undefined) return 'kept';
     if (restartLabelDecision({ comments, labels, events }, comment, read.agent) !== 'remove') return 'kept';
+    // The label and its events are read once more immediately before the removal: a change since the decision keeps it.
+    const [labelsNow, eventsNow] = await Promise.all([
+      readAllLabels(ctx.deps.gh, repo, issue),
+      readLabelEvents(ctx.deps, repo, issue),
+    ]);
+    if (labelsNow === null || !labelsNow.includes(BLOCKED)) return 'kept';
+    if (otherAccountChanged(eventsNow, read.agent, comment.createdAt)) return 'kept';
     try {
       await removeLabel(ctx.deps, repo, issue, BLOCKED);
       return 'removed';
@@ -981,12 +1001,12 @@ function* reuseSteps(run) {
 }
 
 /** The replacement thread recorded and the restart finished: the claim, "Run thread", the comment and the decision. */
-function* reuseRow(run, comment, thread, stale) {
+function* reuseRow(run, comment, thread) {
   const { ctx, read, attempt, command } = run;
   if ((yield* reuseSteps(run)) === 'failed') {
     return reportOf(ctx, read.item, attempt, command, 'stopped', 'a restart write was refused', { thread });
   }
-  if ((yield* writeThreadStep(run, thread, stale)) === 'failed') {
+  if ((yield* writeThreadStep(run, thread)) === 'failed') {
     return reportOf(ctx, read.item, attempt, command, 'stopped', 'Run thread could not be written', { thread });
   }
   if ((yield* completionStep(run, thread)) === 'failed') {
@@ -995,12 +1015,10 @@ function* reuseRow(run, comment, thread, stale) {
     });
   }
   const decision = yield* labelDecision(ctx, read.item, comment.id);
-  return reportOf(ctx, read.item, attempt, command, 'finished', `the label ${decision}`, { thread });
-}
-
-/** Whether the recorded thread a replacement read names is stale: missing or archived rather than live elsewhere. */
-function staleNamed(named) {
-  return named === 'missing' || named === 'archived';
+  return reportOf(ctx, read.item, attempt, command, 'finished', `the label ${decision}`, {
+    thread,
+    comment: comment.id,
+  });
 }
 
 /** Row 4: only "finish" — the label decision when the recorded replacement is live and the label is still set. */
@@ -1016,7 +1034,10 @@ function* finishRow(run, built) {
   }
   if (!hasBlocked(item)) return reportOf(ctx, item, attempt, command, 'already', 'the restart is finished');
   const decision = yield* labelDecision(ctx, item, comment.id);
-  return reportOf(ctx, item, attempt, command, 'finished', `the label ${decision}`, { thread: named.id });
+  return reportOf(ctx, item, attempt, command, 'finished', `the label ${decision}`, {
+    thread: named.id,
+    comment: comment.id,
+  });
 }
 
 /** The restart run's key: the comment's restart key with the next try. */
@@ -1063,10 +1084,11 @@ function* launch(run, built, commentId, branch, worktree, project) {
     key,
     subject: `https://github.com/${item.content.repository.nameWithOwner}/issues/${item.content.number}`,
   });
-  if (isFailure(answer)) return reportOf(ctx, item, attempt, command, 'stopped', answer.failed);
+  if (isFailure(answer)) return reportOf(ctx, item, attempt, command, 'stopped', answer.failed, { comment: commentId });
   void tag;
   return reportOf(ctx, item, attempt, command, 'restarted', undefined, {
     runId: answer.runId,
+    comment: commentId,
     previousThread: (run.read.item.runThread?.text ?? '') || undefined,
   });
 }
@@ -1094,7 +1116,7 @@ function* afterReset(run, branch, worktree) {
   }
   const replacement = { ...run, read: { ...read, item: fresh.item, comments: fresh.comments } };
   if (candidates.length === 1) {
-    return yield* finishWithThread(replacement, comment, candidates[0], staleNamed(fresh.named));
+    return yield* finishWithThread(replacement, comment, candidates[0]);
   }
   const repo = fresh.item.content.repository.nameWithOwner;
   const project = yield* projectOfRepo(ctx, repo, `${tag} launch`);
@@ -1105,8 +1127,8 @@ function* afterReset(run, branch, worktree) {
 }
 
 /** A replacement found: the claim's remaining steps, "Run thread", the completion comment and the label decision. */
-function* finishWithThread(run, comment, thread, stale) {
-  return yield* reuseRow({ ...run, tag: `${run.tag} finish` }, comment, thread, stale);
+function* finishWithThread(run, comment, thread) {
+  return yield* reuseRow({ ...run, tag: `${run.tag} finish` }, comment, thread);
 }
 
 /** Row 6: admission, the launch-only checks, steps 3 to 10 that do not hold, then step 11's launch or a reuse. */
@@ -1190,13 +1212,17 @@ function* actByRow(run, built, tag) {
     }
     return yield* freshRow({ ...run, tag });
   }
+  const commented = restartCommentOf(built.comments ?? [], attempt);
   if (row === 2) {
     return reportOf(ctx, read.item, attempt, command, 'pending', 'an unfinished run finishes the restart', {
       runId: openRun(read)?.id,
+      comment: commented?.id,
     });
   }
   if (row === 3) {
-    return reportOf(ctx, read.item, attempt, command, 'stopped', 'more than one live thread has the new launch key');
+    return reportOf(ctx, read.item, attempt, command, 'stopped', 'more than one live thread has the new launch key', {
+      comment: commented?.id,
+    });
   }
   if (row === 4) return yield* finishRow({ ...run, tag }, built);
   if (row === 5) {
@@ -1205,7 +1231,7 @@ function* actByRow(run, built, tag) {
     if (comment === null || thread === undefined) {
       return reportOf(ctx, read.item, attempt, command, 'stopped', 'the replacement thread cannot be read');
     }
-    return yield* finishWithThread({ ...run, tag }, comment, thread, staleNamed(built.named));
+    return yield* finishWithThread({ ...run, tag }, comment, thread);
   }
   void by;
   return yield* resumeRow({ ...run, tag });
@@ -1354,6 +1380,11 @@ export function* restartGate(ctx, item) {
   }
   const built = yield* restartRead(ctx, read, attempt, `gate ${issueName(item)} ${attempt}`);
   const row = restartRow(built);
+  // Gate step 2: a read that failed or a changed fact decides nothing, and no stop is written on it.
+  if (row === 'unknown') {
+    note(ctx, `${issueName(item)}: the restart decided nothing: ${readFailureOf(built) ?? 'a read failed'}`);
+    return;
+  }
   // The restart gap is read beside the stops so the exhaustion stop can name it; the gap itself is step 7.
   const availability = yield* availabilityGap(ctx, `gate ${issueName(item)} ${attempt}`);
   if (yield* gateStops(ctx, read, item, attempt, command, availability)) return;
@@ -1397,7 +1428,21 @@ function* reportNonFresh(ctx, read, item, attempt, command, row) {
         ? `attempt ${attempt} was already restarted`
         : 'more than one live thread has the new launch key';
   note(ctx, `${issueName(item)}: only a fresh restart begins automatically; ${command}`);
-  const report = reportOf(ctx, item, attempt, command, outcome, reason, { runId: openRun(read)?.id });
+  const comment = restartCommentOf(read.comments ?? [], attempt);
+  // "Once per attempt" forbids starting attempt n again: a dead item whose restart comment exists is stopped once.
+  if (comment !== null && !hasBlocked(item)) {
+    yield* writeStop(
+      ctx,
+      item,
+      `the restart of attempt ${attempt} exists, so no second restart begins`,
+      command,
+      'Restart',
+    );
+  }
+  const report = reportOf(ctx, item, attempt, command, outcome, reason, {
+    runId: openRun(read)?.id,
+    comment: comment?.id,
+  });
   if (outcome === 'stopped') yield* restartNotice(ctx, read, report);
 }
 

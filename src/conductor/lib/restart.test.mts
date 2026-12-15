@@ -1206,15 +1206,12 @@ test('Critical 5: the completion comment is refused when the fresh claim is not 
   seed(w, [claimed(ISSUE, { fields: { attempt: { number: 2 } }, issue: { labels: [BLOCKED] } })]);
   w.state.item.fields.runThread = { text: 'thread-2' };
   threadIn(w, 'thread-2', `${REPO}#${ISSUE} attempt 2`);
+  threadIn(w, 'thread-9', `${REPO}#${ISSUE} attempt 2`);
   const restartComment = seedRestart(w, 2);
-  // The Run thread changes between the thread write and the completion comment.
-  let reads = 0;
-  w.state.hooks = {
-    reread: () => {
-      reads += 1;
-      if (reads === 2) w.state.item.fields.runThread = { text: 'thread-9' };
-    },
-  };
+  // The Run thread is recorded as another live thread just before the completion comment.
+  rereadAt(w, 6, (world) => {
+    world.state.item.fields.runThread = { text: 'thread-9' };
+  });
   const board = await boardOf(w);
   const ctx = ctxFor(w, board, [readOf(board, { comments: [restartComment], thread: showOf(w, 'thread-2') })]);
 
@@ -1363,7 +1360,7 @@ test('Important 7: row 5 restores the claim it finds incomplete', async () => {
     claimed(ISSUE, {
       issue: { assignees: [], labels: [BLOCKED] },
       fields: {
-        attempt: { number: 1 },
+        attempt: { number: 2 },
         status: { name: 'Backlog', updatedAt: READY },
         runPhase: null,
         runThread: null,
@@ -1371,7 +1368,6 @@ test('Important 7: row 5 restores the claim it finds incomplete', async () => {
     }),
   ]);
   threadIn(w, 'thread-2', `${REPO}#${ISSUE} attempt 2`);
-  w.state.issueComments[`${REPO}#${ISSUE}`] = [seedRestartBody()];
   const comment = seedRestart(w, 2);
   const board = await boardOf(w);
   const ctx = ctxFor(w, board, [readOf(board, { comments: [comment], thread: showOf(w, 'thread-2') })]);
@@ -1384,6 +1380,12 @@ test('Important 7: row 5 restores the claim it finds incomplete', async () => {
   assert.equal(w.state.item.fields.runPhase?.name, 'plan');
   assert.deepEqual(w.state.item.issue.assignees, [AGENT]);
   assert.equal(w.state.item.fields.runThread?.text, 'thread-2');
+  // Row 5 went straight to the reuse: step 3 never stopped an old thread.
+  assert.equal(
+    namesOf(w).some((name) => name.endsWith(' old-thread')),
+    false,
+    namesOf(w).join(', '),
+  );
 });
 
 test('Important 7: row 5 replaces a stale recorded thread but keeps a live conflicting one', async () => {
@@ -1982,4 +1984,128 @@ test('New Important 2 (r2): another account’s restart comment does not suppres
 
   const mine = commentsOf(w).filter((c) => c.author === AGENT && c.body.startsWith(RESTART_HEAD));
   assert.equal(mine.length, 1, JSON.stringify(commentsOf(w)));
+});
+
+// ---- re-review round 3 ----
+
+/** The position of the last call holding a fragment. */
+const lastCallIndex = (calls: string[], fragment: string): number =>
+  calls.reduce((found, call, at) => (call.includes(fragment) ? at : found), -1);
+
+test('Critical 5 (r3): a foreign label event at the removal keeps the label, after a slow comments read', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { fields: { attempt: { number: 2 } }, issue: { labels: [BLOCKED] } })]);
+  w.state.item.fields.runThread = { text: 'thread-2' };
+  threadIn(w, 'thread-2', `${REPO}#${ISSUE} attempt 2`);
+  const comment = seedRestart(w, 2);
+  const done = {
+    id: 902,
+    author: AGENT,
+    body: `${DONE_HEAD}\nAttempt: 2\nThread: thread-2`,
+    createdAt: '2026-12-13T06:10:00Z',
+  };
+  w.state.issueComments[`${REPO}#${ISSUE}`] = [comment, done];
+  // The comments read is slow; another account removes the label while it is in flight.
+  const inner = w.deps.gh;
+  w.deps.gh = (async (args: readonly string[], opts?: { input?: string }) => {
+    if (args.join(' ').includes('/comments')) await new Promise((resolve) => setTimeout(resolve, 5));
+    return inner(args, opts);
+  }) as never;
+  let events = 0;
+  w.state.hooks = {
+    'label-events': (s) => {
+      events += 1;
+      if (events === 2) {
+        s.item.issue.labels = [];
+        s.labelEvents[`${REPO}#${ISSUE}`] = [
+          ...(s.labelEvents[`${REPO}#${ISSUE}`] ?? []),
+          { actor: 'owner', label: BLOCKED, action: 'unlabeled', createdAt: '2026-12-13T06:30:00Z' },
+        ];
+      }
+    },
+  };
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [readOf(board, { comments: [comment, done], thread: showOf(w, 'thread-2') })]);
+
+  const report = await driven(w, restart(ctx, board.items[0]!, 2, 'owner'));
+
+  assert.equal(report.outcome, 'finished');
+  assert.equal(w.store.values.get('project-conductor/restart/901'), 'kept');
+  assert.equal(
+    w.gh.writes().some((call) => call.includes('--remove-label')),
+    false,
+  );
+  // The ownership facts are read after the comments and again right before the removal.
+  const calls = (inner as unknown as { calls: string[] }).calls;
+  assert.ok(lastCallIndex(calls, '/comments') < lastCallIndex(calls, '/events'), calls.join(', '));
+});
+
+test('Important 7 (r3): a live replacement recorded between discovery and the write is not overwritten', async () => {
+  const w = world();
+  seed(w, [
+    claimed(ISSUE, {
+      issue: { labels: [BLOCKED] },
+      fields: { attempt: { number: 2 }, runThread: { text: 'thread-9' } },
+    }),
+  ]);
+  threadIn(w, 'thread-2', `${REPO}#${ISSUE} attempt 2`);
+  threadIn(w, 'thread-8', 'a thread of another task');
+  const comment = seedRestart(w, 2);
+  const board = await boardOf(w);
+  // The discovery read names the missing thread-9, and the only candidate is thread-2.
+  const ctx = ctxFor(w, board, [readOf(board, { comments: [comment], thread: 'missing' })]);
+  // Another writer renames its live thread-8 to the new launch key and records it before the write.
+  rereadAt(w, 5, (world) => {
+    world.threads.get('thread-8')!.title = `${REPO}#${ISSUE} attempt 2`;
+    world.state.item.fields.runThread = { text: 'thread-8' };
+  });
+
+  const report = await driven(w, restart(ctx, board.items[0]!, 2, 'owner'));
+
+  assert.equal(report.outcome, 'stopped', JSON.stringify(report));
+  assert.equal(w.state.item.fields.runThread?.text, 'thread-8');
+});
+
+test('Important 8 (r3): a nonfresh row whose restart comment exists is stopped once per attempt', async () => {
+  const w = world();
+  seed(w, [claimed()]);
+  threadIn(w, 'thread-1', KEY);
+  runIn(w);
+  // A completed restart comment for the attempt the gate would start: once per attempt forbids it.
+  const comment = seedRestart(w, 2);
+  const done = {
+    id: 902,
+    author: AGENT,
+    body: `${DONE_HEAD}\nAttempt: 2\nThread: thread-2`,
+    createdAt: '2026-12-13T06:10:00Z',
+  };
+  w.state.issueComments[`${REPO}#${ISSUE}`] = [comment, done];
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [
+    readOf(board, { comments: [comment, done], runs: [runIn(w)], thread: showOf(w, 'thread-1') }),
+  ]);
+
+  await driven(w, restartGate(ctx, board.items[0]!));
+
+  const stop = commentsOf(w).at(-1)!;
+  assert.match(stop.body, /^Run stopped by the conductor\.\nStep: Restart\./);
+  assert.match(stop.body, /cli\.mjs restart --board .* attempt 2/);
+  assert.deepEqual(w.state.item.issue.labels, [BLOCKED]);
+  assert.equal(restartedRun(w), undefined);
+});
+
+test('New Important (r3): an unknown row writes nothing, not even a stop', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { fields: { attempt: null } })]);
+  threadIn(w, 'thread-1', KEY);
+  runIn(w);
+  const board = await boardOf(w);
+  // The comments could not be read: the row is unknown.
+  const ctx = ctxFor(w, board, [readOf(board, { comments: null, runs: [runIn(w)], thread: showOf(w, 'thread-1') })]);
+
+  await driven(w, restartGate(ctx, board.items[0]!));
+
+  assert.deepEqual(w.gh.writes(), []);
+  assert.deepEqual(commentsOf(w), []);
+  assert.match(ctx.notes?.join('\n') ?? '', /decided nothing|could not be read/);
 });

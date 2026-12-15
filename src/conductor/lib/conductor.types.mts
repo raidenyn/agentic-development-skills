@@ -415,8 +415,10 @@ export interface RestartReport {
   previousThread?: string;
   /** The replacement thread it reused. */
   thread?: string;
-  /** The restart run it started. */
+  /** The restart run it started, or the run that finishes it. */
   runId?: string;
+  /** The restart comment's id, whose step-14 decision the command line waits for. */
+  comment?: number;
   /** The owner's command that resumes this attempt. */
   command: string;
 }

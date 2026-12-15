@@ -98,7 +98,7 @@ function runIdOf(stdout) {
   return stdout.trim().split(/\s+/).at(-1) ?? '';
 }
 
-/** What one read of a started run says: still going, ended (with its results when readable), or asking the owner. */
+/** What one read of a started run says: still going, ended (with its status and results), or asking the owner. */
 
 /** One read of a run as `restart` waits on it. */
 async function runWait(deps, runId) {
@@ -109,22 +109,26 @@ async function runWait(deps, runId) {
     return { kind: 'running' };
   }
   if (!ENDED.includes(view.status)) {
-    // A run that waits anywhere but for its board's pool is asking the owner, and the command stops waiting.
-    return view.status === 'waiting' && !(view.detail ?? '').startsWith('queue ')
+    // A run that waits for its board's pool carries `queue <pool>`; a run with no detail has just started. Only a
+    // wait with another detail is the run asking the owner, which ends this command's wait.
+    const detail = view.detail ?? '';
+    return view.status === 'waiting' && detail !== '' && !detail.startsWith('queue ')
       ? { kind: 'asked' }
       : { kind: 'running' };
   }
-  return { kind: 'ended', results: Array.isArray(view.result) ? view.result : null };
+  return {
+    kind: 'ended',
+    status: view.status,
+    results: Array.isArray(view.result) ? view.result : null,
+  };
 }
 
-/** The restart report of a tick's results for the requested item, or null when it names none. */
+/** The restart report of a tick's results for the requested item, or null when it names no restart of it. */
 function reportOfResults(results, request) {
   const found = (results ?? []).map((result) => result.restart).find((report) => report !== undefined);
-  return found !== undefined &&
-    found.issue.toLowerCase() === `${request.repo}#${request.issue}`.toLowerCase() &&
-    found.attempt === request.attempt
-    ? found
-    : (found ?? null);
+  if (found === undefined) return null;
+  const named = found.issue.toLowerCase() === `${request.repo}#${request.issue}`.toLowerCase();
+  return named && found.attempt === request.attempt ? found : null;
 }
 
 /** The command that makes this restart again, as the reports print it. */
@@ -141,6 +145,38 @@ function pendingLine(board, request, runId) {
 function finalLine(board, request, report) {
   if (report !== null) return restartLine(report);
   return `restart ${request.repo}#${request.issue} attempt ${request.attempt}: the tick reports nothing for this item; ${commandOf(board, request)}`;
+}
+
+/** The line of a run that ended or finished after a pending report: the run and what became of it. */
+function endedLine(board, request, runId, state) {
+  return `restart ${request.repo}#${request.issue} attempt ${request.attempt}: the restart run ${runId} ${state}; ${commandOf(board, request)}`;
+}
+
+/** Whether step 14's decision for the restart comment is recorded in the tick's `restart/<comment>` entry. */
+async function decisionRecorded(deps, comment) {
+  const key = `project-conductor/restart/${comment}`;
+  try {
+    const r = await deps.t3(['workflow', 'store', 'list', key, '--json']);
+    if (r.code !== 0) return false;
+    const body = JSON.parse(r.stdout);
+    return Array.isArray(body) && body.some((entry) => String(entry?.key ?? '') === key);
+  } catch {
+    return false;
+  }
+}
+
+/** What waiting for a replacement run came to: it ended, it asked, step 14's decision is recorded, or the time ran out. */
+
+/** Waits for a replacement run up to ten minutes: its end, step 14's decision, an asking run, or the deadline. */
+async function waitRestart(deps, runId, comment) {
+  for (let minute = 0; minute <= RESTART_WAIT_MINUTES; minute++) {
+    if (comment !== undefined && (await decisionRecorded(deps, comment))) return { end: 'decided' };
+    const wait = await runWait(deps, runId);
+    if (wait.kind === 'ended') return { end: 'ended', status: wait.status };
+    if (wait.kind === 'asked') return { end: 'asked' };
+    if (minute < RESTART_WAIT_MINUTES) await deps.sleep(RESTART_POLL_MS);
+  }
+  return { end: 'timeout' };
 }
 
 /**
@@ -190,14 +226,23 @@ async function runRestart(values, positionals, deps) {
     deps.out(pendingLine(board, request, runId));
     return 0;
   }
-  const report = reportOfResults(tick.results, request);
-  deps.out(finalLine(board, request, report));
-  // A launched restart is finished by its own run: wait for it, and report it as pending while it has not ended.
-  if (report?.outcome === 'restarted' && report.runId !== undefined) {
-    const replacement = await waitRun(deps, report.runId);
-    if (replacement.kind !== 'ended') deps.out(pendingLine(board, request, report.runId));
-  }
+  deps.out(await restartReport(deps, board, request, reportOfResults(tick.results, request)));
   return 0;
+}
+
+/** The line `restart` prints for the tick's report: the report itself, the run's end, or the pending state. */
+async function restartReport(deps, board, request, report) {
+  if (report === null) return finalLine(board, request, null);
+  // Only a restart whose run finishes it waits further: a finish or a stop is already the final report.
+  const target = report.outcome === 'restarted' || report.outcome === 'pending' ? report.runId : undefined;
+  if (target === undefined) return restartLine(report);
+  // The wait ends at the run's end or step 14's decision; anything else is pending, naming the run.
+  const waited = await waitRestart(deps, target, report.comment);
+  if (waited.end === 'ended' || waited.end === 'decided') {
+    if (report.outcome === 'restarted') return restartLine(report);
+    return endedLine(board, request, target, waited.end === 'decided' ? 'finished' : (waited.status ?? 'ended'));
+  }
+  return pendingLine(board, request, target);
 }
 
 /** The `code` of a file-system error, or null when the failure is not one. */
