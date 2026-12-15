@@ -123,9 +123,10 @@ export function working(run: RunInfo, record: RunRecord | null): boolean {
   return record !== null && provingAgain(run, record);
 }
 
-/** Whether the item is an item run: a planning item or plan item, or a run whose facts say so. */
+/** Whether the item is an item run: its facts when recorded, otherwise the board item's Phase or plan marker. */
 function itemRunOf(read: ItemRead, record: RunRecord): boolean {
-  return record.facts?.item !== undefined || isPlanningItem(read.item);
+  if (record.facts !== undefined) return record.facts.item !== undefined;
+  return isPlanningItem(read.item);
 }
 
 /**

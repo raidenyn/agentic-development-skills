@@ -1329,6 +1329,49 @@ for (const mark of ['care', 'checks'] as const) {
 
 // ---- whether an item run is working while its issue is closed ----
 
+test('an ordinary task with facts is settled when closed in an agent turn even if moved to Phase Planning', async () => {
+  const w = world();
+  seed(w, [
+    claimed(ISSUE, {
+      issue: { state: 'CLOSED', closedAt: LATER },
+      fields: { phase: { name: 'Planning' }, runPhase: { name: 'plan' } },
+    }),
+  ]);
+  const open = runIn(w, 'run-1', { status: 'waiting', detail: 'agent turn-1' });
+  const board = await boardOf(w);
+  const read = readOf(board, {
+    runs: [info(open)],
+    records: [{ runId: 'run-1', record: recordOf({ facts: factsOf(board) }) }],
+  });
+
+  await driven(w, reconcile(ctxFor(w, board, [read])));
+
+  assert.deepEqual(cancelEntry(w), { purpose: 'settled', nonce: 'nonce-1' });
+  assert.equal(open.status, 'cancelled');
+});
+
+test('an item run whose facts name its kind is working when closed in an agent turn', async () => {
+  const w = world();
+  seed(w, [
+    claimed(ISSUE, {
+      issue: { state: 'CLOSED', closedAt: LATER },
+      fields: { phase: { name: 'Planning' }, runPhase: { name: 'plan' } },
+    }),
+  ]);
+  const open = runIn(w, 'run-1', { status: 'waiting', detail: 'agent turn-1' });
+  const board = await boardOf(w);
+  const facts = { ...factsOf(board), item: 'planning' as const };
+  const read = readOf(board, {
+    runs: [info(open)],
+    records: [{ runId: 'run-1', record: recordOf({ facts }) }],
+  });
+
+  await driven(w, reconcile(ctxFor(w, board, [read])));
+
+  assert.equal(cancelEntry(w), undefined);
+  assert.equal(open.status, 'waiting');
+});
+
 test('working: running, an agent turn or a restarted proof again are working; other waits are not', () => {
   const run = (status: string, detail?: string): RunInfo => ({
     id: 'run-1',

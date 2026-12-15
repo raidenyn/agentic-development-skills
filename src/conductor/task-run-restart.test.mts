@@ -1181,11 +1181,40 @@ test('Restarted item run interrupted after its first turn resumes to steps 12 to
   assert.deepEqual(w.state.item.fields.runThread, { text: 'thread-1' });
 });
 
-test('Restarted item run with its issue closed before the launch ends with guard', async () => {
+test('Restarted item run whose issue is already closed at the proof stops with before-claim', async () => {
   const w = restartedItemWorld('planning');
   w.state.item.issue.state = 'CLOSED';
   w.state.item.issue.closedAt = '2026-12-13T07:00:01Z';
   w.state.item.fields.status = { name: 'Done', updatedAt: '2026-12-13T07:00:01Z' };
+  // A foreign blocked event must not turn the proof's refusal into a hold.
+  w.state.labelEvents[issueKey('o/r', 7)] = [
+    { actor: 'o', label: 'blocked', action: 'labeled', createdAt: '2026-12-13T06:30:00Z' },
+  ];
+
+  const d = await driveWorld(w, { agent: { 'turn-1': itemDone() } });
+
+  assert.equal(stopped(d), 'issue is closed');
+  const record = await readRecord(w.keys, 'run-1');
+  assert.equal(record?.stopCode, 'before-claim');
+  assert.equal(record?.facts, undefined);
+  assert.equal(opNamed(d, 'turn-1'), undefined);
+  assert.equal(
+    d.names.some((name) => name.startsWith('hold-restart-')),
+    false,
+  );
+  assert.deepEqual(w.gh.writes(), []);
+});
+
+test('Restarted item run closed between the proof and the first guard ends with guard', async () => {
+  const w = restartedItemWorld('planning');
+  let reads = 0;
+  addHook(w, 'reread', (s) => {
+    reads += 1;
+    if (reads !== 2) return;
+    s.item.issue.state = 'CLOSED';
+    s.item.issue.closedAt = '2026-12-13T07:00:01Z';
+    s.item.fields.status = { name: 'Done', updatedAt: '2026-12-13T07:00:01Z' };
+  });
 
   const d = await driveWorld(w, { agent: { 'turn-1': itemDone() } });
 
@@ -1193,6 +1222,54 @@ test('Restarted item run with its issue closed before the launch ends with guard
   assert.equal((await readRecord(w.keys, 'run-1'))?.stopCode, 'guard');
   assert.equal(opNamed(d, 'turn-1'), undefined);
   assert.deepEqual(w.gh.writes(), []);
+});
+
+test('Restarted item run interrupted before restart-launched replays with ownThread and finishes', async () => {
+  const w = restartedItemWorld('planning');
+  const first = await driveWorld(w, { agent: { 'turn-1': itemDone() }, until: 'restart-launched' });
+  assert.ok(first.names.includes('turn-1'));
+  assert.equal((await readRecord(w.keys, 'run-1'))?.threadId, undefined);
+  // The first turn closed the issue and Status Done before the interruption.
+  w.state.item.issue.state = 'CLOSED';
+  w.state.item.issue.stateReason = 'COMPLETED';
+  w.state.item.issue.closedAt = '2026-12-13T07:00:01Z';
+  w.state.item.fields.status = { name: 'Done', updatedAt: '2026-12-13T07:00:01Z' };
+  w.deps.t3 = fakeCaller([
+    [/^thread list/, { stdout: JSON.stringify([{ threadId: 'thread-1', title: `o/r#7 attempt ${ATTEMPT}` }]) }],
+    [
+      /^thread show/,
+      {
+        stdout: JSON.stringify({
+          thread: {
+            threadId: 'thread-1',
+            title: `o/r#7 attempt ${ATTEMPT}`,
+            branch: ITEM_BRANCH,
+            archived: false,
+            settled: false,
+            status: 'idle',
+            worktreePath: null,
+            projectId: 'project-1',
+            providerInstanceId: 'claudeAgent',
+            model: 'claude-opus-5-5',
+            activeRunId: null,
+            lastActivityAt: null,
+            newestTurn: null,
+            pendingRequestCount: 0,
+            pendingBackgroundTasks: [],
+          },
+          messages: [{ role: 'user', text: 'Planning\nRun: run-1\nLaunch key: o/r#7 attempt 2' }],
+        }),
+      },
+    ],
+  ]);
+
+  const second = await driveWorld(w, { agent: { 'turn-1': itemDone() } }, first.journal);
+
+  assert.deepEqual(second.end, { outcome: 'completed', issueState: 'CLOSED', pullRequest: '' });
+  for (const name of ['restart-launched', 'restart-thread', 'restart-comment', 'restart-label', 'item-check-1']) {
+    assert.ok(second.names.includes(name), second.names.join(';'));
+  }
+  assert.deepEqual(w.state.item.fields.runThread, { text: 'thread-1' });
 });
 
 test('a restarted close run that edited its body and asked passes the guards, also replayed after its ask', async () => {

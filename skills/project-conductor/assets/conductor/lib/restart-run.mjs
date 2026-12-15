@@ -102,20 +102,13 @@ export function otherAccountChanged(events, agent, since) {
 
 // ---- the claim's own state ----
 
-/**
- * Why the claim is not the one the payload expects, or null: n at most maxAttempts, Status "In progress" and the
- * agent. A closed item run may carry Status Done, as its first turn sets it; its first guard still refuses the closed
- * issue before the launch.
- */
+/** Why the claim is not the one the payload expects, or null: n at most maxAttempts, Status "In progress" and the agent. */
 function claimReason(read, facts, input) {
   const item = read.items[0];
   const max = read.settings.settings.maxAttempts;
   if (max !== null && input.attempt > max) return `Attempt ${input.attempt} is beyond maxAttempts ${max}`;
   if (item.attempt?.number !== input.attempt) return `Attempt is not ${input.attempt}`;
-  const closedItemRun = itemKind(item) !== null && item.content.state !== 'OPEN';
-  if (!closedItemRun && item.status?.name !== 'In progress') {
-    return `Status is ${item.status?.name ?? 'unset'}, not In progress`;
-  }
+  if (item.status?.name !== 'In progress') return `Status is ${item.status?.name ?? 'unset'}, not In progress`;
   return item.content.assignees.nodes.some((n) => n.login === facts.agent) ? null : 'the agent is not assigned';
 }
 

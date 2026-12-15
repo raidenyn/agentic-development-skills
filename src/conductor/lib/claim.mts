@@ -190,19 +190,15 @@ function checkSettings(r: Pick<LookBase, 'settings' | 'environmentId'>): string 
   return null;
 }
 
-function itemKindReason(r: LookBase, allowClosed: boolean): string | null {
+function checkItemKind(r: LookBase): string | null {
   const item = itemOf(r);
   if (item === undefined)
     return r.items.length === 0 ? 'item not on the board' : 'issue sits on the board more than once';
   if (item.isArchived) return 'item archived';
-  if (!allowClosed && item.content.state !== 'OPEN') return 'issue is closed';
+  if (item.content.state !== 'OPEN') return 'issue is closed';
   const line = firstLine(item.content.body);
   if (!TASK_KEY.test(line) && !PLAN_KEY.test(line)) return 'no task key on the first line';
   return null;
-}
-
-function checkItemKind(r: LookBase): string | null {
-  return itemKindReason(r, false);
 }
 
 function checkPhase(r: LookBase): string | null {
@@ -278,10 +274,8 @@ const RESTART_CHECKS: LookCheck[] = [
 
 /** The look's checks a restart's proof makes: an ordinary task, its trust at this revision and the repository. */
 export function restartReason(read: LookBase, input: LookInput): string | null {
-  const item = itemOf(read);
-  const allowClosed = item !== undefined && itemKind(item) !== null;
   for (const check of RESTART_CHECKS) {
-    const failed = check === checkItemKind ? itemKindReason(read, allowClosed) : check(read, input);
+    const failed = check(read, input);
     if (failed !== null) return failed;
   }
   return null;
