@@ -125,7 +125,7 @@ test('runs queries each status with the tag and maps the rows', async () => {
   ]);
 });
 
-test('an empty status list asks once without a status and keeps one row per id', async () => {
+test('an empty status list asks once per status and keeps one row per id', async () => {
   const row = {
     id: 'run-1',
     workflow: 'project-conductor-task',
@@ -137,7 +137,15 @@ test('an empty status list asks once without a status and keeps one row per id',
     startedAt: 's',
     endedAt: 'e',
   };
-  const t3 = fakeCaller([[/^workflow list --json$/, { stdout: JSON.stringify([row, row]) }]]);
+  const statuses = ['running', 'waiting', 'paused', 'completed', 'stopped', 'skipped', 'cancelled'];
+  const t3 = fakeCaller([
+    [
+      /^workflow list --status (\w+) --json$/,
+      (args) => ({
+        stdout: JSON.stringify(args[3] === 'completed' ? [row, row] : []),
+      }),
+    ],
+  ]);
   assert.deepEqual(await commandRuns(t3)({ workflow: 'project-conductor-task', statuses: [] }), [
     {
       id: 'run-1',
@@ -150,7 +158,10 @@ test('an empty status list asks once without a status and keeps one row per id',
       endedAt: 'e',
     },
   ]);
-  assert.deepEqual(t3.calls, ['workflow list --json']);
+  assert.deepEqual(
+    t3.calls,
+    statuses.map((status) => `workflow list --status ${status} --json`),
+  );
 });
 
 test('the run reader refuses a key prefix and fails closed', async () => {

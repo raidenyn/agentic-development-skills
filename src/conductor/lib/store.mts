@@ -5,6 +5,8 @@ const LIST = 't3 workflow store list';
 const SET = 't3 workflow store set';
 const DELETE = 't3 workflow store delete';
 const RUNS = 't3 workflow list';
+/** Every run status T3 offers, so an all-status read asks once per status instead of the newest 500 overall. */
+export const RUN_STATUSES = ['running', 'waiting', 'paused', 'completed', 'stopped', 'skipped', 'cancelled'];
 
 function rows(name: string, value: unknown): Record<string, any>[] {
   if (!Array.isArray(value)) throw new CommandError(`${name}: the answer is not a list`);
@@ -59,9 +61,8 @@ function runInfo(row: Record<string, any>): RunInfo {
   return info;
 }
 
-function listArgs(q: RunsQuery, status: string | undefined): string[] {
-  const args = ['workflow', 'list'];
-  if (status !== undefined) args.push('--status', status);
+function listArgs(q: RunsQuery, status: string): string[] {
+  const args = ['workflow', 'list', '--status', status];
   if (q.tag !== undefined) args.push('--tag', q.tag);
   args.push('--json');
   return args;
@@ -73,7 +74,7 @@ export function commandRuns(t3: Caller): RunsReader {
     if (q.keyPrefix !== undefined) {
       throw new CommandError('the command line cannot list runs by key prefix; start a tick');
     }
-    const statuses = q.statuses.length === 0 ? [undefined] : q.statuses;
+    const statuses: string[] = q.statuses.length === 0 ? RUN_STATUSES : q.statuses;
     const seen = new Map<string, RunInfo>();
     for (const status of statuses) {
       const body = rows(RUNS, decodeJson(RUNS, await t3(listArgs(q, status))));

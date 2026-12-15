@@ -1,12 +1,23 @@
 import { addLabel, createLabel, postComment, readBack, readComments, rereadIssue } from './board.mts';
 import { cancelWith } from './cancel.mts';
-import { openRun } from './classify.mts';
+import { openRun, threadMissing } from './classify.mts';
 import { CommandError, fail } from './github.mts';
 import { attempt, isFailure } from './ops.mts';
 import { stillOurs } from './preflight.mts';
 import { boardKey, canonicalBoard } from './run-key.mts';
-import { failedStepDetail, pauseOf, pauseOver, TASK_WORKFLOW } from './server.mts';
-import type { BoardItem, Caller, Io, ItemRead, Op, RunInfo, StopStep, TickCtx } from './conductor.types.mts';
+import { failedStepDetail, pauseOf, pauseOver, TASK_WORKFLOW, threadShow } from './server.mts';
+import { judgeStuck } from './stuck.mts';
+import type {
+  BoardItem,
+  Caller,
+  Io,
+  ItemRead,
+  Op,
+  RunInfo,
+  StopStep,
+  ThreadShow,
+  TickCtx,
+} from './conductor.types.mts';
 
 type CancelGuard = (run: RunInfo, io: Io) => Promise<boolean>;
 type WriteGuard = (fresh: BoardItem) => Promise<boolean>;
@@ -186,10 +197,35 @@ async function exhaustedPauseHolds(ctx: TickCtx, io: Io, run: RunInfo): Promise<
   return fresh?.status === 'paused' && failedStepDetail(fresh.detail);
 }
 
+/**
+ * The running run's own recheck: the run still runs and the item's thread is still dead, as the stuck judgement read
+ * it. A thread that works again, or a run that left `running`, refuses the cancel.
+ */
+async function exhaustedRunningHolds(ctx: TickCtx, io: Io, run: RunInfo, read: ItemRead): Promise<boolean> {
+  const tag = canonicalBoard(ctx.board.ref.url)?.url ?? ctx.board.ref.url;
+  const runs = await io.runs({ workflow: TASK_WORKFLOW, tag, statuses: ['running'] });
+  const fresh = runs.find((candidate) => candidate.id === run.id);
+  if (fresh?.status !== 'running') return false;
+  const item = read.item;
+  const id = (item.runThread?.text ?? '').trim();
+  if (id === '' || hasBlocked(item)) return false;
+  let thread: ThreadShow | 'missing';
+  try {
+    const shown = await threadShow(ctx.deps.t3, id);
+    if (shown.archived) return true;
+    thread = shown;
+  } catch (error) {
+    const text = error instanceof Error ? error.message : String(error);
+    if (!threadMissing(text, id)) throw error;
+    thread = 'missing';
+  }
+  return judgeStuck({ ...read, thread }, ctx.deps.now()) === 'dead';
+}
+
 /** The exhaustion branch of the restart gate: stop a dead attempt rather than start another. */
-export function* stopExhausted(ctx: TickCtx, item: BoardItem): Generator<Op, void, unknown> {
+export function* stopExhausted(ctx: TickCtx, item: BoardItem): Generator<Op, 'written' | 'refused', unknown> {
   const reason = exhaustedReason(item, ctx.settings.maxAttempts);
-  if (reason === null) return;
+  if (reason === null) return 'refused';
   const repo = item.content.repository.nameWithOwner;
   const issue = item.content.number;
   const held = yield* attempt(`exhausted ${repo}#${issue} ${boardKey(ctx.board.ref.url)} check`, async () => {
@@ -199,8 +235,13 @@ export function* stopExhausted(ctx: TickCtx, item: BoardItem): Generator<Op, voi
       fresh?.status?.name === 'In progress' && !hasBlocked(fresh) && fresh.attempt?.number === item.attempt?.number
     );
   });
-  if (held !== true) return;
-  yield* writeStop(ctx, item, reason, undefined, 'Restart', {
-    canCancel: (run, io) => exhaustedPauseHolds(ctx, io, run),
+  if (held !== true) return 'refused';
+  const read = readOf(ctx, item);
+  return yield* writeStop(ctx, item, reason, undefined, 'Restart', {
+    canCancel: async (run, io) => {
+      if (run.status === 'paused') return exhaustedPauseHolds(ctx, io, run);
+      if (run.status === 'running' && read !== undefined) return exhaustedRunningHolds(ctx, io, run, read);
+      return false;
+    },
   });
 }

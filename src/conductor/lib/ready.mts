@@ -292,6 +292,8 @@ function tryRead(runs: RunInfo[], records: Map<string, RunRecord>, item: BoardIt
     if (run.key !== base && !run.key.startsWith(prefix)) continue;
     const record = records.get(run.id);
     if (ownerHeld(record)) return { kind: 'held', reason: OWNER_HELD };
+    // Cancelled before its first step: no record says whose cancel it was, and only the owner cancels that early.
+    if (record === undefined && run.status === 'cancelled') return { kind: 'held', reason: OWNER_HELD };
     if (!finished(run)) return { kind: 'held', reason: 'a run under the key is unfinished' };
     if (!retryable(record)) return { kind: 'held', reason: 'the claim is not released' };
     tries += 1;

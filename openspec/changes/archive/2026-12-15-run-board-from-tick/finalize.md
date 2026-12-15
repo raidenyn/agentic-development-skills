@@ -40,4 +40,4 @@
 
 ## Next step
 
-Continue the ship flow at step 6 (archive); on a later entry, at the first step not done.
+The change is archived and PR #193 is open: continue with head review fixes and monitoring (checks, reviews and the PR head), then merge when ready.

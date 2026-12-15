@@ -1070,6 +1070,139 @@ test('a dead thread with no keeper folder and attempts used up stops, and Start 
   assert.match(results[0]?.notes.join('\n') ?? '', /no keeper project/);
 });
 
+test('a merged, completed run settles once and the tick still reaches Start', async () => {
+  const w = world();
+  const item = w.state.item;
+  item.issue.body = '<!-- task: o/rfc/1 -->';
+  item.issue.assignees = ['agent-bot'];
+  item.issue.state = 'CLOSED';
+  item.issue.closedAt = '2026-12-13T05:00:00Z';
+  item.fields.status = { name: 'In progress', updatedAt: READY_STAMP };
+  item.fields.attempt = { number: 1 };
+  item.fields.runPhase = { name: 'implement' };
+  item.fields.runThread = { text: 'thread-1' };
+  w.threads.set('thread-1', fakeThread({ id: 'thread-1', title: `${repo(w)}#1 attempt 1`, branch: 'feat/1-greet' }));
+  w.state.prs.push({
+    number: 9,
+    state: 'MERGED',
+    headRefName: 'feat/1-greet',
+    headRepository: repo(w),
+    isCrossRepository: false,
+    body: 'Closes #1',
+    url: `https://github.com/${repo(w)}/pull/9`,
+    author: { login: 'agent-bot' },
+    authorAssociation: 'MEMBER',
+    mergedAt: '2026-12-13T05:00:00Z',
+    closes: true,
+  });
+  w.runs.set('run-1', {
+    id: 'run-1',
+    workflow: TASK_WORKFLOW,
+    key: `${repo(w)}#1 attempt 1 ready ${READY_STAMP}`,
+    title: `${repo(w)}#1 attempt 1`,
+    status: 'completed',
+    tags: [boardUrl(w)],
+    startedAt: '2026-12-13T05:00:00Z',
+    end: { outcome: 'completed', issueState: 'CLOSED', pullRequest: `https://github.com/${repo(w)}/pull/9` },
+  });
+  w.store.values.set('project-conductor/run/run-1', {
+    board: boardUrl(w),
+    repo: repo(w),
+    issue: 1,
+    attempt: 1,
+    ready: READY_STAMP,
+    launchKey: `${repo(w)}#1 attempt 1`,
+    acquired: ['assign', 'status', 'attempt', 'phase', 'branch'],
+    isRestart: false,
+    claim: 'complete',
+    outcome: 'completed',
+    threadId: 'thread-1',
+  });
+  w.answers.agent = anyAgent(() => {
+    for (const thread of w.threads.values()) thread.settled = true;
+    return { outcome: 'done', value: { done: true } };
+  });
+
+  const results = await driveOne(w, { trigger: 'timer' });
+
+  assert.equal(results[0]?.failed, undefined);
+  assert.equal(w.threads.get('thread-1')?.settled, true);
+  assert.ok(results[0]?.phases.includes('reconcile'));
+  assert.ok(results[0]?.phases.includes('start'));
+});
+
+test('an archived thread with no keeper project reports the gap once and Start still runs', async () => {
+  const w = world();
+  w.store.values.delete(KEEPER_KEY);
+  w.state.readme = README.replace('conductor: server:env-1', 'conductor: server:env-1\nmaxParallel: 2');
+  const item = w.state.item;
+  item.issue.body = '<!-- task: o/rfc/1 -->';
+  item.issue.assignees = ['agent-bot'];
+  item.fields.status = { name: 'In progress', updatedAt: READY_STAMP };
+  item.fields.attempt = { number: 1 };
+  item.fields.runPhase = { name: 'implement' };
+  item.fields.runThread = { text: 'thread-1' };
+  w.threads.set(
+    'thread-1',
+    fakeThread({ id: 'thread-1', title: `${repo(w)}#1 attempt 1`, branch: 'feat/1-greet', archived: true }),
+  );
+  w.state.boards[0]!.items.push(readyItem(2));
+
+  const results = await driveOne(w, { trigger: 'timer' });
+
+  assert.equal(results[0]?.failed, undefined);
+  assert.deepEqual(
+    results[0]?.start?.started.map((line) => line.issue),
+    [`${repo(w)}#2`],
+  );
+  assert.match(results[0]?.notes.join('\n') ?? '', /no keeper project/);
+  assert.equal(item.fields.attempt?.number, 1);
+  assert.equal(item.fields.runThread?.text, 'thread-1');
+  assert.deepEqual(item.issue.labels, []);
+});
+
+test('a missing thread on a full board reports no free slot once and the tick finishes', async () => {
+  const w = world();
+  oneSlot(w);
+  const item = w.state.item;
+  item.issue.body = '<!-- task: o/rfc/1 -->';
+  item.issue.assignees = ['agent-bot'];
+  item.fields.status = { name: 'In progress', updatedAt: READY_STAMP };
+  item.fields.attempt = { number: 1 };
+  item.fields.runPhase = { name: 'implement' };
+  item.fields.runThread = { text: 'thread-1' };
+  // thread-1 is absent from the world, so T3 answers that it is missing.
+  item.issue.linkedBranches = ['feat/1-task'];
+  w.state.heads['feat/1-task'] = 'sha-branch';
+  w.state.compare['feat/1-task'] = {
+    aheadBy: 1,
+    files: [{ filename: 'openspec/changes/greet/proposal.md', status: 'added' }],
+    mergeBase: 'sha-base',
+  };
+  w.state.boards[0]!.items.push(
+    fakeItem(2, {
+      issue: { author: OWNER, body: '<!-- task: o/rfc/2 -->', assignees: ['agent-bot'] },
+      fields: {
+        status: { name: 'In progress', updatedAt: READY_STAMP },
+        attempt: { number: 1 },
+        runPhase: { name: 'implement' },
+        runThread: { text: 'thread-2' },
+      },
+    }),
+    readyItem(3),
+  );
+  w.threads.set('thread-2', fakeThread({ id: 'thread-2', title: `${repo(w)}#2 attempt 1`, branch: 'feat/2' }));
+
+  const results = await driveOne(w, { trigger: 'timer' });
+
+  assert.equal(results[0]?.failed, undefined);
+  assert.ok(results[0]?.phases.includes('start'));
+  assert.match(results[0]?.notes.join('\n') ?? '', /no free slot/);
+  assert.deepEqual(results[0]?.start?.started, []);
+  assert.equal(item.fields.attempt?.number, 1);
+  assert.deepEqual(item.issue.labels, []);
+});
+
 test('Parked: the tick’s result lists the board’s parked tasks', async () => {
   const w = world();
   w.state.item.issue.labels = ['blocked'];

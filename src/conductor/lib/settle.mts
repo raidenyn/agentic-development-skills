@@ -28,6 +28,18 @@ const MERGED_WAIT_MS = 5 * 60 * 1000;
 /** The associations whose pull request counts as the owner's, beside the agent's own. */
 const TRUSTED = ['OWNER', 'MEMBER', 'COLLABORATOR'];
 const BLOCKED = 'blocked';
+/** The items Settle has already judged in this tick, so a later pass repeats none of its step names. */
+const judgedThisTick = new WeakMap<TickCtx, Set<string>>();
+
+/** The set of items this tick's Settle has judged, created on first use. */
+function judgedItems(ctx: TickCtx): Set<string> {
+  let items = judgedThisTick.get(ctx);
+  if (items === undefined) {
+    items = new Set<string>();
+    judgedThisTick.set(ctx, items);
+  }
+  return items;
+}
 
 /** An issue's state, its close reason and its labels, as the re-read gives them. */
 interface IssueState {
@@ -98,6 +110,8 @@ function* settleOne(ctx: TickCtx, read: ItemRead): Generator<Op, SettleResult | 
   if (row === 1 && (!closedOnBoard(item) || read.comments === null)) return null;
   // An unfinished restart (row 3) is the restart's to decide.
   if (row === 3) return null;
+  // From here the item is judged by Settle on this tick; no later pass may run its steps again.
+  judgedItems(ctx).add(item.id);
   const chosen = yield* threadOf(ctx, read);
   if ('result' in chosen) return chosen.result;
   if (chosen.thread === null) return yield* withoutThread(ctx, read);
@@ -325,6 +339,10 @@ export function* settleAfterCancel(
   read: ItemRead,
   runId: string,
 ): Generator<Op, SettleResult | null, unknown> {
+  // Settle's own phase or an earlier settle after a cancel already judged this item in this tick.
+  const judged = judgedItems(ctx);
+  if (judged.has(read.item.id)) return null;
+  judged.add(read.item.id);
   const fresh = yield* attempt(`${settleSubject(ctx, read.item)} after-cancel`, async (io) => {
     const { items } = await rereadIssue(
       ctx.deps.gh,

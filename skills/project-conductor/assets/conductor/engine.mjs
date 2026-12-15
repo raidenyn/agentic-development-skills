@@ -3,6 +3,7 @@ import { runOwned } from './lib/claim.mjs';
 import { decodeLedger, emptyLedger, ledgerKey, onEndAction, releaseOnCancel } from './lib/ledger.mjs';
 import { patchRecordRequired, stateWriter, writeEnd } from './lib/run-record.mjs';
 import { keeperResultSchema, switchResultSchema, taskResultSchema } from './lib/result.mjs';
+import { RUN_STATUSES } from './lib/store.mjs';
 
 /** The host globals; read only inside functions the engine calls. */
 export function host() {
@@ -131,18 +132,21 @@ function mergeRuns(pages) {
 
 /** One `T3.runs` filter; the primitive takes one status at a time. */
 function runFilter(q, status) {
-  const filter = { workflow: q.workflow };
-  if (status !== undefined) filter.status = status;
+  const filter = { workflow: q.workflow, status };
   if (q.tag !== undefined) filter.tag = q.tag;
   if (q.keyPrefix !== undefined) filter.keyPrefix = q.keyPrefix;
   return filter;
 }
 
+/** The statuses a query asks for: the given ones, or every known status so an old unfinished run cannot drop out. */
+function queryStatuses(q) {
+  return q.statuses.length === 0 ? RUN_STATUSES : q.statuses;
+}
+
 /** The promise run list over one effect context: one call per status, merged. */
 function promiseRuns(g, run) {
   return async (q) => {
-    const statuses = q.statuses.length === 0 ? [undefined] : q.statuses;
-    const pages = await Promise.all(statuses.map((status) => run(g.T3.runs(runFilter(q, status)))));
+    const pages = await Promise.all(queryStatuses(q).map((status) => run(g.T3.runs(runFilter(q, status)))));
     return mergeRuns(pages);
   };
 }
@@ -241,9 +245,8 @@ function* startOp(op, { g }) {
 /** The `runs` effect: one call per status, merged into the fields `RunInfo` keeps. */
 function runsEffect(g, op) {
   return g.Effect.gen(function* () {
-    const statuses = op.statuses.length === 0 ? [undefined] : op.statuses;
     const pages = [];
-    for (const status of statuses) pages.push(yield* g.T3.runs(runFilter(op, status)));
+    for (const status of queryStatuses(op)) pages.push(yield* g.T3.runs(runFilter(op, status)));
     return mergeRuns(pages);
   });
 }

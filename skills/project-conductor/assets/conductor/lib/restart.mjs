@@ -61,6 +61,18 @@ const NAMES_OTHER_SERVER = 'the board no longer names this server';
 const CHANGED = 'the write no longer holds on the fresh read';
 /** The first line of a thread titled with a launch key: `<repo>#<n> attempt <n>`. */
 const LAUNCH_TITLE = /^(\S+)#(\d+) attempt \d+$/;
+/** The items the gate has already judged in this tick, so no later phase repeats its step names. */
+const gatedThisTick = new WeakMap();
+
+/** The set of items this tick's restart gate has judged, created on first use. */
+function gatedItems(ctx) {
+  let items = gatedThisTick.get(ctx);
+  if (items === undefined) {
+    items = new Set();
+    gatedThisTick.set(ctx, items);
+  }
+  return items;
+}
 
 /** The facts one restart carries through its rows: the tick, the item, the attempt, the command and the takeover ids. */
 
@@ -1444,6 +1456,9 @@ function gateReportOnly(ctx, item, attempt, command, built) {
  * resume model, and then the restart itself. Only a fresh restart begins automatically.
  */
 export function* restartGate(ctx, item) {
+  const gated = gatedItems(ctx);
+  if (gated.has(item.id)) return;
+  gated.add(item.id);
   const read = readOf(ctx, item);
   if (read === undefined) return;
   const attempt = attemptOf(item) + 1;
@@ -1483,17 +1498,22 @@ export function* restartGate(ctx, item) {
 function* gateStops(ctx, read, item, attempt, command, availability) {
   const exhausted = exhaustedReason(item, ctx.settings.maxAttempts);
   const held = exhausted === null ? preconditions(read, item) : null;
+  let outcome;
   if (exhausted !== null) {
-    // The stop's own recheck of the run's pause: a run that resumed or got a retry is never cancelled.
-    yield* stopExhausted(ctx, item);
+    // The stop's own recheck of the run: a paused run that resumed or got a retry, or a running run whose thread
+    // works again, is never cancelled.
+    outcome = yield* stopExhausted(ctx, item);
   } else if (held !== null) {
-    yield* writeStop(ctx, item, held, command, 'Restart');
+    outcome = yield* writeStop(ctx, item, held, command, 'Restart');
   } else {
     return false;
   }
-  const report = reportOf(ctx, item, attempt, command, 'stopped', exhausted ?? held ?? '');
   if (availability !== null) note(ctx, `${issueName(item)}: ${availability}`);
-  yield* restartNotice(ctx, read, report);
+  if (outcome === 'written') {
+    yield* restartNotice(ctx, read, reportOf(ctx, item, attempt, command, 'stopped', exhausted ?? held ?? ''));
+  } else {
+    note(ctx, `${issueName(item)}: the stop was refused on the fresh read or write`);
+  }
   return true;
 }
 

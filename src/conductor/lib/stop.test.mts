@@ -4,6 +4,7 @@ import {
   README,
   boardWorld,
   driveBoard,
+  fakeThread,
   type BoardWorld,
   type FakeRun,
 } from '../../../tests/support/conductor/fake-driver.mts';
@@ -11,7 +12,7 @@ import { fakeItem, type FakeItem, type FakeItemOver } from '../../../tests/suppo
 import { readBoardItems } from './board.mts';
 import type { BoardItem, BoardRead, ItemRead, Op, RunEnd, RunInfo, TickCtx } from './conductor.types.mts';
 import { parseSettings } from './settings.mts';
-import { writeStop } from './stop.mts';
+import { stopExhausted, writeStop } from './stop.mts';
 import { TASK_WORKFLOW } from './server.mts';
 
 const BOARD = 'https://github.com/users/raidenyn-shadow/projects/1';
@@ -175,6 +176,51 @@ test('Attempts used up with an open run: the run is cancelled with stopped, the 
   assert.deepEqual(
     comments.map((c) => c.body),
     [stopBody('attempts used up: 2 of 2')],
+  );
+});
+
+test('Attempts used up with a running open run cancels it and writes the stop', async () => {
+  const w = world();
+  w.state.readme = README.replace('conductor: server:env-1', 'conductor: server:env-1\nmaxAttempts: 1');
+  seed(w, [claimed(ISSUE, { fields: { runThread: { text: 'thread-1' } } })]);
+  w.threads.set('thread-1', fakeThread({ id: 'thread-1', title: `${REPO}#${ISSUE} attempt 1`, archived: true }));
+  const open = run(w, 'run-open');
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [readOf(board, board.items[0]!.id, { runs: [info(open)], thread: 'archived' })]);
+
+  const value = await stopOf(w, stopExhausted(ctx, ctx.items[0]!.item));
+
+  assert.equal(value, 'written');
+  assert.equal(open.status, 'cancelled');
+  assert.deepEqual(open.end, { outcome: 'cancelled', reason: 'project-conductor stopped nonce-1' });
+  assert.deepEqual(w.state.item.issue.labels, [BLOCKED]);
+  const comments = w.state.issueComments[`${REPO}#${ISSUE}`] ?? [];
+  assert.deepEqual(
+    comments.map((c) => c.body),
+    [stopBody('attempts used up: 1 of 1', 'Restart')],
+  );
+});
+
+test('Attempts used up with an ended run writes the stop and leaves the run ended', async () => {
+  const w = world();
+  w.state.readme = README.replace('conductor: server:env-1', 'conductor: server:env-1\nmaxAttempts: 1');
+  seed(w, [claimed(ISSUE, { fields: { runThread: { text: 'thread-1' } } })]);
+  const ended = run(w, 'run-ended', 1, {
+    status: 'stopped',
+    end: { outcome: 'stopped', reason: 'the turn failed' },
+  });
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [readOf(board, board.items[0]!.id, { runs: [info(ended)] })]);
+
+  const value = await stopOf(w, stopExhausted(ctx, ctx.items[0]!.item));
+
+  assert.equal(value, 'written');
+  assert.equal(ended.status, 'stopped');
+  assert.deepEqual(w.state.item.issue.labels, [BLOCKED]);
+  const comments = w.state.issueComments[`${REPO}#${ISSUE}`] ?? [];
+  assert.deepEqual(
+    comments.map((c) => c.body),
+    [stopBody('attempts used up: 1 of 1', 'Restart')],
   );
 });
 

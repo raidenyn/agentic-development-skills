@@ -667,6 +667,27 @@ describe('perform: the board operations', () => {
   });
 });
 
+describe('perform: run list statuses', () => {
+  it('runs with no status asks once per known status', () => {
+    const { g, calls } = fakeHost();
+    runSync(engine.perform({ op: 'runs', name: 'runs-1', workflow: 'w', statuses: [] }, ctxOf(g)), (e) => {
+      if (e.tag !== 'T3.step.try') return undefined;
+      return { outcome: 'done', value: [] };
+    });
+    const effect = calls.find((c) => c.tag === 'T3.step.try')?.args[2] as Eff;
+    runSync((effect.args[0] as () => Generator<unknown, unknown, unknown>)(), (e) =>
+      e.tag === 'T3.runs' ? [] : undefined,
+    );
+    assert.deepEqual(
+      calls.filter((c) => c.tag === 'T3.runs').map((c) => c.args[0]),
+      ['running', 'waiting', 'paused', 'completed', 'stopped', 'skipped', 'cancelled'].map((status) => ({
+        workflow: 'w',
+        status,
+      })),
+    );
+  });
+});
+
 describe('perform: a start without a run id', () => {
   it('becomes a failure value', () => {
     const { g } = fakeHost();

@@ -509,6 +509,8 @@ test('nextTry is null after the owner cancelled or stopped the key, and while a 
   assert.equal(nextTry([ended], new Map([['run-a', record({ ownerCancel: true })]]), one), null);
   assert.equal(nextTry([ended], new Map([['run-a', record({ ownerStop: true })]]), one), null);
   assert.equal(nextTry([ended], new Map([['run-a', record({ stopCode: 'owner-stop' })]]), one), null);
+  // Cancelled before its first step: no record was written, and the key is still held.
+  assert.equal(nextTry([ended], new Map(), one), null);
   assert.equal(nextTry([running], new Map(), one), null);
 });
 
@@ -643,6 +645,17 @@ test('Owner cancelled before the claim: no start on the same stamp, a start on t
   };
   const second = await startOf(w, await ctxOf(w));
   assert.equal(startOps(second.ops).length, 1);
+});
+
+test('Owner cancelled before the first step: no record, and no start on the same stamp', async () => {
+  const w = readyWorld();
+  addItem(w, 2);
+  const plain = runKey({ repo: REPO, issue: 2, attempt: 1, ready: READY });
+  seedRun(w, { id: 'run-cancelled', key: plain, status: 'cancelled' });
+  const first = await startOf(w, await ctxOf(w));
+  assert.ok(!('failed' in first.result));
+  assert.deepEqual(startOps(first.ops), []);
+  assert.equal(first.result.report.find((r) => r.issue === at(2))?.reason, 'the owner cancelled or stopped it');
 });
 
 test('three Ready tasks with two slots: exactly the first two start', async () => {

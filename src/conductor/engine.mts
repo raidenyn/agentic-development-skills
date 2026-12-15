@@ -19,6 +19,7 @@ import type {
 import { decodeLedger, emptyLedger, ledgerKey, onEndAction, releaseOnCancel } from './lib/ledger.mts';
 import { patchRecordRequired, stateWriter, writeEnd } from './lib/run-record.mts';
 import { keeperResultSchema, switchResultSchema, taskResultSchema } from './lib/result.mts';
+import { RUN_STATUSES } from './lib/store.mts';
 
 /** The host globals; read only inside functions the engine calls. */
 export function host(): EngineGlobals {
@@ -146,19 +147,22 @@ function mergeRuns(pages: unknown[]): RunInfo[] {
 }
 
 /** One `T3.runs` filter; the primitive takes one status at a time. */
-function runFilter(q: RunsQuery, status: string | undefined): Record<string, unknown> {
-  const filter: Record<string, unknown> = { workflow: q.workflow };
-  if (status !== undefined) filter.status = status;
+function runFilter(q: RunsQuery, status: string): Record<string, unknown> {
+  const filter: Record<string, unknown> = { workflow: q.workflow, status };
   if (q.tag !== undefined) filter.tag = q.tag;
   if (q.keyPrefix !== undefined) filter.keyPrefix = q.keyPrefix;
   return filter;
 }
 
+/** The statuses a query asks for: the given ones, or every known status so an old unfinished run cannot drop out. */
+function queryStatuses(q: RunsQuery): string[] {
+  return q.statuses.length === 0 ? RUN_STATUSES : q.statuses;
+}
+
 /** The promise run list over one effect context: one call per status, merged. */
 function promiseRuns(g: EngineGlobals, run: (effect: any) => Promise<any>): RunsReader {
   return async (q) => {
-    const statuses = q.statuses.length === 0 ? [undefined] : q.statuses;
-    const pages = await Promise.all(statuses.map((status) => run(g.T3.runs(runFilter(q, status)))));
+    const pages = await Promise.all(queryStatuses(q).map((status) => run(g.T3.runs(runFilter(q, status)))));
     return mergeRuns(pages);
   };
 }
@@ -257,9 +261,8 @@ function* startOp(op: Extract<Op, { op: 'start' }>, { g }: EngineCtx): Generator
 /** The `runs` effect: one call per status, merged into the fields `RunInfo` keeps. */
 function runsEffect(g: EngineGlobals, op: Extract<Op, { op: 'runs' }>): unknown {
   return g.Effect.gen(function* () {
-    const statuses = op.statuses.length === 0 ? [undefined] : op.statuses;
     const pages: unknown[] = [];
-    for (const status of statuses) pages.push(yield* g.T3.runs(runFilter(op, status)));
+    for (const status of queryStatuses(op)) pages.push(yield* g.T3.runs(runFilter(op, status)));
     return mergeRuns(pages);
   });
 }

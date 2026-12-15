@@ -361,6 +361,25 @@ test('the restart gap keeps the attempts-used-up stop: step 5 comes before step 
   assert.equal(restartedRun(w), undefined);
 });
 
+test('I1: attempts used up with a running open run cancels it and reports the stop', async () => {
+  const w = world();
+  w.state.readme = w.state.readme.replace('model.switch:', 'maxAttempts: 1\nmodel.switch:');
+  seed(w, [claimed()]);
+  threadIn(w, 'thread-1', KEY, { archived: true });
+  const open = runIn(w, { status: 'running', end: null });
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [readOf(board, { runs: [open], thread: showOf(w, 'thread-1') })]);
+
+  await driven(w, restartGate(ctx, board.items[0]!));
+
+  assert.equal(open.status, 'cancelled');
+  assert.deepEqual(open.end, { outcome: 'cancelled', reason: 'project-conductor stopped nonce-1' });
+  assert.deepEqual(w.state.item.issue.labels, [BLOCKED]);
+  assert.match(commentsOf(w).at(-1)?.body ?? '', /Step: Restart\.\nReason: attempts used up: 1 of 1/);
+  assert.equal(ctx.reports?.[0]?.outcome, 'stopped');
+  assert.equal(ctx.reports?.[0]?.reason, 'attempts used up: 1 of 1');
+});
+
 test('a claimed planning item is reported as skipped by Stuck and gets no restart write', async () => {
   const w = world();
   seed(w, [claimed(ISSUE, { fields: { phase: { name: 'Planning' } } })]);
