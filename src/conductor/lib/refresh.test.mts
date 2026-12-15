@@ -439,6 +439,36 @@ test('A failed write of the new told cell lets the next tick send the same messa
   assert.equal(afterSecond?.refreshing, 'sent');
 });
 
+test('A failed send records a redacted, cut failure and no token', async () => {
+  const { w, ctx } = await setup();
+  const inner = w.deps.t3;
+  const token = 'https://user:secret-token@example.test/x';
+  w.deps.t3 = async (args, opts) => {
+    if (args[0] === 'thread' && args[1] === 'send') {
+      return {
+        code: 1,
+        stdout: '',
+        stderr: `cannot send to ${token} (${'x'.repeat(400)})`,
+        timedOut: false,
+      };
+    }
+    return inner(args, opts);
+  };
+
+  const result = await tick(w, ctx);
+
+  const step = result.journal.get(`refresh ${REPO}#${ISSUE} ${BOARD} send`) as { failed?: string };
+  assert.ok(typeof step?.failed === 'string', String(step));
+  assert.ok(step.failed.includes('t3 thread send: exit 1:'), step.failed);
+  assert.ok(step.failed.includes('[redacted]'), step.failed);
+  assert.ok(!step.failed.includes('secret-token'), step.failed);
+  assert.ok(step.failed.length < 350, String(step.failed.length));
+  assert.equal(w.sent.length, 0);
+  const record = await readRecord(w.store, RUN);
+  assert.equal(record?.refreshing, undefined);
+  assert.equal(record?.told, OLD_CELL);
+});
+
 test('A failed send leaves told and lets the next item go on', async () => {
   const w = worldWithReview();
   const first = claimed(1, { fields: { runThread: { text: 'thread-1' } } });

@@ -12,6 +12,7 @@ import type {
   ThreadShow,
   TickCtx,
 } from './conductor.types.mts';
+import { fail } from './github.mts';
 import { cellOf, loadTemplates, refreshMessage } from './messages.mts';
 import { attempt, isFailure } from './ops.mts';
 import { issueName, launchKeyOf, launchSearch } from './repair.mts';
@@ -157,7 +158,7 @@ function* sendRefresh(
       const templates = await loadTemplates(ctx.deps.readFile, ctx.deps.templatesDir);
       const text = refreshMessage(templates, base, cell === 'none' ? null : cell);
       const sent = await ctx.deps.t3(['thread', 'send', threadId, '-'], { input: text, timeoutMs: SEND_TIMEOUT_MS });
-      if (sent.code !== 0) throw new Error(`thread send failed: ${sent.stderr.trim() || `exit ${String(sent.code)}`}`);
+      if (sent.code !== 0) fail('t3 thread send', sent);
       return true;
     } catch (error) {
       await clearSending(io.store, open.id);

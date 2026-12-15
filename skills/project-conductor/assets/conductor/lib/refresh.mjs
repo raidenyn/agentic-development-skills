@@ -1,6 +1,7 @@
 // Generated from src/conductor/lib/refresh.mts by scripts/build.mts. Do not edit.
 import { readReadmeById, rereadIssue } from './board.mjs';
 import { launchOf, openRun } from './classify.mjs';
+import { fail } from './github.mjs';
 import { cellOf, loadTemplates, refreshMessage } from './messages.mjs';
 import { attempt, isFailure } from './ops.mjs';
 import { issueName, launchKeyOf, launchSearch } from './repair.mjs';
@@ -133,7 +134,7 @@ function* sendRefresh(ctx, read, open, threadId, cell, subject) {
       const templates = await loadTemplates(ctx.deps.readFile, ctx.deps.templatesDir);
       const text = refreshMessage(templates, base, cell === 'none' ? null : cell);
       const sent = await ctx.deps.t3(['thread', 'send', threadId, '-'], { input: text, timeoutMs: SEND_TIMEOUT_MS });
-      if (sent.code !== 0) throw new Error(`thread send failed: ${sent.stderr.trim() || `exit ${String(sent.code)}`}`);
+      if (sent.code !== 0) fail('t3 thread send', sent);
       return true;
     } catch (error) {
       await clearSending(io.store, open.id);
