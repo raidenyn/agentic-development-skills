@@ -148,6 +148,8 @@ function listOwnThread(w: RunWorld, unreadable = false): void {
     providerInstanceId: 'claudeAgent',
     model: 'claude-opus-5-5',
     activeRunId: null,
+    lastActivityAt: null,
+    newestTurn: null,
     pendingRequestCount: 0,
     pendingBackgroundTasks: [],
   };

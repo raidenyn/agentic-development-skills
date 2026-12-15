@@ -904,9 +904,23 @@ test('an idle thread past the limit is restarted by the tick, which starts the r
   item.fields.attempt = { number: 1 };
   item.fields.runPhase = { name: 'implement' };
   item.fields.runThread = { text: 'thread-1' };
+  // The claimed branch, its remote head and the one change folder the branch adds.
+  item.issue.linkedBranches = ['feat/1-greet'];
+  w.state.heads['feat/1-greet'] = 'sha-greet';
+  w.state.compare['feat/1-greet'] = {
+    aheadBy: 1,
+    files: [{ filename: 'openspec/changes/greet/proposal.md', status: 'added' }],
+    mergeBase: 'sha-base',
+  };
   w.threads.set(
     'thread-1',
-    fakeThread({ id: 'thread-1', title: `${repo(w)}#1 attempt 1`, branch: 'feat/1-greet', status: 'idle' }),
+    fakeThread({
+      id: 'thread-1',
+      title: `${repo(w)}#1 attempt 1`,
+      branch: 'feat/1-greet',
+      status: 'idle',
+      activity: ['2026-12-13T05:00:00.000Z'],
+    }),
   );
   // The thread's run is in an agent turn whose newest activity is two hours old.
   w.runs.set('run-old', {
@@ -942,4 +956,52 @@ test('an idle thread past the limit is restarted by the tick, which starts the r
   assert.equal(w.threads.get('thread-1')?.archived, true);
   assert.equal(w.runs.get('run-old')?.status, 'cancelled');
   assert.match(end.results[0]?.notes.join('\n') ?? '', /restart .* attempt 2: restarted/);
+});
+
+test('a dead thread with no keeper folder starts no restart, and Start still runs', async () => {
+  const w = world();
+  // The restart gap: the keeper folder this server's projects are listed in is gone.
+  w.store.values.delete(KEEPER_KEY);
+  w.state.readme = README.replace('conductor: server:env-1', 'conductor: server:env-1\nmaxParallel: 2');
+  const item = w.state.item;
+  item.issue.body = '<!-- task: o/rfc/1 -->';
+  item.issue.assignees = ['agent-bot'];
+  item.fields.status = { name: 'In progress', updatedAt: READY_STAMP };
+  item.fields.attempt = { number: 1 };
+  item.fields.runPhase = { name: 'implement' };
+  item.fields.runThread = { text: 'thread-1' };
+  w.threads.set(
+    'thread-1',
+    fakeThread({
+      id: 'thread-1',
+      title: `${repo(w)}#1 attempt 1`,
+      branch: 'feat/1-greet',
+      activity: ['2026-12-13T05:00:00.000Z'],
+    }),
+  );
+  w.runs.set('run-old', {
+    id: 'run-old',
+    workflow: TASK_WORKFLOW,
+    key: `${repo(w)}#1 attempt 1 ready ${READY_STAMP}`,
+    title: `${repo(w)}#1 attempt 1`,
+    status: 'running',
+    tags: [boardUrl(w)],
+    startedAt: '2026-12-13T05:00:00.000Z',
+    end: null,
+  });
+  w.state.boards[0]!.items.push(readyItem(2));
+
+  const results = await driveOne(w, { trigger: 'timer' });
+
+  // No restart write for the dead item, and Start launched the other Ready task on the same tick.
+  assert.equal(item.fields.attempt?.number, 1);
+  assert.equal(item.fields.runThread?.text, 'thread-1');
+  assert.deepEqual(item.issue.labels, []);
+  assert.equal(w.runs.get('run-old')?.status, 'running');
+  assert.equal(w.runs.size, 2);
+  assert.deepEqual(
+    results[0]?.start?.started.map((line) => line.issue),
+    [`${repo(w)}#2`],
+  );
+  assert.match(results[0]?.notes.join('\n') ?? '', /no keeper project/);
 });

@@ -57,6 +57,8 @@ const show = (over: Partial<ThreadShow> = {}): ThreadShow => ({
   providerInstanceId: 'a',
   model: 'b',
   activeRunId: null,
+  lastActivityAt: null,
+  newestTurn: null,
   pendingBackgroundTasks: 0,
   pendingRequestCount: 0,
   messages: [

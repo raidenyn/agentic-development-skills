@@ -8,8 +8,9 @@ import { parseArgs } from 'node:util';
 import { commandCaller } from './lib/github.mts';
 import type { CliDeps } from './lib/conductor.types.mts';
 import { check, install, recordKeeper, remove, startPayload, workflowsDir } from './lib/install.mts';
-import { startRun, TICK_WORKFLOW, t3Home } from './lib/server.mts';
-import { handTickKey } from './tick.mts';
+import { runView, startRun, TICK_WORKFLOW, t3Home } from './lib/server.mts';
+import { handTickKey, restartLine } from './tick.mts';
+import type { BoardResult, RestartReport } from './lib/conductor.types.mts';
 import { secretPath } from './lib/webhook.mts';
 
 const USAGE =
@@ -19,6 +20,11 @@ const GH_TIMEOUT_MS = 60_000;
 const T3_TIMEOUT_MS = 30_000;
 /** The shortest value `secret --stdin` stores, as the spec's "at least 32 characters" says. */
 const SECRET_MIN = 32;
+/** How long `restart` waits outside any lock for the restart to finish: ten one-minute polls. */
+const RESTART_WAIT_MINUTES = 10;
+const RESTART_POLL_MS = 60_000;
+/** The statuses of a run that has ended. */
+const ENDED = ['completed', 'stopped', 'skipped', 'cancelled'];
 
 /** The parsed command line: `--dir <d>` and the other string options, and the flags. */
 type Values = Record<string, string | boolean | undefined>;
@@ -89,9 +95,48 @@ function restartRequest(positionals: string[]): { repo: string; issue: number; a
   return { repo: match[1]!, issue: Number(match[2]), attempt };
 }
 
+/** A run id in a `workflow start` answer: its last word. */
+function runIdOf(stdout: string): string {
+  return stdout.trim().split(/\s+/).at(-1) ?? '';
+}
+
+/** The board results a finished tick recorded, or null while its run has not ended or its result cannot be read. */
+async function finishedTick(deps: CliDeps, runId: string): Promise<BoardResult[] | null> {
+  try {
+    const view = await runView(deps.t3, runId);
+    if (!ENDED.includes(view.status)) return null;
+    return Array.isArray(view.result) ? (view.result as BoardResult[]) : [];
+  } catch {
+    return null;
+  }
+}
+
+/** The command that makes this restart again, as the reports print it. */
+function commandOf(board: string, request: { repo: string; issue: number; attempt: number }): string {
+  return `cli.mjs restart --board ${board} ${request.repo}#${request.issue} attempt ${request.attempt}`;
+}
+
+/** The final report the tick recorded for the item: its restart line, or the absence of one. */
+function printFinal(
+  deps: CliDeps,
+  results: BoardResult[],
+  board: string,
+  request: { repo: string; issue: number; attempt: number },
+): void {
+  const report = results.map((result) => result.restart).find((found): found is RestartReport => found !== undefined);
+  if (report !== undefined) {
+    deps.out(restartLine(report));
+    return;
+  }
+  deps.out(
+    `restart ${request.repo}#${request.issue} attempt ${request.attempt}: the tick reports nothing for this item; ${commandOf(board, request)}`,
+  );
+}
+
 /**
  * `restart`: a tick for the board with the owner's restart request as its hint, under a fresh hand key. The tick makes
- * the restart's writes inside the board's lock; this command prints what the server answered.
+ * the restart's writes inside the board's lock; this command waits, outside any lock, up to ten minutes for the tick's
+ * final restart report and prints it, or a report marked pending that names the run.
  */
 async function runRestart(values: Values, positionals: string[], deps: CliDeps): Promise<number> {
   const board = values.board;
@@ -111,7 +156,22 @@ async function runRestart(values: Values, positionals: string[], deps: CliDeps):
     deps.err(`the tick could not be started: ${r.stderr.trim() || `exit ${r.code}`}`);
     return 1;
   }
-  deps.out(r.stdout.trim());
+  const runId = runIdOf(r.stdout);
+  if (runId === '') {
+    deps.out(r.stdout.trim());
+    return 0;
+  }
+  for (let minute = 0; minute <= RESTART_WAIT_MINUTES; minute++) {
+    const results = await finishedTick(deps, runId);
+    if (results !== null) {
+      printFinal(deps, results, board, request);
+      return 0;
+    }
+    if (minute < RESTART_WAIT_MINUTES) await deps.sleep(RESTART_POLL_MS);
+  }
+  deps.out(
+    `restart ${request.repo}#${request.issue} attempt ${request.attempt}: pending, the tick run ${runId} has not finished; ${commandOf(board, request)}`,
+  );
   return 0;
 }
 
@@ -289,6 +349,7 @@ function realCliDeps(): CliDeps {
     now: () => new Date(),
     random: () => randomBytes(32),
     stdin: readStdin,
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   };
 }
 

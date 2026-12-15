@@ -62,7 +62,7 @@ The engine probes and both spikes ran on this server before this list was writte
 - [x] 7.1 `lib/stuck.mts`: the 60 minute idle limit, the exemptions, an open run whose thread is missing or archived, claims without a run through Repair.
 - [x] 7.2 `lib/restart.mts`: the gate, once per attempt, admission before the first write, steps 1 to 10 with the purpose `restart` and the 10 minute wait, the start of the restart run; step 3 waits at most 10 minutes until the cancelled run has ended and its thread is no longer `running`; a thread still running with no run to end and none cancelled in step 3 is interrupted first, waited for and then archived; the archive uses the helper turn of 5.3a and is read back; when the wait runs out the restart stops after step 2 with `blocked` kept. A gate stop or a Repair stop on an item whose run is open first records the purpose `stopped` and cancels the run, guarded, then writes the stop; test: attempts used up with a run in an agent turn. One test per requirement of the proposal's Stuck and restart list.
 - [x] 7.3 The restart-state table: the reads, the replacement candidates, rows 1 to 6, Attempt still `n-1`, the step-14 decision with label events recorded in `restart/<restart comment id>`, takeovers before and during the restart.
-- [ ] 7.4 `cli.mjs restart --board <url> <repo>#<issue> attempt <n>`: the tick with the request, the wait of at most 10 minutes, the final or pending report.
+- [x] 7.4 `cli.mjs restart --board <url> <repo>#<issue> attempt <n>`: the tick with the request, the wait of at most 10 minutes, the final or pending report.
 
 ## 8. Notices, status, controls, triggers
 

@@ -7,6 +7,7 @@ import {
   claimEntries,
   environmentId,
   pauseOf,
+  runView,
   startRun,
   t3Home,
   threadShow,
@@ -172,4 +173,47 @@ test('startRun passes the input as one argument and returns trimmed stdout', asy
   assert.equal(await startRun(t3, input, 'k1'), 'run abc started');
   assert.equal(t3.calls[0], `workflow start project-conductor-task --input ${JSON.stringify(input)} --key k1`);
   await assert.rejects(startRun(fakeCaller([[/./, { code: 1 }]]), input, 'k'), CommandError);
+});
+
+test('threadShow reads the thread’s newest activity and its newest turn, never its own updatedAt', async () => {
+  const shown = {
+    thread: {
+      threadId: 'thread-1',
+      title: 'o/r#1 attempt 1',
+      archived: false,
+      status: 'idle',
+      updatedAt: '2026-12-13T07:00:00Z',
+      activity: [{ createdAt: '2026-12-13T05:00:00Z' }, { createdAt: '2026-12-13T06:30:00Z' }],
+      turns: [
+        { status: 'done', startedAt: '2026-12-13T04:00:00Z', endedAt: '2026-12-13T04:10:00Z' },
+        { status: 'failed', startedAt: '2026-12-13T06:40:00Z', endedAt: '2026-12-13T06:45:00Z' },
+      ],
+    },
+    messages: [],
+  };
+  const show = await threadShow(
+    fakeCaller([[/^thread show thread-1 --json --messages 4$/, { stdout: JSON.stringify(shown) }]]),
+    'thread-1',
+  );
+  assert.equal(show.lastActivityAt, '2026-12-13T06:45:00Z');
+  assert.equal(show.newestTurn, 'failed');
+});
+
+test('threadShow reads a turn list without times and reports no activity for it', async () => {
+  const shown = {
+    thread: { threadId: 'thread-1', title: 't', archived: false, turns: [{ status: 'running' }] },
+    messages: [],
+  };
+  const show = await threadShow(fakeCaller([[/./, { stdout: JSON.stringify(shown) }]]), 'thread-1');
+  assert.equal(show.lastActivityAt, null);
+  assert.equal(show.newestTurn, 'running');
+});
+
+test('runView reads a run’s status and its recorded result', async () => {
+  const t3 = fakeCaller([
+    [/^workflow show run-1 --json$/, { stdout: JSON.stringify({ status: 'completed', result: [{ board: 'b' }] }) }],
+    [/^workflow show run-2 --json$/, { stdout: JSON.stringify({ status: 'running' }) }],
+  ]);
+  assert.deepEqual(await runView(t3, 'run-1'), { status: 'completed', result: [{ board: 'b' }] });
+  assert.deepEqual(await runView(t3, 'run-2'), { status: 'running', result: null });
 });

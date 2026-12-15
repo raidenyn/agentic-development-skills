@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   boardWorld,
+  carePr,
   driveBoard,
   fakeThread,
   type BoardWorld,
@@ -39,6 +40,13 @@ function world(over: { maxParallel?: number; boardThread?: string } = {}): Board
   w.state.readme = `<!-- project-conductor -->\n\`\`\`text\n${lines.join('\n')}\n\`\`\``;
   w.store.values.set(KEEPER, { folder: '/keeper' });
   w.store.values.set(`${PROJECT}${REPO}`, { folder: '/work/r' });
+  // The claimed branch of the fixture, its remote head and the one change folder the branch adds.
+  w.state.heads['feat/1-task'] = 'sha-branch';
+  w.state.compare['feat/1-task'] = {
+    aheadBy: 1,
+    files: [{ filename: 'openspec/changes/greet/proposal.md', status: 'added' }],
+    mergeBase: 'sha-base',
+  };
   return w;
 }
 
@@ -46,7 +54,13 @@ function world(over: { maxParallel?: number; boardThread?: string } = {}): Board
 function claimed(n = ISSUE, over: FakeItemOver = {}): FakeItem {
   return fakeItem(n, {
     ...over,
-    issue: { author: 'o', body: `<!-- task: o/rfc/${n} -->`, assignees: [AGENT], ...over.issue },
+    issue: {
+      author: 'o',
+      body: `<!-- task: o/rfc/${n} -->`,
+      assignees: [AGENT],
+      linkedBranches: ['feat/1-task'],
+      ...over.issue,
+    },
     fields: {
       status: { name: 'In progress', updatedAt: READY },
       attempt: { number: 1 },
@@ -79,9 +93,26 @@ function runIn(w: BoardWorld, over: Partial<FakeRun> = {}): FakeRun {
   return stored;
 }
 
-/** A thread of the world; idle and live unless `over` says otherwise. */
+/** A thread of the world; idle, live and last active two hours ago unless `over` says otherwise. */
+const OLD_ACTIVITY = '2026-12-13T05:00:00.000Z';
 function threadIn(w: BoardWorld, id: string, title: string, over = {}): void {
-  w.threads.set(id, fakeThread({ id, title, branch: 'feat/1-task', ...over }));
+  w.threads.set(id, fakeThread({ id, title, branch: 'feat/1-task', activity: [OLD_ACTIVITY], ...over }));
+}
+
+/** The newest of the thread's activity items and turn times, as `t3 thread show` reports them. */
+function activityOf(t: { activity?: string[]; turns?: { startedAt?: string; endedAt?: string }[] }): string | null {
+  const times = [
+    ...(t.activity ?? []),
+    ...(t.turns ?? []).flatMap((turn) => [turn.startedAt ?? '', turn.endedAt ?? '']),
+  ].filter((at) => at !== '' && Number.isFinite(Date.parse(at)));
+  return times.length === 0 ? null : times.sort().at(-1)!;
+}
+
+/** The state of a thread's newest turn, as the tool's read maps it. */
+function newestTurnOf(t: {
+  turns?: { status: 'done' | 'failed' | 'running' | 'stopped' }[];
+}): ThreadShow['newestTurn'] {
+  return t.turns?.at(-1)?.status ?? null;
 }
 
 /** The thread as `t3 thread show` reports it, for a tick read the test builds itself. */
@@ -99,6 +130,8 @@ function showOf(w: BoardWorld, id: string): ThreadShow {
     providerInstanceId: t.providerInstanceId,
     model: t.model,
     activeRunId: t.activeRunId,
+    lastActivityAt: activityOf(t),
+    newestTurn: newestTurnOf(t),
     pendingBackgroundTasks: t.pendingBackgroundTasks ?? 0,
     pendingRequestCount: t.pendingRequestCount ?? 0,
     messages: [],
@@ -216,7 +249,7 @@ test('Automatic restart: a dead thread in implement makes steps 1 to 10 and star
   // The label and the restart comment, the claim reset, and the run started with the resume phase.
   assert.deepEqual(w.state.item.issue.labels, [BLOCKED]);
   const comment = commentsOf(w)[0]!;
-  assert.equal(comment.body, `${RESTART_HEAD}\nAttempt: 2\nPrevious thread: thread-1\nReason: error`);
+  assert.equal(comment.body, `${RESTART_HEAD}\nAttempt: 2\nPrevious thread: thread-1\nReason: stuck`);
   assert.equal(w.state.item.fields.attempt?.number, 2);
   assert.equal(w.state.item.fields.runPhase?.name, 'implement');
   assert.equal(w.state.item.fields.runThread, null);
@@ -232,7 +265,7 @@ test('Automatic restart: a dead thread in implement makes steps 1 to 10 and star
     project: '/work/r',
     resume: 'implement',
     restart: comment.id,
-    branch: 'feat/1-task-1',
+    branch: 'feat/1-task',
     admittedBy: 'run-1',
   });
   void report;
@@ -333,12 +366,15 @@ test('a claimed planning item is reported as skipped by Stuck and gets no restar
   threadIn(w, 'thread-1', KEY);
   runIn(w);
   const board = await boardOf(w);
-  const ctx = ctxFor(w, board, [readOf(board, { thread: showOf(w, 'thread-1') })]);
+  const ctx = ctxFor(w, board, [readOf(board, { runs: [runIn(w)], thread: showOf(w, 'thread-1') })]);
+  const gated: string[] = [];
+  ctx.gate = (entry) => recordGate(entry, gated);
 
   await driven(w, stuckAndRestart(ctx));
 
   assert.deepEqual(w.gh.writes(), []);
   assert.equal(w.runs.size, 1);
+  assert.deepEqual(gated, []);
   assert.equal(ctx.reports?.length, 0);
   assert.match(ctx.notes?.join('\n') ?? '', /skipped by Stuck/);
 });
@@ -472,17 +508,16 @@ test('Old run does not end: the claim is not reset and the report names the rest
   const board = await boardOf(w);
   const ctx = ctxFor(w, board, [readOf(board, { runs: [open], thread: showOf(w, 'thread-1') })]);
 
-  await driven(w, restartGate(ctx, board.items[0]!));
+  const report = await driven(w, restart(ctx, board.items[0]!, 2, 'owner'));
 
   assert.equal(w.state.item.fields.attempt?.number, 1);
   assert.equal(w.state.item.fields.runThread?.text, 'thread-1');
   assert.deepEqual(w.state.item.issue.assignees, [AGENT]);
   assert.deepEqual(w.state.item.issue.labels, [BLOCKED]);
   assert.equal(restartedRun(w), undefined);
-  const report = ctx.reports?.[0];
-  assert.equal(report?.outcome, 'stopped');
-  assert.match(report?.reason ?? '', /did not end within 10 minutes/);
-  assert.equal(report?.command, `cli.mjs restart --board ${BOARD} ${REPO}#${ISSUE} attempt 2`);
+  assert.equal(report.outcome, 'stopped');
+  assert.match(report.reason ?? '', /did not end within 10 minutes/);
+  assert.equal(report.command, `cli.mjs restart --board ${BOARD} ${REPO}#${ISSUE} attempt 2`);
 });
 
 test('Ended run, thread still running: the thread is interrupted, waited for and archived', async () => {
@@ -498,7 +533,7 @@ test('Ended run, thread still running: the thread is interrupted, waited for and
   const board = await boardOf(w);
   const ctx = ctxFor(w, board, [readOf(board, { runs: [], thread: showOf(w, 'thread-1') })]);
 
-  await driven(w, restartGate(ctx, board.items[0]!));
+  await driven(w, restart(ctx, board.items[0]!, 2, 'owner'));
 
   assert.equal(calls.length, 2, calls.join(', '));
   assert.match(calls[0]!, /interrupt turn$/);
@@ -516,13 +551,13 @@ test('a thread still running after its interrupt stops the restart after step 2'
   const board = await boardOf(w);
   const ctx = ctxFor(w, board, [readOf(board, { runs: [], thread: showOf(w, 'thread-1') })]);
 
-  await driven(w, restartGate(ctx, board.items[0]!));
+  const report = await driven(w, restart(ctx, board.items[0]!, 2, 'owner'));
 
   assert.equal(w.state.item.fields.attempt?.number, 1);
   assert.equal(w.state.item.fields.runThread?.text, 'thread-1');
   assert.deepEqual(w.state.item.issue.labels, [BLOCKED]);
   assert.equal(restartedRun(w), undefined);
-  assert.match(ctx.reports?.[0]?.reason ?? '', /still running after the interrupt/);
+  assert.match(report.reason ?? '', /still running after the interrupt/);
 });
 
 test('Owner restart with the board full: no write and no free slot', async () => {
@@ -589,6 +624,7 @@ test('Tick kept the label: a newer stop keeps blocked and the decision is record
     createdAt: '2026-12-13T06:10:00Z',
   };
   w.state.item.fields.runThread = { text: 'thread-2' };
+  w.state.issueComments[`${REPO}#${ISSUE}`] = [restartComment, done, stop];
   const board = await boardOf(w);
   const read1 = readOf(board, {
     comments: [restartComment, done, stop],
@@ -746,31 +782,36 @@ test('the Run thread write is refused when another thread was recorded meanwhile
   assert.equal(commentsOf(w).length, 0);
 });
 
-test('the completion comment is skipped when it is already on the issue', async () => {
+test('the completion comment is skipped when another writer posted it before the step', async () => {
   const w = world();
   seed(w, [claimed(ISSUE, { fields: { attempt: { number: 2 } }, issue: { labels: [BLOCKED] } })]);
   w.state.item.fields.runThread = { text: 'thread-2' };
   threadIn(w, 'thread-2', `${REPO}#${ISSUE} attempt 2`);
-  const restartComment = {
-    id: 901,
-    author: AGENT,
-    body: `${RESTART_HEAD}\nAttempt: 2\nPrevious thread: thread-1\nReason: owner`,
-    createdAt: '2026-12-13T06:00:00Z',
+  const restartComment = seedRestart(w, 2);
+  // The completion comment appears after the row was read and before the completion step's own read.
+  w.state.hooks = {
+    'issue-comments': (s) => {
+      const held = s.issueComments[`${REPO}#${ISSUE}`] ?? [];
+      if (!held.some((c) => c.body.startsWith(DONE_HEAD))) {
+        s.issueComments[`${REPO}#${ISSUE}`] = [
+          ...held,
+          {
+            id: 902,
+            author: AGENT,
+            body: `${DONE_HEAD}\nAttempt: 2\nThread: thread-2`,
+            createdAt: '2026-12-13T06:10:00Z',
+          },
+        ];
+      }
+    },
   };
-  const done = {
-    id: 902,
-    author: AGENT,
-    body: `${DONE_HEAD}\nAttempt: 2\nThread: thread-2`,
-    createdAt: '2026-12-13T06:10:00Z',
-  };
-  w.state.issueComments[`${REPO}#${ISSUE}`] = [restartComment, done];
   const board = await boardOf(w);
-  const ctx = ctxFor(w, board, [readOf(board, { comments: [restartComment, done], thread: showOf(w, 'thread-2') })]);
+  const ctx = ctxFor(w, board, [readOf(board, { comments: [restartComment], thread: showOf(w, 'thread-2') })]);
 
   const report = await driven(w, restart(ctx, board.items[0]!, 2, 'owner'));
 
-  assert.equal(report.outcome, 'finished');
-  assert.equal(commentsOf(w).length, 2);
+  assert.equal(report.outcome, 'finished', JSON.stringify(report));
+  assert.equal(commentsOf(w).filter((c) => c.body.startsWith(DONE_HEAD)).length, 1);
 });
 
 test('the label decision keeps the label when the events cannot be read', async () => {
@@ -885,4 +926,742 @@ test('Search finds the replacement: "Run thread" is written from the search and 
   assert.match(commentsOf(w).at(-1)!.body, /^Run restart complete\.\nAttempt: 2\nThread: thread-2/);
   assert.deepEqual(w.state.item.issue.labels, []);
   assert.equal(w.store.values.get('project-conductor/restart/901'), 'removed');
+});
+
+// ---- the review round: competing decisions, guards and every row ----
+
+/** A takeover record the agent posted for `attempt`, naming `runId`. */
+function takeoverComment(attempt: number, runId: string, id = 950) {
+  return {
+    id,
+    author: AGENT,
+    body: `Taken over by the owner.\nAttempt: ${attempt}.\nRun: ${runId}.`,
+    createdAt: STAMP,
+  };
+}
+
+/** One restart comment for `attempt`, seeded in the world's issue as well as the tick's read. */
+function seedRestart(w: BoardWorld, attempt: number, id = 901) {
+  const comment = {
+    id,
+    author: AGENT,
+    body: `${RESTART_HEAD}\nAttempt: ${attempt}\nPrevious thread: thread-1\nReason: owner`,
+    createdAt: '2026-12-13T06:00:00Z',
+  };
+  w.state.issueComments[`${REPO}#${ISSUE}`] = [...(w.state.issueComments[`${REPO}#${ISSUE}`] ?? []), comment];
+  return comment;
+}
+
+/** The start op of a drive, when there is one. */
+function startOf(ops: Op[]): Extract<Op, { op: 'start' }> | undefined {
+  return ops.find((op) => op.op === 'start') as Extract<Op, { op: 'start' }> | undefined;
+}
+
+/** The names of the script the drive ran, for an order the ops must keep. */
+const namesOf = (w: BoardWorld): string[] => w.cos.get('script-1')?.names ?? [];
+
+test('Critical 1: a takeover that appears after the tick began stops the restart before the claim reset', async () => {
+  const w = world();
+  seed(w, [claimed()]);
+  threadIn(w, 'thread-1', KEY);
+  runIn(w);
+  keeperScript(w, [], () => {
+    w.threads.get('thread-1')!.archived = true;
+  });
+  // The competing takeover is posted while step 2's comment is read back, before the old thread is stopped.
+  let served = 0;
+  w.state.hooks = {
+    'issue-comments': (s) => {
+      served += 1;
+      if (served === 1) {
+        s.issueComments[`${REPO}#${ISSUE}`] = [
+          ...(s.issueComments[`${REPO}#${ISSUE}`] ?? []),
+          takeoverComment(2, 'run-x'),
+        ];
+      }
+    },
+  };
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [readOf(board, { runs: [], thread: showOf(w, 'thread-1') })]);
+
+  const { ops } = await drivenWith(w, restartGate(ctx, board.items[0]!));
+
+  assert.equal(w.state.item.fields.attempt?.number, 1);
+  assert.deepEqual(w.state.item.issue.labels, [BLOCKED]);
+  assert.equal(startOf(ops), undefined);
+  assert.equal(w.runs.size, 1);
+  assert.match(ctx.reports?.[0]?.reason ?? '', /takeover/i);
+});
+
+test('Critical 2: an open old run is ended even when its thread is already gone', async () => {
+  const w = world();
+  seed(w, [claimed()]);
+  const open = runIn(w, { id: 'run-old', status: 'running', end: null });
+  keeperScript(w, []);
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [readOf(board, { runs: [open], thread: 'archived' })]);
+
+  await driven(w, restartGate(ctx, board.items[0]!));
+
+  assert.equal(w.runs.get('run-old')?.status, 'cancelled');
+  assert.ok(restartedRun(w), 'the restart did not go on');
+  assert.equal(w.state.item.fields.attempt?.number, 2);
+});
+
+test('Critical 3: the owner’s restart refuses an attempt the board’s Attempt cannot reach', async () => {
+  const w = world();
+  seed(w, [claimed()]);
+  threadIn(w, 'thread-1', KEY);
+  runIn(w);
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [readOf(board, { thread: showOf(w, 'thread-1') })]);
+
+  const report = await driven(w, restart(ctx, board.items[0]!, 9, 'owner'));
+
+  assert.equal(report.outcome, 'reported');
+  assert.match(report.reason ?? '', /Attempt 9|attempt 9/);
+  assert.deepEqual(w.gh.writes(), []);
+  assert.equal(restartedRun(w), undefined);
+  assert.equal(w.state.item.fields.attempt?.number, 1);
+});
+
+test('Critical 3: the owner’s restart refuses an attempt beyond maxAttempts', async () => {
+  const w = world();
+  w.state.readme = w.state.readme.replace('model.switch:', 'maxAttempts: 2\nmodel.switch:');
+  seed(w, [claimed()]);
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [readOf(board, { thread: 'archived' })]);
+
+  const report = await driven(w, restart(ctx, board.items[0]!, 3, 'owner'));
+
+  assert.equal(report.outcome, 'reported');
+  assert.match(report.reason ?? '', /maxAttempts/);
+  assert.deepEqual(w.gh.writes(), []);
+});
+
+test('Critical 3: the owner’s restart leaves a planning item alone', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { fields: { phase: { name: 'Planning' } } })]);
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [readOf(board, { thread: 'archived' })]);
+
+  const report = await driven(w, restart(ctx, board.items[0]!, 2, 'owner'));
+
+  assert.equal(report.outcome, 'reported');
+  assert.match(report.reason ?? '', /item run/i);
+  assert.deepEqual(w.gh.writes(), []);
+});
+
+test('Critical 3: the owner’s restart is refused by the repository’s gap', async () => {
+  const w = world();
+  seed(w, [claimed()]);
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [readOf(board, { thread: 'archived' })]);
+  ctx.repoGaps = [{ repo: REPO, gaps: ['no project'] }];
+  ctx.gapped = [REPO];
+
+  const report = await driven(w, restart(ctx, board.items[0]!, 2, 'owner'));
+
+  assert.equal(report.outcome, 'reported');
+  assert.match(report.reason ?? '', /no project/);
+  assert.deepEqual(w.gh.writes(), []);
+});
+
+test('Critical 4: a failed launch-key search after the reset stops the restart without launching', async () => {
+  const w = world();
+  seed(w, [claimed()]);
+  threadIn(w, 'thread-1', KEY);
+  runIn(w);
+  keeperScript(w, [], () => {
+    w.threads.get('thread-1')!.archived = true;
+  });
+  // Only the repository's own search fails; the keeper's project check still answers.
+  const inner = w.deps.t3;
+  w.deps.t3 = (async (args: readonly string[], opts?: { input?: string }) =>
+    args.join(' ') === `thread list --project /work/r --json`
+      ? { code: 1, stdout: '', stderr: 'search failed', timedOut: false }
+      : inner(args, opts)) as never;
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [readOf(board, { runs: [], thread: showOf(w, 'thread-1') })]);
+
+  await driven(w, restartGate(ctx, board.items[0]!));
+
+  assert.equal(w.state.item.fields.attempt?.number, 2);
+  assert.equal(restartedRun(w), undefined);
+  assert.match(ctx.reports?.[0]?.reason ?? '', /search failed/);
+});
+
+test('Critical 5: step 1 rejudges the thread and refuses once it works again', async () => {
+  const w = world();
+  seed(w, [claimed()]);
+  threadIn(w, 'thread-1', KEY);
+  runIn(w);
+  // The thread starts a turn while the restart is about to write its first label.
+  w.state.hooks = {
+    reread: () => {
+      w.threads.get('thread-1')!.activity = ['2026-12-13T06:59:00Z'];
+    },
+  };
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [readOf(board, { runs: [], thread: showOf(w, 'thread-1') })]);
+
+  await driven(w, restartGate(ctx, board.items[0]!));
+
+  assert.deepEqual(w.gh.writes(), []);
+  assert.deepEqual(commentsOf(w), []);
+  assert.match(ctx.reports?.[0]?.reason ?? '', /works again/);
+});
+
+test('Critical 5: step 2 does not write a second restart comment', async () => {
+  const w = world();
+  seed(w, [claimed()]);
+  threadIn(w, 'thread-1', KEY);
+  runIn(w);
+  keeperScript(w, [], () => {
+    w.threads.get('thread-1')!.archived = true;
+  });
+  // Another tick writes the restart comment between row 1 and step 2.
+  w.state.hooks = {
+    'issue-comments': (s) => {
+      const held = s.issueComments[`${REPO}#${ISSUE}`] ?? [];
+      if (!held.some((c) => c.body.startsWith(RESTART_HEAD))) {
+        s.issueComments[`${REPO}#${ISSUE}`] = [...held, seedRestartBody()];
+      }
+    },
+  };
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [readOf(board, { runs: [], thread: showOf(w, 'thread-1') })]);
+
+  await driven(w, restartGate(ctx, board.items[0]!));
+
+  const restarts = commentsOf(w).filter((c) => c.body.startsWith(RESTART_HEAD));
+  assert.equal(restarts.length, 1, JSON.stringify(commentsOf(w)));
+});
+
+/** The body another tick's restart comment for attempt 2 has. */
+function seedRestartBody() {
+  return {
+    id: 901,
+    author: AGENT,
+    body: `${RESTART_HEAD}\nAttempt: 2\nPrevious thread: thread-1\nReason: owner`,
+    createdAt: '2026-12-13T06:30:00Z',
+  };
+}
+
+test('Critical 5: step 8 refuses to overwrite a Status the owner changed', async () => {
+  const w = world();
+  seed(w, [claimed()]);
+  threadIn(w, 'thread-1', KEY);
+  runIn(w);
+  keeperScript(w, [], () => {
+    w.threads.get('thread-1')!.archived = true;
+  });
+  // The owner moves the item to Done after the Attempt write and before the Status write.
+  let edits = 0;
+  w.state.hooks = {
+    'item-edit': () => {
+      edits += 1;
+      if (edits === 2) w.state.item.fields.status = { name: 'Done', updatedAt: STAMP };
+    },
+  };
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [readOf(board, { runs: [], thread: showOf(w, 'thread-1') })]);
+
+  await driven(w, restartGate(ctx, board.items[0]!));
+
+  assert.equal(w.state.item.fields.status?.name, 'Done');
+  assert.equal(restartedRun(w), undefined);
+  assert.match(ctx.reports?.[0]?.reason ?? '', /refused|no longer holds/i);
+});
+
+test('Critical 5: step 10 refuses to overwrite a branch another writer linked', async () => {
+  const w = world();
+  seed(w, [claimed()]);
+  threadIn(w, 'thread-1', KEY);
+  runIn(w);
+  keeperScript(w, [], () => {
+    w.threads.get('thread-1')!.archived = true;
+  });
+  // Someone links another branch while the claim is being reset: the assign step goes before step 10.
+  w.state.hooks = {
+    'issue-edit': (s) => {
+      if (s.item.issue.assignees.includes(AGENT)) {
+        s.item.issue.linkedBranches = ['feat/other'];
+        s.heads['feat/other'] = 'sha-main';
+      }
+    },
+  };
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [readOf(board, { runs: [], thread: showOf(w, 'thread-1') })]);
+
+  await driven(w, restartGate(ctx, board.items[0]!));
+
+  assert.equal(restartedRun(w), undefined);
+  assert.deepEqual(w.state.item.issue.linkedBranches, ['feat/other']);
+});
+
+test('Critical 5: the completion comment is refused when the fresh claim is not the restart’s', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { fields: { attempt: { number: 2 } }, issue: { labels: [BLOCKED] } })]);
+  w.state.item.fields.runThread = { text: 'thread-2' };
+  threadIn(w, 'thread-2', `${REPO}#${ISSUE} attempt 2`);
+  const restartComment = seedRestart(w, 2);
+  // The Run thread changes between the thread write and the completion comment.
+  let reads = 0;
+  w.state.hooks = {
+    reread: () => {
+      reads += 1;
+      if (reads === 2) w.state.item.fields.runThread = { text: 'thread-9' };
+    },
+  };
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [readOf(board, { comments: [restartComment], thread: showOf(w, 'thread-2') })]);
+
+  const report = await driven(w, restart(ctx, board.items[0]!, 2, 'owner'));
+
+  assert.equal(report.outcome, 'stopped');
+  assert.equal(commentsOf(w).filter((c) => c.body.startsWith(DONE_HEAD)).length, 0);
+});
+
+test('Critical 5: the label decision rechecks its facts in the removal step', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { fields: { attempt: { number: 2 } }, issue: { labels: [BLOCKED] } })]);
+  w.state.item.fields.runThread = { text: 'thread-2' };
+  threadIn(w, 'thread-2', `${REPO}#${ISSUE} attempt 2`);
+  const comment = seedRestart(w, 2);
+  const done = {
+    id: 902,
+    author: AGENT,
+    body: `${DONE_HEAD}\nAttempt: 2\nThread: thread-2`,
+    createdAt: '2026-12-13T06:10:00Z',
+  };
+  w.state.issueComments[`${REPO}#${ISSUE}`] = [comment, done];
+  // The removal itself fails: the decision is recorded as kept.
+  const inner = w.deps.gh;
+  w.deps.gh = (async (args: readonly string[], opts?: { input?: string }) => {
+    const line = args.join(' ');
+    return line.startsWith('issue edit') && line.includes('--remove-label')
+      ? { code: 1, stdout: '', stderr: 'removal failed', timedOut: false }
+      : inner(args, opts);
+  }) as never;
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [readOf(board, { comments: [comment, done], thread: showOf(w, 'thread-2') })]);
+
+  const report = await driven(w, restart(ctx, board.items[0]!, 2, 'owner'));
+
+  assert.equal(report.outcome, 'finished');
+  assert.equal(w.store.values.get('project-conductor/restart/901'), 'kept');
+  const names = namesOf(w);
+  // The decision and its removal are one step, so no fact can change between them.
+  assert.ok(
+    names.some((name) => name.endsWith(' label')),
+    names.join(', '),
+  );
+  assert.ok(!names.some((name) => name.endsWith(' remove')), names.join(', '));
+});
+
+test('Important 2: an unowned running thread is interrupted before any wait, and an unreadable one stops', async () => {
+  const first = world();
+  seed(first, [claimed()]);
+  threadIn(first, 'thread-1', KEY, { status: 'running' });
+  runIn(first, { status: 'stopped' });
+  keeperScript(first, [], () => {
+    first.threads.get('thread-1')!.status = 'idle';
+    first.threads.get('thread-1')!.archived = true;
+  });
+  const board = await boardOf(first);
+  const ctx = ctxFor(first, board, [readOf(board, { runs: [], thread: showOf(first, 'thread-1') })]);
+  await driven(first, restart(ctx, board.items[0]!, 2, 'owner'));
+  const names = namesOf(first);
+  const interruptAt = names.findIndex((name) => name.includes('interrupt') && name.endsWith('turn'));
+  const sleepAt = names.findIndex((name) => name.includes('sleep'));
+  assert.ok(interruptAt >= 0, names.join(', '));
+  assert.ok(sleepAt === -1 || interruptAt < sleepAt, names.join(', '));
+  assert.equal(first.threads.get('thread-1')?.archived, true);
+
+  const second = world();
+  seed(second, [claimed()]);
+  threadIn(second, 'thread-1', KEY, { status: 'running', unreadable: true });
+  runIn(second, { status: 'stopped' });
+  keeperScript(second, []);
+  const board2 = await boardOf(second);
+  const ctx2 = ctxFor(second, board2, [readOf(board2, { runs: [], thread: 'unknown' })]);
+  const report2 = await driven(second, restart(ctx2, board2.items[0]!, 2, 'owner'));
+  assert.equal(
+    namesOf(second).some((name) => name.includes('interrupt') && name.endsWith('turn')),
+    false,
+  );
+  assert.match(report2.reason ?? '', /could not be read/);
+});
+
+test('Important 3: a fresh restart makes no launch-key search before step 10', async () => {
+  const w = world();
+  seed(w, [claimed()]);
+  threadIn(w, 'thread-1', KEY);
+  runIn(w);
+  keeperScript(w, [], () => {
+    w.threads.get('thread-1')!.archived = true;
+  });
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [readOf(board, { runs: [], thread: showOf(w, 'thread-1') })]);
+
+  await driven(w, restartGate(ctx, board.items[0]!));
+
+  const names = namesOf(w);
+  const searchAt = names.findIndex((name) => name.endsWith(' search'));
+  const step10At = names.findIndex((name) => name.endsWith(' step10'));
+  assert.ok(searchAt >= 0, names.join(', '));
+  assert.ok(step10At >= 0 && step10At < searchAt, names.join(', '));
+});
+
+test('Important 6: an implement restart with no remote head stops before its first write', async () => {
+  const w = world();
+  seed(w, [claimed()]);
+  threadIn(w, 'thread-1', KEY);
+  runIn(w);
+  keeperScript(w, []);
+  w.state.heads = {};
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [readOf(board, { runs: [], thread: showOf(w, 'thread-1') })]);
+
+  await driven(w, restartGate(ctx, board.items[0]!));
+
+  assert.deepEqual(w.gh.writes(), []);
+  assert.match(ctx.reports?.[0]?.reason ?? '', /remote head/);
+});
+
+test('Important 6: a finish does not resolve the resume model', async () => {
+  const w = world();
+  w.state.readme = w.state.readme.replace(
+    'model.implement: claudeAgent/claude-opus-5-5#high',
+    'model.implement: claudeAgent/not-a-model#high',
+  );
+  seed(w, [claimed(ISSUE, { fields: { attempt: { number: 2 } }, issue: { labels: [BLOCKED] } })]);
+  w.state.item.fields.runThread = { text: 'thread-2' };
+  threadIn(w, 'thread-2', `${REPO}#${ISSUE} attempt 2`);
+  const comment = seedRestart(w, 2);
+  const done = {
+    id: 902,
+    author: AGENT,
+    body: `${DONE_HEAD}\nAttempt: 2\nThread: thread-2`,
+    createdAt: '2026-12-13T06:10:00Z',
+  };
+  w.state.issueComments[`${REPO}#${ISSUE}`] = [comment, done];
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [readOf(board, { comments: [comment, done], thread: showOf(w, 'thread-2') })]);
+
+  const report = await driven(w, restart(ctx, board.items[0]!, 2, 'owner'));
+
+  assert.equal(report.outcome, 'finished', JSON.stringify(report));
+  assert.deepEqual(w.state.item.issue.labels, []);
+});
+
+test('Important 7: row 5 restores the claim it finds incomplete', async () => {
+  const w = world();
+  seed(w, [
+    claimed(ISSUE, {
+      issue: { assignees: [], labels: [BLOCKED] },
+      fields: {
+        attempt: { number: 1 },
+        status: { name: 'Backlog', updatedAt: READY },
+        runPhase: null,
+        runThread: null,
+      },
+    }),
+  ]);
+  threadIn(w, 'thread-2', `${REPO}#${ISSUE} attempt 2`);
+  w.state.issueComments[`${REPO}#${ISSUE}`] = [seedRestartBody()];
+  const comment = seedRestart(w, 2);
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [readOf(board, { comments: [comment], thread: showOf(w, 'thread-2') })]);
+
+  const report = await driven(w, restart(ctx, board.items[0]!, 2, 'owner'));
+
+  assert.equal(report.outcome, 'finished', JSON.stringify(report));
+  assert.equal(w.state.item.fields.attempt?.number, 2);
+  assert.equal(w.state.item.fields.status?.name, 'In progress');
+  assert.equal(w.state.item.fields.runPhase?.name, 'plan');
+  assert.deepEqual(w.state.item.issue.assignees, [AGENT]);
+  assert.equal(w.state.item.fields.runThread?.text, 'thread-2');
+});
+
+test('Important 7: row 5 replaces a stale recorded thread but keeps a live conflicting one', async () => {
+  const w = world();
+  seed(w, [
+    claimed(ISSUE, {
+      issue: { labels: [BLOCKED] },
+      fields: { attempt: { number: 2 }, runThread: { text: 'thread-9' } },
+    }),
+  ]);
+  threadIn(w, 'thread-2', `${REPO}#${ISSUE} attempt 2`);
+  const comment = seedRestart(w, 2);
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [readOf(board, { comments: [comment], thread: 'missing' })]);
+
+  const report = await driven(w, restart(ctx, board.items[0]!, 2, 'owner'));
+
+  assert.equal(report.outcome, 'finished', JSON.stringify(report));
+  assert.equal(w.state.item.fields.runThread?.text, 'thread-2');
+
+  const second = world();
+  seed(second, [
+    claimed(ISSUE, {
+      issue: { labels: [BLOCKED] },
+      fields: { attempt: { number: 2 }, runThread: { text: 'thread-9' } },
+    }),
+  ]);
+  threadIn(second, 'thread-2', `${REPO}#${ISSUE} attempt 2`);
+  threadIn(second, 'thread-9', `${REPO}#${ISSUE} attempt 2`);
+  const comment2 = seedRestart(second, 2);
+  const board2 = await boardOf(second);
+  const ctx2 = ctxFor(second, board2, [readOf(board2, { comments: [comment2], thread: showOf(second, 'thread-9') })]);
+  const report2 = await driven(second, restart(ctx2, board2.items[0]!, 2, 'owner'));
+  assert.equal(report2.outcome, 'stopped');
+  assert.equal(second.state.item.fields.runThread?.text, 'thread-9');
+});
+
+test('Important 8: the gate explains a taken-over item and records the gap beside an exhaustion stop', async () => {
+  const taken = world();
+  seed(taken, [claimed()]);
+  threadIn(taken, 'thread-1', KEY);
+  runIn(taken);
+  const board = await boardOf(taken);
+  const ctx = ctxFor(taken, board, [
+    readOf(board, { comments: [takeoverComment(1, 'run-1')], runs: [runIn(taken)], thread: showOf(taken, 'thread-1') }),
+  ]);
+  await driven(taken, restartGate(ctx, board.items[0]!));
+  assert.deepEqual(taken.gh.writes(), []);
+  assert.match(ctx.notes?.join('\n') ?? '', /taken over by the owner/);
+
+  const exhausted = world();
+  exhausted.state.readme = exhausted.state.readme.replace('model.switch:', 'maxAttempts: 1\nmodel.switch:');
+  exhausted.store.values.delete(KEEPER);
+  seed(exhausted, [claimed()]);
+  threadIn(exhausted, 'thread-1', KEY);
+  runIn(exhausted);
+  const board2 = await boardOf(exhausted);
+  const ctx2 = ctxFor(exhausted, board2, [
+    readOf(board2, { runs: [runIn(exhausted)], thread: showOf(exhausted, 'thread-1') }),
+  ]);
+  await driven(exhausted, restartGate(ctx2, board2.items[0]!));
+  assert.match(commentsOf(exhausted).at(-1)?.body ?? '', /attempts used up: 1 of 1/);
+  assert.match(ctx2.notes?.join('\n') ?? '', /no keeper project/);
+});
+
+test('Important 8: the gate writes the lost-label stop of an unfinished restart', async () => {
+  const w = world();
+  seed(w, [claimed()]);
+  threadIn(w, 'thread-1', KEY);
+  runIn(w);
+  const comment = seedRestart(w, 2);
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [
+    readOf(board, { comments: [comment], runs: [runIn(w)], thread: showOf(w, 'thread-1') }),
+  ]);
+
+  await driven(w, restartGate(ctx, board.items[0]!));
+
+  const stop = commentsOf(w).at(-1)!;
+  assert.match(stop.body, /Step: Restart\.\nReason: the restart of attempt 2 is unfinished/);
+});
+
+test('Important 9: the owner’s restart and its failure each send one notice', async () => {
+  const success = world({ boardThread: 'thread-a' });
+  threadIn(success, 'thread-a', 'board');
+  seed(success, [claimed()]);
+  threadIn(success, 'thread-1', KEY);
+  runIn(success);
+  keeperScript(success, [], () => {
+    success.threads.get('thread-1')!.archived = true;
+  });
+  const board = await boardOf(success);
+  const ctx = ctxFor(success, board, [
+    readOf(board, {
+      runs: [],
+      records: [{ runId: 'run-1', record: recordOfRun() }],
+      thread: showOf(success, 'thread-1'),
+    }),
+  ]);
+  ctx.input = { trigger: 'hand', board: BOARD, restart: { repo: REPO, issue: ISSUE, attempt: 2 } };
+  await driven(success, stuckAndRestart(ctx));
+  assert.equal(success.sent.length, 1, JSON.stringify(success.sent));
+  assert.match(success.sent[0]!.text, /Reason: restart\./);
+
+  const failure = world({ boardThread: 'thread-a' });
+  threadIn(failure, 'thread-a', 'board');
+  failure.store.values.delete(KEEPER);
+  seed(failure, [claimed()]);
+  threadIn(failure, 'thread-1', KEY);
+  const board2 = await boardOf(failure);
+  const ctx2 = ctxFor(failure, board2, [readOf(board2, { thread: showOf(failure, 'thread-1') })]);
+  ctx2.input = { trigger: 'hand', board: BOARD, restart: { repo: REPO, issue: ISSUE, attempt: 2 } };
+  await driven(failure, stuckAndRestart(ctx2));
+  assert.equal(failure.sent.length, 1, JSON.stringify(failure.sent));
+  assert.match(failure.sent[0]!.text, /Reason: failed-restart\./);
+  await driven(
+    failure,
+    stuckAndRestart(ctxFor(failure, board2, [readOf(board2, { thread: showOf(failure, 'thread-1') })])),
+  );
+  assert.equal(failure.sent.length, 1, 'the failed-restart notice was sent twice');
+});
+
+test('Important 10: an interrupted reset after the Attempt write is finished by the owner', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { fields: { attempt: { number: 2 } } })]);
+  threadIn(w, 'thread-1', KEY);
+  keeperScript(w, [], () => {
+    w.threads.get('thread-1')!.archived = true;
+  });
+  const comment = seedRestart(w, 2);
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [readOf(board, { comments: [comment], thread: showOf(w, 'thread-1') })]);
+
+  const { value: report, ops } = await drivenWith(w, restart(ctx, board.items[0]!, 2, 'owner'));
+
+  assert.equal(report.outcome, 'restarted', JSON.stringify(report));
+  assert.ok(startOf(ops));
+  assert.equal(w.state.item.fields.runThread, null);
+});
+
+test('Important 10: a care restart resumes in care', async () => {
+  const w = world();
+  w.state.prs.push(carePr({ headRepository: REPO, headRefName: 'feat/1-task' }));
+  seed(w, [claimed(ISSUE, { fields: { runPhase: { name: 'care' } } })]);
+  threadIn(w, 'thread-1', KEY);
+  runIn(w, { status: 'stopped' });
+  keeperScript(w, [], () => {
+    w.threads.get('thread-1')!.archived = true;
+  });
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [readOf(board, { runs: [], thread: showOf(w, 'thread-1') })]);
+
+  const { ops } = await drivenWith(w, restartGate(ctx, board.items[0]!));
+
+  const start = startOf(ops);
+  assert.equal(start?.payload && (start.payload as { resume?: string }).resume, 'care');
+  assert.equal(w.state.item.fields.runPhase?.name, 'care');
+});
+
+test('Important 10: a fresh restart finds its replacement at step 11 and launches nothing', async () => {
+  const w = world();
+  seed(w, [claimed()]);
+  threadIn(w, 'thread-1', KEY);
+  threadIn(w, 'thread-2', `${REPO}#${ISSUE} attempt 2`);
+  runIn(w);
+  keeperScript(w, [], () => {
+    w.threads.get('thread-1')!.archived = true;
+  });
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [readOf(board, { runs: [], thread: showOf(w, 'thread-1') })]);
+
+  const { value: report, ops } = await drivenWith(w, restartGate(ctx, board.items[0]!));
+
+  assert.equal(startOf(ops), undefined);
+  assert.equal(w.state.item.fields.runThread?.text, 'thread-2');
+  assert.equal(w.runs.size, 1);
+  assert.equal(report, undefined);
+  assert.equal(ctx.reports?.[0]?.outcome, 'finished');
+});
+
+/** Runs `change` at the item reread of step `call`, so the step's own guard sees the competing fact. */
+function rereadAt(w: BoardWorld, call: number, change: (world: BoardWorld) => void): void {
+  let seen = 0;
+  w.state.hooks = {
+    reread: () => {
+      seen += 1;
+      if (seen === call) change(w);
+    },
+  };
+}
+
+/** A fresh automatic restart whose steps run as in the fixture above, with `change` at the item reread `call`. */
+async function guardedRestart(
+  call: number,
+  change: (world: BoardWorld) => void,
+): Promise<{ w: BoardWorld; ctx: TickCtx }> {
+  const w = world();
+  seed(w, [claimed()]);
+  threadIn(w, 'thread-1', KEY);
+  runIn(w);
+  keeperScript(w, [], () => {
+    w.threads.get('thread-1')!.archived = true;
+  });
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [readOf(board, { runs: [], thread: showOf(w, 'thread-1') })]);
+  rereadAt(w, call, change);
+  await driven(w, restartGate(ctx, board.items[0]!));
+  return { w, ctx };
+}
+
+test('Critical 5 guard pair: step 4 refuses when the owner assigned another account', async () => {
+  const { w, ctx } = await guardedRestart(4, (world) => {
+    world.state.item.issue.assignees = [AGENT, 'other'];
+  });
+  assert.deepEqual(w.state.item.issue.assignees, [AGENT, 'other']);
+  assert.equal(restartedRun(w), undefined);
+  assert.match(ctx.reports?.[0]?.reason ?? '', /refused/);
+});
+
+test('Critical 5 guard pair: step 6 refuses when Attempt changed', async () => {
+  const { w, ctx } = await guardedRestart(6, (world) => {
+    world.state.item.fields.attempt = { number: 3 };
+  });
+  assert.equal(w.state.item.fields.attempt?.number, 3);
+  assert.equal(restartedRun(w), undefined);
+  assert.match(ctx.reports?.[0]?.reason ?? '', /refused/);
+});
+
+test('Critical 5 guard pair: step 7 refuses when the Run phase changed', async () => {
+  const { w, ctx } = await guardedRestart(7, (world) => {
+    world.state.item.fields.runPhase = { name: 'care' };
+  });
+  assert.equal(w.state.item.fields.runPhase?.name, 'care');
+  assert.equal(restartedRun(w), undefined);
+  assert.match(ctx.reports?.[0]?.reason ?? '', /refused/);
+});
+
+test('Critical 5 guard pair: step 9 refuses when the owner assigned another account', async () => {
+  const { w, ctx } = await guardedRestart(9, (world) => {
+    world.state.item.issue.assignees = ['other'];
+  });
+  assert.deepEqual(w.state.item.issue.assignees, ['other']);
+  assert.equal(restartedRun(w), undefined);
+  assert.match(ctx.reports?.[0]?.reason ?? '', /refused/);
+});
+
+test('Important 6: a reuse does not resolve the resume model either', async () => {
+  const w = world();
+  w.state.readme = w.state.readme.replace(
+    'model.implement: claudeAgent/claude-opus-5-5#high',
+    'model.implement: claudeAgent/not-a-model#high',
+  );
+  seed(w, [claimed(ISSUE, { fields: { attempt: { number: 2 } }, issue: { labels: [BLOCKED] } })]);
+  w.state.item.fields.runThread = { text: 'thread-2' };
+  threadIn(w, 'thread-2', `${REPO}#${ISSUE} attempt 2`);
+  const comment = seedRestart(w, 2);
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [readOf(board, { comments: [comment], thread: showOf(w, 'thread-2') })]);
+
+  const report = await driven(w, restart(ctx, board.items[0]!, 2, 'owner'));
+
+  assert.equal(report.outcome, 'finished', JSON.stringify(report));
+  assert.equal(w.state.item.fields.runThread?.text, 'thread-2');
+});
+
+test('an item with no Run phase is reset to plan and restarted in plan', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { fields: { runPhase: null } })]);
+  threadIn(w, 'thread-1', KEY);
+  runIn(w);
+  keeperScript(w, [], () => {
+    w.threads.get('thread-1')!.archived = true;
+  });
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [readOf(board, { runs: [], thread: showOf(w, 'thread-1') })]);
+
+  const { ops } = await drivenWith(w, restartGate(ctx, board.items[0]!));
+
+  assert.equal(w.state.item.fields.runPhase?.name, 'plan');
+  const start = startOf(ops);
+  assert.equal((start?.payload as { resume?: string } | undefined)?.resume, 'plan');
 });

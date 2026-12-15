@@ -42,6 +42,40 @@ function rows(name, value) {
   return value;
 }
 
+/** A timestamp the answer reports, or null when the value is not one. */
+function timeOf(value) {
+  return typeof value === 'string' && value !== '' && Number.isFinite(Date.parse(value)) ? value : null;
+}
+
+/** The newest of some values' timestamps, or null when none is a time. */
+function newestOf(values) {
+  let newest = null;
+  for (const value of values) {
+    const at = timeOf(value);
+    if (at !== null && (newest === null || at > newest)) newest = at;
+  }
+  return newest;
+}
+
+/**
+ * The thread's newest activity and its newest turn, as `t3 thread show --json` reports them: every activity item's
+ * time and every turn's start and end time, and the last turn's status. The thread's own `updatedAt` is never read.
+ */
+export function activityOf(t) {
+  const activity = Array.isArray(t?.activity) ? t.activity : Array.isArray(t?.activityItems) ? t.activityItems : [];
+  const turns = Array.isArray(t?.turns) ? t.turns : Array.isArray(t?.runs) ? t.runs : [];
+  const times = [];
+  for (const item of activity) times.push(item?.createdAt ?? item?.at ?? item?.updatedAt);
+  for (const turn of turns) times.push(turn?.startedAt, turn?.endedAt ?? turn?.finishedAt);
+  return { lastActivityAt: newestOf(times), newestTurn: turnState(turns.at(-1)?.status) };
+}
+
+/** The state of the newest turn: failed, running, stopped as T3 reports them; every other state is a finished turn. */
+function turnState(status) {
+  if (status === 'failed' || status === 'running' || status === 'stopped') return status;
+  return status === undefined || status === null ? null : 'done';
+}
+
 /** Decodes `t3 thread show --json`; throws when the call fails, the id or messages are missing, or `archived` is not a boolean. */
 export async function threadShow(t3, id, messages = 4) {
   const name = 't3 thread show';
@@ -50,6 +84,7 @@ export async function threadShow(t3, id, messages = 4) {
   if (typeof t?.threadId !== 'string' || typeof t.archived !== 'boolean' || !Array.isArray(body.messages)) {
     throw new CommandError(`${name}: unexpected answer`);
   }
+  const activity = activityOf(t);
   return {
     id: t.threadId,
     title: String(t.title),
@@ -62,11 +97,24 @@ export async function threadShow(t3, id, messages = 4) {
     providerInstanceId: String(t.providerInstanceId),
     model: String(t.model),
     activeRunId: typeof t.activeRunId === 'string' ? t.activeRunId : null,
+    lastActivityAt: activity.lastActivityAt,
+    newestTurn: activity.newestTurn,
     pendingBackgroundTasks: Array.isArray(t.pendingBackgroundTasks) ? t.pendingBackgroundTasks.length : 0,
     pendingRequestCount: Number(t.pendingRequestCount ?? 0),
     pullRequests: toThreadPullRequests(t.pullRequests),
     messages: body.messages.map((m) => ({ role: m.role, text: String(m.text) })),
   };
+}
+
+/**
+ * One run as `t3 workflow show --json` reports it: its status and the result it recorded, when the answer holds one.
+ * A failed answer throws, so a caller reports the failed read rather than guessing a status.
+ */
+export async function runView(t3, runId) {
+  const name = 't3 workflow show';
+  const body = decodeJson(name, await t3(['workflow', 'show', runId, '--json']));
+  if (typeof body?.status !== 'string') throw new CommandError(`${name}: exit 0: no status`);
+  return { status: body.status, result: body.result ?? null };
 }
 
 /** Whether the value is a timestamp, as the engine prints one; an unparsable stamp decides nothing. */

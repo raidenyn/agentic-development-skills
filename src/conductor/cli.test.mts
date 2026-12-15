@@ -68,6 +68,7 @@ async function setup(t: TestContext) {
     now: () => new Date('2026-12-13T07:00:00Z'),
     random: () => Buffer.from(TEMP_SUFFIX, 'hex'),
     stdin: async () => stdin.text,
+    sleep: async () => {},
   };
   t.after(tmp.cleanup);
   return { t3, target, outs, errs, deps, files, wrote, renamed, removed, stdin, faults };
@@ -160,21 +161,94 @@ test('start refuses a task that is not Ready', async (t) => {
   );
 });
 
+/** The `--key` of a `workflow start` command line. */
+const keyOf = (call: string): string => /--key (\S+)$/.exec(call)?.[1] ?? '';
+
+/** A t3 caller whose tick ends at once with `results`, after a start that answers `started run-1`. */
+function finishedTick(results: unknown): ReturnType<typeof fakeCaller> {
+  return fakeCaller([
+    [/^workflow start project-conductor-tick /, { stdout: ' started run-1\n' }],
+    [/^workflow show run-1 --json$/, { stdout: JSON.stringify({ status: 'completed', result: results }) }],
+  ]);
+}
+
+/** One board result holding the restart report the tick made for the hinted item. */
+function reportedRestart(over: Record<string, unknown> = {}) {
+  return [
+    {
+      board: 'https://github.com/users/u/projects/6',
+      phases: ['stuck'],
+      gaps: [],
+      notes: [],
+      restart: {
+        issue: 'o/r#7',
+        attempt: 2,
+        outcome: 'restarted',
+        runId: 'run-2',
+        command: 'cli.mjs restart --board https://github.com/users/u/projects/6 o/r#7 attempt 2',
+        ...over,
+      },
+    },
+  ];
+}
+
 test('restart starts a tick for the board under a fresh hand key', async (t) => {
   const s = await setup(t);
   const board = 'https://github.com/users/u/projects/6';
   // Each command passes a value of its own, so two commands are never one run.
   let n = 0;
   s.deps.random = () => Buffer.from(`${(++n).toString(16).padStart(2, '0')}`.repeat(32), 'hex');
+  s.deps.t3 = finishedTick(reportedRestart());
   assert.equal(await main(['restart', '--board', board, 'O/R#7', 'attempt', '2'], s.deps), 0);
   assert.equal(await main(['restart', '--board', board, 'o/r#7', 'attempt', '2'], s.deps), 0);
-  const starts = s.t3.calls.filter((call) => call.startsWith('workflow start project-conductor-tick'));
-  assert.equal(starts.length, 2, s.t3.calls.join('\n'));
+  const starts = s.deps.t3.calls.filter((call) => call.startsWith('workflow start project-conductor-tick'));
+  assert.equal(starts.length, 2, s.deps.t3.calls.join('\n'));
   const payload = { manual: true, board, restart: { repo: 'O/R', issue: 7, attempt: 2 } };
   const prefix = `workflow start project-conductor-tick --input ${JSON.stringify(payload)} --key hand/${board}/2026-12-13T07:00:00.000Z/`;
   assert.ok(starts[0]!.startsWith(prefix), starts[0]);
-  assert.notEqual(starts[0], starts[1]);
-  assert.deepEqual(s.outs, ['started run-1', 'started run-1']);
+  // Only the key's value differs: the two commands are two runs.
+  assert.notEqual(keyOf(starts[0]!), keyOf(starts[1]!));
+});
+
+test('restart prints the final report of the tick, naming the restart run', async (t) => {
+  const s = await setup(t);
+  const board = 'https://github.com/users/u/projects/6';
+  s.deps.t3 = finishedTick(reportedRestart());
+  assert.equal(await main(['restart', '--board', board, 'o/r#7', 'attempt', '2'], s.deps), 0);
+  const text = s.outs.join('\n');
+  assert.match(text, /restart o\/r#7 attempt 2: restarted/);
+  assert.match(text, /run run-2/);
+  assert.match(text, /cli\.mjs restart --board https:\/\/github\.com\/users\/u\/projects\/6 o\/r#7 attempt 2/);
+});
+
+test('restart prints a pending report naming the tick run when ten minutes pass', async (t) => {
+  const s = await setup(t);
+  const board = 'https://github.com/users/u/projects/6';
+  s.deps.t3 = fakeCaller([
+    [/^workflow start project-conductor-tick /, { stdout: ' started run-1\n' }],
+    [/^workflow show run-1 --json$/, { stdout: JSON.stringify({ status: 'running' }) }],
+  ]);
+  assert.equal(await main(['restart', '--board', board, 'o/r#7', 'attempt', '2'], s.deps), 0);
+  const text = s.outs.join('\n');
+  assert.match(text, /pending/);
+  assert.match(text, /run-1/);
+  assert.equal(s.deps.t3.calls.filter((call) => call === 'workflow show run-1 --json').length, 11);
+});
+
+test('restart says so when the tick ended without a report for the item', async (t) => {
+  const s = await setup(t);
+  const board = 'https://github.com/users/u/projects/6';
+  s.deps.t3 = finishedTick([]);
+  assert.equal(await main(['restart', '--board', board, 'o/r#7', 'attempt', '2'], s.deps), 0);
+  assert.match(s.outs.join('\n'), /the tick reports nothing for this item/);
+});
+
+test('restart prints a failed restart’s report and its command', async (t) => {
+  const s = await setup(t);
+  const board = 'https://github.com/users/u/projects/6';
+  s.deps.t3 = finishedTick(reportedRestart({ outcome: 'stopped', runId: undefined, reason: 'no keeper project' }));
+  assert.equal(await main(['restart', '--board', board, 'o/r#7', 'attempt', '2'], s.deps), 0);
+  assert.match(s.outs.join('\n'), /stopped: no keeper project/);
 });
 
 test('restart refuses an issue that is not written owner/name#n and an attempt below 2', async (t) => {

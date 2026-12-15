@@ -492,6 +492,8 @@ export interface FakeRun {
   startedAt: string;
   endedAt?: string;
   end: FakeEnd | null;
+  /** The result the run recorded at its end, as `t3 workflow show --json` reports it; none when absent. */
+  result?: unknown;
   /** The engine's retry count, as `t3 workflow show --json` reports it; none when absent. */
   pauses?: number;
   /** The engine's next automatic resume, `null` once the retries are used up; none when absent. */
@@ -518,6 +520,10 @@ export interface FakeThread {
   pendingRequestCount?: number;
   /** How many background tasks the thread holds; none unless a test says so. */
   pendingBackgroundTasks?: number;
+  /** The times of the thread's activity items, as `t3 thread show --json` reports them; none unless a test says so. */
+  activity?: string[];
+  /** The thread's turns, oldest first, as the newest activity and the newest turn's state read them. */
+  turns?: { status: 'done' | 'failed' | 'running' | 'stopped'; startedAt?: string; endedAt?: string }[];
   /** The pull requests the thread watches, as `t3 thread show --json` lists them; none unless a test says so. */
   pullRequests?: { number: number; url?: string }[];
   messages: { role: 'user' | 'assistant' | 'system'; text: string }[];
@@ -607,13 +613,24 @@ const STAMP = '2026-12-13T07:00:00.000Z';
 
 /** The JSON `t3 thread show` prints for one thread of the world. */
 function threadShowJson(t: FakeThread): string {
-  const { messages, unreadable: _unreadable, id, pendingRequestCount = 0, pendingBackgroundTasks = 0, ...rest } = t;
+  const {
+    messages,
+    unreadable: _unreadable,
+    id,
+    pendingRequestCount = 0,
+    pendingBackgroundTasks = 0,
+    activity = [],
+    turns = [],
+    ...rest
+  } = t;
   return JSON.stringify({
     thread: {
       ...rest,
       threadId: id,
       pendingRequestCount,
       pendingBackgroundTasks: Array.from({ length: pendingBackgroundTasks }, (_, i) => `task-${i}`),
+      activity: activity.map((createdAt) => ({ createdAt })),
+      turns,
     },
     messages,
   });
@@ -639,6 +656,7 @@ function workflowShowJson(run: FakeRun): string {
     startedAt: run.startedAt,
     updatedAt: run.updatedAt ?? run.startedAt,
     endedAt: run.endedAt ?? null,
+    result: run.result ?? null,
   });
 }
 

@@ -81,6 +81,8 @@ function thread(id: string, title: string): ThreadShow {
     providerInstanceId: 'claudeAgent',
     model: 'm',
     activeRunId: null,
+    lastActivityAt: null,
+    newestTurn: null,
     pendingBackgroundTasks: 0,
     pendingRequestCount: 0,
     messages: [],

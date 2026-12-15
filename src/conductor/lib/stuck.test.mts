@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { BoardItem, ItemRead, RunInfo, ThreadShow } from './conductor.types.mts';
-import { judgeStuck, newestActivity } from './stuck.mts';
+import { judgeStuck, restartLabelOwned } from './stuck.mts';
 
 const NOW = new Date('2026-12-13T07:00:00.000Z');
 const REPO = 'o/r';
@@ -9,14 +9,17 @@ const ISSUE = 7;
 const AGENT = 'agent-bot';
 const OLD = '2026-12-13T05:00:00.000Z';
 const RECENT = '2026-12-13T06:30:00.000Z';
+const RESTART_HEAD = 'Run restarted by the conductor.';
+const RESTART_DONE = 'Run restart complete.';
 
 function connection<T>(nodes: T[]): { totalCount: number; nodes: T[] } {
   return { totalCount: nodes.length, nodes };
 }
 
 /** One claimed issue in Run phase plan, assigned to the agent, with no label. */
-function item(over: { runPhase?: string | null; labels?: string[] } = {}): BoardItem {
+function item(over: { runPhase?: string | null; labels?: string[]; attempt?: number | null } = {}): BoardItem {
   const phase = over.runPhase === undefined ? 'plan' : over.runPhase;
+  const attempt = over.attempt === undefined ? 1 : over.attempt;
   return {
     id: 'item-1',
     type: 'ISSUE',
@@ -24,7 +27,7 @@ function item(over: { runPhase?: string | null; labels?: string[] } = {}): Board
     status: { name: 'In progress', updatedAt: RECENT },
     phase: null,
     runPhase: phase === null ? null : { name: phase },
-    attempt: { number: 1 },
+    attempt: attempt === null ? null : { number: attempt },
     runThread: { text: 'thread-1' },
     content: {
       id: 'issue-1',
@@ -47,7 +50,7 @@ function item(over: { runPhase?: string | null; labels?: string[] } = {}): Board
   };
 }
 
-/** An idle thread named `thread-1` on the item's launch key. */
+/** An idle thread named `thread-1` on the item's launch key, its newest activity at `at`. */
 function thread(over: Partial<ThreadShow> = {}): ThreadShow {
   return {
     id: 'thread-1',
@@ -61,6 +64,8 @@ function thread(over: Partial<ThreadShow> = {}): ThreadShow {
     providerInstanceId: 'claudeAgent',
     model: 'm',
     activeRunId: null,
+    lastActivityAt: OLD,
+    newestTurn: 'done',
     pendingBackgroundTasks: 0,
     pendingRequestCount: 0,
     messages: [],
@@ -81,6 +86,16 @@ function run(at: string, over: Partial<RunInfo> = {}): RunInfo {
   };
 }
 
+/** The agent's restart comment for `attempt`. */
+function restartComment(attempt: number, id = 901) {
+  return {
+    id,
+    author: AGENT,
+    body: `${RESTART_HEAD}\nAttempt: ${attempt}\nPrevious thread: thread-1\nReason: owner`,
+    createdAt: RECENT,
+  };
+}
+
 function read(over: Partial<ItemRead> = {}): ItemRead {
   return {
     item: item(),
@@ -97,40 +112,62 @@ function read(over: Partial<ItemRead> = {}): ItemRead {
 
 const verdictOf = (over: Partial<ItemRead> = {}, now: Date = NOW): string => judgeStuck(read(over), now);
 
-test('Idle thread: an idle thread in implement past the limit goes to the restart gate', () => {
+test('Idle thread: a thread whose newest activity is 61 minutes old goes to the restart gate', () => {
   assert.equal(verdictOf({ item: item({ runPhase: 'implement' }) }), 'dead');
 });
 
-test('Idle for less than the stuck time: 59 minutes is not stuck', () => {
-  assert.equal(verdictOf({ runs: [run('2026-12-13T06:01:00.000Z')] }), 'ok');
+test('Idle for less than the stuck time: 59 minutes of activity is not stuck', () => {
+  assert.equal(verdictOf({ thread: thread({ lastActivityAt: '2026-12-13T06:01:00.000Z' }) }), 'ok');
 });
 
-test('the newest run activity decides, never the thread itself', () => {
-  // The run started five hours ago but ended a minute ago: the newest activity is the end.
-  assert.equal(verdictOf({ runs: [run(OLD, { status: 'stopped', endedAt: '2026-12-13T06:59:00.000Z' })] }), 'ok');
+// Important 4: workflow start and end times are not the thread's newest activity.
+test('a thread active a minute ago is not stuck, however old its workflow run is', () => {
+  assert.equal(verdictOf({ thread: thread({ lastActivityAt: '2026-12-13T06:59:00.000Z' }) }), 'ok');
+});
+
+// Important 4: a legacy claim with no workflow run at all is judged from its thread.
+test('a claim with no workflow run is judged from its thread, not skipped', () => {
+  assert.equal(verdictOf({ runs: [] }), 'dead');
+  assert.equal(verdictOf({ runs: [], thread: thread({ lastActivityAt: '2026-12-13T06:59:00.000Z' }) }), 'ok');
+});
+
+// Important 4: a failed newest turn is a turn fact, not the thread's status.
+test('Newest turn failed: a failed turn is dead at once, even after recent activity', () => {
+  assert.equal(
+    verdictOf({
+      thread: thread({ lastActivityAt: '2026-12-13T06:59:00.000Z', newestTurn: 'failed' }),
+    }),
+    'dead',
+  );
+});
+
+test('a thread status of stopped with no failed turn is judged by its activity', () => {
+  assert.equal(
+    verdictOf({
+      thread: thread({ status: 'stopped', newestTurn: 'stopped', lastActivityAt: '2026-12-13T06:59:00.000Z' }),
+    }),
+    'ok',
+  );
+  assert.equal(
+    verdictOf({ thread: thread({ status: 'stopped', newestTurn: 'stopped', lastActivityAt: OLD }) }),
+    'dead',
+  );
 });
 
 test('Long turn: a thread running one turn is not stuck, however long the run has taken', () => {
   assert.equal(verdictOf({ thread: thread({ status: 'running', activeRunId: 'turn-1' }) }), 'ok');
-});
-
-test('a thread whose status is running is not stuck even without an active turn', () => {
-  assert.equal(verdictOf({ thread: thread({ status: 'running' }) }), 'ok');
+  assert.equal(verdictOf({ thread: thread({ status: 'running', newestTurn: 'running' }) }), 'ok');
 });
 
 test('Waiting on the owner: a pending request keeps a thread that waited three days', () => {
   assert.equal(
-    verdictOf({ thread: thread({ pendingRequestCount: 1 }), runs: [run('2026-12-10T07:00:00.000Z')] }),
+    verdictOf({ thread: thread({ pendingRequestCount: 1, lastActivityAt: '2026-12-10T07:00:00.000Z' }) }),
     'ok',
   );
 });
 
 test('background work keeps a thread that looks idle', () => {
   assert.equal(verdictOf({ thread: thread({ pendingBackgroundTasks: 2 }) }), 'ok');
-});
-
-test('Newest turn failed: a thread whose status is stopped is dead at once', () => {
-  assert.equal(verdictOf({ thread: thread({ status: 'stopped' }), runs: [run(RECENT)] }), 'dead');
 });
 
 test('Thread archived under an open run: an archived thread is dead at once', () => {
@@ -157,16 +194,36 @@ test('an item with no Run phase is never judged stuck', () => {
   assert.equal(verdictOf({ item: item({ runPhase: null }) }), 'ok');
 });
 
-test('a blocked item is exempt, and so is a restart own label', () => {
+// Important 5: a foreign label is an exemption, the restart's own label is not.
+test('a blocked item is exempt when the label is not the restart own', () => {
   assert.equal(verdictOf({ item: item({ labels: ['blocked'] }) }), 'ok');
 });
 
-test('a thread no run of the item accounts for has no activity and decides nothing', () => {
-  assert.equal(verdictOf({ runs: [] }), 'unknown');
+test('the restart’s own label does not exempt the item', () => {
+  const read1 = read({
+    item: item({ labels: ['blocked'] }),
+    comments: [restartComment(2)],
+  });
+  assert.equal(restartLabelOwned(read1), true);
+  assert.equal(judgeStuck(read1, NOW), 'dead');
 });
 
-test('newestActivity reads every run and ignores a stamp it cannot parse', () => {
-  const runs = [run(OLD), run('not-a-time', { endedAt: '2026-12-13T06:00:00.000Z' })];
-  assert.equal(newestActivity(runs), Date.parse('2026-12-13T06:00:00.000Z'));
-  assert.equal(newestActivity([]), null);
+test('a finished restart’s label is foreign again', () => {
+  const done = {
+    id: 902,
+    author: AGENT,
+    body: `${RESTART_DONE}\nAttempt: 2\nThread: thread-2`,
+    createdAt: RECENT,
+  };
+  const read1 = read({ item: item({ labels: ['blocked'] }), comments: [restartComment(2), done] });
+  assert.equal(restartLabelOwned(read1), false);
+  assert.equal(judgeStuck(read1, NOW), 'ok');
+});
+
+test('a thread that reports no activity at all decides nothing', () => {
+  assert.equal(verdictOf({ thread: thread({ lastActivityAt: null, newestTurn: null }) }), 'unknown');
+});
+
+test('an unparsable activity stamp is no activity', () => {
+  assert.equal(verdictOf({ thread: thread({ lastActivityAt: 'not-a-time' }) }), 'unknown');
 });

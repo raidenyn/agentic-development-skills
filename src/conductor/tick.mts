@@ -439,7 +439,13 @@ function* reconcilePhase(ctx: TickCtx): Generator<Op, Phase, unknown> {
 /** One restart report as the result prints it: the item, its attempt, what it came to and the owner's command. */
 export function restartLine(report: RestartReport): string {
   const said = report.reason === undefined ? report.outcome : `${report.outcome}: ${report.reason}`;
-  return `restart ${report.issue} attempt ${report.attempt}: ${said}; ${report.command}`;
+  const named =
+    report.runId !== undefined
+      ? ` (run ${report.runId})`
+      : report.thread !== undefined
+        ? ` (thread ${report.thread})`
+        : '';
+  return `restart ${report.issue} attempt ${report.attempt}: ${said}${named}; ${report.command}`;
 }
 
 /** The restarts Stuck and the gate made, in the result; a hand tick's restart hint takes its own report. */

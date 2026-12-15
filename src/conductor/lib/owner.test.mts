@@ -48,6 +48,8 @@ function shownJson(id: string): string {
       providerInstanceId: 'claudeAgent',
       model: 'm',
       activeRunId: null,
+      lastActivityAt: null,
+      newestTurn: null,
       pendingBackgroundTasks: [],
       pendingRequestCount: 0,
     },

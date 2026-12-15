@@ -273,16 +273,16 @@ async function worktreeLaunchReason(
     : `the worktree ${path} is not at the remote head of ${facts.branch}`;
 }
 
-/** The branch's pull requests of the facts' repository, in any state: how many there are and how many are open. */
-async function readPulls(deps: Deps, facts: ClaimFacts): Promise<{ total: number; open: number }> {
+/** The branch's pull requests of its repository, in any state: how many there are and how many are open. */
+export async function readPulls(deps: Deps, repo: string, branch: string): Promise<{ total: number; open: number }> {
   const name = 'pr list';
   const r = await deps.gh([
     'pr',
     'list',
     '--repo',
-    facts.repo,
+    repo,
     '--head',
-    facts.branch,
+    branch,
     '--state',
     'all',
     '--json',
@@ -290,7 +290,7 @@ async function readPulls(deps: Deps, facts: ClaimFacts): Promise<{ total: number
   ]);
   const list = decodeJson(name, r);
   if (!Array.isArray(list)) throw new CommandError(`${name}: exit 0: the answer is not a list`);
-  const mine = list.filter((p) => String(p?.headRepository?.nameWithOwner ?? '') === facts.repo);
+  const mine = list.filter((p) => String(p?.headRepository?.nameWithOwner ?? '') === repo);
   return { total: mine.length, open: mine.filter((p) => p.state === 'OPEN').length };
 }
 
@@ -308,9 +308,9 @@ export function changeOfFile(filename: string): { name: string; folder: string }
 }
 
 /** Whether `folder` is in the tree at `ref`; a 404 is no, any other failure throws. */
-async function folderAt(deps: Deps, facts: ClaimFacts, folder: string, ref: string): Promise<boolean> {
+async function folderAt(deps: Deps, repo: string, folder: string, ref: string): Promise<boolean> {
   const name = 'gh api contents';
-  const path = `repos/${facts.repo}/contents/${folder.replace(/\/+$/, '')}?ref=${ref}`;
+  const path = `repos/${repo}/contents/${folder.replace(/\/+$/, '')}?ref=${ref}`;
   const r = await deps.gh(['api', path]);
   if (isNotFound(r)) return false;
   if (r.code !== 0) fail(name, r);
@@ -335,9 +335,9 @@ function changedFolders(
  * The one change the branch adds at `head`: a folder the tree of `head` holds and the tree of its merge base with the
  * default branch does not, or why there is not exactly one.
  */
-async function readChange(
+export async function readChange(
   deps: Deps,
-  facts: ClaimFacts,
+  facts: Pick<ClaimFacts, 'repo' | 'defaultBranch'>,
   head: string,
 ): Promise<{ ok: true; change: string; folder: string } | { ok: false; reason: string }> {
   const name = 'gh api compare';
@@ -349,7 +349,7 @@ async function readChange(
   if (typeof base !== 'string' || base === '') throw new CommandError(`${name}: exit 0: no merge base commit`);
   const added: { name: string; folder: string }[] = [];
   for (const change of changedFolders(files).values()) {
-    if (!(await folderAt(deps, facts, change.folder, base))) added.push(change);
+    if (!(await folderAt(deps, facts.repo, change.folder, base))) added.push(change);
   }
   if (added.length === 0) return { ok: false, reason: 'the branch adds no change folder' };
   if (added.length > 1) return { ok: false, reason: `the branch adds ${added.length} change folders, not one` };
@@ -376,7 +376,7 @@ async function launchReasons(
       : { ok: true, head: null, change: null, folder: null };
   }
   if (remote === null) return { ok: false, reason: `the branch ${facts.branch} has no remote head` };
-  const pulls = await readPulls(deps, facts);
+  const pulls = await readPulls(deps, facts.repo, facts.branch);
   if (pulls.total > 0 && pulls.open === 0)
     return { ok: false, reason: `the branch ${facts.branch} has no open pull request` };
   if (input.resume === 'care' && pulls.open === 0) {

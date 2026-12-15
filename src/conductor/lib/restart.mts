@@ -10,6 +10,7 @@ import {
   readComments,
   readLabelEvents,
   readRepo,
+  remoteHead,
   removeAgent,
   removeLabel,
   rereadIssue,
@@ -19,7 +20,7 @@ import {
 } from './board.mts';
 import { claimedBranches } from './claim.mts';
 import { cancelWith } from './cancel.mts';
-import { classify, launchOf, openRun } from './classify.mts';
+import { classify, currentClaim, launchOf, openRun } from './classify.mts';
 import type {
   BoardItem,
   FieldIds,
@@ -31,11 +32,13 @@ import type {
   RestartRead,
   RestartReport,
   RestartRow,
+  RunRecord,
   StepOutcome,
   ThreadShow,
   TickCtx,
 } from './conductor.types.mts';
 import { judgeEnded } from './ended.mts';
+import { threadMissing } from './classify.mts';
 import { CommandError } from './github.mts';
 import { keeper, keeperFolder, keeperModel, organize } from './keeper.mts';
 import { loadTemplates } from './messages.mts';
@@ -45,12 +48,13 @@ import { ensureBlocked, notify, readTakeovers } from './owner.mts';
 import { stillOurs } from './preflight.mts';
 import { readProjectEntry } from './projects.mts';
 import { readInUse } from './ready.mts';
-import { attemptOf, blockedLabel, isPlanningItem, issueName, readThreadState } from './repair.mts';
-import { parseWorktrees, restartLabelDecision } from './restart-run.mts';
+import { attemptOf, isPlanningItem, issueName, readThreadState } from './repair.mts';
+import { readRecord } from './run-record.mts';
+import { parseWorktrees, readChange, readPulls, restartLabelDecision } from './restart-run.mts';
 import { boardKey, branchName, canonicalBoard, launchKey, restartKey } from './run-key.mts';
 import { TASK_WORKFLOW, threadShow } from './server.mts';
 import { exhaustedReason, stopExhausted, writeStop } from './stop.mts';
-import { judgeStuck } from './stuck.mts';
+import { judgeStuck, restartLabelOwned, threadBusy } from './stuck.mts';
 
 const BLOCKED = 'blocked';
 /** The first line of the agent's restart comment and of its completion comment, as the templates print them. */
@@ -72,6 +76,20 @@ const NAMES_OTHER_SERVER = 'the board no longer names this server';
 const CHANGED = 'the write no longer holds on the fresh read';
 /** The first line of a thread titled with a launch key: `<repo>#<n> attempt <n>`. */
 const LAUNCH_TITLE = /^(\S+)#(\d+) attempt \d+$/;
+
+/** The facts one restart carries through its rows: the tick, the item, the attempt, the command and the takeover ids. */
+interface Run {
+  ctx: TickCtx;
+  read: ItemRead;
+  attempt: number;
+  by: 'gate' | 'owner';
+  command: string;
+  tag: string;
+  /** The takeover comment ids the tick saw before the old run started ending, the only ones the payload passes. */
+  snapshot: number[];
+  /** The claimed branch the launch may use, when the row's checks already resolved it. */
+  branch?: string;
+}
 
 // ---- the restart comment and the table ----
 
@@ -124,6 +142,14 @@ export function replacementCandidates(read: RestartRead): string[] {
   return found;
 }
 
+/** Why a restart read decides nothing: a failed comment, label event, search or thread read, or null when all are good. */
+export function readFailureOf(read: RestartRead): string | null {
+  if (read.comments === null) return 'the issue comments could not be read';
+  if (read.labelEvents === null) return 'the issue label events could not be read';
+  if (!Array.isArray(read.search)) return read.search.unknown;
+  return read.named === 'unknown' ? 'the recorded Run thread could not be read' : null;
+}
+
 /** Whether an unfinished run of `attempt` exists; only a restart run can carry an attempt above 1. */
 function openAttemptRun(read: RestartRead): boolean {
   return read.runs.some((run) => UNFINISHED.includes(run.status) && launchOf(run)?.attempt === read.attempt);
@@ -140,13 +166,12 @@ function advanced(read: RestartRead): boolean {
  * While the item's Attempt is still `n` - 1 no replacement is looked for, so a written restart comment is row 6.
  */
 export function restartRow(read: RestartRead): RestartRow {
-  if (read.comments === null || read.labelEvents === null) return 'unknown';
-  if (!Array.isArray(read.search) || read.named === 'unknown') return 'unknown';
+  if (readFailureOf(read) !== null) return 'unknown';
   if (openAttemptRun(read)) return 2;
-  if (restartCommentOf(read.comments, read.attempt) === null) return 1;
+  if (restartCommentOf(read.comments!, read.attempt) === null) return 1;
   const candidates = replacementCandidates(read);
   if (advanced(read) && candidates.length > 1) return 3;
-  if (completedRestart(read.comments, read.attempt)) return 4;
+  if (completedRestart(read.comments!, read.attempt)) return 4;
   if (!advanced(read)) return 6;
   return candidates.length === 1 ? 5 : 6;
 }
@@ -189,12 +214,16 @@ function* restartRead(ctx: TickCtx, read: ItemRead, attempt: number, tag: string
   };
 }
 
-/** The restart's reads made again after the old run ended: the item, its comments, its thread and the search. */
+/**
+ * The restart's reads made again: the item, its comments, its label events and its recorded thread, and the launch-key
+ * search only when `search` asks for it. A fresh restart defers that search until its claim is reset.
+ */
 function* freshRestartRead(
   ctx: TickCtx,
   read: ItemRead,
   attempt: number,
   tag: string,
+  search: boolean,
 ): Generator<Op, RestartRead | { unknown: string }, unknown> {
   const item = read.item;
   const repo = item.content.repository.nameWithOwner;
@@ -209,7 +238,7 @@ function* freshRestartRead(
   const readCommentsNow = yield* attemptOp(`${tag} comments`, () => readComments(ctx.deps, repo, issue));
   const events = yield* attemptOp(`${tag} events`, () => readLabelEvents(ctx.deps, repo, issue));
   const key = launchKey(repo, issue, attempt);
-  const searchNow = yield* searchThreads(ctx, repo, key, tag);
+  const searchNow = search ? yield* searchThreads(ctx, repo, key, tag) : [];
   const named = yield* namedThread(ctx, fresh, `${tag} thread`);
   return {
     item: fresh,
@@ -287,58 +316,88 @@ function itemRef(ctx: TickCtx, item: BoardItem) {
 const assignedTo = (item: BoardItem, agent: string): boolean =>
   item.content.assignees.nodes.some((node) => node.login === agent);
 
+/** The assignees other than the agent, each once. */
+const othersOf = (item: BoardItem, agent: string): string[] =>
+  item.content.assignees.nodes.map((node) => node.login).filter((login) => login !== agent);
+
 /** Whether the item's one-page read shows `blocked`, whatever its case. */
 function hasBlocked(item: BoardItem): boolean {
   return item.content.labels.nodes.some((label) => label.name.toLowerCase() === BLOCKED);
 }
 
-/** Step 1: the label `blocked`, added once the fresh item is still the claim the restart read. */
-function* addBlockedStep(ctx: TickCtx, read: ItemRead, tag: string): Generator<Op, StepOutcome, unknown> {
+/**
+ * Whether the thread works again since the tick read it: a turn runs, a request or background work waits, or the
+ * thread's own newest activity is newer than the read's. An empty or archived thread is not working.
+ */
+async function worksAgain(ctx: TickCtx, read: ItemRead, fresh: BoardItem): Promise<boolean> {
+  const id = (fresh.runThread?.text ?? '').trim();
+  if (id === '') return false;
+  let shown: ThreadShow;
+  try {
+    shown = await threadShow(ctx.deps.t3, id);
+  } catch (error) {
+    const text = error instanceof Error ? error.message : String(error);
+    if (threadMissing(text, id)) return false;
+    throw error;
+  }
+  if (shown.archived) return false;
+  if (threadBusy(shown)) return true;
+  const seen = read.thread;
+  const before = typeof seen === 'object' && seen !== null ? seen.lastActivityAt : null;
+  const after = shown.lastActivityAt;
+  return after !== null && (before === null || after > before);
+}
+
+/**
+ * Step 1: the label `blocked`. A fresh restart of a dead item judges the thread again first, so a thread that works
+ * again is never interrupted; the label is written once the claim still holds.
+ */
+function* addBlockedStep(run: Run, by: 'gate' | 'owner'): Generator<Op, string | null, unknown> {
+  const { ctx, read, tag } = run;
   const item = read.item;
   const repo = item.content.repository.nameWithOwner;
   const issue = item.content.number;
-  return yield* guardedWrite(
-    ctx,
-    read,
-    `${tag} step1`,
-    (fresh) => (assignedTo(fresh, read.agent) && fresh.content.state === 'OPEN' ? 'write' : 'refuse'),
-    async () => {
-      await ensureBlocked(ctx.deps, repo);
-      await addLabel(ctx.deps, repo, issue, BLOCKED);
-    },
-    () => readBack(ctx.deps.gh, itemRef(ctx, item), hasBlocked, 'blocked'),
-  );
+  const value = yield* attemptOp<string | null>(`${tag} step1`, async () => {
+    const fresh = await freshItem(ctx, read);
+    if (!assignedTo(fresh, read.agent) || fresh.content.state !== 'OPEN') throw new CommandError(CHANGED);
+    if (by === 'gate' && (await worksAgain(ctx, read, fresh))) {
+      throw new CommandError('the thread works again, so the restart is not made');
+    }
+    await ensureBlocked(ctx.deps, repo);
+    await addLabel(ctx.deps, repo, issue, BLOCKED);
+    await readBack(ctx.deps.gh, itemRef(ctx, item), hasBlocked, 'blocked');
+    return null;
+  });
+  return isFailure(value) ? value.failed : value;
 }
 
 /** Step 2: the agent's restart comment for the attempt, once, naming the old thread and the reason. */
-function* restartCommentStep(
-  ctx: TickCtx,
-  read: ItemRead,
-  attempt: number,
-  reason: string,
-  tag: string,
-): Generator<Op, StepOutcome, unknown> {
+function* restartCommentStep(run: Run, reason: string): Generator<Op, StepOutcome, unknown> {
+  const { ctx, read, attempt, tag } = run;
   const item = read.item;
   const repo = item.content.repository.nameWithOwner;
   const issue = item.content.number;
   const previous = (item.runThread?.text ?? '').trim();
-  return yield* guardedWrite(
-    ctx,
-    read,
-    `${tag} step2`,
-    (fresh) => (assignedTo(fresh, read.agent) ? 'write' : 'refuse'),
-    async () => {
-      const templates = await loadTemplates(ctx.deps.readFile, ctx.deps.templatesDir);
-      const text = renderRestartComment(templates['restart-comment'], attempt, previous, reason);
-      await postComment(ctx.deps, repo, issue, text);
-    },
-    async () => {
-      const comments = await readComments(ctx.deps, repo, issue);
-      if (comments === null || restartCommentOf(comments, attempt) === null) {
-        throw new CommandError('the restart comment could not be read back');
-      }
-    },
-  );
+  const value = yield* attemptOp<StepOutcome>(`${tag} step2`, async () => {
+    const fresh = await freshItem(ctx, read);
+    if (!assignedTo(fresh, read.agent)) throw new CommandError(CHANGED);
+    const comments = await readComments(ctx.deps, repo, issue);
+    if (comments === null) throw new CommandError('the issue comments cannot be read');
+    if (restartCommentOf(comments, attempt) !== null) return 'skipped';
+    const templates = await loadTemplates(ctx.deps.readFile, ctx.deps.templatesDir);
+    await postComment(
+      ctx.deps,
+      repo,
+      issue,
+      renderRestartComment(templates['restart-comment'], attempt, previous, reason),
+    );
+    const after = await readComments(ctx.deps, repo, issue);
+    if (after === null || restartCommentOf(after, attempt) === null) {
+      throw new CommandError('the restart comment could not be read back');
+    }
+    return 'written';
+  });
+  return isFailure(value) ? 'failed' : value;
 }
 
 /** The restart comment's text, from the template, with its three values. */
@@ -353,28 +412,35 @@ export function renderRestartComment(template: string, attempt: number, previous
 /** The reason line of the restart comment: the owner's command names itself, an automatic restart names what it found. */
 function reasonOf(ctx: TickCtx, read: ItemRead, by: 'gate' | 'owner'): 'owner' | 'dead' | 'stuck' | 'error' {
   if (by === 'owner') return 'owner';
-  if (read.thread === 'missing' || read.thread === 'archived') return 'dead';
-  if (judgeStuck(read, ctx.deps.now()) === 'dead') return 'stuck';
-  return 'error';
+  const thread = read.thread;
+  if (thread === 'missing' || thread === 'archived') return 'dead';
+  if (judgeStuck(read, ctx.deps.now()) !== 'dead') return 'dead';
+  return typeof thread === 'object' && thread !== null && thread.newestTurn === 'failed' ? 'error' : 'stuck';
 }
 
-/** Step 4: the agent removed from the assignees. */
-function* unassignStep(ctx: TickCtx, read: ItemRead, tag: string): Generator<Op, StepOutcome, unknown> {
+/** Step 4: the agent removed from the assignees, unless the owner added another assignee meanwhile. */
+function* unassignStep(run: Run): Generator<Op, StepOutcome, unknown> {
+  const { ctx, read, tag } = run;
   const item = read.item;
   const repo = item.content.repository.nameWithOwner;
   const issue = item.content.number;
+  const before = othersOf(item, read.agent).length;
   return yield* guardedWrite(
     ctx,
     read,
     `${tag} step4`,
-    (fresh) => (assignedTo(fresh, read.agent) ? 'write' : 'skip'),
+    (fresh) => {
+      if (!assignedTo(fresh, read.agent)) return 'skip';
+      return othersOf(fresh, read.agent).length === before ? 'write' : 'refuse';
+    },
     () => removeAgent(ctx.deps.gh, repo, issue, read.agent),
     () => readBack(ctx.deps.gh, itemRef(ctx, item), (shown) => !assignedTo(shown, read.agent), 'assignee'),
   );
 }
 
 /** Step 5: "Run thread" cleared, once it still holds the value the restart read. */
-function* clearThreadStep(ctx: TickCtx, read: ItemRead, tag: string): Generator<Op, StepOutcome, unknown> {
+function* clearThreadStep(run: Run): Generator<Op, StepOutcome, unknown> {
+  const { ctx, read, tag } = run;
   const item = read.item;
   const ids = fieldIds(ctx);
   if (ids === null) return 'failed';
@@ -394,12 +460,8 @@ function* clearThreadStep(ctx: TickCtx, read: ItemRead, tag: string): Generator<
 }
 
 /** Step 6: Attempt set to `attempt`. */
-function* setAttemptStep(
-  ctx: TickCtx,
-  read: ItemRead,
-  attempt: number,
-  tag: string,
-): Generator<Op, StepOutcome, unknown> {
+function* setAttemptStep(run: Run): Generator<Op, StepOutcome, unknown> {
+  const { ctx, read, attempt, tag } = run;
   const item = read.item;
   const ids = fieldIds(ctx);
   if (ids === null) return 'failed';
@@ -418,46 +480,63 @@ function* setAttemptStep(
   );
 }
 
-/** Step 7: Run phase kept, and set to plan only when it is empty. */
-function* keepPhaseStep(ctx: TickCtx, read: ItemRead, tag: string): Generator<Op, StepOutcome, unknown> {
+/** Step 7: Run phase kept, set to plan only when it is empty, and never overwritten once it changed. */
+function* keepPhaseStep(run: Run): Generator<Op, StepOutcome, unknown> {
+  const { ctx, read, tag } = run;
   const item = read.item;
   const ids = fieldIds(ctx);
   if (ids === null) return 'failed';
+  const before = item.runPhase?.name ?? null;
   return yield* guardedWrite(
     ctx,
     read,
     `${tag} step7`,
-    (fresh) => (fresh.runPhase === null ? 'write' : 'skip'),
+    (fresh) => {
+      const now = fresh.runPhase?.name ?? null;
+      if (now === null) return 'write';
+      return now === before ? 'skip' : 'refuse';
+    },
     () => setOption(ctx.deps.gh, { itemId: item.id, projectId: ctx.board.ref.id }, ids.runPhase, ids.plan),
     () => readBack(ctx.deps.gh, itemRef(ctx, item), (shown) => shown.runPhase?.name === 'plan', 'run-phase'),
   );
 }
 
-/** Step 8: Status "In progress". */
-function* setStatusStep(ctx: TickCtx, read: ItemRead, tag: string): Generator<Op, StepOutcome, unknown> {
+/** Step 8: Status "In progress", never overwriting a Status the owner moved elsewhere. */
+function* setStatusStep(run: Run): Generator<Op, StepOutcome, unknown> {
+  const { ctx, read, tag } = run;
   const item = read.item;
   const ids = fieldIds(ctx);
   if (ids === null) return 'failed';
+  const before = item.status?.name ?? null;
   return yield* guardedWrite(
     ctx,
     read,
     `${tag} step8`,
-    (fresh) => (fresh.status?.name === 'In progress' ? 'skip' : 'write'),
+    (fresh) => {
+      const now = fresh.status?.name ?? null;
+      if (now === 'In progress') return 'skip';
+      return now === before ? 'write' : 'refuse';
+    },
     () => setOption(ctx.deps.gh, { itemId: item.id, projectId: ctx.board.ref.id }, ids.status, ids.inProgress),
     () => readBack(ctx.deps.gh, itemRef(ctx, item), (shown) => shown.status?.name === 'In progress', 'status'),
   );
 }
 
-/** Step 9: the agent assigned again. */
-function* assignStep(ctx: TickCtx, read: ItemRead, tag: string): Generator<Op, StepOutcome, unknown> {
+/** Step 9: the agent assigned again, unless the owner assigned someone else meanwhile. */
+function* assignStep(run: Run): Generator<Op, StepOutcome, unknown> {
+  const { ctx, read, tag } = run;
   const item = read.item;
   const repo = item.content.repository.nameWithOwner;
   const issue = item.content.number;
+  const before = othersOf(item, read.agent).length;
   return yield* guardedWrite(
     ctx,
     read,
     `${tag} step9`,
-    (fresh) => (assignedTo(fresh, read.agent) ? 'skip' : 'write'),
+    (fresh) => {
+      if (assignedTo(fresh, read.agent)) return 'skip';
+      return othersOf(fresh, read.agent).length === before ? 'write' : 'refuse';
+    },
     () => assignAgent(ctx.deps.gh, repo, issue, read.agent),
     () => readBack(ctx.deps.gh, itemRef(ctx, item), (shown) => assignedTo(shown, read.agent), 'assignee'),
   );
@@ -484,6 +563,8 @@ function* claimedBranch(
   if (branches === 'ambiguous') return { reason: 'the claimed branch is ambiguous' };
   if (branches.length > 1) return { reason: `several linked branches: ${branches.join(' ')}` };
   if (branches.length === 1) return { branch: branches[0]! };
+  // In implement and care a missing claimed branch stops the restart; only plan may name a fresh branch.
+  if ((item.runPhase?.name ?? '') !== 'plan') return { reason: 'the item has no claimed branch to restart' };
   const name = branchName({
     number: item.content.number,
     title: item.content.title,
@@ -495,17 +576,23 @@ function* claimedBranch(
   return isFailure(facts) || facts === null ? { reason: 'the repository cannot be read' } : { branch: name };
 }
 
-/** Step 10: the branch kept, or linked as the claim links one when there is none. */
-function* branchStep(ctx: TickCtx, read: ItemRead, branch: string, tag: string): Generator<Op, StepOutcome, unknown> {
+/** Step 10: the branch kept, or linked as the claim links one when there is none; another branch is never replaced. */
+function* branchStep(run: Run, branch: string): Generator<Op, StepOutcome, unknown> {
+  const { ctx, read, tag } = run;
   const item = read.item;
-  if (item.content.linkedBranches.nodes.length > 0) return 'skipped';
   const facts = yield* attemptOp(`${tag} step10 repo`, () => repoFacts(ctx, item));
   if (isFailure(facts) || facts === null) return 'failed';
   return yield* guardedWrite(
     ctx,
     read,
     `${tag} step10`,
-    (fresh) => (fresh.content.linkedBranches.nodes.length > 0 ? 'skip' : 'write'),
+    (fresh) => {
+      // The claimed branch is the one linked branch, or the head of the same-repository closing pull request.
+      const names = claimedBranches(fresh, fresh.content.repository.nameWithOwner, true);
+      if (names === 'ambiguous' || names.length > 1) return 'refuse';
+      if (names.length === 1) return names[0] === branch ? 'skip' : 'refuse';
+      return 'write';
+    },
     () => createBranch(ctx.deps.gh, { ...facts, branch }),
     () =>
       readBack(
@@ -555,20 +642,18 @@ async function oldRunHolds(ctx: TickCtx, io: Io, runId: string): Promise<boolean
   return runs.some((run) => run.id === runId && UNFINISHED.includes(run.status));
 }
 
+/** What one poll of a thread's state came to: not running, still running, or a state this tick could not read. */
+type Quiet = 'quiet' | 'running' | 'unknown';
+
 /** Polls the thread once a minute until it no longer reports `running`, or `minutes` have passed. */
-function* waitNotRunning(
-  ctx: TickCtx,
-  threadId: string,
-  tag: string,
-  minutes: number,
-): Generator<Op, boolean, unknown> {
+function* waitNotRunning(ctx: TickCtx, threadId: string, tag: string, minutes: number): Generator<Op, Quiet, unknown> {
   for (let i = 0; i <= minutes; i++) {
     const shown = yield* attemptOp(`${tag}-${i}`, () => threadShow(ctx.deps.t3, threadId));
-    if (isFailure(shown)) return false;
-    if (shown.status !== 'running') return true;
+    if (isFailure(shown)) return 'unknown';
+    if (shown.status !== 'running') return 'quiet';
     if (i < minutes) yield* sleep({ name: `${tag}-sleep-${i}`, duration: POLL });
   }
-  return false;
+  return 'running';
 }
 
 /** The keeper turn that interrupts one still-running thread; false when the turn could not make it. */
@@ -585,7 +670,7 @@ function* interruptThread(ctx: TickCtx, threadId: string, tag: string): Generato
   return outcome.outcome === 'done';
 }
 
-/** The old run cancelled with purpose `restart`, then waited for; false when it did not end. */
+/** The old run cancelled with purpose `restart`, then waited for; `ended` false when it did not end. */
 function* endOldRun(
   ctx: TickCtx,
   read: ItemRead,
@@ -621,48 +706,58 @@ function* readOldThread(ctx: TickCtx, read: ItemRead, previous: string, tag: str
   return { ok: true, live: old.thread };
 }
 
+/** One wait of step 3's deadline: quiet, still running, or unreadable, each answered with the reason it stops. */
+function* settleThread(
+  ctx: TickCtx,
+  previous: string,
+  tag: string,
+  phase: string,
+): Generator<Op, { ok: true } | { ok: false; reason: string }, unknown> {
+  const state = yield* waitNotRunning(ctx, previous, `${tag} ${phase}`, MAX_POLLS);
+  if (state === 'quiet') return { ok: true };
+  if (state === 'unknown')
+    return { ok: false, reason: `the old thread ${previous} could not be read while it stopped` };
+  return {
+    ok: false,
+    reason: `the old thread ${previous} is still running${phase === 'after' ? ' after the interrupt' : ''}`,
+  };
+}
+
 /**
- * The wait of step 3 for a thread that still runs: the interrupt turn first when there is no unfinished run to end
- * it and this step cancelled none, then another wait of the same ten minutes.
+ * The wait of step 3 for a thread that still runs: a thread no unfinished run owns and this step cancelled none is
+ * interrupted at once, then waited for; every other one is waited for and never interrupted.
  */
 function* quietOldThread(
   ctx: TickCtx,
   read: ItemRead,
   previous: string,
   cancelled: boolean,
+  wasRunning: boolean,
   tag: string,
 ): Generator<Op, { ok: true } | { ok: false; reason: string }, unknown> {
-  if (yield* waitNotRunning(ctx, previous, `${tag} poll`, MAX_POLLS)) return { ok: true };
-  if (cancelled || openRun(read) !== null) {
-    return { ok: false, reason: `the old thread ${previous} is still running` };
-  }
+  if (!wasRunning) return { ok: true };
+  if (cancelled || openRun(read) !== null) return yield* settleThread(ctx, previous, tag, 'poll');
   if (!(yield* interruptThread(ctx, previous, `${tag} interrupt`))) {
     return { ok: false, reason: `the old thread ${previous} could not be interrupted` };
   }
-  return (yield* waitNotRunning(ctx, previous, `${tag} after`, MAX_POLLS))
-    ? { ok: true }
-    : { ok: false, reason: `the old thread ${previous} is still running after the interrupt` };
+  return yield* settleThread(ctx, previous, tag, 'after');
 }
 
 /**
- * Step 3: the old thread stopped and archived, its worktree found, and the old run cancelled and waited for. A thread
- * still running with no unfinished run to end it, and none cancelled here, is interrupted first and waited for.
+ * Step 3: the old run ended first, whatever its thread's state, then its thread stopped and archived and its worktree
+ * found. A thread still running with no unfinished run to end it and none cancelled here is interrupted first.
  */
-function* oldThreadStep(
-  ctx: TickCtx,
-  read: ItemRead,
-  comment: IssueComment | null,
-  branch: string,
-  tag: string,
-): Generator<Op, OldStop, unknown> {
+function* oldThreadStep(run: Run, comment: IssueComment | null, branch: string): Generator<Op, OldStop, unknown> {
+  const { ctx, read, tag } = run;
   const previous = comment === null ? (read.item.runThread?.text ?? '').trim() : (previousOf(comment.body) ?? '');
   const old = yield* readOldThread(ctx, read, previous, tag);
   if (!old.ok) return old;
   const worktree = yield* findWorktree(ctx, read, branch, old.live, tag);
-  if (old.live === null) return { ok: true, previous: previous === '' ? null : previous, worktree };
   const ended = yield* endOldRun(ctx, read, tag);
   if (!ended.ended) return { ok: false, reason: `the old run did not end within ${MAX_POLLS} minutes` };
-  const quiet = yield* quietOldThread(ctx, read, previous, ended.cancelled, tag);
+  if (old.live === null) return { ok: true, previous: previous === '' ? null : previous, worktree };
+  const wasRunning = old.live.status === 'running' || old.live.activeRunId !== null;
+  const quiet = yield* quietOldThread(ctx, read, previous, ended.cancelled, wasRunning, tag);
   if (!quiet.ok) return quiet;
   const archived = yield* organize(ctx, previous, 'archive');
   if (isFailure(archived)) return { ok: false, reason: `the old thread could not be archived: ${archived.failed}` };
@@ -670,25 +765,57 @@ function* oldThreadStep(
   return { ok: true, previous, worktree };
 }
 
+/** Whether a takeover the tick did not see before appeared, by its comments or by the old run's own owner marks. */
+function* competingTakeover(
+  run: Run,
+  oldRunId: string | null,
+  markBefore: boolean,
+): Generator<Op, string | null, unknown> {
+  const { ctx, read, attempt, snapshot, tag } = run;
+  const repo = read.item.content.repository.nameWithOwner;
+  const issue = itemIssue(read.item);
+  const value = yield* attemptOp(`${tag} takeovers`, async (io) => {
+    if (!(await stillOurs(ctx.deps, ctx.board.ref.id))) return NAMES_OTHER_SERVER;
+    const comments = await readComments(ctx.deps, repo, issue);
+    if (comments === null) return 'the issue comments could not be read before the claim reset';
+    const seen = readTakeovers(comments.filter((c) => c.author === read.agent));
+    if (seen.some((t) => t.attempt === attempt && !snapshot.includes(t.id))) {
+      return 'a takeover record for this attempt appeared after the restart began';
+    }
+    if (oldRunId === null) return null;
+    const record = await readRecord(io.store, oldRunId);
+    return record !== null && (record.ownerCancel === true || record.takeover === true) && !markBefore
+      ? 'the owner took the old run over after the restart began'
+      : null;
+  });
+  return isFailure(value) ? value.failed : value;
+}
+
+/** The item's issue number. */
+function itemIssue(item: BoardItem): number {
+  return item.content.number;
+}
+
+/** The record of the run that is being ended, or null when the item holds no such record. */
+function recordOfRun(read: ItemRead, runId: string): RunRecord | null {
+  return read.records.find((entry) => entry.runId === runId)?.record ?? null;
+}
+
 /** Steps 4 to 10, each skipped when its state already holds; `includeUnassign` is false once Attempt is `n`. */
-function* resetSteps(
-  ctx: TickCtx,
-  read: ItemRead,
-  attempt: number,
-  tag: string,
-  includeUnassign: boolean,
-): Generator<Op, StepOutcome, unknown> {
+function* resetSteps(run: Run, branch: string, includeUnassign: boolean): Generator<Op, StepOutcome, unknown> {
   const steps: (() => Generator<Op, StepOutcome, unknown>)[] = [];
-  if (includeUnassign) steps.push(() => unassignStep(ctx, read, tag));
+  if (includeUnassign) steps.push(() => unassignStep(run));
   steps.push(
-    () => clearThreadStep(ctx, read, tag),
-    () => setAttemptStep(ctx, read, attempt, tag),
-    () => keepPhaseStep(ctx, read, tag),
-    () => setStatusStep(ctx, read, tag),
-    () => assignStep(ctx, read, tag),
+    () => clearThreadStep(run),
+    () => setAttemptStep(run),
+    () => keepPhaseStep(run),
+    () => setStatusStep(run),
+    () => assignStep(run),
+    () => branchStep(run, branch),
   );
   for (const step of steps) {
-    if ((yield* step()) === 'failed') return 'failed';
+    const outcome = yield* step();
+    if (outcome === 'failed') return 'failed';
   }
   return 'written';
 }
@@ -696,7 +823,8 @@ function* resetSteps(
 // ---- admission, the gap and the report ----
 
 /** The slot count of the restart, leaving out the item and its old run: `ok`, `full`, or `unknown` on a failed read. */
-function* admission(ctx: TickCtx, read: ItemRead, tag: string): Generator<Op, 'ok' | 'full' | 'unknown', unknown> {
+function* admission(run: Run): Generator<Op, 'ok' | 'full' | 'unknown', unknown> {
+  const { ctx, read, tag } = run;
   const open = openRun(read);
   const board = canonicalBoard(ctx.board.ref.url)?.url ?? ctx.board.ref.url;
   const value = yield* attemptOp(`${tag} admission`, async (io) => {
@@ -707,8 +835,8 @@ function* admission(ctx: TickCtx, read: ItemRead, tag: string): Generator<Op, 'o
   return isFailure(value) ? 'unknown' : value;
 }
 
-/** Why no restart may begin: the keeper folder, `model.switch` or the resume model is missing. */
-function* restartGap(ctx: TickCtx, read: ItemRead, tag: string): Generator<Op, string | null, unknown> {
+/** Why no restart at all may begin: the keeper folder or `model.switch` is missing. */
+function* availabilityGap(ctx: TickCtx, tag: string): Generator<Op, string | null, unknown> {
   const subject = `${tag} gap ${boardKey(ctx.board.ref.url)}`;
   const folder = yield* keeperFolder(ctx, subject);
   if (isFailure(folder)) return `the keeper folder could not be checked: ${folder.failed}`;
@@ -716,13 +844,43 @@ function* restartGap(ctx: TickCtx, read: ItemRead, tag: string): Generator<Op, s
   const model = yield* keeperModel(ctx, subject);
   if (isFailure(model)) return `model.switch could not be resolved: ${model.failed}`;
   if ('gap' in model) return 'no switch model: name model.switch in the board readme block';
+  return null;
+}
+
+/** Why a restart that may launch may not: the model of its resume phase does not resolve. */
+function* resumeModelGap(ctx: TickCtx, read: ItemRead, tag: string): Generator<Op, string | null, unknown> {
   const phase = read.item.runPhase?.name ?? '';
   const role = phase === 'implement' || phase === 'care' ? 'implement' : 'plan';
-  const resolved = yield* attemptOp(`${subject} resume-model`, () =>
+  const resolved = yield* attemptOp(`${tag} resume-model`, () =>
     resolveCell(role, ctx.settings.model[role], ctx.deps.readFile, ctx.deps.t3Home),
   );
   if (isFailure(resolved)) return `the ${role} model could not be resolved: ${resolved.failed}`;
   return resolved.ok ? null : `${role} model: ${resolved.gap}`;
+}
+
+/** The launch-only checks of a restart that may launch: the remote head, the pull request and the change folder. */
+function* launchOnlyGap(
+  ctx: TickCtx,
+  read: ItemRead,
+  branch: string,
+  tag: string,
+): Generator<Op, string | null, unknown> {
+  const item = read.item;
+  const repo = item.content.repository.nameWithOwner;
+  const phase = item.runPhase?.name ?? 'plan';
+  if (phase === 'plan') return null;
+  const head = yield* attemptOp(`${tag} launch-head`, () => remoteHead(ctx.deps.gh, repo, branch));
+  if (isFailure(head)) return `the remote head of ${branch} could not be read: ${head.failed}`;
+  if (head === null) return `the branch ${branch} has no remote head`;
+  const facts = yield* attemptOp(`${tag} launch-repo`, () => repoFacts(ctx, item));
+  if (isFailure(facts) || facts === null) return 'the repository cannot be read';
+  const pulls = yield* attemptOp(`${tag} launch-pulls`, () => readPulls(ctx.deps, repo, branch));
+  if (isFailure(pulls)) return `the pull requests of ${branch} could not be read: ${pulls.failed}`;
+  if (pulls.total > 0 && pulls.open === 0) return `the branch ${branch} has no open pull request`;
+  if (phase === 'care' && pulls.open === 0) return 'Run phase is care and the branch has no open pull request';
+  const change = yield* attemptOp(`${tag} launch-change`, () => readChange(ctx.deps, facts, head));
+  if (isFailure(change)) return `the change folder of ${branch} could not be read: ${change.failed}`;
+  return change.ok ? null : change.reason;
 }
 
 /** The owner's command that makes this restart again. */
@@ -752,13 +910,16 @@ function note(ctx: TickCtx, text: string): void {
   ctx.notes?.push(text);
 }
 
+/** The run id a notice is keyed by: the restart's own run, the old one, the claim's record or a stable item key. */
+function noticeRunId(read: ItemRead, report: RestartReport): string {
+  return report.runId ?? openRun(read)?.id ?? currentClaim(read)?.runId ?? `restart-${report.issue}-${report.attempt}`;
+}
+
 /** The board thread's notice of one restart: `restart` when it went on, `failed-restart` when it did not. */
 function* restartNotice(ctx: TickCtx, read: ItemRead, report: RestartReport): Generator<Op, void, unknown> {
   const sent = report.outcome === 'restarted' || report.outcome === 'finished';
-  if (!sent && report.outcome !== 'stopped' && report.outcome !== 'no-slot') return;
+  if (!sent && report.outcome !== 'stopped' && report.outcome !== 'no-slot' && report.outcome !== 'reported') return;
   const reason = sent ? 'restart' : 'failed-restart';
-  const runId = report.runId ?? openRun(read)?.id ?? read.records.at(-1)?.runId;
-  if (runId === undefined) return;
   const values = {
     repo: read.item.content.repository.nameWithOwner,
     issue: String(read.item.content.number),
@@ -767,19 +928,15 @@ function* restartNotice(ctx: TickCtx, read: ItemRead, report: RestartReport): Ge
     textQuoted: report.reason ?? report.outcome,
   };
   yield* attemptOp(`restart notice ${report.issue} ${report.attempt} ${boardKey(ctx.board.ref.url)}`, (io) =>
-    notify(ctx.deps, io.store, ctx.board.ref.url, runId, reason, values),
+    notify(ctx.deps, io.store, ctx.board.ref.url, noticeRunId(read, report), reason, values),
   );
 }
 
 // ---- the writes of rows 4 and 5, and the launch ----
 
-/** The "Run thread" write of a reused replacement, guarded by a fresh read. */
-function* writeThreadStep(
-  ctx: TickCtx,
-  read: ItemRead,
-  thread: string,
-  tag: string,
-): Generator<Op, StepOutcome, unknown> {
+/** The "Run thread" write of a reused replacement, guarded by a fresh read; a stale recorded id is replaced. */
+function* writeThreadStep(run: Run, thread: string, stale: boolean): Generator<Op, StepOutcome, unknown> {
+  const { ctx, read, tag } = run;
   const item = read.item;
   const ids = fieldIds(ctx);
   if (ids === null) return 'failed';
@@ -790,47 +947,45 @@ function* writeThreadStep(
     (fresh) => {
       const now = fresh.runThread?.text ?? '';
       if (now === thread) return 'skip';
-      return now === '' ? 'write' : 'refuse';
+      return now === '' || stale ? 'write' : 'refuse';
     },
     () => setText(ctx.deps.gh, { itemId: item.id, projectId: ctx.board.ref.id }, ids.runThread, thread),
     () => readBack(ctx.deps.gh, itemRef(ctx, item), (shown) => (shown.runThread?.text ?? '') === thread, 'run-thread'),
   );
 }
 
-/** The completion comment of step 13, once per attempt, guarded by a fresh read of the issue's comments. */
-function* completionStep(
-  ctx: TickCtx,
-  read: ItemRead,
-  attempt: number,
-  thread: string,
-  tag: string,
-): Generator<Op, StepOutcome, unknown> {
+/**
+ * The completion comment of step 13, once per attempt: the claim, the recorded thread and the comments are read again
+ * in its own step, so a completed restart, a changed claim or a missing restart comment writes nothing.
+ */
+function* completionStep(run: Run, thread: string): Generator<Op, StepOutcome, unknown> {
+  const { ctx, read, attempt, tag } = run;
   const item = read.item;
   const repo = item.content.repository.nameWithOwner;
   const issue = item.content.number;
-  return yield* guardedWrite(
-    ctx,
-    read,
-    `${tag} step13`,
-    () => 'write',
-    async () => {
-      const comments = await readComments(ctx.deps, repo, issue);
-      if (comments === null) throw new CommandError('the issue comments cannot be read');
-      if (completedRestart(comments, attempt)) return;
-      const templates = await loadTemplates(ctx.deps.readFile, ctx.deps.templatesDir);
-      const text = templates['restart-done']
-        .replaceAll('{{attempt}}', String(attempt))
-        .replaceAll('{{threadId}}', thread)
-        .trimEnd();
-      await postComment(ctx.deps, repo, issue, text);
-    },
-    async () => {
-      const comments = await readComments(ctx.deps, repo, issue);
-      if (comments === null || !completedRestart(comments, attempt)) {
-        throw new CommandError('the completion comment could not be read back');
-      }
-    },
-  );
+  const value = yield* attemptOp(`${tag} step13`, async () => {
+    const fresh = await freshItem(ctx, read);
+    if (fresh.attempt?.number !== attempt) throw new CommandError('Attempt is not the restart’s on the fresh read');
+    if ((fresh.runThread?.text ?? '') !== thread) throw new CommandError(CHANGED);
+    const comments = await readComments(ctx.deps, repo, issue);
+    if (comments === null) throw new CommandError('the issue comments cannot be read');
+    if (completedRestart(comments, attempt)) return 'skipped';
+    if (restartCommentOf(comments, attempt) === null) {
+      throw new CommandError('the restart comment is not on the issue');
+    }
+    const templates = await loadTemplates(ctx.deps.readFile, ctx.deps.templatesDir);
+    const text = templates['restart-done']
+      .replaceAll('{{attempt}}', String(attempt))
+      .replaceAll('{{threadId}}', thread)
+      .trimEnd();
+    await postComment(ctx.deps, repo, issue, text);
+    const after = await readComments(ctx.deps, repo, issue);
+    if (after === null || !completedRestart(after, attempt)) {
+      throw new CommandError('the completion comment could not be read back');
+    }
+    return 'written';
+  });
+  return isFailure(value) ? 'failed' : value;
 }
 
 /** The step-14 decision recorded in `restart/<restart comment id>`, and its removal when it says so. */
@@ -849,7 +1004,8 @@ function* recordDecision(
 
 /**
  * Step 14 by the tick: `blocked` removed only when no account other than the agent touched it after the restart
- * comment and no newer stop or unanswered question keeps it. The decision is recorded, by the very comment's id.
+ * comment and no newer stop or unanswered question keeps it. The decision, the removal and the read that admits it are
+ * one step, so no fact can change between them; the decision is recorded by the very comment's id.
  */
 export function* labelDecision(
   ctx: TickCtx,
@@ -861,20 +1017,16 @@ export function* labelDecision(
   const repo = item.content.repository.nameWithOwner;
   const issue = item.content.number;
   const tag = `restart label ${issueName(item)} ${commentId} ${boardKey(ctx.board.ref.url)}`;
-  const verdict = yield* attemptOp(`${tag} read`, async () => {
+  const value = yield* attemptOp(`${tag} label`, async () => {
     if (!(await stillOurs(ctx.deps, ctx.board.ref.id))) return 'kept';
-    const [comments, labels, events] = await Promise.all([
-      readComments(ctx.deps, repo, issue),
+    const [labels, events] = await Promise.all([
       readAllLabels(ctx.deps.gh, repo, issue),
       readLabelEvents(ctx.deps, repo, issue),
     ]);
+    const comments = await readComments(ctx.deps, repo, issue);
     const comment = comments?.find((c) => c.id === commentId);
     if (comment === undefined) return 'kept';
-    return restartLabelDecision({ comments, labels, events }, comment, read.agent) === 'remove' ? 'remove' : 'kept';
-  });
-  if (isFailure(verdict) || verdict !== 'remove') return yield* recordDecision(ctx, item, commentId, 'kept');
-  const removed = yield* attemptOp(`${tag} remove`, async () => {
-    if (!(await stillOurs(ctx.deps, ctx.board.ref.id))) return 'kept';
+    if (restartLabelDecision({ comments, labels, events }, comment, read.agent) !== 'remove') return 'kept';
     try {
       await removeLabel(ctx.deps, repo, issue, BLOCKED);
       return 'removed';
@@ -882,23 +1034,33 @@ export function* labelDecision(
       return 'kept';
     }
   });
-  return yield* recordDecision(ctx, item, commentId, isFailure(removed) ? 'kept' : removed);
+  return yield* recordDecision(ctx, item, commentId, isFailure(value) ? 'kept' : value);
 }
 
-/** The replacement thread recorded and the restart finished: "Run thread", the completion comment and the decision. */
+/** The remaining claim-reset steps of a reuse, each skipped when its state already holds. */
+function* reuseSteps(run: Run): Generator<Op, StepOutcome, unknown> {
+  const steps = [setAttemptStep, keepPhaseStep, setStatusStep, assignStep] as const;
+  for (const step of steps) {
+    if ((yield* step(run)) === 'failed') return 'failed';
+  }
+  return 'written';
+}
+
+/** The replacement thread recorded and the restart finished: the claim, "Run thread", the comment and the decision. */
 function* reuseRow(
-  ctx: TickCtx,
-  read: ItemRead,
-  attempt: number,
-  command: string,
+  run: Run,
   comment: IssueComment,
   thread: string,
-  tag: string,
+  stale: boolean,
 ): Generator<Op, RestartReport, unknown> {
-  if ((yield* writeThreadStep(ctx, read, thread, tag)) === 'failed') {
+  const { ctx, read, attempt, command } = run;
+  if ((yield* reuseSteps(run)) === 'failed') {
+    return reportOf(ctx, read.item, attempt, command, 'stopped', 'a restart write was refused', { thread });
+  }
+  if ((yield* writeThreadStep(run, thread, stale)) === 'failed') {
     return reportOf(ctx, read.item, attempt, command, 'stopped', 'Run thread could not be written', { thread });
   }
-  if ((yield* completionStep(ctx, read, attempt, thread, tag)) === 'failed') {
+  if ((yield* completionStep(run, thread)) === 'failed') {
     return reportOf(ctx, read.item, attempt, command, 'stopped', 'the completion comment could not be posted', {
       thread,
     });
@@ -907,16 +1069,17 @@ function* reuseRow(
   return reportOf(ctx, read.item, attempt, command, 'finished', `the label ${decision}`, { thread });
 }
 
+/** Whether the recorded thread a replacement read names is stale: missing or archived rather than live elsewhere. */
+function staleNamed(named: RestartRead['named']): boolean {
+  return named === 'missing' || named === 'archived';
+}
+
 /** Row 4: only "finish" — the label decision when the recorded replacement is live and the label is still set. */
-function* finishRow(
-  ctx: TickCtx,
-  read: ItemRead,
-  attempt: number,
-  command: string,
-): Generator<Op, RestartReport, unknown> {
+function* finishRow(run: Run, built: RestartRead): Generator<Op, RestartReport, unknown> {
+  const { ctx, read, attempt, command } = run;
   const item = read.item;
-  const comment = restartCommentOf(read.comments ?? [], attempt);
-  const named = read.thread;
+  const comment = restartCommentOf(built.comments ?? [], attempt);
+  const named = built.named;
   const key = launchKey(item.content.repository.nameWithOwner, item.content.number, attempt);
   const live = typeof named === 'object' && named !== null && !named.archived && !named.settled && named.title === key;
   if (comment === null || !live || (item.runThread?.text ?? '') !== named.id) {
@@ -934,15 +1097,15 @@ function nextTry(read: Pick<RestartRead, 'item' | 'runs'>, commentId: number, at
   return read.runs.filter((run) => run.key.startsWith(base)).length + 1;
 }
 
-/** The restart run's payload: the resume phase, the restart comment and the worktree step 3 found. */
+/** The restart run's payload: the resume phase, the restart comment, the worktree and the snapshot's takeovers. */
 function restartPayload(
   ctx: TickCtx,
   read: RestartRead,
   commentId: number,
   branch: string,
   worktree: string | null,
-  by: 'gate' | 'owner',
   project: string,
+  snapshot: number[],
 ): RestartInput {
   const item = read.item;
   const payload: RestartInput = {
@@ -957,66 +1120,57 @@ function restartPayload(
     admittedBy: ctx.runId,
   };
   if (worktree !== null) payload.worktree = worktree;
-  if (by === 'owner') {
-    const seen = readTakeovers([...(read.comments ?? [])]).map((takeover) => takeover.id);
-    if (seen.length > 0) payload.takeoversSeen = seen;
-  }
+  if (snapshot.length > 0) payload.takeoversSeen = snapshot;
   return payload;
 }
 
 /** Step 11: the restart run started under the comment's next try, with the resume phase and the worktree found. */
 function* launch(
-  ctx: TickCtx,
-  read: RestartRead,
-  command: string,
+  run: Run,
+  built: RestartRead,
   commentId: number,
   branch: string,
   worktree: string | null,
-  by: 'gate' | 'owner',
   project: string,
 ): Generator<Op, RestartReport, unknown> {
-  const item = read.item;
-  const payload = restartPayload(ctx, read, commentId, branch, worktree, by, project);
+  const { ctx, attempt, command, snapshot, tag } = run;
+  const item = built.item;
+  const payload = restartPayload(ctx, built, commentId, branch, worktree, project, snapshot);
   const key = restartKey(
     item.content.repository.nameWithOwner,
     item.content.number,
-    read.attempt,
+    attempt,
     commentId,
-    nextTry(read, commentId, read.attempt),
+    nextTry(built, commentId, attempt),
   );
-  const answer = yield* startRun(`restart start ${issueName(item)} ${read.attempt} ${boardKey(ctx.board.ref.url)}`, {
+  const answer = yield* startRun(`restart start ${issueName(item)} ${attempt} ${boardKey(ctx.board.ref.url)}`, {
     workflow: TASK_WORKFLOW,
     payload,
     key,
     subject: `https://github.com/${item.content.repository.nameWithOwner}/issues/${item.content.number}`,
   });
-  if (isFailure(answer)) return reportOf(ctx, item, read.attempt, command, 'stopped', answer.failed);
-  return reportOf(ctx, item, read.attempt, command, 'restarted', undefined, {
+  if (isFailure(answer)) return reportOf(ctx, item, attempt, command, 'stopped', answer.failed);
+  void tag;
+  return reportOf(ctx, item, attempt, command, 'restarted', undefined, {
     runId: answer.runId,
-    previousThread: (item.runThread?.text ?? '') || undefined,
+    previousThread: (run.read.item.runThread?.text ?? '') || undefined,
   });
 }
 
-/** The project folder of the item's repository, or why the launch cannot start. */
+/** The project folder of the item's repository, or null when none is recorded. */
 function* projectOfRepo(ctx: TickCtx, repo: string, tag: string): Generator<Op, string | null, unknown> {
   const entry = yield* attemptOp(`${tag} project`, (io) => readProjectEntry(ctx.deps, io.store, repo));
   return isFailure(entry) ? null : entry;
 }
 
 /** Once the claim is reset: the search for a replacement, then the launch, or the finish with the one found. */
-function* afterReset(
-  ctx: TickCtx,
-  read: ItemRead,
-  attempt: number,
-  by: 'gate' | 'owner',
-  command: string,
-  branch: string,
-  worktree: string | null,
-  tag: string,
-): Generator<Op, RestartReport, unknown> {
-  const fresh = yield* freshRestartRead(ctx, read, attempt, `${tag} after`);
+function* afterReset(run: Run, branch: string, worktree: string | null): Generator<Op, RestartReport, unknown> {
+  const { ctx, read, attempt, command, tag } = run;
+  const fresh = yield* freshRestartRead(ctx, read, attempt, `${tag} after`, true);
   if ('unknown' in fresh) return reportOf(ctx, read.item, attempt, command, 'stopped', fresh.unknown);
-  const comment = restartCommentOf(fresh.comments ?? [], attempt);
+  const failure = readFailureOf(fresh);
+  if (failure !== null) return reportOf(ctx, read.item, attempt, command, 'stopped', failure);
+  const comment = restartCommentOf(fresh.comments!, attempt);
   if (comment === null) {
     return reportOf(ctx, read.item, attempt, command, 'stopped', 'the restart comment is not on the issue');
   }
@@ -1024,129 +1178,169 @@ function* afterReset(
   if (candidates.length > 1) {
     return reportOf(ctx, read.item, attempt, command, 'stopped', 'several live threads have the new launch key');
   }
+  const replacement = { ...run, read: { ...read, item: fresh.item, comments: fresh.comments } };
   if (candidates.length === 1) {
-    return yield* finishWithThread(
-      ctx,
-      { ...read, item: fresh.item, comments: fresh.comments },
-      attempt,
-      command,
-      comment,
-      candidates[0]!,
-    );
+    return yield* finishWithThread(replacement, comment, candidates[0]!, staleNamed(fresh.named));
   }
   const repo = fresh.item.content.repository.nameWithOwner;
   const project = yield* projectOfRepo(ctx, repo, `${tag} launch`);
   if (project === null) {
     return reportOf(ctx, read.item, attempt, command, 'reported', 'no verified T3 project for the repository');
   }
-  return yield* launch(ctx, fresh, command, comment.id, branch, worktree, by, project);
+  return yield* launch(replacement, fresh, comment.id, branch, worktree, project);
 }
 
-/** A replacement found: "Run thread", the completion comment and the label decision, and no run launched. */
+/** A replacement found: the claim's remaining steps, "Run thread", the completion comment and the label decision. */
 function* finishWithThread(
-  ctx: TickCtx,
-  read: ItemRead,
-  attempt: number,
-  command: string,
+  run: Run,
   comment: IssueComment,
   thread: string,
+  stale: boolean,
 ): Generator<Op, RestartReport, unknown> {
-  const tag = `restart ${issueName(read.item)} attempt ${attempt} finish`;
-  return yield* reuseRow(ctx, read, attempt, command, comment, thread, tag);
+  return yield* reuseRow({ ...run, tag: `${run.tag} finish` }, comment, thread, stale);
 }
 
-/** Row 6: the steps of 3 to 10 that do not hold yet, then step 11's launch or a replacement it finds. */
-function* resumeRow(
-  ctx: TickCtx,
-  read: ItemRead,
-  attempt: number,
-  by: 'gate' | 'owner',
-  command: string,
-  tag: string,
-): Generator<Op, RestartReport, unknown> {
-  const admitted = yield* admission(ctx, read, tag);
+/** Row 6: admission, the launch-only checks, steps 3 to 10 that do not hold, then step 11's launch or a reuse. */
+function* resumeRow(run: Run): Generator<Op, RestartReport, unknown> {
+  const { ctx, read, attempt, command } = run;
+  const admitted = yield* admission(run);
   if (admitted === 'full') return reportOf(ctx, read.item, attempt, command, 'no-slot', 'no free slot');
-  if (admitted === 'unknown')
+  if (admitted === 'unknown') {
     return reportOf(ctx, read.item, attempt, command, 'stopped', 'the slot count could not be read');
-  const chosen = yield* claimedBranch(ctx, read, tag);
-  if ('reason' in chosen) return reportOf(ctx, read.item, attempt, command, 'stopped', chosen.reason);
+  }
+  const branch = run.branch;
+  if (branch === undefined)
+    return reportOf(ctx, read.item, attempt, command, 'stopped', 'the claimed branch was not read');
+  const oldRunId = openRun(read)?.id ?? null;
+  const markBefore = oldRunId === null ? false : ownerMarked(recordOfRun(read, oldRunId));
   const comment = restartCommentOf(read.comments ?? [], attempt);
-  const old = yield* oldThreadStep(ctx, read, comment, chosen.branch, tag);
+  const old = yield* oldThreadStep(run, comment, branch);
   if (!old.ok) return reportOf(ctx, read.item, attempt, command, 'stopped', old.reason);
+  const competing = yield* competingTakeover(run, oldRunId, markBefore);
+  if (competing !== null) {
+    return reportOf(ctx, read.item, attempt, command, 'stopped', competing, {
+      previousThread: old.previous ?? undefined,
+    });
+  }
   const includeUnassign = !searchesNow(read, attempt);
-  if ((yield* resetSteps(ctx, read, attempt, tag, includeUnassign)) === 'failed') {
+  if ((yield* resetSteps(run, branch, includeUnassign)) === 'failed') {
     return reportOf(ctx, read.item, attempt, command, 'stopped', 'a restart write was refused', {
       previousThread: old.previous ?? undefined,
     });
   }
-  if ((yield* branchStep(ctx, read, chosen.branch, tag)) === 'failed') {
-    return reportOf(ctx, read.item, attempt, command, 'stopped', 'the claimed branch could not be linked');
-  }
-  return yield* afterReset(ctx, read, attempt, by, command, chosen.branch, old.worktree, tag);
+  return yield* afterReset(run, branch, old.worktree);
+}
+
+/** Whether a run record already carries the owner's mark: a cancel the owner made or a takeover. */
+function ownerMarked(record: RunRecord | null): boolean {
+  return record !== null && (record.ownerCancel === true || record.takeover === true);
 }
 
 /** Row 1: admission, steps 1 and 2, then the row the written restart comment now holds. */
-function* freshRow(
-  ctx: TickCtx,
-  read: ItemRead,
-  attempt: number,
-  by: 'gate' | 'owner',
-  command: string,
-  tag: string,
-): Generator<Op, RestartReport, unknown> {
-  const admitted = yield* admission(ctx, read, tag);
+function* freshRow(run: Run): Generator<Op, RestartReport, unknown> {
+  const { ctx, read, attempt, by, command, tag } = run;
+  const admitted = yield* admission(run);
   if (admitted === 'full') return reportOf(ctx, read.item, attempt, command, 'no-slot', 'no free slot');
-  if (admitted === 'unknown')
+  if (admitted === 'unknown') {
     return reportOf(ctx, read.item, attempt, command, 'stopped', 'the slot count could not be read');
-  if ((yield* addBlockedStep(ctx, read, tag)) === 'failed') {
-    return reportOf(ctx, read.item, attempt, command, 'stopped', 'the label blocked could not be added');
   }
-  if ((yield* restartCommentStep(ctx, read, attempt, reasonOf(ctx, read, by), tag)) === 'failed') {
+  const blocked = yield* addBlockedStep(run, by);
+  if (blocked !== null) {
+    return reportOf(ctx, read.item, attempt, command, 'stopped', `the label blocked was not added: ${blocked}`);
+  }
+  if ((yield* restartCommentStep(run, reasonOf(ctx, read, by))) === 'failed') {
     return reportOf(ctx, read.item, attempt, command, 'stopped', 'the restart comment could not be posted');
   }
-  const again = yield* freshRestartRead(ctx, read, attempt, `${tag} again`);
+  const again = yield* freshRestartRead(ctx, read, attempt, `${tag} again`, false);
   if ('unknown' in again) return reportOf(ctx, read.item, attempt, command, 'stopped', again.unknown);
-  return yield* actByRow(ctx, read, again, by, command, `${tag} again`);
+  const failure = readFailureOf(again);
+  if (failure !== null) return reportOf(ctx, read.item, attempt, command, 'stopped', failure);
+  return yield* actByRow(run, again, `${tag} again`);
 }
 
 /** The first row of "Restart" that holds for `built`, and its action. */
-function* actByRow(
-  ctx: TickCtx,
-  read: ItemRead,
-  built: RestartRead,
-  by: 'gate' | 'owner',
-  command: string,
-  tag: string,
-): Generator<Op, RestartReport, unknown> {
-  const attempt = built.attempt;
+function* actByRow(run: Run, built: RestartRead, tag: string): Generator<Op, RestartReport, unknown> {
+  const { ctx, read, attempt, by, command } = run;
   const row = restartRow(built);
-  if (row === 'unknown')
-    return reportOf(ctx, read.item, attempt, command, 'stopped', 'a read of the restart decided nothing');
+  if (row === 'unknown') {
+    return reportOf(
+      ctx,
+      read.item,
+      attempt,
+      command,
+      'stopped',
+      readFailureOf(built) ?? 'a read of the restart decided nothing',
+    );
+  }
   if (row === 1) {
     if (tag.endsWith(' again')) {
       return reportOf(ctx, read.item, attempt, command, 'stopped', 'the restart comment did not reach the issue');
     }
-    return yield* freshRow(ctx, read, attempt, by, command, tag);
+    return yield* freshRow({ ...run, tag });
   }
-  if (row === 2) return reportOf(ctx, read.item, attempt, command, 'pending', 'an unfinished run finishes the restart');
+  if (row === 2) {
+    return reportOf(ctx, read.item, attempt, command, 'pending', 'an unfinished run finishes the restart', {
+      runId: openRun(read)?.id,
+    });
+  }
   if (row === 3) {
     return reportOf(ctx, read.item, attempt, command, 'stopped', 'more than one live thread has the new launch key');
   }
-  if (row === 4) return yield* finishRow(ctx, read, attempt, command);
+  if (row === 4) return yield* finishRow({ ...run, tag }, built);
   if (row === 5) {
-    const comment = restartCommentOf(read.comments ?? [], attempt);
+    const comment = restartCommentOf(built.comments ?? [], attempt);
     const thread = replacementCandidates(built)[0];
     if (comment === null || thread === undefined) {
       return reportOf(ctx, read.item, attempt, command, 'stopped', 'the replacement thread cannot be read');
     }
-    return yield* finishWithThread(ctx, read, attempt, command, comment, thread);
+    return yield* finishWithThread({ ...run, tag }, comment, thread, staleNamed(built.named));
   }
-  return yield* resumeRow(ctx, read, attempt, by, command, tag);
+  void by;
+  return yield* resumeRow({ ...run, tag });
 }
 
 /**
- * One restart of one item's next attempt: the restart gap first, then the first row of "Restart" that holds. Each write
- * is its own guarded step, and a refused read or write stops this item with `blocked` kept and the owner's command.
+ * Why the owner's restart command may not go on, or null: its repository's or the board's gap, the attempt's bounds,
+ * a planning item, the agent's assignment and the phase. A refused command writes nothing.
+ */
+function ownerChecks(run: Run): string | null {
+  const bounded = ownerBounds(run);
+  if (bounded !== null) return bounded;
+  const { read, attempt } = run;
+  const item = read.item;
+  const fresh = restartCommentOf(read.comments ?? [], attempt) === null;
+  if (fresh) {
+    const current = attemptOf(item);
+    if (attempt !== current + 1) return `Attempt is ${current}, not ${attempt - 1}`;
+    if (!assignedTo(item, read.agent)) return 'the agent is not assigned';
+  }
+  const phase = phaseUsable(item);
+  if (phase !== null) return phase;
+  const branches = claimedBranches(item, item.content.repository.nameWithOwner, true);
+  return branches === 'ambiguous' ? 'the claimed branch is ambiguous' : null;
+}
+
+/** The owner command's gap and bounds: its repository's gap, the attempt's range, the item kind and maxAttempts. */
+function ownerBounds(run: Run): string | null {
+  const { ctx, read, attempt } = run;
+  const item = read.item;
+  const repo = item.content.repository.nameWithOwner;
+  const gap = ctx.boardGaps[0] ?? ctx.repoGaps.find((entry) => entry.repo === repo)?.gaps[0];
+  if (gap !== undefined) return `the restart is skipped by the gap: ${gap}`;
+  if (!Number.isInteger(attempt) || attempt < 2) return 'a restart needs a whole-number attempt of at least 2';
+  if (isPlanningItem(item)) return 'an item run is never restarted';
+  const max = ctx.settings.maxAttempts;
+  if (max !== null && attempt > max) return `Attempt ${attempt} is beyond maxAttempts ${max}`;
+  const current = attemptOf(item);
+  return attempt === current || attempt === current + 1
+    ? null
+    : `Attempt is ${current}, so attempt ${attempt} cannot be restarted`;
+}
+
+/**
+ * One restart of one item's attempt: the owner's own preconditions first, then the restart's availability and its
+ * resume model, then the first row of "Restart" that holds. Each write is its own guarded step, and a refused read or
+ * write stops this item with `blocked` kept and the owner's command.
  */
 export function* restart(
   ctx: TickCtx,
@@ -1159,11 +1353,50 @@ export function* restart(
   if (read === undefined) {
     return reportOf(ctx, item, attempt, command, 'reported', 'the item is not in the tick read');
   }
-  const tag = `restart ${issueName(item)} attempt ${attempt}`;
-  const gap = yield* restartGap(ctx, read, tag);
-  if (gap !== null) return reportOf(ctx, item, attempt, command, 'reported', gap);
-  const built = yield* restartRead(ctx, read, attempt, tag);
-  return yield* actByRow(ctx, read, built, by, command, tag);
+  const run: Run = {
+    ctx,
+    read,
+    attempt,
+    by,
+    command,
+    tag: `restart ${issueName(item)} attempt ${attempt}`,
+    // An automatic restart passes no takeover, so a competing one always refuses its run's proof.
+    snapshot: by === 'owner' ? readTakeovers([...(read.comments ?? [])]).map((takeover) => takeover.id) : [],
+  };
+  const refused = by === 'owner' ? ownerChecks(run) : null;
+  if (refused !== null) {
+    const report = reportOf(ctx, item, attempt, command, 'reported', refused);
+    yield* restartNotice(ctx, read, report);
+    return report;
+  }
+  const gap = yield* availabilityGap(ctx, run.tag);
+  if (gap !== null) {
+    const report = reportOf(ctx, item, attempt, command, 'reported', gap);
+    yield* restartNotice(ctx, read, report);
+    return report;
+  }
+  const built = yield* restartRead(ctx, read, attempt, run.tag);
+  const row = restartRow(built);
+  const checked = row === 1 || row === 6 ? yield* modelAndLaunchChecks(run) : run;
+  if ('reason' in checked) {
+    const report = reportOf(ctx, item, attempt, command, 'reported', checked.reason);
+    yield* restartNotice(ctx, read, report);
+    return report;
+  }
+  const report = yield* actByRow(checked, built, run.tag);
+  yield* restartNotice(ctx, read, report);
+  return report;
+}
+
+/** The resume model and the launch-only checks of a restart that may launch, before any of its writes. */
+function* modelAndLaunchChecks(run: Run): Generator<Op, Run | { reason: string }, unknown> {
+  const { ctx, read, tag } = run;
+  const model = yield* resumeModelGap(ctx, read, tag);
+  if (model !== null) return { reason: model };
+  const chosen = yield* claimedBranch(ctx, read, tag);
+  if ('reason' in chosen) return chosen;
+  const launch = yield* launchOnlyGap(ctx, read, chosen.branch, tag);
+  return launch === null ? { ...run, branch: chosen.branch } : { reason: launch };
 }
 
 // ---- the gate ----
@@ -1186,9 +1419,9 @@ function preconditions(read: ItemRead): string | null {
 }
 
 /**
- * The restart gate of "Automatic restart: gate", in its order: a board or repository gap, a takeover or owner mark,
- * anything but a fresh restart, the attempts used up, the preconditions of "Restart a task", the restart gap with the
- * resume model, and then the restart itself.
+ * The restart gate of "Automatic restart: gate", in its order: a board or repository gap, a takeover or owner mark, an
+ * unfinished restart or run, the attempts used up, the preconditions of "Restart a task", the restart with its gap and
+ * resume model, and then the restart itself. Only a fresh restart begins automatically.
  */
 export function* restartGate(ctx: TickCtx, item: BoardItem): Generator<Op, void, unknown> {
   const read = readOf(ctx, item);
@@ -1201,9 +1434,13 @@ export function* restartGate(ctx: TickCtx, item: BoardItem): Generator<Op, void,
     note(ctx, `${issueName(item)}: the restart is skipped by the gap ${gap}`);
     return;
   }
-  if (classify(read).row === 1) return;
+  // Step 3: the owner's own decision explains the item, with the owner step that follows it.
+  if (classify(read).row === 1) {
+    note(ctx, `${issueName(item)}: taken over by the owner, so no automatic restart; ${command}`);
+    return;
+  }
   if (unfinishedRestartNamed(read)) {
-    note(ctx, `${issueName(item)}: an unfinished restart comes first; ${command}`);
+    yield* unfinishedRestart(ctx, read);
     return;
   }
   const built = yield* restartRead(ctx, read, attempt, `gate ${issueName(item)} ${attempt}`);
@@ -1211,21 +1448,29 @@ export function* restartGate(ctx: TickCtx, item: BoardItem): Generator<Op, void,
     note(ctx, `${issueName(item)}: only a fresh restart begins automatically; ${command}`);
     return;
   }
+  const availability = yield* availabilityGap(ctx, `gate ${issueName(item)} ${attempt}`);
   const exhausted = exhaustedReason(item, ctx.settings.maxAttempts);
   if (exhausted !== null) {
     // The stop's own recheck of the run's pause: a run that resumed or got a retry is never cancelled.
     yield* stopExhausted(ctx, item);
-    reportOf(ctx, item, attempt, command, 'stopped', exhausted);
+    const report = reportOf(ctx, item, attempt, command, 'stopped', exhausted);
+    if (availability !== null) note(ctx, `${issueName(item)}: ${availability}`);
+    yield* restartNotice(ctx, read, report);
+    return;
+  }
+  if (availability !== null) {
+    note(ctx, `${issueName(item)}: the restart is not made: ${availability}`);
+    yield* restartNotice(ctx, read, reportOf(ctx, item, attempt, command, 'reported', availability));
     return;
   }
   const held = preconditions(read);
   if (held !== null) {
     yield* writeStop(ctx, item, held, command, 'Restart');
-    reportOf(ctx, item, attempt, command, 'stopped', held);
+    const report = reportOf(ctx, item, attempt, command, 'stopped', held);
+    yield* restartNotice(ctx, read, report);
     return;
   }
-  const report = yield* restart(ctx, item, attempt, 'gate');
-  yield* restartNotice(ctx, read, report);
+  yield* restart(ctx, item, attempt, 'gate');
 }
 
 // ---- Stuck and the unfinished restart ----
@@ -1245,7 +1490,7 @@ function* unfinishedRestart(ctx: TickCtx, read: ItemRead): Generator<Op, void, u
   const attempt = unfinishedAttempt(read);
   const command = restartCommand(ctx, read.item, attempt);
   note(ctx, `${issueName(read.item)}: the restart of attempt ${attempt} is unfinished; ${command}`);
-  if (blockedLabel(read.item) || ctx.stuck(read.item) !== 'dead') return;
+  if (hasBlocked(read.item) || ctx.stuck(read.item) !== 'dead') return;
   yield* writeStop(ctx, read.item, `the restart of attempt ${attempt} is unfinished`, command, 'Restart');
 }
 
@@ -1256,11 +1501,11 @@ function unfinishedRestartNamed(read: ItemRead): boolean {
   return [current, current + 1].some((n) => restartCommentOf(comments, n) !== null && !completedRestart(comments, n));
 }
 
-/** Whether Stuck judges the item: claimed, open, in Run phase plan or implement, and without an owner label. */
+/** Whether Stuck judges the item: claimed, open, in Run phase plan or implement, and without a foreign label. */
 function inStuckScope(read: ItemRead): boolean {
   const item = read.item;
   if (item.content.state !== 'OPEN' || item.isArchived) return false;
-  if (blockedLabel(item)) return false;
+  if (hasBlocked(item) && !restartLabelOwned(read)) return false;
   return item.runPhase?.name === 'plan' || item.runPhase?.name === 'implement';
 }
 

@@ -1275,6 +1275,14 @@ export interface ThreadShow {
   model: string;
   /** The running turn's id, or null when idle. */
   activeRunId: string | null;
+  /**
+   * The thread's newest activity: the newest of its activity items and its turns' start and end times, as
+   * `t3 thread show --json` reports them. The thread's own `updatedAt` is never read, and a thread that reports no
+   * activity at all has none.
+   */
+  lastActivityAt: string | null;
+  /** The state of the thread's newest turn, when T3 reports one; `null` when it reports no turn. */
+  newestTurn: 'failed' | 'running' | 'stopped' | 'done' | null;
   /** How many background tasks the thread still has. */
   pendingBackgroundTasks: number;
   /** How many requests wait for an answer. */
@@ -1494,6 +1502,15 @@ export interface CliDeps {
   random(): Buffer;
   /** The whole of standard input, read without echo. */
   stdin(): Promise<string>;
+  /** Waits `ms`, so a command that polls a run does not spin; a test passes an immediate resolve. */
+  sleep(ms: number): Promise<void>;
+}
+
+/** One run as `t3 workflow show --json` reports it: its status and the result it recorded at its end. */
+export interface RunView {
+  status: string;
+  /** The run's recorded result, as the engine left it; null when the answer holds none. */
+  result: unknown;
 }
 
 /** The parts of a model cell: missing, bare (no instance or effort), or split at the first `/` and the last `#`. */

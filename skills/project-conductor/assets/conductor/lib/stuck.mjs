@@ -4,6 +4,16 @@ export const STUCK_MS = 60 * 60 * 1000;
 /** The run phases Stuck judges: a plan or implement item may be restarted, a care item may not. */
 const STUCK_PHASES = ['plan', 'implement'];
 const BLOCKED = 'blocked';
+/** The first line of the agent's restart comment and of its completion comment. */
+const RESTART_HEAD = 'Run restarted by the conductor.';
+const RESTART_DONE = 'Run restart complete.';
+
+function lines(body) {
+  return body
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((line) => line.replace(/\r$/, ''));
+}
 
 /** Whether the item carries the label `blocked`, whatever its case. */
 function blocked(read) {
@@ -16,47 +26,54 @@ function judgedPhase(read) {
 }
 
 /**
- * Whether the thread is busy in a way that is never stuck: a turn running, a request waiting for an answer, or
- * background work the thread still holds.
+ * Whether the `blocked` the item carries is the restart's own: the agent's restart comment for the board's Attempt or
+ * the one after it is on the issue and has no completion comment. Such a label is never an exemption.
  */
-function busy(thread) {
-  if (thread.activeRunId !== null || thread.status === 'running') return true;
-  return thread.pendingRequestCount > 0 || thread.pendingBackgroundTasks > 0;
-}
-
-/** When a run started and ended, as milliseconds; a stamp that cannot be read is no time at all. */
-function times(run) {
-  return [run.startedAt, run.endedAt ?? ''].flatMap((stamp) => {
-    const at = Date.parse(stamp);
-    return Number.isFinite(at) ? [at] : [];
+export function restartLabelOwned(read) {
+  const comments = read.comments ?? [];
+  const current = Math.trunc(read.item.attempt?.number ?? 1);
+  return [current, current + 1].some((attempt) => {
+    const restart = comments.some(
+      (c) => (lines(c.body)[0] ?? '') === RESTART_HEAD && (lines(c.body)[1] ?? '').trim() === `Attempt: ${attempt}`,
+    );
+    const done = comments.some(
+      (c) => (lines(c.body)[0] ?? '') === RESTART_DONE && (lines(c.body)[1] ?? '').trim() === `Attempt: ${attempt}`,
+    );
+    return restart && !done;
   });
 }
 
 /**
- * The thread's newest activity: the newest time of the item's runs. The thread's own `updatedAt` is never read, and a
- * thread no run of the item accounts for has no time to judge.
+ * Whether the thread is busy in a way that is never stuck: a turn running, a request waiting for an answer, or
+ * background work the thread still holds.
  */
-export function newestActivity(runs) {
-  const all = runs.flatMap(times);
-  return all.length === 0 ? null : Math.max(...all);
+export function threadBusy(thread) {
+  if (thread.activeRunId !== null || thread.status === 'running') return true;
+  return thread.pendingRequestCount > 0 || thread.pendingBackgroundTasks > 0;
+}
+
+/** The thread's newest activity, in milliseconds, or null when it reports none this tool can read. */
+function activityOf(thread) {
+  const at = Date.parse(thread.lastActivityAt ?? '');
+  return Number.isFinite(at) ? at : null;
 }
 
 /**
- * "Stuck threads" for one item: `dead` for a thread confirmed missing or archived, or one that is idle past the fixed
- * 60 minute limit; `ok` for a thread that runs, waits on a request or background work, or that belongs to an item Stuck
- * does not judge; and `unknown` for a failed or missing read, which decides nothing.
+ * "Stuck threads" for one item: `dead` for a thread confirmed missing or archived, one whose newest turn failed, or one
+ * idle past the fixed 60 minute limit; `ok` for a thread that runs, waits on a request or background work, or that
+ * belongs to an item Stuck does not judge; and `unknown` for a failed or missing read, which decides nothing.
  *
- * A thread whose own status is `stopped` counts as a newest turn that ended stopped, which is dead at once. The item's
- * `blocked` label is an exemption, and so is Run phase `care`; the restart's own `blocked` is handled by the caller,
- * which never routes a restart's own label here.
+ * The thread's newest activity is the newest of its own activity items and its turns' times, never the workflow run's
+ * age and never the thread's `updatedAt`, so a claim with no run at all is judged like any other. A `blocked` label is
+ * an exemption only while it is not the restart's own.
  */
 export function judgeStuck(read, now) {
   const thread = read.thread;
   if (thread === null || thread === 'unknown') return 'unknown';
   if (thread === 'missing' || thread === 'archived') return 'dead';
-  if (busy(thread)) return 'ok';
-  if (!judgedPhase(read) || blocked(read)) return 'ok';
-  if (thread.status === 'stopped') return 'dead';
-  const newest = newestActivity(read.runs);
-  return newest === null ? 'unknown' : now.getTime() - newest > STUCK_MS ? 'dead' : 'ok';
+  if (threadBusy(thread)) return 'ok';
+  if (!judgedPhase(read) || (blocked(read) && !restartLabelOwned(read))) return 'ok';
+  if (thread.newestTurn === 'failed') return 'dead';
+  const at = activityOf(thread);
+  return at === null ? 'unknown' : now.getTime() - at > STUCK_MS ? 'dead' : 'ok';
 }
