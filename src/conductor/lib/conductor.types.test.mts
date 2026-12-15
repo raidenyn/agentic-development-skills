@@ -25,6 +25,7 @@ import type {
   ReleaseBaseline,
   ReleaseEntry,
   RunInput,
+  RunRecord,
   StepResult,
   Standing,
   SwitchResult,
@@ -104,6 +105,11 @@ const deps: Deps = {
   t3: async () => call,
   readFile: async () => '',
   now: () => new Date(0),
+  nonce: () => 'nonce-1',
+  open: async () => {
+    throw new Error('no secret file');
+  },
+  uid: 0,
   t3Home: '/h',
   templatesDir: '/t',
 };
@@ -117,11 +123,19 @@ const globals: EngineGlobals = {
     wait: fn,
     sleep: fn,
     stop: fn,
+    skip: fn,
+    within: fn,
+    start: fn,
+    runs: fn,
+    cancel: fn,
+    signal: fn,
     title: fn,
     subject: fn,
     tags: fn,
     pullRequests: { wait: fn },
-    store: { entry: fn },
+    store: { entry: fn, entries: fn },
+    every: fn,
+    webhook: fn,
   },
   Effect: { fn, gen: fn, tryPromise: fn, map: fn, context: fn, runPromiseWith: fn },
   Schema: {
@@ -135,6 +149,7 @@ const globals: EngineGlobals = {
     Literals: fn,
     NullOr: fn,
     Array: fn,
+    Union: fn,
   },
   Option: { isNone: fn },
 };
@@ -183,6 +198,18 @@ const boardItem: BoardItem = {
   content,
 };
 const done: Done = { t: 'run-thread', value: 'th' };
+const runRecord: RunRecord = {
+  board: 'b',
+  repo: 'o/r',
+  issue: 1,
+  attempt: 1,
+  ready: 'Ready',
+  launchKey: 'k',
+  acquired: ['assign'],
+  isRestart: false,
+  claim: 'partial',
+  stopCode: 'guard',
+};
 const root: Workspace = { type: 'root' };
 const worktree: Workspace = { type: 'worktree', baseRef: 'main', startFromOrigin: true, branch: 'task/1' };
 const entry: ReleaseEntry = { write: 'r4a', state: 'started', at: '2026-01-01T00:00:00Z' };
@@ -230,11 +257,12 @@ const used = [
   entry,
   baseline,
   store,
+  runRecord,
 ];
 
 test('the contract types hold sample values', () => {
   assert.equal(samples.length, 9);
-  assert.equal(used.length, 17);
+  assert.equal(used.length, 18);
 });
 
 test('a step result accepts item done without a head', () => {
@@ -243,7 +271,12 @@ test('a step result accepts item done without a head', () => {
 });
 
 test('emptyLedger is the empty ledger and a new object each call', () => {
-  const expected: Ledger = { facts: null, intents: [], release: { baseline: null, entries: [], stamp: null } };
+  const expected: Ledger = {
+    facts: null,
+    intents: [],
+    established: [],
+    release: { baseline: null, entries: [], stamp: null },
+  };
   assert.deepEqual(emptyLedger(), expected);
   assert.notEqual(emptyLedger(), emptyLedger());
   assert.notEqual(emptyLedger().intents, emptyLedger().intents);

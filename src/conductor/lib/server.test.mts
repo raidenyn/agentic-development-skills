@@ -3,7 +3,16 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fakeCaller } from '../../../tests/support/conductor/fakes.mts';
 import { CommandError } from './github.mts';
-import { claimEntries, environmentId, startRun, t3Home, threadShow, threadsTitled, unfinishedRuns } from './server.mts';
+import {
+  claimEntries,
+  environmentId,
+  pauseOf,
+  runView,
+  t3Home,
+  threadShow,
+  threadsTitled,
+  unfinishedRuns,
+} from './server.mts';
 
 const fixture = (name: string): string =>
   readFileSync(new URL(`../../../tests/support/fixtures/conductor/${name}`, import.meta.url), 'utf8');
@@ -29,6 +38,34 @@ test('environmentId hides the path of a file it cannot read', async () => {
   });
 });
 
+test('Critical 2: pauseOf reads the retry facts under run, and malformed ones decide nothing', async () => {
+  const show = (run: unknown) =>
+    fakeCaller([[/^workflow show run-1 --json$/, { stdout: JSON.stringify({ run, steps: [] }) }]]);
+  const paused = { pauses: 3, resumesAt: null, updatedAt: '2026-12-13T06:00:00.000Z' };
+  assert.deepEqual(await pauseOf(show(paused), 'run-1'), {
+    pauses: 3,
+    resumesAt: null,
+    failedAt: '2026-12-13T06:00:00.000Z',
+  });
+  const waiting = { ...paused, resumesAt: '2026-12-13T06:05:00.000Z' };
+  assert.equal((await pauseOf(show(waiting), 'run-1'))?.resumesAt, '2026-12-13T06:05:00.000Z');
+  // The recorded answer nests the facts under run; a flat older answer is accepted by the same fallback as runView.
+  assert.deepEqual(
+    await pauseOf(
+      fakeCaller([
+        [/^workflow show run-1 --json$/, { stdout: JSON.stringify({ runId: 'run-1', ...paused, steps: [] }) }],
+      ]),
+      'run-1',
+    ),
+    { pauses: 3, resumesAt: null, failedAt: '2026-12-13T06:00:00.000Z' },
+  );
+  // A missing or non-timestamp `resumesAt`, and a missing failure time, are unknown: the run is never counted.
+  assert.equal(await pauseOf(show({ ...paused, resumesAt: undefined }), 'run-1'), null);
+  assert.equal(await pauseOf(show({ ...paused, resumesAt: 'soon' }), 'run-1'), null);
+  assert.equal(await pauseOf(show({ ...paused, updatedAt: undefined }), 'run-1'), null);
+  assert.equal(await pauseOf(show({ ...paused, pauses: undefined }), 'run-1'), null);
+});
+
 test('threadShow decodes the fixture', async () => {
   const t3 = fakeCaller([[/^thread show thread-1 --json --messages 4$/, { stdout: fixture('t3-thread-show.json') }]]);
   const show = await threadShow(t3, 'thread-1');
@@ -36,6 +73,10 @@ test('threadShow decodes the fixture', async () => {
   assert.equal(show.title, 'o/r#1 attempt 1');
   assert.equal(show.branch, 'task/1-example');
   assert.equal(show.archived, false);
+  assert.equal(show.settled, false);
+  assert.equal(show.status, 'completed');
+  assert.equal(show.worktreePath, null);
+  assert.equal(show.projectId, 'project-1');
   assert.equal(show.providerInstanceId, 'claudeAgent');
   assert.equal(show.activeRunId, null);
   assert.equal(show.pendingBackgroundTasks, 0);
@@ -44,6 +85,18 @@ test('threadShow decodes the fixture', async () => {
     show.messages.map((m) => m.role),
     ['user', 'assistant'],
   );
+});
+
+test('threadShow decodes a settled thread, its status and its worktree', async () => {
+  const shown = JSON.parse(fixture('t3-thread-show.json'));
+  shown.thread.settled = true;
+  shown.thread.status = 'stopped';
+  shown.thread.worktreePath = '/t3/worktrees/r/task-1-example';
+  const show = await threadShow(fakeCaller([[/./, { stdout: JSON.stringify(shown) }]]), 'thread-1');
+  assert.equal(show.settled, true);
+  assert.equal(show.status, 'stopped');
+  assert.equal(show.worktreePath, '/t3/worktrees/r/task-1-example');
+  assert.equal(show.projectId, 'project-1');
 });
 
 test('threadShow fails closed', async () => {
@@ -124,10 +177,87 @@ test('claimEntries lists the keys', async () => {
   assert.deepEqual(await claimEntries(fakeCaller([[/./, { stdout: '[]' }]])), []);
 });
 
-test('startRun passes the input as one argument and returns trimmed stdout', async () => {
-  const t3 = fakeCaller([[/./, { stdout: 'run abc started\n' }]]);
-  const input = { board: 'b', repo: 'o/r', issue: 1, attempt: 1, ready: 'Ready', project: '/p' };
-  assert.equal(await startRun(t3, input, 'k1'), 'run abc started');
-  assert.equal(t3.calls[0], `workflow start project-conductor-task --input ${JSON.stringify(input)} --key k1`);
-  await assert.rejects(startRun(fakeCaller([[/./, { code: 1 }]]), input, 'k'), CommandError);
+test('threadShow reads the thread’s newest activity and its newest turn, never its own updatedAt', async () => {
+  const shown = {
+    thread: {
+      threadId: 'thread-1',
+      title: 'o/r#1 attempt 1',
+      archived: false,
+      status: 'idle',
+      updatedAt: '2026-12-13T07:00:00Z',
+      activity: [{ createdAt: '2026-12-13T05:00:00Z' }, { createdAt: '2026-12-13T06:30:00Z' }],
+      turns: [
+        { status: 'done', startedAt: '2026-12-13T04:00:00Z', endedAt: '2026-12-13T04:10:00Z' },
+        { status: 'failed', startedAt: '2026-12-13T06:40:00Z', endedAt: '2026-12-13T06:45:00Z' },
+      ],
+    },
+    messages: [],
+  };
+  const show = await threadShow(
+    fakeCaller([[/^thread show thread-1 --json --messages 4$/, { stdout: JSON.stringify(shown) }]]),
+    'thread-1',
+  );
+  assert.equal(show.lastActivityAt, '2026-12-13T06:45:00Z');
+  assert.equal(show.newestTurn, 'failed');
+});
+
+test('threadShow reads a turn list without times and reports no activity for it', async () => {
+  const shown = {
+    thread: { threadId: 'thread-1', title: 't', archived: false, turns: [{ status: 'running' }] },
+    messages: [],
+  };
+  const show = await threadShow(fakeCaller([[/./, { stdout: JSON.stringify(shown) }]]), 'thread-1');
+  assert.equal(show.lastActivityAt, null);
+  assert.equal(show.newestTurn, 'running');
+});
+
+test('runView reads a run’s status and its recorded result', async () => {
+  const t3 = fakeCaller([
+    [
+      /^workflow show run-1 --json$/,
+      { stdout: JSON.stringify({ run: { status: 'completed', result: [{ board: 'b' }] }, steps: [] }) },
+    ],
+    [/^workflow show run-2 --json$/, { stdout: JSON.stringify({ status: 'running' }) }],
+  ]);
+  assert.deepEqual(await runView(t3, 'run-1'), { status: 'completed', asking: false, result: [{ board: 'b' }] });
+  assert.deepEqual(await runView(t3, 'run-2'), { status: 'running', asking: false, result: null });
+});
+
+test('threadShow reads the evidenced activity items and recent runs, newest by requestedAt', async () => {
+  const body = {
+    thread: {
+      threadId: 'thread-1',
+      title: 'o/r#1 attempt 1',
+      archived: false,
+      status: 'idle',
+      createdAt: '2026-12-13T04:00:00Z',
+      updatedAt: '2026-12-13T07:00:00Z',
+    },
+    items: [{ updatedAt: '2026-12-13T06:00:00Z' }],
+    recentRuns: [
+      {
+        requestedAt: '2026-12-13T06:30:00Z',
+        startedAt: '2026-12-13T06:31:00Z',
+        completedAt: '2026-12-13T06:40:00Z',
+        status: 'failed',
+      },
+      {
+        requestedAt: '2026-12-13T05:00:00Z',
+        startedAt: '2026-12-13T05:01:00Z',
+        completedAt: '2026-12-13T05:10:00Z',
+        status: 'completed',
+      },
+    ],
+    messages: [],
+  };
+  const show = await threadShow(fakeCaller([[/./, { stdout: JSON.stringify(body) }]]), 'thread-1');
+  assert.equal(show.lastActivityAt, '2026-12-13T06:40:00Z');
+  assert.equal(show.newestTurn, 'failed');
+});
+
+test('threadShow reports no activity when the answer holds no activity at all', async () => {
+  const body = { thread: { threadId: 'thread-1', title: 't', archived: false, status: 'idle' }, messages: [] };
+  const show = await threadShow(fakeCaller([[/./, { stdout: JSON.stringify(body) }]]), 'thread-1');
+  assert.equal(show.lastActivityAt, null);
+  assert.equal(show.newestTurn, null);
 });

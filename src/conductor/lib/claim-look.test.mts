@@ -4,10 +4,10 @@ import { test } from 'node:test';
 import { boardState, fakeGitHub } from '../../../tests/support/conductor/fake-github.mts';
 import { fakeCaller } from '../../../tests/support/conductor/fakes.mts';
 import { admission, judgeLook, originMatches, readLook } from './claim.mts';
-import type { BoardItem, ClaimFacts, Deps, FieldIds, LookRead, Resolved, RunInput } from './conductor.types.mts';
+import type { BoardItem, ClaimFacts, Deps, FieldIds, LookRead, OrdinaryInput, Resolved } from './conductor.types.mts';
 
 const READY = '2026-12-13T04:19:46Z';
-const INPUT: RunInput = {
+const INPUT: OrdinaryInput = {
   board: 'https://github.com/orgs/o/projects/1',
   repo: 'o/r',
   issue: 7,
@@ -256,11 +256,6 @@ const failures: [string, LookRead, string | RegExp][] = [
     'implement model: impl gap',
   ],
   [
-    'no switch model',
-    read({ models: { plan: RESOLVED, implement: RESOLVED, switch: { ok: false, gap: 'switch gap' } } }),
-    'switch model: switch gap',
-  ],
-  [
     'a failed thread search',
     read({ threads: { error: 't3 thread list: exit 1' } }),
     'thread search failed: t3 thread list: exit 1',
@@ -288,6 +283,11 @@ for (const [name, r, expected] of failures) {
     else assert.match(got, expected);
   });
 }
+
+test('Important 3: starting a task does not need model.switch', () => {
+  const r = read({ models: { plan: RESOLVED, implement: RESOLVED, switch: { ok: false, gap: 'switch gap' } } });
+  assert.equal(judgeLook(r, INPUT).ok, true);
+});
 
 test('a fork pull request by a stranger does not make the task taken', () => {
   const r = withItem({}, { closedByPullRequestsReferences: list([pr({ isCrossRepository: true })]) });
@@ -373,6 +373,11 @@ function deps(origin: string, threads: unknown[] | 'fail' = []): { deps: Deps; g
       return JSON.stringify({ providers: [] });
     },
     now: () => new Date('2026-12-13T05:00:00Z'),
+    nonce: () => 'nonce-1',
+    open: async () => {
+      throw new Error('no secret file');
+    },
+    uid: 0,
     t3Home: '/t3',
     templatesDir: '/templates',
   };

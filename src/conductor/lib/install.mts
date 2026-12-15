@@ -1,22 +1,31 @@
 import { createHash } from 'node:crypto';
 import * as nodeFs from 'node:fs/promises';
 import { dirname, join, relative, isAbsolute, resolve } from 'node:path';
-import { readBoard, readRepo, rereadIssue } from './board.mts';
-import type { Caller, InstallFiles, InstallFs, InstallSource, RunInput } from './conductor.types.mts';
-import { runKey } from './run-key.mts';
-import { claimEntries, t3Home, unfinishedRuns } from './server.mts';
+import type { Caller, InstallFiles, InstallFs, InstallSource } from './conductor.types.mts';
+import { decodeJson, fail } from './github.mts';
+import { folderIsProject } from './keeper.mts';
+import { WORKFLOWS, claimEntries, t3Home, unfinishedRuns } from './server.mts';
+import { commandStore } from './store.mts';
 
-const WORKFLOW = 'project-conductor-task';
 const FOLDER = 'project-conductor';
 const ENTRY_FILE = `${FOLDER}.mjs`;
 const ENTRY_TMP = `.${ENTRY_FILE}.tmp`;
 const RECORD = 'install.json';
 const NOT_SHIPPED = 'cli.mjs';
 const DEFINITION_FILE = /\.(ts|mts|js|mjs)$/;
-const ISSUE_REF = /^([^/\s#]+\/[^/\s#]+)#(\d+)$/;
 // The quotes sit inside the value, so no quote follows `from` in this source (the build's specifier scan).
 const ENTRY_SPECIFIER = "'./project-conductor/conductor.mjs'";
-export const ENTRY = `// Installed by project-conductor. Do not edit.\nimport { definition } from ${ENTRY_SPECIFIER};\nexport default T3.workflow(definition.name, definition.options(), definition.body());\n`;
+const KEEPER_KEY = 'project-conductor/keeper';
+const CANCEL_PREFIX = 'project-conductor/cancel/';
+/** The store entries `remove` deletes: this server's caches; `run/` and `restart/` hold the owner's records. */
+const CACHE_PREFIXES = [
+  KEEPER_KEY,
+  'project-conductor/notice/',
+  'project-conductor/project/',
+  'project-conductor/webhook/',
+  'project-conductor/triggers/',
+];
+export const ENTRY = `// Installed by project-conductor. Do not edit.\nimport { definitions } from ${ENTRY_SPECIFIER};\nexport default definitions.map((definition) => T3.workflow(definition.name, definition.options(), definition.body()));\n`;
 
 /** `T3CODE_WORKFLOWS`, else `<T3 home>/workflows`; the variable must name a folder, not one definition file. */
 export function workflowsDir(env: NodeJS.ProcessEnv, home: string): string {
@@ -73,13 +82,22 @@ async function oldRecord(base: string): Promise<string[]> {
   }
 }
 
-/** Unfinished runs, then claim entries, each named; null when there are none. */
+/** The keys under one store prefix; a failed call throws, since a busy server must not read as idle. */
+async function storeKeys(t3: Caller, prefix: string): Promise<string[]> {
+  const entries = await commandStore(t3).entries(prefix);
+  if (!Array.isArray(entries)) throw new Error(`the store cannot be read: ${entries.failed}`);
+  return entries.map((entry) => entry.key);
+}
+
+/** Unfinished runs of either workflow, then claim and cancel entries, each named; null when there are none. */
 export async function refusal(t3: Caller): Promise<string | null> {
   const parts: string[] = [];
-  const runs = await unfinishedRuns(t3, WORKFLOW);
-  if (runs.length > 0) parts.push(`unfinished runs of ${WORKFLOW}: ${runs.join(', ')}`);
+  const runs = await unfinishedRuns(t3, WORKFLOWS);
+  if (runs.length > 0) parts.push(`unfinished runs: ${runs.join(', ')}`);
   const claims = await claimEntries(t3);
   if (claims.length > 0) parts.push(`claim entries in the store: ${claims.join(', ')}`);
+  const cancels = await storeKeys(t3, CANCEL_PREFIX);
+  if (cancels.length > 0) parts.push(`cancel entries in the store: ${cancels.join(', ')}`);
   return parts.length === 0 ? null : parts.join('; ');
 }
 
@@ -151,37 +169,54 @@ export async function check(
   return { missing, differing, extra };
 }
 
-/** Removes the entry, the folder and the record; refuses like `install`. */
-export async function remove(dir: string, t3: Caller): Promise<void> {
+/** Deletes this server's cache entries under every prefix, in key order, and answers the keys it deleted. */
+async function deleteCaches(t3: Caller): Promise<string[]> {
+  const deleted: string[] = [];
+  for (const prefix of CACHE_PREFIXES) {
+    for (const key of await storeKeys(t3, prefix)) {
+      const r = await t3(['workflow', 'store', 'delete', key]);
+      if (r.code !== 0) fail('t3 workflow store delete', r);
+      deleted.push(key);
+    }
+  }
+  return deleted;
+}
+
+/**
+ * Removes the entry, the folder and the record; refuses like `install`. It deletes this server's caches — the keeper
+ * folder, the notices, the project entries, the webhook observations and the trigger bounds — and keeps the `run/` and
+ * `restart/` records, which hold the owner's cancels, stops and takeovers. The GitHub hooks and the secret file stay.
+ */
+export async function remove(dir: string, t3: Caller): Promise<{ entries: string[] }> {
   await refuseIfBusy(t3);
   await nodeFs.rm(join(dir, ENTRY_FILE), { force: true });
   await nodeFs.rm(join(dir, FOLDER), { force: true, recursive: true });
+  return { entries: await deleteCaches(t3) };
 }
 
-/** The payload and key of a hand-started run, from the item as GitHub holds it; `refused` says why not. */
-export async function startPayload(
-  gh: Caller,
-  board: string,
-  issueRef: string,
-  project: string,
-): Promise<{ input: RunInput; key: string } | { refused: string }> {
-  const match = ISSUE_REF.exec(issueRef);
-  if (match === null) return { refused: `the issue must be written owner/name#n, not ${issueRef}` };
-  const repo = await readRepo(gh, match[1]!);
-  if ('unreadable' in repo) return { refused: `the repository ${match[1]} cannot be read` };
-  const issue = Number(match[2]);
-  const { projectId } = await readBoard(gh, board);
-  const { items } = await rereadIssue(gh, repo.nameWithOwner, issue, projectId);
-  const item = items[0];
-  if (item === undefined) return { refused: `${repo.nameWithOwner}#${issue} is not on the board` };
-  if (item.status?.name !== 'Ready') return { refused: `not Ready: Status is ${item.status?.name ?? 'unset'}` };
-  const input: RunInput = {
-    board,
-    repo: repo.nameWithOwner,
-    issue,
-    attempt: 1,
-    ready: item.status.updatedAt,
-    project,
-  };
-  return { input, key: runKey(input) };
+/** The keeper folder a plain install keeps as it is, or null when none is recorded; a failed read is null too. */
+export async function keeperEntry(t3: Caller): Promise<string | null> {
+  try {
+    const rows = decodeJson('t3 workflow store list', await t3(['workflow', 'store', 'list', KEEPER_KEY, '--json']));
+    const found = Array.isArray(rows) ? rows.find((row: any) => row?.key === KEEPER_KEY) : undefined;
+    const folder = found?.value?.folder;
+    return typeof folder === 'string' && folder !== '' ? folder : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * `install --project <folder>`: records this server's keeper folder, the T3 project a helper turn runs in, verified
+ * first with `t3 thread list --project`; a folder that fails is refused and nothing is written.
+ */
+export async function recordKeeper(t3: Caller, folder: string): Promise<'written' | { refused: string }> {
+  if (!(await folderIsProject(t3, folder))) {
+    return {
+      refused: `the keeper folder ${folder} is not a T3 project: open that folder in T3 Code, or name the right one`,
+    };
+  }
+  const r = await t3(['workflow', 'store', 'set', KEEPER_KEY, JSON.stringify({ folder })]);
+  if (r.code !== 0) fail('t3 workflow store set', r);
+  return 'written';
 }

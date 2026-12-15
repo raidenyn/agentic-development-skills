@@ -1,21 +1,33 @@
-import { CommandError, decodeGraphql, decodeJson, fail, isNotFound } from './github.mts';
+import { CommandError, decodeGraphql, decodeJson, fail, isForbidden, isNotFound } from './github.mts';
 import { threadsTitled } from './server.mts';
 import type {
   BoardField,
   BoardItem,
+  BoardOther,
+  BoardRead,
   CallResult,
   Caller,
   ClaimFacts,
+  Deps,
   FieldIds,
+  Hook,
+  IssueComment,
   IssueContent,
   ItemRef,
+  LabelEvent,
 } from './conductor.types.mts';
 
 const BOARD_URL = /^https:\/\/github\.com\/(users|orgs)\/([^/\s]+)\/projects\/(\d+)(?:\/views\/\d+)?\/?$/;
 const CHANGE_FILE = /^openspec\/changes\/([^/]+)\/.+/;
 const EDIT_PAGE = 100;
 const ITEM_PAGE = 20;
+const BOARD_PAGE = 100;
 const COMPARE_FILES = 300;
+const COMMENTS_PAGE = 100;
+const EVENTS_PAGE = 100;
+const HOOK_PAGE = 100;
+const MILESTONES_PAGE = 100;
+const COMMENT_ID = /#issuecomment-(\d+)\s*$/;
 
 /** The GraphQL fragments of a board item; the board read and the reread share them, so both return the same shape. */
 export const FRAGMENTS = `
@@ -212,6 +224,13 @@ export async function readReadmeById(gh: Caller, projectId: string): Promise<str
   return typeof board.readme === 'string' ? board.readme : '';
 }
 
+/** The board's node id and its readme: what a notice's fresh read and the takeover guard need. */
+export async function readBoardHead(gh: Caller, board: string): Promise<{ projectId: string; readme: string }> {
+  const { root, login, number } = parseBoardUrl(board);
+  const projectId = await readProjectId(gh, login, number);
+  return { projectId, readme: await readReadme(gh, root, login, number) };
+}
+
 /** The board's node id, its readme and its run fields; a missing field or option is a `gap` with the wording of Preflight. */
 export async function readBoard(
   gh: Caller,
@@ -221,6 +240,185 @@ export async function readBoard(
   const projectId = await readProjectId(gh, login, number);
   const readme = await readReadme(gh, root, login, number);
   return { projectId, readme, fields: await readFields(gh, login, number) };
+}
+
+/** The query of the board read: the readme and one page of items with every fact the tick judges. */
+function boardItemsQuery(root: 'user' | 'organization'): string {
+  return `query($login: String!, $number: Int!, $cursor: String) {
+  owner: ${root}(login: $login) { projectV2(number: $number) {
+    readme
+    items(first: ${BOARD_PAGE}, after: $cursor) {
+      pageInfo { hasNextPage endCursor }
+      nodes { ...RunFields
+        content { __typename
+          ... on Issue { ...IssueFacts }
+          ... on PullRequest { number repository { nameWithOwner } } } }
+    }
+  } }
+}${FRAGMENTS}`;
+}
+
+/** One item of a board page, or null for a pull request or draft item, which is never a task. */
+function toBoardItem(node: any): BoardItem | null {
+  const content = node?.content;
+  if (content?.__typename !== 'Issue') return null;
+  const { __typename: _type, ...facts } = content;
+  return {
+    id: String(node.id),
+    type: String(node.type),
+    isArchived: node.isArchived === true,
+    status: node.status ?? null,
+    phase: node.phase ?? null,
+    runPhase: node.runPhase ?? null,
+    attempt: node.attempt ?? null,
+    runThread: node.runThread ?? null,
+    content: { ...facts, editIds: [] } as IssueContent,
+  };
+}
+
+/** One item that is not an issue, with the identity a report names it by; a draft item has no repository or number. */
+function toBoardOther(node: any): BoardOther {
+  const content = node?.content;
+  const repo = content?.repository?.nameWithOwner;
+  return {
+    id: String(node.id),
+    type: String(node.type),
+    isArchived: node.isArchived === true,
+    repo: typeof repo === 'string' ? repo : null,
+    number: typeof content?.number === 'number' ? content.number : null,
+  };
+}
+
+/** The cursor of the next page, or null when the board ends; a page that claims more without one throws. */
+function nextCursor(name: string, pageInfo: any): string | null {
+  if (pageInfo?.hasNextPage !== true) return null;
+  const cursor = pageInfo.endCursor;
+  if (typeof cursor !== 'string' || cursor === '') throw new CommandError(`${name}: the next page has no cursor`);
+  return cursor;
+}
+
+/** One page of the board read: its items and other items, its readme and the cursor of the next page. */
+async function readBoardPage(
+  gh: Caller,
+  root: 'user' | 'organization',
+  login: string,
+  number: number,
+  cursor?: string,
+): Promise<{ items: BoardItem[]; others: BoardOther[]; readme: string; cursor: string | null }> {
+  const name = 'gh api graphql';
+  const args = [
+    'api',
+    'graphql',
+    '-f',
+    `query=${boardItemsQuery(root)}`,
+    '-f',
+    `login=${login}`,
+    '-F',
+    `number=${number}`,
+  ];
+  const page = cursor === undefined ? args : [...args, '-f', `cursor=${cursor}`];
+  const project = decodeGraphql(name, await gh(page)).owner?.projectV2;
+  if (project === null || project === undefined) throw new CommandError(`${name}: the board was not found`);
+  if (!Array.isArray(project.items?.nodes)) throw new CommandError(`${name}: unexpected answer`);
+  // GitHub may answer a hole in a page as null; a null node holds no item to read or report.
+  const nodes = project.items.nodes.filter((n: any) => typeof n === 'object' && n !== null);
+  const items = nodes.map(toBoardItem).filter((i: BoardItem | null): i is BoardItem => i !== null);
+  const others = nodes.filter((n: any) => n?.content?.__typename !== 'Issue').map(toBoardOther);
+  return {
+    items,
+    others,
+    readme: typeof project.readme === 'string' ? project.readme : '',
+    cursor: nextCursor(name, project.items.pageInfo),
+  };
+}
+
+/** The nested lists of an item that the board read cuts at a page. */
+const CONNECTIONS = [
+  'assignees',
+  'labels',
+  'blockedBy',
+  'linkedBranches',
+  'closedByPullRequestsReferences',
+  'userContentEdits',
+] as const;
+
+/** True when a nested list of the item holds more entries than the read returned. */
+function itemTruncated(item: BoardItem): boolean {
+  return CONNECTIONS.some((key) => {
+    const list = item.content[key] as { totalCount?: unknown; nodes?: unknown } | undefined;
+    const nodes = Array.isArray(list?.nodes) ? list.nodes.length : 0;
+    return typeof list?.totalCount === 'number' && list.totalCount > nodes;
+  });
+}
+
+/** The milestones the items hold, by repository: each number with the state the item's fragment gives it. */
+function itemMilestones(items: BoardItem[]): Map<string, Map<number, string>> {
+  const held = new Map<string, Map<number, string>>();
+  for (const item of items) {
+    const milestone = item.content.milestone;
+    if (!milestone) continue;
+    const repo = item.content.repository.nameWithOwner;
+    const numbers = held.get(repo) ?? new Map<number, string>();
+    numbers.set(milestone.number, milestone.state);
+    held.set(repo, numbers);
+  }
+  return held;
+}
+
+/** The titles of one repository's milestones by number, every page; a 404 is no title. */
+async function readMilestoneTitles(gh: Caller, repo: string): Promise<Map<number, string>> {
+  const name = 'gh api repos/milestones';
+  const titles = new Map<number, string>();
+  for (let page = 1; ; page += 1) {
+    const path = `repos/${repo}/milestones?state=all&per_page=${MILESTONES_PAGE}&page=${page}`;
+    const r = await gh(['api', path]);
+    if (isNotFound(r)) return titles;
+    const body = decodeJson(name, r);
+    if (!Array.isArray(body)) throw new CommandError(`${name}: unexpected answer`);
+    for (const m of body) titles.set(Number(m?.number), String(m?.title ?? ''));
+    if (body.length < MILESTONES_PAGE) return titles;
+  }
+}
+
+/** The milestones that hold an item of the board, each once with its title; an unrelated milestone is not one. */
+async function readMilestones(gh: Caller, items: BoardItem[]): Promise<{ title: string; open: boolean }[]> {
+  const milestones: { title: string; open: boolean }[] = [];
+  for (const [repo, numbers] of itemMilestones(items)) {
+    const titles = await readMilestoneTitles(gh, repo);
+    for (const [number, state] of numbers) {
+      milestones.push({ title: titles.get(number) ?? '', open: String(state).toUpperCase() === 'OPEN' });
+    }
+  }
+  return milestones;
+}
+
+/**
+ * Every page of the board in one paged query, with its readme, fields, items and the non-issue items, and the
+ * milestones those items hold; `truncated` says a nested list of some item was cut.
+ */
+export async function readBoardItems(deps: Deps, board: string): Promise<BoardRead> {
+  const { root, login, number } = parseBoardUrl(board);
+  const projectId = await readProjectId(deps.gh, login, number);
+  const first = await readBoardPage(deps.gh, root, login, number);
+  const items = [...first.items];
+  const others = [...first.others];
+  let cursor = first.cursor;
+  while (cursor !== null) {
+    const page = await readBoardPage(deps.gh, root, login, number, cursor);
+    items.push(...page.items);
+    others.push(...page.others);
+    cursor = page.cursor;
+  }
+  const fields = await readFields(deps.gh, login, number);
+  return {
+    ref: { url: board, id: projectId, owner: login, number },
+    readme: first.readme,
+    fields,
+    items,
+    others,
+    milestones: await readMilestones(deps.gh, items),
+    truncated: items.some(itemTruncated),
+  };
 }
 
 /** The repository as GitHub spells it, or `{ unreadable: true }` on 404. */
@@ -253,6 +451,175 @@ export async function agentLogin(gh: Caller): Promise<string> {
   const login = r.stdout.trim();
   if (login === '') throw new CommandError(`${name}: exit 0: no login`);
   return login;
+}
+
+// ---- issue comments, label events and labels ----
+
+/** One comment of `gh api`, reduced to the fields a record is read from. */
+function toComment(raw: any): IssueComment | null {
+  const id = Number(raw?.id);
+  if (!Number.isInteger(id)) return null;
+  return {
+    id,
+    author: String(raw?.user?.login ?? ''),
+    body: String(raw?.body ?? ''),
+    createdAt: String(raw?.created_at ?? ''),
+  };
+}
+
+const LABELS = `query($owner: String!, $name: String!, $n: Int!, $cursor: String) {
+  repository(owner: $owner, name: $name) { issue(number: $n) {
+    labels(first: 100, after: $cursor) {
+      totalCount pageInfo { hasNextPage endCursor } nodes { name } } } }
+}`;
+
+/**
+ * Every label of the issue, every page: the guard's full read for an item whose one-page board read may hide a label.
+ * Null when the read fails or a page claims more without a cursor, so the caller can refuse rather than guess.
+ */
+export async function readAllLabels(gh: Caller, repo: string, issue: number): Promise<string[] | null> {
+  const name = 'gh api graphql';
+  const [owner, repoName] = splitRepo(repo);
+  const names: string[] = [];
+  let cursor: string | null = null;
+  for (;;) {
+    const args: string[] = [
+      'api',
+      'graphql',
+      '-f',
+      `query=${LABELS}`,
+      '-f',
+      `owner=${owner}`,
+      '-f',
+      `name=${repoName}`,
+    ];
+    const page: string[] = cursor === null ? args : [...args, '-f', `cursor=${cursor}`];
+    const labels: any = decodeGraphql(name, await gh([...page, '-F', `n=${issue}`])).repository?.issue?.labels;
+    if (!Array.isArray(labels?.nodes)) return null;
+    names.push(...labels.nodes.map((node: any) => String(node.name)));
+    if (labels.pageInfo?.hasNextPage !== true) return names;
+    if (typeof labels.pageInfo.endCursor !== 'string' || labels.pageInfo.endCursor === '') return null;
+    cursor = labels.pageInfo.endCursor;
+  }
+}
+
+/** The issue's comments, every page, or null when a page cannot be read or is not a list. */
+export async function readComments(deps: Deps, repo: string, issue: number): Promise<IssueComment[] | null> {
+  const comments: IssueComment[] = [];
+  for (let page = 1; ; page += 1) {
+    const r = await deps.gh(['api', `repos/${repo}/issues/${issue}/comments?per_page=${COMMENTS_PAGE}&page=${page}`]);
+    if (r.code !== 0) return null;
+    let body: unknown;
+    try {
+      body = JSON.parse(r.stdout);
+    } catch {
+      return null;
+    }
+    if (!Array.isArray(body)) return null;
+    comments.push(...body.map(toComment).filter((c): c is IssueComment => c !== null));
+    if (body.length < COMMENTS_PAGE) return comments;
+  }
+}
+
+/** Posts one comment on the issue and returns its id; a refusal throws, so the caller decides what a failed write means. */
+export async function postComment(deps: Deps, repo: string, issue: number, body: string): Promise<number> {
+  const name = 'gh issue comment';
+  const r = await deps.gh(['issue', 'comment', String(issue), '--repo', repo, '--body', body]);
+  if (r.code !== 0) fail(name, r);
+  const id = COMMENT_ID.exec(r.stdout.trim())?.[1];
+  if (id === undefined) throw new CommandError(`${name}: exit 0: no comment id`);
+  return Number(id);
+}
+
+/** One label event of the issue's list, or null for another kind of event. */
+function toLabelEvent(raw: any): LabelEvent | null {
+  const action = raw?.event;
+  if (action !== 'labeled' && action !== 'unlabeled') return null;
+  return {
+    actor: String(raw?.actor?.login ?? ''),
+    label: String(raw?.label?.name ?? ''),
+    action,
+    createdAt: String(raw?.created_at ?? ''),
+  };
+}
+
+/** The issue's label events, or null when they cannot be read or a full page may hide more. */
+export async function readLabelEvents(deps: Deps, repo: string, issue: number): Promise<LabelEvent[] | null> {
+  const r = await deps.gh(['api', `repos/${repo}/issues/${issue}/events?per_page=${EVENTS_PAGE}`]);
+  if (r.code !== 0) return null;
+  let body: unknown;
+  try {
+    body = JSON.parse(r.stdout);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(body) || body.length >= EVENTS_PAGE) return null;
+  return body.map(toLabelEvent).filter((e): e is LabelEvent => e !== null);
+}
+
+/** `gh issue edit <n> --repo <repo> --add-label <label>`. */
+export function addLabel(deps: Deps, repo: string, issue: number, label: string): Promise<void> {
+  return write(deps.gh, 'gh issue edit', ['issue', 'edit', String(issue), '--repo', repo, '--add-label', label]);
+}
+
+/** `gh issue edit <n> --repo <repo> --remove-label <label>`. */
+export function removeLabel(deps: Deps, repo: string, issue: number, label: string): Promise<void> {
+  return write(deps.gh, 'gh issue edit', ['issue', 'edit', String(issue), '--repo', repo, '--remove-label', label]);
+}
+
+/** `gh label create <label> --repo <repo>` with its colour and description; the caller creates a label only after reading that it is missing. */
+export function createLabel(
+  deps: Deps,
+  repo: string,
+  label: string,
+  look: { color?: string; description?: string } = {},
+): Promise<void> {
+  const args = ['label', 'create', label, '--repo', repo];
+  if (look.color !== undefined) args.push('--color', look.color);
+  if (look.description !== undefined) args.push('--description', look.description);
+  return write(deps.gh, 'gh label create', args);
+}
+
+// ---- repository hooks ----
+
+/** One hook of `gh api`, reduced to the fields the trigger check reads. */
+function toHook(raw: any): Hook {
+  return {
+    id: Number(raw?.id),
+    name: String(raw?.name ?? ''),
+    active: raw?.active === true,
+    events: Array.isArray(raw?.events) ? raw.events.map(String) : [],
+    url: String(raw?.config?.url ?? ''),
+    contentType: String(raw?.config?.content_type ?? ''),
+  };
+}
+
+/** The repository's hooks, or `forbidden` when the token may not read them. */
+export async function readHooks(deps: Deps, repo: string): Promise<Hook[] | 'forbidden'> {
+  const name = 'gh api repos/hooks';
+  const r = await deps.gh(['api', `repos/${repo}/hooks?per_page=${HOOK_PAGE}`]);
+  if (isForbidden(r)) return 'forbidden';
+  const body = decodeJson(name, r);
+  if (!Array.isArray(body)) throw new CommandError(`${name}: unexpected answer`);
+  return body.map(toHook);
+}
+
+/** The JSON body of a hook create or update; the secret travels in the body, never in the arguments. */
+function hookBody(hook: Hook): Record<string, unknown> {
+  const config: Record<string, string> = { url: hook.url, content_type: hook.contentType };
+  if (hook.secret !== undefined) config.secret = hook.secret;
+  return { name: hook.name || 'web', active: hook.active, events: [...hook.events], config };
+}
+
+/** Creates or updates a repository hook; `forbidden` when the token may not write it. */
+export async function writeHook(deps: Deps, repo: string, hook: Hook): Promise<'ok' | 'forbidden'> {
+  const method = hook.id === null ? 'POST' : 'PATCH';
+  const path = hook.id === null ? `repos/${repo}/hooks` : `repos/${repo}/hooks/${hook.id}`;
+  const args = ['api', '-X', method, path, '--input', '-'];
+  const r = await deps.gh(args, { input: JSON.stringify(hookBody(hook)) });
+  if (isForbidden(r)) return 'forbidden';
+  if (r.code !== 0) fail('gh api repos/hooks', r);
+  return 'ok';
 }
 
 /** The sha a branch points to on the remote, or null on 404. */

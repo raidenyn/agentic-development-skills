@@ -4,6 +4,7 @@ import {
   assignAgent,
   createBranch,
   launchKeyThreads,
+  readAllLabels,
   readBack,
   readBoard,
   readReadmeById,
@@ -13,12 +14,14 @@ import {
   setOption,
   setText,
 } from './board.mts';
+import { ADMISSION_ROLES, overflowNames, phaseAdmission, takenReasons, trustReason } from './admission.mts';
 import { fail } from './github.mts';
-import { emptyLedger } from './ledger.mts';
-import { launchKey, branchName } from './run-key.mts';
+import { acquired, emptyLedger } from './ledger.mts';
+import { launchKey, branchName, runKey } from './run-key.mts';
 import { answerBrief, applyBrief, continueBrief, loadTemplates, startBrief } from './messages.mts';
 import { resolveCell } from './models.mts';
 import { findPullRequest } from './pr.mts';
+import { readInUse } from './ready.mts';
 import { environmentId, threadShow } from './server.mts';
 import { gapMessage, namesServer, parseSettings } from './settings.mts';
 import {
@@ -41,24 +44,29 @@ import type {
   Deps,
   Done,
   FieldIds,
+  ClaimGuardOutcome,
   GuardOutcome,
   GuardRead,
+  HoldCheck,
   Intent,
+  Io,
   JudgedGuard,
   LookBase,
   LookCheck,
+  LookInput,
   LookOutcome,
   LookRead,
   Ledger,
   LedgerStore,
   Op,
+  OrdinaryInput,
   OwnedCheck,
   OwnedGuard,
   OwnedResult,
   Phase,
   Resolved,
-  RunInput,
   Settings,
+  StateWriter,
   TemplateSet,
   ThreadShow,
   Transition,
@@ -71,14 +79,6 @@ export { expectedSnapshot, transitionSpec } from './snapshot.mts';
 
 const TASK_KEY = /^<!-- task: [a-z0-9-]+\/[a-z0-9-]+\/[0-9]+ -->$/;
 const PLAN_KEY = /^<!-- plan: [a-z0-9-]+\/[a-z0-9-]+ -->$/;
-const TRUSTED_ASSOCIATIONS = ['OWNER', 'MEMBER', 'COLLABORATOR'];
-const OVERFLOW_LISTS = [
-  'assignees',
-  'labels',
-  'blockedBy',
-  'linkedBranches',
-  'closedByPullRequestsReferences',
-] as const;
 const BODY_CHANGED = 'the issue body changed since the look';
 
 /** Whether `url` names `github.com/<repo>`: host and path only, case ignored; credentials are dropped. */
@@ -106,7 +106,10 @@ async function threadsOf(deps: Deps, folder: string, key: string): Promise<strin
 }
 
 /** The look's reads without the thread search and the models. The origin URL never leaves it: only whether it names the repository. */
-export async function readAdmission(deps: Deps, input: RunInput): Promise<LookBase> {
+export async function readAdmission(
+  deps: Deps,
+  input: Pick<OrdinaryInput, 'board' | 'repo' | 'issue' | 'project'>,
+): Promise<LookBase> {
   const { board, repo, issue, project } = input;
   const [boardRead, env, canonical, agent, matches] = await Promise.all([
     readBoard(deps.gh, board),
@@ -130,18 +133,17 @@ export async function readAdmission(deps: Deps, input: RunInput): Promise<LookBa
 }
 
 /** Every read of the look: the admission reads, then the models and the launch key's threads. */
-export async function readLook(deps: Deps, input: RunInput): Promise<LookRead> {
+export async function readLook(deps: Deps, input: OrdinaryInput): Promise<LookRead> {
   const base = await readAdmission(deps, input);
   const settings = base.settings.settings;
-  const cell = (role: 'plan' | 'implement' | 'switch') =>
+  const cell = (role: (typeof ADMISSION_ROLES)[number]) =>
     resolveCell(role, settings.model[role], deps.readFile, deps.t3Home);
-  const [plan, implement, switcher, threads] = await Promise.all([
+  const [plan, implement, threads] = await Promise.all([
     cell('plan'),
     cell('implement'),
-    cell('switch'),
     threadsOf(deps, input.project, launchKey(input.repo, input.issue, input.attempt)),
   ]);
-  return { ...base, models: { plan, implement, switch: switcher }, threads };
+  return { ...base, models: { plan, implement }, threads };
 }
 
 /** The guard's part of an admission read. */
@@ -174,12 +176,8 @@ function checkItemKind(r: LookBase): string | null {
 }
 
 function checkPhase(r: LookBase): string | null {
-  const item = itemOf(r)!;
-  if (phaseOf(item) === 'Outline') return 'Phase Outline';
-  if (phaseOf(item) === 'Planning') return 'Phase Planning';
-  if (PLAN_KEY.test(firstLine(item.content.body))) return 'plan item';
-  const content = { number: item.content.number, title: item.content.title, body: item.content.body };
-  return branchName({ ...content, phase: phaseOf(item) }) === null ? `no branch type for Phase ${phaseOf(item)}` : null;
+  const phase = phaseAdmission(itemOf(r)!);
+  return phase.ok ? null : phase.reason;
 }
 
 function checkBlockers(r: LookBase): string | null {
@@ -187,53 +185,27 @@ function checkBlockers(r: LookBase): string | null {
   return open.length > 0 ? `blocker open: ${open.map((b) => `#${b.number}`).join(', ')}` : null;
 }
 
-function checkReady(r: LookBase, input: RunInput): string | null {
+function checkReady(r: LookBase, input: LookInput): string | null {
   const status = itemOf(r)!.status;
   if (status?.name !== 'Ready') return 'Status is not Ready';
   return status.updatedAt === input.ready ? null : `ready stamp changed: ${status.updatedAt}`;
 }
 
 function checkOverflow(r: LookBase): string | null {
-  const c = itemOf(r)!.content;
-  const over = OVERFLOW_LISTS.filter((name) => c[name].totalCount > c[name].nodes.length);
+  const over = overflowNames(itemOf(r)!);
   return over.length > 0 ? `overflow: ${over.join(',')}` : null;
 }
 
-function takenBy(item: BoardItem): string[] {
-  const c = item.content;
-  const set = (v: { name?: string; text?: string; number?: number } | null): boolean =>
-    v !== null && (v.name ?? v.text ?? v.number) !== undefined && String(v.name ?? v.text ?? v.number) !== '';
-  const closing = c.closedByPullRequestsReferences.nodes.some(
-    (p) => !p.isCrossRepository || TRUSTED_ASSOCIATIONS.includes(p.authorAssociation),
-  );
-  const flags: [boolean, string][] = [
-    [c.assignees.totalCount > 0, 'assignee'],
-    [set(item.runThread), 'run-thread'],
-    [set(item.attempt), 'attempt'],
-    [set(item.runPhase), 'run-phase'],
-    [c.linkedBranches.totalCount > 0, 'branch'],
-    [closing, 'pr'],
-  ];
-  return flags.filter(([on]) => on).map(([, name]) => name);
-}
-
 function checkTaken(r: LookBase): string | null {
-  const taken = takenBy(itemOf(r)!);
+  const taken = takenReasons(itemOf(r)!, false);
   return taken.length > 0 ? `taken: ${taken.join(',')}` : null;
 }
 
 function checkTrust(r: LookBase): string | null {
-  const c = itemOf(r)!.content;
-  const edits = c.userContentEdits;
-  if (edits.totalCount !== edits.nodes.length) return 'untrusted: edit history incomplete';
-  if (edits.nodes.some((e) => e.deletedAt !== null)) return 'untrusted: deleted edit';
-  const logins = [c.author?.login ?? null, ...edits.nodes.map((e) => e.editor?.login ?? null)];
-  if (logins.includes(null)) return 'untrusted: edit by an unidentified account';
-  const stranger = logins.find((l) => l !== r.agent && l !== c.repository.owner.login);
-  return stranger === undefined ? null : `untrusted: ${stranger}`;
+  return trustReason(itemOf(r)!, r.agent);
 }
 
-function checkRepository(r: LookBase, input: RunInput): string | null {
+function checkRepository(r: LookBase, input: LookInput): string | null {
   if ('unreadable' in r.repo) return `repository unreadable: ${input.repo}`;
   if (r.repo.nameWithOwner !== input.repo)
     return `repository spelled ${input.repo}, not ${r.repo.nameWithOwner} as GitHub has it`;
@@ -245,7 +217,7 @@ function checkFields(r: LookBase): string | null {
   return 'gap' in r.fields ? `field gap: ${r.fields.gap}` : null;
 }
 
-function checkOrigin(r: LookBase, input: RunInput): string | null {
+function checkOrigin(r: LookBase, input: LookInput): string | null {
   return r.originMatches ? null : `origin does not name github.com/${input.repo}`;
 }
 
@@ -263,7 +235,27 @@ const BASE_CHECKS: LookCheck[] = [
   checkOrigin,
 ];
 
-function firstFailure(read: LookBase, input: RunInput): string | null {
+const RESTART_CHECKS: LookCheck[] = [
+  checkSettings,
+  checkItemKind,
+  checkPhase,
+  checkBlockers,
+  checkOverflow,
+  checkTrust,
+  checkRepository,
+  checkFields,
+];
+
+/** The look's checks a restart's proof makes: an ordinary task, its trust at this revision and the repository. */
+export function restartReason(read: LookBase, input: LookInput): string | null {
+  for (const check of RESTART_CHECKS) {
+    const failed = check(read, input);
+    if (failed !== null) return failed;
+  }
+  return null;
+}
+
+function firstFailure(read: LookBase, input: LookInput): string | null {
   for (const check of BASE_CHECKS) {
     const failed = check(read, input);
     if (failed !== null) return failed;
@@ -272,21 +264,21 @@ function firstFailure(read: LookBase, input: RunInput): string | null {
 }
 
 function modelGap(r: LookRead): string | null {
-  for (const role of ['plan', 'implement', 'switch'] as const) {
+  for (const role of ADMISSION_ROLES) {
     const outcome = r.models[role];
     if (!outcome.ok) return `${role} model: ${outcome.gap}`;
   }
   return null;
 }
 
-function threadGap(r: LookRead, input: RunInput): string | null {
+function threadGap(r: LookRead, input: Pick<OrdinaryInput, 'repo' | 'issue' | 'attempt'>): string | null {
   if (!Array.isArray(r.threads)) return `thread search failed: ${r.threads.error}`;
   return r.threads.length > 0 ? `taken: thread ${launchKey(input.repo, input.issue, input.attempt)}` : null;
 }
 
 const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex');
 
-function factsOf(r: LookRead, input: RunInput): ClaimFacts {
+export function factsOf(r: LookBase, input: Pick<OrdinaryInput, 'repo' | 'issue' | 'attempt' | 'project'>): ClaimFacts {
   const item = itemOf(r)!;
   const repo = r.repo as Exclude<LookRead['repo'], { unreadable: true }>;
   const phase = phaseOf(item);
@@ -316,13 +308,13 @@ function factsOf(r: LookRead, input: RunInput): ClaimFacts {
 }
 
 /** The look's decision: the first failing check as `reason`, or the claim facts alone (no body, no edit history). */
-export function judgeLook(read: LookRead, input: RunInput): LookOutcome {
+export function judgeLook(read: LookRead, input: OrdinaryInput): LookOutcome {
   const reason = firstFailure(read, input) ?? modelGap(read) ?? threadGap(read, input);
   return reason === null ? { ok: true, facts: factsOf(read, input) } : { ok: false, reason };
 }
 
 /** The look's checks again, without the thread search and the models, and the issue revision must equal the facts. */
-export function admission(read: LookBase, input: RunInput, facts: ClaimFacts): string | null {
+export function admission(read: LookBase, input: LookInput, facts: ClaimFacts): string | null {
   const failed = firstFailure(read, input);
   if (failed !== null) return failed;
   const same = sha256(itemOf(read)!.content.body) === facts.revision.bodySha256;
@@ -407,7 +399,7 @@ async function failed(
   facts: ClaimFacts,
   done: readonly Done[],
   judged: { reason: string; closedOrGone: boolean },
-): Promise<GuardOutcome> {
+): Promise<ClaimGuardOutcome> {
   if (judged.closedOrGone && done.some((d) => d.t === 'phase-implement')) {
     const found = await findPullRequest(deps.gh, facts);
     if (found.kind === 'one' && found.pr.state === 'MERGED') {
@@ -417,19 +409,75 @@ async function failed(
   return { kind: 'fail', reason: judged.reason };
 }
 
-/** The guard with the read it judged, for a caller that renders from the same settings. */
+const BLOCKED = 'blocked';
+
+/** The channel a held run waits on: `<run id>/hold`. */
+export function holdChannel(runId: string): string {
+  return `${runId}/hold`;
+}
+
+/** Whether the ledger records the issue's `blocked` as this run's own question label: only `adding` and `own` are. */
+function ownQuestionLabel(ledger: Ledger): boolean {
+  const state = ledger.question?.label;
+  return state === 'adding' || state === 'own';
+}
+
+/**
+ * Whether the issue's `blocked` holds the run: not the run's own question label and not the restart's own label. An
+ * incomplete label list is never read as "no blocked": a caller that has not resolved it refuses the turn.
+ */
+export function heldByLabel(item: BoardItem, ledger: Ledger): boolean {
+  const labels = item.content.labels;
+  if (labels.totalCount > labels.nodes.length) return true;
+  if (!labels.nodes.some((l) => l.name === BLOCKED)) return false;
+  if (ledger.restartLabel === 'held') return false;
+  return !ownQuestionLabel(ledger);
+}
+
+/** The guard with the read it judged, for a caller that renders from the same settings; no hold check. */
+async function claimGuard(
+  deps: Deps,
+  facts: ClaimFacts,
+  done: readonly Done[],
+  current: Current | null,
+): Promise<{ outcome: ClaimGuardOutcome; read: GuardRead }> {
+  const read = await readGuard(deps, facts);
+  const judged = judgeGuard(read, facts, done, current);
+  const outcome: ClaimGuardOutcome = judged.ok
+    ? { kind: 'pass', item: judged.item }
+    : await failed(deps, facts, done, judged);
+  return { outcome, read };
+}
+
+/**
+ * The item with every label when the guard's one-page read cut the list; null when the full read fails, so the caller
+ * refuses the turn rather than guessing that `blocked` is absent.
+ */
+async function withAllLabels(deps: Deps, facts: ClaimFacts, item: BoardItem): Promise<BoardItem | null> {
+  const labels = item.content.labels;
+  if (labels.totalCount <= labels.nodes.length) return item;
+  const names = await readAllLabels(deps.gh, facts.repo, facts.issue).catch(() => null);
+  if (names === null) return null;
+  return {
+    ...item,
+    content: { ...item.content, labels: { totalCount: names.length, nodes: names.map((name) => ({ name })) } },
+  };
+}
+
+/** The guard with the read it judged; with `hold` a `blocked` label outside the pool answers `{ kind: 'hold' }`. */
 export async function guarded(
   deps: Deps,
   facts: ClaimFacts,
   done: readonly Done[],
   current: Current | null,
+  hold?: HoldCheck,
 ): Promise<{ outcome: GuardOutcome; read: GuardRead }> {
-  const read = await readGuard(deps, facts);
-  const judged = judgeGuard(read, facts, done, current);
-  const outcome: GuardOutcome = judged.ok
-    ? { kind: 'pass', item: judged.item }
-    : await failed(deps, facts, done, judged);
-  return { outcome, read };
+  const found = await claimGuard(deps, facts, done, current);
+  const item = found.outcome.kind === 'pass' ? found.outcome.item : null;
+  if (hold === undefined || item === null) return found;
+  const labelled = await withAllLabels(deps, facts, item);
+  const held = labelled === null || heldByLabel(labelled, hold.ledger ?? emptyLedger());
+  return held ? { outcome: { kind: 'hold' }, read: found.read } : found;
 }
 
 /** Rereads the item, the issue and the readme, and judges them against the facts and the done transitions. */
@@ -438,8 +486,8 @@ export async function guard(
   facts: ClaimFacts,
   done: readonly Done[],
   current: Current | null,
-): Promise<GuardOutcome> {
-  return (await guarded(deps, facts, done, current)).outcome;
+): Promise<ClaimGuardOutcome> {
+  return (await claimGuard(deps, facts, done, current)).outcome;
 }
 
 const roleOf = (turn: TurnSpec): Phase => {
@@ -455,7 +503,7 @@ function briefOf(t: TemplateSet, base: BriefBase, model: Resolved, s: Settings, 
     case 'start':
       return startBrief(t, base, model, s);
     case 'apply':
-      return applyBrief(t, base, model, s, turn.head, turn.change);
+      return applyBrief(t, base, model, s, turn.head, turn.change, turn.folder);
     case 'answer':
       return answerBrief(t, base, turn.phase, turn);
     case 'continue':
@@ -470,8 +518,11 @@ export async function turnGuard(
   done: readonly Done[],
   base: BriefBase,
   turn: TurnSpec,
+  hold?: HoldCheck,
+  current: Current | null = null,
 ): Promise<TurnGuardOutcome> {
-  const { outcome, read } = await guarded(deps, facts, done, null);
+  const check = turn.brief === 'answer' && turn.takeover ? undefined : hold;
+  const { outcome, read } = await guarded(deps, facts, done, current, check);
   if (outcome.kind !== 'pass') return outcome;
   const role = roleOf(turn);
   const settings = read.settings.settings;
@@ -479,7 +530,9 @@ export async function turnGuard(
   if (!resolved.ok) return { kind: 'fail', reason: `${role} model: ${resolved.gap}` };
   const model = resolved.value;
   const cutoff = turn.brief === 'apply' && turn.first ? deps.now().toISOString() : null;
-  if (turn.brief === 'apply' && changed(model, turn.confirmed)) return { kind: 'reswitch', model, cutoff };
+  if (turn.brief === 'apply' && turn.confirmed !== null && changed(model, turn.confirmed)) {
+    return { kind: 'reswitch', model, cutoff };
+  }
   const templates = await loadTemplates(deps.readFile, deps.templatesDir);
   return { kind: 'turn', brief: briefOf(templates, base, model, settings, turn), model, cutoff };
 }
@@ -509,7 +562,7 @@ export function recordIntent(intent: Intent, record?: (l: Ledger) => Ledger): (l
   };
 }
 
-/** One owned write: read the ledger, guard, check, record the intent, then write and read back. */
+/** One owned write: read the ledger, guard, check, record the intent and the run record, then write and read back. */
 export async function runOwned(
   store: LedgerStore,
   guard: OwnedGuard,
@@ -517,14 +570,17 @@ export async function runOwned(
   intent: Intent,
   write: () => Promise<void>,
   record?: (l: Ledger) => Ledger,
+  writeState?: StateWriter,
+  io?: Io,
 ): Promise<OwnedResult> {
   const ledger = (await store.read()) ?? emptyLedger();
-  const read = await guard(ledger);
+  const read = await guard(ledger, io);
   if (read.kind === 'fail') return { action: 'stop', detail: read.reason };
   if (read.kind === 'merged') return { action: 'merged', detail: String(read.number) };
   const decided = check(ledger, read.item);
   if (decided.action !== 'write') return decided;
-  await store.update(recordIntent(intent, record));
+  const updated = await store.update(recordIntent(intent, record));
+  await writeState?.(updated);
   await write();
   return { action: 'write', detail: intent };
 }
@@ -557,9 +613,28 @@ function withAssignees(read: LookBase, item: BoardItem, logins: string[]): LookB
   return { ...read, items: [{ ...item, content: { ...item.content, assignees } }] };
 }
 
-/** Admission on one fresh read, with the assignment counted as not made when its intent is recorded, then the guard. */
-function assignGuard(deps: Deps, facts: ClaimFacts, done: readonly Done[], spec: TransitionSpec, input: RunInput) {
-  return async (ledger: Ledger): Promise<GuardOutcome> => {
+/** The reason of a run refused admission, from the look or from the recount at the first claim write. */
+export const NO_SLOT = 'no free slot';
+
+/** Whether the board holds no free slot on a fresh recount, leaving out this run's item. */
+async function boardIsFull(
+  deps: Deps,
+  io: Io,
+  read: LookBase,
+  facts: ClaimFacts,
+  input: OrdinaryInput,
+): Promise<boolean> {
+  const max = read.settings.settings.maxParallel ?? 1;
+  return (await readInUse(deps, io, input.board, [runKey(input)], { item: facts.itemId })) >= max;
+}
+
+/**
+ * Admission on one fresh read, with the assignment counted as not made when its intent is recorded, then the guard.
+ * With the step's `io` it recounts the slots here too: a run paused after its look replays that result, so only a
+ * fresh count at the first claim write keeps it from claiming past `maxParallel`.
+ */
+function assignGuard(deps: Deps, facts: ClaimFacts, done: readonly Done[], spec: TransitionSpec, input: OrdinaryInput) {
+  return async (ledger: Ledger, io?: Io): Promise<ClaimGuardOutcome> => {
     const read = await readAdmission(deps, input);
     const item = itemOf(read);
     const own =
@@ -568,6 +643,12 @@ function assignGuard(deps: Deps, facts: ClaimFacts, done: readonly Done[], spec:
       holds('assignees', snapshotOf(item, []), spec.target, null);
     const refused = admission(own ? withAssignees(read, item, facts.before.assignees) : read, input, facts);
     if (refused !== null) return { kind: 'fail', reason: refused };
+    // An intent alone is not a claim: only a field at its target with its intent holds the run's slot. A run retried
+    // after recording the assignment intent but before the assignment still recounts.
+    const holdsSlot = item !== undefined && acquired(facts, ledger, item).length > 0;
+    if (!holdsSlot && io !== undefined && (await boardIsFull(deps, io, read, facts, input))) {
+      return { kind: 'fail', reason: NO_SLOT };
+    }
     const judged = judgeGuard(guardReadOf(read), facts, done, asCurrent(spec));
     return judged.ok ? { kind: 'pass', item: judged.item } : { kind: 'fail', reason: judged.reason };
   };
@@ -580,7 +661,7 @@ function threadMismatch(t: ThreadShow, facts: ClaimFacts): string | null {
 }
 
 function threadGuard(deps: Deps, facts: ClaimFacts, done: readonly Done[], spec: TransitionSpec, id: string) {
-  return async (): Promise<GuardOutcome> => {
+  return async (): Promise<ClaimGuardOutcome> => {
     const reason = threadMismatch(await threadShow(deps.t3, id), facts);
     return reason === null ? guard(deps, facts, done, asCurrent(spec)) : { kind: 'fail', reason };
   };
@@ -637,7 +718,7 @@ export function assignOp(
   facts: ClaimFacts,
   done: readonly Done[],
   deps: Deps,
-  input: RunInput,
+  input: OrdinaryInput,
 ): Extract<Op, { op: 'owned' }> {
   const spec = transitionSpec('assign', facts);
   return opOf(name, spec, facts, deps, assignGuard(deps, facts, done, spec, input));

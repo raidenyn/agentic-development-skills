@@ -78,3 +78,8 @@ export function expectedSnapshot(facts: ClaimFacts, done: readonly Done[]): Clai
     structuredClone(facts.before),
   );
 }
+
+/** The done list a restart's guards compare: every transition its proof found on the board counts as done. */
+export function withEstablished(done: readonly Done[], established: readonly Transition[]): Done[] {
+  return [...established.map((t) => ({ t })), ...done];
+}

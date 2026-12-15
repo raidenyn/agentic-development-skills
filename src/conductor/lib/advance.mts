@@ -46,13 +46,21 @@ async function boardItem(deps: Deps, facts: ClaimFacts): Promise<BoardItem | str
   return items.length === 1 ? items[0]! : 'the issue is not on the board exactly once';
 }
 
+/** The Run phase a `done` expects; a care restart's board holds `care`. */
+export type RunPhase = Phase | 'care';
+
 /** Attempt and Run phase of the item; null when they hold. */
-function phaseReason(item: BoardItem, facts: ClaimFacts, phase: Phase): string | null {
+function phaseReason(item: BoardItem, facts: ClaimFacts, phase: RunPhase): string | null {
   if (item.attempt?.number !== facts.attempt) return `Attempt is not ${facts.attempt}`;
   return item.runPhase?.name === phase ? null : `Run phase is not ${phase}`;
 }
 
-async function boardReason(deps: Deps, facts: ClaimFacts, phase: Phase, thread: string | null): Promise<string | null> {
+async function boardReason(
+  deps: Deps,
+  facts: ClaimFacts,
+  phase: RunPhase,
+  thread: string | null,
+): Promise<string | null> {
   const item = await boardItem(deps, facts);
   if (typeof item === 'string') return item;
   const reason = phaseReason(item, facts, phase);
@@ -141,8 +149,14 @@ function refOf(view: PrView): PrRef {
   return { number, url, state, headRefName, headRepository, isCrossRepository, closes, mergedAt };
 }
 
-async function openRoute(deps: Deps, facts: ClaimFacts, view: PrView, head: string): Promise<ImplementCheck> {
-  const board = await boardReason(deps, facts, 'implement', null);
+async function openRoute(
+  deps: Deps,
+  facts: ClaimFacts,
+  view: PrView,
+  head: string,
+  phase: RunPhase,
+): Promise<ImplementCheck> {
+  const board = await boardReason(deps, facts, phase, null);
   if (board !== null) return stop(board);
   const identity = mergedIdentity(view, facts, head, null);
   if (identity !== null) return stop(identity);
@@ -150,11 +164,16 @@ async function openRoute(deps: Deps, facts: ClaimFacts, view: PrView, head: stri
   return branch === null ? { route: 'open', pr: refOf(view) } : stop(branch);
 }
 
+/** The Run phase an implement `done` expects: `care` for a care restart, whose board already holds it. */
+function implementPhase(done: readonly Done[]): RunPhase {
+  return done.some((d) => d.t === 'phase-care') ? 'care' : 'implement';
+}
+
 /** The checks of an implement `done`: the pull request's identity, then the route by its state. */
 export async function checkImplementDone(
   deps: Deps,
   facts: ClaimFacts,
-  _done: readonly Done[],
+  done: readonly Done[],
   head: string,
   url: string,
 ): Promise<ImplementCheck> {
@@ -166,5 +185,5 @@ export async function checkImplementDone(
     return identity === null ? { route: 'merged', pr: refOf(view) } : stop(identity);
   }
   if (view.state === 'CLOSED') return stop('the pull request was closed without merging');
-  return openRoute(deps, facts, view, head);
+  return openRoute(deps, facts, view, head, implementPhase(done));
 }

@@ -31,9 +31,14 @@ export function commandCaller(file, defaultTimeoutMs, exec = execFile) {
       const env = { ...process.env, GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PROMPT: '0' };
       const options = { cwd: opts.cwd, env, timeout: timeoutMs, maxBuffer: MAX_BUFFER, encoding: 'utf8' };
       try {
-        exec(file, [...args], options, (error, stdout, stderr) => {
+        const child = exec(file, [...args], options, (error, stdout, stderr) => {
           resolve(toResult(file, error, String(stdout), String(stderr)));
         });
+        if (opts.input !== undefined) {
+          // A child that exits without reading its input raises EPIPE here; the exit code still comes by the callback.
+          child.stdin?.on('error', () => {});
+          child.stdin?.end(opts.input);
+        }
       } catch (error) {
         resolve({ ...timedOut, timedOut: false, error: error instanceof Error ? error.message : String(error) });
       }
@@ -87,4 +92,9 @@ export function decodeGraphql(name, r) {
 
 export function isNotFound(r) {
   return r.code === 1 && r.stderr.includes('HTTP 404');
+}
+
+/** True for the 403 and 404 answers GitHub gives when the token may not read the repository's hooks. */
+export function isForbidden(r) {
+  return r.code === 1 && (r.stderr.includes('HTTP 403') || isNotFound(r));
 }

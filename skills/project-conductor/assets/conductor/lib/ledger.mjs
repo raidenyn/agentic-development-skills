@@ -1,5 +1,6 @@
 // Generated from src/conductor/lib/ledger.mts by scripts/build.mts. Do not edit.
 import {
+  agentLogin,
   clearField,
   compareChanges,
   deleteBranch,
@@ -11,7 +12,10 @@ import {
   rereadIssue,
   setOption,
 } from './board.mjs';
+import { cancelKey, purposeOf, readCancelEntry } from './cancel.mjs';
 import { decodeJson } from './github.mjs';
+import { postTakeover } from './owner.mjs';
+import { patchRecordRequired, readRecordRequired } from './run-record.mjs';
 import { environmentId } from './server.mjs';
 import { namesServer, parseSettings } from './settings.mjs';
 import {
@@ -26,7 +30,7 @@ import {
 } from './snapshot.mjs';
 
 export function emptyLedger() {
-  return { facts: null, intents: [], release: { baseline: null, entries: [], stamp: null } };
+  return { facts: null, intents: [], established: [], release: { baseline: null, entries: [], stamp: null } };
 }
 
 /** The store key of the run's ledger. */
@@ -105,6 +109,18 @@ function checkEntry(v) {
   );
 }
 
+const QUESTION_LABELS = ['foreign', 'adding', 'own', 'none', 'released'];
+
+function checkQuestion(v) {
+  expect(isObject(v), 'question');
+  const q = v;
+  expect(isString(q.text), 'question text');
+  expect(isOneOf(QUESTION_LABELS)(q.label), 'question label');
+  expect(q.parked === undefined || isString(q.parked), 'question parked');
+  expect(q.addingAt === undefined || isString(q.addingAt), 'question addingAt');
+  expect(q.commentId === undefined || Number.isInteger(q.commentId), 'question commentId');
+}
+
 function checkRelease(v) {
   expect(isObject(v), 'release');
   const r = v;
@@ -118,14 +134,20 @@ function checkRelease(v) {
   expect(isStringOrNull(r.stamp), 'release stamp');
 }
 
-/** The stored value as a ledger; throws on any other shape. */
+/** The stored value as a ledger; throws on any other shape. A ledger stored before `established` existed reads as holding none. */
 export function decodeLedger(value) {
   expect(isObject(value), 'not an object');
   const l = value;
   checkFacts(l.facts);
   expect(Array.isArray(l.intents) && l.intents.every(isOneOf(INTENTS)), 'intents');
   checkRelease(l.release);
-  return value;
+  const established = l.established ?? [];
+  expect(Array.isArray(established) && established.every(isOneOf(TRANSITIONS)), 'established');
+  expect(l.question === undefined || isObject(l.question), 'question');
+  if (l.question !== undefined) checkQuestion(l.question);
+  expect(l.restartLabel === undefined || isOneOf(['held', 'foreign'])(l.restartLabel), 'restartLabel');
+  expect(l.labelDecision === undefined || isOneOf(['removed', 'kept'])(l.labelDecision), 'labelDecision');
+  return { ...value, established };
 }
 
 // ---- acquisition ----
@@ -319,6 +341,16 @@ const MADE = {
   r6: (a, f) => holds('assignees', a, f.before.assignees, null),
 };
 
+/**
+ * Whether a fresh read shows the write's field already at the target it would make, so the write need not be made: an
+ * agent the owner already unassigned, a branch that is already gone, a Status already cleared.
+ */
+export function releaseMade(write, ledger, read, at) {
+  const facts = ledger.facts;
+  if (facts === null || read.item === null || read.item.id !== facts.itemId) return false;
+  return MADE[write](actualOf(read.item), facts, read.branchHead, { write, state: 'started', at });
+}
+
 /** A started write: done when its field is at the target this write made, retry at its exact before-state, else keep. */
 export function resumeState(entry, ledger, read) {
   const { facts } = ledger;
@@ -380,6 +412,11 @@ const RELEASE_WRITES = {
   r6: (gh, f) => removeAgent(gh, f.repo, f.issue, f.agent),
 };
 
+/** One release write of the D6 table as a program call: the tick's leftover release makes the same write. */
+export function applyReleaseWrite(gh, facts, write) {
+  return RELEASE_WRITES[write](gh, facts);
+}
+
 /** Replaces the entry of `write` with one in `state`; after `r4b` done, `stamp` becomes the release stamp. */
 function record(write, state, at, stamp) {
   return (l) => {
@@ -391,7 +428,7 @@ function record(write, state, at, stamp) {
 const doneStamp = (write, snap) => (write === 'r4b' ? snap.statusStamp : undefined);
 
 /** The write's field at the target this write made, on a reread (and the branch's remote head for `r1`). */
-async function readBackRelease(deps, facts, entry) {
+export async function readBackRelease(deps, facts, entry) {
   const head = entry.write === 'r1' ? await remoteHead(deps.gh, facts.repo, facts.branch) : null;
   const made = (item) => MADE[entry.write](actualOf(item), facts, head, entry);
   return actualOf(await readBack(deps.gh, facts, made, entry.write));
@@ -439,24 +476,117 @@ async function releaseAll(deps, store, ledger, writes) {
   return true;
 }
 
-/** `onEnd` of a cancelled run: release only a claim the ledger proves; a read error throws and leaves the store. */
-export async function releaseOnCancel(deps, store) {
-  const stored = await store.read();
-  const ledger = stored === null ? null : decodeLedger(stored);
+const CLAIM_INTENTS = ['assign', 'status', 'attempt', 'phase', 'branch'];
+
+/** Whether the run holds a claim: a claim write's intent was recorded, or a restart proof established one. */
+function holdsClaim(ledger) {
+  if (ledger === null) return false;
+  return CLAIM_INTENTS.some((t) => ledger.intents.includes(t) || ledger.established.includes(t));
+}
+
+/** Whether the value is the store's failure value. */
+function isFailure(value) {
+  return typeof value === 'object' && value !== null && typeof value.failed === 'string';
+}
+
+/** The run's ledger from the workflow store, or null; a failed or malformed read is no ledger. */
+export async function readLedger(store, runId) {
+  const value = await store.get(ledgerKey(runId));
+  if (value === null || isFailure(value)) return null;
+  try {
+    return decodeLedger(value);
+  } catch {
+    return null;
+  }
+}
+
+/** The owner question of one run, or null before the run recorded one or when the ledger cannot be read. */
+export async function readQuestion(store, runId) {
+  return (await readLedger(store, runId))?.question ?? null;
+}
+
+/** Records the run's owner question in its ledger, replacing any earlier one; null when the store refuses. */
+export async function recordQuestion(store, runId, question) {
+  const ledger = await readLedger(store, runId);
+  if (ledger === null) return null;
+  return (await store.put(ledgerKey(runId), { ...ledger, question })) === null ? question : null;
+}
+
+/** Replaces the run's question with `patch` merged into it; null when there is no ledger or the store refuses. */
+export async function patchQuestion(store, runId, patch) {
+  const ledger = await readLedger(store, runId);
+  if (ledger === null || ledger.question === undefined) return null;
+  const question = { ...ledger.question, ...patch };
+  return (await store.put(ledgerKey(runId), { ...ledger, question })) === null ? question : null;
+}
+
+/** The release of a `released` cancel: today's decision, writes and read-backs; a read error throws and keeps the store. */
+async function releaseClaim(deps, store, ledger) {
   const facts = ledger?.facts ?? null;
   const plan = ledger === null || facts === null ? NOTHING : await planOf(deps, ledger, facts);
   if (plan.kind === 'keep' && plan.keepLedger) return 'kept-ledger';
-  if (plan.kind !== 'release') {
-    await store.remove();
-    return plan.kind === 'keep' ? 'kept' : 'nothing';
-  }
+  if (plan.kind !== 'release') return plan.kind === 'keep' ? 'kept' : 'nothing';
   const withBaseline =
     ledger.release.baseline !== null
       ? ledger
       : await store.update((l) => ({ ...l, release: { ...l.release, baseline: plan.baseline } }));
-  if (!(await releaseAll(deps, store, withBaseline, plan.writes))) return 'kept-ledger';
-  await store.remove();
-  return 'released';
+  return (await releaseAll(deps, store, withBaseline, plan.writes)) ? 'released' : 'kept-ledger';
+}
+
+/** The takeover record of an owner's cancel, when the run holds a claim; the record's owner mark lands first. */
+async function postOwnerTakeover(deps, runId, ledger, record) {
+  if (!holdsClaim(ledger) && !record.isRestart) return;
+  const agent = ledger?.facts?.agent ?? (await agentLogin(deps.gh));
+  await postTakeover(
+    deps,
+    { board: record.board, repo: record.repo, issue: record.issue, restart: record.restart },
+    agent,
+    record.attempt,
+    runId,
+  );
+}
+
+/** Whether a ledger holds claim evidence worth a record: its facts, a claim intent or a restart's established fields. */
+function hasEvidence(ledger) {
+  return ledger !== null && (ledger.facts !== null || ledger.intents.length > 0 || ledger.established.length > 0);
+}
+
+/**
+ * The end of the cleanup: the record must name the purpose or the owner's mark (a failed read, a missing record or a
+ * failed write throws), the owner's takeover is posted while the claim evidence is still in place, and only then do the
+ * ledger and the cancel entry go. A run with no evidence and no record simply loses its entry.
+ */
+async function finishCleanup(deps, store, records, runId, ledger, record, purpose, outcome) {
+  if (record === null) {
+    if (hasEvidence(ledger)) throw new Error(`the run record ${runId} is missing`);
+    if (outcome !== 'kept-ledger') await store.remove();
+    await records.delete(cancelKey(runId));
+    return;
+  }
+  if (purpose !== null) {
+    await patchRecordRequired(records, runId, { cancelPurpose: purpose });
+  } else {
+    await patchRecordRequired(records, runId, { ownerCancel: true });
+    await postOwnerTakeover(deps, runId, ledger, record);
+  }
+  if (outcome !== 'kept-ledger') await store.remove();
+  await records.delete(cancelKey(runId));
+}
+
+/**
+ * `onEnd` of a cancelled run: the cancel's purpose decides. `released` runs the release decision; `settled`, `restart`
+ * and `stopped` keep the claim with no write; no purpose is the owner's cancel, which keeps the claim and writes the
+ * takeover record. A failed record read, a missing record for a run that holds evidence, or a failed write throws and
+ * leaves the evidence and the cancel entry as they were.
+ */
+export async function releaseOnCancel(deps, store, records, runId, reason) {
+  const stored = await store.read();
+  const ledger = stored === null ? null : decodeLedger(stored);
+  const record = await readRecordRequired(records, runId);
+  const purpose = purposeOf(await readCancelEntry(records, runId), reason);
+  const outcome = purpose === 'released' ? await releaseClaim(deps, store, ledger) : 'kept';
+  await finishCleanup(deps, store, records, runId, ledger, record, purpose, outcome);
+  return outcome;
 }
 
 const DELETED_ON_END = new Set(['completed', 'stopped', 'skipped']);

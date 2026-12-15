@@ -1,3 +1,4 @@
+import { readReadmeById } from './board.mts';
 import { guarded } from './claim.mts';
 import type {
   AgentOutcome,
@@ -5,13 +6,16 @@ import type {
   Confirm,
   Deps,
   Done,
+  HoldCheck,
   ModelSelection,
+  ResolveOutcome,
   Resolved,
   SwitchGuardOutcome,
   SwitchResult,
   ThreadShow,
 } from './conductor.types.mts';
 import { freshSessionMessage, loadTemplates, switcherBrief } from './messages.mts';
+import { parseSettings } from './settings.mts';
 import { resolveCell } from './models.mts';
 import { validateSwitchResult } from './result.mts';
 
@@ -102,6 +106,18 @@ export function sameModel(a: Resolved, b: Resolved): boolean {
   return a.engine.instanceId === b.engine.instanceId && a.engine.model === b.engine.model && a.effort === b.effort;
 }
 
+/** The implement model from a fresh read of the board's settings, as an apply turn's guard resolves it. */
+export async function implementModelOf(deps: Deps, facts: ClaimFacts): Promise<ResolveOutcome> {
+  const readme = await readReadmeById(deps.gh, facts.projectId);
+  const settings = parseSettings(readme).settings;
+  return resolveCell('implement', settings.model.implement, deps.readFile, deps.t3Home);
+}
+
+/** Whether a restart run's guard found the model changed since its thread was launched: it ends the run, never switches. */
+export function launchModelChanged(launch: Resolved | null, found: Resolved): boolean {
+  return launch !== null && !sameModel(launch, found);
+}
+
 /** The guard of switch attempt `k`: Run phase `plan`, or `implement` after phase-implement; both models and the brief. */
 export async function switchGuard(
   deps: Deps,
@@ -110,9 +126,11 @@ export async function switchGuard(
   k: number,
   threadId: string,
   runId: string,
+  hold?: HoldCheck,
 ): Promise<SwitchGuardOutcome> {
-  const { outcome, read } = await guarded(deps, facts, done, null);
+  const { outcome, read } = await guarded(deps, facts, done, null, hold);
   if (outcome.kind === 'merged') return outcome;
+  if (outcome.kind === 'hold') return outcome;
   if (outcome.kind === 'fail') return { kind: 'fail', reason: outcome.reason };
   const model = read.settings.settings.model;
   const impl = await resolveCell('implement', model.implement, deps.readFile, deps.t3Home);

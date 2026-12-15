@@ -968,6 +968,8 @@ async function stuck(c: StuckCase): Promise<FenceRun> {
     archived: false,
     activeRunId: null,
     status: 'idle',
+    lastActivityAt: null,
+    newestTurn: null,
     pendingRequestCount: 0,
     pendingBackgroundTasks: [],
     createdAt: ago(300),

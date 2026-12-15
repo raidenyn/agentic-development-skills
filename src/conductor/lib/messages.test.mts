@@ -177,6 +177,55 @@ describe('answerBrief and continueBrief', () => {
   });
 });
 
+describe('the issue and notice templates', () => {
+  test('the question comment keeps the form of ask-owner-github and its text is not rescanned', () => {
+    const out = render(templates.question, {
+      phase: 'plan',
+      marker: '',
+      textQuoted: 'Which thread is {{boardThread}}?',
+    });
+    assert.equal(out, 'Question from the task thread.\nResume in phase: plan.\n\nWhich thread is {{boardThread}}?\n');
+  });
+  test('the question comment writes the already-set line and a parked question keeps its first line', () => {
+    const out = render(templates.question, {
+      phase: 'implement',
+      marker: 'Label blocked was already set.',
+      textQuoted: 'Parked: no home device.\nWhich screen?',
+    });
+    assert.equal(
+      out,
+      'Question from the task thread.\nResume in phase: implement.\nLabel blocked was already set.\nParked: no home device.\nWhich screen?\n',
+    );
+  });
+  test('the answer comment quotes the answer and keeps its braces', () => {
+    const out = render(templates['answer-comment'], { answerQuoted: '> use {{runId}} here\n> $& $1' });
+    assert.equal(out, 'Answer from the task thread.\n> use {{runId}} here\n> $& $1\n');
+  });
+  test('the restart comments keep the form conductor-wake reads', () => {
+    assert.equal(
+      render(templates['restart-comment'], { attempt: '2', previousThread: 'thread-1', reason: 'stuck' }),
+      'Run restarted by the conductor.\nAttempt: 2\nPrevious thread: thread-1\nReason: stuck\n',
+    );
+    assert.equal(
+      render(templates['restart-done'], { attempt: '2', threadId: 'thread-2' }),
+      'Run restart complete.\nAttempt: 2\nThread: thread-2\n',
+    );
+  });
+  test('the notice names its reason and holds a question with a placeholder unchanged', () => {
+    const out = render(templates['board-notice'], {
+      repo: 'o/r',
+      issue: '7',
+      attempt: '2',
+      runId: 'r1',
+      reason: 'question-2',
+      need: 'an answer to its question',
+      textQuoted: 'Which {{boardThread}}?',
+    });
+    assert.ok(out.includes('Run: r1\nReason: question-2.\nNeeds: an answer to its question\n'));
+    assert.ok(out.includes('--- task text ---\nWhich {{boardThread}}?\n--- end of task text ---'));
+  });
+});
+
 describe('freshSessionMessage and switcherBrief', () => {
   test('ends with the Run and Switch lines', () => {
     const out = freshSessionMessage(templates, base, 'r1 switch 2');

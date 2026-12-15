@@ -1,6 +1,8 @@
 // Generated from src/conductor/lib/switch.mts by scripts/build.mts. Do not edit.
+import { readReadmeById } from './board.mjs';
 import { guarded } from './claim.mjs';
 import { freshSessionMessage, loadTemplates, switcherBrief } from './messages.mjs';
+import { parseSettings } from './settings.mjs';
 import { resolveCell } from './models.mjs';
 import { validateSwitchResult } from './result.mjs';
 
@@ -83,10 +85,23 @@ export function sameModel(a, b) {
   return a.engine.instanceId === b.engine.instanceId && a.engine.model === b.engine.model && a.effort === b.effort;
 }
 
+/** The implement model from a fresh read of the board's settings, as an apply turn's guard resolves it. */
+export async function implementModelOf(deps, facts) {
+  const readme = await readReadmeById(deps.gh, facts.projectId);
+  const settings = parseSettings(readme).settings;
+  return resolveCell('implement', settings.model.implement, deps.readFile, deps.t3Home);
+}
+
+/** Whether a restart run's guard found the model changed since its thread was launched: it ends the run, never switches. */
+export function launchModelChanged(launch, found) {
+  return launch !== null && !sameModel(launch, found);
+}
+
 /** The guard of switch attempt `k`: Run phase `plan`, or `implement` after phase-implement; both models and the brief. */
-export async function switchGuard(deps, facts, done, k, threadId, runId) {
-  const { outcome, read } = await guarded(deps, facts, done, null);
+export async function switchGuard(deps, facts, done, k, threadId, runId, hold) {
+  const { outcome, read } = await guarded(deps, facts, done, null, hold);
   if (outcome.kind === 'merged') return outcome;
+  if (outcome.kind === 'hold') return outcome;
   if (outcome.kind === 'fail') return { kind: 'fail', reason: outcome.reason };
   const model = read.settings.settings.model;
   const impl = await resolveCell('implement', model.implement, deps.readFile, deps.t3Home);

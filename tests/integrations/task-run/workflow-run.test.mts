@@ -120,6 +120,31 @@ test('the start instruction is accepted by its Run line and role before the mark
   assertOrder(text, 'must print `Branch`', 'Write the mark with `run`');
 });
 
+test('the first message may be the apply instruction of a restarted thread', async () => {
+  assertIncludes(await section('Start'), [
+    'A thread of attempt 2 or more may open with the apply instruction of [Restarted attempt](#restarted-attempt) instead; that instruction follows that section and never writes a `plan` mark.',
+  ]);
+  assertIncludes(await section('Restarted attempt'), [
+    'The first message of a thread may be the apply instruction of an attempt of 2 or more, not only the start instruction.',
+    "`Head` must be the branch's remote head",
+    'writes the mark with phase `implement`',
+    'resume `finalize` of the schema at its first step that is not done',
+  ]);
+});
+
+test("an earlier attempt's mark is replaced and any other mark stops the thread", async () => {
+  const restarted = await section('Restarted attempt');
+  assertIncludes(restarted, [
+    'replaces the mark an earlier attempt of the same issue left in the worktree',
+    'never matches it against this `Run:` line',
+    'Any other mark stops the thread and stays unchanged',
+    'holds another `Run:`',
+    'another issue',
+    'a later attempt',
+    "no `step-stopped` is recorded in an earlier attempt's mark",
+  ]);
+});
+
 test('the fresh-session message is answered ready with no tool', async () => {
   const text = await section("Only the run's messages");
   assertIncludes(text, [
@@ -329,9 +354,23 @@ test('the reset command sets handoff and question to null', async () => {
 });
 
 test('the apply instruction rewrites the mark with the run= command', async () => {
-  assertIncludes(await section('Start'), [
-    "rewrites the mark with the same `run='<Run>';` command and phase `implement`, never with the command that writes `conductorThread`",
+  const start = await section('Start');
+  assertIncludes(start, [
+    "The apply instruction makes its branch and `Head` checks as Hand-offs › Apply says, then rewrites the mark with the same `run='<Run>';` command and phase `implement`, never with the command that writes `conductorThread`.",
+    'A failed check returns `stopped`, with `step-stopped` recorded first, since the mark exists.',
   ]);
+  assertOrder(start, 'Write the mark with `run`', 'The apply instruction makes its branch and `Head` checks');
+  const restarted = await section('Restarted attempt');
+  assertIncludes(restarted, [
+    "writes the mark with phase `implement`, by the `run='<Run>';` command",
+    'never rewrites the mark with the command that writes `conductorThread`',
+    "no `step-stopped` is recorded in an earlier attempt's mark",
+    "A failed check writes no mark, leaves an earlier attempt's mark as it is, and returns `stopped` with the reason",
+  ]);
+  assert.ok(
+    !restarted.includes('A failed check returns `stopped`, with `step-stopped` recorded first, since the mark exists.'),
+    'a restarted attempt must not record step-stopped in an earlier attempt mark',
+  );
 });
 
 test('each workflow command starts exactly one fence, after the existing ones', async () => {

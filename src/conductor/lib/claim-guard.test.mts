@@ -9,7 +9,16 @@ import {
   fakeGitHub,
 } from '../../../tests/support/conductor/fake-github.mts';
 import { fakeCaller, fakeClock } from '../../../tests/support/conductor/fakes.mts';
-import { claimedBranches, expectedSnapshot, guard, judgeGuard, transitionSpec, turnGuard } from './claim.mts';
+import {
+  claimedBranches,
+  expectedSnapshot,
+  guard,
+  heldByLabel,
+  judgeGuard,
+  transitionSpec,
+  turnGuard,
+} from './claim.mts';
+import { emptyLedger } from './ledger.mts';
 import type {
   BoardItem,
   BriefBase,
@@ -303,6 +312,16 @@ test('without the branch write the closing pull requests are not read', () => {
   assert.deepEqual(claimedBranches(unlinked([closingPr()]), 'o/r', false), []);
 });
 
+test('an incomplete label read holds the run rather than reading no blocked', () => {
+  const names = Array.from({ length: 20 }, (_, i) => ({ name: `label-${i}` }));
+  const overflowed = item({}, { labels: { totalCount: 21, nodes: names } });
+  assert.equal(heldByLabel(overflowed, emptyLedger()), true);
+  assert.equal(
+    heldByLabel(item({}, { labels: { totalCount: 21, nodes: [...names, { name: 'blocked' }] } }), emptyLedger()),
+    true,
+  );
+});
+
 // ---- guard and turnGuard on the fake GitHub ----
 
 const README = [
@@ -361,6 +380,11 @@ function depsOn(s: FakeBoardState): Deps {
       return readFile(path, 'utf8');
     },
     now: fakeClock(CLOCK),
+    nonce: () => 'nonce-1',
+    open: async () => {
+      throw new Error('no secret file');
+    },
+    uid: 0,
     t3Home: '/t3',
     templatesDir: 'skills/project-conductor/templates',
   };

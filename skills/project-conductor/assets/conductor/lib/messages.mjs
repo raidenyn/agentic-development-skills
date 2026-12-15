@@ -3,20 +3,26 @@ import { launchKey } from './run-key.mjs';
 
 export const TEMPLATE_NAMES = [
   'answer',
+  'answer-comment',
   'apply',
   'board-notice',
   'care',
   'close',
   'continue',
   'fresh-session',
+  'keeper',
   'planning',
+  'question',
   'refresh',
   'restart-close',
+  'restart-comment',
+  'restart-done',
   'restart-planning',
   'restart-start',
   'result',
   'start',
   'switcher',
+  'takeover',
 ];
 
 const DEFAULT_REVIEW_ROUNDS = 5;
@@ -92,14 +98,14 @@ export function startBrief(t, b, plan, s) {
   });
 }
 
-export function applyBrief(t, b, impl, s, head, change) {
+export function applyBrief(t, b, impl, s, head, change, folder = `openspec/changes/${change}/`) {
   return render(t.apply, {
     ...common(t, b, 'implement'),
     ...reviewOf(s),
     c: impl.c,
     head,
     change,
-    changeFolder: `openspec/changes/${change}/`,
+    changeFolder: folder,
   });
 }
 

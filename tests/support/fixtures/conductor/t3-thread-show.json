@@ -10,7 +10,9 @@
     "branch": "task/1-example",
     "archived": false,
     "pendingRequestCount": 0,
-    "pendingBackgroundTasks": []
+    "pendingBackgroundTasks": [],
+    "settled": false,
+    "worktreePath": null
   },
   "messages": [
     {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { branchName, launchKey, runKey, runNaming } from './run-key.mts';
+import { boardPool, branchName, canonicalBoard, launchKey, restartKey, runKey, runNaming } from './run-key.mts';
 
 const input = { repo: 'o/r', issue: 7, attempt: 1, ready: '2026-12-01T10:00:00Z' };
 
@@ -25,6 +25,62 @@ describe('run key', () => {
       subject: 'https://github.com/o/r/issues/7',
       tags: ['https://github.com/users/u/projects/6'],
     });
+  });
+
+  test('run naming takes the plain board URL as the tag also with a view', () => {
+    const board = 'https://github.com/users/u/projects/6/views/1/';
+    assert.deepEqual(runNaming({ ...input, board, project: '/p' }).tags, ['https://github.com/users/u/projects/6']);
+  });
+
+  test('a try after the first adds its number to the key', () => {
+    assert.equal(runKey(input, 1), runKey(input));
+    assert.equal(runKey(input, 2), 'o/r#7 attempt 1 ready 2026-12-01T10:00:00Z try 2');
+  });
+
+  test('restart started again by the owner', () => {
+    assert.equal(restartKey('o/r', 7, 2, 123, 2), 'o/r#7 attempt 2 restart 123 try 2');
+    assert.equal(restartKey('o/r', 7, 2, 123, 1), 'o/r#7 attempt 2 restart 123 try 1');
+  });
+});
+
+describe('canonical board', () => {
+  const canonical = () => ({
+    kind: 'users' as const,
+    login: 'u',
+    number: 6,
+    url: 'https://github.com/users/u/projects/6',
+  });
+
+  test('a view suffix, leading zeroes and another case give one pool', () => {
+    const view = 'https://github.com/users/u/projects/6/views/1/';
+    const other = 'https://github.com/users/u/Projects/006';
+    assert.deepEqual(canonicalBoard(view), canonical());
+    assert.deepEqual(canonicalBoard(other), canonical());
+    assert.equal(boardPool(view), boardPool(other));
+    assert.equal(boardPool(view), 'project-conductor/board/https://github.com/users/u/projects/6');
+  });
+
+  test('an organization board lowercases its login', () => {
+    assert.deepEqual(canonicalBoard('https://github.com/orgs/O/projects/2/views/1'), {
+      kind: 'orgs',
+      login: 'o',
+      number: 2,
+      url: 'https://github.com/orgs/o/projects/2',
+    });
+  });
+
+  test('a non-board URL gives null and no pool', () => {
+    for (const url of [
+      '',
+      'https://github.com/o/r',
+      'https://example.com/users/u/projects/6',
+      'http://github.com/users/u/projects/6',
+      'https://github.com/users/u/projects/x',
+      'https://github.com/users/u/projects/6/extra',
+    ]) {
+      assert.equal(canonicalBoard(url), null, url);
+      assert.throws(() => boardPool(url), /not a GitHub Project board URL/, url);
+    }
   });
 });
 

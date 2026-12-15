@@ -4,10 +4,9 @@ import * as nodeFs from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fakeCaller } from '../../../tests/support/conductor/fakes.mts';
-import { boardState, fakeGitHub } from '../../../tests/support/conductor/fake-github.mts';
 import { tempDir } from '../../../tests/support/temp.mts';
 import type { InstallFs, InstallSource } from './conductor.types.mts';
-import { check, ENTRY, install, refusal, remove, startPayload, workflowsDir } from './install.mts';
+import { check, ENTRY, install, keeperEntry, recordKeeper, refusal, remove, workflowsDir } from './install.mts';
 
 const idle = () =>
   fakeCaller([
@@ -56,13 +55,13 @@ const exists = (p: string) =>
     () => false,
   );
 
-test('ENTRY is the three rendered lines', () => {
+test('ENTRY registers both workflows of the one definition file', () => {
   assert.equal(
     ENTRY,
     [
       '// Installed by project-conductor. Do not edit.',
-      "import { definition } from './project-conductor/conductor.mjs';",
-      'export default T3.workflow(definition.name, definition.options(), definition.body());',
+      "import { definitions } from './project-conductor/conductor.mjs';",
+      'export default definitions.map((definition) => T3.workflow(definition.name, definition.options(), definition.body()));',
       '',
     ].join('\n'),
   );
@@ -207,29 +206,39 @@ test('remove takes away the entry, the folder and the record', async (t) => {
   assert.deepEqual(await nodeFs.readdir(dir.dir), []);
 });
 
-function readyState(status: string) {
-  const state = boardState();
-  state.repo.nameWithOwner = 'o/r';
-  state.item.issue.number = 7;
-  state.item.fields.status = { name: status, updatedAt: '2026-12-13T04:00:00Z' };
-  return state;
-}
-
-test('startPayload builds the payload and key with the canonical repository name', async () => {
-  const gh = fakeGitHub(readyState('Ready'));
-  const board = 'https://github.com/users/u/projects/6';
-  const got = await startPayload(gh, board, 'O/R#7', '/work/p');
-  assert.deepEqual(got, {
-    input: { board, repo: 'o/r', issue: 7, attempt: 1, ready: '2026-12-13T04:00:00Z', project: '/work/p' },
-    key: 'o/r#7 attempt 1 ready 2026-12-13T04:00:00Z',
-  });
+test('install --project records the verified keeper folder in the store', async () => {
+  const t3 = fakeCaller([
+    [/^thread list --project \/keeper --json$/, { stdout: '[]' }],
+    [/^workflow store set project-conductor\/keeper /, { stdout: '' }],
+    [/^workflow store list project-conductor\/keeper --json$/, { stdout: JSON.stringify([]) }],
+  ]);
+  assert.equal(await recordKeeper(t3, '/keeper'), 'written');
+  assert.deepEqual(
+    t3.calls.filter((call) => call.startsWith('workflow store set')),
+    ['workflow store set project-conductor/keeper {"folder":"/keeper"}'],
+  );
+  // A plain install keeps the recorded entry: reading it does not write.
+  assert.equal(await keeperEntry(t3), null);
 });
 
-test('startPayload refuses an item that is not Ready', async () => {
-  const gh = fakeGitHub(readyState('Backlog'));
-  assert.deepEqual(await startPayload(gh, 'https://github.com/users/u/projects/6', 'O/R#7', '/p'), {
-    refused: 'not Ready: Status is Backlog',
-  });
+test('install --project refuses a folder t3 does not list as a project', async () => {
+  const t3 = fakeCaller([[/thread list --project/, { code: 1, stderr: 'No T3 Code project matches this folder' }]]);
+  const kept = await recordKeeper(t3, '/not-a-project');
+  assert.match((kept as { refused: string }).refused, /is not a T3 project/);
+  assert.deepEqual(
+    t3.calls.filter((call) => call.startsWith('workflow store set')),
+    [],
+  );
+});
+
+test('keeperEntry reads the recorded folder', async () => {
+  const t3 = fakeCaller([
+    [
+      /^workflow store list project-conductor\/keeper --json$/,
+      { stdout: JSON.stringify([{ key: 'project-conductor/keeper', value: { folder: '/keeper' } }]) },
+    ],
+  ]);
+  assert.equal(await keeperEntry(t3), '/keeper');
 });
 
 test('workflowsDir picks the variable, then the T3 home, then the default', () => {
@@ -237,4 +246,82 @@ test('workflowsDir picks the variable, then the T3 home, then the default', () =
   assert.equal(workflowsDir({ T3CODE_HOME: '/t' }, '/h'), '/t/workflows');
   assert.equal(workflowsDir({}, '/h'), '/h/.t3/workflows');
   assert.throws(() => workflowsDir({ T3CODE_WORKFLOWS: '/w/one.mjs' }, '/h'), /T3CODE_WORKFLOWS/);
+});
+
+/** A store holding `keys`; the workflow list answers no unfinished run. */
+function stored(keys: string[]): ReturnType<typeof fakeCaller> {
+  return fakeCaller([
+    [/^workflow list /, { stdout: '[]' }],
+    [
+      /^workflow store list (\S+) --json$/,
+      (args) => ({ stdout: JSON.stringify(keys.filter((key) => key.startsWith(args[3]!)).map((key) => ({ key }))) }),
+    ],
+    [/^workflow store delete /, { stdout: '' }],
+  ]);
+}
+
+test('remove deletes this server caches and keeps the run and restart records', async (t) => {
+  const dir = await tempDir();
+  const s = await source();
+  t.after(() => Promise.all([dir.cleanup(), s.cleanup()]));
+  await install(dir.dir, s.src, stored([]));
+  const keys = [
+    'project-conductor/keeper',
+    'project-conductor/notice/run-1',
+    'project-conductor/project/o/r',
+    'project-conductor/webhook/repo/o/r',
+    'project-conductor/webhook/origin',
+    'project-conductor/triggers/o/r',
+    'project-conductor/run/run-1',
+    'project-conductor/restart/11',
+  ];
+  const t3 = stored(keys);
+  const result = await remove(dir.dir, t3);
+  assert.deepEqual(result.entries.sort(), [
+    'project-conductor/keeper',
+    'project-conductor/notice/run-1',
+    'project-conductor/project/o/r',
+    'project-conductor/triggers/o/r',
+    'project-conductor/webhook/origin',
+    'project-conductor/webhook/repo/o/r',
+  ]);
+  const deleted = t3.calls.filter((call) => call.startsWith('workflow store delete')).sort();
+  assert.deepEqual(deleted, result.entries.map((key) => `workflow store delete ${key}`).sort());
+  assert.equal(
+    t3.calls.some((call) => call.startsWith('workflow store delete project-conductor/run/')),
+    false,
+  );
+  assert.equal(
+    t3.calls.some((call) => call.startsWith('workflow store delete project-conductor/restart/')),
+    false,
+  );
+  assert.deepEqual(await nodeFs.readdir(dir.dir), []);
+});
+
+test('install and remove refuse while a cancel entry is in the store, naming it', async (t) => {
+  const dir = await tempDir();
+  const s = await source();
+  t.after(() => Promise.all([dir.cleanup(), s.cleanup()]));
+  await install(dir.dir, s.src, stored([]));
+  const t3 = stored(['project-conductor/cancel/run-7']);
+  assert.match((await refusal(t3)) as string, /project-conductor\/cancel\/run-7/);
+  await assert.rejects(install(dir.dir, s.src, t3), /project-conductor\/cancel\/run-7/);
+  await assert.rejects(remove(dir.dir, t3), /project-conductor\/cancel\/run-7/);
+  assert.deepEqual((await nodeFs.readdir(dir.dir)).sort(), ['project-conductor', 'project-conductor.mjs']);
+});
+
+test('install refuses while a tick run is unfinished', async (t) => {
+  const dir = await tempDir();
+  const s = await source();
+  t.after(() => Promise.all([dir.cleanup(), s.cleanup()]));
+  await install(dir.dir, s.src, stored([]));
+  const t3 = fakeCaller([
+    [
+      /^workflow list --status running /,
+      { stdout: JSON.stringify([{ workflow: 'project-conductor-tick', runId: 't1' }]) },
+    ],
+    [/^workflow list /, { stdout: '[]' }],
+    [/^workflow store list /, { stdout: '[]' }],
+  ]);
+  await assert.rejects(install(dir.dir, s.src, t3), /t1/);
 });

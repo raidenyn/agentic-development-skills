@@ -50,9 +50,15 @@ const show = (over: Partial<ThreadShow> = {}): ThreadShow => ({
   title: 'o/r#7 attempt 1',
   branch: null,
   archived: false,
+  settled: false,
+  status: 'idle',
+  worktreePath: null,
+  projectId: 'project-1',
   providerInstanceId: 'a',
   model: 'b',
   activeRunId: null,
+  lastActivityAt: null,
+  newestTurn: null,
   pendingBackgroundTasks: 0,
   pendingRequestCount: 0,
   messages: [
@@ -291,6 +297,11 @@ function depsOn(s: FakeBoardState): Deps {
       return CACHES[path] ?? readFile(path, 'utf8');
     },
     now: fakeClock('2026-12-13T07:00:00.000Z'),
+    nonce: () => 'nonce-1',
+    open: async () => {
+      throw new Error('no secret file');
+    },
+    uid: 0,
     t3Home: '/t3',
     templatesDir: 'skills/project-conductor/templates',
   };

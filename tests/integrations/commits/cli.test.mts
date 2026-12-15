@@ -61,11 +61,11 @@ test('install: a fresh install copies the tool, writes the lock and section, and
 
   const out = await install(r.dir);
   assert.equal(out.code, 0, out.stderr);
-  assert.match(out.stdout, /commits 0\.1\.0 installed\./);
+  assert.match(out.stdout, /commits 0\.1\.1 installed\./);
 
   assert.ok(existsSync(join(r.dir, TOOL, 'cli.mjs')));
   const entry = json(r.dir, LOCK).tools.commits;
-  assert.equal(entry.version, '0.1.0');
+  assert.equal(entry.version, '0.1.1');
   assert.equal(entry.files['cli.mjs'], sha(join(r.dir, TOOL, 'cli.mjs')));
   assert.ok(entry.files['lib/lint.mjs'], 'the tool lib is in the lock');
   assert.deepEqual(json(r.dir, CONFIG), { commits: {} });
@@ -87,11 +87,11 @@ test('install: a repeated install exits 0 and leaves the work tree clean after t
 
   const again = await install(r.dir);
   assert.equal(again.code, 0, again.stderr);
-  assert.match(again.stdout, /commits 0\.1\.0 is up to date\./);
+  assert.match(again.stdout, /commits 0\.1\.1 is up to date\./);
   assert.equal(r.git('status', '--porcelain'), '');
 });
 
-test('update: an older unedited copy is replaced by the assets and the lock records 0.1.0', async () => {
+test('update: an older unedited copy is replaced by the assets and the lock records 0.1.1', async () => {
   const r = await repo();
   assert.equal((await install(r.dir)).code, 0);
 
@@ -108,8 +108,8 @@ test('update: an older unedited copy is replaced by the assets and the lock reco
 
   const out = await install(r.dir, 'update');
   assert.equal(out.code, 0, out.stderr);
-  assert.match(out.stdout, /commits 0\.1\.0 updated\./);
-  assert.equal(json(r.dir, LOCK).tools.commits.version, '0.1.0');
+  assert.match(out.stdout, /commits 0\.1\.1 updated\./);
+  assert.equal(json(r.dir, LOCK).tools.commits.version, '0.1.1');
   assert.deepEqual(tree(join(r.dir, TOOL)), tree(ASSETS.commits));
 
   const check = await installed(r.dir, 'check');

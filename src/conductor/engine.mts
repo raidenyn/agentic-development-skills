@@ -5,13 +5,21 @@ import type {
   EngineCtx,
   EngineEnd,
   EngineGlobals,
+  Io,
   Ledger,
   LedgerStore,
   Op,
-  RunEnd,
+  RunInfo,
+  RunsQuery,
+  RunsReader,
+  SchemaApi,
+  Store,
+  Waiting,
 } from './lib/conductor.types.mts';
 import { decodeLedger, emptyLedger, ledgerKey, onEndAction, releaseOnCancel } from './lib/ledger.mts';
-import { switchResultSchema, taskResultSchema } from './lib/result.mts';
+import { patchRecordRequired, stateWriter, writeEnd } from './lib/run-record.mts';
+import { keeperResultSchema, switchResultSchema, taskResultSchema } from './lib/result.mts';
+import { RUN_STATUSES } from './lib/store.mts';
 
 /** The host globals; read only inside functions the engine calls. */
 export function host(): EngineGlobals {
@@ -56,14 +64,147 @@ export function promiseStore(entry: any, run: (effect: any) => Promise<any>): Le
   };
 }
 
-/** An effect that opens the run's ledger entry, bridges it to promises with the effect's context and runs `use`. */
-function withStore<T>(g: EngineGlobals, runId: string, use: (store: LedgerStore) => Promise<T>): unknown {
-  const { T3, Effect, Schema } = g;
+/** An error as the store's failure value. */
+function storeFailure(error: unknown): { failed: string } {
+  return { failed: error instanceof Error ? error.message : String(error) };
+}
+
+/** The workflow store over one effect context: Option values in, JSON values out, a failure as `{ failed }`. */
+function promiseKeyStore(g: EngineGlobals, run: (effect: any) => Promise<any>): Store {
+  const { T3, Schema } = g;
+  const entry = (key: string) => T3.store.entry(key, Schema.Unknown);
+  return {
+    async get(key) {
+      try {
+        const found = fromOption(await run(entry(key).get));
+        return found === null ? null : found.value;
+      } catch (error) {
+        return storeFailure(error);
+      }
+    },
+    async put(key, value) {
+      try {
+        await run(entry(key).update(() => value));
+        return null;
+      } catch (error) {
+        return storeFailure(error);
+      }
+    },
+    async delete(key) {
+      try {
+        await run(entry(key).delete);
+        return null;
+      } catch (error) {
+        return storeFailure(error);
+      }
+    },
+    async update(key, fn) {
+      try {
+        const found = fromOption(await run(entry(key).update((prev: unknown) => fn(fromOption(prev)?.value ?? null))));
+        return found === null ? null : found.value;
+      } catch (error) {
+        return storeFailure(error);
+      }
+    },
+    async entries(prefix) {
+      try {
+        const rows = await run(T3.store.entries(prefix, Schema.Unknown));
+        if (!Array.isArray(rows)) return [];
+        return rows.map((row: any) => ({ key: String(row.key), value: row.value }));
+      } catch (error) {
+        return storeFailure(error);
+      }
+    },
+  };
+}
+
+/** One `runs` answer as a `RunInfo`; `id` covers both the engine's and the command line's name. */
+function runInfo(row: any): RunInfo {
+  const info: RunInfo = {
+    id: String(row.id ?? row.runId),
+    key: String(row.key ?? ''),
+    title: String(row.title ?? ''),
+    status: String(row.status),
+    tags: Array.isArray(row.tags) ? row.tags.map(String) : [],
+    startedAt: String(row.startedAt ?? ''),
+  };
+  if (typeof row.detail === 'string') info.detail = row.detail;
+  if (typeof row.endedAt === 'string') info.endedAt = row.endedAt;
+  return info;
+}
+
+/** The pages of a run list, each row once by id. */
+function mergeRuns(pages: unknown[]): RunInfo[] {
+  const byId = new Map<string, RunInfo>();
+  for (const page of pages) {
+    if (!Array.isArray(page)) continue;
+    for (const row of page) {
+      const info = runInfo(row);
+      byId.set(info.id, info);
+    }
+  }
+  return [...byId.values()];
+}
+
+/** One `T3.runs` filter; the primitive takes one status at a time, and no status asks for the newest runs overall. */
+function runFilter(q: RunsQuery, status: string | undefined): Record<string, unknown> {
+  const filter: Record<string, unknown> = { workflow: q.workflow };
+  if (status !== undefined) filter.status = status;
+  if (q.tag !== undefined) filter.tag = q.tag;
+  if (q.keyPrefix !== undefined) filter.keyPrefix = q.keyPrefix;
+  return filter;
+}
+
+/**
+ * The statuses a query asks for: the given ones, or one unfiltered snapshot beside every known status, so a run moving
+ * between statuses is still seen and an old unfinished run cannot drop out of the 500 newest.
+ */
+function queryStatuses(q: RunsQuery): (string | undefined)[] {
+  return q.statuses.length === 0 ? [undefined, ...RUN_STATUSES] : q.statuses;
+}
+
+/** The promise run list over one effect context: one call per status, merged. */
+function promiseRuns(g: EngineGlobals, run: (effect: any) => Promise<any>): RunsReader {
+  return async (q) => {
+    const pages = await Promise.all(queryStatuses(q).map((status) => run(g.T3.runs(runFilter(q, status)))));
+    return mergeRuns(pages);
+  };
+}
+
+/** Runs `use` with the step's context: a store and a run list, both bound to this run. */
+function withIo<T>(g: EngineGlobals, use: (io: Io) => Promise<T>): unknown {
+  const { Effect } = g;
   return Effect.gen(function* () {
     const context = yield* Effect.context();
-    const store = promiseStore(T3.store.entry(ledgerKey(runId), Schema.Unknown), Effect.runPromiseWith(context));
-    return yield* Effect.tryPromise(() => use(store));
+    const run = Effect.runPromiseWith(context);
+    return yield* Effect.tryPromise(() => use({ store: promiseKeyStore(g, run), runs: promiseRuns(g, run) }));
   });
+}
+
+/** A store answer that is a failure throws, for a caller with no failure variant (the ledger). */
+function stored(value: unknown): unknown {
+  if (value !== null && typeof value === 'object' && 'failed' in value) {
+    throw new Error(String((value as { failed: unknown }).failed));
+  }
+  return value;
+}
+
+/** The run's ledger over a JSON store, under `key`. */
+export function ledgerStore(store: Store, key: string): LedgerStore {
+  return {
+    async read() {
+      const value = stored(await store.get(key));
+      return value === null ? null : decodeLedger(value);
+    },
+    async update(f) {
+      return decodeLedger(
+        stored(await store.update(key, (prev) => f(prev === null ? emptyLedger() : decodeLedger(prev)))),
+      );
+    },
+    async remove() {
+      stored(await store.delete(key));
+    },
+  };
 }
 
 /** A primitive's Option as its value, or null for None. */
@@ -79,21 +220,88 @@ function* nameOp(op: Extract<Op, { op: 'name' }>, { g }: EngineCtx): Generator<u
 }
 
 function* stepOp(op: Extract<Op, { op: 'step' }>, { g }: EngineCtx): Generator<unknown, unknown, unknown> {
-  return yield* g.T3.step(
-    op.name,
-    { returns: g.Schema.Unknown },
-    g.Effect.tryPromise(() => op.run()),
-  );
+  return yield* g.T3.step(op.name, { returns: g.Schema.Unknown }, withIo(g, op.run));
 }
 
 function* ownedOp(op: Extract<Op, { op: 'owned' }>, { g, runId }: EngineCtx): Generator<unknown, unknown, unknown> {
-  const effect = withStore(g, runId, (store) => runOwned(store, op.guard, op.check, op.intent, op.write, op.record));
+  const effect = withIo(g, (io) => {
+    const state = stateWriter(io.store, runId, op.runRecord);
+    return runOwned(
+      ledgerStore(io.store, ledgerKey(runId)),
+      op.guard,
+      op.check,
+      op.intent,
+      op.write,
+      op.record,
+      state,
+      io,
+    );
+  });
   return yield* g.T3.step(op.name, { returns: g.Schema.Unknown }, effect);
 }
 
+/** `step.try`'s answer as the helper's: the value, or the failure as data. */
+function tried(result: any): { failed: string } | { value: unknown } {
+  return result?.outcome === 'failed'
+    ? { failed: String(result.reason ?? 'the step failed') }
+    : { value: result?.value };
+}
+
+function* withinOp(op: Extract<Op, { op: 'within' }>, c: EngineCtx): Generator<unknown, unknown, unknown> {
+  const body = c.g.Effect.gen(() => drive(op.body(), c));
+  return yield* c.g.T3.within(op.pool, { limit: 1 }, body);
+}
+
+function* startOp(op: Extract<Op, { op: 'start' }>, { g }: EngineCtx): Generator<unknown, unknown, unknown> {
+  // `start` takes a definition; a bare name starts the newest registered version.
+  const start = g.T3.start({ name: op.workflow }, op.payload, { key: op.key, subject: op.subject });
+  const r = tried(yield* g.T3.step.try(op.name, { returns: g.Schema.Unknown }, start));
+  if ('failed' in r) return r;
+  const value = r.value as { runId?: unknown } | undefined;
+  if (typeof value?.runId !== 'string' || value.runId === '') return { failed: 'start returned no run id' };
+  return { runId: value.runId };
+}
+
+/** The `runs` effect: one call per status, merged into the fields `RunInfo` keeps. */
+function runsEffect(g: EngineGlobals, op: Extract<Op, { op: 'runs' }>): unknown {
+  return g.Effect.gen(function* () {
+    const pages: unknown[] = [];
+    for (const status of queryStatuses(op)) pages.push(yield* g.T3.runs(runFilter(op, status)));
+    return mergeRuns(pages);
+  });
+}
+
+function* runsOp(op: Extract<Op, { op: 'runs' }>, { g }: EngineCtx): Generator<unknown, unknown, unknown> {
+  const r = tried(yield* g.T3.step.try(op.name, { returns: g.Schema.Unknown }, runsEffect(g, op)));
+  return 'failed' in r ? r : (r.value as RunInfo[]);
+}
+
+function* cancelOp(op: Extract<Op, { op: 'cancel' }>, { g }: EngineCtx): Generator<unknown, unknown, unknown> {
+  const cancel = g.T3.cancel(op.runId, op.reason);
+  const r = tried(yield* g.T3.step.try(op.name, { returns: g.Schema.Unknown }, cancel));
+  return 'failed' in r ? r : true;
+}
+
+function* signalOp(op: Extract<Op, { op: 'signal' }>, { g }: EngineCtx): Generator<unknown, unknown, unknown> {
+  const signal = g.T3.signal({ workflow: op.workflow, channel: op.channel }, op.value);
+  const r = tried(yield* g.T3.step.try(op.name, { returns: g.Schema.Unknown }, signal));
+  return 'failed' in r ? r : null;
+}
+
+function* skipOp(op: Extract<Op, { op: 'skip' }>, { g }: EngineCtx): Generator<unknown, unknown, unknown> {
+  return yield* g.T3.skip(op.reason);
+}
+
+/** The `returns` schema of each kind of agent turn: the turn's answer, validated by the engine. */
+const RETURNS: Record<Extract<Op, { op: 'agent' }>['kind'], (S: SchemaApi) => unknown> = {
+  task: taskResultSchema,
+  switch: switchResultSchema,
+  keeper: keeperResultSchema,
+};
+
 /** `agent.try`'s options: a turn in a thread sends only the thread; a new one its project, model, workspace and title. */
 function agentOptions(op: Extract<Op, { op: 'agent' }>, g: EngineGlobals): Record<string, unknown> {
-  const returns = op.kind === 'task' ? taskResultSchema(g.Schema) : switchResultSchema(g.Schema);
+  const returns = RETURNS[op.kind](g.Schema);
   const o: Record<string, unknown> = { brief: op.brief, returns, timeout: op.timeout };
   if (op.thread !== undefined) {
     o.thread = op.thread;
@@ -129,14 +337,33 @@ function* askOp(op: Extract<Op, { op: 'ask' }>, { g }: EngineCtx): Generator<unk
   return orNull(g, answer);
 }
 
-function* waitOp(op: Extract<Op, { op: 'wait' }>, { g }: EngineCtx): Generator<unknown, unknown, unknown> {
+/**
+ * Marks the run's record with the wait it is in, or clears it. The write is required: a wait without a marker, and a
+ * marker a failed clear could leave behind, both lie to the tick, so a failed write throws and the engine retries.
+ */
+function* markWaiting(
+  g: EngineGlobals,
+  runId: string,
+  waiting: Waiting | undefined,
+): Generator<unknown, void, unknown> {
+  yield withIo(g, async (io) => {
+    await patchRecordRequired(io.store, runId, { waiting });
+    return null;
+  });
+}
+
+function* waitOp(op: Extract<Op, { op: 'wait' }>, { g, runId }: EngineCtx): Generator<unknown, unknown, unknown> {
+  if (op.waiting !== undefined) yield* markWaiting(g, runId, op.waiting);
   const signal = yield* g.T3.wait(op.name, { returns: g.Schema.Unknown, channel: op.channel, timeout: op.timeout });
+  if (op.waiting !== undefined) yield* markWaiting(g, runId, undefined);
   return orNull(g, signal);
 }
 
-function* prWaitOp(op: Extract<Op, { op: 'prWait' }>, { g }: EngineCtx): Generator<unknown, unknown, unknown> {
+function* prWaitOp(op: Extract<Op, { op: 'prWait' }>, { g, runId }: EngineCtx): Generator<unknown, unknown, unknown> {
+  if (op.waiting !== undefined) yield* markWaiting(g, runId, op.waiting);
   const pr = { project: op.project, url: op.url };
   const standing = yield* g.T3.pullRequests.wait(op.name, pr, { until: op.until, timeout: op.timeout });
+  if (op.waiting !== undefined) yield* markWaiting(g, runId, undefined);
   return orNull(g, standing);
 }
 
@@ -160,6 +387,12 @@ const PERFORM: { [K in Op['op']]: (op: Extract<Op, { op: K }>, c: EngineCtx) => 
     prWait: prWaitOp,
     sleep: sleepOp,
     stop: stopOp,
+    skip: skipOp,
+    within: withinOp,
+    start: startOp,
+    runs: runsOp,
+    cancel: cancelOp,
+    signal: signalOp,
   };
 
 /** Exported for its test only: one operation as the matching primitive's effect. */
@@ -168,7 +401,7 @@ export function perform(op: Op, c: EngineCtx): Generator<unknown, unknown, unkno
 }
 
 /** Runs the run's generator: each operation through its primitive, its result fed back. */
-export function* drive(gen: Generator<Op, RunEnd, unknown>, c: EngineCtx): Generator<unknown, RunEnd, unknown> {
+export function* drive<T>(gen: Generator<Op, T, unknown>, c: EngineCtx): Generator<unknown, T, unknown> {
   let last: unknown;
   for (;;) {
     const { value, done } = gen.next(last);
@@ -177,13 +410,16 @@ export function* drive(gen: Generator<Op, RunEnd, unknown>, c: EngineCtx): Gener
   }
 }
 
-async function settleLedger(outcome: EngineEnd['outcome'], deps: Deps, store: LedgerStore): Promise<void> {
-  const action = onEndAction(outcome);
+/** The asynchronous onEnd callback, independent of the run's (or a tick's) lock. */
+export async function finishRun(end: EngineEnd, deps: Deps, records: Store): Promise<void> {
+  await writeEnd(records, end.id, end.outcome);
+  const store = ledgerStore(records, ledgerKey(end.id));
+  const action = onEndAction(end.outcome);
   if (action === 'delete') await store.remove();
-  else if (action === 'release') await releaseOnCancel(deps, store);
+  else if (action === 'release') await releaseOnCancel(deps, store, records, end.id, end.reason);
 }
 
-/** `onEnd`'s effect: a cancelled run releases its claim, a completed, stopped or skipped one deletes the ledger, any other end keeps it. */
+/** `onEnd`'s effect: the run's record takes the end before the ledger goes; a record that does not take it keeps the ledger. */
 export function endRun(end: EngineEnd, deps: Deps, g: EngineGlobals): unknown {
-  return withStore(g, end.id, (store) => settleLedger(end.outcome, deps, store));
+  return withIo(g, (io) => finishRun(end, deps, io.store));
 }

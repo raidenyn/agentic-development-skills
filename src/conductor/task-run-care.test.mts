@@ -5,6 +5,8 @@ import type { FakePr } from '../../tests/support/conductor/fake-github.mts';
 import {
   addHook,
   BRANCH,
+  carePr,
+  careWorld,
   type Driven,
   driveWorld,
   HEAD,
@@ -19,15 +21,33 @@ import {
 import { fakeClock } from '../../tests/support/conductor/fakes.mts';
 import type { AgentOutcome, AskAnswer, CareCase, Op, Standing } from './lib/conductor.types.mts';
 
-const CLAIM = ['look', 'claim-facts', 'claim-assign', 'claim-status', 'claim-attempt', 'claim-phase', 'claim-branch'];
+const CLAIM = [
+  'record',
+  'look',
+  'claim-facts',
+  'claim-assign',
+  'claim-status',
+  'claim-attempt',
+  'claim-phase',
+  'claim-branch',
+];
 const PLAN = [...CLAIM, 'guard-1-1', 'turn-1', 'run-thread', 'check-1'];
 const SWITCHED = [...PLAN, 'guard-switch-1', 'switch-1', 'confirm-1', 'phase-implement'];
 const APPLIED = [...SWITCHED, 'guard-2-1', 'turn-2'];
 const CARED = [...APPLIED, 'check-2', 'phase-care'];
+/** The question's guarded handshake on the issue, and the owner's answer's steps. */
+const QUESTION_STEPS = [
+  'question-1-record',
+  'question-1-labels',
+  'question-1-comment',
+  'question-1-label',
+  'question-1-notice',
+];
+const ASKED = [...APPLIED, 'guard-question-1', ...QUESTION_STEPS, 'ask-1'];
+const ANSWERED_STEPS = ['answer-1-comment', 'answer-1-label', 'question-1-release'];
 const PR_URL = 'https://github.com/o/r/pull/9';
 const OTHER_HEAD = 'b'.repeat(40);
 const MERGED_AT = '2026-12-13T09:00:00Z';
-const REVIEWED = `Summary\n\nHead review: Claude Opus, clean, head ${HEAD}\n`;
 /** The five claim writes, the Run thread write and the phase-implement write. */
 const WRITES_AT_PHASE_IMPLEMENT = 7;
 const CARE = 'the pull request needs a care turn, which this run does not give';
@@ -53,25 +73,6 @@ const askCases = (d: Driven, name: string): string[] => {
   return op?.op === 'ask' ? (op.data as { cases: CareCase[] }).cases.map((c) => c.key) : [];
 };
 
-/** The open closing pull request #9 at `HEAD`, reviewed, with auto-merge on. */
-function carePr(over: Partial<FakePr> = {}): FakePr {
-  return {
-    number: 9,
-    state: 'OPEN',
-    headRefName: BRANCH,
-    headRepository: 'o/r',
-    isCrossRepository: false,
-    body: REVIEWED,
-    url: PR_URL,
-    author: { login: 'agent-bot' },
-    authorAssociation: 'MEMBER',
-    mergedAt: null,
-    closes: true,
-    headRefOid: HEAD,
-    autoMergeRequest: { enabledAt: '2026-12-13T08:00:00Z' },
-    ...over,
-  };
-}
 const implementing = (s: RunWorld['state']): boolean => s.item.fields.runPhase?.name === 'implement';
 /** The pull request merged and the issue closed by it. */
 function mergeIt(s: RunWorld['state'], pr: FakePr = s.prs[0]!): void {
@@ -79,15 +80,6 @@ function mergeIt(s: RunWorld['state'], pr: FakePr = s.prs[0]!): void {
   pr.mergedAt = MERGED_AT;
   s.item.issue.state = 'CLOSED';
   s.item.issue.closedAt = MERGED_AT;
-}
-/** A world that passes `check-1` and switch 1, and gains `pr` on the first `gh pr view` or `gh pr list` after the plan. */
-function careWorld(pr: FakePr = carePr()): RunWorld {
-  const w = switchWorld();
-  const gain = (s: RunWorld['state']) => {
-    if (implementing(s) && s.prs.length === 0) s.prs.push(pr);
-  };
-  addHook(w, 'pr-view', gain);
-  return addHook(w, 'pr-list', gain);
 }
 /** After the `n`-th care read of the inline comments, `change` acts on the world. */
 function afterRead(w: RunWorld, n: number, change: (s: RunWorld['state']) => void): RunWorld {
@@ -113,10 +105,11 @@ test('one task from claim to merge', async () => {
     url: PR_URL,
     until: 'checks',
     timeout: '2 hours',
+    waiting: { kind: 'checks', pr: 9 },
   });
   const merged = opNamed(d, 'merged-1');
   assert.ok(merged?.op === 'prWait');
-  assert.deepEqual([merged.until, merged.timeout], ['merged', '24 hours']);
+  assert.deepEqual([merged.until, merged.timeout, merged.waiting], ['merged', '24 hours', { kind: 'merge', pr: 9 }]);
   assert.equal(w.state.item.fields.runPhase?.name, 'care');
   assert.equal(d.journal.get('settled'), 'CLOSED');
 });
@@ -126,7 +119,7 @@ test('a pull request closed unmerged at the first read stops the run', async () 
     if (s.item.fields.runPhase?.name === 'care') s.prs[0]!.state = 'CLOSED';
   });
   const d = await driveWorld(w, script({ prWait: { 'checks-1': CLOSED } }));
-  assert.deepEqual(d.names, [...CARED, 'checks-1', 'pr-1']);
+  assert.deepEqual(d.names, [...CARED, 'checks-1', 'pr-1', 'stop-record']);
   assert.equal(stopped(d), 'the pull request was closed without merging');
 });
 
@@ -140,6 +133,7 @@ test('a failing required check with exit 0 asks once per head and gives no turn'
     ...CARED,
     'checks-1',
     'pr-1',
+    'notice-care-1',
     'ask-1',
     'merged-1',
     'checks-2',
@@ -147,7 +141,9 @@ test('a failing required check with exit 0 asks once per head and gives no turn'
     'merged-2',
     'checks-3',
     'pr-3',
+    'notice-care-2',
     'ask-2',
+    'stop-record',
   ]);
   assert.deepEqual(askCases(d, 'ask-1'), [`check@${HEAD}`]);
   assert.ok(askCases(d, 'ask-2').includes(`check@${OTHER_HEAD}`));
@@ -167,6 +163,7 @@ test('no Head review line pauses once for the reported head', async () => {
     ...CARED,
     'checks-1',
     'pr-1',
+    'notice-care-1',
     'ask-1',
     'merged-1',
     'checks-2',
@@ -182,7 +179,7 @@ test('no Head review line pauses once for the reported head', async () => {
 test('a care pause answered with null (the question withdrawn) stops the run', async () => {
   const w = careWorld(carePr({ body: '', autoMergeRequest: null }));
   const d = await driveWorld(w, script({ prWait: { 'checks-1': OPEN }, ask: { 'ask-1': null } }));
-  assert.deepEqual(d.names, [...CARED, 'checks-1', 'pr-1', 'ask-1']);
+  assert.deepEqual(d.names, [...CARED, 'checks-1', 'pr-1', 'notice-care-1', 'ask-1', 'stop-record']);
   assert.equal(stopped(d), CARE);
 });
 
@@ -235,7 +232,7 @@ test('a merged pull request at phase-care that is not the checked one stops the 
     mergeIt(s);
   });
   const d = await driveWorld(w, script());
-  assert.deepEqual(d.names, CARED);
+  assert.deepEqual(d.names, [...CARED, 'stop-record']);
   assert.equal(stopped(d), 'the merged pull request #10 is not #9');
   assert.equal(w.state.item.fields.runPhase?.name, 'implement');
 });
@@ -251,11 +248,11 @@ test('a merge while an implement question was open ends completed at the answer 
   const answer: AskAnswer = { choice: 'answer', reason: 'greet', answeredBy: 'o' };
   const more = { agent: { 'turn-2': question }, ask: { 'ask-1': answer } };
   const first = await driveWorld(w, script({ ...more, until: 'guard-3-1' }));
-  assert.deepEqual(first.names, [...APPLIED, 'ask-1']);
+  assert.deepEqual(first.names, [...ASKED, ...ANSWERED_STEPS]);
   w.state.prs.push(carePr());
   mergeIt(w.state);
   const d = await driveWorld(w, script(more), first.journal);
-  assert.deepEqual(d.names, [...APPLIED, 'ask-1', 'guard-3-1', 'settled-3']);
+  assert.deepEqual(d.names, [...ASKED, ...ANSWERED_STEPS, 'guard-3-1', 'settled-3']);
   assert.deepEqual(d.end, completed);
 });
 
@@ -269,6 +266,7 @@ test('a checks-wait timeout question and a later care pause have different names
     ...APPLIED,
     'pr-find-2-1',
     'turn-checks-2-1',
+    'notice-wait-timeout-1',
     'ask-1',
     'pr-find-2-2',
     'turn-checks-2-2',
@@ -278,7 +276,9 @@ test('a checks-wait timeout question and a later care pause have different names
     'phase-care',
     'checks-1',
     'pr-1',
+    'notice-care-2',
     'ask-2',
+    'stop-record',
   ]);
   assert.equal(stopped(d), CARE);
 });
@@ -333,6 +333,6 @@ test('a check-2 branch read that finds the branch gone stops the run', async () 
     if (implementing(s)) delete s.heads[BRANCH];
   });
   const d = await driveWorld(w, script());
-  assert.deepEqual(d.names, [...APPLIED, 'check-2']);
+  assert.deepEqual(d.names, [...APPLIED, 'check-2', 'stop-record']);
   assert.equal(stopped(d), `the branch ${BRANCH} is gone`);
 });

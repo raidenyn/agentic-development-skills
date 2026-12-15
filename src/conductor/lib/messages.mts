@@ -3,20 +3,26 @@ import type { BriefBase, Phase, Resolved, Settings, TemplateName, TemplateSet } 
 
 export const TEMPLATE_NAMES = [
   'answer',
+  'answer-comment',
   'apply',
   'board-notice',
   'care',
   'close',
   'continue',
   'fresh-session',
+  'keeper',
   'planning',
+  'question',
   'refresh',
   'restart-close',
+  'restart-comment',
+  'restart-done',
   'restart-planning',
   'restart-start',
   'result',
   'start',
   'switcher',
+  'takeover',
 ] as const;
 
 const DEFAULT_REVIEW_ROUNDS = 5;
@@ -102,6 +108,7 @@ export function applyBrief(
   s: Settings,
   head: string,
   change: string,
+  folder = `openspec/changes/${change}/`,
 ): string {
   return render(t.apply, {
     ...common(t, b, 'implement'),
@@ -109,7 +116,7 @@ export function applyBrief(
     c: impl.c,
     head,
     change,
-    changeFolder: `openspec/changes/${change}/`,
+    changeFolder: folder,
   });
 }
 
