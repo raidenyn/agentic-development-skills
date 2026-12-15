@@ -468,7 +468,7 @@ export interface ParkedEntry {
   /** The parked reason, one line; absent for a task the owner took over. */
   reason?: string;
   /** The phase the task resumes in, `plan` when "Run phase" is empty; absent for a taken-over task. */
-  phase?: Phase;
+  phase?: Phase | 'care';
   /** The owner took it over: listed as taken over, never as parked. */
   takenOver: boolean;
 }
@@ -1530,7 +1530,7 @@ export interface LookRead {
   projectId: string;
   /** Whether the project folder's `origin` names the repository; the URL itself is never kept. */
   originMatches: boolean;
-  models: { plan: ResolveOutcome; implement: ResolveOutcome; switch: ResolveOutcome };
+  models: { plan: ResolveOutcome; implement: ResolveOutcome; switch?: ResolveOutcome };
   /** Ids of the active threads titled with the launch key, or the search's error. */
   threads: string[] | { error: string };
 }

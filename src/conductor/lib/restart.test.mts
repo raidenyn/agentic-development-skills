@@ -2160,3 +2160,160 @@ test('New Important (r3): an unknown row writes nothing, not even a stop', async
   assert.deepEqual(commentsOf(w), []);
   assert.match(ctx.notes?.join('\n') ?? '', /decided nothing|could not be read/);
 });
+
+// ---- Critical 3: the gate rechecks Status and the stop code ----
+
+test('Critical 3: the gate writes a Status precondition stop and starts nothing when the item moved to Backlog', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { fields: { status: { name: 'Backlog', updatedAt: READY } } })]);
+  threadIn(w, 'thread-1', KEY);
+  runIn(w);
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [readOf(board, { thread: showOf(w, 'thread-1') })]);
+
+  const { ops } = await drivenWith(w, restartGate(ctx, board.items[0]!));
+
+  assert.equal(startOpOrNull(ops), undefined);
+  assert.equal(restartedRun(w), undefined);
+  assert.match(commentsOf(w).at(-1)?.body ?? '', /Reason: Status is Backlog, not In progress/);
+  assert.equal(w.state.item.fields.status?.name, 'Backlog');
+});
+
+function startOpOrNull(ops: Op[]): unknown {
+  return ops.find((op) => op.op === 'start') ?? undefined;
+}
+
+test('Critical 3: the gate refuses an owner-stop record and an unreadable stop code, writing nothing', async () => {
+  for (const [label, stopCode] of [
+    ['owner-stop', 'owner-stop'],
+    ['unreadable', undefined],
+  ] as const) {
+    const w = world();
+    seed(w, [claimed()]);
+    threadIn(w, 'thread-1', KEY);
+    const { stopCode: _dropped, ...base } = recordOfRun();
+    const record: RunRecord = {
+      ...base,
+      claim: 'complete',
+      acquired: ['assign', 'status', 'attempt', 'phase', 'branch'],
+      outcome: 'stopped',
+      ...(stopCode === undefined ? {} : { stopCode }),
+    };
+    w.store.values.set('project-conductor/run/run-1', record);
+    runIn(w, { status: 'stopped', end: { outcome: 'stopped', reason: 'x' } });
+    const board = await boardOf(w);
+    const ctx = ctxFor(w, board, [
+      readOf(board, {
+        runs: [runIn(w, { status: 'stopped' })],
+        records: [{ runId: 'run-1', record }],
+        thread: 'missing',
+      }),
+    ]);
+
+    const { ops } = await drivenWith(w, restartGate(ctx, board.items[0]!));
+
+    assert.equal(startOpOrNull(ops), undefined, label);
+    assert.deepEqual(w.gh.writes(), [], label);
+    assert.equal(w.runs.size, 1, label);
+    assert.match(ctx.notes?.join('\n') ?? '', /no automatic restart/, label);
+  }
+});
+
+test('Critical 3: step 1 rechecks Status and the stop code on its fresh read', async () => {
+  const w = world();
+  seed(w, [claimed()]);
+  threadIn(w, 'thread-1', KEY);
+  const record: RunRecord = {
+    ...recordOfRun(),
+    claim: 'complete',
+    acquired: ['assign', 'status', 'attempt', 'phase', 'branch'],
+    outcome: 'stopped',
+    stopCode: 'turn-failed',
+  };
+  w.store.values.set('project-conductor/run/run-1', record);
+  runIn(w, { status: 'stopped', end: { outcome: 'stopped', reason: 'the turn failed' } });
+  w.state.hooks = {
+    reread: () => {
+      w.store.values.set('project-conductor/run/run-1', { ...record, stopCode: 'owner-stop' });
+    },
+  };
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [
+    readOf(board, {
+      runs: [runIn(w, { status: 'stopped' })],
+      records: [{ runId: 'run-1', record }],
+      thread: showOf(w, 'thread-1'),
+    }),
+  ]);
+
+  const { ops } = await drivenWith(w, restartGate(ctx, board.items[0]!));
+
+  assert.equal(startOpOrNull(ops), undefined);
+  assert.deepEqual(w.state.item.issue.labels, []);
+  assert.equal(ctx.reports?.[0]?.outcome, 'stopped');
+  assert.match(ctx.reports?.[0]?.reason ?? '', /owner ended this run/);
+});
+
+// ---- Important 4: restart comment re-reads keep only the agent's own comments ----
+
+test('Important 4: a foreign completion comment does not finish the restart or stop the launch', async () => {
+  const w = world();
+  seed(w, [claimed()]);
+  threadIn(w, 'thread-1', KEY);
+  runIn(w, { status: 'stopped', end: { outcome: 'stopped', reason: 'x' } });
+  keeperScript(w, [], () => {
+    w.threads.get('thread-1')!.archived = true;
+  });
+  w.state.issueComments[`${REPO}#${ISSUE}`] = [
+    {
+      id: 777,
+      author: 'stranger',
+      body: `${DONE_HEAD}\nAttempt: 2\nThread: thread-2`,
+      createdAt: STAMP,
+    },
+  ];
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [
+    readOf(board, { runs: [runIn(w, { status: 'stopped' })], thread: showOf(w, 'thread-1') }),
+  ]);
+
+  const { value: report, ops } = await drivenWith(w, restart(ctx, board.items[0]!, 2, 'owner'));
+
+  assert.equal(report.outcome, 'restarted', JSON.stringify(report));
+  assert.ok(startOf(ops), 'the foreign completion comment stopped the launch');
+  assert.equal(
+    commentsOf(w).some((c) => c.author === 'stranger'),
+    true,
+  );
+});
+
+test('Important 4: a foreign completion comment at step 13 does not suppress the agent completion comment', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { fields: { attempt: { number: 2 } }, issue: { labels: [BLOCKED] } })]);
+  w.state.item.fields.runThread = { text: 'thread-2' };
+  threadIn(w, 'thread-2', `${REPO}#${ISSUE} attempt 2`);
+  const restartComment = seedRestart(w, 2);
+  w.state.hooks = {
+    'issue-comments': (s) => {
+      const held = s.issueComments[`${REPO}#${ISSUE}`] ?? [];
+      if (!held.some((c) => c.author === 'stranger' && c.body.startsWith(DONE_HEAD))) {
+        s.issueComments[`${REPO}#${ISSUE}`] = [
+          ...held,
+          {
+            id: 777,
+            author: 'stranger',
+            body: `${DONE_HEAD}\nAttempt: 2\nThread: thread-2`,
+            createdAt: '2026-12-13T06:10:00Z',
+          },
+        ];
+      }
+    },
+  };
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [readOf(board, { comments: [restartComment], thread: showOf(w, 'thread-2') })]);
+
+  const { value: report } = await drivenWith(w, restart(ctx, board.items[0]!, 2, 'owner'));
+
+  assert.equal(report.outcome, 'finished', JSON.stringify(report));
+  assert.equal(commentsOf(w).filter((c) => c.author === AGENT && c.body.startsWith(DONE_HEAD)).length, 1);
+});

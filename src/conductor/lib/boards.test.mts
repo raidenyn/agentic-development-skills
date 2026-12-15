@@ -124,14 +124,14 @@ test('an organization login the token cannot resolve is no evidence, and no erro
 
 test('an authorization failure of the organization lookup is no non-membership, and throws', async () => {
   const w = world('agent', 'agent/repo');
-  w.state.orgErrors['acct'] = { type: 'FORBIDDEN', message: 'Resource not accessible by integration' };
+  w.state.orgErrors.acct = { type: 'FORBIDDEN', message: 'Resource not accessible by integration' };
   const board = refOf('https://github.com/orgs/acct/projects/5', 'acct', 5);
   await assert.rejects(notListed(w.deps, board, []), /Resource not accessible by integration/);
 });
 
 test('a rate limit of the organization lookup is no non-membership, and throws', async () => {
   const w = world('agent', 'agent/repo');
-  w.state.orgErrors['acct'] = { type: 'RATE_LIMITED', message: 'API rate limit exceeded' };
+  w.state.orgErrors.acct = { type: 'RATE_LIMITED', message: 'API rate limit exceeded' };
   const board = refOf('https://github.com/orgs/acct/projects/5', 'acct', 5);
   await assert.rejects(notListed(w.deps, board, []), /rate limit exceeded/);
 });
@@ -150,4 +150,27 @@ test('a failed listing throws, so the tick can end with it and write nothing', a
   const w = world('agent', 'agent/r');
   w.deps.gh = fakeCaller([[/./, { code: 1, stderr: 'gh: Server Error (HTTP 500)' }]]);
   await assert.rejects(listBoards(w.deps), /Server Error/);
+});
+
+test('Minor 2: discovery skips closed boards and a closed linked board is not listed', async () => {
+  const w = world('u', 'u/r');
+  const open = boardAt('u', 1);
+  const closed: FakeBoard = { ...boardAt('u', 2), closed: true };
+  w.state.boards = [open, closed];
+  assert.deepEqual(
+    (await listBoards(w.deps)).map((b) => b.number),
+    [1],
+  );
+  const closedLinked: FakeBoard = {
+    ...boardAt('acct', 9),
+    closed: true,
+    items: [fakeItem(3, { issue: { repository: 'u/r' } })],
+  };
+  w.state.boards = [closedLinked];
+  const ref = refOf('https://github.com/users/acct/projects/9', 'acct', 9);
+  assert.equal(await notListed(w.deps, ref, ['u/r']), true);
+
+  // A closed board of the viewer's own account is not listed either.
+  w.state.boards = [closed];
+  assert.equal(await notListed(w.deps, refOf('https://github.com/users/u/projects/2', 'u', 2), []), true);
 });

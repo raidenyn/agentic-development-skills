@@ -216,7 +216,7 @@ test('Missing webhook trigger on the owner command: the report names every repos
   const w = triggerWorld();
   w.hookPaths.length = 0;
   installed(w, NO_TIMER, async () => {
-    w.hookPaths.push({ name: 'github', path: PATH });
+    w.hookPaths.push({ workflow: 'project-conductor-tick', name: 'github', path: PATH });
     return [];
   });
   const report = await check(w, true);

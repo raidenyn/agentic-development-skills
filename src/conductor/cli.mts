@@ -144,24 +144,35 @@ function restartRequest(positionals: string[]): { repo: string; issue: number; a
   return { repo: match[1]!, issue: Number(match[2]), attempt };
 }
 
-/** A run id in a `workflow start` answer: its last word. */
-function runIdOf(stdout: string): string {
-  return stdout.trim().split(/\s+/).at(-1) ?? '';
+/** The run a `workflow start --json` answer names, or why its answer cannot be read. */
+function startedRun(r: { stdout: string }): { runId: string } | { error: string } {
+  let body: unknown;
+  try {
+    body = decodeJson('t3 workflow start', { code: 0, stdout: r.stdout, stderr: '', timedOut: false });
+  } catch (error) {
+    return { error: messageOf(error) };
+  }
+  const run = typeof body === 'object' && body !== null ? (body as { run?: unknown }).run : undefined;
+  const runId = typeof run === 'object' && run !== null ? (run as { runId?: unknown }).runId : undefined;
+  return typeof runId === 'string' && runId !== ''
+    ? { runId }
+    : { error: 't3 workflow start: the answer names no run.runId' };
 }
 
-/** What one read of a started run says: still going, ended (with its status and results), or asking the owner. */
+/** What one read of a started run says: still going, ended (with its status and results), asking, or unreadable. */
 type RunWait =
   | { kind: 'running' }
   | { kind: 'ended'; status: string; value: unknown; results: BoardResult[] | null }
-  | { kind: 'asked' };
+  | { kind: 'asked' }
+  | { kind: 'error'; reason: string };
 
 /** One read of a run as `restart` waits on it. */
 async function runWait(deps: CliDeps, runId: string): Promise<RunWait> {
   let view: Awaited<ReturnType<typeof runView>>;
   try {
     view = await runView(deps.t3, runId);
-  } catch {
-    return { kind: 'running' };
+  } catch (error) {
+    return { kind: 'error', reason: messageOf(error) };
   }
   if (!ENDED.includes(view.status)) {
     return view.asking ? { kind: 'asked' } : { kind: 'running' };
@@ -230,7 +241,7 @@ async function decisionRecorded(deps: CliDeps, runId: string): Promise<boolean> 
 }
 
 /** What waiting for a replacement run came to: it ended, it asked, step 14's decision is recorded, or the time ran out. */
-type RestartWait = { end: 'ended' | 'asked' | 'decided' | 'timeout'; status?: string };
+type RestartWait = { end: 'ended' | 'asked' | 'decided' | 'timeout' | 'error'; status?: string; reason?: string };
 
 /** Waits for a replacement run up to ten minutes: its end, step 14's decision, an asking run, or the deadline. */
 async function waitRestart(deps: CliDeps, runId: string): Promise<RestartWait> {
@@ -239,6 +250,7 @@ async function waitRestart(deps: CliDeps, runId: string): Promise<RestartWait> {
     const wait = await runWait(deps, runId);
     if (wait.kind === 'ended') return { end: 'ended', status: wait.status };
     if (wait.kind === 'asked') return { end: 'asked' };
+    if (wait.kind === 'error') return { end: 'error', reason: wait.reason };
     if (minute < RESTART_WAIT_MINUTES) await deps.sleep(RESTART_POLL_MS);
   }
   return { end: 'timeout' };
@@ -251,8 +263,8 @@ async function waitRestart(deps: CliDeps, runId: string): Promise<RestartWait> {
 async function waitRun(deps: CliDeps, runId: string): Promise<RunWait> {
   for (let minute = 0; minute <= RESTART_WAIT_MINUTES; minute++) {
     const wait = await runWait(deps, runId);
-    // A run that ended, or one that waits for an answer, ends the wait; asking is reported as pending by the caller.
-    if (wait.kind === 'ended' || wait.kind === 'asked') return wait;
+    // A run that ended, asked or cannot be read ends the wait; asking is reported as pending by the caller.
+    if (wait.kind === 'ended' || wait.kind === 'asked' || wait.kind === 'error') return wait;
     if (minute < RESTART_WAIT_MINUTES) await deps.sleep(RESTART_POLL_MS);
   }
   return { kind: 'running' };
@@ -276,23 +288,62 @@ async function runRestart(values: Values, positionals: string[], deps: CliDeps):
   }
   const payload = { manual: true, board, restart: request };
   const key = handTickKey(board, deps.now(), deps.random().toString('hex'));
-  const r = await deps.t3(['workflow', 'start', TICK_WORKFLOW, '--input', JSON.stringify(payload), '--key', key]);
+  const r = await deps.t3([
+    'workflow',
+    'start',
+    TICK_WORKFLOW,
+    '--input',
+    JSON.stringify(payload),
+    '--key',
+    key,
+    '--json',
+  ]);
   if (r.code !== 0) {
     deps.err(`the tick could not be started: ${r.stderr.trim() || `exit ${r.code}`}`);
     return 1;
   }
-  const runId = runIdOf(r.stdout);
-  if (runId === '') {
-    deps.out(r.stdout.trim());
+  const started = startedRun(r);
+  if ('error' in started) {
+    deps.err(started.error);
+    return 1;
+  }
+  const runId = started.runId;
+  const tick = await waitRun(deps, runId);
+  if (tick.kind === 'error') {
+    deps.err(`the tick run ${runId} cannot be read: ${tick.reason}`);
+    return 1;
+  }
+  if (tick.kind === 'asked') {
+    deps.out(pendingLine(board, request, runId));
     return 0;
   }
-  const tick = await waitRun(deps, runId);
   if (tick.kind !== 'ended' || tick.results === null) {
+    if (tick.kind === 'ended') {
+      deps.out(endedTickLine(board, request, runId, tick));
+      return 0;
+    }
     deps.out(pendingLine(board, request, runId));
     return 0;
   }
   deps.out(await restartReport(deps, board, request, reportOfResults(tick.results, request)));
   return 0;
+}
+
+/** The line of a restart whose tick ended without a report: the run and the tick's own end, never pending. */
+function endedTickLine(
+  board: string,
+  request: { repo: string; issue: number; attempt: number },
+  runId: string,
+  tick: { status: string; value: unknown },
+): string {
+  const ended = isTickOutcome(tick.value)
+    ? `${String(tick.value.outcome)}${typeof tick.value.reason === 'string' ? `: ${tick.value.reason}` : ''}`
+    : tick.status;
+  return `restart ${request.repo}#${request.issue} attempt ${request.attempt}: the tick run ${runId} ended ${ended}; ${commandOf(board, request)}`;
+}
+
+function isTickOutcome(value: unknown): value is { outcome: unknown; reason?: unknown } {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) && 'outcome' in value;
 }
 
 /** The line `restart` prints for the tick's report: the report itself, the run's end, or the pending state. */
@@ -308,6 +359,7 @@ async function restartReport(
   if (target === undefined) return restartLine(report);
   // The wait ends at the run's end or step 14's decision; anything else is pending, naming the run.
   const waited = await waitRestart(deps, target);
+  if (waited.end === 'error') throw new Error(`the run ${target} cannot be read: ${waited.reason ?? 'unknown error'}`);
   if (waited.end === 'ended' || waited.end === 'decided') {
     if (report.outcome === 'restarted') return restartLine(report);
     return endedLine(board, request, target, waited.end === 'decided' ? 'finished' : (waited.status ?? 'ended'));
@@ -440,6 +492,10 @@ async function commandLine(deps: CliDeps, args: string[], done: string): Promise
 /** What a tick's result says, or how far it got when it is still running or waiting for the owner. */
 async function tickResult(deps: CliDeps, board: string, runId: string): Promise<number> {
   const tick = await waitRun(deps, runId);
+  if (tick.kind === 'error') {
+    deps.err(`the tick run ${runId} cannot be read: ${tick.reason}`);
+    return 1;
+  }
   if (tick.kind === 'ended') {
     deps.out(tickText(tick.value));
     return 0;
@@ -473,17 +529,26 @@ async function runTick(values: Values, deps: CliDeps, hint: boolean): Promise<nu
     payload.issue = issue;
   }
   const key = handTickKey(board, deps.now(), deps.random().toString('hex'));
-  const r = await deps.t3(['workflow', 'start', TICK_WORKFLOW, '--input', JSON.stringify(payload), '--key', key]);
+  const r = await deps.t3([
+    'workflow',
+    'start',
+    TICK_WORKFLOW,
+    '--input',
+    JSON.stringify(payload),
+    '--key',
+    key,
+    '--json',
+  ]);
   if (r.code !== 0) {
     deps.err(redactHookUrls(`the tick could not be started: ${r.stderr.trim() || `exit ${r.code}`}`));
     return 1;
   }
-  const runId = runIdOf(r.stdout);
-  if (runId === '') {
-    deps.out(redactHookUrls(r.stdout.trim()));
-    return 0;
+  const started = startedRun(r);
+  if ('error' in started) {
+    deps.err(started.error);
+    return 1;
   }
-  return tickResult(deps, board, runId);
+  return tickResult(deps, board, started.runId);
 }
 
 /** The trigger check's lines, with the hook tokens redacted: only `register-hook`'s own output holds them. */

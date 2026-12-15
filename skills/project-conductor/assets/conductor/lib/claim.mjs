@@ -15,6 +15,7 @@ import {
   setOption,
   setText,
 } from './board.mjs';
+import { ADMISSION_ROLES, overflowNames, phaseAdmission, takenReasons, trustReason } from './admission.mjs';
 import { fail } from './github.mjs';
 import { acquired, emptyLedger } from './ledger.mjs';
 import { launchKey, branchName, runKey } from './run-key.mjs';
@@ -39,8 +40,6 @@ export { expectedSnapshot, transitionSpec } from './snapshot.mjs';
 
 const TASK_KEY = /^<!-- task: [a-z0-9-]+\/[a-z0-9-]+\/[0-9]+ -->$/;
 const PLAN_KEY = /^<!-- plan: [a-z0-9-]+\/[a-z0-9-]+ -->$/;
-const TRUSTED_ASSOCIATIONS = ['OWNER', 'MEMBER', 'COLLABORATOR'];
-const OVERFLOW_LISTS = ['assignees', 'labels', 'blockedBy', 'linkedBranches', 'closedByPullRequestsReferences'];
 const BODY_CHANGED = 'the issue body changed since the look';
 
 /** Whether `url` names `github.com/<repo>`: host and path only, case ignored; credentials are dropped. */
@@ -96,13 +95,12 @@ export async function readLook(deps, input) {
   const base = await readAdmission(deps, input);
   const settings = base.settings.settings;
   const cell = (role) => resolveCell(role, settings.model[role], deps.readFile, deps.t3Home);
-  const [plan, implement, switcher, threads] = await Promise.all([
+  const [plan, implement, threads] = await Promise.all([
     cell('plan'),
     cell('implement'),
-    cell('switch'),
     threadsOf(deps, input.project, launchKey(input.repo, input.issue, input.attempt)),
   ]);
-  return { ...base, models: { plan, implement, switch: switcher }, threads };
+  return { ...base, models: { plan, implement }, threads };
 }
 
 /** The guard's part of an admission read. */
@@ -135,12 +133,8 @@ function checkItemKind(r) {
 }
 
 function checkPhase(r) {
-  const item = itemOf(r);
-  if (phaseOf(item) === 'Outline') return 'Phase Outline';
-  if (phaseOf(item) === 'Planning') return 'Phase Planning';
-  if (PLAN_KEY.test(firstLine(item.content.body))) return 'plan item';
-  const content = { number: item.content.number, title: item.content.title, body: item.content.body };
-  return branchName({ ...content, phase: phaseOf(item) }) === null ? `no branch type for Phase ${phaseOf(item)}` : null;
+  const phase = phaseAdmission(itemOf(r));
+  return phase.ok ? null : phase.reason;
 }
 
 function checkBlockers(r) {
@@ -155,43 +149,17 @@ function checkReady(r, input) {
 }
 
 function checkOverflow(r) {
-  const c = itemOf(r).content;
-  const over = OVERFLOW_LISTS.filter((name) => c[name].totalCount > c[name].nodes.length);
+  const over = overflowNames(itemOf(r));
   return over.length > 0 ? `overflow: ${over.join(',')}` : null;
 }
 
-function takenBy(item) {
-  const c = item.content;
-  const set = (v) =>
-    v !== null && (v.name ?? v.text ?? v.number) !== undefined && String(v.name ?? v.text ?? v.number) !== '';
-  const closing = c.closedByPullRequestsReferences.nodes.some(
-    (p) => !p.isCrossRepository || TRUSTED_ASSOCIATIONS.includes(p.authorAssociation),
-  );
-  const flags = [
-    [c.assignees.totalCount > 0, 'assignee'],
-    [set(item.runThread), 'run-thread'],
-    [set(item.attempt), 'attempt'],
-    [set(item.runPhase), 'run-phase'],
-    [c.linkedBranches.totalCount > 0, 'branch'],
-    [closing, 'pr'],
-  ];
-  return flags.filter(([on]) => on).map(([, name]) => name);
-}
-
 function checkTaken(r) {
-  const taken = takenBy(itemOf(r));
+  const taken = takenReasons(itemOf(r), false);
   return taken.length > 0 ? `taken: ${taken.join(',')}` : null;
 }
 
 function checkTrust(r) {
-  const c = itemOf(r).content;
-  const edits = c.userContentEdits;
-  if (edits.totalCount !== edits.nodes.length) return 'untrusted: edit history incomplete';
-  if (edits.nodes.some((e) => e.deletedAt !== null)) return 'untrusted: deleted edit';
-  const logins = [c.author?.login ?? null, ...edits.nodes.map((e) => e.editor?.login ?? null)];
-  if (logins.includes(null)) return 'untrusted: edit by an unidentified account';
-  const stranger = logins.find((l) => l !== r.agent && l !== c.repository.owner.login);
-  return stranger === undefined ? null : `untrusted: ${stranger}`;
+  return trustReason(itemOf(r), r.agent);
 }
 
 function checkRepository(r, input) {
@@ -253,7 +221,7 @@ function firstFailure(read, input) {
 }
 
 function modelGap(r) {
-  for (const role of ['plan', 'implement', 'switch']) {
+  for (const role of ADMISSION_ROLES) {
     const outcome = r.models[role];
     if (!outcome.ok) return `${role} model: ${outcome.gap}`;
   }

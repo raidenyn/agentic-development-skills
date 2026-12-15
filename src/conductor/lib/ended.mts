@@ -48,7 +48,9 @@ export function judgedRun(read: ItemRead): { run: RunInfo; record: RunRecord | n
  * owns is left alone.
  */
 function endedWithoutRecord(read: ItemRead): RunInfo | null {
-  const attempt = read.item.attempt?.number ?? 1;
+  // A closed item or one without an Attempt holds no claim for the run: a swept record is never announced again.
+  const attempt = read.item.attempt?.number ?? null;
+  if (attempt === null || read.item.content.state !== 'OPEN') return null;
   const found = read.runs.find(
     (run) =>
       run.status === 'stopped' &&
@@ -307,7 +309,7 @@ function* releaseEnded(
   if (judged.run.status === 'paused') {
     const name = `release ${read.item.content.repository.nameWithOwner}#${read.item.content.number} ${boardKey(ctx.board.ref.url)}`;
     if (!(yield* checkPause(ctx, read, judged.run, `${name} check`))) return;
-    const cancelled = yield* cancelWith(name, judged.run.id, 'released', ctx.deps.nonce(), (io) =>
+    const cancelled = yield* cancelWith(name, judged.run.id, 'released', ctx.deps.nonce, (io) =>
       pauseHolds(ctx, io, read, judged.run),
     );
     if (!cancelled) return;

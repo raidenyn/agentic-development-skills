@@ -459,18 +459,22 @@ export async function readAllLabels(gh, repo, issue) {
   }
 }
 
-/** The issue's comments, or null when they cannot be read or a full page may hide more. */
+/** The issue's comments, every page, or null when a page cannot be read or is not a list. */
 export async function readComments(deps, repo, issue) {
-  const r = await deps.gh(['api', `repos/${repo}/issues/${issue}/comments?per_page=${COMMENTS_PAGE}`]);
-  if (r.code !== 0) return null;
-  let body;
-  try {
-    body = JSON.parse(r.stdout);
-  } catch {
-    return null;
+  const comments = [];
+  for (let page = 1; ; page += 1) {
+    const r = await deps.gh(['api', `repos/${repo}/issues/${issue}/comments?per_page=${COMMENTS_PAGE}&page=${page}`]);
+    if (r.code !== 0) return null;
+    let body;
+    try {
+      body = JSON.parse(r.stdout);
+    } catch {
+      return null;
+    }
+    if (!Array.isArray(body)) return null;
+    comments.push(...body.map(toComment).filter((c) => c !== null));
+    if (body.length < COMMENTS_PAGE) return comments;
   }
-  if (!Array.isArray(body) || body.length >= COMMENTS_PAGE) return null;
-  return body.map(toComment).filter((c) => c !== null);
 }
 
 /** Posts one comment on the issue and returns its id; a refusal throws, so the caller decides what a failed write means. */

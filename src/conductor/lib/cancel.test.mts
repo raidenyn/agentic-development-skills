@@ -45,7 +45,7 @@ function fakeRun(id = RUN): FakeRun {
 /** A script that cancels `RUN` with `cancelWith` and ends skipped with its answer. */
 function cancelScript() {
   return function* (): Generator<Op, RunEnd, unknown> {
-    const cancelled = yield* cancelWith('cancel-1', RUN, 'released', 'n1');
+    const cancelled = yield* cancelWith('cancel-1', RUN, 'released', () => 'n1');
     return { outcome: 'skipped', reason: cancelled ? 'cancelled' : 'not cancelled' };
   };
 }
@@ -93,7 +93,13 @@ test('an entry that cannot be written cancels nothing', async () => {
 /** A script that cancels `RUN` with `cancelWith` and a recheck answering `recheck`. */
 function recheckedScript(recheck: () => Promise<boolean>) {
   return function* (): Generator<Op, RunEnd, unknown> {
-    const cancelled = yield* cancelWith('cancel-1', RUN, 'released', 'n1', () => recheck());
+    const cancelled = yield* cancelWith(
+      'cancel-1',
+      RUN,
+      'released',
+      () => 'n1',
+      () => recheck(),
+    );
     return { outcome: 'skipped', reason: cancelled ? 'cancelled' : 'not cancelled' };
   };
 }
@@ -117,4 +123,22 @@ test('New Important: a recheck that throws is a value: the entry is dropped and 
   ]);
   assert.deepEqual(scripts[0]?.end, { outcome: 'skipped', reason: 'not cancelled' });
   assert.equal(await w.store.get(cancelKey(RUN)), null);
+});
+
+test('Important 1: a replay after the entry was written cancels with the recorded nonce', async () => {
+  const w = boardWorld();
+  w.runs.set(RUN, fakeRun());
+  const io = { store: w.store, runs: async () => [] };
+  let made = 0;
+  const first = cancelWith('cancel-1', RUN, 'released', () => `n${++made}`);
+  const stepOp = first.next().value as Extract<Op, { op: 'step' }>;
+  const recorded = await stepOp.run(io);
+  assert.equal(recorded, 'n1');
+  // The engine restarts after the step: the fresh generator replays the journaled value, not a new nonce.
+  const replay = cancelWith('cancel-1', RUN, 'released', () => `new-${++made}`);
+  replay.next();
+  const cancelOp = replay.next(recorded).value as Extract<Op, { op: 'cancel' }>;
+  assert.equal(cancelOp.op, 'cancel');
+  assert.equal(cancelOp.reason, 'project-conductor released n1');
+  assert.deepEqual(await w.store.get(cancelKey(RUN)), { purpose: 'released', nonce: 'n1' });
 });

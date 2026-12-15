@@ -22,7 +22,7 @@ import {
 import { claimedBranches } from './claim.mjs';
 import { cancelWith } from './cancel.mjs';
 import { classify, currentClaim, launchOf, openRun } from './classify.mjs';
-import { judgeEnded } from './ended.mjs';
+import { judgeEnded, judgedRun } from './ended.mjs';
 import { threadMissing } from './classify.mjs';
 import { CommandError } from './github.mjs';
 import { keeper, keeperFolder, keeperModel, organize } from './keeper.mjs';
@@ -34,7 +34,7 @@ import { stillOurs } from './preflight.mjs';
 import { readProjectEntry } from './projects.mjs';
 import { readInUse } from './ready.mjs';
 import { attemptOf, isPlanningItem, issueName, readThreadState } from './repair.mjs';
-import { readRecord } from './run-record.mjs';
+import { readRecord, readRecordRequired, STOP_CODES } from './run-record.mjs';
 import { otherAccountChanged, parseWorktrees, readChange, readPulls, restartLabelDecision } from './restart-run.mjs';
 import { boardKey, branchName, canonicalBoard, launchKey, restartKey } from './run-key.mjs';
 import { TASK_WORKFLOW, threadShow } from './server.mjs';
@@ -202,10 +202,14 @@ function* freshRestartRead(ctx, read, attempt, tag, search) {
   const key = launchKey(repo, issue, attempt);
   const searchNow = search ? yield* searchThreads(ctx, repo, key, tag) : [];
   const named = yield* namedThread(ctx, fresh, `${tag} thread`);
+  const comments =
+    isFailure(readCommentsNow) || readCommentsNow === null
+      ? null
+      : readCommentsNow.filter((comment) => comment.author === read.agent);
   return {
     item: fresh,
     attempt,
-    comments: isFailure(readCommentsNow) ? null : readCommentsNow,
+    comments,
     labelEvents: isFailure(events) ? null : events,
     runs: read.runs,
     search: searchNow,
@@ -308,18 +312,59 @@ async function worksAgain(ctx, read, fresh) {
   return after !== null && (before === null || after > before);
 }
 
+/** Whether an ended stopped run may have an automatic restart: the owner's stop and an unreadable one never. */
+function stopCodeRefusal(record, status) {
+  if (status !== 'stopped' && record?.outcome !== 'stopped') return null;
+  const code = record?.stopCode;
+  if (code === 'takeover' || code === 'owner-stop') return 'the owner ended this run';
+  if (code === 'before-claim') return 'the run stopped before its claim';
+  if (code === undefined || !STOP_CODES.includes(code)) return 'the stop reason is unreadable';
+  return null;
+}
+
+/** The fresh stop-code refusal of the judged ended run, read from the store; a failed read refuses too. */
+async function freshStopRefusal(store, read) {
+  const judged = judgedRun(read);
+  if (judged === null) return null;
+  try {
+    const record = await readRecordRequired(store, judged.run.id);
+    const effective = record ?? judged.record;
+    return effective === null ? null : stopCodeRefusal(effective, judged.run.status);
+  } catch {
+    return 'the stop reason could not be read';
+  }
+}
+
+/** The gate's fresh stop-code check, its own step, before any automatic restart begins. */
+function* gateStopRefusal(read, tag) {
+  const judged = judgedRun(read);
+  if (judged === null) return null;
+  const record = yield* attemptOp(`${tag} stop-code`, (io) => readRecordRequired(io.store, judged.run.id));
+  if (isFailure(record)) return 'the stop reason could not be read';
+  const effective = record ?? judged.record;
+  return effective === null ? null : stopCodeRefusal(effective, judged.run.status);
+}
+
 /**
  * Step 1: the label `blocked`. A fresh restart of a dead item judges the thread again first, so a thread that works
- * again is never interrupted; the label is written once the claim still holds.
+ * again is never interrupted; an automatic restart rechecks Status and the stop code; the label is written once the
+ * claim still holds.
  */
 function* addBlockedStep(run, by) {
   const { ctx, read, tag } = run;
   const item = read.item;
   const repo = item.content.repository.nameWithOwner;
   const issue = item.content.number;
-  const value = yield* attemptOp(`${tag} step1`, async () => {
+  const value = yield* attemptOp(`${tag} step1`, async (io) => {
     const fresh = await freshItem(ctx, read);
     if (!assignedTo(fresh, read.agent) || fresh.content.state !== 'OPEN') throw new CommandError(CHANGED);
+    if (by === 'gate' && fresh.status?.name !== 'In progress') {
+      throw new CommandError(`Status is ${fresh.status?.name ?? 'unset'}, not In progress`);
+    }
+    if (by === 'gate') {
+      const refused = await freshStopRefusal(io.store, read);
+      if (refused !== null) throw new CommandError(refused);
+    }
     if (by === 'gate' && (await worksAgain(ctx, read, fresh))) {
       throw new CommandError('the thread works again, so the restart is not made');
     }
@@ -646,7 +691,7 @@ function* pollEnd(runId, tag, minutes) {
 function* endOldRun(ctx, read, tag, budget) {
   const open = openRun(read);
   if (open === null) return { cancelled: false, ended: true, used: 0 };
-  const cancelled = yield* cancelWith(`${tag} cancel`, open.id, 'restart', ctx.deps.nonce(), (io) =>
+  const cancelled = yield* cancelWith(`${tag} cancel`, open.id, 'restart', ctx.deps.nonce, (io) =>
     oldRunHolds(ctx, io, open.id),
   );
   if (!cancelled) return { cancelled: false, ended: false, used: 0 };
@@ -924,8 +969,9 @@ function* completionStep(run, thread) {
     if ((fresh.runThread?.text ?? '') !== thread) throw new CommandError(CHANGED);
     const comments = await readComments(ctx.deps, repo, issue);
     if (comments === null) throw new CommandError('the issue comments cannot be read');
-    if (completedRestart(comments, attempt)) return 'skipped';
-    if (restartCommentOf(comments, attempt) === null) {
+    const mine = comments.filter((comment) => comment.author === read.agent);
+    if (completedRestart(mine, attempt)) return 'skipped';
+    if (restartCommentOf(mine, attempt) === null) {
       throw new CommandError('the restart comment is not on the issue');
     }
     const templates = await loadTemplates(ctx.deps.readFile, ctx.deps.templatesDir);
@@ -935,7 +981,13 @@ function* completionStep(run, thread) {
       .trimEnd();
     await postComment(ctx.deps, repo, issue, text);
     const after = await readComments(ctx.deps, repo, issue);
-    if (after === null || !completedRestart(after, attempt)) {
+    if (
+      after === null ||
+      !completedRestart(
+        after.filter((comment) => comment.author === read.agent),
+        attempt,
+      )
+    ) {
       throw new CommandError('the completion comment could not be read back');
     }
     return 'written';
@@ -1343,14 +1395,47 @@ function phaseUsable(item) {
 }
 
 /** The gate's step 6: the preconditions a restart may not go on without, or null when they all hold. */
-function preconditions(read) {
-  const item = read.item;
+function preconditions(read, item) {
   if (item.attempt === null) return 'Attempt is empty';
   if (!assignedTo(item, read.agent)) return 'the agent is not assigned';
+  if (item.status?.name !== 'In progress') return `Status is ${item.status?.name ?? 'unset'}, not In progress`;
   const phase = phaseUsable(item);
   if (phase !== null) return phase;
   const branches = claimedBranches(item, item.content.repository.nameWithOwner, true);
   return branches === 'ambiguous' ? 'the claimed branch is ambiguous' : null;
+}
+
+/** The gate's step 1: a whole-board or repository gap skips the item with its reason. */
+function gateGap(ctx, item) {
+  const repo = item.content.repository.nameWithOwner;
+  return ctx.boardGaps[0] ?? ctx.repoGaps.find((entry) => entry.repo === repo)?.gaps[0];
+}
+
+/** Whether the gate stops at step 3: the owner's decision or unreadable comments explain the item, with a note. */
+function gateExplained(ctx, read, item, command) {
+  const verdict = classify(read);
+  if (verdict.row !== 1) return false;
+  if (read.comments === null && verdict.runId === undefined) {
+    note(ctx, `${issueName(item)}: the restart decided nothing: the issue comments could not be read`);
+  } else {
+    note(ctx, `${issueName(item)}: taken over by the owner, so no automatic restart; ${command}`);
+  }
+  return true;
+}
+
+/** The gate's step 2 and pending row: a read that failed or an unfinished run is reported and writes nothing. */
+function gateReportOnly(ctx, item, attempt, command, built) {
+  const row = restartRow(built);
+  if (row !== 'unknown' && row !== 2) return false;
+  if (row === 'unknown') {
+    note(ctx, `${issueName(item)}: the restart decided nothing: ${readFailureOf(built) ?? 'a read failed'}`);
+  } else {
+    reportOf(ctx, item, attempt, command, 'pending', 'an unfinished run finishes the restart', {
+      runId: openAttemptRun(built)?.id,
+      comment: restartCommentOf(built.comments ?? [], attempt)?.id,
+    });
+  }
+  return true;
 }
 
 /**
@@ -1363,31 +1448,16 @@ export function* restartGate(ctx, item) {
   if (read === undefined) return;
   const attempt = attemptOf(item) + 1;
   const command = restartCommand(ctx, item, attempt);
-  const repo = item.content.repository.nameWithOwner;
-  const gap = ctx.boardGaps[0] ?? ctx.repoGaps.find((entry) => entry.repo === repo)?.gaps[0];
+  const gap = gateGap(ctx, item);
   if (gap !== undefined) {
     note(ctx, `${issueName(item)}: the restart is skipped by the gap ${gap}`);
     return;
   }
   // Step 3: the owner's own decision explains the item, with the owner step that follows it.
-  if (classify(read).row === 1) {
-    note(ctx, `${issueName(item)}: taken over by the owner, so no automatic restart; ${command}`);
-    return;
-  }
+  if (gateExplained(ctx, read, item, command)) return;
   const built = yield* restartRead(ctx, read, attempt, `gate ${issueName(item)} ${attempt}`);
+  if (gateReportOnly(ctx, item, attempt, command, built)) return;
   const row = restartRow(built);
-  // Gate step 2: a read that failed or a changed fact decides nothing, and no stop is written on it.
-  if (row === 'unknown') {
-    note(ctx, `${issueName(item)}: the restart decided nothing: ${readFailureOf(built) ?? 'a read failed'}`);
-    return;
-  }
-  if (row === 2) {
-    reportOf(ctx, item, attempt, command, 'pending', 'an unfinished run finishes the restart', {
-      runId: openAttemptRun(built)?.id,
-      comment: restartCommentOf(built.comments ?? [], attempt)?.id,
-    });
-    return;
-  }
   // The restart gap is read beside the stops so they can name it; the gap itself is step 7.
   const availability = yield* availabilityGap(ctx, `gate ${issueName(item)} ${attempt}`);
   if (row !== 1 || unfinishedRestartNamed(read)) {
@@ -1395,7 +1465,12 @@ export function* restartGate(ctx, item) {
     yield* gatePriorRestart(ctx, read, attempt, row);
     return;
   }
-  if (yield* gateStops(ctx, read, item, attempt, command, availability)) return;
+  const stopped = yield* gateStopRefusal(read, `gate ${issueName(item)} ${attempt}`);
+  if (stopped !== null) {
+    note(ctx, `${issueName(item)}: no automatic restart: ${stopped}`);
+    return;
+  }
+  if (yield* gateStops(ctx, read, built.item, attempt, command, availability)) return;
   if (availability !== null) {
     note(ctx, `${issueName(item)}: the restart is not made: ${availability}`);
     yield* restartNotice(ctx, read, reportOf(ctx, item, attempt, command, 'reported', availability));
@@ -1407,7 +1482,7 @@ export function* restartGate(ctx, item) {
 /** The gate's steps 5 and 6: the attempts-used-up stop first, then the preconditions, each reporting the gap too. */
 function* gateStops(ctx, read, item, attempt, command, availability) {
   const exhausted = exhaustedReason(item, ctx.settings.maxAttempts);
-  const held = exhausted === null ? preconditions(read) : null;
+  const held = exhausted === null ? preconditions(read, item) : null;
   if (exhausted !== null) {
     // The stop's own recheck of the run's pause: a run that resumed or got a retry is never cancelled.
     yield* stopExhausted(ctx, item);

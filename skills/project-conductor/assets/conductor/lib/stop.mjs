@@ -107,7 +107,7 @@ function* stopOpenRun(ctx, read, subject, { canCancel, canWrite }) {
     `${subject} cancel`,
     run.id,
     'stopped',
-    ctx.deps.nonce(),
+    ctx.deps.nonce,
     async (io) => (await stopHolds(ctx, read, canWrite)) && (canCancel === undefined || (await canCancel(run, io))),
   );
   return cancelled ? 'reached' : 'failed';

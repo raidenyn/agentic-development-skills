@@ -110,10 +110,13 @@ test('a parked question lists its reason and the phase it resumes in', async () 
   assert.deepEqual(await parked(w), [
     { issue: `${REPO}#7`, attempt: 1, reason: 'no iPhone is reachable', phase: 'implement', takenOver: false },
   ]);
-  // An empty Run phase resumes in plan.
+  // An empty Run phase resumes in plan; Run phase care resumes in care.
   w.s.item.fields.runPhase = null;
   const read = await readOf(w);
   assert.deepEqual((await parkedItems(w.deps, read, w.io)).parked[0]?.phase, 'plan');
+  w.s.item.fields.runPhase = { name: 'care' };
+  const care = await readOf(w);
+  assert.deepEqual((await parkedItems(w.deps, care, w.io)).parked[0]?.phase, 'care');
 });
 
 test('no final full stop reads the same reason, while no reason at all is not parked', async () => {
@@ -300,4 +303,13 @@ test('a tick’s board results are its RunEnd’s results, and the board lines a
   assert.match(text, /gap: The board has no Run thread field\./);
   assert.match(text, /parked: o\/r#7 resumes in implement/);
   assert.match(text, /not started o\/r#8: no free slot/);
+});
+
+test('Minor 5: a parked task in Run phase care resumes in care in the status text', () => {
+  const text = statusText(
+    status({
+      parked: [{ issue: `${REPO}#7`, attempt: 1, reason: 'no iPhone', phase: 'care', takenOver: false }],
+    }),
+  );
+  assert.match(text, /- raidenyn-shadow\/conductor-workflow-scratch#7 attempt 1: no iPhone; resumes in care/);
 });

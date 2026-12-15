@@ -558,16 +558,26 @@ test('readComments reads the issue comments and postComment returns the new id',
   );
 });
 
-test('readComments is null when it cannot read the comments or the page is full', async () => {
+test('readComments follows the pages and is null when a page cannot be read', async () => {
   const failed = fakeCaller([[/\/comments/, { code: 1, stderr: 'HTTP 500' }]]);
   assert.equal(await readComments(depsOf(failed), REPO, 1), null);
   const notJson = fakeCaller([[/\/comments/, { stdout: 'not json' }]]);
   assert.equal(await readComments(depsOf(notJson), REPO, 1), null);
-  const full = Array.from({ length: 100 }, (_, i) => ({ id: i + 1, body: 'x', user: { login: 'a' } }));
-  assert.equal(
-    await readComments(depsOf(fakeCaller([[/\/comments/, { stdout: JSON.stringify(full) }]])), REPO, 1),
-    null,
-  );
+  const first = Array.from({ length: 100 }, (_, i) => ({ id: i + 1, body: 'x', user: { login: 'a' } }));
+  const second = [{ id: 101, body: 'last', user: { login: 'a' }, created_at: NOW }];
+  const paged = fakeCaller([
+    [/\/comments\?per_page=100&page=1$/, { stdout: JSON.stringify(first) }],
+    [/\/comments\?per_page=100&page=2$/, { stdout: JSON.stringify(second) }],
+  ]);
+  const all = await readComments(depsOf(paged), REPO, 1);
+  assert.equal(all?.length, 101);
+  assert.equal(all?.at(-1)?.id, 101);
+  assert.equal(paged.calls.length, 2);
+  const brokenSecond = fakeCaller([
+    [/\/comments\?per_page=100&page=1$/, { stdout: JSON.stringify(first) }],
+    [/\/comments\?per_page=100&page=2$/, { code: 1, stderr: 'HTTP 500' }],
+  ]);
+  assert.equal(await readComments(depsOf(brokenSecond), REPO, 1), null);
 });
 
 test('readComments keeps the comments it can decode and a missing author as empty', async () => {

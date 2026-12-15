@@ -19,7 +19,7 @@ async function setup(t: TestContext) {
   const t3 = fakeCaller([
     [/^workflow list /, { stdout: '[]' }],
     [/^workflow store list /, { stdout: '[]' }],
-    [/^workflow start /, { stdout: ' started run-1\n' }],
+    [/^workflow start /, { stdout: STARTED }],
   ]);
   const outs: string[] = [];
   const errs: string[] = [];
@@ -80,6 +80,17 @@ const SECRET_PATH = '/nowhere/.t3/userdata/secrets/project-conductor-webhook';
 /** The hex this file's fake `random` gives: the secret it generates and the suffix of its replacement's temp file. */
 const TEMP_SUFFIX = 'ab'.repeat(32);
 const TEMP_PATH = `${SECRET_PATH}.${TEMP_SUFFIX}.tmp`;
+/** The JSON `t3 workflow start --json` prints, as T3 0.1.15 does: the run under `run`, its steps beside it. */
+const STARTED = JSON.stringify({
+  run: {
+    runId: 'run-1',
+    workflow: 'project-conductor-tick',
+    status: 'running',
+    title: 'project-conductor-tick hand/o/r',
+    detail: null,
+  },
+  steps: [],
+});
 
 /** A file-system failure the fakes raise, with the `code` the command reads. */
 function fault(code: string, path: string = SECRET_PATH): NodeJS.ErrnoException {
@@ -136,14 +147,15 @@ test('install refused by a run returns 1 and names it on stderr', async (t) => {
 });
 
 /** The `--key` of a `workflow start` command line. */
-const keyOf = (call: string): string => /--key (\S+)$/.exec(call)?.[1] ?? '';
+const keyOf = (call: string): string => /--key (\S+)(?: --json)?$/.exec(call)?.[1] ?? '';
 
-/** A t3 caller whose tick ends at once with `results`, after a start that answers `started run-1`. */
+/** A t3 caller whose tick ends at once with `results`, after a start that answers the JSON `run.runId`. */
 function finishedTick(results: unknown): ReturnType<typeof fakeCaller> {
   const result = { outcome: 'completed', results };
   return fakeCaller([
-    [/^workflow start project-conductor-tick /, { stdout: ' started run-1\n' }],
-    [/^workflow show run-1 --json$/, { stdout: JSON.stringify({ status: 'completed', result }) }],
+    [/^workflow start project-conductor-tick /, { stdout: STARTED }],
+    [/^workflow show run-1 --json$/, { stdout: JSON.stringify({ run: { status: 'completed', result }, steps: [] }) }],
+    [/^workflow show run-2 --json$/, { stdout: JSON.stringify({ run: { status: 'completed' }, steps: [] }) }],
   ]);
 }
 
@@ -155,7 +167,7 @@ function replacingTick(
   let polled = 0;
   const result = { outcome: 'completed', results };
   return fakeCaller([
-    [/^workflow start project-conductor-tick /, { stdout: ' started run-1\n' }],
+    [/^workflow start project-conductor-tick /, { stdout: STARTED }],
     [/^workflow show run-1 --json$/, { stdout: JSON.stringify({ status: 'completed', result }) }],
     [
       /^workflow show run-2 --json$/,
@@ -220,7 +232,7 @@ test('restart prints a pending report naming the tick run when ten minutes pass'
   const s = await setup(t);
   const board = 'https://github.com/users/u/projects/6';
   s.deps.t3 = fakeCaller([
-    [/^workflow start project-conductor-tick /, { stdout: ' started run-1\n' }],
+    [/^workflow start project-conductor-tick /, { stdout: STARTED }],
     [/^workflow show run-1 --json$/, { stdout: JSON.stringify({ status: 'running' }) }],
   ]);
   assert.equal(await main(['restart', '--board', board, 'o/r#7', 'attempt', '2'], s.deps), 0);
@@ -280,17 +292,64 @@ for (const kind of ['checks', 'merge']) {
   });
 }
 
-test('an ended tick without a result prints the pending fallback naming the tick run', async (t) => {
+for (const outcome of ['stopped', 'skipped'] as const) {
+  test(`an ended tick whose run is ${outcome} reports its end, never pending`, async (t) => {
+    const s = await setup(t);
+    const board = 'https://github.com/users/u/projects/6';
+    s.deps.t3 = fakeCaller([
+      [/^workflow start project-conductor-tick /, { stdout: STARTED }],
+      [
+        /^workflow show run-1 --json$/,
+        {
+          stdout: JSON.stringify({
+            run: { status: outcome, result: { outcome, reason: 'no free slot' } },
+            steps: [],
+          }),
+        },
+      ],
+    ]);
+    assert.equal(await main(['restart', '--board', board, 'o/r#7', 'attempt', '2'], s.deps), 0);
+    const text = s.outs.join('\n');
+    assert.doesNotMatch(text, /pending/);
+    assert.match(text, new RegExp(`run-1 ended ${outcome}: no free slot`));
+    assert.match(text, /cli\.mjs restart --board https:\/\/github\.com\/users\/u\/projects\/6 o\/r#7 attempt 2/);
+  });
+}
+
+test('an ended tick without any result reports its status, never pending', async (t) => {
   const s = await setup(t);
   const board = 'https://github.com/users/u/projects/6';
   s.deps.t3 = fakeCaller([
-    [/^workflow start project-conductor-tick /, { stdout: ' started run-1\n' }],
-    [/^workflow show run-1 --json$/, { stdout: JSON.stringify({ status: 'completed' }) }],
+    [/^workflow start project-conductor-tick /, { stdout: STARTED }],
+    [/^workflow show run-1 --json$/, { stdout: JSON.stringify({ run: { status: 'completed' }, steps: [] }) }],
   ]);
   assert.equal(await main(['restart', '--board', board, 'o/r#7', 'attempt', '2'], s.deps), 0);
   const text = s.outs.join('\n');
-  assert.match(text, /pending/);
-  assert.match(text, /run-1/);
+  assert.doesNotMatch(text, /pending/);
+  assert.match(text, /run-1 ended completed/);
+});
+
+test('a start answer without run.runId is an error, not a started run', async (t) => {
+  const s = await setup(t);
+  const board = 'https://github.com/users/u/projects/6';
+  s.deps.t3 = fakeCaller([
+    [/^workflow start project-conductor-tick /, { stdout: JSON.stringify({ run: { status: 'running' }, steps: [] }) }],
+  ]);
+  assert.equal(await main(['tick', '--board', board], s.deps), 1);
+  assert.match(s.errs.join('\n'), /run\.runId/);
+  assert.doesNotMatch(s.outs.join('\n'), /still running/);
+});
+
+test('a failed show read of the tick run is an error, not a ten minute wait', async (t) => {
+  const s = await setup(t);
+  const board = 'https://github.com/users/u/projects/6';
+  s.deps.t3 = fakeCaller([
+    [/^workflow start project-conductor-tick /, { stdout: STARTED }],
+    [/^workflow show run-1 --json$/, { code: 1, stderr: 'no such run' }],
+  ]);
+  assert.equal(await main(['tick', '--board', board], s.deps), 1);
+  assert.match(s.errs.join('\n'), /cannot be read/);
+  assert.equal(s.deps.t3.calls.filter((call) => call === 'workflow show run-1 --json').length, 1);
 });
 
 test('restart keeps waiting for a newly started run that waits without a detail', async (t) => {
@@ -321,7 +380,7 @@ test('restart stops waiting once the replacement records step 14, even without a
   const board = 'https://github.com/users/u/projects/6';
   let reads = 0;
   s.deps.t3 = fakeCaller([
-    [/^workflow start project-conductor-tick /, { stdout: ' started run-1\n' }],
+    [/^workflow start project-conductor-tick /, { stdout: STARTED }],
     [
       /^workflow show run-1 --json$/,
       { stdout: JSON.stringify({ status: 'completed', result: { outcome: 'completed', results: reportedRestart() } }) },
@@ -576,7 +635,7 @@ async function conductorWorld(t: TestContext) {
     [/^workflow signal /, {}],
     [/^workflow cancel /, {}],
     [/^workflow resume /, {}],
-    [/^workflow start project-conductor-tick /, { stdout: ' started run-1\n' }],
+    [/^workflow start project-conductor-tick /, { stdout: STARTED }],
   ]);
   return world;
 }
@@ -772,6 +831,21 @@ test('a control refuses a run of the tick and a run that has finished', async (t
   );
 });
 
+test('Important 6: status names the missing boardThread and T3 project gaps without writing', async (t) => {
+  const w = await conductorWorld(t);
+  w.state.readme = '<!-- project-conductor -->\n```text\nconductor: server:env-1\n```';
+  w.state.item.issue.repository = REPO;
+  assert.equal(await main(['status', '--board', BOARD], w.deps), 0);
+  const text = w.outs.join('\n');
+  assert.match(text, /gaps:[\s\S]*- The board has no `boardThread`/);
+  assert.match(text, new RegExp(`The repository ${REPO.replace('/', '\\/')} has no T3 project`));
+  const writes = w.deps.t3.calls.filter((call) =>
+    /^workflow (store set|store delete|start|cancel|resume|signal)/.test(call),
+  );
+  assert.deepEqual(writes, []);
+  assert.deepEqual(w.deps.gh.writes(), []);
+});
+
 test('status prints the open runs, the parked tasks and whether the board names this server', async (t) => {
   const w = await conductorWorld(t);
   w.state.item.issue.labels = ['blocked'];
@@ -888,7 +962,10 @@ const BOARD_URL = 'https://github.com/users/u/projects/1';
 /** The t3 fake a register-hook and a trigger check need: the hook path, an empty store and an empty run list. */
 function hookCommands(): ReturnType<typeof fakeCaller> {
   return fakeCaller([
-    [/^workflow hooks --json$/, { stdout: JSON.stringify([{ name: 'github', path: HOOK_PATH }]) }],
+    [
+      /^workflow hooks --json$/,
+      { stdout: JSON.stringify([{ workflow: 'project-conductor-tick', name: 'github', path: HOOK_PATH }]) },
+    ],
     [/^workflow store list /, { stdout: '[]' }],
     [/^workflow store set /, { stdout: '' }],
     [/^workflow list /, { stdout: '[]' }],

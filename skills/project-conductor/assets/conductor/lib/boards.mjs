@@ -8,7 +8,7 @@ const PAGE_INFO = 'pageInfo { hasNextPage endCursor }';
 // `ProjectV2.owner` is a `ProjectV2Owner`, which does not expose `login` itself: only User and Organization do, so the
 // selection goes through their inline fragments. GitHub refuses the whole query otherwise.
 const OWNER = 'owner { __typename ... on User { login } ... on Organization { login } }';
-const FRAGMENT = `fragment BoardRef on ProjectV2 { id number url ${OWNER} }`;
+const FRAGMENT = `fragment BoardRef on ProjectV2 { id number url closed ${OWNER} }`;
 
 const VIEWER_BOARDS = `query($cursor: String) {
   viewer { login boards: projectsV2(first: ${PAGE}, after: $cursor) { ${PAGE_INFO} nodes { ...BoardRef } } }
@@ -39,7 +39,7 @@ const REPO_ACCESS = `query($owner: String!, $name: String!, $cursor: String) {
   repository(owner: $owner, name: $name) {
     viewerPermission
     ${OWNER}
-    access: projectsV2(first: ${PAGE}, after: $cursor) { ${PAGE_INFO} nodes { number ${OWNER} } }
+    access: projectsV2(first: ${PAGE}, after: $cursor) { ${PAGE_INFO} nodes { number closed ${OWNER} } }
   }
 }`;
 
@@ -70,11 +70,12 @@ async function collect(deps, query, extra, pick) {
   }
 }
 
-/** One `ProjectV2` node as a board; a node without the fields a board needs is skipped. */
+/** One open `ProjectV2` node as a board; a closed board or a node without the fields a board needs is skipped. */
 function refOf(node) {
   const id = node?.id;
   const number = node?.number;
   const login = node?.owner?.login;
+  if (node?.closed === true) return null;
   if (typeof id !== 'string' || typeof number !== 'number' || typeof login !== 'string') return null;
   const kind = node.owner.__typename === 'Organization' ? 'orgs' : 'users';
   const url =
@@ -147,6 +148,31 @@ export async function listBoards(deps) {
   return [...found.values()].sort((a, b) => (a.url < b.url ? -1 : a.url > b.url ? 1 : 0));
 }
 
+/** One board's `closed` flag, by its owner and number. */
+const BOARD_CLOSED = `query($login: String!, $number: Int!) {
+  board: %ROOT%(login: $login) { projectV2(number: $number) { closed } }
+}`;
+
+/** Whether the named board is closed, read by its owner and number; discovery lists only open boards. */
+async function boardClosed(deps, board) {
+  const root = canonicalBoard(board.url)?.kind === 'orgs' ? 'organization' : 'user';
+  const query = BOARD_CLOSED.replace('%ROOT%', root);
+  const data = decodeGraphql(
+    NAME,
+    await deps.gh([
+      'api',
+      'graphql',
+      '-f',
+      `query=${query}`,
+      '-f',
+      `login=${board.owner}`,
+      '-F',
+      `number=${board.number}`,
+    ]),
+  );
+  return data?.board?.projectV2?.closed === true;
+}
+
 /** The viewer's own login, in one small query. */
 async function viewerLogin(deps) {
   const data = decodeGraphql(NAME, await deps.gh(['api', 'graphql', '-f', `query=${VIEWER}`]));
@@ -214,6 +240,7 @@ function nodeOwner(node) {
 /** One page's `linked` boards, appended to `into`. */
 function addLinked(into, nodes) {
   for (const node of nodes) {
+    if (node?.closed === true) continue;
     if (typeof node?.number === 'number') into.push({ owner: nodeOwner(node), number: node.number });
   }
 }
@@ -268,6 +295,7 @@ async function repoAccess(deps, repo) {
  * organization's, or one of the repositories it holds links it or belongs to its owner, who the agent can reach.
  */
 export async function notListed(deps, board, repos) {
+  if (await boardClosed(deps, board)) return true;
   const owner = board.owner.toLowerCase();
   if ((await viewerLogin(deps)).toLowerCase() === owner) return false;
   // The kind of the owner is in the board's own URL: a personal account is never asked of `organization`.

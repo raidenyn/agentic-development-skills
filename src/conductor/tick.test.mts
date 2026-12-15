@@ -464,7 +464,7 @@ for (const { name, error } of [
       items: [fakeItem(12, { issue: { repository: 'acct/repo' } })],
     };
     w.state.boards = [board];
-    w.state.orgErrors['acct'] = error;
+    w.state.orgErrors.acct = error;
     const results = await driveOne(w, { trigger: 'hand', board: board.url });
     assert.ok(results[0]?.failed?.includes(error.message), JSON.stringify(results[0]));
     assert.ok(!results[0]?.phases.includes('listed'));
@@ -1437,4 +1437,62 @@ test('Store wiped: the next tick conducts the same board and writes nothing to G
   );
   assert.ok(results[0]?.phases.includes('preflight'));
   assert.deepEqual(w.gh.writes(), []);
+});
+
+test('Important 2: phases after Settle see the items read again, not the claim Repair first read', async () => {
+  const w = world();
+  const item = fakeItem(2, {
+    issue: { author: OWNER, body: '<!-- task: o/rfc/2 -->', assignees: ['agent-bot'] },
+    fields: {
+      status: { name: 'In progress', updatedAt: READY_STAMP },
+      attempt: { number: 1 },
+      runPhase: { name: 'implement' },
+      runThread: { text: 'thread-2' },
+    },
+  });
+  w.state.boards[0]!.items = [item];
+  w.state.item = item;
+  w.threads.set(
+    'thread-2',
+    fakeThread({ id: 'thread-2', title: `${repo(w)}#2 attempt 1`, branch: 'feat/2-task', activity: [READY_STAMP] }),
+  );
+  w.runs.set('run-old', {
+    id: 'run-old',
+    workflow: TASK_WORKFLOW,
+    key: `${repo(w)}#2 attempt 1 ready ${READY_STAMP}`,
+    title: `${repo(w)}#2 attempt 1`,
+    status: 'stopped',
+    tags: [boardUrl(w)],
+    startedAt: READY_STAMP,
+    end: { outcome: 'stopped', reason: 'the turn failed' },
+  });
+  w.store.values.set('project-conductor/run/run-old', {
+    board: boardUrl(w),
+    repo: repo(w),
+    issue: 2,
+    attempt: 1,
+    ready: READY_STAMP,
+    launchKey: `${repo(w)}#2 attempt 1`,
+    acquired: ['assign', 'status', 'attempt', 'phase', 'branch'],
+    isRestart: false,
+    claim: 'complete',
+    outcome: 'stopped',
+    stopCode: 'turn-failed',
+  });
+  let reads = 0;
+  w.state.hooks = {
+    'board-items': (state) => {
+      reads += 1;
+      // The owner unassigns the agent after the tick's first board read and before the read again.
+      if (reads === 2) state.item.issue.assignees = [];
+    },
+  };
+
+  const results = await driveOne(w, { trigger: 'timer' });
+
+  assert.equal(results[0]?.failed, undefined);
+  assert.deepEqual(w.state.item.issue.labels, []);
+  assert.deepEqual(w.gh.writes(), []);
+  assert.equal(w.runs.size, 1);
+  assert.equal(results[0]?.restarts, undefined);
 });

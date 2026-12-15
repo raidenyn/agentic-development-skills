@@ -5,7 +5,7 @@ import { decodeJson } from './github.mjs';
 import { TRIGGERS_PREFIX } from './hooks.mjs';
 import { readTakeovers } from './owner.mjs';
 import { identityHolds, preflight } from './preflight.mjs';
-import { repositoriesOf } from './projects.mjs';
+import { projectGapMessage, readProjectEntry, repositoriesOf } from './projects.mjs';
 import { readyItems } from './ready.mjs';
 import { issueName } from './repair.mjs';
 import { readRecord } from './run-record.mjs';
@@ -90,6 +90,26 @@ async function triggerLines(deps, read, board) {
   }
 }
 
+/** The board and repository gaps a status read can see without a helper turn or any write. */
+async function statusGaps(deps, read, settings) {
+  const gaps = [...(settings?.boardThread === null ? [BOARD_THREAD_GAP] : [])];
+  const store = commandStore(deps.t3);
+  for (const repo of repositoriesOf(read.items)) {
+    try {
+      if ((await readProjectEntry(deps, store, repo)) === null)
+        gaps.push(projectGapMessage(repo, { gap: 'no project' }));
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error);
+      gaps.push(`The T3 project of ${repo} could not be checked: ${why}`);
+    }
+  }
+  return gaps;
+}
+
+/** The gap of a board whose settings block names no notice thread, with the remedy. */
+const BOARD_THREAD_GAP =
+  'The board has no `boardThread`: set `boardThread` in the board readme block so the conductor has a thread for notices.';
+
 /** The Ready planning and plan items Start skips, each named with its kind. */
 function skippedItems(read, settings) {
   const parsed = settings ?? parseSettings(read.readme).settings;
@@ -126,7 +146,11 @@ export async function readStatus(deps, board) {
     ...(parked.noRecords === null ? {} : { noRecords: runs === null ? NO_RUN_LIST : parked.noRecords }),
     runs: runs ?? [],
     parked: parked.parked,
-    gaps: [...pre.boardGaps, ...pre.repoGaps.flatMap((gaps) => gaps.gaps)],
+    gaps: [
+      ...pre.boardGaps,
+      ...(await statusGaps(deps, read, pre.settings)),
+      ...pre.repoGaps.flatMap((gaps) => gaps.gaps),
+    ],
     skipped: skippedItems(read, pre.settings),
     triggers: await triggerLines(deps, read, parsed.url),
     refused: await refusals(deps.t3),
@@ -369,8 +393,11 @@ function takenOver(comments, agent, records, attempt) {
   return record || (records !== null && markedByRecord(records, attempt));
 }
 
-/** The phase the item resumes in: its "Run phase", `plan` when it is empty. */
-const phaseOf = (item) => (item.runPhase?.name === 'implement' ? 'implement' : 'plan');
+/** The phase the item resumes in: its "Run phase" when plan, implement or care, else `plan`. */
+const phaseOf = (item) => {
+  const name = item.runPhase?.name;
+  return name === 'implement' || name === 'care' ? name : 'plan';
+};
 
 /** One blocked item's parked or taken-over entry, or null when it is neither. */
 async function entryOf(deps, item, agent, runs, io, state) {

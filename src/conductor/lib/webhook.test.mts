@@ -170,11 +170,15 @@ test('a delivery exactly 10 minutes old is still accepted', () => {
   });
 });
 
-test('a closing time in the future is refused, not read as a negative age', () => {
+test('Minor 4: a lightly skewed server clock accepts a closing time just ahead, and a far future one stays refused', () => {
   const body = issueBody({}, '2026-12-13T07:05:00Z');
   assert.match(reasonOf(accept(headers(), body, T0)), /future/);
   const justAhead = issueBody({}, '2026-12-13T07:00:00.001Z');
-  assert.match(reasonOf(accept(headers(), justAhead, T0)), /future/);
+  assert.equal(partsOf(accept(headers(), justAhead, T0)).ok, true);
+  const twoSecondsAhead = issueBody({}, '2026-12-13T07:00:02.000Z');
+  assert.equal(partsOf(accept(headers(), twoSecondsAhead, T0)).ok, true);
+  const pastSkew = issueBody({}, '2026-12-13T07:00:06.000Z');
+  assert.match(reasonOf(accept(headers(), pastSkew, T0)), /future/);
 });
 
 test('No closing time: a signed closed delivery with no closed_at is refused', () => {

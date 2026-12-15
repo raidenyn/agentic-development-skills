@@ -132,6 +132,19 @@ function recordOf(over: Partial<RunRecord> = {}): RunRecord {
   };
 }
 
+/** One ended run of the item as the run list reports it, stopped by default. */
+function endedRun(over: Partial<RunInfo> = {}): RunInfo {
+  return {
+    id: 'run-1',
+    key: `${KEY} ready ${READY}`,
+    title: KEY,
+    status: 'stopped',
+    tags: [BOARD],
+    startedAt: READY,
+    ...over,
+  };
+}
+
 /** The tick's `ctx` over one board read and one read per item, with `gate` as the restart gate. */
 function ctxFor(w: BoardWorld, board: BoardRead, reads: ItemRead[], gate = noGate): TickCtx {
   return {
@@ -650,4 +663,84 @@ test('a failed stop write reports that item failed and Repair goes on with the n
   const second = w.state.boards[0]!.items[1]!;
   assert.equal(second.fields.status?.name, 'Ready');
   assert.deepEqual(second.issue.assignees, []);
+});
+
+// ---- Critical 3: Repair never sends an ended run the ended-run rules explain to the gate ----
+
+function deadCase(over: { status?: string; stopCode?: RunRecord['stopCode']; archived?: boolean }) {
+  const w = world();
+  seed(w, [
+    claimed(ISSUE, {
+      issue: over.status === undefined ? {} : {},
+      fields: {
+        runThread: { text: 'thread-1' },
+        ...(over.status === undefined ? {} : { status: { name: over.status, updatedAt: READY } }),
+      },
+    }),
+  ]);
+  if (over.archived === true) thread(w, { id: 'thread-1', title: KEY, archived: true });
+  return w;
+}
+
+function deadRead(board: BoardRead, stopCode: RunRecord['stopCode']): ItemRead {
+  const record = recordOf({
+    claim: 'complete',
+    acquired: ['assign', 'status', 'attempt', 'phase', 'branch'],
+    ...(stopCode === undefined ? {} : { stopCode }),
+  });
+  return readOf(board, board.items[0]!.id, { runs: [endedRun()], records: [{ runId: 'run-1', record }] });
+}
+
+test('Critical 3: owner-stop with a missing thread writes nothing and starts no restart', async () => {
+  const w = deadCase({ stopCode: 'owner-stop' });
+  const board = await boardOf(w);
+  const { gate, seen } = recorder();
+  const ctx = ctxFor(w, board, [deadRead(board, 'owner-stop')], gate);
+
+  const done = await driveScript(w, repair(ctx));
+
+  assert.deepEqual(seen, []);
+  assert.deepEqual(w.gh.writes(), []);
+  assert.equal(done.value[0]?.action, 'skipped');
+});
+
+test('Critical 3: owner-stop with an archived thread never goes to the gate either', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { fields: { runThread: { text: 'thread-1' } } })]);
+  thread(w, { id: 'thread-1', title: KEY, archived: true });
+  const board = await boardOf(w);
+  const { gate, seen } = recorder();
+  const ctx = ctxFor(w, board, [deadRead(board, 'owner-stop')], gate);
+
+  const done = await driveScript(w, repair(ctx));
+
+  assert.deepEqual(seen, []);
+  assert.deepEqual(w.gh.writes(), []);
+  assert.equal(done.value[0]?.action, 'skipped');
+});
+
+test('Critical 3: a failed turn moved to Backlog with a missing thread starts no restart and writes nothing', async () => {
+  const w = deadCase({ status: 'Backlog' });
+  const board = await boardOf(w);
+  const { gate, seen } = recorder();
+  const ctx = ctxFor(w, board, [deadRead(board, 'turn-failed')], gate);
+
+  const done = await driveScript(w, repair(ctx));
+
+  assert.deepEqual(seen, []);
+  assert.deepEqual(w.gh.writes(), []);
+  assert.equal(done.value[0]?.action, 'skipped');
+});
+
+test('Critical 3: an unreadable stop reason with a missing thread writes nothing and starts no restart', async () => {
+  const w = deadCase({});
+  const board = await boardOf(w);
+  const { gate, seen } = recorder();
+  const ctx = ctxFor(w, board, [deadRead(board, undefined)], gate);
+
+  const done = await driveScript(w, repair(ctx));
+
+  assert.deepEqual(seen, []);
+  assert.deepEqual(w.gh.writes(), []);
+  assert.equal(done.value[0]?.action, 'skipped');
 });

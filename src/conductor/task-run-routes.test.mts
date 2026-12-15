@@ -14,7 +14,7 @@ import {
   THREAD,
 } from '../../tests/support/conductor/fake-driver.mts';
 import type { AgentOutcome, AskAnswer, Op } from './lib/conductor.types.mts';
-import { readRecord } from './lib/run-record.mts';
+import { readRecord, recordKey } from './lib/run-record.mts';
 
 const CLAIM = [
   'record',
@@ -157,6 +157,20 @@ test('the choice take over records it, posts the record and ends stopped', async
     ],
   );
   assert.equal(d.end?.outcome, 'stopped');
+});
+
+test('Task 6: a failed takeover record write posts no takeover comment and fails the step', async () => {
+  const w = runWorld();
+  const scripted = script(QUESTION, { ask: { 'ask-1': { choice: 'take over' } }, agent: { 'turn-2': planDone() } });
+  const first = await driveWorld(w, { ...scripted, until: 'takeover-record' });
+  const update = w.keys.update;
+  w.keys.update = async (key, fn) => (key === recordKey(RUN_ID) ? { failed: 'store down' } : update(key, fn));
+  await assert.rejects(driveWorld(w, scripted, first.journal), /store down/);
+  assert.equal((await readRecord(w.keys, RUN_ID))?.takeover, undefined);
+  assert.deepEqual(
+    w.state.issueComments[issueKey(w.state.repo.nameWithOwner, 7)]?.map((c) => c.body),
+    ['Question from the task thread.\nResume in phase: plan.\n\nWhich name should the function have?\n'],
+  );
 });
 
 test('a guard that fails before the record-only turn still ends stopped as taken over', async () => {

@@ -1,12 +1,10 @@
 // Generated from src/conductor/lib/preflight.mts by scripts/build.mts. Do not edit.
+import { ADMISSION_ROLES } from './admission.mjs';
 import { readBoardHead, readBoardItems, readReadmeById, readRepo } from './board.mjs';
 import { resolveCell } from './models.mjs';
 import { repositoriesOf } from './projects.mjs';
 import { environmentId } from './server.mjs';
 import { gapMessage, namesServer, parseSettings } from './settings.mjs';
-
-/** The models a task run and the tick need resolved; `model.review` may be absent, and `model.switch` is a restart gap. */
-const ROLES = ['plan', 'implement'];
 
 /** The server's own environment id, or null when its file cannot be read: then no board can be told to be ours. */
 async function thisServer(deps) {
@@ -62,7 +60,7 @@ export async function stillOurs(deps, projectId) {
 /** The gaps of the models the board needs: the plan and implement cells, by conductor-workflow's resolver. */
 async function modelGaps(deps, settings) {
   const outcomes = await Promise.all(
-    ROLES.map((role) => resolveCell(role, settings.model[role], deps.readFile, deps.t3Home)),
+    ADMISSION_ROLES.map((role) => resolveCell(role, settings.model[role], deps.readFile, deps.t3Home)),
   );
   return outcomes.flatMap((outcome) => (outcome.ok ? [] : [outcome.gap]));
 }

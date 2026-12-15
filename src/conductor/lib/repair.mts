@@ -12,6 +12,7 @@ import {
   setText,
 } from './board.mts';
 import { classify, threadMissing } from './classify.mts';
+import { judgeEnded, judgedRun } from './ended.mts';
 import { fail } from './github.mts';
 import { attempt, isFailure } from './ops.mts';
 import { stillOurs } from './preflight.mts';
@@ -484,10 +485,20 @@ async function guardedRelease(
   return true;
 }
 
-/** A dead item: an item run is reported and left; every other item goes to the restart gate, which writes its stop. */
+/**
+ * A dead item: an item run is reported and left. An ended run's verdict is applied first, so an owner's stop, an
+ * unreadable stop or an item the owner moved off "In progress" or unassigned never goes to the restart gate; only a
+ * dead verdict does, and every other item goes to the gate, which writes its stop.
+ */
 function* dead(ctx: TickCtx, read: ItemRead, why: string): Generator<Op, RepairResult, unknown> {
   const issue = issueName(read.item);
   if (isPlanningItem(read.item)) return { issue, action: 'skipped', detail: 'item-run' };
+  const judged = judgedRun(read);
+  if (judged !== null) {
+    const verdict = judgeEnded(read, ctx.deps.now());
+    const dead = verdict === 'gate' || (verdict === 'stuck' && ctx.stuck(read.item) === 'dead');
+    if (!dead) return { issue, action: 'skipped', detail: why };
+  }
   yield* ctx.gate(read.item);
   return { issue, action: 'dead', detail: why };
 }

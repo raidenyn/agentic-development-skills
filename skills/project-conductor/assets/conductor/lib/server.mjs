@@ -165,11 +165,12 @@ export function pauseOver(pause, now) {
 export async function pauseOf(t3, runId) {
   const name = 't3 workflow show';
   const body = decodeJson(name, await t3(['workflow', 'show', runId, '--json']));
-  const pauses = typeof body?.pauses === 'number' && Number.isInteger(body.pauses) ? body.pauses : null;
-  if (pauses === null || !isTimestamp(body?.updatedAt)) return null;
-  if (body?.resumesAt === null) return { pauses, resumesAt: null, failedAt: body.updatedAt };
-  if (!isTimestamp(body?.resumesAt)) return null;
-  return { pauses, resumesAt: body.resumesAt, failedAt: body.updatedAt };
+  const run = body?.run ?? body;
+  const pauses = typeof run?.pauses === 'number' && Number.isInteger(run.pauses) ? run.pauses : null;
+  if (pauses === null || !isTimestamp(run?.updatedAt)) return null;
+  if (run?.resumesAt === null) return { pauses, resumesAt: null, failedAt: run.updatedAt };
+  if (!isTimestamp(run?.resumesAt)) return null;
+  return { pauses, resumesAt: run.resumesAt, failedAt: run.updatedAt };
 }
 
 /** The ids of the active threads of the project folder whose title is exactly `title`. */

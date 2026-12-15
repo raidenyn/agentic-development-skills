@@ -1,3 +1,4 @@
+import { overflowNames, phaseAdmission, takenReasons, trustReason } from './admission.mts';
 import { agentLogin, launchKeyThreads, readBoardItems } from './board.mts';
 import type {
   BoardItem,
@@ -28,14 +29,6 @@ import { TASK_WORKFLOW, threadShow } from './server.mts';
 
 const TASK_KEY = /^<!-- task: [a-z0-9-]+\/[a-z0-9-]+\/[0-9]+ -->$/;
 const PLAN_KEY = /^<!-- plan: [a-z0-9-]+\/[a-z0-9-]+ -->$/;
-const TRUSTED_ASSOCIATIONS = ['OWNER', 'MEMBER', 'COLLABORATOR'];
-const OVERFLOW_LISTS = [
-  'assignees',
-  'labels',
-  'blockedBy',
-  'linkedBranches',
-  'closedByPullRequestsReferences',
-] as const;
 const RECORD_PREFIX = 'project-conductor/run/';
 /** The reason a Ready task waits while the board is full. */
 const NO_SLOT = 'no free slot';
@@ -207,11 +200,6 @@ function keyed(item: BoardItem): boolean {
   return TASK_KEY.test(line) || PLAN_KEY.test(line);
 }
 
-/** Whether the issue is a plan item, which needs no attempt of its own. */
-function planMarked(item: BoardItem): boolean {
-  return PLAN_KEY.test(firstLine(item.content.body));
-}
-
 /** Whether the body names a "Ready to start when" condition a person must confirm: today's start-condition pattern. */
 function hasStartCondition(body: string): boolean {
   const match = /\*\*Ready to start when:\*\*([^\n]*(?:\n(?!\n)[^\n]*)*)/.exec(body);
@@ -236,52 +224,17 @@ function notReadyReason(item: BoardItem): string | null {
   return 'not-ready';
 }
 
-/** The nested lists the board read cut at a page, so their facts are missing and the item cannot be started. */
-function overflowOf(item: BoardItem): string[] {
-  return OVERFLOW_LISTS.filter((name) => item.content[name].totalCount > item.content[name].nodes.length);
-}
-
-/** The facts that make an item taken; a fork pull request by an account without write access is not one. */
-function takenOf(item: BoardItem): string[] {
-  const content = item.content;
-  const set = (value: { name?: string; text?: string; number?: number } | null): boolean =>
-    value !== null && String(value.name ?? value.text ?? value.number ?? '') !== '';
-  const closing = content.closedByPullRequestsReferences.nodes.some(
-    (pr) => !pr.isCrossRepository || TRUSTED_ASSOCIATIONS.includes(pr.authorAssociation),
-  );
-  const facts: string[] = [];
-  if (content.assignees.totalCount > 0) facts.push('assignee');
-  if (set(item.runThread)) facts.push('run-thread');
-  if (set(item.attempt)) facts.push('attempt');
-  if (set(item.runPhase)) facts.push('run-phase');
-  if (content.linkedBranches.totalCount > 0) {
-    const names = branchNames(item);
-    facts.push(names.length > 0 ? `branch:${names.join(',')}` : 'branch');
-  }
-  if (closing) facts.push('pr');
-  return facts;
-}
-
-/** The names of the item's linked branches; a branch the read could not name is dropped. */
-function branchNames(item: BoardItem): string[] {
-  return item.content.linkedBranches.nodes.flatMap((node) =>
-    typeof node.ref?.name === 'string' && node.ref.name !== '' ? [node.ref.name] : [],
-  );
-}
-
-/** Whether the item is one the tick cannot run yet: a planning item or a plan item, both skipped while Ready. */
-function itemRun(item: BoardItem): boolean {
-  return item.phase?.name === 'Planning' || planMarked(item);
-}
-
 /** The reason a Ready item is not started by this filter, or null when it is a start candidate. */
 function startReason(item: BoardItem): string | null {
   const notReady = notReadyReason(item);
   if (notReady !== null) return notReady;
-  if (itemRun(item)) return 'skipped:item-run';
-  const overflow = overflowOf(item);
+  const phase = phaseAdmission(item);
+  if (!phase.ok) {
+    return phase.kind === 'outline' ? 'outline' : phase.kind === 'item-run' ? 'skipped:item-run' : phase.reason;
+  }
+  const overflow = overflowNames(item);
   if (overflow.length > 0) return `overflow:${overflow.join(',')}`;
-  const taken = takenOf(item);
+  const taken = takenReasons(item, true);
   return taken.length > 0 ? `taken:${taken.join(',')}` : null;
 }
 
@@ -401,13 +354,7 @@ function wholeBoardGap(board: BoardRead): string | null {
 
 /** Whether the issue's author and every editor are the agent or the owner of its repository; an incomplete read fails. */
 function trustedBy(item: BoardItem, agent: string): boolean {
-  const content = item.content;
-  const edits = content.userContentEdits;
-  if (edits.totalCount !== edits.nodes.length) return false;
-  if (edits.nodes.some((edit) => edit.deletedAt !== null)) return false;
-  const owner = content.repository.owner.login;
-  const logins = [content.author?.login ?? null, ...edits.nodes.map((edit) => edit.editor?.login ?? null)];
-  return logins.every((login) => login !== null && (login === agent || login === owner));
+  return trustReason(item, agent) === null;
 }
 
 /** The name a report gives an item: its repository and number. */

@@ -223,14 +223,17 @@ function* projectPhase(ctx, result) {
 
 /** How a step that can stop the board's part early ends: it holds, it stopped the part, or it failed. */
 
-/** The board's read again, so a board renamed mid-tick drives no further write. */
+/** The board and its claimed items read again, so a board renamed or a claim Repair ended drives no later phase. */
 function* readAgain(ctx, result) {
-  const again = yield* attempt(phaseName(ctx.board.ref.url, 'read-again'), () =>
-    readBoardItems(ctx.deps, ctx.board.ref.url),
-  );
+  const again = yield* attempt(phaseName(ctx.board.ref.url, 'read-again'), async (io) => {
+    const board = await readBoardItems(ctx.deps, ctx.board.ref.url);
+    const items = await readItems(ctx.deps, io, board);
+    return { board, items };
+  });
   if (isFailure(again)) return again;
   result.phases.push('read-again');
-  ctx.board = again;
+  ctx.board = again.board;
+  ctx.items = again.items;
   return 'ok';
 }
 

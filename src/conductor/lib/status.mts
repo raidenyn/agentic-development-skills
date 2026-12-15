@@ -20,7 +20,7 @@ import { decodeJson } from './github.mts';
 import { TRIGGERS_PREFIX } from './hooks.mts';
 import { readTakeovers } from './owner.mts';
 import { identityHolds, preflight } from './preflight.mts';
-import { repositoriesOf } from './projects.mts';
+import { projectGapMessage, readProjectEntry, repositoriesOf } from './projects.mts';
 import { readyItems } from './ready.mts';
 import { issueName } from './repair.mts';
 import { readRecord } from './run-record.mts';
@@ -106,6 +106,26 @@ async function triggerLines(deps: Deps, read: BoardRead, board: string): Promise
   }
 }
 
+/** The board and repository gaps a status read can see without a helper turn or any write. */
+async function statusGaps(deps: Deps, read: BoardRead, settings: Settings | null): Promise<string[]> {
+  const gaps = [...(settings?.boardThread === null ? [BOARD_THREAD_GAP] : [])];
+  const store = commandStore(deps.t3);
+  for (const repo of repositoriesOf(read.items)) {
+    try {
+      if ((await readProjectEntry(deps, store, repo)) === null)
+        gaps.push(projectGapMessage(repo, { gap: 'no project' }));
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error);
+      gaps.push(`The T3 project of ${repo} could not be checked: ${why}`);
+    }
+  }
+  return gaps;
+}
+
+/** The gap of a board whose settings block names no notice thread, with the remedy. */
+const BOARD_THREAD_GAP =
+  'The board has no `boardThread`: set `boardThread` in the board readme block so the conductor has a thread for notices.';
+
 /** The Ready planning and plan items Start skips, each named with its kind. */
 function skippedItems(read: BoardRead, settings: Settings | null): string[] {
   const parsed = settings ?? parseSettings(read.readme).settings;
@@ -142,7 +162,11 @@ export async function readStatus(deps: Deps, board: string): Promise<StatusRead>
     ...(parked.noRecords === null ? {} : { noRecords: runs === null ? NO_RUN_LIST : parked.noRecords }),
     runs: runs ?? [],
     parked: parked.parked,
-    gaps: [...pre.boardGaps, ...pre.repoGaps.flatMap((gaps) => gaps.gaps)],
+    gaps: [
+      ...pre.boardGaps,
+      ...(await statusGaps(deps, read, pre.settings)),
+      ...pre.repoGaps.flatMap((gaps) => gaps.gaps),
+    ],
     skipped: skippedItems(read, pre.settings),
     triggers: await triggerLines(deps, read, parsed.url),
     refused: await refusals(deps.t3),
@@ -399,8 +423,11 @@ function takenOver(
   return record || (records !== null && markedByRecord(records, attempt));
 }
 
-/** The phase the item resumes in: its "Run phase", `plan` when it is empty. */
-const phaseOf = (item: BoardItem): 'plan' | 'implement' => (item.runPhase?.name === 'implement' ? 'implement' : 'plan');
+/** The phase the item resumes in: its "Run phase" when plan, implement or care, else `plan`. */
+const phaseOf = (item: BoardItem): 'plan' | 'implement' | 'care' => {
+  const name = item.runPhase?.name;
+  return name === 'implement' || name === 'care' ? name : 'plan';
+};
 
 /** One blocked item's parked or taken-over entry, or null when it is neither. */
 async function entryOf(

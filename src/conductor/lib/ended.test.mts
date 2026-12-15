@@ -24,6 +24,7 @@ import type {
   TickCtx,
 } from './conductor.types.mts';
 import { endedRuns, judgeEnded } from './ended.mts';
+import { sweepRecords } from './reconcile.mts';
 import { parseSettings } from './settings.mts';
 import { TASK_WORKFLOW } from './server.mts';
 
@@ -1032,4 +1033,38 @@ test('Stop older than a week: the claim still on the board is not announced twic
   await driven(w, endedRuns(ctxFor(w, board, [read1], recorder().gate)));
 
   assert.deepEqual(w.sent, []);
+});
+
+test('Minor 1: a swept closed task record never sends a second stopped notice with an unreadable reason', async () => {
+  const w = world();
+  withThread(w);
+  seed(w, [claimed(ISSUE, { issue: { state: 'CLOSED', closedAt: '2026-12-13T06:50:00.000Z' } })]);
+  runIn(w, { status: 'stopped' });
+  const board = await boardOf(w);
+  const record1 = record({
+    claim: 'complete',
+    acquired: ['assign', 'status', 'attempt', 'phase', 'branch'],
+    outcome: 'stopped',
+    stopCode: 'turn-failed',
+  });
+  const settled = { id: 'thread-1', settled: true, archived: false } as never;
+  const read1 = readOf(board, {
+    runs: [run({ status: 'stopped' })],
+    records: [{ runId: 'run-1', record: record1 }],
+    thread: settled,
+  });
+
+  await driven(w, endedRuns(ctxFor(w, board, [read1], recorder().gate)));
+  assert.equal(w.sent.length, 1);
+  await driven(w, sweepRecords(ctxFor(w, board, [read1])));
+  assert.equal(w.store.values.get('project-conductor/run/run-1'), undefined);
+  assert.equal(w.store.values.get('project-conductor/notice/run-1'), undefined);
+
+  const read2 = readOf(board, {
+    runs: [run({ status: 'stopped' })],
+    records: [],
+    thread: settled,
+  });
+  await driven(w, endedRuns(ctxFor(w, board, [read2], recorder().gate)));
+  assert.equal(w.sent.length, 1);
 });

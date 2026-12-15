@@ -1,12 +1,10 @@
+import { ADMISSION_ROLES } from './admission.mts';
 import { readBoardHead, readBoardItems, readReadmeById, readRepo } from './board.mts';
 import { resolveCell } from './models.mts';
 import { repositoriesOf } from './projects.mts';
 import { environmentId } from './server.mts';
 import { gapMessage, namesServer, parseSettings } from './settings.mts';
 import type { BoardRef, Deps, Preflight, RepoGaps, Settings } from './conductor.types.mts';
-
-/** The models a task run and the tick need resolved; `model.review` may be absent, and `model.switch` is a restart gap. */
-const ROLES = ['plan', 'implement'] as const;
 
 /** The server's own environment id, or null when its file cannot be read: then no board can be told to be ours. */
 async function thisServer(deps: Deps): Promise<string | null> {
@@ -62,7 +60,7 @@ export async function stillOurs(deps: Deps, projectId: string): Promise<boolean>
 /** The gaps of the models the board needs: the plan and implement cells, by conductor-workflow's resolver. */
 async function modelGaps(deps: Deps, settings: Settings): Promise<string[]> {
   const outcomes = await Promise.all(
-    ROLES.map((role) => resolveCell(role, settings.model[role], deps.readFile, deps.t3Home)),
+    ADMISSION_ROLES.map((role) => resolveCell(role, settings.model[role], deps.readFile, deps.t3Home)),
   );
   return outcomes.flatMap((outcome) => (outcome.ok ? [] : [outcome.gap]));
 }

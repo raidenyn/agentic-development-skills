@@ -95,3 +95,13 @@ test('the description carries the board thread triggers and stays within 1024 ch
     assert.ok(desc.includes(control), `the description does not name ${control}`);
   }
 });
+
+test('Task 18: the owner answer is passed through a quoted here-document, never inside shell quotes', async () => {
+  const text = await boardThread();
+  // The documented command must not put the owner's words inside single quotes: an apostrophe would end the quoting.
+  assert.doesNotMatch(text, /\| `printf/);
+  assert.match(text, /Never put the owner's text inside a shell single-quoted argument/);
+  assert.match(text, /an apostrophe ends the quoting/);
+  assert.match(text, /<<'ANSWER'\n<the owner's answer, verbatim>\nANSWER/);
+  assert.match(text, /Pick a delimiter line that the owner's text does not contain/);
+});

@@ -23,6 +23,8 @@ export const REFUSED_PREFIX = 'project-conductor/webhook/refused/';
 const AGE_LIMIT_MS = 10 * 60_000;
 /** How soon after the delivery that started a tick the next one of the same hook is coalesced into it. */
 const COALESCE_MS = 120_000;
+/** How far ahead of the server's clock a delivery's closing time may be, absorbing small GitHub clock skew. */
+const CLOCK_SKEW_MS = 5_000;
 /** The secret file's name under `<T3 home>/userdata/secrets/`. */
 const SECRET_FILE = 'project-conductor-webhook';
 
@@ -144,7 +146,7 @@ export function accept(headers: Record<string, unknown>, body: string, now: Date
   const time = Date.parse(closedAt);
   if (Number.isNaN(time)) return { ok: false, reason: 'the delivery closing time is not a valid time' };
   const age = now.getTime() - time;
-  if (age < 0) return { ok: false, reason: 'the delivery closing time is in the future' };
+  if (age < -CLOCK_SKEW_MS) return { ok: false, reason: 'the delivery closing time is in the future' };
   if (age > AGE_LIMIT_MS) return { ok: false, reason: 'the delivery is older than 10 minutes' };
   const repo = repoOf(payload);
   if (repo === null) return { ok: false, reason: 'the delivery names no repository' };

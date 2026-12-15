@@ -90,10 +90,11 @@ function* settleOne(ctx: TickCtx, read: ItemRead): Generator<Op, SettleResult | 
   const item = read.item;
   const issue = issueName(item);
   if (!inScope(item, ctx.deps.now())) return null;
-  // Rows 4 and 5 only: a takeover record and an unfinished restart are the protections' and the restart's to decide,
-  // and an item with a run still open is left to its run by the owner table.
+  // A takeover protects from Repair and restarts, not from Settle: a closed taken-over task still settles its thread.
+  // An unfinished restart (row 3) is the restart's to decide, and an item with a run still open is left to its run.
   const row = classify(read).row;
-  if (row !== 4 && row !== 5) return row === 2 ? skip(issue, 'its run is still open') : null;
+  if (row === 2) return skip(issue, 'its run is still open');
+  if (row === 3) return null;
   const chosen = yield* threadOf(ctx, read);
   if ('result' in chosen) return chosen.result;
   if (chosen.thread === null) return yield* withoutThread(ctx, read);

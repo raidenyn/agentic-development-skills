@@ -189,7 +189,7 @@ function* cancelOpen(ctx, row) {
   const action = rowAction(read, row.record, row.run);
   const name = subject(ctx, read, `cancel-${action}`);
   if (!(yield* holds(`${name} check`, (io) => rowHolds(ctx, io, row, action)))) return;
-  const cancelled = yield* cancelWith(name, run.id, action, ctx.deps.nonce(), (io) => rowHolds(ctx, io, row, action));
+  const cancelled = yield* cancelWith(name, run.id, action, ctx.deps.nonce, (io) => rowHolds(ctx, io, row, action));
   if (!cancelled) return;
   if (!(yield* awaitEnd(`${name} wait`, { runId: run.id, minutes: 1 }))) return;
   // Row 1's other half: the item is settled after its run ended, from a fresh read of the issue.

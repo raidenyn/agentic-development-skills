@@ -3,6 +3,7 @@ import type { Caller, Deps, Hook, HookReport, Store, TriggerEntry } from './cond
 import { identityHolds } from './preflight.mts';
 import { repositoriesOf } from './projects.mts';
 import { canonicalBoard } from './run-key.mts';
+import { TICK_WORKFLOW } from './server.mts';
 import { readSecret, REPO_PREFIX } from './webhook.mts';
 
 /** The webhook trigger's name: the hook's path in `t3 workflow hooks --json` names it too. */
@@ -28,8 +29,9 @@ function textOf(value: unknown): string | undefined {
 }
 
 /**
- * This server's hook path, from `t3 workflow hooks --json`: the URL path that starts the tick's runs, with the hook's
- * token in it. A failed call reads as no path, so a caller reports what the owner must install.
+ * This server's tick hook path, from `t3 workflow hooks --json`: the URL path that starts the tick's runs, with the
+ * hook's token in it. Only a `github` hook of the tick workflow counts; another workflow's hook is never this server's.
+ * A failed call reads as no path, so a caller reports what the owner must install.
  */
 export async function hookPath(t3: Caller): Promise<string | null> {
   try {
@@ -37,7 +39,10 @@ export async function hookPath(t3: Caller): Promise<string | null> {
     if (body.code !== 0) return null;
     const rows: unknown = JSON.parse(body.stdout);
     if (!Array.isArray(rows)) return null;
-    const found = rows.find((row) => objectOf(row).name === HOOK_NAME);
+    const found = rows.find((row) => {
+      const entry = objectOf(row);
+      return entry.name === HOOK_NAME && entry.workflow === TICK_WORKFLOW;
+    });
     const path = textOf(objectOf(found).path);
     return path?.startsWith('/') ? path : null;
   } catch {
@@ -96,11 +101,15 @@ export async function triggerEntry(store: Store, repo: string): Promise<TriggerE
   }
 }
 
-/** Changes one repository's entry, keeping its other fields; a lost write only delays a diagnosis. */
+/**
+ * Changes one repository's entry, keeping its other fields; a failed or refused read writes nothing, so an owner-step
+ * state or time bound is never erased by merging into an empty entry, and a lost write only delays a diagnosis.
+ */
 export async function recordTrigger(store: Store, repo: string, patch: Partial<TriggerEntry>): Promise<void> {
   try {
-    const previous = await triggerEntry(store, repo);
-    await store.put(`${TRIGGERS_PREFIX}${repo}`, { ...previous, ...patch });
+    const raw = await store.get(`${TRIGGERS_PREFIX}${repo}`);
+    if (typeof raw === 'object' && raw !== null && typeof (raw as { failed?: unknown }).failed === 'string') return;
+    await store.put(`${TRIGGERS_PREFIX}${repo}`, { ...objectOf(raw), ...patch });
   } catch {
     return;
   }
@@ -335,6 +344,13 @@ async function writeHookFor(
   }
   // While another hook of this name exists, neither this server's hook nor a new one is created or changed.
   if (mine !== undefined && others.length > 0) return besideMine(repo, others[0]!);
+  if (replaceHook !== undefined && !others.some((hook) => hook.id === replaceHook)) {
+    return {
+      repo,
+      outcome: 'refused',
+      reason: `there is no hook with this server's hook name and id ${replaceHook} to replace`,
+    };
+  }
   const other = others.find((hook) => hook.id === replaceHook) ?? others[0];
   if (other !== undefined && other.id !== replaceHook) return leftAlone(repo, other);
   return createHookFor(deps, store, board, repo, origin, path, other, value);

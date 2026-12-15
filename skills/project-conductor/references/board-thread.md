@@ -19,13 +19,25 @@ Take the board's URL from the owner's message. When the message names none, this
 | `cli.mjs status --board <url>` | what is running, what is parked, what a task waits for, why nothing starts | the board: its open runs and their states, the parked and the taken-over tasks with their reasons and resume phases, the gaps, the trigger diagnosis from the server's records (each repository's last check, any outstanding owner step and when this server first conducted it, and that `--check-triggers` gives the full check), the refused deliveries, the skipped items, and whether the board names this server |
 | `cli.mjs tick --board <url>` | run one tick now | the tick's result for this board |
 | `cli.mjs start --board <url> --issue <owner/name#n>` | start this task now | the tick's result, with that issue reported first. It is a hint and decides nothing: the Ready rule and the start order still decide |
-| `printf '%s\n' '<answer>' \| cli.mjs answer <run id>` | answer the question of this run | `answered <run id>` |
+| `cli.mjs answer <run id>` (the owner's answer on standard input) | answer the question of this run | `answered <run id>` |
 | `cli.mjs answer <run id> --choice '<choice>'` | take one of the choices the question offers, such as `take over`, `go on waiting` or `stop` | `answered <run id>` |
 | `cli.mjs cancel <run id>` | stop this run | `cancelled <run id>` |
 | `cli.mjs resume <run id>` | go on with this paused run | `resumed <run id>` |
 | `cli.mjs restart --board <url> <owner/name#n> attempt <n>` | restart this task as attempt `<n>` | the restart report, or `pending` with the run that is finishing it |
 
 `--take-over` is short for `--choice 'take over'`, the choice that takes the task over: the run records it and ends. A choice the run's question does not offer is refused, and nothing is signalled.
+
+### Passing the owner's answer
+
+Never put the owner's text inside a shell single-quoted argument such as `printf '%s\n' '<answer>'`: an apostrophe ends the quoting, and crafted text can run as a shell command. Pass it verbatim on standard input through a quoted here-document, which the shell expands nothing in:
+
+```sh
+node skills/project-conductor/assets/conductor/cli.mjs answer <run id> <<'ANSWER'
+<the owner's answer, verbatim>
+ANSWER
+```
+
+Pick a delimiter line that the owner's text does not contain (for example `ANSWER_1`, or `ANSWER_2` when the text holds a line `ANSWER_1`). Replace only `<run id>` on the command line and the placeholder line; leave the owner's words exact.
 
 ## How one message becomes one command
 

@@ -122,7 +122,7 @@ test('the start instruction is accepted by its Run line and role before the mark
 
 test('the first message may be the apply instruction of a restarted thread', async () => {
   assertIncludes(await section('Start'), [
-    'In a thread of attempt 2 or more, the first message may be the apply instruction of [Restarted attempt](#restarted-attempt) instead.',
+    'A thread of attempt 2 or more may open with the apply instruction of [Restarted attempt](#restarted-attempt) instead; that instruction follows that section and never writes a `plan` mark.',
   ]);
   assertIncludes(await section('Restarted attempt'), [
     'The first message of a thread may be the apply instruction of an attempt of 2 or more, not only the start instruction.',
@@ -354,8 +354,9 @@ test('the reset command sets handoff and question to null', async () => {
 });
 
 test('the apply instruction rewrites the mark with the run= command', async () => {
-  assertIncludes(await section('Start'), [
-    "rewrites the mark with the same `run='<Run>';` command and phase `implement`, never with the command that writes `conductorThread`",
+  assertIncludes(await section('Restarted attempt'), [
+    "writes the mark with phase `implement`, by the `run='<Run>';` command",
+    'never rewrites the mark with the command that writes `conductorThread`',
   ]);
 });
 

@@ -516,7 +516,7 @@ test('an item closed more than seven days ago is outside Settle and is left alon
   assert.equal(w.threads.get('thread-1')?.settled, false);
 });
 
-test('a takeover-protected item is left to the protections: Settle settles nothing and writes nothing', async () => {
+test('Minor 3: a closed taken-over item still settles its thread, with no board write', async () => {
   const w = world();
   seed(w, [
     claimed(ISSUE, {
@@ -535,9 +535,9 @@ test('a takeover-protected item is left to the protections: Settle settles nothi
 
   const done = await settleOf(w, ctx);
 
-  // Row 1 is the protections': the owner's takeover explains the claim, so Settle neither stops nor settles.
-  assert.deepEqual(done.value, []);
-  assert.equal(w.threads.get('thread-1')?.settled, false);
+  // The takeover protects the claim from Repair and restarts, not the closed item's thread from Settle.
+  assert.equal(done.value[0]?.action, 'done');
+  assert.equal(w.threads.get('thread-1')?.settled, true);
   assert.deepEqual(w.gh.writes(), []);
 });
 

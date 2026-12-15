@@ -583,9 +583,12 @@ function* questionRoute(s: RunState, phase: Phase, q: QuestionResult): Generator
   return turnEnded(out) ? out : yield* stopRun(s.runId, 'taken over by the owner', 'takeover');
 }
 
-/** The owner's "take over": recorded in the run record before the issue's comment, so a failed post still protects. */
+/**
+ * The owner's "take over": recorded in the run record before the issue's comment, so a failed post still protects.
+ * The record write is required: a refused or unreadable record fails the step before any comment is posted.
+ */
 function* acceptedTakeover(s: RunState): Generator<Op, void, unknown> {
-  yield* step('takeover-record', async (io) => patchRecord(io.store, s.runId, { takeover: true }));
+  yield* step('takeover-record', async (io) => patchRecordRequired(io.store, s.runId, { takeover: true }));
   const { deps } = s;
   const { repo, issue, agent, attempt } = s.facts!;
   const target = { board: s.input.board, repo, issue };

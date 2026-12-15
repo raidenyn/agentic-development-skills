@@ -517,3 +517,40 @@ function failingDeps(w: BoardWorld): Deps {
   };
   return { ...w.deps, gh, t3 };
 }
+
+test('Important 5: unreadable comments protect the item as unknown', () => {
+  const verdict = classify(
+    read({
+      comments: null,
+      records: [stored('run-1', { claim: 'complete', outcome: 'stopped' })],
+      runs: [run('run-1', { status: 'stopped' })],
+    }),
+  );
+  assert.equal(verdict.row, 1);
+  assert.equal(verdict.runId, undefined);
+});
+
+test('Important 5: more than 100 comments are all read and a takeover on the last page protects', async () => {
+  const w = boardWorld();
+  w.state.readme = README;
+  w.state.repo = { ...w.state.repo, nameWithOwner: REPO, owner: 'o' };
+  w.state.item.issue.number = ISSUE;
+  w.state.item.issue.repository = REPO;
+  w.state.item.fields.status = { name: 'In progress', updatedAt: READY };
+  w.state.item.fields.attempt = { number: 1 };
+  w.state.item.fields.runThread = { text: 'thread-1' };
+  w.state.item.issue.assignees = [AGENT];
+  w.state.issueComments[issueKey(REPO, ISSUE)] = [
+    ...Array.from({ length: 100 }, (_, i) => ({ id: i + 1, author: 'someone', body: 'chatter', createdAt: READY })),
+    { id: 101, author: AGENT, body: takeover(101, 1, 'run-1').body, createdAt: READY },
+  ];
+  await w.store.put('project-conductor/run/run-1', record({ claim: 'complete', outcome: 'stopped' }));
+  const board = await readBoardItems(w.deps, BOARD);
+  const [read1] = await readItems(
+    w.deps,
+    { store: w.store, runs: async () => [run('run-1', { status: 'stopped' })] },
+    board,
+  );
+  assert.equal(read1?.comments?.length, 1);
+  assert.equal(classify(read1!).row, 1);
+});

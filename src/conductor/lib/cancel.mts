@@ -52,32 +52,35 @@ function* dropEntry(name: string, runId: string): Generator<Op, false, unknown> 
 }
 
 /**
- * The tick's cancel: writes and reads back the entry, checks the run again, cancels with
- * `project-conductor <purpose> <nonce>` and, unless the call confirms it reached the target, deletes the entry again.
- * True only on a confirmed cancel; a `recheck` that answers false deletes the entry and cancels nothing.
+ * The tick's cancel: mints a nonce inside and returns it from the recording step, writes and reads back the entry,
+ * checks the run again, cancels with `project-conductor <purpose> <nonce>` and, unless the call confirms it reached
+ * the target, deletes the entry again. Replay feeds the recorded nonce back, so a restart after the entry was written
+ * still cancels with the nonce the entry holds. True only on a confirmed cancel; a `recheck` that answers false
+ * deletes the entry and cancels nothing.
  */
 export function* cancelWith(
   name: string,
   runId: string,
   purpose: CancelPurpose,
-  nonce: string,
+  nonceOf: () => string,
   recheck?: (io: Io) => Promise<boolean>,
 ): Generator<Op, boolean, unknown> {
   const key = cancelKey(runId);
-  const recorded = yield* step(name, async (io) => {
+  const recorded = yield* step<string | null>(name, async (io) => {
+    const nonce = nonceOf();
     const written = await io.store.put(key, { purpose, nonce });
-    if (written !== null) return false;
+    if (written !== null) return null;
     const back = await io.store.get(key);
-    return isCancelEntry(back) && back.purpose === purpose && back.nonce === nonce;
+    return isCancelEntry(back) && back.purpose === purpose && back.nonce === nonce ? nonce : null;
   });
-  if (recorded !== true) return false;
+  if (recorded === null) return false;
   if (recheck !== undefined) {
     // The cancel's own fresh check: a changed fact between the entry and the call cancels nothing.
     // A failed lookup is a value, never a throw: the entry is always dropped and the tick never pauses inside the lock.
     const holds = yield* attempt(`${name}-recheck`, (io) => recheck(io));
     if (holds !== true) return yield* dropEntry(name, runId);
   }
-  const cancelled = yield* cancelRun(`${name}-cancel`, { runId, reason: cancelReason(purpose, nonce) });
+  const cancelled = yield* cancelRun(`${name}-cancel`, { runId, reason: cancelReason(purpose, recorded) });
   if (cancelled === true) return true;
   return yield* dropEntry(name, runId);
 }

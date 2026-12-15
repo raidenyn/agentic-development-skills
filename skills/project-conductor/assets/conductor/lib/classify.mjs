@@ -153,7 +153,8 @@ function commentCurrent(t, read) {
  * earlier claim of the item protects nothing.
  */
 function takeoverProtection(read) {
-  if (read.comments === null) return { protects: false };
+  // A failed comment read is unknown, so it protects the claim rather than releasing or stopping it.
+  if (read.comments === null) return { protects: true };
   for (const t of readTakeovers(read.comments)) {
     if (!commentCurrent(t, read)) continue;
     if (read.records.length === 0) return { protects: true };
@@ -196,7 +197,7 @@ function decided(read, comment, attempt) {
  * step-14 decision is recorded.
  */
 function unfinishedRestart(read) {
-  if (read.comments === null) return false;
+  if (read.comments === null) return true;
   const current = attemptOf(read.item);
   for (const attempt of [current, current + 1]) {
     const restart = restartCommentId(read.comments, RESTART_HEAD, attempt);

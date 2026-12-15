@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { README, boardWorld, type BoardWorld } from '../../../tests/support/conductor/fake-driver.mts';
+import { fakeKeyStore } from '../../../tests/support/conductor/fakes.mts';
 import type { Hook } from './conductor.types.mts';
-import { hookPath, hookReportText, registerHook, ORIGIN_KEY, TRIGGERS_PREFIX } from './hooks.mts';
+import { hookPath, hookReportText, recordTrigger, registerHook, ORIGIN_KEY, TRIGGERS_PREFIX } from './hooks.mts';
 
 const ORIGIN = 'https://conductor.test';
 const PATH = '/api/hooks/wf-project-conductor-tick.github/hook-token';
@@ -322,4 +323,43 @@ test('hookPath reads the github path and answers null when the tick has none', a
   assert.equal(await hookPath(w.deps.t3), PATH);
   w.hookPaths.length = 0;
   assert.equal(await hookPath(w.deps.t3), null);
+});
+
+test('Task 17: hookPath ignores another workflow github hook and finds the tick workflow one', async () => {
+  const w = world();
+  w.hookPaths.splice(0, 1, {
+    workflow: 'some-other-workflow',
+    name: 'github',
+    path: '/api/hooks/wf-some-other-workflow.github/other-token',
+  });
+  assert.equal(await hookPath(w.deps.t3), null);
+  w.hookPaths.push({ workflow: 'project-conductor-tick', name: 'github', path: PATH });
+  assert.equal(await hookPath(w.deps.t3), PATH);
+});
+
+test('Task 17: an unknown --replace-hook id is refused and creates no hook', async () => {
+  const w = world();
+  withSecret(w);
+  withHook(w, right('https://other.test'));
+  const report = await register(w, { replaceHook: 999 });
+  assert.equal(report.outcome, 'refused');
+  assert.match(report.reason ?? '', /no hook.*999/);
+  assert.equal(hooksOf(w).length, 1);
+  assert.equal(hooksOf(w)[0]?.id, 7);
+  assert.deepEqual(w.gh.writes(), []);
+});
+
+test('Task 17: recordTrigger writes nothing when the trigger entry read fails', async () => {
+  const initial = { ownerStep: true, confirmed: true, lastCheck: 'old', firstConducted: 'first' };
+  const store = fakeKeyStore({ [`${TRIGGERS_PREFIX}o/r`]: initial });
+  let puts = 0;
+  const put = store.put;
+  store.put = async (key, value) => {
+    puts += 1;
+    return put(key, value);
+  };
+  store.get = async () => ({ failed: 'the store is down' });
+  await recordTrigger(store, 'o/r', { lastCheck: 'new' });
+  assert.equal(puts, 0);
+  assert.deepEqual(store.values.get(`${TRIGGERS_PREFIX}o/r`), initial);
 });

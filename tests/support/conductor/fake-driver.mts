@@ -572,7 +572,7 @@ export interface BoardWorld {
   /** The threads by id, as `t3 thread show` reports them. */
   threads: Map<string, FakeThread>;
   /** The paths `t3 workflow hooks --json` lists. */
-  hookPaths: { name: string; path: string }[];
+  hookPaths: { workflow: string; name: string; path: string }[];
   /** Runs whose end lands only on the second `runs` read after their cancel, as a slow `onEnd` does. */
   lateEnds: Map<string, { end: FakeEnd; polls: number }>;
   /** Opt the fixture's runs into real onEnd cleanup; synthetic runs otherwise just report an end. */
@@ -640,23 +640,26 @@ function threadShowJson(t: FakeThread): string {
 interface ThreadWorld {
   threads: Map<string, FakeThread>;
   runs: Map<string, FakeRun>;
-  hookPaths: { name: string; path: string }[];
+  hookPaths: { workflow: string; name: string; path: string }[];
   sent: { thread: string; text: string }[];
 }
 
-/** One run as `t3 workflow show --json` prints it, with the pause facts the tick reads. */
+/** One run as `t3 workflow show --json` prints it: the run and its pause facts under `run`, its steps beside them. */
 function workflowShowJson(run: FakeRun): string {
   return JSON.stringify({
-    runId: run.id,
-    workflow: run.workflow,
-    status: run.status,
-    detail: run.detail ?? null,
-    pauses: run.pauses ?? 0,
-    resumesAt: run.resumesAt === undefined ? null : run.resumesAt,
-    startedAt: run.startedAt,
-    updatedAt: run.updatedAt ?? run.startedAt,
-    endedAt: run.endedAt ?? null,
-    result: run.result ?? null,
+    run: {
+      runId: run.id,
+      workflow: run.workflow,
+      status: run.status,
+      detail: run.detail ?? null,
+      pauses: run.pauses ?? 0,
+      resumesAt: run.resumesAt === undefined ? null : run.resumesAt,
+      startedAt: run.startedAt,
+      updatedAt: run.updatedAt ?? run.startedAt,
+      endedAt: run.endedAt ?? null,
+      result: run.result ?? null,
+    },
+    steps: [],
   });
 }
 
@@ -711,7 +714,13 @@ export function boardWorld(): BoardWorld {
   const state = boardState();
   const runs = new Map<string, FakeRun>();
   const threads = new Map<string, FakeThread>();
-  const hookPaths = [{ name: 'github', path: '/api/hooks/wf-project-conductor-tick.github/hook-token' }];
+  const hookPaths = [
+    {
+      workflow: 'project-conductor-tick',
+      name: 'github',
+      path: '/api/hooks/wf-project-conductor-tick.github/hook-token',
+    },
+  ];
   const sent: { thread: string; text: string }[] = [];
   const gh = fakeGitHub(state);
   const git = fakeCaller([

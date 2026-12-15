@@ -256,11 +256,6 @@ const failures: [string, LookRead, string | RegExp][] = [
     'implement model: impl gap',
   ],
   [
-    'no switch model',
-    read({ models: { plan: RESOLVED, implement: RESOLVED, switch: { ok: false, gap: 'switch gap' } } }),
-    'switch model: switch gap',
-  ],
-  [
     'a failed thread search',
     read({ threads: { error: 't3 thread list: exit 1' } }),
     'thread search failed: t3 thread list: exit 1',
@@ -288,6 +283,11 @@ for (const [name, r, expected] of failures) {
     else assert.match(got, expected);
   });
 }
+
+test('Important 3: starting a task does not need model.switch', () => {
+  const r = read({ models: { plan: RESOLVED, implement: RESOLVED, switch: { ok: false, gap: 'switch gap' } } });
+  assert.equal(judgeLook(r, INPUT).ok, true);
+});
 
 test('a fork pull request by a stranger does not make the task taken', () => {
   const r = withItem({}, { closedByPullRequestsReferences: list([pr({ isCrossRepository: true })]) });

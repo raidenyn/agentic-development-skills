@@ -848,3 +848,27 @@ function record(over: Partial<RunRecord> = {}): RunRecord {
     ...over,
   };
 }
+
+// ---- Important 3: one shared admission rule for the look and Start ----
+
+test('Important 3: a Ready task whose Phase has no branch type is not started and reports why', async () => {
+  const w = readyWorld();
+  addItem(w, 2, { fields: { phase: { name: 'Other' } } });
+  const { result, ops } = await startOf(w, await ctxOf(w));
+  assert.ok(!('failed' in result));
+  assert.deepEqual(startOps(ops), []);
+  assert.equal(result.report.find((r) => r.issue === at(2))?.reason, 'no branch type for Phase Other');
+});
+
+test('Important 3: a Ready task starts with model.switch unresolved and a verified project', async () => {
+  const w = readyWorld();
+  w.state.readme = README_ONE.replace('model.switch: claudeAgent/claude-haiku-5-5#low\n', '');
+  addItem(w, 2);
+  const { result, ops } = await startOf(w, await ctxOf(w));
+  assert.ok(!('failed' in result));
+  assert.deepEqual(
+    result.started.map((s) => s.issue),
+    [at(2)],
+  );
+  assert.equal(startOps(ops).length, 1);
+});

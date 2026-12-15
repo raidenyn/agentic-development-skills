@@ -69,6 +69,8 @@ export interface FakeItem {
  */
 export interface FakeBoard {
   url: string;
+  /** A closed board is not discovered; absent means open. */
+  closed?: boolean;
   /** The project node id; the first board reads `state.projectId`. */
   id: string;
   /** The owner path segment, as a board URL has it. */
@@ -366,6 +368,7 @@ const boardNode = (b: FakeBoard) => ({
   id: b.id,
   number: b.number,
   url: b.url,
+  closed: b.closed === true,
   owner: { __typename: b.kind === 'orgs' ? 'Organization' : 'User', login: b.owner },
 });
 
@@ -478,6 +481,12 @@ const ownerBoards = (s: FakeBoardState, a: string[]): Answer => {
 /** The viewer's login alone, as the hand tick's targeted discoverability check reads it. */
 const viewerLogin = (s: FakeBoardState): Answer => ({ data: { viewer: { login: s.login } } });
 
+/** One board's closed flag, as the targeted hand-tick check reads it. */
+const boardClosed = (s: FakeBoardState, a: string[]): Answer => {
+  const board = boardOf(s, fieldArg(a, 'login') ?? s.repo.owner, Number(fieldArg(a, 'number') ?? 1));
+  return { data: { board: { projectV2: { closed: board.closed === true } } } };
+};
+
 /** One GraphQL error answer, as `gh api graphql` gives it: exit 1 with the response's JSON body on standard output. */
 const graphqlError = (error: FakeBoardState['orgErrors'][string]): Exit =>
   new Exit(1, '', JSON.stringify({ data: { organization: null }, errors: [error] }));
@@ -504,6 +513,7 @@ const orgMembership = (s: FakeBoardState, a: string[]): Answer => {
 /** One board as the targeted repository check prints it: its number and its owner, no more. */
 const accessNode = (b: FakeBoard) => ({
   number: b.number,
+  closed: b.closed === true,
   owner: { __typename: b.kind === 'orgs' ? 'Organization' : 'User', login: b.owner },
 });
 
@@ -823,10 +833,16 @@ function issueView(s: FakeBoardState, a: string[], m: RegExpExecArray): Answer {
   return pick({ state: issue.state, stateReason: issue.stateReason, labels, title: issue.title, body: issue.body }, a);
 }
 
-/** The issue's comments as `gh api` prints them, oldest first; the key is the repository and the number. */
+/** The issue's comments as `gh api` prints them, oldest first, by page; the key is the repository and the number. */
 function issueComments(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer {
   const list = s.issueComments[issueKey(m[1]!, Number(m[2]))] ?? [];
-  return list.map((c) => ({ id: c.id, body: c.body, user: { login: c.author }, created_at: c.createdAt }));
+  const query = new URLSearchParams((m[3] ?? '').replace(/^\?/, ''));
+  const perPage = Number(query.get('per_page') ?? 100);
+  const page = Number(query.get('page') ?? 1);
+  const from = (page - 1) * perPage;
+  return list
+    .slice(from, from + perPage)
+    .map((c) => ({ id: c.id, body: c.body, user: { login: c.author }, created_at: c.createdAt }));
 }
 
 /** `gh issue comment`: the comment is added as the agent's, with the next id the issue's comments do not use. */
@@ -954,6 +970,12 @@ function deleteRef(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer 
 
 const TABLE: Entry[] = [
   { name: 'viewer-login', match: /^api graphql -f query=query \{ viewer \{ login \} \}$/, answer: viewerLogin },
+  {
+    name: 'board-closed',
+    match:
+      /^api graphql -f query=[\s\S]*board: (?:user|organization)\(login: \$login\) \{ projectV2\(number: \$number\) \{ closed \} \}/,
+    answer: boardClosed,
+  },
   {
     name: 'org-membership',
     match:

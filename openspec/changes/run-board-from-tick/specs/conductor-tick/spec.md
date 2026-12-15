@@ -177,7 +177,7 @@ So a task that is labelled `blocked`, waits for the owner, was stopped or was ta
 - **THEN** the tick starts nothing for it and the result says why
 
 ### Requirement: Items the tick cannot run yet
-A Ready Phase Planning item or plan item SHALL NOT be started; it SHALL be listed in the status as skipped. A claimed one SHALL still count as in use, and SHALL be reported as skipped by Repair's restart and by Stuck, never restarted.
+A Ready Phase Planning item or plan item SHALL NOT be started; it SHALL be listed in the status as skipped. A Ready task whose Phase has no branch type SHALL NOT be started and SHALL be reported with that reason, by the same admission rule the task run's look uses. Starting a task needs `model.plan` and `model.implement`, not `model.switch`; a gap in `model.plan` or `model.implement` is a whole-board preflight gap, while `model.switch` is needed only by later steps. A claimed one SHALL still count as in use, and SHALL be reported as skipped by Repair's restart and by Stuck, never restarted.
 
 #### Scenario: Ready plan item
 - **WHEN** a plan item is Ready
