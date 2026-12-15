@@ -330,11 +330,20 @@ function storedDone(value) {
   if (isObject(value) && typeof value.failed === 'string') throw new Error(value.failed);
 }
 
+/**
+ * The mark a new mark replaces: none when there is no mark, this mark's own `before` on a retry, an abandoned
+ * restart hold's own `before` so the stale hold is not carried over, otherwise the current mark.
+ */
+function replacedMark(prior, name) {
+  if (!isObject(prior)) return prior;
+  if (prior.wait === name) return prior.before;
+  if (typeof prior.wait === 'string' && prior.wait.startsWith('hold-restart-')) return prior.before;
+  return prior;
+}
+
 /** The record with its new mark: this wait, the mark it replaced, or that mark's own `before` on a retry. */
 function nextMark(prev, name, waiting) {
-  const prior = prev.waiting;
-  const own = isObject(prior) && prior.wait === name;
-  const before = own ? prior.before : prior;
+  const before = replacedMark(prev.waiting, name);
   const mark = { ...waiting, wait: name };
   if (isObject(before)) mark.before = before;
   return { ...prev, waiting: mark };

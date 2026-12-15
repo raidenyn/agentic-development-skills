@@ -591,6 +591,52 @@ describe('perform: a wait that marks its wait in the record', () => {
   });
 });
 
+describe('perform: a wait after an abandoned restart hold', () => {
+  const key = 'project-conductor/run/run-1';
+  const op: Op = {
+    op: 'wait',
+    name: 'hold-1-1',
+    channel: 'run-1/hold',
+    timeout: '24 hours',
+    waiting: { kind: 'hold' },
+  };
+  const CARE = { kind: 'care', pr: 9 };
+  const waitAnswer = (e: Eff) => (e.tag === 'T3.wait' ? some({ ok: true }) : undefined);
+
+  it('an abandoned restart hold is not carried over by a later wait', async () => {
+    const { g, boxOf } = fakeHost({
+      [key]: { ...bareRecord(), waiting: { kind: 'hold', wait: 'hold-restart-old' } },
+    });
+    let during: unknown;
+    await runRecorded(
+      engine.perform(op, ctxOf(g)),
+      (e) => {
+        if (e.tag === 'T3.wait') during = waitingOf(boxOf(key).stored);
+        return waitAnswer(e);
+      },
+      new Map(),
+    );
+    assert.deepEqual(during, { kind: 'hold', wait: 'hold-1-1' });
+    assert.equal(waitingOf(boxOf(key).stored), undefined);
+  });
+
+  it('an abandoned restart hold carries over only its own before mark', async () => {
+    const abandoned = { kind: 'hold', wait: 'hold-restart-old', before: CARE };
+    const { g, boxOf } = fakeHost({ [key]: { ...bareRecord(), waiting: abandoned } });
+    let during: unknown;
+    await runRecorded(
+      engine.perform(op, ctxOf(g)),
+      (e) => {
+        if (e.tag === 'T3.wait') during = waitingOf(boxOf(key).stored);
+        return waitAnswer(e);
+      },
+      new Map(),
+    );
+    assert.deepEqual(during, { kind: 'hold', wait: 'hold-1-1', before: CARE });
+    assert.deepEqual(waitingOf(boxOf(key).stored), CARE);
+  });
+});
+
 describe('perform: waits, steps and owned writes', () => {
   it('a wait sends exactly returns, channel and timeout; None is null, Some its value', () => {
     const { g, calls } = fakeHost();

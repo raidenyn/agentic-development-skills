@@ -769,7 +769,7 @@ export interface WaitingMark extends Waiting {
   /** The wait's name; its recorded steps are `<wait name>-mark` and `<wait name>-unmark`. */
   wait: string;
   /** The mark this one replaced, if any. */
-  before?: Waiting;
+  before?: Waiting | WaitingMark;
 }
 
 /**
