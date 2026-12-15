@@ -5,16 +5,12 @@ import { fileURLToPath } from 'node:url';
 import { ctx, drive, endRun, host } from './engine.mts';
 import type { Deps, EngineEnd, RunInput } from './lib/conductor.types.mts';
 import { ghCaller, gitCaller, t3Caller } from './lib/github.mts';
+import { workflowsDir } from './lib/install.mts';
 import { payloadSchema } from './lib/result.mts';
 import { t3Home } from './lib/server.mts';
 import { payloadDeliveryKey, tick, tickInput } from './tick.mts';
 import { openSecretFile } from './lib/webhook.mts';
 import { taskRun } from './task-run.mts';
-
-/** The timer's interval: the fixed value of the plan and of the trigger check. */
-const TIMER = '10 minutes';
-/** The webhook trigger's name, which the hook's path and the trigger check name too. */
-const WEBHOOK = 'github';
 
 function realDeps(): Deps {
   return {
@@ -29,6 +25,8 @@ function realDeps(): Deps {
     nonce: () => randomUUID(),
     t3Home: t3Home(process.env, homedir()),
     templatesDir: fileURLToPath(new URL('./templates/', import.meta.url)),
+    // The trigger check reads the installed definition file, whose folder this module lives in.
+    installed: { dir: workflowsDir(process.env, homedir()) },
   };
 }
 
@@ -54,7 +52,8 @@ export const tickDefinition = {
     return {
       version: 1,
       payload: Schema.Unknown,
-      triggers: [T3.every(TIMER), T3.webhook(WEBHOOK, { key: payloadDeliveryKey })],
+      // The literals stay in the file the trigger check reads: the timer's 10 minutes and the `github` webhook.
+      triggers: [T3.every('10 minutes'), T3.webhook('github', { key: payloadDeliveryKey })],
       onEnd,
     };
   },

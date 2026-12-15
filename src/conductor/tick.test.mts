@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import {
   README,
@@ -13,6 +14,7 @@ import { fakeItem, issueKey } from '../../tests/support/conductor/fake-github.mt
 import { fakeCaller } from '../../tests/support/conductor/fakes.mts';
 import { readBoardItems } from './lib/board.mts';
 import type { BoardResult, Op, RunEnd, TickInput } from './lib/conductor.types.mts';
+import { ORIGIN_KEY, TRIGGERS_PREFIX } from './lib/hooks.mts';
 import { emptyLedger, ledgerKey } from './lib/ledger.mts';
 import { isFailure, listRuns, within } from './lib/ops.mts';
 import { boardPool, runKey } from './lib/run-key.mts';
@@ -1092,4 +1094,305 @@ test('Parked: the tick’s result lists the board’s parked tasks', async () =>
       takenOver: false,
     },
   ]);
+});
+
+// ---- The trigger check on the tick, the tick's order (tasks.md 8.6) ----
+
+const ORIGIN = 'https://conductor.test';
+const HOOK_PATH = '/api/hooks/wf-project-conductor-tick.github/hook-token';
+const CONDUCTOR = '/installed/project-conductor/conductor.mjs';
+const DEFINITION = 'triggers: [T3.every("10 minutes"), T3.webhook("github", { key })]';
+
+/** The world with the installed tick's declaration readable, and this server's hook on the board's repository. */
+function withTriggers(w: BoardWorld): void {
+  const inner = w.deps.readFile;
+  w.deps.readFile = (path: string) => (path === CONDUCTOR ? Promise.resolve(DEFINITION) : inner(path));
+  w.deps.installed = { dir: '/installed' };
+  w.store.values.set(ORIGIN_KEY, { origin: ORIGIN });
+  w.state.repoHooks[repo(w)] = [
+    {
+      id: 3,
+      name: 'web',
+      active: true,
+      events: ['issues', 'pull_request'],
+      config: { url: `${ORIGIN}${HOOK_PATH}`, content_type: 'json' },
+    },
+  ];
+  w.state.hookAccess[repo(w)] = 'admin';
+}
+
+/** One board item closed twenty minutes before the tick, as a close whose delivery never arrived. */
+function closedLongAgo(n: number): FakeItem {
+  return fakeItem(n, {
+    issue: { state: 'CLOSED', closedAt: '2026-12-13T06:40:00Z' },
+    fields: { status: { name: 'Done', updatedAt: READY_STAMP } },
+  });
+}
+
+/** This server's diagnosis bounds for the board's repository, first conducted an hour ago. */
+function boundsFrom(w: BoardWorld): void {
+  w.store.values.set(`${TRIGGERS_PREFIX}${repo(w)}`, { firstConducted: '2026-12-13T06:00:00.000Z' });
+}
+
+test('a timer tick that found a missed event runs the trigger check and records its time', async () => {
+  const w = world();
+  withTriggers(w);
+  boundsFrom(w);
+  w.state.boards[0]!.items.push(closedLongAgo(2));
+
+  const results = await driveOne(w, { trigger: 'timer' });
+
+  assert.ok(results[0]?.phases.includes('missed-event'), results[0]?.phases.join(', '));
+  assert.ok(results[0]?.phases.includes('trigger'), results[0]?.phases.join(', '));
+  assert.match(results[0]?.notes.join('\n') ?? '', /10 minute timer/);
+  // The unattended form's own line: the triggers are right, so only the deliveries are missing.
+  assert.match(results[0]?.notes.join('\n') ?? '', new RegExp(`deliveries missing for ${repo(w)}`));
+  assert.deepEqual(w.gh.writes(), []);
+  const entry = w.store.values.get(`${TRIGGERS_PREFIX}${repo(w)}`) as { lastCheck?: string };
+  assert.equal(entry.lastCheck, '2026-12-13T07:00:00.000Z');
+});
+
+test('Store entry lost: the bounds start from this tick, and nothing is written to GitHub', async () => {
+  const w = world();
+  withTriggers(w);
+  w.state.boards[0]!.items.push(closedLongAgo(2));
+
+  const results = await driveOne(w, { trigger: 'timer' });
+
+  // The diagnosis saw the repository for the first time: it cannot call the close missed, and runs no check.
+  assert.ok(results[0]?.phases.includes('missed-event'));
+  assert.ok(!results[0]?.phases.includes('trigger'));
+  const entry = w.store.values.get(`${TRIGGERS_PREFIX}${repo(w)}`) as { firstConducted?: string };
+  assert.equal(entry.firstConducted, '2026-12-13T07:00:00.000Z');
+  assert.deepEqual(w.gh.writes(), []);
+});
+
+test('one tick over a board that needs every phase yields them in the spec order', async () => {
+  const w = world();
+  withTriggers(w);
+  boundsFrom(w);
+  w.state.boards[0]!.items.push(closedLongAgo(2));
+  // A Ready task Start launches.
+  w.state.boards[0]!.items.push(readyItem(3));
+  // A claimed item whose thread is idle past the limit: Stuck restarts it.
+  const item = w.state.item;
+  item.issue.body = '<!-- task: o/rfc/1 -->';
+  item.issue.assignees = ['agent-bot'];
+  item.fields.status = { name: 'In progress', updatedAt: READY_STAMP };
+  item.fields.attempt = { number: 1 };
+  item.fields.runPhase = { name: 'implement' };
+  item.fields.runThread = { text: 'thread-1' };
+  item.issue.linkedBranches = ['feat/1-greet'];
+  w.state.heads['feat/1-greet'] = 'sha-greet';
+  w.state.compare['feat/1-greet'] = {
+    aheadBy: 1,
+    files: [{ filename: 'openspec/changes/greet/proposal.md', status: 'added' }],
+    mergeBase: 'sha-base',
+  };
+  w.threads.set(
+    'thread-1',
+    fakeThread({
+      id: 'thread-1',
+      title: `${repo(w)}#1 attempt 1`,
+      branch: 'feat/1-greet',
+      status: 'idle',
+      activity: ['2026-12-13T05:00:00.000Z'],
+    }),
+  );
+  w.runs.set('run-old', {
+    id: 'run-old',
+    workflow: TASK_WORKFLOW,
+    key: `${repo(w)}#1 attempt 1 ready ${READY_STAMP}`,
+    title: `${repo(w)}#1 attempt 1`,
+    status: 'running',
+    tags: [boardUrl(w)],
+    startedAt: '2026-12-13T05:00:00.000Z',
+    end: null,
+  });
+  w.answers.agent = anyAgent((name) => {
+    if (name.includes('organize archive')) w.threads.get('thread-1')!.archived = true;
+    return { outcome: 'done', value: { done: true } };
+  });
+
+  const results = await driveOne(w, { trigger: 'timer' });
+
+  assert.deepEqual(results[0]?.phases, [
+    'preflight',
+    'read',
+    'repair',
+    'settle',
+    'read-again',
+    'identity-again',
+    'projects',
+    'end-of-board',
+    'reconcile',
+    'stuck',
+    'start',
+    'parked',
+    'missed-event',
+    'trigger',
+    'sweep',
+  ]);
+  // The phases really did their work: a restart was made and a Ready task was started.
+  assert.equal(results[0]?.restarts?.[0]?.outcome, 'restarted');
+  assert.ok(results[0]?.start?.started.some((line) => line.issue === `${repo(w)}#3`));
+  const source = await readFile(new URL('./tick.mts', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /Task \d+ replaces this/);
+});
+
+test('an ended board runs Repair, Settle and reconcile but no Start, no restart and no trigger check', async () => {
+  const w = world();
+  withTriggers(w);
+  boundsFrom(w);
+  // The close is older than the end of the board, which is over because its one milestone is closed.
+  w.state.boards[0]!.items.push(closedLongAgo(2));
+  w.state.item.issue.milestone = { number: 1, state: 'CLOSED' };
+  w.state.milestones[repo(w)] = [{ number: 1, title: 'M1', state: 'closed' }];
+  w.state.item.fields.status = { name: 'Done', updatedAt: READY_STAMP };
+  // A Ready task in the closed milestone; the closed claimed item's live thread would be restarted on a live board.
+  w.state.boards[0]!.items.push(readyItem(3, { issue: { milestone: { number: 1, state: 'CLOSED' } } }));
+  w.state.item.issue.state = 'CLOSED';
+  w.state.item.issue.closedAt = '2026-12-13T05:30:00Z';
+  w.state.item.fields.attempt = { number: 1 };
+  w.state.item.fields.runThread = { text: 'thread-1' };
+  w.state.item.fields.runPhase = { name: 'implement' };
+  w.state.item.issue.assignees = [];
+  w.threads.set(
+    'thread-1',
+    fakeThread({ id: 'thread-1', title: `${repo(w)}#1 attempt 1`, activity: ['2026-12-13T05:00:00.000Z'] }),
+  );
+
+  const results = await driveOne(w, { trigger: 'timer' });
+
+  assert.ok(results[0]?.phases.includes('end-of-board'));
+  assert.equal(results[0]?.phases.includes('start'), false);
+  assert.equal(results[0]?.phases.includes('stuck'), false);
+  assert.equal(results[0]?.phases.includes('trigger'), false);
+  assert.ok(results[0]?.phases.includes('repair'));
+  assert.ok(results[0]?.phases.includes('settle'));
+  assert.ok(results[0]?.phases.includes('reconcile'));
+  assert.equal(results[0]?.start, undefined);
+  assert.deepEqual(results[0]?.restarts, undefined);
+  assert.equal(w.runs.size, 0);
+});
+
+test('a whole-board gap gives no Start and no restart', async () => {
+  const w = world();
+  w.state.fields = w.state.fields.filter((field) => field.name !== 'Run thread');
+  // A dead claimed thread that the gate would restart when the board itself is sound.
+  const item = w.state.item;
+  item.issue.body = '<!-- task: o/rfc/1 -->';
+  item.issue.assignees = ['agent-bot'];
+  item.fields.status = { name: 'In progress', updatedAt: READY_STAMP };
+  item.fields.attempt = { number: 1 };
+  item.fields.runPhase = { name: 'implement' };
+  w.threads.set(
+    'thread-1',
+    fakeThread({ id: 'thread-1', title: `${repo(w)}#1 attempt 1`, activity: ['2026-12-13T05:00:00.000Z'] }),
+  );
+  w.runs.set('run-old', {
+    id: 'run-old',
+    workflow: TASK_WORKFLOW,
+    key: `${repo(w)}#1 attempt 1 ready ${READY_STAMP}`,
+    title: `${repo(w)}#1 attempt 1`,
+    status: 'running',
+    tags: [boardUrl(w)],
+    startedAt: '2026-12-13T05:00:00.000Z',
+    end: null,
+  });
+  w.state.boards[0]!.items.push(readyItem(2));
+
+  const results = await driveOne(w, { trigger: 'timer' });
+
+  assert.ok((results[0]?.gaps.join('\n') ?? '').includes('Run thread'));
+  // Start runs but starts nothing: the whole-board gap stops it and every restart.
+  assert.deepEqual(results[0]?.start?.started, []);
+  assert.deepEqual(
+    (results[0]?.restarts ?? []).filter((report) => report.outcome === 'restarted'),
+    [],
+  );
+  assert.equal(item.fields.attempt?.number, 1);
+  assert.equal(w.runs.size, 1);
+  assert.deepEqual(w.gh.writes(), []);
+});
+
+test('a missing keeper folder gives Start and no restart, with the gap reported', async () => {
+  const w = world();
+  w.store.values.delete(KEEPER_KEY);
+  w.state.readme = README.replace('conductor: server:env-1', 'conductor: server:env-1\nmaxParallel: 2');
+  const item = w.state.item;
+  item.issue.body = '<!-- task: o/rfc/1 -->';
+  item.issue.assignees = ['agent-bot'];
+  item.fields.status = { name: 'In progress', updatedAt: READY_STAMP };
+  item.fields.attempt = { number: 1 };
+  item.fields.runPhase = { name: 'implement' };
+  item.fields.runThread = { text: 'thread-1' };
+  w.threads.set(
+    'thread-1',
+    fakeThread({
+      id: 'thread-1',
+      title: `${repo(w)}#1 attempt 1`,
+      branch: 'feat/1-greet',
+      activity: ['2026-12-13T05:00:00.000Z'],
+    }),
+  );
+  w.runs.set('run-old', {
+    id: 'run-old',
+    workflow: TASK_WORKFLOW,
+    key: `${repo(w)}#1 attempt 1 ready ${READY_STAMP}`,
+    title: `${repo(w)}#1 attempt 1`,
+    status: 'running',
+    tags: [boardUrl(w)],
+    startedAt: '2026-12-13T05:00:00.000Z',
+    end: null,
+  });
+  w.state.boards[0]!.items.push(readyItem(2));
+
+  const results = await driveOne(w, { trigger: 'timer' });
+
+  assert.ok(results[0]?.phases.includes('start'));
+  assert.equal(results[0]?.phases.includes('stuck'), true);
+  assert.deepEqual(
+    results[0]?.start?.started.map((line) => line.issue),
+    [`${repo(w)}#2`],
+  );
+  assert.deepEqual(
+    (results[0]?.restarts ?? []).filter((report) => report.outcome === 'restarted'),
+    [],
+  );
+  assert.equal(item.fields.attempt?.number, 1);
+  const reported = [...(results[0]?.gaps ?? []), ...(results[0]?.notes ?? [])].join('\n');
+  assert.match(reported, /no keeper project/);
+});
+
+test('a webhook tick runs no trigger check', async () => {
+  const w = world();
+  withTriggers(w);
+  boundsFrom(w);
+  w.state.boards[0]!.items.push(closedLongAgo(2));
+  const request = { method: 'GET', headers: {}, query: {}, body: '' };
+  const driven = await driveBoard(w, [() => tick({ trigger: 'webhook', request }, 'run-1', w.deps)]);
+  const end = driven.scripts[0]?.end as RunEnd;
+  assert.equal(end.outcome, 'skipped');
+  assert.equal(
+    (w.store.values.get(`${TRIGGERS_PREFIX}${repo(w)}`) as { lastCheck?: string } | undefined)?.lastCheck,
+    undefined,
+  );
+});
+
+test('Store wiped: the next tick conducts the same board and writes nothing to GitHub', async () => {
+  const w = world();
+  withTriggers(w);
+  boundsFrom(w);
+  // Every cache entry of the previous tick is gone.
+  for (const key of [...w.store.values.keys()]) {
+    if (/^project-conductor\/(notice|webhook|triggers)\//.test(key)) w.store.values.delete(key);
+  }
+  const results = await driveOne(w, { trigger: 'timer' });
+  assert.deepEqual(
+    results.map((result) => result.board),
+    [boardUrl(w)],
+  );
+  assert.ok(results[0]?.phases.includes('preflight'));
+  assert.deepEqual(w.gh.writes(), []);
 });

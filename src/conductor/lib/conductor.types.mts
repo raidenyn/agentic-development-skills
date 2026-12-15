@@ -316,6 +316,91 @@ export interface Hook {
   secret?: string;
 }
 
+/** One `register-hook` run's report, which its command line prints and no thread ever sees. */
+export interface HookReport {
+  /** The repository the hook is for, `<owner>/<name>`. */
+  repo: string;
+  /** The hook this server owns, the owner's step it printed, or the refusal that wrote nothing. */
+  outcome: 'created' | 'updated' | 'reused' | 'owner-steps' | 'confirmed' | 'refused';
+  /** The id of the hook that was written or found. */
+  hookId?: number;
+  /** Another server's hook the command left alone; `--replace-hook <id>` names it. */
+  leftAlone?: number;
+  /** The owner's steps: the full hook URL, the content type, the events and the secret's origin. */
+  steps?: string[];
+  /** One line naming the outcome, or why nothing was written. */
+  reason?: string;
+}
+
+/** One repository's trigger bounds and its hook's owner-step state, kept in `project-conductor/triggers/<repo>`. */
+export interface TriggerEntry {
+  /** The time of the last trigger check that read the repository. */
+  lastCheck?: string;
+  /** The time this server first conducted a board holding the repository. */
+  firstConducted?: string;
+  /** The hook is an outstanding owner step, from `register-hook`'s owner steps until a check finds it right. */
+  ownerStep?: boolean;
+  /** The owner confirmed the hook and this server cannot read it: confirmed, not verified. */
+  confirmed?: boolean;
+}
+
+/** One finding of the trigger check, with the remedy the owner runs. */
+export interface TriggerFinding {
+  /** The repository the finding is about; null for the installed tick's own triggers. */
+  repo: string | null;
+  /** What the check found: fine, or the fault whose remedy the text names. */
+  state: 'ok' | 'missing' | 'differing' | 'unreadable' | 'owner-step' | 'unverified-origin';
+  /** One line naming the finding and its remedy. */
+  text: string;
+}
+
+/** The trigger check's report: one finding per repository and one for the installed tick's own triggers. */
+export interface TriggerReport {
+  board: string;
+  findings: TriggerFinding[];
+  /** What a `--repair` came to, as its line; absent when the owner asked for no repair. */
+  repaired?: string;
+  /** The re-registration commands a repair printed, one per repository of the board. */
+  notices: string[];
+}
+
+/** One close or merge of a board item, as the missed-event diagnosis reads it. */
+export interface ClosedEvent {
+  /** The repository, `<owner>/<name>`. */
+  repo: string;
+  /** The item, `<repo>#<n>`. */
+  item: string;
+  /** When the issue closed or its pull request merged, ISO. */
+  at: string;
+}
+
+/** One repository's bounds for the missed-event diagnosis. */
+export interface RepoBounds {
+  repo: string;
+  /** The time of the last accepted webhook delivery of its hook. */
+  lastDelivery?: string;
+  /** The time of the last trigger check that read it. */
+  lastCheck?: string;
+  /** The time this server first conducted a board holding it. */
+  firstConducted?: string;
+  /** Its hook is an outstanding owner step. */
+  ownerStep?: boolean;
+}
+
+/** What the missed-event diagnosis reads: the board's closes and merges, and each repository's bounds. */
+export interface TriggerRead {
+  events: ClosedEvent[];
+  repos: RepoBounds[];
+}
+
+/** The installed workflow files, as the trigger check reads them and a `--repair` installs them again. */
+export interface TriggerInstall {
+  /** The folder holding `project-conductor.mjs` and its `project-conductor/` folder. */
+  dir: string;
+  /** Installs the workflow files again; throws the refusal when it may not. */
+  reinstall?: () => Promise<string[]>;
+}
+
 /** One board as discovery names it: the URL the tick was given, its node id, its owner and number. */
 export interface BoardRef {
   url: string;
@@ -611,6 +696,8 @@ export interface TickCtx {
   reports?: RestartReport[];
   /** The lines this board's part reports besides the phases, such as an item Stuck skipped. */
   notes?: string[];
+  /** The repositories whose missed deliveries the diagnosis found, each once. */
+  missed?: string[];
 }
 
 /** One board item that is not an issue — a pull request or a draft item — with what a report needs to name it. */
@@ -1076,6 +1163,8 @@ export interface Deps {
   t3Home: string;
   /** The directory of the message templates. */
   templatesDir: string;
+  /** The installed workflow files, which the trigger check reads and a `--repair` installs again. */
+  installed?: TriggerInstall;
 }
 
 export type GuardOutcome =
@@ -1553,6 +1642,8 @@ export interface CliDeps {
   t3: Caller;
   env: NodeJS.ProcessEnv;
   home: string;
+  /** The folder the command runs in: a plain install verifies it as a T3 project. */
+  cwd: string;
   source: InstallSource;
   out: (s: string) => void;
   err: (s: string) => void;

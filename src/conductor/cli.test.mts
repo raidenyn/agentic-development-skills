@@ -39,6 +39,7 @@ async function setup(t: TestContext) {
     t3,
     env: {},
     home: '/nowhere',
+    cwd: '/nowhere',
     source,
     out: (s: string) => outs.push(s),
     err: (s: string) => errs.push(s),
@@ -840,4 +841,164 @@ test('status names the Ready planning item as skipped', async (t) => {
   w.state.item.issue.body = '<!-- task: o/rfc/7 -->\nGoal: greet.';
   assert.equal(await main(['status', '--board', BOARD], w.deps), 0);
   assert.match(w.outs.join('\n'), /- o\/r#7 \(planning item\)/);
+});
+
+// ---- Hook registration, the trigger check and the install (tasks.md 8.5 to 8.7) ----
+
+const HOOK_PATH = '/api/hooks/wf-project-conductor-tick.github/hook-token';
+const HOOK_ORIGIN = 'https://conductor.test';
+const BOARD_URL = 'https://github.com/users/u/projects/1';
+
+/** The t3 fake a register-hook and a trigger check need: the hook path, an empty store and an empty run list. */
+function hookCommands(): ReturnType<typeof fakeCaller> {
+  return fakeCaller([
+    [/^workflow hooks --json$/, { stdout: JSON.stringify([{ name: 'github', path: HOOK_PATH }]) }],
+    [/^workflow store list /, { stdout: '[]' }],
+    [/^workflow store set /, { stdout: '' }],
+    [/^workflow list /, { stdout: '[]' }],
+  ]);
+}
+
+/** Writes the webhook secret file and this server's environment id where the command reads them, under the test's home. */
+async function writeSecret(home: string): Promise<void> {
+  const path = join(home, '.t3/userdata/secrets/project-conductor-webhook');
+  await nodeFs.mkdir(join(home, '.t3/userdata/secrets'), { recursive: true });
+  await nodeFs.writeFile(path, 'ab'.repeat(32), { mode: 0o600 });
+  await nodeFs.writeFile(join(home, '.t3/userdata/environment-id'), 'env-1\n');
+}
+
+test('install outside a T3 project writes no keeper and names the remedy', async (t) => {
+  const s = await setup(t);
+  s.deps.cwd = '/not-a-project';
+  s.deps.t3 = fakeCaller([
+    [/^thread list --project /, { code: 1, stderr: 'No T3 Code project matches this folder' }],
+    [/^workflow list /, { stdout: '[]' }],
+    [/^workflow store list /, { stdout: '[]' }],
+  ]);
+  assert.equal(await main(['install', '--dir', s.target], s.deps), 0);
+  assert.match(s.outs.join('\n'), /install --project <folder>/);
+  assert.equal(await nodeFs.readFile(join(s.target, 'project-conductor/lib/a.mjs'), 'utf8'), 'a\n');
+  assert.equal(
+    s.deps.t3.calls.some((call) => call.startsWith('workflow store set project-conductor/keeper')),
+    false,
+  );
+});
+
+test('install --project with a folder t3 does not list refuses and writes nothing', async (t) => {
+  const s = await setup(t);
+  s.deps.t3 = fakeCaller([
+    [/^thread list --project /, { code: 1, stderr: 'No T3 Code project matches this folder' }],
+    [/^workflow list /, { stdout: '[]' }],
+    [/^workflow store list /, { stdout: '[]' }],
+  ]);
+  assert.equal(await main(['install', '--dir', s.target, '--project', '/not-a-project'], s.deps), 1);
+  assert.match(s.errs.join('\n'), /is not a T3 project/);
+  assert.deepEqual(await nodeFs.readdir(s.target), []);
+});
+
+test('Keeper folder set while a run is unfinished: only the keeper entry is replaced', async (t) => {
+  const s = await setup(t);
+  await main(['install', '--dir', s.target], s.deps);
+  const before = await nodeFs.readFile(join(s.target, 'project-conductor/lib/a.mjs'), 'utf8');
+  s.outs.length = 0;
+  s.deps.t3 = fakeCaller([
+    [/^thread list --project \/keeper --json$/, { stdout: '[]' }],
+    [/^workflow list /, { stdout: '[]' }],
+    [/^workflow store list /, { stdout: JSON.stringify([{ key: 'project-conductor/claim/r1' }]) }],
+    [/^workflow store set /, { stdout: '' }],
+  ]);
+  assert.equal(await main(['install', '--dir', s.target, '--project', '/keeper'], s.deps), 0);
+  assert.match(s.outs.join('\n'), /keeper project: \/keeper/);
+  assert.doesNotMatch(s.outs.join('\n'), /installed \d+ files/);
+  assert.deepEqual(
+    s.deps.t3.calls.filter((call) => call.startsWith('workflow store set')),
+    ['workflow store set project-conductor/keeper {"folder":"/keeper"}'],
+  );
+  assert.equal(await nodeFs.readFile(join(s.target, 'project-conductor/lib/a.mjs'), 'utf8'), before);
+});
+
+test('a busy install with a differing file refuses and leaves the keeper as it was', async (t) => {
+  const s = await setup(t);
+  await main(['install', '--dir', s.target], s.deps);
+  await nodeFs.writeFile(join(s.target, 'project-conductor/templates/start.md'), 'edited\n');
+  s.outs.length = 0;
+  s.errs.length = 0;
+  s.deps.t3 = fakeCaller([
+    [/^thread list --project \/keeper --json$/, { stdout: '[]' }],
+    [/^workflow list /, { stdout: '[]' }],
+    [/^workflow store list /, { stdout: JSON.stringify([{ key: 'project-conductor/claim/r1' }]) }],
+    [/^workflow store set /, { stdout: '' }],
+  ]);
+  assert.equal(await main(['install', '--dir', s.target, '--project', '/keeper'], s.deps), 1);
+  assert.match(s.errs.join('\n'), /project-conductor\/claim\/r1/);
+  assert.equal(
+    s.deps.t3.calls.some((call) => call.startsWith('workflow store set')),
+    false,
+  );
+});
+
+test('remove says the hooks and the secret file were kept', async (t) => {
+  const s = await setup(t);
+  await main(['install', '--dir', s.target], s.deps);
+  s.outs.length = 0;
+  assert.equal(await main(['remove', '--dir', s.target], s.deps), 0);
+  assert.match(s.outs.join('\n'), /hooks/);
+  assert.match(s.outs.join('\n'), /secret/);
+  assert.match(s.outs.join('\n'), /kept/);
+});
+
+test('register-hook creates this server hook, prints no secret, and records the origin', async (t) => {
+  const s = await setup(t);
+  s.state.readme = README;
+  s.state.repoHooks = {};
+  s.state.hookAccess['o/r'] = 'admin';
+  await writeSecret(s.tmp.dir);
+  s.deps.home = s.tmp.dir;
+  s.deps.t3 = hookCommands();
+  assert.equal(await main(['register-hook', '--board', BOARD_URL, 'o/r', '--origin', HOOK_ORIGIN], s.deps), 0);
+  const [hook] = s.state.repoHooks['o/r'] ?? [];
+  assert.equal(hook?.config.url, `${HOOK_ORIGIN}${HOOK_PATH}`);
+  assert.deepEqual(hook?.events, ['issues', 'pull_request']);
+  assert.equal(hook?.config.content_type, 'json');
+  assert.doesNotMatch(s.outs.join('\n'), /abab/);
+  assert.match(s.outs.join('\n'), /created the hook/);
+  const sets = s.deps.t3.calls.filter((call) => call.startsWith('workflow store set'));
+  assert.ok(
+    sets.includes('workflow store set project-conductor/webhook/origin {"origin":"https://conductor.test"}'),
+    sets.join('\n'),
+  );
+  assert.ok(sets.some((call) => call.startsWith('workflow store set project-conductor/triggers/o/r ')));
+});
+
+test('register-hook without --origin is refused and writes no hook', async (t) => {
+  const s = await setup(t);
+  s.state.readme = README;
+  s.state.hookAccess['o/r'] = 'admin';
+  await writeSecret(s.tmp.dir);
+  s.deps.home = s.tmp.dir;
+  s.deps.t3 = hookCommands();
+  assert.equal(await main(['register-hook', '--board', BOARD_URL, 'o/r'], s.deps), 2);
+  assert.deepEqual(s.state.repoHooks, {});
+});
+
+test('status --check-triggers prints the trigger check with its remedy', async (t) => {
+  const s = await setup(t);
+  s.state.readme = README;
+  s.state.hookAccess['o/r'] = 'none';
+  s.deps.t3 = hookCommands();
+  assert.equal(await main(['status', '--board', BOARD_URL, '--check-triggers'], s.deps), 0);
+  const out = s.outs.join('\n');
+  assert.match(out, /trigger check/);
+  assert.match(out, /register-hook/);
+  // The unattended check installs nothing.
+  assert.deepEqual(await nodeFs.readdir(s.target), []);
+});
+
+test('status --check-triggers --repair installs nothing for a board that does not name this server', async (t) => {
+  const s = await setup(t);
+  s.state.readme = '';
+  s.deps.t3 = hookCommands();
+  assert.equal(await main(['status', '--board', BOARD_URL, '--check-triggers', '--repair'], s.deps), 0);
+  assert.match(s.outs.join('\n'), /no longer names this server/);
+  assert.deepEqual(await nodeFs.readdir(s.target), []);
 });

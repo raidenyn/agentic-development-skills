@@ -5,6 +5,7 @@ import type { Caller, InstallFiles, InstallFs, InstallSource } from './conductor
 import { decodeJson, fail } from './github.mts';
 import { folderIsProject } from './keeper.mts';
 import { WORKFLOWS, claimEntries, t3Home, unfinishedRuns } from './server.mts';
+import { commandStore } from './store.mts';
 
 const FOLDER = 'project-conductor';
 const ENTRY_FILE = `${FOLDER}.mjs`;
@@ -15,6 +16,15 @@ const DEFINITION_FILE = /\.(ts|mts|js|mjs)$/;
 // The quotes sit inside the value, so no quote follows `from` in this source (the build's specifier scan).
 const ENTRY_SPECIFIER = "'./project-conductor/conductor.mjs'";
 const KEEPER_KEY = 'project-conductor/keeper';
+const CANCEL_PREFIX = 'project-conductor/cancel/';
+/** The store entries `remove` deletes: this server's caches; `run/` and `restart/` hold the owner's records. */
+const CACHE_PREFIXES = [
+  KEEPER_KEY,
+  'project-conductor/notice/',
+  'project-conductor/project/',
+  'project-conductor/webhook/',
+  'project-conductor/triggers/',
+];
 export const ENTRY = `// Installed by project-conductor. Do not edit.\nimport { definitions } from ${ENTRY_SPECIFIER};\nexport default definitions.map((definition) => T3.workflow(definition.name, definition.options(), definition.body()));\n`;
 
 /** `T3CODE_WORKFLOWS`, else `<T3 home>/workflows`; the variable must name a folder, not one definition file. */
@@ -72,13 +82,22 @@ async function oldRecord(base: string): Promise<string[]> {
   }
 }
 
-/** Unfinished runs of either workflow, then claim entries, each named; null when there are none. */
+/** The keys under one store prefix; a failed call throws, since a busy server must not read as idle. */
+async function storeKeys(t3: Caller, prefix: string): Promise<string[]> {
+  const entries = await commandStore(t3).entries(prefix);
+  if (!Array.isArray(entries)) throw new Error(`the store cannot be read: ${entries.failed}`);
+  return entries.map((entry) => entry.key);
+}
+
+/** Unfinished runs of either workflow, then claim and cancel entries, each named; null when there are none. */
 export async function refusal(t3: Caller): Promise<string | null> {
   const parts: string[] = [];
   const runs = await unfinishedRuns(t3, WORKFLOWS);
   if (runs.length > 0) parts.push(`unfinished runs: ${runs.join(', ')}`);
   const claims = await claimEntries(t3);
   if (claims.length > 0) parts.push(`claim entries in the store: ${claims.join(', ')}`);
+  const cancels = await storeKeys(t3, CANCEL_PREFIX);
+  if (cancels.length > 0) parts.push(`cancel entries in the store: ${cancels.join(', ')}`);
   return parts.length === 0 ? null : parts.join('; ');
 }
 
@@ -150,11 +169,29 @@ export async function check(
   return { missing, differing, extra };
 }
 
-/** Removes the entry, the folder and the record; refuses like `install`. */
-export async function remove(dir: string, t3: Caller): Promise<void> {
+/** Deletes this server's cache entries under every prefix, in key order, and answers the keys it deleted. */
+async function deleteCaches(t3: Caller): Promise<string[]> {
+  const deleted: string[] = [];
+  for (const prefix of CACHE_PREFIXES) {
+    for (const key of await storeKeys(t3, prefix)) {
+      const r = await t3(['workflow', 'store', 'delete', key]);
+      if (r.code !== 0) fail('t3 workflow store delete', r);
+      deleted.push(key);
+    }
+  }
+  return deleted;
+}
+
+/**
+ * Removes the entry, the folder and the record; refuses like `install`. It deletes this server's caches — the keeper
+ * folder, the notices, the project entries, the webhook observations and the trigger bounds — and keeps the `run/` and
+ * `restart/` records, which hold the owner's cancels, stops and takeovers. The GitHub hooks and the secret file stay.
+ */
+export async function remove(dir: string, t3: Caller): Promise<{ entries: string[] }> {
   await refuseIfBusy(t3);
   await nodeFs.rm(join(dir, ENTRY_FILE), { force: true });
   await nodeFs.rm(join(dir, FOLDER), { force: true, recursive: true });
+  return { entries: await deleteCaches(t3) };
 }
 
 /** The keeper folder a plain install keeps as it is, or null when none is recorded; a failed read is null too. */

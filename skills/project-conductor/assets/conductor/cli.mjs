@@ -7,9 +7,12 @@ import { realpathSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { commandCaller, decodeJson } from './lib/github.mjs';
-import { check, install, recordKeeper, remove, workflowsDir } from './lib/install.mjs';
+import { check, install, keeperEntry, recordKeeper, refusal, remove, workflowsDir } from './lib/install.mjs';
+import { folderIsProject } from './lib/keeper.mjs';
+import { hookReportText, registerHook } from './lib/hooks.mjs';
 import { runView, TICK_WORKFLOW, t3Home } from './lib/server.mjs';
 import { recordKey } from './lib/run-record.mjs';
+import { commandStore } from './lib/store.mjs';
 import {
   controlCheck,
   openQuestion,
@@ -19,11 +22,12 @@ import {
   tickResults,
   tickText,
 } from './lib/status.mjs';
+import { checkTriggers, triggerText } from './lib/triggers.mjs';
 import { handTickKey, restartLine } from './tick.mjs';
 import { openSecretFile, secretPath } from './lib/webhook.mjs';
 
 const USAGE =
-  'usage: cli.mjs install [--project <folder>] | check | remove [--dir <d>] | secret [--stdin] [--replace] | status --board <url> | tick --board <url> | start --board <url> --issue <owner/name#n> | answer <run id> [--choice <name> | --take-over] | cancel <run id> | resume <run id> | restart --board <url> <owner/name#n> attempt <n>';
+  'usage: cli.mjs install [--project <folder>] | check | remove [--dir <d>] | secret [--stdin] [--replace] | register-hook --board <url> <owner/name> --origin <url> [--replace-hook <id>] [--confirmed] | status --board <url> [--check-triggers [--repair]] | tick --board <url> | start --board <url> --issue <owner/name#n> | answer <run id> [--choice <name> | --take-over] | cancel <run id> | resume <run id> | restart --board <url> <owner/name#n> attempt <n>';
 const RESTART = 'If a run does not use the new code, restart the T3 server.';
 const GH_TIMEOUT_MS = 60_000;
 const T3_TIMEOUT_MS = 30_000;
@@ -54,11 +58,61 @@ async function recordProject(project, deps) {
   return 0;
 }
 
-async function runInstall(dir, deps, project) {
+/** Whether every installed file matches the source: the one case a `keeper`-only install may run while busy. */
+async function filesClean(dir, deps) {
+  const { missing, differing, extra } = await check(dir, deps.source);
+  return missing.length + differing.length + extra.length === 0;
+}
+
+/** Whether this folder is a T3 project; a failed check is no project, so the install goes on without a keeper. */
+async function isProject(t3, folder) {
+  try {
+    return await folderIsProject(t3, folder);
+  } catch {
+    return false;
+  }
+}
+
+/** A plain install's keeper: an existing entry stays; this folder is verified when none is; else the remedy is printed. */
+async function plainKeeper(deps) {
+  if ((await keeperEntry(deps.t3)) !== null) return;
+  if (await isProject(deps.t3, deps.cwd)) {
+    await recordProject(deps.cwd, deps);
+    return;
+  }
+  deps.out('no keeper project: run install --project <folder> in the folder T3 opens for this repository');
+}
+
+/** `install --project <folder>` is verified before it writes anything, so a bad folder refuses the whole install. */
+async function keeperInstall(dir, deps, project) {
   const upgrade = await exists(join(dir, 'project-conductor', 'install.json'));
+  const busy = await refusal(deps.t3);
+  if (busy !== null) {
+    // A later `--project` may replace the entry while a run or a claim is unfinished, but only when no file differs.
+    if (!(await filesClean(dir, deps))) {
+      deps.err(`refused: ${busy}`);
+      return 1;
+    }
+    return recordProject(project, deps);
+  }
+  if ((await recordProject(project, deps)) !== 0) return 1;
   const { written } = await install(dir, deps.source, deps.t3);
   deps.out(`installed ${written.length} files`);
-  if (project !== undefined && (await recordProject(project, deps)) !== 0) return 1;
+  if (upgrade) deps.out(RESTART);
+  return 0;
+}
+
+async function runInstall(dir, deps, project) {
+  if (project !== undefined) return keeperInstall(dir, deps, project);
+  const upgrade = await exists(join(dir, 'project-conductor', 'install.json'));
+  const busy = await refusal(deps.t3);
+  if (busy !== null) {
+    deps.err(`refused: ${busy}`);
+    return 1;
+  }
+  const { written } = await install(dir, deps.source, deps.t3);
+  deps.out(`installed ${written.length} files`);
+  await plainKeeper(deps);
   if (upgrade) deps.out(RESTART);
   return 0;
 }
@@ -340,6 +394,10 @@ function conductorDeps(deps) {
     nonce: () => deps.random().toString('hex'),
     t3Home: t3Home(deps.env, deps.home),
     templatesDir: deps.source.templatesDir,
+    installed: {
+      dir: workflowsDir(deps.env, deps.home),
+      reinstall: async () => (await install(workflowsDir(deps.env, deps.home), deps.source, deps.t3)).written,
+    },
   };
 }
 
@@ -403,6 +461,12 @@ async function runTick(values, deps, hint) {
   return tickResult(deps, board, runId);
 }
 
+/** The trigger check's lines, with the hook tokens redacted: only `register-hook`'s own output holds them. */
+function printTriggerCheck(deps, report) {
+  deps.out('trigger check:');
+  for (const line of triggerText(report)) deps.out(redactHookUrls(line));
+}
+
 /** `status`: one board's runs, parked and taken-over tasks, gaps, skipped items and refused deliveries. */
 async function runStatus(values, deps) {
   const board = values.board;
@@ -410,8 +474,41 @@ async function runStatus(values, deps) {
     deps.err(USAGE);
     return 2;
   }
+  if (values['check-triggers'] === true) {
+    const report = await checkTriggers(conductorDeps(deps), commandStore(deps.t3), board, {
+      repair: values.repair === true,
+    });
+    printTriggerCheck(deps, report);
+    return 0;
+  }
   deps.out(statusText(await readStatus(conductorDeps(deps), board)));
   return 0;
+}
+
+/** `register-hook`'s own standard output: the owner's steps when there are any, then the one line that says what came of it. */
+async function runRegisterHook(values, positionals, deps) {
+  const board = values.board;
+  const repo = positionals[1] ?? '';
+  const origin = typeof values.origin === 'string' ? values.origin : undefined;
+  const confirmed = values.confirmed === true;
+  const replace = values['replace-hook'];
+  if (typeof board !== 'string' || (origin === undefined && !confirmed)) {
+    deps.err(USAGE);
+    return 2;
+  }
+  if (replace !== undefined && (typeof replace !== 'string' || !/^[1-9][0-9]*$/.test(replace))) {
+    deps.err('--replace-hook needs the hook id');
+    return 2;
+  }
+  const report = await registerHook(conductorDeps(deps), commandStore(deps.t3), board, repo, {
+    origin,
+    replaceHook: typeof replace === 'string' ? Number(replace) : undefined,
+    confirmed,
+  });
+  // The full hook URL lives in these steps and nowhere else: they are the only output the redaction skips.
+  for (const line of report.steps ?? []) deps.out(line);
+  deps.out(hookReportText(report));
+  return report.outcome === 'refused' ? 1 : 0;
 }
 
 /** The choice an `answer` names: `--take-over`, `--choice <name>`, or none for the answer itself. */
@@ -478,6 +575,20 @@ async function runControl(command, values, positionals, deps) {
   return runAnswer(values, deps, runId);
 }
 
+/** The install, the check and the remove: the commands that write or read the installed folder. */
+async function dispatchFiles(command, values, deps) {
+  const dir = typeof values.dir === 'string' ? values.dir : workflowsDir(deps.env, deps.home);
+  if (command === 'install') {
+    return runInstall(dir, deps, typeof values.project === 'string' ? values.project : undefined);
+  }
+  if (command === 'check') return runCheck(dir, deps);
+  const { entries } = await remove(dir, deps.t3);
+  deps.out(`removed ${dir}`);
+  deps.out('the GitHub hooks and the webhook secret file were kept');
+  if (entries.length > 0) deps.out(`deleted this server's store entries: ${entries.join(', ')}`);
+  return 0;
+}
+
 async function dispatch(command, values, positionals, deps) {
   if (command === 'tick') return runTick(values, deps, false);
   if (command === 'start') return runTick(values, deps, true);
@@ -486,18 +597,13 @@ async function dispatch(command, values, positionals, deps) {
     return runControl(command, values, positionals, deps);
   }
   if (command === 'restart') return runRestart(values, positionals, deps);
+  if (command === 'register-hook') return runRegisterHook(values, positionals, deps);
   if (command === 'secret') return runSecret(values, deps);
   if (command !== 'install' && command !== 'check' && command !== 'remove') {
     deps.err(USAGE);
     return 2;
   }
-  const dir = typeof values.dir === 'string' ? values.dir : workflowsDir(deps.env, deps.home);
-  if (command === 'install')
-    return runInstall(dir, deps, typeof values.project === 'string' ? values.project : undefined);
-  if (command === 'check') return runCheck(dir, deps);
-  await remove(dir, deps.t3);
-  deps.out('removed');
-  return 0;
+  return dispatchFiles(command, values, deps);
 }
 
 const OPTIONS = {
@@ -509,6 +615,11 @@ const OPTIONS = {
   replace: { type: 'boolean' },
   choice: { type: 'string' },
   'take-over': { type: 'boolean' },
+  origin: { type: 'string' },
+  'replace-hook': { type: 'string' },
+  confirmed: { type: 'boolean' },
+  'check-triggers': { type: 'boolean' },
+  repair: { type: 'boolean' },
 };
 
 function parse(argv) {
@@ -548,6 +659,7 @@ function realCliDeps() {
     t3: commandCaller('t3', T3_TIMEOUT_MS),
     env: process.env,
     home: homedir(),
+    cwd: process.cwd(),
     source: {
       modulesDir: fileURLToPath(new URL('./', import.meta.url)),
       templatesDir: fileURLToPath(new URL('../../templates/', import.meta.url)),

@@ -13,7 +13,7 @@ import { start } from './lib/ready.mjs';
 import { parkedItems } from './lib/status.mjs';
 import { settle } from './lib/settle.mjs';
 import { boardKey, boardPool, canonicalBoard } from './lib/run-key.mjs';
-import { boardEnded as endOfBoard, readBoardEnd } from './lib/triggers.mjs';
+import { boardEnded as endOfBoard, checkTriggers, missedEvents, readBoardEnd, triggerRead } from './lib/triggers.mjs';
 import { accept, coalesce, isPost, readSecret, recordAccepted, refuse, verify } from './lib/webhook.mjs';
 
 /** What a hand tick's result says of a board that discovery does not list. */
@@ -431,8 +431,21 @@ function* parkedPhase(ctx, result) {
   return undefined;
 }
 
-/** Task 17 replaces this: the automatic trigger check of a timer tick that found a missed event. */
-export function* triggerCheck(_ctx) {}
+/** The automatic trigger check of a timer tick that found a missed event; its findings join the result's notes. */
+export function* triggerCheck(ctx) {
+  const check = yield* attempt(phaseName(ctx.board.ref.url, 'trigger'), (io) =>
+    checkTriggers(ctx.deps, io.store, ctx.board.ref.url, { repair: false }),
+  );
+  if (isFailure(check)) return check;
+  ctx.notes = [...(ctx.notes ?? []), ...check.findings.map((entry) => entry.text)];
+  // The unattended form's line, when the triggers are fine and only the deliveries are missing.
+  const wrong = check.findings.some((entry) => entry.repo !== null && entry.state !== 'ok');
+  if (!wrong) {
+    const missing = (ctx.missed ?? []).map((repo) => `deliveries missing for ${repo}: check its GitHub webhook`);
+    ctx.notes.push(...missing);
+  }
+  return undefined;
+}
 
 /** Whether the board has ended, read fresh; a failed read ends the board's part rather than ending the board. */
 export function* boardEnded(ctx) {
@@ -443,8 +456,13 @@ export function* boardEnded(ctx) {
   return endOfBoard(ctx.board, read.runs, { threads: new Map(read.threads), agent: read.agent });
 }
 
-/** Task 17 replaces this: whether a close or merge older than 10 minutes came after the last delivery of its hook. */
+/** Whether a close or merge older than 10 minutes came after the last delivery of its hook, and no bound explains it. */
 export function* missedEvent(ctx) {
-  const missed = yield* attempt(phaseName(ctx.board.ref.url, 'missed-event'), async () => false);
-  return missed === true;
+  const now = ctx.deps.now();
+  const missed = yield* attempt(phaseName(ctx.board.ref.url, 'missed-event'), async (io) =>
+    missedEvents(await triggerRead(io.store, ctx.board, now), now),
+  );
+  if (isFailure(missed)) return false;
+  ctx.missed = [...new Set(missed.map((entry) => entry.repo))];
+  return missed.length > 0;
 }
