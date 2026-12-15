@@ -24,8 +24,8 @@ Every code task is test-first: write the failing unit tests named by the spec sc
 - [x] 4.1 Admission, look, facts, branch and the close run's guard for planning items and plan items (D7, specs "Look before claiming", "Guard before every write and turn").
 - [x] 4.2 `item-run.mts`: the first turn, the routes in the phase `item`, the "Run thread" write with the issue already closed and Status Done, the check of its `done`; questions uncut, with `Resume in phase: plan.` (D7, specs "Item run", "Checks of a done result", "Owner question on the issue").
 - [x] 4.3 The owner's yes for a close: the consent question, an answer with and without a session, the notice, the new ask, the takeover; `cli.mjs answer` refuses an answer to it (D8).
-- [ ] 4.4 Restart of an item run, only in `plan`, in the restart run and in the tick; steps 12 to 14 with the issue closed, and a restarted close run that asks after its body write (specs "Restart run", "Planning items and plan items").
-- [ ] 4.5 The tick: remove the skips in Start, Repair, Stuck, the owner's restart command and the status; the owner table's first row for an item run in an agent turn, with the four tests of D7.
+- [x] 4.4 Restart of an item run, only in `plan`, in the restart run and in the tick; steps 12 to 14 with the issue closed, and a restarted close run that asks after its body write (specs "Restart run", "Planning items and plan items").
+- [x] 4.5 The tick: remove the skips in Start, Repair, Stuck, the owner's restart command and the status; the owner table's first row for an item run in an agent turn, with the four tests of D7.
 
 ## 5. Refresh
 
