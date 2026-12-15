@@ -937,14 +937,15 @@ test('a busy install with a differing file refuses and leaves the keeper as it w
   );
 });
 
-test('remove says the hooks and the secret file were kept', async (t) => {
+test('remove says the hooks and the secret file were kept, and the run and restart records too', async (t) => {
   const s = await setup(t);
   await main(['install', '--dir', s.target], s.deps);
   s.outs.length = 0;
   assert.equal(await main(['remove', '--dir', s.target], s.deps), 0);
-  assert.match(s.outs.join('\n'), /hooks/);
-  assert.match(s.outs.join('\n'), /secret/);
-  assert.match(s.outs.join('\n'), /kept/);
+  const out = s.outs.join('\n');
+  assert.match(out, /hooks/);
+  assert.match(out, /secret/);
+  assert.match(out, /kept the run\/ and restart\/ records/);
 });
 
 test('register-hook creates this server hook, prints no secret, and records the origin', async (t) => {

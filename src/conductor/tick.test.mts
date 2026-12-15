@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import {
@@ -1365,15 +1366,56 @@ test('a missing keeper folder gives Start and no restart, with the gap reported'
   assert.match(reported, /no keeper project/);
 });
 
-test('a webhook tick runs no trigger check', async () => {
+/** The webhook secret the gate reads, as `cli.mjs secret` leaves the file. */
+const WEBHOOK_SECRET = 'ab'.repeat(32);
+
+/** The secret file the gate verifies against. */
+function withWebhookSecret(w: BoardWorld): void {
+  w.deps.open = async () => ({
+    stat: async () => ({ isFile: true, uid: 0, mode: 0o600 }),
+    read: async () => Buffer.from(WEBHOOK_SECRET),
+    close: async () => {},
+  });
+}
+
+/** One signed, accepted `closed` delivery of `repo`, as GitHub posts it. */
+function closedDelivery(repo: string): { method: string; headers: Record<string, string>; body: string } {
+  const body = JSON.stringify({
+    action: 'closed',
+    issue: { closed_at: '2026-12-13T06:55:00Z' },
+    repository: { full_name: repo },
+  });
+  return {
+    method: 'POST',
+    body,
+    headers: {
+      'x-github-event': 'issues',
+      'x-github-delivery': 'delivery-1',
+      'x-github-hook-id': '1',
+      'x-hub-signature-256': `sha256=${createHmac('sha256', WEBHOOK_SECRET).update(body).digest('hex')}`,
+    },
+  };
+}
+
+test('a webhook tick conducts the board but runs no trigger check', async () => {
   const w = world();
   withTriggers(w);
+  withWebhookSecret(w);
   boundsFrom(w);
   w.state.boards[0]!.items.push(closedLongAgo(2));
-  const request = { method: 'GET', headers: {}, query: {}, body: '' };
+  const delivery = closedDelivery(repo(w));
+  const request = { method: delivery.method, headers: delivery.headers, query: {}, body: delivery.body };
   const driven = await driveBoard(w, [() => tick({ trigger: 'webhook', request }, 'run-1', w.deps)]);
-  const end = driven.scripts[0]?.end as RunEnd;
-  assert.equal(end.outcome, 'skipped');
+  const end = driven.scripts[0]?.end as Extract<RunEnd, { results: BoardResult[] }>;
+  // The delivery passed the gate, so the board is really conducted: not skipped, with the board's own phases.
+  assert.equal(end.outcome, 'completed', JSON.stringify(end));
+  assert.equal(end.results.length, 1);
+  assert.ok(end.results[0]?.phases.includes('preflight'), end.results[0]?.phases.join(', '));
+  assert.ok(end.results[0]?.phases.includes('read'));
+  // A webhook tick runs neither the diagnosis nor the check, and the hook token stays out of the result.
+  assert.equal(end.results[0]?.phases.includes('missed-event'), false);
+  assert.equal(end.results[0]?.phases.includes('trigger'), false);
+  assert.equal(JSON.stringify(end).includes('hook-token'), false);
   assert.equal(
     (w.store.values.get(`${TRIGGERS_PREFIX}${repo(w)}`) as { lastCheck?: string } | undefined)?.lastCheck,
     undefined,

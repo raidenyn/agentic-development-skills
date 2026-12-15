@@ -162,6 +162,59 @@ test('Hook of another server with the same hook name: left alone, reported, and 
   assert.equal(hooksOf(w)[0]?.url, `${ORIGIN}${PATH}`);
 });
 
+test('a hook of the same name on another token is left alone, and the named id is replaced', async () => {
+  const w = world();
+  withSecret(w);
+  withHook(w, { ...right(), url: `${ORIGIN}${PATH.replace('hook-token', 'old-token')}` });
+  const report = await register(w);
+  assert.equal(report.outcome, 'refused');
+  assert.equal(report.leftAlone, 7);
+  assert.match(report.reason ?? '', /--replace-hook 7/);
+  assert.equal(hooksOf(w).length, 1);
+  assert.deepEqual(w.gh.writes(), []);
+  // The owner names the old hook: it is updated in place into this server's hook, and no second one appears.
+  const replaced = await register(w, { replaceHook: 7 });
+  assert.equal(replaced.outcome, 'updated');
+  assert.equal(hooksOf(w).length, 1);
+  assert.equal(hooksOf(w)[0]?.url, `${ORIGIN}${PATH}`);
+  assert.equal(hooksOf(w)[0]?.id, 7);
+});
+
+test('the right hook beside another hook of this name: neither is created or changed', async () => {
+  const w = world();
+  withSecret(w);
+  w.state.repoHooks[repo(w)] = [
+    {
+      id: 3,
+      name: 'web',
+      active: true,
+      events: ['issues', 'pull_request'],
+      config: { url: `${ORIGIN}${PATH}`, content_type: 'json' },
+    },
+    {
+      id: 7,
+      name: 'web',
+      active: true,
+      events: ['issues', 'pull_request'],
+      config: { url: `${ORIGIN}${PATH.replace('hook-token', 'old-token')}`, content_type: 'json' },
+    },
+  ];
+  const report = await register(w);
+  assert.equal(report.outcome, 'refused');
+  assert.equal(report.leftAlone, 7);
+  assert.match(report.reason ?? '', /remove that hook on GitHub/);
+  assert.deepEqual(w.gh.writes(), []);
+  assert.equal(w.state.repoHooks[repo(w)]?.[0]?.secret, undefined);
+  // Naming the stray hook does not make a duplicate of this server's hook either.
+  const named = await register(w, { replaceHook: 7 });
+  assert.equal(named.outcome, 'refused');
+  assert.deepEqual(w.gh.writes(), []);
+  assert.deepEqual(
+    hooksOf(w).map((hook) => hook.id),
+    [3, 7],
+  );
+});
+
 test('Admin whose write is refused: the owner steps are printed', async () => {
   const w = world();
   withSecret(w);
@@ -184,6 +237,22 @@ test('--confirmed is refused when the agent can read the hooks and finds the hoo
   assert.match(report.reason ?? '', /not right/);
   assert.equal(w.store.values.get(`${TRIGGERS_PREFIX}${repo(w)}`), undefined);
 });
+
+for (const { name, over } of [
+  { name: 'inactive', over: { active: false } },
+  { name: 'wrong events', over: { events: ['push'] } },
+  { name: 'wrong content type', over: { contentType: 'form' } },
+]) {
+  test(`--confirmed is refused when the readable hook has ${name}`, async () => {
+    const w = world();
+    withHook(w, { ...right(), ...over });
+    const report = await register(w, { origin: undefined, confirmed: true });
+    assert.equal(report.outcome, 'refused');
+    assert.match(report.reason ?? '', /not right/);
+    // Nothing is confirmed and no owner step is cleared.
+    assert.equal(w.store.values.get(`${TRIGGERS_PREFIX}${repo(w)}`), undefined);
+  });
+}
 
 test('--confirmed without admin is accepted as the owner confirmation, not verified', async () => {
   const w = world();

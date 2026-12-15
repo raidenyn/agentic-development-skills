@@ -235,7 +235,8 @@ test('Right path, wrong origin: the check reports it as differing, with register
   const finding = report.findings.find((entry) => entry.repo === repoOf(w));
   assert.equal(finding?.state, 'differing');
   assert.match(finding?.text ?? '', /register-hook/);
-  assert.match(finding?.text ?? '', /another origin/);
+  assert.match(finding?.text ?? '', /another origin or token/);
+  assert.equal((finding?.text ?? '').includes('hook-token'), false);
 });
 
 test('a repository with no hook at all is reported as missing, with register-hook as the remedy', async () => {
@@ -245,7 +246,9 @@ test('a repository with no hook at all is reported as missing, with register-hoo
   const report = await check(w);
   const finding = report.findings.find((entry) => entry.repo === repoOf(w));
   assert.equal(finding?.state, 'missing');
-  assert.match(finding?.text ?? '', /no hook posts to this server's path/);
+  assert.match(finding?.text ?? '', /no hook posts to this server/);
+  // The hook token stays out of every finding, since the tick journals them and copies them into its result.
+  assert.equal(JSON.stringify(report.findings).includes('hook-token'), false);
 });
 
 test('with no origin recorded the check compares the path and reports the origin as not verified', async () => {
@@ -360,6 +363,18 @@ test('events that do not count: a fresh close, one within 120 seconds of a deliv
   );
   // A repository the bounds never saw decides nothing this tick.
   assert.deepEqual(missedEvents({ events, repos: [] }, NOW), []);
+});
+
+test('two events on one item: one before the last check does not hide a later undelivered one', () => {
+  const events = [
+    { repo: 'a/repo', item: 'a/repo#5', at: '2026-12-13T06:10:00.000Z' },
+    { repo: 'a/repo', item: 'a/repo#5', at: '2026-12-13T06:40:00.000Z' },
+  ];
+  const repos = [{ repo: 'a/repo', lastCheck: '2026-12-13T06:30:00.000Z', firstConducted: '2026-12-13T05:00:00.000Z' }];
+  // The issue's close arrived, a linked pull request merged later with no delivery: the later event is still missed.
+  assert.deepEqual(missedEvents({ events, repos }, NOW), [{ repo: 'a/repo', item: 'a/repo#5' }]);
+  // The other order decides the same, and the item is named once.
+  assert.deepEqual(missedEvents({ events: [...events].reverse(), repos }, NOW), [{ repo: 'a/repo', item: 'a/repo#5' }]);
 });
 
 test('the unattended form changes nothing on GitHub or in the installation', async () => {

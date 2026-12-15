@@ -54,6 +54,12 @@ export function pathOf(url) {
   }
 }
 
+/** The path up to and including its last slash: the hook's name, without the token the last segment holds. */
+export function hookNamePath(path) {
+  const cut = path.lastIndexOf('/');
+  return cut === -1 ? path : path.slice(0, cut + 1);
+}
+
 /** The full URL the owner's hook must post to: the given origin, without its trailing slashes, and this server's path. */
 export function intendedUrl(origin, path) {
   return `${origin.replace(/\/+$/, '')}${path}`;
@@ -164,17 +170,24 @@ async function confirmHook(deps, store, repo, path, origin) {
       reason: 'the owner confirmed it and this server cannot read the hooks, so it is not verified',
     };
   }
+  const sameName = hooks.filter((hook) => hookNamePath(pathOf(hook.url)) === hookNamePath(path));
   const found =
     origin === null
       ? hooks.find((hook) => pathOf(hook.url) === path)
       : hooks.find((hook) => hook.url === intendedUrl(origin, path));
   if (found === undefined) {
-    const other = hooks.find((hook) => pathOf(hook.url) === path);
     const why =
-      other === undefined
-        ? `no hook posts to this server's path ${path}`
-        : `the hook posts to another origin, not ${origin ?? 'the recorded one'}`;
+      sameName.length > 0
+        ? 'its hook posts to another origin or token, not this server'
+        : 'no hook posts to this server';
     return { repo, outcome: 'refused', reason: `the hook of ${repo} is not right: ${why}` };
+  }
+  if (!hookIsRight(found)) {
+    return {
+      repo,
+      outcome: 'refused',
+      reason: `the hook of ${repo} is not right: it is not active with the events issues and pull_request and content type json`,
+    };
   }
   await recordTrigger(store, repo, { ownerStep: false, confirmed: false });
   return { repo, outcome: 'confirmed', hookId: found.id ?? undefined, reason: 'the hook is right' };
@@ -222,6 +235,16 @@ function leftAlone(repo, other) {
   };
 }
 
+/** This server's hook beside another hook with its name: both are left alone, and the owner is told what to remove. */
+function besideMine(repo, other) {
+  return {
+    repo,
+    outcome: 'refused',
+    leftAlone: other.id ?? undefined,
+    reason: `this server's hook exists beside another hook with its name (${other.id}); remove that hook on GitHub and run again`,
+  };
+}
+
 /** The create, or the update of the hook the owner named with `--replace-hook`. */
 async function createHookFor(deps, store, board, repo, origin, path, other, secret) {
   const intended = intendedUrl(origin, path);
@@ -249,9 +272,19 @@ async function writeHookFor(deps, store, board, repo, origin, path, replaceHook)
     return ownerSteps(store, board, repo, path, origin, `this server may not read the hooks of ${repo}`);
   }
   const value = secret.secret.toString('utf8');
-  const mine = hooks.find((hook) => hook.url === intendedUrl(origin, path));
-  if (mine !== undefined) return reuseOrUpdate(deps, store, board, repo, origin, path, mine, value);
-  const other = hooks.find((hook) => pathOf(hook.url) === path);
+  const intended = intendedUrl(origin, path);
+  const name = hookNamePath(path);
+  // A hook of this server's name on another origin or with another token counts as this name's hook: the path's
+  // last segment is the token, and a reinstall can change it.
+  const sameName = hooks.filter((hook) => hookNamePath(pathOf(hook.url)) === name);
+  const mine = sameName.find((hook) => hook.url === intended);
+  const others = sameName.filter((hook) => hook.url !== intended);
+  if (mine !== undefined && others.length === 0) {
+    return reuseOrUpdate(deps, store, board, repo, origin, path, mine, value);
+  }
+  // While another hook of this name exists, neither this server's hook nor a new one is created or changed.
+  if (mine !== undefined && others.length > 0) return besideMine(repo, others[0]);
+  const other = others.find((hook) => hook.id === replaceHook) ?? others[0];
   if (other !== undefined && other.id !== replaceHook) return leftAlone(repo, other);
   return createHookFor(deps, store, board, repo, origin, path, other, value);
 }

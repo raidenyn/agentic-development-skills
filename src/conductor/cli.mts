@@ -609,6 +609,7 @@ async function dispatchFiles(command: string, values: Values, deps: CliDeps): Pr
   if (command === 'check') return runCheck(dir, deps);
   const { entries } = await remove(dir, deps.t3);
   deps.out(`removed ${dir}`);
+  deps.out("kept the run/ and restart/ records, which hold the owner's cancels, stops and takeovers");
   deps.out('the GitHub hooks and the webhook secret file were kept');
   if (entries.length > 0) deps.out(`deleted this server's store entries: ${entries.join(', ')}`);
   return 0;

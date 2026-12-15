@@ -18,6 +18,7 @@ import type {
 } from './conductor.types.mts';
 import {
   hookIsRight,
+  hookNamePath,
   hookPath,
   intendedUrl,
   lastDelivery,
@@ -165,13 +166,12 @@ function unreadableFinding(repo: string, board: string, confirmed: boolean): Tri
   );
 }
 
-/** A repository with no hook posting to this server's path, or with one on another origin. */
+/** A repository with no hook posting to this server's path, or with one on another origin or token. */
 function missingFinding(repo: string, board: string, hooks: Hook[], path: string): TriggerFinding {
-  const other = hooks.find((hook) => pathOf(hook.url) === path);
+  const name = hookNamePath(path);
+  const other = hooks.find((hook) => hookNamePath(pathOf(hook.url)) === name);
   const why =
-    other === undefined
-      ? `no hook posts to this server's path ${path}`
-      : `its hook has this server's path on another origin`;
+    other === undefined ? 'no hook posts to this server' : `its hook posts to another origin or token, not this server`;
   const state = other === undefined ? 'missing' : 'differing';
   return finding(repo, state, `${repo}: ${why}; ${registerRemedy(board, repo)}`);
 }
@@ -379,13 +379,14 @@ export function missedEvents(read: TriggerRead, now: Date): { repo: string; item
   for (const event of read.events) {
     const key = `${event.repo}\u0000${event.item}`;
     if (seen.has(key)) continue;
-    seen.add(key);
     const bounds = read.repos.find((entry) => entry.repo === event.repo);
     if (bounds === undefined || bounds.ownerStep === true) continue;
     if (!after(now.toISOString(), event.at, MISSED_MS)) continue;
     if (!after(event.at, bounds.lastDelivery, NEAR_DELIVERY_MS)) continue;
     if (!after(event.at, bounds.lastCheck)) continue;
     if (!after(event.at, bounds.firstConducted)) continue;
+    // The first event that counts marks the item seen; an earlier one that did not count must not hide a later one.
+    seen.add(key);
     missed.push({ repo: event.repo, item: event.item });
   }
   return missed;
