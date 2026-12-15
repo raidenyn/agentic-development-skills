@@ -16,7 +16,8 @@ In a workflow run the sections below replace these parts of the conductor-run pr
 - the stops that wait for the owner, the owner question of the task's Start section, [Ask the owner](../SKILL.md#ask-the-owner) with its issue comments and label, and going on after the owner's answer;
 - the owner question of a failed follow-up write;
 - the telling apart and routing of messages in a conductor run ([care-github.md#routing](care-github.md#routing));
-- in a restarted attempt, the watch, care entry and care report of the apply instruction (its handling of an archived change still holds), and the waiting of the clean-worktree check.
+- in a restarted attempt, the watch, care entry and care report of the apply instruction (its handling of an archived change still holds), and the waiting of the clean-worktree check;
+- the conductor run's care wait after its care items, the `item-closed` hand-off of item and close runs, and the refresh message's check for a reported plan.
 
 As a general rule, every phase report, care report, care entry, pull request watch, foreground checks wait, owner question by issue comment, label or `waiting` hand-off, and wait for an owner's message in the thread is replaced by the matching step result.
 
@@ -48,9 +49,9 @@ The apply instruction writes the mark with phase `implement`, by the `run='<Run>
 
 ## Every agent step ends with one result
 
-Every turn that is an agent step of the run (the start, apply, answer and continue messages) ends with exactly one step result, given with `t3_submit_output`. The result rules at the end of the message hold the exact JSON; the four kinds are:
+Every turn that is an agent step of the run (the start, apply, planning, close, care, answer and continue messages) ends with exactly one step result, given with `t3_submit_output`. The result rules at the end of the message hold the exact JSON; the four kinds are:
 
-- `done`: `{"kind":"done","phase":"plan","head":"<sha>"}` when the planning files are pushed, and `{"kind":"done","phase":"implement","head":"<sha>","pullRequest":"<url>"}` when the implement phase ends, the head being the pushed sha with all 40 characters;
+- `done`: `{"kind":"done","phase":"plan","head":"<sha>"}` when the planning files are pushed, `{"kind":"done","phase":"implement","head":"<sha>","pullRequest":"<url>"}` when the implement phase ends, `{"kind":"done","phase":"care","head":"<sha>"}` when a care turn ends, and `{"kind":"done","phase":"item"}` when an item run ends, the head being the pushed sha with all 40 characters;
 - `question`: `{"kind":"question","text":"<the question>"}`, with `"parked":"<the reason of the Parked line>"` added for a parked task;
 - `waiting`: `{"kind":"waiting","for":"<what you wait for>"}`;
 - `stopped`: `{"kind":"stopped","reason":"<why>"}`.
@@ -59,7 +60,7 @@ When the mark exists, first record the hand-off of the result's kind: `step-done
 
 The run's engine sends two correction prompts: "Your turn ended without an accepted result… call `t3_submit_output` now" when a turn gave no result, and "The result you submitted does not fit: <reason>… call `t3_submit_output` again with a corrected result" when it rejected one. They carry no `Run:` line and still belong to the run. Answer one by recording the hand-off and submitting the result, with no other work.
 
-Two turns return no result and record nothing: the turn that only signals a finished wait (see [No report and no watch](#no-report-and-no-watch)), and the reply to the fresh-session message.
+Two turns return no result and record nothing: the turn that only signals a finished wait (see [No report and no watch](#no-report-and-no-watch)), and the reply to the fresh-session message. The turn of a refresh message ([Refresh](#refresh)) is a third: it returns no result and records nothing.
 
 When the stop hook blocks a turn end, record the hand-off and, when no result was given in this turn, give the step result.
 
@@ -70,6 +71,7 @@ Send no phase report and no care report, make no care entry, and call no `watch_
 - **Background work.** To wait for a background command or subagent of yours, return `waiting` for it. When all of that work has ended and its notice wakes the thread, only run the signal command of the result rules, `t3 workflow signal --workflow project-conductor-task --channel <channel> '<json>'`, copied with that turn's channel and JSON, and end the turn: no other work and no result. The run then sends a continue message.
 - **Checks.** To wait for the pull request's checks, return `{"kind":"waiting","for":"checks"}`. The run watches them and sends a continue message.
 - **End of implement.** The implement phase ends with `done` when the pull request is ready and auto-merge is armed or cannot be armed.
+- **Care turns.** A care turn ([Care turns](#care-turns)) sends no care report and makes no care entry either.
 
 ## Questions
 
@@ -80,7 +82,7 @@ Ask the owner by returning `question`; never wait for the owner inside a turn. P
 
 Then return the `question` result. Where the decision policy says to ask as `task-run` says, a workflow run returns `question` as well. The issue copy and the label `blocked` that the policy's Ask row names for a conductor run are not made by the thread; the run makes them.
 
-**Reset.** Every message of the run that starts task work (an answer, a continue message, the apply message) first sets `handoff` and `question` back to `null`, before the work. The answer and continue messages do it with the reset command of [run-mark.md](run-mark.md), the one that starts `reset=null;`; the apply message does it with its rewrite of the mark. Before that reset, a continue message is checked as the answer is (below): its `Run:` line equals the mark's `run` and its `Launch key:` line the mark's `launchKey`; when either differs, change nothing, the run mark included (record no hand-off), and return `stopped` with the reason.
+**Reset.** Every message of the run that starts task work (an answer, a continue message, the apply message) first sets `handoff` and `question` back to `null`, before the work. The answer and continue messages do it with the reset command of [run-mark.md](run-mark.md), the one that starts `reset=null;`; the apply message does it with its rewrite of the mark. A care message first sets both to `null` too, as [Care turns](#care-turns) says. Before that reset, a continue message is checked as the answer is (below): its `Run:` line equals the mark's `run` and its `Launch key:` line the mark's `launchKey`; when either differs, change nothing, the run mark included (record no hand-off), and return `stopped` with the reason.
 
 **The answer.** Before changing anything, check that the answer message is the run's: its `Run:` line equals the mark's `run`, and its `Launch key:` line equals the mark's `launchKey`. When either differs, change nothing, the run mark included (record no hand-off), and return `stopped` with the reason. Otherwise reset the mark, and record the answer: add it to the question's brainstorm entry, as [Answer](ask-owner-github.md#answer) step 5 says. Post no answer comment and change no label. Then go on in the phase. When the answer says the owner took the task over, record the answer, do no further task work, record `step-stopped` and return `{"kind":"stopped","reason":"taken over"}`.
 
@@ -95,8 +97,56 @@ Do task work only on a message of the run: one whose `Run:` line equals the mark
 - **A person's message**, also the owner's and also one that quotes a run's message, starts no task work: reply once that the owner controls this task from the board thread or the Workflows page, and end the turn with no result.
 - **A host notice** that your waited work ended is handled as [No report and no watch](#no-report-and-no-watch) says.
 - **The fresh-session message**, with its `Run:` and `Switch:` lines, is queued by the run's switcher, and the host may show it as a person's. Answer it by its form, whatever its role: reply `ready`, call no tool and give no result. The run confirms it from its side.
+- **A refresh message** is accepted by its form, whatever its role, as [Refresh](#refresh) says; it is neither an instruction nor the owner's answer.
 
 Where the agent's provider does not show a message's role, the `Run:` line, matched against the mark's `run` after the first message, is the only check.
+
+## Care turns
+
+A care message of the run starts a care turn in the same thread, in the phase `care`. It first sets `handoff` and `question` back to `null` with the reset command of [run-mark.md](run-mark.md), rereads `finalize` in `openspec/schemas/superspec/schema.yaml`, brings its worktree to the branch's remote head before any other work, and then handles every case the message names by the items of [A care turn](care-github.md#a-care-turn), with the differences below. It sends no care report and calls no watch ([No report and no watch](#no-report-and-no-watch)).
+
+**The worktree.** Before any other local work, bring the worktree to the remote head with this fence; `branch` is its only input, and it prints `up to date`, `fast-forward`, `rebased` or `conflict`:
+
+```sh
+branch='<branch>'
+git fetch --no-tags --quiet origin "$branch" >/dev/null
+remote="origin/$branch"
+if [ "$(git rev-parse HEAD)" = "$(git rev-parse "$remote")" ]; then
+  echo "up to date"
+elif [ -z "$(git rev-list --max-count=1 "$remote..HEAD")" ]; then
+  git merge --ff-only "$remote" >/dev/null
+  echo "fast-forward"
+elif git merge-base --is-ancestor "$remote" HEAD; then
+  echo "up to date"
+else
+  if git rebase --rebase-merges "$remote" >/dev/null; then
+    echo "rebased"
+  else
+    git rebase --abort >/dev/null 2>&1
+    echo "conflict"
+  fi
+fi
+```
+
+It fetches the branch, fast-forwards when the worktree has no commit of its own, and otherwise rebases only its unpushed commits onto the remote head with `--rebase-merges`, so local merges stay merges and no pushed commit changes; the branch is never merged into itself. On a conflict it aborts the rebase, leaves the worktree unchanged and prints `conflict`; return a `question` about the conflict, as [Questions](#questions) says, with nothing pushed.
+
+**Auto-merge.** The care turn turns auto-merge off, and reads it back, before its first push and when it finds it on for a head that is not covered ([A covered head](care-github.md#a-covered-head)). It never turns auto-merge on: the run does. It writes no entry line; the fix attempts and their bound, the ready gate, the head review with its `Head review:` line and the trust rule for comments hold as written in [care-github.md](care-github.md).
+
+**The result.** Return `done` with the remote head, `{"kind":"done","phase":"care","head":"<40-char>"}` (the remote head with all 40 characters), only when no fix and no review result is left unpushed. When the ready gate does not hold yet only because checks of the pushed head still run, return `done` and do not wait for them. A `question`, `waiting` or `stopped` result is given as [Questions](#questions) and [Plain stops](#plain-stops) say, with `step-question`, `step-waiting` or `step-stopped` recorded first as [Every agent step ends with one result](#every-agent-step-ends-with-one-result) says.
+
+## Item runs
+
+In a workflow run a planning item runs as [Item run](item-run.md) says and a plan item as [Close run](close-run.md) says, with the mark in phase `plan`; the thread sends no phase report. The thread posts no question or answer comment and changes no label; the copy in `00-plan.md` stays the thread's. Every stop or question for the owner is returned as `question`, and every plain stop as `stopped` ([Questions](#questions), [Plain stops](#plain-stops)). In place of `item-closed` the thread records `step-done` by [run-mark.md](run-mark.md) and returns `{"kind":"done","phase":"item"}`, in the same cases in which `item-closed` is recorded, and in no other. The result takes no head and no pull request; the run reads the issue's state.
+
+In a close run the text returned for a `Close question:` or `Close check:` has that line as its first line and holds everything [close-run.md](close-run.md) "Close run: the question" asks for, uncut. An answer is a yes only when the answer message holds `Answered on the Workflows page: yes` and the answer is an unambiguous agreement. With `Answered on the Workflows page: no`, the answer is never a yes: the thread closes nothing, follows any other instruction in the answer as [close-run.md](close-run.md) "Close run: answers" says, and asks again. "Close run: restart" of [close-run.md](close-run.md) holds as written, also its yes taken from the issue, because the run posts no answer that did not count.
+
+## Refresh
+
+A refresh message is accepted by its form: it names Review refresh, its `Run:` line equals the mark's `run`, its `Launch key:` equals the mark's `launchKey`, and it holds `Phase: plan` and `Review model:`, whatever role the host shows. It is neither an instruction nor the owner's answer. A message that fails this form is not accepted: change nothing and end the turn.
+
+Act on it as "Review refresh in planning" and "Review refresh: reviewer and listing" ([Review refresh](../SKILL.md#review-refresh)) and, for an item run, [item-run.md](item-run.md) step 11 say, when the mark's `phase` is `plan`; a message that arrives before this run's mark is written is handled right after the mark is written. When the plan is finished (`handoff` is `step-done`) change nothing and end the turn. When the mark's `phase` is not `plan`, or the `Run:` line or `Launch key:` line differs, change nothing and end the turn. A refresh can change only the reviewer.
+
+As a turn of its own it leaves `handoff` as it is, does no other work, returns no result and ends the turn. A host that shows the message inside a working turn lets that turn's work go on, with its own result. A refresh message is neither the owner's answer nor a signal; it runs no answer handshake.
 
 ## One pull request and follow-ups
 

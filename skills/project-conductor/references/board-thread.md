@@ -42,7 +42,7 @@ Pick a delimiter line that the owner's text does not contain (for example `ANSWE
 ## How one message becomes one command
 
 - The owner names a task and asks to start, restart or check it: `status`, then `start` or `restart`. Name the issue as `<owner>/<name>#<n>` and a restart's attempt as a whole number of 2 or more.
-- The owner answers a question: `answer <run id>` with the owner's words, not your own. A question offers its own choices: pass one only when the owner names that choice, and never pick one for them.
+- The owner answers a question: `answer <run id>` with the owner's words, not your own. A question offers its own choices: pass one only when the owner names that choice, and never pick one for them. An answer to a close question is given on the Workflows page, and this thread never relays it: send the owner to the Workflows page and run no `answer` for that answer (`cli.mjs answer` refuses it with the same pointer; `--take-over` stays allowed).
 - The owner asks for the run id of a task or its question: `status` gives the run id and its state. A run list holds no question text: the question is in the notice, on the issue as the agent's comment, or on the run's page in Workflows, and `answer <run id>` is the control.
 - The owner says "stop" or "carry on" about a run: `cancel <run id>` or `resume <run id>`.
 - The owner says "run one now": `tick --board <url>`.

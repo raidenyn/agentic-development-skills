@@ -287,7 +287,7 @@ Step 9's "ask where they keep tasks" is the tracker the planning item is on, thr
 
 ### Milestone close
 
-Close step 5's "Tell the person the result. When they agree" is the close run's question in its thread and the owner's yes there, recorded on the plan item and in `00-plan.md`. A "not checked" entry of step 1, a carry-forward of RFC-required work without an approved follow-up RFC (step 4), and a coverage entry that needs a real device or account are gaps named in that question: a close run never parks, and the home devices are not tried. Step 6's next milestone, and whether its planning item would become ready, or that the RFC is fully built, go into the question and the thread's last message. Only the session that owns the run checks and asks; a child returns its findings.
+Close step 5's "Tell the person the result. When they agree" is the close run's question in its thread and the owner's yes there, recorded on the plan item and in `00-plan.md`. A "not checked" entry of step 1, a carry-forward of RFC-required work without an approved follow-up RFC (step 4), and a coverage entry that needs a real device or account are gaps named in that question: a close run never parks, and the home devices are not tried. Step 6's next milestone, and whether its planning item would become ready, or that the RFC is fully built, go into the question and the thread's last message. Only the session that owns the run checks and asks; a child returns its findings. In a workflow run the owner's yes is the answer message that holds `Answered on the Workflows page: yes`; a yes from another route closes nothing and asks again. A session without the run mark keeps the owner's agreement as before.
 
 ## Output
 
