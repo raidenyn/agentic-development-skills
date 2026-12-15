@@ -1,6 +1,6 @@
 import { checkImplementDone, checkPlanDone } from './lib/advance.mts';
 import { rereadIssue } from './lib/board.mts';
-import { factsOp, holdChannel, judgeLook, NO_SLOT, ownedOp, readLook } from './lib/claim.mts';
+import { factsOp, holdChannel, judgeLook, NO_SLOT, ownedOp, readLook, TAKEN_OVER } from './lib/claim.mts';
 import { readLedger } from './lib/ledger.mts';
 import { agent, ask, named, owned, prWait, skip, step, stopRun, wait, within } from './lib/ops.mts';
 import { readBlocked } from './lib/owner.mts';
@@ -40,6 +40,7 @@ import {
   pullNumber,
   restartModelHeld,
   routeResult,
+  seenOf,
   settle,
   settled,
   stoppedReason,
@@ -47,7 +48,6 @@ import {
   TURN_TIMEOUT,
   turnEnded,
   turnResult,
-  type PauseAnswer,
 } from './turns.mts';
 import type {
   AgentOutcome,
@@ -58,6 +58,7 @@ import type {
   DoneResult,
   Io,
   Op,
+  PauseAnswer,
   Phase,
   PlanCheck,
   PrRef,
@@ -198,7 +199,16 @@ function* switchGuardHeld(
     const name = h === 0 ? `guard-switch-${k}` : `guard-switch-${k}-${h}`;
     const done = [...s.done];
     const g = yield* step(name, async (io) =>
-      switchGuard(deps, facts, done, k, threadId, runId, { ledger: await readLedger(io.store, runId) }),
+      switchGuard(
+        deps,
+        facts,
+        done,
+        k,
+        threadId,
+        runId,
+        { ledger: await readLedger(io.store, runId) },
+        { io, runId, seen: seenOf(s) },
+      ),
     );
     if (g.kind !== 'hold') return g;
     yield* wait({
@@ -214,6 +224,7 @@ function* switchGuardHeld(
 function* switchAttempt(s: RunState, k: number): Generator<Op, SwitchAttempt, unknown> {
   const g = yield* switchGuardHeld(s, k);
   if (g.kind === 'merged') return yield* settle(s, g.url, g.number, null);
+  if (g.kind === 'taken-over') return yield* stopRun(s.runId, TAKEN_OVER, 'takeover');
   if (g.kind !== 'ready') return yield* stopRun(s.runId, g.reason, g.kind === 'gap' ? 'switch-failed' : 'guard');
   const out = yield* switcher(s, k, g);
   const route = afterSwitcher(out as AgentOutcome<SwitchResult>);
@@ -248,6 +259,7 @@ function* applyGuarded(
     const g = yield* guardTurn(s, { brief: 'apply', head, change, confirmed: s.confirmed!, first });
     if ((g.kind === 'turn' || g.kind === 'reswitch') && s.cutoff === null) s.cutoff = g.cutoff;
     if (g.kind === 'merged') return yield* settle(s, g.url, g.number, null);
+    if (g.kind === 'taken-over') return yield* stopRun(s.runId, TAKEN_OVER, 'takeover');
     if (g.kind === 'fail') return yield* stopRun(s.runId, g.reason, 'guard');
     if (g.kind === 'turn') {
       return yield* agent({
@@ -265,11 +277,17 @@ function* applyGuarded(
 
 /** `phase-care`: written or skipped gives true; a guard that finds `pr` merged settles; anything else stops. */
 function* phaseCare(s: RunState, pr: PrRef): Generator<Op, true | RunEnd, unknown> {
-  const r = yield* owned(ownedOp('phase-care', 'phase-care', s.facts!, [...s.done], s.deps));
+  const r = yield* owned(
+    ownedOp('phase-care', 'phase-care', s.facts!, [...s.done], s.deps, undefined, {
+      runId: s.runId,
+      seen: seenOf(s),
+    }),
+  );
   if (isDone(r)) {
     s.done.push({ t: 'phase-care' });
     return true;
   }
+  if (r.action === 'taken-over') return yield* stopRun(s.runId, r.detail, 'takeover');
   if (r.action !== 'merged') return yield* stopRun(s.runId, r.detail, 'guard');
   if (r.detail !== String(pr.number))
     return yield* stopRun(s.runId, `the merged pull request #${r.detail} is not #${pr.number}`, 'check-failed');
@@ -411,6 +429,7 @@ function* afterPlanTurn(s: RunState, out: AgentOutcome<unknown>): Generator<Op, 
 function* planTurn(s: RunState): Generator<Op, RunEnd, unknown> {
   s.turn = 1;
   const g = yield* guardTurn(s, { brief: 'start' });
+  if (g.kind === 'taken-over') return yield* stopRun(s.runId, TAKEN_OVER, 'takeover');
   if (g.kind !== 'turn') return yield* stopRun(s.runId, guardStop(g), 'guard');
   const out = yield* agent(planTurnOp(s, g));
   return yield* afterPlanTurn(s, out);
@@ -664,6 +683,7 @@ function* restartPlanTurn(s: RunState): Generator<Op, RunEnd, unknown> {
   s.turn = 1;
   const g = yield* restartFirstGuard(s, () => ({ brief: 'start' }));
   if (endedGuard(g)) return g;
+  if (g.kind === 'taken-over') return yield* stopRun(s.runId, TAKEN_OVER, 'takeover');
   if (g.kind !== 'turn') return yield* stopRun(s.runId, guardStop(g), 'guard');
   const out = yield* agent(planTurnOp(s, g));
   return yield* afterRestartTurn(s, out);
@@ -687,6 +707,7 @@ function* restartApplyTurn(s: RunState): Generator<Op, RunEnd, unknown> {
   const g = yield* restartFirstGuard(s, () => restartApplySpec(s));
   if (endedGuard(g)) return g;
   if (g.kind === 'merged') return yield* settle(s, g.url, g.number, null);
+  if (g.kind === 'taken-over') return yield* stopRun(s.runId, TAKEN_OVER, 'takeover');
   if (g.kind === 'reswitch') return yield* stopRun(s.runId, MODEL_CHANGED, 'switch-failed');
   if (g.kind !== 'turn') return yield* stopRun(s.runId, guardStop(g), 'guard');
   const held = yield* restartModelHeld(s, g);

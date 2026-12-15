@@ -3,17 +3,20 @@ import { test } from 'node:test';
 import type { FakePr } from '../../tests/support/conductor/fake-github.mts';
 import {
   BRANCH,
+  careWorld,
   CLOCK,
   type Driven,
   driveWorld,
   HEAD,
   implementDone,
   planDone,
+  RUN_ID,
   type RunWorld,
   type Script,
   switchOk,
   switchWorld,
 } from '../../tests/support/conductor/fake-driver.mts';
+import { patchRecord, readRecord } from './lib/run-record.mts';
 import type { AgentOutcome, Op } from './lib/conductor.types.mts';
 
 const CLAIM = [
@@ -319,4 +322,33 @@ test('a head moved at check-1 stops the run before any switch or write', async (
   assert.deepEqual(d.names, [...PLAN, 'stop-record']);
   assert.equal(stopped(d), 'the branch head is not the reported head');
   assert.equal(w.gh.writes().length, WRITES_AT_RUN_THREAD);
+});
+
+test('a takeover recorded between check-<t> and guard-switch-1 gives no switcher, no configured thread and no Run phase write', async () => {
+  const w = switchWorld();
+  const first = await driveWorld(w, script({}, 'guard-switch-1'));
+  assert.deepEqual(first.names, PLAN);
+  const writes = w.gh.writes();
+  await patchRecord(w.keys, RUN_ID, { takeover: true });
+  const d = await driveWorld(w, script({}, undefined), first.journal);
+  assert.deepEqual(d.names, [...PLAN, 'guard-switch-1', 'stop-record']);
+  assert.equal(opNamed(d, 'switch-1'), undefined);
+  assert.ok(!d.names.includes('phase-implement'));
+  assert.deepEqual(w.gh.writes(), writes);
+  assert.equal((await readRecord(w.keys, RUN_ID))?.stopCode, 'takeover');
+});
+
+test('a takeover recorded before phase-care gives no write', async () => {
+  const w = careWorld();
+  const first = await driveWorld(w, script({}, 'phase-care'));
+  assert.ok(first.names.includes('check-2'));
+  assert.ok(!first.names.includes('phase-care'));
+  const writes = w.gh.writes();
+  await patchRecord(w.keys, RUN_ID, { takeover: true });
+  const d = await driveWorld(w, script({}, 'never'), first.journal);
+  assert.deepEqual(d.names.slice(-2), ['phase-care', 'stop-record']);
+  assert.ok(d.names.includes('check-2'));
+  assert.deepEqual(w.gh.writes(), writes);
+  assert.equal(w.state.item.fields.runPhase?.name, 'implement');
+  assert.equal((await readRecord(w.keys, RUN_ID))?.stopCode, 'takeover');
 });

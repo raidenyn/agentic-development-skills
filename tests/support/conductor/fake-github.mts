@@ -113,7 +113,16 @@ export interface FakeBoardState {
   projectId: string;
   readme: string;
   fields: BoardField[];
-  repo: { nameWithOwner: string; owner: string; defaultBranch: string; push: boolean; admin: boolean };
+  repo: {
+    nameWithOwner: string;
+    owner: string;
+    defaultBranch: string;
+    push: boolean;
+    admin: boolean;
+    allowSquashMerge?: boolean;
+    allowMergeCommit?: boolean;
+    allowRebaseMerge?: boolean;
+  };
   login: string;
   /** The `updatedAt` of a single select value the fake writes. */
   now: string;
@@ -752,6 +761,9 @@ const repoInfo = (s: FakeBoardState): object => ({
   default_branch: s.repo.defaultBranch,
   owner: { login: s.repo.owner },
   permissions: { push: s.repo.push, admin: s.repo.admin },
+  allow_squash_merge: s.repo.allowSquashMerge ?? true,
+  allow_merge_commit: s.repo.allowMergeCommit ?? true,
+  allow_rebase_merge: s.repo.allowRebaseMerge ?? true,
 });
 const userInfo = (s: FakeBoardState): object => ({ login: s.login });
 
@@ -964,6 +976,54 @@ function issueComment(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answ
   list.push({ id, author: s.login, body: String(m[3]), createdAt: s.now });
   s.issueComments[key] = list;
   return `https://github.com/${m[2]}/issues/${m[1]}#issuecomment-${id}`;
+}
+
+// ---- care writes ----
+
+/** `gh api -X PUT repos/<repo>/pulls/<n>/update-branch -f expected_head_sha=<head>`: refuses a moved head. */
+function updateBranch(s: FakeBoardState, a: string[], m: RegExpExecArray): Answer {
+  if (!sameRepo(s, m[1]!)) return NOT_FOUND();
+  const pr = s.prs.find((p) => p.number === Number(m[2]));
+  if (pr === undefined) return NOT_FOUND();
+  const head = ghPr(s, pr).headRefOid as string;
+  if (fieldArg(a, 'expected_head_sha') !== head) {
+    return new Exit(1, 'gh: Head branch was modified. Review and try again. (HTTP 422)');
+  }
+  return { message: 'Updating pull request', url: pr.url };
+}
+
+/** `gh pr merge <n> --repo <repo> --auto --<method> --match-head-commit <head>`. */
+function prMergeAuto(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer {
+  if (!sameRepo(s, m[2]!)) return NOT_FOUND();
+  const pr = s.prs.find((p) => p.number === Number(m[1]));
+  if (pr === undefined) return NOT_FOUND();
+  if (pr.state !== 'OPEN') return new Exit(1, `gh: Pull request #${pr.number} is ${pr.state}`);
+  const head = ghPr(s, pr).headRefOid as string;
+  if (m[4] !== head) return new Exit(1, 'gh: Head branch was modified. Review and try again. (HTTP 422)');
+  pr.autoMergeRequest = { enabledAt: s.now };
+  return { message: 'Auto-merge enabled' };
+}
+
+/** `gh pr merge <n> --repo <repo> --disable-auto`. */
+function prMergeOff(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer {
+  if (!sameRepo(s, m[2]!)) return NOT_FOUND();
+  const pr = s.prs.find((p) => p.number === Number(m[1]));
+  if (pr === undefined) return NOT_FOUND();
+  pr.autoMergeRequest = null;
+  return { message: 'Auto-merge disabled' };
+}
+
+/** `gh pr edit <n> --repo <repo> --add-reviewer <login>`: the author cannot be requested as reviewer. */
+function prEditReviewer(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer {
+  if (!sameRepo(s, m[2]!)) return NOT_FOUND();
+  const pr = s.prs.find((p) => p.number === Number(m[1]));
+  if (pr === undefined) return NOT_FOUND();
+  const reviewer = m[3]!;
+  if (reviewer === pr.author.login) {
+    return new Exit(1, 'gh: Reviews may only be requested from collaborators in a repository. (HTTP 422)');
+  }
+  pr.reviewRequests = [...(pr.reviewRequests ?? []), { login: reviewer }];
+  return { message: `Review requested from ${reviewer}` };
 }
 
 // ---- writes ----
@@ -1241,6 +1301,30 @@ const TABLE: Entry[] = [
     match: /^issue comment (\d+) --repo (\S+) --body ([\s\S]*)$/,
     writes: true,
     answer: issueComment,
+  },
+  {
+    name: 'update-branch',
+    match: /^api -X PUT repos\/(\S+\/\S+)\/pulls\/(\d+)\/update-branch -f expected_head_sha=(\S+)$/,
+    writes: true,
+    answer: updateBranch,
+  },
+  {
+    name: 'pr-merge-auto',
+    match: /^pr merge (\d+) --repo (\S+) --auto --(squash|merge|rebase) --match-head-commit (\S+)$/,
+    writes: true,
+    answer: prMergeAuto,
+  },
+  {
+    name: 'pr-merge-off',
+    match: /^pr merge (\d+) --repo (\S+) --disable-auto$/,
+    writes: true,
+    answer: prMergeOff,
+  },
+  {
+    name: 'pr-edit-reviewer',
+    match: /^pr edit (\d+) --repo (\S+) --add-reviewer (\S+)$/,
+    writes: true,
+    answer: prEditReviewer,
   },
 ];
 

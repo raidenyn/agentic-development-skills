@@ -1,6 +1,6 @@
 // Generated from src/conductor/turns.mts by scripts/build.mts. Do not edit.
 import { issueState, mergedIdentity, VIEW_FIELDS, viewPullRequest } from './lib/advance.mjs';
-import { assignOp, holdChannel, NO_SLOT, ownedOp, turnGuard } from './lib/claim.mjs';
+import { assignOp, holdChannel, NO_SLOT, ownedOp, TAKEN_OVER, turnGuard } from './lib/claim.mjs';
 import { emptyLedger, patchQuestion, readLedger, readQuestion, recordQuestion } from './lib/ledger.mjs';
 import { agent, ask, owned, prWait, skip, sleep, step, stopRun, wait } from './lib/ops.mjs';
 import {
@@ -74,16 +74,31 @@ export function newState(input, runId, deps) {
 
 export const isDone = (r) => r.action === 'write' || r.action === 'skip';
 
+/** The takeover comment ids a run matches: null for an ordinary run, the restart payload's list for a restart. */
+export function seenOf(s) {
+  return s.restart === null ? null : (s.restart.takeoversSeen ?? []);
+}
+
+/** The owned writes after the claim that a taken-over attempt refuses before writing. */
+function takeoverRuleOf(s, t) {
+  return t === 'phase-implement' || t === 'phase-care' || t === 'run-thread'
+    ? { runId: s.runId, seen: seenOf(s) }
+    : undefined;
+}
+
 /** One owned transition: a write or a skip makes it done; anything else stops the run. */
 export function* transition(s, name, t, value) {
   const done = [...s.done];
   const op =
     t === 'assign'
       ? assignOp(name, s.facts, done, s.deps, ordinaryOf(s.input))
-      : ownedOp(name, t, s.facts, done, s.deps, value);
+      : ownedOp(name, t, s.facts, done, s.deps, value, takeoverRuleOf(s, t));
   if (t === 'run-thread' && value !== undefined) op.runRecord = { threadId: value };
   const r = yield* owned(op);
-  if (!isDone(r)) return r.detail === NO_SLOT ? yield* skip(r.detail) : yield* stopRun(s.runId, r.detail, 'guard');
+  if (!isDone(r)) {
+    if (r.action === 'taken-over') return yield* stopRun(s.runId, r.detail, 'takeover');
+    return r.detail === NO_SLOT ? yield* skip(r.detail) : yield* stopRun(s.runId, r.detail, 'guard');
+  }
   s.done.push(value === undefined ? { t } : { t, value });
   return null;
 }
@@ -121,7 +136,22 @@ export function* guardOnce(s, spec, token, current = null) {
   const done = [...s.done];
   const name = token === undefined ? `guard-${t}-${g}` : `guard-${t}-${g}-${token}`;
   return yield* step(name, async (io) => {
-    const outcome = await turnGuard(s.deps, facts, done, base, spec, { ledger: await guardLedgerOf(s, io) }, current);
+    const takeover = {
+      io,
+      runId: s.runId,
+      seen: seenOf(s),
+      ...(token !== undefined && current !== null ? { own: true } : {}),
+    };
+    const outcome = await turnGuard(
+      s.deps,
+      facts,
+      done,
+      base,
+      spec,
+      { ledger: await guardLedgerOf(s, io) },
+      current,
+      takeover,
+    );
     // The fresh first guard has the exact model and cutoff of the pending launch. Persist them before yielding the
     // agent op; a replay with no launch can prove again, but a replay with a thread must not replace either value.
     if (token !== undefined && current === null && outcome.kind === 'turn' && outcome.cutoff !== null) {
@@ -152,7 +182,9 @@ export function* guardTurn(s, spec) {
 }
 
 export function guardStop(g) {
-  return g.kind === 'fail' ? g.reason : `the turn guard answered ${g.kind}`;
+  if (g.kind === 'fail') return g.reason;
+  if (g.kind === 'taken-over') return TAKEN_OVER;
+  return `the turn guard answered ${g.kind}`;
 }
 
 /** The engine's failure reason, cut to 500 characters. */
@@ -196,6 +228,7 @@ export function* guardedTurn(s, spec, guardCode = 'guard') {
   s.turn += 1;
   const g = yield* guardTurn(s, spec);
   if (g.kind === 'merged') return yield* settle(s, g.url, g.number, null);
+  if (g.kind === 'taken-over') return yield* stopRun(s.runId, TAKEN_OVER, 'takeover');
   if (g.kind !== 'turn') return yield* stopRun(s.runId, guardStop(g), guardCode);
   const ended = yield* restartModelHeld(s, g);
   if (ended !== null) return ended;
@@ -213,8 +246,6 @@ export function* nextTurn(s, phase, spec) {
   const out = yield* guardedTurn(s, spec);
   return turnEnded(out) ? out : yield* turnResult(s, phase, out);
 }
-
-/** What the question route needs of the run: its claim, the board and the ask number its steps are named by. */
 
 /** The question comment's own guarded step: what was posted, and the comment's id and marker state in the ledger. */
 function* questionCommentStep(ctx, target, q, foreign) {
@@ -283,8 +314,6 @@ function* questionNoticeStep(ctx, q, post, label) {
     }
   });
 }
-
-/** What the handshake left behind: why the label's ownership was lost, when it was, and the label state it recorded. */
 
 /** Steps 1 to 5: record the question, read the labels, post the comment, write `blocked`, then the notice. */
 function* questionHandshake(ctx, q) {
@@ -378,7 +407,11 @@ function* questionGuard(s, phase, q, n) {
     const name = g === 1 ? `guard-question-${n}` : `guard-question-${n}-${g}`;
     const done = [...s.done];
     const outcome = yield* step(name, async (io) =>
-      turnGuard(s.deps, s.facts, done, briefBase(s), spec, { ledger: await readLedger(io.store, s.runId) }),
+      turnGuard(s.deps, s.facts, done, briefBase(s), spec, { ledger: await readLedger(io.store, s.runId) }, null, {
+        io,
+        runId: s.runId,
+        seen: seenOf(s),
+      }),
     );
     if (outcome.kind !== 'hold') return outcome;
     yield* wait({
@@ -395,6 +428,7 @@ export function* questionRoute(s, phase, q) {
   const n = ++s.ask;
   const g = yield* questionGuard(s, phase, q, n);
   if (g.kind === 'merged') return yield* settle(s, g.url, g.number, null);
+  if (g.kind === 'taken-over') return yield* stopRun(s.runId, TAKEN_OVER, 'takeover');
   if (g.kind !== 'turn') return yield* stopRun(s.runId, guardStop(g), 'guard');
   const ctx = { deps: s.deps, runId: s.runId, board: s.input.board, facts: s.facts, phase, ask: n };
   const a = yield* routeQuestion(ctx, q);
@@ -414,7 +448,7 @@ export function* questionRoute(s, phase, q) {
   if (!takeover) return yield* nextTurn(s, phase, spec);
   yield* acceptedTakeover(s);
   const out = yield* guardedTurn(s, spec, 'takeover');
-  return turnEnded(out) ? out : yield* stopRun(s.runId, 'taken over by the owner', 'takeover');
+  return turnEnded(out) ? out : yield* stopRun(s.runId, TAKEN_OVER, 'takeover');
 }
 
 /**
@@ -428,8 +462,6 @@ export function* acceptedTakeover(s) {
   const target = { board: s.input.board, repo, issue };
   yield* step('takeover-comment', () => postTakeover(deps, target, agent, attempt, s.runId));
 }
-
-/** The owner's answer to a pause: going on, the stop choice, or none at all. */
 
 export const answerOf = (a) => (a === null ? 'withdrawn' : a.choice === GO_ON ? 'go-on' : 'stop');
 

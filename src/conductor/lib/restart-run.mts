@@ -7,7 +7,17 @@ import {
   removeLabel,
   remoteHead,
 } from './board.mts';
-import { claimedBranches, factsOf, holdChannel, NO_SLOT, ownedOp, readAdmission, restartReason } from './claim.mts';
+import {
+  claimedBranches,
+  factsOf,
+  holdChannel,
+  NO_SLOT,
+  ownedOp,
+  readAdmission,
+  restartReason,
+  TAKEN_OVER,
+  takenOverFor,
+} from './claim.mts';
 import { CommandError, decodeJson, fail, isNotFound } from './github.mts';
 import { decodeLedger, emptyLedger, ledgerKey, readLedger } from './ledger.mts';
 import { loadTemplates, render } from './messages.mts';
@@ -637,30 +647,40 @@ const HOLD_TIMEOUT = '24 hours';
  * The guard before each of steps 12 to 14: while `restartLabel` is `held`, another account's change of `blocked` makes
  * it `foreign`, and the guard then holds outside the pool while the label is on the issue.
  */
-function* restartGuard(ctx: RestartCtx, k: number): Generator<Op, void, unknown> {
+function* restartGuard(ctx: RestartCtx, k: number): Generator<Op, boolean, unknown> {
   for (let h = 1; ; h++) {
     const name = h === 1 ? `restart-guard-${k}` : `restart-guard-${k}-${h}`;
-    const outcome = yield* step<{ kind: 'go' | 'hold' }>(name, async (io) => {
+    const outcome = yield* step<{ kind: 'go' | 'hold' | 'taken-over' }>(name, async (io) => {
+      const takeover = { io, runId: ctx.runId, seen: ctx.restart.takeoversSeen ?? [] };
+      if (await takenOverFor(ctx.deps, takeover, ctx.facts)) return { kind: 'taken-over' };
       const ledger = await guardLedger(ctx.deps, ctx.facts, ctx.restart, io.store, ctx.runId);
       if (ledger?.restartLabel !== 'foreign') return { kind: 'go' };
       const labels = await readAllLabels(ctx.deps.gh, ctx.facts.repo, ctx.facts.issue).catch(() => null);
       return labels === null || labels.includes(BLOCKED) ? { kind: 'hold' } : { kind: 'go' };
     });
-    if (outcome.kind === 'go') return;
+    if (outcome.kind === 'taken-over') {
+      yield* stopRun(ctx.runId, TAKEN_OVER, 'takeover');
+      return false;
+    }
+    if (outcome.kind === 'go') return true;
     const waitName = h === 1 ? `hold-restart-guard-${k}` : `hold-restart-guard-${k}-${h}`;
     yield* wait({ name: waitName, channel: holdChannel(ctx.runId), timeout: HOLD_TIMEOUT });
   }
 }
 
 /** Step 12: the thread id in "Run thread", as an owned write whose guard reads the established transitions as done. */
-function* restartThread(ctx: RestartCtx, thread: string): Generator<Op, void, unknown> {
+function* restartThread(ctx: RestartCtx, thread: string): Generator<Op, boolean, unknown> {
   const done: Done[] = ctx.established.map((t) => ({ t }));
-  const op = ownedOp('restart-thread', 'run-thread', ctx.facts, done, ctx.deps, thread);
+  const op = ownedOp('restart-thread', 'run-thread', ctx.facts, done, ctx.deps, thread, {
+    runId: ctx.runId,
+    seen: ctx.restart.takeoversSeen ?? [],
+  });
   // The record keeps the thread as the ordinary transitions do, so a recovery reads it without the ledger.
   op.runRecord = { threadId: thread };
   const written = yield* owned(op);
-  if (written.action === 'write' || written.action === 'skip') return;
-  yield* stopRun(ctx.runId, written.detail, 'guard');
+  if (written.action === 'write' || written.action === 'skip') return true;
+  yield* stopRun(ctx.runId, written.detail, written.action === 'taken-over' ? 'takeover' : 'guard');
+  return false;
 }
 
 /**
@@ -668,10 +688,10 @@ function* restartThread(ctx: RestartCtx, thread: string): Generator<Op, void, un
  * own guard; a refused guard stops the run and writes nothing of the steps after it.
  */
 export function* finishRestart(ctx: RestartCtx, thread: string): Generator<Op, void, unknown> {
-  yield* restartGuard(ctx, 1);
-  yield* restartThread(ctx, thread);
-  yield* restartGuard(ctx, 2);
+  if (!(yield* restartGuard(ctx, 1))) return;
+  if (!(yield* restartThread(ctx, thread))) return;
+  if (!(yield* restartGuard(ctx, 2))) return;
   yield* completionComment(ctx, thread);
-  yield* restartGuard(ctx, 3);
+  if (!(yield* restartGuard(ctx, 3))) return;
   yield* labelDecision(ctx);
 }

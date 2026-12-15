@@ -7,6 +7,8 @@ import type {
   CareRemark,
   CareRound,
   CareState,
+  CareWrite,
+  FreshCare,
 } from './conductor.types.mts';
 
 const HEAD_REVIEW = 'head-review';
@@ -230,4 +232,19 @@ export function decideCare(read: CareRound, s: CareState): CareAction {
     if (action !== null) return action;
   }
   return waitAction(read, s, open);
+}
+
+/** Whether a care write's own condition still holds on the fresh read: same head, open, and the write's own fields. */
+export function writeCondition(write: CareWrite, read: CareRead, fresh: FreshCare): boolean {
+  if (fresh.state !== 'OPEN' || fresh.head !== read.head) return false;
+  switch (write) {
+    case 'update':
+      return fresh.behindBy !== null && fresh.behindBy > 0 && !fresh.draft && fresh.mergeable === 'MERGEABLE';
+    case 'arm':
+      return !fresh.autoMerge && !fresh.draft && fresh.mergeable === 'MERGEABLE';
+    case 'auto-off':
+      return fresh.autoMerge;
+    case 'reviewer':
+      return true;
+  }
 }

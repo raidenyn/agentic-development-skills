@@ -18,7 +18,7 @@ import {
 import { fakeCaller } from '../../tests/support/conductor/fakes.mts';
 import { issueKey } from '../../tests/support/conductor/fake-github.mts';
 import { emptyLedger, ledgerKey, readLedger } from './lib/ledger.mts';
-import { readRecord } from './lib/run-record.mts';
+import { patchRecord, readRecord } from './lib/run-record.mts';
 import { restartKey } from './lib/run-key.mts';
 import type { AgentOutcome, Op, RestartInput, RunInfo, Standing } from './lib/conductor.types.mts';
 
@@ -844,4 +844,48 @@ test('the record keeps the ledger decision before restartLabel is cleared', asyn
   assert.equal(ledger?.labelDecision, 'removed');
   assert.equal(ledger?.restartLabel, undefined);
   assert.ok(first.names.includes('restart-label'));
+});
+
+test("a takeover recorded before a restart's restart-guard-1 gives no write", async () => {
+  const w = restartedWorld();
+  const first = await driveWorld(w, script({}, { prWait: {}, until: 'restart-guard-1' }));
+  assert.ok(first.names.includes('restart-thread-1'));
+  w.state.issueComments[issueKey('o/r', 7)]!.push({
+    id: 556,
+    author: 'agent-bot',
+    body: `Taken over by the owner.\nAttempt: ${ATTEMPT}.\nRun: run-1.`,
+    createdAt: COMMENT_AT,
+  });
+  await patchRecord(w.keys, 'run-1', { takeover: true });
+  const writes = w.gh.writes();
+  const d = await driveWorld(w, script(), first.journal);
+  assert.ok(d.names.includes('guard-1-1-nonce-2'), d.names.join(';'));
+  assert.ok(d.names.includes('restart-guard-1'), d.names.join(';'));
+  assert.ok(!d.names.includes('restart-thread'), d.names.join(';'));
+  assert.equal((await readRecord(w.keys, 'run-1'))?.stopCode, 'takeover');
+  assert.deepEqual(w.gh.writes(), writes);
+  assert.equal(w.state.item.fields.runThread, null);
+});
+
+test("a launched restart's first guard counts ownerCancel and another takeover comment", async () => {
+  const cancelled = restartedWorld();
+  const first = await driveWorld(cancelled, script({}, { prWait: {}, until: 'restart-thread-1' }));
+  await patchRecord(cancelled.keys, 'run-1', { ownerCancel: true });
+  const d = await driveWorld(cancelled, script(), first.journal);
+  assert.ok(d.names.includes('guard-1-1-nonce-2'), d.names.join(';'));
+  assert.ok(!d.names.includes('turn-1'), d.names.join(';'));
+  assert.equal((await readRecord(cancelled.keys, 'run-1'))?.stopCode, 'takeover');
+
+  const commented = restartedWorld();
+  const firstComment = await driveWorld(commented, script({}, { prWait: {}, until: 'restart-thread-1' }));
+  commented.state.issueComments[issueKey('o/r', 7)]!.push({
+    id: 557,
+    author: 'agent-bot',
+    body: `Taken over by the owner.\nAttempt: ${ATTEMPT}.\nRun: other-run.`,
+    createdAt: COMMENT_AT,
+  });
+  const d2 = await driveWorld(commented, script(), firstComment.journal);
+  assert.ok(d2.names.includes('guard-1-1-nonce-2'), d2.names.join(';'));
+  assert.ok(!d2.names.includes('turn-1'), d2.names.join(';'));
+  assert.equal((await readRecord(commented.keys, 'run-1'))?.stopCode, 'takeover');
 });

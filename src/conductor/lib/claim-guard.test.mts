@@ -7,17 +7,20 @@ import {
   type FakeBoardState,
   type FakePr,
   fakeGitHub,
+  issueKey,
 } from '../../../tests/support/conductor/fake-github.mts';
-import { fakeCaller, fakeClock } from '../../../tests/support/conductor/fakes.mts';
+import { fakeCaller, fakeClock, fakeKeyStore } from '../../../tests/support/conductor/fakes.mts';
 import {
   claimedBranches,
   expectedSnapshot,
   guard,
   heldByLabel,
   judgeGuard,
+  takenOver,
   transitionSpec,
   turnGuard,
 } from './claim.mts';
+import { recordKey } from './run-record.mts';
 import { emptyLedger } from './ledger.mts';
 import type {
   BoardItem,
@@ -28,7 +31,9 @@ import type {
   Done,
   FieldIds,
   GuardRead,
+  Io,
   Resolved,
+  RunRecord,
   Transition,
 } from './conductor.types.mts';
 
@@ -45,6 +50,7 @@ const CLAIMED = done('assign', 'status', 'attempt', 'phase');
 const BRANCHED = done('assign', 'status', 'attempt', 'phase', 'branch');
 const PLANNED = done('assign', 'status', 'attempt', 'phase', 'branch', 'run-thread');
 const IMPLEMENTING = done('assign', 'status', 'attempt', 'phase', 'branch', 'run-thread', 'phase-implement');
+const CARING = done('assign', 'status', 'attempt', 'phase', 'branch', 'run-thread', 'phase-care');
 
 function facts(over: Partial<ClaimFacts> = {}): ClaimFacts {
   return {
@@ -615,4 +621,186 @@ test('an apply turn guard records the cutoff only for the first apply turn', asy
   assert.equal(first.kind === 'turn' ? first.cutoff : '', CLOCK);
   assert.equal(later.kind === 'turn' ? later.cutoff : '', null);
   assert.ok(first.kind === 'turn' && first.brief.includes('openspec/changes/add-greet/'));
+});
+
+// ---- takeover in the guard ----
+
+const RUN_RECORD: RunRecord = {
+  board: 'https://github.com/orgs/o/projects/1',
+  repo: 'o/r',
+  issue: 7,
+  attempt: 1,
+  launchKey: 'o/r#7 attempt 1',
+  acquired: [],
+  isRestart: false,
+  claim: 'complete',
+};
+
+const takeoverText = (attempt: number, run: string): string =>
+  `Taken over by the owner.\nAttempt: ${attempt}.\nRun: ${run}.`;
+
+function commentOn(
+  s: FakeBoardState,
+  over: { id?: number; author?: string; attempt?: number; run?: string } = {},
+): void {
+  const key = issueKey(s.repo.nameWithOwner, s.item.issue.number);
+  const list = s.issueComments[key] ?? [];
+  list.push({
+    id: over.id ?? 501,
+    author: over.author ?? AGENT,
+    body: takeoverText(over.attempt ?? 1, over.run ?? BASE.runId),
+    createdAt: CLOCK,
+  });
+  s.issueComments[key] = list;
+}
+
+async function ioWith(over: Partial<RunRecord> = {}): Promise<Io> {
+  const store = fakeKeyStore();
+  await store.put(recordKey(BASE.runId), { ...RUN_RECORD, ...over });
+  return { store, runs: async () => [] };
+}
+
+const takeover = (io: Io, seen: readonly number[] | null = null) => ({
+  io,
+  runId: BASE.runId,
+  seen,
+});
+
+const answer = (takeoverTurn: boolean) =>
+  ({
+    brief: 'answer',
+    phase: 'implement',
+    question: 'q',
+    answer: 'a',
+    answeredBy: 'o',
+    takeover: takeoverTurn,
+    page: false,
+  }) as const;
+
+test('Takeover found by a guard', async () => {
+  const recordWorld = implementing();
+  const recordIo = await ioWith({ takeover: true });
+  assert.deepEqual(
+    await turnGuard(
+      depsOn(recordWorld),
+      factsOn(recordWorld),
+      IMPLEMENTING,
+      BASE,
+      CONTINUE,
+      undefined,
+      null,
+      takeover(recordIo),
+    ),
+    { kind: 'taken-over' },
+  );
+  const cancelIo = await ioWith({ ownerCancel: true });
+  assert.deepEqual(
+    await turnGuard(
+      depsOn(recordWorld),
+      factsOn(recordWorld),
+      IMPLEMENTING,
+      BASE,
+      CONTINUE,
+      undefined,
+      null,
+      takeover(cancelIo),
+    ),
+    { kind: 'taken-over' },
+  );
+  const s = implementing();
+  commentOn(s, { run: BASE.runId });
+  const deps = depsOn(s);
+  assert.deepEqual(
+    await turnGuard(deps, factsOn(s), IMPLEMENTING, BASE, CONTINUE, undefined, null, takeover(await ioWith())),
+    { kind: 'taken-over' },
+  );
+  assert.deepEqual((deps.gh as ReturnType<typeof fakeGitHub>).writes(), []);
+});
+
+test('Takeover comment of an earlier run', async () => {
+  const s = implementing();
+  commentOn(s, { run: 'earlier-run' });
+  const out = await turnGuard(
+    depsOn(s),
+    factsOn(s),
+    IMPLEMENTING,
+    BASE,
+    CONTINUE,
+    undefined,
+    null,
+    takeover(await ioWith()),
+  );
+  assert.equal(out.kind, 'turn');
+});
+
+test('a run paused between two care rounds, taken over and then resumed gives no turn and no write', async () => {
+  const s = implementing();
+  s.item.fields.runPhase = { name: 'care', updatedAt: s.now };
+  const deps = depsOn(s);
+  const io = await ioWith({ takeover: true });
+  const care = {
+    brief: 'care',
+    head: 'a'.repeat(40),
+    pullRequest: `https://github.com/${s.repo.nameWithOwner}/pull/12`,
+    reasons: 'a check failed',
+  } as const;
+  const out = await turnGuard(deps, factsOn(s), CARING, BASE, care, undefined, null, takeover(io));
+  assert.deepEqual(out, { kind: 'taken-over' });
+  assert.deepEqual((deps.gh as ReturnType<typeof fakeGitHub>).writes(), []);
+});
+
+test('a comment in takeoversSeen, one of another attempt and one by another account do not count', async () => {
+  const seenWorld = implementing();
+  commentOn(seenWorld, { id: 501, run: BASE.runId });
+  const seenIo = await ioWith();
+  assert.equal(await takenOver(depsOn(seenWorld), seenIo, factsOn(seenWorld), BASE.runId, [501]), false);
+  assert.equal(await takenOver(depsOn(seenWorld), seenIo, factsOn(seenWorld), BASE.runId, []), true);
+  const otherAttempt = implementing();
+  commentOn(otherAttempt, { id: 502, attempt: 2, run: BASE.runId });
+  assert.equal(await takenOver(depsOn(otherAttempt), await ioWith(), factsOn(otherAttempt), BASE.runId, []), false);
+  const otherAccount = implementing();
+  commentOn(otherAccount, { id: 503, author: 'owner', run: BASE.runId });
+  assert.equal(await takenOver(depsOn(otherAccount), await ioWith(), factsOn(otherAccount), BASE.runId, null), false);
+});
+
+test('Takeover comment after the recorded choice', async () => {
+  const s = implementing();
+  commentOn(s, { run: BASE.runId });
+  const io = await ioWith({ takeover: true });
+  assert.equal(
+    (await turnGuard(depsOn(s), factsOn(s), IMPLEMENTING, BASE, answer(true), undefined, null, takeover(io))).kind,
+    'turn',
+  );
+  assert.deepEqual(
+    await turnGuard(depsOn(s), factsOn(s), IMPLEMENTING, BASE, answer(false), undefined, null, takeover(io)),
+    { kind: 'taken-over' },
+  );
+});
+
+test('the record-only turn passes', async () => {
+  const s = implementing();
+  const io = await ioWith({ takeover: true });
+  assert.equal(
+    (await turnGuard(depsOn(s), factsOn(s), IMPLEMENTING, BASE, answer(true), undefined, null, takeover(io))).kind,
+    'turn',
+  );
+});
+
+test('a failed comments read throws', async () => {
+  const s = implementing();
+  const base = depsOn(s);
+  const gh = base.gh;
+  const deps: Deps = {
+    ...base,
+    gh: async (args, opts) => {
+      const line = args.join(' ');
+      if (line.startsWith('api repos/') && line.includes('/issues/') && line.includes('/comments'))
+        return { code: 1, stdout: '', stderr: 'gh: Server Error (HTTP 500)', timedOut: false };
+      return gh(args, opts);
+    },
+  };
+  await assert.rejects(
+    turnGuard(deps, factsOn(s), IMPLEMENTING, BASE, CONTINUE, undefined, null, takeover(await ioWith())),
+    /issue comments cannot be read/,
+  );
 });

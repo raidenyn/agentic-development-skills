@@ -7,6 +7,7 @@ import {
   readAllLabels,
   readBack,
   readBoard,
+  readComments,
   readReadmeById,
   readRepo,
   rereadIssue,
@@ -15,8 +16,10 @@ import {
   setText,
 } from './board.mts';
 import { ADMISSION_ROLES, overflowNames, phaseAdmission, takenReasons, trustReason } from './admission.mts';
-import { fail } from './github.mts';
+import { CommandError, fail } from './github.mts';
 import { acquired, emptyLedger } from './ledger.mts';
+import { readTakeovers } from './owner.mts';
+import { readRecordRequired } from './run-record.mts';
 import { launchKey, branchName, runKey } from './run-key.mts';
 import {
   answerBrief,
@@ -75,6 +78,8 @@ import type {
   Resolved,
   Settings,
   StateWriter,
+  TakeoverCheck,
+  TakeoverRule,
   TemplateSet,
   ThreadShow,
   Transition,
@@ -88,6 +93,8 @@ export { expectedSnapshot, transitionSpec } from './snapshot.mts';
 const TASK_KEY = /^<!-- task: [a-z0-9-]+\/[a-z0-9-]+\/[0-9]+ -->$/;
 const PLAN_KEY = /^<!-- plan: [a-z0-9-]+\/[a-z0-9-]+ -->$/;
 const BODY_CHANGED = 'the issue body changed since the look';
+/** The reason a run stops with code `takeover` when its guard finds the attempt taken over. */
+export const TAKEN_OVER = 'taken over by the owner';
 
 /** Whether `url` names `github.com/<repo>`: host and path only, case ignored; credentials are dropped. */
 export function originMatches(url: string, repo: string): boolean {
@@ -442,6 +449,59 @@ export function heldByLabel(item: BoardItem, ledger: Ledger): boolean {
   return !ownQuestionLabel(ledger);
 }
 
+/** The agent's takeover comments on the issue; a failed comments read throws, never reads as none. */
+async function takeoverComments(deps: Deps, facts: ClaimFacts): Promise<ReturnType<typeof readTakeovers>> {
+  const comments = await readComments(deps, facts.repo, facts.issue);
+  if (comments === null) throw new CommandError('the issue comments cannot be read');
+  return readTakeovers(comments.filter((c) => c.author === facts.agent));
+}
+
+/** Whether a takeover comment is for this claim: an ordinary run names this run, a restart its attempt not seen. */
+function matchesTakeover(
+  t: ReturnType<typeof readTakeovers>[number],
+  facts: ClaimFacts,
+  runId: string,
+  seen: readonly number[] | null,
+): boolean {
+  return seen === null ? t.runId === runId : t.attempt === facts.attempt && !seen.includes(t.id);
+}
+
+/** Whether the run record or an agent takeover comment shows this attempt was taken over. */
+export async function takenOver(
+  deps: Deps,
+  io: Io,
+  facts: ClaimFacts,
+  runId: string,
+  seen: readonly number[] | null,
+): Promise<boolean> {
+  const record = await readRecordRequired(io.store, runId);
+  if (record?.takeover === true || record?.ownerCancel === true) return true;
+  const found = await takeoverComments(deps, facts);
+  return found.some((t) => matchesTakeover(t, facts, runId, seen));
+}
+
+/** A restart's first guard after its thread launched: its own accepted take-over waits for the record-only turn. */
+async function takenOverOwn(
+  deps: Deps,
+  io: Io,
+  facts: ClaimFacts,
+  runId: string,
+  seen: readonly number[],
+): Promise<boolean> {
+  const record = await readRecordRequired(io.store, runId);
+  if (record?.ownerCancel === true) return true;
+  const own = record?.takeover === true;
+  const found = await takeoverComments(deps, facts);
+  return found.some((t) => matchesTakeover(t, facts, runId, seen) && !(own && t.runId === runId));
+}
+
+/** A guard's take-over check, with the exception a launched restart's first guard takes. */
+export async function takenOverFor(deps: Deps, check: TakeoverCheck, facts: ClaimFacts): Promise<boolean> {
+  return check.own === true
+    ? takenOverOwn(deps, check.io, facts, check.runId, check.seen ?? [])
+    : takenOver(deps, check.io, facts, check.runId, check.seen);
+}
+
 /** The guard with the read it judged, for a caller that renders from the same settings; no hold check. */
 async function claimGuard(
   deps: Deps,
@@ -533,8 +593,13 @@ export async function turnGuard(
   turn: TurnSpec,
   hold?: HoldCheck,
   current: Current | null = null,
+  takeover?: TakeoverCheck,
 ): Promise<TurnGuardOutcome> {
-  const check = turn.brief === 'answer' && turn.takeover ? undefined : hold;
+  const exempt = turn.brief === 'answer' && turn.takeover;
+  if (!exempt && takeover !== undefined && (await takenOverFor(deps, takeover, facts))) {
+    return { kind: 'taken-over' };
+  }
+  const check = exempt ? undefined : hold;
   const { outcome, read } = await guarded(deps, facts, done, current, check);
   if (outcome.kind !== 'pass') return outcome;
   const role = roleOf(turn);
@@ -589,6 +654,7 @@ export async function runOwned(
   const ledger = (await store.read()) ?? emptyLedger();
   const read = await guard(ledger, io);
   if (read.kind === 'fail') return { action: 'stop', detail: read.reason };
+  if (read.kind === 'taken-over') return { action: 'taken-over', detail: TAKEN_OVER };
   if (read.kind === 'merged') return { action: 'merged', detail: String(read.number) };
   const decided = check(ledger, read.item);
   if (decided.action !== 'write') return decided;
@@ -673,8 +739,21 @@ function threadMismatch(t: ThreadShow, facts: ClaimFacts): string | null {
   return t.archived ? `thread ${t.id} is archived` : null;
 }
 
-function threadGuard(deps: Deps, facts: ClaimFacts, done: readonly Done[], spec: TransitionSpec, id: string) {
-  return async (): Promise<ClaimGuardOutcome> => {
+async function takenOverBy(deps: Deps, facts: ClaimFacts, rule: TakeoverRule, io: Io | undefined): Promise<boolean> {
+  if (io === undefined) throw new Error('a takeover guard needs the step store');
+  return takenOverFor(deps, { ...rule, io }, facts);
+}
+
+function threadGuard(
+  deps: Deps,
+  facts: ClaimFacts,
+  done: readonly Done[],
+  spec: TransitionSpec,
+  id: string,
+  takeover?: TakeoverRule,
+) {
+  return async (_ledger: Ledger, io?: Io): Promise<ClaimGuardOutcome> => {
+    if (takeover !== undefined && (await takenOverBy(deps, facts, takeover, io))) return { kind: 'taken-over' };
     const reason = threadMismatch(await threadShow(deps.t3, id), facts);
     return reason === null ? guard(deps, facts, done, asCurrent(spec)) : { kind: 'fail', reason };
   };
@@ -686,12 +765,16 @@ function guardOf(
   done: readonly Done[],
   spec: TransitionSpec,
   value?: string,
+  takeover?: TakeoverRule,
 ): OwnedGuard {
   if (spec.t === 'run-thread') {
     if (value === undefined) throw new Error('run-thread needs the thread id');
-    return threadGuard(deps, facts, done, spec, value);
+    return threadGuard(deps, facts, done, spec, value, takeover);
   }
-  return () => guard(deps, facts, done, asCurrent(spec));
+  return async (_ledger, io) => {
+    if (takeover !== undefined && (await takenOverBy(deps, facts, takeover, io))) return { kind: 'taken-over' };
+    return guard(deps, facts, done, asCurrent(spec));
+  };
 }
 
 function opOf(
@@ -720,9 +803,10 @@ export function ownedOp(
   done: readonly Done[],
   deps: Deps,
   value?: string,
+  takeover?: TakeoverRule,
 ): Extract<Op, { op: 'owned' }> {
   const spec = transitionSpec(t, facts, value);
-  return opOf(name, spec, facts, deps, guardOf(deps, facts, done, spec, value), value);
+  return opOf(name, spec, facts, deps, guardOf(deps, facts, done, spec, value, takeover), value);
 }
 
 /** The Op of `claim-assign`: admission on the run input, then the guard, the check and the assignment with read-back. */

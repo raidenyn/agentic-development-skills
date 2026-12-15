@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { CareCheck, CareItem, CareRead, CareState } from './conductor.types.mts';
-import { careItems, checksOf, decideCare, newCareState, seedTried } from './care.mts';
+import type { CareCheck, CareItem, CareRead, CareState, CareWrite, FreshCare } from './conductor.types.mts';
+import { careItems, checksOf, decideCare, newCareState, seedTried, writeCondition } from './care.mts';
 
 const HEAD = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const BASE_TIP = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
@@ -412,4 +412,47 @@ test('decideCare changes no part of the state it reads', () => {
   const before = structuredClone(s) as CareState;
   decideCare(read({ mergeable: 'CONFLICTING' }), s);
   assert.deepEqual(s, before);
+});
+
+// ---- the fresh read before a care write ----
+
+const fresh = (over: Partial<FreshCare> = {}): FreshCare => ({
+  state: 'OPEN',
+  head: HEAD,
+  draft: false,
+  mergeable: 'MERGEABLE',
+  autoMerge: false,
+  behindBy: null,
+  ...over,
+});
+
+const holds = (write: CareWrite, over: Partial<FreshCare> = {}, readOver: Partial<CareRead> = {}): boolean =>
+  writeCondition(write, read(readOver), fresh(over));
+
+test('a care write holds only while its head is still the round head and the pull request is open', () => {
+  for (const write of ['update', 'arm', 'auto-off', 'reviewer'] as const) {
+    assert.equal(holds(write, { head: 'b'.repeat(40), behindBy: 1, autoMerge: true }, { autoMerge: true }), false);
+    assert.equal(holds(write, { state: 'MERGED', behindBy: 1, autoMerge: true }, { autoMerge: true }), false);
+  }
+});
+
+test('an update holds only when the branch is still behind and the pull request is still mergeable', () => {
+  assert.equal(holds('update', { behindBy: 1 }), true);
+  assert.equal(holds('update', { behindBy: 0 }), false);
+  assert.equal(holds('update', { behindBy: null }), false);
+  assert.equal(holds('update', { behindBy: 1, draft: true }), false);
+  assert.equal(holds('update', { behindBy: 1, mergeable: 'CONFLICTING' }), false);
+});
+
+test('an arm holds only while auto-merge is off and the pull request is mergeable', () => {
+  assert.equal(holds('arm'), true);
+  assert.equal(holds('arm', { autoMerge: true }), false);
+  assert.equal(holds('arm', { draft: true }), false);
+  assert.equal(holds('arm', { mergeable: 'UNKNOWN' }), false);
+});
+
+test('turning auto-merge off holds only while auto-merge is on; a reviewer is asked on any open pull request', () => {
+  assert.equal(holds('auto-off', { autoMerge: true }), true);
+  assert.equal(holds('auto-off', { autoMerge: false }), false);
+  assert.equal(holds('reviewer'), true);
 });

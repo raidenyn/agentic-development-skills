@@ -1,5 +1,6 @@
 import type { readRepo } from './board.mts';
 import type { TEMPLATE_NAMES } from './messages.mts';
+import type { QuestionLabelWrite } from './owner.mts';
 
 /** An ordinary start's payload (D3): the ready stamp the run claims. `repo` is the canonical nameWithOwner. */
 export interface OrdinaryInput {
@@ -1194,11 +1195,13 @@ export type GuardOutcome =
   | { kind: 'fail'; reason: string }
   | { kind: 'merged'; url: string; number: number }
   /** The issue carries a foreign `blocked`: the run takes no step until the label is gone. */
-  | { kind: 'hold' };
+  | { kind: 'hold' }
+  /** The owner took this attempt over, cancelled it or recorded a takeover comment for it. */
+  | { kind: 'taken-over' };
 /** A claim guard never holds: the hold runs only outside the board's pool. */
 export type ClaimGuardOutcome = Exclude<GuardOutcome, { kind: 'hold' }>;
 export interface OwnedResult {
-  action: 'write' | 'skip' | 'stop' | 'merged';
+  action: 'write' | 'skip' | 'stop' | 'merged' | 'taken-over';
   detail: string;
 }
 /** A claim guard; the optional `io` lets the first claim write recount the board's slots on a fresh read. */
@@ -1537,6 +1540,39 @@ export interface CareRemark {
   url: string;
 }
 
+/** A take-over check's inputs: the run's id and the takeover comment ids a restart's payload passed. */
+export interface TakeoverRule {
+  runId: string;
+  /** The takeover comment ids the owner's restart passed; null for an ordinary run. */
+  seen: readonly number[] | null;
+  /** A restart's first guard with its thread launched: ignore its own accepted take-over and comment. */
+  own?: boolean;
+}
+/** A take-over check with the store its guard reads the run record from. */
+export interface TakeoverCheck extends TakeoverRule {
+  io: Io;
+}
+
+/** One caretaker write on the pull request. */
+export type CareWrite = 'update' | 'arm' | 'auto-off' | 'reviewer';
+/** The outcome of one care write: done, changed under it, refused, held, taken over, failed or merged. */
+export type WriteOutcome =
+  | { kind: 'done' | 'changed' }
+  | { kind: 'refused'; reason: string }
+  | { kind: 'hold' | 'taken-over' }
+  | { kind: 'fail'; reason: string }
+  | { kind: 'merged'; url: string; number: number };
+/** One care write's fresh read of the pull request. */
+export interface FreshCare {
+  state: string;
+  head: string;
+  draft: boolean;
+  mergeable: CareRead['mergeable'];
+  autoMerge: boolean;
+  /** Behind its base, or null when the write does not read it. */
+  behindBy: number | null;
+}
+
 /** The care state of an open pull request: its merge readiness, checks, remarks and the head's coverage. */
 export interface CareRead {
   state: 'open';
@@ -1679,7 +1715,8 @@ export type TurnGuardOutcome =
   | { kind: 'fail'; reason: string }
   | { kind: 'merged'; url: string; number: number }
   | { kind: 'reswitch'; model: Resolved; cutoff: string | null }
-  | { kind: 'hold' };
+  | { kind: 'hold' }
+  | { kind: 'taken-over' };
 /** The template of a turn and its inputs; a takeover answer is the record-only turn, which no `blocked` hold keeps. */
 export type TurnSpec =
   | { brief: 'start' }
@@ -1714,7 +1751,8 @@ export type SwitchGuardOutcome =
   | { kind: 'gap'; reason: string }
   | { kind: 'fail'; reason: string }
   | { kind: 'merged'; url: string; number: number }
-  | { kind: 'hold' };
+  | { kind: 'hold' }
+  | { kind: 'taken-over' };
 
 /** How the required checks of a pull request stand, from their buckets. */
 export type ChecksClass = 'failed' | 'pending' | 'passed' | 'none';
@@ -1871,4 +1909,24 @@ export interface RestartLabelWrite {
   ok: boolean;
   decision: 'removed' | 'kept';
   reason: string;
+}
+
+/** The owner's answer to a pause: going on, the stop choice, or none at all. */
+export type PauseAnswer = 'go-on' | 'stop' | 'withdrawn';
+
+/** What the question route needs of the run: its claim, the board and the ask number its steps are named by. */
+export interface QuestionCtx {
+  deps: Deps;
+  runId: string;
+  board: string;
+  facts: ClaimFacts;
+  phase: Phase;
+  /** The number of the ask this route makes: its steps, the ask and the notice's reason share it. */
+  ask: number;
+}
+
+/** What the handshake left behind: why the label's ownership was lost, when it was, and the label state it recorded. */
+export interface HandshakeResult {
+  lost: string | null;
+  label: QuestionLabelWrite['label'];
 }
