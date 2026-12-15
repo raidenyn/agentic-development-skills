@@ -245,11 +245,6 @@ async function readCarePull(gh: Caller, url: string): Promise<any> {
   return view;
 }
 
-/** The board's spelling of a name GitHub returned, when they differ only in letter case. */
-function pickName(viewName: string, boardName: string): string {
-  return viewName.toLowerCase() === boardName.toLowerCase() ? boardName : viewName;
-}
-
 const stringsOf = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
 
@@ -272,10 +267,8 @@ function ruleContexts(rule: any): string[] {
 }
 
 async function readRules(gh: Caller, repo: string, base: string): Promise<string[]> {
-  const name = 'gh api rules';
-  const body = decodeJson(name, await gh(['api', `repos/${repo}/rules/branches/${base}`]));
-  if (!Array.isArray(body)) throw new CommandError(`${name}: exit 0: unexpected answer`);
-  return body.flatMap(ruleContexts);
+  const rules = await readRestList(gh, `repos/${repo}/rules/branches/${base}`, 'gh api rules');
+  return rules.flatMap(ruleContexts);
 }
 
 function toCareCheck(raw: any): CareCheck | null {
@@ -453,8 +446,8 @@ export async function readCare(
   if (view.state === 'CLOSED') return { state: 'closed' };
   if (view.state !== 'OPEN') throw new CommandError(`gh pr view: exit 0: unexpected state ${String(view.state)}`);
   const head = view.headRefOid as string;
-  const base = pickName(view.baseRefName, facts.defaultBranch);
-  const branch = pickName(view.headRefName, facts.branch);
+  const base = view.baseRefName as string;
+  const branch = view.headRefName as string;
   const branchRead = await readBranch(deps.gh, facts.repo, base);
   const rules = await readRules(deps.gh, facts.repo, base);
   const required = [...new Set([...branchRead.contexts, ...rules])];

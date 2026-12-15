@@ -767,18 +767,14 @@ function keyIgnoringCase(map: Record<string, unknown>, name: string): string | u
   return Object.keys(map).find((k) => k.toLowerCase() === wanted);
 }
 
-/** The branch a compare names, given as a branch (any case) or as the sha it points to. */
+/** The branch a compare names, given as an exact branch name or as the sha it points to. */
 const compareBranch = (s: FakeBoardState, name: string): string | undefined =>
-  keyIgnoringCase(s.heads, name) ?? Object.keys(s.heads).find((b) => s.heads[b]?.toLowerCase() === name.toLowerCase());
-
-/** The compare entry keyed by the branch name or its case variant. */
-const compareEntry = (s: FakeBoardState, branch: string): FakeBoardState['compare'][string] | undefined =>
-  s.compare[keyIgnoringCase(s.compare, branch) ?? branch];
+  Object.hasOwn(s.heads, name) ? name : Object.keys(s.heads).find((b) => s.heads[b] === name);
 
 function compareInfo(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer {
   const branch = compareBranch(s, m[3]!);
   if (branch === undefined) return NOT_FOUND();
-  const { aheadBy, files, mergeBase, commits } = compareEntry(s, branch) ?? { aheadBy: 0, files: [] };
+  const { aheadBy, files, mergeBase, commits } = s.compare[branch] ?? { aheadBy: 0, files: [] };
   return {
     status: aheadBy > 0 ? 'ahead' : 'identical',
     ahead_by: aheadBy,
@@ -794,25 +790,18 @@ function compareInfo(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answe
 const sameRepo = (s: FakeBoardState, repo: string): boolean =>
   repo.toLowerCase() === s.repo.nameWithOwner.toLowerCase();
 
-/** The branch key of `s` matching `branch` ignoring case, when any branch list holds it. */
+/** The exact branch name when any branch list of the fake holds it; branch names are case-sensitive. */
 function branchKey(s: FakeBoardState, branch: string): string | undefined {
-  for (const map of [s.heads, s.branchProtection, s.branchRules]) {
-    const key = keyIgnoringCase(map, branch);
-    if (key !== undefined) return key;
-  }
-  return undefined;
+  return [s.heads, s.branchProtection, s.branchRules].some((map) => Object.hasOwn(map, branch)) ? branch : undefined;
 }
 
 /** `repos/<repo>/branches/<branch>`: its commit sha and the classic protection's required contexts. */
 function branchInfo(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer {
   if (!sameRepo(s, m[1]!)) return NOT_FOUND();
-  const asked = m[2]!;
-  const key = branchKey(s, asked);
+  const key = branchKey(s, m[2]!);
   if (key === undefined) return NOT_FOUND();
-  const protectionKey = keyIgnoringCase(s.branchProtection, key);
-  const contexts = protectionKey === undefined ? [] : s.branchProtection[protectionKey]!;
-  const headKey = keyIgnoringCase(s.heads, key);
-  const sha = headKey === undefined ? undefined : s.heads[headKey];
+  const contexts = s.branchProtection[key] ?? [];
+  const sha = s.heads[key];
   return {
     name: key,
     ...(sha === undefined ? {} : { commit: { sha } }),
@@ -824,10 +813,9 @@ function branchInfo(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer
 }
 
 /** `repos/<repo>/rules/branches/<branch>`: the rules of the branch, empty when none are configured. */
-function branchRules(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer {
+function branchRules(s: FakeBoardState, a: string[], m: RegExpExecArray): Answer {
   if (!sameRepo(s, m[1]!)) return NOT_FOUND();
-  const key = keyIgnoringCase(s.branchRules, m[2]!);
-  return key === undefined ? [] : s.branchRules[key]!;
+  return pagedAnswer(s, a, s.branchRules[m[2]!] ?? []);
 }
 
 /** `gh api repos/<repo>/contents/<path>?ref=<ref>`: the entry when the tree at `ref` holds it, 404 otherwise. */

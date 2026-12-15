@@ -300,14 +300,17 @@ test('merged and closed decide before any other call', async () => {
 
 test('a required name from protection and one from a ruleset are both listed', async () => {
   const w = careWorld({}, (s) => {
+    s.restPageSize = 1;
     s.branchProtection = { main: ['protect-check'] };
     s.branchRules = {
       main: [
         {
           type: 'required_status_checks',
-          parameters: {
-            required_status_checks: [{ context: 'protect-check' }, { context: 'rules-check' }],
-          },
+          parameters: { required_status_checks: [{ context: 'protect-check' }] },
+        },
+        {
+          type: 'required_status_checks',
+          parameters: { required_status_checks: [{ context: 'rules-check' }] },
         },
         { type: 'pull_request', parameters: {} },
       ],
@@ -481,28 +484,58 @@ test('reviewerAsked is false with no request and only the agent review, true wit
 
 test('a repository name and a branch name that GitHub returns in another letter case than the board still match, also in mergedIdentity', async () => {
   const upper = 'https://github.com/O/R/pull/3';
-  const w = careWorld({ url: upper, baseRefName: 'Main', headRefName: 'Task/7' }, (s) => {
-    s.repo = { ...s.repo, nameWithOwner: 'O/R', owner: 'O' };
-    s.heads = { Main: BASE_TIP, 'Task/7': CARE_HEAD };
-    s.branchProtection = { Main: ['protect-check'] };
-    s.branchRules = {
-      Main: [
-        {
-          type: 'required_status_checks',
-          parameters: { required_status_checks: [{ context: 'rules-check' }] },
-        },
-      ],
-    };
-    s.compare = { Main: { aheadBy: 1, files: [], commits: [{ sha: BASE_TIP }] } };
-    s.prs[0]!.headRepository = 'O/R';
-    s.checks[3] = [{ name: 'protect-check', state: 'SUCCESS', bucket: 'pass', link: 'l', completedAt: null }];
-  });
+  const named = 'c'.repeat(40);
+  const side = 'd'.repeat(40);
+  const tree = 'e'.repeat(40);
+  const w = careWorld(
+    {
+      url: upper,
+      baseRefName: 'Main',
+      headRefName: 'Task/7',
+      body: `Head review: reviewer, clean, head ${named}\n`,
+    },
+    (s) => {
+      s.repo = { ...s.repo, nameWithOwner: 'O/R', owner: 'O' };
+      s.heads = { Main: BASE_TIP, 'Task/7': CARE_HEAD };
+      s.branchProtection = { Main: ['protect-check'] };
+      s.branchRules = {
+        Main: [
+          {
+            type: 'required_status_checks',
+            parameters: { required_status_checks: [{ context: 'rules-check' }] },
+          },
+        ],
+      };
+      s.compare = { Main: { aheadBy: 1, files: [], commits: [{ sha: BASE_TIP }] } };
+      s.prs[0]!.headRepository = 'O/R';
+      s.checks[3] = [{ name: 'protect-check', state: 'SUCCESS', bucket: 'pass', link: 'l', completedAt: null }];
+    },
+  );
+  const git = fakeCaller([
+    [/ rev-list --parents -n 1 /, { stdout: `${CARE_HEAD} ${named} ${side}\n` }],
+    [/ merge-base --is-ancestor /, { code: 0 }],
+    [/ merge-tree --write-tree /, { stdout: `${tree}\n` }],
+    [/ rev-parse \S+\^\{tree\}$/, { stdout: `${tree}\n` }],
+  ]);
+  w.deps.git = git;
   const got = await read(w, upper);
   assert.ok(got.state === 'open');
   assert.equal(got.baseTip, BASE_TIP);
   assert.equal(got.behindBy, 1);
   assert.deepEqual(got.required, ['protect-check', 'rules-check']);
   assert.equal(got.covered, true);
+  const fetch = git.calls.find((c) => c.includes(' fetch '))!;
+  assert.ok(fetch.includes('+refs/heads/Main:refs/project-conductor/run-1/base'), fetch);
+  assert.ok(fetch.includes('+refs/heads/Task/7:refs/project-conductor/run-1/head'), fetch);
+  assert.ok(!fetch.includes('+refs/heads/main:'), fetch);
+  assert.ok(!fetch.includes('+refs/heads/task/7:'), fetch);
+  const wrongBranch = await w.gh(['api', `repos/${REPO}/branches/main`]);
+  assert.equal(wrongBranch.code, 1);
+  assert.match(wrongBranch.stderr, /HTTP 404/);
+  const wrongRules = await w.gh(['api', '--paginate', `repos/${REPO}/rules/branches/main`]);
+  assert.deepEqual(JSON.parse(wrongRules.stdout), []);
+  const wrongCompare = await w.gh(['api', `repos/${REPO}/compare/${CARE_HEAD}...main`]);
+  assert.equal(wrongCompare.code, 1);
   const view: PrView = {
     url: upper,
     number: 3,
