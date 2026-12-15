@@ -5,7 +5,8 @@ import { openRun } from './classify.mjs';
 import { CommandError, fail } from './github.mjs';
 import { attempt, isFailure } from './ops.mjs';
 import { stillOurs } from './preflight.mjs';
-import { boardKey } from './run-key.mjs';
+import { boardKey, canonicalBoard } from './run-key.mjs';
+import { failedStepDetail, pauseOf, pauseOver, TASK_WORKFLOW } from './server.mjs';
 
 /** The label a stop puts on the issue. */
 const BLOCKED = 'blocked';
@@ -97,12 +98,16 @@ function* checkStop(ctx, read, name) {
  * The item's own run, cancelled with purpose `stopped` before its stop is written: a stop of Repair or the restart
  * gate must not leave a run working on a claim it is closing. A cancel that does not reach the run writes no stop.
  */
-function* stopOpenRun(ctx, read, subject) {
+function* stopOpenRun(ctx, read, subject, canCancel) {
   const run = openRun(read);
   if (run === null) return 'reached';
   if (!(yield* checkStop(ctx, read, `${subject} cancel-check`))) return 'failed';
-  const cancelled = yield* cancelWith(`${subject} cancel`, run.id, 'stopped', ctx.deps.nonce(), () =>
-    stopHolds(ctx, read),
+  const cancelled = yield* cancelWith(
+    `${subject} cancel`,
+    run.id,
+    'stopped',
+    ctx.deps.nonce(),
+    async (io) => (await stopHolds(ctx, read)) && (canCancel === undefined || (await canCancel(run, io))),
   );
   return cancelled ? 'reached' : 'failed';
 }
@@ -111,7 +116,7 @@ function* stopOpenRun(ctx, read, subject) {
  * One stop: the item's open run cancelled with purpose `stopped` first, then the label `blocked` and the agent's
  * comment read back. A failed write refuses the stop instead of throwing, so one item never stops the tick.
  */
-export function* writeStop(ctx, item, reason, command, step = 'Repair') {
+export function* writeStop(ctx, item, reason, command, step = 'Repair', canCancel) {
   const repo = item.content.repository.nameWithOwner;
   const issue = item.content.number;
   // The step's own name keeps a Repair stop and a Settle stop of one item apart in one tick.
@@ -119,7 +124,7 @@ export function* writeStop(ctx, item, reason, command, step = 'Repair') {
   const read = readOf(ctx, item);
   if (read === undefined) return 'refused';
   if (!(yield* checkStop(ctx, read, `${subject} check`))) return 'refused';
-  if ((yield* stopOpenRun(ctx, read, subject)) === 'failed') return 'refused';
+  if ((yield* stopOpenRun(ctx, read, subject, canCancel)) === 'failed') return 'refused';
   if ((yield* ensureLabel(ctx, read, repo, subject)) === 'refused') return 'refused';
   const ref = { repo, issue, projectId: ctx.board.ref.id };
   const labelled = yield* attempt(`${subject} blocked`, async () => {
@@ -148,6 +153,16 @@ export function exhaustedReason(item, max) {
   return max !== null && used >= max ? `attempts used up: ${used} of ${max}` : null;
 }
 
+/** Recheck the retry facts and then the paused status of the exact cancellation target. */
+async function exhaustedPauseHolds(ctx, io, run) {
+  const pause = await pauseOf(ctx.deps.t3, run.id);
+  if (!pauseOver(pause, ctx.deps.now())) return false;
+  const tag = canonicalBoard(ctx.board.ref.url)?.url ?? ctx.board.ref.url;
+  const runs = await io.runs({ workflow: TASK_WORKFLOW, tag, statuses: ['paused'] });
+  const fresh = runs.find((candidate) => candidate.id === run.id);
+  return fresh?.status === 'paused' && failedStepDetail(fresh.detail);
+}
+
 /** The exhaustion branch of the restart gate: stop a dead attempt rather than start another. */
 export function* stopExhausted(ctx, item) {
   const reason = exhaustedReason(item, ctx.settings.maxAttempts);
@@ -161,5 +176,6 @@ export function* stopExhausted(ctx, item) {
       fresh?.status?.name === 'In progress' && !hasBlocked(fresh) && fresh.attempt?.number === item.attempt?.number
     );
   });
-  if (held === true) yield* writeStop(ctx, item, reason, undefined, 'Restart');
+  if (held !== true) return;
+  yield* writeStop(ctx, item, reason, undefined, 'Restart', (run, io) => exhaustedPauseHolds(ctx, io, run));
 }

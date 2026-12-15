@@ -8,16 +8,10 @@ import { attempt, awaitEnd, isFailure } from './ops.mjs';
 import { stillOurs } from './preflight.mjs';
 import { readRecord, readRecordRequired, STOP_CODES } from './run-record.mjs';
 import { boardKey, canonicalBoard } from './run-key.mjs';
-import { pauseOf, TASK_WORKFLOW } from './server.mjs';
+import { failedStepDetail, pauseOf, pauseOver, TASK_WORKFLOW } from './server.mjs';
 import { settleAfterCancel } from './settle.mjs';
 import { exhaustedReason } from './stop.mjs';
 
-/** The pause limit: 60 minutes after the run's last failed attempt, once the engine's retries are used up. */
-const PAUSE_LIMIT_MS = 60 * 60 * 1000;
-/** The engine's retry count: `pauses` reaches it after the retries at 5, 20 and 80 minutes. */
-const RETRIES = 3;
-/** A paused run's detail names the failed step, as `<step>: <error>`; anything else is not a failed step's pause. */
-const STEP_DETAIL = /^[^\s:]+: \S/;
 /** The label an item holds while it waits for the owner. */
 const BLOCKED = 'blocked';
 /** The statuses of a run that has ended; any other run is still open and left to the owner table. */
@@ -111,18 +105,9 @@ function restartable(read) {
   return !blocked(read.item) && STUCK_PHASES.includes(read.item.runPhase?.name ?? '');
 }
 
-/** The pause limit's facts: the retries used up, and 60 minutes since the last failed attempt. */
-function pauseOver(pause, now) {
-  const at = Date.parse(pause.failedAt);
-  if (!Number.isFinite(at)) return false;
-  return pause.resumesAt === null && pause.pauses >= RETRIES && now.getTime() - at >= PAUSE_LIMIT_MS;
-}
-
 /** The verdict of a paused run: nothing before the limit, the restart gate once established, else the release. */
 function pausedVerdict(read, run, record, now) {
-  if (read.pause === undefined || read.pause === null || !pauseOver(read.pause, now)) return 'nothing';
-  // A pause that does not name a failed step is no failed step's pause (Workflows switched off pauses every run).
-  if (run.detail === undefined || !STEP_DETAIL.test(run.detail)) return 'nothing';
+  if (!pauseOver(read.pause, now) || !failedStepDetail(run.detail)) return 'nothing';
   if (established(record)) return restartable(read) ? 'gate' : 'nothing';
   return 'release';
 }
@@ -249,9 +234,9 @@ async function pauseHolds(ctx, io, read, run) {
   if (!(await stillOurs(ctx.deps, ctx.board.ref.id))) return false;
   const runs = await io.runs({ workflow: TASK_WORKFLOW, tag: boardTag(ctx), statuses: [] });
   const fresh = runs.find((candidate) => candidate.id === run.id);
-  if (fresh?.status !== 'paused' || fresh.detail === undefined || !STEP_DETAIL.test(fresh.detail)) return false;
+  if (fresh?.status !== 'paused' || !failedStepDetail(fresh.detail)) return false;
   const pause = await pauseOf(ctx.deps.t3, run.id);
-  if (pause === null || !pauseOver(pause, ctx.deps.now())) return false;
+  if (!pauseOver(pause, ctx.deps.now())) return false;
   // A failed read must decide nothing: only a record read for certain may show no established claim.
   const record = await readRecordRequired(io.store, run.id);
   if (record !== null && (record.claim === 'complete' || record.isRestart)) return false;

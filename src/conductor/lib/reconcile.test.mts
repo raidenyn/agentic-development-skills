@@ -912,6 +912,47 @@ test('Important 14: attempts used up reaches the gate\u2019s stop, with its labe
   );
 });
 
+for (const state of ['resumed', 'retry scheduled'] as const) {
+  test(`the exhaustion stop refuses cancellation after the cancel entry when ${state === 'resumed' ? 'the run resumes' : 'a retry is scheduled'}`, async () => {
+    const w = world();
+    w.state.readme = README.replace('conductor: server:env-1', 'conductor: server:env-1\nmaxAttempts: 2');
+    w.store.values.set('project-conductor/keeper', { folder: '/keeper' });
+    w.store.values.set(`project-conductor/project/${REPO}`, { folder: '/work/r' });
+    seed(w, [claimed(ISSUE, { fields: { attempt: { number: 2 } } })]);
+    const title = `${REPO}#${ISSUE} attempt 2`;
+    const run = runIn(w, 'run-2', {
+      key: `${title} ready ${READY}`,
+      title,
+      status: 'paused',
+      detail: 'turn-2: server unavailable',
+      pauses: 3,
+      resumesAt: null,
+      updatedAt: '2026-12-13T05:30:00Z',
+    });
+    w.store.values.set(`${RECORD_KEY}run-2`, recordOf({ attempt: 2, launchKey: title }));
+    const put = w.store.put;
+    let changed = false;
+    w.store.put = async (key, value) => {
+      const result = await put(key, value);
+      if (key === 'project-conductor/cancel/run-2') {
+        changed = true;
+        if (state === 'resumed') run.status = 'running';
+        else run.resumesAt = '2026-12-13T07:05:00Z';
+      }
+      return result;
+    };
+
+    const result = await driveBoard(w, [() => tick({ trigger: 'timer' }, 'tick-1', w.deps)]);
+
+    assert.equal(result.scripts[0]?.end?.outcome, 'completed');
+    assert.equal(changed, true);
+    assert.equal(run.status, state === 'resumed' ? 'running' : 'paused');
+    assert.equal(run.end, null);
+    assert.equal(cancelEntry(w, 'run-2'), undefined);
+    assert.deepEqual(w.gh.writes(), []);
+  });
+}
+
 test('Important 2: a merge marker for a pull request that merged does not exempt an owner-question wait', async () => {
   const w = world();
   seed(w, [claimed(ISSUE, { issue: { state: 'CLOSED', closedAt: LATER }, fields: { runPhase: { name: 'care' } } })]);

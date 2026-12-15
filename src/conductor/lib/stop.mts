@@ -4,8 +4,11 @@ import { openRun } from './classify.mts';
 import { CommandError, fail } from './github.mts';
 import { attempt, isFailure } from './ops.mts';
 import { stillOurs } from './preflight.mts';
-import { boardKey } from './run-key.mts';
-import type { BoardItem, Caller, ItemRead, Op, StopStep, TickCtx } from './conductor.types.mts';
+import { boardKey, canonicalBoard } from './run-key.mts';
+import { failedStepDetail, pauseOf, pauseOver, TASK_WORKFLOW } from './server.mts';
+import type { BoardItem, Caller, Io, ItemRead, Op, RunInfo, StopStep, TickCtx } from './conductor.types.mts';
+
+type CancelGuard = (run: RunInfo, io: Io) => Promise<boolean>;
 
 /** The label a stop puts on the issue. */
 const BLOCKED = 'blocked';
@@ -102,12 +105,21 @@ function* checkStop(ctx: TickCtx, read: ItemRead, name: string): Generator<Op, b
  * The item's own run, cancelled with purpose `stopped` before its stop is written: a stop of Repair or the restart
  * gate must not leave a run working on a claim it is closing. A cancel that does not reach the run writes no stop.
  */
-function* stopOpenRun(ctx: TickCtx, read: ItemRead, subject: string): Generator<Op, 'reached' | 'failed', unknown> {
+function* stopOpenRun(
+  ctx: TickCtx,
+  read: ItemRead,
+  subject: string,
+  canCancel?: CancelGuard,
+): Generator<Op, 'reached' | 'failed', unknown> {
   const run = openRun(read);
   if (run === null) return 'reached';
   if (!(yield* checkStop(ctx, read, `${subject} cancel-check`))) return 'failed';
-  const cancelled = yield* cancelWith(`${subject} cancel`, run.id, 'stopped', ctx.deps.nonce(), () =>
-    stopHolds(ctx, read),
+  const cancelled = yield* cancelWith(
+    `${subject} cancel`,
+    run.id,
+    'stopped',
+    ctx.deps.nonce(),
+    async (io) => (await stopHolds(ctx, read)) && (canCancel === undefined || (await canCancel(run, io))),
   );
   return cancelled ? 'reached' : 'failed';
 }
@@ -122,6 +134,7 @@ export function* writeStop(
   reason: string,
   command?: string,
   step: StopStep = 'Repair',
+  canCancel?: CancelGuard,
 ): Generator<Op, 'written' | 'refused', unknown> {
   const repo = item.content.repository.nameWithOwner;
   const issue = item.content.number;
@@ -130,7 +143,7 @@ export function* writeStop(
   const read = readOf(ctx, item);
   if (read === undefined) return 'refused';
   if (!(yield* checkStop(ctx, read, `${subject} check`))) return 'refused';
-  if ((yield* stopOpenRun(ctx, read, subject)) === 'failed') return 'refused';
+  if ((yield* stopOpenRun(ctx, read, subject, canCancel)) === 'failed') return 'refused';
   if ((yield* ensureLabel(ctx, read, repo, subject)) === 'refused') return 'refused';
   const ref = { repo, issue, projectId: ctx.board.ref.id };
   const labelled = yield* attempt(`${subject} blocked`, async () => {
@@ -159,6 +172,16 @@ export function exhaustedReason(item: BoardItem, max: number | null): string | n
   return max !== null && used >= max ? `attempts used up: ${used} of ${max}` : null;
 }
 
+/** Recheck the retry facts and then the paused status of the exact cancellation target. */
+async function exhaustedPauseHolds(ctx: TickCtx, io: Io, run: RunInfo): Promise<boolean> {
+  const pause = await pauseOf(ctx.deps.t3, run.id);
+  if (!pauseOver(pause, ctx.deps.now())) return false;
+  const tag = canonicalBoard(ctx.board.ref.url)?.url ?? ctx.board.ref.url;
+  const runs = await io.runs({ workflow: TASK_WORKFLOW, tag, statuses: ['paused'] });
+  const fresh = runs.find((candidate) => candidate.id === run.id);
+  return fresh?.status === 'paused' && failedStepDetail(fresh.detail);
+}
+
 /** The exhaustion branch of the restart gate: stop a dead attempt rather than start another. */
 export function* stopExhausted(ctx: TickCtx, item: BoardItem): Generator<Op, void, unknown> {
   const reason = exhaustedReason(item, ctx.settings.maxAttempts);
@@ -172,5 +195,6 @@ export function* stopExhausted(ctx: TickCtx, item: BoardItem): Generator<Op, voi
       fresh?.status?.name === 'In progress' && !hasBlocked(fresh) && fresh.attempt?.number === item.attempt?.number
     );
   });
-  if (held === true) yield* writeStop(ctx, item, reason, undefined, 'Restart');
+  if (held !== true) return;
+  yield* writeStop(ctx, item, reason, undefined, 'Restart', (run, io) => exhaustedPauseHolds(ctx, io, run));
 }

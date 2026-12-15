@@ -1,5 +1,5 @@
 import { CommandError, decodeJson, fail } from './github.mts';
-import type { Caller, RunInput, ThreadPullRequest, ThreadShow } from './conductor.types.mts';
+import type { Caller, PauseInfo, RunInput, ThreadPullRequest, ThreadShow } from './conductor.types.mts';
 
 /** The task run's workflow: one run per task, admitted inside its board's lock. */
 export const TASK_WORKFLOW = 'project-conductor-task';
@@ -74,14 +74,21 @@ function isTimestamp(value: unknown): value is string {
   return typeof value === 'string' && value !== '' && Number.isFinite(Date.parse(value));
 }
 
+/** A failed-step pause names the step and error, unlike a pause from turning Workflows off. */
+export function failedStepDetail(detail: unknown): boolean {
+  return typeof detail === 'string' && /^[^\s:]+: \S/.test(detail);
+}
+
+/** Retries are exhausted and at least 60 minutes have elapsed since the last failure. */
+export function pauseOver(pause: PauseInfo | null | undefined, now: Date): boolean {
+  return pause?.resumesAt === null && pause.pauses >= 3 && now.getTime() - Date.parse(pause.failedAt) >= 60 * 60 * 1000;
+}
+
 /**
  * The pause facts of one paused run, as `t3 workflow show --json` reports them; null when the answer lacks them or
  * `resumesAt` is neither an explicit null nor a timestamp, since unknown retry information must decide nothing.
  */
-export async function pauseOf(
-  t3: Caller,
-  runId: string,
-): Promise<{ pauses: number; resumesAt: string | null; failedAt: string } | null> {
+export async function pauseOf(t3: Caller, runId: string): Promise<PauseInfo | null> {
   const name = 't3 workflow show';
   const body = decodeJson(name, await t3(['workflow', 'show', runId, '--json'])) as any;
   const pauses = typeof body?.pauses === 'number' && Number.isInteger(body.pauses) ? body.pauses : null;

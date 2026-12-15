@@ -74,6 +74,16 @@ function isTimestamp(value) {
   return typeof value === 'string' && value !== '' && Number.isFinite(Date.parse(value));
 }
 
+/** A failed-step pause names the step and error, unlike a pause from turning Workflows off. */
+export function failedStepDetail(detail) {
+  return typeof detail === 'string' && /^[^\s:]+: \S/.test(detail);
+}
+
+/** Retries are exhausted and at least 60 minutes have elapsed since the last failure. */
+export function pauseOver(pause, now) {
+  return pause?.resumesAt === null && pause.pauses >= 3 && now.getTime() - Date.parse(pause.failedAt) >= 60 * 60 * 1000;
+}
+
 /**
  * The pause facts of one paused run, as `t3 workflow show --json` reports them; null when the answer lacks them or
  * `resumesAt` is neither an explicit null nor a timestamp, since unknown retry information must decide nothing.
