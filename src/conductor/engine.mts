@@ -146,17 +146,21 @@ function mergeRuns(pages: unknown[]): RunInfo[] {
   return [...byId.values()];
 }
 
-/** One `T3.runs` filter; the primitive takes one status at a time. */
-function runFilter(q: RunsQuery, status: string): Record<string, unknown> {
-  const filter: Record<string, unknown> = { workflow: q.workflow, status };
+/** One `T3.runs` filter; the primitive takes one status at a time, and no status asks for the newest runs overall. */
+function runFilter(q: RunsQuery, status: string | undefined): Record<string, unknown> {
+  const filter: Record<string, unknown> = { workflow: q.workflow };
+  if (status !== undefined) filter.status = status;
   if (q.tag !== undefined) filter.tag = q.tag;
   if (q.keyPrefix !== undefined) filter.keyPrefix = q.keyPrefix;
   return filter;
 }
 
-/** The statuses a query asks for: the given ones, or every known status so an old unfinished run cannot drop out. */
-function queryStatuses(q: RunsQuery): string[] {
-  return q.statuses.length === 0 ? RUN_STATUSES : q.statuses;
+/**
+ * The statuses a query asks for: the given ones, or one unfiltered snapshot beside every known status, so a run moving
+ * between statuses is still seen and an old unfinished run cannot drop out of the 500 newest.
+ */
+function queryStatuses(q: RunsQuery): (string | undefined)[] {
+  return q.statuses.length === 0 ? [undefined, ...RUN_STATUSES] : q.statuses;
 }
 
 /** The promise run list over one effect context: one call per status, merged. */

@@ -125,7 +125,7 @@ test('runs queries each status with the tag and maps the rows', async () => {
   ]);
 });
 
-test('an empty status list asks once per status and keeps one row per id', async () => {
+test('an empty status list asks one unfiltered snapshot then once per status and keeps one row per id', async () => {
   const row = {
     id: 'run-1',
     workflow: 'project-conductor-task',
@@ -138,15 +138,27 @@ test('an empty status list asks once per status and keeps one row per id', async
     endedAt: 'e',
   };
   const statuses = ['running', 'waiting', 'paused', 'completed', 'stopped', 'skipped', 'cancelled'];
+  // A run moving between statuses is seen only by the unfiltered snapshot; an old one only by its status query.
+  const moving = { ...row, id: 'run-moving', status: 'running' };
   const t3 = fakeCaller([
     [
-      /^workflow list --status (\w+) --json$/,
+      /^workflow list( --status (\w+))? --json$/,
       (args) => ({
-        stdout: JSON.stringify(args[3] === 'completed' ? [row, row] : []),
+        stdout: JSON.stringify(args[3] === undefined ? [moving] : args[3] === 'completed' ? [row, row] : []),
       }),
     ],
   ]);
   assert.deepEqual(await commandRuns(t3)({ workflow: 'project-conductor-task', statuses: [] }), [
+    {
+      id: 'run-moving',
+      key: 'k',
+      title: 't',
+      status: 'running',
+      detail: 'queue p',
+      tags: ['a'],
+      startedAt: 's',
+      endedAt: 'e',
+    },
     {
       id: 'run-1',
       key: 'k',
@@ -158,10 +170,10 @@ test('an empty status list asks once per status and keeps one row per id', async
       endedAt: 'e',
     },
   ]);
-  assert.deepEqual(
-    t3.calls,
-    statuses.map((status) => `workflow list --status ${status} --json`),
-  );
+  assert.deepEqual(t3.calls, [
+    'workflow list --json',
+    ...statuses.map((status) => `workflow list --status ${status} --json`),
+  ]);
 });
 
 test('the run reader refuses a key prefix and fails closed', async () => {

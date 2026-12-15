@@ -668,7 +668,7 @@ describe('perform: the board operations', () => {
 });
 
 describe('perform: run list statuses', () => {
-  it('runs with no status asks once per known status', () => {
+  it('runs with no status asks one unfiltered snapshot then once per known status', () => {
     const { g, calls } = fakeHost();
     runSync(engine.perform({ op: 'runs', name: 'runs-1', workflow: 'w', statuses: [] }, ctxOf(g)), (e) => {
       if (e.tag !== 'T3.step.try') return undefined;
@@ -680,10 +680,13 @@ describe('perform: run list statuses', () => {
     );
     assert.deepEqual(
       calls.filter((c) => c.tag === 'T3.runs').map((c) => c.args[0]),
-      ['running', 'waiting', 'paused', 'completed', 'stopped', 'skipped', 'cancelled'].map((status) => ({
-        workflow: 'w',
-        status,
-      })),
+      [
+        { workflow: 'w' },
+        ...['running', 'waiting', 'paused', 'completed', 'stopped', 'skipped', 'cancelled'].map((status) => ({
+          workflow: 'w',
+          status,
+        })),
+      ],
     );
   });
 });

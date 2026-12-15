@@ -1602,6 +1602,8 @@ function gateReportOnly(ctx: TickCtx, item: BoardItem, attempt: number, command:
 export function* restartGate(ctx: TickCtx, item: BoardItem): Generator<Op, void, unknown> {
   const gated = gatedItems(ctx);
   if (gated.has(item.id)) return;
+  // The owner's restart request decides this item on this tick; the automatic gate leaves it to that decision.
+  if (ownerNames(ctx, item)) return;
   gated.add(item.id);
   const read = readOf(ctx, item);
   if (read === undefined) return;
@@ -1782,6 +1784,12 @@ function* stuckOne(ctx: TickCtx, read: ItemRead): Generator<Op, void, unknown> {
 /** Whether the item is the one a restart request names, whatever the case of its repository. */
 function namesItem(item: BoardItem, repo: string, issue: number): boolean {
   return item.content.repository.nameWithOwner.toLowerCase() === repo.toLowerCase() && item.content.number === issue;
+}
+
+/** Whether this hand tick's owner restart request names the item. */
+function ownerNames(ctx: TickCtx, item: BoardItem): boolean {
+  const hint = ownerRestart(ctx);
+  return hint !== null && namesItem(item, hint.repo, hint.issue);
 }
 
 /** The owner's restart request of a hand tick, or null for every other tick. */

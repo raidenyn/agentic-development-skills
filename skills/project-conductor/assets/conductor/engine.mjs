@@ -130,17 +130,21 @@ function mergeRuns(pages) {
   return [...byId.values()];
 }
 
-/** One `T3.runs` filter; the primitive takes one status at a time. */
+/** One `T3.runs` filter; the primitive takes one status at a time, and no status asks for the newest runs overall. */
 function runFilter(q, status) {
-  const filter = { workflow: q.workflow, status };
+  const filter = { workflow: q.workflow };
+  if (status !== undefined) filter.status = status;
   if (q.tag !== undefined) filter.tag = q.tag;
   if (q.keyPrefix !== undefined) filter.keyPrefix = q.keyPrefix;
   return filter;
 }
 
-/** The statuses a query asks for: the given ones, or every known status so an old unfinished run cannot drop out. */
+/**
+ * The statuses a query asks for: the given ones, or one unfiltered snapshot beside every known status, so a run moving
+ * between statuses is still seen and an old unfinished run cannot drop out of the 500 newest.
+ */
 function queryStatuses(q) {
-  return q.statuses.length === 0 ? RUN_STATUSES : q.statuses;
+  return q.statuses.length === 0 ? [undefined, ...RUN_STATUSES] : q.statuses;
 }
 
 /** The promise run list over one effect context: one call per status, merged. */

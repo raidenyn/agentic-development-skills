@@ -1629,3 +1629,223 @@ test('Important 2: phases after Settle see the items read again, not the claim R
   assert.equal(w.runs.size, 1);
   assert.equal(results[0]?.restarts, undefined);
 });
+
+// ---- Head review round 2: the owner's restart and a recordless released pause ----
+
+/** The world's item claimed for attempt 1 in implement, with its claimed branch readable and `thread-1` named. */
+function claimedItem(w: BoardWorld): FakeItem {
+  const item = w.state.item;
+  item.issue.body = '<!-- task: o/rfc/1 -->';
+  item.issue.assignees = ['agent-bot'];
+  item.issue.linkedBranches = ['feat/1-task'];
+  item.fields.status = { name: 'In progress', updatedAt: READY_STAMP };
+  item.fields.attempt = { number: 1 };
+  item.fields.runPhase = { name: 'implement' };
+  item.fields.runThread = { text: 'thread-1' };
+  w.state.heads['feat/1-task'] = 'sha-branch';
+  w.state.compare['feat/1-task'] = {
+    aheadBy: 1,
+    files: [{ filename: 'openspec/changes/greet/proposal.md', status: 'added' }],
+    mergeBase: 'sha-base',
+  };
+  return item;
+}
+
+test('hand restart of an archived thread runs the owner restart once and finishes the tick', async () => {
+  const w = world();
+  const item = claimedItem(w);
+  w.threads.set(
+    'thread-1',
+    fakeThread({
+      id: 'thread-1',
+      title: `${repo(w)}#1 attempt 1`,
+      branch: 'feat/1-task',
+      archived: true,
+      activity: ['2026-12-13T05:00:00.000Z'],
+    }),
+  );
+  w.runs.set('run-old', {
+    id: 'run-old',
+    workflow: TASK_WORKFLOW,
+    key: `${repo(w)}#1 attempt 1 ready ${READY_STAMP}`,
+    title: `${repo(w)}#1 attempt 1`,
+    status: 'stopped',
+    tags: [boardUrl(w)],
+    startedAt: '2026-12-13T05:00:00.000Z',
+    end: { outcome: 'stopped', reason: 'the turn failed' },
+  });
+  w.store.values.set('project-conductor/run/run-old', {
+    board: boardUrl(w),
+    repo: repo(w),
+    issue: 1,
+    attempt: 1,
+    ready: READY_STAMP,
+    launchKey: `${repo(w)}#1 attempt 1`,
+    acquired: ['assign', 'status', 'attempt', 'phase', 'branch'],
+    isRestart: false,
+    claim: 'complete',
+    outcome: 'stopped',
+    stopCode: 'turn-failed',
+  });
+
+  const results = await driveOne(w, {
+    trigger: 'hand',
+    board: boardUrl(w),
+    restart: { repo: repo(w), issue: 1, attempt: 2 },
+  });
+
+  assert.equal(results[0]?.failed, undefined);
+  assert.equal(item.fields.attempt?.number, 2);
+  assert.equal([...w.runs.values()].filter((run) => run.key.includes(' restart ')).length, 1);
+  assert.equal(results[0]?.restart?.outcome, 'restarted', JSON.stringify(results[0]?.restart));
+  assert.equal(results[0]?.restarts?.length, 1);
+});
+
+test('hand restart of a turn-failed run runs the owner restart once and finishes the tick', async () => {
+  const w = world();
+  const item = claimedItem(w);
+  w.threads.set(
+    'thread-1',
+    fakeThread({
+      id: 'thread-1',
+      title: `${repo(w)}#1 attempt 1`,
+      branch: 'feat/1-task',
+      status: 'idle',
+      activity: ['2026-12-13T05:00:00.000Z'],
+    }),
+  );
+  w.runs.set('run-old', {
+    id: 'run-old',
+    workflow: TASK_WORKFLOW,
+    key: `${repo(w)}#1 attempt 1 ready ${READY_STAMP}`,
+    title: `${repo(w)}#1 attempt 1`,
+    status: 'stopped',
+    tags: [boardUrl(w)],
+    startedAt: '2026-12-13T05:00:00.000Z',
+    end: { outcome: 'stopped', reason: 'the turn failed' },
+  });
+  w.store.values.set('project-conductor/run/run-old', {
+    board: boardUrl(w),
+    repo: repo(w),
+    issue: 1,
+    attempt: 1,
+    ready: READY_STAMP,
+    launchKey: `${repo(w)}#1 attempt 1`,
+    acquired: ['assign', 'status', 'attempt', 'phase', 'branch'],
+    isRestart: false,
+    claim: 'complete',
+    outcome: 'stopped',
+    stopCode: 'turn-failed',
+  });
+  w.answers.agent = anyAgent((name) => {
+    if (name.includes('organize archive')) w.threads.get('thread-1')!.archived = true;
+    return { outcome: 'done', value: { done: true } };
+  });
+
+  const results = await driveOne(w, {
+    trigger: 'hand',
+    board: boardUrl(w),
+    restart: { repo: repo(w), issue: 1, attempt: 2 },
+  });
+
+  assert.equal(results[0]?.failed, undefined);
+  assert.equal(item.fields.attempt?.number, 2);
+  assert.equal([...w.runs.values()].filter((run) => run.key.includes(' restart ')).length, 1);
+  assert.equal(results[0]?.restart?.outcome, 'restarted', JSON.stringify(results[0]?.restart));
+  assert.equal(results[0]?.restarts?.length, 1);
+});
+
+test('hand restart with a missing keeper reports the gap once and finishes the tick', async () => {
+  const w = world();
+  w.store.values.delete(KEEPER_KEY);
+  const item = claimedItem(w);
+  w.threads.set(
+    'thread-1',
+    fakeThread({
+      id: 'thread-1',
+      title: `${repo(w)}#1 attempt 1`,
+      branch: 'feat/1-task',
+      archived: true,
+      activity: ['2026-12-13T05:00:00.000Z'],
+    }),
+  );
+  w.runs.set('run-old', {
+    id: 'run-old',
+    workflow: TASK_WORKFLOW,
+    key: `${repo(w)}#1 attempt 1 ready ${READY_STAMP}`,
+    title: `${repo(w)}#1 attempt 1`,
+    status: 'stopped',
+    tags: [boardUrl(w)],
+    startedAt: '2026-12-13T05:00:00.000Z',
+    end: { outcome: 'stopped', reason: 'the turn failed' },
+  });
+  w.store.values.set('project-conductor/run/run-old', {
+    board: boardUrl(w),
+    repo: repo(w),
+    issue: 1,
+    attempt: 1,
+    ready: READY_STAMP,
+    launchKey: `${repo(w)}#1 attempt 1`,
+    acquired: ['assign', 'status', 'attempt', 'phase', 'branch'],
+    isRestart: false,
+    claim: 'complete',
+    outcome: 'stopped',
+    stopCode: 'turn-failed',
+  });
+
+  const results = await driveOne(w, {
+    trigger: 'hand',
+    board: boardUrl(w),
+    restart: { repo: repo(w), issue: 1, attempt: 2 },
+  });
+
+  assert.equal(results[0]?.failed, undefined);
+  assert.equal(item.fields.attempt?.number, 1);
+  assert.equal(results[0]?.restart?.outcome, 'reported', JSON.stringify(results[0]?.restart));
+  assert.match(results[0]?.restart?.reason ?? '', /no keeper project/);
+  assert.deepEqual(w.gh.writes(), []);
+});
+
+test('Important 2: a released pause with no record starts under the next try across two timer ticks', async () => {
+  const w = world();
+  oneSlot(w);
+  w.state.boards[0]!.items = [readyItem(2)];
+  w.state.item = w.state.boards[0]!.items[0]!;
+  w.runs.set('run-paused', {
+    id: 'run-paused',
+    workflow: TASK_WORKFLOW,
+    key: readyKeyOf(w, 2),
+    title: `${repo(w)}#2 attempt 1`,
+    status: 'paused',
+    detail: 'claim-assign: the agent could not be assigned',
+    tags: [boardUrl(w)],
+    startedAt: '2026-12-13T05:00:00.000Z',
+    end: null,
+    pauses: 3,
+    resumesAt: null,
+    updatedAt: '2026-12-13T05:55:00.000Z',
+  });
+
+  const first = (await driveOne(w, { trigger: 'timer' }))[0]!;
+  assert.equal(w.runs.get('run-paused')?.status, 'cancelled');
+  // The first tick cancelled with `released`, and Start started the next try rather than blaming the owner.
+  assert.equal(first.restarts, undefined);
+  assert.equal(
+    first.start?.report.some((line) => line.reason === 'the owner cancelled or stopped it'),
+    false,
+    JSON.stringify(first.start?.report),
+  );
+  const started = [...w.runs.values()].filter((run) => run.id !== 'run-paused');
+  assert.deepEqual(
+    started.map((run) => run.key),
+    [`${readyKeyOf(w, 2)} try 2`],
+  );
+  // The second tick leaves that unfinished try alone instead of refusing it as the owner's cancel.
+  const second = (await driveOne(w, { trigger: 'timer' }))[0]!;
+  assert.equal(
+    second.start?.report.some((line) => line.reason === 'the owner cancelled or stopped it'),
+    false,
+    JSON.stringify(second.start?.report),
+  );
+  assert.equal([...w.runs.values()].filter((run) => run.id !== 'run-paused').length, 1);
+});

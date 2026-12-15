@@ -5,8 +5,8 @@ import { leftoverRelease } from './leftover.mts';
 import { notify } from './owner.mts';
 import { attempt, awaitEnd, isFailure } from './ops.mts';
 import { stillOurs } from './preflight.mts';
-import { readRecord, readRecordRequired, STOP_CODES } from './run-record.mts';
-import { boardKey, canonicalBoard } from './run-key.mts';
+import { readRecord, readRecordRequired, recordKey, STOP_CODES } from './run-record.mts';
+import { boardKey, canonicalBoard, launchKey } from './run-key.mts';
 import { failedStepDetail, pauseOf, pauseOver, TASK_WORKFLOW } from './server.mts';
 import { settleAfterCancel } from './settle.mts';
 import { exhaustedReason } from './stop.mts';
@@ -325,9 +325,38 @@ function* releaseEnded(
     if (!(yield* awaitEnd(`${name} wait`, { runId: judged.run.id, minutes: 1 }))) return;
     record = yield* freshAfterCancel(ctx, read, judged.run.id, `${name} read`);
   }
-  // A run with no record has no claim fields to give back: the cancel alone is its release.
-  if (record === null) return;
+  // A run with no record has no claim fields to give back: the cancel alone is its release, and its minimal record
+  // keeps the conductor's purpose so a later tick starts the next try instead of holding the key as the owner's.
+  if (record === null) {
+    const name = `release ${read.item.content.repository.nameWithOwner}#${read.item.content.number} ${boardKey(ctx.board.ref.url)} record`;
+    yield* writeReleasedRecord(ctx, read, judged.run.id, name);
+    return;
+  }
   yield* leftoverRelease(ctx, judged.run.id, record);
+}
+
+/** Writes the minimal record of a recordless paused run cancelled with `released`, outliving the swept cancel entry. */
+function* writeReleasedRecord(ctx: TickCtx, read: ItemRead, runId: string, name: string): Generator<Op, void, unknown> {
+  const item = read.item;
+  const repo = item.content.repository.nameWithOwner;
+  const attemptNumber = item.attempt?.number ?? 1;
+  const record: RunRecord = {
+    board: boardKey(ctx.board.ref.url),
+    repo,
+    issue: item.content.number,
+    attempt: attemptNumber,
+    launchKey: launchKey(repo, item.content.number, attemptNumber),
+    acquired: [],
+    isRestart: false,
+    claim: 'none',
+    outcome: 'cancelled',
+    cancelPurpose: 'released',
+  };
+  if (item.status?.name === 'Ready') record.ready = item.status.updatedAt;
+  yield* attempt(name, async (io) => {
+    await io.store.put(recordKey(runId), record);
+    return true;
+  });
 }
 
 /** What the verdict does besides its notice: the release, the settlement, the restart gate, or nothing. */
