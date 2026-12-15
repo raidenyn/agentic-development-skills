@@ -16,7 +16,7 @@ Take the board's URL from the owner's message. When the message names none, this
 
 | Command | When the owner asks | What it prints |
 |---|---|---|
-| `cli.mjs status --board <url>` | what is running, what is parked, what a task waits for, why nothing starts | the board: its open runs and their states, the parked and the taken-over tasks with their reasons and resume phases, the gaps, the trigger diagnosis, the refused deliveries, the skipped items, and whether the board names this server |
+| `cli.mjs status --board <url>` | what is running, what is parked, what a task waits for, why nothing starts | the board: its open runs and their states, the parked and the taken-over tasks with their reasons and resume phases, the gaps, the trigger diagnosis from the server's records (each repository's last check, any outstanding owner step and when this server first conducted it, and that `--check-triggers` gives the full check), the refused deliveries, the skipped items, and whether the board names this server |
 | `cli.mjs tick --board <url>` | run one tick now | the tick's result for this board |
 | `cli.mjs start --board <url> --issue <owner/name#n>` | start this task now | the tick's result, with that issue reported first. It is a hint and decides nothing: the Ready rule and the start order still decide |
 | `printf '%s\n' '<answer>' \| cli.mjs answer <run id>` | answer the question of this run | `answered <run id>` |
@@ -31,7 +31,7 @@ Take the board's URL from the owner's message. When the message names none, this
 
 - The owner names a task and asks to start, restart or check it: `status`, then `start` or `restart`. Name the issue as `<owner>/<name>#<n>` and a restart's attempt as a whole number of 2 or more.
 - The owner answers a question: `answer <run id>` with the owner's words, not your own. A question offers its own choices: pass one only when the owner names that choice, and never pick one for them.
-- The owner asks for the run id of a task or its question: `status`, whose run list holds both.
+- The owner asks for the run id of a task or its question: `status` gives the run id and its state. A run list holds no question text: the question is in the notice, on the issue as the agent's comment, or on the run's page in Workflows, and `answer <run id>` is the control.
 - The owner says "stop" or "carry on" about a run: `cancel <run id>` or `resume <run id>`.
 - The owner says "run one now": `tick --board <url>`.
 - Anything else: `status`, and let the owner choose.

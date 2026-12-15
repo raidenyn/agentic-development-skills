@@ -2,8 +2,10 @@
 import { agentLogin, readAllLabels, readBoardHead, readBoardItems, readComments } from './board.mjs';
 import { launchOf } from './classify.mjs';
 import { decodeJson } from './github.mjs';
+import { TRIGGERS_PREFIX } from './hooks.mjs';
 import { readTakeovers } from './owner.mjs';
 import { identityHolds, preflight } from './preflight.mjs';
+import { repositoriesOf } from './projects.mjs';
 import { readyItems } from './ready.mjs';
 import { issueName } from './repair.mjs';
 import { readRecord } from './run-record.mjs';
@@ -61,6 +63,33 @@ async function refusals(t3) {
   }
 }
 
+/** One repository's line of the trigger diagnosis: its last check, its hook's owner step, and its first conduct. */
+function triggerLine(repo, value) {
+  const entry = isObject(value) ? value : {};
+  const checked = typeof entry.lastCheck === 'string' ? `last check ${entry.lastCheck}` : 'never checked';
+  const owner = entry.ownerStep === true ? '; the hook is an outstanding owner step' : '';
+  const confirmed = entry.confirmed === true ? '; the hook is confirmed by the owner and not verified' : '';
+  const first = typeof entry.firstConducted === 'string' ? `; first conducted ${entry.firstConducted}` : '';
+  return `${repo}: ${checked}${owner}${confirmed}${first}`;
+}
+
+/**
+ * The trigger diagnosis of a plain status: the stored record of each repository of the board, read and never written,
+ * and the command that gives the full check. A store that cannot be read says so.
+ */
+async function triggerLines(deps, read, board) {
+  const hint = `run \`cli.mjs status --board ${board} --check-triggers\` for the full diagnosis`;
+  try {
+    const rows = await commandStore(deps.t3).entries(TRIGGERS_PREFIX);
+    if (!Array.isArray(rows)) return [`the trigger records could not be read: ${rows.failed}`, hint];
+    const entries = new Map(rows.map(({ key, value }) => [key.slice(TRIGGERS_PREFIX.length), value]));
+    return [...repositoriesOf(read.items).map((repo) => triggerLine(repo, entries.get(repo))), hint];
+  } catch (error) {
+    const why = error instanceof Error ? error.message : String(error);
+    return [`the trigger records could not be read: ${why}`, hint];
+  }
+}
+
 /** The Ready planning and plan items Start skips, each named with its kind. */
 function skippedItems(read, settings) {
   const parsed = settings ?? parseSettings(read.readme).settings;
@@ -99,6 +128,7 @@ export async function readStatus(deps, board) {
     parked: parked.parked,
     gaps: [...pre.boardGaps, ...pre.repoGaps.flatMap((gaps) => gaps.gaps)],
     skipped: skippedItems(read, pre.settings),
+    triggers: await triggerLines(deps, read, parsed.url),
     refused: await refusals(deps.t3),
   };
 }

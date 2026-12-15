@@ -55,6 +55,24 @@ test('the reference keeps the secret and the hook out of the thread and holds no
   assert.match(text, /\[(workflow-triggers\.md|references\/workflow-triggers\.md)\]\([^)]*workflow-triggers\.md\)/);
 });
 
+test('status gives the run id and state, and the question comes from the notice or the issue', async () => {
+  const text = await boardThread();
+  assert.match(
+    text,
+    /`status` gives the run id and its state\. A run list holds no question text: the question is in the notice, on the issue as the agent's comment, or on the run's page in Workflows/,
+  );
+  assert.match(text, /the trigger diagnosis from the server's records/);
+  assert.match(text, /`--check-triggers` gives the full check/);
+});
+
+test('the trigger reference says what the check changes, and its effect on the diagnosis', async () => {
+  const text = await read(REFERENCES, 'workflow-triggers.md');
+  assert.match(text, /It changes nothing on GitHub and nothing in the installation/);
+  assert.match(text, /it only updates its own stored records/);
+  assert.match(text, /counts only closes after a repository's last check/);
+  assert.match(text, /re-baselines the diagnosis/);
+});
+
 test('SKILL.md links both references, names the controls and keeps its size', async () => {
   const text = await skill();
   assert.match(text, /\[references\/board-thread\.md\]\(references\/board-thread\.md\)/);

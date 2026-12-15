@@ -843,6 +843,42 @@ test('status names the Ready planning item as skipped', async (t) => {
   assert.match(w.outs.join('\n'), /- o\/r#7 \(planning item\)/);
 });
 
+test('status reads the trigger records for the diagnosis and writes nothing', async (t) => {
+  const w = await conductorWorld(t);
+  w.store.set('project-conductor/triggers/o/r', {
+    lastCheck: '2026-12-13T06:00:00.000Z',
+    firstConducted: '2026-12-01T05:00:00.000Z',
+    ownerStep: true,
+  });
+  assert.equal(await main(['status', '--board', BOARD], w.deps), 0);
+  const text = w.outs.join('\n');
+  assert.match(text, /trigger check:/);
+  assert.match(
+    text,
+    /- o\/r: last check 2026-12-13T06:00:00\.000Z; the hook is an outstanding owner step; first conducted 2026-12-01T05:00:00\.000Z/,
+  );
+  assert.match(text, /--check-triggers` for the full diagnosis/);
+  // A plain status writes nothing: no store write, no run control and no GitHub write.
+  const storeWrites = w.deps.t3.calls.filter((call) =>
+    /^workflow (store set|store delete|start|cancel|resume|signal)/.test(call),
+  );
+  assert.deepEqual(storeWrites, []);
+  assert.deepEqual(w.deps.gh.writes(), []);
+});
+
+test('a trigger record that cannot be read says so and still names the full check', async (t) => {
+  const w = await conductorWorld(t);
+  const list = w.deps.t3;
+  w.deps.t3 = fakeCaller([
+    [/^workflow store list /, { code: 1, stderr: 'the store is down' }],
+    [/^workflow list /, { stdout: '[]' }],
+  ]) as typeof list;
+  assert.equal(await main(['status', '--board', BOARD], w.deps), 0);
+  const text = w.outs.join('\n');
+  assert.match(text, /the trigger records could not be read/);
+  assert.match(text, /--check-triggers/);
+});
+
 // ---- Hook registration, the trigger check and the install (tasks.md 8.5 to 8.7) ----
 
 const HOOK_PATH = '/api/hooks/wf-project-conductor-tick.github/hook-token';
