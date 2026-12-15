@@ -14,8 +14,8 @@ Every code task is test-first: write the failing unit tests named by the spec sc
 
 ## 3. Care: writes and the loop
 
-- [ ] 3.1 The guard refuses a taken-over attempt, from the run record and from the issue, including a run that was paused when the takeover was recorded and is then resumed (D6, spec "Guard before every write and turn").
-- [ ] 3.2 The four care writes, each with a test of the write, of a moved head, of a lost claim, of a board that names another server, of `blocked`, of a takeover and of a refusal (D5, spec "Care writes").
+- [x] 3.1 The guard refuses a taken-over attempt, from the run record and from the issue, including a run that was paused when the takeover was recorded and is then resumed (D6, spec "Guard before every write and turn").
+- [x] 3.2 The four care writes, each with a test of the write, of a moved head, of a lost claim, of a board that names another server, of `blocked`, of a takeover and of a refusal (D5, spec "Care writes").
 - [ ] 3.3 `care-run.mts`: the rounds, the waits, the care marker, the care turn, its follow-up turns, the notice for a case still open, the question about auto-merge that stays on; remove the care pause and its tests' old expectations (D2, D4, specs "Care rounds", "Care turn"). One replay test of an interrupted round.
 - [ ] 3.4 The tick's care signal and the owner table's first row for a run in care (specs "Care signal", "Owner table").
 
