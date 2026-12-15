@@ -1523,6 +1523,43 @@ export interface PrView {
   reviews?: unknown[];
 }
 
+/** One required check result of the care read, as `gh pr checks` reports it. */
+export interface CareCheck {
+  name: string;
+  bucket: string;
+  link: string;
+  completedAt: string | null;
+}
+
+/** One remark that needs care: its key (`comment/<id>`, `review/<id>` or `inline/<id>`) and its URL. */
+export interface CareRemark {
+  key: string;
+  url: string;
+}
+
+/** The care state of an open pull request: its merge readiness, checks, remarks and the head's coverage. */
+export interface CareRead {
+  state: 'open';
+  number: number;
+  url: string;
+  head: string;
+  baseTip: string;
+  behindBy: number;
+  draft: boolean;
+  mergeable: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN';
+  mergeState: string;
+  review: string;
+  autoMerge: boolean;
+  covered: boolean;
+  reviewerAsked: boolean;
+  required: string[];
+  checks: CareCheck[];
+  remarks: CareRemark[];
+}
+
+/** One care round's read: a merged or closed pull request, or the full state of an open one. */
+export type CareRound = { state: 'merged' } | { state: 'closed' } | CareRead;
+
 /** The checks of a plan `done`: the one change folder, or why the run stops. */
 export type PlanCheck = { ok: true; change: string } | { ok: false; reason: string };
 /** The checks of an implement `done`: the route to take. */

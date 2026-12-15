@@ -1,4 +1,5 @@
 // Generated from src/conductor/lib/pr.mts by scripts/build.mts. Do not edit.
+import { covered } from './coverage.mjs';
 import { CommandError, decodeJson, fail, isNotFound } from './github.mjs';
 
 const FIELDS = 'number,url,state,isCrossRepository,headRepository,headRefName,closingIssuesReferences,mergedAt';
@@ -175,4 +176,265 @@ export async function readRound(gh, facts, url, cutoff, reportedHead) {
   const checks = decodeRequiredChecks(await gh(['pr', 'checks', url, '--required', '--json', 'name,state,bucket']));
   const comments = await newWriteComments(gh, facts, url, view, cutoff);
   return { state: 'open', cases: careCases(view, checks, comments, reportedHead) };
+}
+
+// ---- the full care read ----
+
+const CARE_READ_FIELDS =
+  'number,url,state,isDraft,mergeable,mergeStateStatus,reviewDecision,headRefOid,headRefName,baseRefName,autoMergeRequest,body,reviewRequests';
+
+function parseCutoff(cutoff) {
+  const after = Date.parse(cutoff);
+  if (Number.isNaN(after)) throw new CommandError(`the care cut-off is not a time: ${cutoff.slice(0, 40)}`);
+  return after;
+}
+
+async function readCarePull(gh, url) {
+  const r = await gh(['pr', 'view', url, '--json', CARE_READ_FIELDS]);
+  const view = decodeJson('gh pr view', r);
+  const ok =
+    view !== null &&
+    typeof view === 'object' &&
+    typeof view.state === 'string' &&
+    typeof view.number === 'number' &&
+    typeof view.url === 'string' &&
+    typeof view.headRefOid === 'string' &&
+    typeof view.headRefName === 'string' &&
+    typeof view.baseRefName === 'string';
+  if (!ok) fail('gh pr view', { ...r, stderr: 'unexpected output' });
+  return view;
+}
+
+/** The board's spelling of a name GitHub returned, when they differ only in letter case. */
+function pickName(viewName, boardName) {
+  return viewName.toLowerCase() === boardName.toLowerCase() ? boardName : viewName;
+}
+
+const stringsOf = (value) => (Array.isArray(value) ? value.filter((v) => typeof v === 'string') : []);
+
+async function readBranch(gh, repo, base) {
+  const name = 'gh api branch';
+  const body = decodeJson(name, await gh(['api', `repos/${repo}/branches/${base}`]));
+  if (body === null || typeof body !== 'object') throw new CommandError(`${name}: exit 0: unexpected answer`);
+  return {
+    contexts: stringsOf(body.protection?.required_status_checks?.contexts),
+    tip: typeof body.commit?.sha === 'string' ? body.commit.sha : null,
+  };
+}
+
+function ruleContexts(rule) {
+  if (rule?.type !== 'required_status_checks') return [];
+  const params = rule.parameters;
+  const listed = Array.isArray(params?.required_status_checks) ? params.required_status_checks : [];
+  const contexts = listed.map((item) => (typeof item === 'string' ? item : item?.context));
+  return [...contexts, ...stringsOf(params?.contexts)].filter((c) => typeof c === 'string');
+}
+
+async function readRules(gh, repo, base) {
+  const name = 'gh api rules';
+  const body = decodeJson(name, await gh(['api', `repos/${repo}/rules/branches/${base}`]));
+  if (!Array.isArray(body)) throw new CommandError(`${name}: exit 0: unexpected answer`);
+  return body.flatMap(ruleContexts);
+}
+
+function toCareCheck(raw) {
+  const name = raw?.name;
+  const bucket = raw?.bucket;
+  if (typeof name !== 'string' || typeof bucket !== 'string' || !BUCKETS.has(bucket)) return null;
+  return {
+    name,
+    bucket,
+    link: typeof raw?.link === 'string' ? raw.link : '',
+    completedAt: typeof raw?.completedAt === 'string' ? raw.completedAt : null,
+  };
+}
+
+async function readCareChecks(gh, url) {
+  const r = await gh(['pr', 'checks', url, '--required', '--json', 'name,state,bucket,link,completedAt']);
+  if (r.code === 1 && /no (required )?checks reported/.test(r.stderr)) return [];
+  if (r.code !== 0) fail('gh pr checks', r);
+  const list = decodeJson('gh pr checks', r);
+  if (!Array.isArray(list)) fail('gh pr checks', { ...r, stderr: 'unexpected output' });
+  const checks = list.map(toCareCheck);
+  if (checks.some((c) => c === null)) fail('gh pr checks', { ...r, stderr: 'unexpected output' });
+  return checks;
+}
+
+function advanceJsonScan(ch, scan) {
+  if (scan.quoted) {
+    if (scan.escaped) scan.escaped = false;
+    else if (ch === '\\') scan.escaped = true;
+    else if (ch === '"') scan.quoted = false;
+    return false;
+  }
+  if (ch === '"') scan.quoted = true;
+  else if (ch === '[' || ch === '{') scan.depth += 1;
+  else if (ch === ']' || ch === '}') {
+    scan.depth -= 1;
+    return scan.depth === 0;
+  }
+  return false;
+}
+
+// The end offset of the first complete JSON object or array in `text`, or -1 when it is not closed.
+function endOfJsonValue(text) {
+  const scan = { depth: 0, quoted: false, escaped: false };
+  for (let i = 0; i < text.length; i++) {
+    if (advanceJsonScan(text[i], scan)) return i + 1;
+  }
+  return -1;
+}
+
+// `gh api --paginate` prints one JSON array per page; any number of them is one list.
+function decodeJsonPages(name, r) {
+  if (r.code !== 0) fail(name, r);
+  let rest = r.stdout.trim();
+  const all = [];
+  while (rest.length > 0) {
+    const end = endOfJsonValue(rest);
+    if (end < 0) throw new CommandError(`${name}: exit 0: output is not JSON`);
+    let value;
+    try {
+      value = JSON.parse(rest.slice(0, end));
+    } catch {
+      throw new CommandError(`${name}: exit 0: output is not JSON`);
+    }
+    if (!Array.isArray(value)) throw new CommandError(`${name}: exit 0: unexpected answer`);
+    all.push(...value);
+    rest = rest.slice(end).trimStart();
+  }
+  return all;
+}
+
+async function readRestList(gh, path, name) {
+  return decodeJsonPages(name, await gh(['api', '--paginate', path]));
+}
+
+async function readRawRemarks(gh, repo, number) {
+  const comments = await readRestList(gh, `repos/${repo}/issues/${number}/comments`, 'gh api comments');
+  const reviews = await readRestList(gh, `repos/${repo}/pulls/${number}/reviews`, 'gh api reviews');
+  const inline = await readRestList(gh, `repos/${repo}/pulls/${number}/comments`, 'gh api inline comments');
+  return { comments, reviews, inline };
+}
+
+function remarkLogin(raw) {
+  return typeof raw?.user?.login === 'string' ? raw.user.login : null;
+}
+
+function remarkAt(raw) {
+  if (typeof raw?.created_at === 'string') return raw.created_at;
+  return typeof raw?.submitted_at === 'string' ? raw.submitted_at : null;
+}
+
+function isEmptyApproval(raw) {
+  return raw?.state === 'APPROVED' && String(raw?.body ?? '').trim() === '';
+}
+
+function remarkCandidate(kind, raw, after, self) {
+  if (kind === 'review' && isEmptyApproval(raw)) return null;
+  const login = remarkLogin(raw);
+  if (login === null || login.toLowerCase() === self) return null;
+  const at = remarkAt(raw);
+  const time = at === null ? NaN : Date.parse(at);
+  return time > after ? { kind, raw, login } : null;
+}
+
+function remarkEntries(lists, after, agent) {
+  const self = agent.toLowerCase();
+  const sources = [
+    ['comment', lists.comments],
+    ['review', lists.reviews],
+    ['inline', lists.inline],
+  ];
+  return sources.flatMap(([kind, list]) =>
+    list.flatMap((raw) => {
+      const entry = remarkCandidate(kind, raw, after, self);
+      return entry === null ? [] : [entry];
+    }),
+  );
+}
+
+async function careRemarks(gh, repo, lists, cutoff, agent) {
+  const after = parseCutoff(cutoff);
+  const entries = remarkEntries(lists, after, agent);
+  const writers = new Set();
+  for (const login of new Set(entries.map((e) => e.login))) {
+    if (await hasWriteAccess(gh, repo, login)) writers.add(login.toLowerCase());
+  }
+  const remarks = [];
+  for (const { kind, raw, login } of entries) {
+    if (!writers.has(login.toLowerCase())) continue;
+    const id = raw?.id;
+    if (typeof id !== 'number' && typeof id !== 'string') continue;
+    remarks.push({ key: `${kind}/${id}`, url: String(raw?.html_url ?? '') });
+  }
+  return remarks;
+}
+
+function reviewerAsked(view, reviews, agent) {
+  const requests = Array.isArray(view.reviewRequests) ? view.reviewRequests : [];
+  if (requests.length > 0) return true;
+  const self = agent.toLowerCase();
+  return reviews.some((raw) => {
+    const login = remarkLogin(raw);
+    return login === null || login.toLowerCase() !== self;
+  });
+}
+
+async function readCompare(gh, repo, head, base) {
+  const name = 'gh api compare';
+  const body = decodeJson(name, await gh(['api', `repos/${repo}/compare/${head}...${base}`]));
+  if (typeof body?.ahead_by !== 'number') throw new CommandError(`${name}: exit 0: no ahead_by`);
+  const commits = Array.isArray(body.commits) ? body.commits : [];
+  const last = commits.at(-1);
+  return { behindBy: body.ahead_by, tip: typeof last?.sha === 'string' ? last.sha : null };
+}
+
+/** One care round's full read: merged and closed first; an open pull request with every field care decides on. */
+export async function readCare(deps, v) {
+  const { facts, url } = v;
+  const view = await readCarePull(deps.gh, url);
+  if (view.state === 'MERGED') return { state: 'merged' };
+  if (view.state === 'CLOSED') return { state: 'closed' };
+  if (view.state !== 'OPEN') throw new CommandError(`gh pr view: exit 0: unexpected state ${String(view.state)}`);
+  const head = view.headRefOid;
+  const base = pickName(view.baseRefName, facts.defaultBranch);
+  const branch = pickName(view.headRefName, facts.branch);
+  const branchRead = await readBranch(deps.gh, facts.repo, base);
+  const rules = await readRules(deps.gh, facts.repo, base);
+  const required = [...new Set([...branchRead.contexts, ...rules])];
+  const checks = await readCareChecks(deps.gh, url);
+  const lists = await readRawRemarks(deps.gh, facts.repo, view.number);
+  const remarks = await careRemarks(deps.gh, facts.repo, lists, v.cutoff, facts.agent);
+  const compared = await readCompare(deps.gh, facts.repo, head, base);
+  const baseTip = compared.tip ?? branchRead.tip;
+  if (baseTip === null) throw new CommandError('gh api branch: exit 0: no base commit sha');
+  const body = typeof view.body === 'string' ? view.body : '';
+  const isCovered = await covered(deps.git, {
+    project: facts.project,
+    branch,
+    base,
+    head,
+    body,
+    runId: v.runId,
+  });
+  const mergeable = view.mergeable === 'MERGEABLE' || view.mergeable === 'CONFLICTING' ? view.mergeable : 'UNKNOWN';
+  return {
+    state: 'open',
+    number: view.number,
+    url: view.url,
+    head,
+    baseTip,
+    behindBy: compared.behindBy,
+    draft: view.isDraft === true,
+    mergeable,
+    mergeState: typeof view.mergeStateStatus === 'string' ? view.mergeStateStatus : '',
+    review: typeof view.reviewDecision === 'string' ? view.reviewDecision : '',
+    autoMerge: view.autoMergeRequest !== null && view.autoMergeRequest !== undefined,
+    covered: isCovered,
+    reviewerAsked: reviewerAsked(view, lists.reviews, facts.agent),
+    required,
+    checks,
+    remarks,
+  };
 }

@@ -16,10 +16,15 @@ export interface FakePr {
   closes: boolean;
   /** What `headRefOid` prints; the sha of the head branch when absent. */
   headRefOid?: string;
+  /** The base branch; the repository's default branch when absent. */
+  baseRefName?: string;
   /** What `gh pr view` prints for these care fields; absent ones are not printed. */
   autoMergeRequest?: object | null;
   isDraft?: boolean;
   mergeable?: string;
+  mergeStateStatus?: string;
+  reviewDecision?: string | null;
+  reviewRequests?: unknown[];
   comments?: unknown[];
   reviews?: unknown[];
 }
@@ -118,16 +123,37 @@ export interface FakeBoardState {
   boards: FakeBoard[];
   /** Branch name to the sha it points to on the remote. */
   heads: Record<string, string>;
-  /** Head branch to what `compare` answers for it; `mergeBase` is the sha of its merge base commit. */
+  /**
+   * Head branch to what `compare` answers for it; `mergeBase` is the sha of its merge base commit, and `commits`
+   * are the commits the right side has that the left lacks, oldest first (the base tip is the end).
+   */
   compare: Record<
     string,
-    { aheadBy: number; files: { filename: string; status: string; previous_filename?: string }[]; mergeBase?: string }
+    {
+      aheadBy: number;
+      files: { filename: string; status: string; previous_filename?: string }[];
+      mergeBase?: string;
+      commits?: { sha: string }[];
+    }
   >;
   /** Which `ref:path` entries the tree holds, for `gh api repos/<repo>/contents/<path>?ref=<ref>`. */
   contents: Record<string, boolean>;
   prs: FakePr[];
   checks: Record<number, Record<string, unknown>[]>;
+  /** A failing answer of `gh pr checks <n>`, such as the "no required checks reported" diagnostic. */
+  checksDiagnostic?: Record<number, { code: number; stderr: string }>;
+  /** Inline review comments by pull request number, as `repos/<repo>/pulls/<n>/comments` prints them. */
   comments: Record<number, unknown[]>;
+  /** Pull request conversation comments by number, as `repos/<repo>/issues/<n>/comments` prints them. */
+  prComments: Record<number, unknown[]>;
+  /** Reviews by pull request number, as `repos/<repo>/pulls/<n>/reviews` prints them. */
+  reviews: Record<number, unknown[]>;
+  /** Classic branch protection required check contexts by branch name, for `repos/<repo>/branches/<base>`. */
+  branchProtection: Record<string, string[]>;
+  /** Rules by branch name, as `repos/<repo>/rules/branches/<base>` prints them. */
+  branchRules: Record<string, unknown[]>;
+  /** The page size paged REST answers split at; 100 when unset. */
+  restPageSize?: number;
   /** The issue's own comments, by `issueKey(repo, issue)`, in the order they were made. */
   issueComments: Record<string, FakeIssueComment[]>;
   /** Label events by `issueKey(repo, issue)`, oldest first. */
@@ -153,6 +179,8 @@ export interface FakeBoardState {
   /** Repository labels by `nameWithOwner`; `gh label create` adds to it. */
   labels: Record<string, string[]>;
   permissions: Record<string, string>;
+  /** Logins whose collaborator permission read answers 500. */
+  permissionBroken: string[];
   /** By handler name (`reread`, `item-edit`, …): runs before each call of that shape, to act as another writer. */
   hooks?: Record<string, (state: FakeBoardState) => void>;
 }
@@ -323,6 +351,11 @@ export function boardState(over: Partial<FakeBoardState> = {}): FakeBoardState {
     prs: [],
     checks: {},
     comments: {},
+    prComments: {},
+    reviews: {},
+    branchProtection: {},
+    branchRules: {},
+    restPageSize: 100,
     issueComments: {},
     labelEvents: {},
     labelEventsBroken: [],
@@ -336,6 +369,7 @@ export function boardState(over: Partial<FakeBoardState> = {}): FakeBoardState {
     readmeBroken: [],
     labels: {},
     permissions: {},
+    permissionBroken: [],
   };
   Object.assign(state, over);
   state.boards = [primaryBoard(state)];
@@ -726,14 +760,25 @@ function refInfo(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer {
   return sha === undefined ? NOT_FOUND() : { ref: `refs/heads/${m[2]}`, object: { sha } };
 }
 
-/** The head branch a compare names, given as a branch or as the sha it points to. */
+/** The same name ignoring case: `key` when `map` holds it, else a key of `map` whose lower case equals it. */
+function keyIgnoringCase(map: Record<string, unknown>, name: string): string | undefined {
+  if (Object.hasOwn(map, name)) return name;
+  const wanted = name.toLowerCase();
+  return Object.keys(map).find((k) => k.toLowerCase() === wanted);
+}
+
+/** The branch a compare names, given as a branch (any case) or as the sha it points to. */
 const compareBranch = (s: FakeBoardState, name: string): string | undefined =>
-  s.heads[name] !== undefined ? name : Object.keys(s.heads).find((b) => s.heads[b] === name);
+  keyIgnoringCase(s.heads, name) ?? Object.keys(s.heads).find((b) => s.heads[b]?.toLowerCase() === name.toLowerCase());
+
+/** The compare entry keyed by the branch name or its case variant. */
+const compareEntry = (s: FakeBoardState, branch: string): FakeBoardState['compare'][string] | undefined =>
+  s.compare[keyIgnoringCase(s.compare, branch) ?? branch];
 
 function compareInfo(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer {
   const branch = compareBranch(s, m[3]!);
   if (branch === undefined) return NOT_FOUND();
-  const { aheadBy, files, mergeBase } = s.compare[branch] ?? { aheadBy: 0, files: [] };
+  const { aheadBy, files, mergeBase, commits } = compareEntry(s, branch) ?? { aheadBy: 0, files: [] };
   return {
     status: aheadBy > 0 ? 'ahead' : 'identical',
     ahead_by: aheadBy,
@@ -741,7 +786,48 @@ function compareInfo(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answe
     total_commits: aheadBy,
     merge_base_commit: { sha: mergeBase ?? 'merge-base' },
     files,
+    commits: commits ?? [],
   };
+}
+
+/** Whether `repo` names the fake's repository, ignoring case, as GitHub does for owners and names. */
+const sameRepo = (s: FakeBoardState, repo: string): boolean =>
+  repo.toLowerCase() === s.repo.nameWithOwner.toLowerCase();
+
+/** The branch key of `s` matching `branch` ignoring case, when any branch list holds it. */
+function branchKey(s: FakeBoardState, branch: string): string | undefined {
+  for (const map of [s.heads, s.branchProtection, s.branchRules]) {
+    const key = keyIgnoringCase(map, branch);
+    if (key !== undefined) return key;
+  }
+  return undefined;
+}
+
+/** `repos/<repo>/branches/<branch>`: its commit sha and the classic protection's required contexts. */
+function branchInfo(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer {
+  if (!sameRepo(s, m[1]!)) return NOT_FOUND();
+  const asked = m[2]!;
+  const key = branchKey(s, asked);
+  if (key === undefined) return NOT_FOUND();
+  const protectionKey = keyIgnoringCase(s.branchProtection, key);
+  const contexts = protectionKey === undefined ? [] : s.branchProtection[protectionKey]!;
+  const headKey = keyIgnoringCase(s.heads, key);
+  const sha = headKey === undefined ? undefined : s.heads[headKey];
+  return {
+    name: key,
+    ...(sha === undefined ? {} : { commit: { sha } }),
+    protection:
+      contexts.length === 0
+        ? { enabled: false }
+        : { enabled: true, required_status_checks: { contexts: [...contexts] } },
+  };
+}
+
+/** `repos/<repo>/rules/branches/<branch>`: the rules of the branch, empty when none are configured. */
+function branchRules(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer {
+  if (!sameRepo(s, m[1]!)) return NOT_FOUND();
+  const key = keyIgnoringCase(s.branchRules, m[2]!);
+  return key === undefined ? [] : s.branchRules[key]!;
 }
 
 /** `gh api repos/<repo>/contents/<path>?ref=<ref>`: the entry when the tree at `ref` holds it, 404 otherwise. */
@@ -796,6 +882,13 @@ function ghPr(s: FakeBoardState, p: FakePr): Record<string, unknown> {
     ...p,
     headRefOid: p.headRefOid ?? s.heads[p.headRefName] ?? '',
     headRepository: { id: 'R_head', name: headName, nameWithOwner: p.headRepository },
+    baseRefName: p.baseRefName ?? s.repo.defaultBranch,
+    isDraft: p.isDraft ?? false,
+    mergeable: p.mergeable ?? 'MERGEABLE',
+    mergeStateStatus: p.mergeStateStatus ?? 'CLEAN',
+    reviewDecision: p.reviewDecision ?? null,
+    reviewRequests: p.reviewRequests ?? [],
+    autoMergeRequest: p.autoMergeRequest ?? null,
     closingIssuesReferences: closing,
   };
 }
@@ -814,18 +907,47 @@ function prList(s: FakeBoardState, a: string[]): Answer {
 }
 
 function prView(s: FakeBoardState, a: string[], m: RegExpExecArray): Answer {
-  const pr = s.prs.find((p) => String(p.number) === m[1] || p.url === m[1]);
-  return pr === undefined ? new Exit(1, `no pull requests found for ${m[1]}`) : pick(ghPr(s, pr), a);
+  const ref = m[1]!;
+  const pr = /^\d+$/.test(ref)
+    ? s.prs.find((p) => String(p.number) === ref)
+    : s.prs.find((p) => p.url.toLowerCase() === ref.toLowerCase());
+  return pr === undefined ? new Exit(1, `no pull requests found for ${ref}`) : pick(ghPr(s, pr), a);
 }
 
 /** The checks of the pull request given by number or by URL. */
-const prChecks = (s: FakeBoardState, a: string[], m: RegExpExecArray): Answer =>
-  (s.checks[Number(/([0-9]+)$/.exec(m[1]!)?.[1])] ?? []).map((c) => pick(c, a));
-const prComments = (s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer => s.comments[Number(m[1])] ?? [];
-const permission = (s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer => ({
-  permission: s.permissions[m[1]!] ?? 'none',
-  user: { login: m[1] },
-});
+function prChecks(s: FakeBoardState, a: string[], m: RegExpExecArray): Answer {
+  const number = Number(/([0-9]+)$/.exec(m[1]!)?.[1]);
+  const diagnostic = s.checksDiagnostic?.[number];
+  if (diagnostic !== undefined) return new Exit(diagnostic.code, diagnostic.stderr);
+  return (s.checks[number] ?? []).map((c) => pick(c, a));
+}
+
+/** One REST list answer: `gh api --paginate` prints each page as its own JSON array, one per line. */
+function pagedAnswer(s: FakeBoardState, a: string[], list: unknown[]): Answer {
+  if (!a.includes('--paginate')) return list;
+  const size = Math.max(1, s.restPageSize ?? 100);
+  const pages: string[] = [];
+  for (let i = 0; i < list.length; i += size) pages.push(JSON.stringify(list.slice(i, i + size)));
+  return pages.length === 0 ? '[]' : pages.join('\n');
+}
+
+const prComments = (s: FakeBoardState, a: string[], m: RegExpExecArray): Answer =>
+  pagedAnswer(s, a, s.comments[Number(m[2])] ?? []);
+
+const prIssueComments = (s: FakeBoardState, a: string[], m: RegExpExecArray): Answer =>
+  pagedAnswer(s, a, s.prComments[Number(m[2])] ?? []);
+
+const prReviews = (s: FakeBoardState, a: string[], m: RegExpExecArray): Answer =>
+  pagedAnswer(s, a, s.reviews[Number(m[2])] ?? []);
+
+const permission = (s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer => {
+  const login = m[1]!;
+  if (s.permissionBroken.some((l) => l.toLowerCase() === login.toLowerCase())) {
+    return new Exit(1, 'gh: Server Error (HTTP 500)');
+  }
+  const key = keyIgnoringCase(s.permissions, login);
+  return { permission: key === undefined ? 'none' : s.permissions[key]!, user: { login } };
+};
 
 function issueView(s: FakeBoardState, a: string[], m: RegExpExecArray): Answer {
   const { issue } = itemOf(s, m[2]!, Number(m[1])) ?? s.item;
@@ -1065,12 +1187,26 @@ const TABLE: Entry[] = [
   { name: 'item-edit', match: /^project item-edit /, writes: true, answer: itemEdit },
   { name: 'ref', match: /^api repos\/(\S+?)\/git\/ref\/heads\/(\S+?)( --jq \S+)?$/, answer: refInfo },
   {
+    name: 'branch',
+    match: /^api repos\/([^/\s]+\/[^/\s]+)\/branches\/([^?\s]+)(\?\S*)?( --jq \S+)?$/,
+    answer: branchInfo,
+  },
+  {
+    name: 'rules-branches',
+    match: /^api (?:--paginate )?repos\/([^/\s]+\/[^/\s]+)\/rules\/branches\/([^?\s]+)(\?\S*)?( --jq \S+)?$/,
+    answer: branchRules,
+  },
+  {
     name: 'delete-ref',
     match: /^api -X DELETE repos\/(\S+?)\/git\/refs\/heads\/(\S+)$/,
     writes: true,
     answer: deleteRef,
   },
-  { name: 'compare', match: /^api repos\/(\S+?)\/compare\/(\S+?)\.\.\.(\S+?)\?\S*( --jq \S+)?$/, answer: compareInfo },
+  {
+    name: 'compare',
+    match: /^api repos\/(\S+?)\/compare\/(\S+?)\.\.\.(\S+?)(\?\S*)?( --jq \S+)?$/,
+    answer: compareInfo,
+  },
   {
     name: 'contents',
     match: /^api repos\/(\S+\/\S+)\/contents\/(\S+)\?ref=(\S+)$/,
@@ -1081,7 +1217,21 @@ const TABLE: Entry[] = [
   { name: 'pr-list', match: /^pr list /, answer: prList },
   { name: 'pr-view', match: /^pr view (\S+) /, answer: prView },
   { name: 'pr-checks', match: /^pr checks (\d+|https:\/\/\S+\/pull\/\d+) /, answer: prChecks },
-  { name: 'pr-comments', match: /^api --paginate repos\/\S+\/pulls\/(\d+)\/comments/, answer: prComments },
+  {
+    name: 'pr-comments',
+    match: /^api --paginate repos\/([^/\s]+\/[^/\s]+)\/pulls\/(\d+)\/comments(?:\?\S*)?$/,
+    answer: prComments,
+  },
+  {
+    name: 'pr-reviews',
+    match: /^api --paginate repos\/([^/\s]+\/[^/\s]+)\/pulls\/(\d+)\/reviews(?:\?\S*)?$/,
+    answer: prReviews,
+  },
+  {
+    name: 'pr-issue-comments',
+    match: /^api --paginate repos\/([^/\s]+\/[^/\s]+)\/issues\/(\d+)\/comments(?:\?\S*)?$/,
+    answer: prIssueComments,
+  },
   { name: 'permission', match: /^api repos\/\S+\/collaborators\/(\S+?)\/permission/, answer: permission },
   { name: 'issue-view', match: /^issue view (\d+) --repo (\S+)/, answer: issueView },
   {
