@@ -106,6 +106,39 @@ export async function patchRecordRequired(store: Store, runId: string, patch: Pa
   if (failure !== null) throw new Error(failure);
 }
 
+/** Applies `update` atomically to the run record; throws when the record is missing or the store fails. */
+export async function updateRecordRequired(
+  store: Store,
+  runId: string,
+  update: (prev: Record<string, unknown>) => Record<string, unknown>,
+): Promise<void> {
+  const written = await store.update(recordKey(runId), (prev) => {
+    if (!isObject(prev)) throw new Error(`the run record ${runId} is missing`);
+    return update(prev);
+  });
+  const failure = failureOf(written);
+  if (failure !== null) throw new Error(failure);
+}
+
+/**
+ * Clears the stored wait mark when `matches` accepts its wait name and mark: puts its `before` back or leaves none.
+ * Another mark is left alone. Throws when the record is missing or the store fails.
+ */
+export async function unmarkWaitRequired(
+  store: Store,
+  runId: string,
+  matches: (wait: string, mark: Record<string, unknown>) => boolean,
+): Promise<void> {
+  await updateRecordRequired(store, runId, (prev) => {
+    const prior = prev.waiting;
+    if (!isObject(prior) || typeof prior.wait !== 'string' || !matches(prior.wait, prior)) return prev;
+    const next: Record<string, unknown> = { ...prev };
+    if (isObject(prior.before)) next.waiting = prior.before;
+    else delete next.waiting;
+    return next;
+  });
+}
+
 /**
  * Writes the run's end into its record: nothing to write when the run has no record (one cancelled before its
  * first step), and a store that does not take the read or the write reports why, so the caller keeps the ledger

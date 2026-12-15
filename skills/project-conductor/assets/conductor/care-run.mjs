@@ -51,6 +51,16 @@ async function setRoundMark(io, runId, n, pr, action) {
   await setWaitMark(io, runId, `care-${n}`, number === undefined ? { kind } : { kind, pr: number });
 }
 
+/** Before update, arm or reviewer, an accepted update waits 2 minutes while the old head is still read. */
+function updateWaitFirst(ctx, read, action) {
+  const upd = ctx.updateWait;
+  if (read.state !== 'open' || upd === null || upd.head !== read.head || upd.count >= MAX_UPDATE_WAITS) return action;
+  if (action.kind === 'update' || action.kind === 'arm' || action.kind === 'reviewer') {
+    return { kind: 'wait', short: true, notify: [] };
+  }
+  return action;
+}
+
 /** `care-<n>`: the fresh read, the decision and the wait mark of what follows. */
 function* careRoundStep(ctx, n) {
   const { s, pr } = ctx;
@@ -59,7 +69,7 @@ function* careRoundStep(ctx, n) {
   return yield* step(`care-${n}`, async (io) => {
     const read = await readCare(s.deps, { facts, url: pr.url, cutoff, runId: s.runId });
     applyRead(ctx, n, read);
-    const action = decideCare(read, ctx.state);
+    const action = updateWaitFirst(ctx, read, decideCare(read, ctx.state));
     await setRoundMark(io, s.runId, n, pr, action);
     return { read, action };
   });
@@ -153,9 +163,7 @@ function* careChecks(ctx, n, read, waitKind) {
       until: 'checks',
       timeout: CARE_CHECKS_TIMEOUT,
     });
-    if (standing !== null && standing.state === 'open' && standing.checks === 'pending') {
-      addUnique(state.instantWait, read.head);
-    }
+    if (standing !== null) addUnique(state.instantWait, read.head);
     return null;
   }
   if (waitKind === 'short') state.shortWaits[read.head] = (state.shortWaits[read.head] ?? 0) + 1;

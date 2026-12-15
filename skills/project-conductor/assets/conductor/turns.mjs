@@ -22,7 +22,13 @@ import {
 } from './lib/owner.mjs';
 import { findPullRequest } from './lib/pr.mjs';
 import { clip, isRestart, validateResult } from './lib/result.mjs';
-import { patchRecord, patchRecordRequired, readRecordRequired, recordKey } from './lib/run-record.mjs';
+import {
+  patchRecord,
+  patchRecordRequired,
+  readRecordRequired,
+  unmarkWaitRequired,
+  updateRecordRequired,
+} from './lib/run-record.mjs';
 import { guardLedger } from './lib/restart-run.mjs';
 import { threadShow } from './lib/server.mjs';
 import { isIdle, launchModelChanged } from './lib/switch.mjs';
@@ -38,30 +44,14 @@ const IDLE_LOOKS = 30;
 
 export const isEnd = (r) => 'outcome' in r;
 
-const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
-
-function storeFailure(value) {
-  return isObject(value) && typeof value.failed === 'string' ? value.failed : null;
-}
-
 /** Sets the wait marker in the run record directly; the caller's step is recorded, so a replay writes nothing. */
 export async function setWaitMark(io, runId, wait, waiting) {
-  await patchRecordRequired(io.store, runId, { waiting: { ...waiting, wait } });
+  await updateRecordRequired(io.store, runId, (prev) => ({ ...prev, waiting: { ...waiting, wait } }));
 }
 
 /** Removes the marker `wait` wrote when it is still the current one, putting its `before` back or leaving none. */
 export async function unmarkWaitMark(io, runId, wait) {
-  const written = await io.store.update(recordKey(runId), (prev) => {
-    if (!isObject(prev)) throw new Error(`the run record ${runId} is missing`);
-    const prior = prev.waiting;
-    if (!isObject(prior) || prior.wait !== wait) return prev;
-    const next = { ...prev };
-    if (isObject(prior.before)) next.waiting = prior.before;
-    else delete next.waiting;
-    return next;
-  });
-  const failure = storeFailure(written);
-  if (failure !== null) throw new Error(failure);
+  await unmarkWaitRequired(io.store, runId, (name) => name === wait);
 }
 
 /** Whether a stored hold wait is one a restart's first guard replay no longer reaches the unmark step of. */
@@ -73,23 +63,7 @@ function ownHoldWait(wait, turn) {
 
 /** Puts back the `before` of a stored hold wait whose unmark step the replay never reaches. */
 async function restoreHoldMark(io, runId, turn) {
-  const record = await readRecordRequired(io.store, runId);
-  const waiting = record?.waiting;
-  if (!isObject(waiting) || waiting.kind !== 'hold' || typeof waiting.wait !== 'string') return;
-  if (!ownHoldWait(waiting.wait, turn)) return;
-  const written = await io.store.update(recordKey(runId), (prev) => {
-    if (!isObject(prev)) throw new Error(`the run record ${runId} is missing`);
-    const prior = prev.waiting;
-    if (!isObject(prior) || prior.kind !== 'hold' || typeof prior.wait !== 'string' || !ownHoldWait(prior.wait, turn)) {
-      return prev;
-    }
-    const next = { ...prev };
-    if (isObject(prior.before)) next.waiting = prior.before;
-    else delete next.waiting;
-    return next;
-  });
-  const failure = storeFailure(written);
-  if (failure !== null) throw new Error(failure);
+  await unmarkWaitRequired(io.store, runId, (wait, mark) => mark.kind === 'hold' && ownHoldWait(wait, turn));
 }
 
 /** The ordinary payload a claim write needs; a restart makes none, and a call that asks for one is a mistake. */

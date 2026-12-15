@@ -1,7 +1,7 @@
 // Generated from src/conductor/engine.mts by scripts/build.mts. Do not edit.
 import { runOwned } from './lib/claim.mjs';
 import { decodeLedger, emptyLedger, ledgerKey, onEndAction, releaseOnCancel } from './lib/ledger.mjs';
-import { recordKey, stateWriter, writeEnd } from './lib/run-record.mjs';
+import { stateWriter, unmarkWaitRequired, updateRecordRequired, writeEnd } from './lib/run-record.mjs';
 import { keeperResultSchema, switchResultSchema, taskResultSchema } from './lib/result.mjs';
 import { RUN_STATUSES } from './lib/store.mjs';
 
@@ -325,11 +325,6 @@ function isObject(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** A store answer that is a failure throws, since a wait's mark must land. */
-function storedDone(value) {
-  if (isObject(value) && typeof value.failed === 'string') throw new Error(value.failed);
-}
-
 /**
  * The mark a new mark replaces: none when there is no mark, this mark's own `before` on a retry, an abandoned
  * restart hold's own `before` so the stale hold is not carried over, otherwise the current mark.
@@ -349,33 +344,15 @@ function nextMark(prev, name, waiting) {
   return { ...prev, waiting: mark };
 }
 
-/** The record after unmarking `name`: its replaced mark is put back, or none; another wait's mark is left alone. */
-function afterUnmark(prev, name) {
-  const prior = prev.waiting;
-  if (!isObject(prior) || prior.wait !== name) return prev;
-  const next = { ...prev };
-  if (isObject(prior.before)) next.waiting = prior.before;
-  else delete next.waiting;
-  return next;
-}
-
 /** Marks the record in one atomic update, or fails when the record is missing or the store refuses. */
 async function recordMark(io, runId, name, waiting) {
-  const written = await io.store.update(recordKey(runId), (prev) => {
-    if (!isObject(prev)) throw new Error(`the run record ${runId} is missing`);
-    return nextMark(prev, name, waiting);
-  });
-  storedDone(written);
+  await updateRecordRequired(io.store, runId, (prev) => nextMark(prev, name, waiting));
   return null;
 }
 
 /** Unmarks the record in one atomic update, or fails when the record is missing or the store refuses. */
 async function recordUnmark(io, runId, name) {
-  const written = await io.store.update(recordKey(runId), (prev) => {
-    if (!isObject(prev)) throw new Error(`the run record ${runId} is missing`);
-    return afterUnmark(prev, name);
-  });
-  storedDone(written);
+  await unmarkWaitRequired(io.store, runId, (wait) => wait === name);
   return null;
 }
 

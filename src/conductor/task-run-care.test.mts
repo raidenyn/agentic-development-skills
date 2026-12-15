@@ -610,6 +610,85 @@ test('a check-2 branch read that finds the branch gone stops the run', async () 
 
 const armKey = 'care-2-arm';
 
+test('Wait returns at once: a non-null failing or passing standing still waits on care', async () => {
+  for (const checks of ['failing', 'passing'] as const) {
+    const w = careWorld(cared());
+    w.state.branchProtection.main = ['slow'];
+    w.state.checks[9] = PENDING_CHECKS;
+    const standing: Standing = { state: 'open', checks, url: PR_URL };
+    const d = await driveWorld(
+      w,
+      script({ prWait: { 'care-1-checks': standing }, wait: { 'care-2-wait': null }, until: 'care-3' }),
+    );
+    assert.deepEqual(d.names, [...CARED, 'care-1', 'care-1-checks', 'care-2', 'care-2-wait'], checks);
+    const waited = opNamed(d, 'care-2-wait');
+    assert.ok(waited?.op === 'wait', checks);
+    assert.equal(waited.channel, `${RUN_ID}/care`, checks);
+    assert.equal(waited.timeout, '2 minutes', checks);
+    assert.equal(opNamed(d, 'care-2-checks'), undefined, checks);
+  }
+});
+
+test('after an accepted update with auto-merge off the run waits before it can arm the old head', async () => {
+  const w = careWorld(cared({ body: '', autoMergeRequest: null }));
+  w.state.compare.main = { aheadBy: 1, files: [], commits: [{ sha: 'sha-main' }] };
+  afterRead(w, 1, (s) => {
+    s.prs[0]!.body = `Summary\n\nHead review: Claude Opus, clean, head ${HEAD}\n`;
+  });
+  const d = await driveWorld(
+    w,
+    script({ agent: { 'turn-3': careDone() }, wait: { 'care-3-wait': null }, until: 'care-4' }),
+  );
+  assert.deepEqual(d.names, [
+    ...CARED,
+    'care-1',
+    'guard-3-1',
+    'turn-3',
+    'care-1-turn-end',
+    'care-2',
+    'care-2-update',
+    'care-3',
+    'care-3-wait',
+  ]);
+  const waited = opNamed(d, 'care-3-wait');
+  assert.ok(waited?.op === 'wait');
+  assert.equal(waited.channel, `${RUN_ID}/care`);
+  assert.equal(waited.timeout, '2 minutes');
+  assert.equal(opNamed(d, 'care-3-arm'), undefined);
+  assert.ok(!w.gh.writes().some((line) => line.includes('--auto')), w.gh.writes().join('; '));
+});
+
+test('after an accepted update with auto-merge on the run waits before asking a reviewer', async () => {
+  const w = careWorld(carePr());
+  w.state.compare.main = { aheadBy: 1, files: [], commits: [{ sha: 'sha-main' }] };
+  const waits = {
+    'care-2-wait': null,
+    'care-3-wait': null,
+    'care-4-wait': null,
+    'care-5-wait': null,
+    'care-6-wait': null,
+  };
+  const d = await driveWorld(w, script({ wait: waits, until: 'care-8' }));
+  assert.deepEqual(d.names.slice(CARED.length, CARED.length + 12), [
+    'care-1',
+    'care-1-update',
+    'care-2',
+    'care-2-wait',
+    'care-3',
+    'care-3-wait',
+    'care-4',
+    'care-4-wait',
+    'care-5',
+    'care-5-wait',
+    'care-6',
+    'care-6-wait',
+  ]);
+  assert.equal(opNamed(d, 'care-2-reviewer'), undefined);
+  assert.equal(w.gh.writes().filter((line) => line.includes('--add-reviewer')).length, 1);
+  assert.ok(d.names.includes('care-7-reviewer'), d.names.join(';'));
+  assert.ok(d.names.includes('care-7'), d.names.join(';'));
+});
+
 test('an accepted update waits two minutes on care while the head is old, at most five times', async () => {
   const w = careWorld(cared());
   w.state.compare.main = { aheadBy: 1, files: [], commits: [{ sha: 'sha-main' }] };
