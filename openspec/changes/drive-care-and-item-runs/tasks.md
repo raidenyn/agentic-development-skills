@@ -35,11 +35,11 @@ Every code task is test-first: write the failing unit tests named by the spec sc
 
 ## 6. Skill texts
 
-- [ ] 6.1 `workflow-run.md`: care turns, item runs and refresh; `run-mark.md` and `SKILL.md` where they name the phases or the messages (D11, the "Workflow run: …" specs).
-- [ ] 6.2 An integration test that runs the worktree commands of `workflow-run.md` on a real repository: a fast-forward, a kept local commit with every pushed sha unchanged, and an aborted conflict.
-- [ ] 6.3 The clean-merge exception, once in `care-github.md` as "A covered head", with a pointer from every place in the proposal's first list (spec "A covered head").
-- [ ] 6.4 `item-run.md`, `close-run.md`, `milestone-breakdown` and `task-publishing`: how each step ends in a workflow run and which yes counts (specs "Workflow run: item runs", "Breakdown owner points of a close in a conductor run").
-- [ ] 6.5 `board-thread.md`, and every text of the skill that says a workflow run does no care or no item run; none is left.
+- [x] 6.1 `workflow-run.md`: care turns, item runs and refresh; `run-mark.md` and `SKILL.md` where they name the phases or the messages (D11, the "Workflow run: …" specs).
+- [x] 6.2 An integration test that runs the worktree commands of `workflow-run.md` on a real repository: a fast-forward, a kept local commit with every pushed sha unchanged, and an aborted conflict.
+- [x] 6.3 The clean-merge exception, once in `care-github.md` as "A covered head", with a pointer from every place in the proposal's first list (spec "A covered head").
+- [x] 6.4 `item-run.md`, `close-run.md`, `milestone-breakdown` and `task-publishing`: how each step ends in a workflow run and which yes counts (specs "Workflow run: item runs", "Breakdown owner points of a close in a conductor run").
+- [x] 6.5 `board-thread.md`, and every text of the skill that says a workflow run does no care or no item run; none is left.
 
 ## 7. Install and pilot
 
