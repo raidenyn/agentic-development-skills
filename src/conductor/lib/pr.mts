@@ -92,16 +92,21 @@ export function decodeRequiredChecks(r: CallResult): ChecksClass {
   return list.length === 0 ? 'none' : 'passed';
 }
 
+/** The lower-cased head shas of the body's `Head review: … head <sha>` lines, in order. */
+export function reviewedHeads(body: string): string[] {
+  return body
+    .replaceAll('\r\n', '\n')
+    .split('\n')
+    .flatMap((line) => {
+      const sha = HEAD_REVIEW.exec(line)?.[1];
+      return sha === undefined ? [] : [sha.toLowerCase()];
+    });
+}
+
 // Whether a `Head review: … head <sha>` line of the body names `head`: the sha is a prefix of it, case ignored.
 function namesHead(body: string | undefined, head: string): boolean {
   const current = head.toLowerCase();
-  return (body ?? '')
-    .replaceAll('\r\n', '\n')
-    .split('\n')
-    .some((line) => {
-      const sha = HEAD_REVIEW.exec(line)?.[1];
-      return sha !== undefined && current.startsWith(sha.toLowerCase());
-    });
+  return reviewedHeads(body ?? '').some((sha) => current.startsWith(sha));
 }
 
 /** The care-needed cases of an open pull request, each keyed `<kind>@<head>`. */
