@@ -133,8 +133,18 @@ else
   if git rebase --rebase-merges "$remote" >/dev/null; then
     echo "rebased"
   else
-    if [ -n "$(git ls-files -u)" ] && { [ -d "$(git rev-parse --git-path rebase-merge)" ] || [ -d "$(git rev-parse --git-path rebase-apply)" ]; }; then
-      git rebase --abort >/dev/null 2>&1
+    unmerged="$(git ls-files -u)"
+    rebase_dir="$(git rev-parse --git-path rebase-merge)"
+    [ -d "$rebase_dir" ] || rebase_dir="$(git rev-parse --git-path rebase-apply)"
+    in_rebase=no
+    if [ -d "$rebase_dir" ]; then
+      in_rebase=yes
+      if ! git rebase --abort >/dev/null 2>&1; then
+        echo "git rebase abort failed" >&2
+        exit 1
+      fi
+    fi
+    if [ "$in_rebase" = yes ] && [ -n "$unmerged" ]; then
       echo "conflict"
     else
       echo "git rebase failed" >&2
