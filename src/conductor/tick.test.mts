@@ -124,6 +124,7 @@ test('Idle board: a timer tick writes nothing, sends no notice and starts no run
     'end-of-board',
     'reconcile',
     'stuck',
+    'refresh',
     'start',
     'parked',
     'missed-event',
@@ -1534,6 +1535,7 @@ test('one tick over a board that needs every phase yields them in the spec order
     'end-of-board',
     'reconcile',
     'stuck',
+    'refresh',
     'start',
     'parked',
     'missed-event',
@@ -1574,6 +1576,7 @@ test('an ended board runs Repair, Settle and reconcile but no Start, no restart 
   assert.ok(results[0]?.phases.includes('end-of-board'));
   assert.equal(results[0]?.phases.includes('start'), false);
   assert.equal(results[0]?.phases.includes('stuck'), false);
+  assert.equal(results[0]?.phases.includes('refresh'), false);
   assert.equal(results[0]?.phases.includes('trigger'), false);
   assert.ok(results[0]?.phases.includes('repair'));
   assert.ok(results[0]?.phases.includes('settle'));

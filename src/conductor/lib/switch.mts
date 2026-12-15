@@ -8,8 +8,10 @@ import type {
   Done,
   HoldCheck,
   ModelSelection,
+  Op,
   ResolveOutcome,
   Resolved,
+  RunState,
   SwitchGuardOutcome,
   SwitchResult,
   TakeoverCheck,
@@ -18,7 +20,10 @@ import type {
 import { freshSessionMessage, loadTemplates, switcherBrief } from './messages.mts';
 import { parseSettings } from './settings.mts';
 import { resolveCell } from './models.mts';
+import { sleep, step } from './ops.mts';
 import { validateSwitchResult } from './result.mts';
+import { readRecordRequired } from './run-record.mts';
+import { threadShow } from './server.mts';
 
 export function switchId(runId: string, k: number): string {
   return `${runId} switch ${k}`;
@@ -34,6 +39,24 @@ export function afterSwitcher(r: AgentOutcome<SwitchResult>): 'confirm' | 'idle-
 
 export function isIdle(show: ThreadShow): boolean {
   return show.activeRunId === null && show.pendingBackgroundTasks === 0 && show.pendingRequestCount === 0;
+}
+
+const REFRESH_LOOKS = 30;
+
+/**
+ * `idle-0-<i>` until the record reads `sent` and the thread is idle, up to 30 looks one minute apart; the switch then
+ * goes on whether or not the refresh finished.
+ */
+export function* refreshWait(s: RunState): Generator<Op, void, unknown> {
+  const threadId = s.threadId!;
+  for (let i = 1; i <= REFRESH_LOOKS; i++) {
+    const ready = yield* step(`idle-0-${i}`, async (io) => {
+      const record = await readRecordRequired(io.store, s.runId);
+      return record?.refreshing === 'sent' && isIdle(await threadShow(s.deps.t3, threadId));
+    });
+    if (ready) return;
+    yield* sleep({ name: `idle-sleep-0-${i}`, duration: '1 minute' });
+  }
 }
 
 const isPair = (p: [unknown, unknown]): p is [string, string] => typeof p[0] === 'string' && typeof p[1] === 'string';

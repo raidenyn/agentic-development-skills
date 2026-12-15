@@ -1327,6 +1327,8 @@ export interface RunState {
   threadId: string | null;
   confirmed: Resolved | null;
   cutoff: string | null;
+  /** The refresh state the plan done's check read with the told cell, or null when no refresh was begun. */
+  refreshing: 'sending' | 'sent' | null;
   acked: string[];
 }
 
@@ -1648,6 +1650,10 @@ export type CareAction =
 
 /** The checks of a plan `done`: the one change folder, or why the run stops. */
 export type PlanCheck = { ok: true; change: string } | { ok: false; reason: string };
+/** The plan check and the refresh state read when its told cell was removed; the field is absent when no refresh began. */
+export type PlanCheckRefresh = PlanCheck & { refreshing?: 'sending' | 'sent' };
+/** What the refresh's fresh read found: the board's cell to send, or nothing that holds. */
+export type RefreshCheck = { ok: true; cell: string } | { ok: false };
 /** The checks of an implement `done`: the route to take. */
 export type ImplementCheck =
   | { route: 'open'; pr: PrRef }
@@ -1733,6 +1739,8 @@ export interface TurnGuardValue {
   brief: string;
   model: Resolved;
   cutoff: string | null;
+  /** The board's review cell this guard read, as written or `none`, written as the run's told cell. */
+  reviewCell: string;
 }
 export type TurnGuardOutcome =
   | TurnGuardValue

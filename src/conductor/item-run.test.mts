@@ -110,6 +110,18 @@ test('Planning item from claim to close', async () => {
   );
 });
 
+test('The first item guard writes the told cell and item-check removes it', async () => {
+  const open = itemWorld('planning');
+  await driveWorld(open, { agent: { 'turn-1': itemDone() }, until: 'item-check-1' });
+  assert.equal((await readRecord(open.keys, RUN_ID))?.told, 'claudeAgent/claude-opus-5-5#high');
+
+  const w = closedInTurn(itemWorld('planning'));
+  await driveWorld(w, { agent: { 'turn-1': itemDone() } });
+  const record = await readRecord(w.keys, RUN_ID);
+  assert.equal(record?.told, undefined);
+  assert.equal('told' in record!, false);
+});
+
 test('Plan item', async () => {
   const w = itemWorld('close');
   w.state.readme = w.state.readme.replace(

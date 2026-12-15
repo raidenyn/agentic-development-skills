@@ -375,6 +375,31 @@ test('a plan restart gives the start instruction with the restarted-attempt para
   assert.ok(turn.brief.includes("This is attempt 2; the branch keeps the earlier attempts' work."));
 });
 
+test('a restarted plan run keeps its launch told cell when the cell changes before a replay', async () => {
+  const w = restartedWorld('plan');
+  w.thread.switch = 1;
+  const first = await driveWorld(w, script({ 'turn-1': planDone() }, { until: 'restart-thread-1' }));
+  assert.equal((await readRecord(w.keys, 'run-1'))?.told, 'claudeAgent/claude-opus-5-5#high');
+  const newCell = 'openai/gpt-6#low';
+  w.state.readme = w.state.readme.replace('model.review: claudeAgent/claude-opus-5-5#high', `model.review: ${newCell}`);
+  const second = await driveWorld(w, script({ 'turn-1': planDone() }, { until: 'restart-thread-1' }), first.journal);
+  assert.ok(second.names.includes('guard-1-1-nonce-2'), second.names.join(';'));
+  const guard = second.journal.get('guard-1-1-nonce-2') as { brief?: string };
+  assert.ok(guard.brief?.includes(`Review model: ${newCell}`), guard.brief);
+  assert.equal((await readRecord(w.keys, 'run-1'))?.told, 'claudeAgent/claude-opus-5-5#high');
+});
+
+test('after takeTold a replayed restarted plan guard does not put told back', async () => {
+  const w = restartedWorld('plan');
+  w.thread.switch = 1;
+  const first = await driveWorld(w, script({ 'turn-1': planDone() }, { until: 'guard-switch-1' }));
+  assert.ok(first.names.includes('check-1'), first.names.join(';'));
+  assert.equal((await readRecord(w.keys, 'run-1'))?.told, undefined);
+  const second = await driveWorld(w, script({ 'turn-1': planDone() }, { until: 'guard-switch-1' }), first.journal);
+  assert.ok(second.names.includes('guard-1-1-nonce-2'), second.names.join(';'));
+  assert.equal((await readRecord(w.keys, 'run-1'))?.told, undefined);
+});
+
 test('a stopped first turn still finishes the restart and then ends stopped with thread-stopped', async () => {
   const w = restartedWorld();
   const stoppedTurn: AgentOutcome<unknown> = {

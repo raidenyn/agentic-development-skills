@@ -1,5 +1,6 @@
 import { issueState } from './lib/advance.mts';
 import { step, stopRun } from './lib/ops.mts';
+import { takeTold } from './lib/run-record.mts';
 import type { Op, RunEnd, RunState, StepResult } from './lib/conductor.types.mts';
 import { firstTurn, routeResult } from './turns.mts';
 
@@ -7,7 +8,11 @@ import { firstTurn, routeResult } from './turns.mts';
 export function* afterItemTurn(s: RunState, result: StepResult): Generator<Op, RunEnd, unknown> {
   const done = yield* routeResult(s, 'item', result);
   if ('outcome' in done) return done;
-  const state = yield* step(`item-check-${s.turn}`, () => issueState(s.deps.gh, s.facts!));
+  const state = yield* step(`item-check-${s.turn}`, async (io) => {
+    const checked = await issueState(s.deps.gh, s.facts!);
+    await takeTold(io.store, s.runId);
+    return checked;
+  });
   if (state !== 'CLOSED') return yield* stopRun(s.runId, 'the issue is still open', 'check-failed');
   return { outcome: 'completed', issueState: state, pullRequest: '' };
 }

@@ -9,7 +9,7 @@ import { agent, named, owned, skip, step, stopRun, wait, within } from './lib/op
 import { readBlocked } from './lib/owner.mjs';
 import { readInUse } from './lib/ready.mjs';
 import { clip, isRestart, validateResult } from './lib/result.mjs';
-import { newRecord, patchRecordRequired, readRecordRequired, recordKey } from './lib/run-record.mjs';
+import { newRecord, patchRecordRequired, readRecordRequired, recordKey, takeTold } from './lib/run-record.mjs';
 import { boardPool, runKey, runNaming } from './lib/run-key.mjs';
 import { threadShow } from './lib/server.mjs';
 import { finishRestart, ownThread, proveRestart } from './lib/restart-run.mjs';
@@ -18,6 +18,7 @@ import {
   confirmSwitch,
   implementModelOf,
   launchModelChanged,
+  refreshWait,
   switchGuard,
   switchId,
 } from './lib/switch.mjs';
@@ -163,8 +164,9 @@ function* switchAttempt(s, k) {
   return true;
 }
 
-/** Switch attempts until one is confirmed, at most 3 over the whole run; then the stop. */
+/** Switch attempts until one is confirmed, at most 3 over the whole run; the first attempt waits for a refresh first. */
 function* switchModel(s) {
+  if (s.switches === 0 && s.refreshing !== null) yield* refreshWait(s);
   while (s.switches < MAX_SWITCHES) {
     const r = yield* switchAttempt(s, ++s.switches);
     if (r === true || 'outcome' in r) return r;
@@ -260,8 +262,13 @@ function* planRoutes(s, result) {
   const threadId = s.threadId;
   const transitions = [...s.done];
   const head = done.head;
-  const check = yield* step(`check-${s.turn}`, () => checkPlanDone(deps, facts, transitions, threadId, head));
+  const check = yield* step(`check-${s.turn}`, async (io) => {
+    const result = await checkPlanDone(deps, facts, transitions, threadId, head);
+    const refreshing = await takeTold(io.store, s.runId);
+    return refreshing === null ? result : { ...result, refreshing };
+  });
   if (!check.ok) return yield* stopRun(s.runId, check.reason, 'check-failed');
+  s.refreshing = check.refreshing ?? null;
   return yield* applyTurn(s, check, head);
 }
 

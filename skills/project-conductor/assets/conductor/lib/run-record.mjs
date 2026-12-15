@@ -50,6 +50,67 @@ function failureOf(value) {
   return isObject(value) && typeof value.failed === 'string' ? value.failed : null;
 }
 
+/** Applies `update` atomically to the run record when one exists; a missing record is left alone, a failure throws. */
+async function updateRecordIfPresent(store, runId, update) {
+  const written = await store.update(recordKey(runId), (prev) => {
+    if (!isRecordValue(prev)) return prev === null ? undefined : prev;
+    return update(prev);
+  });
+  const failure = failureOf(written);
+  if (failure !== null) throw new Error(failure);
+}
+
+/**
+ * Changes `told` and/or the refresh state in one atomic update while the record still holds a told cell; the record
+ * is left untouched and false answers when `told` is gone, and a store failure answers false.
+ */
+export async function swapTold(store, runId, patch) {
+  let changed = false;
+  const written = await store.update(recordKey(runId), (prev) => {
+    if (!isRecordValue(prev) || prev.told === undefined) return prev === null ? undefined : prev;
+    changed = true;
+    return { ...prev, ...patch };
+  });
+  if (failureOf(written) !== null) return false;
+  return changed;
+}
+
+/** Marks a refresh `sent` when the record holds `sending`, whether or not the told cell is still there. */
+export async function markSent(store, runId) {
+  await updateRecordIfPresent(store, runId, (prev) =>
+    prev.refreshing === 'sending' ? { ...prev, refreshing: 'sent' } : prev,
+  );
+}
+
+/** Removes the mark `sending` after a failed send, leaving the told cell and any other refresh state alone. */
+export async function clearSending(store, runId) {
+  await updateRecordIfPresent(store, runId, (prev) => {
+    if (prev.refreshing !== 'sending') return prev;
+    const next = { ...prev };
+    delete next.refreshing;
+    return next;
+  });
+}
+
+/**
+ * Removes the told cell and answers the refresh state in one atomic update; the state is read even when no told cell
+ * remains. A missing record answers null and a store failure throws.
+ */
+export async function takeTold(store, runId) {
+  let refreshing = null;
+  const written = await store.update(recordKey(runId), (prev) => {
+    if (!isRecordValue(prev)) return prev === null ? undefined : prev;
+    refreshing = prev.refreshing === 'sending' || prev.refreshing === 'sent' ? prev.refreshing : null;
+    if (prev.told === undefined) return prev;
+    const next = { ...prev };
+    delete next.told;
+    return next;
+  });
+  const failure = failureOf(written);
+  if (failure !== null) throw new Error(failure);
+  return refreshing;
+}
+
 /** Whether a value names a run: the identity a cleanup needs to mark the record and to post a takeover. */
 function isUsableRecord(value) {
   if (!isRecordValue(value)) return false;

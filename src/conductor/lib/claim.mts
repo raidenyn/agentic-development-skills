@@ -25,6 +25,7 @@ import {
   answerBrief,
   applyBrief,
   careBrief,
+  cellOf,
   closeBrief,
   continueBrief,
   loadTemplates,
@@ -690,7 +691,13 @@ export async function turnGuard(
     return { kind: 'reswitch', model, cutoff };
   }
   const templates = await loadTemplates(deps.readFile, deps.templatesDir);
-  return { kind: 'turn', brief: briefOf(templates, base, model, settings, turn), model, cutoff };
+  return {
+    kind: 'turn',
+    brief: briefOf(templates, base, model, settings, turn),
+    model,
+    cutoff,
+    reviewCell: cellOf(settings),
+  };
 }
 
 const FIELD_LABELS = new Map(GUARD_FIELDS);

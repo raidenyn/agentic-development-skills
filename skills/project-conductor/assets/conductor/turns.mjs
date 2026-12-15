@@ -99,6 +99,7 @@ export function newState(input, runId, deps) {
     threadId: null,
     confirmed: null,
     cutoff: null,
+    refreshing: null,
     acked: [],
   };
 }
@@ -217,6 +218,13 @@ async function guardLedgerOf(s, io) {
  * guard is named with its proof's token, so a fresh proof never replays an old brief.
  */
 
+/** The first plan or item brief records the cell it sent, while its thread is not launched yet. */
+async function recordTold(s, io, spec, current, outcome) {
+  if (current !== null || outcome.kind !== 'turn') return;
+  if (spec.brief !== 'start' && spec.brief !== 'item') return;
+  await patchRecordRequired(io.store, s.runId, { told: outcome.reviewCell });
+}
+
 /** The guard's one step: the guard, the launch record it keeps and the marks it clears or restores. */
 async function guardStep(v) {
   const { s, spec, token, current, io } = v;
@@ -242,6 +250,7 @@ async function guardStep(v) {
     fixed,
     opts,
   );
+  await recordTold(s, io, spec, current, outcome);
   // The fresh first guard has the exact model and cutoff of the pending launch. Persist them before yielding the
   // agent op; a replay with no launch can prove again, but a replay with a thread must not replace either value.
   if (token !== undefined && current === null && outcome.kind === 'turn' && outcome.cutoff !== null) {

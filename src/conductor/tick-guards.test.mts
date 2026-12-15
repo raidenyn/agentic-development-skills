@@ -4,15 +4,28 @@ import {
   README,
   anyAgent,
   boardWorld,
+  careDone,
+  carePr,
+  careWorld,
   driveBoard,
   driveScript,
+  driveWorld,
   fakeThread,
+  implementDone,
+  itemDone,
+  itemWorld,
+  planDone,
+  type RunWorld,
+  type Script,
+  switchOk,
   type BoardWorld,
   type FakeRun,
 } from '../../tests/support/conductor/fake-driver.mts';
 import { fakeItem, type FakeItem, type FakeItemOver } from '../../tests/support/conductor/fake-github.mts';
 import { readBoardItems } from './lib/board.mts';
 import type {
+  AgentOutcome,
+  AskAnswer,
   BoardItem,
   BoardRead,
   ClaimFacts,
@@ -28,6 +41,7 @@ import type {
 import { endedRuns } from './lib/ended.mts';
 import { leftoverRelease } from './lib/leftover.mts';
 import { reconcile } from './lib/reconcile.mts';
+import { refresh } from './lib/refresh.mts';
 import { start } from './lib/ready.mts';
 import { repair } from './lib/repair.mts';
 import { launchKey } from './lib/run-key.mts';
@@ -905,4 +919,162 @@ test('New Important 3: a deleted branch with an open pull request keeps its clai
 
   assert.deepEqual(w.gh.writes(), []);
   assert.deepEqual(w.state.item.issue.assignees, [AGENT]);
+});
+
+// ---- section 5: the refresh ----
+
+const OLD_REVIEW = 'claudeAgent/claude-opus-5-5#high';
+const NEW_REVIEW = 'c/d#low';
+
+/** The world and ctx of a claimed item whose open run was told OLD_REVIEW and whose board now names NEW_REVIEW. */
+async function refreshSetup(over: { busy?: boolean } = {}): Promise<{ w: BoardWorld; ctx: TickCtx }> {
+  const w = world();
+  w.state.readme = README.replace(`model.review: ${OLD_REVIEW}`, `model.review: ${NEW_REVIEW}`);
+  seed(w, [claimed(ISSUE, { fields: { runThread: { text: 'thread-1' } } })]);
+  w.threads.set(
+    'thread-1',
+    fakeThread({
+      id: 'thread-1',
+      title: KEY,
+      branch: BRANCH,
+      activeRunId: over.busy === false ? null : 'turn-1',
+    }),
+  );
+  const board = await boardOf(w);
+  const open = runIn(w);
+  const record = recordOf({ told: OLD_REVIEW });
+  const ctx = ctxFor(w, board, [readOf(board, { runs: [info(open)], records: [{ runId: open.id, record }] })]);
+  return { w, ctx };
+}
+
+test('the refresh is refused after the board was renamed', async () => {
+  const { w, ctx } = await refreshSetup();
+  renamed(w);
+
+  await driven(w, refresh(ctx));
+
+  assert.deepEqual(w.sent, []);
+  assert.deepEqual(w.store.values.get(RECORD_KEY), recordOf({ told: OLD_REVIEW }));
+});
+
+test('the refresh is refused after the review cell changed back', async () => {
+  const { w, ctx } = await refreshSetup();
+  w.state.readme = README;
+
+  await driven(w, refresh(ctx));
+
+  assert.deepEqual(w.sent, []);
+  assert.equal((w.store.values.get(RECORD_KEY) as RunRecord).refreshing, undefined);
+});
+
+test('the refresh is refused after the thread went idle', async () => {
+  const { w, ctx } = await refreshSetup({ busy: false });
+
+  await driven(w, refresh(ctx));
+
+  assert.deepEqual(w.sent, []);
+});
+
+test('the refresh is refused after told was removed', async () => {
+  const { w, ctx } = await refreshSetup();
+  w.store.values.set(RECORD_KEY, recordOf());
+
+  await driven(w, refresh(ctx));
+
+  assert.deepEqual(w.sent, []);
+  const record = w.store.values.get(RECORD_KEY) as RunRecord;
+  assert.equal(record.told, undefined);
+  assert.equal(record.refreshing, undefined);
+});
+
+// ---- section 5: the two notices ----
+
+/** The texts sent to thread-1, in order. */
+function sentToThread1(w: RunWorld): string[] {
+  return w.t3.calls.flatMap((line, i) => (line === 'thread send thread-1 -' ? [w.t3.inputs[i] ?? ''] : []));
+}
+
+const CARE_PR_URL = 'https://github.com/o/r/pull/9';
+const CARE_AGENTS = {
+  'turn-1': planDone(),
+  'switch-1': switchOk(),
+  'turn-2': implementDone(CARE_PR_URL),
+  'turn-3': careDone(),
+};
+
+function careNoticeWorld(): RunWorld {
+  const w = careWorld(carePr({ mergeable: 'CONFLICTING', reviewRequests: [{ login: 'owner' }] }));
+  w.state.readme = w.state.readme.replace('conductor: server:env-1', 'conductor: server:env-1\nboardThread: thread-1');
+  return w;
+}
+
+test('the notice of an open care case is refused after a rename and not sent twice', async () => {
+  const w = careNoticeWorld();
+  const first = await driveWorld(w, { agent: CARE_AGENTS, until: 'care-2-notice-1' });
+  w.state.readme = w.state.readme.replace('server:env-1', 'server:env-2');
+  const second = await driveWorld(w, { agent: CARE_AGENTS, until: 'care-2-wait' }, first.journal);
+  assert.deepEqual(sentToThread1(w), []);
+  assert.deepEqual(second.journal.get('care-2-notice-1'), { sent: 'not ours' });
+  w.state.readme = w.state.readme.replace('server:env-2', 'server:env-1');
+  await driveWorld(w, { agent: CARE_AGENTS, until: 'care-2-wait' }, second.journal);
+  assert.deepEqual(sentToThread1(w), []);
+  assert.equal(w.keys.values.get('project-conductor/notice/run-1'), undefined);
+});
+
+test('the notice of an open care case is sent once across a replay', async () => {
+  const w = careNoticeWorld();
+  const first = await driveWorld(w, { agent: CARE_AGENTS, until: 'care-2-wait' });
+  assert.equal(sentToThread1(w).length, 1);
+  assert.ok(sentToThread1(w)[0]!.includes('Reason: care-case-1.'));
+  await driveWorld(w, { agent: CARE_AGENTS, until: 'care-2-wait' }, first.journal);
+  assert.equal(sentToThread1(w).length, 1);
+  assert.deepEqual(w.keys.values.get('project-conductor/notice/run-1'), ['run-1/care-case-1']);
+});
+
+const CLOSE_QUESTION = 'Close question: o/rfc/m1.\n```md\n- closed\n```';
+const SIGNAL_ANSWER: AskAnswer = { choice: 'answer', reason: 'Signal yes.', answeredBy: 't3 workflow signal' };
+const PAGE_ANSWER: AskAnswer = {
+  choice: 'answer',
+  reason: 'Yes, close it.',
+  answeredBy: 'Workflows page',
+  answeredBySession: 'sess-1',
+};
+
+function closeTurn(text: string): AgentOutcome<unknown> {
+  return { outcome: 'done', value: { kind: 'question', text }, thread: { id: 'thread-1' }, threadId: 'thread-1' };
+}
+
+const CLOSE_SCRIPT: Script = {
+  agent: { 'turn-1': closeTurn(CLOSE_QUESTION), 'turn-2': itemDone() },
+  ask: { 'ask-1': SIGNAL_ANSWER, 'ask-1-2': PAGE_ANSWER },
+};
+
+function closeNoticeWorld(): RunWorld {
+  const w = itemWorld('close');
+  w.state.readme = w.state.readme.replace('conductor: server:env-1', 'conductor: server:env-1\nboardThread: thread-1');
+  return w;
+}
+
+test('the notice of an answer that did not count is refused after a rename and not sent twice', async () => {
+  const w = closeNoticeWorld();
+  const first = await driveWorld(w, { ...CLOSE_SCRIPT, until: 'close-answer-1-1-notice' });
+  const closeNotices = () => sentToThread1(w).filter((text) => text.includes('Reason: close-answer-1-1.'));
+  w.state.readme = w.state.readme.replace('server:env-1', 'server:env-2');
+  const second = await driveWorld(w, { ...CLOSE_SCRIPT, until: 'ask-1-2' }, first.journal);
+  assert.deepEqual(second.journal.get('close-answer-1-1-notice'), { sent: 'not ours' });
+  assert.deepEqual(closeNotices(), []);
+  w.state.readme = w.state.readme.replace('server:env-2', 'server:env-1');
+  await driveWorld(w, { ...CLOSE_SCRIPT, until: 'ask-1-2' }, second.journal);
+  assert.deepEqual(closeNotices(), []);
+  assert.deepEqual(w.keys.values.get('project-conductor/notice/run-1'), ['run-1/question-1']);
+});
+
+test('the notice of an answer that did not count is sent once across a replay', async () => {
+  const w = closeNoticeWorld();
+  const first = await driveWorld(w, { ...CLOSE_SCRIPT, until: 'ask-1-2' });
+  const notices = () => sentToThread1(w).filter((text) => text.includes('Reason: close-answer-1-1.'));
+  assert.equal(notices().length, 1);
+  await driveWorld(w, { ...CLOSE_SCRIPT, until: 'item-check-2' }, first.journal);
+  assert.equal(notices().length, 1);
+  assert.deepEqual(w.keys.values.get('project-conductor/notice/run-1'), ['run-1/question-1', 'run-1/close-answer-1-1']);
 });

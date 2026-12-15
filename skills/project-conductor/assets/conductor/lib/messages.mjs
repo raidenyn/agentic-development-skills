@@ -46,6 +46,11 @@ export function render(template, values) {
   return template.replace(PLACEHOLDER, (_, name) => values[name]); // one pass; values never rescanned
 }
 
+/** The board's review cell as written, or `none` when the role has none. */
+export function cellOf(settings) {
+  return settings.model.review ?? 'none';
+}
+
 export function reviewValues(cell, rounds) {
   const reviewRounds = String(rounds);
   if (cell === null || cell === 'none') {

@@ -46,6 +46,11 @@ export function render(template: string, values: Readonly<Record<string, unknown
   return template.replace(PLACEHOLDER, (_, name: string) => values[name] as string); // one pass; values never rescanned
 }
 
+/** The board's review cell as written, or `none` when the role has none. */
+export function cellOf(settings: Settings): string {
+  return settings.model.review ?? 'none';
+}
+
 export function reviewValues(
   cell: string | null,
   rounds: number,

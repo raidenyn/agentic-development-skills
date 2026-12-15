@@ -4,7 +4,10 @@ import { guarded, takenOverFor } from './claim.mjs';
 import { freshSessionMessage, loadTemplates, switcherBrief } from './messages.mjs';
 import { parseSettings } from './settings.mjs';
 import { resolveCell } from './models.mjs';
+import { sleep, step } from './ops.mjs';
 import { validateSwitchResult } from './result.mjs';
+import { readRecordRequired } from './run-record.mjs';
+import { threadShow } from './server.mjs';
 
 export function switchId(runId, k) {
   return `${runId} switch ${k}`;
@@ -20,6 +23,24 @@ export function afterSwitcher(r) {
 
 export function isIdle(show) {
   return show.activeRunId === null && show.pendingBackgroundTasks === 0 && show.pendingRequestCount === 0;
+}
+
+const REFRESH_LOOKS = 30;
+
+/**
+ * `idle-0-<i>` until the record reads `sent` and the thread is idle, up to 30 looks one minute apart; the switch then
+ * goes on whether or not the refresh finished.
+ */
+export function* refreshWait(s) {
+  const threadId = s.threadId;
+  for (let i = 1; i <= REFRESH_LOOKS; i++) {
+    const ready = yield* step(`idle-0-${i}`, async (io) => {
+      const record = await readRecordRequired(io.store, s.runId);
+      return record?.refreshing === 'sent' && isIdle(await threadShow(s.deps.t3, threadId));
+    });
+    if (ready) return;
+    yield* sleep({ name: `idle-sleep-0-${i}`, duration: '1 minute' });
+  }
 }
 
 const isPair = (p) => typeof p[0] === 'string' && typeof p[1] === 'string';
