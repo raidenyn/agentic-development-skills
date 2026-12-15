@@ -4,7 +4,7 @@ Every code task is test-first: write the failing unit tests named by the spec sc
 
 The engine probes and both spikes ran on this server before this list was written; design D2, D4, D9, D9a and D10 hold the results, and no stop condition fired. One step is left:
 
-- [ ] 1.1 Copy the probe results of design D2 into the pull request report (10.5).
+- [x] 1.1 Copy the probe results of design D2 into the pull request report (10.5).
 
 ## 2. Keys, operations, store records
 
@@ -19,17 +19,17 @@ The engine probes and both spikes ran on this server before this list was writte
 - [x] 3.1 Look and the claim writes inside the board's pool; the recount that leaves out the run and its item; `skipped` with "no free slot"; the hold check skipped inside the pool. This task creates the shared in-use count in `lib/ready.mts`, which 5.5 reuses.
 - [x] 3.2 Guard: the `blocked` hold on `<run id>/hold` with the 24 hour bound, the run's own question label and the restart's own label exempt.
 - [x] 3.3 Cancel purposes in `onEnd`: `{purpose, nonce}` matched against the cancel reason; `settled`, `restart`, `stopped` keep the claim; `released` runs the release decision; no purpose keeps the claim and posts the takeover record. Replace #187's release on a hand cancel and its tests.
-- [ ] 3.4 Takeover record (`Taken over by the owner.`, `Attempt: <n>.`, `Run: <run id>.`): on the choice "take over" with the choice recorded first, on an owner's cancel of a run holding a claim, the pre-proof verification of a cancelled restart run, once per attempt.
+- [x] 3.4 Takeover record (`Taken over by the owner.`, `Attempt: <n>.`, `Run: <run id>.`): on the choice "take over" with the choice recorded first, on an owner's cancel of a run holding a claim, the pre-proof verification of a cancelled restart run, once per attempt.
 - [x] 3.5 Owner question on the issue: the six steps, the label states `foreign`, `adding`, `own`, `none`, `released`, the replay by label events, the answer comment and the label decision; the choices `answer` and `take over`; the parked route (the `Parked: <reason>.` line, the parked reason in the ledger and the notice). This task creates the notice send in `lib/owner.mts` with the once-only entry `notice/<run id>`, which 8.1 reuses, using the templates of 3.6; the run also sends its wait-timeout and care-pause notices, each tested once.
-- [ ] 3.6 Templates for the question, answer, takeover and restart comments and every `board-notice.md` reason; one-pass rendering tests.
+- [x] 3.6 Templates for the question, answer, takeover and restart comments and every `board-notice.md` reason; one-pass rendering tests.
 - [x] 3.7 Restart run: the proof inside the pool (with the trust check, `takeoversSeen` and the label events), `restartLabel` `held` or `foreign`, the proof again after a hold, the label check in every guard up to step 14, established transitions, the first turn for `plan`, `implement` and `care`, steps 12 to 14 before the result is routed.
 - [x] 3.8 Switch, checks of `done` and the merge wait for a restart run: both `resume: implement` and `resume: care` make no switch; an implement restart expects Run phase `implement` in its guards and `done` checks and then writes `care` for the merge wait; a care restart expects `care` and writes no Run phase. When `model.implement` changes before such a run's apply turn returns, the run ends stopped with `switch-failed` and makes no switch; one test.
 - [x] 3.9 Guard tests of the task run's new writes (question comment, `blocked`, answer comment, label decision, takeover comment, notices, restart steps 12 to 14): each made with a valid claim and refused after a competing change.
 
 ## 4. Webhook
 
-- [ ] 4.1 `lib/webhook.mts`: a request that is not a `POST` refused first; the secret file checks, HMAC with a constant-time compare of equal-length buffers, the event filter, a valid `closed_at` no older than 10 minutes; refusals of the secret or the signature counted in `webhook/refused/`, filter and age refusals not; the time of every accepted delivery, also one that is then coalesced, written to `webhook/repo/<repo>`, which a refusal never changes; the secret never in a journaled value.
-- [ ] 4.2 Trigger key `github/<x-github-delivery>`, a delivery without that header skipped under the fixed key `github/none` with no clock read; coalescing by an atomic update of `webhook/hook/<hook id>` after verification (120 seconds).
+- [x] 4.1 `lib/webhook.mts`: a request that is not a `POST` refused first; the secret file checks, HMAC with a constant-time compare of equal-length buffers, the event filter, a valid `closed_at` no older than 10 minutes; refusals of the secret or the signature counted in `webhook/refused/`, filter and age refusals not; the time of every accepted delivery, also one that is then coalesced, written to `webhook/repo/<repo>`, which a refusal never changes; the secret never in a journaled value.
+- [x] 4.2 Trigger key `github/<x-github-delivery>`, a delivery without that header skipped under the fixed key `github/none` with no clock read; coalescing by an atomic update of `webhook/hook/<hook id>` after verification (120 seconds).
 - [x] 4.3 `cli.mjs secret` with `--stdin` and `--replace`; nothing of the secret is printed.
 
 ## 5. The tick: boards, preflight, slots, start
@@ -82,10 +82,10 @@ The engine probes and both spikes ran on this server before this list was writte
 
 ## 10. Pilot proof before the merge
 
-- [ ] 10.1 Install the branch's build on this server, create or check the secret with `cli.mjs secret`, confirm the scratch board names this server and has `boardThread` set, and register the hook for `raidenyn-shadow/conductor-workflow-scratch` on the scratch board (https://github.com/users/raidenyn-shadow/projects/6). If GitHub cannot reach the hook URL, stop and report.
-- [ ] 10.2 Repeat the measurement of who answered (design D10) with the installed build: the Workflows page, `t3 workflow signal` with and without a thread, the board thread's relay and another thread's answer; record the table in the pull request.
-- [ ] 10.3 Run the proof of "Pilot proof before the merge": a timer tick and a genuine webhook delivery each start a Ready task; the 10 minute interval; a wrong token and a bad signature reach no board processing; an idle tick starts no model; whether a notice reached the owner's phone. Record the evidence in the pull request: the run ids, the claims and the owner's confirmation.
-- [ ] 10.4 After any code change made during the pilot: `pnpm run build`, reinstall, rerun the affected proof and the three checks of 9.3.
-- [ ] 10.5 Write the pull request report the task file asks for: each criterion with its evidence; the departure from "a claimed task labelled `blocked` holds no slot" with the owner's decision of 2026-12-14; the probe results; the provider limit on message roles; the effects on #189 and #190.
+- [x] 10.1 Install the branch's build on this server, create or check the secret with `cli.mjs secret`, confirm the scratch board names this server and has `boardThread` set, and register the hook for `raidenyn-shadow/conductor-workflow-scratch` on the scratch board (https://github.com/users/raidenyn-shadow/projects/6). If GitHub cannot reach the hook URL, stop and report.
+- [x] 10.2 Repeat the measurement of who answered (design D10) with the installed build: the Workflows page, `t3 workflow signal` with and without a thread, the board thread's relay and another thread's answer; record the table in the pull request.
+- [x] 10.3 Run the proof of "Pilot proof before the merge": a timer tick and a genuine webhook delivery each start a Ready task; the 10 minute interval; a wrong token and a bad signature reach no board processing; an idle tick starts no model; whether a notice reached the owner's phone. Record the evidence in the pull request: the run ids, the claims and the owner's confirmation.
+- [x] 10.4 After any code change made during the pilot: `pnpm run build`, reinstall, rerun the affected proof and the three checks of 9.3.
+- [x] 10.5 Write the pull request report the task file asks for: each criterion with its evidence; the departure from "a claimed task labelled `blocked` holds no slot" with the owner's decision of 2026-12-14; the probe results; the provider limit on message roles; the effects on #189 and #190.
 
 After the last task: write the receipt and verify as the `apply:` block of `openspec/schemas/superspec/schema.yaml` says.
