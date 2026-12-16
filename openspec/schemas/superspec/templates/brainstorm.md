@@ -37,7 +37,7 @@ Per openspec/config.yaml brainstorm rule: must cover 2-3 alternatives with trade
 ## Review mode
 
 <!--
-Decided at the end of brainstorm by openspec/schemas/superspec/rules/mode.md.
+Decided at the end of brainstorm by openspec/schemas/superspec/rules/review.md (Review mode).
 Mode: batch | per-artifact
 Source: criteria | owner (task file) | owner (brainstorm)
 - Scope (2 or fewer capabilities): holds | fails | unsure — <reason>
@@ -45,7 +45,7 @@ Source: criteria | owner (task file) | owner (brainstorm)
 - No migration: holds | fails | unsure — <reason>
 - Small work (8 or fewer checkboxes): holds | fails | unsure — <reason>
 - No sensitive area: holds | fails | unsure — <reason>
-Later steps add Re-check, Batched review and Catch-up review lines. Copy each under "Decided without you".
+Later steps add Re-check, Batched review and Catch-up review lines.
 -->
 
 ## Decided without you
