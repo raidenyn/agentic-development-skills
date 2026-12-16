@@ -1,7 +1,7 @@
 ## 1. Marker recognition
 
-- [ ] 1.1 Add failing tests to `src/hooked-rules/lib/children.test.mts` for every scenario of "Child roles: Superspec role marker", with `prompt` inputs for Claude Code `Agent` and OpenCode `subagent` calls, plus unmarked calls and the legacy CLI recipes staying as they are, and that a marker starts no child for a worktree or remote `Agent` or a `SendMessage` to an unknown target and changes no shell role
-- [ ] 1.2 Add `markedRole` to `src/hooked-rules/lib/children.mts` and use it in `classifyChild` before the host agent rules, as design.md says
+- [x] 1.1 Add failing tests to `src/hooked-rules/lib/children.test.mts` for every scenario of "Child roles: Superspec role marker", with `prompt` inputs for Claude Code `Agent` and OpenCode `subagent` calls, plus unmarked calls and the legacy CLI recipes staying as they are, and that a marker starts no child for a worktree or remote `Agent` or a `SendMessage` to an unknown target and changes no shell role
+- [x] 1.2 Add `markedRole` to `src/hooked-rules/lib/children.mts` and use it in `classifyChild` before the host agent rules, as design.md says
 
 ## 2. Release and docs
 
