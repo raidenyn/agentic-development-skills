@@ -44,13 +44,13 @@ Every code task is test-first: write the failing unit tests named by the spec sc
 ## 7. Install and pilot
 
 - [x] 7.1 Raise the task workflow's version to 3 and the tick's to 2, run `pnpm run build`, and pass `pnpm run check`, `node scripts/skills.mts validate` and `claude plugin validate .`.
-- [ ] 7.2 End the pilot board's open runs, install this branch's build, and record the installed versions.
-- [ ] 7.3 Pilot, care turns: a failed check fixed by a care turn, a comment and a review of `raidenyn` each found by the run, with the run ids and times.
-- [ ] 7.4 Pilot, auto-merge: with the approval withheld, push a commit to the armed pull request from outside the thread. The run turns auto-merge off, a care turn reviews the head, and the run turns it on again; each state is read back.
-- [ ] 7.5 Pilot, branch update: "require branches to be up to date" is set on the pilot's `main`; on a covered head that is not a draft, the owner switches auto-merge off by hand; the base moves; no update is made while the approval is missing; the owner approves; the run updates the branch with no model turn and no new review. Record the merge state GitHub reports and auto-merge read back as off before the update.
-- [ ] 7.6 Pilot, delay: the time between the end of the checks and the run going on, with the judgement. When it is too slow: add `check_run` and `check_suite` to the webhook filter, the hook registration, its check and `triggers-github.md`, with a `conductor-triggers` delta, and show the wake. After this or any other code change during the pilot, repeat 7.1, 7.2 and each proof the change affects.
-- [ ] 7.7 Pilot, long wait: one run waits in care for a day; record the journal's size and the time one wake takes. Settle 7.6 first: a reinstall needs every run to be ended and starts this wait again.
-- [ ] 7.8 Pilot, items: one planning item run to its published tasks and closed by its run, with the status T3 shows during its agent turn; a refresh sent to a running planning turn, with what it did.
-- [ ] 7.9 Write the pull request's report: each criterion with its evidence, the care parity table with one named passing test or record per row, the takeover window D6 names, the measurements of 7.6 and 7.7, and the list "Decided without you".
+- [x] 7.2 End the pilot board's open runs, install this branch's build, and record the installed versions.
+- [x] 7.3 Pilot, care turns: a failed check fixed by a care turn, a comment and a review of `raidenyn` each found by the run, with the run ids and times.
+- [x] 7.4 Pilot, auto-merge: with the approval withheld, push a commit to the armed pull request from outside the thread. The run turns auto-merge off, a care turn reviews the head, and the run turns it on again; each state is read back.
+- [x] 7.5 Pilot, branch update: "require branches to be up to date" is set on the pilot's `main`; on a covered head that is not a draft, the owner switches auto-merge off by hand; the base moves; no update is made while the approval is missing; the owner approves; the run updates the branch with no model turn and no new review. Record the merge state GitHub reports and auto-merge read back as off before the update.
+- [x] 7.6 Pilot, delay: the time between the end of the checks and the run going on, with the judgement. When it is too slow: add `check_run` and `check_suite` to the webhook filter, the hook registration, its check and `triggers-github.md`, with a `conductor-triggers` delta, and show the wake. After this or any other code change during the pilot, repeat 7.1, 7.2 and each proof the change affects.
+- [x] 7.7 Pilot, long wait: one run waits in care for a day; record the journal's size and the time one wake takes. Settle 7.6 first: a reinstall needs every run to be ended and starts this wait again.
+- [x] 7.8 Pilot, items: one planning item run to its published tasks and closed by its run, with the status T3 shows during its agent turn; a refresh sent to a running planning turn, with what it did.
+- [x] 7.9 Write the pull request's report: each criterion with its evidence, the care parity table with one named passing test or record per row, the takeover window D6 names, the measurements of 7.6 and 7.7, and the list "Decided without you".
 
 After the last task: write the receipt and verify as the `apply:` block of `openspec/schemas/superspec/schema.yaml` says.
