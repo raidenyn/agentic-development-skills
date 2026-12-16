@@ -120,6 +120,11 @@ Source: criteria
 - `cli.mjs answer` refuses an answer to a close question, because it could not count.
 - The vendored Superspec schema is not changed. The clean-merge exception for a conductor run is stated in `task-run`, which already overrides finalize there.
 
+- Whole-branch review: Opus, rounds 1–3; code findings fixed in `e0d1434f` and `fcb510d6`; round 3 found only the controller-owned pilot proof open.
+- Head review of PR #196: 3 rounds, reviewer opus, clean, head 767c4c7b. Round 1 found 2 high (a refused auto-off gave no board-thread notice; pilot proof 7.6/7.7 gaps recorded without owner waiver) and 4 low; fixed in `24a582a1` and `767c4c7b` with tests. Round 3 found no critical, high or low finding.
+- Owner instruction of 2026-12-16 to complete the task now was recorded as the decision on the 7.6 repeats and 7.7 day wait; the gap is stated in `tasks.md`, `verify.md`, `real-run.md` and PR #196.
+- Finalize/archive: PR #196 created, delta specs synced to `openspec/specs/` at archive, pilot branch protection restored `strict: false`, board readme restored.
+
 ## Open Questions
 
 None blocks the proposal. Four are answered by the pilot and recorded in the pull request: reviews as a wake for care, the auto-merge actions, the delay after checks, and what a refresh does to a running planning turn.
