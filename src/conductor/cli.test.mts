@@ -8,6 +8,7 @@ import { fakeCaller } from '../../tests/support/conductor/fakes.mts';
 import { tempDir } from '../../tests/support/temp.mts';
 import { main } from './cli.mts';
 import type { InstallSource } from './lib/conductor.types.mts';
+import { CLOSE_TITLE } from './lib/owner.mts';
 
 async function setup(t: TestContext) {
   const tmp = await tempDir({
@@ -733,11 +734,11 @@ function recordOf(board = BOARD): Record<string, unknown> {
   };
 }
 
-/** The `workflow show` answer of a run in `status`, asking the owner when `asking`. */
-function showOf(status: string, asking = false): Record<string, unknown> {
+/** The `workflow show` answer of a run in `status`, asking the owner when `asking`; T3 reports an open ask as running. */
+function showOf(status: string, asking = false, askStatus = 'running'): Record<string, unknown> {
   return {
     run: { status },
-    steps: asking ? [{ kind: 'ask', status: 'waiting' }] : [],
+    steps: asking ? [{ kind: 'ask', status: askStatus }] : [],
   };
 }
 
@@ -841,10 +842,78 @@ test('answer names the answer on standard input for a plain answer', async (t) =
   ]);
 });
 
-test('answer fails with a message when the run asks nothing', async (t) => {
+test('Answer to a close question exits 1, signals nothing and names the Workflows page', async (t) => {
+  const w = await conductorWorld(t);
+  w.store.set('project-conductor/run/run-1', recordOf());
+  w.shown['run-1'] = showOf('waiting', true);
+  w.questions.push({
+    runId: 'run-1',
+    name: 'ask-1',
+    request: {
+      title: `Question from o/r#7 attempt 1: ${CLOSE_TITLE}`,
+      choices: ['answer', 'take over'],
+    },
+  });
+  w.stdin.text = 'Yes, close it.\n';
+  assert.equal(await main(['answer', 'run-1'], w.deps), 1);
+  assert.match(w.errs.join('\n'), /Workflows page/);
+  assert.deepEqual(signals(w), []);
+  assert.deepEqual(cancelWrites(w), []);
+  w.errs.length = 0;
+  assert.equal(await main(['answer', 'run-1', '--choice', 'stop'], w.deps), 1);
+  assert.match(w.errs.join('\n'), /does not offer/);
+  assert.deepEqual(signals(w), []);
+});
+
+test('Answer to a close question allows --take-over and signals it', async (t) => {
+  const w = await conductorWorld(t);
+  w.store.set('project-conductor/run/run-1', recordOf());
+  w.shown['run-1'] = showOf('waiting', true);
+  w.questions.push({
+    runId: 'run-1',
+    name: 'ask-1',
+    request: {
+      title: `Question from o/r#7 attempt 1: ${CLOSE_TITLE}`,
+      choices: ['answer', 'take over'],
+    },
+  });
+  assert.equal(await main(['answer', 'run-1', '--take-over'], w.deps), 0);
+  assert.deepEqual(signals(w), ['workflow signal --run run-1 --wait ask-1 {"choice":"take over"}']);
+});
+
+test('answer accepts an ask step that T3 reports running while questions lists the question', async (t) => {
+  const w = await conductorWorld(t);
+  w.store.set('project-conductor/run/run-1', recordOf());
+  w.shown['run-1'] = showOf('waiting', true, 'running');
+  w.questions.push({ runId: 'run-1', name: 'ask-1', request: { choices: ['answer', 'take over'] } });
+  assert.equal(await main(['answer', 'run-1', '--take-over'], w.deps), 0);
+  assert.deepEqual(signals(w), ['workflow signal --run run-1 --wait ask-1 {"choice":"take over"}']);
+});
+
+test('answer keeps accepting an ask step reported waiting', async (t) => {
+  const w = await conductorWorld(t);
+  w.store.set('project-conductor/run/run-1', recordOf());
+  w.shown['run-1'] = showOf('waiting', true, 'waiting');
+  w.questions.push({ runId: 'run-1', name: 'ask-1', request: { choices: ['answer', 'take over'] } });
+  assert.equal(await main(['answer', 'run-1', '--take-over'], w.deps), 0);
+  assert.deepEqual(signals(w), ['workflow signal --run run-1 --wait ask-1 {"choice":"take over"}']);
+});
+
+test('answer refuses when the ask step is finished, though questions lists one', async (t) => {
+  const w = await conductorWorld(t);
+  w.store.set('project-conductor/run/run-1', recordOf());
+  w.shown['run-1'] = showOf('waiting', true, 'completed');
+  w.questions.push({ runId: 'run-1', name: 'ask-1', request: { choices: ['answer', 'take over'] } });
+  assert.equal(await main(['answer', 'run-1', '--take-over'], w.deps), 1);
+  assert.match(w.errs.join('\n'), /asks nothing/);
+  assert.deepEqual(signals(w), []);
+});
+
+test('answer fails with a message when the run asks nothing, though questions lists one', async (t) => {
   const w = await conductorWorld(t);
   w.store.set('project-conductor/run/run-1', recordOf());
   w.shown['run-1'] = showOf('waiting');
+  w.questions.push({ runId: 'run-1', name: 'ask-1', request: { choices: ['answer', 'take over'] } });
   assert.equal(await main(['answer', 'run-1', '--take-over'], w.deps), 1);
   assert.match(w.errs.join('\n'), /asks nothing/);
   assert.deepEqual(signals(w), []);
@@ -987,13 +1056,25 @@ test('a hook URL in an output is redacted, except for the command that registers
   assert.doesNotMatch(text, /secret-token/);
 });
 
-test('status names the Ready planning item as skipped', async (t) => {
+test('status has no skipped list and lists an open item run like a task run', async (t) => {
   const w = await conductorWorld(t);
   w.state.item.fields.phase = { name: 'Planning' };
   w.state.item.fields.status = { name: 'Ready', updatedAt: '2026-12-13T04:19:46Z' };
   w.state.item.issue.body = '<!-- task: o/rfc/7 -->\nGoal: greet.';
+  w.runs.push({
+    runId: 'run-item',
+    workflow: 'project-conductor-task',
+    key: 'o/r#7 attempt 1 ready 2026-12-13T04:19:46Z',
+    title: 'o/r#7 attempt 1',
+    status: 'waiting',
+    tags: [BOARD],
+    startedAt: '2026-12-13T05:00:00Z',
+  });
   assert.equal(await main(['status', '--board', BOARD], w.deps), 0);
-  assert.match(w.outs.join('\n'), /- o\/r#7 \(planning item\)/);
+  const text = w.outs.join('\n');
+  assert.doesNotMatch(text, /skipped:/);
+  assert.doesNotMatch(text, /\(planning item\)/);
+  assert.match(text, /- run-item waiting o\/r#7 attempt 1/);
 });
 
 test('status reads the trigger records for the diagnosis and writes nothing', async (t) => {

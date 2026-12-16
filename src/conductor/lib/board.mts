@@ -5,6 +5,7 @@ import type {
   BoardItem,
   BoardOther,
   BoardRead,
+  BodyEdit,
   CallResult,
   Caller,
   ClaimFacts,
@@ -99,13 +100,22 @@ function stripEditId(edit: any): { editor: { login: string } | null; deletedAt: 
   return { editor: edit.editor, deletedAt: edit.deletedAt };
 }
 
-/** The issue's items on this board, the issue's facts as their content, and the edit ids newest first. */
+/** Each body edit built from its own node: its id, its editor's login or null, and whether it was deleted. */
+function bodyEdits(nodes: any[]): BodyEdit[] {
+  return nodes.map((e: any) => ({
+    id: String(e.id),
+    editor: typeof e.editor?.login === 'string' ? e.editor.login : null,
+    deleted: e.deletedAt !== null && e.deletedAt !== undefined,
+  }));
+}
+
+/** The issue's items on this board, the issue's facts as their content, and its edits newest first. */
 export async function rereadIssue(
   gh: Caller,
   repo: string,
   issue: number,
   projectId: string,
-): Promise<{ items: BoardItem[]; editIds: string[] }> {
+): Promise<{ items: BoardItem[]; editIds: string[]; edits: BodyEdit[]; editsComplete: boolean }> {
   const name = 'gh api graphql';
   const [owner, repoName] = splitRepo(repo);
   const args = [
@@ -125,9 +135,12 @@ export async function rereadIssue(
   if (totalCount !== nodes.length) {
     throw new CommandError(`${name}: the issue sits on ${totalCount} boards, ${nodes.length} were read`);
   }
-  const editIds: string[] = found.userContentEdits.nodes.map((e: any) => String(e.id));
+  const editNodes: any[] = found.userContentEdits.nodes;
+  const editIds: string[] = editNodes.map((e: any) => String(e.id));
+  const edits = bodyEdits(editNodes);
+  const editsComplete = found.userContentEdits.totalCount === editNodes.length;
   const items = nodes.filter((n: any) => n.project.id === projectId).map((n: any) => toItem(n, found, editIds));
-  return { items, editIds };
+  return { items, editIds, edits, editsComplete };
 }
 
 const RUN_PHASE_GAP =
@@ -524,7 +537,7 @@ export async function readComments(deps: Deps, repo: string, issue: number): Pro
 /** Posts one comment on the issue and returns its id; a refusal throws, so the caller decides what a failed write means. */
 export async function postComment(deps: Deps, repo: string, issue: number, body: string): Promise<number> {
   const name = 'gh issue comment';
-  const r = await deps.gh(['issue', 'comment', String(issue), '--repo', repo, '--body', body]);
+  const r = await deps.gh(['issue', 'comment', String(issue), '--repo', repo, '--body-file', '-'], { input: body });
   if (r.code !== 0) fail(name, r);
   const id = COMMENT_ID.exec(r.stdout.trim())?.[1];
   if (id === undefined) throw new CommandError(`${name}: exit 0: no comment id`);

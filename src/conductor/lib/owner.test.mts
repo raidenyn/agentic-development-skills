@@ -8,10 +8,28 @@ import {
   issueKey,
 } from '../../../tests/support/conductor/fake-github.mts';
 import { fakeCaller, fakeClock, fakeKeyStore } from '../../../tests/support/conductor/fakes.mts';
-import type { CallResult, Deps, IssueComment, LabelEvent, Ledger, TemplateSet } from './conductor.types.mts';
+import type {
+  CallResult,
+  ClaimFacts,
+  Deps,
+  IssueComment,
+  LabelEvent,
+  Ledger,
+  TemplateSet,
+} from './conductor.types.mts';
 import { emptyLedger } from './ledger.mts';
 import { loadTemplates } from './messages.mts';
-import { decideLabel, labelOwnedByEvents, notify, postTakeover, readTakeovers, takeoverText } from './owner.mts';
+import {
+  claimHolds,
+  decideLabel,
+  labelOwnedByEvents,
+  notify,
+  parkedText,
+  postTakeover,
+  questionComment,
+  readTakeovers,
+  takeoverText,
+} from './owner.mts';
 
 const DIR = 'skills/project-conductor/templates';
 const BOARD = 'https://github.com/users/raidenyn-shadow/projects/1';
@@ -125,6 +143,25 @@ test('the takeover text is the three lines of the record', () => {
   assert.equal(takeoverText(templates, 2, 'run-1'), 'Taken over by the owner.\nAttempt: 2.\nRun: run-1.');
 });
 
+test('parkedText clips to the limit it is given and defaults to 500', () => {
+  const long = 'x'.repeat(600);
+  assert.equal(parkedText({ kind: 'question', text: long }), 'x'.repeat(500));
+  assert.equal(parkedText({ kind: 'question', text: long }, 10), 'x'.repeat(10));
+  assert.equal(parkedText({ kind: 'question', text: 'Q', parked: long }, 10), 'Parked: xxxxxxxxxx.\nQ');
+});
+
+test('questionComment prints the board phase and keeps an item run question uncut', () => {
+  const long = `\`\`\`\r\n{{runId}}\r\n${'y'.repeat(700)}`;
+  const item = questionComment(templates, 'item', { kind: 'question', text: long }, false);
+  assert.ok(item.startsWith('Question from the task thread.\nResume in phase: plan.\n\n'));
+  assert.ok(item.includes(long));
+  const task = questionComment(templates, 'implement', { kind: 'question', text: long }, false);
+  assert.ok(task.startsWith('Question from the task thread.\nResume in phase: implement.\n\n'));
+  assert.ok(task.includes(long.slice(0, 500)));
+  assert.ok(!task.includes(long.slice(0, 501)));
+  assert.ok(!task.includes(long));
+});
+
 test('readTakeovers reads every record and skips a comment that is no record', () => {
   const comments: IssueComment[] = [
     {
@@ -152,9 +189,7 @@ test('an owner cancel right after the assignment posts the record', async () => 
     w.state.issueComments[issueKey(REPO, 1)]?.map((c) => c.body),
     ['Taken over by the owner.\nAttempt: 1.\nRun: run-1.'],
   );
-  assert.deepEqual(w.gh.writes(), [
-    `issue comment 1 --repo ${REPO} --body Taken over by the owner.\nAttempt: 1.\nRun: run-1.`,
-  ]);
+  assert.deepEqual(w.gh.writes(), [`issue comment 1 --repo ${REPO} --body-file -`]);
 });
 
 test('an owner cancel with Attempt still empty is protected as attempt 1', async () => {
@@ -439,4 +474,26 @@ test('decideLabel removes only on the run’s own question with no other hand si
     ),
     'keep',
   );
+});
+
+// ---- the claim guard and a closed issue ----
+
+/** The facts of the claimed issue, enough for `claimHolds` to check the board and the issue. */
+function claimFacts(state: FakeBoardState): ClaimFacts {
+  return { projectId: state.projectId, repo: REPO, issue: 1, agent: 'agent-bot', attempt: 1 } as ClaimFacts;
+}
+
+test('claimHolds: a closed issue fails unless closedOk, and an unassigned item fails either way', async () => {
+  const open = world();
+  open.state.item.issue.number = 1;
+  assert.equal(await claimHolds(open.deps, claimFacts(open.state)), true);
+
+  const closed = world();
+  closed.state.item.issue.number = 1;
+  closed.state.item.issue.state = 'CLOSED';
+  assert.equal(await claimHolds(closed.deps, claimFacts(closed.state)), false);
+  assert.equal(await claimHolds(closed.deps, claimFacts(closed.state), { closedOk: true }), true);
+
+  closed.state.item.issue.assignees = [];
+  assert.equal(await claimHolds(closed.deps, claimFacts(closed.state), { closedOk: true }), false);
 });

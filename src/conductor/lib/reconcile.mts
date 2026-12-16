@@ -2,9 +2,10 @@ import { readAllLabels, readComments, rereadIssue } from './board.mts';
 import { cancelWith } from './cancel.mts';
 import { authoritative, classify, newerRecord } from './classify.mts';
 import { endedRuns } from './ended.mts';
-import { holdChannel } from './claim.mts';
+import { careChannel, holdChannel } from './claim.mts';
 import { attempt, awaitEnd, signalRun } from './ops.mts';
 import { stillOurs } from './preflight.mts';
+import { isPlanningItem } from './repair.mts';
 import { readRecord, recordDeletable } from './run-record.mts';
 import { boardKey, canonicalBoard } from './run-key.mts';
 import { settleAfterCancel } from './settle.mts';
@@ -110,25 +111,56 @@ function canWait(run: RunInfo): boolean {
   return run.status === 'waiting' && !(run.detail ?? '').startsWith('queue ');
 }
 
+/** Whether a restarted run whose proof was stored is queued for its repeated proof, so it is awake already. */
+export function provingAgain(run: RunInfo, record: RunRecord): boolean {
+  return (run.detail ?? '').startsWith('queue ') && record.isRestart && record.claim === 'complete';
+}
+
+/** Whether a run is working: running, in an agent turn or a restarted proof again queued in the pool. */
+export function working(run: RunInfo, record: RunRecord | null): boolean {
+  if (run.status === 'running') return true;
+  if (run.status === 'waiting' && (run.detail ?? '').startsWith('agent ')) return true;
+  return record !== null && provingAgain(run, record);
+}
+
+/** Whether the item is an item run: its facts when recorded, otherwise the board item's Phase or plan marker. */
+function itemRunOf(read: ItemRead, record: RunRecord): boolean {
+  if (record.facts !== undefined) return record.facts.item !== undefined;
+  return isPlanningItem(read.item);
+}
+
 /**
- * Whether the run's own pull request merged while the run waits on its checks or its merge: that wait ends it. A
- * paused, queued or question-asking run keeps no exemption, so an old marker cannot excuse the cancel.
+ * Whether the run's own pull request merged while the run waits on its checks, its merge or its care: that wait ends
+ * it. A paused, queued or question-asking run keeps no exemption, so an old marker cannot excuse the cancel, except a
+ * restarted run proving itself again in the pool, which counts as being in the wait its record shows.
  */
 function mergeEnds(read: ItemRead, record: RunRecord, run: RunInfo): boolean {
   const waiting = record.waiting;
-  if (waiting === undefined || (waiting.kind !== 'checks' && waiting.kind !== 'merge')) return false;
-  if (!canWait(run) || asksOwner(read, run)) return false;
+  if (waiting === undefined || (waiting.kind !== 'checks' && waiting.kind !== 'merge' && waiting.kind !== 'care')) {
+    return false;
+  }
+  if (!(canWait(run) || provingAgain(run, record)) || asksOwner(read, run)) return false;
   const branch = record.facts?.branch ?? '';
   return branch !== '' && ownMerge(read, branch, waiting.pr);
 }
 
-/** What the owner table's first matching row asks for an open run: a cancel, a hold signal, or nothing. */
-type RowAction = 'settled' | 'released' | 'hold' | 'none';
+/** What the owner table's first matching row asks for an open run: a cancel, a hold or care signal, or nothing. */
+export type RowAction = 'settled' | 'released' | 'hold' | 'care' | 'none';
+
+/** Whether the run's record shows the care wait and the run can be woken from it. */
+function careWait(record: RunRecord, run: RunInfo): boolean {
+  return record.waiting?.kind === 'care' && canWait(run);
+}
 
 /** The first matching row of the owner table for the item's open run, on this read. */
 function rowAction(read: ItemRead, record: RunRecord, run: RunInfo): RowAction {
-  if (read.item.content.state !== 'OPEN') return mergeEnds(read, record, run) ? 'none' : 'settled';
+  if (read.item.content.state !== 'OPEN') {
+    if (itemRunOf(read, record) && working(run, record)) return 'none';
+    if (!mergeEnds(read, record, run)) return 'settled';
+    return careWait(record, run) ? 'care' : 'none';
+  }
   if (!claims(read)) return 'released';
+  if (careWait(record, run)) return 'care';
   if (blocked(read)) return 'none';
   // A paused or queued run is not waiting on its hold channel, whatever an old marker says.
   if (!canWait(run) || record.waiting?.kind !== 'hold') return 'none';
@@ -223,7 +255,28 @@ function* holdSignal(ctx: TickCtx, read: ItemRead, run: RunInfo): Generator<Op, 
   });
 }
 
-/** The owner table over the board's open runs: row 1's or row 2's cancel, row 4's signal, or nothing. */
+/** The run's state and record read fresh for the care signal: still wakeable on `<run id>/care`. */
+async function careHolds(ctx: TickCtx, io: Io, run: RunInfo): Promise<boolean> {
+  if (!(await stillOurs(ctx.deps, ctx.board.ref.id))) return false;
+  const runs = await io.runs({ workflow: TASK_WORKFLOW, tag: boardTag(ctx), statuses: [] });
+  const current = runs.find((candidate) => candidate.id === run.id);
+  if (current === undefined || !canWait(current)) return false;
+  const record = await readRecord(io.store, run.id);
+  return record?.waiting?.kind === 'care';
+}
+
+/** The care signal: the run still wakeable on the fresh read, then `<run id>/care`; a failure is a note. */
+export function* careSignal(ctx: TickCtx, read: ItemRead, run: RunInfo): Generator<Op, void, unknown> {
+  if (!(yield* holds(subject(ctx, read, 'care-check'), (io) => careHolds(ctx, io, run)))) return;
+  const result = yield* signalRun(subject(ctx, read, 'care-signal'), {
+    workflow: TASK_WORKFLOW,
+    channel: careChannel(run.id),
+    value: null,
+  });
+  if (result !== null) ctx.notes?.push(`care signal for ${run.id} failed: ${result.failed}`);
+}
+
+/** The owner table over the board's open runs: row 1's or row 2's cancel, row 4's hold or care signal, or nothing. */
 export function* ownerRows(ctx: TickCtx): Generator<Op, void, unknown> {
   for (const read of ctx.items) {
     const row = openWithRecord(read);
@@ -231,6 +284,7 @@ export function* ownerRows(ctx: TickCtx): Generator<Op, void, unknown> {
     const action = rowAction(read, row.record, row.run);
     if (action === 'settled' || action === 'released') yield* cancelOpen(ctx, row);
     else if (action === 'hold') yield* holdSignal(ctx, read, row.run);
+    else if (action === 'care') yield* careSignal(ctx, read, row.run);
   }
 }
 

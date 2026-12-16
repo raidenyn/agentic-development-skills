@@ -23,6 +23,7 @@ import { reconcile, sweepRecords } from './lib/reconcile.mts';
 import { attempt, isFailure, skip, within } from './lib/ops.mts';
 import { identityHolds, preflight } from './lib/preflight.mts';
 import { repair } from './lib/repair.mts';
+import { refresh } from './lib/refresh.mts';
 import { restartGate, stuckAndRestart } from './lib/restart.mts';
 import { judgeStuck } from './lib/stuck.mts';
 import { projectGapMessage, projectOf, repositoriesOf } from './lib/projects.mts';
@@ -337,11 +338,12 @@ function* settlePhase(ctx: TickCtx): Generator<Op, Phase, unknown> {
   return undefined;
 }
 
-/** Reconcile, Stuck, Start and Parked in the spec's order; Stuck and Start never run on an ended board. */
+/** Reconcile, Stuck, Refresh, Start and Parked in the spec's order; Stuck, Refresh and Start skip an ended board. */
 function* laterPhases(ctx: TickCtx, result: BoardResult, ended: boolean): Generator<Op, StoreFailure | null, unknown> {
   const later: [string, boolean, () => Generator<Op, Phase, unknown>][] = [
     ['reconcile', true, () => reconcilePhase(ctx)],
     ['stuck', !ended, () => stuckPhase(ctx)],
+    ['refresh', !ended, () => refreshPhase(ctx)],
     ['start', !ended, () => startPhase(ctx, result)],
     ['parked', true, () => parkedPhase(ctx, result)],
   ];
@@ -431,6 +433,12 @@ function* boardWork(board: BoardRef, input: TickInput, runId: string, deps: Deps
 /** Stuck's phase: the idle threads and the restart gate. */
 function* stuckPhase(ctx: TickCtx): Generator<Op, Phase, unknown> {
   yield* stuckAndRestart(ctx);
+  return undefined;
+}
+
+/** Refresh's phase: the review cell updates for the planning threads that work. */
+function* refreshPhase(ctx: TickCtx): Generator<Op, Phase, unknown> {
+  yield* refresh(ctx);
   return undefined;
 }
 

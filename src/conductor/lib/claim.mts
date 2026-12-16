@@ -7,6 +7,7 @@ import {
   readAllLabels,
   readBack,
   readBoard,
+  readComments,
   readReadmeById,
   readRepo,
   rereadIssue,
@@ -14,11 +15,23 @@ import {
   setOption,
   setText,
 } from './board.mts';
-import { ADMISSION_ROLES, overflowNames, phaseAdmission, takenReasons, trustReason } from './admission.mts';
-import { fail } from './github.mts';
+import { ADMISSION_ROLES, itemKind, overflowNames, phaseAdmission, takenReasons, trustReason } from './admission.mts';
+import { CommandError, fail } from './github.mts';
 import { acquired, emptyLedger } from './ledger.mts';
+import { readTakeovers } from './owner.mts';
+import { readRecordRequired } from './run-record.mts';
 import { launchKey, branchName, runKey } from './run-key.mts';
-import { answerBrief, applyBrief, continueBrief, loadTemplates, startBrief } from './messages.mts';
+import {
+  answerBrief,
+  applyBrief,
+  careBrief,
+  cellOf,
+  closeBrief,
+  continueBrief,
+  loadTemplates,
+  planningBrief,
+  startBrief,
+} from './messages.mts';
 import { resolveCell } from './models.mts';
 import { findPullRequest } from './pr.mts';
 import { readInUse } from './ready.mts';
@@ -45,6 +58,7 @@ import type {
   Done,
   FieldIds,
   ClaimGuardOutcome,
+  GuardOptions,
   GuardOutcome,
   GuardRead,
   HoldCheck,
@@ -63,10 +77,12 @@ import type {
   OwnedCheck,
   OwnedGuard,
   OwnedResult,
-  Phase,
+  ResolveOutcome,
   Resolved,
   Settings,
   StateWriter,
+  TakeoverCheck,
+  TakeoverRule,
   TemplateSet,
   ThreadShow,
   Transition,
@@ -80,6 +96,8 @@ export { expectedSnapshot, transitionSpec } from './snapshot.mts';
 const TASK_KEY = /^<!-- task: [a-z0-9-]+\/[a-z0-9-]+\/[0-9]+ -->$/;
 const PLAN_KEY = /^<!-- plan: [a-z0-9-]+\/[a-z0-9-]+ -->$/;
 const BODY_CHANGED = 'the issue body changed since the look';
+/** The reason a run stops with code `takeover` when its guard finds the attempt taken over. */
+export const TAKEN_OVER = 'taken over by the owner';
 
 /** Whether `url` names `github.com/<repo>`: host and path only, case ignored; credentials are dropped. */
 export function originMatches(url: string, repo: string): boolean {
@@ -118,12 +136,14 @@ export async function readAdmission(
     agentLogin(deps.gh),
     originOf(deps, project, repo),
   ]);
-  const { items, editIds } = await rereadIssue(deps.gh, repo, issue, boardRead.projectId);
+  const { items, editIds, edits, editsComplete } = await rereadIssue(deps.gh, repo, issue, boardRead.projectId);
   return {
     settings: parseSettings(boardRead.readme),
     environmentId: env,
     items,
     editIds,
+    edits,
+    editsComplete,
     repo: canonical,
     agent,
     fields: boardRead.fields,
@@ -148,7 +168,14 @@ export async function readLook(deps: Deps, input: OrdinaryInput): Promise<LookRe
 
 /** The guard's part of an admission read. */
 export function guardReadOf(read: LookBase): GuardRead {
-  return { settings: read.settings, environmentId: read.environmentId, items: read.items, editIds: read.editIds };
+  return {
+    settings: read.settings,
+    environmentId: read.environmentId,
+    items: read.items,
+    editIds: read.editIds,
+    edits: read.edits,
+    editsComplete: read.editsComplete,
+  };
 }
 
 const itemOf = (r: LookBase): BoardItem | undefined => (r.items.length === 1 ? r.items[0] : undefined);
@@ -288,6 +315,7 @@ export function factsOf(r: LookBase, input: Pick<OrdinaryInput, 'repo' | 'issue'
     body: item.content.body,
     phase,
   })!;
+  const kind = itemKind(item);
   return {
     itemId: item.id,
     issueId: item.content.id,
@@ -301,6 +329,7 @@ export function factsOf(r: LookBase, input: Pick<OrdinaryInput, 'repo' | 'issue'
     branch,
     launchKey: launchKey(input.repo, input.issue, input.attempt),
     project: input.project,
+    ...(kind === null ? {} : { item: kind }),
     fields: r.fields as FieldIds,
     revision: { bodySha256: sha256(item.content.body), lastEditId: r.editIds[0] ?? null },
     before: snapshotOf(item, linkedNames(item)),
@@ -333,22 +362,51 @@ export function claimedBranches(item: BoardItem, repo: string, branchDone: boole
   return heads.length > 1 ? 'ambiguous' : heads;
 }
 
-function fieldReason(actual: ClaimSnapshot, expected: ClaimSnapshot, current: Current | null): string | null {
+function fieldSpecReason(
+  actual: ClaimSnapshot,
+  expected: ClaimSnapshot,
+  current: Current | null,
+  field: keyof ClaimSnapshot,
+  label: string,
+): string | null {
   const stamp = expected.statusStamp;
+  const spec = current?.spec.field === field ? current.spec : null;
+  if (spec === null) {
+    return holds(field, actual, expected[field], stamp)
+      ? null
+      : `${label} is ${show(actual[field])}, expected ${show(expected[field])}`;
+  }
+  if (holds(field, actual, spec.before, stamp)) return null;
+  if (current!.intentRecorded && holds(field, actual, spec.target, stamp)) return null;
+  const allowed = current!.intentRecorded ? ` or ${show(spec.target)}` : '';
+  return `${label} is ${show(actual[field])}, expected ${show(spec.before)}${allowed}`;
+}
+
+function fieldReason(
+  actual: ClaimSnapshot,
+  expected: ClaimSnapshot,
+  current: Current | null,
+  skipStatus = false,
+): string | null {
   for (const [field, label] of GUARD_FIELDS) {
-    const spec = current?.spec.field === field ? current.spec : null;
-    if (spec === null) {
-      if (!holds(field, actual, expected[field], stamp)) {
-        return `${label} is ${show(actual[field])}, expected ${show(expected[field])}`;
-      }
-      continue;
-    }
-    if (holds(field, actual, spec.before, stamp)) continue;
-    if (current!.intentRecorded && holds(field, actual, spec.target, stamp)) continue;
-    const allowed = current!.intentRecorded ? ` or ${show(spec.target)}` : '';
-    return `${label} is ${show(actual[field])}, expected ${show(spec.before)}${allowed}`;
+    if (skipStatus && field === 'status') continue;
+    const reason = fieldSpecReason(actual, expected, current, field, label);
+    if (reason !== null) return reason;
   }
   return null;
+}
+
+/**
+ * Whether a close run's changed body passes: the edit history is complete, every edit after the facts' revision was
+ * made by the agent and none was deleted; with no edit at the look, the oldest entry (the original text) is left out.
+ */
+function closeEditAllowed(read: GuardRead, facts: ClaimFacts): boolean {
+  if (!read.editsComplete) return false;
+  const older = facts.revision.lastEditId;
+  const at = older === null ? read.edits.length - 1 : read.edits.findIndex((e) => e.id === older);
+  if (older !== null && at < 0) return false;
+  const after = read.edits.slice(0, Math.max(0, at));
+  return after.length > 0 && after.every((e) => e.editor === facts.agent && !e.deleted);
 }
 
 function identityReason(read: GuardRead, item: BoardItem, facts: ClaimFacts): string | null {
@@ -356,7 +414,8 @@ function identityReason(read: GuardRead, item: BoardItem, facts: ClaimFacts): st
   if (item.content.id !== facts.issueId) return 'not the claimed issue';
   if (item.isArchived) return 'item archived';
   const same = sha256(item.content.body) === facts.revision.bodySha256;
-  return same && (read.editIds[0] ?? null) === facts.revision.lastEditId ? null : BODY_CHANGED;
+  if (same && (read.editIds[0] ?? null) === facts.revision.lastEditId) return null;
+  return facts.item === 'close' && closeEditAllowed(read, facts) ? null : BODY_CHANGED;
 }
 
 const refuse = (reason: string, closedOrGone = false): JudgedGuard => ({ ok: false, reason, closedOrGone });
@@ -367,12 +426,14 @@ export function judgeGuard(
   facts: ClaimFacts,
   done: readonly Done[],
   current: Current | null,
+  opts: GuardOptions = {},
 ): JudgedGuard {
   if (read.items.length !== 1) {
     return refuse(read.items.length === 0 ? 'item not on the board' : 'issue sits on the board more than once');
   }
   const item = read.items[0]!;
-  if (item.content.state !== 'OPEN') return refuse('issue is closed', true);
+  const closed = item.content.state !== 'OPEN';
+  if (closed && opts.closedOk !== true) return refuse('issue is closed', true);
   const branchDone = done.some((d) => d.t === 'branch');
   const branches = claimedBranches(item, facts.repo, branchDone);
   if (branches === 'ambiguous') return refuse('the claimed branch is ambiguous');
@@ -380,7 +441,7 @@ export function judgeGuard(
   const reason =
     identityReason(read, item, facts) ??
     checkSettings(read) ??
-    fieldReason(snapshotOf(item, branches), expectedSnapshot(facts, done), current);
+    fieldReason(snapshotOf(item, branches), expectedSnapshot(facts, done), current, closed && opts.closedOk === true);
   return reason === null ? { ok: true, item } : refuse(reason);
 }
 
@@ -390,17 +451,25 @@ async function readGuard(deps: Deps, facts: ClaimFacts): Promise<GuardRead> {
     environmentId(deps.readFile, deps.t3Home),
     rereadIssue(deps.gh, facts.repo, facts.issue, facts.projectId),
   ]);
-  return { settings: parseSettings(readme), environmentId: env, items: reread.items, editIds: reread.editIds };
+  return {
+    settings: parseSettings(readme),
+    environmentId: env,
+    items: reread.items,
+    editIds: reread.editIds,
+    edits: reread.edits,
+    editsComplete: reread.editsComplete,
+  };
 }
 
-/** After phase-implement, a closed issue or a gone branch whose pull request merged is the merged route. */
+/** After phase-implement or phase-care, a closed issue or gone branch whose pull request merged is the merged route. */
 async function failed(
   deps: Deps,
   facts: ClaimFacts,
   done: readonly Done[],
   judged: { reason: string; closedOrGone: boolean },
 ): Promise<ClaimGuardOutcome> {
-  if (judged.closedOrGone && done.some((d) => d.t === 'phase-implement')) {
+  const phased = done.some((d) => d.t === 'phase-implement' || d.t === 'phase-care');
+  if (judged.closedOrGone && phased) {
     const found = await findPullRequest(deps.gh, facts);
     if (found.kind === 'one' && found.pr.state === 'MERGED') {
       return { kind: 'merged', url: found.pr.url, number: found.pr.number };
@@ -414,6 +483,11 @@ const BLOCKED = 'blocked';
 /** The channel a held run waits on: `<run id>/hold`. */
 export function holdChannel(runId: string): string {
   return `${runId}/hold`;
+}
+
+/** The channel a run waiting in care is woken on: `<run id>/care`. */
+export function careChannel(runId: string): string {
+  return `${runId}/care`;
 }
 
 /** Whether the ledger records the issue's `blocked` as this run's own question label: only `adding` and `own` are. */
@@ -434,15 +508,78 @@ export function heldByLabel(item: BoardItem, ledger: Ledger): boolean {
   return !ownQuestionLabel(ledger);
 }
 
+/** The agent's takeover comments on the issue; a failed comments read throws, never reads as none. */
+async function takeoverComments(deps: Deps, facts: ClaimFacts): Promise<ReturnType<typeof readTakeovers>> {
+  const comments = await readComments(deps, facts.repo, facts.issue);
+  if (comments === null) throw new CommandError('the issue comments cannot be read');
+  return readTakeovers(comments.filter((c) => c.author === facts.agent));
+}
+
+/** Whether a takeover comment is for this claim: an ordinary run names this run, a restart its attempt not seen. */
+function matchesTakeover(
+  t: ReturnType<typeof readTakeovers>[number],
+  facts: ClaimFacts,
+  runId: string,
+  seen: readonly number[] | null,
+): boolean {
+  return seen === null ? t.runId === runId : t.attempt === facts.attempt && !seen.includes(t.id);
+}
+
+/** Whether the run record or an agent takeover comment shows this attempt was taken over. */
+export async function takenOver(
+  deps: Deps,
+  io: Io,
+  facts: ClaimFacts,
+  runId: string,
+  seen: readonly number[] | null,
+): Promise<boolean> {
+  const record = await readRecordRequired(io.store, runId);
+  if (record?.takeover === true || record?.ownerCancel === true) return true;
+  const found = await takeoverComments(deps, facts);
+  return found.some((t) => matchesTakeover(t, facts, runId, seen));
+}
+
+/** A restart's first guard after its thread launched: its own accepted take-over waits for the record-only turn. */
+async function ownTakeoverState(
+  deps: Deps,
+  io: Io,
+  facts: ClaimFacts,
+  runId: string,
+  seen: readonly number[],
+): Promise<{ takenOver: boolean; ownOnly: boolean }> {
+  const record = await readRecordRequired(io.store, runId);
+  if (record?.ownerCancel === true) return { takenOver: true, ownOnly: false };
+  const own = record?.takeover === true;
+  const found = await takeoverComments(deps, facts);
+  const other = found.some((t) => matchesTakeover(t, facts, runId, seen) && !(own && t.runId === runId));
+  return { takenOver: other, ownOnly: own && !other };
+}
+
+/** The guard's take-over answer, and whether a launched restart's first guard skips the hold for its own take-over. */
+export async function takeoverStatus(
+  deps: Deps,
+  check: TakeoverCheck,
+  facts: ClaimFacts,
+): Promise<{ takenOver: boolean; ownOnly: boolean }> {
+  if (check.own === true) return ownTakeoverState(deps, check.io, facts, check.runId, check.seen ?? []);
+  return { takenOver: await takenOver(deps, check.io, facts, check.runId, check.seen), ownOnly: false };
+}
+
+/** A guard's take-over check, with the exception a launched restart's first guard takes. */
+export async function takenOverFor(deps: Deps, check: TakeoverCheck, facts: ClaimFacts): Promise<boolean> {
+  return (await takeoverStatus(deps, check, facts)).takenOver;
+}
+
 /** The guard with the read it judged, for a caller that renders from the same settings; no hold check. */
 async function claimGuard(
   deps: Deps,
   facts: ClaimFacts,
   done: readonly Done[],
   current: Current | null,
+  opts: GuardOptions = {},
 ): Promise<{ outcome: ClaimGuardOutcome; read: GuardRead }> {
   const read = await readGuard(deps, facts);
-  const judged = judgeGuard(read, facts, done, current);
+  const judged = judgeGuard(read, facts, done, current, opts);
   const outcome: ClaimGuardOutcome = judged.ok
     ? { kind: 'pass', item: judged.item }
     : await failed(deps, facts, done, judged);
@@ -471,8 +608,9 @@ export async function guarded(
   done: readonly Done[],
   current: Current | null,
   hold?: HoldCheck,
+  opts: GuardOptions = {},
 ): Promise<{ outcome: GuardOutcome; read: GuardRead }> {
-  const found = await claimGuard(deps, facts, done, current);
+  const found = await claimGuard(deps, facts, done, current, opts);
   const item = found.outcome.kind === 'pass' ? found.outcome.item : null;
   if (hold === undefined || item === null) return found;
   const labelled = await withAllLabels(deps, facts, item);
@@ -486,13 +624,15 @@ export async function guard(
   facts: ClaimFacts,
   done: readonly Done[],
   current: Current | null,
+  opts: GuardOptions = {},
 ): Promise<ClaimGuardOutcome> {
-  return (await claimGuard(deps, facts, done, current)).outcome;
+  return (await claimGuard(deps, facts, done, current, opts)).outcome;
 }
 
-const roleOf = (turn: TurnSpec): Phase => {
-  if (turn.brief === 'start') return 'plan';
-  return turn.brief === 'apply' ? 'implement' : turn.phase;
+const roleOf = (turn: TurnSpec): 'plan' | 'implement' => {
+  if (turn.brief === 'apply' || turn.brief === 'care') return 'implement';
+  if (turn.brief === 'start' || turn.brief === 'item') return 'plan';
+  return turn.phase === 'implement' || turn.phase === 'care' ? 'implement' : 'plan';
 };
 
 const changed = (a: Resolved, b: Resolved): boolean =>
@@ -504,6 +644,10 @@ function briefOf(t: TemplateSet, base: BriefBase, model: Resolved, s: Settings, 
       return startBrief(t, base, model, s);
     case 'apply':
       return applyBrief(t, base, model, s, turn.head, turn.change, turn.folder);
+    case 'care':
+      return careBrief(t, base, model, turn);
+    case 'item':
+      return turn.item === 'planning' ? planningBrief(t, base, model, s) : closeBrief(t, base, model, s);
     case 'answer':
       return answerBrief(t, base, turn.phase, turn);
     case 'continue':
@@ -520,13 +664,26 @@ export async function turnGuard(
   turn: TurnSpec,
   hold?: HoldCheck,
   current: Current | null = null,
+  takeover?: TakeoverCheck,
+  fixedModel?: Resolved,
+  opts: GuardOptions = {},
 ): Promise<TurnGuardOutcome> {
-  const check = turn.brief === 'answer' && turn.takeover ? undefined : hold;
-  const { outcome, read } = await guarded(deps, facts, done, current, check);
+  const exempt = turn.brief === 'answer' && turn.takeover;
+  let skipHold = exempt;
+  if (!exempt && takeover !== undefined) {
+    const status = await takeoverStatus(deps, takeover, facts);
+    if (status.takenOver) return { kind: 'taken-over' };
+    skipHold = status.ownOnly;
+  }
+  const check = skipHold ? undefined : hold;
+  const { outcome, read } = await guarded(deps, facts, done, current, check, opts);
   if (outcome.kind !== 'pass') return outcome;
   const role = roleOf(turn);
   const settings = read.settings.settings;
-  const resolved = await resolveCell(role, settings.model[role], deps.readFile, deps.t3Home);
+  const resolved: ResolveOutcome =
+    fixedModel === undefined
+      ? await resolveCell(role, settings.model[role], deps.readFile, deps.t3Home)
+      : { ok: true, value: fixedModel };
   if (!resolved.ok) return { kind: 'fail', reason: `${role} model: ${resolved.gap}` };
   const model = resolved.value;
   const cutoff = turn.brief === 'apply' && turn.first ? deps.now().toISOString() : null;
@@ -534,7 +691,13 @@ export async function turnGuard(
     return { kind: 'reswitch', model, cutoff };
   }
   const templates = await loadTemplates(deps.readFile, deps.templatesDir);
-  return { kind: 'turn', brief: briefOf(templates, base, model, settings, turn), model, cutoff };
+  return {
+    kind: 'turn',
+    brief: briefOf(templates, base, model, settings, turn),
+    model,
+    cutoff,
+    reviewCell: cellOf(settings),
+  };
 }
 
 const FIELD_LABELS = new Map(GUARD_FIELDS);
@@ -576,6 +739,7 @@ export async function runOwned(
   const ledger = (await store.read()) ?? emptyLedger();
   const read = await guard(ledger, io);
   if (read.kind === 'fail') return { action: 'stop', detail: read.reason };
+  if (read.kind === 'taken-over') return { action: 'taken-over', detail: TAKEN_OVER };
   if (read.kind === 'merged') return { action: 'merged', detail: String(read.number) };
   const decided = check(ledger, read.item);
   if (decided.action !== 'write') return decided;
@@ -660,10 +824,25 @@ function threadMismatch(t: ThreadShow, facts: ClaimFacts): string | null {
   return t.archived ? `thread ${t.id} is archived` : null;
 }
 
-function threadGuard(deps: Deps, facts: ClaimFacts, done: readonly Done[], spec: TransitionSpec, id: string) {
-  return async (): Promise<ClaimGuardOutcome> => {
+async function takenOverBy(deps: Deps, facts: ClaimFacts, rule: TakeoverRule, io: Io | undefined): Promise<boolean> {
+  if (io === undefined) throw new Error('a takeover guard needs the step store');
+  return takenOverFor(deps, { ...rule, io }, facts);
+}
+
+function threadGuard(
+  deps: Deps,
+  facts: ClaimFacts,
+  done: readonly Done[],
+  spec: TransitionSpec,
+  id: string,
+  takeover?: TakeoverRule,
+  closedOk = false,
+) {
+  const opts: GuardOptions = closedOk ? { closedOk: true } : {};
+  return async (_ledger: Ledger, io?: Io): Promise<ClaimGuardOutcome> => {
+    if (takeover !== undefined && (await takenOverBy(deps, facts, takeover, io))) return { kind: 'taken-over' };
     const reason = threadMismatch(await threadShow(deps.t3, id), facts);
-    return reason === null ? guard(deps, facts, done, asCurrent(spec)) : { kind: 'fail', reason };
+    return reason === null ? guard(deps, facts, done, asCurrent(spec), opts) : { kind: 'fail', reason };
   };
 }
 
@@ -673,12 +852,18 @@ function guardOf(
   done: readonly Done[],
   spec: TransitionSpec,
   value?: string,
+  takeover?: TakeoverRule,
+  closedOk = false,
 ): OwnedGuard {
   if (spec.t === 'run-thread') {
     if (value === undefined) throw new Error('run-thread needs the thread id');
-    return threadGuard(deps, facts, done, spec, value);
+    return threadGuard(deps, facts, done, spec, value, takeover, closedOk);
   }
-  return () => guard(deps, facts, done, asCurrent(spec));
+  const opts: GuardOptions = closedOk ? { closedOk: true } : {};
+  return async (_ledger, io) => {
+    if (takeover !== undefined && (await takenOverBy(deps, facts, takeover, io))) return { kind: 'taken-over' };
+    return guard(deps, facts, done, asCurrent(spec), opts);
+  };
 }
 
 function opOf(
@@ -707,9 +892,11 @@ export function ownedOp(
   done: readonly Done[],
   deps: Deps,
   value?: string,
+  takeover?: TakeoverRule,
 ): Extract<Op, { op: 'owned' }> {
   const spec = transitionSpec(t, facts, value);
-  return opOf(name, spec, facts, deps, guardOf(deps, facts, done, spec, value), value);
+  const closedOk = t === 'run-thread' && facts.item !== undefined;
+  return opOf(name, spec, facts, deps, guardOf(deps, facts, done, spec, value, takeover, closedOk), value);
 }
 
 /** The Op of `claim-assign`: admission on the run input, then the guard, the check and the assignment with read-back. */

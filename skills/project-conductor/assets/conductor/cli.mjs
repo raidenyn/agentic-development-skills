@@ -10,6 +10,7 @@ import { commandCaller, decodeJson } from './lib/github.mjs';
 import { check, install, keeperEntry, recordKeeper, refusal, remove, workflowsDir } from './lib/install.mjs';
 import { folderIsProject } from './lib/keeper.mjs';
 import { hookReportText, registerHook } from './lib/hooks.mjs';
+import { CLOSE_TITLE } from './lib/owner.mjs';
 import { runView, TICK_WORKFLOW, t3Home } from './lib/server.mjs';
 import { recordKey } from './lib/run-record.mjs';
 import { commandStore } from './lib/store.mjs';
@@ -541,7 +542,7 @@ function printTriggerCheck(deps, report) {
   for (const line of triggerText(report)) deps.out(redactHookUrls(line));
 }
 
-/** `status`: one board's runs, parked and taken-over tasks, gaps, skipped items and refused deliveries. */
+/** `status`: one board's runs, parked and taken-over tasks, gaps and refused deliveries. */
 async function runStatus(values, deps) {
   const board = values.board;
   if (typeof board !== 'string') {
@@ -620,6 +621,12 @@ async function runAnswer(values, deps, runId) {
   if (!question.choices.includes(choice)) {
     const offers = question.choices.length === 0 ? 'none' : question.choices.join(', ');
     deps.err(`the run ${runId} does not offer the choice ${choice}: its question offers ${offers}`);
+    return 1;
+  }
+  if (choice === 'answer' && question.title.endsWith(CLOSE_TITLE)) {
+    deps.err(
+      `the question of ${runId} is a close question: answer it on the Workflows page, since only an answer there counts`,
+    );
     return 1;
   }
   const value = await answerValue(deps, choice);

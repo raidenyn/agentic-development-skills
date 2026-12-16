@@ -3,17 +3,20 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { type FakeBoardState, boardState, fakeGitHub } from '../../../tests/support/conductor/fake-github.mts';
-import { fakeCaller, fakeClock } from '../../../tests/support/conductor/fakes.mts';
+import { fakeCaller, fakeClock, fakeKeyStore } from '../../../tests/support/conductor/fakes.mts';
 import type {
   ClaimFacts,
   Deps,
   Done,
   FieldIds,
+  Io,
   Resolved,
+  RunRecord,
   SwitchResult,
   ThreadShow,
   Transition,
 } from './conductor.types.mts';
+import { recordKey } from './run-record.mts';
 import {
   afterSwitcher,
   confirmSwitch,
@@ -368,4 +371,28 @@ test('switchGuard takes the merged route once phase-implement is done and the is
   });
   const out = await switchGuard(depsOn(s), factsOn(s), IMPLEMENTING, 2, 'thread-1', 'r');
   assert.deepEqual(out, { kind: 'merged', url: `https://github.com/${s.repo.nameWithOwner}/pull/12`, number: 12 });
+});
+
+test('switchGuard returns taken-over for a taken-over run', async () => {
+  const s = board('plan');
+  const store = fakeKeyStore();
+  const record: RunRecord = {
+    board: 'https://github.com/orgs/o/projects/1',
+    repo: s.repo.nameWithOwner,
+    issue: s.item.issue.number,
+    attempt: 1,
+    launchKey: 'o/r#7 attempt 1',
+    acquired: [],
+    isRestart: false,
+    claim: 'complete',
+    takeover: true,
+  };
+  await store.put(recordKey('r'), record);
+  const io: Io = { store, runs: async () => [] };
+  const out = await switchGuard(depsOn(s), factsOn(s), PLANNED, 1, 'thread-1', 'r', undefined, {
+    io,
+    runId: 'r',
+    seen: null,
+  });
+  assert.deepEqual(out, { kind: 'taken-over' });
 });

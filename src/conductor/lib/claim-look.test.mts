@@ -84,6 +84,8 @@ function read(over: Partial<LookRead> = {}): LookRead {
     environmentId: 'env-1',
     items: [item()],
     editIds: [],
+    edits: [],
+    editsComplete: true,
     repo: { nameWithOwner: 'o/r', defaultBranch: 'main', push: true, owner: 'owner' },
     agent: 'agent-bot',
     fields: FIELDS,
@@ -119,6 +121,7 @@ test('the passing read returns the facts and only the facts', () => {
   assert.equal(f.issueId, 'I_1');
   assert.equal(f.projectId, 'PVT_1');
   assert.equal(f.project, '/work/r');
+  assert.equal('item' in f, false);
   assert.deepEqual(f.fields, FIELDS);
   assert.deepEqual(f.revision, {
     bodySha256: createHash('sha256').update('<!-- task: o/rfc/7 -->\nGoal: greet.').digest('hex'),
@@ -160,8 +163,6 @@ const failures: [string, LookRead, string | RegExp][] = [
   ['closed', withItem({}, { state: 'CLOSED' }), 'issue is closed'],
   ['no task key', withItem({}, { body: 'Goal: greet.' }), 'no task key on the first line'],
   ['Phase Outline', withItem({ phase: { name: 'Outline' } }), 'Phase Outline'],
-  ['Phase Planning', withItem({ phase: { name: 'Planning' } }), 'Phase Planning'],
-  ['a plan item', withItem({}, { body: '<!-- plan: o/rfc -->\nPlan.' }), 'plan item'],
   ['Phase Other', withItem({ phase: { name: 'Other' } }), 'no branch type for Phase Other'],
   [
     'an open blocker',
@@ -283,6 +284,32 @@ for (const [name, r, expected] of failures) {
     else assert.match(got, expected);
   });
 }
+
+test('Planning item', () => {
+  const out = judgeLook(withItem({ phase: { name: 'Planning' } }), INPUT);
+  assert.ok(out.ok, out.ok ? '' : out.reason);
+  assert.equal(out.facts.item, 'planning');
+  assert.equal(out.facts.branch, 'chore/7-add-a-greet-function');
+});
+
+test('Outline', () => {
+  assert.equal(reason(withItem({ phase: { name: 'Outline' } })), 'Phase Outline');
+  const plan = withItem({ phase: { name: 'Outline' } }, { body: '<!-- plan: o/rfc -->\nPlan.' });
+  assert.equal(reason(plan), 'Phase Outline');
+});
+
+test('a plan item with no Phase is admitted with item close', () => {
+  const out = judgeLook(withItem({ phase: null }, { body: '<!-- plan: o/rfc -->\nPlan.' }), INPUT);
+  assert.ok(out.ok, out.ok ? '' : out.reason);
+  assert.equal(out.facts.item, 'close');
+  assert.equal(out.facts.branch, 'chore/7-add-a-greet-function');
+});
+
+test('a plan marker in Phase Planning is a close item', () => {
+  const out = judgeLook(withItem({ phase: { name: 'Planning' } }, { body: '<!-- plan: o/rfc -->\nPlan.' }), INPUT);
+  assert.ok(out.ok, out.ok ? '' : out.reason);
+  assert.equal(out.facts.item, 'close');
+});
 
 test('Important 3: starting a task does not need model.switch', () => {
   const r = read({ models: { plan: RESOLVED, implement: RESOLVED, switch: { ok: false, gap: 'switch gap' } } });

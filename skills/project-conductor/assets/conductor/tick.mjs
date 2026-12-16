@@ -6,6 +6,7 @@ import { reconcile, sweepRecords } from './lib/reconcile.mjs';
 import { attempt, isFailure, skip, within } from './lib/ops.mjs';
 import { identityHolds, preflight } from './lib/preflight.mjs';
 import { repair } from './lib/repair.mjs';
+import { refresh } from './lib/refresh.mjs';
 import { restartGate, stuckAndRestart } from './lib/restart.mjs';
 import { judgeStuck } from './lib/stuck.mjs';
 import { projectGapMessage, projectOf, repositoriesOf } from './lib/projects.mjs';
@@ -301,11 +302,12 @@ function* settlePhase(ctx) {
   return undefined;
 }
 
-/** Reconcile, Stuck, Start and Parked in the spec's order; Stuck and Start never run on an ended board. */
+/** Reconcile, Stuck, Refresh, Start and Parked in the spec's order; Stuck, Refresh and Start skip an ended board. */
 function* laterPhases(ctx, result, ended) {
   const later = [
     ['reconcile', true, () => reconcilePhase(ctx)],
     ['stuck', !ended, () => stuckPhase(ctx)],
+    ['refresh', !ended, () => refreshPhase(ctx)],
     ['start', !ended, () => startPhase(ctx, result)],
     ['parked', true, () => parkedPhase(ctx, result)],
   ];
@@ -390,6 +392,12 @@ function* boardWork(board, input, runId, deps) {
 /** Stuck's phase: the idle threads and the restart gate. */
 function* stuckPhase(ctx) {
   yield* stuckAndRestart(ctx);
+  return undefined;
+}
+
+/** Refresh's phase: the review cell updates for the planning threads that work. */
+function* refreshPhase(ctx) {
+  yield* refresh(ctx);
   return undefined;
 }
 

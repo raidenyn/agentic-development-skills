@@ -550,10 +550,7 @@ test("Owner's cancel keeps the claim, marks the record and posts the takeover re
   assert.equal(await ownerCancels(w, store), 'kept');
   assert.deepEqual(releaseWrites(w), []);
   assert.equal(w.gh.writes().length, 1);
-  assert.match(
-    w.gh.writes()[0]!,
-    /^issue comment 1 --repo \S+ --body Taken over by the owner\.\nAttempt: 1\.\nRun: run-1\.$/,
-  );
+  assert.match(w.gh.writes()[0]!, /^issue comment 1 --repo \S+ --body-file -$/);
   assert.deepEqual(
     w.state.issueComments[issueKey(w.facts.repo, w.facts.issue)]?.map((c) => [c.author, c.body]),
     [[AGENT, 'Taken over by the owner.\nAttempt: 1.\nRun: run-1.']],
@@ -665,7 +662,7 @@ test('a takeover read that throws keeps the claim evidence for the retry', async
   assert.equal(store.value, null);
   assert.equal(await w.keys.get(cancelKey(RUN)), null);
   assert.equal(w.gh.writes().length, 1);
-  assert.match(w.gh.writes()[0]!, /^issue comment 1 --repo \S+ --body Taken over by the owner\./);
+  assert.match(w.gh.writes()[0]!, /^issue comment 1 --repo \S+ --body-file -$/);
 });
 
 test('a released cancel records its purpose before the entry is deleted, and the retry resumes', async () => {

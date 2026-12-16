@@ -77,11 +77,11 @@ export async function checkPlanDone(deps, facts, _done, threadId, head) {
 export function mergedIdentity(view, facts, head, number) {
   const urlRepo = PR_URL.exec(view.url)?.[1];
   if (number !== null && view.number !== number) return `the pull request number is not ${number}`;
-  if (urlRepo !== facts.repo) return `the pull request repository is not ${facts.repo}`;
-  if (view.headRepository !== facts.repo || view.isCrossRepository) {
+  if (urlRepo === undefined || !same(urlRepo, facts.repo)) return `the pull request repository is not ${facts.repo}`;
+  if (!same(view.headRepository, facts.repo) || view.isCrossRepository) {
     return `the pull request head repository ${view.headRepository} is not ${facts.repo}`;
   }
-  if (view.headRefName !== facts.branch) return `the pull request head branch is not ${facts.branch}`;
+  if (!same(view.headRefName, facts.branch)) return `the pull request head branch is not ${facts.branch}`;
   if (head !== null && !same(view.headRefOid, head)) return 'the pull request head commit is not the reported head';
   return view.closes.includes(facts.issue) ? null : `the pull request does not close issue ${facts.issue}`;
 }
@@ -138,7 +138,7 @@ function implementPhase(done) {
 /** The checks of an implement `done`: the pull request's identity, then the route by its state. */
 export async function checkImplementDone(deps, facts, done, head, url) {
   const match = PR_URL.exec(url);
-  if (match === null || match[1] !== facts.repo) return stop(`not a pull request of ${facts.repo}: ${url}`);
+  if (match === null || !same(match[1], facts.repo)) return stop(`not a pull request of ${facts.repo}: ${url}`);
   const view = await viewPullRequest(deps.gh, url, VIEW_FIELDS);
   if (view.state === 'MERGED') {
     const identity = mergedIdentity(view, facts, head, null);

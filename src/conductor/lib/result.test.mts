@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { RunInput, SchemaApi } from './conductor.types.mts';
+import type { Phase, RunInput, SchemaApi } from './conductor.types.mts';
 import {
+  boardPhase,
   clip,
   isRestart,
   payloadSchema,
@@ -49,7 +50,7 @@ function accepts(payload: unknown): boolean {
   return decodes(payloadSchema(S), payload);
 }
 
-function invalid(value: unknown, phase: 'plan' | 'implement', reason?: string) {
+function invalid(value: unknown, phase: Phase, reason?: string) {
   const r = validateResult(value, phase);
   assert.equal(r.ok, false);
   if (reason !== undefined && !r.ok) assert.equal(r.reason, reason);
@@ -59,7 +60,7 @@ describe('schemas', () => {
   it('taskResultSchema is one struct with optional fields', () => {
     const { struct } = taskResultSchema(S) as { struct: Record<string, any> };
     assert.deepEqual(struct.kind, { literals: ['done', 'question', 'waiting', 'stopped'] });
-    assert.deepEqual(struct.phase, { optional: { literals: ['plan', 'implement', 'item'] } });
+    assert.deepEqual(struct.phase, { optional: { literals: ['plan', 'implement', 'care', 'item'] } });
     for (const k of ['head', 'pullRequest', 'text', 'parked', 'for', 'reason']) {
       assert.deepEqual(struct[k], { optional: { string: true } });
     }
@@ -185,6 +186,26 @@ describe('validateResult', () => {
     invalid({ kind: 'done', phase: 'item', head: HEAD }, 'plan', 'a done names the plan phase');
     invalid({ kind: 'done', phase: 'item', head: HEAD }, 'implement', 'a done names the implement phase');
   });
+  it('Item done without a head', () => {
+    assert.deepEqual(validateResult({ kind: 'done', phase: 'item' }, 'item'), {
+      ok: true,
+      value: { kind: 'done', phase: 'item' },
+    });
+    assert.deepEqual(validateResult({ kind: 'done', phase: 'item', head: HEAD }, 'item'), {
+      ok: true,
+      value: { kind: 'done', phase: 'item' },
+    });
+  });
+  it('Care done without a head', () => {
+    invalid({ kind: 'done', phase: 'care' }, 'care', 'a care done needs a 40-character head');
+    assert.deepEqual(validateResult({ kind: 'done', phase: 'care', head: HEAD }, 'care'), {
+      ok: true,
+      value: { kind: 'done', phase: 'care', head: HEAD },
+    });
+  });
+  it('Implement done from a care turn', () => {
+    invalid({ kind: 'done', phase: 'implement', head: HEAD, pullRequest: 'u' }, 'care', 'a done names the care phase');
+  });
   it('lower-cases an upper-case head', () => {
     const r = validateResult({ kind: 'done', phase: 'plan', head: `${'ABCDEF'.repeat(6)}ABCD` }, 'plan');
     assert.deepEqual(r, { ok: true, value: { kind: 'done', phase: 'plan', head: `${'abcdef'.repeat(6)}abcd` } });
@@ -205,6 +226,15 @@ describe('validateResult', () => {
       value: { kind: 'question', text: 'Q', parked: 'device' },
     });
   });
+  it('Item question of 60,000 characters passes and 60,001 fails; plan clips them', () => {
+    const limit = 'q'.repeat(60_000);
+    assert.deepEqual(validateResult({ kind: 'question', text: limit }, 'item'), {
+      ok: true,
+      value: { kind: 'question', text: limit },
+    });
+    invalid({ kind: 'question', text: `${limit}q` }, 'item');
+    assert.equal(validateResult({ kind: 'question', text: `${limit}q` }, 'plan').ok, true);
+  });
   it('checks waiting and stopped', () => {
     invalid({ kind: 'waiting' }, 'plan', 'a waiting needs what it waits for');
     invalid({ kind: 'stopped', reason: '' }, 'plan', 'a stopped needs a reason');
@@ -215,6 +245,15 @@ describe('validateResult', () => {
     invalid(null, 'plan', 'no step result');
     invalid('done', 'plan', 'no step result');
     invalid({ kind: 'other' }, 'plan', 'unknown step result kind');
+  });
+});
+
+describe('boardPhase', () => {
+  it('item gives plan and every other phase itself', () => {
+    assert.equal(boardPhase('item'), 'plan');
+    assert.equal(boardPhase('plan'), 'plan');
+    assert.equal(boardPhase('implement'), 'implement');
+    assert.equal(boardPhase('care'), 'care');
   });
 });
 

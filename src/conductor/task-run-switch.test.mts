@@ -3,17 +3,21 @@ import { test } from 'node:test';
 import type { FakePr } from '../../tests/support/conductor/fake-github.mts';
 import {
   BRANCH,
+  careWorld,
   CLOCK,
   type Driven,
   driveWorld,
   HEAD,
   implementDone,
   planDone,
+  RUN_ID,
+  runWorld,
   type RunWorld,
   type Script,
   switchOk,
   switchWorld,
 } from '../../tests/support/conductor/fake-driver.mts';
+import { markSent, patchRecord, readRecord } from './lib/run-record.mts';
 import type { AgentOutcome, Op } from './lib/conductor.types.mts';
 
 const CLAIM = [
@@ -319,4 +323,115 @@ test('a head moved at check-1 stops the run before any switch or write', async (
   assert.deepEqual(d.names, [...PLAN, 'stop-record']);
   assert.equal(stopped(d), 'the branch head is not the reported head');
   assert.equal(w.gh.writes().length, WRITES_AT_RUN_THREAD);
+});
+
+test('a takeover recorded between check-<t> and guard-switch-1 gives no switcher, no configured thread and no Run phase write', async () => {
+  const w = switchWorld();
+  const first = await driveWorld(w, script({}, 'guard-switch-1'));
+  assert.deepEqual(first.names, PLAN);
+  const writes = w.gh.writes();
+  await patchRecord(w.keys, RUN_ID, { takeover: true });
+  const d = await driveWorld(w, script({}, undefined), first.journal);
+  assert.deepEqual(d.names, [...PLAN, 'guard-switch-1', 'stop-record']);
+  assert.equal(opNamed(d, 'switch-1'), undefined);
+  assert.ok(!d.names.includes('phase-implement'));
+  assert.deepEqual(w.gh.writes(), writes);
+  assert.equal((await readRecord(w.keys, RUN_ID))?.stopCode, 'takeover');
+});
+
+test('Told cell recorded: the guard of the first plan turn writes the review cell as told', async () => {
+  const w = runWorld();
+  await driveWorld(w, { agent: { 'turn-1': planDone() }, until: 'turn-1' });
+  assert.equal((await readRecord(w.keys, RUN_ID))?.told, 'claudeAgent/claude-opus-5-5#high');
+});
+
+test('Plan done removes the told cell', async () => {
+  const w = switchWorld();
+  const d = await driveWorld(w, script({}, 'guard-switch-1'));
+  assert.deepEqual(d.names, PLAN);
+  const record = await readRecord(w.keys, RUN_ID);
+  assert.equal(record?.told, undefined);
+  assert.equal('told' in record!, false);
+  assert.equal(record?.refreshing, undefined);
+});
+
+test('Refresh sent before the plan ended: the switch waits until the thread is idle', async () => {
+  const w = switchWorld();
+  const first = await driveWorld(w, { ...script(), until: 'check-1' });
+  assert.equal((await readRecord(w.keys, RUN_ID))?.told, 'claudeAgent/claude-opus-5-5#high');
+  await patchRecord(w.keys, RUN_ID, { refreshing: 'sent' });
+  w.thread.busyLooks = 1;
+  const d = await driveWorld(w, { ...script(), until: 'guard-switch-1' }, first.journal);
+  assert.deepEqual(d.names, [...PLAN, 'idle-0-1', 'idle-sleep-0-1', 'idle-0-2']);
+  const record = await readRecord(w.keys, RUN_ID);
+  assert.equal(record?.told, undefined);
+  assert.equal(record?.refreshing, 'sent');
+});
+
+test('Plan ended while the refresh was being sent: the wait ends once the thread is idle', async () => {
+  const w = switchWorld();
+  const first = await driveWorld(w, { ...script(), until: 'check-1' });
+  await patchRecord(w.keys, RUN_ID, { refreshing: 'sending' });
+  const second = await driveWorld(w, { ...script(), until: 'idle-sleep-0-1' }, first.journal);
+  assert.deepEqual(second.names, [...PLAN, 'idle-0-1']);
+  // The tick records sent after the run removed told: markSent needs only sending.
+  await markSent(w.keys, RUN_ID);
+  const record = await readRecord(w.keys, RUN_ID);
+  assert.equal(record?.told, undefined);
+  assert.equal(record?.refreshing, 'sent');
+  const third = await driveWorld(w, { ...script(), until: 'switch-1' }, second.journal);
+  assert.deepEqual(third.names.slice(-4), ['idle-0-1', 'idle-sleep-0-1', 'idle-0-2', 'guard-switch-1']);
+  assert.equal(third.names.filter((name) => name.startsWith('idle-0-')).length, 2);
+});
+
+test('Refresh never finishes: 30 looks then the switch', async () => {
+  const w = switchWorld();
+  const first = await driveWorld(w, { ...script(), until: 'check-1' });
+  await patchRecord(w.keys, RUN_ID, { refreshing: 'sending' });
+  const d = await driveWorld(w, { ...script(), until: 'guard-2-1' }, first.journal);
+  assert.deepEqual(d.names, [
+    ...PLAN,
+    ...idleLooks(0, 30),
+    'guard-switch-1',
+    'switch-1',
+    'confirm-1',
+    'phase-implement',
+  ]);
+  assert.equal(d.end, null);
+});
+
+test('A refresh followed by a reswitch yields no duplicate look step name', async () => {
+  const w = editEffort(switchWorld());
+  const first = await driveWorld(w, { ...script(), until: 'check-1' });
+  await patchRecord(w.keys, RUN_ID, { refreshing: 'sent' });
+  const d = await driveWorld(w, script({ 'switch-2': switchOk('medium') }), first.journal);
+  assert.deepEqual(d.names, [
+    ...PLAN,
+    'idle-0-1',
+    'guard-switch-1',
+    'switch-1',
+    'confirm-1',
+    'phase-implement',
+    'guard-2-1',
+    'guard-switch-2',
+    'switch-2',
+    'confirm-2',
+    'guard-2-2',
+    'turn-2',
+  ]);
+});
+
+test('a takeover recorded before phase-care gives no write', async () => {
+  const w = careWorld();
+  const first = await driveWorld(w, script({}, 'phase-care'));
+  assert.ok(first.names.includes('check-2'));
+  assert.ok(!first.names.includes('phase-care'));
+  const writes = w.gh.writes();
+  await patchRecord(w.keys, RUN_ID, { takeover: true });
+  const d = await driveWorld(w, script({}, 'never'), first.journal);
+  assert.deepEqual(d.names.slice(-2), ['phase-care', 'stop-record']);
+  assert.ok(d.names.includes('check-2'));
+  assert.deepEqual(w.gh.writes(), writes);
+  assert.equal(w.state.item.fields.runPhase?.name, 'implement');
+  assert.equal((await readRecord(w.keys, RUN_ID))?.stopCode, 'takeover');
 });

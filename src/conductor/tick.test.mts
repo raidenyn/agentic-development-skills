@@ -9,6 +9,7 @@ import {
   driveBoard,
   fakeThread,
   type BoardWorld,
+  type FakeRun,
 } from '../../tests/support/conductor/fake-driver.mts';
 import type { FakeBoard, FakeItem, FakeItemOver } from '../../tests/support/conductor/fake-github.mts';
 import { fakeItem, issueKey } from '../../tests/support/conductor/fake-github.mts';
@@ -123,6 +124,7 @@ test('Idle board: a timer tick writes nothing, sends no notice and starts no run
     'end-of-board',
     'reconcile',
     'stuck',
+    'refresh',
     'start',
     'parked',
     'missed-event',
@@ -561,7 +563,7 @@ test('a second tick before and after the first claim write starts nothing new', 
   assert.equal(after.runs.size, 1);
 });
 
-test('a board with a task, a planning item and a plan item all Ready starts only the task', async () => {
+test('a board with a task, a planning item and a plan item all Ready starts the first by start order', async () => {
   const w = world();
   oneSlot(w);
   w.state.boards[0]!.items.push(
@@ -574,8 +576,44 @@ test('a board with a task, a planning item and a plan item all Ready starts only
   assert.equal(w.runs.size, 1);
   assert.match([...w.runs.values()][0]!.key, /#2 attempt 1 ready/);
   const reasons = new Map((results[0]?.start?.report ?? []).map((line) => [line.issue, line.reason]));
-  assert.equal(reasons.get(`${repo(w)}#3`), 'skipped:item-run');
-  assert.equal(reasons.get(`${repo(w)}#4`), 'skipped:item-run');
+  assert.equal(reasons.get(`${repo(w)}#3`), 'no free slot');
+  assert.equal(reasons.get(`${repo(w)}#4`), 'no free slot');
+});
+
+test('Ready plan item starts on the same terms as a task', async () => {
+  const w = world();
+  oneSlot(w);
+  w.state.boards[0]!.items.push(readyItem(4, { issue: { body: '<!-- plan: scratch-rfc/m1 -->\nPlan.' } }));
+  const results = await driveOne(w, { trigger: 'timer' });
+  assert.equal(w.runs.size, 1);
+  assert.match([...w.runs.values()][0]!.key, /#4 attempt 1 ready/);
+  assert.deepEqual(
+    results[0]?.start?.started.map((line) => line.issue),
+    [`${repo(w)}#4`],
+  );
+});
+
+test('Ready planning item with one slot: one starts by start order and the other waits', async () => {
+  const w = world();
+  oneSlot(w);
+  w.state.boards[0]!.items.push(readyItem(2, { fields: { phase: { name: 'Planning' } } }), readyItem(3));
+  const results = await driveOne(w, { trigger: 'timer' });
+  assert.equal(w.runs.size, 1);
+  assert.match([...w.runs.values()][0]!.key, /#2 attempt 1 ready/);
+  assert.deepEqual(
+    results[0]?.start?.started.map((line) => line.issue),
+    [`${repo(w)}#2`],
+  );
+  assert.equal(results[0]?.start?.report.find((line) => line.issue === `${repo(w)}#3`)?.reason, 'no free slot');
+});
+
+test('Ready outline is not started', async () => {
+  const w = world();
+  oneSlot(w);
+  w.state.boards[0]!.items.push(readyItem(2, { fields: { phase: { name: 'Outline' } } }));
+  const results = await driveOne(w, { trigger: 'timer' });
+  assert.equal(w.runs.size, 0);
+  assert.equal(results[0]?.start?.report.find((line) => line.issue === `${repo(w)}#2`)?.reason, 'outline');
 });
 
 test('a hand tick reports the hinted issue first in the board result', async () => {
@@ -896,6 +934,91 @@ test('Important 16: a delayed end runs its cleanup under the board lock, which i
   assert.equal(end?.outcome, 'completed');
 });
 
+// ---- the care signal on the tick (tasks.md 3.4) ----
+
+/** Claims the world's item in care with an open run whose record shows the wait `care`. */
+function careRun(w: BoardWorld, over: Partial<FakeRun> = {}): FakeRun {
+  const item = w.state.item;
+  item.issue.body = '<!-- task: o/rfc/1 -->';
+  item.issue.assignees = ['agent-bot'];
+  item.fields.status = { name: 'In progress', updatedAt: READY_STAMP };
+  item.fields.attempt = { number: 1 };
+  item.fields.runPhase = { name: 'care' };
+  item.fields.runThread = { text: '' };
+  const run: FakeRun = {
+    id: 'run-1',
+    workflow: TASK_WORKFLOW,
+    key: `${repo(w)}#1 attempt 1 ready ${READY_STAMP}`,
+    title: `${repo(w)}#1 attempt 1`,
+    status: 'waiting',
+    tags: [boardUrl(w)],
+    startedAt: READY_STAMP,
+    end: null,
+    ...over,
+  };
+  w.runs.set('run-1', run);
+  w.store.values.set('project-conductor/run/run-1', {
+    board: boardUrl(w),
+    repo: repo(w),
+    issue: item.issue.number,
+    attempt: 1,
+    ready: READY_STAMP,
+    launchKey: `${repo(w)}#${item.issue.number} attempt 1`,
+    acquired: ['assign', 'status', 'attempt', 'phase'],
+    isRestart: false,
+    claim: 'complete',
+    waiting: { kind: 'care', pr: 9 },
+  });
+  return run;
+}
+
+test('Comment found on a tick: a run waiting in care is signalled', async () => {
+  const w = world();
+  careRun(w);
+  w.state.prComments[9] = [{ id: 1, body: 'Please address this.' }];
+  const results = await driveOne(w, { trigger: 'timer' });
+
+  assert.ok(results[0]?.phases.includes('reconcile'));
+  assert.deepEqual(w.signals, [{ workflow: TASK_WORKFLOW, channel: 'run-1/care', value: null }]);
+  assert.equal(results[0]?.failed, undefined);
+  assert.deepEqual(w.gh.writes(), []);
+});
+
+test('a webhook tick signals a run waiting in care too', async () => {
+  const w = world();
+  careRun(w);
+  withWebhookSecret(w);
+  const delivery = closedDelivery(repo(w));
+  const request = { method: delivery.method, headers: delivery.headers, query: {}, body: delivery.body };
+  const driven = await driveBoard(w, [() => tick({ trigger: 'webhook', request }, 'run-1', w.deps)]);
+  const end = driven.scripts[0]?.end as Extract<RunEnd, { results: BoardResult[] }>;
+
+  assert.equal(end.outcome, 'completed', JSON.stringify(end));
+  assert.deepEqual(w.signals, [{ workflow: TASK_WORKFLOW, channel: 'run-1/care', value: null }]);
+});
+
+test('a failed care signal is reported and the tick goes on', async () => {
+  const w = world();
+  careRun(w);
+  w.failures.add('signal');
+  const results = await driveOne(w, { trigger: 'timer' });
+
+  assert.equal(results[0]?.failed, undefined);
+  assert.ok(results[0]?.phases.includes('reconcile'));
+  assert.deepEqual(w.signals, []);
+  assert.match(results[0]?.notes.join('\n') ?? '', /care signal for run-1 failed: signal failed/);
+});
+
+test('the tick makes no pr view call for the care signal', async () => {
+  const w = world();
+  careRun(w);
+  const results = await driveOne(w, { trigger: 'timer' });
+
+  assert.equal(results[0]?.failed, undefined);
+  assert.deepEqual(w.signals, [{ workflow: TASK_WORKFLOW, channel: 'run-1/care', value: null }]);
+  assert.ok(!w.gh.calls.some((call) => call.startsWith('pr view ')), w.gh.calls.join('\n'));
+});
+
 // ---- Stuck and the restart on the tick (tasks.md 7.1 to 7.4) ----
 
 test('an idle thread past the limit is restarted by the tick, which starts the restart run', async () => {
@@ -959,6 +1082,57 @@ test('an idle thread past the limit is restarted by the tick, which starts the r
   assert.equal(w.threads.get('thread-1')?.archived, true);
   assert.equal(w.runs.get('run-old')?.status, 'cancelled');
   assert.match(end.results[0]?.notes.join('\n') ?? '', /restart .* attempt 2: restarted/);
+});
+
+test('Dead item run: a planning item dead in Run phase plan is restarted with resume plan', async () => {
+  const w = world();
+  const item = w.state.item;
+  item.issue.body = '<!-- task: o/rfc/1 -->';
+  item.issue.assignees = ['agent-bot'];
+  item.fields.phase = { name: 'Planning' };
+  item.fields.status = { name: 'In progress', updatedAt: READY_STAMP };
+  item.fields.attempt = { number: 1 };
+  item.fields.runPhase = { name: 'plan' };
+  item.fields.runThread = { text: 'thread-1' };
+  const branch = 'chore/1-add-a-greet-function';
+  item.issue.linkedBranches = [branch];
+  w.state.heads[branch] = 'sha-item';
+  w.threads.set(
+    'thread-1',
+    fakeThread({
+      id: 'thread-1',
+      title: `${repo(w)}#1 attempt 1`,
+      branch,
+      status: 'idle',
+      activity: ['2026-12-13T05:00:00.000Z'],
+    }),
+  );
+  w.runs.set('run-old', {
+    id: 'run-old',
+    workflow: TASK_WORKFLOW,
+    key: `${repo(w)}#1 attempt 1 ready ${READY_STAMP}`,
+    title: `${repo(w)}#1 attempt 1`,
+    status: 'running',
+    tags: [boardUrl(w)],
+    startedAt: '2026-12-13T05:00:00.000Z',
+    end: null,
+  });
+  w.answers.agent = anyAgent((name) => {
+    if (name.includes('organize archive')) w.threads.get('thread-1')!.archived = true;
+    return { outcome: 'done', value: { done: true } };
+  });
+
+  const driven = await driveBoard(w, [() => tick({ trigger: 'timer' }, 'run-1', w.deps)]);
+  const end = driven.scripts[0]?.end as Extract<RunEnd, { results: BoardResult[] }>;
+
+  assert.equal(end.outcome, 'completed');
+  assert.equal(end.results[0]?.failed, undefined);
+  const report = end.results[0]?.restarts?.[0];
+  assert.equal(report?.outcome, 'restarted', String(JSON.stringify(report)));
+  assert.equal(item.fields.runPhase?.name, 'plan');
+  assert.equal(w.threads.get('thread-1')?.archived, true);
+  const start = driven.scripts[0]?.ops.find((op) => op.op === 'start') as Extract<Op, { op: 'start' }> | undefined;
+  assert.equal((start?.payload as { resume?: string } | undefined)?.resume, 'plan');
 });
 
 test('a dead thread with no keeper folder starts no restart, and Start still runs', async () => {
@@ -1361,6 +1535,7 @@ test('one tick over a board that needs every phase yields them in the spec order
     'end-of-board',
     'reconcile',
     'stuck',
+    'refresh',
     'start',
     'parked',
     'missed-event',
@@ -1401,6 +1576,7 @@ test('an ended board runs Repair, Settle and reconcile but no Start, no restart 
   assert.ok(results[0]?.phases.includes('end-of-board'));
   assert.equal(results[0]?.phases.includes('start'), false);
   assert.equal(results[0]?.phases.includes('stuck'), false);
+  assert.equal(results[0]?.phases.includes('refresh'), false);
   assert.equal(results[0]?.phases.includes('trigger'), false);
   assert.ok(results[0]?.phases.includes('repair'));
   assert.ok(results[0]?.phases.includes('settle'));
@@ -1849,3 +2025,98 @@ test('Important 2: a released pause with no record starts under the next try acr
   );
   assert.equal([...w.runs.values()].filter((run) => run.id !== 'run-paused').length, 1);
 });
+
+// ---- the owner table's first row for item runs (tasks.md 4.5) ----
+
+/** A closed plan item with an open run of its current claim, waiting with `detail` unless `over` says otherwise. */
+function closedItemRun(
+  w: BoardWorld,
+  over: { detail?: string; record?: Record<string, unknown>; status?: string } = {},
+): FakeRun {
+  const item = w.state.item;
+  item.issue.body = '<!-- plan: o/rfc -->\nPlan.';
+  item.issue.state = 'CLOSED';
+  item.issue.stateReason = 'COMPLETED';
+  item.issue.closedAt = READY_STAMP;
+  item.issue.assignees = ['agent-bot'];
+  item.fields.status = { name: 'Done', updatedAt: READY_STAMP };
+  item.fields.attempt = { number: 1 };
+  item.fields.runPhase = { name: 'plan' };
+  item.fields.runThread = { text: '' };
+  const run: FakeRun = {
+    id: 'run-1',
+    workflow: TASK_WORKFLOW,
+    key: `${repo(w)}#1 attempt 1 ready ${READY_STAMP}`,
+    title: `${repo(w)}#1 attempt 1`,
+    status: over.status ?? 'waiting',
+    ...(over.detail === undefined ? {} : { detail: over.detail }),
+    tags: [boardUrl(w)],
+    startedAt: READY_STAMP,
+    end: null,
+  };
+  w.runs.set('run-1', run);
+  w.store.values.set('project-conductor/run/run-1', {
+    board: boardUrl(w),
+    repo: repo(w),
+    issue: 1,
+    attempt: 1,
+    launchKey: `${repo(w)}#1 attempt 1`,
+    acquired: ['assign', 'status', 'attempt', 'phase', 'branch'],
+    isRestart: false,
+    claim: 'complete',
+    ...over.record,
+  });
+  return run;
+}
+
+test('Item run closes its own issue: waiting in an agent turn is not cancelled', async () => {
+  const w = world();
+  const run = closedItemRun(w, { detail: 'agent turn-1' });
+  const results = await driveOne(w, { trigger: 'timer' });
+
+  assert.equal(results[0]?.failed, undefined);
+  assert.equal(w.store.values.get('project-conductor/cancel/run-1'), undefined);
+  assert.equal(run.status, 'waiting');
+  assert.deepEqual(w.signals, []);
+  assert.deepEqual(w.gh.writes(), []);
+});
+
+test('Restarted item run proves itself again: queued after its proof is not cancelled', async () => {
+  const w = world();
+  const run = closedItemRun(w, {
+    detail: `queue project-conductor/board/${boardUrl(w)}`,
+    record: { isRestart: true, claim: 'complete' },
+  });
+  const record = w.store.values.get('project-conductor/run/run-1') as Record<string, unknown>;
+  assert.equal(record.claim, 'complete');
+  assert.equal(record.isRestart, true);
+  assert.equal(record.threadId, undefined);
+
+  const results = await driveOne(w, { trigger: 'timer' });
+
+  assert.equal(results[0]?.failed, undefined);
+  assert.equal(w.store.values.get('project-conductor/cancel/run-1'), undefined);
+  assert.equal(run.status, 'waiting');
+  assert.deepEqual(w.signals, []);
+});
+
+for (const state of [
+  { name: 'before its first proof', detail: 'queue project-conductor/board/x', claim: 'none' },
+  { name: 'at an ask', detail: 'ask-1', claim: 'complete' },
+  { name: 'at a turn wait', detail: 'run-1/turn-1', claim: 'complete' },
+  { name: 'at a hold', detail: 'hold-1-1', claim: 'complete' },
+]) {
+  test(`Item run waiting ${state.name} with its issue closed is cancelled settled`, async () => {
+    const w = world();
+    const run = closedItemRun(w, {
+      detail: state.detail,
+      record: { isRestart: true, claim: state.claim },
+    });
+
+    await driveOne(w, { trigger: 'timer' });
+
+    const end = run.end as { reason?: string } | null;
+    assert.match(end?.reason ?? '', /^project-conductor settled /);
+    assert.equal(run.status, 'cancelled');
+  });
+}

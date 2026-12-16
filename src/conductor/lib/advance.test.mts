@@ -265,20 +265,22 @@ test('viewPullRequest asks for the fields and maps the closing references', asyn
   assert.match(s.gh.calls[0]!, /^pr view \S+ --json url,number,headRefOid,closingIssuesReferences$/);
 });
 
-test('mergedIdentity compares the repository exactly, case included', () => {
-  assert.match(
-    mergedIdentity(view({ url: 'https://github.com/O/R/pull/12' }), merged, HEAD, 12)!,
-    /repository is not o\/r/,
+test('mergedIdentity compares the repository and branch names without case', () => {
+  assert.equal(
+    mergedIdentity(view({ url: 'https://github.com/O/R/pull/12' }), { ...merged, repo: 'O/R' }, HEAD, 12),
+    null,
   );
-  assert.match(mergedIdentity(view({ headRepository: 'O/R' }), merged, HEAD, 12)!, /head repository O\/R is not o\/r/);
+  assert.equal(mergedIdentity(view({ headRepository: 'O/R' }), { ...merged, repo: 'O/R' }, HEAD, 12), null);
+  assert.equal(mergedIdentity(view({ headRefName: BRANCH.toUpperCase() }), merged, HEAD, 12), null);
+  assert.equal(mergedIdentity(view({ url: 'https://github.com/O/R/pull/12' }), merged, HEAD, 12), null);
 });
 
-test('checkImplementDone stops on a pull request URL whose repository differs in case', async () => {
+test('checkImplementDone accepts a pull request URL whose repository differs in case', async () => {
   const s = setup('implement');
   s.state.prs = [pr(s)];
   const url = prUrl(s).replace(s.facts.repo, s.facts.repo.toUpperCase());
   const out = await implement(s, url);
-  assert.deepEqual(out, { route: 'stop', reason: `not a pull request of ${s.facts.repo}: ${url}` });
+  assert.equal(out.route, 'open');
 });
 
 test('viewPullRequest throws on a null answer or a missing requested field', async () => {

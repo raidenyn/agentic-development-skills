@@ -10,7 +10,7 @@ import {
 import { fakeCaller, fakeClock, fakeKeyStore } from '../../../tests/support/conductor/fakes.mts';
 import { readBoardItems } from './board.mts';
 import type { BoardRead, Deps, IssueComment, ParkedEntry, RunInfo, StatusRead } from './conductor.types.mts';
-import { parkedItems, redactHookUrls, statusText, tickResults, tickText } from './status.mts';
+import { openQuestion, parkedItems, redactHookUrls, statusText, tickResults, tickText } from './status.mts';
 
 const REPO = 'raidenyn-shadow/conductor-workflow-scratch';
 const AGENT = 'agent-bot';
@@ -213,7 +213,6 @@ function status(over: Partial<StatusRead> = {}): StatusRead {
     runs: [],
     parked: [],
     gaps: [],
-    skipped: [],
     triggers: [],
     refused: [],
     ...over,
@@ -229,7 +228,6 @@ test('the status text lists the runs, the parked tasks and the taken-over ones',
         { issue: `${REPO}#9`, attempt: 2, takenOver: true },
       ],
       gaps: ['The board has no Run thread field.'],
-      skipped: [`${REPO}#11 (planning item)`],
     }),
   );
   assert.match(text, /board: https:\/\/github\.com\/users\/u\/projects\/1/);
@@ -238,7 +236,8 @@ test('the status text lists the runs, the parked tasks and the taken-over ones',
   assert.match(text, /- raidenyn-shadow\/conductor-workflow-scratch#7 attempt 1: no iPhone; resumes in implement/);
   assert.match(text, /taken over:[\s\S]*- raidenyn-shadow\/conductor-workflow-scratch#9 attempt 2/);
   assert.match(text, /- The board has no Run thread field\./);
-  assert.match(text, /- raidenyn-shadow\/conductor-workflow-scratch#11 \(planning item\)/);
+  assert.doesNotMatch(text, /skipped:/);
+  assert.doesNotMatch(text, /planning item/);
 });
 
 test('a status with no run list says so and still lists the parked tasks', () => {
@@ -303,6 +302,32 @@ test('a tick’s board results are its RunEnd’s results, and the board lines a
   assert.match(text, /gap: The board has no Run thread field\./);
   assert.match(text, /parked: o\/r#7 resumes in implement/);
   assert.match(text, /not started o\/r#8: no free slot/);
+});
+
+test('openQuestion reads the ask title, or an empty string when absent or not a string', async () => {
+  const t3 = fakeCaller([
+    [
+      /^workflow questions --json$/,
+      {
+        stdout: JSON.stringify([
+          {
+            runId: 'run-1',
+            name: 'ask-1',
+            request: { title: 'Question from o/r#7 attempt 1', choices: ['answer', 'take over'] },
+          },
+          { runId: 'run-2', name: 'ask-2', request: { choices: ['stop'] } },
+          { runId: 'run-3', name: 'ask-3', request: { title: 7, choices: [] } },
+        ]),
+      },
+    ],
+  ]);
+  assert.deepEqual(await openQuestion(t3, 'run-1'), {
+    name: 'ask-1',
+    title: 'Question from o/r#7 attempt 1',
+    choices: ['answer', 'take over'],
+  });
+  assert.deepEqual(await openQuestion(t3, 'run-2'), { name: 'ask-2', title: '', choices: ['stop'] });
+  assert.deepEqual(await openQuestion(t3, 'run-3'), { name: 'ask-3', title: '', choices: [] });
 });
 
 test('Minor 5: a parked task in Run phase care resumes in care in the status text', () => {

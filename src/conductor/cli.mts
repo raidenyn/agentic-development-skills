@@ -10,6 +10,7 @@ import type { CliDeps, Deps } from './lib/conductor.types.mts';
 import { check, install, keeperEntry, recordKeeper, refusal, remove, workflowsDir } from './lib/install.mts';
 import { folderIsProject } from './lib/keeper.mts';
 import { hookReportText, registerHook } from './lib/hooks.mts';
+import { CLOSE_TITLE } from './lib/owner.mts';
 import { runView, TICK_WORKFLOW, t3Home } from './lib/server.mts';
 import { recordKey } from './lib/run-record.mts';
 import { commandStore } from './lib/store.mts';
@@ -572,7 +573,7 @@ function printTriggerCheck(deps: CliDeps, report: Awaited<ReturnType<typeof chec
   for (const line of triggerText(report)) deps.out(redactHookUrls(line));
 }
 
-/** `status`: one board's runs, parked and taken-over tasks, gaps, skipped items and refused deliveries. */
+/** `status`: one board's runs, parked and taken-over tasks, gaps and refused deliveries. */
 async function runStatus(values: Values, deps: CliDeps): Promise<number> {
   const board = values.board;
   if (typeof board !== 'string') {
@@ -651,6 +652,12 @@ async function runAnswer(values: Values, deps: CliDeps, runId: string): Promise<
   if (!question.choices.includes(choice)) {
     const offers = question.choices.length === 0 ? 'none' : question.choices.join(', ');
     deps.err(`the run ${runId} does not offer the choice ${choice}: its question offers ${offers}`);
+    return 1;
+  }
+  if (choice === 'answer' && question.title.endsWith(CLOSE_TITLE)) {
+    deps.err(
+      `the question of ${runId} is a close question: answer it on the Workflows page, since only an answer there counts`,
+    );
     return 1;
   }
   const value = await answerValue(deps, choice);

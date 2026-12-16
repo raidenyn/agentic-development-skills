@@ -50,6 +50,74 @@ function failureOf(value) {
   return isObject(value) && typeof value.failed === 'string' ? value.failed : null;
 }
 
+/** Applies `update` atomically to the run record when one exists; a missing record is left alone, a failure throws. */
+async function updateRecordIfPresent(store, runId, update) {
+  const written = await store.update(recordKey(runId), (prev) => {
+    if (!isRecordValue(prev)) return prev === null ? undefined : prev;
+    return update(prev);
+  });
+  const failure = failureOf(written);
+  if (failure !== null) throw new Error(failure);
+}
+
+/**
+ * Changes `told` and/or the refresh state in one atomic update while the record still holds a told cell; the record
+ * is left untouched and false answers when `told` is gone, and a store failure answers false.
+ */
+export async function swapTold(store, runId, patch) {
+  let changed = false;
+  const written = await store.update(recordKey(runId), (prev) => {
+    if (!isRecordValue(prev) || prev.told === undefined) return prev === null ? undefined : prev;
+    changed = true;
+    const next = { ...prev, ...patch };
+    if (patch.refreshing === 'sending' && prev.refreshing === 'sent') next.refreshPrior = 'sent';
+    return next;
+  });
+  if (failureOf(written) !== null) return false;
+  return changed;
+}
+
+/** Marks a refresh `sent` when the record holds `sending`, whether or not the told cell is still there. */
+export async function markSent(store, runId) {
+  await updateRecordIfPresent(store, runId, (prev) => {
+    if (prev.refreshing !== 'sending') return prev;
+    const next = { ...prev, refreshing: 'sent' };
+    delete next.refreshPrior;
+    return next;
+  });
+}
+
+/** Removes `sending` after a failed send, restoring an earlier `sent` mark when one was queued. */
+export async function clearSending(store, runId) {
+  await updateRecordIfPresent(store, runId, (prev) => {
+    if (prev.refreshing !== 'sending') return prev;
+    const next = { ...prev };
+    delete next.refreshPrior;
+    if (prev.refreshPrior === 'sent') next.refreshing = 'sent';
+    else delete next.refreshing;
+    return next;
+  });
+}
+
+/**
+ * Removes the told cell and answers the refresh state in one atomic update; the state is read even when no told cell
+ * remains. A missing record answers null and a store failure throws.
+ */
+export async function takeTold(store, runId) {
+  let refreshing = null;
+  const written = await store.update(recordKey(runId), (prev) => {
+    if (!isRecordValue(prev)) return prev === null ? undefined : prev;
+    refreshing = prev.refreshing === 'sending' || prev.refreshing === 'sent' ? prev.refreshing : null;
+    if (prev.told === undefined) return prev;
+    const next = { ...prev };
+    delete next.told;
+    return next;
+  });
+  const failure = failureOf(written);
+  if (failure !== null) throw new Error(failure);
+  return refreshing;
+}
+
 /** Whether a value names a run: the identity a cleanup needs to mark the record and to post a takeover. */
 function isUsableRecord(value) {
   if (!isRecordValue(value)) return false;
@@ -94,6 +162,31 @@ export async function patchRecordRequired(store, runId, patch) {
   });
   const failure = failureOf(written);
   if (failure !== null) throw new Error(failure);
+}
+
+/** Applies `update` atomically to the run record; throws when the record is missing or the store fails. */
+export async function updateRecordRequired(store, runId, update) {
+  const written = await store.update(recordKey(runId), (prev) => {
+    if (!isObject(prev)) throw new Error(`the run record ${runId} is missing`);
+    return update(prev);
+  });
+  const failure = failureOf(written);
+  if (failure !== null) throw new Error(failure);
+}
+
+/**
+ * Clears the stored wait mark when `matches` accepts its wait name and mark: puts its `before` back or leaves none.
+ * Another mark is left alone. Throws when the record is missing or the store fails.
+ */
+export async function unmarkWaitRequired(store, runId, matches) {
+  await updateRecordRequired(store, runId, (prev) => {
+    const prior = prev.waiting;
+    if (!isObject(prior) || typeof prior.wait !== 'string' || !matches(prior.wait, prior)) return prev;
+    const next = { ...prev };
+    if (isObject(prior.before)) next.waiting = prior.before;
+    else delete next.waiting;
+    return next;
+  });
 }
 
 /**

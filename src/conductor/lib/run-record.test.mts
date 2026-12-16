@@ -13,7 +13,18 @@ import {
 } from '../../../tests/support/conductor/fake-driver.mts';
 import { fakeKeyStore } from '../../../tests/support/conductor/fakes.mts';
 import type { ClaimFacts, ReleaseProgress, RunRecord, StopCode, Store } from './conductor.types.mts';
-import { patchRecord, readRecord, recordDeletable, recordKey, STOP_CODES } from './run-record.mts';
+import {
+  clearSending,
+  markSent,
+  patchRecord,
+  readRecord,
+  recordDeletable,
+  recordKey,
+  STOP_CODES,
+  swapTold,
+  takeTold,
+  unmarkWaitRequired,
+} from './run-record.mts';
 
 const PR_URL = 'https://github.com/o/r/pull/9';
 const CHECKS = { kind: 'waiting', for: 'checks' };
@@ -126,6 +137,131 @@ test('a patch merges into the stored record and leaves the other fields', async 
   const patched = await patchRecord(store, 'run-1', { claim: 'complete', outcome: 'stopped', stopCode: 'pr-closed' });
   assert.deepEqual(patched, { ...record, claim: 'complete', outcome: 'stopped', stopCode: 'pr-closed' });
   assert.deepEqual(await readRecord(store, 'run-1'), patched);
+});
+
+test('a record keeps its wait mark, the told cell and the refresh state', async () => {
+  const marked: RunRecord = {
+    ...record,
+    told: 'openai/gpt',
+    refreshing: 'sent',
+    waiting: { kind: 'care', pr: 9, wait: 'care-1', before: { kind: 'hold' } },
+  };
+  const store = fakeKeyStore({ [recordKey('run-1')]: marked });
+  assert.deepEqual(await readRecord(store, 'run-1'), marked);
+});
+
+test('swapTold changes told and refreshing atomically only while told is present', async () => {
+  const store = fakeKeyStore({ [recordKey('run-1')]: { ...record, told: 'a/b#high' } });
+  assert.equal(await swapTold(store, 'run-1', { refreshing: 'sending' }), true);
+  assert.deepEqual(await readRecord(store, 'run-1'), {
+    ...record,
+    told: 'a/b#high',
+    refreshing: 'sending',
+  });
+  assert.equal(await swapTold(store, 'run-1', { told: 'c/d#low' }), true);
+  assert.deepEqual(await readRecord(store, 'run-1'), {
+    ...record,
+    told: 'c/d#low',
+    refreshing: 'sending',
+  });
+});
+
+test('swapTold keeps an earlier sent mark while preparing a later refresh', async () => {
+  const store = fakeKeyStore({ [recordKey('run-1')]: { ...record, told: 'a/b#high', refreshing: 'sent' } });
+  assert.equal(await swapTold(store, 'run-1', { refreshing: 'sending' }), true);
+  assert.deepEqual(await readRecord(store, 'run-1'), {
+    ...record,
+    told: 'a/b#high',
+    refreshing: 'sending',
+    refreshPrior: 'sent',
+  });
+  await clearSending(store, 'run-1');
+  assert.deepEqual(await readRecord(store, 'run-1'), { ...record, told: 'a/b#high', refreshing: 'sent' });
+});
+
+test('swapTold answers false and changes nothing when told is gone', async () => {
+  const store = fakeKeyStore({ [recordKey('run-1')]: { ...record, refreshing: 'sent' } });
+  assert.equal(await swapTold(store, 'run-1', { refreshing: 'sending', told: 'x' }), false);
+  assert.deepEqual(await readRecord(store, 'run-1'), { ...record, refreshing: 'sent' });
+  assert.equal(await swapTold(store, 'run-missing', { refreshing: 'sending' }), false);
+  assert.equal(store.values.get(recordKey('run-missing')), undefined);
+});
+
+test('markSent sets sent only when the record holds sending', async () => {
+  const sending = fakeKeyStore({ [recordKey('run-1')]: { ...record, refreshing: 'sending' } });
+  await markSent(sending, 'run-1');
+  assert.equal((await readRecord(sending, 'run-1'))?.refreshing, 'sent');
+  const withoutTold = fakeKeyStore({ [recordKey('run-1')]: { ...record, refreshing: 'sending' } });
+  await markSent(withoutTold, 'run-1');
+  assert.equal((await readRecord(withoutTold, 'run-1'))?.refreshing, 'sent');
+  const sent = fakeKeyStore({ [recordKey('run-1')]: { ...record, refreshing: 'sent' } });
+  await markSent(sent, 'run-1');
+  assert.equal((await readRecord(sent, 'run-1'))?.refreshing, 'sent');
+  const none = fakeKeyStore({ [recordKey('run-1')]: record });
+  await markSent(none, 'run-1');
+  assert.equal((await readRecord(none, 'run-1'))?.refreshing, undefined);
+});
+
+test('clearSending removes only sending', async () => {
+  const sending = fakeKeyStore({ [recordKey('run-1')]: { ...record, refreshing: 'sending' } });
+  await clearSending(sending, 'run-1');
+  const cleared = await readRecord(sending, 'run-1');
+  assert.equal(cleared?.refreshing, undefined);
+  assert.equal('refreshing' in cleared!, false);
+  const sent = fakeKeyStore({ [recordKey('run-1')]: { ...record, refreshing: 'sent' } });
+  await clearSending(sent, 'run-1');
+  assert.equal((await readRecord(sent, 'run-1'))?.refreshing, 'sent');
+});
+
+test('takeTold removes told and answers refreshing in one update', async () => {
+  const sending = fakeKeyStore({
+    [recordKey('run-1')]: { ...record, told: 'a/b#high', refreshing: 'sending' },
+  });
+  assert.equal(await takeTold(sending, 'run-1'), 'sending');
+  const after = await readRecord(sending, 'run-1');
+  assert.equal(after?.told, undefined);
+  assert.equal('told' in after!, false);
+  assert.equal(after?.refreshing, 'sending');
+
+  const sent = fakeKeyStore({ [recordKey('run-1')]: { ...record, told: 'a/b#high', refreshing: 'sent' } });
+  assert.equal(await takeTold(sent, 'run-1'), 'sent');
+  assert.equal((await readRecord(sent, 'run-1'))?.told, undefined);
+
+  const none = fakeKeyStore({ [recordKey('run-1')]: { ...record, told: 'a/b#high' } });
+  assert.equal(await takeTold(none, 'run-1'), null);
+  assert.equal((await readRecord(none, 'run-1'))?.told, undefined);
+});
+
+test('unmarkWaitRequired clears a matching wait with a predicate, restoring its before or deleting it', async () => {
+  const before = { kind: 'hold', wait: 'hold-1-1' } as const;
+  const marked: RunRecord = { ...record, waiting: { kind: 'care', pr: 9, wait: 'care-1', before } };
+  const store = fakeKeyStore({ [recordKey('run-1')]: marked });
+  await unmarkWaitRequired(store, 'run-1', (wait) => wait === 'other');
+  assert.deepEqual((await readRecord(store, 'run-1'))?.waiting, marked.waiting);
+  await unmarkWaitRequired(store, 'run-1', (wait) => wait === 'care-1');
+  assert.deepEqual((await readRecord(store, 'run-1'))?.waiting, before);
+  await unmarkWaitRequired(store, 'run-1', (wait, mark) => wait === 'hold-1-1' && mark.kind === 'hold');
+  assert.equal((await readRecord(store, 'run-1'))?.waiting, undefined);
+  const noBefore: RunRecord = { ...record, waiting: { kind: 'care', pr: 9, wait: 'care-2' } };
+  await unmarkWaitRequired(fakeKeyStore({ [recordKey('run-1')]: noBefore }), 'run-1', () => true);
+});
+
+test('unmarkWaitRequired throws on a missing record and on a store failure', async () => {
+  await assert.rejects(
+    unmarkWaitRequired(fakeKeyStore(), 'run-1', () => true),
+    /the run record run-1 is missing/,
+  );
+  const failed: Store = {
+    get: async () => null,
+    put: async () => null,
+    delete: async () => null,
+    update: async () => ({ failed: 'store down' }),
+    entries: async () => [],
+  };
+  await assert.rejects(
+    unmarkWaitRequired(failed, 'run-1', () => true),
+    /store down/,
+  );
 });
 
 test('the run creates its record in its first step, before the look', async () => {

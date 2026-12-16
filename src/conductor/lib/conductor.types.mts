@@ -1,5 +1,6 @@
 import type { readRepo } from './board.mts';
 import type { TEMPLATE_NAMES } from './messages.mts';
+import type { QuestionLabelWrite } from './owner.mts';
 
 /** An ordinary start's payload (D3): the ready stamp the run claims. `repo` is the canonical nameWithOwner. */
 export interface OrdinaryInput {
@@ -23,7 +24,7 @@ export interface RestartInput {
   attempt: number;
   project: string;
   /** The phase the restarted item is in. */
-  resume: 'plan' | 'implement' | 'care';
+  resume: BoardPhase;
   /** The restart comment id. */
   restart: number;
   /** The claimed branch. */
@@ -59,9 +60,11 @@ export interface CanonicalBoard {
   url: string;
 }
 
-export type Phase = 'plan' | 'implement';
+export type Phase = 'plan' | 'implement' | 'care' | 'item';
+/** What "Run phase" holds: every phase but `item`, which a board holds as `plan`. */
+export type BoardPhase = 'plan' | 'implement' | 'care';
 export type StepResult =
-  | { kind: 'done'; phase: Phase | 'item'; head?: string; pullRequest?: string }
+  | { kind: 'done'; phase: Phase; head?: string; pullRequest?: string }
   | { kind: 'question'; text: string; parked?: string }
   | { kind: 'waiting'; for: string }
   | { kind: 'stopped'; reason: string };
@@ -165,6 +168,9 @@ export interface FieldIds {
   runThread: string;
 }
 
+/** The kind of item run a claim belongs to: a planning item or a close run. */
+export type ItemKind = 'planning' | 'close';
+
 /** Everything the claim read once and the later writes rely on. */
 export interface ClaimFacts {
   /** Project item node id. */
@@ -191,6 +197,8 @@ export interface ClaimFacts {
   launchKey: string;
   /** The local project path of the repository. */
   project: string;
+  /** The kind of item run, absent for a task. */
+  item?: ItemKind;
   /** The board's field and option ids. */
   fields: FieldIds;
   /** What the issue body looked like at claim time. */
@@ -513,8 +521,6 @@ export interface StatusRead {
   runs: StatusRun[];
   parked: ParkedEntry[];
   gaps: string[];
-  /** The Ready planning and plan items Start skipped, each named as `<repo>#<n> (planning item|plan item)`. */
-  skipped: string[];
   /** The trigger diagnosis from the stored records of each repository, then the command of the full check. */
   triggers: string[];
   refused: StatusRefusal[];
@@ -745,13 +751,24 @@ export interface ItemRead {
 }
 
 /** The wait a run is held in, marked in its record while the wait lasts; the tick reads it and never guesses it. */
-export type WaitingFor = 'hold' | 'checks' | 'merge';
+export type WaitingFor = 'hold' | 'checks' | 'merge' | 'care';
 
 /** The exact wait a run is in: its kind and, for a pull-request wait, the pull request's number. */
 export interface Waiting {
   kind: WaitingFor;
   /** The pull request a checks or merge wait waits on, as its number in the item's repository. */
   pr?: number;
+}
+
+/**
+ * A wait mark as the run record stores it: the wait, the name of the wait whose recorded step wrote it, and the mark
+ * it replaced, which its unmark step puts back.
+ */
+export interface WaitingMark extends Waiting {
+  /** The wait's name; its recorded steps are `<wait name>-mark` and `<wait name>-unmark`. */
+  wait: string;
+  /** The mark this one replaced, if any. */
+  before?: Waiting | WaitingMark;
 }
 
 /**
@@ -812,6 +829,8 @@ export interface RunRecord {
   restartModel?: Resolved;
   /** The care cutoff recorded before a restart launches its implement turn, so recovery keeps it. */
   restartCutoff?: string | null;
+  /** The implement model was unchanged after a restart's apply turn, so a replayed first guard compares no model. */
+  modelSettled?: true;
   isRestart: boolean;
   /** `none` before the first claim write's intent, `partial` until the last, `complete` after it. */
   claim: 'none' | 'partial' | 'complete';
@@ -822,7 +841,13 @@ export interface RunRecord {
   /** The reason a stopped run gave, cut to the detail limit: what the stop notice names. */
   stopReason?: string;
   /** The wait the run is in while it waits, so the tick tells a hold wait and a merge wait from every other wait. */
-  waiting?: Waiting;
+  waiting?: Waiting | WaitingMark;
+  /** The review cell the run was told last, removed when the plan or item done is checked. */
+  told?: string;
+  /** A refresh sent to the thread: `sending` while it is sent, `sent` once the send succeeded. */
+  refreshing?: 'sending' | 'sent';
+  /** An earlier refresh was `sent` and still queued while a later refresh is `sending`; restored on a failed send. */
+  refreshPrior?: 'sent';
   /** The cancel purpose that counted, when one did. */
   cancelPurpose?: string;
   /** The owner cancelled this run. */
@@ -1172,11 +1197,13 @@ export type GuardOutcome =
   | { kind: 'fail'; reason: string }
   | { kind: 'merged'; url: string; number: number }
   /** The issue carries a foreign `blocked`: the run takes no step until the label is gone. */
-  | { kind: 'hold' };
+  | { kind: 'hold' }
+  /** The owner took this attempt over, cancelled it or recorded a takeover comment for it. */
+  | { kind: 'taken-over' };
 /** A claim guard never holds: the hold runs only outside the board's pool. */
 export type ClaimGuardOutcome = Exclude<GuardOutcome, { kind: 'hold' }>;
 export interface OwnedResult {
-  action: 'write' | 'skip' | 'stop' | 'merged';
+  action: 'write' | 'skip' | 'stop' | 'merged' | 'taken-over';
   detail: string;
 }
 /** A claim guard; the optional `io` lets the first claim write recount the board's slots on a fresh read. */
@@ -1252,7 +1279,10 @@ export interface AskAnswer {
   reason?: string;
   /** Who answered, as the engine labels it: a client, a thread title or `t3 workflow signal`; never checked. */
   answeredBy?: string;
-  /** The session a page answer records; never checked, and kept in the journal beside `answeredBy`. */
+  /**
+   * The session a page answer records, kept in the journal beside `answeredBy`. It sets the answer's page line, and
+   * a close question's answer counts only when it is present; it never decides an ordinary parked answer.
+   */
   answeredBySession?: string;
 }
 export interface Standing {
@@ -1299,6 +1329,8 @@ export interface RunState {
   threadId: string | null;
   confirmed: Resolved | null;
   cutoff: string | null;
+  /** The refresh state the plan done's check read with the told cell, or null when no refresh was begun. */
+  refreshing: 'sending' | 'sent' | null;
   acked: string[];
 }
 
@@ -1501,8 +1533,135 @@ export interface PrView {
   reviews?: unknown[];
 }
 
+/** One required check result of the care read, as `gh pr checks` reports it. */
+export interface CareCheck {
+  name: string;
+  bucket: string;
+  link: string;
+  completedAt: string | null;
+}
+
+/** One remark that needs care: its key (`comment/<id>`, `review/<id>` or `inline/<id>`) and its URL. */
+export interface CareRemark {
+  key: string;
+  url: string;
+}
+
+/** A take-over check's inputs: the run's id and the takeover comment ids a restart's payload passed. */
+export interface TakeoverRule {
+  runId: string;
+  /** The takeover comment ids the owner's restart passed; null for an ordinary run. */
+  seen: readonly number[] | null;
+  /** A restart's first guard with its thread launched: ignore its own accepted take-over and comment. */
+  own?: boolean;
+}
+/** A take-over check with the store its guard reads the run record from. */
+export interface TakeoverCheck extends TakeoverRule {
+  io: Io;
+}
+
+/** One caretaker write on the pull request. */
+export type CareWrite = 'update' | 'arm' | 'auto-off' | 'reviewer';
+/** The outcome of one care write: done, changed under it, refused, held, taken over, failed or merged. */
+export type WriteOutcome =
+  | { kind: 'done' }
+  | { kind: 'changed' }
+  | { kind: 'refused'; reason: string }
+  | { kind: 'hold' }
+  | { kind: 'taken-over' }
+  | { kind: 'fail'; reason: string }
+  | { kind: 'merged'; url: string; number: number };
+/** One care write's fresh read of the pull request. */
+export interface FreshCare {
+  state: string;
+  head: string;
+  draft: boolean;
+  mergeable: CareRead['mergeable'];
+  autoMerge: boolean;
+  /** Behind its base, or null when the write does not read it. */
+  behindBy: number | null;
+  /** The fresh read's review decision, on an update's fresh read. */
+  review?: string;
+  /** The fresh read's merge state, on an update's fresh read. */
+  mergeState?: string;
+  /** Whether a reviewer was already asked, on a reviewer write's fresh read. */
+  reviewerAsked?: boolean;
+}
+
+/** The care state of an open pull request: its merge readiness, checks, remarks and the head's coverage. */
+export interface CareRead {
+  state: 'open';
+  number: number;
+  url: string;
+  head: string;
+  baseTip: string;
+  behindBy: number;
+  draft: boolean;
+  mergeable: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN';
+  mergeState: string;
+  review: string;
+  autoMerge: boolean;
+  covered: boolean;
+  reviewerAsked: boolean;
+  required: string[];
+  checks: CareCheck[];
+  remarks: CareRemark[];
+}
+
+/** One care round's read: a merged or closed pull request, or the full state of an open one. */
+export type CareRound = { state: 'merged' } | { state: 'closed' } | CareRead;
+
+/** The kind of an open care case. */
+export type CareKind = 'check' | 'conflict' | 'comment' | 'draft' | 'unreviewed';
+
+/** One open care case, with the one line the care brief quotes. */
+export interface CareItem {
+  kind: CareKind;
+  key: string;
+  /** One line for the brief: the check's name and link, the remark's link, or the head and base. */
+  text: string;
+}
+
+/** The care loop's state across rounds, rebuilt by replay. */
+export interface CareState {
+  /** Key -> care turns that returned done. */
+  handled: Record<string, number>;
+  /** Heads already tried for arming auto-merge. */
+  armTried: string[];
+  /** `<head>/<base tip>` pairs already tried for a branch update. */
+  updateTried: string[];
+  /** Whether the reviewer request was tried in this run. */
+  reviewerTried: boolean;
+  /** Keys the board thread has been notified of. */
+  notified: string[];
+  /** Head -> checks waits on `<run id>/care`. */
+  shortWaits: Record<string, number>;
+  /** Heads whose pull request checks wait returned early with a required check still pending. */
+  instantWait: string[];
+  /** Head whose checks wait returned early, checked against the next read before marking `instantWait`. */
+  earlyChecks: string | null;
+  /** When the last care turn ended, ISO, or null. */
+  lastTurnEnded: string | null;
+}
+
+/** One care round's action: the first row of the care decision that holds. */
+export type CareAction =
+  | { kind: 'merged' }
+  | { kind: 'closed' }
+  | { kind: 'auto-off' }
+  | { kind: 'turn'; cases: CareItem[] }
+  | { kind: 'checks'; wait: 'engine' | 'short' | 'long' }
+  | { kind: 'update' }
+  | { kind: 'arm' }
+  | { kind: 'reviewer' }
+  | { kind: 'wait'; short: boolean; notify: CareItem[] };
+
 /** The checks of a plan `done`: the one change folder, or why the run stops. */
 export type PlanCheck = { ok: true; change: string } | { ok: false; reason: string };
+/** The plan check and the refresh state read when its told cell was removed; the field is absent when no refresh began. */
+export type PlanCheckRefresh = PlanCheck & { refreshing?: 'sending' | 'sent' };
+/** What the refresh's fresh read found: the board's cell to send, or nothing that holds. */
+export type RefreshCheck = { ok: true; cell: string } | { ok: false };
 /** The checks of an implement `done`: the route to take. */
 export type ImplementCheck =
   | { route: 'open'; pr: PrRef }
@@ -1515,6 +1674,12 @@ export type Settled = { ok: true; issueState: string } | { ok: false; reason: st
 /** A turn's validated result, or the end of the run. */
 export type Routed = StepResult | RunEnd;
 
+/** One body edit as a guard read shows it: the editor's login, or null for a deleted account, and whether it was deleted. */
+export interface BodyEdit {
+  id: string;
+  editor: string | null;
+  deleted: boolean;
+}
 /** Everything the look read; `judgeLook` decides on it without touching the outside. */
 export interface LookRead {
   settings: ParsedSettings;
@@ -1523,6 +1688,10 @@ export interface LookRead {
   items: BoardItem[];
   /** Edit ids of the issue body, newest first. */
   editIds: string[];
+  /** The issue body's edits, newest first, each with its editor and deletion. */
+  edits: BodyEdit[];
+  /** True when the edit list holds every edit. */
+  editsComplete: boolean;
   repo: Awaited<ReturnType<typeof readRepo>>;
   /** The agent's login. */
   agent: string;
@@ -1553,12 +1722,19 @@ export interface Current {
   spec: TransitionSpec;
   intentRecorded: boolean;
 }
-/** What a guard reads: the settings, the server's id and the issue's items with its edit ids. */
+/** Options of one guard judgement. */
+export interface GuardOptions {
+  /** Accept a closed issue and then skip Status, for an item run's Run thread write. */
+  closedOk?: boolean;
+}
+/** What a guard reads: the settings, the server's id and the issue's items with its edit ids and edits. */
 export interface GuardRead {
   settings: ParsedSettings;
   environmentId: string;
   items: BoardItem[];
   editIds: string[];
+  edits: BodyEdit[];
+  editsComplete: boolean;
 }
 export type JudgedGuard = { ok: true; item: BoardItem } | { ok: false; reason: string; closedOrGone: boolean };
 /** The ledger a guard reads for the `blocked` hold; passing it asks for the check, which only runs outside the pool. */
@@ -1571,13 +1747,16 @@ export interface TurnGuardValue {
   brief: string;
   model: Resolved;
   cutoff: string | null;
+  /** The board's review cell this guard read, as written or `none`, written as the run's told cell. */
+  reviewCell: string;
 }
 export type TurnGuardOutcome =
   | TurnGuardValue
   | { kind: 'fail'; reason: string }
   | { kind: 'merged'; url: string; number: number }
   | { kind: 'reswitch'; model: Resolved; cutoff: string | null }
-  | { kind: 'hold' };
+  | { kind: 'hold' }
+  | { kind: 'taken-over' };
 /** The template of a turn and its inputs; a takeover answer is the record-only turn, which no `blocked` hold keeps. */
 export type TurnSpec =
   | { brief: 'start' }
@@ -1590,7 +1769,17 @@ export type TurnSpec =
       confirmed: Resolved | null;
       first: boolean;
     }
-  | { brief: 'answer'; phase: Phase; question: string; answer: string; answeredBy: string; takeover: boolean }
+  | { brief: 'care'; head: string; pullRequest: string; reasons: string }
+  | { brief: 'item'; item: ItemKind }
+  | {
+      brief: 'answer';
+      phase: Phase;
+      question: string;
+      answer: string;
+      answeredBy: string;
+      takeover: boolean;
+      page: boolean;
+    }
   | { brief: 'continue'; phase: Phase; waitedFor: string };
 /** The confirmation of a switch: accepted, or the first thing that does not hold. */
 export type Confirm = { ok: true } | { ok: false; detail: string };
@@ -1602,7 +1791,8 @@ export type SwitchGuardOutcome =
   | { kind: 'gap'; reason: string }
   | { kind: 'fail'; reason: string }
   | { kind: 'merged'; url: string; number: number }
-  | { kind: 'hold' };
+  | { kind: 'hold' }
+  | { kind: 'taken-over' };
 
 /** How the required checks of a pull request stand, from their buckets. */
 export type ChecksClass = 'failed' | 'pending' | 'passed' | 'none';
@@ -1759,4 +1949,24 @@ export interface RestartLabelWrite {
   ok: boolean;
   decision: 'removed' | 'kept';
   reason: string;
+}
+
+/** The owner's answer to a pause: going on, the stop choice, or none at all. */
+export type PauseAnswer = 'go-on' | 'stop' | 'withdrawn';
+
+/** What the question route needs of the run: its claim, the board and the ask number its steps are named by. */
+export interface QuestionCtx {
+  deps: Deps;
+  runId: string;
+  board: string;
+  facts: ClaimFacts;
+  phase: Phase;
+  /** The number of the ask this route makes: its steps, the ask and the notice's reason share it. */
+  ask: number;
+}
+
+/** What the handshake left behind: why the label's ownership was lost, when it was, and the label state it recorded. */
+export interface HandshakeResult {
+  lost: string | null;
+  label: QuestionLabelWrite['label'];
 }

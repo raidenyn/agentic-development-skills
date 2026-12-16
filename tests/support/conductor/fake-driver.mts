@@ -6,6 +6,7 @@ import type {
   AskAnswer,
   Deps,
   Io,
+  ItemKind,
   LedgerStore,
   Op,
   RunEnd,
@@ -206,6 +207,7 @@ export const RUN_ID = 'run-1';
 export const THREAD = 'thread-1';
 export const HEAD = 'a'.repeat(40);
 export const BRANCH = 'feat/7-add-a-greet-function';
+export const ITEM_BRANCH = 'chore/7-add-a-greet-function';
 export const CLOCK = '2026-12-13T07:00:00.000Z';
 export const README = [
   '<!-- project-conductor -->',
@@ -396,6 +398,20 @@ export function planDone(head: string = HEAD): AgentOutcome<unknown> {
   return { outcome: 'done', value: { kind: 'done', phase: 'plan', head }, thread: { id: THREAD }, threadId: THREAD };
 }
 
+/** A world of one Ready item run: a planning item, or a plan item when `kind` is `close`. */
+export function itemWorld(kind: ItemKind = 'planning'): RunWorld {
+  const w = runWorld();
+  if (kind === 'planning') w.state.item.fields.phase = { name: 'Planning' };
+  else w.state.item.issue.body = '<!-- plan: o/rfc -->\nPlan.';
+  w.thread.branch = ITEM_BRANCH;
+  return w;
+}
+
+/** An item turn's `done` without a head, in thread `THREAD`. */
+export function itemDone(): AgentOutcome<unknown> {
+  return { outcome: 'done', value: { kind: 'done', phase: 'item' }, thread: { id: THREAD }, threadId: THREAD };
+}
+
 /** The implement model of `README`, as the switcher reads it back with `effort`. */
 export const IMPLEMENT_MODEL = 'claude-opus-5-5';
 
@@ -408,6 +424,12 @@ export function switchOk(effort = 'high', over: Record<string, unknown> = {}): A
 /** An implement turn's `done` with `head` and the pull request `url`, in thread `THREAD`. */
 export function implementDone(url: string, head: string = HEAD): AgentOutcome<unknown> {
   const value = { kind: 'done', phase: 'implement', head, pullRequest: url };
+  return { outcome: 'done', value, thread: { id: THREAD }, threadId: THREAD };
+}
+
+/** A care turn's `done` with `head`, in thread `THREAD`. */
+export function careDone(head: string = HEAD): AgentOutcome<unknown> {
+  const value = { kind: 'done', phase: 'care', head };
   return { outcome: 'done', value, thread: { id: THREAD }, threadId: THREAD };
 }
 
@@ -526,6 +548,8 @@ export interface FakeThread {
   turns?: { status: 'done' | 'failed' | 'running' | 'stopped'; startedAt?: string; endedAt?: string }[];
   /** The pull requests the thread watches, as `t3 thread show --json` lists them; none unless a test says so. */
   pullRequests?: { number: number; url?: string }[];
+  /** Messages sent while the thread is busy, which `t3 thread show` does not show until its turn ends. */
+  queued?: { role: 'user' | 'assistant' | 'system'; text: string }[];
   messages: { role: 'user' | 'assistant' | 'system'; text: string }[];
   /** `t3 thread show` exits 1 for this thread, as for one this server cannot reach. */
   unreadable?: boolean;
@@ -615,6 +639,7 @@ const STAMP = '2026-12-13T07:00:00.000Z';
 function threadShowJson(t: FakeThread): string {
   const {
     messages,
+    queued: _queued,
     unreadable: _unreadable,
     id,
     pendingRequestCount = 0,
@@ -674,9 +699,14 @@ function boardT3(world: ThreadWorld) {
       /^thread show (\S+) --json( --messages \d+)?$/,
       (args) => {
         const thread = world.threads.get(args[2]!);
-        return thread === undefined || thread.unreadable === true
-          ? { code: 1, stderr: `thread ${args[2]} not found` }
-          : { stdout: threadShowJson(thread) };
+        if (thread === undefined || thread.unreadable === true) {
+          return { code: 1, stderr: `thread ${args[2]} not found` };
+        }
+        if (thread.activeRunId === null && (thread.queued?.length ?? 0) > 0) {
+          thread.messages.push(...thread.queued!);
+          thread.queued = [];
+        }
+        return { stdout: threadShowJson(thread) };
       },
     ],
     [
@@ -686,7 +716,12 @@ function boardT3(world: ThreadWorld) {
         if (thread === undefined) return { code: 1, stderr: `thread ${args[2]} not found` };
         const text = opts?.input ?? '';
         world.sent.push({ thread: thread.id, text });
-        thread.messages.push({ role: 'user', text });
+        const message = { role: 'user' as const, text };
+        if (thread.activeRunId !== null || thread.status === 'running') {
+          thread.queued = [...(thread.queued ?? []), message];
+        } else {
+          thread.messages.push(message);
+        }
         return {};
       },
     ],

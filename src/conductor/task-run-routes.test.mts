@@ -128,9 +128,9 @@ test('a takeover gives one record-only turn and ends stopped whatever it returns
   );
   assert.deepEqual(d.names, [
     ...ASKED,
-    'question-1-release',
     'takeover-record',
     'takeover-comment',
+    'question-1-release',
     'guard-2-1',
     'turn-2',
     'stop-record',
@@ -187,9 +187,9 @@ test('a guard that fails before the record-only turn still ends stopped as taken
   const d = await driveWorld(w, script(QUESTION, { ask: { 'ask-1': { choice: 'take over' } } }));
   assert.deepEqual(d.names, [
     ...ASKED,
-    'question-1-release',
     'takeover-record',
     'takeover-comment',
+    'question-1-release',
     'guard-2-1',
     'stop-record',
   ]);
@@ -210,9 +210,9 @@ for (const [label, outcome] of [
     );
     assert.deepEqual(d.names, [
       ...ASKED,
-      'question-1-release',
       'takeover-record',
       'takeover-comment',
+      'question-1-release',
       'guard-2-1',
       'turn-2',
       'stop-record',
@@ -462,4 +462,29 @@ test('a plan done that passes check-1 goes on past it', async () => {
   const d = await driveWorld(w, { agent: { 'turn-1': planDone(HEAD) }, until: 'guard-switch-1' });
   assert.deepEqual(d.names, [...STARTED, 'check-1']);
   assert.deepEqual(d.journal.get('check-1'), { ok: true, change: 'greet' });
+});
+
+test('an ordinary run interrupted after takeover-record still gives its record-only turn, posts one takeover comment and ends with takeover', async () => {
+  const w = runWorld();
+  const more = { ask: { 'ask-1': { choice: 'take over' } }, agent: { 'turn-2': planDone() } };
+  const first = await driveWorld(w, script(QUESTION, { ...more, until: 'takeover-record' }));
+  assert.equal(
+    (w.state.issueComments[issueKey(w.state.repo.nameWithOwner, 7)] ?? []).filter((c) =>
+      c.body.startsWith('Taken over by the owner.'),
+    ).length,
+    0,
+  );
+  const d = await driveWorld(w, script(QUESTION, more), first.journal);
+  assert.ok(d.names.includes('takeover-record'), d.names.join(';'));
+  assert.ok(d.names.includes('takeover-comment'), d.names.join(';'));
+  assert.ok(d.names.includes('guard-2-1'), d.names.join(';'));
+  assert.ok(d.names.includes('turn-2'), d.names.join(';'));
+  assert.equal(
+    (w.state.issueComments[issueKey(w.state.repo.nameWithOwner, 7)] ?? []).filter((c) =>
+      c.body.startsWith('Taken over by the owner.'),
+    ).length,
+    1,
+  );
+  assert.equal((await readRecord(w.keys, RUN_ID))?.stopCode, 'takeover');
+  assert.equal(stopped(d), 'taken over by the owner');
 });

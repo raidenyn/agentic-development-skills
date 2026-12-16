@@ -373,7 +373,7 @@ test('Ready items start in repository and issue order', async () => {
   );
 });
 
-test('a Ready planning item and a Ready plan item are listed as skipped, not started', async () => {
+test('a Ready planning item and a Ready plan item start like tasks', async () => {
   const w = readyWorld();
   addItem(w, 2);
   addItem(w, 3, { fields: { phase: { name: 'Planning' } } });
@@ -381,12 +381,31 @@ test('a Ready planning item and a Ready plan item are listed as skipped, not sta
   const result = readyItems(await readOf(w), SETTINGS);
   assert.deepEqual(
     result.start.map((item) => item.content.number),
-    [2],
+    [2, 3, 4],
   );
+  assert.equal(
+    result.skipped.some((s) => s.reason === 'skipped:item-run'),
+    false,
+  );
+});
+
+test('a Ready plan item in another Phase is admitted, and Outline comes first', async () => {
+  const w = readyWorld();
+  addItem(w, 3, {
+    issue: { body: '<!-- plan: scratch-rfc/m1 -->\nPlan.' },
+    fields: { phase: { name: 'Other' } },
+  });
+  addItem(w, 4, {
+    issue: { body: '<!-- plan: scratch-rfc/m2 -->\nPlan.' },
+    fields: { phase: { name: 'Outline' } },
+  });
+  const result = readyItems(await readOf(w), SETTINGS);
   assert.deepEqual(
-    result.skipped.filter((s) => s.reason === 'skipped:item-run').map((s) => s.item.content.number),
-    [3, 4],
+    result.start.map((item) => item.content.number),
+    [3],
   );
+  const reasons = new Map(result.skipped.map((s) => [s.item.content.number, s.reason]));
+  assert.equal(reasons.get(4), 'outline');
 });
 
 test('the Ready rule reports outline, keyless, closed, blocked, not-ready and waiting', async () => {
@@ -703,7 +722,7 @@ test('Hint on a task that is not Ready: nothing starts for it and the result say
   assert.deepEqual(result.report[0], { issue: at(3), started: false, reason: 'waiting-for-ready' });
 });
 
-test('a board with a task, a planning item and a plan item all Ready starts only the task', async () => {
+test('a board with a task, a planning item and a plan item all Ready starts the first and holds the rest', async () => {
   const w = readyWorld();
   addItem(w, 2);
   addItem(w, 3, { fields: { phase: { name: 'Planning' } } });
@@ -717,8 +736,28 @@ test('a board with a task, a planning item and a plan item all Ready starts only
   assert.equal(startOps(ops).length, 1);
   for (const n of [3, 4]) {
     const line: { reason?: string } | undefined = result.report.find((r) => r.issue === at(n));
-    assert.equal(line?.reason, 'skipped:item-run', at(n));
+    assert.equal(line?.reason, 'no free slot', at(n));
   }
+});
+
+test('Ready plan item starts on the same terms as a task, and Ready outline does not start', async () => {
+  const w = readyWorld();
+  addItem(w, 4, { issue: { body: '<!-- plan: scratch-rfc/m1 -->\nPlan.' } });
+  const first = await startOf(w, await ctxOf(w));
+  assert.ok(!('failed' in first.result));
+  assert.deepEqual(
+    first.result.started.map((s) => s.issue),
+    [at(4)],
+  );
+  assert.equal(startOps(first.ops).length, 1);
+
+  const outline = readyWorld();
+  addItem(outline, 2, { fields: { phase: { name: 'Outline' } } });
+  const second = await startOf(outline, await ctxOf(outline));
+  assert.ok(!('failed' in second.result));
+  assert.deepEqual(second.result.started, []);
+  assert.equal(second.result.report.find((line) => line.issue === at(2))?.reason, 'outline');
+  assert.equal(startOps(second.ops).length, 0);
 });
 
 test('a claimed planning item alone counts as in use, with a live, missing or unreadable thread', async () => {
