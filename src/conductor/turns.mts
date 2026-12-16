@@ -56,6 +56,7 @@ import type {
   QuestionCtx,
   QuestionRecord,
   QuestionResult,
+  Resolved,
   Routed,
   RunEnd,
   RunInput,
@@ -270,7 +271,7 @@ interface GuardStep {
   spec: TurnSpec;
   token?: string;
   current: Current | null;
-  opts: { clearWait?: string };
+  opts: { clearWait?: string; fixedModel?: Resolved };
   io: Io;
   base: BriefBase;
   facts: RunState['facts'];
@@ -301,7 +302,8 @@ async function guardStep(v: GuardStep): Promise<TurnGuardOutcome> {
     ...(launched ? { own: true } : {}),
   };
   const record = launched ? await readRecordRequired(io.store, s.runId) : null;
-  const fixed = record?.modelSettled === true && s.launchModel !== null ? s.launchModel : undefined;
+  const fixed =
+    v.opts.fixedModel ?? (record?.modelSettled === true && s.launchModel !== null ? s.launchModel : undefined);
   const opts = launched && v.facts?.item !== undefined ? { closedOk: true } : {};
   const outcome = await turnGuard(
     s.deps,
@@ -333,7 +335,7 @@ export function* guardOnce(
   spec: TurnSpec,
   token?: string,
   current: Current | null = null,
-  opts: { clearWait?: string } = {},
+  opts: { clearWait?: string; fixedModel?: Resolved } = {},
 ): Generator<Op, TurnGuardOutcome, unknown> {
   const t = s.turn;
   const g = (s.guards[t] ?? 0) + 1;
@@ -355,7 +357,7 @@ export function pullNumber(url: string): number | undefined {
 export function* guardTurn(
   s: RunState,
   spec: TurnSpec,
-  opts: { clearWait?: string } = {},
+  opts: { clearWait?: string; fixedModel?: Resolved } = {},
 ): Generator<Op, TurnGuardOutcome, unknown> {
   for (;;) {
     const outcome = yield* guardOnce(s, spec, undefined, null, opts);

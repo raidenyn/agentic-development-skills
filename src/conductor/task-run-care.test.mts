@@ -252,6 +252,45 @@ test('Implement model changed in care: a care turn uses the same thread and no s
   assert.deepEqual(turn.thread, planDone().thread);
 });
 
+test('Implement model changed in care to an unresolvable cell: the care turn still runs on the same thread', async () => {
+  const w = careWorld(cared());
+  w.state.branchProtection.main = ['fail'];
+  w.state.checks[9] = FAILING_CHECKS;
+  addHook(w, 'readme-node', (s) => {
+    if (s.item.fields.runPhase?.name !== 'care') return;
+    s.readme = s.readme.replace(
+      'model.implement: claudeAgent/claude-opus-5-5#high',
+      'model.implement: claudeAgent/claude-missing-9-9#high',
+    );
+  });
+  const d = await driveWorld(w, script({ agent: { 'turn-3': careDone() }, until: 'care-2' }));
+  assert.deepEqual(d.names, [...CARED, 'care-1', 'guard-3-1', 'turn-3', 'care-1-turn-end']);
+  const turn = opNamed(d, 'turn-3');
+  assert.ok(turn?.op === 'agent');
+  assert.ok(turn.brief.startsWith('/task-run: care turn'), turn.brief);
+  assert.deepEqual(turn.thread, planDone().thread);
+});
+
+test('Implement model changed in care to another provider: the care turn keeps the thread provider command', async () => {
+  const w = careWorld(cared());
+  w.state.branchProtection.main = ['fail'];
+  w.state.checks[9] = FAILING_CHECKS;
+  addHook(w, 'readme-node', (s) => {
+    if (s.item.fields.runPhase?.name !== 'care') return;
+    s.readme = s.readme.replace(
+      'model.implement: claudeAgent/claude-opus-5-5#high',
+      'model.implement: opencode/ollama-cloud/deepseek-v4.1-flash:1017#high',
+    );
+  });
+  const d = await driveWorld(w, script({ agent: { 'turn-3': careDone() }, until: 'care-2' }));
+  assert.deepEqual(d.names, [...CARED, 'care-1', 'guard-3-1', 'turn-3', 'care-1-turn-end']);
+  const turn = opNamed(d, 'turn-3');
+  assert.ok(turn?.op === 'agent');
+  assert.ok(turn.brief.startsWith('/task-run: care turn'), turn.brief);
+  assert.ok(!turn.brief.startsWith('$task-run'), turn.brief);
+  assert.deepEqual(turn.thread, planDone().thread);
+});
+
 test('Claim lost before the turn: no turn is given and the run stops with guard', async () => {
   const w = careWorld(cared());
   w.state.branchProtection.main = ['fail'];
@@ -610,7 +649,7 @@ test('a check-2 branch read that finds the branch gone stops the run', async () 
 
 const armKey = 'care-2-arm';
 
-test('Wait returns at once: a non-null failing or passing standing still waits on care', async () => {
+test('Wait returns at once with no check pending: the next wait is the pull request wait again', async () => {
   for (const checks of ['failing', 'passing'] as const) {
     const w = careWorld(cared());
     w.state.branchProtection.main = ['slow'];
@@ -618,14 +657,17 @@ test('Wait returns at once: a non-null failing or passing standing still waits o
     const standing: Standing = { state: 'open', checks, url: PR_URL };
     const d = await driveWorld(
       w,
-      script({ prWait: { 'care-1-checks': standing }, wait: { 'care-2-wait': null }, until: 'care-3' }),
+      script({
+        prWait: { 'care-1-checks': standing, 'care-2-checks': OPEN_PENDING },
+        until: 'care-3',
+      }),
     );
-    assert.deepEqual(d.names, [...CARED, 'care-1', 'care-1-checks', 'care-2', 'care-2-wait'], checks);
-    const waited = opNamed(d, 'care-2-wait');
-    assert.ok(waited?.op === 'wait', checks);
-    assert.equal(waited.channel, `${RUN_ID}/care`, checks);
-    assert.equal(waited.timeout, '2 minutes', checks);
-    assert.equal(opNamed(d, 'care-2-checks'), undefined, checks);
+    assert.deepEqual(d.names, [...CARED, 'care-1', 'care-1-checks', 'care-2', 'care-2-checks'], checks);
+    const next = opNamed(d, 'care-2-checks');
+    assert.ok(next?.op === 'prWait', checks);
+    assert.equal(next.until, 'checks', checks);
+    assert.equal(next.timeout, '10 minutes', checks);
+    assert.equal(opNamed(d, 'care-2-wait'), undefined, checks);
   }
 });
 

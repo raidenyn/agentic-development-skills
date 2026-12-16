@@ -167,6 +167,7 @@ git fetch --no-tags origin "+refs/heads/<base>:refs/conductor/<base>" "+refs/hea
 base=$(git rev-parse refs/conductor/<base>)
 commit=$(git rev-parse refs/conductor/<head>)
 named=<named>
+named=$(git rev-parse --verify "$named^{commit}")
 covered=no
 i=0
 while [ "$i" -lt 50 ]; do
@@ -182,6 +183,8 @@ done
 git update-ref -d refs/conductor/<base> 2>/dev/null; git update-ref -d refs/conductor/<head> 2>/dev/null
 echo "$covered"
 ```
+
+`<named>` is the head a `Head review:` line names, written as a full commit id or any prefix of 7 to 40 characters; the snippet resolves it to the full commit id before comparing.
 
 ## Fix attempts
 

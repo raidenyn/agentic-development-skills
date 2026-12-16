@@ -42,15 +42,24 @@ function freshReviewerAsked(view: any, agent: string): boolean {
   });
 }
 
+/** The fields one care write's fresh read asks `gh pr view` for. */
+function freshFields(write: CareWrite): string {
+  if (write === 'update') return `${FRESH_FIELDS},baseRefName,mergeStateStatus,reviewDecision`;
+  if (write === 'reviewer') return `${FRESH_FIELDS},reviewRequests,reviews`;
+  return FRESH_FIELDS;
+}
+
+/** The review decision and merge state an update's fresh read compares with the round's read. */
+function updateCondition(view: any): Pick<FreshCare, 'review' | 'mergeState'> {
+  return {
+    review: typeof view.reviewDecision === 'string' ? view.reviewDecision : '',
+    mergeState: typeof view.mergeStateStatus === 'string' ? view.mergeStateStatus : '',
+  };
+}
+
 /** One care write's fresh read of the pull request; any failed read throws. */
 async function readFresh(deps: Deps, facts: ClaimFacts, write: CareWrite, read: CareRead): Promise<FreshCare> {
-  const fields =
-    write === 'update'
-      ? `${FRESH_FIELDS},baseRefName`
-      : write === 'reviewer'
-        ? `${FRESH_FIELDS},reviewRequests,reviews`
-        : FRESH_FIELDS;
-  const r = await deps.gh(['pr', 'view', read.url, '--json', fields]);
+  const r = await deps.gh(['pr', 'view', read.url, '--json', freshFields(write)]);
   const view = decodeJson('gh pr view', r) as any;
   const ok =
     view !== null && typeof view === 'object' && typeof view.state === 'string' && typeof view.headRefOid === 'string';
@@ -68,6 +77,7 @@ async function readFresh(deps: Deps, facts: ClaimFacts, write: CareWrite, read: 
     mergeable,
     autoMerge: view.autoMergeRequest !== null && view.autoMergeRequest !== undefined,
     behindBy,
+    ...(write === 'update' ? updateCondition(view) : {}),
     ...(write === 'reviewer' ? { reviewerAsked: freshReviewerAsked(view, facts.agent) } : {}),
   };
 }

@@ -548,6 +548,8 @@ export interface FakeThread {
   turns?: { status: 'done' | 'failed' | 'running' | 'stopped'; startedAt?: string; endedAt?: string }[];
   /** The pull requests the thread watches, as `t3 thread show --json` lists them; none unless a test says so. */
   pullRequests?: { number: number; url?: string }[];
+  /** Messages sent while the thread is busy, which `t3 thread show` does not show until its turn ends. */
+  queued?: { role: 'user' | 'assistant' | 'system'; text: string }[];
   messages: { role: 'user' | 'assistant' | 'system'; text: string }[];
   /** `t3 thread show` exits 1 for this thread, as for one this server cannot reach. */
   unreadable?: boolean;
@@ -637,6 +639,7 @@ const STAMP = '2026-12-13T07:00:00.000Z';
 function threadShowJson(t: FakeThread): string {
   const {
     messages,
+    queued: _queued,
     unreadable: _unreadable,
     id,
     pendingRequestCount = 0,
@@ -696,9 +699,14 @@ function boardT3(world: ThreadWorld) {
       /^thread show (\S+) --json( --messages \d+)?$/,
       (args) => {
         const thread = world.threads.get(args[2]!);
-        return thread === undefined || thread.unreadable === true
-          ? { code: 1, stderr: `thread ${args[2]} not found` }
-          : { stdout: threadShowJson(thread) };
+        if (thread === undefined || thread.unreadable === true) {
+          return { code: 1, stderr: `thread ${args[2]} not found` };
+        }
+        if (thread.activeRunId === null && (thread.queued?.length ?? 0) > 0) {
+          thread.messages.push(...thread.queued!);
+          thread.queued = [];
+        }
+        return { stdout: threadShowJson(thread) };
       },
     ],
     [
@@ -708,7 +716,12 @@ function boardT3(world: ThreadWorld) {
         if (thread === undefined) return { code: 1, stderr: `thread ${args[2]} not found` };
         const text = opts?.input ?? '';
         world.sent.push({ thread: thread.id, text });
-        thread.messages.push({ role: 'user', text });
+        const message = { role: 'user' as const, text };
+        if (thread.activeRunId !== null || thread.status === 'running') {
+          thread.queued = [...(thread.queued ?? []), message];
+        } else {
+          thread.messages.push(message);
+        }
         return {};
       },
     ],

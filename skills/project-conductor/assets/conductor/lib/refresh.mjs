@@ -101,21 +101,6 @@ async function freshCheck(ctx, io, read, open, threadId) {
   return { ok: true, cell };
 }
 
-function messageLines(text) {
-  return text.split('\n').map((line) => line.replace(/\r$/, ''));
-}
-
-/** Whether a user message of the thread holds this refresh's `Run:` and `Review model:` lines. */
-function hasRefreshMessage(show, runId, cell) {
-  const run = `Run: ${runId}`;
-  const model = `Review model: ${cell}`;
-  return show.messages.some((message) => {
-    if (message.role !== 'user') return false;
-    const lines = messageLines(message.text);
-    return lines.includes(run) && lines.includes(model);
-  });
-}
-
 function refreshBase(read, open) {
   const item = read.item;
   return {
@@ -144,15 +129,7 @@ function* sendRefresh(ctx, read, open, threadId, cell, subject) {
   return !isFailure(result);
 }
 
-/** Reads the message back from the thread; false leaves the `sending` mark for the next tick. */
-function* readBackRefresh(ctx, threadId, open, cell, subject) {
-  const result = yield* attempt(`${subject} back`, async () =>
-    hasRefreshMessage(await threadShow(ctx.deps.t3, threadId), open.id, cell),
-  );
-  return !isFailure(result) && result;
-}
-
-/** One item's refresh: fresh check, sending mark, send, read back, sent mark and the new told cell. */
+/** One item's refresh: fresh check, sending mark, send, sent mark and the new told cell. */
 function* refreshItem(ctx, read, open, threadId, subject) {
   const check = yield* attempt(`${subject} check`, (io) => freshCheck(ctx, io, read, open, threadId));
   if (isFailure(check) || !check.ok) return;
@@ -161,7 +138,6 @@ function* refreshItem(ctx, read, open, threadId, subject) {
   );
   if (isFailure(marked) || !marked) return;
   if (!(yield* sendRefresh(ctx, read, open, threadId, check.cell, subject))) return;
-  if (!(yield* readBackRefresh(ctx, threadId, open, check.cell, subject))) return;
   const sent = yield* attempt(`${subject} sent`, async (io) => {
     await markSent(io.store, open.id);
     return true;

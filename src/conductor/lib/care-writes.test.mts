@@ -186,6 +186,7 @@ function setUp(s: FakeBoardState, write: CareWrite): CareRead {
   switch (write) {
     case 'update':
       s.compare.main = { aheadBy: 1, files: [] };
+      s.prs[0]!.reviewDecision = 'APPROVED';
       return read({ behindBy: 1 });
     case 'arm':
       s.prs[0]!.autoMergeRequest = null;
@@ -292,6 +293,21 @@ test('a takeover comment stops a care write with taken-over and no write', async
   });
   assert.deepEqual(outcome, { kind: 'taken-over' });
   assert.deepEqual(gh.writes(), []);
+});
+
+test('an update whose fresh read changes the review decision or merge state is changed with no write', async () => {
+  for (const change of [
+    (s: FakeBoardState) => {
+      s.prs[0]!.reviewDecision = 'CHANGES_REQUESTED';
+    },
+    (s: FakeBoardState) => {
+      s.prs[0]!.mergeStateStatus = 'DIRTY';
+    },
+  ]) {
+    const { outcome, gh } = await runWrite('update', { change });
+    assert.deepEqual(outcome, { kind: 'changed' });
+    assert.deepEqual(gh.writes(), []);
+  }
 });
 
 test('update answered 422 with a moved head is changed', async () => {

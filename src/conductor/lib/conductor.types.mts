@@ -844,7 +844,7 @@ export interface RunRecord {
   waiting?: Waiting | WaitingMark;
   /** The review cell the run was told last, removed when the plan or item done is checked. */
   told?: string;
-  /** A refresh sent to the thread: `sending` while it is sent, `sent` once the send is read back. */
+  /** A refresh sent to the thread: `sending` while it is sent, `sent` once the send succeeded. */
   refreshing?: 'sending' | 'sent';
   /** The cancel purpose that counted, when one did. */
   cancelPurpose?: string;
@@ -1578,6 +1578,10 @@ export interface FreshCare {
   autoMerge: boolean;
   /** Behind its base, or null when the write does not read it. */
   behindBy: number | null;
+  /** The fresh read's review decision, on an update's fresh read. */
+  review?: string;
+  /** The fresh read's merge state, on an update's fresh read. */
+  mergeState?: string;
   /** Whether a reviewer was already asked, on a reviewer write's fresh read. */
   reviewerAsked?: boolean;
 }

@@ -214,7 +214,7 @@ function* careChecks(
       until: 'checks',
       timeout: CARE_CHECKS_TIMEOUT,
     });
-    if (standing !== null) addUnique(state.instantWait, read.head);
+    if (standing !== null && standing.checks === 'pending') addUnique(state.instantWait, read.head);
     return null;
   }
   if (waitKind === 'short') state.shortWaits[read.head] = (state.shortWaits[read.head] ?? 0) + 1;
@@ -283,7 +283,7 @@ function* careTurnRound(
   const g = yield* guardTurn(
     s,
     { brief: 'care', head: read.head, pullRequest: read.url, reasons },
-    { clearWait: `care-${n}` },
+    { clearWait: `care-${n}`, fixedModel: s.confirmed ?? s.launchModel ?? undefined },
   );
   if (g.kind === 'merged') return yield* settle(s, g.url, g.number, null);
   if (g.kind === 'taken-over') return yield* stopRun(s.runId, TAKEN_OVER, 'takeover');

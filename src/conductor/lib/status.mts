@@ -24,7 +24,7 @@ import { projectGapMessage, readProjectEntry, repositoriesOf } from './projects.
 import { issueName } from './repair.mts';
 import { readRecord } from './run-record.mts';
 import { canonicalBoard } from './run-key.mts';
-import { TASK_WORKFLOW } from './server.mts';
+import { openAsk, TASK_WORKFLOW } from './server.mts';
 import { commandRuns, commandStore } from './store.mts';
 import { REFUSED_PREFIX } from './webhook.mts';
 
@@ -211,7 +211,7 @@ export async function controlCheck(
   if (!(await boardNamesServer(deps, board))) {
     return { ok: false, reason: `the board ${board} does not name this server` };
   }
-  const asking = run.steps.some((step: any) => step?.kind === 'ask' && step.status === 'waiting');
+  const asking = openAsk(run.steps);
   if (kind === 'answer' && !asking) return { ok: false, reason: `the run ${runId} asks nothing` };
   if (kind === 'resume' && run.status !== 'paused') {
     return { ok: false, reason: `the run ${runId} is not paused (${run.status})` };

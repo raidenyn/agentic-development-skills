@@ -236,7 +236,8 @@ async function guardStep(v) {
     ...(launched ? { own: true } : {}),
   };
   const record = launched ? await readRecordRequired(io.store, s.runId) : null;
-  const fixed = record?.modelSettled === true && s.launchModel !== null ? s.launchModel : undefined;
+  const fixed =
+    v.opts.fixedModel ?? (record?.modelSettled === true && s.launchModel !== null ? s.launchModel : undefined);
   const opts = launched && v.facts?.item !== undefined ? { closedOk: true } : {};
   const outcome = await turnGuard(
     s.deps,

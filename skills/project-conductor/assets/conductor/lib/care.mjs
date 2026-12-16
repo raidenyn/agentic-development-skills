@@ -224,7 +224,14 @@ export function writeCondition(write, read, fresh) {
   if (fresh.state !== 'OPEN' || fresh.head !== read.head) return false;
   switch (write) {
     case 'update':
-      return fresh.behindBy !== null && fresh.behindBy > 0 && !fresh.draft && fresh.mergeable === 'MERGEABLE';
+      return (
+        fresh.behindBy !== null &&
+        fresh.behindBy > 0 &&
+        !fresh.draft &&
+        fresh.mergeable === 'MERGEABLE' &&
+        fresh.review === read.review &&
+        fresh.mergeState === read.mergeState
+      );
     case 'arm':
       return !fresh.autoMerge && !fresh.draft && fresh.mergeable === 'MERGEABLE';
     case 'auto-off':

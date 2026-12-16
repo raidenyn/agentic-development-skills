@@ -223,6 +223,15 @@ test('runView reads a run’s status and its recorded result', async () => {
   assert.deepEqual(await runView(t3, 'run-2'), { status: 'running', asking: false, result: null });
 });
 
+test('runView treats an unfinished ask step as asking, running or waiting, and a finished one as not', async () => {
+  const show = (steps: unknown[]) =>
+    fakeCaller([[/^workflow show run-1 --json$/, { stdout: JSON.stringify({ run: { status: 'waiting' }, steps }) }]]);
+  assert.equal((await runView(show([{ kind: 'ask', status: 'running' }]), 'run-1')).asking, true);
+  assert.equal((await runView(show([{ kind: 'ask', status: 'waiting' }]), 'run-1')).asking, true);
+  assert.equal((await runView(show([{ kind: 'ask', status: 'completed' }]), 'run-1')).asking, false);
+  assert.equal((await runView(show([{ kind: 'pr-wait', status: 'running' }]), 'run-1')).asking, false);
+});
+
 test('threadShow reads the evidenced activity items and recent runs, newest by requestedAt', async () => {
   const body = {
     thread: {

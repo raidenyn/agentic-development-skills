@@ -213,7 +213,7 @@ test('cellOf returns the model.review cell as written, or none', () => {
   assert.equal(cellOf({ ...base, model: { ...base.model, review: null } }), 'none');
 });
 
-test('Review model changed during planning: one refresh, the new told cell, and a second tick sends none', async () => {
+test('Review model changed during planning: one refresh during one busy turn, the new told cell, and a second tick sends none', async () => {
   const { w, ctx } = await setup();
 
   await tick(w, ctx);
@@ -226,6 +226,9 @@ test('Review model changed during planning: one refresh, the new told cell, and 
   assert.ok(text.includes('Phase: plan\n'), text);
   assert.ok(text.includes(`Review model: ${NEW_CELL}\n`), text);
   assert.ok(text.includes(` Use ${NEW_CELL} for review.`), text);
+  const thread = w.threads.get('thread-1')!;
+  assert.deepEqual(thread.messages, []);
+  assert.equal(thread.queued?.length, 1);
   const record = await readRecord(w.store, RUN);
   assert.equal(record?.told, NEW_CELL);
   assert.equal(record?.refreshing, 'sent');
@@ -233,6 +236,7 @@ test('Review model changed during planning: one refresh, the new told cell, and 
 
   await tick(w, ctx);
   assert.equal(w.sent.length, 1);
+  assert.equal((await readRecord(w.store, RUN))?.told, NEW_CELL);
 });
 
 test('Review model removed: the refresh holds Review model: none', async () => {
@@ -372,32 +376,28 @@ test('A failed launch search sends nothing', async () => {
   assert.deepEqual(w.sent, []);
 });
 
-test('A failed read back keeps sending and the next tick sends again', async () => {
+test('A failed send is retried on the next tick', async () => {
   const { w, ctx } = await setup();
   const inner = w.deps.t3;
-  let sends = 0;
+  let attempts = 0;
   w.deps.t3 = async (args, opts) => {
     if (args[0] === 'thread' && args[1] === 'send') {
-      sends += 1;
-      return inner(args, opts);
-    }
-    if (args[0] === 'thread' && args[1] === 'show' && sends > 0) {
-      return { code: 1, stdout: '', stderr: 'unavailable', timedOut: false };
+      attempts += 1;
+      if (attempts === 1) return { code: 1, stdout: '', stderr: 'unavailable', timedOut: false };
     }
     return inner(args, opts);
   };
 
   await tick(w, ctx);
 
-  assert.equal(w.sent.length, 1);
+  assert.equal(w.sent.length, 0);
   const afterFirst = await readRecord(w.store, RUN);
   assert.equal(afterFirst?.told, OLD_CELL);
-  assert.equal(afterFirst?.refreshing, 'sending');
+  assert.equal(afterFirst?.refreshing, undefined);
 
-  w.deps.t3 = inner;
   await tick(w, ctx);
 
-  assert.equal(w.sent.length, 2);
+  assert.equal(w.sent.length, 1);
   const afterSecond = await readRecord(w.store, RUN);
   assert.equal(afterSecond?.told, NEW_CELL);
   assert.equal(afterSecond?.refreshing, 'sent');

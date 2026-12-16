@@ -423,6 +423,8 @@ const fresh = (over: Partial<FreshCare> = {}): FreshCare => ({
   mergeable: 'MERGEABLE',
   autoMerge: false,
   behindBy: null,
+  review: 'APPROVED',
+  mergeState: 'CLEAN',
   ...over,
 });
 
@@ -442,6 +444,12 @@ test('an update holds only when the branch is still behind and the pull request 
   assert.equal(holds('update', { behindBy: null }), false);
   assert.equal(holds('update', { behindBy: 1, draft: true }), false);
   assert.equal(holds('update', { behindBy: 1, mergeable: 'CONFLICTING' }), false);
+});
+
+test('an update holds only while the review decision and merge state still match', () => {
+  assert.equal(holds('update', { behindBy: 1, review: 'CHANGES_REQUESTED' }), false);
+  assert.equal(holds('update', { behindBy: 1, mergeState: 'BLOCKED' }), false);
+  assert.equal(holds('update', { behindBy: 1, review: 'APPROVED', mergeState: 'CLEAN' }), true);
 });
 
 test('an arm holds only while auto-merge is off and the pull request is mergeable', () => {

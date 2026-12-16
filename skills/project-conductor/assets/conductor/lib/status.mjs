@@ -9,7 +9,7 @@ import { projectGapMessage, readProjectEntry, repositoriesOf } from './projects.
 import { issueName } from './repair.mjs';
 import { readRecord } from './run-record.mjs';
 import { canonicalBoard } from './run-key.mjs';
-import { TASK_WORKFLOW } from './server.mjs';
+import { openAsk, TASK_WORKFLOW } from './server.mjs';
 import { commandRuns, commandStore } from './store.mjs';
 import { REFUSED_PREFIX } from './webhook.mjs';
 
@@ -190,7 +190,7 @@ export async function controlCheck(deps, runId, kind) {
   if (!(await boardNamesServer(deps, board))) {
     return { ok: false, reason: `the board ${board} does not name this server` };
   }
-  const asking = run.steps.some((step) => step?.kind === 'ask' && step.status === 'waiting');
+  const asking = openAsk(run.steps);
   if (kind === 'answer' && !asking) return { ok: false, reason: `the run ${runId} asks nothing` };
   if (kind === 'resume' && run.status !== 'paused') {
     return { ok: false, reason: `the run ${runId} is not paused (${run.status})` };
