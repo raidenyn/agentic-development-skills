@@ -454,6 +454,7 @@ test('A failed later refresh keeps the earlier sent mark', async () => {
   await tick(w, ctx);
   const record = await readRecord(w.store, RUN);
   assert.equal(record?.refreshing, 'sent');
+  assert.equal(record?.refreshPrior, undefined);
   assert.equal(record?.told, NEW_CELL);
 });
 

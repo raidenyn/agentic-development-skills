@@ -70,7 +70,7 @@ export async function swapTold(store, runId, patch) {
     if (!isRecordValue(prev) || prev.told === undefined) return prev === null ? undefined : prev;
     changed = true;
     const next = { ...prev, ...patch };
-    if (patch.refreshing === 'sending' && prev.refreshing === 'sent') next.refreshing = 'sent';
+    if (patch.refreshing === 'sending' && prev.refreshing === 'sent') next.refreshPrior = 'sent';
     return next;
   });
   if (failureOf(written) !== null) return false;
@@ -79,17 +79,22 @@ export async function swapTold(store, runId, patch) {
 
 /** Marks a refresh `sent` when the record holds `sending`, whether or not the told cell is still there. */
 export async function markSent(store, runId) {
-  await updateRecordIfPresent(store, runId, (prev) =>
-    prev.refreshing === 'sending' ? { ...prev, refreshing: 'sent' } : prev,
-  );
+  await updateRecordIfPresent(store, runId, (prev) => {
+    if (prev.refreshing !== 'sending') return prev;
+    const next = { ...prev, refreshing: 'sent' };
+    delete next.refreshPrior;
+    return next;
+  });
 }
 
-/** Removes the mark `sending` after a failed send, leaving the told cell and any other refresh state alone. */
+/** Removes `sending` after a failed send, restoring an earlier `sent` mark when one was queued. */
 export async function clearSending(store, runId) {
   await updateRecordIfPresent(store, runId, (prev) => {
     if (prev.refreshing !== 'sending') return prev;
     const next = { ...prev };
-    delete next.refreshing;
+    delete next.refreshPrior;
+    if (prev.refreshPrior === 'sent') next.refreshing = 'sent';
+    else delete next.refreshing;
     return next;
   });
 }

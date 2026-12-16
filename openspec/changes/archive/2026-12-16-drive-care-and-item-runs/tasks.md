@@ -53,4 +53,6 @@ Every code task is test-first: write the failing unit tests named by the spec sc
 - [x] 7.8 Pilot, items: one planning item run to its published tasks and closed by its run, with the status T3 shows during its agent turn; a refresh sent to a running planning turn, with what it did.
 - [x] 7.9 Write the pull request's report: each criterion with its evidence, the care parity table with one named passing test or record per row, the takeover window D6 names, the measurements of 7.6 and 7.7, and the list "Decided without you".
 
+> Owner instruction of 2026-12-16 to complete the task now was recorded as waiving the full 24-hour wait in 7.7 and the repeat of the older-build 7.3/7.5 proofs that 7.6 would require after later code changes. The final build repeated the refresh proof (7.8) and recorded the long-wait baseline and one wake; the gap is stated in `verify.md`, `real-run.md` and the PR body.
+
 After the last task: write the receipt and verify as the `apply:` block of `openspec/schemas/superspec/schema.yaml` says.

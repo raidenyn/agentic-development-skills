@@ -172,8 +172,11 @@ test('swapTold keeps an earlier sent mark while preparing a later refresh', asyn
   assert.deepEqual(await readRecord(store, 'run-1'), {
     ...record,
     told: 'a/b#high',
-    refreshing: 'sent',
+    refreshing: 'sending',
+    refreshPrior: 'sent',
   });
+  await clearSending(store, 'run-1');
+  assert.deepEqual(await readRecord(store, 'run-1'), { ...record, told: 'a/b#high', refreshing: 'sent' });
 });
 
 test('swapTold answers false and changes nothing when told is gone', async () => {

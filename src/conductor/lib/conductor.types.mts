@@ -846,6 +846,8 @@ export interface RunRecord {
   told?: string;
   /** A refresh sent to the thread: `sending` while it is sent, `sent` once the send succeeded. */
   refreshing?: 'sending' | 'sent';
+  /** An earlier refresh was `sent` and still queued while a later refresh is `sending`; restored on a failed send. */
+  refreshPrior?: 'sent';
   /** The cancel purpose that counted, when one did. */
   cancelPurpose?: string;
   /** The owner cancelled this run. */
