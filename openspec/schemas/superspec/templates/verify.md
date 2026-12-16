@@ -7,7 +7,7 @@
 
 **Change**: `<change-name>`
 **Checked head**: `<git rev-parse HEAD in the apply worktree at the record>`
-**Checked tree**: `<checked tree (rules/checked-tree.md) at the record>`
+**Checked tree**: `<checked tree (references/checked-tree.md) at the record>`
 **Iteration**: `<integer; copy from apply.md>`
 **Verifier**: `<who / which agent>`
 
