@@ -1,7 +1,7 @@
 ## Design Summary
 
 GitHub issue #194. Superspec now starts reviewers with the host's in-session subagent tool and marks each
-review or post-cap-fixer prompt on its first line (`openspec/schemas/superspec/references/child-role.md`).
+review or post-cap-fixer prompt on its first line (`references/child-role.md` of the schema in raidenyn/superspec).
 The writable-child guard (`src/hooked-rules/lib/children.mts`) does not read the marker, so these calls
 classify as `writer`. The guard is to read the marker before its host and agent heuristics:
 

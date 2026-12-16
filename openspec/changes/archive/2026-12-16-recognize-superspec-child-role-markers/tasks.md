@@ -10,3 +10,5 @@
 - [x] 2.3 Run `pnpm run check`, `pnpm run test:integration` and `claude plugin validate .`; the pull request body says that the issue's release hold is met, since this branch ships the bridge together with the b75471c schema
 
 After the last task: when the apply-completed lifecycle action for `openspec/schemas/superspec/entrypoints/apply-completed.md` is configured, follow it; otherwise follow the `apply:` block of `openspec/schemas/superspec/schema.yaml`, write the receipt as its `artifacts[id=apply].instruction` says, then verify.
+
+Note from the head review: the schema update was taken out of the pull request afterwards, so this change ships the bridge alone, ahead of #195. The paths under `openspec/schemas/superspec/` above are from that update.

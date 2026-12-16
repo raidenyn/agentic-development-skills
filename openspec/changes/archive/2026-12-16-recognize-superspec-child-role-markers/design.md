@@ -4,7 +4,7 @@
 children, then in-session subagent calls (`isChildTool`), whose role comes from `claudeAgentRole` or
 `opencodeAgentRole`. Both hosts pass the child's prompt as `tool.input.prompt` (the OpenCode `subagent` fields are recorded in
 `openspec/changes/archive/2026-12-06-deny-parallel-writable-subagents/spike.md`). The marker lines are defined in
-`openspec/schemas/superspec/references/child-role.md`.
+`references/child-role.md` of the schema in raidenyn/superspec.
 
 ## Goals / Non-Goals
 
