@@ -5,8 +5,8 @@
 
 ## 2. Release and docs
 
-- [ ] 2.1 Set `version` to 0.15.0 in `src/hooked-rules/tool.json` and run `pnpm run harness:update`
-- [ ] 2.2 In `skills/agent-harness-hooked-rules/references/writable-child-guard.md`, name the markers in the `review` and `writer` rows of the Roles table, say that a marker wins over the `search` and `writer` rows, and add the trusted-marker known limit
-- [ ] 2.3 Run `pnpm run check`, `pnpm run test:integration` and `claude plugin validate .`; the pull request body says that the issue's release hold is met, since this branch ships the bridge together with the b75471c schema
+- [x] 2.1 Set `version` to 0.15.0 in `src/hooked-rules/tool.json` and run `pnpm run harness:update`
+- [x] 2.2 In `skills/agent-harness-hooked-rules/references/writable-child-guard.md`, name the markers in the `review` and `writer` rows of the Roles table, say that a marker wins over the `search` and `writer` rows, and add the trusted-marker known limit
+- [x] 2.3 Run `pnpm run check`, `pnpm run test:integration` and `claude plugin validate .`; the pull request body says that the issue's release hold is met, since this branch ships the bridge together with the b75471c schema
 
 After the last task: when the apply-completed lifecycle action for `openspec/schemas/superspec/entrypoints/apply-completed.md` is configured, follow it; otherwise follow the `apply:` block of `openspec/schemas/superspec/schema.yaml`, write the receipt as its `artifacts[id=apply].instruction` says, then verify.
