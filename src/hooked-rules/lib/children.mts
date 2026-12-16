@@ -26,7 +26,7 @@ const SUBAGENT_TOOLS: Record<string, readonly string[]> = {
 };
 const CLAUDE_SEARCH_TYPES = new Set(['Explore', 'Plan', 'claude-code-guide', 'web-fetch']);
 const EDIT_TOOLS = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'];
-// The markers come from openspec/schemas/superspec/references/child-role.md.
+// The markers are the Superspec child-role markers of raidenyn/superspec.
 const MARKER_ROLES = new Map<string, ChildRole>([
   ['<!-- superspec:child-role=reviewer-docs -->', 'review'],
   ['<!-- superspec:child-role=reviewer-implementation -->', 'review'],

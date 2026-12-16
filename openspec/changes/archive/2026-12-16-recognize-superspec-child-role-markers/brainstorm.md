@@ -61,7 +61,7 @@ Source: criteria
 - Review mode: per-artifact.
 - The change shares the branch and pull request of the Superspec update to b75471c, which introduced the markers this repository's guard must read.
 
-- The issue holds Superspec's restructuring until this bridge is released. That restructuring is already on the fork's `main` (b75471c), and this branch installs it together with the bridge, so no hold applies to this pull request; say so in the PR body.
+- At the head review the owner chose to ship this change alone: the Superspec update to b75471c was reverted from the pull request and follows with #195.
 
 ## Open Questions
 

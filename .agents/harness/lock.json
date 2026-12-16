@@ -68,7 +68,7 @@
         "handler.mjs": "5ccf19317d12a4ce38c8e4080da2688986a5a9197f5a105051d1985f1b1fc0f1",
         "lib/children-close.mjs": "2a14e43c76f641255b9bd909137259e4beefa07937ea7c516c8a002c319df102",
         "lib/children-state.mjs": "ce98da5115c06c517d6d389bfc957862f261173cfc4ac663e6c3bf708621019e",
-        "lib/children.mjs": "ba17654b7bdae6538e02d03f800276a61eefdb398fb5a1bbc35d000d046afa08",
+        "lib/children.mjs": "0d96edf9df6fa8b7dcc7c6011bbbd6bc1adcbf7e850d9683a883b7c03278018f",
         "lib/config.mjs": "afcabd0f71591de520665f08798e5456e5abdb6ed95bb4ff6a79f24739270d40",
         "lib/deliver.mjs": "9c1e4d37f5f22724103b97a2b4e31e43bffdeda583e62fd66ac76c4db92b2e8a",
         "lib/exec-runner.mjs": "b68b967ea7f0ae993a4a98185bf4f82da2ac7425e821546e29ca773ac0aec7cf",
