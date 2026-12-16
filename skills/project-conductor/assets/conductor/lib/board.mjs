@@ -492,7 +492,7 @@ export async function readComments(deps, repo, issue) {
 /** Posts one comment on the issue and returns its id; a refusal throws, so the caller decides what a failed write means. */
 export async function postComment(deps, repo, issue, body) {
   const name = 'gh issue comment';
-  const r = await deps.gh(['issue', 'comment', String(issue), '--repo', repo, '--body', body]);
+  const r = await deps.gh(['issue', 'comment', String(issue), '--repo', repo, '--body-file', '-'], { input: body });
   if (r.code !== 0) fail(name, r);
   const id = COMMENT_ID.exec(r.stdout.trim())?.[1];
   if (id === undefined) throw new CommandError(`${name}: exit 0: no comment id`);

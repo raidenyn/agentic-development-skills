@@ -968,12 +968,12 @@ function issueComments(s: FakeBoardState, _a: string[], m: RegExpExecArray): Ans
 }
 
 /** `gh issue comment`: the comment is added as the agent's, with the next id the issue's comments do not use. */
-function issueComment(s: FakeBoardState, _a: string[], m: RegExpExecArray): Answer {
+function issueComment(s: FakeBoardState, _a: string[], m: RegExpExecArray, input?: string): Answer {
   const key = issueKey(m[2]!, Number(m[1]));
   const held = Object.values(s.issueComments).flat();
   const id = Math.max(0, ...held.map((c) => c.id)) + 1;
   const list = s.issueComments[key] ?? [];
-  list.push({ id, author: s.login, body: String(m[3]), createdAt: s.now });
+  list.push({ id, author: s.login, body: String(input ?? ''), createdAt: s.now });
   s.issueComments[key] = list;
   return `https://github.com/${m[2]}/issues/${m[1]}#issuecomment-${id}`;
 }
@@ -1298,7 +1298,7 @@ const TABLE: Entry[] = [
   },
   {
     name: 'issue-comment',
-    match: /^issue comment (\d+) --repo (\S+) --body ([\s\S]*)$/,
+    match: /^issue comment (\d+) --repo (\S+) --body-file -$/,
     writes: true,
     answer: issueComment,
   },

@@ -237,6 +237,26 @@ test('Yes by a signal', async () => {
   assert.equal(noticesFor(w, 'close-answer-1-1').length, 1);
 });
 
+test('A close answer with a null or empty session does not count', async () => {
+  for (const session of [null, '']) {
+    const w = noted(itemWorld('close'));
+    const answer = { ...SIGNAL_ANSWER, answeredBySession: session } as AskAnswer;
+    const base = {
+      agent: { 'turn-1': turn(CLOSE_QUESTION), 'turn-2': itemDone() },
+      ask: { 'ask-1': answer, 'ask-1-2': PAGE_ANSWER } as Record<string, AskAnswer | null>,
+    };
+    const first = await driveWorld(w, { ...base, until: 'ask-1-2' });
+    assert.equal(first.end, null);
+    assert.ok(!first.names.includes('turn-2'));
+    assert.equal(noticesFor(w, 'close-answer-1-1').length, 1);
+    const d = await driveWorld(w, base, first.journal);
+    const t2 = opNamed(d, 'turn-2');
+    assert.ok(t2?.op === 'agent');
+    assert.ok(t2.brief.includes('Answered on the Workflows page: yes'));
+    assert.ok(t2.brief.includes('Yes, close it.'));
+  }
+});
+
 test('Two refused close answers get a notice each and a new ask number', async () => {
   const w = noted(itemWorld('close'));
   const d = await driveWorld(w, {

@@ -189,9 +189,7 @@ test('an owner cancel right after the assignment posts the record', async () => 
     w.state.issueComments[issueKey(REPO, 1)]?.map((c) => c.body),
     ['Taken over by the owner.\nAttempt: 1.\nRun: run-1.'],
   );
-  assert.deepEqual(w.gh.writes(), [
-    `issue comment 1 --repo ${REPO} --body Taken over by the owner.\nAttempt: 1.\nRun: run-1.`,
-  ]);
+  assert.deepEqual(w.gh.writes(), [`issue comment 1 --repo ${REPO} --body-file -`]);
 });
 
 test('an owner cancel with Attempt still empty is protected as attempt 1', async () => {

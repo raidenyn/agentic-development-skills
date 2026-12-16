@@ -149,3 +149,9 @@ Whole-branch review found 4 high and 3 low; code fixes `e0d1434f` and `fcb510d6`
 - Board readme `model.review` restored to `opencode/ollama-cloud/deepseek-v4.1-flash:1017#high` at 06:01Z (read back true).
 - Scratch repository `main` branch protection restored to `strict: false` at 06:55Z (`GET .../branches/main/protection`: strict false, contexts ["test"], checks [{"context":"test","app_id":15368}], required approving reviews 1, enforce_admins true). The required check app id changed from null to GitHub Actions 15368 when protection was restored after the temporary fixture push; the context name and review rule are unchanged.
 - Final pilot run `aad069adb1ddbaa0777e670f9204d6d6` (PR #26) is left waiting in care at `care-7-wait` (42 steps, 40,566 bytes) for the day-long wait observation.
+
+
+### Owner instruction to complete now (2026-12-16T06:54Z)
+
+- The owner instructed: "Leave it waiting 24 hours — WTF? We have to complete it now!" The full 24-hour long-wait observation and a new-build repeat of the older-build care/comment/branch-update proofs (7.3 and 7.5) were therefore not waited out or rerun; the pilot evidence from the older build stands, the final build repeated the refresh proof and recorded the long-wait baseline and one wake, and the pilot run `aad069ad...` is left waiting in care at `care-7-wait`.
+- Head review of PR #196 then found two high findings and four low findings. The code fixes (board-thread notice on refused auto-off, close-session null/empty guard, `--body-file -` for comments, keeping an earlier `sent` refresh mark) and the corresponding tests are committed on the PR head; the pilot board was not reinstalled again after them because the owner had asked to complete the task now. The pilot proof items 7.6/7.7 are recorded with this owner waiver.

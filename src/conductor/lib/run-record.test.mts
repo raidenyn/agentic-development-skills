@@ -166,6 +166,16 @@ test('swapTold changes told and refreshing atomically only while told is present
   });
 });
 
+test('swapTold keeps an earlier sent mark while preparing a later refresh', async () => {
+  const store = fakeKeyStore({ [recordKey('run-1')]: { ...record, told: 'a/b#high', refreshing: 'sent' } });
+  assert.equal(await swapTold(store, 'run-1', { refreshing: 'sending' }), true);
+  assert.deepEqual(await readRecord(store, 'run-1'), {
+    ...record,
+    told: 'a/b#high',
+    refreshing: 'sent',
+  });
+});
+
 test('swapTold answers false and changes nothing when told is gone', async () => {
   const store = fakeKeyStore({ [recordKey('run-1')]: { ...record, refreshing: 'sent' } });
   assert.equal(await swapTold(store, 'run-1', { refreshing: 'sending', told: 'x' }), false);

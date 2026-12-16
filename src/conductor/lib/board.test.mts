@@ -551,11 +551,13 @@ test('readComments reads the issue comments and postComment returns the new id',
   const deps = depsOf(gh);
   assert.deepEqual(await readComments(deps, REPO, 1), [{ id: 5, author: 'o', body: 'hi', createdAt: NOW }]);
   assert.equal(await postComment(deps, REPO, 1, 'Question from the task thread.'), 6);
-  assert.deepEqual(gh.writes(), [`issue comment 1 --repo ${REPO} --body Question from the task thread.`]);
+  assert.deepEqual(gh.writes(), [`issue comment 1 --repo ${REPO} --body-file -`]);
+  const after = await readComments(deps, REPO, 1);
   assert.deepEqual(
-    (await readComments(deps, REPO, 1))!.map((c) => c.id),
+    after!.map((c) => c.id),
     [5, 6],
   );
+  assert.equal(after!.at(-1)!.body, 'Question from the task thread.');
 });
 
 test('readComments follows the pages and is null when a page cannot be read', async () => {

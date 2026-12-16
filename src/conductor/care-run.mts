@@ -10,6 +10,7 @@ import {
   guardTurn,
   HOLD_TIMEOUT,
   isEnd,
+  pauseNotice,
   pullNumber,
   routeResult,
   seenOf,
@@ -148,6 +149,12 @@ function* autoOffRefused(ctx: CareCtx, n: number, reason: string): Generator<Op,
   const { s } = ctx;
   yield* unmarkRound(ctx, n);
   const q = ++s.ask;
+  yield* pauseNotice(
+    s,
+    `auto-merge-${q}`,
+    'an answer whether to go on',
+    `Auto-merge of ${s.facts!.launchKey} could not be turned off: ${reason}`,
+  );
   const a = yield* ask({
     name: `ask-${q}`,
     title: `Auto-merge of ${s.facts!.launchKey} could not be turned off`,

@@ -31,7 +31,7 @@ No item failed.
 
 | Task | Reason incomplete | Blocks archive? |
 |---|---|---|
-| — | none | — |
+| — | none (owner waived the full 24-hour wait and repeat of older-build proofs on 2026-12-16 to complete now; recorded in `real-run.md`) | — |
 
 ---
 

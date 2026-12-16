@@ -69,7 +69,9 @@ export async function swapTold(store, runId, patch) {
   const written = await store.update(recordKey(runId), (prev) => {
     if (!isRecordValue(prev) || prev.told === undefined) return prev === null ? undefined : prev;
     changed = true;
-    return { ...prev, ...patch };
+    const next = { ...prev, ...patch };
+    if (patch.refreshing === 'sending' && prev.refreshing === 'sent') next.refreshing = 'sent';
+    return next;
   });
   if (failureOf(written) !== null) return false;
   return changed;

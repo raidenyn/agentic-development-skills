@@ -439,6 +439,24 @@ test('A failed write of the new told cell lets the next tick send the same messa
   assert.equal(afterSecond?.refreshing, 'sent');
 });
 
+test('A failed later refresh keeps the earlier sent mark', async () => {
+  const { w, ctx } = await setup();
+  await tick(w, ctx);
+  assert.equal((await readRecord(w.store, RUN))?.refreshing, 'sent');
+  w.state.readme = w.state.readme.replace(NEW_CELL, 'e/f#high');
+  const inner = w.deps.t3;
+  w.deps.t3 = async (args, opts) => {
+    if (args[0] === 'thread' && args[1] === 'send') {
+      return { code: 1, stdout: '', stderr: 'unavailable', timedOut: false };
+    }
+    return inner(args, opts);
+  };
+  await tick(w, ctx);
+  const record = await readRecord(w.store, RUN);
+  assert.equal(record?.refreshing, 'sent');
+  assert.equal(record?.told, NEW_CELL);
+});
+
 test('A failed send records a redacted, cut failure and no token', async () => {
   const { w, ctx } = await setup();
   const inner = w.deps.t3;

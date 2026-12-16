@@ -511,15 +511,28 @@ test('a take over answer in care with an unresolvable implement model still give
   assert.equal((await readRecord(w.keys, RUN_ID))?.stopCode, 'takeover');
 });
 
-test('refused auto-off asks with go on and stop, and stop ends with owner-stop', async () => {
+test('refused auto-off asks with go on and stop, sends the notice, and stop ends with owner-stop', async () => {
   const w = addHook(careWorld(cared({ body: '' })), 'pr-view', (s) => {
     s.prs[0]!.autoMergeRequest = { enabledAt: '2026-12-13T08:00:00Z' };
   });
+  w.state.readme = w.state.readme.replace('conductor: server:env-1', 'conductor: server:env-1\nboardThread: thread-1');
   const d = await driveWorld(w, script({ ask: { 'ask-1': STOP } }));
-  assert.deepEqual(d.names, [...CARED, 'care-1', 'care-1-auto-off', 'care-1-unmark', 'ask-1', 'stop-record']);
+  assert.deepEqual(d.names, [
+    ...CARED,
+    'care-1',
+    'care-1-auto-off',
+    'care-1-unmark',
+    'notice-auto-merge-1',
+    'ask-1',
+    'stop-record',
+  ]);
   const ask = opNamed(d, 'ask-1');
   assert.ok(ask?.op === 'ask');
   assert.deepEqual(ask.choices, ['go on', 'stop']);
+  const notices = w.t3.calls.flatMap((line, i) => (line === 'thread send thread-1 -' ? [w.t3.inputs[i] ?? ''] : []));
+  assert.equal(notices.length, 1);
+  assert.ok(notices[0]!.includes('Reason: auto-merge-1.'), notices[0]);
+  assert.ok(notices[0]!.includes('could not be turned off'), notices[0]);
   assert.equal((await readRecord(w.keys, RUN_ID))?.stopCode, 'owner-stop');
 });
 
@@ -533,6 +546,7 @@ test('a refused auto-off answered go on reads the pull request again', async () 
     'care-1',
     'care-1-auto-off',
     'care-1-unmark',
+    'notice-auto-merge-1',
     'ask-1',
     'care-2',
     'care-2-auto-off',

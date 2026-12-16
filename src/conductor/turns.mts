@@ -601,6 +601,11 @@ function isConsent(ctx: QuestionCtx, q: QuestionResult): boolean {
   return ctx.facts.item === 'close' && isCloseQuestion(q.text);
 }
 
+/** Whether an answer carries the non-empty Workflows-page session that only that page records. */
+function hasSession(value: string | null | undefined): value is string {
+  return typeof value === 'string' && value.length > 0;
+}
+
 /** The ask's title: a consent question's ends with `CLOSE_TITLE`, by which the CLI refuses an answer to it. */
 function askTitle(ctx: QuestionCtx, consent: boolean): string {
   const base = `Question from ${ctx.facts.launchKey}`;
@@ -640,7 +645,7 @@ function* routeQuestion(
     const a = yield* ask({ name, title, choices, data });
     if (a === null) return null;
     if (a.choice !== 'answer') return [a, handshake];
-    if (consent && a.answeredBySession === undefined) {
+    if (consent && !hasSession(a.answeredBySession)) {
       yield* closeAnswerNotice(ctx, a.reason ?? '', k);
       continue;
     }
@@ -732,7 +737,7 @@ export function* questionRoute(s: RunState, phase: Phase, q: QuestionResult): Ge
     answer: a.reason ?? '',
     answeredBy: a.answeredBy ?? '',
     takeover,
-    page: a.answeredBySession !== undefined,
+    page: hasSession(a.answeredBySession),
   };
   const spec: TurnSpec = { brief: 'answer', phase, ...answer };
   if (!takeover) return yield* nextTurn(s, phase, spec);
