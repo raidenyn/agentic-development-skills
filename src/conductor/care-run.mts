@@ -1,4 +1,4 @@
-import { newCareState, seedTried, decideCare } from './lib/care.mts';
+import { newCareState, seedTried, decideCare, unresolvedChecks } from './lib/care.mts';
 import { careWrite } from './lib/care-writes.mts';
 import { holdChannel, TAKEN_OVER } from './lib/claim.mts';
 import { boardOurs, notify } from './lib/owner.mts';
@@ -68,10 +68,22 @@ function addUnique(list: string[], value: string): void {
   if (!list.includes(value)) list.push(value);
 }
 
+/** Marks the early wait's head instant only when this read still has a required check pending or unreported. */
+function settleEarlyChecks(state: CareState, read: CareRead): void {
+  const early = state.earlyChecks;
+  if (early === null) return;
+  state.earlyChecks = null;
+  if (early === read.head && unresolvedChecks(read, state)) addUnique(state.instantWait, early);
+}
+
 /** Records what the round's read changed: the first head tried, a thread's auto-merge turn, and the update wait. */
 function applyRead(ctx: CareCtx, n: number, read: CareRound): void {
   if (ctx.updateWait !== null && (read.state !== 'open' || read.head !== ctx.updateWait.head)) ctx.updateWait = null;
-  if (read.state !== 'open') return;
+  if (read.state !== 'open') {
+    ctx.state.earlyChecks = null;
+    return;
+  }
+  settleEarlyChecks(ctx.state, read);
   if (n === 1) seedTried(read, ctx.state, ctx.head);
   const turn = ctx.autoMergeTurn;
   if (turn !== null && turn.round === n && read.head === turn.head && !read.autoMerge) {
@@ -214,7 +226,7 @@ function* careChecks(
       until: 'checks',
       timeout: CARE_CHECKS_TIMEOUT,
     });
-    if (standing !== null && standing.checks === 'pending') addUnique(state.instantWait, read.head);
+    if (standing !== null) state.earlyChecks = read.head;
     return null;
   }
   if (waitKind === 'short') state.shortWaits[read.head] = (state.shortWaits[read.head] ?? 0) + 1;

@@ -134,7 +134,7 @@ interface CareItem { kind: CareKind; key: string; text: string }   // text: one 
 interface CareState {
   handled: Record<string, number>;   // key -> care turns that returned done
   armTried: string[]; updateTried: string[]; reviewerTried: boolean; notified: string[];
-  shortWaits: Record<string, number>; instantWait: string[]; lastTurnEnded: string | null;
+  shortWaits: Record<string, number>; instantWait: string[]; earlyChecks: string | null; lastTurnEnded: string | null;
 }
 newCareState(): CareState
 seedTried(read: CareRead, s: CareState, head: string): void         // first round: arms `head` as tried only when it is covered
@@ -177,9 +177,11 @@ The calls are those of design D5. The fresh read is `gh pr view` with state, hea
 
 **Interfaces (produces):** `careLoop(s: RunState, pr: PrRef, head: string): Generator<Op, RunEnd, unknown>`.
 
-Step names of round `n`: `care-<n>` (reads, decides and writes the mark of what follows), then one of `care-<n>-auto-off`, `-update`, `-arm`, `-reviewer`, `-checks` (`prWait` with no `waiting`), `-wait`, `-notice-<i>`, or a turn. `care-<n>` returns `{ read, action }`; the handled keys and tried heads live in a `CareState` built from those values and the write outcomes, so a replay rebuilds it. The mark is `checks` before `-checks`, `care` otherwise, and is removed by the guard step of a care turn and by `care-<n>-unmark` before the question `ask-<q>` about auto-merge. After an accepted `update` the run waits 2 minutes on `<run id>/care` while the next read still shows the old head, at most five times; this wait comes before a new update, arm or reviewer on that old head. A `-checks` wait that returns early with a check still pending (`standing.checks === 'pending'`) puts the head into `instantWait`, since a required check is still pending on that head; a `null` standing is the limit, and a `passing`, `failing` or `none` standing adds nothing. The step `care-<n>-turn-end` after each care turn returns the clock's time, which becomes `lastTurnEnded`.
+Step names of round `n`: `care-<n>` (reads, decides and writes the mark of what follows), then one of `care-<n>-auto-off`, `-update`, `-arm`, `-reviewer`, `-checks` (`prWait` with no `waiting`), `-wait`, `-notice-<i>`, or a turn. `care-<n>` returns `{ read, action }`; the handled keys and tried heads live in a `CareState` built from those values and the write outcomes, so a replay rebuilds it. The mark is `checks` before `-checks`, `care` otherwise, and is removed by the guard step of a care turn and by `care-<n>-unmark` before the question `ask-<q>` about auto-merge. After an accepted `update` the run waits 2 minutes on `<run id>/care` while the next read still shows the old head, at most five times; this wait comes before a new update, arm or reviewer on that old head. A `-checks` wait that returns early (a non-null standing) remembers its head in `earlyChecks`; the next read puts that head into `instantWait` only if it still has a required check pending or unreported (`unresolvedChecks`), since a required check is still pending on it. A `null` standing is the limit and marks nothing; a `passing`, `failing` or `none` standing followed by a read with no pending check marks nothing, while one followed by a read still pending waits on care. The step `care-<n>-turn-end` after each care turn returns the clock's time, which becomes `lastTurnEnded`.
 
 `restartModelHeld` and the reswitch of the apply turn do not apply to the phase `care`. For a restart in `implement` or `care`, `restart-model-<t>` writes `modelSettled: true` into the run record when the model is unchanged after the apply turn. A replayed first guard of a run with that mark compares no model: it passes the model recorded at the launch as the current one.
+
+Every guard of a turn in care — the care turn's own, the question guard's, and the answer, continue and record-only takeover turns' — passes the thread's confirmed or launch model (`s.confirmed ?? s.launchModel`) as the guard's `fixedModel`, so a changed or unresolvable `model.implement` neither switches the thread nor ends the run.
 
 A merged pull request settles a restarted run in every resume phase: `failed()` looks for it when `phase-implement` or `phase-care` is done, and `restartPlanTurn` settles on `merged` as `restartApplyTurn` does.
 

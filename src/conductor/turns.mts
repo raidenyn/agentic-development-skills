@@ -413,15 +413,20 @@ export function* turnResult(s: RunState, phase: Phase, out: AgentOutcome<unknown
   return result.ok ? result.value : yield* stopRun(s.runId, `${result.reason}${at}`, 'turn-failed');
 }
 
+/** The thread's confirmed or launch model for a care guard; other phases resolve their model as before. */
+const fixedForCare = (s: RunState, phase: Phase): Resolved | undefined =>
+  phase === 'care' ? (s.confirmed ?? s.launchModel ?? undefined) : undefined;
+
 /** `guard-<t>-<g>`, then turn `t` in the run's thread: its raw outcome, or the guard's end (merged settles). */
 export function* guardedTurn(
   s: RunState,
   spec: TurnSpec,
   guardCode: StopCode = 'guard',
   holdModel = true,
+  fixedModel?: Resolved,
 ): Generator<Op, AgentOutcome<unknown> | RunEnd, unknown> {
   s.turn += 1;
-  const g = yield* guardTurn(s, spec);
+  const g = yield* guardTurn(s, spec, fixedModel === undefined ? {} : { fixedModel });
   if (g.kind === 'merged') return yield* settle(s, g.url, g.number, null);
   if (g.kind === 'taken-over') return yield* stopRun(s.runId, TAKEN_OVER, 'takeover');
   if (g.kind !== 'turn') return yield* stopRun(s.runId, guardStop(g), guardCode);
@@ -440,7 +445,7 @@ export function* guardedTurn(
 
 /** The next turn and its validated result, or the end of the run. */
 export function* nextTurn(s: RunState, phase: Phase, spec: TurnSpec): Generator<Op, Routed, unknown> {
-  const out = yield* guardedTurn(s, spec, 'guard', phase !== 'care');
+  const out = yield* guardedTurn(s, spec, 'guard', phase !== 'care', fixedForCare(s, phase));
   return turnEnded(out) ? out : yield* turnResult(s, phase, out);
 }
 
@@ -682,11 +687,17 @@ function* questionGuard(
     const name = g === 1 ? `guard-question-${n}` : `guard-question-${n}-${g}`;
     const done = [...s.done];
     const outcome = yield* step(name, async (io) =>
-      turnGuard(s.deps, s.facts!, done, briefBase(s), spec, { ledger: await readLedger(io.store, s.runId) }, null, {
-        io,
-        runId: s.runId,
-        seen: seenOf(s),
-      }),
+      turnGuard(
+        s.deps,
+        s.facts!,
+        done,
+        briefBase(s),
+        spec,
+        { ledger: await readLedger(io.store, s.runId) },
+        null,
+        { io, runId: s.runId, seen: seenOf(s) },
+        fixedForCare(s, phase),
+      ),
     );
     if (outcome.kind !== 'hold') return outcome;
     yield* wait({
@@ -725,7 +736,7 @@ export function* questionRoute(s: RunState, phase: Phase, q: QuestionResult): Ge
   };
   const spec: TurnSpec = { brief: 'answer', phase, ...answer };
   if (!takeover) return yield* nextTurn(s, phase, spec);
-  const out = yield* guardedTurn(s, spec, 'takeover', phase !== 'care');
+  const out = yield* guardedTurn(s, spec, 'takeover', phase !== 'care', fixedForCare(s, phase));
   return turnEnded(out) ? out : yield* stopRun(s.runId, TAKEN_OVER, 'takeover');
 }
 

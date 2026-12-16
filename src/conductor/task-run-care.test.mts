@@ -160,23 +160,27 @@ test('Required check not reported: no turn for a draft and a wait on care', asyn
 });
 
 test('Wait returns at once: the next wait for that head is on care', async () => {
-  const w = careWorld(cared());
-  w.state.branchProtection.main = ['slow'];
-  w.state.checks[9] = PENDING_CHECKS;
-  const d = await driveWorld(
-    w,
-    script({ prWait: { 'care-1-checks': OPEN_PENDING }, wait: { 'care-2-wait': null }, until: 'care-3' }),
-  );
-  assert.deepEqual(d.names, [...CARED, 'care-1', 'care-1-checks', 'care-2', 'care-2-wait']);
-  const checks = opNamed(d, 'care-1-checks');
-  assert.ok(checks?.op === 'prWait');
-  assert.equal(checks.until, 'checks');
-  assert.equal(checks.timeout, '10 minutes');
-  assert.equal('waiting' in checks, false);
-  const w2 = opNamed(d, 'care-2-wait');
-  assert.ok(w2?.op === 'wait');
-  assert.equal(w2.channel, `${RUN_ID}/care`);
-  assert.equal(w2.timeout, '2 minutes');
+  for (const checks of ['passing', 'failing'] as const) {
+    const w = careWorld(cared());
+    w.state.branchProtection.main = ['slow'];
+    w.state.checks[9] = PENDING_CHECKS;
+    const standing: Standing = { state: 'open', checks, url: PR_URL };
+    const d = await driveWorld(
+      w,
+      script({ prWait: { 'care-1-checks': standing }, wait: { 'care-2-wait': null }, until: 'care-3' }),
+    );
+    assert.deepEqual(d.names, [...CARED, 'care-1', 'care-1-checks', 'care-2', 'care-2-wait'], checks);
+    const pr = opNamed(d, 'care-1-checks');
+    assert.ok(pr?.op === 'prWait', checks);
+    assert.equal(pr.until, 'checks', checks);
+    assert.equal(pr.timeout, '10 minutes', checks);
+    assert.equal('waiting' in pr, false, checks);
+    const w2 = opNamed(d, 'care-2-wait');
+    assert.ok(w2?.op === 'wait', checks);
+    assert.equal(w2.channel, `${RUN_ID}/care`, checks);
+    assert.equal(w2.timeout, '2 minutes', checks);
+    assert.equal(opNamed(d, 'care-2-checks'), undefined, checks);
+  }
 });
 const OPEN_PENDING: Standing = { state: 'open', checks: 'pending', url: PR_URL };
 
@@ -401,6 +405,110 @@ test('a question and a waiting inside a care turn come back in the phase care', 
   assert.ok(t4?.op === 'agent' && t5?.op === 'agent');
   assert.ok(t4.brief.includes('{"kind":"done","phase":"care"'), t4.brief);
   assert.ok(t5.brief.includes('{"kind":"done","phase":"care"'), t5.brief);
+});
+
+test('a question in care with an unresolvable implement model still asks and gives the answer turn', async () => {
+  const w = careWorld(cared());
+  w.state.branchProtection.main = ['fail'];
+  w.state.checks[9] = FAILING_CHECKS;
+  addHook(w, 'readme-node', (s) => {
+    if (s.item.fields.runPhase?.name !== 'care') return;
+    s.readme = s.readme.replace(
+      'model.implement: claudeAgent/claude-opus-5-5#high',
+      'model.implement: claudeAgent/claude-missing-9-9#high',
+    );
+  });
+  const question: AgentOutcome<unknown> = {
+    outcome: 'done',
+    value: { kind: 'question', text: 'Which name?' },
+    thread: { id: THREAD },
+    threadId: THREAD,
+  };
+  const answer: AskAnswer = { choice: 'answer', reason: 'greet', answeredBy: 'o' };
+  const d = await driveWorld(
+    w,
+    script({
+      agent: { 'turn-3': question, 'turn-4': careDone() },
+      ask: { 'ask-1': answer },
+      until: 'care-2',
+    }),
+  );
+  assert.ok(d.names.includes('guard-question-1'), d.names.join(';'));
+  assert.ok(d.names.includes('guard-4-1'), d.names.join(';'));
+  assert.ok(d.names.includes('turn-4'), d.names.join(';'));
+  assert.equal(d.names.includes('stop-record'), false, d.names.join(';'));
+  assert.equal(d.end, null);
+  const turn = opNamed(d, 'turn-4');
+  assert.ok(turn?.op === 'agent');
+  assert.ok(turn.brief.includes('The owner answered the question of this run.'), turn.brief);
+  assert.deepEqual(turn.thread, planDone().thread);
+});
+
+test('a waiting in care with an unresolvable implement model still gives the continue turn', async () => {
+  const w = careWorld(cared());
+  w.state.branchProtection.main = ['fail'];
+  w.state.checks[9] = FAILING_CHECKS;
+  addHook(w, 'readme-node', (s) => {
+    if (s.item.fields.runPhase?.name !== 'care') return;
+    s.readme = s.readme.replace(
+      'model.implement: claudeAgent/claude-opus-5-5#high',
+      'model.implement: claudeAgent/claude-missing-9-9#high',
+    );
+  });
+  const waiting: AgentOutcome<unknown> = {
+    outcome: 'done',
+    value: { kind: 'waiting', for: 'the test run' },
+    thread: { id: THREAD },
+    threadId: THREAD,
+  };
+  const d = await driveWorld(
+    w,
+    script({
+      agent: { 'turn-3': waiting, 'turn-4': careDone() },
+      wait: { 'wait-3-1': { ok: true } },
+      until: 'care-2',
+    }),
+  );
+  assert.ok(d.names.includes('wait-3-1'), d.names.join(';'));
+  assert.ok(d.names.includes('guard-4-1'), d.names.join(';'));
+  assert.ok(d.names.includes('turn-4'), d.names.join(';'));
+  assert.equal(d.names.includes('stop-record'), false, d.names.join(';'));
+  assert.equal(d.end, null);
+  const turn = opNamed(d, 'turn-4');
+  assert.ok(turn?.op === 'agent');
+  assert.ok(turn.brief.includes('What this run waited for has ended.'), turn.brief);
+  assert.deepEqual(turn.thread, planDone().thread);
+});
+
+test('a take over answer in care with an unresolvable implement model still gives the record-only turn', async () => {
+  const w = careWorld(cared());
+  w.state.branchProtection.main = ['fail'];
+  w.state.checks[9] = FAILING_CHECKS;
+  addHook(w, 'readme-node', (s) => {
+    if (s.item.fields.runPhase?.name !== 'care') return;
+    s.readme = s.readme.replace(
+      'model.implement: claudeAgent/claude-opus-5-5#high',
+      'model.implement: claudeAgent/claude-missing-9-9#high',
+    );
+  });
+  const question: AgentOutcome<unknown> = {
+    outcome: 'done',
+    value: { kind: 'question', text: 'Which name?' },
+    thread: { id: THREAD },
+    threadId: THREAD,
+  };
+  const d = await driveWorld(
+    w,
+    script({
+      agent: { 'turn-3': question, 'turn-4': careDone() },
+      ask: { 'ask-1': { choice: 'take over' } },
+    }),
+  );
+  assert.ok(d.names.includes('guard-question-1'), d.names.join(';'));
+  assert.ok(d.names.includes('guard-4-1'), d.names.join(';'));
+  assert.ok(d.names.includes('turn-4'), d.names.join(';'));
+  assert.equal(stopped(d), 'taken over by the owner');
+  assert.equal((await readRecord(w.keys, RUN_ID))?.stopCode, 'takeover');
 });
 
 test('refused auto-off asks with go on and stop, and stop ends with owner-stop', async () => {
@@ -649,25 +757,36 @@ test('a check-2 branch read that finds the branch gone stops the run', async () 
 
 const armKey = 'care-2-arm';
 
-test('Wait returns at once with no check pending: the next wait is the pull request wait again', async () => {
+test('Wait returns at once with no check pending on the next read: the head is not marked instant', async () => {
   for (const checks of ['failing', 'passing'] as const) {
     const w = careWorld(cared());
     w.state.branchProtection.main = ['slow'];
     w.state.checks[9] = PENDING_CHECKS;
+    afterRead(w, 1, (s) => {
+      s.checks[9] = [{ bucket: 'pass', name: 'slow', state: 'SUCCESS' }];
+    });
+    afterRead(w, 2, (s) => {
+      s.checks[9] = PENDING_CHECKS;
+    });
     const standing: Standing = { state: 'open', checks, url: PR_URL };
     const d = await driveWorld(
       w,
       script({
-        prWait: { 'care-1-checks': standing, 'care-2-checks': OPEN_PENDING },
-        until: 'care-3',
+        prWait: { 'care-1-checks': standing, 'care-3-checks': OPEN_PENDING },
+        wait: { 'care-2-wait': null },
+        until: 'care-4',
       }),
     );
-    assert.deepEqual(d.names, [...CARED, 'care-1', 'care-1-checks', 'care-2', 'care-2-checks'], checks);
-    const next = opNamed(d, 'care-2-checks');
+    assert.deepEqual(
+      d.names,
+      [...CARED, 'care-1', 'care-1-checks', 'care-2', 'care-2-wait', 'care-3', 'care-3-checks'],
+      checks,
+    );
+    const next = opNamed(d, 'care-3-checks');
     assert.ok(next?.op === 'prWait', checks);
     assert.equal(next.until, 'checks', checks);
     assert.equal(next.timeout, '10 minutes', checks);
-    assert.equal(opNamed(d, 'care-2-wait'), undefined, checks);
+    assert.equal(opNamed(d, 'care-3-wait'), undefined, checks);
   }
 });
 

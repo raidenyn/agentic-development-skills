@@ -1636,6 +1636,8 @@ export interface CareState {
   shortWaits: Record<string, number>;
   /** Heads whose pull request checks wait returned early with a required check still pending. */
   instantWait: string[];
+  /** Head whose checks wait returned early, checked against the next read before marking `instantWait`. */
+  earlyChecks: string | null;
   /** When the last care turn ended, ISO, or null. */
   lastTurnEnded: string | null;
 }

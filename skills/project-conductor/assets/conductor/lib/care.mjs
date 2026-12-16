@@ -20,6 +20,7 @@ export function newCareState() {
     notified: [],
     shortWaits: {},
     instantWait: [],
+    earlyChecks: null,
     lastTurnEnded: null,
   };
 }
@@ -170,7 +171,7 @@ function turnRow(_read, s, open) {
 }
 
 // Any required check pending or unreported: a handled failure must not hide a pending check from row 4.
-function unresolvedChecks(read, s) {
+export function unresolvedChecks(read, s) {
   if (countedChecks(read).some((check) => resultStatus(check, read, s) === 'pending')) return true;
   return requiredNames(read).some((name) => !read.checks.some((check) => check.name === name));
 }
