@@ -61,7 +61,7 @@ Source: criteria
 - Review mode: per-artifact.
 - The change shares the branch and pull request of the Superspec update to b75471c, which introduced the markers this repository's guard must read.
 
-- At the head review the owner chose to ship this change alone: the Superspec update to b75471c was reverted from the pull request and follows with #195.
+- The issue holds Superspec's restructuring until this bridge is released. The owner keeps the Superspec update to b75471c in this pull request; the skill and spec references it breaks follow with #195.
 
 ## Open Questions
 
