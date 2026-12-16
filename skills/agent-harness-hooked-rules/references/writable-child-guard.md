@@ -23,8 +23,12 @@ the handler.
 | Role | Which starts | Denied |
 | --- | --- | --- |
 | `search` | Claude Code `Explore`, `Plan`, `claude-code-guide`, `web-fetch`; an agent file (`<repo>/.claude/agents/<type>.md`, else `~/.claude/agents/<type>.md`) whose `tools` names none of `Edit`, `Write`, `MultiEdit`, `NotebookEdit`, or whose `disallowedTools` names all four; OpenCode `explore`, or an agent whose definition denies edits (`permission.edit: "deny"`, or `tools` turning `edit`, `write` and `patch` off) | never by this guard, never recorded (in a conductor run the foreground check denies a background start first; see SKILL.md, Conductor phase stop) |
-| `review` | `claude -p … --permission-mode plan`; `opencode run --agent <a>` where `OPENCODE_CONFIG_CONTENT` in the same segment sets `agent.<a>.permission.edit` to `"deny"` | while a `writer` is open |
-| `writer` | every other start: a fork, a plugin type, an unknown type, an unreadable definition, `claude -p` without plan mode | while a `writer` or `review` is open |
+| `review` | `claude -p … --permission-mode plan`; `opencode run --agent <a>` where `OPENCODE_CONFIG_CONTENT` in the same segment sets `agent.<a>.permission.edit` to `"deny"`; a subagent call marked `<!-- superspec:child-role=reviewer-docs -->` or `<!-- superspec:child-role=reviewer-implementation -->` | while a `writer` is open |
+| `writer` | every other start: a fork, a plugin type, an unknown type, an unreadable definition, `claude -p` without plan mode; a subagent call marked `<!-- superspec:child-role=writer -->` | while a `writer` or `review` is open |
+
+A marker is the first non-whitespace line of an in-session subagent call's `prompt`, exact (trailing
+whitespace aside). It wins over the in-session agent rules of the `search` and `writer` rows, never over
+a shell call's role; a continued child keeps its recorded role.
 
 A shell call with several child segments takes the strongest role. From the root, every open entry of
 the session counts. From a subagent, only the entries that subagent started count, so a writer's own
@@ -106,5 +110,6 @@ and adds the notice.
 - A child inside a masked string is not seen: `bash -c '…'`, `sh -c '…'`, `eval '…'`, a `case` arm. A
   heredoc fed to `bash` or `sh` is handled.
 - OpenCode `explore` is trusted as a search though it can write.
+- A role marker is trusted: a writable agent started with a reviewer marker counts as `review`.
 - Two custom read-only agents without a `tools` list count as writers and may deny each other.
 - A failed OpenCode call drops the fail-open notice, since a failed start ran nothing.

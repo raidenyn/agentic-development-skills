@@ -26,6 +26,12 @@ const SUBAGENT_TOOLS: Record<string, readonly string[]> = {
 };
 const CLAUDE_SEARCH_TYPES = new Set(['Explore', 'Plan', 'claude-code-guide', 'web-fetch']);
 const EDIT_TOOLS = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'];
+// The markers are the Superspec child-role markers of raidenyn/superspec.
+const MARKER_ROLES = new Map<string, ChildRole>([
+  ['<!-- superspec:child-role=reviewer-docs -->', 'review'],
+  ['<!-- superspec:child-role=reviewer-implementation -->', 'review'],
+  ['<!-- superspec:child-role=writer -->', 'writer'],
+]);
 // An agent name that is a plain file name: no path, no plugin prefix (`plug:agent`), no leading dot.
 const SAFE_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/;
 // The leading words the shipped gate patterns step over before the program.
@@ -72,8 +78,15 @@ export function classifyChild(
   if (!isChildTool(event)) return null;
   const input = tool.input ?? {};
   const role =
-    event.host === 'opencode' ? opencodeAgentRole(input, repoRoot, home) : claudeAgentRole(input, repoRoot, home);
+    markedRole(input) ??
+    (event.host === 'opencode' ? opencodeAgentRole(input, repoRoot, home) : claudeAgentRole(input, repoRoot, home));
   return { role, tool: tool.name, ampersand: false };
+}
+
+// The role a subagent prompt declares on its first non-whitespace line; null when it declares none.
+function markedRole(input: Record<string, unknown>): ChildRole | null {
+  if (typeof input.prompt !== 'string') return null;
+  return MARKER_ROLES.get(input.prompt.trimStart().split('\n', 1)[0]!.trimEnd()) ?? null;
 }
 
 function shellStart(event: EventPayload, tool: string): ChildStart | null {

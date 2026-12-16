@@ -306,3 +306,53 @@ test('an OpenCode continuation of a known child wins over its agent', () => {
     ampersand: false,
   });
 });
+
+// --- Superspec role markers ---
+
+const DOCS = '<!-- superspec:child-role=reviewer-docs -->';
+const IMPL = '<!-- superspec:child-role=reviewer-implementation -->';
+const FIXER = '<!-- superspec:child-role=writer -->';
+const claude = (prompt: unknown, type = 'general-purpose') => claudeCall({ subagent_type: type, prompt });
+const opencode = (prompt: unknown, agent = 'general') => opencodeCall({ agent, prompt });
+
+test('a marked subagent call takes the marker role on both hosts', () => {
+  for (const marker of [DOCS, IMPL]) {
+    assert.equal(roleOf(claude(`${marker}\nreview`)), 'review');
+    assert.equal(roleOf(opencode(`${marker}\nreview`)), 'review');
+  }
+  assert.equal(roleOf(claude(`${DOCS}\nreview`, 'Explore')), 'review');
+  assert.equal(roleOf(claude(`${FIXER}\nfix`, 'Explore')), 'writer');
+  assert.equal(roleOf(opencode(`${FIXER}\nfix`, 'explore')), 'writer');
+  assert.equal(roleOf(claude(`\n  \r\n${IMPL}  \r\nreview`)), 'review');
+  const repo = tempDir();
+  writeFile(join(repo, '.claude', 'agents', 'reader.md'), '---\ntools: Read, Grep\n---\n');
+  assert.equal(roleOf(claude(`${DOCS}\nreview`, 'reader'), repo), 'review');
+});
+
+test('anything but the exact first line leaves the host rules', () => {
+  const other = [
+    `review this\n${DOCS}`,
+    `x ${DOCS}`,
+    `${DOCS} x`,
+    '<!-- superspec:child-role=reviewer -->',
+    'constructor',
+    undefined,
+    7,
+  ];
+  for (const prompt of other) {
+    assert.equal(roleOf(claude(prompt)), 'writer');
+    assert.equal(roleOf(claude(prompt, 'Explore')), 'search');
+    assert.equal(roleOf(opencode(prompt)), 'writer');
+  }
+});
+
+test('a marker starts no child and changes no shell or continued role', () => {
+  for (const isolation of ['worktree', 'remote']) {
+    assert.equal(classify(claudeCall({ isolation, prompt: DOCS })), null);
+  }
+  assert.equal(classify(claudeCall({ to: 'x', message: DOCS, prompt: DOCS }, 'SendMessage')), null);
+  assert.equal(roleOf(shellCall(`claude -p "${DOCS}" --permission-mode acceptEdits`)), 'writer');
+  const known: KnownChild[] = [{ id: 'c1', role: 'writer' }];
+  assert.equal(classify(opencodeCall({ sessionID: 'c1', prompt: DOCS }), known)?.role, 'writer');
+  assert.equal(classify(opencodeCall({ sessionID: 'c2', prompt: DOCS }), known)?.role, 'review');
+});
