@@ -131,7 +131,7 @@ The change is archived by now, so `openspec instructions finalize --change <name
 - **The auto-merge check**, before item 1: read auto-merge with the second command below. When it is on and the pull request's current head is not covered ([A covered head](#a-covered-head)) (someone else pushed, or an earlier attempt armed it), turn it off now. A stopped head is not covered, so the stop's question never leaves it armed. A read that prints nothing counts as on for a head it cannot check, whatever the body says: turn auto-merge off, and hand nothing off on that read. `MERGED` or `CLOSED` is route 1.
 - **Off before every push.** Turn it off before the first push of the turn, unless it already reads `off`; it then stays off through the fix, the head review and the push of its listings.
 - **On only at item 4.** A head for which auto-merge was turned off counts as not tried, also when an earlier turn ended before its push and the head is the same.
-- **On a head review stop** auto-merge stays off. Step 9's draft-only clauses ("keep the PR a draft" on a stop) read in care as "the PR stays ready and auto-merge stays off".
+- **On a head review stop** auto-merge stays off. The head review's draft-only clauses ("keep the PR a draft" on a stop) read in care as "the PR stays ready and auto-merge stays off".
 
 Turn it off and read it back with:
 

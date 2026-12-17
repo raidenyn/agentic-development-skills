@@ -229,9 +229,9 @@ and `installed` and keeps `source` and `ref`.
 
 ## Reminder
 
-The reminder only points: to `openspec instructions <step> --change <name>`, to `finalize` or its
-`entrypoints/ship-resume.md` entry in the schema copy after archive, and to `openspec/decision-policy.md`. Copy the
-template unchanged; never add a rule to it.
+The reminder only points: to `openspec instructions <step> --change <name>`, to
+`entrypoints/ship-resume.md` in the schema copy after archive when present, else to `finalize` in it, and to
+`openspec/decision-policy.md`. Copy the template unchanged; never add a rule to it.
 
 **With the hooked-rules handler** (`test -f .agents/harness/hooked-rules/cli.mjs`):
 
@@ -310,7 +310,8 @@ Ask the agent harness to run these OpenSpec 2 skills; they are not shell command
 | Verify the implementation against the specs | `openspec-verify-change` |
 
 Finalize does the ship flow: merge back, sync, archive, draft pull request, then monitoring to merge. There is no
-separate archive step. Once `finalize.md` exists, tell the agent to follow the `finalize` instruction in
+separate archive step. Once `finalize.md` exists, tell the agent to follow
+`openspec/schemas/superspec/entrypoints/ship-resume.md` when present, else reread `finalize` in
 `openspec/schemas/superspec/schema.yaml`.
 
 After brainstorm the decision policy file decides; before it, questions belong in brainstorm. Required: Superpowers 7.0.2 and `gh`, signed in for the pull request; other versions are unchecked.

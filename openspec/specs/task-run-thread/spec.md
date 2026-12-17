@@ -1149,7 +1149,7 @@ In a conductor run, where this spec or finalize asks for a `Head review: ` line 
 - **THEN** the head is not covered
 
 ### Requirement: Workflow run: care turns
-A care message of the run SHALL start a care turn in the same thread. The thread SHALL set `handoff` to null, reread `finalize`, bring its worktree to the branch's remote head before any other work, and then handle every case the message names by the items of "Care turn", with these differences:
+A care message of the run SHALL start a care turn in the same thread. The thread SHALL set `handoff` to null, follow `openspec/schemas/superspec/entrypoints/ship-resume.md` when present, else reread `finalize` in `openspec/schemas/superspec/schema.yaml`, bring its worktree to the branch's remote head before any other work, and then handle every case the message names by the items of "Care turn", with these differences:
 - The worktree is brought up to date by a fast-forward when it has no commit of its own, else by rebasing only its unpushed commits onto the remote head with merges kept. A rebase that conflicts SHALL be aborted and returned as a `question`. The branch SHALL NOT be merged into itself, and no pushed commit SHALL change.
 - The thread SHALL turn auto-merge off, and read it back, before its first push and when it finds it on for a head that is not covered. It SHALL NOT turn it on: the run does.
 - It SHALL write no entry line. The fix attempts and their bound, the ready gate, the head review with its line, and the trust rule for comments hold as written.

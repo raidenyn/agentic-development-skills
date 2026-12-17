@@ -580,7 +580,7 @@ This repository SHALL install `repo-push-verified.md`. It SHALL gate the `git pu
 - **THEN** the push is denied, because `-n` before `git` is not the dry-run flag
 
 ### Requirement: Stop rules in this repository
-This repository's `.agents/harness.json` SHALL switch on `superspec-finalize-pending` and `conductor-phase-open`. The rules at the finalize stop SHALL be `repo-superspec-finalize.md`, which only points to `openspec instructions apply`, and `superspec-reminder.md`, installed by `superspec-setup`. The rule at the conductor stop SHALL be `repo-conductor-run.md`. No rule file SHALL restate a Superspec step.
+This repository's `.agents/harness.json` SHALL switch on `superspec-finalize-pending` and `conductor-phase-open`. The rules at the finalize stop SHALL be `repo-superspec-finalize.md`, which only points to `openspec instructions apply` and, for when every task is ticked and the CLI omits the block, to the top-level `apply:` instruction in `openspec/schemas/superspec/schema.yaml`, and `superspec-reminder.md`, installed by `superspec-setup`. The rule at the conductor stop SHALL be `repo-conductor-run.md`. No rule file SHALL restate a Superspec step.
 
 #### Scenario: Stop in this repository
 - **WHEN** an agent in this repository invoked `openspec-apply-change`, ran `openspec status --change <name>`, wrote that change's `apply.md` and ends its turn with no `finalize.md`

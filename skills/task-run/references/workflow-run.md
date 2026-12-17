@@ -104,7 +104,7 @@ Where the agent's provider does not show a message's role, the `Run:` line, matc
 
 ## Care turns
 
-A care message of the run starts a care turn in the same thread, in the phase `care`. It first sets `handoff` and `question` back to `null` with the reset command of [run-mark.md](run-mark.md), rereads `finalize` in `openspec/schemas/superspec/schema.yaml`, brings its worktree to the branch's remote head before any other work, and then handles every case the message names by the items of [A care turn](care-github.md#a-care-turn), with the differences below. It sends no care report and calls no watch ([No report and no watch](#no-report-and-no-watch)).
+A care message of the run starts a care turn in the same thread, in the phase `care`. It first sets `handoff` and `question` back to `null` with the reset command of [run-mark.md](run-mark.md), follows `openspec/schemas/superspec/entrypoints/ship-resume.md` when present, else rereads `finalize` in `openspec/schemas/superspec/schema.yaml`, brings its worktree to the branch's remote head before any other work, and then handles every case the message names by the items of [A care turn](care-github.md#a-care-turn), with the differences below. It sends no care report and calls no watch ([No report and no watch](#no-report-and-no-watch)).
 
 **The worktree.** Before any other local work, bring the worktree to the remote head with this fence; `branch` is its only input, and it prints `up to date`, `fast-forward`, `rebased` or `conflict`:
 

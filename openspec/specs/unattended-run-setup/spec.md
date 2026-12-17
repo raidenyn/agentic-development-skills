@@ -11,7 +11,7 @@ This repository's `openspec/schemas/superspec/` SHALL be the fork `raidenyn/supe
 
 #### Scenario: Updated copy has the review step
 - **WHEN** `openspec/schemas/superspec/entrypoints/reviewer-selection.md`, `entrypoints/head-review.md`, `entrypoints/breakdown-review.md` and the procedures and rules they link (when present, else `rules/review.md`) and `schema.yaml` are read after the update
-- **THEN** the entry points and the procedures and rules they link have the fork's Review rule, `schema.yaml`'s plan and apply instructions link the fork's Review guard, and `schema.yaml`'s finalize instruction names the head review
+- **THEN** the entry points and the procedures and rules they link have the fork's Review rule, `schema.yaml`'s plan and apply instructions link the fork's Review guard, and `schema.yaml`'s finalize step, through the ship resume procedure it links, names the head review
 
 #### Scenario: Updated copy has the unavailable-reviewer rule
 - **WHEN** the review entry points and the procedures and rules they link (when present, else `rules/review.md`) are read after the update
