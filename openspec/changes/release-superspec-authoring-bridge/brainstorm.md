@@ -89,6 +89,9 @@ Source: criteria
 - D19, D30, A5 and the pull request's `Refs #195` follow Key Decisions above.
 - The lifecycle edit is part of migrate's one commit; update commits it separately, after its own commit and after showing the diff, so update's manifest and undo do not change.
 - Planning reviews (per artifact, opus): proposal 2 rounds, design 3, specs 4, tasks 1, plan 2; each ended on a round with no critical or high finding, its low findings fixed.
+- Apply: tasks 3.1 and 4.1 (one generated config hunk and check runs) were done by the session without their own task review; the whole-branch review covered them.
+- Apply reviews (opus): task reviews 1-4 one round each with no critical or high; whole-branch review 2 rounds, ending with no critical or high.
+- Apply, whole-branch review: one low left open: no test removes only one of the three lines the lifecycle block needs for `kept:`.
 
 ## Open Questions
 
