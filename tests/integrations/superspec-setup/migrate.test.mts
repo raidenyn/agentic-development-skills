@@ -26,6 +26,8 @@ const UPDATE = join(ROOT, 'skills', 'superspec-setup', 'references', 'update.md'
 const DIR = 'openspec/schemas/superspec';
 const STAMP = '.superspec-source.yaml';
 const REPORTS = 'openspec/superspec-updates';
+const CONFIG = 'openspec/config.yaml';
+const CONFIG_TEXT = 'schema: superspec\n';
 
 const cleanups: (() => Promise<void>)[] = [];
 after(async () => {
@@ -166,7 +168,12 @@ async function fixture(options: FixtureOptions = {}): Promise<Fixture> {
   commitAll(fork, 'chore: the fork moves on');
 
   const consumer = await tempRepo({
-    files: { ...baseFiles, 'AGENTS.md': '# repository rules\n', ...(options.consumerFiles ?? {}) },
+    files: {
+      ...baseFiles,
+      'AGENTS.md': '# repository rules\n',
+      [CONFIG]: CONFIG_TEXT,
+      ...(options.consumerFiles ?? {}),
+    },
   });
   cleanups.push(consumer.cleanup);
   if (options.local ?? true) {
@@ -331,6 +338,41 @@ test('apply makes the folder the fork plus a stamp', async () => {
   assert.ok(text.includes(`\nsource: ${f.fork.dir}\n`), 'source is the run source');
   assert.ok(text.includes('\nref: main\n'), 'ref is main');
   assert.ok(text.includes(`\ninstalled: ${readWork(f.consumer, 'date').trim()}\n`), 'installed is the run date');
+});
+
+test('migrate:apply stops without a config', async () => {
+  const f = await fixture();
+  start(f);
+  rmSync(join(f.consumer.dir, CONFIG));
+  stops(run(f.consumer, 'apply'), /openspec\/config\.yaml is missing/);
+  assert.equal(
+    f.consumer.git('status', '--porcelain', '--untracked-files=all', '--', DIR),
+    '',
+    'the folder is unchanged',
+  );
+  assert.equal(existsSync(join(work(f.consumer), 'applied')), false, 'nothing counts as applied');
+});
+
+/** apply, then the lifecycle step's edit of the config, listed in `extra` and recorded. */
+async function registerInConfig(): Promise<Fixture> {
+  const f = await fixture();
+  start(f);
+  ok(run(f.consumer, 'apply'), 'apply');
+  appendFileSync(join(f.consumer.dir, CONFIG), 'lifecycle: {}\n');
+  setExtra(f.consumer, [CONFIG]);
+  ok(run(f.consumer, 'record'), 'record');
+  return f;
+}
+
+test('the migration commit holds the config', async () => {
+  const committed = await registerInConfig();
+  writeReport(committed.consumer);
+  ok(run(committed.consumer, 'commit'), 'commit');
+  assert.match(committed.consumer.git('show', '--name-only', '--format=', 'HEAD'), /^openspec\/config\.yaml$/m);
+
+  const undone = await registerInConfig();
+  ok(run(undone.consumer, 'undo'), 'undo');
+  assert.equal(read(undone.consumer, CONFIG), CONFIG_TEXT, 'undo restores the config');
 });
 
 test('apply and commit refuse a fork file the repository ignores', async () => {

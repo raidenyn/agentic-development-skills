@@ -267,7 +267,7 @@ Applies when `$(git rev-parse --git-dir)/agent-harness/conductor-run.json` exist
 
 ### Independent review model
 
-Settings "Independent review model" is the instruction's `Review model`, never asked. It is the Review rule's choice: the instruction's review sentence, else the run mark's cell, else a separate child on the session's model, so `Review model: none` still reviews.
+Settings "Independent review model" is the instruction's `Review model`, never asked. It is the reviewer selection operation's choice (`openspec/schemas/superspec/entrypoints/reviewer-selection.md` when present, else the Review rule in `openspec/schemas/superspec/rules/review.md`): the instruction's review sentence, else the run mark's cell, else a separate child on the session's model, so `Review model: none` still reviews.
 
 ### How a task is started
 
@@ -279,7 +279,7 @@ Step 3's blocking questions, step 5's overrun choice and any finding for a follo
 
 ### The review
 
-Step 8 "Review the list with the person" is replaced by the independent review, whatever the task count, by the Superspec Review rule (`openspec/schemas/superspec/rules/review.md`) with `Review rounds` rounds and findings classed critical, high or low. A review that cannot run for good, or that ends with a critical or high finding open, is a question, and nothing is published before the answer. The review's records — reviewer, rounds, outcome and open findings — go into the milestone plan's checks in `00-plan.md` and the thread's last message. Step 7's independent review and step 8 are this one review: the "Independent review rounds" setting is the instruction's `Review rounds`, and step 7's ask whether to run one more round or accept your own check, with the self-check fallback, is replaced by the question rule above.
+Step 8 "Review the list with the person" is replaced by the independent review, whatever the task count, through the Superspec breakdown review operation (`openspec/schemas/superspec/entrypoints/breakdown-review.md` when present, else the Superspec Review rule in `openspec/schemas/superspec/rules/review.md`) and the procedures it links, with `Review rounds` rounds and findings classed critical, high or low. A review that cannot run for good, or that ends with a critical or high finding open, is a question, and nothing is published before the answer. The review's records — reviewer, rounds, outcome and open findings — go into the milestone plan's checks in `00-plan.md` and the thread's last message. Step 7's independent review and step 8 are this one review: the "Independent review rounds" setting is the instruction's `Review rounds`, and step 7's ask whether to run one more round or accept your own check, with the self-check fallback, is replaced by the question rule above.
 
 ### Where tasks are kept
 

@@ -68,7 +68,7 @@ for (const { pr, printed } of STATES) {
 
 test('a care turn makes the auto-merge check before the stop guard', async () => {
   const turn = between(await readFile(CARE, 'utf8'), '## A care turn', '## Fix attempts');
-  assertOrder(turn, CHECK, "**Step 9's guard.**");
+  assertOrder(turn, CHECK, '**Head review guard.**');
   assert.doesNotMatch(turn, /never disarmed|auto-merge stays as it is/);
 });
 

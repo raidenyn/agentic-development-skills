@@ -199,6 +199,7 @@ work="$(git rev-parse --absolute-git-dir)/superspec-migrate"
 tab="$(printf '\t')"
 [ -f "$work/plan" ] || stop "run the plan block first"
 [ ! -f "$work/applied" ] || stop "already applied"
+[ -f openspec/config.yaml ] || stop "openspec/config.yaml is missing"
 git diff --quiet "$(cat "$work/head")" HEAD -- "$dir" || stop "a commit changed $dir since the prepare block; start again"
 changed="$(git status --porcelain --untracked-files=all --ignored -- "$dir")" || stop "git status failed"
 [ -z "$changed" ] || stop "$dir changed since the prepare block; start again"
@@ -234,11 +235,12 @@ cp "$work/stamp" "$dir/.superspec-source.yaml" || stop "cannot write the stamp; 
 git status --short --untracked-files=all -- "$dir"
 ```
 
-**Stop if** it prints `stop:`. If a commit changed the copy, start again at prepare. If the owner abandons the
-migration before this block, delete `$work`; if they abandon it after this block and before `record`, run the `record`
-block, then the `undo` block, which needs the manifest `record` writes to restore every path migrate changed. Do not
-add a path the owner was working on to `$work/extra` to get past `record`: `undo` removes an untracked `extra` path and
-restores a tracked one, so that would lose or commit their work.
+**Stop if** it prints `stop:`. If a commit changed the copy, start again at prepare. If `openspec/config.yaml` is
+missing, commit a config (or onboard) first and start again at prepare; never create one and rerun `apply`. If the owner
+abandons the migration before this block, delete `$work`; if they abandon it after this block and before `record`, run
+the `record` block, then the `undo` block, which needs the manifest `record` writes to restore every path migrate
+changed. Do not add a path the owner was working on to `$work/extra` to get past `record`: `undo` removes an untracked
+`extra` path and restores a tracked one, so that would lose or commit their work.
 
 `record` can still refuse after `apply`: an `extra` path was dirty at prepare, the owner kept editing their own file,
 or a path migrate did not write changed. When `record` cannot pass, this manual restore is the only exit. Leave out
@@ -271,7 +273,7 @@ order:
 2. Rewrite a Superspec hooked rule that restates steps, never one that is `kept`. Keep its front matter (`pointer`,
    `skills`, `gates`, `commands`, `stops`), so it still fires at the same moments. Replace the body with only the
    pointer for the moment it fires: before a step, run `openspec instructions <step> --change <name>` and follow it;
-   after archive, reread `finalize` in `openspec/schemas/superspec/schema.yaml`; for a decision, ask or stop, read
+   after archive, follow `openspec/schemas/superspec/entrypoints/ship-resume.md` when present, else reread `finalize` in `openspec/schemas/superspec/schema.yaml`; for a decision, ask or stop, read
    `openspec/decision-policy.md`. It names only when to look again and where, never what a step does. When the
    reminder file step 4 installs or keeps already fires at the same moments (the rule's `skills`, `gates`, `commands`
    and `stops` are within the reminder's), delete the rule instead: the reminder text lives only in the reminder file,
@@ -291,6 +293,10 @@ order:
    line.
 5. Move, rewrite or delete the other rule files where the answers say, and make every file that mentioned the rule
    point to its one home. Update each check that pins a moved, renamed or deleted rule file's path.
+6. After those edits, run [SKILL.md](../SKILL.md) [Lifecycle action](../SKILL.md#lifecycle-action) (follow the link; do
+   not copy it here), with its check. When the block or your hand edit changed `openspec/config.yaml`, list it in
+   `$work/extra`, so it is in the migration commit and its undo. A `dirty:` line is expected when an answer edited the
+   file. Fix a failed check by hand and check again; if it cannot pass, run `record`, then `undo`.
 
 When the edits are done, the whole reminder text is in exactly one file, the reminder step 4 installed or kept; a rule
 step 2 rewrote names only its own pointer and never repeats it, and a rule the reminder already covers was deleted.
@@ -298,17 +304,17 @@ step 2 rewrote names only its own pointer and never repeats it, and a rule the r
 List every path outside `openspec/schemas/superspec/` that this work wrote or changed in `$work/extra`, one repository
 path per line, exactly as `git status` prints it: a rule file an answer edited, moved or deleted,
 `openspec/decision-policy.md`, the reminder, `AGENTS.md`, `.agents/harness.json`, a check updated for a moved, renamed
-or deleted rule file's path.
+or deleted rule file's path, `openspec/config.yaml` (when the lifecycle step changed it).
 Run the `record` block after the owner has seen the edits; it writes the manifest `commit` and `undo` compare against.
 
 ## Record
 
-Before running the block, list every path outside `openspec/schemas/superspec/` that the owner's answers make
-migrate write or change in `$work/extra`, one repository path per line, for example
-`openspec/decision-policy.md`, `AGENTS.md`, `.agents/harness.json`, `.agents/hooked-rules/<name>.md` or a rule file
-an answer edited, moved or deleted. Then run the block. It refuses a path that is unsafe, a symlink, a directory,
-absent and untracked, ignored, dirty at prepare, or not announced; it writes `$work/manifest` and prints the folder's
-status.
+Before running the block, list every path outside `openspec/schemas/superspec/` that the owner's answers make migrate
+write or change in `$work/extra`, one repository path per line, for example `openspec/decision-policy.md`, `AGENTS.md`,
+`.agents/harness.json`, `.agents/hooked-rules/<name>.md`, a rule file an answer edited, moved or deleted, or
+`openspec/config.yaml` (when the lifecycle step changed it). Then run the block. It refuses a path that is unsafe, a
+symlink, a directory, absent and untracked, ignored, dirty at prepare, or not announced; it writes `$work/manifest` and
+prints the folder's status.
 
 ```bash
 # migrate:record
@@ -491,7 +497,7 @@ Every plan entry whose kind is not `unchanged` has a row, and so does every rule
 answer for a rule that was asked, and `-` for a plan row and for a `kept` rule that was left alone. `kept` is an
 additive kind, used by migration alone; a stamped update uses neither it nor `placement`. Below the table, name the
 paths in `$work/extra` that are not a rule's destination with `wrote` or `kept`: the policy, the reminder, the
-`AGENTS.md` pointer block and the `.agents/harness.json` stop.
+`AGENTS.md` pointer block, the `.agents/harness.json` stop and the lifecycle action in `openspec/config.yaml`.
 
 End the report with a `## Differences the replace dropped (local edits and fork changes alike)` section whose body is
 the contents of `$work/dropped.diff` in one diff code block, whole: it holds the fork's changes and the copy's local

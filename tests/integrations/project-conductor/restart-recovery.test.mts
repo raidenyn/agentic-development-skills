@@ -648,7 +648,7 @@ test('a cleared-stop recovery writes one body edit and watches before the report
     route,
     /Open and unarmed: after the guard and its review, resume finalize's Auto-merge rule to arm, then go on from entry step 2/,
   );
-  assert.match(route, /do not return to step 9/);
+  assert.match(route, /do not return to the head review/);
   assert.match(route, /one PR-body edit/);
   assert.match(route, /bare arming line whose.*Head review:.*line names.*items 2 and 3/is);
   assert.match(route, /even when no `Head review stopped` line remains/);
@@ -668,7 +668,7 @@ test('a cleared-stop recovery writes one body edit and watches before the report
   assert.match(careTurn, /call the standing `until: "merged"` watch/);
   assert.match(
     route,
-    /No line:\*\* when the change is archived and the pull request is open and ready, whatever auto-merge shows, do not go back to finalize's step 9/,
+    /No line:\*\* when the change is archived and the pull request is open and ready, whatever auto-merge shows, do not go back to finalize's head review operation/,
   );
   const noLine = route.slice(route.indexOf('- **No line:**'), route.indexOf('- **`arming <sha>` only:**'));
   assert.match(noLine, /whatever auto-merge shows/);
@@ -677,7 +677,7 @@ test('a cleared-stop recovery writes one body edit and watches before the report
   assert.ok(noLine.indexOf('Head review stopped') < noLine.indexOf('items 2 to 4'), noLine);
   assert.match(
     careTurn,
-    /A replacement attempt with no line .* runs items 2 to 4 here rather than finalize's step 9/is,
+    /A replacement attempt with no line .* runs items 2 to 4 here rather than finalize's head review operation/is,
   );
 });
 

@@ -3,8 +3,9 @@
 `openspec/schemas/superspec/` with a `.superspec-source.yaml` stamp is one fork commit plus the repository's edits.
 This mode brings it to the fork's `main` by a three-way merge: base is the stamp's `commit` in the stamp's `source`,
 ours is the repository's copy, theirs is that source's `main`. It asks the owner about every clash, checks that the
-result reads right, reports every change and makes one revertible commit. A copy without a stamp is not updated: it
-needs migration, which [migrate](migrate.md) does.
+result reads right, reports every change and makes one revertible commit; the closing
+[lifecycle step](#9-register-the-lifecycle-action) may add a second one for `openspec/config.yaml`. A copy without a
+stamp is not updated: it needs migration, which [migrate](migrate.md) does.
 
 ## Before you start
 
@@ -15,8 +16,8 @@ needs migration, which [migrate](migrate.md) does.
   use POSIX `sh` features and run under `sh` too. A block prints `stop: <reason>` to stderr and exits 1 when it fails.
 - `$work` below is the `work:` path the prepare block prints. Each block is its own shell call, so write that path
   out in every later command.
-- The blocks write nothing in the repository before step 5. State lives in `$work`, inside `.git`, so it survives the
-  calls and the owner's thinking, and is never committed.
+- The blocks write nothing in the repository before step 5, except step 9 on an up-to-date copy. State lives in
+  `$work`, inside `.git`, so it survives the calls and the owner's thinking, and is never committed.
 
 ## 1. Prepare
 
@@ -71,7 +72,8 @@ echo "report: openspec/superspec-updates/$(cat "$work/date")-$(printf '%s' "$the
 **Stop if** it prints `stop:`; show the line and write nothing.
 
 - `needs migration`: the copy has no stamp. Say to follow references/migrate.md, and write nothing.
-- `already up to date`: the source's `main` is the stamp's commit. Report that and end; there is nothing to update.
+- `already up to date`: the source's `main` is the stamp's commit. Report that there is nothing to update, then go to
+  [step 9](#9-register-the-lifecycle-action) and end there.
 
 ## 2. Merge
 
@@ -526,6 +528,8 @@ diff and report first. If `git add` succeeded and the commit itself failed, run
 refuse the update's own staged changes. If the owner rejects the result, run the undo block; to change an answer, run
 it and start again at prepare.
 
+After the commit, go on with [step 9](#9-register-the-lifecycle-action).
+
 ## Undo
 
 Before the commit, the undo block restores the schema folder, removes the report, keeps other staged work staged and
@@ -596,4 +600,35 @@ rm -rf "$work"
 git status --short
 ```
 
-After the commit, `git revert <commit>`; Git refuses while other changes are staged, so commit or unstage them first.
+After the commit, `git revert <commit>`. When [step 9](#9-register-the-lifecycle-action) committed the lifecycle
+action, revert that commit first, then the update's (newest first). Git refuses while other changes are staged, so
+commit or unstage them first.
+
+## 9. Register the lifecycle action
+
+Run this after the commit block, and also when prepare printed `already up to date`. Run [SKILL.md](../SKILL.md)
+[Lifecycle action](../SKILL.md#lifecycle-action) (follow the link; do not copy it here), with its check.
+
+- The block printed `dirty:`: the file had uncommitted changes before this step. Leave the edit uncommitted and say so;
+  run neither block below, also when the check failed. Report a failed check's output.
+- `openspec/config.yaml` did not change: there is nothing to commit. Report a failed check with its output.
+- It changed: show `git diff -- openspec/config.yaml` and **wait for the owner's approval**. Approved, run the register
+  block, which commits that file alone. On a refusal or a failed check, run the unregister block, which restores it,
+  and report the check's output when it failed.
+
+```bash
+# update:register
+stop() { echo "stop: $*" >&2; exit 1; }
+root="$(git rev-parse --show-toplevel)" && cd "$root" || stop "not inside a git repository"
+git add -- openspec/config.yaml && git commit -q -m "chore: register the Superspec apply-completed action" -- openspec/config.yaml || stop "the commit failed; if git add staged the file, run git restore --staged -- openspec/config.yaml before retrying or running the unregister block"
+git log -1 --stat
+```
+
+```bash
+# update:unregister
+stop() { echo "stop: $*" >&2; exit 1; }
+root="$(git rev-parse --show-toplevel)" && cd "$root" || stop "not inside a git repository"
+git restore -- openspec/config.yaml || stop "cannot restore openspec/config.yaml"
+```
+
+**Stop if** a block prints `stop:`; show the line and ask the owner.

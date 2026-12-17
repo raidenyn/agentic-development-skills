@@ -35,7 +35,8 @@ migrate's plan and the owner's approval.
 The schema is instruction: once installed, every OpenSpec step skill reads it and the agent follows it, more than this
 file steers. Treat the schema and the policy as code you are about to run — read their diff before you commit — and
 install only what you would trust a teammate to follow. Onboard writes files in the repository; it changes no
-machine-wide config and runs no upstream setup script.
+machine-wide config and runs no upstream setup script. The one exception: when the user asks for the machine-wide
+scope, `openspec init --scope global` writes its skills into machine-wide folders.
 
 ## Onboard
 
@@ -58,7 +59,8 @@ git status --porcelain=v1 -z --untracked-files=all --no-renames > "$baseline.z"
 ```
 
 The `tee` saves the baseline inside `.git` and the `.z` copy is its NUL path list; steps 5 and 8 read them later, and
-neither is committed. If the version is 2.x but not 2.2.0, say 2.2.0 is tested and go on. If a workflow is missing,
+neither is committed. If the version is 2.x below 2.3.0, say that 2.3.0 or newer is recommended (2.3.0 tested; the
+[lifecycle action](#lifecycle-action) needs it) and go on. If a workflow is missing,
 stop before `openspec init` (it would leave that workflow's skill out) and show, without running, the commands it
 prints: the current list plus missing names, since `set workflows` replaces the whole list and the fork README's
 eight are the minimum. `set profile custom` appears only when the profile is not `custom`; onboard never changes it:
@@ -78,11 +80,12 @@ echo "openspec config set workflows '[$(printf '%s\n' "$list" | sed 's/^/"/;s/$/
 openspec init --tools claude,opencode --profile custom --scope project --no-animation
 ```
 
-`claude,opencode` is the default; use the user's list instead (`openspec init --help`). `--scope project` writes the
-skills into the repository and leaves machine-wide `~/.agents/skills/` and `~/.claude/skills/` alone; a rerun is clean.
+`claude,opencode` is the default; use the user's list instead (`openspec init --help`). `--scope project`, the default
+and recommendation, writes the skills into the repository; a rerun is clean. When the user asks for machine-wide skills,
+run the command with `--scope global` instead. Report where the skills landed; skills in a machine-wide folder such as
+`~/.agents/skills/` or `~/.claude/skills/` are not a stop.
 
-**Stop if** the command exits non-zero, asks something `--no-animation` cannot answer, or a skill folder appears under
-`~/.agents/skills/` or `~/.claude/skills/` because the scope was ignored. Show the output.
+**Stop if** the command exits non-zero or asks something `--no-animation` cannot answer. Show the output.
 
 ### Step 3: Schema
 
@@ -132,19 +135,22 @@ fi
 
 This replaces an existing `schema:` line or adds one at the top; a failed `sed` never falls through to a second prepend. Keep every other key and comment.
 
-**Stop if** `openspec/config.yaml` is missing after step 2 or the edit fails. Show the file.
+Then run [Lifecycle action](#lifecycle-action), ignoring its `dirty:` line.
+
+**Stop if** `openspec/config.yaml` is missing after step 2, the edit fails, or the lifecycle section says to stop.
+Show the file.
 
 ### Step 5: Checks
 
 ```bash
 openspec schema validate superspec
-for name in $(grep -ohE 'superpowers:[a-z0-9-]+' openspec/schemas/superspec/schema.yaml openspec/schemas/superspec/templates/* | sed 's/^superpowers://' | sort -u); do
-  [ -n "$(find ~/.claude/plugins ~/.config/opencode/skills .claude/skills .agents/skills -path "*/$name/SKILL.md" -print -quit 2>/dev/null)" ] \
+for name in $(grep -rohE 'superpowers:[a-z0-9-]+' openspec/schemas/superspec | sed 's/^superpowers://' | sort -u); do
+  [ -n "$(find ~/.claude/plugins ~/.claude/skills ~/.agents/skills ~/.config/opencode/skills .claude/skills .agents/skills -path "*/$name/SKILL.md" -print -quit 2>/dev/null)" ] \
     || echo "not on disk: superpowers:$name"
 done
 ```
 
-At the time of writing, the fork names seven Superpowers skills. A name passes if it is in your available skill list, or the loop finds its `SKILL.md` in the Claude Code plugin cache, the OpenCode skill folder or a project skill folder.
+At the time of writing, the fork names seven Superpowers skills. A name passes if it is in your available skill list, or the loop finds its `SKILL.md` in the Claude Code plugin cache, the OpenCode skill folder, or a project or machine-wide skill folder.
 The checks cover the schema the repository ends up with, kept or newly installed.
 
 **Stop if** the validator exits non-zero (show its output), or a name is in neither proof. Stop before step 6 and the
@@ -207,6 +213,69 @@ run("git", ["commit", "-m", "feat: add the Superspec schema", "--", ...added], {
 
 **Stop if** `openspec schemas` does not list `superspec`, `openspec validate --all` fails, the commit fails, or you have not shown the status and read the schema and policy diff.
 
+## Lifecycle action
+
+The action tells the OpenSpec skills what to do after the last task: follow the schema copy's
+`entrypoints/apply-completed.md`. It lives in `openspec/config.yaml`. Onboard runs this section in step 4 and ignores
+`dirty:`, because step 8 and its baseline already decide what is committed.
+
+```bash
+# onboard:lifecycle
+stop() { echo "stop: $*" >&2; exit 1; }
+root="$(git rev-parse --show-toplevel)" && cd "$root" || stop "not inside a git repository"
+config=openspec/config.yaml
+[ -f openspec/schemas/superspec/entrypoints/apply-completed.md ] \
+  || { echo "skipped: the schema copy has no entrypoints/apply-completed.md"; exit 0; }
+[ -f "$config" ] || stop "$config is missing"
+changes="$(git status --porcelain --untracked-files=all -- "$config")" || stop "git status failed"
+[ -z "$changes" ] || echo "dirty: $config"
+bom="$(printf '\357\273\277')"
+if grep -Eq "^($bom)?[\"']?lifecycle[\"']?[[:blank:]]*:" "$config"; then
+  grep -q '^ *superspec-apply-completed:' "$config" \
+    && grep -q '^ *- on: change\.apply\.completed[[:space:]]*$' "$config" \
+    && grep -q '^ *action: superspec-apply-completed[[:space:]]*$' "$config" \
+    && { echo "kept: $config"; exit 0; }
+  echo "merge: $config"; exit 0
+fi
+[ -z "$(tail -c1 "$config")" ] || printf '\n' >> "$config" || stop "cannot write $config"
+cat >> "$config" <<'EOF' || stop "cannot write $config"
+lifecycle:
+  actions:
+    superspec-apply-completed:
+      title: Finish Superspec apply
+      description: Write the apply receipt and verify the change
+      instructions: |
+        After the last task, follow `openspec/schemas/superspec/entrypoints/apply-completed.md`.
+  triggers:
+    - on: change.apply.completed
+      action: superspec-apply-completed
+      mode: auto
+EOF
+echo "wrote: $config"
+```
+
+The block prints what it did:
+
+- `skipped:` the schema copy is older and has no entry point. Nothing is written; say why.
+- `dirty:` the config had uncommitted changes before this run. It does not stop.
+- `kept:` the action is registered already. `wrote:` the block was appended.
+- `merge:` the file has its own `lifecycle` key and nothing was written. Edit it by hand: keep every existing key,
+  action and trigger; reuse an action whose id is `superspec-apply-completed` or whose instructions name
+  `entrypoints/apply-completed.md`, else add the action above; and make sure one `change.apply.completed` trigger names
+  it (keep an existing one with its mode; a new one gets `mode: auto`). If nothing needed an edit, report it as kept.
+
+After `kept:`, `merge:` or `wrote:`, verify. On OpenSpec 2.3.0 or newer, run
+`openspec lifecycle actions --at change.apply.completed --json`; it must list an action that is
+`superspec-apply-completed` or names the entry point. Below 2.3.0 the command does not exist: report the action as
+unverified and continue; the closing line of `tasks.md` carries the step. Skills generated by an older `openspec init`
+need `openspec update` before they call lifecycle hooks; say so.
+
+A failed check after `kept:` means the file has the action's lines but no working registration: edit it by hand as
+after `merge:` and check again before stopping.
+
+**Stop if** the block prints `stop:`, or on 2.3.0 or newer the command exits non-zero or lists no such action (after
+`kept:`, still so after that edit). Show the output.
+
 ## Install stamp
 
 A fresh copy carries one extra file, `openspec/schemas/superspec/.superspec-source.yaml`, written in step 3's block
@@ -229,8 +298,9 @@ and `installed` and keeps `source` and `ref`.
 
 ## Reminder
 
-The reminder only points: to `openspec instructions <step> --change <name>`, to `finalize` in the schema copy after
-archive, and to `openspec/decision-policy.md`. Copy the template unchanged; never add a rule to it.
+The reminder only points: to `openspec instructions <step> --change <name>`, to
+`entrypoints/ship-resume.md` in the schema copy after archive when present, else to `finalize` in it, and to
+`openspec/decision-policy.md`. Copy the template unchanged; never add a rule to it.
 
 **With the hooked-rules handler** (`test -f .agents/harness/hooked-rules/cli.mjs`):
 
@@ -275,7 +345,7 @@ a line there already mentions both `openspec instructions` and `openspec/decisio
 if grep -Eq 'openspec instructions.*openspec/decision-policy\.md|openspec/decision-policy\.md.*openspec instructions' AGENTS.md 2>/dev/null; then
   echo "kept: AGENTS.md reminder"
 else
-  printf '\n- Superspec: before each step run `openspec instructions <step> --change <name>` and follow it; after archive reread `finalize` in `openspec/schemas/superspec/schema.yaml`; decide, ask or stop by `openspec/decision-policy.md`.\n' >> AGENTS.md && echo "wrote: AGENTS.md reminder"
+  printf '\n- Superspec: before each step run `openspec instructions <step> --change <name>` and follow it; after archive follow `openspec/schemas/superspec/entrypoints/ship-resume.md` when present, else reread `finalize` in `openspec/schemas/superspec/schema.yaml`; decide, ask or stop by `openspec/decision-policy.md`.\n' >> AGENTS.md && echo "wrote: AGENTS.md reminder"
 fi
 ```
 
@@ -290,7 +360,7 @@ fi
   `.agents/hooked-rules/superspec-reminder.md`. Keep it and say so.
 - Change the machine-wide OpenSpec config. Print the `openspec config set ...` commands for the user and stop; step 1
   is the only place they appear.
-- Run `openspec init` without `--scope project`; it writes machine-wide skill folders.
+- Pick the machine-wide scope (`--scope global`) unless the user asked for it.
 - Commit before showing the status and reading the schema and policy diff, or commit a file onboard did not write.
 - Restate a schema or policy rule in `AGENTS.md`, in the reminder or here. Install pointers; the schema copy and the
   policy file are the single homes.
@@ -309,7 +379,8 @@ Ask the agent harness to run these OpenSpec 2 skills; they are not shell command
 | Verify the implementation against the specs | `openspec-verify-change` |
 
 Finalize does the ship flow: merge back, sync, archive, draft pull request, then monitoring to merge. There is no
-separate archive step. Once `finalize.md` exists, tell the agent to follow the `finalize` instruction in
+separate archive step. Once `finalize.md` exists, tell the agent to follow
+`openspec/schemas/superspec/entrypoints/ship-resume.md` when present, else reread `finalize` in
 `openspec/schemas/superspec/schema.yaml`.
 
 After brainstorm the decision policy file decides; before it, questions belong in brainstorm. Required: Superpowers 7.0.2 and `gh`, signed in for the pull request; other versions are unchecked.
