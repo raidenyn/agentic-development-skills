@@ -1,4 +1,4 @@
-// superspec-setup's update mode (design D1-D7): the seven marked shell blocks of references/update.md,
+// superspec-setup's update mode (design D1-D7): the nine marked shell blocks of references/update.md,
 // run as the skill runs them, from inside a temp consumer repository. The schema folder, the stamp,
 // the fork and every edit are real files and real commits; nothing is mocked but `openspec`.
 import assert from 'node:assert/strict';
@@ -1405,4 +1405,34 @@ test('undo stops when openspec is a symlink', async () => {
   stops(run(consumer, 'undo'), /openspec is not a plain folder/);
   assert.equal(read(consumer, report), '# Superspec update\n\nNo change rows.\n', 'the report is kept');
   assert.equal(read(consumer, `${DIR}/clash.md`), 'OURS\n', 'the applied result is still in place');
+});
+
+// ---- the lifecycle step's commit and restore ---------------------------------------------------------
+
+const CONFIG = 'openspec/config.yaml';
+const REGISTERED = 'schema: superspec\nlifecycle: {}\n';
+
+const withConfig = (): Promise<Fixture> => fixture({ extraBase: { [CONFIG]: 'schema: superspec\n' } });
+
+test('update:register commits the config alone', async () => {
+  const { consumer } = await withConfig();
+  start(consumer);
+  resolveAll(consumer);
+  ok(run(consumer, 'apply'), 'apply');
+  await writeReport(consumer);
+  ok(run(consumer, 'commit'), 'commit');
+  await consumer.write(CONFIG, REGISTERED);
+  await consumer.write('staged', 'staged\n');
+  consumer.git('add', 'staged');
+  ok(run(consumer, 'register'), 'register');
+  assert.equal(consumer.git('log', '-1', '--format=%s').trim(), 'chore: register the Superspec apply-completed action');
+  assert.equal(consumer.git('show', '--name-only', '--format=', 'HEAD').trim(), CONFIG);
+  assert.equal(consumer.git('status', '--porcelain'), 'A  staged\n', 'other staged work stays staged');
+});
+
+test('update:unregister restores the config', async () => {
+  const { consumer } = await withConfig();
+  await consumer.write(CONFIG, REGISTERED);
+  ok(run(consumer, 'unregister'), 'unregister');
+  assert.equal(consumer.git('status', '--porcelain', '--', CONFIG), '');
 });

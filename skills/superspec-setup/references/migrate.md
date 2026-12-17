@@ -199,6 +199,7 @@ work="$(git rev-parse --absolute-git-dir)/superspec-migrate"
 tab="$(printf '\t')"
 [ -f "$work/plan" ] || stop "run the plan block first"
 [ ! -f "$work/applied" ] || stop "already applied"
+[ -f openspec/config.yaml ] || stop "openspec/config.yaml is missing"
 git diff --quiet "$(cat "$work/head")" HEAD -- "$dir" || stop "a commit changed $dir since the prepare block; start again"
 changed="$(git status --porcelain --untracked-files=all --ignored -- "$dir")" || stop "git status failed"
 [ -z "$changed" ] || stop "$dir changed since the prepare block; start again"
@@ -234,7 +235,8 @@ cp "$work/stamp" "$dir/.superspec-source.yaml" || stop "cannot write the stamp; 
 git status --short --untracked-files=all -- "$dir"
 ```
 
-**Stop if** it prints `stop:`. If a commit changed the copy, start again at prepare. If the owner abandons the
+**Stop if** it prints `stop:`. If a commit changed the copy, start again at prepare. If `openspec/config.yaml` is
+missing, commit a config (or onboard) first and start again at prepare; never create one and rerun `apply`. If the owner abandons the
 migration before this block, delete `$work`; if they abandon it after this block and before `record`, run the `record`
 block, then the `undo` block, which needs the manifest `record` writes to restore every path migrate changed. Do not
 add a path the owner was working on to `$work/extra` to get past `record`: `undo` removes an untracked `extra` path and
@@ -291,6 +293,10 @@ order:
    line.
 5. Move, rewrite or delete the other rule files where the answers say, and make every file that mentioned the rule
    point to its one home. Update each check that pins a moved, renamed or deleted rule file's path.
+6. After those edits, run [SKILL.md](../SKILL.md) [Lifecycle action](../SKILL.md#lifecycle-action) (follow the link; do
+   not copy it here), with its check. When the block or your hand edit changed `openspec/config.yaml`, list it in
+   `$work/extra`, so it is in the migration commit and its undo. A `dirty:` line is expected when an answer edited the
+   file. Fix a failed check by hand and check again; if it cannot pass, run `record`, then `undo`.
 
 When the edits are done, the whole reminder text is in exactly one file, the reminder step 4 installed or kept; a rule
 step 2 rewrote names only its own pointer and never repeats it, and a rule the reminder already covers was deleted.
@@ -491,7 +497,7 @@ Every plan entry whose kind is not `unchanged` has a row, and so does every rule
 answer for a rule that was asked, and `-` for a plan row and for a `kept` rule that was left alone. `kept` is an
 additive kind, used by migration alone; a stamped update uses neither it nor `placement`. Below the table, name the
 paths in `$work/extra` that are not a rule's destination with `wrote` or `kept`: the policy, the reminder, the
-`AGENTS.md` pointer block and the `.agents/harness.json` stop.
+`AGENTS.md` pointer block, the `.agents/harness.json` stop and the lifecycle action in `openspec/config.yaml`.
 
 End the report with a `## Differences the replace dropped (local edits and fork changes alike)` section whose body is
 the contents of `$work/dropped.diff` in one diff code block, whole: it holds the fork's changes and the copy's local
