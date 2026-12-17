@@ -17,7 +17,7 @@
 
 ## 4. Checks
 
-- [ ] 4.1 `openspec validate --all`, `node scripts/skills.mts validate`, `claude plugin validate .` and `pnpm run check` pass
+- [x] 4.1 `openspec validate --all`, `node scripts/skills.mts validate`, `claude plugin validate .` and `pnpm run check` pass
 
 After the merge (not tasks of this change): run the manual release workflow, then comment on issue #195 with the merge commit, the pull request and the release tag.
 
