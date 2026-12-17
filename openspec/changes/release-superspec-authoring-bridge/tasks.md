@@ -8,8 +8,8 @@
 
 - [x] 2.1 `SKILL.md`: OpenSpec 2.3.0 wording in step 1, `--scope global` when the user asks (steps 2 and "Before you start", "Do not"), and the Superpowers check's machine-wide search paths; a text test in `tests/integrations/superspec-setup/` pins them
 - [x] 2.2 `SKILL.md`: add the "Lifecycle action" section with the `# onboard:lifecycle` block and its verification, called from step 4; test the block first, for every case design.md lists
-- [ ] 2.3 `references/update.md`: run the lifecycle step after `update:commit` and on an up-to-date copy, with its diff, approval, commit and restore commands; test those commands
-- [ ] 2.4 `references/migrate.md`: run the lifecycle step before `record` with the config in `$work/extra`, add the missing-config stop to `migrate:apply` and its "Stop if"; test both; give the migrate consumer fixture a config
+- [x] 2.3 `references/update.md`: run the lifecycle step after `update:commit` and on an up-to-date copy, with its diff, approval, commit and restore commands; test those commands
+- [x] 2.4 `references/migrate.md`: run the lifecycle step before `record` with the config in `$work/extra`, add the missing-config stop to `migrate:apply` and its "Stop if"; test both; give the migrate consumer fixture a config
 
 ## 3. This repository
 
