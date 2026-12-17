@@ -92,6 +92,7 @@ Source: criteria
 - Apply: tasks 3.1 and 4.1 (one generated config hunk and check runs) were done by the session without their own task review; the whole-branch review covered them.
 - Apply reviews (opus): task reviews 1-4 one round each with no critical or high; whole-branch review 2 rounds, ending with no critical or high.
 - Apply, whole-branch review: one low left open: no test removes only one of the three lines the lifecycle block needs for `kept:`.
+- Finalize: the ship flow (draft PR, archive, head review, auto-merge) was taken as part of the apply request, after saying so in the thread.
 
 ## Open Questions
 
