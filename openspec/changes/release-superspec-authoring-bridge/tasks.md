@@ -13,7 +13,7 @@
 
 ## 3. This repository
 
-- [ ] 3.1 Add the lifecycle block to `openspec/config.yaml`; `openspec lifecycle actions --at change.apply.completed --json` lists `superspec-apply-completed` with mode `auto`
+- [x] 3.1 Add the lifecycle block to `openspec/config.yaml`; `openspec lifecycle actions --at change.apply.completed --json` lists `superspec-apply-completed` with mode `auto`
 
 ## 4. Checks
 
