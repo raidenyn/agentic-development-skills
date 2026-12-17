@@ -110,12 +110,21 @@ test('keeps a registered action', async () => {
 });
 
 const NO_TRIGGER = BLOCK.slice(0, BLOCK.indexOf('  triggers:\n'));
+const without = (line: string): string =>
+  BLOCK.split('\n')
+    .filter((l) => l.trim() !== line)
+    .join('\n');
 const EXISTING = [
   'lifecycle:\n  actions: {}\n',
   '"lifecycle": {}\n',
   'lifecycle\t: {}\n',
   '\uFEFFlifecycle:\n  actions: {}\n',
   NO_TRIGGER,
+  without('superspec-apply-completed:'),
+  without('- on: change.apply.completed'),
+  without('action: superspec-apply-completed'),
+  BLOCK.replace('action: superspec-apply-completed\n', 'action: superspec-apply-completed-old\n'),
+  BLOCK.replace('on: change.apply.completed\n', 'on: change.apply.completed.later\n'),
 ];
 
 for (const shell of ['bash', 'sh']) {
@@ -127,6 +136,13 @@ for (const shell of ['bash', 'sh']) {
     });
   }
 }
+
+test('appends when the three lines sit under no lifecycle key', async () => {
+  const nested = BLOCK.replace('lifecycle:\n', 'notes:\n');
+  const repo = await consumer({ config: nested });
+  assert.deepEqual(lines(repo), [`wrote: ${CONFIG}`]);
+  assert.equal(config(repo), nested + BLOCK);
+});
 
 test('reports a dirty config', async () => {
   const repo = await consumer();

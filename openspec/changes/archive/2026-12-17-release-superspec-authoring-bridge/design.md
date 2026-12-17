@@ -62,8 +62,8 @@ Alternative: retype the patch by hand. Rejected: eleven files apply as tested.
 2. Without `openspec/config.yaml`, stop.
 3. When `git status --porcelain --untracked-files=all -- openspec/config.yaml` shows anything, print `dirty:`; this is
    read before any write and does not stop.
-4. When the file has the lines `superspec-apply-completed:`, `on: change.apply.completed` and
-   `action: superspec-apply-completed`, print `kept:` and write nothing.
+4. When the file has a top-level `lifecycle` key and the lines `superspec-apply-completed:`,
+   `on: change.apply.completed` and `action: superspec-apply-completed` (whole values), print `kept:` and write nothing.
 5. Else, when it has a top-level `lifecycle` key, print `merge:` and write nothing. The agent then edits the block by
    hand: it keeps every existing key, reuses an action whose id is `superspec-apply-completed` or whose instructions
    name `entrypoints/apply-completed.md`, else adds that action, and ensures one `change.apply.completed` trigger

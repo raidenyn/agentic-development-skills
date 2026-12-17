@@ -229,11 +229,14 @@ config=openspec/config.yaml
 [ -f "$config" ] || stop "$config is missing"
 changes="$(git status --porcelain --untracked-files=all -- "$config")" || stop "git status failed"
 [ -z "$changes" ] || echo "dirty: $config"
-if grep -q '^ *superspec-apply-completed:' "$config" \
-  && grep -q '^ *- on: change\.apply\.completed' "$config" \
-  && grep -q '^ *action: superspec-apply-completed' "$config"; then echo "kept: $config"; exit 0; fi
 bom="$(printf '\357\273\277')"
-if grep -Eq "^($bom)?[\"']?lifecycle[\"']?[[:blank:]]*:" "$config"; then echo "merge: $config"; exit 0; fi
+if grep -Eq "^($bom)?[\"']?lifecycle[\"']?[[:blank:]]*:" "$config"; then
+  grep -q '^ *superspec-apply-completed:' "$config" \
+    && grep -q '^ *- on: change\.apply\.completed[[:space:]]*$' "$config" \
+    && grep -q '^ *action: superspec-apply-completed[[:space:]]*$' "$config" \
+    && { echo "kept: $config"; exit 0; }
+  echo "merge: $config"; exit 0
+fi
 [ -z "$(tail -c1 "$config")" ] || printf '\n' >> "$config" || stop "cannot write $config"
 cat >> "$config" <<'EOF' || stop "cannot write $config"
 lifecycle:
