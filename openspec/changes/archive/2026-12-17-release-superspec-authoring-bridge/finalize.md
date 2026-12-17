@@ -10,9 +10,9 @@
 ## Branch state
 - **Branch**: `feat/openspec-ff-issue-195`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-open`
+- **PR URL**: `https://github.com/raidenyn/agentic-development-skills/pull/198`
+- **Archive**: `openspec/changes/archive/2026-12-17-release-superspec-authoring-bridge/`, specs synced: yes
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/agentic-development-skills/t3-00e634dd-9a4e0dd9a72f3873`
