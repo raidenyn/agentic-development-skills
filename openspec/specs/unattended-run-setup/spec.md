@@ -51,3 +51,13 @@ procedural-question row and before the first "In a conductor run" row. "No row f
 #### Scenario: Row present and placed
 - **WHEN** the policy is compared with the `superspec-setup` template
 - **THEN** the unavailable-reviewer row is in both, worded the same, between the procedural-question row and the first "In a conductor run" row
+
+
+### Requirement: Lifecycle action in this repository's config
+This repository's `openspec/config.yaml` SHALL register the lifecycle action `superspec-apply-completed`, whose
+instructions name `openspec/schemas/superspec/entrypoints/apply-completed.md`, on a `change.apply.completed` trigger
+with mode `auto`.
+
+#### Scenario: Action listed
+- **WHEN** `openspec lifecycle actions --at change.apply.completed --json` runs in this repository
+- **THEN** it exits 0 and lists `superspec-apply-completed` with mode `auto`

@@ -37,11 +37,11 @@ of the folder holds something other than regular files.
 - **THEN** update stops and writes nothing
 
 ### Requirement: Update preflight: copy up to date
-When the source's `main` is the stamp's commit, update SHALL report that the copy is up to date and make no commit.
+When the source's `main` is the stamp's commit, update SHALL report that the copy is up to date and make no update commit; the lifecycle step still runs.
 
 #### Scenario: Fork unchanged
 - **WHEN** the source's `main` equals the stamp's `commit`
-- **THEN** update reports "already up to date" and creates no commit
+- **THEN** update reports "already up to date" and creates no update commit
 
 ### Requirement: Three-way merge
 Update SHALL merge, file by file, base (the stamp's `commit` in the stamp's `source`), ours (the repository's copy)
@@ -121,7 +121,8 @@ have at least one row.
 
 ### Requirement: One revertible commit
 Update SHALL show the owner the `git diff` of the result before committing, and SHALL commit only the schema folder
-and the report in one commit, leaving other staged or unstaged work out.
+and the report in one commit, leaving other staged or unstaged work out. The lifecycle step's commit is a separate,
+later one.
 
 Showing the diff SHALL NOT change the index. Update SHALL stop when an ignore rule would leave a result file out of
 the commit, and SHALL give a way to restore the repository when the owner rejects the result before the commit.
@@ -229,7 +230,8 @@ kept and left unchanged unless the owner says otherwise.
 
 ### Requirement: Restating hooked rule becomes a reminder
 A Superspec hooked rule that restates steps SHALL be rewritten to say when to look again and where (the step's
-`openspec instructions`, `finalize` in the schema copy, the decision policy), never what a step does, or deleted when
+`openspec instructions`, after archive `entrypoints/ship-resume.md` when present, else `finalize` in the schema
+copy, the decision policy), never what a step does, or deleted when
 the reminder already fires at the same moments (the rule's skills, gates, commands and stops are within the
 reminder's).
 
@@ -275,8 +277,8 @@ migration's files in one commit, leaving other staged work out; before the commi
 #### Scenario: Successful migration
 - **WHEN** the owner approves the diff
 - **THEN** one commit holds the schema folder, the stamp, the report, the policy file, the reminder, the
-  `.agents/harness.json` stop and `AGENTS.md` pointer block the reminder install changes, and the rule files the
-  answers changed, and nothing else
+  `.agents/harness.json` stop and `AGENTS.md` pointer block the reminder install changes, the rule files the
+  answers changed, and `openspec/config.yaml` when the lifecycle step or an answer changed it, and nothing else
 
 #### Scenario: A file edited after the owner saw it
 - **WHEN** a migrated file changes after the result was recorded
@@ -296,3 +298,33 @@ answers, and the diff of what the replace dropped.
 - **WHEN** migrate writes its report
 - **THEN** the report is at `openspec/superspec-updates/<YYYY-MM-DD>-<first 7 of the fork commit>.md` in the update
   report's format, with the base given as none
+
+
+### Requirement: Update ensures the lifecycle action
+After its commit, and also when the copy is already up to date, update SHALL ensure the lifecycle action and check it
+as onboard does. When that changed `openspec/config.yaml` and the file had no uncommitted change before, update SHALL
+show its `git diff`, wait for the owner's approval and commit that file alone; on a refusal it SHALL restore the file.
+When the file had uncommitted changes before, update SHALL leave the edit uncommitted and say so. When the check
+fails, update SHALL restore the file, or, when it had uncommitted changes before, leave it, and report the output.
+
+#### Scenario: Up-to-date copy without the action
+- **WHEN** update finds the copy up to date and the config has no lifecycle action
+- **THEN** it adds the action, shows the diff and, approved, commits `openspec/config.yaml` alone
+
+#### Scenario: Dirty config
+- **WHEN** `openspec/config.yaml` had uncommitted changes before the lifecycle step
+- **THEN** the action is written and nothing is committed
+
+
+### Requirement: Migrate ensures the lifecycle action
+Migrate SHALL ensure the lifecycle action and check it as onboard does, after the owner's answers are carried out and
+before it records the result, so a changed `openspec/config.yaml` is part of the one migration commit and its undo.
+It SHALL stop before replacing the schema folder when that file is missing or has uncommitted changes.
+
+#### Scenario: Migration without the action
+- **WHEN** an approved migration runs on a config with no lifecycle action
+- **THEN** the migration commit holds `openspec/config.yaml` with the action
+
+#### Scenario: Missing config
+- **WHEN** `openspec/config.yaml` does not exist
+- **THEN** migrate stops before it replaces the schema folder
