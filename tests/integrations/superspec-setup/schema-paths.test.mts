@@ -1,5 +1,6 @@
 // Every Superspec schema file a shipped skill or a hooked rule cites exists in this repository's copy
-// of the schema. Skills also run on older copies, so the old-layout fallback `rules/review.md` is allowed.
+// of the schema. Skills also run on older copies, so the old-layout fallback `rules/review.md` is allowed
+// on a line that says "when present, else".
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
@@ -9,7 +10,9 @@ import { fileURLToPath } from 'node:url';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const SCHEMA = 'openspec/schemas/superspec';
 const OLD_LAYOUT = new Set(['rules/review.md']);
-const CITED = [/openspec\/schemas\/superspec\/([\w./-]+\.(?:md|yaml))/g, /(entrypoints\/[\w-]+\.md)/g];
+const PREFIXED = /openspec\/schemas\/superspec\/([\w./-]+\.(?:md|yaml))/g;
+const CITED = [PREFIXED, /(entrypoints\/[\w-]+\.md)/g];
+const FALLBACK = 'when present, else';
 
 /** The Markdown files under `dir`, repository-relative, without the generated `skills/<name>/assets/`. */
 function markdown(dir: string): string[] {
@@ -18,21 +21,30 @@ function markdown(dir: string): string[] {
     .filter((file) => file.endsWith('.md') && !/^skills\/[^/]+\/assets\//.test(file));
 }
 
-/** The schema-relative paths one file cites, each once. */
-function cited(file: string): string[] {
-  const text = readFileSync(join(ROOT, file), 'utf8');
-  const paths = CITED.flatMap((pattern) => Array.from(text.matchAll(pattern), (match) => match[1]!));
-  return [...new Set(paths)];
+/** The schema-relative paths one line cites. */
+function paths(line: string, pattern: RegExp): string[] {
+  return Array.from(line.matchAll(pattern), (match) => match[1]!);
+}
+
+/** Every line of `files`, with the file it is in. */
+function lines(files: string[]): { file: string; line: string }[] {
+  return files.flatMap((file) =>
+    readFileSync(join(ROOT, file), 'utf8')
+      .split('\n')
+      .map((line) => ({ file, line })),
+  );
 }
 
 test('every Superspec file a skill or hooked rule cites exists', () => {
-  const citations = [...markdown('skills'), ...markdown('.agents/hooked-rules')].flatMap((file) =>
-    cited(file).map((path) => ({ file, path })),
+  const read = lines([...markdown('skills'), ...markdown('.agents/hooked-rules')]);
+  const prefixed = read.flatMap(({ line }) => paths(line, PREFIXED));
+  const missing = read.flatMap(({ file, line }) =>
+    CITED.flatMap((pattern) => paths(line, pattern))
+      .filter((path) => !(OLD_LAYOUT.has(path) && line.includes(FALLBACK)))
+      .filter((path) => !existsSync(join(ROOT, SCHEMA, path)))
+      .map((path) => `${file}: ${path}`),
   );
-  const missing = citations
-    .filter(({ path }) => !(OLD_LAYOUT.has(path) || existsSync(join(ROOT, SCHEMA, path))))
-    .map(({ file, path }) => `${file}: ${path}`);
 
-  assert.ok(citations.length > 0, 'no cited Superspec path was found');
-  assert.deepEqual(missing, []);
+  assert.ok(prefixed.length > 0, `no cited ${SCHEMA}/ path was found`);
+  assert.deepEqual([...new Set(missing)], []);
 });

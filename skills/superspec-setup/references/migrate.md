@@ -236,11 +236,11 @@ git status --short --untracked-files=all -- "$dir"
 ```
 
 **Stop if** it prints `stop:`. If a commit changed the copy, start again at prepare. If `openspec/config.yaml` is
-missing, commit a config (or onboard) first and start again at prepare; never create one and rerun `apply`. If the owner abandons the
-migration before this block, delete `$work`; if they abandon it after this block and before `record`, run the `record`
-block, then the `undo` block, which needs the manifest `record` writes to restore every path migrate changed. Do not
-add a path the owner was working on to `$work/extra` to get past `record`: `undo` removes an untracked `extra` path and
-restores a tracked one, so that would lose or commit their work.
+missing, commit a config (or onboard) first and start again at prepare; never create one and rerun `apply`. If the owner
+abandons the migration before this block, delete `$work`; if they abandon it after this block and before `record`, run
+the `record` block, then the `undo` block, which needs the manifest `record` writes to restore every path migrate
+changed. Do not add a path the owner was working on to `$work/extra` to get past `record`: `undo` removes an untracked
+`extra` path and restores a tracked one, so that would lose or commit their work.
 
 `record` can still refuse after `apply`: an `extra` path was dirty at prepare, the owner kept editing their own file,
 or a path migrate did not write changed. When `record` cannot pass, this manual restore is the only exit. Leave out
@@ -304,17 +304,17 @@ step 2 rewrote names only its own pointer and never repeats it, and a rule the r
 List every path outside `openspec/schemas/superspec/` that this work wrote or changed in `$work/extra`, one repository
 path per line, exactly as `git status` prints it: a rule file an answer edited, moved or deleted,
 `openspec/decision-policy.md`, the reminder, `AGENTS.md`, `.agents/harness.json`, a check updated for a moved, renamed
-or deleted rule file's path.
+or deleted rule file's path, `openspec/config.yaml` (when the lifecycle step changed it).
 Run the `record` block after the owner has seen the edits; it writes the manifest `commit` and `undo` compare against.
 
 ## Record
 
-Before running the block, list every path outside `openspec/schemas/superspec/` that the owner's answers make
-migrate write or change in `$work/extra`, one repository path per line, for example
-`openspec/decision-policy.md`, `AGENTS.md`, `.agents/harness.json`, `.agents/hooked-rules/<name>.md` or a rule file
-an answer edited, moved or deleted. Then run the block. It refuses a path that is unsafe, a symlink, a directory,
-absent and untracked, ignored, dirty at prepare, or not announced; it writes `$work/manifest` and prints the folder's
-status.
+Before running the block, list every path outside `openspec/schemas/superspec/` that the owner's answers make migrate
+write or change in `$work/extra`, one repository path per line, for example `openspec/decision-policy.md`, `AGENTS.md`,
+`.agents/harness.json`, `.agents/hooked-rules/<name>.md`, a rule file an answer edited, moved or deleted, or
+`openspec/config.yaml` (when the lifecycle step changed it). Then run the block. It refuses a path that is unsafe, a
+symlink, a directory, absent and untracked, ignored, dirty at prepare, or not announced; it writes `$work/manifest` and
+prints the folder's status.
 
 ```bash
 # migrate:record

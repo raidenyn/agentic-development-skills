@@ -600,7 +600,9 @@ rm -rf "$work"
 git status --short
 ```
 
-After the commit, `git revert <commit>`; Git refuses while other changes are staged, so commit or unstage them first.
+After the commit, `git revert <commit>`. When [step 9](#9-register-the-lifecycle-action) committed the lifecycle
+action, revert that commit first, then the update's (newest first). Git refuses while other changes are staged, so
+commit or unstage them first.
 
 ## 9. Register the lifecycle action
 
@@ -609,7 +611,7 @@ Run this after the commit block, and also when prepare printed `already up to da
 
 - The block printed `dirty:`: the file had uncommitted changes before this step. Leave the edit uncommitted and say so;
   run neither block below, also when the check failed. Report a failed check's output.
-- `openspec/config.yaml` did not change: there is nothing to commit.
+- `openspec/config.yaml` did not change: there is nothing to commit. Report a failed check with its output.
 - It changed: show `git diff -- openspec/config.yaml` and **wait for the owner's approval**. Approved, run the register
   block, which commits that file alone. On a refusal or a failed check, run the unregister block, which restores it,
   and report the check's output when it failed.

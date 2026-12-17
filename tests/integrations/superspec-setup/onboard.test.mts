@@ -99,7 +99,7 @@ test('adds the missing newline', async () => {
 test('appends after a CRLF line', async () => {
   const repo = await consumer({ config: 'schema: superspec\r\n' });
   assert.deepEqual(lines(repo), [`wrote: ${CONFIG}`]);
-  assert.match(config(repo), /^lifecycle:$/m);
+  assert.equal(config(repo), `schema: superspec\r\n${BLOCK}`);
 });
 
 test('keeps a registered action', async () => {
@@ -109,12 +109,23 @@ test('keeps a registered action', async () => {
   assert.equal(config(repo), PLAIN + BLOCK);
 });
 
-for (const existing of ['lifecycle:\n  actions: {}\n', '"lifecycle": {}\n']) {
-  test(`leaves an existing lifecycle key to the agent: ${JSON.stringify(existing)}`, async () => {
-    const repo = await consumer({ config: existing });
-    assert.deepEqual(lines(repo), [`merge: ${CONFIG}`]);
-    assert.equal(config(repo), existing);
-  });
+const NO_TRIGGER = BLOCK.slice(0, BLOCK.indexOf('  triggers:\n'));
+const EXISTING = [
+  'lifecycle:\n  actions: {}\n',
+  '"lifecycle": {}\n',
+  'lifecycle\t: {}\n',
+  '\uFEFFlifecycle:\n  actions: {}\n',
+  NO_TRIGGER,
+];
+
+for (const shell of ['bash', 'sh']) {
+  for (const existing of EXISTING) {
+    test(`leaves an existing lifecycle key to the agent (${shell}): ${JSON.stringify(existing)}`, async () => {
+      const repo = await consumer({ config: existing });
+      assert.deepEqual(lines(repo, shell), [`merge: ${CONFIG}`]);
+      assert.equal(config(repo), existing);
+    });
+  }
 }
 
 test('reports a dirty config', async () => {
