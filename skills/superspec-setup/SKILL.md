@@ -138,7 +138,7 @@ This replaces an existing `schema:` line or adds one at the top; a failed `sed` 
 
 ```bash
 openspec schema validate superspec
-for name in $(grep -ohE 'superpowers:[a-z0-9-]+' openspec/schemas/superspec/schema.yaml openspec/schemas/superspec/templates/* | sed 's/^superpowers://' | sort -u); do
+for name in $(grep -rohE 'superpowers:[a-z0-9-]+' openspec/schemas/superspec | sed 's/^superpowers://' | sort -u); do
   [ -n "$(find ~/.claude/plugins ~/.config/opencode/skills .claude/skills .agents/skills -path "*/$name/SKILL.md" -print -quit 2>/dev/null)" ] \
     || echo "not on disk: superpowers:$name"
 done
@@ -229,8 +229,9 @@ and `installed` and keeps `source` and `ref`.
 
 ## Reminder
 
-The reminder only points: to `openspec instructions <step> --change <name>`, to `finalize` in the schema copy after
-archive, and to `openspec/decision-policy.md`. Copy the template unchanged; never add a rule to it.
+The reminder only points: to `openspec instructions <step> --change <name>`, to `finalize` or its
+`entrypoints/ship-resume.md` entry in the schema copy after archive, and to `openspec/decision-policy.md`. Copy the
+template unchanged; never add a rule to it.
 
 **With the hooked-rules handler** (`test -f .agents/harness/hooked-rules/cli.mjs`):
 
@@ -275,7 +276,7 @@ a line there already mentions both `openspec instructions` and `openspec/decisio
 if grep -Eq 'openspec instructions.*openspec/decision-policy\.md|openspec/decision-policy\.md.*openspec instructions' AGENTS.md 2>/dev/null; then
   echo "kept: AGENTS.md reminder"
 else
-  printf '\n- Superspec: before each step run `openspec instructions <step> --change <name>` and follow it; after archive reread `finalize` in `openspec/schemas/superspec/schema.yaml`; decide, ask or stop by `openspec/decision-policy.md`.\n' >> AGENTS.md && echo "wrote: AGENTS.md reminder"
+  printf '\n- Superspec: before each step run `openspec instructions <step> --change <name>` and follow it; after archive follow `openspec/schemas/superspec/entrypoints/ship-resume.md` when present, else reread `finalize` in `openspec/schemas/superspec/schema.yaml`; decide, ask or stop by `openspec/decision-policy.md`.\n' >> AGENTS.md && echo "wrote: AGENTS.md reminder"
 fi
 ```
 

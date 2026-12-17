@@ -20,7 +20,7 @@ In a workflow run a planning item runs as this item run and a plan item as [clos
 
 6. **The planning item's Steps.** Run them by `rfc-breakdown` [Continue](../../rfc-breakdown/SKILL.md#continue), with each breakdown skill's "In a conductor run" section. With the run mark, this reference and those sections win over any owner wait written in the item's own Steps or "Done when", so items published before this change run too.
 
-   The independent review's reviewer is the Review rule's choice: the instruction's review sentence, else the mark's cell, else a separate child on the session's model. Run it as a separate child for `Review rounds` rounds. Its records — reviewer, rounds, outcome and open findings — go into the milestone plan's checks (`00-plan.md`) and the thread's last message.
+   The independent review's reviewer is the reviewer selection operation's choice (`openspec/schemas/superspec/entrypoints/reviewer-selection.md` when present, else the Review rule in `openspec/schemas/superspec/rules/review.md`): the instruction's review sentence, else the mark's cell, else a separate child on the session's model. Run it as a separate child for `Review rounds` rounds. Its records — reviewer, rounds, outcome and open findings — go into the milestone plan's checks (`00-plan.md`) and the thread's last message.
 
    Only the session that owns the run, the one that wrote the mark, asks the owner and publishes. A breakdown subagent or a reviewer in the same worktree returns its questions and findings to that session, as `milestone-breakdown` already has a child do.
 

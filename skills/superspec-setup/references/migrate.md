@@ -271,7 +271,7 @@ order:
 2. Rewrite a Superspec hooked rule that restates steps, never one that is `kept`. Keep its front matter (`pointer`,
    `skills`, `gates`, `commands`, `stops`), so it still fires at the same moments. Replace the body with only the
    pointer for the moment it fires: before a step, run `openspec instructions <step> --change <name>` and follow it;
-   after archive, reread `finalize` in `openspec/schemas/superspec/schema.yaml`; for a decision, ask or stop, read
+   after archive, follow `openspec/schemas/superspec/entrypoints/ship-resume.md` when present, else reread `finalize` in `openspec/schemas/superspec/schema.yaml`; for a decision, ask or stop, read
    `openspec/decision-policy.md`. It names only when to look again and where, never what a step does. When the
    reminder file step 4 installs or keeps already fires at the same moments (the rule's `skills`, `gates`, `commands`
    and `stops` are within the reminder's), delete the rule instead: the reminder text lives only in the reminder file,

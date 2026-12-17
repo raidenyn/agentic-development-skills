@@ -230,7 +230,7 @@ Continue step 1's "If there is neither, ask the person" is a question under `ope
 
 ### Step 5's review
 
-Continue step 5's review is the independent review, by the Superspec Review rule (`openspec/schemas/superspec/rules/review.md`) with `Review rounds` rounds and findings classed critical, high or low, as `milestone-breakdown` › "In a conductor run" says.
+Continue step 5's review is the independent review, through the Superspec breakdown review operation (`openspec/schemas/superspec/entrypoints/breakdown-review.md` when present, else the Superspec Review rule in `openspec/schemas/superspec/rules/review.md`) and the procedures it links, with `Review rounds` rounds and findings classed critical, high or low, as `milestone-breakdown` › "In a conductor run" says.
 
 ## Output
 
