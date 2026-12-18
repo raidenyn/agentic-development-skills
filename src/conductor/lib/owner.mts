@@ -300,7 +300,7 @@ export function parkedText(q: QuestionResult, limit: number = DETAIL_LIMIT): str
   return reason === '' ? text : `Parked: ${reason}.\n${text}`;
 }
 
-/** The question comment in the form of `ask-owner-github.md`; the marker line says a `blocked` was already there. */
+/** The question comment in the form of conductor-workflow's `Owner question on the issue`; the marker line says a `blocked` was already there. */
 export function questionComment(t: TemplateSet, phase: Phase, q: QuestionResult, foreign: boolean): string {
   const limit = phase === 'item' ? Number.POSITIVE_INFINITY : DETAIL_LIMIT;
   return render(t.question, {

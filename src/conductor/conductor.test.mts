@@ -269,15 +269,16 @@ const ctxOf = (g: EngineGlobals): EngineCtx => ({ runId: 'run-1', g });
 const answerOf = (value: unknown) => () => value;
 
 /** The task run's definition and the tick's, in the order `definitions` lists them. */
-const taskOf = () => conductor.definitions[0]!;
-const tickOf = () => conductor.definitions[1]!;
+const taskOf = () => conductor.taskDefinition;
+const tickOf = () => conductor.tickDefinition;
+const smokeOf = () => conductor.smokeDefinition;
 
 describe('definition', () => {
-  it('imports without touching a host global, and lists both workflows', () => {
+  it('imports without touching a host global, and lists all three workflows', () => {
     assert.deepEqual(touched, []);
     assert.deepEqual(
       conductor.definitions.map((d) => d.name),
-      ['project-conductor-task', 'project-conductor-tick'],
+      ['project-conductor-task', 'project-conductor-tick', 'project-conductor-smoke'],
     );
   });
 
@@ -306,6 +307,16 @@ describe('definition', () => {
         ],
       ],
     );
+  });
+
+  it('the smoke definition is version 1 with a board payload and neither triggers nor onEnd', (t) => {
+    const { g } = fakeHost();
+    withGlobals(t, g);
+    const o = smokeOf().options() as Record<string, any>;
+    assert.equal(o.version, 1);
+    assert.deepEqual(Object.keys(o.payload.struct), ['board']);
+    assert.equal('triggers' in o, false);
+    assert.equal('onEnd' in o, false);
   });
 
   it('body calls Effect.fn once', (t) => {
@@ -504,6 +515,13 @@ describe('perform: agent', () => {
       'workspace',
     ]);
     assert.deepEqual(Object.keys(opts.returns.struct), ['configured', 'readBack', 'sent', 'ended', 'detail']);
+  });
+
+  it('a smoke turn returns the word', () => {
+    const { g, calls } = fakeHost();
+    const op: Op = { op: 'agent', name: 'smoke turn', kind: 'smoke', brief: 'b', timeout: '5 minutes' };
+    runSync(engine.perform(op, ctxOf(g)), answerOf({ outcome: 'failed', reason: 'r' }));
+    assert.deepEqual(Object.keys(calls[0]?.args[1].returns.struct), ['word']);
   });
 
   it('maps the result to an outcome with the handle threadId, omitted without a handle', () => {

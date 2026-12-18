@@ -5,8 +5,10 @@ import { CommandError, decodeJson } from './github.mjs';
 export const TASK_WORKFLOW = 'project-conductor-task';
 /** The tick's workflow: one run per timer, webhook delivery or hand start. */
 export const TICK_WORKFLOW = 'project-conductor-tick';
+/** The smoke workflow: one run per `cli.mjs smoke`, proving the server can start a turn and message it again. */
+export const SMOKE_WORKFLOW = 'project-conductor-smoke';
 /** The workflows this server installs, and the ones an install must find no unfinished run of. */
-export const WORKFLOWS = [TASK_WORKFLOW, TICK_WORKFLOW];
+export const WORKFLOWS = [TASK_WORKFLOW, TICK_WORKFLOW, SMOKE_WORKFLOW];
 const CLAIM_PREFIX = 'project-conductor/claim/';
 const UNFINISHED = ['running', 'waiting', 'paused'];
 const ENDED_STEP = new Set(['completed', 'failed', 'cancelled', 'skipped', 'stopped']);

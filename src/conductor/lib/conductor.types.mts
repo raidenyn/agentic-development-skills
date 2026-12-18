@@ -1235,7 +1235,7 @@ export type Op =
   | {
       op: 'agent';
       name: string;
-      kind: 'task' | 'switch' | 'keeper';
+      kind: 'task' | 'switch' | 'keeper' | 'smoke';
       brief: string;
       project?: string;
       thread?: unknown;
@@ -1974,4 +1974,21 @@ export interface QuestionCtx {
 export interface HandshakeResult {
   lost: string | null;
   label: QuestionLabelWrite['label'];
+}
+
+/** One check of a smoke run. */
+export interface SmokeCheck {
+  name: 'settings' | 'store' | 'turn' | 'same thread';
+  ok: boolean;
+  detail: string;
+}
+/** The smoke run's result: `ok` when all four checks ran and passed. */
+export interface SmokeResult {
+  ok: boolean;
+  checks: SmokeCheck[];
+}
+/** One stage of a smoke run: its check, and what the next stage needs when the check passed. */
+export interface SmokeStage<T> {
+  check: SmokeCheck;
+  carry: T | null;
 }

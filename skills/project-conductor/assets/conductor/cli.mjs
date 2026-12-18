@@ -11,7 +11,8 @@ import { check, install, keeperEntry, recordKeeper, refusal, remove, workflowsDi
 import { folderIsProject } from './lib/keeper.mjs';
 import { hookReportText, registerHook } from './lib/hooks.mjs';
 import { CLOSE_TITLE } from './lib/owner.mjs';
-import { runView, TICK_WORKFLOW, t3Home } from './lib/server.mjs';
+import { runView, SMOKE_WORKFLOW, TICK_WORKFLOW, t3Home } from './lib/server.mjs';
+import { canonicalBoard } from './lib/run-key.mjs';
 import { recordKey } from './lib/run-record.mjs';
 import { commandStore } from './lib/store.mjs';
 import {
@@ -28,7 +29,7 @@ import { handTickKey, restartLine } from './tick.mjs';
 import { openSecretFile, secretPath } from './lib/webhook.mjs';
 
 const USAGE =
-  'usage: cli.mjs install [--project <folder>] | check | remove [--dir <d>] | secret [--stdin] [--replace] | register-hook --board <url> <owner/name> --origin <url> [--replace-hook <id>] [--confirmed] | status --board <url> [--check-triggers [--repair | --read-only]] | tick --board <url> | start --board <url> --issue <owner/name#n> | answer <run id> [--choice <name> | --take-over] | cancel <run id> | resume <run id> | restart --board <url> <owner/name#n> attempt <n>';
+  'usage: cli.mjs install [--project <folder>] | check | remove [--dir <d>] | secret [--stdin] [--replace] | register-hook --board <url> <owner/name> --origin <url> [--replace-hook <id>] [--confirmed] | status --board <url> [--check-triggers [--repair | --read-only]] | tick --board <url> | smoke --board <url> | start --board <url> --issue <owner/name#n> | answer <run id> [--choice <name> | --take-over] | cancel <run id> | resume <run id> | restart --board <url> <owner/name#n> attempt <n>';
 const RESTART = 'If a run does not use the new code, restart the T3 server.';
 const GH_TIMEOUT_MS = 60_000;
 const T3_TIMEOUT_MS = 30_000;
@@ -36,6 +37,8 @@ const T3_TIMEOUT_MS = 30_000;
 const SECRET_MIN = 32;
 /** How long `restart` waits outside any lock for the restart to finish: ten one-minute polls. */
 const RESTART_WAIT_MINUTES = 10;
+/** How long `smoke` waits for its run: two turns of at most five minutes each, with room for the first start. */
+const SMOKE_WAIT_MINUTES = 15;
 const RESTART_POLL_MS = 60_000;
 /** Failed run reads in a row that end a wait as an error; a shorter failure is retried on the next poll. */
 const READ_FAILURES = 3;
@@ -250,9 +253,9 @@ async function waitRestart(deps, runId) {
  * readable result, or the ten minutes passed. A failed read is retried on the next poll; reads that keep failing
  * end the wait as an error.
  */
-async function waitRun(deps, runId) {
+async function waitRun(deps, runId, minutes = RESTART_WAIT_MINUTES) {
   let failures = 0;
-  for (let minute = 0; minute <= RESTART_WAIT_MINUTES; minute++) {
+  for (let minute = 0; minute <= minutes; minute++) {
     const wait = await runWait(deps, runId);
     if (wait.kind === 'ended' || wait.kind === 'asked') return wait;
     if (wait.kind === 'error') {
@@ -261,7 +264,7 @@ async function waitRun(deps, runId) {
     } else {
       failures = 0;
     }
-    if (minute < RESTART_WAIT_MINUTES) await deps.sleep(RESTART_POLL_MS);
+    if (minute < minutes) await deps.sleep(RESTART_POLL_MS);
   }
   return { kind: 'running' };
 }
@@ -536,6 +539,72 @@ async function runTick(values, deps, hint) {
   return tickResult(deps, board, started.runId);
 }
 
+/** The key of a smoke start: the board, the time and a fresh nonce, so no two commands are one run. */
+export function smokeKey(board, now, nonce) {
+  const parsed = canonicalBoard(board);
+  if (parsed === null) throw new Error(`not a GitHub Project board URL: ${board.slice(0, 100)}`);
+  return `smoke/${parsed.url}/${now.toISOString()}/${nonce}`;
+}
+
+/** One check line of a smoke run: `<name>: ok`, or `<name>: failed - <detail>`, with the detail after ` - ` when there is one. */
+function checkLine(check) {
+  const detail = check.detail === '' ? '' : ` - ${check.detail}`;
+  return check.ok ? `${check.name}: ok${detail}` : `${check.name}: failed${detail}`;
+}
+
+/** The smoke result a run recorded, or null when the value is not one. */
+function smokeResult(value) {
+  const checks = value?.checks;
+  if (!Array.isArray(checks)) return null;
+  const valid = checks.every(
+    (c) => typeof c?.name === 'string' && typeof c.ok === 'boolean' && typeof c.detail === 'string',
+  );
+  return valid ? { ok: value.ok === true, checks } : null;
+}
+
+/** What a smoke run's wait came to, printed through the redaction every run line passes; the exit code. */
+function smokeOutcome(deps, runId, wait) {
+  if (wait.kind === 'error') {
+    deps.err(redactHookUrls(`the smoke run ${runId} cannot be read: ${wait.reason}`));
+    return 1;
+  }
+  const result = wait.kind === 'ended' ? smokeResult(wait.value) : null;
+  if (result === null) {
+    const state = wait.kind === 'ended' ? `ended ${wait.status} without a readable result` : 'has not finished';
+    deps.out(redactHookUrls(`smoke run ${runId} ${state}; read it with t3 workflow show ${runId}`));
+    return 1;
+  }
+  for (const check of result.checks) deps.out(redactHookUrls(checkLine(check)));
+  return result.ok ? 0 : 1;
+}
+
+const NOT_INSTALLED =
+  'run cli.mjs install, and check that Workflows are switched on in T3 and the server was restarted after it';
+
+/** `smoke`: starts the smoke workflow for the board under a fresh key, waits for it and prints one line per check. */
+async function runSmoke(values, deps) {
+  const board = values.board;
+  if (typeof board !== 'string') {
+    deps.err(USAGE);
+    return 2;
+  }
+  const key = smokeKey(board, deps.now(), deps.random().toString('hex'));
+  const input = JSON.stringify({ board });
+  const r = await deps.t3(['workflow', 'start', SMOKE_WORKFLOW, '--input', input, '--key', key, '--json']);
+  if (r.code !== 0) {
+    deps.err(
+      redactHookUrls(`the smoke run could not be started: ${r.stderr.trim() || `exit ${r.code}`}; ${NOT_INSTALLED}`),
+    );
+    return 1;
+  }
+  const started = startedRun(r);
+  if ('error' in started) {
+    deps.err(redactHookUrls(started.error));
+    return 1;
+  }
+  return smokeOutcome(deps, started.runId, await waitRun(deps, started.runId, SMOKE_WAIT_MINUTES));
+}
+
 /** The trigger check's lines, with the hook tokens redacted: only `register-hook`'s own output holds them. */
 function printTriggerCheck(deps, report) {
   deps.out('trigger check:');
@@ -681,6 +750,7 @@ async function dispatch(command, values, positionals, deps) {
   if (command === 'tick') return runTick(values, deps, false);
   if (command === 'start') return runTick(values, deps, true);
   if (command === 'status') return runStatus(values, deps);
+  if (command === 'smoke') return runSmoke(values, deps);
   if (command === 'answer' || command === 'cancel' || command === 'resume') {
     return runControl(command, values, positionals, deps);
   }

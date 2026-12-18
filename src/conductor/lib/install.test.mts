@@ -55,7 +55,7 @@ const exists = (p: string) =>
     () => false,
   );
 
-test('ENTRY registers both workflows of the one definition file', () => {
+test('ENTRY registers every workflow of the one definition file', () => {
   assert.equal(
     ENTRY,
     [
@@ -272,6 +272,7 @@ test('remove deletes this server caches and keeps the run and restart records', 
     'project-conductor/webhook/repo/o/r',
     'project-conductor/webhook/origin',
     'project-conductor/triggers/o/r',
+    'project-conductor/smoke/run-9',
     'project-conductor/run/run-1',
     'project-conductor/restart/11',
   ];
@@ -281,6 +282,7 @@ test('remove deletes this server caches and keeps the run and restart records', 
     'project-conductor/keeper',
     'project-conductor/notice/run-1',
     'project-conductor/project/o/r',
+    'project-conductor/smoke/run-9',
     'project-conductor/triggers/o/r',
     'project-conductor/webhook/origin',
     'project-conductor/webhook/repo/o/r',
@@ -324,4 +326,20 @@ test('install refuses while a tick run is unfinished', async (t) => {
     [/^workflow store list /, { stdout: '[]' }],
   ]);
   await assert.rejects(install(dir.dir, s.src, t3), /t1/);
+});
+
+test('install refuses while a smoke run is unfinished', async (t) => {
+  const dir = await tempDir();
+  const s = await source();
+  t.after(() => Promise.all([dir.cleanup(), s.cleanup()]));
+  await install(dir.dir, s.src, stored([]));
+  const t3 = fakeCaller([
+    [
+      /^workflow list --status waiting /,
+      { stdout: JSON.stringify([{ workflow: 'project-conductor-smoke', runId: 's1' }]) },
+    ],
+    [/^workflow list /, { stdout: '[]' }],
+    [/^workflow store list /, { stdout: '[]' }],
+  ]);
+  await assert.rejects(install(dir.dir, s.src, t3), /s1/);
 });

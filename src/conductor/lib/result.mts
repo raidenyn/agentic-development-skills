@@ -53,6 +53,11 @@ export function keeperResultSchema(S: SchemaApi): unknown {
   });
 }
 
+/** The smoke turn's answer: the word it was given, unchanged. */
+export function smokeResultSchema(S: SchemaApi): unknown {
+  return S.Struct({ word: S.String });
+}
+
 /** The run's payload: the union of the two variants, `project` in both, `admittedBy` optional in both. */
 export function payloadSchema(S: SchemaApi): unknown {
   const text = S.optional(S.String);

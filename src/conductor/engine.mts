@@ -18,7 +18,7 @@ import type {
 } from './lib/conductor.types.mts';
 import { decodeLedger, emptyLedger, ledgerKey, onEndAction, releaseOnCancel } from './lib/ledger.mts';
 import { stateWriter, unmarkWaitRequired, updateRecordRequired, writeEnd } from './lib/run-record.mts';
-import { keeperResultSchema, switchResultSchema, taskResultSchema } from './lib/result.mts';
+import { keeperResultSchema, smokeResultSchema, switchResultSchema, taskResultSchema } from './lib/result.mts';
 import { RUN_STATUSES } from './lib/store.mts';
 
 /** The host globals; read only inside functions the engine calls. */
@@ -297,6 +297,7 @@ const RETURNS: Record<Extract<Op, { op: 'agent' }>['kind'], (S: SchemaApi) => un
   task: taskResultSchema,
   switch: switchResultSchema,
   keeper: keeperResultSchema,
+  smoke: smokeResultSchema,
 };
 
 /** `agent.try`'s options: a turn in a thread sends only the thread; a new one its project, model, workspace and title. */

@@ -20,6 +20,8 @@ export const TEMPLATE_NAMES = [
   'restart-planning',
   'restart-start',
   'result',
+  'smoke',
+  'smoke-again',
   'start',
   'switcher',
   'takeover',
