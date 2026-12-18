@@ -994,6 +994,17 @@ test('Important 6: status names the missing boardThread and T3 project gaps with
   assert.deepEqual(w.deps.gh.writes(), []);
 });
 
+test('status of a held board says this server: no (held), and of a thread id board only no', async (t) => {
+  const w = await conductorWorld(t);
+  w.state.readme = README.replace('server:env-1', 'held');
+  assert.equal(await main(['status', '--board', BOARD], w.deps), 0);
+  assert.match(w.outs.join('\n'), /this server: no \(held\)/);
+  const other = await conductorWorld(t);
+  other.state.readme = README.replace('server:env-1', 'thread-1');
+  assert.equal(await main(['status', '--board', BOARD], other.deps), 0);
+  assert.match(other.outs.join('\n'), /this server: no$/m);
+});
+
 test('status prints the open runs, the parked tasks and whether the board names this server', async (t) => {
   const w = await conductorWorld(t);
   w.state.item.issue.labels = ['blocked'];
@@ -1266,6 +1277,33 @@ test('status --check-triggers prints the trigger check with its remedy', async (
   assert.match(out, /register-hook/);
   // The unattended check installs nothing.
   assert.deepEqual(await nodeFs.readdir(s.target), []);
+});
+
+test('status --check-triggers --read-only prints the check and writes nothing to the store', async (t) => {
+  const s = await setup(t);
+  s.state.readme = README;
+  s.state.hookAccess['o/r'] = 'none';
+  s.deps.t3 = hookCommands();
+  assert.equal(await main(['status', '--board', BOARD_URL, '--check-triggers', '--read-only'], s.deps), 0);
+  assert.match(s.outs.join('\n'), /trigger check/);
+  assert.deepEqual(
+    s.deps.t3.calls.filter((call) => /^workflow store (set|delete)/.test(call)),
+    [],
+  );
+});
+
+test('status --read-only without --check-triggers, or with --repair, is a usage error and calls nothing', async (t) => {
+  for (const args of [
+    ['status', '--board', BOARD_URL, '--read-only'],
+    ['status', '--board', BOARD_URL, '--read-only', '--check-triggers', '--repair'],
+  ]) {
+    const s = await setup(t);
+    s.state.readme = README;
+    s.deps.t3 = hookCommands();
+    assert.equal(await main(args, s.deps), 2);
+    assert.match(s.errs.join('\n'), /usage: cli\.mjs/);
+    assert.deepEqual(s.deps.t3.calls, []);
+  }
 });
 
 test('status --check-triggers --repair installs nothing for a board that does not name this server', async (t) => {

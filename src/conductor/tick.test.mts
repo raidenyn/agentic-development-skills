@@ -316,7 +316,7 @@ test('Linked board of a third account: the tick conducts it', async () => {
   );
 });
 
-test('Unlinked board of a third account: the hand tick conducts it and names the link', async () => {
+test('Unlinked board of a third account: the hand tick conducts it and names the missing access', async () => {
   const w = boardWorld();
   const board = anotherBoard(w, 'third', 10, [fakeItem(11, { issue: { repository: 'third/other' } })]);
   w.state.boards.push(board);
@@ -324,6 +324,18 @@ test('Unlinked board of a third account: the hand tick conducts it and names the
   const results = await driveOne(w, { trigger: 'hand', board: board.url });
   assert.equal(results.length, 1);
   assert.deepEqual(results[0]?.notes, [NOT_LISTED]);
+  assert.match(NOT_LISTED, /access to a repository of the board's owner/);
+  assert.doesNotMatch(NOT_LISTED, /link/);
+});
+
+test('Held board: a timer tick starts nothing and writes nothing on it', async () => {
+  const w = world();
+  oneSlot(w);
+  w.state.readme = README.replace('server:env-1', 'held');
+  w.state.boards[0]!.items.push(readyItem(2));
+  await driveOne(w, { trigger: 'timer' });
+  assert.equal(w.runs.size, 0);
+  assert.deepEqual(w.gh.writes(), []);
 });
 
 test('a hand tick of a URL that is not a board stops before any read', async () => {

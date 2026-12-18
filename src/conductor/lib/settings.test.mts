@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { gapMessage, namesServer, parseSettings } from './settings.mts';
+import { gapMessage, isHeld, namesServer, parseSettings } from './settings.mts';
 
 const FENCE = '```';
 const block = (lines: string[], eol = '\n') =>
@@ -128,6 +128,17 @@ describe('namesServer', () => {
   });
 });
 
+describe('isHeld', () => {
+  test('held only for the exact value', () => {
+    const held = (lines: string[]) => isHeld(parseSettings(block(lines)).settings);
+    assert.equal(held(['conductor: held']), true);
+    for (const value of ['Held', 'held # note', 'thread-1', 'server:env-1']) {
+      assert.equal(held([`conductor: ${value}`]), false, value);
+    }
+    assert.equal(held(['maxParallel: 3']), false);
+  });
+});
+
 describe('gapMessage', () => {
   test('wording of each gap', () => {
     assert.match(gapMessage('missing-marker'), /^Add the line `<!-- project-conductor -->`/);
@@ -146,7 +157,10 @@ describe('gapMessage', () => {
       gapMessage('out-of-range:reconcileMinutes=1441 (1 to 1440)'),
       'Set `reconcileMinutes` in the board readme block to a whole number from 1 to 1440.',
     );
-    assert.match(gapMessage('missing-conductor'), /^Add `conductor: <conductor id>`/);
+    assert.equal(
+      gapMessage('missing-conductor'),
+      'Add `conductor: <conductor id>` to the board readme block, or run the onboarding procedure of project-conductor for this board.',
+    );
     assert.equal(
       gapMessage('not-a-token:boardThread'),
       'Write `boardThread` in the board readme block as one thread id without spaces.',

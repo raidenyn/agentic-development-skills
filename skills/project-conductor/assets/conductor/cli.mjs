@@ -28,7 +28,7 @@ import { handTickKey, restartLine } from './tick.mjs';
 import { openSecretFile, secretPath } from './lib/webhook.mjs';
 
 const USAGE =
-  'usage: cli.mjs install [--project <folder>] | check | remove [--dir <d>] | secret [--stdin] [--replace] | register-hook --board <url> <owner/name> --origin <url> [--replace-hook <id>] [--confirmed] | status --board <url> [--check-triggers [--repair]] | tick --board <url> | start --board <url> --issue <owner/name#n> | answer <run id> [--choice <name> | --take-over] | cancel <run id> | resume <run id> | restart --board <url> <owner/name#n> attempt <n>';
+  'usage: cli.mjs install [--project <folder>] | check | remove [--dir <d>] | secret [--stdin] [--replace] | register-hook --board <url> <owner/name> --origin <url> [--replace-hook <id>] [--confirmed] | status --board <url> [--check-triggers [--repair | --read-only]] | tick --board <url> | start --board <url> --issue <owner/name#n> | answer <run id> [--choice <name> | --take-over] | cancel <run id> | resume <run id> | restart --board <url> <owner/name#n> attempt <n>';
 const RESTART = 'If a run does not use the new code, restart the T3 server.';
 const GH_TIMEOUT_MS = 60_000;
 const T3_TIMEOUT_MS = 30_000;
@@ -549,9 +549,15 @@ async function runStatus(values, deps) {
     deps.err(USAGE);
     return 2;
   }
+  const readOnly = values['read-only'] === true;
+  if (readOnly && (values['check-triggers'] !== true || values.repair === true)) {
+    deps.err(USAGE);
+    return 2;
+  }
   if (values['check-triggers'] === true) {
     const report = await checkTriggers(conductorDeps(deps), commandStore(deps.t3), board, {
       repair: values.repair === true,
+      readOnly,
     });
     printTriggerCheck(deps, report);
     return 0;
@@ -702,6 +708,7 @@ const OPTIONS = {
   confirmed: { type: 'boolean' },
   'check-triggers': { type: 'boolean' },
   repair: { type: 'boolean' },
+  'read-only': { type: 'boolean' },
 };
 
 function parse(argv) {

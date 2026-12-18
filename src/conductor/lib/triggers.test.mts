@@ -166,6 +166,55 @@ function withHook(w: BoardWorld, origin = ORIGIN, over: { active?: boolean; even
 
 const check = (w: BoardWorld, repair = false) => checkTriggers(w.deps, w.store, urlOf(w), { repair });
 
+const triggerKeys = (w: BoardWorld): string[] =>
+  [...w.store.values.keys()].filter((k) => k.startsWith(TRIGGERS_PREFIX));
+
+test('Read-only check: the same findings and no store entry', async () => {
+  const w = triggerWorld();
+  installed(w, GOOD);
+  w.store.values.set(ORIGIN_KEY, { origin: ORIGIN });
+  withHook(w);
+  const readOnly = await checkTriggers(w.deps, w.store, urlOf(w), { repair: false, readOnly: true });
+  assert.deepEqual(triggerKeys(w), []);
+  const normal = await check(w);
+  assert.deepEqual(readOnly.findings, normal.findings);
+  assert.equal(readOnly.findings.find((f) => f.repo === repoOf(w))?.state, 'ok');
+});
+
+test('Read-only check: an existing entry is unchanged', async () => {
+  const w = triggerWorld();
+  installed(w, GOOD);
+  w.store.values.set(ORIGIN_KEY, { origin: ORIGIN });
+  withHook(w);
+  const entry = { ownerStep: true, lastCheck: '2026-12-13T06:00:00.000Z' };
+  w.store.values.set(`${TRIGGERS_PREFIX}${repoOf(w)}`, { ...entry });
+  await checkTriggers(w.deps, w.store, urlOf(w), { repair: false, readOnly: true });
+  assert.deepEqual(w.store.values.get(`${TRIGGERS_PREFIX}${repoOf(w)}`), entry);
+});
+
+test('an outstanding owner step is named', async () => {
+  const blind = triggerWorld();
+  installed(blind, GOOD);
+  blind.state.hookAccess[repoOf(blind)] = 'none';
+  blind.store.values.set(`${TRIGGERS_PREFIX}${repoOf(blind)}`, { ownerStep: true });
+  const text = (await check(blind)).findings.find((f) => f.repo === repoOf(blind))?.text ?? '';
+  assert.match(text, /outstanding owner step/);
+
+  const plain = triggerWorld();
+  installed(plain, GOOD);
+  plain.state.hookAccess[repoOf(plain)] = 'none';
+  const plainText = (await check(plain)).findings.find((f) => f.repo === repoOf(plain))?.text ?? '';
+  assert.doesNotMatch(plainText, /outstanding owner step/);
+  assert.match(plainText, /this server cannot read its hooks/);
+
+  const confirmed = triggerWorld();
+  installed(confirmed, GOOD);
+  confirmed.state.hookAccess[repoOf(confirmed)] = 'none';
+  confirmed.store.values.set(`${TRIGGERS_PREFIX}${repoOf(confirmed)}`, { ownerStep: false, confirmed: true });
+  const done = (await check(confirmed)).findings.find((f) => f.repo === repoOf(confirmed))?.text ?? '';
+  assert.match(done, /confirmed by the owner and not verified/);
+});
+
 test('the installed tick triggers: the timer and the github hook are compared, with install as the remedy', async () => {
   const w = triggerWorld();
   installed(w, GOOD);

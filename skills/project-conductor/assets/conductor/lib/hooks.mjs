@@ -4,6 +4,7 @@ import { identityHolds } from './preflight.mjs';
 import { repositoriesOf } from './projects.mjs';
 import { canonicalBoard } from './run-key.mjs';
 import { TICK_WORKFLOW } from './server.mjs';
+import { isHeld, parseSettings } from './settings.mjs';
 import { readSecret, REPO_PREFIX } from './webhook.mjs';
 
 /** The webhook trigger's name: the hook's path in `t3 workflow hooks --json` names it too. */
@@ -149,10 +150,13 @@ export function hookReportText(report) {
   return `register-hook ${report.repo}: refused${said}`;
 }
 
-/** The board, read fresh, must name this server and hold an item of the repository, else nothing is written. */
+/**
+ * The board, read fresh, must name this server or be held, and hold an item of the repository, else nothing is
+ * written. A held board is being prepared: its hooks are registered before the board is handed to this server.
+ */
 async function freshBoard(deps, url, repo) {
   const read = await readBoardItems(deps, url);
-  if (!(await identityHolds(deps, read.readme))) {
+  if (!isHeld(parseSettings(read.readme).settings) && !(await identityHolds(deps, read.readme))) {
     return { ok: false, reason: `the board ${url} does not name this server` };
   }
   if (!repositoriesOf(read.items).includes(repo)) {
@@ -307,7 +311,7 @@ async function writeHookFor(deps, store, board, repo, origin, path, replaceHook)
 
 /**
  * `register-hook`: this server's tick hook for one repository of one board. The board is read fresh first: without a
- * board that names this server and holds an item of the repository, nothing is written. A hook is this server's only
+ * board that names this server (or is held) and holds an item of the repository, nothing is written. A hook is this server's only
  * when its URL equals the full intended URL; it is reused with a fresh secret. Another server's hook with this server's
  * hook name is left alone unless the owner names it with `--replace-hook`. Without admin, or when GitHub refuses the
  * write, the owner's steps are printed and the repository is kept as an outstanding owner step.

@@ -24,6 +24,7 @@ import { projectGapMessage, readProjectEntry, repositoriesOf } from './projects.
 import { issueName } from './repair.mts';
 import { readRecord } from './run-record.mts';
 import { canonicalBoard } from './run-key.mts';
+import { isHeld, parseSettings } from './settings.mts';
 import { openAsk, TASK_WORKFLOW } from './server.mts';
 import { commandRuns, commandStore } from './store.mts';
 import { REFUSED_PREFIX } from './webhook.mts';
@@ -104,6 +105,12 @@ async function triggerLines(deps: Deps, read: BoardRead, board: string): Promise
   }
 }
 
+/** The status line of whether the board names this server: a held board is no, and says it is held. */
+function ours(read: StatusRead): string {
+  if (read.ours) return 'yes';
+  return read.held ? 'no (held)' : 'no';
+}
+
 /** The board and repository gaps a status read can see without a helper turn or any write. */
 async function statusGaps(deps: Deps, read: BoardRead, settings: Settings | null): Promise<string[]> {
   const gaps = [...(settings?.boardThread === null ? [BOARD_THREAD_GAP] : [])];
@@ -134,6 +141,7 @@ export async function readStatus(deps: Deps, board: string): Promise<StatusRead>
   const empty: StatusRead = {
     board: parsed.url,
     ours: pre.identity,
+    held: isHeld(parseSettings(head.readme).settings),
     runs: [],
     parked: [],
     gaps: [],
@@ -278,7 +286,7 @@ function takenSection(read: StatusRead): string[] {
 export function statusText(read: StatusRead): string {
   const lines = [
     `board: ${read.board}`,
-    `this server: ${read.ours ? 'yes' : 'no'}`,
+    `this server: ${ours(read)}`,
     ...runSection(read),
     ...section('parked:', read.parked.filter((entry) => !entry.takenOver).map(entryLine)),
     ...takenSection(read),
