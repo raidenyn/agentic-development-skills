@@ -4,20 +4,20 @@ its time and the read that proves it. The record never holds the hook URL's toke
 
 ## 1. Held board and read-only check
 
-- [ ] 1.1 `isHeld(settings)` in `src/conductor/lib/settings.mts`, true only for the exact value `held`, with tests for `held`, `Held`, a thread id and `server:<id>`; the `missing-conductor` gap message no longer speaks of "this thread" (conductor-workflow "Board registration")
-- [ ] 1.2 `freshBoard` in `lib/hooks.mts` accepts a held board beside one that names this server, with tests for held, another server, a thread id, a held board without an item of the repository, and a board that changes before the write; tests show that `preflight`, `stillOurs` and a tick treat a held board as not ours (conductor-tick "Register the webhook", "Tick writes are guarded")
-- [ ] 1.3 `status` prints `this server: no (held)` for a held board, with a test (conductor-tick "Status and controls")
-- [ ] 1.4 `status --board <url> --check-triggers --read-only` makes the same report and writes no store entry; `--read-only` with `--repair`, or without `--check-triggers`, is refused; the report names a hook recorded as an outstanding owner step as such; tests for each (conductor-tick "Trigger check and missed events")
-- [ ] 1.5 The commit of this group holds the built assets. The hint of a hand tick for a board the discovery does not list names access to a repository of the board's owner, not a link, with its test (conductor-tick "Board of another account")
+- [x] 1.1 `isHeld(settings)` in `src/conductor/lib/settings.mts`, true only for the exact value `held`, with tests for `held`, `Held`, a thread id and `server:<id>`; the `missing-conductor` gap message no longer speaks of "this thread" (conductor-workflow "Board registration")
+- [x] 1.2 `freshBoard` in `lib/hooks.mts` accepts a held board beside one that names this server, with tests for held, another server, a thread id, a held board without an item of the repository, and a board that changes before the write; tests show that `preflight`, `stillOurs` and a tick treat a held board as not ours (conductor-tick "Register the webhook", "Tick writes are guarded")
+- [x] 1.3 `status` prints `this server: no (held)` for a held board, with a test (conductor-tick "Status and controls")
+- [x] 1.4 `status --board <url> --check-triggers --read-only` makes the same report and writes no store entry; `--read-only` with `--repair`, or without `--check-triggers`, is refused; the report names a hook recorded as an outstanding owner step as such; tests for each (conductor-tick "Trigger check and missed events")
+- [x] 1.5 The commit of this group holds the built assets. The hint of a hand tick for a board the discovery does not list names access to a repository of the board's owner, not a link, with its test (conductor-tick "Board of another account")
 
 ## 2. Smoke run
 
-- [ ] 2.1 Agent kind `smoke` with the result `{ word: string }` in `conductor.types.mts` and `engine.mts`; the templates `smoke.md` and `smoke-again.md`, with a test that the second one does not hold the word (conductor-workflow "Message templates")
-- [ ] 2.2 The generator in `src/conductor/smoke.mts` with the four checks in order, stopping at the first failure; unit tests for every scenario of conductor-workflow "Smoke run", for a held board, and for a store entry left by a failed delete
-- [ ] 2.3 The definition `project-conductor-smoke`, version 1, in `conductor.mts`; its name in `WORKFLOWS`; `project-conductor/smoke/` among the cache prefixes `remove` deletes; tests that install, check and remove know three workflows and that an unfinished smoke run refuses an install (conductor-workflow "Install command", conductor-tick "Server records only")
-- [ ] 2.4 `cli.mjs smoke --board <url>`: fresh key, wait up to 15 minutes, one line per check, exit codes, the not-installed and wait-ran-out cases, usage text; tests with an injected clock (conductor-workflow "Smoke command")
-- [ ] 2.5 Rename the two test titles in `lib/messages.test.mts` and the comment in `lib/owner.mts` that name `ask-owner-github` or `conductor-wake`, here and not in the removal, so the installed files need no second install
-- [ ] 2.6 `pnpm run build`; `pnpm run test:unit` and `pnpm run build:check` pass
+- [x] 2.1 Agent kind `smoke` with the result `{ word: string }` in `conductor.types.mts` and `engine.mts`; the templates `smoke.md` and `smoke-again.md`, with a test that the second one does not hold the word (conductor-workflow "Message templates")
+- [x] 2.2 The generator in `src/conductor/smoke.mts` with the four checks in order, stopping at the first failure; unit tests for every scenario of conductor-workflow "Smoke run", for a held board, and for a store entry left by a failed delete
+- [x] 2.3 The definition `project-conductor-smoke`, version 1, in `conductor.mts`; its name in `WORKFLOWS`; `project-conductor/smoke/` among the cache prefixes `remove` deletes; tests that install, check and remove know three workflows and that an unfinished smoke run refuses an install (conductor-workflow "Install command", conductor-tick "Server records only")
+- [x] 2.4 `cli.mjs smoke --board <url>`: fresh key, wait up to 15 minutes, one line per check, exit codes, the not-installed and wait-ran-out cases, usage text; tests with an injected clock (conductor-workflow "Smoke command")
+- [x] 2.5 Rename the two test titles in `lib/messages.test.mts` and the comment in `lib/owner.mts` that name `ask-owner-github` or `conductor-wake`, here and not in the removal, so the installed files need no second install
+- [x] 2.6 `pnpm run build`; `pnpm run test:unit` and `pnpm run build:check` pass
 
 ## 3. Onboarding
 
