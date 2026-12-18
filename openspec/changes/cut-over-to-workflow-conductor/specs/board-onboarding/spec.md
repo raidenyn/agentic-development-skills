@@ -1,0 +1,261 @@
+## ADDED Requirements
+
+### Requirement: Who conducts the board
+Before any write, the procedure SHALL read who conducts the board from the `conductor` value of its settings block:
+- no block, a block without a `conductor` key, or `held`: nobody; the run goes on;
+- a repeated `conductor` key or a repeated marker: unknown; the run MUST stop with no write and name the gap;
+- `server:<id>` with this server's environment id: this server; the run goes on as "Report and repeatability" says for an active board;
+- `server:<id>` with another id: the run MUST stop with no write, naming that server and the owner's step;
+- any other value: "Who conducts the board: thread of an earlier version".
+
+It SHALL NOT search thread titles for a conductor.
+
+#### Scenario: Board of another server
+- **WHEN** the settings block reads `conductor: server:other`
+- **THEN** nothing is written and the report names the server and the owner's step
+
+#### Scenario: Conductor named twice
+- **WHEN** the settings block holds `conductor` twice
+- **THEN** nothing is written and the report names the repeated key
+
+#### Scenario: Held by an earlier run
+- **WHEN** an earlier onboarding stopped after it wrote `conductor: held`
+- **THEN** the run goes on from the first step that is not done, and the smoke run counts as not done, since no record of it is kept
+
+### Requirement: Who conducts the board: thread of an earlier version
+A `conductor` value that is neither `held` nor `server:<id>` is the id of a conductor thread of an earlier version. The run MUST stop with no write and name that thread, unless all of these were read and hold:
+- no open item of the board is assigned to the agent or has a "Run thread";
+- no scheduled task is bound to that thread;
+- that thread, when it exists, has no running and no queued turn.
+
+When they hold, the plan SHALL show the value as a change. A read that fails MUST count as not holding.
+
+#### Scenario: Earlier conductor still wakes
+- **WHEN** the settings block names a thread and an enabled or disabled scheduled task is bound to it
+- **THEN** nothing is written, and the report names the thread and the task
+
+#### Scenario: Earlier conductor with a claim
+- **WHEN** the settings block names a thread and one open item is assigned to the agent
+- **THEN** nothing is written, and the report names the item
+
+#### Scenario: Archived thread with nothing left
+- **WHEN** the settings block names an archived thread, no scheduled task is bound to it and no item is claimed
+- **THEN** the plan shows `conductor` as a change, and the run goes on after the agreement
+
+### Requirement: Board thread of the board
+Onboarding SHALL write `boardThread` as the id of the thread it runs in, unless the owner names another thread in the plan or the block already holds a value, which is kept. It SHALL NOT rename the thread. The plan SHALL say what the board thread does: it gets the notices and takes the owner's commands, as `references/board-thread.md` says.
+
+#### Scenario: First onboarding
+- **WHEN** the owner runs the procedure in a thread for a board without a settings block and names no other thread
+- **THEN** the block's `boardThread` is that thread's id and its title is unchanged
+
+#### Scenario: Board thread kept
+- **WHEN** the block already names another board thread and the owner says nothing about it
+- **THEN** the value is kept
+
+### Requirement: Board found by the discovery
+Before the settings block is written, the procedure SHALL make sure that this server's discovery (`conductor-tick`, "Board discovery") lists the board. When it does not, the run MUST stop with no further write and give the owner's step: give the agent's account access to a repository owned by the board's owner, or move the board to an account or organization the discovery covers. It SHALL NOT offer a link as the remedy, because GitHub links a board only to a repository of the board's own owner.
+
+#### Scenario: Owner of the board owns the repository
+- **WHEN** the board and one of its repositories belong to `raidenyn` and the agent has write access to that repository
+- **THEN** the step counts as done and nothing is written for it
+
+#### Scenario: Board the discovery cannot list
+- **WHEN** the board's owner owns no repository the agent can reach, and is neither the agent nor one of its organizations
+- **THEN** no settings block is written and the report gives the owner's step
+
+### Requirement: Workflow files and keeper folder
+The procedure SHALL run `cli.mjs check` and install with `cli.mjs install --project <folder>` only when a file differs or no verified keeper folder is set. `<folder>` SHALL be the folder of a T3 project on this server that the plan names. An install that is refused because a run is unfinished or a claim or cancel entry exists MUST be reported with what it names; the procedure MUST NOT cancel a run or delete an entry. After an install that changed a workflow file, it SHALL ask the owner to restart the T3 server, end its turn, and go on only when `cli.mjs check` reports no difference and the workflows are listed by the server.
+
+#### Scenario: Files are current
+- **WHEN** `cli.mjs check` reports no difference and the keeper folder is verified
+- **THEN** nothing is installed and no restart is asked for
+
+#### Scenario: Run of another board unfinished
+- **WHEN** files differ and the install is refused because a run waits on another board
+- **THEN** the report names that run, nothing is cancelled, and no later step is made
+
+#### Scenario: Files replaced
+- **WHEN** the install replaced a workflow file
+- **THEN** the procedure asks the owner to restart the T3 server and starts no smoke run before that
+
+### Requirement: Board held until it is proved
+On a board that this server does not conduct yet, the procedure SHALL write the settings block with `conductor: held` and SHALL make the steps in this order: run fields; repositories and task keys; discovery; workflow files; settings block, held; secret; smoke run; hooks; activation; skills confirmation and report. A step that fails or waits for the owner MUST leave the board held, and the report MUST name the step to repeat. While the board is held, no tick, no task run and no conductor thread acts on it.
+
+#### Scenario: Timer tick during onboarding
+- **WHEN** a timer tick comes after the settings block was written and before the activation, and the board holds a Ready task
+- **THEN** the tick starts nothing and writes nothing on that board
+
+#### Scenario: Smoke run fails
+- **WHEN** the smoke run reports a failed check
+- **THEN** the board stays held, no hook is asked for, and the report holds the failed check and the command to repeat
+
+### Requirement: Smoke run before the activation
+Before the activation the procedure SHALL run `cli.mjs smoke --board <url>` (`conductor-workflow`, "Smoke command") and go on only when it exits 0. The report SHALL hold its line for each check, and say what it does not prove: a question to the owner, the pull request wait, the timer and the webhook.
+
+#### Scenario: Smoke run passes
+- **WHEN** all four checks pass
+- **THEN** the procedure goes on to the hooks and the report holds the four lines
+
+### Requirement: Hooks registered by the owner
+For each repository of the board, the procedure SHALL print the command `cli.mjs register-hook --board <url> <repo> --origin <url>` for the owner's terminal. The origin is the public address under which GitHub reaches this server: the one recorded in `project-conductor/webhook/origin`, and with none recorded the one the owner gives in the plan. It SHALL NOT run the command, because its output can hold the hook URL with its token. Where the owner adds the hook by hand, it SHALL print the `--confirmed` form for after that. When the owner says the commands ran, it SHALL run `cli.mjs status --board <url> --check-triggers` and report each repository's hook as right, confirmed by the owner and not verified, or an owner step. The tick's own triggers MUST be right before the activation. A hook that is still an owner step SHALL NOT prevent the activation when the owner agrees: the timer covers that repository meanwhile.
+
+#### Scenario: Agent is not an admin
+- **WHEN** the owner ran `register-hook` for a repository where the agent is not an admin, added the hook by hand and ran the `--confirmed` form
+- **THEN** the report lists the hook as confirmed by the owner and not verified
+
+#### Scenario: No origin recorded
+- **WHEN** the first board of a server is onboarded and the owner gave no origin
+- **THEN** the plan asks for it, and no `register-hook` command is printed with a guessed one
+
+#### Scenario: Hook URL stays out of the thread
+- **WHEN** onboarding is complete
+- **THEN** no message or command output of its thread holds the hook URL's token or the secret
+
+#### Scenario: One hook still open
+- **WHEN** one of two repositories has no hook yet and the owner agrees to go on
+- **THEN** the board is activated and the report lists that repository's hook as an owner step
+
+### Requirement: Activation
+The last write of the procedure on a board that is held SHALL replace `conductor: held` with `conductor: server:<this server's environment id>` and read it back; nothing else in the readme changes. It SHALL be made only when the run fields exist, the block has no gap, the discovery finds the board, `model.plan`, `model.implement` and `model.switch` resolve, the smoke run passed in this run of the procedure with the files now installed, and the hooks step is done. The report SHALL then name the first tick that conducts the board, or say how to see it with `cli.mjs status`.
+
+#### Scenario: Board activated
+- **WHEN** every step before it is done
+- **THEN** the block reads `conductor: server:<id>`, the rest of the readme is byte for byte the same, and the next tick conducts the board
+
+#### Scenario: Readme changed meanwhile
+- **WHEN** the block holds another `conductor` than `held` when the activation is about to write
+- **THEN** nothing is written and the report names the value found
+
+## MODIFIED Requirements
+
+### Requirement: Skill and procedure exist
+The repository SHALL contain a skill `project-conductor` at `skills/project-conductor/`. It MUST have:
+- a `SKILL.md` whose procedure "Onboard a board" takes a GitHub Project board URL and runs in any thread, whatever its project and first message;
+- a marketplace entry with source `./skills/project-conductor`;
+- a row in the README's Skills table;
+- a reference file `references/onboarding-github.md` holding the `gh` commands the procedure uses.
+
+#### Scenario: Validators accept the skill
+- **WHEN** `node scripts/skills.mts validate`, `claude plugin validate .` and `pnpm run check` run
+- **THEN** all pass with `project-conductor` present
+
+#### Scenario: Any thread
+- **WHEN** the owner gives a board URL to the skill in a thread that has already done other work
+- **THEN** the procedure runs there, and the thread is neither renamed nor bound to a scheduled task
+
+### Requirement: Survey before any write
+Every run of the procedure SHALL first read the current state of every step without writing. It SHALL then show a plan that marks each step as create, change, reuse, or cannot do, and that names every step the owner makes: the secret file, the hooks, and a restart of the T3 server when the installed files differ.
+- In dry-run form, the run MUST stop after the plan and write nothing. A dry run MAY run in any thread.
+
+#### Scenario: Dry run against a repository where the agent is not an admin
+- **WHEN** the procedure runs in dry-run form for a board whose items are in `raidenyn/line-mcp`
+- **THEN** no field, readme, issue, installed file, store entry or webhook changes, and the report names the webhook registration for `raidenyn/line-mcp` as an owner step
+
+#### Scenario: Hooks surveyed without a trace
+- **WHEN** the survey of an active board reads the state of its hooks
+- **THEN** it uses `cli.mjs status --board <url> --check-triggers --read-only`, and no store entry changes
+
+### Requirement: Settings block in the board readme
+The procedure SHALL keep the board's settings in one fenced `text` block following the line `<!-- project-conductor -->` in the board readme. The block has these keys:
+- `conductor`: `server:<environment id>`, or `held` while no conductor may act on the board;
+- `boardThread`: the thread that gets the board's notices;
+- `maxParallel` (default 2), `reviewRounds` (5), `reconcileMinutes` (30, from 1 to 1440; it has no effect on a board a server conducts) and `maxAttempts` (2);
+- `model.plan`, `model.review`, `model.implement` and `model.switch`, each written `<providerInstanceId>/<model id>#<effort>`.
+
+Valid keys already in the block MUST be kept as written.
+
+#### Scenario: Existing values kept
+- **WHEN** the block already holds `reconcileMinutes: 2` and no other key
+- **THEN** onboarding keeps `reconcileMinutes: 2` and adds the missing keys
+
+### Requirement: Settings block in the board readme: writing the block
+Onboarding adds only the missing keys and sets `conductor`. A model changes only when the owner gives another one in the plan. Each model line of the planned block SHALL be resolved by `conductor-workflow`'s "Model resolution", `model.review` too unless it is absent or `none`, and a line that does not resolve SHALL be reported with the owner's step. It MUST write the block with `gh project edit --readme`, keeping the rest of the readme byte for byte, and read it back. A refused write MUST become an owner step showing the block. A line the owner chose is written also when it does not resolve. An implement model or a switch model the owner did not confirm MUST be left out and reported. While `model.plan`, `model.implement` or `model.switch` is missing or does not resolve, a held board stays held; on a board this server already conducts the gap is only reported and `conductor` stays as it is. A `model.review` that does not resolve is reported and prevents nothing. The procedure MUST NOT set `PROJECT_URL`, write `.agents/harness.json` or `repo-run-models.md`, or open a pull request.
+
+#### Scenario: Readme with other text
+- **WHEN** the board readme holds the marker `<!-- rfc: scratch-rfc -->` and a paragraph
+- **THEN** after onboarding both are unchanged and the block follows the `<!-- project-conductor -->` line
+
+#### Scenario: Switch model not confirmed
+- **WHEN** the owner agrees to the plan but confirms no `model.switch`
+- **THEN** the key is left out, the report names it, and `conductor` stays `held`
+
+#### Scenario: Mistyped review model
+- **WHEN** `model.review` names an effort the model does not offer
+- **THEN** the report names the line with the owner's step, and the activation is not prevented by it
+
+#### Scenario: Active board without a switch model
+- **WHEN** an active board's block has no `model.switch` and the owner confirms none
+- **THEN** the gap is reported and `conductor` still names this server
+
+### Requirement: Webhook secret from the owner
+The webhook secret SHALL be written by the owner, in their own terminal, with `cli.mjs secret` or `cli.mjs secret --stdin` (`conductor-tick`, "Webhook secret file"). When this server has no valid secret file, the procedure SHALL print that command and end its turn until the owner says it is done; it then checks that the file is valid without reading its value. It MUST NOT run the command, ask for the secret in a thread or a card, or generate, print or store it.
+
+#### Scenario: No secret file
+- **WHEN** onboarding reaches the secret on a server without the file
+- **THEN** it prints the command for the owner's terminal and ends the turn, and the board is still held
+
+#### Scenario: Onboarding the scratch board
+- **WHEN** onboarding is complete on the scratch board, where the agent is an admin of the repository, and the owner ran the secret and the hook commands
+- **THEN** the repository has one hook with this server's hook URL, and no scheduled task was made
+
+#### Scenario: Secret file exists
+- **WHEN** the server has a valid secret file from an earlier board
+- **THEN** the step counts as reused and the owner is asked for nothing
+
+### Requirement: Webhook secret from the owner: repeat run
+A repeat run MUST ask for no secret and register no hook while the secret file is valid and the read-only trigger check finds every repository's hook right, confirmed by the owner, or recorded as an outstanding owner step. It SHALL repeat the outstanding owner steps from that check.
+
+#### Scenario: Repeat run
+- **WHEN** onboarding runs again on an active board whose one repository has a hook the owner confirmed
+- **THEN** nothing is asked for, no hook is written, and the report lists the hook as confirmed by the owner and not verified
+
+### Requirement: Report and repeatability
+Every run SHALL end with a report listing:
+- what it created;
+- what it changed;
+- what it reused;
+- what is pending or could not be done, with the owner's exact steps;
+- who conducts the board now: this server, or nobody while it is held, and then the step to repeat.
+
+"Nothing changed" MUST be stated exactly when the run made no successful write. A run immediately after a completed run MUST write nothing. On an active board a difference SHALL be planned and written without a hold, and the smoke run SHALL NOT be repeated unless the owner asks. The report MUST list every repository whose webhook registration is still an owner step.
+
+#### Scenario: Second run
+- **WHEN** the procedure runs again for an active board with nothing changed
+- **THEN** it writes nothing, starts no smoke run and states that nothing changed. It still lists every open owner step, the repositories whose webhook is an owner step, and the unkeyed issues
+
+#### Scenario: New repository on an active board
+- **WHEN** the board got an item of a second repository since the last run
+- **THEN** the plan shows that repository's keys and hook as the only changes, and `conductor` keeps naming this server
+
+## REMOVED Requirements
+
+### Requirement: One conductor per board
+
+**Reason**: Conductor threads are no longer searched by their titles; the settings block alone says who conducts a board.
+
+**Migration**: "Who conducts the board".
+
+### Requirement: One conductor per board: settings block
+
+**Reason**: A thread in the block is now a leftover of an earlier version, whether archived or not.
+
+**Migration**: "Who conducts the board: thread of an earlier version".
+
+### Requirement: Skill and procedure exist: launch line
+
+**Reason**: No thread becomes a conductor, so no first line has to mark one.
+
+**Migration**: Give the board URL to the skill in any thread ("Skill and procedure exist").
+
+### Requirement: The onboarding thread becomes the conductor
+
+**Reason**: The tick conducts the board; a thread only gets its notices.
+
+**Migration**: "Board thread of the board"; "Activation".
+
+### Requirement: Webhook secret from the owner: earlier reports
+
+**Reason**: Hook states are kept in the store by `register-hook` and the trigger check, not in the reports of a thread.
+
+**Migration**: "Hooks registered by the owner"; `conductor-tick`: "Trigger check and missed events".
