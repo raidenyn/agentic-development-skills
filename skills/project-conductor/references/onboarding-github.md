@@ -610,7 +610,7 @@ jq -j --slurpfile set <work>/set.json --slurpfile add <work>/add.json -f <work>/
 cmp -s <work>/readme.survey <work>/readme.new && echo reuse || diff <work>/readme.survey <work>/readme.new
 ````
 
-On an active board, `set.json` starts from `{}` instead of `{conductor: "held"}`. Run this only when the gaps allow a rewrite (the table above). Show the diff, or for a create the whole block, in the plan. Then check the planned block with the parser: put `readme.new` into `{readme}`, run `settings.jq` on it, and expect no gap and `conductor` equal to `held`, or to `server:<env id>` on an active board; any gap means the plan is wrong, so do not write.
+On an active board, `set.json` starts from `{}` instead of `{conductor: "held"}`. Run this only when the gaps allow a rewrite (the table above). Show the diff, or for a create the whole block, in the plan. Then check the planned block with the parser: wrap `readme.new` as `jq -Rs '{readme: .}' <work>/readme.new > <work>/planned.json`, run `settings.jq` on `planned.json` into a separate `planned-parsed.json`, and expect no gap and `conductor` equal to `held`, or to `server:<env id>` on an active board; any gap means the plan is wrong, so do not write.
 
 **Models.** Resolve each model line of the planned block as [Model resolution](#model-resolution) says: `model.plan`, `model.implement` and `model.switch`, and `model.review` unless it is absent or `none`. A line that does not resolve is still written as planned when the owner chose it, and the report names it with its owner step. While `model.plan`, `model.implement` or `model.switch` is missing or does not resolve, a held board stays held; on an active board the gap is only reported and `conductor` stays. A `model.review` that does not resolve is reported and prevents nothing.
 
@@ -679,7 +679,7 @@ for role in plan implement switch review; do
 done
 ```
 
-Run it on the planned block (`settings.json` of `readme.new`). A `review missing`, or a `review bare` for the cell `none`, is no gap: the board has no review model.
+Run it on the planned block (`planned-parsed.json`, made above). A `review missing`, or a `review bare` for the cell `none`, is no gap: the board has no review model.
 
 | Line | Report line, owner step |
 |---|---|
