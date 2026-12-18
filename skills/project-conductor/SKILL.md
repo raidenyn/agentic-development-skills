@@ -1,13 +1,13 @@
 ---
 name: project-conductor
-description: "Use when a GitHub Project board and its repositories must be prepared for unattended runs (\"/project-conductor\" with a board URL, \"onboard this board\", \"set up the conductor for this board\", \"check that the board is ready for the loop\"), or when a message runs one tick of the conductor: a webhook or timer trigger (Trigger: webhook. or Trigger: timer.), a phase report, or a manual wake (\"Run one wake of the project-conductor skill for this board.\"), or when the board thread is asked for the board status, to tick it, start a task, answer a question, cancel or resume a run, or restart a claimed task. Onboarding makes its thread the conductor, creates the fields, settings block and triggers, keys issues and checks repositories. A tick repairs half-made claims, restarts dead and stuck threads in their phase, settles merged work, switches a planned thread to the implement model, then starts Ready tasks on the plan model. Also \"check the triggers\" and \"register the webhook for owner/name\". Not for publishing tasks."
+description: "Use when a GitHub Project board and its repositories must be prepared for unattended runs (\"/project-conductor\" with a board URL, \"onboard this board\", \"set up the conductor for this board\", \"check that the board is ready for the loop\"), or when a message runs one tick of the conductor: a webhook or timer trigger (Trigger: webhook. or Trigger: timer.), a phase report, or a manual wake (\"Run one wake of the project-conductor skill for this board.\"), or when the board thread is asked for the board status, to tick it, start a task, answer a question, cancel or resume a run, or restart a claimed task. Onboarding runs in any thread: fields, issue keys, repositories, workflows, a held settings block, a smoke run, then activation. A tick repairs half-made claims, restarts dead and stuck threads in their phase, settles merged work, switches a planned thread to the implement model, then starts Ready tasks on the plan model. Also \"check the triggers\" and \"register the webhook for owner/name\". Not for publishing tasks."
 ---
 
 # Project conductor
 
-The conductor runs the tasks of a GitHub Project board unattended, from Ready to merged. Before it can run a board, the board and the repositories of its issues must be prepared, from the thread that becomes the board's conductor.
+The conductor runs the tasks of a GitHub Project board unattended, from Ready to merged. Before it can run a board, the board and the repositories of its issues must be prepared and the board registered on this server's workflow conductor, from any thread.
 
-This skill holds five procedures: **Onboard a board** prepares the board, its repositories and the conductor thread, **Run one wake** repairs half-made claims, restarts dead and stuck threads in their phase, settles merged work, answers phase reports, switches a task thread's model and starts Ready tasks, **Check the triggers** keeps the conductor's webhook trigger and timer as they should be, **Restart a task** restarts a claimed task as a new attempt, and **Register the webhook** adds the webhook trigger's URL to one repository. The names below are frozen: the wake reads them.
+This skill holds five procedures: **Onboard a board** prepares the board and its repositories, proves this server with a smoke run and activates the board for the server's tick, **Run one wake** repairs half-made claims, restarts dead and stuck threads in their phase, settles merged work, answers phase reports, switches a task thread's model and starts Ready tasks, **Check the triggers** keeps the conductor's webhook trigger and timer as they should be, **Restart a task** restarts a claimed task as a new attempt, and **Register the webhook** adds the webhook trigger's URL to one repository. The names below are frozen: the wake reads them.
 
 The onboarding commands are in [references/onboarding-github.md](references/onboarding-github.md), the wake's commands are in [references/run-github.md](references/run-github.md), and the commands of the triggers, the webhooks and the end of the board are in [references/triggers-github.md](references/triggers-github.md). Every step below names the section that holds its commands and the requirement of the spec it meets.
 
@@ -17,19 +17,23 @@ The board thread is the thread named by `boardThread` in the settings block, the
 
 ## Onboarding inputs
 
-The owner types `/project-conductor <board URL>` (or the host's command character, such as `$project-conductor` in OpenCode) as the first message of a new thread, in any T3 project or in "No project". Onboarding runs in that thread, and that thread becomes the board's conductor. That first line, the **launch line**, is where every later wake reads the board from. (Spec: Skill and procedure exist.)
+The owner gives a board URL to this skill in any thread, whatever its T3 project and its first message, such as `/project-conductor <board URL>` or "onboard this board: <board URL>". Onboarding runs in that thread. The thread is not renamed and not bound to a scheduled task; by default it becomes the board thread. (Spec: Skill and procedure exist.)
 
 | Input | Default | Notes |
 |---|---|---|
-| Board URL | none | `https://github.com/users/<owner>/projects/<n>` or `https://github.com/orgs/<owner>/projects/<n>`. A board named by URL or number is confirmed by that. The repositories come from the board's issues. |
-| Plan model | `claudeAgent/claude-opus-5-5#medium` | A cell `<providerInstanceId>/<model id>#<effort>`. Shown in the plan for the person to confirm. |
-| Review model | `opencode/openai/gpt-6.2-sol#medium` | Shown in the plan for the person to confirm. |
-| Implement model | DeepSeek | The exact cell must be confirmed by the person. Never guess it. A `model.implement` line already in the board readme block counts as confirmed unless the person changes it in the plan. |
-| Effort per role | `medium` | The `#<effort>` of each cell. Shown in the plan for the person to confirm. |
+| Board URL | none | `https://github.com/users/<owner>/projects/<n>` or `https://github.com/orgs/<owner>/projects/<n>`. The repositories come from the board's issues. If it is missing, ask for it before the survey. |
 | Dry run | no | Yes: survey, show the plan and the report, write nothing. |
 | Proceed without asking | no | Yes: show the plan and write without waiting for agreement. |
+| Board thread | this thread | Another thread id the owner names in the plan. A `boardThread` already in the block is kept unless the owner names another. |
+| Public origin | the one recorded in `project-conductor/webhook/origin` | The address under which GitHub reaches this server, such as `https://t3.example.net`. With none recorded the plan asks for it; it is never guessed. |
+| Keeper folder | the verified one in `project-conductor/keeper` | The folder of a T3 project on this server, for the helper turns. The plan names it when none is verified. |
+| Plan model | `claudeAgent/claude-opus-5-5#medium` | A cell `<providerInstanceId>/<model id>#<effort>`. Shown in the plan for the person to confirm. |
+| Review model | `opencode/openai/gpt-6.2-sol#medium` | Shown in the plan for the person to confirm, or `none`. |
+| Implement model | DeepSeek | The exact cell must be confirmed by the person. Never guess it. |
+| Switch model | none | The model of the switch and the helper turns, a small one. The exact cell must be confirmed by the person. Never guess it. |
+| Effort per role | `medium` | The `#<effort>` of each cell. Shown in the plan for the person to confirm. |
 
-A model line already in the block is kept as written and shown as the one to confirm: the defaults fill only a missing line. If the board URL is missing, ask for it before the survey.
+A model line already in the block is kept as written and counts as confirmed unless the person changes it in the plan: the defaults fill only a missing line.
 
 ## Names this procedure writes
 
@@ -37,59 +41,51 @@ These are frozen. Write them verbatim.
 
 | What | Name and value |
 |---|---|
-| Conductor title | `<board title> Conductor`, this thread's title, such as `Bank MCP Conductor`. A label only: the board comes from the launch line |
-| Launch line | `<c>project-conductor <board URL>`, where `<c>` is the host's command character, such as `/` or `$`; the first line of this thread's first message |
-| Settings block | the line `<!-- project-conductor -->` in the board readme, followed by one fenced `text` block with the keys `conductor`, `maxParallel` (2), `reviewRounds` (5), `reconcileMinutes` (30, from 1 to 1440), `maxAttempts` (2), `model.plan`, `model.review`, `model.implement` |
+| Settings block | the line `<!-- project-conductor -->` in the board readme, followed by one fenced `text` block with the keys `conductor` (`held`, then `server:<environment id>`), `boardThread`, `maxParallel` (2), `reviewRounds` (5), `reconcileMinutes` (30, from 1 to 1440), `maxAttempts` (2), `model.plan`, `model.review`, `model.implement`, `model.switch` |
 | Board fields | "Run phase" (single select: `plan`, `implement`, `closeout`, `care`), "Attempt" (number), "Run thread" (text) |
-| Triggers | `project-conductor webhook` and `project-conductor timer`, bound to this thread |
 | Task key | `<!-- task: <rfc-slug>/<milestone-slug>/<number> -->`, the first line of the issue body |
+| Server records | the workflow files and the store entry `project-conductor/keeper`, both through `cli.mjs install --project <folder>` |
 
 A field is never renamed. A released name is never changed. Onboarding does not set `PROJECT_URL`, write `.agents/harness.json` or `repo-run-models.md`, or open a pull request: those steps are no longer used, and what an earlier onboarding left is not changed. (Spec: Settings block in the board readme.)
 
 ## Onboarding rules
 
-- **Survey first, then show the plan.** Every run first reads the current state of every step, and writes nothing while it does. Then it shows a plan that marks each item as **create**, **change** (a write over an existing value, such as another title or a `conductor` naming an archived thread), **reuse** or **cannot do**, with the reason and, for cannot do, the owner's exact step. Show every readme and body that would change as its full content or a diff. (Spec: Survey before any write.)
-- **Wait for agreement.** Write only after the person agrees to the plan. When the person said to proceed without asking, show the plan and write at once, except for what needs their choice: an implement model that is neither given nor in the block is left out of the block and reported. (Spec: Survey before any write; Settings block in the board readme.)
+- **Survey first, then show the plan.** Every run first reads the current state of every step, and writes nothing while it does. Then it shows a plan that marks each item as **create**, **change** (a write over an existing value, such as another model or a `conductor` naming a thread of an earlier version), **reuse** or **cannot do**, with the reason and, for cannot do, the owner's exact step. The plan names every step the owner makes: the secret file, the hooks, and a restart of the T3 server when the installed files differ. Show every readme and body that would change as its full content or a diff. (Spec: Survey before any write.)
+- **Wait for agreement.** Write only after the person agrees to the plan. When the person said to proceed without asking, show the plan and write at once, except for what needs their choice: an implement or switch model that is neither given nor in the block is left out of the block and reported, and the board stays held. (Spec: Survey before any write; Settings block in the board readme: writing the block.)
 - **Agreeing to part of the plan.** The person may drop items from the plan. A dropped item is not written; list it under Pending as "<item>: dropped by the person". Write the rest as planned. (Spec: Survey before any write.)
-- **A dry run writes nothing.** It stops after the plan and prints the report, with every owner step and the exact commands. Nothing changes: no title, field, readme, issue, trigger or webhook, and no `request_secret` card appears. A dry run may run in any thread. Run outside the conductor thread, which includes any thread whose first message is not this board's launch line, its report says that steps 2, 6 and 7 (the rename, the secret, and the triggers and webhooks) need the conductor thread. (Spec: Survey before any write.)
+- **A dry run writes nothing.** It stops after the plan and prints the report, with every owner step and the exact commands. Nothing changes: no field, readme, issue, installed file, store entry or hook. It reads the hooks only with `--read-only`. A dry run may run in any thread, and no step of it needs another thread. (Spec: Survey before any write.)
 - **Look before every write.** Read the thing again just before writing it. If it changed since the survey, do not write it: report it. A step that already holds the planned value is reused. A run right after a completed run writes nothing. (Spec: Report and repeatability.)
-- **Change only what this procedure manages:** this thread's title, the three fields and the missing options of "Run phase", the settings block in the board readme, the first line of keyless issue bodies, the two triggers bound to this thread, and the hooks with the webhook trigger's URL. Keep every other key, option, field, readme byte and hook.
-- **Delete nothing.** No field, option, trigger, hook or readme text is removed.
+- **Change only what this procedure manages:** the three fields and the missing options of "Run phase", the settings block in the board readme (its missing keys, the lines the owner changes in the plan, and `conductor`), the first line of keyless issue bodies, and the workflow files and keeper folder through `cli.mjs install`. Keep every other key, option, field, readme byte, hook and store entry.
+- **Delete nothing.** No field, option, hook, store entry or readme text is removed, and no workflow run is cancelled.
 - **Trusted input.** Key an issue only when its author and every editor of its body are the agent account or the owner of that issue's repository. When the edit history cannot be read completely, has more pages, holds a deleted edit, or names an editor or author that cannot be identified, or the query returns an error, the issue is untrusted. When authorship cannot be read, the answer is no. (Spec: Only trusted bodies are keyed.)
 - **One onboarding per board at a time.** Do not start a run for a board while another run for it is in progress, in this session or another one you know of.
-- **A failed step does not stop the run.** Report the failure with the owner's step, and go on with the next step. Exceptions: the one-conductor check stops the whole run before any write, and the keying step of a repository stops whole, writing no further key there, on a duplicate key or on a list that could not be read to its end. Steps already written stay written.
-- **Never retry a refused write another way.** When the agent cannot rename the thread, write the readme, create a field, a trigger or a hook, print the owner's exact step. Do not try another API or account.
-- **The secret stays the owner's.** It comes only through `request_secret`, and only when this run creates the webhook trigger or a hook. Never generate, print or store it. (Spec: Webhook secret from the owner.)
+- **A failed step does not stop the run.** Report the failure with the owner's step, and go on with the next step. Exceptions, which stop the run with no further write: who conducts the board, the discovery, the workflow files (a refused install, or a restart the owner has not made), the smoke run (a failed check), and the activation, which is made only when every step before it is done. The keying step of a repository stops whole, writing no further key there, on a duplicate key or on a list that could not be read to its end. Steps already written stay written. A board that stops after its block was written stays held, and the report names the step to repeat. (Spec: Board held until it is proved.)
+- **Never retry a refused write another way.** When the agent cannot write the readme, create a field or install the files, print the owner's exact step. Do not try another API or account.
+- **The secret and the hooks stay the owner's.** The agent never runs `cli.mjs secret` or `cli.mjs register-hook`: the owner runs both in their own terminal, because the secret must never enter a thread and the output of `register-hook` can hold the hook URL with its token. The agent prints the owner's command, ends its turn, and checks the result when the owner says it is done. It never asks for the secret in a message or a card, and never generates, prints, reads or stores it. Of the hook commands it runs only `cli.mjs status --check-triggers`, whose output is redacted. (Spec: Webhook secret from the owner; Hooks registered by the owner.)
+- **Waiting for the owner.** At the secret, the hooks and a restart of the T3 server, print what the owner must do and end the turn. On the owner's next message, survey again and go on from the first step that is not done.
 - **English by default.** Write in another language only when the person explicitly asks.
 
 ## Onboard a board
 
-Run the eight steps in this order. Survey all of them first (each step's "Survey" part), show the plan, then write (each step's "Write" part) in the same order, and end with the report.
+Survey all eleven steps first (each step's "Survey" part), show the plan, then write (each step's "Write" part) in this order, and end with the report. From step 6 until the activation the board is held: no tick, no task run and no conductor thread acts on it. (Spec: Board held until it is proved.)
+
+**Active board.** When the block already names this server, steps 6 to 10 only compare. A difference, such as a missing `model.switch` or a new repository's hook, is planned and written as on a first run, without a hold: `conductor` keeps naming this server, a model gap is only reported, and the smoke run is not repeated unless the owner asks. A run that finds no difference writes nothing. (Spec: Report and repeatability.)
 
 ### 1. Preflight
 
-Reference: [Preflight](references/onboarding-github.md#preflight) and [Conductor thread](references/onboarding-github.md#conductor-thread). Spec: Skill and procedure exist; Survey before any write; One conductor per board.
+Reference: [Preflight](references/onboarding-github.md#preflight), [Who conducts the board](references/onboarding-github.md#who-conducts-the-board). Spec: Survey before any write; Who conducts the board; Who conducts the board: thread of an earlier version; Board thread of the board.
 
-Survey:
+Survey: `gh auth status` is logged in with the `project` scope; the agent's login; the board read by its explicit number and owner, with its URL, id, `closed` and readme; this server's environment id; this thread's id. Then parse the settings block and read **who conducts the board** from its `conductor`:
 
-- `gh` is logged in and the token has the `project` scope. The agent's login, from the token.
-- The board can be read by its explicit number and owner; its URL, id and readme are known.
-- This thread's id, title and T3 project, and its launch line. A first message that is not `<c>project-conductor <board URL>`, where `<c>` is the host's command character, such as `/` or `$`, or that names another board, stops a run that would write: "Run the onboarding of this board in a new thread that starts with `/project-conductor <board URL>` (or the host's command character, such as `$project-conductor` in OpenCode)." When the block's `conductor` is this thread (parse the block first, as [The block's `conductor`](references/onboarding-github.md#the-blocks-conductor) does), a conductor onboarded before 2026-11-27 from a later message, the message also says to archive this thread and delete its two triggers first, and that every webhook must then be registered again. A dry run goes on, as a dry run outside the conductor thread.
-- **One conductor.** The block's `conductor`: when it names another thread that `t3_thread_read` shows as not archived, stop. Then every project of `t3_project_list`, "No project" included: search each for the conductor title, and for the old title `project-conductor <board URL>`, and compare the titles exactly. A match that is not this thread stops the run when its launch line names this board, is missing or cannot be read; only a launch line naming another board with the same title is no conflict. A failed search stops it too. A full page of 50 matches with no exact match from another thread does not: report "search not exhaustive for project <id>" under Pending and go on, since the block's `conductor` is the exact guard.
+- no block, no `conductor`, or `held`: nobody; go on;
+- `conductor` twice, or two markers: unknown; stop, naming the gap;
+- `server:<this server's id>`: this server; go on, as on an active board;
+- `server:<another id>`: stop, naming that server and the owner's step;
+- anything else: a conductor thread of an earlier version. Stop and name it, unless no open item is assigned to the agent or has a "Run thread", no scheduled task is bound to it, and it has no running or queued turn; then the plan shows `conductor` as a change to `held`. A read that fails stops.
 
-If `gh` is not logged in, the scope is missing, the board cannot be read or the one-conductor check stops, end the run with the report: nothing is written, and the report names the existing conductor or the fix.
+Thread titles are never searched. A stop writes nothing, and the report names the conductor or the fix. Preflight writes nothing.
 
-Preflight writes nothing.
-
-### 2. This thread is the conductor
-
-Reference: [The rename](references/onboarding-github.md#the-rename). Spec: The onboarding thread becomes the conductor.
-
-Survey: this thread's title. Exactly `<board title> Conductor`: reuse. Anything else, the old form `project-conductor <board URL>` included: change. In a thread whose launch line is missing or names another board, which only a dry run gets past Preflight, plan the rename as "in the conductor thread", as the triggers are.
-
-Write: rename this thread with `t3_thread_update` `rename`, then read the title back. A refused rename is an owner step.
-
-### 3. Fields
+### 2. Fields
 
 Reference: [Fields](references/onboarding-github.md#fields). Spec: Run fields on the board; Field names match exactly.
 
@@ -107,22 +103,7 @@ An option of "Run phase" whose name differs from a planned one only in case is a
 
 Write: read the fields again, then create each missing field and add missing options. Read them back.
 
-### 4. Settings block
-
-Reference: [Settings block](references/onboarding-github.md#settings-block), with the format and parser of [Settings block](references/run-github.md#settings-block). Spec: Settings block in the board readme.
-
-Survey: parse the block in the board readme, then plan it:
-
-- **No marker:** create. The marker and the block go after the readme's text, which stays byte for byte.
-- **A block without a gap, or one lacking only `conductor`:** keep every valid key as written, in its place. Add only the missing keys, with the defaults and the confirmed models, and set `conductor` to this thread's id. Change a model only when the owner gives another cell in the plan. A planned block equal to the readme's is reused.
-- **A block with another gap** (two markers, no fenced block, an unknown or repeated key, an invalid number): cannot do. The owner step is the gap's fix, and the report shows the planned block.
-- **The implement model** not confirmed: its line is left out, and the report names it under Could not do.
-
-Each model line of the planned block is resolved read-only, as a wake does; one that does not resolve is reported with its owner step.
-
-Write: read the readme again, write it with `gh project edit --readme`, and read it back: equal byte for byte, the trailing newline aside. A refused write is an owner step that shows the block to paste.
-
-### 5. Repositories of the board
+### 3. Repositories of the board
 
 Reference: [Repositories](references/onboarding-github.md#repositories), [Keys](references/onboarding-github.md#keys) and [Approval rule](references/onboarding-github.md#approval-rule). Spec: Repositories of the board; Missing task keys are added; Malformed markers; Which board items are keyed; Slugs and numbers of a new key; Only trusted bodies are keyed; Re-check before keying; Approval rule.
 
@@ -161,35 +142,79 @@ Write the keys, one issue at a time:
 
 An existing key never changes.
 
-### 6. Webhook secret
+### 4. Discovery
 
-Reference: [The secret and the webhook trigger](references/onboarding-github.md#the-secret-and-the-webhook-trigger). Spec: Webhook secret from the owner.
+Reference: [Discovery](references/onboarding-github.md#discovery). Spec: Board found by the discovery.
 
-Survey: none of its own. Step 7's survey says whether the webhook trigger is created in this run.
+Survey: this server's discovery lists the board when the board is open and its owner is the agent, one of the agent's organizations, or the owner of a repository the agent can reach. Listed: done, nothing is written.
 
-Write, only when the webhook trigger is created: `request_secret` with a `secretRef`, for the trigger; and, when any repository of the board has `admin`, `request_secret` with `delivery: "file"`, for its hooks. A run that reuses the webhook trigger asks for nothing.
+Not listed: the run stops with no further write, before the settings block. Owner step: give the agent's account access to a repository owned by the board's owner, or move the board to an account or organization the discovery covers. A link is never the remedy.
 
-### 7. Triggers and webhooks
+### 5. Workflow files
 
-Reference: [Webhook](references/onboarding-github.md#webhook), [Triggers](references/triggers-github.md#triggers) and [Register the webhook](references/triggers-github.md#register-the-webhook). Spec: Two triggers bound to the conductor; Register the webhook for one repository; Webhook secret from the owner.
+Reference: [Workflow files](references/onboarding-github.md#workflow-files). Spec: Workflow files and keeper folder.
 
-Survey: list this thread's triggers with `list_scheduled_tasks` by `projectId` of this thread, `boundThreadId` and title, and compare each with its object for the planned `reconcileMinutes`. Equal and enabled: reuse. Different or disabled: change, in place by `scheduledTaskId`. Missing: create. Several with one title: owner step.
+Survey: `cli.mjs check`, and the keeper folder stored in `project-conductor/keeper`, verified as a T3 project. No difference and a verified folder: reuse.
 
-Write:
+Write, only when a file differs or no verified keeper folder is set: `cli.mjs install --project <folder>`, the folder of a T3 project the plan names. A refused install (an unfinished run, a claim or cancel entry) is reported with what it names, and the run waits there: never cancel a run or delete an entry. After an install that replaced a workflow file, ask the owner to restart the T3 server and end the turn; go on only when `cli.mjs check` reports no difference and the server lists the workflows.
 
-1. The timer, then the webhook trigger, each read back. A created webhook trigger's `webhookUrl` is printed in the report.
-2. **When the webhook trigger was created in this run,** run [Register the webhook](#register-the-webhook) for each repository of the board with the new URL. A repository without `admin`, or a refused write, gets the owner steps block. When the webhook trigger could not be created, every repository of the board is on the `Webhook owner steps:` list.
-3. **When it was reused, updated or re-enabled,** its URL is unchanged: register no hook. Carry the `Webhook owner steps:` list from the newest report in this thread that holds one, and add every repository of the board that none of those reports names.
+### 6. Settings block, held
 
-### 8. Skills
+Reference: [Settings block](references/onboarding-github.md#settings-block) and [Model resolution](references/onboarding-github.md#model-resolution). Spec: Settings block in the board readme; Settings block in the board readme: writing the block; Board thread of the board; Board held until it is proved.
 
-Spec: Skills confirmed at account level.
+Survey: parse the block, then plan it:
 
-Nothing is read or written. The report asks the owner to confirm that `project-conductor` and `task-run` are installed at account level, and `openspec-ff-change` and `openspec-apply-change` at account level or in each repository's project skills, for every provider instance that the planned block's models name, such as `claudeAgent` and `opencode`.
+- **No marker:** create. The marker and the block go after the readme's text, which stays byte for byte.
+- **A block without a gap, or one lacking only `conductor`:** keep every valid key as written, in its place. Add only the missing keys: `boardThread` (this thread, or the one the owner names), the defaults and the confirmed models. Set `conductor` to `held`, except on an active board. Change a model or `boardThread` only when the owner gives another value in the plan. A planned block equal to the readme's is reused.
+- **A block with another gap** (two markers, no fenced block, an unknown or repeated key, an invalid number, a `boardThread` that is not one token): cannot do. The owner step is the gap's fix, and the report shows the planned block.
+- **The implement or switch model** not confirmed: its line is left out, the report names it, and the board stays held.
+- **The board thread:** the plan names it and says what it does: it gets the board's notices and takes the owner's commands, as [references/board-thread.md](references/board-thread.md) says. The thread is never renamed.
+
+Each model line of the planned block is resolved read-only against `<T3 home>/caches/<instance>.json`, as the workflow does: `model.plan`, `model.implement`, `model.switch`, and `model.review` unless it is absent or `none`. One that does not resolve is reported with its owner step; while plan, implement or switch does not resolve the board stays held.
+
+Write: read the readme again, write it with `gh project edit --readme`, and read it back: equal byte for byte, the trailing newline aside. A refused write is an owner step that shows the block to paste.
+
+### 7. Webhook secret
+
+Reference: [Webhook secret](references/onboarding-github.md#webhook-secret). Spec: Webhook secret from the owner; Webhook secret from the owner: repeat run.
+
+Survey: the secret file's type, owner and mode with `stat`, never its value. A regular file of this server's user with mode 600: reuse, and the owner is asked for nothing.
+
+Write: none by the agent. Otherwise print the owner's command, `cli.mjs secret` (or `cli.mjs secret --stdin`), for the owner's own terminal, end the turn, and check the file again when the owner says it is done. The board stays held meanwhile.
+
+### 8. Smoke run
+
+Reference: [Smoke run](references/onboarding-github.md#smoke-run). Spec: Smoke run before the activation.
+
+Survey: none; on a held board the smoke run always counts as not done, and on an active board it is not repeated unless the owner asks.
+
+Write: nothing on the board. Run `cli.mjs smoke --board <board URL>` and go on only when it exits 0. The report holds its line for each check, and says what it does not prove: a question to the owner, the pull request wait, the timer and the webhook. A failed check, or a wait that ran out, leaves the board held, asks for no hook, and the report holds the failed line and the command to repeat.
+
+### 9. Hooks
+
+Reference: [Hooks](references/onboarding-github.md#hooks). Spec: Hooks registered by the owner; Survey before any write; Webhook secret from the owner: repeat run.
+
+Survey: the recorded origin, and `cli.mjs status --board <board URL> --check-triggers --read-only`, which writes no store entry. A hook that is right, confirmed by the owner, or an outstanding owner step needs nothing new.
+
+Write: none by the agent. For each other repository print the owner's command `cli.mjs register-hook --board <board URL> <repo> --origin <origin>`, and the owner's `--confirmed` form for a hook added by hand, then end the turn. With no origin recorded or given, the plan asks for one. When the owner says the commands ran, run `cli.mjs status --board <board URL> --check-triggers` and report each repository's hook as right, confirmed by the owner and not verified, or an owner step. The tick's own triggers must be right before the activation; a hook still an owner step does not prevent it when the owner agrees.
+
+### 10. Activation
+
+Reference: [Activation](references/onboarding-github.md#activation). Spec: Activation.
+
+Survey: the conditions: the run fields exist, the block has no gap, the discovery lists the board, `model.plan`, `model.implement` and `model.switch` resolve, the smoke run passed in this run with the files now installed, and the hooks step is done.
+
+Write, as the last write on a held board: replace `conductor: held` with `conductor: server:<this server's environment id>`, nothing else, and read it back. A `conductor` other than `held` at that moment writes nothing, and the report names the value found. The report then names the first tick that conducts the board, or `cli.mjs status --board <board URL>` to see it.
+
+### 11. Skills
+
+Spec: Skills confirmed at account level; Report and repeatability.
+
+Nothing is read or written. The report asks the owner to confirm that `project-conductor` and `task-run` are installed at account level, and `openspec-ff-change` and `openspec-apply-change` at account level or in each repository's project skills, for every provider instance that the block's models name, such as `claudeAgent` and `opencode`.
 
 ## Onboarding report
 
-Every run ends with the report of [Onboarding report](references/onboarding-github.md#onboarding-report), a dry run included. (Spec: Report and repeatability.)
+Every run ends with the report of [Onboarding report](references/onboarding-github.md#onboarding-report), a dry run included: Created, Changed, Reused, Pending, Could not do (owner step), the smoke run, the hooks, and who conducts the board now, this server or nobody while it is held with the step to repeat. (Spec: Report and repeatability.)
 
 ## Run one wake
 

@@ -1,10 +1,12 @@
 # Onboard a board: GitHub commands
 
-The commands of the procedure in [SKILL.md](../SKILL.md), one section per step. Everything goes through the `gh` command line tool, `jq` and the T3 MCP tools. The commands below were checked against GitHub with `gh` 2.105. If a flag is missing in your version, check `gh <command> --help` before changing the approach.
+The commands of the procedure in [SKILL.md](../SKILL.md), one section per step. Everything goes through the `gh` command line tool, `jq`, the `t3` command line tool, the T3 MCP tools and this skill's `cli.mjs`. The commands below were checked against GitHub with `gh` 2.105. If a flag is missing in your version, check `gh <command> --help` before changing the approach.
 
-Each section gives the read command first, then the condition for writing, then the write command. A dry run runs only the reads. Several reads are those of a wake: this file links them in [run-github.md](run-github.md) and [triggers-github.md](triggers-github.md) instead of repeating them.
+Each section gives the read command first, then the condition for writing, then the write command. A dry run runs only the reads. This file holds every command onboarding uses; it links no other reference.
 
 Onboarding no longer sets the repository variable `PROJECT_URL`, writes `.agents/harness.json` or `.agents/hooked-rules/repo-run-models.md`, or opens a `chore/project-conductor-onboarding` pull request. What an earlier onboarding left there is not read and not changed; the owner closes an open onboarding pull request by hand. `repo-review-models.md` is left alone for sessions started by hand.
+
+`cli.mjs <command>` stands for `node <skill>/assets/conductor/cli.mjs <command>`, where `<skill>` is this skill's folder in the checkout the server's workflows were installed from, such as `skills/project-conductor`. Onboarding runs only `cli.mjs check`, `install`, `smoke` and `status`. The commands that touch the secret or a hook URL belong to the owner's terminal: see [Webhook secret](#webhook-secret) and [Hooks](#hooks).
 
 Placeholders:
 
@@ -14,14 +16,15 @@ Placeholders:
 | `<board URL>` | The board's URL as `gh project view` returns it. |
 | `<project id>` | The board's node id, from Preflight. |
 | `<board title>` | The board's `title`, from Preflight. |
-| `<title>` | The conductor title, `<board title> Conductor`, such as `Bank MCP Conductor`. |
-| `<old title>` | The conductor title before 2026-11-27, `project-conductor <board URL>`. |
-| `<conductor id>` | This thread's id, from Preflight. The thread that runs onboarding becomes the conductor. |
-| `<conductor project>` | This thread's T3 project, `thread.projectId` of its `t3_thread_read`. |
+| `<this thread>` | The id of the thread onboarding runs in, from Preflight. It becomes `boardThread` unless the owner names another thread or the block already holds one. |
+| `<T3 home>` | `${T3CODE_HOME:-$HOME/.t3}`, the T3 home of this server. |
+| `<env id>` | This server's environment id, the trimmed contents of `<T3 home>/userdata/environment-id`, from Preflight. |
 | `<agent>` | The agent's login, from Preflight. |
 | `<repo>` | **One** repository of the board, as `owner/name`, spelled as the board item's `repository.nameWithOwner`. A board may hold issues of several repositories: every per-repository command runs once for each, with its own `<repo>`. |
 | `<owner>`, `<name>` | The two halves of `<repo>`. `<owner>` is the repository owner's login, from `<work>/repos.json`. |
 | `<default>` | `<repo>`'s default branch, from `<work>/repos.json`. |
+| `<origin>` | The public address under which GitHub reaches this server, such as `https://t3.example.net`: the one recorded in `project-conductor/webhook/origin`, else the one the owner gives in the plan. Never guessed. |
+| `<keeper folder>` | The folder of a T3 project on this server that holds the keeper's helper turns, named in the plan when none is verified. |
 | `<work>` | A folder of this run in the scratchpad, such as `<scratchpad>/onboard-<n>`. Every saved file goes here. A file of one repository is named with `<owner>-<name>`. |
 
 Always pass `--repo <repo>` to `gh issue` and `gh pr`. Without it, `gh` resolves a bare number against the current checkout, which may be another repository, or none.
@@ -36,63 +39,72 @@ gh auth status                      # logged in, and the token scopes include "p
 gh auth refresh -s project          # the fix when the scope is missing; the person runs it
 gh api user --jq .login             # <agent>
 gh project view <n> --owner <board owner> --format json > <work>/project.json
-jq -r '"\(.id) \(.url) \(.title)"' <work>/project.json        # <project id> <board URL> <board title>
+jq -r '"\(.id) \(.url) \(.closed) \(.title)"' <work>/project.json   # <project id> <board URL> <closed> <board title>
 jq '{readme}' <work>/project.json > <work>/readme.json          # the input of the settings parser
 jq -j '.readme // ""' <work>/project.json > <work>/readme.survey  # the readme's exact bytes
+tr -d '[:space:]' < "${T3CODE_HOME:-$HOME/.t3}/userdata/environment-id"; echo   # <env id>
 ```
 
 - Read the board by its explicit number and owner. Do not use `@me`: it names the token's account, not the board's owner.
 - `jq -j` writes the readme without adding a newline, so `readme.survey` holds its bytes.
+- `closed` is `true` for a closed board: the [discovery](#discovery) never lists it, so the run stops there with the owner step "Reopen the board".
+- An environment id that cannot be read, or is empty, stops the run: "This server has no environment id at `<T3 home>/userdata/environment-id`: start the T3 server once, then run the onboarding again."
 
-Then read this thread, the one that becomes the conductor:
+Then read this thread: call `t3_thread_configure` with no arguments. Its `threadId` is `<this thread>`. A failed call stops the run: "The onboarding could not read its own thread: <error>." The thread is never renamed and never bound to a scheduled task.
 
-1. Call `t3_thread_configure` with no arguments. Its `threadId` is `<conductor id>`.
-2. Call `t3_thread_read` with `threadId` `<conductor id>` and `limit` 1. Keep `thread.title` and `thread.projectId` (`<conductor project>`).
-3. Read the launch line as [Identity](run-github.md#identity) does, step 3 and the `sed`: the first line of this thread's first message. Its board must be this board, compared by `<board owner>` without case and by `<n>`. No launch line, or another board: a run that would write stops here, nothing is written: "Run the onboarding of this board in a new thread that starts with `/project-conductor <board URL>` (or the host's command character, such as `$project-conductor` in OpenCode)." When the block's `conductor` is this thread, the message is instead the one below; parse the block for this first, as [The block's `conductor`](#the-blocks-conductor) does, from `<work>/readme.json`: "Archive this thread and delete its two triggers with `delete_scheduled_task`, then run the onboarding of the board in a new thread that starts with `/project-conductor <board URL>` (or the host's command character, such as `$project-conductor` in OpenCode). That onboarding creates new triggers, so every repository's webhook must be registered again with the new URL." A dry run goes on as a dry run outside the conductor thread, and its Pending also says: "The rename, the secret and the triggers need a thread that starts with `/project-conductor <board URL>` (or the host's command character, such as `$project-conductor` in OpenCode)."
+Then parse the readme with the parser of [Settings block](#settings-block) into `<work>/settings-parsed.json` and `<work>/settings.json`, and decide who conducts the board.
 
-A failed call stops the run: "The onboarding could not read its own thread: <error>."
+### Who conducts the board
 
-## Conductor thread
-
-Two checks for another conductor of this board, then the rename. Both checks run before any write, in every run, a dry run included. (Spec: One conductor per board; The onboarding thread becomes the conductor.) Anchor: `#conductor-thread`.
-
-### The block's `conductor`
-
-Parse the readme with the parser of [Settings block](run-github.md#settings-block): save its `settings.jq` and run it on `<work>/readme.json`, into `<work>/settings-parsed.json` and `<work>/settings.json`.
+(Spec: Who conducts the board.) Anchor: `#who-conducts-the-board`.
 
 ```bash
-jq -r --arg me <conductor id> '.conductor // "none"
-  | if . == "none" then "none" elif . == $me then "this thread" else "other \(.)" end' <work>/settings.json
+envid=$(tr -d '[:space:]' < "${T3CODE_HOME:-$HOME/.t3}/userdata/environment-id")
+jq -r --arg me "server:$envid" --slurpfile p <work>/settings-parsed.json '
+  [$p[0].gaps[] | select(. == "two-markers" or . == "repeated-key:conductor")] as $bad
+  | if ($bad | length) > 0 then "unknown \($bad | join(" "))"
+    elif .conductor == null or .conductor == "held" then "nobody"
+    elif .conductor == $me then "this server"
+    elif (.conductor | startswith("server:")) then "another server \(.conductor | ltrimstr("server:"))"
+    else "earlier version \(.conductor)" end' <work>/settings.json
 ```
 
-- `none` or `this thread`: go on.
-- `other <id>`: call `t3_thread_read` with `threadId` `<id>` and `limit` 1.
-  - The answer has `thread.archived` false: **stop the run.** Nothing is written. The report names the thread: "The board's conductor is thread `<id>`, `<its title>`. Run the onboarding there, or archive that thread first."
-  - `thread.archived` true, or the error `thread_not_found`: that conductor is gone. Go on; the [settings block](#settings-block) plans `conductor` as change.
-  - Any other error: stop the run, "The conductor named in the board readme, `<id>`, could not be read: <error>."
-
-### Every T3 project
-
-List every T3 project: call `t3_project_list` with `limit` 100, and again with `cursor` set to `nextCursor` while it is not null. Write each answer to `<work>/t3-projects-<k>.json`, with `<k>` 1, 2, …, as is: [Repositories](#repositories) matches the repositories against the same files. "No project" is one of the listed projects, with its own id. A failed call stops the run.
-
-For each project whose `deletedAt` is null, call `t3_thread_search` with `query` `<title>`, and again with `query` `<old title>`, `projectId` the project's id and `limit` 50. The search matches by word prefix and also message text, so compare every `matches[].title` with `<title>` and `<old title>` exactly, character for character:
-
-- An exact match whose thread id is not `<conductor id>`: read its launch line as in [Identity](run-github.md#identity), step 3, with `threadId` the match's thread id. It names this board, has no launch line (the `sed` prints nothing), or cannot be read: **stop the run.** Nothing is written. The report names the thread and its project: "Thread `<id>` in project `<project title>` already conducts this board. Run the onboarding there, or archive that thread first." Only a launch line that names another board, which has the same title, is no conflict: go on.
-- 50 matches with no exact match from another thread: the search matches message text too, and task threads carry the board URL and the wake sentence, so a busy project fills the page without another conductor. Go on, and list under Pending "search not exhaustive for project `<id>`". The tool ranks title matches first, and the block's `conductor` is the exact guard.
-- A failed search: that project could not be checked. Stop the run and name the project and the error.
-
-The search skips archived threads, so an archived conductor never stops the run.
-
-### The rename
-
-| This thread's title | Plan |
+| Output | Plan |
 |---|---|
-| exactly `<title>` | reuse |
-| anything else, `<old title>` included | change: show the old title and `<title>` |
+| `nobody`: no block, no `conductor` key, or `held` | go on. The board is held from step 6 until the activation |
+| `unknown <gap>`: two markers, or `conductor` twice | **stop the run.** Nothing is written. The report names the gap with its owner step from [Settings block](#settings-block) |
+| `this server` | the board is active: go on, and every later step only compares, as "Active board" in SKILL.md says |
+| `another server <id>` | **stop the run.** Nothing is written: "The board is conducted by server `<id>`. Onboard it on that server, or have its owner change `conductor` in the board readme first." |
+| `earlier version <id>` | the id of a conductor thread of an earlier version: check [A thread of an earlier version](#a-thread-of-an-earlier-version) |
 
-A thread whose launch line is missing or names another board gets here only in a dry run, which Preflight lets go on. There this table is not used: plan the rename as "in the conductor thread", as [the triggers](#webhook) are planned.
+Thread titles are never searched for a conductor: the block alone says who conducts the board. An earlier run that stopped after it wrote `conductor: held` shows `nobody`: the run goes on from the first step that is not done, and the smoke run counts as not done, since no record of it is kept.
 
-Write, only in this thread: call `t3_thread_update` with `action` `"rename"`, `title` `<title>` and no `threadId`. Read it back with `t3_thread_read`: `thread.title` must equal `<title>`. A refused rename is not tried another way: the owner step is "Rename this thread to `<title>`, exactly." A wrong title does not stop the wakes, which take the board from the launch line, but each wake reports it as a gap.
+### A thread of an earlier version
+
+A `conductor` value that is neither `held` nor `server:<id>` names a conductor thread of an earlier version, which woke on two scheduled tasks. The run stops with no write and names that thread, unless all three reads below succeed and hold; then the plan shows `conductor` as a change to `held`. A read that fails counts as not holding. (Spec: Who conducts the board: thread of an earlier version.) Anchor: `#a-thread-of-an-earlier-version`.
+
+1. **No claim.** No open item of the board is assigned to the agent or has a "Run thread":
+
+   ```bash
+   gh api graphql --paginate -f query='
+   query($project: ID!, $endCursor: String) {
+     node(id: $project) { ... on ProjectV2 {
+       items(first: 100, after: $endCursor) {
+         pageInfo { hasNextPage endCursor }
+         nodes {
+           runThread: fieldValueByName(name: "Run thread") { ... on ProjectV2ItemFieldTextValue { text } }
+           content { __typename ... on Issue { number state repository { nameWithOwner } assignees(first: 100) { nodes { login } } } } }
+       } } }
+   }' -f project=<project id> --jq '.data.node.items.nodes[]
+     | select(.content.__typename == "Issue" and .content.state == "OPEN")
+     | select((.runThread.text // "") != "" or ([.content.assignees.nodes[].login] | index("<agent>")))
+     | "\(.content.repository.nameWithOwner)#\(.content.number)"' > <work>/earlier-claims.txt   # any line: a claim
+   ```
+
+2. **No scheduled task bound to the thread of the earlier version.** Call `t3_thread_read` with `threadId` `<id>` and `limit` 1; keep `thread.projectId` and `thread.archived`. Then call `list_scheduled_tasks` with that `projectId`, every page, and keep each task whose `boundThreadId` is `<id>`, enabled or disabled. When the thread is not found, list the scheduled tasks of every project of `t3_project_list` the same way. Any such task holds the earlier version's thread: the report names the thread and each task, and the owner deletes the tasks.
+3. **No turn of the thread of the earlier version.** When the thread exists, call `t3_thread_read` with `threadId` `<id>`, `view` `"activity"`, `limit` 1 and `runLimit` 1: it holds when no run is active and no turn is preparing, queued, starting or running. An archived thread with no such turn holds; `thread_not_found` holds.
+
+The report of a stop names the thread, and the item, the scheduled task or the turn that stopped it: "The board readme names `<id>`, a conductor thread of an earlier version, and <what was found>. Let it finish or delete its scheduled tasks, then run the onboarding again."
 
 ## Fields
 
@@ -170,101 +182,35 @@ jq '{
 
 Read the field back: every old option keeps its id, and the four names are there.
 
+## Repositories
 
-## Settings block
-
-The conductor's settings are one fenced `text` block after the line `<!-- project-conductor -->` in the board readme. Its format, its keys and their defaults are those of [Settings block](run-github.md#settings-block), and onboarding reads it with that parser, already run in [The block's `conductor`](#the-blocks-conductor). (Spec: Settings block in the board readme.) Anchor: `#settings-block`.
-
-### Plan the block
-
-```bash
-jq -r '.gaps[]' <work>/settings-parsed.json     # the gaps of the block as it is
-```
-
-| Gaps | Plan |
-|---|---|
-| none, and the planned readme below equals `readme.survey` | reuse |
-| `missing-marker` | create: the marker and the block are added after the readme's text |
-| none, or only `missing-conductor` | change: the planned block, shown as a diff |
-| any other gap: `two-markers`, `missing-block`, `unknown-key`, `repeated-key`, `not-a-positive-integer`, `out-of-range` | cannot do: the block is not rewritten. The owner step is the gap's step in [Settings block](run-github.md#settings-block), and the report shows the planned block for the owner to compare |
-
-Build two objects of `<key>: <value>`:
-
-- **`set`**, the lines onboarding writes over what is there: `conductor` = `<conductor id>`, and each `model.<role>` for which the owner gave, in the plan, a cell other than the block's.
-- **`add`**, the values of keys the block lacks: `maxParallel` 2, `reviewRounds` 5, `reconcileMinutes` 30, `maxAttempts` 2, and the confirmed cell of each role, `<providerInstanceId>/<model id>#<effort>`. Leave out `model.implement` when its model is not confirmed: neither given by the owner nor in the block.
-
-Every line of the block that `set` does not name is kept as written, in its place, with its value: `reconcileMinutes: 2` stays 2. A model line in the block counts as confirmed and stays unless the owner gives another cell in the plan. Missing keys are added after the existing lines, in the order `conductor`, `maxParallel`, `reviewRounds`, `reconcileMinutes`, `maxAttempts`, `model.plan`, `model.review`, `model.implement`. Text before the marker and after the block is kept byte for byte.
-
-````bash
-cat > <work>/readme-new.jq <<'EOF'
-def strip: gsub("^\\s+|\\s+$"; "");
-def keyof: (rtrimstr("\r") | strip + " ") as $l | ($l | index(": ")) as $i | if $i == null then ($l | strip) else ($l[:$i] | strip) end;
-def order: ["conductor", "maxParallel", "reviewRounds", "reconcileMinutes", "maxAttempts", "model.plan", "model.review", "model.implement"];
-def missing($have): [order[] | select(IN($have[]) | not) | . as $k | ($set[0][$k] // $add[0][$k]) | select(. != null) | "\($k): \(.)"];
-(.readme // "") as $r | ($r | split("\n")) as $lines
-| [range(0; $lines | length) | select($lines[.] | rtrimstr("\r") | strip == "<!-- project-conductor -->")] as $marks
-| if ($marks | length) == 0 then
-    (["<!-- project-conductor -->", "```text"] + missing([]) + ["```"] | join("\n")) as $b
-    | if $r == "" then $b + "\n" elif ($r | endswith("\n")) then $r + "\n" + $b + "\n" else $r + "\n\n" + $b + "\n" end
-  else
-    $marks[0] as $m
-    | first(range($m + 1; $lines | length) | select($lines[.] | rtrimstr("\r") | strip | startswith("```"))) as $open
-    | first(range($open + 1; $lines | length) | select($lines[.] | rtrimstr("\r") | strip == "```")) as $close
-    | $lines[$open + 1:$close] as $body
-    | [$body[] | select(rtrimstr("\r") | strip != "") | keyof] as $have
-    | ($body | map(if (rtrimstr("\r") | strip) != "" and (keyof as $k | $set[0] | has($k))
-                   then keyof as $k | "\($k): \($set[0][$k])" else . end)) as $kept
-    | $lines[:$open + 1] + $kept + missing($have) + $lines[$close:] | join("\n")
-  end
-EOF
-jq -n --arg me <conductor id> '{conductor: $me} + <the owner'"'"'s other cells, such as {"model.plan": "…"}>' > <work>/set.json
-jq -n '{maxParallel: 2, reviewRounds: 5, reconcileMinutes: 30, maxAttempts: 2,
-        "model.plan": "<plan cell>", "model.review": "<review cell>"} + <{"model.implement": "<implement cell>"} when confirmed, else {}>' > <work>/add.json
-jq -j --slurpfile set <work>/set.json --slurpfile add <work>/add.json -f <work>/readme-new.jq <work>/readme.json > <work>/readme.new
-cmp -s <work>/readme.survey <work>/readme.new && echo reuse || diff <work>/readme.survey <work>/readme.new
-````
-
-Run this only when the gaps allow a rewrite (the table above). Show the diff, or for a create the whole block, in the plan. Then check the planned block with the parser: put `readme.new` into `{readme}`, run `settings.jq` on it, and expect no gap and `conductor` equal to `<conductor id>`; any gap means the plan is wrong, so do not write.
-
-**Models.** Resolve each model line of the planned block as [Models](run-github.md#models) does, read-only. A line that does not resolve is still written as planned, because the owner chose it, and the report names it with the Models owner step. In a dry run outside the conductor thread, the block's `conductor` is this thread's id and the report says it becomes the id of the thread that runs the onboarding.
-
-### Write the block
-
-Look first: read the readme again and compare it with the survey. A difference means someone edited it: do not write, report it.
+The board's issues may belong to several repositories. For each repository of an **open** board issue, read its default branch, the agent's permission, its owner and its T3 project into `<work>/repos.json`. The repositories come from the [board read](#read-the-boards-issues). (Spec: Repositories of the board.) Anchor: `#repositories`.
 
 ```bash
 set -o pipefail
-gh project view <n> --owner <board owner> --format json | jq -j '.readme // ""' > <work>/readme.now
-cmp <work>/readme.survey <work>/readme.now          # must print nothing
-gh project edit <n> --owner <board owner> --readme "$(cat <work>/readme.new)"
-```
-
-Read it back. `$(…)` strips the newlines at the end of the file, so compare without them; everything else, the text outside the block included, must be equal byte for byte:
-
-```bash
-gh project view <n> --owner <board owner> --format json | jq -j '.readme // ""' > <work>/readme.after
-jq -n --rawfile a <work>/readme.after --rawfile b <work>/readme.new \
-  '($a | sub("\n+$"; "")) == ($b | sub("\n+$"; ""))'                   # must print true
-```
-
-`false` is reported with both files: "The board readme reads back differently from what was written." A refused write, or a failed read, is not tried another way. The owner step shows the block to paste:
-
-````text
-Board readme (owner step): open <board URL>/settings, and in the README put these lines after the readme's text, or in place of the existing block after <!-- project-conductor -->:
-
-<!-- project-conductor -->
-```text
-<the planned block's lines>
-```
-````
-
-## Repositories
-
-The board's issues may belong to several repositories. Read each repository of an **open** board issue as [Repositories](run-github.md#repositories) does, into `<work>/repos.json`: default branch, `admin`, `push`, owner and its T3 project. Build `<work>/repos.txt` from the open issues of the [board read](#read-the-boards-issues) in place of that section's first command, then run the rest of it as written; the T3 project list of [Every T3 project](#every-t3-project) is the same list, so it need not be read twice. (Spec: Repositories of the board.) Anchor: `#repositories`.
-
-```bash
 jq -r '.repo' <work>/items.jsonl | sort -u > <work>/repos.txt
+for r in $(cat <work>/repos.txt); do
+  gh api "repos/$r" --jq '{default: .default_branch, admin: .permissions.admin, push: .permissions.push, owner: .owner.login}' \
+    | jq -c --arg r "$r" '{repo: $r} + .' \
+    || { echo "unreadable repository $r" >&2; jq -nc --arg r "$r" '{repo: $r, default: null, admin: null, push: null, owner: null}'; }
+done | jq -s . > <work>/repos-gh.json
 ```
+
+Then list every T3 project: call `t3_project_list` with `limit` 100, and again with `cursor` set to `nextCursor` while it is not null. Write each answer to `<work>/t3-projects-<k>.json`, with `<k>` 1, 2, …, as is. A failed call, on any page, is reported, and the T3 project of every repository is cannot do with the error; a partial list is never matched. Then match:
+
+```bash
+jq -s '[.[].projects[] | select(.deletedAt == null)]' <work>/t3-projects-*.json > <work>/t3-projects.json
+jq -n --slurpfile gh <work>/repos-gh.json --slurpfile p <work>/t3-projects.json '
+  [ $gh[0][] | .repo as $r | ("github.com/" + $r | ascii_downcase) as $k
+    | [$p[0][] | select((.repositoryIdentity.canonicalKey // "" | ascii_downcase) == $k) | .id] as $ids
+    | {key: $r, value: (del(.repo) + {projectId: (if ($ids | length) == 1 then $ids[0] else null end), projectIds: $ids})} ]
+  | from_entries' > <work>/repos.json
+```
+
+`<work>/repos.json` is `{"<repo>": {default, admin, push, owner, projectId, projectIds}}`.
+
+- **The T3 project** of `<repo>` is the one whose `repositoryIdentity.canonicalKey` equals `github.com/<repo>`, compared after `ascii_downcase`, because GitHub names ignore case. A project with no `repositoryIdentity`, or a deleted one, never matches.
+- **No such project:** `projectIds` is empty. **Several:** `projectIds` lists them. Either is that repository's finding only: the tick starts none of its Ready items.
 
 Each repository then gets its own findings. None of them stops the other repositories:
 
@@ -274,7 +220,7 @@ Each repository then gets its own findings. None of them stops the other reposit
 | `projectIds` is empty | cannot do: "Add a T3 project for a checkout of `<repo>`." |
 | `projectIds` has more than one id | cannot do: "`<repo>` has several T3 projects: <ids>. Keep one." |
 | `push` is not `true` | cannot do: its keys. "Give the agent account write access to `<repo>`." |
-| `admin` is not `true` | its classic branch protection cannot be read (approval rule), and its webhook is an owner step |
+| `admin` is not `true` | its classic branch protection cannot be read (approval rule), and its hook is added by the owner by hand (see [Hooks](#hooks)) |
 
 The keys and the approval rule below run once per repository, with that repository's `<repo>`, `<owner>` and `<default>`.
 
@@ -480,85 +426,368 @@ How to read them:
 - **no:** both were read and neither requires one. Owner step: "Require a pull request with at least 1 approving review on `<default>`: add a branch ruleset at https://github.com/<repo>/settings/rules".
 - **unknown:** anything else. Owner step: "Check that `<default>` requires at least 1 approving review: https://github.com/<repo>/settings/rules".
 
-## Webhook
+## Discovery
 
-The secret, the two triggers and each repository's GitHub webhook. The trigger objects, the compare, Register the webhook and the owner steps are in [triggers-github.md](triggers-github.md); this section says what onboarding runs of them. Everything here needs the conductor thread: the triggers bind to the thread that creates them. (Spec: Webhook secret from the owner; Two triggers bound to the conductor; Register the webhook for one repository.) Anchor: `#webhook`.
+The tick conducts only the boards its discovery lists. Before the settings block is written, check that it lists this board. This only reads. (Spec: Board found by the discovery.) Anchor: `#discovery`.
 
-`<reconcile>` is `reconcileMinutes` of the **planned** block: run the parser on `readme.new` into `<work>/settings.json` before the compare, so `reconcileMinutes: 2` gives the timer `everyMs` 120000. When the block has a gap that the [Settings block](#settings-block) plan cannot rewrite, no planned block is checked: take `reconcileMinutes` from the parse of the current block, the `<work>/settings.json` of [The block's `conductor`](#the-blocks-conductor). When it is `null`, both triggers are cannot do, with the owner step of the block's gap, and nothing of this section is written.
-
-### Survey the triggers
-
-Run steps 1 to 3 of [Steps of the check](triggers-github.md#steps-of-the-check): list this thread's scheduled tasks with `list_scheduled_tasks` and `projectId` `<conductor project>`, select them by `boundThreadId` `<conductor id>` and the two titles, and compare each with its object of [Triggers](triggers-github.md#triggers).
-
-| Found, per title | Plan |
-|---|---|
-| one task, no difference, enabled | reuse |
-| one task that differs, or is disabled | change: update it in place by `scheduledTaskId`, only the differing fields, or `enabled: true`, as step 4 of the check says. The webhook trigger keeps its URL and its secret: no `request_secret` |
-| several tasks with the title | cannot do: the owner step of step 2 of the check |
-| no task: the timer | create, with the timer object |
-| no task: the webhook trigger | create, with the webhook object and a new secret (below), then Register the webhook for every repository |
-
-A failed `list_scheduled_tasks` is cannot do for both triggers, with the error; nothing is created, since a second trigger could be made beside an existing one.
-
-In a dry run outside the conductor thread, no trigger is bound to this thread, so the list says nothing about the conductor. Plan both triggers as "in the conductor thread" and say so.
-
-### The secret and the webhook trigger
-
-Only when the webhook trigger is created in this run, and only after the plan was agreed:
-
-1. Call `request_secret` with `label` "GitHub webhook secret", `reason` "A new secret for the project-conductor webhook trigger. Keep it: every repository's GitHub webhook needs it." and `delivery` `"secretRef"`. Create the webhook trigger with `schedule_task` and that `secretRef` in `schedule.signature.secretRef`. Keep its `webhookUrl` as `<url>`, and print it in the report: only this call returns it.
-2. When at least one repository of `<work>/repos.json` has `admin` true, call `request_secret` again with the same label, `reason` "The same secret again, to add it to the repositories' GitHub webhooks." and `delivery` `"file"`. That path is the `<secret file>` of Register the webhook. Without an admin repository, ask nothing more.
-
-The secret is never generated, printed or stored. A refused or cancelled `request_secret` leaves the webhook trigger uncreated: cannot do, owner step "run: check the triggers" in this thread, which creates it on the owner's command. Every repository of the board is then a webhook owner step (see [The report line](#the-report-line)).
-
-Read each trigger back with `list_scheduled_tasks` and the compare: no difference and `enabled` true.
-
-### Register the webhook for each repository
-
-When the webhook trigger was created in this run, run [Register the webhook](triggers-github.md#register-the-webhook) for each repository of `<work>/repos.txt`, in that order, with `<url>` and the `<secret file>`. Its step 1 decides by `admin`: a repository without it is an owner step and needs no secret. Print the [owner steps](triggers-github.md#owner-steps) block of each such repository, with `<url>`.
-
-In the survey, the URL is not known yet. The plan lists each repository as "register after the trigger is created" when its `admin` is true, and as an owner step otherwise.
-
-### A run that reuses the webhook trigger
-
-The trigger exists, so its URL is not known in this run: only its creation returned it. Ask for no secret and register no hook. The `Webhook owner steps:` list is carried instead.
-
-Read this thread's own messages, newest first, as [The backward scan](triggers-github.md#the-backward-scan) does (`t3_thread_read` with `view` `"messages"`, `limit` 100, `runLimit` 50 and `maxCharsPerItem` 20000), into `<work>/scan-<k>.json`. Without `runLimit` 50 the tool returns only the current run and the carried list is wrong; with `view` `"activity"` the tool calls and their output make the pages of a long conductor thread too large to read. Read the next page, with `beforePosition` set to `earlierPosition`, until the pages read hold a report with a `Webhook owner steps:` line and every repository of `<work>/repos.txt` is named by one of the reports read that hold a `Webhook owner steps:` line, as the `jq` below counts them, or until `earlierPosition` is null. Older pages cannot change the result: the carried list comes from the newest report, and a repository already named is not added. Then:
+The discovery lists a board whose owner is the agent, one of the agent's organizations, or the owner of a repository the agent can reach as owner, collaborator or organization member, and that is not closed (`closed` from [Preflight](#preflight)). Read those owners, every page:
 
 ```bash
-jq -s 'add | unique_by(.position)' <work>/scan-*.json | jq -r --rawfile repos <work>/repos.txt '
-  def trim: gsub("^\\s+|\\s+$"; "");
-  def lines: (.text // "") | split("\n") | map(rtrimstr("\r") | trim);
-  def names($r): (.text // "") | ascii_downcase
-    | test("(^|[^a-z0-9._-])" + ($r | ascii_downcase | gsub("\\."; "\\.")) + "($|[^a-z0-9._-])");
-  [ .[] | select(.type == "assistant_message" and (lines | any(startswith("Webhook owner steps:")))) ]
-  | sort_by(.position) as $reports
-  | (if ($reports | length) == 0 then []
-     else $reports[-1] | lines | map(select(startswith("Webhook owner steps:"))) | last
-       | ltrimstr("Webhook owner steps:") | trim
-       | if . == "none" or . == "" then [] else split(",") | map(trim) end end) as $carried
-  | [$repos | split("\n")[] | select(. != "") | . as $r | select([$reports[] | names($r)] | any | not)] as $new
-  | ($carried + $new) | unique_by(ascii_downcase) | sort_by(ascii_downcase)
-  | "Webhook owner steps: " + (if length == 0 then "none" else join(", ") end)'
+set -o pipefail
+{
+  gh api graphql -f query='query { viewer { login } }' --jq '.data.viewer.login'
+  gh api graphql --paginate -f query='
+  query($endCursor: String) { viewer { organizations(first: 100, after: $endCursor) {
+    pageInfo { hasNextPage endCursor } nodes { login } } } }' --jq '.data.viewer.organizations.nodes[].login'
+  gh api graphql --paginate -f query='
+  query($endCursor: String) { viewer { repositories(first: 100, after: $endCursor,
+    affiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER]) {
+    pageInfo { hasNextPage endCursor } nodes { owner { login } } } } }' --jq '.data.viewer.repositories.nodes[].owner.login'
+} | tr 'A-Z' 'a-z' | sort -u > <work>/discovery-owners.txt
+grep -qxi '<board owner>' <work>/discovery-owners.txt && jq -e '.closed == false' <work>/project.json >/dev/null \
+  && echo listed || echo "not listed"
 ```
 
-- **Carried:** the list of the newest report of this thread that holds a `Webhook owner steps:` line, an onboarding, trigger check or register report, unchanged.
-- **Added:** every repository of the board that none of those reports names. No report ever registered its hook, so it is an owner step, with the owner steps block whose URL is `the URL of the trigger "project-conductor webhook" in T3's Settings`.
-- No report at all: every repository of the board is an owner step.
+- `listed`: the step is done and writes nothing.
+- `not listed`, or a read that failed: **the run stops** with no further write. Owner step: "Give the agent account access to a repository owned by `<board owner>`, or move the board to an account or organization the discovery covers." A closed board: "Reopen the board." Never offer a link of the board to a repository as the remedy: GitHub links a board only to a repository of the board's own owner, which the discovery already covers.
 
-The owner can then run "register the webhook for `<repo>`" with the URL pasted from T3's Settings.
+## Workflow files
 
-A webhook trigger that the survey planned as change, updated or re-enabled in place, follows this rule too: its URL is unchanged, so no hook is registered again and the list is carried.
+The server's three workflows (`project-conductor-task`, `project-conductor-tick` and `project-conductor-smoke`) and the keeper folder, the T3 project in which the helper turns run. (Spec: Workflow files and keeper folder.) Anchor: `#workflow-files`.
 
-### The report line
+```bash
+node <skill>/assets/conductor/cli.mjs check; echo "exit $?"     # no output and exit 0: every installed file is current
+t3 workflow store list project-conductor/keeper --json          # the row whose key is project-conductor/keeper: its value.folder
+t3 thread list --project '<keeper folder>' --json > /dev/null && echo verified   # the stored folder is still a T3 project
+```
 
-Every onboarding report ends its Triggers section with the full list, as [Webhook owner steps](triggers-github.md#webhook-owner-steps) defines it:
+| Found | Plan |
+|---|---|
+| `check` reports nothing, and the stored keeper folder is verified | reuse: nothing is installed and no restart is asked for |
+| a file is `missing`, `differing` or `extra`, or no keeper folder is stored or verified | change: install with the keeper folder the plan names |
+
+`<keeper folder>` is the folder of a T3 project on this server, as `t3_project_list` lists it; the plan names it, by default the stored one or the T3 project of the board's first repository. Write:
+
+```bash
+node <skill>/assets/conductor/cli.mjs install --project '<keeper folder>'   # "installed <n> files", "keeper project: <folder>"
+```
+
+- **Refused** (`refused: unfinished runs: …` or a claim or cancel entry): nothing was written. Report the runs and entries it names and wait there: no later step is made. Never cancel a run or delete an entry; the owner answers or cancels a waiting run.
+- **Installed after `check` reported a difference:** the server picks up a changed definition only after a restart, which interrupts running threads, so it is the owner's step: "Restart the T3 server, then tell this thread to go on." End the turn. Go on only when `cli.mjs check` reports no difference and the owner sees the three workflows on the Workflows page of T3. No smoke run starts before that.
+- **A keeper folder that is not a T3 project** is refused before anything is said of it: the plan names another folder.
+
+## Settings block
+
+The board's settings are one fenced `text` block after the line `<!-- project-conductor -->` in the board readme. (Spec: Settings block in the board readme.) Anchor: `#settings-block`.
+
+````markdown
+<!-- project-conductor -->
+```text
+conductor: held
+boardThread: <the board thread's id>
+maxParallel: 2
+reviewRounds: 5
+reconcileMinutes: 30
+maxAttempts: 2
+model.plan: claudeAgent/claude-opus-5-5#medium
+model.review: opencode/openai/gpt-6.2-sol#medium
+model.implement: opencode/ollama-cloud/deepseek-v4.1-flash:1017#high
+model.switch: claudeAgent/claude-sonnet-5-5#low
+```
+````
+
+- `conductor` is `held` while no conductor may act on the board, and `server:<env id>` once the board is active.
+- `boardThread` is one thread id without spaces: the thread that gets the board's notices and takes the owner's commands, as [board-thread.md](board-thread.md) says.
+- `reconcileMinutes` (from 1 to 1440) is parsed, and has no effect on a board a server conducts.
+- `model.<role>` is `<providerInstanceId>/<model id>#<effort>`, resolved as [Model resolution](#model-resolution) says.
+
+### The parser
+
+The parser splits the readme on `\n`, with one `\r` at each line's end removed. It finds the line that is the marker, trimmed. After it, it takes the first line that starts with ```` ``` ```` as the opening fence, and the next line that is ```` ``` ```` alone as the closing one. Every non-empty line between them, trimmed, is split at its first `: `: before it the key, after it the value. Text before the marker and after the block is never read. It reads the block as the server does.
+
+````bash
+cat > <work>/settings.jq <<'EOF'
+def strip: gsub("^\\s+|\\s+$"; "");
+def defaults: {"maxParallel": 2, "reviewRounds": 5, "reconcileMinutes": 30, "maxAttempts": 2};
+def known: ["conductor", "boardThread", "model.plan", "model.review", "model.implement", "model.switch"] + (defaults | keys_unsorted);
+((.readme // "") | split("\n") | map(rtrimstr("\r"))) as $lines
+| [range(0; $lines | length) | select($lines[.] | strip == "<!-- project-conductor -->")] as $marks
+| (if ($marks | length) == 1 then $marks[0] else null end) as $m
+| (if $m == null then null
+   else first(range($m + 1; $lines | length) | select($lines[.] | strip | startswith("```"))) // null end) as $open
+| (if $open == null then null
+   else first(range($open + 1; $lines | length) | select($lines[.] | strip == "```")) // null end) as $close
+| (if $close == null then []
+   else $lines[$open + 1:$close] | map(strip | select(. != "") | (. + " ") as $l | ($l | index(": ")) as $i
+     | if $i == null then {key: ., value: null} else {key: ($l[:$i] | strip), value: ($l[$i + 2:] | strip)} end) end) as $e
+| def values($k): [$e[] | select(.key == $k) | .value];
+  def one($k): values($k) | if length == 1 and .[0] != "" then .[0] else null end;
+  def token($k): one($k) | if . != null and test("\\s") then null else . end;
+  def num($k): values($k)
+    | if length == 0 then defaults[$k]
+      elif length == 1 and (.[0] | test("^[1-9][0-9]*$"))
+           and ($k != "reconcileMinutes" or (.[0] | tonumber) <= 1440) then .[0] | tonumber
+      else null end;
+  { settings: {conductor: one("conductor"), boardThread: token("boardThread"),
+               maxParallel: num("maxParallel"), reviewRounds: num("reviewRounds"),
+               reconcileMinutes: num("reconcileMinutes"), maxAttempts: num("maxAttempts"),
+               model: {plan: one("model.plan"), review: one("model.review"),
+                       implement: one("model.implement"), switch: one("model.switch")}},
+    gaps: [ (select(($marks | length) == 0) | "missing-marker"),
+            (select(($marks | length) > 1) | "two-markers"),
+            (select($m != null and $close == null) | "missing-block"),
+            ($e[] | select(.key | IN(known[]) | not) | "unknown-key:\(.key)"),
+            ($e | group_by(.key)[] | select(length > 1 and (.[0].key | IN(known[]))) | "repeated-key:\(.[0].key)"),
+            ($e[] | select(.key | IN(defaults | keys_unsorted[])) | (.value // "") as $v
+              | if ($v | test("^[1-9][0-9]*$") | not) then "not-a-positive-integer:\(.key)=\($v)"
+                elif .key == "reconcileMinutes" and ($v | tonumber) > 1440 then "out-of-range:reconcileMinutes=\($v) (1 to 1440)"
+                else empty end),
+            (select((values("boardThread") | length) == 1 and token("boardThread") == null) | "not-a-token:boardThread"),
+            (select($close != null and one("conductor") == null and (values("conductor") | length) < 2) | "missing-conductor") ] }
+EOF
+jq -f <work>/settings.jq <work>/readme.json > <work>/settings-parsed.json
+jq .settings <work>/settings-parsed.json > <work>/settings.json
+jq -r '.gaps[] | "gap \(.)"' <work>/settings-parsed.json            # any line is a gap; no output: the block passes
+````
+
+`<work>/settings.json` holds `{conductor, boardThread, maxParallel, reviewRounds, reconcileMinutes, maxAttempts, model: {plan, review, implement, switch}}`. A missing number takes its default; a repeated or invalid key is `null`, never its default; a missing model line or `boardThread` is `null`. `conductor` is read whenever it appears exactly once with a value, also when the block has other gaps.
+
+| Output line | Gap, owner step |
+|---|---|
+| `gap missing-marker` | "Add the line `<!-- project-conductor -->` and its settings block to the board readme: run the onboarding procedure of project-conductor." |
+| `gap missing-block` | "Add a fenced `text` block after `<!-- project-conductor -->` in the board readme, opened with ```` ```text ```` and closed with ```` ``` ````." |
+| `gap two-markers` | "The board readme holds `<!-- project-conductor -->` more than once: keep one marker and its block." |
+| `gap unknown-key:<key>` | "Remove or correct the line `<key>` in the board readme block. The keys are `conductor`, `boardThread`, `maxParallel`, `reviewRounds`, `reconcileMinutes`, `maxAttempts`, `model.plan`, `model.review`, `model.implement` and `model.switch`." |
+| `gap repeated-key:<key>` | "The board readme block holds `<key>` more than once: keep one line." |
+| `gap not-a-positive-integer:<key>=<value>` | "Set `<key>` in the board readme block to a whole number of 1 or more." |
+| `gap out-of-range:reconcileMinutes=<value> (1 to 1440)` | "Set `reconcileMinutes` in the board readme block to a whole number from 1 to 1440." |
+| `gap not-a-token:boardThread` | "Write `boardThread` in the board readme block as one thread id without spaces." |
+| `gap missing-conductor` | "Add `conductor: <conductor id>` to the board readme block, or run the onboarding procedure of project-conductor for this board." |
+
+### Plan the block
+
+| Gaps | Plan |
+|---|---|
+| none, and the planned readme below equals `readme.survey` | reuse |
+| `missing-marker` | create: the marker and the block are added after the readme's text |
+| none, or only `missing-conductor` | change: the planned block, shown as a diff |
+| any other gap | cannot do: the block is not rewritten, and the board is not activated. The owner step is the gap's step above, and the report shows the planned block for the owner to compare |
+
+Build two objects of `<key>: <value>`:
+
+- **`set`**, the lines onboarding writes over what is there: `conductor` = `held` on a board nobody conducts or whose block names a thread of an earlier version (on an active board `conductor` is not in `set`); `boardThread` when the owner names another thread than the block's; and each `model.<role>` for which the owner gave, in the plan, a cell other than the block's.
+- **`add`**, the values of keys the block lacks: `boardThread` = `<this thread>` or the thread the owner names, `maxParallel` 2, `reviewRounds` 5, `reconcileMinutes` 30, `maxAttempts` 2, and the confirmed cell of each role, `<providerInstanceId>/<model id>#<effort>`. Leave out `model.implement` and `model.switch` when their model is not confirmed: neither given by the owner nor in the block.
+
+Every line of the block that `set` does not name is kept as written, in its place, with its value: `reconcileMinutes: 2` stays 2, and a `boardThread` already there stays. A model line in the block counts as confirmed and stays unless the owner gives another cell in the plan. Missing keys are added after the existing lines, in the order `conductor`, `boardThread`, `maxParallel`, `reviewRounds`, `reconcileMinutes`, `maxAttempts`, `model.plan`, `model.review`, `model.implement`, `model.switch`. Text before the marker and after the block is kept byte for byte.
+
+````bash
+cat > <work>/readme-new.jq <<'EOF'
+def strip: gsub("^\\s+|\\s+$"; "");
+def keyof: (rtrimstr("\r") | strip + " ") as $l | ($l | index(": ")) as $i | if $i == null then ($l | strip) else ($l[:$i] | strip) end;
+def order: ["conductor", "boardThread", "maxParallel", "reviewRounds", "reconcileMinutes", "maxAttempts", "model.plan", "model.review", "model.implement", "model.switch"];
+def missing($have): [order[] | select(IN($have[]) | not) | . as $k | ($set[0][$k] // $add[0][$k]) | select(. != null) | "\($k): \(.)"];
+(.readme // "") as $r | ($r | split("\n")) as $lines
+| [range(0; $lines | length) | select($lines[.] | rtrimstr("\r") | strip == "<!-- project-conductor -->")] as $marks
+| if ($marks | length) == 0 then
+    (["<!-- project-conductor -->", "```text"] + missing([]) + ["```"] | join("\n")) as $b
+    | if $r == "" then $b + "\n" elif ($r | endswith("\n")) then $r + "\n" + $b + "\n" else $r + "\n\n" + $b + "\n" end
+  else
+    $marks[0] as $m
+    | first(range($m + 1; $lines | length) | select($lines[.] | rtrimstr("\r") | strip | startswith("```"))) as $open
+    | first(range($open + 1; $lines | length) | select($lines[.] | rtrimstr("\r") | strip == "```")) as $close
+    | $lines[$open + 1:$close] as $body
+    | [$body[] | select(rtrimstr("\r") | strip != "") | keyof] as $have
+    | ($body | map(if (rtrimstr("\r") | strip) != "" and (keyof as $k | $set[0] | has($k))
+                   then keyof as $k | "\($k): \($set[0][$k])" else . end)) as $kept
+    | $lines[:$open + 1] + $kept + missing($have) + $lines[$close:] | join("\n")
+  end
+EOF
+jq -n '{conductor: "held"} + <the owner'"'"'s other lines, such as {"boardThread": "…", "model.plan": "…"}>' > <work>/set.json
+jq -n --arg thread '<this thread>' '{boardThread: $thread, maxParallel: 2, reviewRounds: 5, reconcileMinutes: 30, maxAttempts: 2,
+        "model.plan": "<plan cell>", "model.review": "<review cell>"}
+        + <{"model.implement": "<implement cell>", "model.switch": "<switch cell>"}, each only when confirmed>' > <work>/add.json
+jq -j --slurpfile set <work>/set.json --slurpfile add <work>/add.json -f <work>/readme-new.jq <work>/readme.json > <work>/readme.new
+cmp -s <work>/readme.survey <work>/readme.new && echo reuse || diff <work>/readme.survey <work>/readme.new
+````
+
+On an active board, `set.json` starts from `{}` instead of `{conductor: "held"}`. Run this only when the gaps allow a rewrite (the table above). Show the diff, or for a create the whole block, in the plan. Then check the planned block with the parser: put `readme.new` into `{readme}`, run `settings.jq` on it, and expect no gap and `conductor` equal to `held`, or to `server:<env id>` on an active board; any gap means the plan is wrong, so do not write.
+
+**Models.** Resolve each model line of the planned block as [Model resolution](#model-resolution) says: `model.plan`, `model.implement` and `model.switch`, and `model.review` unless it is absent or `none`. A line that does not resolve is still written as planned when the owner chose it, and the report names it with its owner step. While `model.plan`, `model.implement` or `model.switch` is missing or does not resolve, a held board stays held; on an active board the gap is only reported and `conductor` stays. A `model.review` that does not resolve is reported and prevents nothing.
+
+### Write the block
+
+Look first: read the readme again and compare it with the survey. A difference means someone edited it: do not write, report it.
+
+```bash
+set -o pipefail
+gh project view <n> --owner <board owner> --format json | jq -j '.readme // ""' > <work>/readme.now
+cmp <work>/readme.survey <work>/readme.now          # must print nothing
+gh project edit <n> --owner <board owner> --readme "$(cat <work>/readme.new)"
+```
+
+Read it back. `$(…)` strips the newlines at the end of the file, so compare without them; everything else, the text outside the block included, must be equal byte for byte:
+
+```bash
+gh project view <n> --owner <board owner> --format json | jq -j '.readme // ""' > <work>/readme.after
+jq -n --rawfile a <work>/readme.after --rawfile b <work>/readme.new \
+  '($a | sub("\n+$"; "")) == ($b | sub("\n+$"; ""))'                   # must print true
+```
+
+`false` is reported with both files: "The board readme reads back differently from what was written." A refused write, or a failed read, is not tried another way. The owner step shows the block to paste:
+
+````text
+Board readme (owner step): open <board URL>/settings, and in the README put these lines after the readme's text, or in place of the existing block after <!-- project-conductor -->:
+
+<!-- project-conductor -->
+```text
+<the planned block's lines>
+```
+````
+
+A refused write of a held block leaves the board as it was: no later step of the hold is made until the block reads back.
+
+## Model resolution
+
+Each model line resolves against this server's provider snapshot, exactly as the workflow resolves it, so a line that resolves here resolves for the tick. Nothing is substituted: no other model of the provider, no model of this thread, no other effort. (Spec: `conductor-workflow` "Model resolution".) Anchor: `#model-resolution`.
+
+1. **Split** the cell at the first `/` and the last `#`: before the `/` the instance, between them the model id, after the `#` the effort. A model id may hold more `/` and `#`. A cell with no `/`, no `#` after the `/`, or an empty part is bare.
+2. **Instance.** An instance name with characters other than letters, digits, `_` and `-` does not match.
+3. **Snapshot.** Read `<T3 home>/caches/<instance>.json`. Take the model of its `models` whose `slug` equals the model id, character for character.
+4. **Effort.** Of that model's `capabilities.optionDescriptors` of `type` `select`, take the one option whose `options[].id` values include the effort. None or several: unsupported. The value `t3:default` never matches an effort.
+
+```bash
+t3home="${T3CODE_HOME:-$HOME/.t3}"
+for role in plan implement switch review; do
+  split=$(jq -r --arg role "$role" '.model[$role] as $c
+    | if $c == null then "missing"
+      else ($c | index("/")) as $s | ($c | rindex("#")) as $h
+      | if $s == null or $h == null or $h < $s then "bare"
+        else [$c[:$s], $c[$s + 1:$h], $c[$h + 1:]] | if any(.[]; . == "") then "bare" else join("\t") end end end' \
+    <work>/settings.json)
+  case "$split" in missing|bare) echo "$role $split"; continue ;; esac
+  IFS=$'\t' read -r instance model effort <<< "$split"
+  if ! printf '%s' "$instance" | grep -Eq '^[A-Za-z0-9_-]+$'; then echo "$role no-match"; continue; fi
+  jq -r --arg role "$role" --arg m "$model" --arg e "$effort" '
+    [(.models // [])[] | select(.slug == $m)][0] as $found
+    | if $found == null then "\($role) no-match"
+      else [$found.capabilities.optionDescriptors[]? | select(.type == "select" and (.id | type) == "string")
+            | {id, values: [.options[]?.id | strings]}] as $opts
+      | [$opts[] | select($e != "t3:default" and any(.values[]; . == $e))] as $hits
+      | if ($hits | length) == 1 then "\($role) ok \($hits[0].id)=\($e)"
+        else "\($role) effort \([$opts[].values[] | select(. != "t3:default")] | join(", "))" end end' \
+    "$t3home/caches/$instance.json" || echo "$role no-match (the snapshot $t3home/caches/$instance.json could not be read)"
+done
+```
+
+Run it on the planned block (`settings.json` of `readme.new`). A `review missing`, or a `review bare` for the cell `none`, is no gap: the board has no review model.
+
+| Line | Report line, owner step |
+|---|---|
+| `<role> ok <option>=<effort>` | resolves |
+| `<role> missing` | "The `model.<role>` line of the board readme block is missing: add `model.<role>: <providerInstanceId>/<model id>#<effort>`." |
+| `<role> bare` | "The `model.<role>` line of the board readme block, `<cell>`, is not provider-qualified: write it as `<providerInstanceId>/<model id>#<effort>`." |
+| `<role> no-match …` | "The `model.<role>` line of the board readme block, `<cell>`, names a model that instance `<instance>` does not offer: change it to a model the host lists." with the snapshot that could not be read, when it says so |
+| `<role> effort <values>` | "The `model.<role>` line of the board readme block, `<cell>`, asks for the effort `<effort>`; the model offers `<values>`: change the effort." |
+
+The cell `opencode/ollama-cloud/deepseek-v4.1-flash:1017#high` is instance `opencode`, model `ollama-cloud/deepseek-v4.1-flash:1017`, effort `high`, and resolves when the snapshot lists that slug with the option `variant` holding `high`; the effort `xhigh` would be unsupported.
+
+## Webhook secret
+
+The secret file verifies every webhook delivery, and the owner's hooks are registered with it. It is written by the owner, in their own terminal; the agent only reads its type, owner and mode, never its value. (Spec: Webhook secret from the owner.) Anchor: `#webhook-secret`.
+
+```bash
+stat -c '%F %u %a' "${T3CODE_HOME:-$HOME/.t3}/userdata/secrets/project-conductor-webhook"   # right: regular file <own uid> 600
+id -u                                                                                       # <own uid>
+```
+
+| Output | Plan |
+|---|---|
+| `regular file <own uid> 600` | reuse: the owner is asked for nothing |
+| an error: no such file | owner step: the command below, then the run waits |
+| anything else, such as `symbolic link`, another uid or `644` | owner step: the server refuses every delivery with this file. The owner makes it a regular file of the server's user with mode 600, or replaces it with `--replace` and then registers every hook of this server again |
+
+When the file is not right, print this for the owner and end the turn; the board stays held:
 
 ```text
-Webhook owner steps: <repo>, <repo>
+Step for the owner, in your own terminal on this server, never in a thread:
+  node <skill>/assets/conductor/cli.mjs secret
+or, to choose the value yourself for a hook you will add by hand:
+  node <skill>/assets/conductor/cli.mjs secret --stdin
+Then tell this thread that it is done.
 ```
 
-When the webhook trigger was created in this run, or no webhook trigger exists after the run (the secret was refused, or the create failed), the list starts from every repository of the board, minus those registered or reused in this run, compared without case and sorted, as step 1 of [Webhook owner steps](triggers-github.md#webhook-owner-steps) says. When it was reused, updated or re-enabled, it is the carried list above. `none` when empty. In a dry run, it is the list the run would leave: the repositories without `admin`, or the carried list.
+When the owner says it is done, run the `stat` again. The agent never runs `cli.mjs secret`, never asks for the secret in a message or a card, and never generates, prints, reads or stores it.
+
+## Smoke run
+
+The smoke run proves on this server what a task run needs before the board is active: the settings, the workflow store, an agent turn with a checked result and a second turn in the same thread. It writes nothing on GitHub, and runs on a held board. (Spec: Smoke run before the activation.) Anchor: `#smoke-run`.
+
+```bash
+node <skill>/assets/conductor/cli.mjs smoke --board <board URL>; echo "exit $?"
+```
+
+It prints one line per check, in this order, stopping at the first that fails: `settings`, `store`, `turn`, `same thread`, each as `<name>: ok` or `<name>: failed - <detail>`. It exits 0 only when all four passed; it may wait up to 15 minutes.
+
+- **Exit 0:** go on to the hooks. The report holds the four lines.
+- **A failed check:** the board stays held, no hook is asked for, and the report holds the failed line and the command to repeat. A `settings` failure names the model line or the keeper folder to fix.
+- **The wait ran out:** it prints the run id and that the smoke run has not finished, and cancels nothing. The board stays held; the report names the run id, which `t3 workflow show <run id>` reads.
+- **Not installed:** it starts nothing and names the install: go back to [Workflow files](#workflow-files).
+
+The report says what the smoke run does not prove: a question to the owner, the pull request wait, the timer and the webhook. On an active board the smoke run is not repeated unless the owner asks.
+
+## Hooks
+
+One GitHub hook per repository of the board sends closes to this server's tick. The hook URL holds the hook's token, so it never enters a thread: the owner registers each hook in their own terminal, and the agent only checks them. (Spec: Hooks registered by the owner.) Anchor: `#hooks`.
+
+Survey the origin and the hooks:
+
+```bash
+t3 workflow store list project-conductor/webhook/origin --json      # the row whose key is project-conductor/webhook/origin: its value.origin
+node <skill>/assets/conductor/cli.mjs status --board <board URL> --check-triggers --read-only
+```
+
+`--read-only` makes the full trigger check and writes no store entry, so a survey, a dry run or a repeat run does not move the bounds of the missed-event diagnosis. It prints the tick's two triggers, the 10 minute timer and the `github` hook of the installed definition, and one line per repository: its hook right, confirmed by the owner and not verified, an outstanding owner step, or missing or differing with `register-hook` as the remedy. The hook URL's token is redacted in this output.
+
+With no origin recorded and none given by the owner, the plan asks for it, and no command is printed with a guessed one. For each repository whose hook is not right, confirmed by the owner, or an outstanding owner step, print this for the owner and end the turn:
+
+```text
+Step for the owner, in your own terminal on this server, never in a thread: its output can hold the hook URL with its token.
+  node <skill>/assets/conductor/cli.mjs register-hook --board <board URL> <repo> --origin <origin>
+Where it prints "Webhook owner steps", the agent is not an admin of <repo>: add the hook by hand as it says, then run
+  node <skill>/assets/conductor/cli.mjs register-hook --board <board URL> <repo> --confirmed
+Then tell this thread that it is done.
+```
+
+A token without the scope `admin:repo_hook` reads as no admin; the owner can give it with `gh auth refresh -h github.com -s admin:repo_hook`. The command accepts a held board, so the hooks are registered before the activation.
+
+When the owner says the commands ran, check them; this form updates the check's own records:
+
+```bash
+node <skill>/assets/conductor/cli.mjs status --board <board URL> --check-triggers
+```
+
+Report each repository's hook as right, as confirmed by the owner and not verified, or as an owner step. The tick's own triggers must be right before the activation; a missing or differing one means [Workflow files](#workflow-files) again. A hook that is still an owner step does not prevent the activation when the owner agrees: the timer covers that repository meanwhile, and the report lists it.
+
+A repeat run whose secret file is right and whose read-only check finds every repository's hook right, confirmed by the owner, or an outstanding owner step asks for nothing and has no hook registered; it repeats the outstanding owner steps.
+
+## Activation
+
+The last write on a held board: `conductor: held` becomes `conductor: server:<env id>`, and nothing else in the readme changes. (Spec: Activation.) Anchor: `#activation`.
+
+Make it only when every one of these holds in this run: the run fields exist; the block has no gap; the discovery lists the board; `model.plan`, `model.implement` and `model.switch` resolve; the smoke run passed with the files now installed; and the hooks step is done.
+
+```bash
+set -o pipefail
+gh project view <n> --owner <board owner> --format json | jq '{readme}' > <work>/readme.json
+jq -j '.readme // ""' <work>/readme.json > <work>/readme.survey
+jq -f <work>/settings.jq <work>/readme.json | jq -r '.settings.conductor // "none"'    # must print held
+jq -n --arg c 'server:<env id>' '{conductor: $c}' > <work>/set.json
+echo '{}' > <work>/add.json
+jq -j --slurpfile set <work>/set.json --slurpfile add <work>/add.json -f <work>/readme-new.jq <work>/readme.json > <work>/readme.new
+diff <work>/readme.survey <work>/readme.new    # one line: conductor: held → conductor: server:<env id>
+```
+
+A `conductor` other than `held` here means the readme changed meanwhile: write nothing, and the report names the value found. Otherwise write and read back as [Write the block](#write-the-block) does. The report then names the first tick that conducts the board: the next timer tick, within 10 minutes, and `cli.mjs status --board <board URL>` shows it, with `this server: yes`.
 
 ## Onboarding report
 
@@ -568,7 +797,7 @@ Every run ends with this report, a dry run included. (Spec: Report and repeatabi
 ## Onboarding: board <board URL>
 
 Mode: <dry run | written after agreement | written without asking>
-Conductor: <this thread's id>, titled `<board title> Conductor`, launch line `<first line as read>`
+Board thread: <the boardThread id>
 
 ### Created
 - <what, with its link or id>
@@ -585,25 +814,28 @@ Conductor: <this thread's id>, titled `<board title> Conductor`, launch line `<f
 ### Could not do (owner step)
 - <what, why, and the owner's exact command or page>
 
-### Triggers
-- Timer: <created <scheduledTaskId> | updated <fields> | re-enabled | reused | several | failed <error>>
-- Webhook trigger: <created <scheduledTaskId>, URL <webhookUrl> | updated <fields> | re-enabled | reused | several | failed <error>>
-- Webhooks: <repo>: <registered <id> | reused <id> | owner step>; … or "not run: the trigger was reused"
-
-Webhook owner steps: <repo>, <repo>
-
 ### Repositories
 - <repo>: T3 project <id | none | several: <ids>>, push <yes | no>, approval rule <yes | no | unknown>, keys <n> identified, <n> keyed in this run, <n> without a key
 
+### Smoke run
+- <settings: ok>, <store: ok>, <turn: ok>, <same thread: ok>, or the failed line and the command to repeat, or "not run: <why>"
+- Not proved: a question to the owner, the pull request wait, the timer and the webhook.
+
+### Hooks
+- Triggers of the tick: <right | <the finding and its remedy>>
+- <repo>: <right | confirmed by the owner and not verified | owner step: <the command>>
+
 ### Skills to confirm
 - Confirm that `project-conductor` and `task-run` are installed at account level, and `openspec-ff-change` and `openspec-apply-change` at account level or in each repository's project skills, for <each provider instance of the models>.
+
+### Who conducts the board
+- <this server, `server:<env id>`: the first tick is <when>, `cli.mjs status --board <board URL>` shows it | nobody, held: repeat from step <n>, <its name> | another server or a thread of an earlier version: <the value and the owner's step>>
 
 <Nothing changed.>
 ```
 
 - Every list is printed, with "none" when it is empty.
-- Under Created, Changed and Reused, name each item of steps 2 to 7: the thread title, each field and the options added, the settings block (the keys added and the lines changed), each key with its issue, each trigger and each hook.
-- Pending and Could not do are listed on every run, also when nothing changed: a conductor search that was not exhaustive, a repository without a T3 project or with several, a repository without push, a case-only field collision, a field of the wrong type, a settings block with a gap, an implement model not confirmed, a model line that does not resolve, a refused readme write with the block to paste, the approval rule of each repository when it is not "yes", each repository's webhook owner steps block, every plan item the person dropped, and every open issue without a key with its reason (malformed, untrusted, no marked milestone, RFC slugs differ, changed during the run, key taken meanwhile).
-- The line `Webhook owner steps:` is a line of its own, with the full list or `none`: the wakes' automatic check reads the newest one, and finds this report by its heading `## Onboarding:`.
-- In a dry run, the plan's creates and changes are listed under Pending as "would create" and "would change". Run outside the conductor thread, Pending also says: "Steps 2, 6 and 7 (the rename, the secret, the triggers and webhooks) need the conductor thread: run the onboarding there without dry run."
+- Under Created, Changed and Reused, name each item: each field and the options added, each key with its issue, the installed workflow files and the keeper folder, the settings block (the keys added and the lines changed), the secret file and the activation.
+- Pending and Could not do are listed on every run, also when nothing changed: a repository without a T3 project or with several, a repository without push, a case-only field collision, a field of the wrong type, a settings block with a gap, an implement or switch model not confirmed, a model line that does not resolve, a refused readme write with the block to paste, the approval rule of each repository when it is not "yes", the secret file, each repository whose hook is an owner step with its command, a restart of the T3 server, every plan item the person dropped, and every open issue without a key with its reason (malformed, untrusted, no marked milestone, RFC slugs differ, changed during the run, key taken meanwhile).
+- In a dry run, the plan's creates and changes are listed under Pending as "would create" and "would change", and every owner step with its exact command.
 - End with the line `Nothing changed.` exactly when the run made no successful write. A dry run always ends with it. A run that wrote anything never does.
