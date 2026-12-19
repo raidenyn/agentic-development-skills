@@ -12,3 +12,25 @@ Entries: time (UTC), step, what was done, the read that proves it. Hook URL toke
 - `cli.mjs smoke --board https://github.com/users/raidenyn-shadow/projects/6`: `settings: ok`, `store: ok`, `turn: ok`, `same thread: ok`; exit 0. This proves the third workflow is installed and runs.
 - Board readmes read: #5 and #6 of `raidenyn` still name an old thread id and hold no `model.switch` line (the new conductor needs one: an owner choice at their move). The scratch board already names `server:ae4a4ef3-…` and holds `model.switch`.
 - Secret file: `regular file 1001 600`; store entry `project-conductor/webhook/origin` is set.
+
+## 4.3 Preparation of the scratch board (`raidenyn-shadow/projects/5`, 2026-12-19 02:1x UTC)
+
+Old block (saved in full; this is also the block to restore on a move back):
+
+```text
+reconcileMinutes: 2
+model.plan: opencode/ollama-cloud/deepseek-v4.1-flash:1017#high
+model.review: opencode/ollama-cloud/deepseek-v4.1-flash:1017#high
+model.implement: opencode/ollama-cloud/deepseek-v4.1-flash:1017#high
+conductor: mcp:launch:f5eb1a9b6c4e550e459a804490241d46c7a63f238cd9fefead70391e0a803540
+maxParallel: 2
+reviewRounds: 5
+maxAttempts: 2
+```
+
+Facts read: the old thread (`mcp:launch:f5eb…`, title `project-conductor https://github.com/users/raidenyn-shadow/projects/5`) exists, is unarchived, interrupted and settled; no scheduled task is bound to it (the four listed belong to the boards #5 and #6, all disabled). All milestones of the board were closed. Four items were Ready.
+
+Changes made (undo at 4.7):
+- `task-run-scratch` #20, #21, #22 and `task-run-scratch-2` #1: Status Ready → Backlog (field `PVTSSF_lAHOD4ARxs4BtKTKzhrVEQI`, Backlog `914839bd`, Ready `eb4176c7`).
+- Open milestone number 3 `D7 hold milestone` created in `task-run-scratch`; its one board item is #8 (Backlog), which had no milestone before.
+- Old thread renamed to `task-run scratch Conductor` (before: `project-conductor https://github.com/users/raidenyn-shadow/projects/5`).

@@ -31,7 +31,7 @@ its time and the read that proves it. The record never holds the hook URL's toke
 
 - [x] 4.1 Read the state again and record it: unfinished workflow runs, claim and cancel entries, installed files, both live boards' blocks, threads and triggers, the scratch board's facts of design D7. A waiting run of another board is the owner's to answer or cancel: ask, and wait
 - [x] 4.2 Install this branch's build; ask the owner to restart the T3 server; after it, `cli.mjs check` reports no difference and the server lists three workflows
-- [ ] 4.3 Prepare the scratch board as design D7 says, with the owner's go for that board
+- [x] 4.3 Prepare the scratch board as design D7 says, with the owner's go for that board
 - [ ] 4.4 First move forward by design D6, made with the new onboarding from this branch, with its smoke run; this is the board the acceptance criterion "one board onboarded from this pull request's branch" names
 - [ ] 4.5 Move back by design D7, with a timer tick that arrives during the hold and writes nothing for the board, the old triggers made again in the old thread with a secret from the owner, the hook registered for the new URL, and one wake of the old conductor that passes preflight
 - [ ] 4.6 Second move forward by design D6, with the draining timer wake of design D7 that makes the timer again; after three tries that miss the window, the integration fixture design D7 describes, and the record says which of the two was used
