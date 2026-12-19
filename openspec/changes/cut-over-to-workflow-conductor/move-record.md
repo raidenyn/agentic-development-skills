@@ -42,3 +42,5 @@ Changes made (undo at 4.7):
 - D6 steps 5 and 8: no old trigger exists, so none was deleted.
 - Smoke run: `settings: ok`, `store: ok`, `turn: ok`, `same thread: ok`; exit 0.
 - Trigger check (read-only): timer every 10 minutes and the webhook trigger are installed; no hook posts to this server for `raidenyn-shadow/task-run-scratch` and `task-run-scratch-2`. Owner steps: `register-hook` for both.
+- 02:54:50 Hooks left as an owner step on the owner's word (the timer is enough for this trial). Activation: `conductor: server:ae4a4ef3-e2d1-46d5-ab60-62a3a3412bc3` written and read back equal. `cli.mjs status`: `this server: yes`. **New block** (saved for D7 step 2): the old block with `conductor: server:ae4a4ef3-…`, `boardThread: 3a1df96a-98b9-4dec-87a5-d63e2738cef2`, `model.switch: claudeAgent/claude-haiku-5-5#low`.
+- 02:5x `cli.mjs tick --board …/projects/5`: conducted the board, started nothing (every item `not-ready`, `closed` or blocked). Accepted for 4.4.
