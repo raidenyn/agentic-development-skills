@@ -34,3 +34,11 @@ Changes made (undo at 4.7):
 - `task-run-scratch` #20, #21, #22 and `task-run-scratch-2` #1: Status Ready → Backlog (field `PVTSSF_lAHOD4ARxs4BtKTKzhrVEQI`, Backlog `914839bd`, Ready `eb4176c7`).
 - Open milestone number 3 `D7 hold milestone` created in `task-run-scratch`; its one board item is #8 (Backlog), which had no milestone before.
 - Old thread renamed to `task-run scratch Conductor` (before: `project-conductor https://github.com/users/raidenyn-shadow/projects/5`).
+
+## 4.4 First forward move of the scratch board (in progress)
+
+- 02:1x Preflight: the block named an earlier thread's id (`mcp:launch:f5eb…`); no open item is assigned to the agent or has a Run thread (#27, #29, #33 hold both but are closed and Done); no scheduled task is bound to that thread; the thread has no running or queued turn. Discovery lists the board (owner is the agent). Fields exist. Keys: every open issue holds a full key except #8 (its milestone has no RFC marker) and #10 (another RFC): no key written. `cli.mjs check` exits 0; the keeper folder is set.
+- 02:14:02 Held block written (old block saved above): `conductor: held`, plus `boardThread: 3a1df96a-…` (this thread) and `model.switch: claudeAgent/claude-haiku-5-5#low` (the agent's choice for a scratch board). Read back equal byte for byte. `cli.mjs status`: `this server: no (held)`.
+- D6 steps 5 and 8: no old trigger exists, so none was deleted.
+- Smoke run: `settings: ok`, `store: ok`, `turn: ok`, `same thread: ok`; exit 0.
+- Trigger check (read-only): timer every 10 minutes and the webhook trigger are installed; no hook posts to this server for `raidenyn-shadow/task-run-scratch` and `task-run-scratch-2`. Owner steps: `register-hook` for both.
