@@ -54,3 +54,18 @@ Changes made (undo at 4.7):
 - D7 step 3, 09:28:20: the saved old block written with `conductor: held`; read back equal.
 - D7 step 4: the old thread exists and is not archived.
 - D7 step 5, 09:28:38: old `conductor` written; read back equal. At the agent's request the old thread ran "check the triggers" and created `project-conductor timer` (`scheduled-task:198d18b2-62ae-40fc-9e5e-d98e0d4d555d`, every 120000 ms). The webhook trigger and the hooks need the owner's secret and were left out of this run.
+- The webhook trigger and the two repository hooks of D7 step 5 were **not** made: the owner chose to skip them. The old webhook registration on a move back is therefore not tried.
+
+## 4.6 Second forward move of the scratch board (2026-12-19)
+
+- The old thread's 2-minute timer woke it until 10:57, when run 71 failed with Ollama's `weekly usage limit` (the thread runs on an Ollama model); run 72 stayed queued. The board's items and the issue comments of both repositories equal the 09:20 snapshot.
+- D6 step 3, 16:06:54: the old block written with `conductor: held`; read back equal.
+- D6 step 4: the only items with an assignee or a "Run thread" are #27, #29 and #33, all closed and Done.
+- D6 step 5: deleted `scheduled-task:198d18b2-62ae-40fc-9e5e-d98e0d4d555d` (`project-conductor timer`). This proves the deletion.
+- D6 steps 6 to 8: the queued run 72 cancelled at 16:08:02; no running and no queued turn; `list_scheduled_tasks` returns none. The claim read is unchanged.
+- D6 step 9, 16:08:18: new block written still `held`; read back equal.
+- D6 step 10: smoke run `settings`, `store`, `turn`, `same thread` all `ok`, exit 0.
+- D6 step 11: trigger check (read-only): 10 minute timer and webhook trigger installed; no hook for either repository (owner step `register-hook`, not done for the scratch board).
+- D6 step 12, 16:09:42: `conductor: server:ae4a4ef3-e2d1-46d5-ab60-62a3a3412bc3` written and read back equal; `status`: `this server: yes`.
+- D6 step 13: hand tick `cad244841f372ab72b8fff8a32360675` (16:10:15) completed: one gap (no T3 project for `task-run-scratch-2`, expected), nothing started, no run or claim.
+- **Draining timer wake:** the integration fixture `tests/integrations/project-conductor/drained-wake.test.mts` was used, with no live try. The old thread's newest `Webhook owner steps:` line lists both repositories of the board (because the hooks were skipped), so no event of this board could make the automatic check fire.
