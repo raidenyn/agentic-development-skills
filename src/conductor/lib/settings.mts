@@ -115,7 +115,7 @@ const FIXED: Record<string, string> = {
     'Add a fenced `text` block after `<!-- project-conductor -->` in the board readme, opened with ```text and closed with ```.',
   'two-markers': 'The board readme holds `<!-- project-conductor -->` more than once: keep one marker and its block.',
   'missing-conductor':
-    'Add `conductor: <conductor id>` to the board readme block, or run the onboarding procedure of project-conductor in this thread.',
+    'Add `conductor: <conductor id>` to the board readme block, or run the onboarding procedure of project-conductor for this board.',
   'not-a-token:boardThread': 'Write `boardThread` in the board readme block as one thread id without spaces.',
 };
 
@@ -136,4 +136,9 @@ export function gapMessage(gap: string): string {
 
 export function namesServer(s: Settings, environmentId: string): boolean {
   return s.conductor === `server:${environmentId}`;
+}
+
+/** A board being prepared: `conductor: held` names no server, so no tick drives it and a hook may still be registered. */
+export function isHeld(s: Settings): boolean {
+  return s.conductor === 'held';
 }

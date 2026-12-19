@@ -797,6 +797,111 @@ test('start starts a tick with the issue as its hint and a fresh hand key', asyn
   assert.equal(await main(['start', '--board', BOARD, '--issue', 'O/R#7', '--project', '/p'], w.deps), 2);
 });
 
+const SMOKE_BOARD = 'https://github.com/users/u/projects/6';
+const SMOKE_START = JSON.stringify({ run: { runId: 'run-1', workflow: 'project-conductor-smoke', status: 'running' } });
+const smokeChecks = [
+  { name: 'settings', ok: true, detail: '' },
+  { name: 'store', ok: true, detail: '' },
+  { name: 'turn', ok: true, detail: '' },
+  { name: 'same thread', ok: true, detail: 'thread t-1 is not settled' },
+];
+
+/** A fake `t3` that starts the smoke run `run-1` and shows it as `run`. */
+function smokeT3(run: unknown): ReturnType<typeof fakeCaller> {
+  return fakeCaller([
+    [/^workflow start project-conductor-smoke /, { stdout: SMOKE_START }],
+    [/^workflow show run-1 --json$/, { stdout: JSON.stringify({ run, steps: [] }) }],
+  ]);
+}
+
+test('smoke starts the smoke workflow and prints one line per check', async (t) => {
+  const s = await setup(t);
+  s.deps.t3 = smokeT3({ status: 'completed', result: { ok: true, checks: smokeChecks } });
+  assert.equal(await main(['smoke', '--board', SMOKE_BOARD], s.deps), 0);
+  assert.deepEqual(s.outs, ['settings: ok', 'store: ok', 'turn: ok', 'same thread: ok - thread t-1 is not settled']);
+  const start = s.deps.t3.calls[0]!;
+  assert.ok(
+    start.startsWith(
+      `workflow start project-conductor-smoke --input ${JSON.stringify({ board: SMOKE_BOARD })} --key smoke/${SMOKE_BOARD}/2026-12-13T07:00:00.000Z/`,
+    ),
+    start,
+  );
+  assert.ok(start.endsWith(' --json'), start);
+});
+
+test('smoke prints the failed check with its detail and exits 1', async (t) => {
+  const s = await setup(t);
+  const checks = [smokeChecks[0], { name: 'store', ok: false, detail: 'put failed: boom' }];
+  s.deps.t3 = smokeT3({ status: 'completed', result: { ok: false, checks } });
+  assert.equal(await main(['smoke', '--board', SMOKE_BOARD], s.deps), 1);
+  assert.deepEqual(s.outs, ['settings: ok', 'store: failed - put failed: boom']);
+});
+
+test('smoke run twice uses two different keys that both start with smoke/', async (t) => {
+  const s = await setup(t);
+  s.deps.t3 = smokeT3({ status: 'completed', result: { ok: true, checks: smokeChecks } });
+  let n = 0;
+  s.deps.random = () => Buffer.from(`${(++n).toString(16).padStart(2, '0')}`.repeat(32), 'hex');
+  await main(['smoke', '--board', SMOKE_BOARD], s.deps);
+  await main(['smoke', '--board', SMOKE_BOARD], s.deps);
+  const keys = s.deps.t3.calls
+    .filter((call) => call.startsWith('workflow start'))
+    .map((call) => call.split(' --key ')[1]);
+  assert.equal(keys.length, 2);
+  assert.notEqual(keys[0], keys[1]);
+  for (const key of keys) assert.ok(key?.startsWith('smoke/'), key);
+});
+
+test('smoke that does not finish in 15 minutes names the run and cancels nothing', async (t) => {
+  const s = await setup(t);
+  let sleeps = 0;
+  s.deps.sleep = async () => {
+    sleeps += 1;
+  };
+  s.deps.t3 = smokeT3({ status: 'running' });
+  assert.equal(await main(['smoke', '--board', SMOKE_BOARD], s.deps), 1);
+  assert.equal(sleeps, 15);
+  assert.match(s.outs.concat(s.errs).join('\n'), /run-1 has not finished/);
+  assert.equal(
+    s.deps.t3.calls.some((call) => call.startsWith('workflow cancel')),
+    false,
+  );
+});
+
+test('smoke on a server without the workflow says to install and enable Workflows', async (t) => {
+  const s = await setup(t);
+  s.deps.t3 = fakeCaller([[/^workflow start /, { code: 1, stderr: 'unknown workflow project-conductor-smoke' }]]);
+  assert.equal(await main(['smoke', '--board', SMOKE_BOARD], s.deps), 1);
+  const text = s.errs.join('\n');
+  assert.match(text, /unknown workflow project-conductor-smoke/);
+  assert.match(text, /cli\.mjs install/);
+  assert.match(text, /Workflows/);
+});
+
+test('smoke prints the status of a run that ended without a readable result', async (t) => {
+  const s = await setup(t);
+  s.deps.t3 = smokeT3({ status: 'cancelled' });
+  assert.equal(await main(['smoke', '--board', SMOKE_BOARD], s.deps), 1);
+  assert.match(s.outs.concat(s.errs).join('\n'), /run-1 ended cancelled/);
+});
+
+test('smoke show reads that keep failing end the wait with the run id', async (t) => {
+  const s = await setup(t);
+  s.deps.t3 = fakeCaller([
+    [/^workflow start project-conductor-smoke /, { stdout: SMOKE_START }],
+    [/^workflow show run-1 --json$/, { code: 1, stderr: 'no such run' }],
+  ]);
+  assert.equal(await main(['smoke', '--board', SMOKE_BOARD], s.deps), 1);
+  assert.match(s.errs.join('\n'), /run-1/);
+  assert.equal(s.deps.t3.calls.filter((call) => call === 'workflow show run-1 --json').length, 3);
+});
+
+test('smoke without --board prints the usage and exits 2', async (t) => {
+  const s = await setup(t);
+  assert.equal(await main(['smoke'], s.deps), 2);
+  assert.match(s.errs.join('\n'), /smoke --board <url>/);
+});
+
 test('answer --take-over signals the choice and writes no cancel entry', async (t) => {
   const w = await conductorWorld(t);
   w.store.set('project-conductor/run/run-1', recordOf());
@@ -992,6 +1097,17 @@ test('Important 6: status names the missing boardThread and T3 project gaps with
   );
   assert.deepEqual(writes, []);
   assert.deepEqual(w.deps.gh.writes(), []);
+});
+
+test('status of a held board says this server: no (held), and of a thread id board only no', async (t) => {
+  const w = await conductorWorld(t);
+  w.state.readme = README.replace('server:env-1', 'held');
+  assert.equal(await main(['status', '--board', BOARD], w.deps), 0);
+  assert.match(w.outs.join('\n'), /this server: no \(held\)/);
+  const other = await conductorWorld(t);
+  other.state.readme = README.replace('server:env-1', 'thread-1');
+  assert.equal(await main(['status', '--board', BOARD], other.deps), 0);
+  assert.match(other.outs.join('\n'), /this server: no$/m);
 });
 
 test('status prints the open runs, the parked tasks and whether the board names this server', async (t) => {
@@ -1266,6 +1382,33 @@ test('status --check-triggers prints the trigger check with its remedy', async (
   assert.match(out, /register-hook/);
   // The unattended check installs nothing.
   assert.deepEqual(await nodeFs.readdir(s.target), []);
+});
+
+test('status --check-triggers --read-only prints the check and writes nothing to the store', async (t) => {
+  const s = await setup(t);
+  s.state.readme = README;
+  s.state.hookAccess['o/r'] = 'none';
+  s.deps.t3 = hookCommands();
+  assert.equal(await main(['status', '--board', BOARD_URL, '--check-triggers', '--read-only'], s.deps), 0);
+  assert.match(s.outs.join('\n'), /trigger check/);
+  assert.deepEqual(
+    s.deps.t3.calls.filter((call) => /^workflow store (set|delete)/.test(call)),
+    [],
+  );
+});
+
+test('status --read-only without --check-triggers, or with --repair, is a usage error and calls nothing', async (t) => {
+  for (const args of [
+    ['status', '--board', BOARD_URL, '--read-only'],
+    ['status', '--board', BOARD_URL, '--read-only', '--check-triggers', '--repair'],
+  ]) {
+    const s = await setup(t);
+    s.state.readme = README;
+    s.deps.t3 = hookCommands();
+    assert.equal(await main(args, s.deps), 2);
+    assert.match(s.errs.join('\n'), /usage: cli\.mjs/);
+    assert.deepEqual(s.deps.t3.calls, []);
+  }
 });
 
 test('status --check-triggers --repair installs nothing for a board that does not name this server', async (t) => {

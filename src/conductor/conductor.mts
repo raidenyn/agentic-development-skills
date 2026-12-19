@@ -7,9 +7,10 @@ import type { Deps, EngineEnd, RunInput } from './lib/conductor.types.mts';
 import { ghCaller, gitCaller, t3Caller } from './lib/github.mts';
 import { workflowsDir } from './lib/install.mts';
 import { payloadSchema } from './lib/result.mts';
-import { t3Home } from './lib/server.mts';
+import { SMOKE_WORKFLOW, t3Home } from './lib/server.mts';
 import { payloadDeliveryKey, tick, tickInput } from './tick.mts';
 import { openSecretFile } from './lib/webhook.mts';
+import { smoke } from './smoke.mts';
 import { taskRun } from './task-run.mts';
 
 function realDeps(): Deps {
@@ -63,5 +64,15 @@ export const tickDefinition = {
     ),
 };
 
-/** Both workflows the installed entry file registers, in one list. */
-export const definitions = [taskDefinition, tickDefinition];
+/** The smoke run's workflow: a board URL in, the four checks out; it has no trigger and no `onEnd`, and holds no ledger. */
+export const smokeDefinition = {
+  name: SMOKE_WORKFLOW,
+  options: () => ({ version: 1, payload: host().Schema.Struct({ board: host().Schema.String }) }),
+  body: () =>
+    host().Effect.fn((payload: { board: string }, run: { id: string }) =>
+      drive(smoke(payload, run.id, realDeps()), ctx(run.id)),
+    ),
+};
+
+/** Every workflow the installed entry file registers, in one list. */
+export const definitions = [taskDefinition, tickDefinition, smokeDefinition];

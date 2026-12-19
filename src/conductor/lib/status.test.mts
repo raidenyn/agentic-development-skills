@@ -210,6 +210,7 @@ function status(over: Partial<StatusRead> = {}): StatusRead {
   return {
     board: 'https://github.com/users/u/projects/1',
     ours: true,
+    held: false,
     runs: [],
     parked: [],
     gaps: [],
@@ -262,7 +263,8 @@ test('a status whose records cannot be read says so, and a board of another serv
   const text = statusText(status({ noRecords: 'the store could not be read' }));
   assert.match(text, /the run records could not be read/);
   assert.match(text, /taken over:\n- not read: the store could not be read/);
-  assert.match(statusText(status({ ours: false })), /this server: no/);
+  assert.match(statusText(status({ ours: false })), /this server: no$/m);
+  assert.match(statusText(status({ ours: false, held: true })), /this server: no \(held\)/);
 });
 
 test('a hook URL is redacted in the status text', () => {

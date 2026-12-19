@@ -104,7 +104,7 @@ export async function folderIsProject(t3: Deps['t3'], folder: string): Promise<b
  * store that fails reading the entry, or a `t3` call that fails, is a failure of the tick, never a gap.
  */
 export function* keeperFolder(
-  ctx: TickCtx,
+  ctx: Pick<TickCtx, 'deps'>,
   subject: string,
 ): Generator<Op, { folder: string } | { gap: 'no keeper project' } | StoreFailure, unknown> {
   const value = yield* attempt(`${subject} keeper-entry`, (io) => io.store.get(KEEPER_KEY));

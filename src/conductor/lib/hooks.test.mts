@@ -300,6 +300,41 @@ test('Board renamed between the read and the hook write: nothing is written', as
   assert.deepEqual(w.gh.writes(), []);
 });
 
+test('Held board: the hook is registered as for a board that names this server', async () => {
+  const w = world();
+  withSecret(w);
+  w.state.readme = README.replace('server:env-1', 'held');
+  const report = await register(w);
+  assert.equal(report.outcome, 'created');
+  assert.equal(hooksOf(w).length, 1);
+});
+
+test('a held board without an item of the repository refuses the registration', async () => {
+  const w = world();
+  withSecret(w);
+  w.state.readme = README.replace('server:env-1', 'held');
+  const report = await registerHook(w.deps, w.store, board(w), 'other/repo', { origin: ORIGIN });
+  assert.equal(report.outcome, 'refused');
+  assert.match(report.reason ?? '', /holds no item/);
+  assert.deepEqual(w.gh.writes(), []);
+});
+
+test('a held board that names another server before the write: nothing is written', async () => {
+  const w = world();
+  withSecret(w);
+  w.state.readme = README.replace('server:env-1', 'held');
+  w.state.hooks = {
+    hooks: (state) => {
+      state.readme = README.replace('server:env-1', 'server:env-2');
+    },
+  };
+  const report = await register(w);
+  assert.equal(report.outcome, 'refused');
+  assert.match(report.reason ?? '', /does not name this server/);
+  assert.deepEqual(w.state.repoHooks, {});
+  assert.deepEqual(w.gh.writes(), []);
+});
+
 test('a board renamed to another server refuses the registration', async () => {
   const w = world();
   withSecret(w);

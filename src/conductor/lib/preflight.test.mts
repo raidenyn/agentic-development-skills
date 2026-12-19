@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { README, boardWorld, type BoardWorld } from '../../../tests/support/conductor/fake-driver.mts';
 import type { BoardRef } from './conductor.types.mts';
-import { preflight } from './preflight.mts';
+import { preflight, stillOurs } from './preflight.mts';
 
 const REPO = 'raidenyn-shadow/conductor-workflow-scratch';
 
@@ -33,6 +33,16 @@ test('identity first: a board that names a conductor thread is read no further',
   assert.deepEqual(calls(w, 'project field-list'), []);
   assert.deepEqual(calls(w, 'api repos/'), []);
   assert.ok(!w.gh.calls.some((c) => c.includes('items(first:')));
+});
+
+test('a held board is not ours', async () => {
+  const w = world();
+  w.state.readme = README.replace('server:env-1', 'held');
+  const pre = await preflight(w.deps, boardOf(w));
+  assert.equal(pre.identity, false);
+  assert.equal(pre.settings, null);
+  assert.deepEqual(calls(w, 'project field-list'), []);
+  assert.equal(await stillOurs(w.deps, w.state.projectId), false);
 });
 
 test('a settings block that cannot be read is not this server either', async () => {

@@ -352,6 +352,9 @@ export interface TriggerEntry {
   confirmed?: boolean;
 }
 
+/** What the trigger check writes of its own reading: `recordTrigger` bound to the store, or nothing for a read-only check. */
+export type RecordTrigger = (repo: string, patch: Partial<TriggerEntry>) => Promise<void>;
+
 /** One finding of the trigger check, with the remedy the owner runs. */
 export interface TriggerFinding {
   /** The repository the finding is about; null for the installed tick's own triggers. */
@@ -514,6 +517,8 @@ export interface StatusRead {
   board: string;
   /** The board's settings block names this server. */
   ours: boolean;
+  /** The board's settings block holds `conductor: held`: it is being prepared and no server drives it. */
+  held: boolean;
   /** The reason the run list could not be read; absent when it could. */
   noRunList?: string;
   /** The reason the run records could not be read; absent when they could. */
@@ -999,7 +1004,7 @@ export interface Io {
 }
 
 export interface Settings {
-  /** The conductor thread id. */
+  /** `server:<environment id>`, `held`, or a thread id of an earlier version. */
   conductor: string | null;
   /** The board thread id. */
   boardThread: string | null;
@@ -1230,7 +1235,7 @@ export type Op =
   | {
       op: 'agent';
       name: string;
-      kind: 'task' | 'switch' | 'keeper';
+      kind: 'task' | 'switch' | 'keeper' | 'smoke';
       brief: string;
       project?: string;
       thread?: unknown;
@@ -1969,4 +1974,21 @@ export interface QuestionCtx {
 export interface HandshakeResult {
   lost: string | null;
   label: QuestionLabelWrite['label'];
+}
+
+/** One check of a smoke run. */
+export interface SmokeCheck {
+  name: 'settings' | 'store' | 'turn' | 'same thread';
+  ok: boolean;
+  detail: string;
+}
+/** The smoke run's result: `ok` when all four checks ran and passed. */
+export interface SmokeResult {
+  ok: boolean;
+  checks: SmokeCheck[];
+}
+/** One stage of a smoke run: its check, and what the next stage needs when the check passed. */
+export interface SmokeStage<T> {
+  check: SmokeCheck;
+  carry: T | null;
 }

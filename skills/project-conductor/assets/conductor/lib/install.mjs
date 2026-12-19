@@ -22,6 +22,7 @@ const CACHE_PREFIXES = [
   KEEPER_KEY,
   'project-conductor/notice/',
   'project-conductor/project/',
+  'project-conductor/smoke/',
   'project-conductor/webhook/',
   'project-conductor/triggers/',
 ];

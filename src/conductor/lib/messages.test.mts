@@ -76,9 +76,14 @@ describe('templates', () => {
       const text = await read(`${DIR}/${name}.md`);
       assert.equal(templates[name], text);
       assert.ok(!text.includes('{{waitName}}'), name);
-      const values = Object.fromEntries(templateNames(text).map((n) => [n, 'x']));
+      const values = Object.fromEntries(templateNames(text).map((n) => [n, n === 'word' ? 'word' : 'x']));
       assert.ok(!render(text, values).includes('{{'), name);
     }
+  });
+
+  test('the second smoke brief does not hold the word', () => {
+    assert.deepEqual(templateNames(templates.smoke), ['word']);
+    assert.deepEqual(templateNames(templates['smoke-again']), []);
   });
 });
 
@@ -269,7 +274,7 @@ describe('answerBrief and continueBrief', () => {
 });
 
 describe('the issue and notice templates', () => {
-  test('the question comment keeps the form of ask-owner-github and its text is not rescanned', () => {
+  test('the question comment keeps its form and its text is not rescanned', () => {
     const out = render(templates.question, {
       phase: 'plan',
       marker: '',
@@ -292,7 +297,7 @@ describe('the issue and notice templates', () => {
     const out = render(templates['answer-comment'], { answerQuoted: '> use {{runId}} here\n> $& $1' });
     assert.equal(out, 'Answer from the task thread.\n> use {{runId}} here\n> $& $1\n');
   });
-  test('the restart comments keep the form conductor-wake reads', () => {
+  test('the restart comments keep the form the restart rules read', () => {
     assert.equal(
       render(templates['restart-comment'], { attempt: '2', previousThread: 'thread-1', reason: 'stuck' }),
       'Run restarted by the conductor.\nAttempt: 2\nPrevious thread: thread-1\nReason: stuck\n',
