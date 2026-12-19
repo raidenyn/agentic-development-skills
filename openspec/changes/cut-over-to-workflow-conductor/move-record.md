@@ -44,3 +44,13 @@ Changes made (undo at 4.7):
 - Trigger check (read-only): timer every 10 minutes and the webhook trigger are installed; no hook posts to this server for `raidenyn-shadow/task-run-scratch` and `task-run-scratch-2`. Owner steps: `register-hook` for both.
 - 02:54:50 Hooks left as an owner step on the owner's word (the timer is enough for this trial). Activation: `conductor: server:ae4a4ef3-e2d1-46d5-ab60-62a3a3412bc3` written and read back equal. `cli.mjs status`: `this server: yes`. **New block** (saved for D7 step 2): the old block with `conductor: server:ae4a4ef3-…`, `boardThread: 3a1df96a-98b9-4dec-87a5-d63e2738cef2`, `model.switch: claudeAgent/claude-haiku-5-5#low`.
 - 02:5x `cli.mjs tick --board …/projects/5`: conducted the board, started nothing (every item `not-ready`, `closed` or blocked). Accepted for 4.4.
+
+## 4.5 Move back of the scratch board (2026-12-19)
+
+- Between about 02:57 and after 09:16 the server's `gh` login lacked the `project` scope, so timer ticks stopped at `the board listing failed`. The owner refreshed the login.
+- D7 step 1, 09:20: no unfinished run, no claim and no cancel entry (two `stopped` runs of another board hold no claim). The readme equals the new block of 4.4.
+- D7 step 2, 09:20:35: `conductor: held` written; read back equal. `cli.mjs status`: `this server: no (held)`, no open run.
+- Timer tick `5be3e6852ffd31713d931523abb2f1c1` (09:26:17) during the hold: for this board only phase `preflight` and the note `https://github.com/users/raidenyn-shadow/projects/5 does not name this server`; no start, no gap. The board's items and the issue comments of both repositories are unchanged; no run or claim appeared.
+- D7 step 3, 09:28:20: the saved old block written with `conductor: held`; read back equal.
+- D7 step 4: the old thread exists and is not archived.
+- D7 step 5, 09:28:38: old `conductor` written; read back equal. At the agent's request the old thread ran "check the triggers" and created `project-conductor timer` (`scheduled-task:198d18b2-62ae-40fc-9e5e-d98e0d4d555d`, every 120000 ms). The webhook trigger and the hooks need the owner's secret and were left out of this run.
