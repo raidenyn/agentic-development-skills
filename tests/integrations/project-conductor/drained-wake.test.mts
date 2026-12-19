@@ -66,7 +66,29 @@ test('a repository on the owner-steps line never counts', async () => {
   assert.deepEqual(await counted('owner/name'), []);
 });
 
-test('the unattended check that follows creates the missing timer and no webhook trigger', async () => {
+/** A fence indented under a list item, without that indent. */
+function listFence(doc: string, first: string): string {
+  const found = new RegExp(`\n {3}\`\`\`bash\n( {3}${first}[\\s\\S]*?)\n {3}\`\`\``).exec(doc);
+  assert.ok(found, `block not found: ${first}`);
+  return found[1].replace(/^ {3}/gm, '');
+}
+
+test('the check that follows finds no timer in the task list, so it has one to create', async () => {
+  const doc = await readFile(PAGE, 'utf8');
+  const run = await runFence(
+    `${listFence(doc, 'jq --arg me')}\n${listFence(doc, 'cat > <work>/compare.jq')}`,
+    { '<conductor id>': 'thread-1' },
+    { 'scheduled.json': '[]', 'expected-timer.json': '{}', 'expected-webhook.json': '{}' },
+  );
+  await rm(run.dir, { recursive: true, force: true });
+  const answers = run.out.trim().split(/(?<=^\})\n/m);
+  assert.deepEqual(
+    answers.map((answer) => JSON.parse(answer).id),
+    [null, null],
+  );
+});
+
+test('the unattended form creates that timer and no webhook trigger', async () => {
   const doc = await readFile(PAGE, 'utf8');
   const form = doc.slice(doc.indexOf('### The unattended form'), doc.indexOf('## End of the board'));
   assert.match(form, /only updates, re-enables or creates the timer/);
