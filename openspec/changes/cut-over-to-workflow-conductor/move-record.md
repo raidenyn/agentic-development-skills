@@ -69,3 +69,13 @@ Changes made (undo at 4.7):
 - D6 step 12, 16:09:42: `conductor: server:ae4a4ef3-e2d1-46d5-ab60-62a3a3412bc3` written and read back equal; `status`: `this server: yes`.
 - D6 step 13: hand tick `cad244841f372ab72b8fff8a32360675` (16:10:15) completed: one gap (no T3 project for `task-run-scratch-2`, expected), nothing started, no run or claim.
 - **Draining timer wake:** the integration fixture `tests/integrations/project-conductor/drained-wake.test.mts` was used, with no live try. The old thread's newest `Webhook owner steps:` line lists both repositories of the board (because the hooks were skipped), so no event of this board could make the automatic check fire.
+
+## 4.7 Undoing the preparation (2026-12-19, 16:12 to 16:15)
+
+- #8 taken off milestone 3, then `D7 hold milestone` (number 3) deleted: `task-run-scratch` has no open milestone.
+- Tick `ea880ba652e77d3306061d8839e62b8f`: the board counts as ended (`end-of-board` ran, no `start` phase).
+- Only then: `task-run-scratch` #20, #21, #22 and `task-run-scratch-2` #1 put back from Backlog to Ready. Tick `c37e9a35248d9885eaa3a24119f0109b`: no `start` phase, no run, no claim.
+- No issue was closed for the draining case, so none to reopen.
+- The old conductor's dead hook: neither scratch repository has any hook, so there was nothing to delete.
+- Old thread renamed back to `project-conductor https://github.com/users/raidenyn-shadow/projects/5` and settled.
+- The board stays with `conductor: server:ae4a4ef3-e2d1-46d5-ab60-62a3a3412bc3`.

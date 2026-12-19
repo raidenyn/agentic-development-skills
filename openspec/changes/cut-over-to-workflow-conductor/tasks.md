@@ -35,7 +35,7 @@ its time and the read that proves it. The record never holds the hook URL's toke
 - [x] 4.4 First move forward by design D6, made with the new onboarding from this branch, with its smoke run; this is the board the acceptance criterion "one board onboarded from this pull request's branch" names
 - [x] 4.5 Move back by design D7, with a timer tick that arrives during the hold and writes nothing for the board, the old triggers made again in the old thread with a secret from the owner, the hook registered for the new URL, and one wake of the old conductor that passes preflight
 - [x] 4.6 Second move forward by design D6, with the draining timer wake of design D7 that makes the timer again; after three tries that miss the window, the integration fixture design D7 describes, and the record says which of the two was used
-- [ ] 4.7 Undo the preparation of the scratch board in this order, so no tick starts real work: take the prepared item off, close or delete the prepared milestone, see that the board counts as ended, and only then put the parked items back to Ready; the record is complete for all three moves
+- [x] 4.7 Undo the preparation of the scratch board in this order, so no tick starts real work: take the prepared item off, close or delete the prepared milestone, see that the board counts as ended, and only then put the parked items back to Ready; the record is complete for all three moves
 
 ## 5. Board #5
 
