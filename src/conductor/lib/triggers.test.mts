@@ -213,6 +213,13 @@ test('an outstanding owner step is named', async () => {
   confirmed.store.values.set(`${TRIGGERS_PREFIX}${repoOf(confirmed)}`, { ownerStep: false, confirmed: true });
   const done = (await check(confirmed)).findings.find((f) => f.repo === repoOf(confirmed))?.text ?? '';
   assert.match(done, /confirmed by the owner and not verified/);
+
+  const readable = triggerWorld();
+  installed(readable, GOOD);
+  readable.store.values.set(`${TRIGGERS_PREFIX}${repoOf(readable)}`, { ownerStep: true });
+  const absent = (await check(readable)).findings.find((f) => f.repo === repoOf(readable));
+  assert.equal(absent?.state, 'missing');
+  assert.match(absent?.text ?? '', /outstanding owner step/);
 });
 
 test('the installed tick triggers: the timer and the github hook are compared, with install as the remedy', async () => {

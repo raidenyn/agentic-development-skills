@@ -135,6 +135,11 @@ function registerRemedy(board, repo) {
   return `run cli.mjs register-hook --board ${board} ${repo} --origin <url>`;
 }
 
+/** The note that names a repository whose hook is still an outstanding owner step. */
+function stepNote(entry) {
+  return entry.ownerStep === true ? ' (an outstanding owner step)' : '';
+}
+
 /** A repository whose hooks this server may not read: the owner's confirmation is kept, and nothing is verified. */
 function unreadableFinding(repo, board, entry) {
   if (entry.confirmed === true) {
@@ -144,22 +149,21 @@ function unreadableFinding(repo, board, entry) {
       `${repo}: the hook is confirmed by the owner and not verified: this server cannot read the hooks`,
     );
   }
-  const step = entry.ownerStep === true ? ' (an outstanding owner step)' : '';
   return finding(
     repo,
     'unreadable',
-    `${repo}: this server cannot read its hooks${step}; the owner's steps are printed by cli.mjs register-hook --board ${board} ${repo}`,
+    `${repo}: this server cannot read its hooks${stepNote(entry)}; the owner's steps are printed by cli.mjs register-hook --board ${board} ${repo}`,
   );
 }
 
 /** A repository with no hook posting to this server's path, or with one on another origin or token. */
-function missingFinding(repo, board, hooks, path) {
+function missingFinding(repo, board, hooks, path, entry) {
   const name = hookNamePath(path);
   const other = hooks.find((hook) => hookNamePath(pathOf(hook.url)) === name);
   const why =
     other === undefined ? 'no hook posts to this server' : `its hook posts to another origin or token, not this server`;
   const state = other === undefined ? 'missing' : 'differing';
-  return finding(repo, state, `${repo}: ${why}; ${registerRemedy(board, repo)}`);
+  return finding(repo, state, `${repo}: ${why}${stepNote(entry)}; ${registerRemedy(board, repo)}`);
 }
 
 /**
@@ -181,19 +185,19 @@ async function judgeRepoHook(deps, store, record, board, repo, origin, path, now
   const hooks = await readHooks(deps, repo);
   if (hooks === 'forbidden') return unreadableFinding(repo, board, entry);
   const right = findRight(hooks, origin, path);
-  if (right === undefined) return missingFinding(repo, board, hooks, path);
+  if (right === undefined) return missingFinding(repo, board, hooks, path, entry);
   if (!hookIsRight(right)) {
     return finding(
       repo,
       'differing',
-      `${repo}: its hook is not active with the events issues and pull_request and content type json; ${registerRemedy(board, repo)}`,
+      `${repo}: its hook is not active with the events issues and pull_request and content type json${stepNote(entry)}; ${registerRemedy(board, repo)}`,
     );
   }
   if (origin === null) {
     return finding(
       repo,
       'unverified-origin',
-      `${repo}: its hook's path matches, but no origin is recorded, so the origin is not verified; ${registerRemedy(board, repo)}`,
+      `${repo}: its hook's path matches, but no origin is recorded, so the origin is not verified${stepNote(entry)}; ${registerRemedy(board, repo)}`,
     );
   }
   await record(repo, { ownerStep: false, confirmed: false });
