@@ -492,6 +492,8 @@ export interface StatusIo {
 
 /** The parked and taken-over tasks, and why the run records could not complete them. */
 export interface ParkedRead {
+  /** The items whose labels or comments could not be read. */
+  unreadable: string[];
   parked: ParkedEntry[];
   /** The reason the run records could not be read; null when they were. */
   noRecords: string | null;

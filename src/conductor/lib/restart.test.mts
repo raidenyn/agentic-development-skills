@@ -8,6 +8,7 @@ import {
   type BoardWorld,
   type FakeRun,
 } from '../../../tests/support/conductor/fake-driver.mts';
+import { fakeCaller } from '../../../tests/support/conductor/fakes.mts';
 import { fakeItem, type FakeItem, type FakeItemOver } from '../../../tests/support/conductor/fake-github.mts';
 import { readBoardItems } from './board.mts';
 import { classify } from './classify.mts';
@@ -2472,3 +2473,103 @@ for (const [name, fields, branches, reason] of [
     assert.deepEqual(w.gh.writes(), []);
   });
 }
+
+/** The old thread's worktree: `status --porcelain`, its HEAD, and whether that HEAD holds the remote head. */
+function oldWorktree(w: BoardWorld, over: { status?: string; head?: string; holds?: boolean } = {}): void {
+  w.threads.get('thread-1')!.worktreePath = OLD_TREE;
+  w.deps.git = fakeCaller([
+    [/remote get-url origin/, { stdout: `https://github.com/${REPO}.git\n` }],
+    [/status --porcelain/, { stdout: over.status ?? '' }],
+    [/rev-parse HEAD/, { stdout: `${over.head ?? 'sha-branch'}\n` }],
+    [/merge-base --is-ancestor sha-branch HEAD/, { code: (over.holds ?? true) ? 0 : 1 }],
+  ]);
+}
+const OLD_TREE = '/work/r-1';
+
+/** The owner's restart of one claimed item whose old thread holds a worktree. */
+async function restartOver(over: Parameters<typeof oldWorktree>[1], item = claimed()) {
+  const w = world();
+  seed(w, [item]);
+  threadIn(w, 'thread-1', KEY);
+  oldWorktree(w, over);
+  keeperScript(w, [], () => {
+    w.threads.get('thread-1')!.archived = true;
+  });
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [readOf(board, { thread: showOf(w, 'thread-1') })]);
+  const { value: report, ops } = await drivenWith(w, restart(ctx, board.items[0]!, 2, 'owner'));
+  return { w, report, started: ops.some((op) => op.op === 'start') };
+}
+
+for (const [name, over, reason] of [
+  ['has uncommitted changes', { status: ' M a.ts\n' }, /the worktree \/work\/r-1 has uncommitted changes/],
+  [
+    'does not hold the remote head',
+    { head: 'sha-old', holds: false },
+    /git -C \/work\/r-1 pull --ff-only origin feat\/1-task/,
+  ],
+  ['is ahead of the remote head', { head: 'sha-new' }, /git -C \/work\/r-1 push origin feat\/1-task/],
+] as const) {
+  test(`a restart stops at step 3, before the claim reset, when the old worktree ${name}`, async () => {
+    const { w, report, started } = await restartOver(over);
+
+    assert.equal(report.outcome, 'stopped');
+    assert.match(report.reason ?? '', reason);
+    assert.match(report.command, /attempt 2$/);
+    assert.equal(w.threads.get('thread-1')?.archived, true);
+    assert.deepEqual(w.state.item.issue.labels, [BLOCKED]);
+    assert.equal(w.state.item.fields.attempt?.number, 1);
+    assert.deepEqual(w.state.item.issue.assignees, [AGENT]);
+    assert.equal(w.state.item.fields.runThread?.text, 'thread-1');
+    assert.equal(started, false);
+  });
+}
+
+test('a restart stops at step 3 when the old worktree is the main checkout', async () => {
+  const w = world();
+  seed(w, [claimed()]);
+  threadIn(w, 'thread-1', KEY, { worktreePath: '/work/r' });
+  keeperScript(w, [], () => {
+    w.threads.get('thread-1')!.archived = true;
+  });
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [readOf(board, { thread: showOf(w, 'thread-1') })]);
+
+  const report = await driven(w, restart(ctx, board.items[0]!, 2, 'owner'));
+
+  assert.match(report.reason ?? '', /the worktree \/work\/r is the main checkout/);
+  assert.equal(w.state.item.fields.attempt?.number, 1);
+});
+
+test('a plan restart over unpushed commits goes on', async () => {
+  const item = claimed(ISSUE, { fields: { runPhase: { name: 'plan' } } });
+
+  const { w, started } = await restartOver({ head: 'sha-new' }, item);
+
+  assert.equal(w.state.item.fields.attempt?.number, 2);
+  assert.equal(started, true);
+});
+
+test('a resume of a claim already at the attempt makes no worktree check at step 3', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { fields: { attempt: { number: 2 }, runThread: { text: '' } } })]);
+  threadIn(w, 'thread-1', KEY);
+  oldWorktree(w, { status: ' M a.ts\n' });
+  keeperScript(w, [], () => {
+    w.threads.get('thread-1')!.archived = true;
+  });
+  const comment = {
+    id: 901,
+    author: AGENT,
+    body: `${RESTART_HEAD}\nAttempt: 2\nPrevious thread: thread-1\nReason: owner`,
+    createdAt: '2026-12-13T06:00:00Z',
+  };
+  w.state.issueComments[`${REPO}#${ISSUE}`] = [comment];
+  const board = await boardOf(w);
+  const ctx = ctxFor(w, board, [readOf(board, { comments: [comment], thread: showOf(w, 'thread-1') })]);
+
+  const { ops } = await drivenWith(w, restart(ctx, board.items[0]!, 2, 'owner'));
+
+  // The restart run's proof checks this worktree right before the launch.
+  assert.equal(startOp(ops).payload.worktree, OLD_TREE);
+});

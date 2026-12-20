@@ -357,7 +357,10 @@ test('an item whose comments or cut labels cannot be read is never listed as par
     ...w.deps,
     gh: ((args, opts) => (args[1] === 'user' ? gh(args, opts) : w.deps.gh(args, opts))) as Deps['gh'],
   };
-  assert.deepEqual((await parkedItems(failing, read, w.io)).parked, []);
+  const unreadable = { parked: [], unreadable: [`${REPO}#7`] };
+  const { noRecords: _, ...comment } = await parkedItems(failing, read, w.io);
+  assert.deepEqual(comment, unreadable);
   read.items[0]!.content.labels = { totalCount: 3, nodes: [{ name: 'blocked' }] };
-  assert.deepEqual((await parkedItems(failing, read, w.io)).parked, []);
+  const { noRecords: __, ...label } = await parkedItems(failing, read, w.io);
+  assert.deepEqual(label, unreadable);
 });

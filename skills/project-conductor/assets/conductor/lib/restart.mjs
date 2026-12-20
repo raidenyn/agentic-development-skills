@@ -36,7 +36,14 @@ import { readProjectEntry } from './projects.mjs';
 import { readInUse } from './ready.mjs';
 import { attemptOf, issueName, readThreadState } from './repair.mjs';
 import { readRecord, readRecordRequired, STOP_CODES } from './run-record.mjs';
-import { otherAccountChanged, parseWorktrees, readChange, readPulls, restartLabelDecision } from './restart-run.mjs';
+import {
+  otherAccountChanged,
+  parseWorktrees,
+  readChange,
+  readPulls,
+  restartLabelDecision,
+  samePath,
+} from './restart-run.mjs';
 import { boardKey, branchName, canonicalBoard, launchKey, restartKey } from './run-key.mjs';
 import { TASK_WORKFLOW, threadShow } from './server.mjs';
 import { exhaustedReason, stopExhausted, writeStop } from './stop.mjs';
@@ -801,6 +808,40 @@ function* oldThreadStep(run, comment, branch) {
   return { ok: true, previous, worktree };
 }
 
+/** Why the worktree does not hold the branch's remote head, with the owner's command for it, or null when it does. */
+async function headRefusal(ctx, repo, branch, worktree) {
+  const remote = await remoteHead(ctx.deps.gh, repo, branch);
+  if (remote === null) return `the branch ${branch} has no remote head`;
+  const head = await ctx.deps.git(['-C', worktree, 'rev-parse', 'HEAD']);
+  if (head.code !== 0) return `the HEAD of the worktree ${worktree} could not be read`;
+  if (head.stdout.trim() === remote) return null;
+  const holds = await ctx.deps.git(['-C', worktree, 'merge-base', '--is-ancestor', remote, 'HEAD']);
+  // The restart run launches only at the remote head, so commits of its own are pushed first.
+  return holds.code === 0
+    ? `the worktree ${worktree} holds commits that are not pushed: git -C ${worktree} push origin ${branch}`
+    : `the worktree ${worktree} does not hold the remote head: git -C ${worktree} pull --ff-only origin ${branch}`;
+}
+
+/**
+ * Step 3's end, before the claim reset: the old worktree is outside the main checkout, clean and, in implement and care,
+ * at the branch's remote head. A resume of a claim already at the attempt leaves this to the restart run's proof.
+ */
+function* worktreeRefusal(run, branch, worktree) {
+  const { ctx, read, attempt, tag } = run;
+  if (worktree === null || searchesNow(read, attempt)) return null;
+  const repo = read.item.content.repository.nameWithOwner;
+  const phase = read.item.runPhase?.name ?? 'plan';
+  const value = yield* attemptOp(`${tag} worktree-state`, async (io) => {
+    const project = await readProjectEntry(ctx.deps, io.store, repo);
+    if (project !== null && samePath(worktree, project)) return `the worktree ${worktree} is the main checkout`;
+    const status = await ctx.deps.git(['-C', worktree, 'status', '--porcelain']);
+    if (status.code !== 0) return `the status of the worktree ${worktree} could not be read`;
+    if (status.stdout.trim() !== '') return `the worktree ${worktree} has uncommitted changes`;
+    return phase === 'plan' ? null : headRefusal(ctx, repo, branch, worktree);
+  });
+  return isFailure(value) ? `the worktree ${worktree} could not be checked: ${value.failed}` : value;
+}
+
 /** Whether a takeover the tick did not see before appeared, by its comments or by the old run's own owner marks. */
 function* competingTakeover(run, oldRunId, markBefore) {
   const { ctx, read, attempt, snapshot, tag } = run;
@@ -1235,6 +1276,10 @@ function* resumeRow(run) {
   const comment = restartCommentOf(read.comments ?? [], attempt);
   const old = yield* oldThreadStep(run, comment, branch);
   if (!old.ok) return reportOf(ctx, read.item, attempt, command, 'stopped', old.reason);
+  const unfit = yield* worktreeRefusal(run, branch, old.worktree);
+  if (unfit !== null) {
+    return reportOf(ctx, read.item, attempt, command, 'stopped', unfit, { previousThread: old.previous ?? undefined });
+  }
   const competing = yield* competingTakeover(run, oldRunId, markBefore);
   if (competing !== null) {
     return reportOf(ctx, read.item, attempt, command, 'stopped', competing, {

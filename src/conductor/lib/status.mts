@@ -163,6 +163,7 @@ export async function readStatus(deps: Deps, board: string): Promise<StatusRead>
       ...pre.boardGaps,
       ...(await statusGaps(deps, read, pre.settings)),
       ...pre.repoGaps.flatMap((gaps) => gaps.gaps),
+      ...parked.unreadable.map((issue) => `${issue}: its labels or comments could not be read, so it may be parked`),
     ],
     triggers: await triggerLines(deps, read, parsed.url),
     refused: await refusals(deps.t3),
@@ -436,11 +437,12 @@ async function entryOf(
   runs: RunInfo[],
   io: StatusIo | null,
   state: { noRecords: string | null },
-): Promise<ParkedEntry | null> {
+): Promise<ParkedEntry | 'unreadable' | null> {
   const labels = await labelsOf(deps, item);
-  if (labels === null || !labels.some((label) => label.toLowerCase() === BLOCKED)) return null;
+  if (labels === null) return 'unreadable';
+  if (!labels.some((label) => label.toLowerCase() === BLOCKED)) return null;
   const comments = await readComments(deps, item.content.repository.nameWithOwner, item.content.number);
-  if (comments === null) return null;
+  if (comments === null) return 'unreadable';
   const newest = newestProtocol(comments, agent);
   if (newest === undefined || headOf(newest) !== QUESTION) return null;
   const reason = parkedReason(newest.body);
@@ -466,12 +468,14 @@ export async function parkedItems(deps: Deps, read: BoardRead, io: StatusIo | nu
   const runs = await runsOfBoard(io, board);
   const state = { noRecords: io === null ? RECORD_NOT_READ : runs === null ? RECORD_NOT_READ : null };
   const parked: ParkedEntry[] = [];
+  const unreadable: string[] = [];
   for (const item of read.items) {
     if (item.content.state !== 'OPEN' || item.isArchived) continue;
     const entry = await entryOf(deps, item, agent, runs ?? [], io, state);
-    if (entry !== null) parked.push(entry);
+    if (entry === 'unreadable') unreadable.push(issueName(item));
+    else if (entry !== null) parked.push(entry);
   }
-  return { parked, noRecords: state.noRecords };
+  return { parked, unreadable, noRecords: state.noRecords };
 }
 
 /** The board's task runs, by its tag; null when the run list cannot be read. */
