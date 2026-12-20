@@ -163,12 +163,20 @@ test('parseBoardUrl throws on anything else', () => {
 const BOARD = 'https://github.com/users/raidenyn-shadow/projects/6';
 const READY_README = '{"data":{"owner":{"projectV2":{"readme":"hello\\n<!-- project-conductor -->"}}}}';
 
+const ID_QUERY = /projectV2\(number: \$number\) \{ id \}/;
+const FIELDS_QUERY = /\{ fields\(first: 100\)/;
+const ID_ANSWER = JSON.stringify({ data: { owner: { projectV2: { id: PROJECT } } } });
+
+/** The fields fixture, as the fields query answers it. */
+const fieldsAnswer = (text: string): string =>
+  JSON.stringify({ data: { owner: { projectV2: { fields: { nodes: JSON.parse(text).fields } } } } });
+
 function boardCaller(fields: string | { code: number | null; stderr: string; timedOut?: boolean }) {
-  const fieldList = typeof fields === 'string' ? { stdout: fields } : fields;
+  const fieldList = typeof fields === 'string' ? { stdout: fieldsAnswer(fields) } : fields;
   return fakeCaller([
-    [/^project view 6 --owner raidenyn-shadow --format json --jq \.id$/, { stdout: `${PROJECT}\n` }],
+    [ID_QUERY, { stdout: ID_ANSWER }],
+    [FIELDS_QUERY, fieldList],
     [/^api graphql /, { stdout: READY_README }],
-    [/^project field-list 6 --owner raidenyn-shadow --limit 100 --format json$/, fieldList],
   ]);
 }
 
@@ -196,9 +204,9 @@ test('readBoard maps the field fixture to FieldIds', async () => {
 
 test('readBoard reads an organization board with the organization root', async () => {
   const gh = fakeCaller([
-    [/^project view 2 --owner o /, { stdout: 'PVT_o' }],
+    [ID_QUERY, { stdout: ID_ANSWER }],
+    [FIELDS_QUERY, { stdout: fieldsAnswer(fixture('fields.json')) }],
     [/^api graphql /, { stdout: READY_README }],
-    [/^project field-list 2 --owner o /, { stdout: fixture('fields.json') }],
   ]);
   await readBoard(gh, 'https://github.com/orgs/o/projects/2');
   assert.match(gh.calls[1]!, /owner: organization\(login: \$login\)/);
@@ -255,7 +263,7 @@ test('readBoard turns an access answer of the field list into the whole-board ga
     assert.deepEqual(
       result.fields,
       {
-        gap: 'Give the agent account access to the board, with the `project` token scope. (gh project field-list: exit 1)',
+        gap: 'Give the agent account access to the board, with the `project` token scope. (gh api graphql (board fields): exit 1)',
       },
       stderr,
     );
@@ -264,9 +272,15 @@ test('readBoard turns an access answer of the field list into the whole-board ga
 
 test('readBoard throws on a timed-out or otherwise failed field list', async () => {
   const timedOut = { code: null, stderr: '', timedOut: true };
-  await assert.rejects(readBoard(boardCaller(timedOut), BOARD), /gh project field-list: exit null \(time limit\)/);
+  await assert.rejects(
+    readBoard(boardCaller(timedOut), BOARD),
+    /gh api graphql \(board fields\): exit null \(time limit\)/,
+  );
   const other = { code: 1, stderr: 'GraphQL: API rate limit exceeded for user ID 1.' };
-  await assert.rejects(readBoard(boardCaller(other), BOARD), /gh project field-list: exit 1: GraphQL: API rate limit/);
+  await assert.rejects(
+    readBoard(boardCaller(other), BOARD),
+    /gh api graphql \(board fields\): exit 1: GraphQL: API rate limit/,
+  );
   const network = { code: 1, stderr: 'error connecting to api.github.com' };
   await assert.rejects(readBoard(boardCaller(network), BOARD), CommandError);
   const scopeTimedOut = { code: null, stderr: 'missing required scopes', timedOut: true };
@@ -274,15 +288,15 @@ test('readBoard throws on a timed-out or otherwise failed field list', async () 
 });
 
 test('readBoard throws on a failed id read, GraphQL errors and a missing board', async () => {
-  const noId = fakeCaller([[/^project view/, { code: 1, stderr: 'no access' }]]);
-  await assert.rejects(readBoard(noId, BOARD), /gh project view: exit 1: no access/);
+  const noId = fakeCaller([[ID_QUERY, { code: 1, stderr: 'no access' }]]);
+  await assert.rejects(readBoard(noId, BOARD), /gh api graphql \(board id\): exit 1: no access/);
   const errors = fakeCaller([
-    [/^project view/, { stdout: PROJECT }],
+    [ID_QUERY, { stdout: ID_ANSWER }],
     [/^api graphql /, { stdout: '{"errors":[{"message":"x"}]}' }],
   ]);
   await assert.rejects(readBoard(errors, BOARD), CommandError);
   const none = fakeCaller([
-    [/^project view/, { stdout: PROJECT }],
+    [ID_QUERY, { stdout: ID_ANSWER }],
     [/^api graphql /, { stdout: '{"data":{"owner":{"projectV2":null}}}' }],
   ]);
   await assert.rejects(readBoard(none, BOARD), /gh api graphql: the board was not found/);
@@ -290,9 +304,9 @@ test('readBoard throws on a failed id read, GraphQL errors and a missing board',
 
 test('readBoard takes a null readme as empty', async () => {
   const gh = fakeCaller([
-    [/^project view/, { stdout: PROJECT }],
+    [ID_QUERY, { stdout: ID_ANSWER }],
+    [FIELDS_QUERY, { stdout: fieldsAnswer(fixture('fields.json')) }],
     [/^api graphql /, { stdout: '{"data":{"owner":{"projectV2":{"readme":null}}}}' }],
-    [/^project field-list/, { stdout: fixture('fields.json') }],
   ]);
   assert.equal((await readBoard(gh, BOARD)).readme, '');
 });
@@ -524,9 +538,9 @@ test('readBoardItems skips a null node of a page', async () => {
     },
   });
   const gh = fakeCaller([
-    [/^project view /, { stdout: PROJECT }],
+    [ID_QUERY, { stdout: ID_ANSWER }],
+    [FIELDS_QUERY, { stdout: fieldsAnswer(fixture('fields.json')) }],
     [/^api graphql /, { stdout: page }],
-    [/^project field-list /, { stdout: fixture('fields.json') }],
   ]);
   const read = await readBoardItems(depsOf(gh), PRIMARY);
   assert.deepEqual(

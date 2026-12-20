@@ -30,7 +30,7 @@ test('identity first: a board that names a conductor thread is read no further',
   assert.equal(pre.identity, false);
   assert.equal(pre.settings, null);
   assert.deepEqual(pre.repoGaps, []);
-  assert.deepEqual(calls(w, 'project field-list'), []);
+  assert.ok(!w.gh.calls.some((call) => call.includes('fields(first: 100)')));
   assert.deepEqual(calls(w, 'api repos/'), []);
   assert.ok(!w.gh.calls.some((c) => c.includes('items(first:')));
 });
@@ -41,7 +41,7 @@ test('a held board is not ours', async () => {
   const pre = await preflight(w.deps, boardOf(w));
   assert.equal(pre.identity, false);
   assert.equal(pre.settings, null);
-  assert.deepEqual(calls(w, 'project field-list'), []);
+  assert.ok(!w.gh.calls.some((call) => call.includes('fields(first: 100)')));
   assert.equal(await stillOurs(w.deps, w.state.projectId), false);
 });
 
@@ -50,7 +50,7 @@ test('a settings block that cannot be read is not this server either', async () 
   w.state.readme = '';
   const pre = await preflight(w.deps, boardOf(w));
   assert.equal(pre.identity, false);
-  assert.deepEqual(calls(w, 'project field-list'), []);
+  assert.ok(!w.gh.calls.some((call) => call.includes('fields(first: 100)')));
 });
 
 test('a board whose environment id cannot be read is not conducted', async () => {

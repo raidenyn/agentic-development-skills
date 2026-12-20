@@ -748,14 +748,14 @@ function readmeAnswer(s: FakeBoardState, a: string[]): Answer {
 }
 /** `node(id: $project) { ... on ProjectV2 { readme } }`, as onboarding-github.md reads a board by its node id. */
 const readmeByIdAnswer = (s: FakeBoardState): object => ({ data: { node: { readme: s.readme } } });
+const boardFor = (s: FakeBoardState, a: string[]) =>
+  boardOf(s, fieldArg(a, 'login') ?? s.repo.owner, Number(fieldArg(a, 'number') ?? 1));
 const projectView = (s: FakeBoardState, a: string[]): object => ({
-  id: boardOf(s, flag(a, '--owner') ?? s.repo.owner, Number(a[2])).id,
-  title: 'Board',
+  data: { owner: { projectV2: { id: boardFor(s, a).id } } },
 });
-const fieldList = (s: FakeBoardState, a: string[]): object => {
-  const { fields } = boardOf(s, flag(a, '--owner') ?? s.repo.owner, Number(a[2]));
-  return { fields, totalCount: fields.length };
-};
+const fieldList = (s: FakeBoardState, a: string[]): object => ({
+  data: { owner: { projectV2: { fields: { nodes: boardFor(s, a).fields } } } },
+});
 const repoInfo = (s: FakeBoardState): object => ({
   full_name: s.repo.nameWithOwner,
   default_branch: s.repo.defaultBranch,
@@ -1211,8 +1211,12 @@ const TABLE: Entry[] = [
     answer: readmeByIdAnswer,
   },
   { name: 'readme', match: /^api graphql -f query=[\s\S]*readme/, answer: readmeAnswer },
-  { name: 'project-view', match: /^project view \d+ /, answer: projectView },
-  { name: 'field-list', match: /^project field-list /, answer: fieldList },
+  {
+    name: 'project-view',
+    match: /^api graphql -f query=[\s\S]*projectV2\(number: \$number\) \{ id \}/,
+    answer: projectView,
+  },
+  { name: 'field-list', match: /^api graphql -f query=[\s\S]*\{ fields\(first: 100\)/, answer: fieldList },
   { name: 'repo', match: /^api repos\/[^/\s]+\/[^/\s]+( --jq \S+)?$/, answer: repoInfo },
   { name: 'user', match: /^api user( --jq \S+)?$/, answer: userInfo },
   {
