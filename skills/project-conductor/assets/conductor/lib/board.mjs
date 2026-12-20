@@ -141,6 +141,7 @@ const NO_ACCESS_ANSWERS = [
   /Could not resolve to a ProjectV2 /,
   /Could not resolve to an? (?:User|Organization) /,
   /missing required scopes/,
+  /not been granted the required scopes/,
   /INSUFFICIENT_SCOPES/,
   /Resource not accessible by/,
 ];
@@ -177,22 +178,43 @@ function toFieldIds(fields) {
   };
 }
 
-async function readFields(gh, login, number) {
-  const name = 'gh project field-list';
-  const r = await gh(['project', 'field-list', String(number), '--owner', login, '--limit', '100', '--format', 'json']);
-  if (isNoAccess(r)) return { gap: `${NO_ACCESS} (${name}: exit ${r.code})` };
-  const body = decodeJson(name, r);
-  if (!Array.isArray(body?.fields)) throw new CommandError(`${name}: unexpected answer`);
-  const gaps = fieldGaps(body.fields);
-  return gaps.length > 0 ? { gap: gaps.join('\n') } : toFieldIds(body.fields);
+/*
+ * The id and the fields are queries of their own: `gh project view` and `gh project field-list` also fetch the board's
+ * items with every field value, so one field list costs about 100 rate limit points and these queries cost 1.
+ */
+function boardQuery(root, selection) {
+  return `query($login: String!, $number: Int!) { owner: ${root}(login: $login) { projectV2(number: $number) { ${selection} } } }`;
 }
 
-async function readProjectId(gh, login, number) {
-  const name = 'gh project view';
-  const r = await gh(['project', 'view', String(number), '--owner', login, '--format', 'json', '--jq', '.id']);
+const FIELDS_SELECTION =
+  'fields(first: 100) { nodes { ... on ProjectV2Field { id name } ... on ProjectV2IterationField { id name } ... on ProjectV2SingleSelectField { id name options { id name } } } }';
+
+function queryBoard(gh, query, login, number) {
+  return gh(['api', 'graphql', '-f', `query=${query}`, '-f', `login=${login}`, '-F', `number=${number}`]);
+}
+
+function boardOf(name, r) {
+  const board = decodeGraphql(name, r).owner?.projectV2;
+  if (board === null || board === undefined) throw new CommandError(`${name}: the board was not found`);
+  return board;
+}
+
+async function readFields(gh, root, login, number) {
+  const name = 'gh api graphql (board fields)';
+  const r = await queryBoard(gh, boardQuery(root, FIELDS_SELECTION), login, number);
+  if (isNoAccess(r)) return { gap: `${NO_ACCESS} (${name}: exit ${r.code})` };
+  const fields = boardOf(name, r).fields?.nodes;
+  if (!Array.isArray(fields)) throw new CommandError(`${name}: unexpected answer`);
+  const gaps = fieldGaps(fields);
+  return gaps.length > 0 ? { gap: gaps.join('\n') } : toFieldIds(fields);
+}
+
+async function readProjectId(gh, root, login, number) {
+  const name = 'gh api graphql (board id)';
+  const r = await queryBoard(gh, boardQuery(root, 'id'), login, number);
   if (r.code !== 0) fail(name, r);
-  const id = r.stdout.trim();
-  if (id === '') throw new CommandError(`${name}: exit 0: no project id`);
+  const id = boardOf(name, r).id;
+  if (typeof id !== 'string' || id === '') throw new CommandError(`${name}: exit 0: no project id`);
   return id;
 }
 
@@ -218,16 +240,16 @@ export async function readReadmeById(gh, projectId) {
 /** The board's node id and its readme: what a notice's fresh read and the takeover guard need. */
 export async function readBoardHead(gh, board) {
   const { root, login, number } = parseBoardUrl(board);
-  const projectId = await readProjectId(gh, login, number);
+  const projectId = await readProjectId(gh, root, login, number);
   return { projectId, readme: await readReadme(gh, root, login, number) };
 }
 
 /** The board's node id, its readme and its run fields; a missing field or option is a `gap` with the wording of Preflight. */
 export async function readBoard(gh, board) {
   const { root, login, number } = parseBoardUrl(board);
-  const projectId = await readProjectId(gh, login, number);
+  const projectId = await readProjectId(gh, root, login, number);
   const readme = await readReadme(gh, root, login, number);
-  return { projectId, readme, fields: await readFields(gh, login, number) };
+  return { projectId, readme, fields: await readFields(gh, root, login, number) };
 }
 
 /** The query of the board read: the readme and one page of items with every fact the tick judges. */
@@ -380,7 +402,7 @@ async function readMilestones(gh, items) {
  */
 export async function readBoardItems(deps, board) {
   const { root, login, number } = parseBoardUrl(board);
-  const projectId = await readProjectId(deps.gh, login, number);
+  const projectId = await readProjectId(deps.gh, root, login, number);
   const first = await readBoardPage(deps.gh, root, login, number);
   const items = [...first.items];
   const others = [...first.others];
@@ -391,7 +413,7 @@ export async function readBoardItems(deps, board) {
     others.push(...page.others);
     cursor = page.cursor;
   }
-  const fields = await readFields(deps.gh, login, number);
+  const fields = await readFields(deps.gh, root, login, number);
   return {
     ref: { url: board, id: projectId, owner: login, number },
     readme: first.readme,

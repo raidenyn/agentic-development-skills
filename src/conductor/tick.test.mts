@@ -150,7 +150,6 @@ test('Hand tick for one board: nothing is read or started on the other', async (
     assert.ok(!w.gh.calls.some((call) => call.includes(enumeration)), `${enumeration} was sent`);
   }
   assert.ok(!w.gh.calls.some((call) => call.includes('number=2')), w.gh.calls.join('\n'));
-  assert.ok(!w.gh.calls.some((call) => call.startsWith('project view 2 ')));
   assert.deepEqual(w.gh.writes(), []);
   assert.equal(second.items[0]?.fields.attempt, null);
 });
