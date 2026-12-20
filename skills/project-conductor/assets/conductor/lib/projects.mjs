@@ -5,6 +5,9 @@ import { attempt, isFailure } from './ops.mjs';
 
 /** The store entry holding one repository's T3 project folder. */
 const PROJECT_PREFIX = 'project-conductor/project/';
+/** How long a listing that named no single project stands before a timer or webhook tick lists again. */
+const MISS_HOLDS_MS = 24 * 60 * 60 * 1000;
+const RELIST = 'The conductor lists the projects again after a day, or at once on `cli.mjs tick --board <url>`.';
 /** The remedy of the listing turn's two missing prerequisites. */
 const KEEPER_REMEDY =
   'Run `cli.mjs install --project <folder>` with the T3 project of this repository, or open that folder in T3 Code and run it again.';
@@ -30,9 +33,9 @@ export function projectKey(repo) {
 export function projectGapMessage(repo, outcome) {
   switch (outcome.gap) {
     case 'no project':
-      return `The repository ${repo} has no T3 project whose origin names it: open its folder in T3 Code, or run \`cli.mjs install --project <folder>\` there.`;
+      return `The repository ${repo} has no T3 project whose origin names it: open its folder in T3 Code, or run \`cli.mjs install --project <folder>\` there. ${RELIST}`;
     case 'several projects':
-      return `The repository ${repo} has ${outcome.named?.length ?? 2} T3 projects whose origin names it: ${(outcome.named ?? []).join(', ')}. Keep one of them, or add the others' folders to another repository.`;
+      return `The repository ${repo} has ${outcome.named?.length ?? 2} T3 projects whose origin names it: ${(outcome.named ?? []).join(', ')}. Keep one of them, or add the others' folders to another repository. ${RELIST}`;
     case 'no keeper project':
       return `No keeper project is recorded, so the conductor cannot list the T3 projects of ${repo}. ${KEEPER_REMEDY}`;
     case 'no switch model':
@@ -61,16 +64,36 @@ export async function readProjectEntry(deps, store, repo) {
   return (await checkFolder(deps, repo, folder)) ? folder : null;
 }
 
+/** The remembered miss of `repo` while it still holds, or null. */
+async function heldMiss(store, repo, now) {
+  const value = await store.get(projectKey(repo));
+  if (typeof value?.missedAt !== 'string') return null;
+  if (!(now.getTime() - Date.parse(value.missedAt) < MISS_HOLDS_MS)) return null;
+  const named = Array.isArray(value.named) ? value.named.map(String) : [];
+  return named.length > 1 ? { gap: 'several projects', named } : { gap: 'no project' };
+}
+
+/**
+ * Remembers a completed listing that named no single project, so the next ticks start no model for it. A store that
+ * does not take the entry only means the next tick lists again.
+ */
+function* rememberMiss(ctx, subject, repo, named) {
+  yield* attempt(`${subject} miss`, (io) =>
+    io.store.put(projectKey(repo), { missedAt: ctx.deps.now().toISOString(), named }),
+  );
+  return named.length > 1 ? { gap: 'several projects', named } : { gap: 'no project' };
+}
+
 /**
  * The folders the listing turn named for `repo`, as it claims them; code checks each one itself. Only a turn that
- * reports its one call done counts, so a partial listing is never cached as a repository's project.
+ * reports its one call done counts, so a partial listing is never cached: it is null.
  */
 function namedFor(outcome, repo) {
-  if (outcome.outcome !== 'done') return [];
+  if (outcome.outcome !== 'done') return null;
   const value = outcome.value;
-  if (value?.done !== true) return [];
+  if (value?.done !== true) return null;
   const projects = value.projects;
-  if (!Array.isArray(projects)) return [];
+  if (!Array.isArray(projects)) return null;
   const wanted = repo.toLowerCase();
   return projects.flatMap((p) =>
     typeof p?.folder === 'string' && p.folder !== '' && String(p.repository).toLowerCase() === wanted ? [p.folder] : [],
@@ -97,6 +120,16 @@ export function* projectOf(ctx, repo) {
   const known = yield* attempt(`${subject} entry`, (io) => readProjectEntry(ctx.deps, io.store, repo));
   if (isFailure(known)) return known;
   if (known !== null) return { folder: known };
+  // A hand tick is the owner asking: it lists again at once.
+  if (ctx.input.trigger !== 'hand') {
+    const miss = yield* attempt(`${subject} held-miss`, (io) => heldMiss(io.store, repo, ctx.deps.now()));
+    if (miss !== null) return miss;
+  }
+  return yield* listProject(ctx, repo, subject);
+}
+
+/** One keeper turn that lists the T3 projects, then the code's checks and the entry, or the remembered miss. */
+function* listProject(ctx, repo, subject) {
   const keeperEntry = yield* keeperFolder(ctx, subject);
   if (isFailure(keeperEntry)) return keeperEntry;
   if ('gap' in keeperEntry) return { gap: keeperEntry.gap };
@@ -108,10 +141,11 @@ export function* projectOf(ctx, repo) {
     model: model.engine,
     call: { tool: 't3_project_list' },
   });
-  const verified = yield* verifyAll(ctx, repo, namedFor(listed, repo), subject);
+  const claimed = namedFor(listed, repo);
+  if (claimed === null) return { gap: 'no project' };
+  const verified = yield* verifyAll(ctx, repo, claimed, subject);
   if (isFailure(verified)) return verified;
-  if (verified.length === 0) return { gap: 'no project' };
-  if (verified.length > 1) return { gap: 'several projects', named: verified };
+  if (verified.length !== 1) return yield* rememberMiss(ctx, subject, repo, verified);
   const written = yield* attempt(`${subject} write`, (io) => io.store.put(projectKey(repo), { folder: verified[0] }));
   if (isFailure(written) || written !== null)
     return { failed: isFailure(written) ? written.failed : 'the store did not take the entry' };

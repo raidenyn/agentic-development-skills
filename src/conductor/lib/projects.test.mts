@@ -80,7 +80,7 @@ test('Helper names a wrong folder: the folder is not used and the entry is not w
   }));
   const done = await driveScript(w, projectOf(ctx, REPO), { agent: answer });
   assert.deepEqual(done.value, { gap: 'no project' });
-  assert.equal(w.store.values.has(projectKey(REPO)), false);
+  assert.equal((w.store.values.get(projectKey(REPO)) as { folder?: string }).folder, undefined);
   assert.equal(done.ops.filter((op) => op.op === 'agent').length, 1);
 });
 
@@ -146,7 +146,7 @@ test('Repository with two projects: both are named and nothing is started for it
   }));
   const done = await driveScript(w, projectOf(ctx, REPO), { agent: answer });
   assert.deepEqual(done.value, { gap: 'several projects', named: ['/one', '/two'] });
-  assert.equal(w.store.values.has(projectKey(REPO)), false);
+  assert.equal((w.store.values.get(projectKey(REPO)) as { folder?: string }).folder, undefined);
 });
 
 test('a failed listing is no project, even when it carries one valid folder', async () => {
@@ -232,4 +232,57 @@ test('checkFolder: the origin must name the repository and t3 must list the fold
   assert.equal(await checkFolder(w.deps, REPO, '/gone'), false);
   w.deps.t3 = fakeCaller([[/thread list --project/, { code: 1, stderr: 'No T3 Code project matches' }]]);
   assert.equal(await checkFolder(w.deps, REPO, '/mine'), false);
+});
+
+const LISTED_NOTHING = anyAgent(() => ({ outcome: 'done', value: { done: true, projects: [] } }));
+
+/** A tick of `trigger` after one listing that found no project, `hours` later: its outcome and its helper turns. */
+async function afterMiss(hours: number, input: TickCtx['input'] = { trigger: 'timer' }) {
+  const w = world();
+  const start = w.deps.now();
+  await driveScript(w, projectOf(await ctxOf(w), REPO), { agent: LISTED_NOTHING });
+  w.deps.now = () => new Date(start.getTime() + hours * 3_600_000);
+  const done = await driveScript(w, projectOf({ ...(await ctxOf(w)), input }, REPO), { agent: LISTED_NOTHING });
+  return { gap: done.value, turns: done.ops.filter((op) => op.op === 'agent').length };
+}
+
+test('No project found: it is remembered for a day and no helper turn runs meanwhile', async () => {
+  assert.deepEqual(await afterMiss(23), { gap: { gap: 'no project' }, turns: 0 });
+});
+
+test('No project found: after a day the projects are listed again', async () => {
+  assert.equal((await afterMiss(25)).turns, 1);
+});
+
+test('A hand tick lists the projects again at once', async () => {
+  assert.equal((await afterMiss(0, { trigger: 'hand', board: BOARD })).turns, 1);
+});
+
+test('Several projects are remembered with their folders', async () => {
+  const w = world();
+  gitByFolder(w, {
+    '/one': 'https://github.com/raidenyn-shadow/conductor-workflow-scratch.git',
+    '/two': 'https://github.com/raidenyn-shadow/conductor-workflow-scratch.git',
+    '/keeper': 'https://github.com/raidenyn-shadow/conductor-workflow-scratch.git',
+  });
+  const answer = anyAgent(() => ({
+    outcome: 'done',
+    value: {
+      done: true,
+      projects: [
+        { folder: '/one', repository: REPO },
+        { folder: '/two', repository: REPO },
+      ],
+    },
+  }));
+  await driveScript(w, projectOf(await ctxOf(w), REPO), { agent: answer });
+  const again = await driveScript(w, projectOf(await ctxOf(w), REPO));
+  assert.deepEqual(again.value, { gap: 'several projects', named: ['/one', '/two'] });
+});
+
+test('A failed listing is not remembered', async () => {
+  const w = world();
+  const failed = anyAgent(() => ({ outcome: 'done', value: { done: false } }));
+  await driveScript(w, projectOf(await ctxOf(w), REPO), { agent: failed });
+  assert.equal(w.store.values.has(projectKey(REPO)), false);
 });
