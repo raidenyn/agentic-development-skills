@@ -1,8 +1,8 @@
 # Follow-up task on GitHub
 
-In a workflow run, [workflow-run.md](workflow-run.md) holds: a failed write here returns `stopped`, and no pull request is opened.
+A failed write here is a plain stop: return `stopped` ([workflow-run.md](workflow-run.md#plain-stops)), and open no pull request.
 
-The commands of the rule "Work that does not fit becomes a follow-up task" of `SKILL.md`, for a GitHub Project board. They are copied and adapted from the `task-publishing` skill, so `task-run` needs no other skill installed. Run them in order. After each write, run its read-back and compare. A write that fails, or a read-back that differs, stops the task: tell the owner in this thread and open no pull request.
+The commands of the rule "Work that does not fit becomes a follow-up task" of `SKILL.md`, for a GitHub Project board. They are copied and adapted from the `task-publishing` skill, so `task-run` needs no other skill installed. Run them in order. After each write, run its read-back and compare. A write that fails, or a read-back that differs, stops the task: return `stopped` and open no pull request.
 
 `<repo>` is the issue's `owner/name`. `<current>` is the current task's issue number and `<current url>` its URL, both from `Issue`. `<board owner>` and `<board n>` come from the `Board` line: `https://github.com/orgs/<board owner>/projects/<board n>` or `https://github.com/users/<board owner>/projects/<board n>`.
 
@@ -21,7 +21,7 @@ Write every file of these steps outside the task's worktree, so that `git add -A
 5. Read the keys again. If another issue holds the same key, renumber the new issue once. A second collision stops the task.
 6. Name the follow-up in the pull request under "Work discovered", and mark each unmet criterion "moved to #<follow-up>".
 
-A failed write stops the task: tell the owner in this thread and open no pull request.
+A failed write stops the task: return `stopped` and open no pull request.
 
 ## 1. Read the keys
 
@@ -108,6 +108,6 @@ gh issue view <follow-up> --repo <repo> --json body --jq .body > <body file>
 gh issue edit <follow-up> --repo <repo> --body-file <body file>
 ```
 
-Read the keys once more. A second collision stops the task: ask the owner in this thread.
+Read the keys once more. A second collision stops the task: ask the owner ([Ask the owner](../SKILL.md#ask-the-owner)).
 
 The pull request then names `#<follow-up>` under "Work discovered" and marks each unmet criterion "moved to #<follow-up>".

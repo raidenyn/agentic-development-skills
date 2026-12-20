@@ -73,32 +73,25 @@ test('a care turn makes the auto-merge check before the stop guard', async () =>
   assert.doesNotMatch(turn, /never disarmed|auto-merge stays as it is/);
 });
 
-test('both open bullets of route 4 make the auto-merge check before the stop guard', async () => {
-  const care = await readFile(CARE, 'utf8');
-  assertOrder(between(care, '- **No line:**', '- **`arming <sha>` only:**'), CHECK, 'Head review stopped');
-  const bare = between(care, '- **`arming <sha>` only:**', '- **`; handed off.` without');
-  assertOrder(bare, CHECK, 'Head review stopped');
-  assertOrder(bare, 'items 1 to 4', 'go on from entry step 2');
-});
+const beforeEnd = async () =>
+  between(await readFile(CARE, 'utf8'), '## Before the implement phase ends', '## A care turn');
 
 test('the apply hand-off makes the auto-merge check before the stop guard', async () => {
   const apply = between(await readFile(SKILL, 'utf8'), '**Apply.**', '**Care.**');
-  assertOrder(apply, CHECK, 'Head review stopped');
-  assertOrder(apply, 'items 1 to 4', 'then hand off');
-  assert.match(apply, /merged the pull request at once/);
-  assert.match(apply, /nothing is left to fix/);
+  assert.match(apply, /\(references\/care-github\.md#before-the-implement-phase-ends\)/);
+  const rule = await beforeEnd();
+  assertOrder(rule, CHECK, 'Head review stopped');
+  assertOrder(rule, 'items 1 to 4', 'return `done`');
+  assert.match(rule, /merged the pull request at once/);
+  assert.match(rule, /nothing is left to fix/);
 });
 
 test('the hand-off waits for auto-merge and for nothing that can be fixed', async () => {
-  const rule = between(
-    await readFile(CARE, 'utf8'),
-    '**Before the hand-off.**',
-    "An owner's answer to an entry question",
-  );
+  const rule = await beforeEnd();
   assertOrder(rule, CHECK, 'items 1 to 4');
   assert.match(rule, /merged the pull request at once/);
   assert.match(rule, /nothing is left to fix/);
-  assert.match(rule, /send no report/);
+  assert.match(rule, /return `waiting` for `checks`/);
 });
 
 test('an archived change’s draft pull request follows the draft recovery, never the care route', async () => {

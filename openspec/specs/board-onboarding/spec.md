@@ -1,7 +1,7 @@
 # board-onboarding Specification
 
 ## Purpose
-The "Onboard a board" procedure of the `project-conductor` skill prepares a GitHub Project board and the repositories of its issues for unattended task runs, from the thread that becomes the board's conductor. It renames the thread, creates the run fields, writes the settings block into the board readme, keys trusted open issues per repository, checks each repository's T3 project and approval rule, creates the two triggers, and registers each repository's webhook where the agent is an admin. A dry run writes nothing, a repeat run changes nothing, and every run ends with a report of what it created, changed, reused, left pending or could not do.
+The "Onboard a board" procedure of the `project-conductor` skill prepares a GitHub Project board and the repositories of its issues for unattended task runs, and registers the board on the server's workflow. It creates the run fields, writes the settings block into the board readme, keys trusted open issues per repository, checks each repository's T3 project and approval rule, proves the board with a smoke run before it is activated, and has the owner register each repository's webhook. A dry run writes nothing, a repeat run changes nothing, and every run ends with a report of what it created, changed, reused, left pending or could not do.
 
 ## Requirements
 

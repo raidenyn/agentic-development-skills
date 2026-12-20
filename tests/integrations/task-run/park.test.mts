@@ -17,7 +17,7 @@ function between(doc: string, from: string, to: string): string {
   return doc.slice(start, end);
 }
 
-const park = async () => between(await ask(), '## Park', '## Answer');
+const park = async () => between(`${await ask()}\n## end`, '## Park', '## end');
 
 test('the access works: the criterion is proved on a device and the task goes on', async () => {
   const text = await park();

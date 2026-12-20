@@ -2438,7 +2438,7 @@ test("this repository's rules load and its harness command matches build and upd
   assert.match(conductor.body, /On Claude Code, start host subagents in the foreground/);
   assert.ok(conductor.body.includes('a subagent still running after its call'));
   assert.ok(conductor.body.includes('a background command on Claude Code'));
-  assert.ok(conductor.body.includes('a pull request T3 watches'));
+  assert.ok(!conductor.body.includes('pull request T3 watches'));
   assert.match(conductor.body, /the schema's own waits are not polling/);
   assert.match(conductor.body, /this stop comes once per phase/);
   assert.match(conductor.body, /does not hold a turn while host subagents run/);
@@ -2448,8 +2448,8 @@ test("this repository's rules load and its harness command matches build and upd
   const waiting = [
     '**Waiting.**',
     'On Claude Code, start host subagents in the foreground',
-    '`watch_pull_request`',
-    '`gh pr checks --watch --required`',
+    '`waiting`',
+    '`checks`',
     'host subagents run',
     'run_in_background: false',
     'a subagent still running after its call',

@@ -365,3 +365,19 @@ One row per test or generated case of the nine files of proposal list 3, and of 
 | a repository on the owner-steps line never counts | no: removed, conductor-triggers (the server’s timer and webhook need no thread check) | - | no |
 | the check that follows finds no timer in the task list, so it has one to create | no: removed, conductor-triggers (the server’s timer and webhook need no thread check) | - | no |
 | the unattended form creates that timer and no webhook trigger | no: removed, conductor-triggers (the server’s timer and webhook need no thread check) | - | no |
+
+## Task run (task group 8)
+
+### care-auto-merge.test.mts
+
+| Retired test case | Behavior stays? | Proved by (file: test name) | Added here |
+|---|---|---|---|
+| both open bullets of route 4 make the auto-merge check before the stop guard | no: removed, task-run-thread "Routing a turn in a conductor run" and "Turn routed by the entry line"; the check before the stop guard stays in the two cases below | tests/integrations/task-run/care-auto-merge.test.mts: the apply hand-off makes the auto-merge check before the stop guard | no |
+
+### workflow-run.test.mts
+
+| Retired test case | Behavior stays? | Proved by (file: test name) | Added here |
+|---|---|---|---|
+| workflow-run.md lists every replaced requirement and the general rule | no: removed, the requirements it listed are under REMOVED in the task-run-thread delta; the reference replaces no other protocol | tests/integrations/task-run/workflow-run.test.mts: no file of the skill names what the conductor thread used | yes |
+| a mark with conductorThread routes as a run of the conductor thread, also after compaction | no: removed, task-run-thread "Messages told apart in a conductor run"; such a mark is now a leftover | tests/integrations/task-run/workflow-run.test.mts: an instruction without Run starts nothing, and a mark without run is a leftover | yes |
+| each workflow command starts exactly one fence, after the existing ones | yes: one fence per command; the order against the removed whole-mark fence is gone | tests/integrations/task-run/workflow-run.test.mts: each mark command starts exactly one fence | yes |

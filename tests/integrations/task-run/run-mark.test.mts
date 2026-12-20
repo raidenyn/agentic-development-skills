@@ -20,7 +20,7 @@ const MARK = {
   issue: 'https://github.com/o/r/issues/7',
   launchKey: 'o/r#7 attempt 1',
   attempt: 1,
-  conductorThread: 'conductor',
+  run: '8a0d',
   phase: 'plan',
   reviewModel: 'a/b#high',
   reviewRounds: 5,
@@ -68,16 +68,16 @@ test('the refresh command writes null for none', async () => {
 });
 
 test('the refresh command keeps a waiting run waiting', async () => {
-  const waiting = { ...MARK, handoff: 'waiting', question: 'Which?' };
+  const waiting = { ...MARK, handoff: 'step-question', question: 'Which?' };
   const run = await refreshMark('c/d#low', waiting);
   assert.equal(run.code, 0);
   assert.deepEqual(JSON.parse(run.mark), { ...waiting, reviewModel: 'c/d#low' });
 });
 
-test('the refresh command keeps the mark of an implement phase and of a reported plan', async () => {
+test('the refresh command keeps the mark of an implement phase and of a finished plan', async () => {
   for (const stopped of [
     { ...MARK, phase: 'implement' },
-    { ...MARK, handoff: 'plan-reported' },
+    { ...MARK, handoff: 'step-done' },
   ]) {
     const run = await refreshMark('c/d#low', stopped);
     assert.notEqual(run.code, 0);

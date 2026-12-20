@@ -1,8 +1,7 @@
 # conductor-tick Specification
 
 ## Purpose
-
-TBD - created by archiving change run-board-from-tick. Update Purpose after archive.
+The tick workflow conducts every registered board on the server: it checks the board, starts workflow runs for Ready tasks within the slots, repairs, settles and restarts them, protects held items, takes owner answers and controls, and reports the board's state.
 
 ## Requirements
 

@@ -2,7 +2,7 @@
 // `run-mark.md`, `ask-owner-github.md` and `follow-up-github.md` add for it, and the answer template.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 import { fenceStartingWith, runFence } from '../../support/doc-fence.mts';
@@ -50,26 +50,81 @@ test('SKILL.md names workflow-run.md for a Run line and stays within 85 lines', 
   const text = await skill();
   assert.match(text, /`Run: <run id>`[^\n]*\[workflow-run\.md\]\(references\/workflow-run\.md\)/);
   assert.ok(text.trimEnd().split('\n').length <= 85);
-  assert.match(await read(REFS, 'ask-owner-github.md'), /workflow run[^\n]*\[workflow-run\.md\]\(workflow-run\.md\)/);
-  assert.match(await read(REFS, 'follow-up-github.md'), /workflow run, \[workflow-run\.md\]\(workflow-run\.md\) holds/);
+  assert.match(await read(REFS, 'ask-owner-github.md'), /\[workflow-run\.md\]\(workflow-run\.md#questions\)/);
+  assert.match(await read(REFS, 'follow-up-github.md'), /\[workflow-run\.md\]\(workflow-run\.md#plain-stops\)/);
 });
 
-test('workflow-run.md lists every replaced requirement and the general rule', async () => {
-  const text = between(await workflow(), '## What it replaces', '## Start');
-  assertIncludes(text, [
-    'the phase report after planning',
-    'the care part of Hand-offs',
-    'the care entry after arming',
-    'the care report line',
-    'the `watch_pull_request` wait and the foreground `gh pr checks --watch`',
-    'the stops that wait for the owner',
-    "the owner question of the task's Start section",
-    'the owner question of a failed follow-up write',
-    'the telling apart and routing of messages in a conductor run',
-    'in a restarted attempt, the watch, care entry and care report',
-    'the waiting of the clean-worktree check',
-    "As a general rule, every phase report, care report, care entry, pull request watch, foreground checks wait, owner question by issue comment, label or `waiting` hand-off, and wait for an owner's message in the thread is replaced by the matching step result.",
+/** The skill's markdown files, by path relative to the skill folder. */
+async function skillFiles(): Promise<Map<string, string>> {
+  const names = ['SKILL.md', ...(await readdir(REFS)).map((name) => path.join('references', name))];
+  const texts = await Promise.all(names.map((name) => read(SKILLS, 'task-run', name)));
+  return new Map(names.map((name, i) => [name, texts[i]!]));
+}
+
+test('SKILL.md says what older texts mean now, and only it names the phase report', async () => {
+  assertIncludes(await skill(), [
+    '"ask in the task\'s T3 thread as `task-run` says" is the `question` result',
+    '"`task-run`\'s phase report" is the `done` result',
+    "The issue copy and the label `blocked` are the run's writes, and a waiting run keeps its slot, whatever those texts say.",
   ]);
+  for (const [name, text] of await skillFiles()) {
+    if (name !== 'SKILL.md') assert.doesNotMatch(text, /phase report/i, name);
+  }
+});
+
+test('an instruction without Run starts nothing, and a mark without run is a leftover', async () => {
+  assertIncludes(await skill(), [
+    'An instruction without a `Run:` line starts no task work and writes no mark: say that the line is missing and end the turn.',
+    'A mark without `run` is a leftover of an earlier version.',
+    'the owner controls the task from the board thread or the Workflows page',
+    'An instruction of a later attempt with a `Run:` line replaces such a mark',
+  ]);
+});
+
+test('waiting on checks is waiting for checks, and only required checks are waited for', async () => {
+  assertIncludes(await skill(), [
+    'return `waiting` for `checks`',
+    'with none required there is no check to wait for',
+    'checks that are not required are not waited for',
+  ]);
+});
+
+const FORBIDS_A_WATCH = 'Call no `watch_pull_request` and run no `gh pr checks --watch`: the run watches the checks.';
+
+test('no file of the skill names what the conductor thread used', async () => {
+  assert.ok((await skill()).includes(FORBIDS_A_WATCH));
+  for (const [name, text] of await skillFiles()) {
+    const rest = text.replace(FORBIDS_A_WATCH, '');
+    assert.doesNotMatch(rest, /conductor thread|care report|entry line|watch_pull_request|gh pr checks --watch/i, name);
+  }
+});
+
+/** The anchors of a markdown text's headings, as GitHub makes them. */
+function anchors(text: string): Set<string> {
+  const headings = [...text.replace(/```[\s\S]*?```/g, '').matchAll(/^#+ (.+)$/gm)];
+  return new Set(
+    headings.map((h) =>
+      h[1]!
+        .toLowerCase()
+        .replace(/[^a-z0-9 _-]/g, '')
+        .replace(/ /g, '-'),
+    ),
+  );
+}
+
+async function assertLink(from: string, target: string): Promise<void> {
+  const [file, anchor] = target.split('#');
+  const resolved = file ? path.resolve(path.dirname(from), file) : from;
+  assert.ok((await stat(resolved)).isFile(), `${from}: ${target}`);
+  if (anchor) assert.ok(anchors(await read(resolved)).has(anchor), `${from}: ${target}`);
+}
+
+test('every relative link and anchor of the skill resolves', async () => {
+  for (const [name, text] of await skillFiles()) {
+    for (const [, target] of text.matchAll(/\]\(([^)\s]+)\)/g)) {
+      if (!target!.includes('://')) await assertLink(path.join(SKILLS, 'task-run', name), target!);
+    }
+  }
 });
 
 test('every agent step ends with one result, after the hand-off', async () => {
@@ -90,10 +145,12 @@ test('every agent step ends with one result, after the hand-off', async () => {
 
 test('no watch and no report', async () => {
   const text = await section('No report and no watch');
-  assert.match(text, /Send no phase report and no care report, make no care entry, and call no `watch_pull_request`\./);
-  assert.equal(text.split('watch_pull_request').length - 1, 1, 'watch_pull_request only in the call-no sentence');
-  assert.equal(text.split('phase report').length - 1, 1, 'phase report only as not sent');
-  assertIncludes(text, ['return `waiting` for it', '{"kind":"waiting","for":"checks"}', 'The run watches them']);
+  assertIncludes(text, [
+    'Send no message to another thread, and call no pull request watch.',
+    'return `waiting` for it',
+    '{"kind":"waiting","for":"checks"}',
+    'The run watches them',
+  ]);
 });
 
 test("a person's message starts no task work", async () => {
@@ -220,10 +277,10 @@ test('a reconcile stop posts nothing and returns question, not waiting', async (
   assertIncludes(text, [
     'Ask the owner by returning `question`; never wait for the owner inside a turn. Post no question comment and change no label.',
     "it sets `handoff` to `step-question` and `question` to the question's short text",
-    'as [Ask](ask-owner-github.md#ask) step 6 says',
+    'as [Record a question](ask-owner-github.md#record-a-question) says',
     'Then return the `question` result.',
   ]);
-  assertIncludes(await workflow(), ["the owner question of the task's Start section"]);
+  assert.match(await skill(), /\*\*Stops\.\*\* Any stop that waits for the owner's decision, from the task's Start/);
 });
 
 test('a blocked turn end is answered by the hand-off and the result', async () => {
@@ -259,7 +316,7 @@ test('plain stops return stopped, and a failed branch check writes no mark', asy
 });
 
 test('the fix bound and park return question', async () => {
-  const text = between(await workflow(), 'Every other conductor-run rule holds', '## Start');
+  const text = await section('Rules of the run');
   assertIncludes(text, [
     'then return `question` with `parked`',
     'at the bound, return `question` and push no further fix',
@@ -275,15 +332,6 @@ test('one pull request is reused and the follow-up comes before it', async () =>
     'a failed follow-up write ends the turn as `stopped`, with `step-stopped` recorded first, and no pull request is opened',
   ]);
   assertOrder(text, 'update it and open no second one', 'before the pull request opens');
-});
-
-test('a mark with conductorThread routes as a run of the conductor thread, also after compaction', async () => {
-  const text = await section('When this applies');
-  assertIncludes(text, [
-    'a mark holding `run` marks a workflow run, and a mark holding `conductorThread` a run of the conductor thread',
-    'follows `../SKILL.md` and its other references unchanged, also after compaction, when no instruction lines are in context',
-    'a pull request wake in such a thread is routed as before',
-  ]);
 });
 
 // The documented commands of run-mark.md, run in a temp folder with `git init`.
@@ -356,14 +404,13 @@ test('the reset command sets handoff and question to null', async () => {
 test('the apply instruction rewrites the mark with the run= command', async () => {
   const start = await section('Start');
   assertIncludes(start, [
-    "The apply instruction makes its branch and `Head` checks as Hand-offs › Apply says, then rewrites the mark with the same `run='<Run>';` command and phase `implement`, never with the command that writes `conductorThread`.",
+    "The apply instruction makes its branch and `Head` checks as Hand-offs › Apply says, then rewrites the mark with the same `run='<Run>';` command and phase `implement`.",
     'A failed check returns `stopped`, with `step-stopped` recorded first, since the mark exists.',
   ]);
   assertOrder(start, 'Write the mark with `run`', 'The apply instruction makes its branch and `Head` checks');
   const restarted = await section('Restarted attempt');
   assertIncludes(restarted, [
     "writes the mark with phase `implement`, by the `run='<Run>';` command",
-    'never rewrites the mark with the command that writes `conductorThread`',
     "no `step-stopped` is recorded in an earlier attempt's mark",
     "A failed check writes no mark, leaves an earlier attempt's mark as it is, and returns `stopped` with the reason",
   ]);
@@ -373,18 +420,11 @@ test('the apply instruction rewrites the mark with the run= command', async () =
   );
 });
 
-test('each workflow command starts exactly one fence, after the existing ones', async () => {
+test('each mark command starts exactly one fence', async () => {
   const text = await mark();
-  const tokens = ["run='<Run>';", "asked='<Question>';", 'reset=null;'];
-  const starts = tokens.map((token) => {
+  for (const token of ["run='<Run>';", "asked='<Question>';", 'reset=null;']) {
     const at = text.indexOf(`\`\`\`bash\n${token}`);
     assert.ok(at >= 0, `no fence starts with ${token}`);
     assert.equal(text.indexOf(`\`\`\`bash\n${token}`, at + 1), -1, `two fences start with ${token}`);
-    return at;
-  });
-  const existing = ['mark="$(git rev-parse', 'refreshed=']
-    .map((token) => text.lastIndexOf(`\`\`\`bash\n${token}`))
-    .filter((at) => at >= 0);
-  assert.equal(existing.length, 2);
-  assert.ok(Math.min(...starts) > Math.max(...existing));
+  }
 });
