@@ -10,9 +10,9 @@
 ## Branch state
 - **Branch**: `feat/openspec-ff-issue-190`
 - **Base branch**: `main`
-- **Final state**: `pending`
-- **PR URL**: `pending`
-- **Archive**: `pending`
+- **Final state**: `pr-updated`
+- **PR URL**: `https://github.com/raidenyn/agentic-development-skills/pull/199`
+- **Archive**: `openspec/changes/archive/2026-12-20-cut-over-to-workflow-conductor/`, specs synced: yes
 
 ## Workspace
 - **Worktree**: `/home/dev/.t3/worktrees/agentic-development-skills/t3-54c4c3e0-d3f9af2dc59abb21`
