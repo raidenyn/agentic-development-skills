@@ -220,6 +220,13 @@ test('an outstanding owner step is named', async () => {
   const absent = (await check(readable)).findings.find((f) => f.repo === repoOf(readable));
   assert.equal(absent?.state, 'missing');
   assert.match(absent?.text ?? '', /outstanding owner step/);
+
+  readable.hookPaths.length = 0;
+  const pathless = (await check(readable)).findings.find((f) => f.repo === repoOf(readable));
+  assert.match(
+    pathless?.text ?? '',
+    /no hook path yet.*outstanding owner step|outstanding owner step.*no hook path yet/,
+  );
 });
 
 test('the installed tick triggers: the timer and the github hook are compared, with install as the remedy', async () => {

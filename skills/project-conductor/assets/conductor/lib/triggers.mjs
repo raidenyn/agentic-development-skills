@@ -179,7 +179,7 @@ async function judgeRepoHook(deps, store, record, board, repo, origin, path, now
     return finding(
       repo,
       'missing',
-      `${repo}: the tick has no hook path yet; run cli.mjs install again, then register the hook`,
+      `${repo}: the tick has no hook path yet${stepNote(entry)}; run cli.mjs install again, then register the hook`,
     );
   }
   const hooks = await readHooks(deps, repo);
