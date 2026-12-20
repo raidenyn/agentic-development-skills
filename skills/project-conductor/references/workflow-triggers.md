@@ -1,18 +1,18 @@
 # Workflow triggers: the timer and the webhook
 
-For a board whose settings block names this server, the timer and the webhook are the server's, not a thread's: one timer every 10 minutes and one `github` webhook serve every board the server conducts. Their commands are the owner's, run in a terminal, and never in a thread: the hook URL holds the hook's token. A live board that names a conductor thread keeps its own two triggers, as [triggers-github.md](triggers-github.md) says.
+For a board whose settings block names this server, the timer and the webhook are the server's, not a thread's: one timer every 10 minutes and one `github` webhook serve every board the server conducts. `secret` and `register-hook` are the owner's, run in their own terminal and never in a thread: the secret and the hook's token must not enter one. The other commands on this page may run in a thread.
 
 Everything below runs as `node skills/project-conductor/assets/conductor/cli.mjs <command>`. The placeholders are `<board URL>`, `<repo>` as `<owner>/<name>`, `<origin>` as `https://…`, and `<dir>` for a workflows folder that is not the default.
 
 ## Install
 
-`install` writes this server's workflow definitions and templates into the workflows folder, `<T3 home>/workflows` or the folder `T3CODE_WORKFLOWS` names: the entry file `project-conductor.mjs`, which registers `project-conductor-task` and `project-conductor-tick`, and the `project-conductor/` modules and templates the entry imports. The tick carries the two triggers: a timer of 10 minutes, and the `github` webhook. It prints `installed <n> files`.
+`install` writes this server's workflow definitions and templates into the workflows folder, `<T3 home>/workflows` or the folder `T3CODE_WORKFLOWS` names: the entry file `project-conductor.mjs`, which registers the three workflows `project-conductor-task`, `project-conductor-tick` and `project-conductor-smoke`, and the `project-conductor/` modules and templates the entry imports. The tick carries the two triggers: a timer of 10 minutes, and the `github` webhook. It prints `installed <n> files`.
 
 - `install --project <folder>` also records the keeper folder, the folder T3 opens for a repository, after checking it is a T3 project. `install --dir <dir>` installs elsewhere.
-- It refuses while any run of either workflow is unfinished, or a claim or cancel entry is in the store, and says which; it then writes nothing. Only `--project` still records the keeper folder, and only while every installed file matches.
+- It refuses while any run of any of the three is unfinished, or a claim or cancel entry is in the store, and says which; it then writes nothing. Only `--project` still records the keeper folder, and only while every installed file matches.
 - After an install that replaced another, ask the owner to restart the T3 server: a changed definition is not picked up without it.
 - `check` prints each file that is `missing`, `differing` or `extra`, and exits non-zero when there is one.
-- `remove` deletes this server's cache entries (`keeper`, `notice/`, `project/`, `webhook/`, `triggers/`) and keeps the `run/` and `restart/` records, which hold the owner's cancels, stops and takeovers, and keeps the GitHub hooks and the secret file. It refuses like `install`. A board is released by naming another conductor in its settings block once its runs have ended.
+- `remove` deletes this server's cache entries (`keeper`, `notice/`, `project/`, `smoke/`, `webhook/`, `triggers/`) and keeps the `run/` and `restart/` records, which hold the owner's cancels, stops and takeovers, and keeps the GitHub hooks and the secret file. It refuses like `install`. A board is released by naming another conductor in its settings block once its runs have ended.
 
 ## The webhook's gate
 
@@ -32,7 +32,7 @@ Any refusal ends that run `skipped` and reads no board. Every delivery is record
 
 ## Register the hook
 
-`register-hook --board <board URL> <repo> --origin <origin>` registers this server's tick hook for one repository of one board. Before each write it reads fresh that the board names this server and holds an item of the repository, and otherwise writes nothing, so a repository of a board still conducted by a thread is never touched.
+`register-hook --board <board URL> <repo> --origin <origin>` registers this server's tick hook for one repository of one board. Before each write it reads fresh that the board names this server, or is held (`conductor: held`) while onboarding prepares it, and holds an item of the repository, and otherwise writes nothing.
 
 - **Admin first.** It reads the agent's admin permission of the repository. Without it GitHub answers 404 even for a repository the agent owns, and the token then lacks the scope `admin:repo_hook`: give the owner `gh auth refresh -h github.com -s admin:repo_hook` and the owner steps below.
 - **With admin,** it reuses the hook whose `config.url` equals the full intended URL, the recorded origin and this server's hook path from `t3 workflow hooks --json`, and updates its events, content type or active flag when they differ. It sets that hook's secret on every run, so a replaced secret reaches the hook. With no such hook it creates one with the secret, content type `json` and the events `issues` and `pull_request`. It reads the hook back.
@@ -57,9 +57,15 @@ Webhook owner steps for <repo>: <why>
 
 A repository with these steps is an outstanding owner step, which the missed-event diagnosis respects, until the owner confirms or a later check reads the hook and finds it right.
 
+## Smoke run
+
+`smoke --board <board URL>` starts the workflow `project-conductor-smoke` for the board under a fresh key, waits for it up to 15 minutes and prints one line per check: `settings` (the block, `model.plan`, `model.implement` and `model.switch` resolve, the keeper folder is verified), `store` (an entry under `project-conductor/smoke/` is written, read back and deleted), `turn` (one agent turn on `model.switch` in the keeper folder returns a random word) and `same thread` (a second turn in that thread returns the word of the first message). It stops at the first failure and exits 0 only when all four passed. It runs on a held board too, writes nothing on GitHub, and does not prove a question to the owner, the pull request wait, the timer or the webhook. When the wait runs out it prints the run id, cancels nothing and exits 1; when the workflow is not installed it starts nothing and names the install. Onboarding runs it before a board is activated.
+
 ## Check the triggers
 
 `status --board <board URL> --check-triggers` runs the check the way a timer tick does. It changes nothing on GitHub and nothing in the installation; it only updates its own stored records of each repository: the last check time, a first-conducted time when it has none, and, when it reads a right hook, the end of an outstanding owner step. The missed-event diagnosis counts only closes after a repository's last check, so a check run before that diagnosis hides what was already missed: it re-baselines the diagnosis, and it is not a substitute for it. It compares the installed definition file's triggers with the two the tick must have (the 10 minute timer and the `github` webhook; a missing or differing trigger means installing again) and each repository's hook with the full intended URL (a missing, inactive or differing hook means `register-hook`; a hook the agent cannot read is the owner steps, reported as an owner step and not verified).
+
+With `--read-only`, it makes the same comparison and the same report and writes no store entry at all, so it does not move the bounds of the missed-event diagnosis: onboarding surveys the hooks with it, and a dry run or a repeat run too. It cannot be combined with `--repair`.
 
 With `--repair`, after a fresh read that the board names this server: when a trigger of the tick is missing or differs and no run is unfinished, it installs the workflow files again, and it prints the re-registration command, or the owner steps, for every repository of the board when the hook's path changed or was missing. It never runs as part of every tick.
 

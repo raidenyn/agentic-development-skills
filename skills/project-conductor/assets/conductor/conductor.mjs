@@ -7,9 +7,10 @@ import { ctx, drive, endRun, host } from './engine.mjs';
 import { ghCaller, gitCaller, t3Caller } from './lib/github.mjs';
 import { workflowsDir } from './lib/install.mjs';
 import { payloadSchema } from './lib/result.mjs';
-import { t3Home } from './lib/server.mjs';
+import { SMOKE_WORKFLOW, t3Home } from './lib/server.mjs';
 import { payloadDeliveryKey, tick, tickInput } from './tick.mjs';
 import { openSecretFile } from './lib/webhook.mjs';
+import { smoke } from './smoke.mjs';
 import { taskRun } from './task-run.mjs';
 
 function realDeps() {
@@ -60,5 +61,12 @@ export const tickDefinition = {
   body: () => host().Effect.fn((payload, run) => drive(tick(tickInput(payload), run.id, realDeps()), ctx(run.id))),
 };
 
-/** Both workflows the installed entry file registers, in one list. */
-export const definitions = [taskDefinition, tickDefinition];
+/** The smoke run's workflow: a board URL in, the four checks out; it has no trigger and no `onEnd`, and holds no ledger. */
+export const smokeDefinition = {
+  name: SMOKE_WORKFLOW,
+  options: () => ({ version: 1, payload: host().Schema.Struct({ board: host().Schema.String }) }),
+  body: () => host().Effect.fn((payload, run) => drive(smoke(payload, run.id, realDeps()), ctx(run.id))),
+};
+
+/** Every workflow the installed entry file registers, in one list. */
+export const definitions = [taskDefinition, tickDefinition, smokeDefinition];

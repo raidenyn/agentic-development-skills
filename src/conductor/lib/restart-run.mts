@@ -247,7 +247,7 @@ export function parseWorktrees(text: string): Worktree[] {
   return list;
 }
 
-const samePath = (a: string, b: string): boolean => a.replace(/\/+$/, '') === b.replace(/\/+$/, '');
+export const samePath = (a: string, b: string): boolean => a.replace(/\/+$/, '') === b.replace(/\/+$/, '');
 
 /** The named worktree as the project lists it, or why it is not a worktree of the project on the claimed branch. */
 async function namedWorktree(

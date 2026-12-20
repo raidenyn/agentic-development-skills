@@ -210,6 +210,7 @@ function status(over: Partial<StatusRead> = {}): StatusRead {
   return {
     board: 'https://github.com/users/u/projects/1',
     ours: true,
+    held: false,
     runs: [],
     parked: [],
     gaps: [],
@@ -262,7 +263,8 @@ test('a status whose records cannot be read says so, and a board of another serv
   const text = statusText(status({ noRecords: 'the store could not be read' }));
   assert.match(text, /the run records could not be read/);
   assert.match(text, /taken over:\n- not read: the store could not be read/);
-  assert.match(statusText(status({ ours: false })), /this server: no/);
+  assert.match(statusText(status({ ours: false })), /this server: no$/m);
+  assert.match(statusText(status({ ours: false, held: true })), /this server: no \(held\)/);
 });
 
 test('a hook URL is redacted in the status text', () => {
@@ -337,4 +339,28 @@ test('Minor 5: a parked task in Run phase care resumes in care in the status tex
     }),
   );
   assert.match(text, /- raidenyn-shadow\/conductor-workflow-scratch#7 attempt 1: no iPhone; resumes in care/);
+});
+
+test('a parked question with CRLF line ends lists its reason', async () => {
+  const w = world();
+  comments(w.s, PARKED.replaceAll('\n', '\r\n'));
+  assert.equal((await parked(w))[0]?.reason, 'no iPhone is reachable');
+});
+
+test('an item whose comments or cut labels cannot be read is never listed as parked', async () => {
+  const w = world();
+  comments(w.s, PARKED);
+  const read = await readOf(w);
+  const gh = w.deps.gh;
+  w.deps.gh = async () => ({ code: 1, stdout: '', stderr: 'HTTP 502', timedOut: false });
+  const failing = {
+    ...w.deps,
+    gh: ((args, opts) => (args[1] === 'user' ? gh(args, opts) : w.deps.gh(args, opts))) as Deps['gh'],
+  };
+  const unreadable = { parked: [], unreadable: [`${REPO}#7`] };
+  const { noRecords: _, ...comment } = await parkedItems(failing, read, w.io);
+  assert.deepEqual(comment, unreadable);
+  read.items[0]!.content.labels = { totalCount: 3, nodes: [{ name: 'blocked' }] };
+  const { noRecords: __, ...label } = await parkedItems(failing, read, w.io);
+  assert.deepEqual(label, unreadable);
 });

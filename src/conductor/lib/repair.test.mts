@@ -744,3 +744,17 @@ test('Critical 3: an unreadable stop reason with a missing thread writes nothing
   assert.deepEqual(w.gh.writes(), []);
   assert.equal(done.value[0]?.action, 'skipped');
 });
+
+test('linked branches that overflow their page leave the item unknown, and nothing is written', async () => {
+  const w = world();
+  seed(w, [claimed(ISSUE, { issue: { linkedBranches: [BRANCH] } })]);
+  const board = await boardOf(w);
+  const read = readOf(board, board.items[0]!.id);
+  read.item.content.linkedBranches.totalCount = 2;
+
+  const done = await driveScript(w, repair(ctxFor(w, board, [read])));
+
+  assert.deepEqual(actions(done.value), [[`${REPO}#1`, 'unknown']]);
+  assert.equal(done.value[0]?.detail, 'the linked branches overflow their page');
+  assert.deepEqual(w.gh.writes(), []);
+});

@@ -76,9 +76,14 @@ describe('templates', () => {
       const text = await read(`${DIR}/${name}.md`);
       assert.equal(templates[name], text);
       assert.ok(!text.includes('{{waitName}}'), name);
-      const values = Object.fromEntries(templateNames(text).map((n) => [n, 'x']));
+      const values = Object.fromEntries(templateNames(text).map((n) => [n, n === 'word' ? 'word' : 'x']));
       assert.ok(!render(text, values).includes('{{'), name);
     }
+  });
+
+  test('the second smoke brief does not hold the word', () => {
+    assert.deepEqual(templateNames(templates.smoke), ['word']);
+    assert.deepEqual(templateNames(templates['smoke-again']), []);
   });
 });
 
@@ -269,7 +274,7 @@ describe('answerBrief and continueBrief', () => {
 });
 
 describe('the issue and notice templates', () => {
-  test('the question comment keeps the form of ask-owner-github and its text is not rescanned', () => {
+  test('the question comment keeps its form and its text is not rescanned', () => {
     const out = render(templates.question, {
       phase: 'plan',
       marker: '',
@@ -292,7 +297,7 @@ describe('the issue and notice templates', () => {
     const out = render(templates['answer-comment'], { answerQuoted: '> use {{runId}} here\n> $& $1' });
     assert.equal(out, 'Answer from the task thread.\n> use {{runId}} here\n> $& $1\n');
   });
-  test('the restart comments keep the form conductor-wake reads', () => {
+  test('the restart comments keep the form the restart rules read', () => {
     assert.equal(
       render(templates['restart-comment'], { attempt: '2', previousThread: 'thread-1', reason: 'stuck' }),
       'Run restarted by the conductor.\nAttempt: 2\nPrevious thread: thread-1\nReason: stuck\n',
@@ -336,5 +341,48 @@ describe('freshSessionMessage and switcherBrief', () => {
   test('the switcher waits only after the message was sent', () => {
     const out = switcherBrief(templates, 'th-1', impl, 'm');
     assert.ok(out.includes('\n4. Only when call 3 was sent: `t3_thread_wait` on the same `threadId`'));
+  });
+});
+
+describe('messages a conductor run reads', () => {
+  test('the refresh message is not an instruction', () => {
+    const out = refreshMessage(templates, base, REVIEW);
+    const lines = out.split('\n');
+    assert.ok(!lines.some((line) => line.startsWith('Head:')), out);
+    assert.ok(!lines.includes('Phase: implement'), out);
+    assert.ok(!['/', '$'].includes(out.charAt(0)), out);
+  });
+  test('the apply instruction of an archived change names its folder and the bare change', () => {
+    const folder = 'openspec/changes/archive/2026-12-06-add-widget/';
+    const out = applyBrief(templates, base, impl, settings(null), 'a'.repeat(40), 'add-widget', folder);
+    assert.ok(firstLine(out)?.startsWith('$openspec-apply-change add-widget within $task-run'));
+    assert.ok(out.includes(`Change folder: ${folder}\n`), out);
+  });
+});
+
+describe('item instructions', () => {
+  const FIELD = /^(Issue|Launch key|Attempt|Branch|Board|Run|Review model|Review rounds): /;
+  const fields = (text: string) => text.split('\n').filter((line) => FIELD.test(line));
+
+  test('the planning and close instructions hold the start instruction’s field lines and the load sentence', () => {
+    const start = fields(startBrief(templates, base, plan, settings(REVIEW)));
+    assert.equal(start.length, 8);
+    const load = 'Load the task-run skill before the first write: it checks the worktree and writes the run mark.';
+    for (const out of [
+      planningBrief(templates, base, plan, settings(REVIEW)),
+      closeBrief(templates, base, plan, settings(REVIEW)),
+    ]) {
+      assert.deepEqual(fields(out), start);
+      assert.ok(out.includes(`\n\n${load}`), out);
+    }
+  });
+  test('the planning instruction ends its first line with the reviewer sentence only with a cell', () => {
+    const named = firstLine(planningBrief(templates, base, plan, settings(REVIEW)));
+    assert.ok(named?.startsWith('/rfc-breakdown within /task-run'), named);
+    assert.ok(named?.endsWith(`confirmation of its conditions. Use ${REVIEW} for review.`), named);
+    assert.ok(
+      firstLine(planningBrief(templates, base, plan, settings(null)))?.endsWith('confirmation of its conditions.'),
+    );
+    assert.ok(firstLine(closeBrief(templates, base, plan, settings(REVIEW)))?.endsWith("before the owner's yes."));
   });
 });

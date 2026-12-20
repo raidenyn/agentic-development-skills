@@ -290,3 +290,7 @@ test('Important 5 (r2): a completion comment whose decision the run recorded is 
   });
   assert.equal(restartLabelOwned(read1), false);
 });
+
+test('a failed newest turn does not make a thread with a pending request stuck', () => {
+  assert.equal(verdictOf({ thread: thread({ newestTurn: 'failed', pendingRequestCount: 1 }) }), 'ok');
+});

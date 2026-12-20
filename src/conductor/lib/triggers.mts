@@ -9,9 +9,11 @@ import type {
   Deps,
   Hook,
   Io,
+  RecordTrigger,
   RepoBounds,
   RunInfo,
   Store,
+  TriggerEntry,
   TriggerFinding,
   TriggerRead,
   TriggerReport,
@@ -150,9 +152,14 @@ function registerRemedy(board: string, repo: string): string {
   return `run cli.mjs register-hook --board ${board} ${repo} --origin <url>`;
 }
 
+/** The note that names a repository whose hook is still an outstanding owner step. */
+function stepNote(entry: TriggerEntry): string {
+  return entry.ownerStep === true ? ' (an outstanding owner step)' : '';
+}
+
 /** A repository whose hooks this server may not read: the owner's confirmation is kept, and nothing is verified. */
-function unreadableFinding(repo: string, board: string, confirmed: boolean): TriggerFinding {
-  if (confirmed) {
+function unreadableFinding(repo: string, board: string, entry: TriggerEntry): TriggerFinding {
+  if (entry.confirmed === true) {
     return finding(
       repo,
       'unreadable',
@@ -162,18 +169,18 @@ function unreadableFinding(repo: string, board: string, confirmed: boolean): Tri
   return finding(
     repo,
     'unreadable',
-    `${repo}: this server cannot read its hooks; the owner's steps are printed by cli.mjs register-hook --board ${board} ${repo}`,
+    `${repo}: this server cannot read its hooks${stepNote(entry)}; the owner's steps are printed by cli.mjs register-hook --board ${board} ${repo}`,
   );
 }
 
 /** A repository with no hook posting to this server's path, or with one on another origin or token. */
-function missingFinding(repo: string, board: string, hooks: Hook[], path: string): TriggerFinding {
+function missingFinding(repo: string, board: string, hooks: Hook[], path: string, entry: TriggerEntry): TriggerFinding {
   const name = hookNamePath(path);
   const other = hooks.find((hook) => hookNamePath(pathOf(hook.url)) === name);
   const why =
     other === undefined ? 'no hook posts to this server' : `its hook posts to another origin or token, not this server`;
   const state = other === undefined ? 'missing' : 'differing';
-  return finding(repo, state, `${repo}: ${why}; ${registerRemedy(board, repo)}`);
+  return finding(repo, state, `${repo}: ${why}${stepNote(entry)}; ${registerRemedy(board, repo)}`);
 }
 
 /**
@@ -183,6 +190,7 @@ function missingFinding(repo: string, board: string, hooks: Hook[], path: string
 async function judgeRepoHook(
   deps: Deps,
   store: Store,
+  record: RecordTrigger,
   board: string,
   repo: string,
   origin: string | null,
@@ -191,34 +199,34 @@ async function judgeRepoHook(
 ): Promise<TriggerFinding> {
   const entry = await triggerEntry(store, repo);
   if (entry.firstConducted === undefined) {
-    await recordTrigger(store, repo, { firstConducted: now.toISOString() });
+    await record(repo, { firstConducted: now.toISOString() });
   }
   if (path === null) {
     return finding(
       repo,
       'missing',
-      `${repo}: the tick has no hook path yet; run cli.mjs install again, then register the hook`,
+      `${repo}: the tick has no hook path yet${stepNote(entry)}; run cli.mjs install again, then register the hook`,
     );
   }
   const hooks = await readHooks(deps, repo);
-  if (hooks === 'forbidden') return unreadableFinding(repo, board, entry.confirmed === true);
+  if (hooks === 'forbidden') return unreadableFinding(repo, board, entry);
   const right = findRight(hooks, origin, path);
-  if (right === undefined) return missingFinding(repo, board, hooks, path);
+  if (right === undefined) return missingFinding(repo, board, hooks, path, entry);
   if (!hookIsRight(right)) {
     return finding(
       repo,
       'differing',
-      `${repo}: its hook is not active with the events issues and pull_request and content type json; ${registerRemedy(board, repo)}`,
+      `${repo}: its hook is not active with the events issues and pull_request and content type json${stepNote(entry)}; ${registerRemedy(board, repo)}`,
     );
   }
   if (origin === null) {
     return finding(
       repo,
       'unverified-origin',
-      `${repo}: its hook's path matches, but no origin is recorded, so the origin is not verified; ${registerRemedy(board, repo)}`,
+      `${repo}: its hook's path matches, but no origin is recorded, so the origin is not verified${stepNote(entry)}; ${registerRemedy(board, repo)}`,
     );
   }
-  await recordTrigger(store, repo, { ownerStep: false, confirmed: false });
+  await record(repo, { ownerStep: false, confirmed: false });
   return finding(repo, 'ok', `${repo}: its hook posts to this server`);
 }
 
@@ -226,14 +234,15 @@ async function judgeRepoHook(
 async function repoFinding(
   deps: Deps,
   store: Store,
+  record: RecordTrigger,
   board: string,
   repo: string,
   origin: string | null,
   path: string | null,
   now: Date,
 ): Promise<TriggerFinding> {
-  const judged = await judgeRepoHook(deps, store, board, repo, origin, path, now);
-  await recordTrigger(store, repo, { lastCheck: now.toISOString() });
+  const judged = await judgeRepoHook(deps, store, record, board, repo, origin, path, now);
+  await record(repo, { lastCheck: now.toISOString() });
   return judged;
 }
 
@@ -293,13 +302,13 @@ async function repairTriggers(
 /**
  * The trigger check: the installed tick's timer and webhook, and each repository's hook, each with its remedy. It never
  * runs on every tick. The unattended form changes nothing on GitHub or in the installation and only records its own
- * reading; `--repair` installs the workflow files again after a fresh read that the board names this server.
+ * reading (not even that with `readOnly`); `--repair` installs the workflow files again after a fresh read that the board names this server.
  */
 export async function checkTriggers(
   deps: Deps,
   store: Store,
   board: string,
-  opts: { repair: boolean },
+  opts: { repair: boolean; readOnly?: boolean },
 ): Promise<TriggerReport> {
   const url = canonicalBoard(board)?.url ?? board;
   const path = await hookPath(deps.t3);
@@ -307,8 +316,10 @@ export async function checkTriggers(
   const read = await readBoardItems(deps, url);
   const origin = await originOf(store);
   const now = deps.now();
+  const record: RecordTrigger =
+    opts.readOnly === true ? async () => {} : (repo, patch) => recordTrigger(store, repo, patch);
   for (const repo of repositoriesOf(read.items)) {
-    report.findings.push(await repoFinding(deps, store, url, repo, origin, path, now));
+    report.findings.push(await repoFinding(deps, store, record, url, repo, origin, path, now));
   }
   if (opts.repair) await repairTriggers(deps, report, url, path, origin);
   return report;

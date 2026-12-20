@@ -688,3 +688,10 @@ test('readHooks and writeHook answer forbidden when the agent is no admin', asyn
   assert.equal(await readHooks(deps, REPO), 'forbidden');
   assert.equal(await writeHook(deps, REPO, HOOK), 'forbidden');
 });
+
+test('rereadIssue reads an Attempt that GitHub writes as 2.0 as the whole number 2', async () => {
+  const body = fixture('reread.json').replace('"attempt": null', '"attempt": { "number": 2.0 }');
+  const gh = fakeCaller([[/^api graphql /, { stdout: body }]]);
+  const { items } = await rereadIssue(gh, REPO, 1, PROJECT);
+  assert.equal(String(items[0]!.attempt?.number), '2');
+});

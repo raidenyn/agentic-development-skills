@@ -7,7 +7,7 @@ The `project-conductor-task` T3 workflow runs one board task from claim to merge
 ## Requirements
 
 ### Requirement: Task run workflow
-The tool `conductor` SHALL define the T3 workflow `project-conductor-task`, which runs one attempt of one ordinary task, planning item or plan item of a GitHub Project board, beside the tick workflow of `conductor-tick`. For an ordinary task the run claims the task, gives a task thread its plan turn, and switches that thread to the implement model with a fresh session. It then gives the same thread the apply turn, drives the pull request by "Care rounds" until it merges or closes, and ends. A planning item or a plan item is run as "Item run" says. No conductor thread SHALL take part. The payload SHALL be the board URL, the repository `owner/name`, the issue number, the attempt, the T3 project folder of the repository, and the ready stamp, which is required unless `resume` is set. An ordinary payload SHALL hold attempt 1. A restart payload SHALL hold, in place of the ready stamp, `resume` (`plan`, `implement` or `care`), `restart` (the restart comment id), `branch`, optionally `worktree` and `takeoversSeen` (comment ids), and a whole-number attempt of at least 2. `admittedBy` (the tick's run id) SHALL be optional in both. A run is started by the tick; a person starts a tick, not a task run. The workflow's `version` SHALL go up with this change.
+The tool `conductor` SHALL define the T3 workflow `project-conductor-task`, which runs one attempt of one ordinary task, planning item or plan item of a GitHub Project board, beside the tick workflow of `conductor-tick`. For an ordinary task the run claims the task, gives a task thread its plan turn, and switches that thread to the implement model with a fresh session. It then gives the same thread the apply turn, drives the pull request by "Care rounds" until it merges or closes, and ends. A planning item or a plan item is run as "Item run" says. No other thread than the task thread SHALL do the task's work, and none conducts the run. The payload SHALL be the board URL, the repository `owner/name`, the issue number, the attempt, the T3 project folder of the repository, and the ready stamp, which is required unless `resume` is set. An ordinary payload SHALL hold attempt 1. A restart payload SHALL hold, in place of the ready stamp, `resume` (`plan`, `implement` or `care`), `restart` (the restart comment id), `branch`, optionally `worktree` and `takeoversSeen` (comment ids), and a whole-number attempt of at least 2. `admittedBy` (the tick's run id) SHALL be optional in both. A run is started by the tick; a person starts a tick, not a task run. The workflow's `version` SHALL go up with every change of its steps.
 
 #### Scenario: One task from claim to merge
 - **WHEN** a tick starts a run for a Ready task of a board whose settings block names this server, and every turn returns `done`
@@ -60,11 +60,19 @@ A run SHALL be started with the key `<owner>/<repo>#<issue> attempt <n> ready <s
 - **THEN** the new run has the key `… restart 123 try 2`
 
 ### Requirement: Board registration
-The run and the tick SHALL read their settings from the board readme's settings block as today's parser does, with the keys `boardThread` (optional) and `model.switch`, and one value format of `conductor`. The board names this server when the `conductor` value equals `server:<id>`, `<id>` being the trimmed contents of `<T3 home>/userdata/environment-id`, where `<T3 home>` is `T3CODE_HOME` or `~/.t3`. `boardThread`, when present, SHALL be one token without spaces; it names the thread that gets the board's notices. `reconcileMinutes` SHALL still be parsed and SHALL have no effect on a board that names a server. Nothing that registers a board, sets it up or decides who conducts it SHALL be stored on the server; the server keeps only its own records per run and per repository (`conductor-tick`, "Server records only").
+The run and the tick SHALL read their settings from the board readme's settings block (`board-onboarding`, "Settings block in the board readme"; what makes it invalid: conductor-rules, "Settings and board preflight: invalid settings block"). Its keys are `conductor`, `boardThread` (optional), `maxParallel`, `maxAttempts`, `reconcileMinutes`, `reviewRounds`, `model.plan`, `model.implement`, `model.review` and `model.switch`. The board names this server when the `conductor` value equals `server:<id>`, `<id>` being the trimmed contents of `<T3 home>/userdata/environment-id`, where `<T3 home>` is `T3CODE_HOME` or `~/.t3`. `boardThread`, when present, SHALL be one token without spaces; it names the thread that gets the board's notices. A board is held when its `conductor` value is exactly `held`: no run and no tick conducts it, and for every check that asks whether the board names this server it is a board of another server. Only `register-hook` accepts it beside a board that names this server. `reconcileMinutes` SHALL still be parsed and SHALL have no effect on a board that names a server. Nothing that registers a board, sets it up or decides who conducts it SHALL be stored on the server; the server keeps only its own records per run and per repository (`conductor-tick`, "Server records only").
 
 #### Scenario: Board names another server
 - **WHEN** the settings block reads `conductor: server:other` or a thread id
 - **THEN** the run writes nothing and ends stopped with the reason
+
+#### Scenario: Held board
+- **WHEN** the settings block reads `conductor: held`
+- **THEN** a tick reads nothing more of the board and writes nothing, and a run started for it writes nothing and ends stopped
+
+#### Scenario: Held in another spelling
+- **WHEN** the settings block reads `conductor: Held`
+- **THEN** the board is not held: `register-hook` refuses it, and no run or tick conducts it
 
 #### Scenario: Unknown key
 - **WHEN** the settings block holds a key that is not known
@@ -75,7 +83,7 @@ The run and the tick SHALL read their settings from the board readme's settings 
 - **THEN** the next notice goes to the new thread
 
 ### Requirement: Model resolution
-A model cell SHALL be split at the first `/` and the last `#` into instance, model id and effort. It SHALL be matched exactly against the server's provider snapshot `<T3 home>/caches/<instance>.json`: the model whose `slug` equals the model id, and the one select option whose values include the effort. An instance name with characters other than letters, digits, `_` and `-` SHALL be a gap. The option value `t3:default` SHALL never match an effort. A missing, bare, unmatched or unsupported cell SHALL be a gap with today's wording, and no model SHALL be substituted. A model's command character, used by the templates, SHALL be `/` for `claudeAgent`, `$` for `opencode` and `/` otherwise.
+A model cell SHALL be split at the first `/` and the last `#` into instance, model id and effort. It SHALL be matched exactly against the server's provider snapshot `<T3 home>/caches/<instance>.json`: the model whose `slug` equals the model id, and the one select option whose values include the effort. An instance name with characters other than letters, digits, `_` and `-` SHALL be a gap. The option value `t3:default` SHALL never match an effort. A missing, bare, unmatched or unsupported cell SHALL be a gap that names the settings line and asks for `<provider>/<model>#<effort>`, and no model SHALL be substituted. A model's command character, used by the templates, SHALL be `/` for `claudeAgent`, `$` for `opencode` and `/` otherwise.
 
 #### Scenario: Effort resolved
 - **WHEN** the cell is `opencode/ollama-cloud/deepseek-v4.1-flash:1017#high` and the snapshot lists that slug with option `variant` holding `high`
@@ -86,7 +94,7 @@ A model cell SHALL be split at the first `/` and the last `#` into instance, mod
 - **THEN** the role is a gap and its step does not run
 
 ### Requirement: Look before claiming
-Before its first write, the run SHALL re-read the issue, its board item with the Status value's `updatedAt`, and the readme. It SHALL write nothing unless every check of today's Look before claiming and Preflight, Repositories passes, and also:
+Before its first write, the run SHALL re-read the issue, its board item with the Status value's `updatedAt`, and the readme. It SHALL write nothing unless every check of conductor-rules' "Look before claiming" passes, the issue's repository has exactly one T3 project, a default branch and the agent's push permission, and also:
 - the item is not archived;
 - the item is not Outline;
 - Status is Ready with the key's ready stamp;
@@ -160,7 +168,7 @@ A read error SHALL fail the step before anything is recorded.
 - **THEN** no intent is recorded, nothing is written, and the run ends stopped as taken
 
 ### Requirement: Claim writes
-The run SHALL make today's claim writes, in today's order, as owned writes:
+The run SHALL make the claim writes of conductor-rules' "Claim order", in that order, as owned writes:
 1. assign the agent;
 2. set Status "In progress";
 3. set Attempt `<n>`;
@@ -437,7 +445,7 @@ The start, the planning, the close and the apply instruction SHALL carry the `mo
 When a run is cancelled, its cleanup SHALL first decide the cancel's purpose. The tick writes `{ purpose, nonce }` to the store entry `project-conductor/cancel/<run id>` and cancels with the reason `project-conductor <purpose> <nonce>`. The purpose counts only when the reason the engine hands the cleanup names the same purpose and nonce as the entry; any other cancel, with or without a left-over entry, has no purpose and is the owner's. By the purpose:
 - `settled`, `restart` or `stopped`: no release and no write; the claim is kept and the ledger deleted.
 - `released`: the release decision below.
-- no purpose (the owner's own cancel): no release. The claim is kept, the cleanup writes the takeover record ("Takeover record") when the run holds a claim, and the ledger is deleted. This replaces #187's release on a hand cancel: the owner who cancels takes the task, and frees it by a board edit.
+- no purpose (the owner's own cancel): no release. The claim is kept, the cleanup writes the takeover record ("Takeover record") when the run holds a claim, and the ledger is deleted. The owner who cancels takes the task, and frees it by a board edit.
 
 A restart run records no claim write as acquired, so its cancel never releases. The cleanup SHALL delete the cancel entry with the ledger, SHALL never enter a board's lock pool, and SHALL write the run's end to its run record ("Run record") before it deletes the ledger.
 
@@ -450,7 +458,7 @@ Otherwise it SHALL release only when all of these hold:
 - there is no pull request from the facts' branch, and no closing pull request of the issue that is not cross-repository;
 - a branch with a recorded intent has no commit beyond the default branch.
 
-Before the first release write, it SHALL store this starting snapshot in the ledger. The release SHALL make today's writes in today's order, each read back and limited to acquired fields, except that Status SHALL always be renewed: cleared, then set to Ready. A release guard SHALL check the board again before each write.
+Before the first release write, it SHALL store this starting snapshot in the ledger. The release SHALL make the writes of conductor-rules' "Release order" in that order, each read back and limited to acquired fields, except that Status SHALL always be renewed: cleared, then set to Ready. A release guard SHALL check the board again before each write.
 
 Each write SHALL be recorded as started and as done. A re-run SHALL resume from the stored snapshot:
 - a started write at its target is done;
@@ -508,7 +516,7 @@ A read error SHALL fail the cleanup and keep the ledger. The ledger SHALL be del
 - **THEN** the cancel has no purpose, and the takeover record is posted for work that is not empty
 
 ### Requirement: Message templates
-The message templates SHALL be files in `skills/project-conductor/templates/`: #187's fifteen, and the question comment, the answer comment, the takeover comment and the restart comments, with `board-notice.md` covering every notice reason. The run SHALL send `care.md` for a care turn, `planning.md` and `close.md` as the first message of an item run, with `restart-planning.md` or `restart-close.md` as its restart paragraph, and the tick SHALL send `refresh.md`. The answer message SHALL hold the line `Answered on the Workflows page: yes` when the engine recorded an `answeredBySession` with the answer, and `Answered on the Workflows page: no` otherwise. Rendering SHALL fill every `{{name}}` the template names, or fail when one has no value. It SHALL replace all placeholders in one pass, so text from GitHub or a person is put in once and never scanned for placeholders. The restart comments SHALL keep today's form, so conductor-wake's "once per attempt", "resume" and "finish" read them unchanged.
+The message templates SHALL be files in `skills/project-conductor/templates/`: the instructions, the messages of a run, the briefs of the helper, switch and smoke turns (`smoke.md`, `smoke-again.md`), the question comment, the answer comment, the takeover comment and the restart comments, with `board-notice.md` covering every notice reason. The run SHALL send `care.md` for a care turn, `planning.md` and `close.md` as the first message of an item run, with `restart-planning.md` or `restart-close.md` as its restart paragraph, and the tick SHALL send `refresh.md`. The answer message SHALL hold the line `Answered on the Workflows page: yes` when the engine recorded an `answeredBySession` with the answer, and `Answered on the Workflows page: no` otherwise. Rendering SHALL fill every `{{name}}` the template names, or fail when one has no value. It SHALL replace all placeholders in one pass, so text from GitHub or a person is put in once and never scanned for placeholders. The restart comments SHALL have the form of conductor-rules' "Restart a task: write order" and "Restart a task: thread launch", which its "once per attempt", "resume" and "finish" read.
 
 #### Scenario: Missing value
 - **WHEN** a template names `{{head}}` and no value is given
@@ -534,8 +542,8 @@ Step results, the ledger, question data and the run's result SHALL hold only the
 - **THEN** the check compares host and path, and the URL appears in no journaled value
 
 ### Requirement: Install command
-The tool's command line SHALL install both workflows on a folder: `T3CODE_WORKFLOWS` or `<T3 home>/workflows` by default. The install writes:
-- the entry file `project-conductor.mjs`, which registers `project-conductor-task` and `project-conductor-tick`;
+The tool's command line SHALL install the three workflows on a folder: `T3CODE_WORKFLOWS` or `<T3 home>/workflows` by default. The install writes:
+- the entry file `project-conductor.mjs`, which registers `project-conductor-task`, `project-conductor-tick` and `project-conductor-smoke`;
 - the modules and the templates under `project-conductor/`;
 - a record of the installed files with their hashes.
 
@@ -543,9 +551,9 @@ The tool's command line SHALL install both workflows on a folder: `T3CODE_WORKFL
 
 A second install SHALL remove the files a newer version dropped. The check SHALL report a missing, differing or extra file. The remove SHALL take away the entry, the folder and the record, SHALL keep the GitHub hooks and the webhook secret file, and SHALL say so.
 
-The install and the remove SHALL refuse while a run of either workflow is unfinished, or while the store holds any `project-conductor/claim/` or `project-conductor/cancel/` entry, except for the `keeper`-only replacement above.
+The install and the remove SHALL refuse while a run of any of the three workflows is unfinished, or while the store holds any `project-conductor/claim/` or `project-conductor/cancel/` entry, except for the `keeper`-only replacement above.
 
-`cli.mjs start --board <url> --issue <ref>` SHALL start a tick for that board with the issue as a hint, wait for it and print its result; it SHALL NOT start a task run itself. The other commands are those of `conductor-tick`.
+`cli.mjs start --board <url> --issue <ref>` SHALL start a tick for that board with the issue as a hint, wait for it and print its result; it SHALL NOT start a task run itself. `cli.mjs smoke` is "Smoke command". The other commands are those of `conductor-tick`.
 
 #### Scenario: Plain install outside a T3 project
 - **WHEN** a plain install runs in a folder that is not a T3 project and no `keeper` entry exists
@@ -575,9 +583,13 @@ The install and the remove SHALL refuse while a run of either workflow is unfini
 - **WHEN** a run of `project-conductor-tick` is unfinished
 - **THEN** the install refuses
 
+#### Scenario: Smoke run going on
+- **WHEN** a run of `project-conductor-smoke` is unfinished
+- **THEN** the install refuses
+
 #### Scenario: Remove
 - **WHEN** `remove` runs with no unfinished run
-- **THEN** both workflows are gone, the secret file is still there, and the output says the hooks and the secret were kept
+- **THEN** the three workflows are gone, the secret file is still there, and the output says the hooks and the secret were kept
 
 ### Requirement: Admission inside the board's lock
 A task run of attempt 1 SHALL make look before claiming and its claim writes inside the pool `project-conductor/board/<canonical board URL>` with limit 1, the tick's lock. Inside it, look SHALL count the slots in use as conductor-tick's "Slots and Start" says, from fresh reads, leaving out itself and its own item. With no free slot the run SHALL end `skipped` with "no free slot" and no write. A restart run SHALL recount too, inside the pool, leaving out itself and its own item: with no free slot it ends stopped with `before-claim` and no write. The payload field `admittedBy` SHALL be recorded for the journal only and SHALL never replace the recount.
@@ -598,12 +610,12 @@ A task run of attempt 1 SHALL make look before claiming and its claim writes ins
 For a `question` result the run SHALL first run the guard, which holds on a foreign `blocked` like every guard: a question returned while the owner's label is set is kept and routed only after the label is gone. Once step 1 below is recorded, the route is a started handshake, and the hold SHALL NOT apply to its steps: a label that appears later does not stop the comments, the notice or the ask. The hold applies again to the guard before the answer turn. In this order, each write a guarded code step:
 1. record the question in the ledger with its text and parked reason;
 2. read the labels: with `blocked` present, or when the read fails, record the label as `foreign`;
-3. post the question comment exactly in the form of `skills/task-run/references/ask-owner-github.md` (`Question from the task thread.`, `Resume in phase: <phase>.` with the board's Run phase, which is `plan` in an item run, a third line that is `Label blocked was already set.` when step 2 recorded `foreign` and empty otherwise, `Parked: <reason>.` as the fourth line when parked, then the question) and read it back;
+3. post the question comment in exactly this form (`Question from the task thread.`, `Resume in phase: <phase>.` with the board's Run phase, which is `plan` in an item run, a third line that is `Label blocked was already set.` when step 2 recorded `foreign` and empty otherwise, `Parked: <reason>.` as the fourth line when parked, then the question) and read it back;
 4. unless the label is `foreign` or the post failed: record the label as `adding` with the time, read the labels again, and add `blocked`, creating the label when the repository lacks it. A label found present in that read is `foreign`, and the comment is left as posted. A failed creation or add records the label as `none` and is named in the notice of step 5. After the add is read back the label is `own`. On a replay that finds `adding`, the run SHALL read the issue's label events: the label is `own` only when the agent added `blocked` after the recorded time and no other account added it since; otherwise, and when the events cannot be read, it is `foreign`;
 5. send the board thread a notice;
 6. ask. In an item run the comment and the ask SHALL hold the question's text uncut; the notice MAY shorten it. A failure of step 2, 3, 4 or 5 SHALL NOT fail the run: the run still asks.
 
-After an answer it SHALL post `Answer from the task thread.` with the answer and decide on the label by that reference's safeguards: it removes `blocked` only when the label is `own`, the question comment was posted, the agent's newest `Run stopped by the conductor.` or `Question from the task thread.` comment is this question without the already-set line, and the issue's label events, read directly before the removal, show no account other than the agent adding or removing `blocked` since the run's add. A failed read of the comments, the labels or the events, a failed post, or any doubt SHALL leave the label; the run's journal and the status SHALL say that the label was not touched. The run SHALL then record the label as `released`, whatever it decided, so a label that stays counts as foreign from then on and the guard before the answer turn holds on it. A parked question SHALL be resumed by any answer, as conductor-tick's "Answers to a parked question" says.
+After an answer it SHALL post `Answer from the task thread.` with the answer and decide on the label by these safeguards: it removes `blocked` only when the label is `own`, the question comment was posted, the agent's newest `Run stopped by the conductor.` or `Question from the task thread.` comment is this question without the already-set line, and the issue's label events, read directly before the removal, show no account other than the agent adding or removing `blocked` since the run's add. A failed read of the comments, the labels or the events, a failed post, or any doubt SHALL leave the label; the run's journal and the status SHALL say that the label was not touched. The run SHALL then record the label as `released`, whatever it decided, so a label that stays counts as foreign from then on and the guard before the answer turn holds on it. A parked question SHALL be resumed by any answer, as conductor-tick's "Answers to a parked question" says.
 
 #### Scenario: Question mirrored
 - **WHEN** a plan turn returns a question
@@ -705,7 +717,7 @@ A run whose payload holds `resume` (`plan`, `implement` or `care`) and `restart`
 
 Before any turn or write, inside the board's pool, the run SHALL prove the restart from fresh reads, and otherwise end stopped with `before-claim` and no write:
 - the board names this server and the item is an ordinary task, a planning item or a plan item; for the last two `resume` is `plan`, and any other value refuses the proof with "an item run resumes only in plan, not <phase>";
-- the issue passes conductor-wake's "Trusted issues only" at its current revision, checked as look checks it; an untrusted author or editor, or an incomplete edit history, refuses the proof;
+- the issue passes conductor-rules' "Trusted issues only" at its current revision, checked as look checks it; an untrusted author or editor, or an incomplete edit history, refuses the proof;
 - the issue holds the agent's restart comment with that id for attempt `n`, no completion comment for it and no takeover record for attempt `n` other than those the payload lists in `takeoversSeen`;
 - Attempt on the board is `n` and at most `maxAttempts`, the agent is assigned and Status is "In progress";
 - `resume` equals the board's Run phase;
@@ -713,15 +725,15 @@ Before any turn or write, inside the board's pool, the run SHALL prove the resta
 - the payload's branch is the claimed branch;
 - the project folder's `origin` names the repository, and the payload's worktree, when it names one, is a worktree of that project on that branch; with none, the thread is launched as an ordinary claim launch on the branch, as restart step 11 says;
 - a slot is free, counted without this run and its item ("Admission inside the board's lock");
-- the model of the resume phase resolves, as conductor-wake's model rule for a restart says: the plan model for `plan`, the implement model for `implement` or `care`; the switch and implement models of a plan restart are resolved when the switch needs them;
-- the launch-only checks of conductor-wake's "Restart a task: preconditions", "resume preconditions", "branch" and "resume change folder", made again as written there on fresh reads directly before the launch: the worktree, when one is named, is outside the main checkout and clean; for `implement` or `care` it is at the branch's remote head and the pull request and change folder conditions hold; for `plan` it may hold local commits, and the plan rule for a missing remote ref applies;
+- the model of the resume phase resolves, as conductor-rules' model rule for a restart says: the plan model for `plan`, the implement model for `implement` or `care`; the switch and implement models of a plan restart are resolved when the switch needs them;
+- the launch-only checks of conductor-rules' "Restart a task: preconditions", "resume preconditions", "branch" and "resume change folder", made again as written there on fresh reads directly before the launch: the worktree, when one is named, is outside the main checkout and clean; for `implement` or `care` it is at the branch's remote head and the pull request and change folder conditions hold; for `plan` it may hold local commits, and the plan rule for a missing remote ref applies;
 - no account other than the agent added or removed `blocked` after the restart comment was posted, by the issue's label events; with such an event, or unreadable events, the run stores `restartLabel: foreign` in its ledger, which is never changed to `held`, and does not treat the label as the restart's. This is no refusal of the proof: the run then holds like every guard, outside the pool and only while `blocked` is on the issue, and goes on once it is gone.
 
 The first agent step SHALL follow a proof with no hold, pause or server restart in between: after any of these the run SHALL make the whole proof again inside the pool, and launch only when it passes.
 
 While `restartLabel` is `held`, every guard of the run up to step 14 SHALL read the label events as the proof does: a change by another account stores `foreign`, and the guard then holds while `blocked` is on the issue, before any of steps 12 to 14 is written.
 
-It SHALL skip look and the claim writes, store the facts it read and, unless it stored `foreign`, `restartLabel: held` in its ledger, and record every claim transition the proof found on the board (the five claim fields, Run phase `implement` for `resume: implement`, and Run phase `care` for `resume: care`) as `established`: the guard's snapshot, its claimed-branch fallback and its merged route treat an established transition as done, while the release on cancel counts none of them as acquired. With `resume: plan` it SHALL give the start instruction with conductor-wake's "Start instruction: restarted attempt" paragraph and go on as an ordinary run; for a planning item or a plan item it SHALL give that kind's instruction with its restart paragraph and go on as an item run. With `resume: implement` or `care` it SHALL give the apply instruction for the change folder at the remote head on a new thread launched on the implement model, which the thread handles by task-run-thread's "Restarted attempt: apply instruction" and "Restarted attempt: clean worktree" as a workflow run. A live thread already titled with the launch key SHALL end the run stopped as taken.
+It SHALL skip look and the claim writes, store the facts it read and, unless it stored `foreign`, `restartLabel: held` in its ledger, and record every claim transition the proof found on the board (the five claim fields, Run phase `implement` for `resume: implement`, and Run phase `care` for `resume: care`) as `established`: the guard's snapshot, its claimed-branch fallback and its merged route treat an established transition as done, while the release on cancel counts none of them as acquired. With `resume: plan` it SHALL give the start instruction with conductor-rules' "Start instruction: restarted attempt" paragraph and go on as an ordinary run; for a planning item or a plan item it SHALL give that kind's instruction with its restart paragraph and go on as an item run. With `resume: implement` or `care` it SHALL give the apply instruction for the change folder at the remote head on a new thread launched on the implement model, which the thread handles by task-run-thread's "Restarted attempt: apply instruction" and "Restarted attempt: clean worktree" as a workflow run. A live thread already titled with the launch key SHALL end the run stopped as taken.
 
 When the first turn returns a thread whose title is the launch key and whose branch is the claimed branch, the run SHALL finish the restart before it routes the result, whatever the result is: write "Run thread" (step 12), post the completion comment (step 13), and decide on `blocked` by "lock kept for a question" and the label events (step 14, as conductor-tick's "Restart" says: a conductor stop comment newer than the restart comment, a label event of another account after it, or unreadable events keep the label), each guarded. A restart run with `resume: care` SHALL expect Run phase `care` in its guards and in the checks of its implement `done`, SHALL NOT write Run phase, and goes on to the care rounds. It SHALL record in the ledger that the label was removed or kept, and only then clear `restartLabel`. For a restart run this replaces "a `stopped` plan turn also leaves Run thread unwritten": a `stopped` or invalid first result still finishes the restart, and the run then ends stopped. A first-turn `question` is routed after step 14, so its label is the question's. When the first turn fails with no thread, or the thread check fails, nothing of steps 12 to 14 is written, `blocked` stays, and the run ends stopped.
 
@@ -1116,3 +1128,51 @@ A question of a close run whose text starts with `Close question:` SHALL be a co
 #### Scenario: Close check
 - **WHEN** a close run's question starts `Close check:` and is answered by a signal
 - **THEN** the thread gets the answer with `Answered on the Workflows page: no`
+
+### Requirement: Smoke run
+The tool `conductor` SHALL define a third T3 workflow, `project-conductor-smoke`, with no trigger and no `onEnd`, that proves on this server the platform parts a task run needs, before a board is made active. Its payload SHALL be the board URL. It SHALL run for a board with any `conductor` value, `held` included, and SHALL write nothing to GitHub. It SHALL make these checks in this order and stop at the first that fails:
+1. `settings`: the board's settings block is read, `model.plan`, `model.implement` and `model.switch` resolve, and the keeper folder is verified;
+2. `store`: the store entry `project-conductor/smoke/<run id>` is written, read back with the same value and deleted;
+3. `turn`: one agent turn in a new thread on `model.switch` in the keeper folder, with a limit of 5 minutes, is given a random word and returns it as its result;
+4. `same thread`: a second agent turn in that same thread, with the same limit, is asked for the word of its first message, which its own brief does not hold, returns it, and settles the thread.
+
+Code SHALL compare the words; the model's own statement of success SHALL NOT count. A failed turn, a timeout or an invalid result SHALL be a failed check, never a paused run. The result SHALL be `{ ok, checks: [{ name, ok, detail }] }`, with `ok` true only when all four checks passed, and SHALL hold the checks that ran. A thread that is not settled afterwards SHALL be named in the detail of `same thread` and SHALL NOT fail it.
+
+#### Scenario: All checks pass
+- **WHEN** a smoke run starts for a held board with resolving models and a verified keeper folder, and both turns return the word
+- **THEN** the result is `ok` with four passed checks, the store holds no `project-conductor/smoke/` entry, and nothing was written on GitHub
+
+#### Scenario: Switch model does not resolve
+- **WHEN** the board's `model.switch` names a model the server does not offer
+- **THEN** the check `settings` fails with that gap and no agent turn starts
+
+#### Scenario: Second turn lost the session
+- **WHEN** the second turn returns another word
+- **THEN** the check `same thread` fails and the result is not `ok`
+
+#### Scenario: Turn times out
+- **WHEN** the first turn does not end within 5 minutes
+- **THEN** the check `turn` fails, the second turn does not start, and the run ends with its result
+
+#### Scenario: Thread left unsettled
+- **WHEN** the second turn returns the word and its thread is not settled
+- **THEN** the result is `ok` and the detail of `same thread` names the thread
+
+### Requirement: Smoke command
+`cli.mjs smoke --board <url>` SHALL start a smoke run under a key no earlier run had, wait for it up to 15 minutes, print one line per check with its name, its outcome and its detail, and exit 0 only when the result is `ok`. When the wait runs out it SHALL print the run id and that the smoke run has not finished, cancel nothing, and exit 1. When the workflow is not installed or Workflows are switched off, it SHALL start nothing, print the remedy and exit 1.
+
+#### Scenario: Failed check
+- **WHEN** the smoke run ends with the check `store` failed
+- **THEN** the command prints a line for `settings` and one for `store` with its detail, and exits 1
+
+#### Scenario: Run repeated
+- **WHEN** the command is run twice for one board
+- **THEN** two runs start, each with its own key
+
+#### Scenario: Wait runs out
+- **WHEN** the run has not ended after 15 minutes
+- **THEN** the command prints the run id, leaves the run alone and exits 1
+
+#### Scenario: Not installed
+- **WHEN** `project-conductor-smoke` is not installed
+- **THEN** nothing is started and the output names the install command

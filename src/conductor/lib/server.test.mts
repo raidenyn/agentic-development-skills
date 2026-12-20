@@ -12,6 +12,7 @@ import {
   threadShow,
   threadsTitled,
   unfinishedRuns,
+  WORKFLOWS,
 } from './server.mts';
 
 const fixture = (name: string): string =>
@@ -269,4 +270,8 @@ test('threadShow reports no activity when the answer holds no activity at all', 
   const show = await threadShow(fakeCaller([[/./, { stdout: JSON.stringify(body) }]]), 'thread-1');
   assert.equal(show.lastActivityAt, null);
   assert.equal(show.newestTurn, null);
+});
+
+test('WORKFLOWS holds the task, tick and smoke workflows', () => {
+  assert.deepEqual([...WORKFLOWS], ['project-conductor-task', 'project-conductor-tick', 'project-conductor-smoke']);
 });

@@ -566,3 +566,26 @@ test('A failed send leaves told and lets the next item go on', async () => {
   assert.equal(sent?.told, NEW_CELL);
   assert.equal(sent?.refreshing, 'sent');
 });
+
+for (const [label, patch] of [
+  ['the thread is archived', { archived: true }],
+  ['the thread has another title', { title: 'renamed by the owner' }],
+] as const) {
+  test(`No refresh when ${label}`, async () => {
+    const { w, ctx } = await setup();
+    Object.assign(w.threads.get('thread-1')!, patch);
+
+    await tick(w, ctx);
+
+    assert.deepEqual(w.sent, []);
+    assert.equal((await readRecord(w.store, RUN))?.told, OLD_CELL);
+  });
+}
+
+test('a thread with only background work is working, so the refresh is sent', async () => {
+  const { w, ctx } = await setup({ activeRunId: null, pendingBackgroundTasks: 1 });
+
+  await tick(w, ctx);
+
+  assert.equal(w.sent.length, 1);
+});

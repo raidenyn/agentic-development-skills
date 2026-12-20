@@ -53,7 +53,14 @@ import { readProjectEntry } from './projects.mts';
 import { readInUse } from './ready.mts';
 import { attemptOf, issueName, readThreadState } from './repair.mts';
 import { readRecord, readRecordRequired, STOP_CODES } from './run-record.mts';
-import { otherAccountChanged, parseWorktrees, readChange, readPulls, restartLabelDecision } from './restart-run.mts';
+import {
+  otherAccountChanged,
+  parseWorktrees,
+  readChange,
+  readPulls,
+  restartLabelDecision,
+  samePath,
+} from './restart-run.mts';
 import { boardKey, branchName, canonicalBoard, launchKey, restartKey } from './run-key.mts';
 import { TASK_WORKFLOW, threadShow } from './server.mts';
 import { exhaustedReason, stopExhausted, writeStop } from './stop.mts';
@@ -409,10 +416,38 @@ function* gateStopRefusal(read: ItemRead, tag: string): Generator<Op, string | n
   return effective === null ? null : stopCodeRefusal(effective, judged.run.status);
 }
 
+/** The claim's facts the gate judged beside Status, the assignees and the stop code, as one comparable text. */
+function gateFacts(item: BoardItem): string {
+  const open = item.content.blockedBy.nodes.filter((node) => node.state === 'OPEN').map((node) => node.number);
+  const key = (item.content.body.split('\n')[0] ?? '').replace(/\r$/, '');
+  const thread = (item.runThread?.text ?? '').trim();
+  return JSON.stringify([item.isArchived, thread, item.phase?.name ?? null, key, open.sort()]);
+}
+
+/** Whether a fact of the claim changed since the board read; a `blocked` another writer added counts too. */
+function changedSinceRead(before: BoardItem, fresh: BoardItem): boolean {
+  return gateFacts(before) !== gateFacts(fresh) || (hasBlocked(fresh) && !hasBlocked(before));
+}
+
 /**
- * Step 1: the label `blocked`. A fresh restart of a dead item judges the thread again first, so a thread that works
- * again is never interrupted; an automatic restart rechecks Status and the stop code; the label is written once the
- * claim still holds.
+ * The automatic restart's recheck right before its first write: Status, the facts of the board read, the stop code
+ * and the thread's own activity. A refusal throws, and nothing is written.
+ */
+async function checkGateFacts(ctx: TickCtx, io: Io, read: ItemRead, fresh: BoardItem): Promise<void> {
+  if (fresh.status?.name !== 'In progress') {
+    throw new CommandError(`Status is ${fresh.status?.name ?? 'unset'}, not In progress`);
+  }
+  if (changedSinceRead(read.item, fresh)) throw new CommandError(CHANGED);
+  const refused = await freshStopRefusal(io.store, read);
+  if (refused !== null) throw new CommandError(refused);
+  if (await worksAgain(ctx, read, fresh)) {
+    throw new CommandError('the thread works again, so the restart is not made');
+  }
+}
+
+/**
+ * Step 1: the label `blocked`. An automatic restart first rechecks what it judged, so a claim that changed or a thread
+ * that works again is never touched; the label is written once the claim still holds.
  */
 function* addBlockedStep(run: Run, by: 'gate' | 'owner'): Generator<Op, string | null, unknown> {
   const { ctx, read, tag } = run;
@@ -422,16 +457,7 @@ function* addBlockedStep(run: Run, by: 'gate' | 'owner'): Generator<Op, string |
   const value = yield* attemptOp<string | null>(`${tag} step1`, async (io) => {
     const fresh = await freshItem(ctx, read);
     if (!assignedTo(fresh, read.agent) || fresh.content.state !== 'OPEN') throw new CommandError(CHANGED);
-    if (by === 'gate' && fresh.status?.name !== 'In progress') {
-      throw new CommandError(`Status is ${fresh.status?.name ?? 'unset'}, not In progress`);
-    }
-    if (by === 'gate') {
-      const refused = await freshStopRefusal(io.store, read);
-      if (refused !== null) throw new CommandError(refused);
-    }
-    if (by === 'gate' && (await worksAgain(ctx, read, fresh))) {
-      throw new CommandError('the thread works again, so the restart is not made');
-    }
+    if (by === 'gate') await checkGateFacts(ctx, io, read, fresh);
     await ensureBlocked(ctx.deps, repo);
     await addLabel(ctx.deps, repo, issue, BLOCKED);
     await readBack(ctx.deps.gh, itemRef(ctx, item), hasBlocked, 'blocked');
@@ -873,6 +899,40 @@ function* oldThreadStep(run: Run, comment: IssueComment | null, branch: string):
   if (isFailure(archived)) return { ok: false, reason: `the old thread could not be archived: ${archived.failed}` };
   if (archived === 'undone') return { ok: false, reason: `the old thread ${previous} could not be archived` };
   return { ok: true, previous, worktree };
+}
+
+/** Why the worktree does not hold the branch's remote head, with the owner's command for it, or null when it does. */
+async function headRefusal(ctx: TickCtx, repo: string, branch: string, worktree: string): Promise<string | null> {
+  const remote = await remoteHead(ctx.deps.gh, repo, branch);
+  if (remote === null) return `the branch ${branch} has no remote head`;
+  const head = await ctx.deps.git(['-C', worktree, 'rev-parse', 'HEAD']);
+  if (head.code !== 0) return `the HEAD of the worktree ${worktree} could not be read`;
+  if (head.stdout.trim() === remote) return null;
+  const holds = await ctx.deps.git(['-C', worktree, 'merge-base', '--is-ancestor', remote, 'HEAD']);
+  // The restart run launches only at the remote head, so commits of its own are pushed first.
+  return holds.code === 0
+    ? `the worktree ${worktree} holds commits that are not pushed: git -C ${worktree} push origin ${branch}`
+    : `the worktree ${worktree} does not hold the remote head: git -C ${worktree} pull --ff-only origin ${branch}`;
+}
+
+/**
+ * Step 3's end, before the claim reset: the old worktree is outside the main checkout, clean and, in implement and care,
+ * at the branch's remote head. A resume of a claim already at the attempt leaves this to the restart run's proof.
+ */
+function* worktreeRefusal(run: Run, branch: string, worktree: string | null): Generator<Op, string | null, unknown> {
+  const { ctx, read, attempt, tag } = run;
+  if (worktree === null || searchesNow(read, attempt)) return null;
+  const repo = read.item.content.repository.nameWithOwner;
+  const phase = read.item.runPhase?.name ?? 'plan';
+  const value = yield* attemptOp(`${tag} worktree-state`, async (io) => {
+    const project = await readProjectEntry(ctx.deps, io.store, repo);
+    if (project !== null && samePath(worktree, project)) return `the worktree ${worktree} is the main checkout`;
+    const status = await ctx.deps.git(['-C', worktree, 'status', '--porcelain']);
+    if (status.code !== 0) return `the status of the worktree ${worktree} could not be read`;
+    if (status.stdout.trim() !== '') return `the worktree ${worktree} has uncommitted changes`;
+    return phase === 'plan' ? null : headRefusal(ctx, repo, branch, worktree);
+  });
+  return isFailure(value) ? `the worktree ${worktree} could not be checked: ${value.failed}` : value;
 }
 
 /** Whether a takeover the tick did not see before appeared, by its comments or by the old run's own owner marks. */
@@ -1355,6 +1415,10 @@ function* resumeRow(run: Run): Generator<Op, RestartReport, unknown> {
   const comment = restartCommentOf(read.comments ?? [], attempt);
   const old = yield* oldThreadStep(run, comment, branch);
   if (!old.ok) return reportOf(ctx, read.item, attempt, command, 'stopped', old.reason);
+  const unfit = yield* worktreeRefusal(run, branch, old.worktree);
+  if (unfit !== null) {
+    return reportOf(ctx, read.item, attempt, command, 'stopped', unfit, { previousThread: old.previous ?? undefined });
+  }
   const competing = yield* competingTakeover(run, oldRunId, markBefore);
   if (competing !== null) {
     return reportOf(ctx, read.item, attempt, command, 'stopped', competing, {
@@ -1560,6 +1624,8 @@ function phaseUsable(item: BoardItem): string | null {
 /** The gate's step 6: the preconditions a restart may not go on without, or null when they all hold. */
 function preconditions(read: ItemRead, item: BoardItem): string | null {
   if (item.attempt === null) return 'Attempt is empty';
+  const attempt = item.attempt.number ?? Number.NaN;
+  if (!Number.isInteger(attempt) || attempt < 1) return 'Attempt is not a positive whole number';
   if (!assignedTo(item, read.agent)) return 'the agent is not assigned';
   if (item.status?.name !== 'In progress') return `Status is ${item.status?.name ?? 'unset'}, not In progress`;
   const phase = phaseUsable(item);
